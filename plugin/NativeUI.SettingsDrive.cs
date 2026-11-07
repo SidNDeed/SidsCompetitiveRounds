@@ -3295,15 +3295,17 @@ namespace CompetitiveRounds
             yield return DrvShootRow("SPcPre", "w4-12-preview");
         }
 
-        /// <summary>W5: the pane follows the pointer - hover one row, then a
-        /// "?" on a different one (the pointer moves onto that "?"); neither
-        /// is the focused first row.</summary>
+        /// <summary>W5: the pane follows the pointer - hover one row, then
+        /// click a different row's label (ask item 10: the whole line is the
+        /// click target; SShake is segmented, so the click only selects);
+        /// neither is the focused first row.</summary>
         private static IEnumerator DriveW5()
         {
             DrvParkPointer();
             var a = DrvRec("SShad");
-            var b = DrvRec("SChromAb");
-            if (a == null || b == null || a.Row == null || b.Help == null) { DrvBad("W5 the SShad / SChromAb rows were not built"); yield break; }
+            var b = DrvRec("SShake");
+            var bl = b != null && b.Label != null ? ((Component)b.Label).gameObject : null;
+            if (a == null || b == null || a.Row == null || b.Row == null || bl == null) { DrvBad("W5 the SShad / SShake rows were not built"); yield break; }
             yield return DrvShowTab(a.Tab);
             DrvPointAt(a.Row);
             yield return 0.5f;
@@ -3312,12 +3314,12 @@ namespace CompetitiveRounds
             if (settingsHoverKey == a.Key && DrvPaneKey() == a.Key) DrvOk("W5 hover: the pointer over " + a.Key + " (focused " + SettingsFocusedRec().Key + "); the pane shows " + a.Key);
             else DrvBad("W5 hover: hovered " + (settingsHoverKey ?? "nothing") + ", the pane shows " + (DrvPaneKey() ?? "nothing") + ", want " + a.Key);
             yield return DrvCapture("w5-1-hover");
-            DrvPointAt(b.Help);
+            DrvPointAt(bl);
             yield return 0.3f;
-            DrvClick(b.Help);
+            DrvClick(b.Row);
             yield return 0.4f;
-            if (DrvPaneKey() == b.Key && SettingsFocusedRec() == DrvRec(b.Key)) DrvOk("W5 help: a click on " + b.Key + "'s ? moves the focus and the pane to " + b.Key);
-            else DrvBad("W5 help: the pane shows " + (DrvPaneKey() ?? "nothing") + ", want " + b.Key);
+            if (DrvPaneKey() == b.Key && SettingsFocusedRec() == DrvRec(b.Key)) DrvOk("W5 row click: a click on " + b.Key + "'s label moves the focus and the pane to " + b.Key);
+            else DrvBad("W5 row click: the pane shows " + (DrvPaneKey() ?? "nothing") + ", want " + b.Key);
             yield return DrvCapture("w5-2-help");
             DrvParkPointer();
         }

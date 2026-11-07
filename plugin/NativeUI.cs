@@ -891,15 +891,20 @@ namespace CompetitiveRounds
         SetOverflowMode(tmp,3);
         return tmp;}
 
-        public static GameObject CreateButton(string name,Transform parent,string label,float fontSize,Color textColor,Color bgColor,UnityEngine.Events.UnityAction onClick,Vector2? sizeDelta=null)
+        /* guardKey: the ClickGuard key both click paths claim; null = the button
+         * itself (the per-control default, bug #73). A caller passes a shared
+         * key when several targets answer one physical click (ask item 10: a
+         * settings line and the controls inside it). */
+        public static GameObject CreateButton(string name,Transform parent,string label,float fontSize,Color textColor,Color bgColor,UnityEngine.Events.UnityAction onClick,Vector2? sizeDelta=null,object guardKey=null)
         {
+            var gk=guardKey;
             var sz=sizeDelta??new Vector2(100,28);var go=CreatePanel(name,parent,bgColor,sizeDelta:sz);var rt=go.GetComponent<RectTransform>();rt.anchorMin=rt.anchorMax=new Vector2(0.5f,0.5f);rt.sizeDelta=sz;AddLE(go,prefW:sz.x,prefH:sz.y);
             CreateText(name+"_Txt",go.transform,label,fontSize,textColor,AlignMidCenter,sizeDelta:Vector2.zero);
             var txtRT=go.transform.GetChild(0).GetComponent<RectTransform>();txtRT.anchorMin=Vector2.zero;txtRT.anchorMax=Vector2.one;txtRT.offsetMin=Vector2.zero;txtRT.offsetMax=Vector2.zero;
             var innerLE=go.transform.GetChild(0).GetComponent(tLE);if(innerLE!=null)UnityEngine.Object.Destroy(innerLE as UnityEngine.Object);
             var btn=go.AddComponent(tButton);try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
-            if(pBtnOnClick!=null&&mOnClickAdd!=null&&onClick!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
-            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};}
+            if(pBtnOnClick!=null&&mOnClickAdd!=null&&onClick!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(gk??go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
+            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(gk??go))onClick();};}
             return go;
         }
 
@@ -944,12 +949,18 @@ namespace CompetitiveRounds
         public static void SetPrefWH(GameObject go,float prefW,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le==null)return;pLEPrefW?.SetValue(le,prefW);pLEPrefH?.SetValue(le,prefH);}
         // Make an EXISTING panel clickable (Button on its own Image) — same wiring as
         // CreateButton but without spawning a new GO. Child buttons still win raycasts.
-        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick){
+        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick){AddClick(go,onClick,null,false);}
+        /* guardKey as in CreateButton (null = go). yieldToChildControls: the
+         * poller leaves a click that lands on a descendant control to that
+         * control (ClickHandler.yieldToChildControls); the uGUI Button half
+         * needs no flag, a child control consumes the event before it bubbles. */
+        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick,object guardKey,bool yieldToChildControls=false){
             if(go==null||tButton==null||onClick==null)return;
+            var gk=guardKey??go;
             var btn=go.AddComponent(tButton);
             try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
-            if(pBtnOnClick!=null&&mOnClickAdd!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
-            var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};
+            if(pBtnOnClick!=null&&mOnClickAdd!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(gk))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
+            var ch=go.AddComponent<ClickHandler>();ch.yieldToChildControls=yieldToChildControls;ch.onClick=()=>{if(ClickGuard.Claim(gk))onClick();};
         }
         public static Component CreateFillBar(string name,Transform parent,Color bgColor,Color fillColor,float height=8f){var bgGO=new GameObject(name+"_BG");bgGO.transform.SetParent(parent,false);bgGO.AddComponent<RectTransform>();AddLE(bgGO,prefH:height,flexH:0);bgGO.AddComponent(tImage);pImgColor?.SetValue(bgGO.GetComponent(tImage),bgColor);var fGO=new GameObject(name+"_Fill");fGO.transform.SetParent(bgGO.transform,false);var fRT=fGO.AddComponent<RectTransform>();fRT.anchorMin=Vector2.zero;fRT.anchorMax=new Vector2(0f,1f);fRT.offsetMin=Vector2.zero;fRT.offsetMax=Vector2.zero;fGO.AddComponent(tImage);pImgColor?.SetValue(fGO.GetComponent(tImage),fillColor);return fRT;}
         public static void SetFill(Component f,float a){if(f==null)return;var rt=f as RectTransform;if(rt!=null)rt.anchorMax=new Vector2(Mathf.Clamp01(a),1f);}
@@ -1282,6 +1293,23 @@ namespace CompetitiveRounds
         // topmost by definition. Written ONLY by CompetitiveUI, beside
         // ModalBlockInput's single writer.
         public static bool BypassSuspended;
+        // Ask item 10: a settings line is one click target that holds its own
+        // controls. With this set, a click landing on an active descendant
+        // control (one with its own ClickHandler, or a uGUI Selectable: a
+        // button or a slider) is left to that control, so the line's handler
+        // never runs beside it.
+        public bool yieldToChildControls;
+        private bool OverChildControl(Vector3 point)
+        {
+            Type sel = UIFactory.tButton != null ? UIFactory.tButton.BaseType : null;   // UnityEngine.UI.Selectable
+            foreach (var t in GetComponentsInChildren<RectTransform>(false))
+            {
+                if (t == rt) continue;
+                bool control = t.GetComponent<ClickHandler>() != null || (sel != null && t.GetComponent(sel) != null);
+                if (control && ContainsScreenPoint(t, point)) return true;
+            }
+            return false;
+        }
         private bool ContainsScreenPoint(RectTransform target, Vector3 point)
         {
             if (target == null) return false;
@@ -1336,7 +1364,7 @@ namespace CompetitiveRounds
             if(!cameraResolved)ResolveCamera();
             Vector3 mp=Input.mousePosition;
             if(ProfileCard.SwallowsClickAt(mp))return;/* Sept 6 item a: a PINNED profile card owns the clicks over its own body and nothing else (design v2 A-1); this poll never saw uGUI raycasts (#141) */
-            if(ContainsScreenPoint(rt,mp)&&IsInsideAncestorMasks(mp))onClick.Invoke();
+            if(ContainsScreenPoint(rt,mp)&&IsInsideAncestorMasks(mp)&&!(yieldToChildControls&&OverChildControl(mp)))onClick.Invoke();
         }
     }
 
@@ -14896,7 +14924,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             autoLogToggleTxt = UIFactory.GetButtonText(autoLogToggleBtn);
             PlayerCardsUI.BuildSettingsRows(subPrivacy.transform);   // Sept 10 (Player Cards): the three consent rows, design v4 section 12
             // -- Delete my data (last on the last sub-tab, so it is hard to click
-            // accidentally). One row, three buttons, one help button and one
+            // accidentally). One row, three buttons and one
             // combined help pane (design section 6.1).
             UIFactory.CreateText("SDL", subPrivacy.transform, "Delete My Data", 15f, new Color(1f, 0.6f, 0.6f),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
