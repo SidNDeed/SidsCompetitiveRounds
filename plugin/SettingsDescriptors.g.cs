@@ -156,7 +156,7 @@ namespace CompetitiveRounds
                 case "SPortal": return I18n.Tr("it opens a browser; nothing in game changes");
                 case "SPrefSC": return I18n.Tr("applies only when everyone in the room agrees");
                 case "SShad": return I18n.Tr("off keeps lighting and drops the beams");
-                case "SShake": return I18n.Tr("Reduced keeps the hit feedback without the camera motion");
+                case "SShake": return I18n.Tr("Off stops the screen shake and touches no other hit effect");
                 case "SShowDc": return I18n.Tr("opt-in, and it needs a linked Discord to do anything");
                 case "STrail": return I18n.Tr("cosmetic only");
                 default: return null;

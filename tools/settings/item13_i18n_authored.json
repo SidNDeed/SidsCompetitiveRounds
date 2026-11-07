@@ -363,7 +363,7 @@
     {
       "class": "reason",
       "key": "SShake",
-      "text": "Reduced keeps the hit feedback without the camera motion"
+      "text": "Off stops the screen shake and touches no other hit effect"
     },
     {
       "class": "reason",

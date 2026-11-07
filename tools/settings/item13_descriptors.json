@@ -368,7 +368,7 @@
     {
       "class": "reason",
       "key": "SShake",
-      "text": "Reduced keeps the hit feedback without the camera motion"
+      "text": "Off stops the screen shake and touches no other hit effect"
     },
     {
       "class": "reason",
@@ -5432,7 +5432,7 @@
       "home_label": "Visuals",
       "i18n_literals": {
         "option_words": [],
-        "reason": "Reduced keeps the hit feedback without the camera motion",
+        "reason": "Off stops the screen shake and touches no other hit effect",
         "state_words": []
       },
       "key": "SShake",
@@ -5441,7 +5441,7 @@
         "pin",
         "lane"
       ],
-      "reason": "Reduced keeps the hit feedback without the camera motion",
+      "reason": "Off stops the screen shake and touches no other hit effect",
       "recommendation": {
         "kind": "painted_runtime",
         "new_i18n_key": false,
