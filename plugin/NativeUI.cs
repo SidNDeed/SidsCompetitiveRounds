@@ -6484,6 +6484,7 @@ namespace CompetitiveRounds
                 bool mine=!string.IsNullOrEmpty(meSteam)&&meSteam!="unknown"&&!string.IsNullOrEmpty(s.series_id)
                           &&(meSteam==s.solo_steam||meSteam==s.duo_a_steam||meSteam==s.duo_b_steam);
                 ovtRecentSessionKeys[i]=mine?s.series_id:null;
+                if(ovtRecentSessionBtns[i]!=null)PoolBinding.Bind(ovtRecentSessionBtns[i],ovtRecentSessionKeys[i]);   /* SETTINGS-R3 H2: the series the callback opens */
                 if(ovtRecentSessionBtns[i]!=null&&ovtRecentSessionBtns[i].activeSelf!=mine)ovtRecentSessionBtns[i].SetActive(mine);
                 int h=lines*24+10;
                 UIFactory.SetPrefH(comp.gameObject,h);
@@ -12529,6 +12530,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 shopArtistBtns[i].SetActive(used);
                 if (!used) continue;
                 shopArtistBtnNames[i] = names[i];
+                PoolBinding.Bind(shopArtistBtns[i], "f:" + names[i]);   // SETTINGS-R3 H2: the filter this button applies
                 bool active = string.IsNullOrEmpty(names[i]) ? shopArtistFilter == null : shopArtistFilter == names[i];
                 // Sentinel chips render translated labels; real artist names
                 // stay SetTextRaw (user-authored).
@@ -18656,6 +18658,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 }
                 var row = comparePickerRows[i];
                 row.SetActive(true);
+                PoolBinding.Bind(row, "p:" + e.steam_id);   // SETTINGS-R3 H2: namespaced, so a card or the empty state never matches
                 bool sel = compareSelected.Contains(e.steam_id);
                 int selOrder = compareSelected.IndexOf(e.steam_id);
                 Color swatch = sel && selOrder >= 0 ? COMPARE_COLORS[selOrder % COMPARE_COLORS.Length] : C_LABEL;
@@ -18746,6 +18749,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 }
                 var row = comparePickerRows[i];
                 row.SetActive(true);
+                PoolBinding.Bind(row, "c:" + card);   // SETTINGS-R3 H2
                 bool sel = compareCardsSelected.Contains(card);
                 Color cc = CardColorFor(card);
                 string disp2 = CardTextLocalizer.PrettyName(card, card) ?? card;
@@ -18787,6 +18791,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 // Slot 0 must not resolve to a real card while it shows this.
                 if (comparePickerSteamIds.Count == 0) comparePickerSteamIds.Add("");
                 comparePickerSteamIds[0] = "";
+                PoolBinding.Bind(comparePickerRows[0], "e:");   // SETTINGS-R3 H2: a press on a player or card row is void here
             }
 
             // Cards metrics all render into the chart panel.
@@ -23844,6 +23849,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (int.TryParse(sfx, out int rowIndex)
                 && rowIndex >= 0 && rowIndex < adminQuarantineRowBindings.Count)
                 adminQuarantineRowBindings[rowIndex] = e;
+            PoolBinding.Bind(row, e != null ? e.id : null);   // SETTINGS-R3 H2: Accept/Discard act on this report
             string players;
             if (e.player_names == null || e.player_names.Count == 0)
                 players = "(players unavailable)";
@@ -26762,6 +26768,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 }
                 tSlotToggles[i].transform.parent.gameObject.SetActive(voteVisible);
                 string iso = t.time_slot_options[i];
+                PoolBinding.Bind(tSlotToggles[i], t.tournament_id + "|" + iso);   // SETTINGS-R3 H2: the slot this checkbox toggles
                 bool alreadyVoted = myVotes.Contains(iso);
                 // On first render after fetch, reflect server-side vote state in the UI checkboxes.
                 if (i >= tSlotChecked.Count) tSlotChecked.Add(alreadyVoted);
