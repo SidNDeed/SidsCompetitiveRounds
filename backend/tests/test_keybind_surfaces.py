@@ -61,7 +61,8 @@ using-directive ends and the stall detector's stream-snapshot field;
 1142 with the late i18n lane's ServerTextRules.cs using-directive end;
 1147 at the settings-rows tree, with the five DriveScenario g6-g10
 drive-scenario ends of ask item 10's settings-row gesture lane;
-1149 with its two Submit-path witnesses g11 and g12).
+1149 with its two Submit-path witnesses g11 and g12;
+1154 with the SETTINGS-R3 witnesses g13, g13b, g14, g15 and g16).
 """
 from __future__ import annotations
 
@@ -1003,6 +1004,11 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g10', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g10]', 'NativeUI.SettingsDrive.cs:DriveG10'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g11', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g11]', 'NativeUI.SettingsDrive.cs:DriveG11'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g12', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g12]', 'NativeUI.SettingsDrive.cs:DriveG12'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g13', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g13]', 'NativeUI.SettingsDrive.cs:DriveG13'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g13b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g13b]', 'NativeUI.SettingsDrive.cs:DriveG13b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g14', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g14]', 'NativeUI.SettingsDrive.cs:DriveG14'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g15', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g15]', 'NativeUI.SettingsDrive.cs:DriveG15'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g16', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g16]', 'NativeUI.SettingsDrive.cs:DriveG16'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g6', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g6]', 'NativeUI.SettingsDrive.cs:DriveG6'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g7', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g7]', 'NativeUI.SettingsDrive.cs:DriveG7'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g8', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g8]', 'NativeUI.SettingsDrive.cs:DriveG8'),
@@ -1929,7 +1935,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1149
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1154
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
