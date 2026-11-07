@@ -2471,7 +2471,7 @@ e51c55255be9007d	N	rule:N1	Records
 00d06d25c7a22bc5	N	rule:N1	Red mouth
 272e33806900fb11	N	rule:N1	Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default
 17cf3ff04e9a66a2	N	rule:N1	Redrawn from Spirit's diagram: Conditional damage never Refreshes twice in a row.
-653b3acdfbacbb68	N	rule:N1	Reduced keeps the hit feedback without the camera motion
+653b3acdfbacbb68	O	rule:O	Reduced keeps the hit feedback without the camera motion
 c3302e6912c3f125	N	rule:N1	Reef Shark
 56e3badc4e6c5cc9	N	rule:N1	Refresh
 036f463fe254002c	N	rule:N1	Refresh?
