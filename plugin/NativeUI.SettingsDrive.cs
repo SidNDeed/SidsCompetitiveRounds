@@ -51,7 +51,8 @@ namespace CompetitiveRounds
 
         /// <summary>The scenarios, in the order "5:drive" runs them.</summary>
         private static readonly string[] SettingsDriveScenarios =
-            { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7" };
+            { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7",
+              "g11", "g12", "g13", "g13b", "g14", "g15", "g16" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
         /// launches ("t7b", then "t7r-&lt;picked&gt;-&lt;previous&gt;-&lt;found&gt;"),
@@ -208,6 +209,10 @@ namespace CompetitiveRounds
                 case "g11": return DriveG11();
                 case "g12": return DriveG12();
                 case "g13": return DriveG13();
+                case "g13b": return DriveG13b();
+                case "g14": return DriveG14();
+                case "g15": return DriveG15();
+                case "g16": return DriveG16();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
             return DriveNothing();
@@ -3626,6 +3631,126 @@ namespace CompetitiveRounds
                 else DrvBad("G13 want no activation: SChromAb " + v0 + " -> " + (v1 ?? "?") + " after a release " + DrvNum(dx) + " px away (listener " + ran + ")");
                 if (v1 != v0) yield return DrvPutBack("SChromAb", v0, "G13");
             }
+        }
+
+        /// <summary>G13b (SETTINGS-R3 M2, the sixth clearing event): a press
+        /// recorded on SChromAb's enabled row handler; the handler disabled at
+        /// frame N and enabled again at a later frame while the gesture is
+        /// still held; released inside at 0 px with the Button listener
+        /// invoked as a pointer click. Asserts no activation: an enable in a
+        /// later frame than its disable voids the press, because the handler
+        /// could not see that interval's release or drag edges. G14 is the
+        /// positive control for the boundary (a hide and show in ONE frame
+        /// keeps the press).</summary>
+        private static IEnumerator DriveG13b()
+        {
+            DrvParkPointer();
+            yield return DrvGestureSetup("SChromAb");
+            var r = DrvRec("SChromAb");
+            var ch = r != null && r.Row != null ? r.Row.GetComponent<ClickHandler>() : null;
+            if (ch == null) { DrvBad("G13b the SChromAb row or its row handler is missing"); yield break; }
+            string v0 = DrvValue(r);
+            var row = r.Row;
+            Vector3 p = DrvAt(r, row, 0.15f, 0.5f);
+            int fDis = -1, fEn = -1;
+            bool ran = false;
+            var g = ClickHandler.DriveGesture(row.transform, p, p, 0.3f,
+                () => { ch.enabled = true; fEn = Time.frameCount; },
+                () => ran = ClickHandler.DriveButtonFrame(true, () => DrvUgui(row)), uguiFirst: true);
+            bool more = g.MoveNext();               // the press, recorded while the handler is enabled
+            ch.enabled = false; fDis = Time.frameCount;
+            while (more) { yield return g.Current; more = g.MoveNext(); }
+            ch.enabled = true;
+            yield return 0.3f;
+            string v1 = DrvValue(DrvRec("SChromAb"));
+            if (ran && fEn > fDis && v1 == v0) DrvOk("G13b no activation: pressed, disabled at frame " + fDis + ", enabled at frame " + fEn + " while held, released inside: unchanged (" + v0 + ")");
+            else DrvBad("G13b want no activation with the enable in a later frame: SChromAb " + v0 + " -> " + (v1 ?? "?") + " (disable frame " + fDis + ", enable frame " + fEn + ", listener " + ran + ")");
+            if (v1 != v0) yield return DrvPutBack("SChromAb", v0, "G13b");
+        }
+
+        /// <summary>A throwaway factory button on the overlay canvas for the
+        /// pooled-identity witnesses (destroyed by the witness).</summary>
+        private static GameObject DrvSyntheticButton(string name, System.Action onClick)
+        {
+            var root = OverlayRoot;
+            return root != null ? UIFactory.CreateButton(name, root, name, 12f, C_WHITE, C_BTN, () => onClick(), new Vector2(160, 40)) : null;
+        }
+
+        /// <summary>G14/G15 (SETTINGS-R3 M2): a factory button bound to
+        /// identity "row-A" is pressed; while held, a repaint hides and shows
+        /// it in ONE frame and binds `rebind`; released at the press point
+        /// with its Button listener invoked. Returns the activation count
+        /// through `hits`.</summary>
+        private static IEnumerator DrvPooledRepaint(string name, string rebind, int[] hits)
+        {
+            var go = DrvSyntheticButton(name, () => hits[0]++);
+            if (go == null) { hits[0] = -1; yield break; }
+            PoolBinding.Bind(go, "row-A");
+            yield return 0.2f;
+            var ch = go.GetComponent<ClickHandler>();
+            Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(go.transform, p, p, 0.3f,
+                () => { go.SetActive(false); go.SetActive(true); PoolBinding.Bind(go, rebind); },
+                () => DrvUgui(go), uguiFirst: true);
+            yield return 0.2f;
+            UnityEngine.Object.Destroy(go);
+        }
+
+        /// <summary>G14: a same-identity repaint while held (hidden and shown in
+        /// one frame, bound to row-A again): the release activates once.
+        /// Fails when a disable erases the press (the R3 M2 route).</summary>
+        private static IEnumerator DriveG14()
+        {
+            var hits = new int[1];
+            yield return DrvPooledRepaint("w41c_g14", "row-A", hits);
+            if (hits[0] == 1) DrvOk("G14 a same-identity repaint while held: the release activates once");
+            else DrvBad("G14 a same-identity repaint while held: " + hits[0] + " activations, want 1");
+        }
+
+        /// <summary>G15: the same repaint binding a CHANGED identity (row-B):
+        /// the release activates nothing. Fails when the identity is not
+        /// compared at the release.</summary>
+        private static IEnumerator DriveG15()
+        {
+            var hits = new int[1];
+            yield return DrvPooledRepaint("w41c_g15", "row-B", hits);
+            if (hits[0] == 0) DrvOk("G15 a changed identity while held (row-A -> row-B): no activation");
+            else DrvBad("G15 a changed identity while held: " + hits[0] + " activations, want 0");
+        }
+
+        /// <summary>G16 (SETTINGS-R3 M2, the tile face swap): a tile-shaped
+        /// pair - a "text" and a "face" child filling one bound tile root,
+        /// each with its own raw handler, one shown at a time as in
+        /// PlayerCardsUI - pressed on the text; while held the swap runs in
+        /// ShowTileFace's order (ClickHandler.CarryPress, face shown, text
+        /// hidden); released at the press point. Asserts one activation, by
+        /// the face. Fails when the swap drops the press.</summary>
+        private static IEnumerator DriveG16()
+        {
+            var root = OverlayRoot;
+            if (root == null) { DrvBad("G16 no overlay root"); yield break; }
+            int hitsText = 0, hitsFace = 0;
+            var tile = UIFactory.CreatePanel("w41c_g16", root, C_BTN, new Vector2(160, 60));
+            GameObject text = null, face = null;
+            foreach (var nm in new[] { "text", "face" })
+            {
+                var c = UIFactory.CreatePanel("w41c_g16_" + nm, tile.transform, C_BTN);
+                var crt = c.GetComponent<RectTransform>();
+                crt.anchorMin = Vector2.zero; crt.anchorMax = Vector2.one; crt.offsetMin = Vector2.zero; crt.offsetMax = Vector2.zero;
+                var h = c.AddComponent<ClickHandler>();
+                if (nm == "text") { text = c; h.onClick = () => hitsText++; } else { face = c; h.onClick = () => hitsFace++; }
+            }
+            face.SetActive(false);
+            PoolBinding.Bind(tile, "print-A");
+            yield return 0.2f;
+            var th = text.GetComponent<ClickHandler>();
+            Vector3 p = th.DriveScreenPoint(text.GetComponent<RectTransform>(), 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(tile.transform, p, p, 0.3f,
+                () => { ClickHandler.CarryPress(text, face); face.SetActive(true); text.SetActive(false); }, null);
+            yield return 0.2f;
+            UnityEngine.Object.Destroy(tile);
+            if (hitsFace == 1 && hitsText == 0) DrvOk("G16 the face/text swap while held: the release activates once, on the shown face");
+            else DrvBad("G16 the face/text swap while held: face " + hitsFace + ", text " + hitsText + " activations; want face 1, text 0");
         }
 
         /// <summary>W6: keyboard only (the pointer parked, no click): arrow to
