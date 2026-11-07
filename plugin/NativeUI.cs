@@ -9,7 +9,8 @@ using UnityEngine;
 
 namespace CompetitiveRounds
 {
-    // Frame-based debounce - prevents ClickHandler + standard Button from both firing
+    // Per-key debounce - one activation per gesture for a control with two
+    // click sources (its ClickHandler poller and its uGUI Button).
     internal static class ClickGuard
     {
         // Bug #73: the guard used to be one GLOBAL 0.2s window — clicking any
@@ -19,6 +20,14 @@ namespace CompetitiveRounds
         // dedup the SAME control's Button+ClickHandler double-fire (learning
         // #7), so the window is now per-control. Callers without a key share
         // one legacy bucket (still deduped against themselves only).
+        // Ask item 10 (SETTINGS-R1 H1): both sources of one control now fire
+        // on the RELEASE (ClickHandler is a press-and-release gesture), each
+        // reading that frame's release edge; they are still two calls, and
+        // this window deduplicates them. Its 0.2 s length is kept from the
+        // press-era design, wider than any frame; it no longer has to bridge
+        // a held press. Keys are per control, so two deliberate clicks on
+        // DIFFERENT controls inside 0.2 s both act; two on the SAME control
+        // inside 0.2 s count once.
         private static readonly Dictionary<object, float> _lastByKey = new Dictionary<object, float>();
         private static readonly object _legacyKey = new object();
         public static bool Claim() => Claim(null);
@@ -1262,7 +1271,32 @@ namespace CompetitiveRounds
         public const int AlignTopLeft=257,AlignTopCenter=258,AlignTopRight=260,AlignMidLeft=513,AlignMidCenter=514,AlignMidRight=516;
     }
 
-    // ClickHandler - camera-aware click detection for ROUNDS' ScreenSpaceCamera Canvas
+    // ClickHandler - camera-aware click detection for ROUNDS' ScreenSpaceCamera Canvas.
+    //
+    // The gesture (ask item 10, SETTINGS-R1 H1): a click is a press AND a
+    // release, as uGUI's own Button sees it. On the left-button press the
+    // handler records the press if it is eligible at that point (active, not
+    // modal-blocked, not under a pinned profile card, the point inside its
+    // rect and every ancestor mask, and - with yieldToChildControls - this
+    // handler OWNS the point, OwnsPoint below). Nothing runs on the press. On
+    // the release it invokes onClick once, only if the press was recorded,
+    // the pointer never moved the EventSystem's pixelDragThreshold (10 px
+    // when unreadable) away from the press point while held (a drag, which
+    // uGUI cancels the same way, so a scroll drag that starts on a control
+    // activates nothing), and the handler is still eligible at the release
+    // point. A disable, a new press, or the button found up without a release
+    // edge clears the record.
+    //
+    // Ownership: with yieldToChildControls, the owner of a point is found the
+    // way uGUI dispatches it - the topmost raycast-target graphic under the
+    // point among this handler's descendants, walked up to the nearest
+    // ancestor-or-self carrying a ClickHandler or a Selectable. The handler
+    // acts only when that owner is itself, or when no descendant graphic is
+    // under the point (its own surface).
+    //
+    // Dedup: a control built by UIFactory has two sources, this poller and a
+    // uGUI Button; both now fire in the release frame, and each claims the
+    // control's own ClickGuard key, so one gesture activates one owner once.
     public class ClickHandler : MonoBehaviour
     {
         public System.Action onClick;
@@ -1277,7 +1311,7 @@ namespace CompetitiveRounds
         }
         // When true, ClickHandlers ignore clicks — an IMGUI modal owns the screen.
         // Bug #75: the uGUI click-blocker only stops EventSystem raycasts, but
-        // ClickHandler polls Input.GetMouseButtonDown directly and does its own
+        // ClickHandler polls the mouse button directly and does its own
         // hit test, bypassing the blocker entirely — so shop/artist buttons behind
         // the artist price/stock modal still fired ("clickable through the menu").
         // CompetitiveUI sets this whenever any IMGUI modal is open, the same
@@ -1294,21 +1328,152 @@ namespace CompetitiveRounds
         // ModalBlockInput's single writer.
         public static bool BypassSuspended;
         // Ask item 10: a settings line is one click target that holds its own
-        // controls. With this set, a click landing on an active descendant
-        // control (one with its own ClickHandler, or a uGUI Selectable: a
-        // button or a slider) is left to that control, so the line's handler
-        // never runs beside it.
+        // controls. With this set, the handler acts only on a gesture it OWNS
+        // (OwnsPoint): one whose topmost descendant graphic belongs to no
+        // nearer ClickHandler or Selectable. Off, the handler acts on any
+        // gesture inside its rect, whatever its descendants hold.
         public bool yieldToChildControls;
-        private bool OverChildControl(Vector3 point)
+        private bool pressed, dragged;
+        private float drivenUntil = -1f;   // DriveGesture in flight: real input ignored until then (self-expiring)
+        private Vector3 pressPos;
+
+        /// <summary>The owner rule, as uGUI dispatches a press: among this
+        /// handler's active descendants, the raycast-target graphics under the
+        /// point; the last in depth-first hierarchy order is drawn last, so it
+        /// is the one uGUI hits; from it, the nearest ancestor-or-self holding
+        /// a ClickHandler or a Selectable owns the point. True when that owner
+        /// is this handler's own GameObject, or when no descendant graphic is
+        /// under the point (the handler's own surface).</summary>
+        private bool OwnsPoint(Vector3 point)
         {
             Type sel = UIFactory.tButton != null ? UIFactory.tButton.BaseType : null;   // UnityEngine.UI.Selectable
+            Transform top = null;
             foreach (var t in GetComponentsInChildren<RectTransform>(false))
             {
                 if (t == rt) continue;
-                bool control = t.GetComponent<ClickHandler>() != null || (sel != null && t.GetComponent(sel) != null);
-                if (control && ContainsScreenPoint(t, point)) return true;
+                if (IsRaycastGraphic(t) && ContainsScreenPoint(t, point)) top = t;
             }
-            return false;
+            if (top == null) return true;
+            for (Transform c = top; c != null; c = c.parent)
+            {
+                if (c == transform) return true;
+                if (c.GetComponent<ClickHandler>() != null || (sel != null && c.GetComponent(sel) != null)) return false;
+            }
+            return true;
+        }
+
+        private static Type tGraphic; private static PropertyInfo pGraphicRaycast; private static bool graphicTried;
+        /// <summary>An enabled UnityEngine.UI.Graphic (an Image, a TMP text)
+        /// whose raycastTarget is true: what uGUI's raycaster can hit.</summary>
+        private static bool IsRaycastGraphic(Transform t)
+        {
+            if (!graphicTried)
+            {
+                graphicTried = true;
+                try
+                {
+                    // Image : MaskableGraphic : Graphic, all in the UI assembly.
+                    for (var b = UIFactory.tImage; b != null; b = b.BaseType)
+                        if (b.FullName == "UnityEngine.UI.Graphic") { tGraphic = b; break; }
+                    pGraphicRaycast = tGraphic?.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { tGraphic = null; }
+            }
+            if (tGraphic == null || pGraphicRaycast == null) return false;
+            try
+            {
+                var g = t.GetComponent(tGraphic) as Behaviour;
+                return g != null && g.enabled && (bool)pGraphicRaycast.GetValue(g);
+            }
+            catch { return false; }
+        }
+
+        private static PropertyInfo pEsCurrent, pEsDragThreshold; private static bool esTried;
+        /// <summary>The EventSystem's pixelDragThreshold (read, never written:
+        /// the EventSystem itself is never touched), 10 px when unreadable -
+        /// the distance at which uGUI turns a press into a drag.</summary>
+        internal static float DragThreshold()
+        {
+            if (!esTried)
+            {
+                esTried = true;
+                try
+                {
+                    Type tEs = UIFactory.tButton != null ? UIFactory.tButton.Assembly.GetType("UnityEngine.EventSystems.EventSystem") : null;
+                    if (tEs == null)
+                        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) { tEs = asm.GetType("UnityEngine.EventSystems.EventSystem"); if (tEs != null) break; }
+                    pEsCurrent = tEs?.GetProperty("current", BindingFlags.Public | BindingFlags.Static);
+                    pEsDragThreshold = tEs?.GetProperty("pixelDragThreshold", BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { pEsCurrent = null; pEsDragThreshold = null; }
+            }
+            try
+            {
+                var es = pEsCurrent?.GetValue(null, null);
+                if (es != null && pEsDragThreshold != null) { int px = (int)pEsDragThreshold.GetValue(es, null); if (px > 0) return px; }
+            }
+            catch { }
+            return 10f;
+        }
+
+        /// <summary>Every gate a press and its release must both pass.</summary>
+        private bool Eligible(Vector3 mp)
+        {
+            if (rt == null || onClick == null || !gameObject.activeInHierarchy) return false;
+            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return false;
+            if (!cameraResolved) ResolveCamera();
+            if (ProfileCard.SwallowsClickAt(mp)) return false;/* Sept 6 item a: a PINNED profile card owns the clicks over its own body and nothing else (design v2 A-1); this poll never saw uGUI raycasts (#141) */
+            return ContainsScreenPoint(rt, mp) && IsInsideAncestorMasks(mp) && (!yieldToChildControls || OwnsPoint(mp));
+        }
+
+        /// <summary>The press: record it when eligible; never invoke.</summary>
+        private void GesturePress(Vector3 mp)
+        {
+            pressed = false; dragged = false;
+            if (!Eligible(mp)) return;
+            pressed = true; pressPos = mp;
+        }
+
+        /// <summary>While held: a pointer that has moved the drag threshold
+        /// from the press point makes the gesture a drag, for good.</summary>
+        private void GestureTrack(Vector3 mp)
+        {
+            if (!pressed || dragged) return;
+            float th = DragThreshold();
+            if ((mp - pressPos).sqrMagnitude >= th * th) dragged = true;
+        }
+
+        /// <summary>The release: one invoke, only for a recorded, undragged
+        /// press whose handler is still eligible at the release point.</summary>
+        private void GestureRelease(Vector3 mp)
+        {
+            bool click = pressed && !dragged;
+            pressed = false; dragged = false;
+            if (click && Eligible(mp)) onClick.Invoke();
+        }
+
+        private void OnDisable() { pressed = false; dragged = false; drivenUntil = -1f; }
+
+        /// <summary>The settings drive's seam (NativeUI.SettingsDrive.cs only;
+        /// no key, button or console command reaches it): runs the real press,
+        /// track and release paths at the given screen points, with `hold`
+        /// seconds between the press and the release; `held` runs after the
+        /// hold and before the release, so a witness can read the state the
+        /// press alone left. Real mouse input is ignored by this handler while
+        /// the driven gesture is in flight.</summary>
+        internal IEnumerator DriveGesture(Vector3 pressAt, Vector3 releaseAt, float hold, System.Action held)
+        {
+            float until = Time.unscaledTime + Mathf.Max(0f, hold);
+            drivenUntil = until + 1f;
+            GesturePress(pressAt);
+            while (Time.unscaledTime < until) yield return 0f;
+            try
+            {
+                if (held != null) held();
+                GestureTrack(releaseAt);
+                GestureRelease(releaseAt);
+            }
+            finally { drivenUntil = -1f; }
         }
         private bool ContainsScreenPoint(RectTransform target, Vector3 point)
         {
@@ -1358,13 +1523,17 @@ namespace CompetitiveRounds
         }
         private void Update()
         {
-            if(rt==null||onClick==null||!gameObject.activeInHierarchy)return;
-            if(ModalBlockInput&&(!bypassModalBlock||BypassSuspended))return;
-            if(!Input.GetMouseButtonDown(0))return;
-            if(!cameraResolved)ResolveCamera();
+            if(rt==null||onClick==null||Time.unscaledTime<drivenUntil)return;
+            bool down=Input.GetMouseButtonDown(0),up=Input.GetMouseButtonUp(0);
+            if(!down&&!pressed)return;
             Vector3 mp=Input.mousePosition;
-            if(ProfileCard.SwallowsClickAt(mp))return;/* Sept 6 item a: a PINNED profile card owns the clicks over its own body and nothing else (design v2 A-1); this poll never saw uGUI raycasts (#141) */
-            if(ContainsScreenPoint(rt,mp)&&IsInsideAncestorMasks(mp)&&!(yieldToChildControls&&OverChildControl(mp)))onClick.Invoke();
+            // A press and its release can land in ONE frame (a quick click at
+            // a low frame rate): the press is recorded first, then released.
+            if(down)GesturePress(mp);
+            if(!pressed)return;
+            GestureTrack(mp);
+            if(up)GestureRelease(mp);
+            else if(!Input.GetMouseButton(0)){pressed=false;dragged=false;}   // the release edge was missed (focus loss): nothing fires
         }
     }
 
@@ -8725,7 +8894,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (bdImg != null) UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(bdImg, true);
                 var bdClick = bd.AddComponent<ClickHandler>();
                 bdClick.bypassModalBlock = true;
-                int opened = Time.frameCount;   // not on the frame that opened it: a popup a ClickHandler opens shares its mouse-down (PlayerCardsUI.OnTileClick)
+                int opened = Time.frameCount;   // not on the frame that opened it: a press and release inside one frame (a quick click at a low frame rate) reach a handler created earlier in that frame (PlayerCardsUI.OnTileClick)
                 bdClick.onClick = () => { if (Time.frameCount != opened && ClickGuard.Claim(bd)) HideInfoPopup(); };
 
                 var box = UIFactory.CreatePanel("Box", infoPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.97f));
@@ -24924,7 +25093,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     ApiClient.TournamentForfeit(t.tournament_id, matchId, MatchTracker.LocalSteamId);
                     return;
                 }
-                // <0.35s: a hyper-fast second mousedown — fall through and
+                // <0.35s: a hyper-fast second click — fall through and
                 // RE-ARM (resets the clock; never fires). >4s: expired —
                 // re-arm likewise.
             }
@@ -25341,12 +25510,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // v1.39.1 r2 find 5 closed BY CONSTRUCTION: CreateButton wires
             // NEITHER event source when onClick is null (both the Unity
             // Button.onClick and its ClickHandler registration are gated on
-            // it), so this control gets exactly ONE source — the mousedown
-            // ClickHandler attached below. One physical press therefore
-            // produces exactly one activation: the release-side
-            // Button.onClick that let a single slow press satisfy BOTH
-            // confirm stages across the 0.2s ClickGuard does not exist on
-            // this control. The two-stage arm itself (0.35s minimum, 4s
+            // it), so this control gets exactly ONE source — the ClickHandler
+            // attached below, which acts once per press-and-release gesture
+            // (on the release; a drag or a release outside the button acts
+            // not at all). One gesture therefore produces at most one
+            // activation, so a single slow press can never satisfy BOTH
+            // confirm stages. The two-stage arm itself (0.35s minimum, 4s
             // expiry, key-scoped) lives in OnForfeitClicked.
             tForfeitBtn = UIFactory.CreateButton("TFf", ffRow.transform, "Forfeit", 14f, C_WHITE,
                 new Color(0.55f, 0.20f, 0.18f, 0.95f), null, sizeDelta: new Vector2(210, 24));
@@ -27692,7 +27861,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (!capturedRow.isHeader) return;
                     if (string.IsNullOrEmpty(capturedRow.seriesKey)) return;
                     // Sept 6 item c: a press on the header's own Session button must not
-                    // ALSO toggle the series — two raw-poll handlers see one mouse-down.
+                    // ALSO toggle the series — two raw-poll handlers see one gesture (this row does not yield).
                     if (PointerOverActive(capturedRow.btnSession)) return;
                     bool cur;
                     _teamSeriesExpanded.TryGetValue(capturedRow.seriesKey, out cur);

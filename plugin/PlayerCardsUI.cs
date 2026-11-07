@@ -1049,8 +1049,9 @@ namespace CompetitiveRounds
                 bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
                 var bdClick = bd.AddComponent<ClickHandler>();
                 bdClick.bypassModalBlock = true;
-                // Not on the frame that opened it: the tile's handler and this
-                // one both poll the same mouse-down (OnTileClick).
+                // Not on the frame that opened it: a press and release inside
+                // one frame reach this handler too if the tile's handler made
+                // it earlier in that frame (OnTileClick).
                 bdClick.onClick = () => { if (Time.frameCount != cardPopupFrame && ClickGuard.Claim(bd)) HideCardPopup(); };
                 var img = UIFactory.CreatePanel("Face", cardPopupGO.transform, C_CARD);
                 var irt = img.GetComponent<RectTransform>();
@@ -1102,10 +1103,11 @@ namespace CompetitiveRounds
         }
 
         /// <summary>Click-to-view (2026-09-13). The frame check is the same-frame
-        /// guard: ClickHandler polls the mouse-down, so the backdrop a click
-        /// creates would see the same press in its own Update, and the press
-        /// that closes the popup reaches the tile beneath in the frame the
-        /// modal block lifts.</summary>
+        /// guard for a press and release that land inside ONE frame (a quick
+        /// click at a low frame rate): the backdrop a click creates, or the
+        /// tile beneath a popup that closes in that frame, could otherwise take
+        /// the same gesture in its own Update. A gesture spanning frames cannot
+        /// reach either: ClickHandler records only a press it saw.</summary>
         private static void OnTileClick(Tile t)
         {
             if (t == null || t.print == null || Time.frameCount == cardPopupFrame) return;
