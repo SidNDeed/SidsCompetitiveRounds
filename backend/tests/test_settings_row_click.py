@@ -60,15 +60,34 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
   and G13 (pressed while disabled, enabled while held, released inside:
   no activation) drive it through DriveButtonFrame, which only the
   settings drive reaches;
-* G13 (H2) the press records the nearest PoolBinding and its identity,
-  SameTarget compares them at the release, and every pooled row's fill
-  function (POOLED: 26 row types, 30 fill sites) binds its row's identity.
+* G13 (H2, SETTINGS-R3 M3) the press records the nearest PoolBinding and
+  its identity, SameTarget compares them at the release, and the DERIVED
+  census (its rules are stated at the census code below; it names no plugin
+  method, row type or field) resolves every Button listener registration
+  (G10-census), every click callback site and every pooled read it makes
+  (G13-census), proves a PoolBinding.Bind on every writer path of each
+  pooled read (G13-bind), and equals an independent token count of the
+  callback sites (G13-count);
+* G7-guardkey (R3 M1) no parameterless ClickGuard.Claim call and no such
+  overload: every claim names the control's own GameObject;
+* G15-life (R3 M2) a disable keeps the press; an enable voids it unless
+  the button is held and the disable was in the same frame; CarryPress
+  moves a press to the handler a swap shows (witnesses g13b, g14, g15);
+* G16 (R3 M2) RefreshLiveSeries defers its rebuild while a press is held
+  under it (G16-live); the player-card tile's face/text swap carries the
+  press (G16-tile, witness g16); every loop that hides a whole row list
+  re-shows in the same synchronous body - no yield, async, coroutine start
+  or Invoke between the hide and the first re-show, and that re-show not
+  inside a lambda - or defers under a held press first (G16-sameframe);
+* G17-registry (R3 M4) every settings-drive dispatch arm is an accepted
+  scenario id (SettingsDriveScenarios or SettingsDriveNamed) and back.
 
 Each mutation (#391) is asserted by its EXACT diagnostic set (the set of
 gate codes equals the expected set), and a comment-only control stays green.
 """
 from __future__ import annotations
 
+import bisect
 import io
 import os
 import re
@@ -305,42 +324,15 @@ SIG = {
     "G12": r"private static IEnumerator DriveG12\(\)",
     "G13": r"private static IEnumerator DriveG13\(\)",
     "Seam": r"internal static bool DriveButtonFrame\(bool mouseUp, System\.Func<bool> invokeButton\)",
+    "OnDisable": r"private void OnDisable\(\)",
+    "OnEnable": r"private void OnEnable\(\)",
+    "Carry": r"internal static void CarryPress\(GameObject from, GameObject to\)",
+    "Held": r"internal static bool PressHeldUnder\(Transform root\)",
+    "Live": r"private static void RefreshLiveSeries\(\)",
+    "ShowFace": r"private static void ShowTileFace\(Tile t, Sprite spr\)",
+    "ShowText": r"private static void ShowTileText\(Tile t\)",
+    "FillTile": r"private static void FillTile\(Tile t, ApiClient\.PcPrint p, int dupes\)",
 }
-
-# SETTINGS-R2 H2: every pooled row type's fill (file, method, the binds it
-# must hold, each exactly once in the method's span; masked code, so a
-# literal's contents read as blanks).
-_B = r"PoolBinding\.Bind\("
-POOLED = (
-    ("NativeUI.cs", r"private static void FillRow\(HistoryRow row,ApiClient\.MatchHistoryEntry m,bool indent\)", [_B + r"row\.root,m\.match_id\);"]),
-    ("NativeUI.cs", r"private static void RefreshLeaderboard\(\)", [_B + r"row\.root,e\.steam_id\);"]),
-    ("NativeUI.cs", r"private static void RefreshCardStats\(\)", [_B + r"row\.root,c\.card_name\);"]),
-    ("NativeUI.cs", r"private static void RefreshAchievements\(\)", [_B + r"row\.root,key\);"]),
-    ("NativeUI.cs", r"private static void RenderFfaLobbySection\(\)", [_B + r"row\.root,l\.lobby_id\);"]),
-    ("NativeUI.cs", r"private static void RenderHostLobbySection\(", [_B + r"row\.root,l\.lobby_id\);"]),
-    ("NativeUI.cs", r"private static int FillLobbyMemberRows<T>\(", [_B + r"row\.root,sid\);"]),
-    ("NativeUI.cs", r"private static void BuildFfaRecentRowText\(", [_B + r"row\.root,match\.match_id\);"]),
-    ("NativeUI.cs", r"private static void RenderFfaBettingSection\(\)", [_B + r"ui\.root,lobby\.lobby_id\);",
-                                                                       _B + r"playerUi\.root,lobby\.lobby_id\+[^;]*\+player\.steam_id\);"]),
-    ("NativeUI.cs", r"private static void RefreshArtistTab\(\)", [_B + r"row\.root, it\.sku\);", _B + r"row\.root, b\.steam_id\);"]),
-    ("NativeUI.cs", r"private static void ApplyShopRow\(", [_B + r"r\.root, it\.sku\);"]),
-    ("NativeUI.cs", r"private static void RefreshShopMusicExpansion\(\)", [_B + r"tr\.root, alb\.Sku \+[^;]*\+ i\);"]),
-    ("NativeUI.cs", r"private static void RefreshMusicTab\(\)", [_B + r"h\.root, MusicCatalog\.VANILLA_SKU\);", _B + r"h\.root, alb\.Sku\);"]),
-    ("NativeUI.cs", r"private static void FillMusicTrackRow\(", [_B + r"t\.root, albumSku \+[^;]*\+ trackIdx\);"]),
-    ("NativeUI.cs", r"private static void RefreshTeamTab\(\)", [_B + r"row\.root, g\.game_id\);", _B + r"hdr\.root, [^;]*s\.series_id\);",
-                                                               _B + r"row\.root, [^;]*m\.match_id\);"]),
-    ("NativeUI.cs", r"private static void RenderOvtLiveGames\(\)", [_B + r"row\.root, g\.game_id\);"]),
-    ("NativeUI.cs", r"private static void FillAdminFlagRow\(", [_B + r"row, e\.id\);"]),
-    ("NativeUI.cs", r"private static void FillAdminBanRow\(", [_B + r"row, e\.steam_id\);"]),
-    ("NativeUI.cs", r"private static void FillAdminSeriesRow\(", [_B + r"row, e\.series_id\);"]),
-    ("PlayerCardsUI.cs", r"private static void FillTile\(Tile t, ApiClient\.PcPrint p, int dupes\)", [_B + r"t\.root, p != null \? p\.print_id : null\);"]),
-    ("PlayerCardsUI.cs", r"private static void FillMiniTile\(Tile t, ApiClient\.PcPrint p, bool picked\)", [_B + r"t\.root, p != null \? p\.print_id : null\);"]),
-    ("PlayerCardsUI.cs", r"private static void RefreshOpen\(ApiClient\.PcMe me\)", [_B + r"row\.root, u\.pack_id\);"]),
-    ("PlayerCardsUI.cs", r"private static void FillTradeRow\(", [_B + r"r\.root, t != null \? t\.trade_id : null\);"]),
-    ("TitleLaddersUI.cs", r"internal static int PaintShopEntries\(", [_B + r"e\.root, ln\.line\);"]),
-    ("TitleLaddersUI.cs", r"private static void PaintDrop\(", [_B + r"row\.root, r != null \? r\.sku : null\);"]),
-)
-POOLED_BINDS = 30
 
 CONTROLS = (
     # (file, constructor signature, factory, calls expected, max arguments)
@@ -594,22 +586,1335 @@ def check(texts):
             or "pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;" \
             not in (pb or ""):
         bad("G13-target", "the press does not record the PoolBinding identity, or SameTarget does not compare it")
-    nbinds = 0
-    for fname, sig, binds in POOLED:
-        mb = span(masked.get(fname, ("", ""))[0], sig)
-        for rx in binds:
-            k = len(re.findall(rx, mb or ""))
-            if k != 1:
-                bad("G13-bind", "%s %s: %d binds matching %s, want 1" % (fname, sig, k, rx))
-        nbinds += len(binds)
-    if nbinds != POOLED_BINDS:
-        bad("G13-bind", "the POOLED table names %d binds, want %d" % (nbinds, POOLED_BINDS))
+    # G13 (R2 H2, R3 M3) the derived census: every registration and every
+    # callback site resolved, every pooled read bound on each writer path
+    tree = tree_of(texts)
+    regs, rrej, _rtok = registrations(tree)
+    for code_, msg in rrej:
+        bad(code_, msg)
+    res = pooled(tree, skip_site=CENSUS_SKIP[0])
+    for code_, msg in res["rej"]:
+        bad(code_, msg)
+    if res["sites"] != res["tokens"]:
+        bad("G13-count", "the callback census lists %d sites, the independent token count is %d"
+            % (res["sites"], res["tokens"]))
+
+    # G7-guardkey (R3 M1) no parameterless ClickGuard claim anywhere
+    for name in sorted(masked):
+        mc = masked[name][0]
+        for m in re.finditer(r"\bClickGuard\s*\.\s*Claim\s*\(\s*(?:null\s*)?\)", mc):
+            bad("G7-guardkey", "%s:%d a parameterless ClickGuard.Claim" % (name, mc.count("\n", 0, m.start()) + 1))
+    if re.search(r"\bstatic\s+bool\s+Claim\s*\(\s*\)", nui):
+        bad("G7-guardkey", "ClickGuard declares a parameterless Claim overload")
+
+    # G15-life (R3 M2) the press outlives a disable; an enable voids it
+    # unless the button is held and the disable was in the same frame
+    if norm(inner("OnDisable")) != "disabledFrame = Time.frameCount; drvRelease = false;" \
+            or "bool held = Time.unscaledTime < drivenUntil || Input.GetMouseButton(0); " \
+               "if (!held || disabledFrame != Time.frameCount) ClearPress();" not in norm(inner("OnEnable")) \
+            or "b.drivenUntil = a.drivenUntil; b.disabledFrame = Time.frameCount; a.ClearPress();" \
+               not in norm(inner("Carry")):
+        bad("G15-life", "OnDisable clears the press, OnEnable keeps a press across a release it missed or a "
+                        "later-frame enable, or CarryPress does not move the press")
+
+    # G16 (R3 M2) the renderers
+    lvb = span(nui, SIG["Live"]) or ""
+    dfr = "if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;"
+    hide = "foreach (var g in liveBetRowPool) g.SetActive(false);"
+    if dfr not in lvb or hide not in lvb or lvb.find(dfr) > lvb.find(hide) \
+            or "if (h.isActiveAndEnabled && h.pressed && (Time.unscaledTime < h.drivenUntil || Input.GetMouseButton(0))) " \
+               "return true;" not in norm(inner("Held")):
+        bad("G16-live", "RefreshLiveSeries does not defer its rebuild while a handler under the list holds a press")
+    pcu = masked.get("PlayerCardsUI.cs", ("", ""))[0]
+    sf, stx = norm(span(pcu, SIG["ShowFace"])), norm(span(pcu, SIG["ShowText"]))
+    if "ClickHandler.CarryPress(t.textBlock, t.face); t.face.SetActive(true);" not in sf \
+            or not stx.startswith("ClickHandler.CarryPress(t.face, t.textBlock); if (t.face != null)"):
+        bad("G16-tile", "a tile face/text swap does not carry the press to the shown handler before its SetActive calls")
+    hides, problems = same_frame_problems(tree)
+    for problem in problems:
+        bad("G16-sameframe", problem)
+
+    # G17-registry (R3 M4) every drive dispatch arm is an accepted input and back
+    arms, accepted = drive_registry(masked.get("NativeUI.SettingsDrive.cs", ("", ""))[1])
+    if not arms:
+        bad("G17-registry", "no settings-drive dispatch arm found")
+    for x in sorted(arms ^ accepted):
+        bad("G17-registry", "drive scenario %r is %s" % (x, "dispatched but not accepted" if x in arms
+                                                          else "accepted but not dispatched"))
     return p
 
 
 def codes(problems):
     return sorted(set(c for c, _ in problems))
 
+
+
+# ---------------------------------------------------------------- the derived census (SETTINGS-R3 M3)
+#
+# Nothing below names a row type, a fill or a pooled field: every
+# registration, alias, callback site, pooled read and writer is found in the
+# masked plugin source, and a route the census cannot resolve is REJECTED (a
+# problem code), never skipped. It names the three factories
+# (CreateButton, AddClick, WireButton), ClickHandler.ButtonListener and two
+# teardown idioms (the page rebuild, KillChildren). Operational definitions:
+#
+# * ADDER: `X = <expr>.GetMethod("AddListener"...)`; an ALIAS `Y = X;`
+#   (transitive). Any use of an adder name other than its declaration, a
+#   null test, an alias source or `X.Invoke(` is REJECTED, as is any direct
+#   `.AddListener(` call. Each `X.Invoke(evt, new object[]{ARG})` is a
+#   REGISTRATION resolved as F (ARG is `ClickHandler.ButtonListener(v)` and
+#   the same method installs `.onClick = () => { if (ClickGuard.Claim(v))`),
+#   V (ARG resolves to a method of a file with no ClickHandler: a vanilla
+#   menu clone with one source) or E (a typed UnityAction<T> lookup: a value
+#   event, not a click); anything else is REJECTED.
+# * CALLBACK SITE: the callback argument of every CreateButton, AddClick and
+#   WireButton call and the right side of every `.onClick =` assignment on a
+#   ClickHandler, resolved as a lambda, a method group (captures nothing), a
+#   local delegate (its initializer), or a parameter of a wrapper method
+#   (resolved at each call of the wrapper, three levels); anything else is
+#   REJECTED.
+# * CAPTURED: a local or parameter of the registering method declared before
+#   the site; a local's initializer is traced (`var row = F[e]` makes row an
+#   indexed read of F).
+# * POOLED READ, in the callback body and one level into each plugin method
+#   it calls with a captured argument: IDX `F[e]` with F a static field and
+#   e mentioning a captured name; MEM `v.m` with v captured and m a field of
+#   v's class. A datum is POOLED when some method writes it: for F an
+#   element write, a reassignment or a mutating call (Clear, Add, AddRange,
+#   Insert, Remove, RemoveAt, RemoveAll, Sort, Reverse); a call on F of a
+#   listed read-only method (_READS) is a read; any other method call on F
+#   is REJECTED; for v's class C a write
+#   `x.m =` with x of class C (or of unknown class when m is C's alone) in a
+#   method other than the registering one. Writes inside the callback's own
+#   body do not count (a control changing its own slot keeps its identity).
+#   Not writers: a write that constructs the control's own data (a member
+#   write or append in the registering method, or a member write on an
+#   object created by `new` there or by a factory method returning `new`),
+#   and writes in NativeUI.SettingsDrive.cs (the test seam G9 confines),
+#   listed as drive writers. A member write on a receiver of unknown class
+#   is REJECTED when the field belongs to a pooled read's class (engine
+#   members such as name, enabled, transform are not plugin fields).
+# * COVERED: a writer is covered when it binds the receiver it writes (a
+#   PoolBinding.Bind whose arguments name the receiver: `t.print =` and
+#   `Bind(t.root, ..)`; for an element or collection write of a static
+#   list, any Bind in that writer itself, since its fill binds the row
+#   controls it refills, never one in a caller), when it passes the
+#   receiver to a method that binds the parameter it receives, when it is
+#   a page build (every caller deactivates and destroys pageGO, then resets
+#   pageBuilt, before calling it), or when every caller is covered for what
+#   it passes in the receiver's place (six levels). A member write of null
+#   whose receiver is deactivated before its block closes retires the row
+#   (a hidden control takes no input; G15 voids its press). A pooled read
+#   with an uncovered writer is REJECTED as G13-bind.
+# * C (constructed per paint): a site whose method calls KillChildren(X)
+#   before it and builds under X after, whose callback reads pooled data
+#   only through captured locals (no IDX by name, no read of a view class,
+#   one with a GameObject, Transform or RectTransform field): the control is
+#   never refilled, its captured objects are fixed for its life, and a field
+#   write on one changes that object's state, not which object it acts on.
+# * RE-REGISTRATION: a WireButton call or raw `.onClick =` on a control the
+#   method did not build (a parameter, or a local found on an existing
+#   object), whose callback captures a local or parameter other than the
+#   control, makes the method a writer of that control: it must be covered
+#   for it, else G13-bind. A local's coverage may come from what its
+#   initializer reads (`var b = row.transform.Find(..)` is covered by a
+#   Bind naming row).
+
+_MODS = r"(?:public|private|internal|protected|static|override|virtual|async|unsafe|extern|new|sealed|abstract|readonly|partial)"
+_METHOD = re.compile(r"(?:\b%s\s+)+([\w<>\[\],.?]+(?:\s*<[^;{}()]*>)?)\s+(\w+)\s*(?:<[^;{}()]*>)?\s*\(([^;{}]*?)\)\s*(?:where\s[^{;]*)?\{" % _MODS)
+_EXPR_METHOD = re.compile(r"(?:\b%s\s+)+([\w<>\[\],.?]+(?:\s*<[^;{}()]*>)?)\s+(\w+)\s*(?:<[^;{}()]*>)?\s*\(([^;{}]*?)\)\s*=>" % _MODS)
+_LOCAL_FN = re.compile(r"(?<=[;{}])\s*(?:static\s+)?(void|bool|int|string|float|[A-Z][\w.]*(?:<[^<>;{}()]*>)?)\s+(\w+)\s*\(([^;{}()]*(?:\([^;{}()]*\)[^;{}()]*)*)\)\s*\{")
+_CLASS = re.compile(r"\b(?:class|struct)\s+(\w+)[^{;]*\{")
+_MUTATORS = ("Clear", "Add", "AddRange", "Insert", "Remove", "RemoveAt", "RemoveAll", "Sort", "Reverse")
+_READS = ("Contains", "IndexOf", "ContainsKey", "TryGetValue", "ToArray", "GetRange", "Find", "Exists", "CopyTo",
+          "GetEnumerator", "Equals", "GetHashCode", "ToString")
+_KEYWORDS = set("if for foreach while switch catch using lock return new typeof sizeof nameof default when else do try "
+                "var int string bool float long double object void null true false this base in out ref is as".split())
+
+
+_BRACES = {}
+
+
+def _brace_map(code):
+    """{index of '{': index of its matching '}'} for masked code, one pass."""
+    hit = _BRACES.get(id(code))
+    if hit is not None and hit[0] is code:
+        return hit[1]
+    out, stack = {}, []
+    for m in re.finditer(r"[{}]", code):
+        if m.group() == "{":
+            stack.append(m.start())
+        elif stack:
+            out[stack.pop()] = m.start()
+    if len(_BRACES) > 64:
+        _BRACES.clear()
+    _BRACES[id(code)] = (code, out)
+    return out
+
+
+def _brace_end(code, i):
+    """Index of the '}' matching the '{' at i (masked code)."""
+    return _brace_map(code).get(i, len(code))
+
+
+_NL = {}
+
+
+def _line(code, pos):
+    """1-based line of pos in code, from a cached newline index."""
+    hit = _NL.get(id(code))
+    if hit is None or hit[0] is not code:
+        if len(_NL) > 64:
+            _NL.clear()
+        hit = _NL[id(code)] = (code, [m.start() for m in re.finditer("\n", code)])
+    return bisect.bisect_left(hit[1], pos) + 1
+
+
+_INDEX = {}
+_FILE_IDX = {}
+_FLD = re.compile(r"[{};]")
+
+
+class Tree(object):
+    """Per-text index of a plugin tree: methods, classes, fields."""
+
+    def __init__(self, texts):
+        self.texts = texts
+        self.code = {n: mask(s)[0] for n, s in texts.items()}
+        self.lits = {n: mask(s)[1] for n, s in texts.items()}
+        self.methods = []        # (file, name, ret, params, a, b): body is code[a:b]
+        self.classes = {}        # class name -> {field: type}
+        self.static_fields = {}  # name -> type
+        for n, code in sorted(self.code.items()):
+            key = (n, code)
+            hit = _FILE_IDX.get(key)
+            if hit is None:
+                hit = _FILE_IDX[key] = self._index_file(n, code)
+            methods, classes, statics = hit
+            self.methods.extend(methods)
+            for cname, flds in classes:
+                self.classes.setdefault(cname, {}).update(flds)
+            self.static_fields.update(statics)
+        self.by_name = {}
+        for t in self.methods:
+            self.by_name.setdefault(t[1], []).append(t)
+        self.ranges = {}
+        for t in self.methods:
+            self.ranges.setdefault(t[0], []).append(t)
+        for v in self.ranges.values():
+            v.sort(key=lambda t: t[4])
+        self.starts = {n: [t[4] for t in v] for n, v in self.ranges.items()}
+        self.owners = {}
+        for k, fs in self.classes.items():
+            for f in fs:
+                self.owners.setdefault(f, []).append(k)
+        self._callers = {}
+
+    def _index_file(self, n, code):
+        """(methods, [(class, fields)], static fields) of one masked file;
+        memoised on its text, so a mutant re-indexes only the file it edits."""
+        methods, classes, statics = [], [], {}
+        for m in _EXPR_METHOD.finditer(code):
+            name = m.group(2)
+            if name in _KEYWORDS:
+                continue
+            a, depth, j = m.end(), 0, m.end()
+            while j < len(code):
+                c = code[j]
+                if c in "([{":
+                    depth += 1
+                elif c in ")]}":
+                    depth -= 1
+                elif c == ";" and depth <= 0:
+                    break
+                j += 1
+            methods.append((n, name, m.group(1), m.group(3), a, j, m.start()))
+        for m in _LOCAL_FN.finditer(code):
+            name = m.group(2)
+            if name in _KEYWORDS or m.group(1) in _KEYWORDS - {"void", "bool", "int", "string", "float"}:
+                continue
+            a = m.end()
+            b = _brace_end(code, a - 1)
+            methods.append((n, name, m.group(1), m.group(3), a, b, m.start()))
+        for m in _METHOD.finditer(code):
+            name = m.group(2)
+            if name in _KEYWORDS:
+                continue
+            a = m.end()
+            b = _brace_end(code, a - 1)
+            methods.append((n, name, m.group(1), m.group(3), a, b, m.start()))
+        for m in _CLASS.finditer(code):
+            a = m.end()
+            b = _brace_end(code, a - 1)
+            classes.append((m.group(1), self._fields(code, a, b, m.group(1), statics)))
+        if len(_FILE_IDX) > 400:
+            _FILE_IDX.clear()
+        return methods, classes, statics
+
+    def _fields(self, code, a, b, cname, statics):
+        out, depth, start = {}, 0, a
+        for m in _FLD.finditer(code, a, b):
+            j, c = m.start(), m.group()
+            if c == "{":
+                if depth == 0:
+                    if start is not None:
+                        head = code[start:j].strip()
+                        if head and "(" not in head and "=" not in head and not re.search(r"\b(?:class|struct|interface|enum|namespace)\b", head):
+                            self._decl(head, out, statics)
+                    start = None
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    start = j + 1
+            elif depth == 0:
+                if start is not None:
+                    self._decl(code[start:j], out, statics)
+                start = j + 1
+        return out
+
+    def _decl(self, stmt, out, statics):
+        s = stmt.strip()
+        if not s or "(" in s.split("=")[0] or re.search(r"\b(?:using|return|namespace|delegate|event)\b", s.split("=")[0]):
+            return
+        head = s.split("=")[0].strip()
+        head = re.sub(r"^\[[^\]]*\]\s*", "", head)
+        static = re.search(r"\bstatic\b|\bconst\b", head) is not None
+        head = re.sub(r"\b%s\s+" % _MODS, "", head)
+        head = re.sub(r"\bconst\s+", "", head)
+        m = re.match(r"^(.+?)\s+(\w+(?:\s*,\s*\w+)*)$", head)
+        if not m:
+            return
+        typ = re.sub(r"\s+", "", m.group(1))
+        for nm in re.split(r"\s*,\s*", m.group(2)):
+            out[nm] = typ
+            if static:
+                statics[nm] = typ
+
+    def enclosing(self, fname, pos):
+        """The innermost method whose body holds pos (None at class level)."""
+        v = self.ranges.get(fname, ())
+        i = bisect.bisect_right(self.starts.get(fname, ()), pos) - 1
+        while i >= 0:
+            t = v[i]
+            if t[4] <= pos < t[5]:
+                return t
+            i -= 1
+        return None
+
+    def callers(self, name):
+        """[(file, enclosing method, offset, '')] for each call of name(...)
+        (a plain or member-qualified call), declarations excluded."""
+        hit = self._callers.get(name)
+        if hit is not None:
+            return hit
+        out = []
+        rx = re.compile(r"%s\s*\(" % re.escape(name))
+        decl = [(t[0], t[6], t[4]) for t in self.by_name.get(name, ())]
+        for n, code in sorted(self.code.items()):
+            for m in rx.finditer(code):
+                if m.start() > 0 and (code[m.start() - 1].isalnum() or code[m.start() - 1] == "_"):
+                    continue
+                if any(f == n and h <= m.start() < a for f, h, a in decl):
+                    continue
+                if re.search(r"\bnew\s+$", code[max(0, m.start() - 8):m.start()]):
+                    continue
+                out.append((n, self.enclosing(n, m.start()), m.start(), ""))
+        self._callers[name] = out
+        return out
+
+
+def tree_of(texts):
+    key = tuple(sorted((n, id(s), len(s)) for n, s in texts.items()))
+    t = _INDEX.get(key)
+    if t is None:
+        if len(_INDEX) > 8:
+            _INDEX.clear()
+        t = _INDEX[key] = Tree(texts)
+    return t
+
+
+def _elem(typ):
+    m = re.match(r"^(?:List|IList|HashSet|Queue|Stack|IEnumerable|IReadOnlyList)<(\w+)>$", typ or "")
+    if m:
+        return m.group(1)
+    m = re.match(r"^(\w+)\[\]$", typ or "")
+    if m:
+        return m.group(1)
+    m = re.match(r"^Dictionary<[^,]+,(\w+)>$", typ or "")
+    return m.group(1) if m else None
+
+
+def _params(ptext):
+    out = []
+    for p in args_of(ptext) if ptext.strip() else []:
+        p = re.sub(r"=.*$", "", p).strip()
+        p = re.sub(r"^(?:this|ref|out|in|params)\s+", "", p)
+        m = re.match(r"^(.+?)\s+(\w+)$", p)
+        if m:
+            out.append((re.sub(r"\s+", "", m.group(1)), m.group(2)))
+    return out
+
+
+_LOCAL = re.compile(r"(?:\b(var|[A-Z][\w.]*(?:<[^<>;=()]*(?:<[^<>;=()]*>)?[^<>;=()]*>)?(?:\[\])?|int|string|bool|float|long|double|object)\s+(\w+)\s*(=(?!=)|;|\bin\b))")
+
+
+_DECLS = {}
+
+
+def _decls(tree, encl):
+    """[(offset, name, type or None, initializer or None)] for every local
+    declared in the method body, computed once per method."""
+    fname, _, _, ptext, a, b = encl[:6]
+    code = tree.code[fname]
+    key = (id(code), a)
+    hit = _DECLS.get(key)
+    if hit is not None and hit[0] is code:
+        return hit[1]
+    out = []
+
+    def _init_end(j):
+        depth = 0
+        while j < b:
+            c = code[j]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif c in ",;" and depth == 0:
+                break
+            j += 1
+        return j
+
+    for m in _LOCAL.finditer(code, a, b):
+        typ, nm, how = m.group(1), m.group(2), m.group(3)
+        if nm in _KEYWORDS or typ in ("return", "new", "else"):
+            continue
+        init = None
+        t_ = None if typ == "var" else re.sub(r"\s+", "", typ)
+        if how.startswith("="):
+            j = _init_end(m.end())
+            init = code[m.end():j].strip()
+            out.append((m.start(), nm, t_, init))
+            while j < b and code[j] == "," and t_ is not None:
+                nx = re.compile(r"\s*(\w+)\s*=(?![=>])").match(code, j + 1)
+                if not nx:
+                    break
+                k = _init_end(nx.end())
+                out.append((nx.start(1), nx.group(1), t_, code[nx.end():k].strip()))
+                j = k
+            continue
+        elif how == "in":
+            j = code.find(")", m.end())
+            init = "foreach:" + code[m.end():j].strip()
+        out.append((m.start(), nm, t_, init))
+    if len(_DECLS) > 20000:
+        _DECLS.clear()
+    _DECLS[key] = (code, out)
+    return out
+
+
+def _locals(tree, encl, upto):
+    """{name: (type or None, initializer or None)} for the method's
+    parameters and the locals declared before `upto` (the latest wins)."""
+    out = {}
+    for typ, nm in _params(encl[3]):
+        out[nm] = (typ, None)
+    for pos, nm, typ, init in _decls(tree, encl):
+        if pos >= upto:
+            break
+        out[nm] = (typ, init)
+    return out
+
+
+def _ret_type(tree, init):
+    """The declared return type of the last call in an initializer like
+    `Name(...)` or `x.y.Name(...)`, when the plugin declares Name."""
+    m = re.match(r"^(?:[\w.]+\.)?(\w+)\s*(?:<[^<>()]*>)?\s*\(", init)
+    if m and tree.by_name.get(m.group(1)):
+        return re.sub(r"\s+", "", tree.by_name[m.group(1)][0][2])
+    return None
+
+
+def _type_of(tree, name, locs, depth=0):
+    """The declared or inferred type of a local, parameter or static field
+    (a collection keeps its collection type)."""
+    if depth > 4:
+        return None
+    if name not in locs:
+        return tree.static_fields.get(name)
+    typ, init = locs[name]
+    if typ:
+        return typ
+    if not init:
+        return None
+    if init.startswith("foreach:"):
+        coll = init[8:].strip()
+        return _elem(_type_of_expr(tree, coll, locs, depth + 1) or "")
+    t = _type_of_expr(tree, init, locs, depth + 1, calls_ok=False)
+    if t:
+        return t
+    m = re.match(r"^new\s+([\w.]+(?:<[^<>()]*>)?(?:\[\])?)\s*[({\[]", init)
+    if m:
+        return m.group(1).split(".")[-1]
+    m = re.match(r"^(\w+)\s*\[[^\[\]]*\]$", init)
+    if m:
+        return _elem(_type_of(tree, m.group(1), locs, depth + 1) or "")
+    m = re.match(r"^\(\s*([A-Z][\w.]*)\s*\)\s*\w", init) or re.match(r"^[\w.]+\s+as\s+([A-Z]\w*)$", init)
+    if m:
+        return m.group(1).split(".")[-1]
+    r = _ret_type(tree, init)
+    if r:
+        return r
+    m = re.match(r"^(\w+)$", init)
+    if m:
+        return _type_of(tree, m.group(1), locs, depth + 1)
+    return None
+
+
+def _type_of_expr(tree, expr, locs, depth=0, calls_ok=True):
+    """The type of a simple expression: a name, `a.b`, `a.b[i]`, `a[i]`,
+    `Class.Member` (a static field or property)."""
+    if depth > 5:
+        return None
+    expr = expr.strip()
+    m = re.match(r"^(\w+)$", expr)
+    if m:
+        return _type_of(tree, m.group(1), locs, depth + 1)
+    m = re.match(r"^(.+?)\s*\[[^\[\]]*\]$", expr)
+    if m:
+        return _elem(_type_of_expr(tree, m.group(1), locs, depth + 1) or "")
+    m = re.match(r"^(\w+(?:\.\w+)*)\.(\w+)$", expr)
+    if m:
+        head, fld = m.group(1), m.group(2)
+        owner = None
+        if "." not in head and (head in locs or head in tree.static_fields):
+            owner = _type_of(tree, head, locs, depth + 1)
+        elif head.split(".")[-1] in tree.classes:
+            owner = head.split(".")[-1]
+        else:
+            owner = _type_of_expr(tree, head, locs, depth + 1)
+        if owner:
+            return tree.classes.get(owner.split(".")[-1], {}).get(fld)
+    return None
+
+
+def _class_of(tree, name, locs, depth=0):
+    """The class of an object-valued local: its type, generics stripped
+    for nothing (a List stays a List, so its members are no plugin fields)."""
+    if not name:
+        return None
+    t = _type_of(tree, name, locs, depth)
+    if t is None:
+        return None
+    return t.split(".")[-1]
+
+
+def _stmt_lhs(code, pos):
+    s = max(code.rfind(";", 0, pos), code.rfind("{", 0, pos), code.rfind("}", 0, pos), code.rfind(")", 0, pos)) + 1
+    return code[s:pos]
+
+
+def registrations(tree):
+    """(regs, rejected, token_counts): regs = [(file, line, class, detail)]."""
+    regs, rej = [], []
+    adders = {}   # name -> (file or None for a field, method tuple or None, typed)
+    for n in sorted(tree.code):
+        code, lits = tree.code[n], tree.lits[n]
+        for m in re.finditer(r'"AddListener"', lits):
+            s = max(code.rfind(";", 0, m.start()), code.rfind("{", 0, m.start()), code.rfind("}", 0, m.start())) + 1
+            e = code.find(";", m.end())
+            stmt = lits[s:e]
+            mm = re.search(r"(\w+)\s*=(?![=>])\s*[\w.?()\s]*?GetMethod\(\s*\"AddListener\"", stmt)
+            line = _line(code, m.start())
+            if not mm:
+                rej.append(("G10-census", "%s:%d an AddListener lookup the census cannot resolve" % (n, line)))
+                continue
+            typed = "UnityAction<" in stmt
+            encl = tree.enclosing(n, m.start())
+            local = re.search(r"\bvar\s+%s\b" % mm.group(1), stmt) is not None
+            adders[(mm.group(1), n if local else None, encl[6] if (local and encl) else None)] = (n if local else None, encl if local else None, typed, n, line)
+        for m in re.finditer(r"\.\s*AddListener\s*\(", code):
+            rej.append(("G10-census", "%s:%d a direct AddListener call" % (n, _line(code, m.start()))))
+    # aliases, transitively
+    changed = True
+    while changed:
+        changed = False
+        for key in list(adders):
+            name, fn, _ = key
+            encl = adders[key][1]
+            for n in ([fn] if fn else sorted(tree.code)):
+                code = tree.code[n]
+                lo, hi = (encl[4], encl[5]) if encl else (0, len(code))
+                for m in re.finditer(r"(?:\bvar\s+)?(\w+)\s*=(?![=>])\s*%s\s*;" % re.escape(name), code[lo:hi]):
+                    e2 = tree.enclosing(n, lo + m.start())
+                    k2 = (m.group(1), n, e2[6] if e2 else None)
+                    if k2 not in adders:
+                        adders[k2] = (n, e2, adders[key][2], n, _line(code, lo + m.start()))
+                        changed = True
+    invokes = 0
+    for (name, _f, _h), (fn, encl, typed, dfile, dline) in sorted(adders.items(), key=lambda kv: (kv[0][0], kv[0][1] or '', kv[0][2] or 0)):
+        files = [fn] if fn else sorted(tree.code)
+        for n in files:
+            code = tree.code[n]
+            lo, hi = (encl[4], encl[5]) if encl else (0, len(code))
+            for m in re.finditer(r"(?<![\w.])%s\b" % re.escape(name), code[lo:hi]):
+                p = lo + m.start()
+                after = code[p + len(name):p + len(name) + 40]
+                before = code[max(0, p - 40):p]
+                line = _line(code, p)
+                if re.match(r"\s*=(?![=>])", after) or re.match(r"\s*[!=]=\s*null", after) \
+                        or re.search(r"null\s*[!=]=\s*$", before) or re.search(r"\bMethodInfo\s+(?:\w+\s*,\s*)*$", before) \
+                        or re.match(r"\s*;", after) and re.search(r"=\s*$", before) \
+                        or re.search(r"\bMethodInfo\s+\w+\s*,\s*$", before):
+                    continue
+                if re.match(r"\s*\??\s*\.\s*Invoke\s*\(", after):
+                    invokes += 1
+                    a = calls(code[p:], name + "?.Invoke" if re.match(r"\s*\?", after) else name + ".Invoke")
+                    if not a:
+                        a = calls(code[p:].replace("?.Invoke", ".Invoke", 1), name + ".Invoke")
+                    parts = args_of(a[0]) if a else []
+                    arr = parts[1] if len(parts) == 2 else ""
+                    am = re.match(r"^new\s+object\s*\[\s*\]\s*\{\s*(.*?)\s*\}$", arr)
+                    arg = am.group(1) if am else None
+                    if typed:
+                        regs.append((n, line, "E", name))
+                        continue
+                    if arg is None:
+                        rej.append(("G10-census", "%s:%d %s.Invoke with an argument the census cannot read" % (n, line, name)))
+                        continue
+                    fm = re.match(r"^ClickHandler\.ButtonListener\(\s*(\w+)\s*\)$", arg)
+                    reg_encl = tree.enclosing(n, p)
+                    body = code[reg_encl[4]:reg_encl[5]] if reg_encl else ""
+                    if fm:
+                        v = fm.group(1)
+                        if re.search(r"\.onClick\s*=\s*\(\s*\)\s*=>\s*\{\s*if\s*\(\s*ClickGuard\.Claim\(\s*%s\s*\)\s*\)" % v, body):
+                            regs.append((n, line, "F", v))
+                        else:
+                            rej.append(("G10-census", "%s:%d ButtonListener(%s) without the guarded handler" % (n, line, v)))
+                        continue
+                    target = _delegate_target(tree, n, reg_encl, arg)
+                    if target and not re.search(r"\bClickHandler\b", code) and \
+                            any(t[0] == n for t in tree.by_name.get(target, ())):
+                        regs.append((n, line, "V", target))
+                    else:
+                        rej.append(("G10-census", "%s:%d %s.Invoke registers %s, neither the gesture listener nor a "
+                                                  "single-source method" % (n, line, name, norm(arg)[:60])))
+                    continue
+                rej.append(("G10-census", "%s:%d adder %s used outside a lookup, alias, null test or Invoke" % (n, line, name)))
+    tokens = sum(len(re.findall(r'"AddListener"', tree.lits[n])) for n in tree.code)
+    return regs, rej, {"lookups": tokens, "adders": len(adders), "invokes": invokes}
+
+
+def _delegate_target(tree, n, encl, arg, depth=0):
+    if depth > 3:
+        return None
+    m = re.match(r"^\(\s*UnityEngine\.Events\.UnityAction\s*\)\s*(\w+)$", arg) \
+        or re.match(r"^new\s+UnityEngine\.Events\.UnityAction\s*\(\s*(\w+)\s*\)$", arg)
+    if m:
+        return m.group(1)
+    m = re.match(r"^(\w+)$", arg)
+    if not m:
+        return None
+    name = m.group(1)
+    if any(t[0] == n for t in tree.by_name.get(name, ())):
+        return name
+    code = tree.code[n]
+    lo = encl[4] if encl else 0
+    dm = None
+    for dm in re.finditer(r"\b%s\s*=(?![=>])\s*([^;]+);" % re.escape(name), code):
+        pass
+    if dm is None:
+        return None
+    return _delegate_target(tree, n, encl, dm.group(1).strip(), depth + 1)
+
+
+_FACTORIES = (("CreateButton", 6), ("AddClick", 1), ("WireButton", 1))
+_BIND = re.compile(r"\bPoolBinding\s*\.\s*Bind\s*\(")
+_LAMBDA = re.compile(r"^\s*(?:\(\s*\)|\w+|\([^()]*\))\s*=>")
+
+
+def _arg_spans(code, open_paren):
+    """[(a, b)] spans of the top-level arguments of the call whose '(' is at open_paren."""
+    out, depth, start = [], 0, open_paren + 1
+    j = open_paren
+    while j < len(code):
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                out.append((start, j))
+                return out
+        elif c == "," and depth == 1:
+            out.append((start, j))
+            start = j + 1
+        j += 1
+    return out
+
+
+def _strip_span(code, a, b):
+    while a < b and code[a].isspace():
+        a += 1
+    while b > a and code[b - 1].isspace():
+        b -= 1
+    return a, b
+
+
+def callback_sites(tree):
+    """[(file, offset, enclosing method, (a, b) span of the callback expression, origin)]."""
+    out = []
+    names = [f for f, _ in _FACTORIES]
+    for fac, idx in _FACTORIES:
+        decl = [(t[0], t[6], t[4]) for t in tree.by_name.get(fac, ())]
+        rx = re.compile(r"%s\s*\(" % fac)
+        for n, code in sorted(tree.code.items()):
+            for m in rx.finditer(code):
+                if m.start() > 0 and (code[m.start() - 1].isalnum() or code[m.start() - 1] == "_"):
+                    continue
+                if any(f == n and h <= m.start() < a for f, h, a in decl):
+                    continue
+                spans = _arg_spans(code, m.end() - 1)
+                pick = None
+                for (a, b) in spans:
+                    nm = re.match(r"\s*onClick\s*:", code[a:b])
+                    if nm:
+                        pick = (a + nm.end(), b)
+                        break
+                if pick is None and len(spans) > idx and not re.match(r"\s*\w+\s*:", code[spans[idx][0]:spans[idx][1]]):
+                    pick = spans[idx]
+                encl = tree.enclosing(n, m.start())
+                out.append((n, m.start(), encl, _strip_span(code, *pick) if pick else None, fac))
+    for n, code in sorted(tree.code.items()):
+        for m in re.finditer(r"(?<![\w.])\w+\s*\.\s*onClick\s*=(?![=>])", code):
+            encl = tree.enclosing(n, m.start())
+            if encl is not None and encl[1] in names:
+                continue
+            a, depth, j = m.end(), 0, m.end()
+            while j < len(code):
+                c = code[j]
+                if c in "([{":
+                    depth += 1
+                elif c in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif c == ";" and depth == 0:
+                    break
+                j += 1
+            out.append((n, m.start(), encl, _strip_span(code, a, j), "onClick="))
+    return out
+
+
+def site_token_count(tree):
+    """The independent count the census must equal: factory call tokens plus
+    raw `.onClick =` tokens outside the factories, less the declarations."""
+    k = 0
+    names = [f for f, _ in _FACTORIES]
+    for n, code in tree.code.items():
+        for fac in names:
+            k += sum(1 for m in re.finditer(r"%s\s*\(" % fac, code)
+                     if not (m.start() > 0 and (code[m.start() - 1].isalnum() or code[m.start() - 1] == "_")))
+        for m in re.finditer(r"(?<![\w.])\w+\s*\.\s*onClick\s*=(?![=>])", code):
+            e = tree.enclosing(n, m.start())
+            k += 0 if (e is not None and e[1] in names) else 1
+    return k - sum(len(tree.by_name.get(f, ())) for f in names)
+
+
+def _top_ternary(expr):
+    """(a, b, c): the then-branch span (a, b) and the else-branch start c of
+    a top-level `cond ? x : y`, or None."""
+    depth, qpos = 0, -1
+    for i, ch in enumerate(expr):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and ch == "?" and qpos < 0 and expr[i + 1:i + 2] not in ("?", ".", "["):
+            qpos = i
+        elif depth == 0 and ch == ":" and qpos >= 0:
+            return (qpos + 1, i, i + 1)
+    return None
+
+
+def _resolve(tree, n, encl, span, depth, out, rej, origin):
+    """Append (file, encl, body span or None, kind, origin) for the callback expression at span."""
+    code = tree.code[n]
+    a, b = span
+    expr = code[a:b]
+    line = _line(code, a)
+    if depth > 3:
+        rej.append(("G13-census", "%s:%d a wrapper chain deeper than three levels" % (n, line)))
+        return
+    if expr == "null":
+        return
+    cm = re.match(r"^\(\s*(?:UnityEngine\.Events\.UnityAction|System\.Action|Action)\s*\)\s*\(", expr)
+    if cm and expr.endswith(")"):
+        _resolve(tree, n, encl, (a + cm.end(), b - 1), depth, out, rej, origin)
+        return
+    q = _top_ternary(expr)
+    if q:
+        _resolve(tree, n, encl, _strip_span(code, a + q[0], a + q[1]), depth, out, rej, origin)
+        _resolve(tree, n, encl, _strip_span(code, a + q[2], b), depth, out, rej, origin)
+        return
+    lm = _LAMBDA.match(expr)
+    if lm:
+        out.append((n, encl, (a + lm.end(), b), "L", origin))
+        return
+    im = re.match(r"^(\w+)$", expr)
+    if im and encl is not None:
+        name = im.group(1)
+        pnames = [p for _, p in _params(encl[3])]
+        if name in pnames:
+            k = pnames.index(name)
+            for (cn, cencl, cp, _) in tree.callers(encl[1]):
+                ccode = tree.code[cn]
+                spans = _arg_spans(ccode, ccode.find("(", cp))
+                pick = None
+                for (x, y) in spans:
+                    nm = re.match(r"\s*%s\s*:" % name, ccode[x:y])
+                    if nm:
+                        pick = (x + nm.end(), y)
+                if pick is None and len(spans) > k and not re.match(r"\s*\w+\s*:", ccode[spans[k][0]:spans[k][1]]):
+                    pick = spans[k]
+                if pick is None:
+                    continue    # an optional callback left out: no registration at that call
+                _resolve(tree, cn, cencl, _strip_span(ccode, *pick), depth + 1, out, rej, origin)
+            return
+        locs = _locals(tree, encl, a)
+        if name in locs and locs[name][1] and not locs[name][1].startswith("foreach:"):
+            init = locs[name][1]
+            ia = code.rfind(init, encl[4], a)
+            if ia >= 0:
+                _resolve(tree, n, encl, (ia, ia + len(init)), depth + 1, out, rej, origin)
+                return
+        if tree.by_name.get(name) and name not in locs:
+            out.append((n, encl, None, "M", origin))
+            return
+    rej.append(("G13-census", "%s:%d a callback the census cannot resolve: %s" % (n, line, norm(expr)[:70])))
+
+
+def _idx_source(tree, name, locs, depth=0):
+    """F when the captured local's initializer is, transitively, an indexed read F[...] of a static field."""
+    if depth > 4 or name not in locs:
+        return None
+    init = locs[name][1] or ""
+    m = re.match(r"^(\w+)\s*\[", init)
+    if m and m.group(1) in tree.static_fields and m.group(1) not in locs:
+        return m.group(1)
+    m = re.match(r"^(\w+)$", init)
+    if m:
+        return _idx_source(tree, m.group(1), locs, depth + 1)
+    return None
+
+
+def _reads(tree, body, cap, locs, rej, where):
+    """({F}, {(C, m)}): the pooled-read candidates in body for the captured names cap."""
+    idx, mem = set(), set()
+    capn = set(cap)
+    for m in re.finditer(r"(?<![\w.])(\w+)\s*\[([^\[\]]*)\]", body):
+        f, e = m.group(1), m.group(2)
+        if f in tree.static_fields and f not in locs and (set(re.findall(r"\w+", e)) & capn):
+            idx.add(f)
+    for v in sorted(capn):
+        src = _idx_source(tree, v, locs)
+        if src:
+            idx.add(src)
+        c = _class_of(tree, v, locs)
+        for m in re.finditer(r"(?<![\w.])%s\s*\.\s*(\w+)\b(?!\s*\()" % re.escape(v), body):
+            fld = m.group(1)
+            owners = list(tree.owners.get(fld, ()))
+            if c and fld in tree.classes.get(c, {}):
+                mem.add((c, fld))
+            elif c is None and len(owners) == 1:
+                mem.add((owners[0], fld))
+            elif c is None and len(owners) > 1:
+                rej.append(("G13-census", "%s: %s.%s, a receiver of unknown class whose field %d classes declare"
+                            % (where, v, fld, len(owners))))
+    return idx, mem
+
+
+def _expand(tree, body, cap, locs, rej, where):
+    """The callback body's reads plus one level into each plugin method it
+    calls with a captured argument (the callee's parameter stands for it)."""
+    idx, mem = _reads(tree, body, cap, locs, rej, where)
+    capn = set(cap)
+    for m in re.finditer(r"(?<![\w.])(\w+)\s*\(", body):
+        name = m.group(1)
+        if name in _KEYWORDS or not tree.by_name.get(name):
+            continue
+        spans = _arg_spans(body, m.end() - 1)
+        argv = [body[x:y].strip() for x, y in spans]
+        if not any(set(re.findall(r"\w+", av)) & capn for av in argv):
+            continue
+        for t in tree.by_name[name]:
+            ps = _params(t[3])
+            if len(ps) < len([x for x in argv if x]):
+                continue
+            cbody = tree.code[t[0]][t[4]:t[5]]
+            ccap = {}
+            for k, av in enumerate(argv):
+                if k >= len(ps) or not (set(re.findall(r"\w+", av)) & capn):
+                    continue
+                ptype, pname = ps[k]
+                src = av if av in locs else None
+                cls = _class_of(tree, src, locs) if src else None
+                ccap[pname] = (cls or ptype, None)
+                if src and _idx_source(tree, src, locs):
+                    idx.add(_idx_source(tree, src, locs))
+            if not ccap:
+                continue
+            cl2 = _locals(tree, t, t[5])
+            cl2.update(ccap)
+            i2, m2 = _reads(tree, cbody, ccap, cl2, rej, where + " via " + name)
+            idx |= i2
+            mem |= m2
+    return idx, mem
+
+
+_ENGINE = ("name", "enabled", "tag", "layer", "hideFlags", "isActiveAndEnabled", "transform", "gameObject")
+
+
+def _writers(tree, bodies, idx, mem, rej):
+    """{datum: [(file, writer method, line, kind, receiver text, offset)]}
+    for the pooled data read; kind is elem, assign, grow (Add/AddRange),
+    mutate (the other mutators) or member. Memoised per datum on the tree."""
+    cache = tree.__dict__.setdefault("_wcache", {})
+    out = {}
+    for f in sorted(idx):
+        key = ("F", f)
+        if key not in cache:
+            ws = []
+            rx = re.compile(r"%s\s*(?:(\[[^\[\]]*\])\s*(?:=(?![=>])|\+=|-=)|=(?![=>])|\.\s*(\w+)\s*\()" % re.escape(f))
+            for n, code in sorted(tree.code.items()):
+                for m in rx.finditer(code):
+                    if m.start() > 0 and (code[m.start() - 1].isalnum() or code[m.start() - 1] in "_."):
+                        continue
+                    w = tree.enclosing(n, m.start())
+                    line = _line(code, m.start())
+                    meth = m.group(2)
+                    if meth is not None and meth in _READS:
+                        continue
+                    if meth is not None and meth not in _MUTATORS:
+                        rej.append(("G13-census", "%s:%d %s.%s(), a call on pooled data the census cannot classify"
+                                    % (n, line, f, meth)))
+                        continue
+                    if w is None or any(n == bn and ba <= m.start() < bb for bn, ba, bb in bodies):
+                        continue
+                    if f in _locals(tree, w, m.start() + 1):
+                        continue
+                    kind = "elem" if m.group(1) else ("assign" if meth is None else
+                                                      ("grow" if meth in ("Add", "AddRange") else "mutate"))
+                    ws.append((n, w, line, kind, f + (m.group(1) or ""), m.start()))
+            cache[key] = ws
+        out[key] = cache[key]
+    for (c, fld) in sorted(mem):
+        key = ("M", c, fld)
+        if key not in cache:
+            ws = []
+            owners = list(tree.owners.get(fld, ()))
+            rx = re.compile(r"%s\s*(?:=(?![=>])|\+=|-=|\+\+|--)" % re.escape(fld))
+            for n, code in sorted(tree.code.items()):
+                for m in rx.finditer(code):
+                    d = m.start()
+                    if d > 0 and (code[d - 1].isalnum() or code[d - 1] == "_"):
+                        continue
+                    while d > 0 and code[d - 1].isspace():
+                        d -= 1
+                    if d == 0 or code[d - 1] != ".":
+                        continue
+                    k = d - 1
+                    while k > 0 and code[k - 1].isspace():
+                        k -= 1
+                    rm = re.search(r"(?<![\w.])(\w+)$", code[max(0, k - 80):k])
+                    im = re.search(r"(?<![\w.])(\w+\s*\[[^\[\]]*\])$", code[max(0, k - 120):k])
+                    if not rm and not im:
+                        continue
+                    w = tree.enclosing(n, m.start())
+                    if w is None or any(n == bn and ba <= m.start() < bb for bn, ba, bb in bodies):
+                        continue
+                    line = _line(code, m.start())
+                    recv = rm.group(1) if rm else None
+                    locs = _locals(tree, w, m.start())
+                    rc = _class_of(tree, recv, locs) if recv else None
+                    if rc is None and im:
+                        fm = re.match(r"^(\w+)", im.group(1))
+                        coll = fm.group(1) if fm else None
+                        rc = _elem(_type_of(tree, coll, locs) or "") if coll else None
+                    rtext = norm(im.group(1)) if im else recv
+                    if rc == c or (rc is None and owners == [c]):
+                        ws.append((n, w, line, "member", rtext, m.start()))
+                    elif rc is None and c in owners and fld not in _ENGINE:
+                        rej.append(("G13-census", "%s:%d a write of .%s on a receiver of unknown class" % (n, line, fld)))
+            cache[key] = ws
+        out[key] = cache[key]
+    return out
+
+
+def _bind_calls(tree, w):
+    """The argument texts of every PoolBinding.Bind call in method w."""
+    code = tree.code[w[0]]
+    out = []
+    for m in _BIND.finditer(code, w[4], w[5]):
+        a = _arg_spans(code, m.end() - 1)
+        out.append(" ".join(norm(code[x:y]) for x, y in a))
+    return out
+
+
+def _base(recv):
+    m = re.match(r"\s*(\w+)", recv or "")
+    return m.group(1) if m else None
+
+
+def _binds_recv(tree, w, recv, any_bind=False):
+    """w binds the written receiver: a PoolBinding.Bind call in w whose
+    arguments name the receiver's base identifier (`t.print =` and
+    `Bind(t.root, ...)`; `keys[i] =` and `Bind(btns[i], keys[i])`)."""
+    base = _base(recv)
+    if not base:
+        return False
+    calls_ = _bind_calls(tree, w)
+    if any_bind and base in tree.static_fields and base not in [n_ for _, n_ in _params(w[3])] \
+            and base not in _locals(tree, w, w[5]):
+        return bool(calls_)     # a pooled data list: its fill binds the row controls it refills
+    rx = re.compile(r"(?<![\w.])%s\b" % re.escape(base))
+    return any(rx.search(a) for a in calls_)
+
+
+def _retired(tree, n, off, recv):
+    """A member write `recv.m = null;` whose receiver is deactivated before
+    its block closes (`recv.root.SetActive(false)`): the row is retired, not
+    refilled - a hidden control takes no input, and its press is voided by
+    a later-frame enable (G15)."""
+    code = tree.code[n]
+    if not recv or not re.compile(r"\w+\s*=\s*null\s*;").match(code, off):
+        return False
+    end = code.find("}", off)
+    end = len(code) if end < 0 else end
+    rx = r"%s(?:\s*\.\s*\w+)?\s*\.\s*SetActive\s*\(\s*false\s*\)" % re.escape(recv).replace("\\ ", r"\s*")
+    return re.search(rx, code[off:end]) is not None
+
+
+def _binds_with(tree, w, recv):
+    """True when method w passes the written receiver to a plugin method
+    that binds the parameter it receives."""
+    base = _base(recv)
+    if not base:
+        return False
+    code = tree.code[w[0]]
+    for m in re.finditer(r"(?<![\w.])(\w+)\s*\(", code[w[4]:w[5]]):
+        spans = _arg_spans(code, w[4] + m.end() - 1)
+        for k, (x, y) in enumerate(spans):
+            if _base(code[x:y]) != base:
+                continue
+            for t in tree.by_name.get(m.group(1), ()):
+                ps = _params(t[3])
+                if k < len(ps) and _binds_recv(tree, t, ps[k][1]):
+                    return True
+    return False
+
+
+def _page_root(tree, w):
+    cs = tree.callers(w[1])
+    return bool(cs) and all(c[1] is not None and re.search(r"pageGO\.SetActive\(false\);\s*UnityEngine\.Object\.Destroy\(pageGO\);\s*\}[^;]*;?\s*pageBuilt\s*=\s*false;\s*$",
+                                                           tree.code[c[0]][max(c[1][4], c[2] - 400):c[2]]) for c in cs)
+
+
+def _covered(tree, w, recv, depth, memo, any_bind=False):
+    """A writer is covered when it binds the receiver it writes, or passes
+    that receiver to a method binding the parameter, or is the page build
+    (its callers deactivate and destroy the old page first), or when every
+    caller is covered for what it passes in the receiver's place: the
+    argument at the receiver's parameter position, or the receiver itself
+    when it is a static field (six levels). A receiver that is a local of
+    the writer is covered only in the writer."""
+    key = (w[0], w[6], recv, depth, any_bind)
+    if key in memo:
+        return memo[key]
+    memo[key] = False
+    ok = _binds_recv(tree, w, recv, any_bind) or _binds_with(tree, w, recv) or _page_root(tree, w)
+    base = _base(recv)
+    names = [n_ for _, n_ in _params(w[3])]
+    if not ok and base and base not in names:
+        # a local found on another object (`var b = row.transform.Find(..)`):
+        # covered when what its initializer reads is
+        locs = _locals(tree, w, w[5])
+        init = locs.get(base, (None, None))[1] or "" if base in locs else ""
+        for nm in sorted(set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\b", init))):
+            if nm != base and (nm in locs or nm in names) and _covered(tree, w, nm, depth, memo):
+                ok = True
+                break
+    if not ok and depth > 0:
+        if base in names:
+            pos = names.index(base)
+        elif base in tree.static_fields:
+            pos = None
+        else:
+            memo[key] = False
+            return False
+        cs = tree.callers(w[1])
+        ok = bool(cs)
+        for (cn, cencl, cp, _) in cs:
+            if cencl is None:
+                ok = False
+                break
+            if pos is None:
+                passed = recv
+            else:
+                ccode = tree.code[cn]
+                spans = _arg_spans(ccode, ccode.find("(", cp))
+                passed = norm(ccode[spans[pos][0]:spans[pos][1]]) if pos < len(spans) else None
+            if not _covered(tree, cencl, passed, depth - 1, memo):
+                ok = False
+                break
+    memo[key] = ok
+    return ok
+
+
+def _construction(tree, wn, w, kind, recv, off, encl):
+    """A write that builds the control's own data rather than refilling it:
+    a member write in the registering method or on an object that method
+    created with `new`, and an append (grow) in the registering method."""
+    if encl is not None and w[0] == encl[0] and w[6] == encl[6] and kind in ("member", "grow"):
+        return True
+    if kind == "member" and recv and re.match(r"^\w+$", recv):
+        init = _locals(tree, w, off).get(recv, (None, None))[1] or ""
+        if re.match(r"^new\s+[\w.]+\s*[({]", init):
+            return True
+        fm = re.match(r"^(\w+)\s*\(", init)
+        if fm:
+            for t in tree.by_name.get(fm.group(1), ()):
+                ret = re.sub(r"\s+", "", t[2])
+                if re.search(r"\bnew\s+%s\s*[({]" % re.escape(ret), tree.code[t[0]][t[4]:t[5]]):
+                    return True
+    return False
+
+
+def _view_class(tree, c):
+    """A class that holds controls (a GameObject, Transform or RectTransform
+    field): its objects are pooled rows a fill rewrites. The construction-
+    per-paint rule (C) admits no read of one."""
+    return any(v in ("GameObject", "Transform", "RectTransform") for v in tree.classes.get(c, {}).values())
+
+
+def pooled(tree, skip_site=None):
+    """The census: every callback site resolved and classified (M a method
+    group, N no pooled read, B pooled and every writer covered, R pooled with
+    an uncovered writer). Writers in the settings drive (a test seam no
+    player input reaches, G9) are listed as drive writers, not refills."""
+    rej = []
+    sites = callback_sites(tree)
+    if skip_site is not None:
+        sites = sites[:skip_site] + sites[skip_site + 1:]
+    resolved = []
+    for (n, p, encl, span, origin) in sites:
+        if span is None:
+            rej.append(("G13-census", "%s:%d a %s call whose callback argument the census cannot find"
+                        % (n, _line(tree.code[n], p), origin)))
+            continue
+        _resolve(tree, n, encl, span, 0, resolved, rej, origin)
+    bodies = [(n, sp[0], sp[1]) for (n, encl, sp, kind, _) in resolved if sp]
+    rows, memo, drive = [], {}, set()
+    for (n, encl, sp, kind, origin) in resolved:
+        line = _line(tree.code[n], sp[0] if sp else (encl[4] if encl else 0))
+        if kind == "M" or encl is None:
+            rows.append((n, line, "M", (), ()))
+            continue
+        body = tree.code[n][sp[0]:sp[1]]
+        locs = _locals(tree, encl, sp[0])
+        used = set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\b", body))
+        cap = {k: v for k, v in locs.items() if k in used}
+        idx, mem = _expand(tree, body, cap, locs, rej, "%s:%d" % (n, line))
+        if not idx and not mem:
+            rows.append((n, line, "N", (), ()))
+            continue
+        if not any(_view_class(tree, d[0]) for d in mem) and not (used & set(idx)) \
+                and _fresh_build(tree, n, encl, sp[0]):
+            rows.append((n, line, "C", tuple(sorted([("F", f) for f in idx] + [("M",) + tuple(d) for d in mem])), ()))
+            continue
+        ws = _writers(tree, bodies, idx, mem, rej)
+        bad, cover, live = [], set(), set()
+        for datum, wl in sorted(ws.items()):
+            for (wn, w, wline, wkind, recv, off) in wl:
+                if _construction(tree, wn, w, wkind, recv, off, encl):
+                    continue
+                if wn == "NativeUI.SettingsDrive.cs":
+                    drive.add((wn, wline))
+                    continue
+                live.add(datum)
+                if wkind == "member" and _retired(tree, wn, off, recv):
+                    cover.add((wn, w[1], w[6]))
+                elif _covered(tree, w, recv, 6, memo, any_bind=wkind != "member"):
+                    cover.add((wn, w[1], w[6]))
+                else:
+                    bad.append((datum, wn, wline, w[1]))
+        if not live:
+            rows.append((n, line, "N", (), ()))
+        elif bad:
+            for datum, wn, wline, wname in bad:
+                rej.append(("G13-bind", "%s:%d reads %s, written at %s:%d (%s) with no PoolBinding.Bind on that path"
+                            % (n, line, ".".join(datum[1:]), wn, wline, wname)))
+            rows.append((n, line, "R", tuple(sorted(live)), tuple(sorted(cover))))
+        else:
+            rows.append((n, line, "B", tuple(sorted(live)), tuple(sorted(cover))))
+    rewired = _rewires(tree, sites, rej, memo)
+    return {"sites": len(sites), "rows": rows, "rej": rej, "tokens": site_token_count(tree), "drive": sorted(drive),
+            "rewired": rewired}
+
+
+_BUILT = re.compile(r"AddComponent\s*<|\bnew\s+GameObject\b|\bCreate\w*\s*\(|\bInstantiate\s*\(|\bBuild\w*\s*\(")
+
+
+def _rewires(tree, sites, rej, memo):
+    """RE-REGISTRATION: a WireButton call or raw `.onClick =` on a control the
+    registering method did not build (its control is a parameter, or a local
+    found on an existing object), whose callback captures a local or
+    parameter other than the control: each run of that method retargets an
+    existing control, so the method is a writer of that control and must be
+    covered for it (or for a name its initializer reads, the row it was
+    found on) - else REJECTED as G13-bind. [(file, line, method, covered)]."""
+    out = []
+    for (n, p, encl, sp, origin) in sites:
+        if origin not in ("WireButton", "onClick=") or encl is None or sp is None:
+            continue
+        code = tree.code[n]
+        if origin == "WireButton":
+            spans = _arg_spans(code, code.find("(", p))
+            ctrl = norm(code[spans[0][0]:spans[0][1]]) if spans else ""
+        else:
+            ctrl = re.match(r"\w+", code[p:]).group()
+        base = _base(ctrl)
+        if not base or _BUILT.search(ctrl):
+            continue
+        locs = _locals(tree, encl, p)
+        init = (locs.get(base, (None, None))[1] or "") if base in locs else ""
+        if base in locs and _BUILT.search(init):
+            continue
+        params = [n_ for _, n_ in _params(encl[3])]
+        body = code[sp[0]:sp[1]]
+        used = set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\b", body))
+        cap = [v for v in used if (v in locs or v in params) and v != base]
+        if not cap:
+            continue
+        line = _line(code, p)
+        ok = _covered(tree, encl, base, 6, memo)
+        out.append((n, line, encl[1], ok))
+        if not ok:
+            rej.append(("G13-bind", "%s:%d %s re-registers a callback on an existing control (%s) capturing %s, "
+                                    "with no PoolBinding.Bind on that path" % (n, line, encl[1], ctrl, ", ".join(sorted(cap)))))
+    return out
+
+
+def _fresh_build(tree, n, encl, off):
+    """The site's method destroys a container's children (KillChildren)
+    before the site and the site's control is built under that container in
+    the same pass: each control is created per paint, its captured locals
+    were evaluated at its creation, and no fill rewrites it (it is
+    destroyed by the next paint's KillChildren)."""
+    code = tree.code[n]
+    km = None
+    for km in re.finditer(r"(?<![\w.])KillChildren\s*\(\s*(\w+)", code[encl[4]:off]):
+        pass
+    if km is None:
+        return False
+    cont = km.group(1)
+    seg = code[encl[4] + km.end():off]
+    return re.search(r"(?<![\w.])%s\b" % re.escape(cont), seg) is not None
+
+
+def _report_unused(res):
+    import collections
+    c = collections.Counter(r[2] for r in res["rows"])
+    print("sites", res["sites"], "tokens", res["tokens"], dict(c))
+    for r in res["rows"]:
+        if r[2] in ("B", "R"):
+            print(r[2], r[0], r[1], [".".join(d[1:]) for d in r[3]], sorted(set(x[1] for x in r[4])))
+    for r in res["rej"]:
+        print("REJ", r)
+
+
+# ---------------------------------------------------------------- the R3 M2 / M4 helpers
+
+CENSUS_SKIP = [None]   # the census-skip control: a census that drops one site must turn G13-count red
+
+_HIDE_ALL = (
+    # foreach (var r in L) r(.m)*.SetActive(false)
+    re.compile(r"foreach\s*\(\s*var\s+(\w+)\s+in\s+(\w+)\s*\)\s*\{?\s*\1(?:\s*\.\s*\w+)*\s*\.\s*SetActive\s*\(\s*false\s*\)"),
+    # for (int i = 0; i < L.Count; i++) L[i](.m)*.SetActive(false)
+    re.compile(r"for\s*\(\s*int\s+(\w+)\s*=\s*0\s*;\s*\1\s*<\s*(\w+)\s*\.\s*(?:Count|Length)\s*;[^)]*\)\s*\{?\s*"
+               r"\2\s*\[\s*\1\s*\](?:\s*\.\s*\w+)*\s*\.\s*SetActive\s*\(\s*false\s*\)"),
+)
+_SHOW = re.compile(r"\.\s*SetActive\s*\(\s*(?!false\b)[^)\s]")
+
+
+def same_frame_problems(tree):
+    """C2 (W41c): ([hide sites], [problems]). Every loop in the plugin that
+    hides a whole list of objects (the two forms of _HIDE_ALL) must re-show
+    in the same synchronous body: the method holds no yield, async or await;
+    its first re-show after the hide (a SetActive whose argument is not the
+    literal false, or a call of a plugin method that holds one) has no
+    coroutine start and no Invoke before it, and is not inside a lambda.
+    A hide preceded in its method by ClickHandler.PressHeldUnder (the
+    rebuild deferred while a press is held) is exempt. A hide this cannot
+    prove is a problem, never skipped. A tail hide (`for (int i = n; ...)`,
+    the surplus rows past the new count) re-shows nothing in that body: a
+    held press on such a row is voided by its later-frame enable (G15)."""
+    hides, out = [], []
+    for n, code in sorted(tree.code.items()):
+        for rx in _HIDE_ALL:
+            for m in rx.finditer(code):
+                line = code.count("\n", 0, m.start()) + 1
+                w = tree.enclosing(n, m.start())
+                hides.append((n, line, m.group(2), w[1] if w else None))
+                if w is None:
+                    out.append("%s:%d hides %s outside any method" % (n, line, m.group(2)))
+                    continue
+                if "PressHeldUnder(" in code[w[4]:m.start()]:
+                    continue
+                body = code[w[4]:w[5]]
+                if re.search(r"\byield\b|\basync\b|\bawait\b", body) or re.search(r"\bIEnumerator\b", w[2] or ""):
+                    out.append("%s:%d %s hides %s in an iterator or async body" % (n, line, w[1], m.group(2)))
+                    continue
+                first = None
+                sm = _SHOW.search(code, m.end(), w[5])
+                if sm:
+                    first = sm.start()
+                for cm in re.finditer(r"(?<![\w.])(\w+)\s*\(", code[m.end():w[5]]):
+                    pos = m.end() + cm.start()
+                    if first is not None and pos > first:
+                        break
+                    if any(_SHOW.search(tree.code[t[0]], t[4], t[5]) for t in tree.by_name.get(cm.group(1), ())
+                           if t[1] != w[1]):
+                        first = pos
+                        break
+                if first is None:
+                    out.append("%s:%d %s hides %s and never re-shows in the same body" % (n, line, w[1], m.group(2)))
+                    continue
+                if re.search(r"\bStartCoroutine\b|(?<![\w.])Invoke(?:Repeating)?\s*\(", code[m.end():first]):
+                    out.append("%s:%d %s defers between the hide of %s and its re-show" % (n, line, w[1], m.group(2)))
+                    continue
+                bm = _brace_map(code)
+                if any(o < first < c_ and re.search(r"=>\s*$", code[max(w[4], o - 12):o])
+                       for o, c_ in bm.items() if w[4] <= o < first):
+                    out.append("%s:%d %s re-shows %s inside a lambda" % (n, line, w[1], m.group(2)))
+    if not hides:
+        out.append("no list hide found: the C2 enumeration matched nothing")
+    return hides, out
+
+
+def drive_registry(drv_lits):
+    """(dispatch arm ids, accepted ids) of the settings drive, read from its
+    literal view (comments blanked, string contents kept)."""
+    arms = set(re.findall(r'\bcase\s+"(\w+)"\s*:\s*return\s+Drive\w+\(\s*\)\s*;', drv_lits))
+    acc = set()
+    for name in ("SettingsDriveScenarios", "SettingsDriveNamed"):
+        m = re.search(r"\b%s\s*=\s*\{([^}]*)\}" % name, drv_lits)
+        if m:
+            acc |= set(re.findall(r'"(\w+)"', m.group(1)))
+    return arms, acc
 
 TEXTS = read_tree(REPO)
 
@@ -676,11 +1981,11 @@ MUTANTS = (
     ("M11-createbutton-guarded-listener-restored",
      lambda t: _sub(t, N, "new object[]{ClickHandler.ButtonListener(go)}",
                     "new object[]{new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();})}"),
-     ["G10-listener", "G8-factory"]),
+     ["G10-census", "G10-listener", "G8-factory"]),
     ("M12-wirebutton-guarded-listener-restored",
      lambda t: _sub(t, N, "add.Invoke(ev, new object[] { ClickHandler.ButtonListener(btn) });",
                     "add.Invoke(ev, new object[] { (UnityEngine.Events.UnityAction)(() => onClick()) });"),
-     ["G10-listener"]),
+     ["G10-census", "G10-listener"]),
     ("M13-g7-ugui-after-the-pollers",
      lambda t: _sub(t, "NativeUI.SettingsDrive.cs", "() => DrvUgui(r.Row), uguiFirst: true);", "() => DrvUgui(r.Row));"),
      ["G11-g7"]),
@@ -693,7 +1998,7 @@ MUTANTS = (
                     "                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)\n"
                     "                    if (!ClickGuard.Claim()) return;\n"
                     "                    deleteArmed = false;\n                    dirty = true;"),
-     ["G12-sdr-shared"]),
+     ["G12-sdr-shared", "G7-guardkey"]),
     ("M16-sdr-confirm-takes-the-arming-frame",
      lambda t: _sub(t, N, "                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)\n"
                           "                    var id = MatchTracker.LocalSteamId;",
@@ -759,28 +2064,167 @@ def test_masking_blanks_comments_and_literals():
     assert len(code) == len(lits)
 
 
-def _bind_mutants():
-    """One mutant per pooled fill route (SETTINGS-R2 H2): each PoolBinding.Bind
-    call in the plugin, removed alone, turns exactly G13-bind red."""
+PC, DRV = "PlayerCardsUI.cs", "NativeUI.SettingsDrive.cs"
+
+
+def _filltile_unbound(t):
+    """R3 M3 counterexample 2: FillTile copied to an unbound FillTileUnbound
+    and the binder's fill routed to the copy, the bound original left in place."""
+    src = t[PC]
+    code = mask(src)[0]
+    m = re.search(SIG["FillTile"], code)
+    ab = span_at(code, SIG["FillTile"])
+    assert m and ab
+    copy = src[m.start():ab[1] + 1].replace("private static void FillTile(", "private static void FillTileUnbound(", 1)
+    bind = " PoolBinding.Bind(t.root, p != null ? p.print_id : null);"
+    assert copy.count(bind) == 1
+    copy = copy.replace(bind, "")
+    out = src[:ab[1] + 1] + "\n\n        " + copy + src[ab[1] + 1:]
+    call = "FillTile(binderTiles[i], p, d);"
+    assert out.count(call) == 1
+    return dict(t, **{PC: out.replace(call, "FillTileUnbound(binderTiles[i], p, d);")})
+
+
+R3_MUTANTS = (
+    ("M28-parameterless-claim-restored",
+     lambda t: _sub(t, N, "bdClick.onClick = () => { if (ClickGuard.Claim(bd)) HideCardPreview(); };",
+                    "bdClick.onClick = () => { if (ClickGuard.Claim()) HideCardPreview(); };"),
+     ["G7-guardkey"]),
+    ("M29-ondisable-clears-the-press",
+     lambda t: _sub(t, N, "private void OnDisable() { disabledFrame = Time.frameCount; drvRelease = false; }",
+                    "private void OnDisable() { pressed = false; disabledFrame = Time.frameCount; drvRelease = false; }"),
+     ["G15-life"]),
+    ("M30-later-frame-enable-keeps-the-press",
+     lambda t: _sub(t, N, "if (!held || disabledFrame != Time.frameCount) ClearPress();", "if (!held) ClearPress();"),
+     ["G15-life"]),
+    ("M31-live-rebuild-not-deferred",
+     lambda t: _sub(t, N, "            if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;\n", ""),
+     ["G16-live"]),
+    ("M32-tile-swap-drops-the-press",
+     lambda t: _sub(t, PC, "            ClickHandler.CarryPress(t.textBlock, t.face);", "           "),
+     ["G16-tile"]),
+    ("M33-yield-between-hide-and-show",
+     lambda t: _sub(t, N, "foreach(var r in lbRows)r.root.SetActive(false);",
+                    "foreach(var r in lbRows)r.root.SetActive(false);yield return null;"),
+     ["G16-sameframe"]),
+    ("M34-coroutine-between-hide-and-show",
+     lambda t: _sub(t, N, "foreach(var r in cardRows)r.root.SetActive(false);",
+                    "foreach(var r in cardRows)r.root.SetActive(false);Plugin.Instance.StartCoroutine(CardRowsLater());"),
+     ["G16-sameframe"]),
+    ("M35-g12-not-accepted",
+     lambda t: _sub(t, DRV, '"g11", "g12", "g13",', '"g11", "g13",'),
+     ["G17-registry"]),
+    ("M36-arm-without-an-accepted-id",
+     lambda t: _sub(t, DRV, '                case "g13": return DriveG13();\n',
+                    '                case "g13": return DriveG13();\n                case "g99": return DriveG13();\n'),
+     ["G17-registry"]),
+    ("M37-counterexample-alias-registers-a-raw-callback",
+     lambda t: _sub(t, N, "add.Invoke(ev, new object[] { ClickHandler.ButtonListener(btn) });",
+                    "add.Invoke(ev, new object[] { ClickHandler.ButtonListener(btn) }); var add2 = add; "
+                    "add2.Invoke(ev, new object[] { (UnityEngine.Events.UnityAction)(() => onClick()) });"),
+     ["G10-census"]),
+    ("M38-counterexample-unbound-filltile-copy", _filltile_unbound, ["G13-bind"]),
+)
+
+
+def _bound_writers():
+    """[(file, method tuple)]: every writer the census covers by a
+    PoolBinding.Bind in its own body (a pooled read's writer, or a
+    re-registering method), from the census itself."""
+    tree = tree_of(TEXTS)
+    res = pooled(tree)
+    keys = set()
+    for r in res["rows"]:
+        for (wn, wname, h) in r[4]:
+            keys.add((wn, h))
+    for (n_, line, mname, ok) in res["rewired"]:
+        if ok:
+            for t in tree.by_name.get(mname, ()):
+                if t[0] == n_:
+                    keys.add((n_, t[6]))
     out = []
-    for name in ("NativeUI.cs", "PlayerCardsUI.cs", "TitleLaddersUI.cs"):
+    for (wn, h) in sorted(keys):
+        if wn == DRV:
+            continue
+        t = [x for x in tree.ranges.get(wn, ()) if x[6] == h]
+        if t and _bind_calls(tree, t[0]):
+            out.append((wn, t[0]))
+    return out
+
+
+def _bind_mutants():
+    """One mutant per bound writer (SETTINGS-R3 M3, derived): every
+    PoolBinding.Bind call in that writer's body removed, exactly G13-bind
+    red. The census proves each bound writer needs its binds; it does not
+    attribute each Bind call to one read (a method with two binds naming
+    `row`, or a static list's fill, is covered by either)."""
+    out = []
+    for (wn, t) in _bound_writers():
+        code = mask(TEXTS[wn])[0]
+        spans = [m.span() for m in re.finditer(r" ?\bPoolBinding\s*\.\s*Bind\s*\([^;]*\);", code[:t[5]])
+                 if m.start() >= t[4]]
+
+        def mut(tx, nm=wn, sp=tuple(spans)):
+            src = tx[nm]
+            for (x, y) in reversed(sp):
+                src = src[:x] + src[y:]
+            return dict(tx, **{nm: src})
+        out.append(("B%02d-unbound-writer-%s-%s" % (len(out) + 1, wn, t[1]), mut, ["G13-bind"]))
+    return tuple(out)
+
+
+def _arg_mutants():
+    """One mutant per derived click registration (F and V; an E registration
+    is a typed value-event lookup, not a click): its listener argument
+    replaced by a raw lambda. G10-census is red for each; an F registration
+    (a factory's) also turns G10-listener red, the factory gate's own
+    check of that listener."""
+    out = []
+    regs = registrations(tree_of(TEXTS))[0]
+    for (name, line, cls, detail) in sorted(regs):
+        if cls == "E":
+            continue
         src = TEXTS[name]
-        for k, m in enumerate(re.finditer(r" ?PoolBinding\.Bind\([^;]*\);", src)):
-            a, b = m.span()
-            out.append(("B%02d-unbound-%s-%d" % (len(out) + 1, name, k),
-                        (lambda nm, a, b: lambda t: dict(t, **{nm: t[nm][:a] + t[nm][b:]}))(name, a, b),
-                        ["G13-bind"]))
+        a = sum(len(x) + 1 for x in src.split("\n")[:line - 1])
+        e = src.index("\n", a)
+        m = re.compile(r"new\s+object\s*\[\s*\]\s*\{").search(src, a, e)
+        assert m, (name, line)
+        j, depth = m.end(), 1
+        while depth:
+            depth += {"{": 1, "}": -1}.get(src[j], 0)
+            j += 1
+        raw = "(UnityEngine.Events.UnityAction)(() => {})"
+        out.append(("A%02d-raw-listener-%s-%d" % (len(out) + 1, name, line),
+                    (lambda nm, s0, s1: lambda t: dict(t, **{nm: t[nm][:s0] + " " + raw + " " + t[nm][s1:]}))(name, m.end(), j - 1),
+                    ["G10-census", "G10-listener"] if cls == "F" else ["G10-census"]))
     return tuple(out)
 
 
 BIND_MUTANTS = _bind_mutants()
+ARG_MUTANTS = _arg_mutants()
 
 
-def test_every_pooled_bind_has_its_route_mutant():
-    assert len(BIND_MUTANTS) == POOLED_BINDS
+def test_every_bind_and_registration_has_its_mutant():
+    """The generated controls are sized by the source, never a constant."""
+    assert len(BIND_MUTANTS) == len(_bound_writers()) > 0
+    regs = registrations(tree_of(TEXTS))[0]
+    assert len(ARG_MUTANTS) == sum(1 for r in regs if r[2] != "E") > 0
 
 
-@pytest.mark.parametrize("case", MUTANTS + BIND_MUTANTS, ids=[m[0] for m in MUTANTS + BIND_MUTANTS])
+def test_census_that_skips_a_site_is_red():
+    """G13-count's own control: the census with one site dropped."""
+    CENSUS_SKIP[0] = 0
+    try:
+        got = codes(check(TEXTS))
+    finally:
+        CENSUS_SKIP[0] = None
+    assert got == ["G13-count"]
+
+
+ALL_MUTANTS = MUTANTS + R3_MUTANTS + BIND_MUTANTS + ARG_MUTANTS
+
+
+@pytest.mark.parametrize("case", ALL_MUTANTS, ids=[m[0] for m in ALL_MUTANTS])
 def test_ask10_each_mutation_gives_its_exact_diagnostic_set(case):
     cid, mutate, expected = case
     mutated = mutate(TEXTS)

@@ -18,8 +18,10 @@ namespace CompetitiveRounds
         // Artist sub-tab) inside the window was silently swallowed, which read
         // as "sometimes the tab doesn't respond". The guard only exists to
         // dedup the SAME control's Button+ClickHandler double-fire (learning
-        // #7), so the window is now per-control. Callers without a key share
-        // one legacy bucket (still deduped against themselves only).
+        // #7), so the window is now per-control. SETTINGS-R3 M1: every
+        // caller passes its own control's key (no parameterless overload;
+        // checker gate G7-guardkey); a null key still falls back to one
+        // shared bucket so a slip cannot throw, and the gate keeps it unused.
         // Ask item 10 (SETTINGS-R2 H1): a factory control's two sources no
         // longer invoke separately. For a pointer click its uGUI Button's
         // listener only asks the ClickHandler to resolve the frame's gesture
@@ -34,7 +36,6 @@ namespace CompetitiveRounds
         // deliberate clicks on DIFFERENT controls inside 0.2 s all act.
         private static readonly Dictionary<object, float> _lastByKey = new Dictionary<object, float>();
         private static readonly object _legacyKey = new object();
-        public static bool Claim() => Claim(null);
         public static bool Claim(object key)
         {
             key = key ?? _legacyKey;
@@ -2226,7 +2227,7 @@ namespace CompetitiveRounds
             // Always use our own overlay canvas - guarantees we render on top of all ROUNDS UI
             EnsureOverlayCanvas();
             bool builtThisOpen=false;
-            if(!pageBuilt||pageGO==null||pageGO.transform.parent!=overlayCanvasGO.transform){if(pageGO!=null)UnityEngine.Object.Destroy(pageGO);pageBuilt=false;BuildPage(overlayCanvasGO.transform);if(!pageBuilt)return;builtThisOpen=true;}
+            if(!pageBuilt||pageGO==null||pageGO.transform.parent!=overlayCanvasGO.transform){if(pageGO!=null){pageGO.SetActive(false);UnityEngine.Object.Destroy(pageGO);}/* SETTINGS-R3 M3: inactive now, destroyed at frame end, so no old control resolves a release against the rebuilt pools */pageBuilt=false;BuildPage(overlayCanvasGO.transform);if(!pageBuilt)return;builtThisOpen=true;}
             pageGO.SetActive(true);
             // ForceUpdateCanvases is a synchronous whole-canvas layout rebuild — one of the
             // F5-open hitches (v1.29). Only needed right after a fresh BuildPage; a plain
@@ -7215,7 +7216,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
              * 400 would. Do NOT "fix" this by raising the button's or this element's
              * prefW inside lkRow — that re-creates the same over-commit and
              * regresses the Aug-18 "Get Link Cod" button fix noted above. */
-            txtLinkCode=UIFactory.CreateText("LkC",linkBox.transform,"Type !link CODE in Discord",15f,C_DIM,sizeDelta:new Vector2(340,26),raycastTarget:true);UIFactory.SetWordWrap(txtLinkCode,true);UIFactory.SetTextAutoHeight(txtLinkCode);{var lkTextComp=txtLinkCode as Component;if(lkTextComp!=null){var ch=lkTextComp.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim()){discordRevealed=!discordRevealed;dirty=true;}};}}
+            txtLinkCode=UIFactory.CreateText("LkC",linkBox.transform,"Type !link CODE in Discord",15f,C_DIM,sizeDelta:new Vector2(340,26),raycastTarget:true);UIFactory.SetWordWrap(txtLinkCode,true);UIFactory.SetTextAutoHeight(txtLinkCode);{var lkTextComp=txtLinkCode as Component;if(lkTextComp!=null){var ch=lkTextComp.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(lkTextComp.gameObject)){discordRevealed=!discordRevealed;dirty=true;}};}}
             /* Newest cosmetics — now shows the ACTUAL art (animated included),
              * so it's taller and eats flex space the Players box used to take
              * (Sid feedback). prefH 300 vs the old 170; Players (onBox flexH:1)
@@ -7543,7 +7544,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         ((Component)txtLBSteamId).gameObject.SetActive(false);
         return panel;}
 
-        private static LBRow CreateLBRow(Transform parent,string name,int rowIndex){var row=new LBRow();row.root=new GameObject(name);row.root.transform.SetParent(parent,false);row.root.AddComponent<RectTransform>();UIFactory.AddHLG(row.root,spacing:0,forceExpandH:true);UIFactory.AddLE(row.root,prefH:28);/* Round 4 item 4: no centering spacers — rows align flush with the header. */row.hlWrap=new GameObject("W");row.hlWrap.transform.SetParent(row.root.transform,false);row.hlWrap.AddComponent<RectTransform>();UIFactory.AddHLG(row.hlWrap,spacing:2,forceExpandH:true);if(UIFactory.tImage!=null){var img=row.hlWrap.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,new Color(0.15f,0.15f,0.2f,0.01f));UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,true);}row.txtRank=UIFactory.CreateText("r",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[0],25));row.txtLv=UIFactory.CreateText("l",row.hlWrap.transform,"",15f,C_BLUE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[1],25));row.txtName=UIFactory.CreateText("n",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(LB_COL_W[2],25));row.txtRating=UIFactory.CreateText("rt",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[3],25));UIFactory.SetBold(row.txtRating,true);row.txtW=UIFactory.CreateText("w",row.hlWrap.transform,"",15f,C_GREEN,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[4],25));row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,C_RED,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[5],25));row.txtWL=UIFactory.CreateText("wl",row.hlWrap.transform,"",15f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[6],25));row.txtGold=UIFactory.CreateText("gd",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[7],25));UIFactory.SetBold(row.txtGold,true);int idx=rowIndex;var ch=row.root.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim()&&idx>=0&&idx<lbRows.Count&&!string.IsNullOrEmpty(lbRows[idx].steamId)){string sid=lbRows[idx].steamId;h2hSeriesPage=0;if(selectedSteamId==sid){selectedSteamId="";selectedStats=null;selectedViewHistory=null;}else{/* shared fenced transaction (Aug 30) — see SelectLeaderboardPlayerFenced */SelectLeaderboardPlayerFenced(sid);}dirty=true;}};row.root.SetActive(false);return row;}
+        private static LBRow CreateLBRow(Transform parent,string name,int rowIndex){var row=new LBRow();row.root=new GameObject(name);row.root.transform.SetParent(parent,false);row.root.AddComponent<RectTransform>();UIFactory.AddHLG(row.root,spacing:0,forceExpandH:true);UIFactory.AddLE(row.root,prefH:28);/* Round 4 item 4: no centering spacers — rows align flush with the header. */row.hlWrap=new GameObject("W");row.hlWrap.transform.SetParent(row.root.transform,false);row.hlWrap.AddComponent<RectTransform>();UIFactory.AddHLG(row.hlWrap,spacing:2,forceExpandH:true);if(UIFactory.tImage!=null){var img=row.hlWrap.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,new Color(0.15f,0.15f,0.2f,0.01f));UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,true);}row.txtRank=UIFactory.CreateText("r",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[0],25));row.txtLv=UIFactory.CreateText("l",row.hlWrap.transform,"",15f,C_BLUE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[1],25));row.txtName=UIFactory.CreateText("n",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(LB_COL_W[2],25));row.txtRating=UIFactory.CreateText("rt",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[3],25));UIFactory.SetBold(row.txtRating,true);row.txtW=UIFactory.CreateText("w",row.hlWrap.transform,"",15f,C_GREEN,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[4],25));row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,C_RED,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[5],25));row.txtWL=UIFactory.CreateText("wl",row.hlWrap.transform,"",15f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[6],25));row.txtGold=UIFactory.CreateText("gd",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[7],25));UIFactory.SetBold(row.txtGold,true);int idx=rowIndex;var ch=row.root.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(row.root)&&idx>=0&&idx<lbRows.Count&&!string.IsNullOrEmpty(lbRows[idx].steamId)){string sid=lbRows[idx].steamId;h2hSeriesPage=0;if(selectedSteamId==sid){selectedSteamId="";selectedStats=null;selectedViewHistory=null;}else{/* shared fenced transaction (Aug 30) — see SelectLeaderboardPlayerFenced */SelectLeaderboardPlayerFenced(sid);}dirty=true;}};row.root.SetActive(false);return row;}
 
         private static GameObject BuildCardStatsTab(Transform parent){var panel=new GameObject("CardStats");panel.transform.SetParent(parent,false);panel.AddComponent<RectTransform>();UIFactory.AddVLG(panel,spacing:4);UIFactory.AddLE(panel,flexH:1);/* v1.33 item 4: Card Stats is a My Stats sub-tab — anchor row up top (the
         panel is an unpadded VLG, so the bar lands at the standard position). */MakeSubTabAnchor(2,panel.transform,true);var fBar=new GameObject("Filt");fBar.transform.SetParent(panel.transform,false);fBar.AddComponent<RectTransform>();UIFactory.AddHLG(fBar,spacing:4,padL:12,forceExpandH:true);UIFactory.AddLE(fBar,prefH:34,minH:34,flexH:0);
@@ -7639,7 +7640,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             try
             {
                 var nm=row.txtName as Component;
-                if(nm!=null){var ch=nm.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{ if(ClickGuard.Claim() && !string.IsNullOrEmpty(row.cardName)) ShowCardPreview(row.cardName); };}
+                if(nm!=null){var ch=nm.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{ if(ClickGuard.Claim(nm.gameObject) && !string.IsNullOrEmpty(row.cardName)) ShowCardPreview(row.cardName); };}
             }catch{}
             var sp=new GameObject("S");sp.transform.SetParent(row.root.transform,false);sp.AddComponent<RectTransform>();UIFactory.AddLE(sp,flexW:1);row.root.SetActive(false);return row;}
 
@@ -8058,7 +8059,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (bdImg != null) UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(bdImg, true);
                 var bdClick = bd.AddComponent<ClickHandler>();
                 bdClick.bypassModalBlock = true;   // Sept 8 r1b M1: CardPreviewOpen now owns input (ModalBlockInput); the dismiss must still run
-                bdClick.onClick = () => { if (ClickGuard.Claim()) HideCardPreview(); };
+                bdClick.onClick = () => { if (ClickGuard.Claim(bd)) HideCardPreview(); };
 
                 // Image-first popup: if we have card art on disk, show
                 // the image as the popup body. The art already contains
@@ -11420,8 +11421,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static void AddBetButton(Transform parent, string seriesId, string betOnSteamId, int amount)
         {
-            // CreateButton already wraps onClick in ClickGuard.Claim() at both the Button.onClick
-            // listener AND the auxiliary ClickHandler. A second Claim() inside the body always
+            // CreateButton already wraps onClick in ClickGuard.Claim(go), the button's own key,
+            // for each activation. A second claim of that key inside the body always
             // returned false (the first Claim consumed the budget), so every bet click was
             // silently dropped - Sid clicked many times and only saw "[BET]" log lines never appear.
             var btn = UIFactory.CreateButton($"b{amount}", parent,
@@ -14791,7 +14792,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 "and it never touches your stats, gold or rating."),
                 () =>
                 {
-                    // No ClickGuard.Claim() here - CreateButton already guards
+                    // No ClickGuard.Claim here - CreateButton already guards
                     // this control, and a second claim on the same key in the
                     // same frame is always rejected (learning #158).
                     // Item 13 round 2 (design T5-a): while a settings test drives
@@ -25856,7 +25857,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 var ch = row.AddComponent<ClickHandler>();
                 ch.onClick = () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    if (!ClickGuard.Claim(row)) return;
                     if (idx >= _tBracketRowPurposes.Count) return;
                     var pur = _tBracketRowPurposes[idx];
                     if (!pur.isHeader || string.IsNullOrEmpty(pur.groupKey)) return;
@@ -27546,7 +27547,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             UIFactory.AddHLG(btnRow, spacing: 8);
             UIFactory.AddLE(btnRow, prefH: 32, minH: 32, flexH: 0);
 
-            // UIFactory.CreateButton already wraps onClick in ClickGuard.Claim() (line 102).
+            // UIFactory.CreateButton already wraps onClick in ClickGuard.Claim(go), the button's own key.
             // Adding another guard inside the lambda double-claims and silently absorbs every
             // click — see logs-snapshot bepinex-20260424_161027.log for the smoking gun.
             teamSearchBtn = UIFactory.CreateButton("TSB", btnRow.transform, "Search Random", 16f, C_WHITE,
