@@ -37,7 +37,7 @@ namespace CompetitiveRounds
             new SettingsDescriptor("SBloom", "SEGMENTED", "visuals", true, true, "SBloom", "SBloom_l", "painted_runtime", null),
             new SettingsDescriptor("SCT", "SWITCH", "privacy", false, true, "SCT", "SCT_l", "painted_after_change", "Granted"),
             new SettingsDescriptor("SChatTtl", "SLIDER", "chatmail", true, true, "SChatTtl", "SChatTtl_l", "painted_runtime", null),
-            new SettingsDescriptor("SChromAb", "SWITCH", "visuals", true, true, "SChromAb", "SChromAb_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SChromAb", "SWITCH", "visuals", true, true, "SChromAb", "SChromAb_l", "painted_literal", "OFF"),
             new SettingsDescriptor("SCursor", "DROPDOWN", "visuals", true, true, "SCursor", "SCursor_l", "painted_runtime", null),
             new SettingsDescriptor("SDBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_l", "when_to_press", "only to leave for good"),
             new SettingsDescriptor("SDCBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_l", "when_to_press", "only after reading the armed warning"),

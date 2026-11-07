@@ -1304,10 +1304,10 @@
       "bulk_reset": true,
       "config": {
         "lane": [
-          "BloomStrength=UI.BloomStrength(\"Full\")"
+          "BloomStrength=UI.BloomStrength(\"Reduced\")"
         ],
         "pin": [
-          "BloomStrength=UI.BloomStrength(\"Full\")"
+          "BloomStrength=UI.BloomStrength(\"Reduced\")"
         ]
       },
       "help_body": {
@@ -1349,20 +1349,20 @@
         },
         "painter_token": "ToUpperInvariant",
         "render": {
-          "expression": "I18n.Tr(\"Full\".ToUpperInvariant())",
+          "expression": "I18n.Tr(\"Reduced\".ToUpperInvariant())",
           "extracted_from": null,
           "label": null,
           "label_source": null,
           "not_constant_because": null,
-          "text": "FULL",
+          "text": "REDUCED",
           "text_source": null
         },
-        "stored": "Full",
+        "stored": "Reduced",
         "value": null
       },
       "reset_call": {
         "args": [
-          "\"Full\""
+          "\"Reduced\""
         ],
         "server": null,
         "writer": "MapPhysicalColorPatch.BloomStrengthSetting.Set(string level)"
@@ -1375,10 +1375,10 @@
           "Off"
         ],
         "canonical_source": "Plugin.cs:10464-10468 BloomStrengthSetting.Level",
-        "expression": "\"Full\"",
+        "expression": "\"Reduced\"",
         "independent_of_painted": true,
         "kind": "canonical_id",
-        "painted_value": "FULL",
+        "painted_value": "REDUCED",
         "type": "string",
         "writer_value_param": "string"
       },
@@ -1644,10 +1644,10 @@
       "bulk_reset": true,
       "config": {
         "lane": [
-          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(true)"
+          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(false)"
         ],
         "pin": [
-          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(true)"
+          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(false)"
         ]
       },
       "help_body": {
@@ -1684,12 +1684,12 @@
           "via": "handle",
           "writer": "SetText"
         },
-        "painter_token": "ON",
-        "value": "ON"
+        "painter_token": "OFF",
+        "value": "OFF"
       },
       "reset_call": {
         "args": [
-          "true"
+          "false"
         ],
         "server": null,
         "writer": "MapPhysicalColorPatch.ChromaticAberrationSetting.Set(bool)"
@@ -1698,10 +1698,10 @@
       "reset_operand": {
         "canonical_set": null,
         "canonical_source": null,
-        "expression": "true",
+        "expression": "false",
         "independent_of_painted": true,
         "kind": "bool",
-        "painted_value": "ON",
+        "painted_value": "OFF",
         "type": "bool",
         "writer_value_param": "bool"
       },
@@ -5414,10 +5414,10 @@
       "bulk_reset": true,
       "config": {
         "lane": [
-          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Full\")"
+          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Off\")"
         ],
         "pin": [
-          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Full\")"
+          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Off\")"
         ]
       },
       "help_body": {
@@ -5456,20 +5456,20 @@
         },
         "painter_token": "ToUpperInvariant",
         "render": {
-          "expression": "I18n.Tr(\"Full\".ToUpperInvariant())",
+          "expression": "I18n.Tr(\"Off\".ToUpperInvariant())",
           "extracted_from": null,
           "label": null,
           "label_source": null,
           "not_constant_because": null,
-          "text": "FULL",
+          "text": "OFF",
           "text_source": null
         },
-        "stored": "Full",
+        "stored": "Off",
         "value": null
       },
       "reset_call": {
         "args": [
-          "\"Full\""
+          "\"Off\""
         ],
         "server": null,
         "writer": "ScreenshakerDisablePatch.Set(string level)"
@@ -5482,10 +5482,10 @@
           "Off"
         ],
         "canonical_source": "PerfPatches.cs:637-640 ScreenshakerDisablePatch.Level",
-        "expression": "\"Full\"",
+        "expression": "\"Off\"",
         "independent_of_painted": true,
         "kind": "canonical_id",
-        "painted_value": "FULL",
+        "painted_value": "OFF",
         "type": "string",
         "writer_value_param": "string"
       },
