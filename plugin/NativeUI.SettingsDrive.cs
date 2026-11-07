@@ -60,7 +60,7 @@ namespace CompetitiveRounds
         /// language, and each capture needs the runner watching) and LOW-6's
         /// live config session ("l6", which closes the page).</summary>
         private static readonly string[] SettingsDriveNamed =
-            { "t7b", "ppwt", "ppwr", "w1", "w2", "w3", "w3b", "w3c", "w4", "w5", "w6", "w9", "w9b", "w10", "l6" };
+            { "t7b", "ppwt", "ppwr", "w1", "w2", "w3", "w3b", "w3c", "w4", "w5", "w6", "w9", "w9b", "w10", "l6", "g6", "g7", "g8", "g9", "g10" };
 
         private static bool SettingsDriveNamedOnly(string id)
         {
@@ -200,6 +200,11 @@ namespace CompetitiveRounds
                 case "w9b": return DriveW9b();
                 case "w10": return DriveW10();
                 case "l6": return DriveL6();
+                case "g6": return DriveG6();
+                case "g7": return DriveG7();
+                case "g8": return DriveG8();
+                case "g9": return DriveG9();
+                case "g10": return DriveG10();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
             return DriveNothing();
@@ -3322,6 +3327,203 @@ namespace CompetitiveRounds
             else DrvBad("W5 row click: the pane shows " + (DrvPaneKey() ?? "nothing") + ", want " + b.Key);
             yield return DrvCapture("w5-2-help");
             DrvParkPointer();
+        }
+
+        // ---------------------------------------------------------------
+        // Ask item 10, SETTINGS-R1 (brief W41b, its W6-W10; named g6-g10
+        // here because w6, w9 and w10 already name design-section-11
+        // captures). Each drives ONE gesture through ClickHandler.DriveGesture:
+        // the real press, track and release paths of every poller in the
+        // row's subtree, then, in the release frame, the uGUI Button the
+        // EventSystem would click for that point (none for a drag, none for a
+        // press on the Slider, which takes the press itself). Named only;
+        // each puts back what it changed.
+        // ---------------------------------------------------------------
+
+        /// <summary>The uGUI half of a click: the Button's own onClick, as the
+        /// EventSystem invokes it on the release.</summary>
+        private static bool DrvUgui(GameObject go)
+        {
+            if (go == null || UIFactory.tButton == null) return false;
+            var b = go.GetComponent(UIFactory.tButton);
+            var ev = b != null ? UIFactory.tButton.GetProperty("onClick", BindingFlags.Public | BindingFlags.Instance)?.GetValue(b, null) : null;
+            var inv = ev != null ? ev.GetType().GetMethod("Invoke", Type.EmptyTypes) : null;
+            if (inv == null) return false;
+            inv.Invoke(ev, null);
+            return true;
+        }
+
+        private static Vector3 DrvAt(SettingsRowRec r, GameObject target, float fx, float fy)
+        {
+            return r.Row.GetComponent<ClickHandler>().DriveScreenPoint(target.GetComponent<RectTransform>(), fx, fy);
+        }
+
+        /// <summary>The row's tab shown, the row in view, and every ClickGuard
+        /// window the setup claimed expired.</summary>
+        private static IEnumerator DrvGestureSetup(string key)
+        {
+            var r = DrvRec(key);
+            if (r == null) yield break;
+            yield return DrvShowTab(r.Tab);
+            SettingsEnsureVisible(DrvRec(key));
+            yield return 0.4f;
+        }
+
+        private static IEnumerator DrvPutBack(string key, string v0, string tag)
+        {
+            yield return 0.3f;   // past every ClickGuard window the witness claimed
+            var r = DrvRec(key);
+            if (r != null && v0 != null && DrvValue(r) != v0) DrvSetValue(r, v0);
+            yield return DrvSettle(0.3f);
+            DrvNote(tag + " put back: " + key + " reads " + DrvValue(DrvRec(key)) + " (was " + v0 + ")");
+        }
+
+        /// <summary>Another row of the same tab, focused, so a witness can
+        /// see the gesture move the focus.</summary>
+        private static SettingsRowRec DrvFocusOther(SettingsRowRec r)
+        {
+            foreach (var o in SettingsFocusList(r.Tab))
+                if (o != null && o.Key != r.Key) { SettingsSelectRec(o); return o; }
+            return null;
+        }
+
+        /// <summary>G6: a slow press on a Switch row's label (press, 300 ms,
+        /// release at the same point) toggles exactly once, on the release.
+        /// The label is a raycast text with no handler of its own, so uGUI
+        /// clicks the row's Button. Fails on a press-time poller: the value
+        /// moves while held, and the Button 300 ms later toggles it back.</summary>
+        private static IEnumerator DriveG6()
+        {
+            DrvParkPointer();
+            yield return DrvGestureSetup("SChromAb");
+            var r = DrvRec("SChromAb");
+            var lab = r != null && r.Label != null ? ((Component)r.Label).gameObject : null;
+            if (r == null || r.Row == null || lab == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G6 the SChromAb row, its label or its row handler is missing"); yield break; }
+            string v0 = DrvValue(r), held = null;
+            Vector3 p = DrvAt(r, lab, 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(r.Row.transform, p, p, 0.3f, () => held = DrvValue(r), () => DrvUgui(r.Row));
+            yield return 0.3f;
+            string v1 = DrvValue(DrvRec("SChromAb"));
+            if (held == v0 && v1 != null && v1 != v0) DrvOk("G6 slow press on SChromAb's label: unchanged while held (" + v0 + "), toggled once on the release (" + v1 + ")");
+            else DrvBad("G6 slow press on SChromAb's label: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + "; want unchanged while held, toggled once");
+            yield return DrvPutBack("SChromAb", v0, "G6");
+        }
+
+        /// <summary>G7: a press on a Switch row's label released 20 px away
+        /// (past the drag threshold, a drag in the scroll list, which uGUI
+        /// cancels too) toggles nothing and moves no focus. Fails on a
+        /// press-time poller and on a poller without the drag rule.</summary>
+        private static IEnumerator DriveG7()
+        {
+            DrvParkPointer();
+            yield return DrvGestureSetup("SChromAb");
+            var r = DrvRec("SChromAb");
+            var lab = r != null && r.Label != null ? ((Component)r.Label).gameObject : null;
+            if (r == null || r.Row == null || lab == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G7 the SChromAb row, its label or its row handler is missing"); yield break; }
+            var other = DrvFocusOther(r);
+            yield return 0.3f;
+            string v0 = DrvValue(r), held = null;
+            Vector3 p = DrvAt(r, lab, 0.3f, 0.5f);
+            Vector3 q = p + new Vector3(20f, 0f, 0f);
+            DrvNote("G7 drag threshold " + DrvNum(ClickHandler.DragThreshold()) + " px; release 20 px from the press");
+            yield return ClickHandler.DriveGesture(r.Row.transform, p, q, 0.1f, () => held = DrvValue(r), null);
+            yield return 0.3f;
+            string v1 = DrvValue(DrvRec("SChromAb"));
+            bool focusStayed = other != null && SettingsFocusedRec() != null && SettingsFocusedRec().Key == other.Key;
+            if (held == v0 && v1 == v0 && focusStayed) DrvOk("G7 press on SChromAb's label, release 20 px away: nothing toggled (" + v0 + "), the focus stayed on " + other.Key);
+            else DrvBad("G7 press, release 20 px away: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + ", focus " + (SettingsFocusedRec() != null ? SettingsFocusedRec().Key : "nothing") + "; want no change");
+            yield return DrvPutBack("SChromAb", v0, "G7");
+        }
+
+        /// <summary>G8: on a Slider row, a gesture on a tick and a gesture on
+        /// the unchanged handle each select the row (another row focused
+        /// first). The Slider takes a real press itself, so no uGUI Button
+        /// runs; this proves the row's select, not the value jump. Fails when
+        /// the row yields to its Slider (the handle selected nothing).</summary>
+        private static IEnumerator DriveG8()
+        {
+            DrvParkPointer();
+            const string key = "SChatTtl";
+            yield return DrvGestureSetup(key);
+            var r = DrvRec(key);
+            if (r == null || r.Row == null || r.Slider == null || r.Slider.go == null || r.Stops == null || r.Stops.Length < 2) { DrvBad("G8 the SChatTtl slider row is missing"); yield break; }
+            int n = r.Stops.Length, cur = r.Index != null ? r.Index() : 0;
+            int ti = cur == 0 ? n - 1 : 0;
+            var tick = r.Slider.go.transform.Find(key + "_s_t" + ti);
+            var handle = r.Slider.go.transform.Find("HandleArea/Handle");
+            if (tick == null || handle == null) { DrvBad("G8 the tick " + ti + " or the handle was not found"); yield break; }
+            var other = DrvFocusOther(r);
+            yield return 0.3f;
+            Vector3 p = DrvAt(r, tick.gameObject, 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(r.Row.transform, p, p, 0f, null, null);
+            yield return 0.3f;
+            var f = SettingsFocusedRec();
+            if (other != null && f != null && f.Key == key) DrvOk("G8 a gesture on tick " + ti + " selects " + key + " (was " + other.Key + ")");
+            else DrvBad("G8 a gesture on tick " + ti + ": the focus is on " + (f != null ? f.Key : "nothing") + ", want " + key);
+            other = DrvFocusOther(DrvRec(key));
+            yield return 0.3f;
+            r = DrvRec(key);
+            int i0 = r.Index != null ? r.Index() : -1;
+            Vector3 h = DrvAt(r, handle.gameObject, 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(r.Row.transform, h, h, 0f, null, null);
+            yield return 0.3f;
+            f = SettingsFocusedRec();
+            int i1 = DrvRec(key).Index != null ? DrvRec(key).Index() : -1;
+            if (other != null && f != null && f.Key == key && i1 == i0) DrvOk("G8 a gesture on the unchanged handle selects " + key + " (stop " + i0 + " kept)");
+            else DrvBad("G8 a gesture on the unchanged handle: the focus is on " + (f != null ? f.Key : "nothing") + ", stop " + i0 + " -> " + i1 + "; want " + key + " and the stop kept");
+        }
+
+        /// <summary>G9: segment A then segment B of a Segmented row inside
+        /// 0.2 s (one drive tick) leaves B picked: each segment claims its own
+        /// key. Fails under a key shared across the row (B dropped).</summary>
+        private static IEnumerator DriveG9()
+        {
+            DrvParkPointer();
+            const string key = "SShake";
+            yield return DrvGestureSetup(key);
+            var r = DrvRec(key);
+            if (r == null || r.Row == null || r.Ids == null || r.Opts == null || r.Ids.Length < 3) { DrvBad("G9 the SShake row (three segments) is missing"); yield break; }
+            string v0 = DrvValue(r);
+            int a = -1, b = -1;
+            for (int i = 0; i < r.Ids.Length; i++)
+            {
+                if (r.Ids[i] == v0) continue;
+                if (a < 0) a = i; else if (b < 0) b = i;
+            }
+            if (a < 0 || b < 0 || r.Opts[a] == null || r.Opts[b] == null) { DrvBad("G9 no two segments away from " + v0); yield break; }
+            var oa = r.Opts[a];
+            var ob = r.Opts[b];
+            Vector3 pa = DrvAt(r, oa, 0.5f, 0.5f), pb = DrvAt(r, ob, 0.5f, 0.5f);
+            float t0 = Time.unscaledTime;
+            yield return ClickHandler.DriveGesture(r.Row.transform, pa, pa, 0f, null, () => DrvUgui(oa));
+            yield return ClickHandler.DriveGesture(r.Row.transform, pb, pb, 0f, null, () => DrvUgui(ob));
+            float dt = Time.unscaledTime - t0;
+            yield return 0.4f;
+            string v1 = DrvValue(DrvRec(key));
+            if (v1 == r.Ids[b] && dt < 0.2f) DrvOk("G9 " + r.Ids[a] + " then " + r.Ids[b] + " inside " + DrvNum(dt) + " s: " + key + " reads " + v1);
+            else DrvBad("G9 " + r.Ids[a] + " then " + r.Ids[b] + " (" + DrvNum(dt) + " s apart): " + key + " reads " + (v1 ?? "?") + ", want " + r.Ids[b]);
+            yield return DrvPutBack(key, v0, "G9");
+        }
+
+        /// <summary>G10: a slow press on a Switch's knob toggles exactly once:
+        /// the track owns it (the knob is its child), the row yields, and the
+        /// track's two sources dedupe on its key. Fails when the row also
+        /// acts (toggled twice) or on a press-time poller.</summary>
+        private static IEnumerator DriveG10()
+        {
+            DrvParkPointer();
+            yield return DrvGestureSetup("SChromAb");
+            var r = DrvRec("SChromAb");
+            if (r == null || r.Row == null || r.Knob == null || r.Track == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G10 the SChromAb row, track or knob is missing"); yield break; }
+            string v0 = DrvValue(r), held = null;
+            Vector3 p = DrvAt(r, r.Knob, 0.5f, 0.5f);
+            var track = r.Track;
+            yield return ClickHandler.DriveGesture(r.Row.transform, p, p, 0.3f, () => held = DrvValue(r), () => DrvUgui(track));
+            yield return 0.3f;
+            string v1 = DrvValue(DrvRec("SChromAb"));
+            if (held == v0 && v1 != null && v1 != v0) DrvOk("G10 slow press on SChromAb's knob: unchanged while held (" + v0 + "), toggled once (" + v1 + ")");
+            else DrvBad("G10 slow press on SChromAb's knob: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + "; want unchanged while held, toggled once");
+            yield return DrvPutBack("SChromAb", v0, "G10");
         }
 
         /// <summary>W6: keyboard only (the pointer parked, no click): arrow to

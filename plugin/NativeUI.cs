@@ -1453,26 +1453,49 @@ namespace CompetitiveRounds
 
         private void OnDisable() { pressed = false; dragged = false; drivenUntil = -1f; }
 
-        /// <summary>The settings drive's seam (NativeUI.SettingsDrive.cs only;
-        /// no key, button or console command reaches it): runs the real press,
-        /// track and release paths at the given screen points, with `hold`
-        /// seconds between the press and the release; `held` runs after the
-        /// hold and before the release, so a witness can read the state the
-        /// press alone left. Real mouse input is ignored by this handler while
-        /// the driven gesture is in flight.</summary>
-        internal IEnumerator DriveGesture(Vector3 pressAt, Vector3 releaseAt, float hold, System.Action held)
+        /// <summary>The settings drive's seam (called from
+        /// NativeUI.SettingsDrive.cs only; no key, button or console command
+        /// reaches it). One driven gesture, delivered to every active
+        /// ClickHandler under `root` as a real press reaches every poller: each
+        /// runs its real press path at pressAt; after `hold` seconds `held`
+        /// runs (a witness reads what the press alone left); then each runs its
+        /// real track and release paths at releaseAt, and `released` runs in
+        /// the same frame (where a witness delivers the uGUI Button half the
+        /// EventSystem would send). Those handlers ignore real mouse input
+        /// while it is in flight (self-expiring one second past the hold).</summary>
+        internal static IEnumerator DriveGesture(Transform root, Vector3 pressAt, Vector3 releaseAt, float hold,
+            System.Action held, System.Action released)
         {
+            var hs = root != null ? root.GetComponentsInChildren<ClickHandler>(false) : new ClickHandler[0];
             float until = Time.unscaledTime + Mathf.Max(0f, hold);
-            drivenUntil = until + 1f;
-            GesturePress(pressAt);
+            foreach (var h in hs) { h.drivenUntil = until + 1f; h.GesturePress(pressAt); }
             while (Time.unscaledTime < until) yield return 0f;
             try
             {
                 if (held != null) held();
-                GestureTrack(releaseAt);
-                GestureRelease(releaseAt);
+                foreach (var h in hs) if (h != null) { h.GestureTrack(releaseAt); h.GestureRelease(releaseAt); }
+                if (released != null) released();
             }
-            finally { drivenUntil = -1f; }
+            finally { foreach (var h in hs) if (h != null) h.drivenUntil = -1f; }
+        }
+
+        /// <summary>The drive's screen point at fractions (fx, fy) of a
+        /// target's rect, through this handler's canvas camera: the projection
+        /// its own hit test uses.</summary>
+        internal Vector3 DriveScreenPoint(RectTransform target, float fx, float fy)
+        {
+            if (!cameraResolved) ResolveCamera();
+            var c = new Vector3[4];
+            target.GetWorldCorners(c);
+            float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 s = canvasCamera != null ? canvasCamera.WorldToScreenPoint(c[i]) : c[i];
+                minX = Mathf.Min(minX, s.x); minY = Mathf.Min(minY, s.y);
+                maxX = Mathf.Max(maxX, s.x); maxY = Mathf.Max(maxY, s.y);
+            }
+            return new Vector3(Mathf.Lerp(minX, maxX, fx), Mathf.Lerp(minY, maxY, fy), 0f);
         }
         private bool ContainsScreenPoint(RectTransform target, Vector3 point)
         {
