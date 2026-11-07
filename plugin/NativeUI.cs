@@ -21,7 +21,9 @@ namespace CompetitiveRounds
         // #7), so the window is now per-control. SETTINGS-R3 M1: every
         // caller passes its own control's key (no parameterless overload;
         // checker gate G7-guardkey); a null key still falls back to one
-        // shared bucket so a slip cannot throw, and the gate keeps it unused.
+        // shared bucket so a slip cannot throw. The gate refuses a written
+        // parameterless or literal-null claim; it cannot see a variable
+        // that is null at run time.
         // Ask item 10 (SETTINGS-R2 H1): a factory control's two sources no
         // longer invoke separately. For a pointer click its uGUI Button's
         // listener only asks the ClickHandler to resolve the frame's gesture
@@ -1502,15 +1504,18 @@ namespace CompetitiveRounds
             return now == null || Equals(now.Identity, pressIdentity);
         }
 
-        /// <summary>SETTINGS-R3 M2, the press lifetime: a press is cleared by
-        /// its own release, a new press, a changed identity (SameTarget at
-        /// the release), the object's destruction, or an enable that cannot
-        /// vouch for the gesture - one while the left button is not held (it
-        /// was released while this handler was disabled) or one in a later
-        /// frame than the disable (the handler missed that interval's
-        /// release and drag edges). A disable alone clears nothing, so a
-        /// repaint that hides and shows the control in one frame keeps the
-        /// press, and the release acts once.</summary>
+        /// <summary>SETTINGS-R3 M2, the press lifetime: a press ends at its
+        /// own release (acting only when undragged and SameTarget and
+        /// Eligible admit it), a
+        /// new press, a poll that finds the button up with no release edge
+        /// seen, CarryPress moving it to another handler, the object's
+        /// destruction, or an enable that cannot vouch for the gesture - one
+        /// while the left button is not held (it was released while this
+        /// handler was disabled) or one in a later frame than the disable
+        /// (the handler missed that interval's release and drag edges). A
+        /// disable alone clears nothing, so a repaint that hides and shows
+        /// the control in one frame keeps the press, and its release is
+        /// decided exactly as it would be without the repaint.</summary>
         private void OnDisable() { disabledFrame = Time.frameCount; drvRelease = false; }
         private void OnEnable()
         {
@@ -10440,8 +10445,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             if (txtLiveSeries == null) return;
             // SETTINGS-R3 M2: the rebuild below destroys and recreates every
             // pooled row's controls. While a handler under the list holds a
-            // press, defer it (the next pulse redraws), so the release acts
-            // once on the control that was pressed.
+            // press, defer it (the next dirty repaint after the release
+            // redraws), so the control that was pressed decides the release.
             if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;
             // Redraw the header each refresh with an alternating bright/dim dot color. The
             // filled/empty state is flipped in MaybeRefreshLiveSeries so it ticks exactly once

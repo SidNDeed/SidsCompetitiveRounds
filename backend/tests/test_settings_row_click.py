@@ -21,8 +21,9 @@ survives in a comment or a literal cannot satisfy a gate. The gates:
 * G4 SettingsRowClicked selects before its switch and acts for exactly
   Switch, Dropdown, Action and Disclosure (no Slider case, no other);
 * G5 ClickHandler.Update records the press on the down edge and releases on
-  the up edge; the class's one onClick.Invoke is in GestureRelease, gated on
-  an undragged press and eligibility; GesturePress never invokes;
+  the up edge; the class invokes onClick at two sites: GestureRelease, gated
+  on an undragged press and eligibility, and SubmitActivate, reached only
+  from a frame with no left release (G14); GesturePress never invokes;
   GestureTrack applies the drag threshold; DragThreshold reads
   pixelDragThreshold with a 10 px fallback;
 * G6 Eligible applies OwnsPoint under the yield flag, and OwnsPoint walks
@@ -39,9 +40,10 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
 
 * G5-update now reads ClickHandler.Poll: Update only calls Poll, and Poll
   resolves real input once per frame (polledFrame) whichever source asks;
-* G10 (H1) the uGUI Button half invokes nothing: ButtonListener only makes
-  the handler Poll, and CreateButton, AddClick and WireButton each register
-  exactly that listener on the Button;
+* G10 (H1) the uGUI Button half acts only through its handler:
+  ButtonListener calls the handler's FromButton, which runs Poll and, only
+  in a frame with no left release, SubmitActivate (G14); CreateButton,
+  AddClick and WireButton each register exactly that listener on the Button;
 * G11 (H1) DriveGesture resolves the release through Poll with the uGUI
   callback before the pollers when uguiFirst, and witness G7 drives the
   row's Button listener first (uGUI's release-before-drag order);
