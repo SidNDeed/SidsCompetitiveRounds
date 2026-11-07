@@ -21,9 +21,11 @@ namespace CompetitiveRounds
         // #7), so the window is now per-control. Callers without a key share
         // one legacy bucket (still deduped against themselves only).
         // Ask item 10 (SETTINGS-R2 H1): a factory control's two sources no
-        // longer invoke separately. Its uGUI Button's listener only asks the
-        // ClickHandler to resolve the frame's gesture (ClickHandler.Poll), so
-        // one gesture reaches onClick at most once whatever the order. What
+        // longer invoke separately. For a pointer click its uGUI Button's
+        // listener only asks the ClickHandler to resolve the frame's gesture
+        // (ClickHandler.Poll), so one gesture reaches onClick at most once
+        // whatever the order; a Submit (keyboard or gamepad on the selected
+        // Button) is one activation through the same claim. What
         // this window still does: calls made in ONE frame read the same
         // Time.unscaledTime, so a second claim of the same key in that frame
         // sees a zero interval and is refused, however long the frame took;
@@ -903,11 +905,13 @@ namespace CompetitiveRounds
         return tmp;}
 
         /* One gesture result (SETTINGS-R2 H1): the ClickHandler poller resolves
-         * the press and the release, and the uGUI Button's listener only asks
-         * it to resolve the frame now (ClickHandler.ButtonListener), so a
-         * release the gesture cancels (a drag, a press it never saw, a pooled
-         * row bound to another identity) activates nothing from either source.
-         * onClick claims the button's own ClickGuard key (bug #73: per control). */
+         * the press and the release, and for a pointer click the uGUI Button's
+         * listener only asks it to resolve the frame now (ClickHandler.
+         * ButtonListener), so a release the gesture cancels (a drag, a press it
+         * never saw, a pooled row bound to another identity) activates nothing
+         * from either source. A Submit on the selected Button activates it once
+         * (ClickHandler.FromButton). onClick claims the button's own ClickGuard
+         * key (bug #73: per control). */
         public static GameObject CreateButton(string name,Transform parent,string label,float fontSize,Color textColor,Color bgColor,UnityEngine.Events.UnityAction onClick,Vector2? sizeDelta=null)
         {
             var sz=sizeDelta??new Vector2(100,28);var go=CreatePanel(name,parent,bgColor,sizeDelta:sz);var rt=go.GetComponent<RectTransform>();rt.anchorMin=rt.anchorMax=new Vector2(0.5f,0.5f);rt.sizeDelta=sz;AddLE(go,prefW:sz.x,prefH:sz.y);
@@ -967,8 +971,9 @@ namespace CompetitiveRounds
          * matches uGUI's routing for the hierarchies this mod builds (no
          * descendant under a CanvasGroup with blocksRaycasts off, no nested
          * Canvas overriding the sorting, no custom raycast filter); it does not
-         * implement those rules. The Button half takes no flag: its listener
-         * only asks the poller, which applies it. */
+         * implement those rules. The Button half takes no flag: for a pointer
+         * click its listener only asks the poller, which applies it; a Submit
+         * on the selected panel Button is the panel's own activation. */
         public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick,bool yieldToChildControls=false){
             if(go==null||tButton==null||onClick==null)return;
             var gk=go;
@@ -1301,8 +1306,10 @@ namespace CompetitiveRounds
     // One result per frame (Poll): the handler's Update and its uGUI Button's
     // listener (ButtonListener, wired by CreateButton, AddClick and
     // WireButton) both call Poll, which runs the frame's press, track and
-    // release steps once, whichever asks first. The listener invokes nothing
-    // itself.
+    // release steps once, whichever asks first. For a pointer click the
+    // listener invokes nothing itself; a Submit on the selected Button (no
+    // pointer release this frame for a press inside this control) is one
+    // activation under the same gates and claim (FromButton).
     //
     // Ownership: with yieldToChildControls, the owner of a point is found as
     // uGUI dispatches it in the hierarchies this mod builds - the topmost
@@ -1355,6 +1362,8 @@ namespace CompetitiveRounds
         private int polledFrame = -1;                      // the frame Poll last read real input in
         private bool drvRelease; private Vector3 drvAt;    // DriveGesture's release, consumed by the first Poll
         private PoolBinding pressBinding; private object pressIdentity;   // the pooled-row identity the press saw
+        private bool pointerDownInside;                    // the last left press landed inside this control's rect
+        private static bool drvBtnSet, drvBtnUp, drvBtnDownInside;   // DriveButtonFrame's frame facts for one listener call
 
         /// <summary>The owner rule, as uGUI dispatches a press in the
         /// hierarchies this mod builds: among this handler's active
@@ -1495,15 +1504,57 @@ namespace CompetitiveRounds
         private void OnDisable() { pressed = false; dragged = false; drivenUntil = -1f; drvRelease = false; pressBinding = null; pressIdentity = null; }
 
         /// <summary>The uGUI Button's listener for a control this handler
-        /// polls (CreateButton, AddClick, WireButton). It invokes nothing
-        /// itself: it only makes the handler resolve the frame's gesture now
-        /// (Poll), so the Button can never click a gesture the handler
-        /// cancels, and the gesture resolves once whichever source runs first.
-        /// A Submit on a selected Button (keyboard or gamepad) carries no
-        /// pointer release, so it activates nothing.</summary>
+        /// polls (CreateButton, AddClick, WireButton): FromButton.</summary>
         internal static UnityEngine.Events.UnityAction ButtonListener(GameObject go)
         {
-            return () => { var h = go != null ? go.GetComponent<ClickHandler>() : null; if (h != null) h.Poll(); };
+            return () => { var h = go != null ? go.GetComponent<ClickHandler>() : null; if (h != null) h.FromButton(); };
+        }
+
+        /// <summary>The Button half, two paths. The POINTER path - a left
+        /// release this frame after a press that landed inside this control -
+        /// only resolves the frame's gesture (Poll), so the Button can never
+        /// click a gesture the handler cancels. The SUBMIT path - anything
+        /// else, i.e. the selected Button activated by keyboard or gamepad,
+        /// including in a frame where the mouse was released somewhere else -
+        /// is exactly one activation (SubmitActivate) through onClick and its
+        /// ClickGuard claim. It cannot double-fire with the poller, which
+        /// fires only on a pointer gesture: a frame whose release follows a
+        /// press inside this control takes the pointer path only. While a
+        /// DriveGesture is in flight the call is its uGUI half: Poll only.</summary>
+        internal void FromButton()
+        {
+            if (Time.unscaledTime < drivenUntil) { Poll(); return; }
+            bool up, down, downInside;
+            if (drvBtnSet) { drvBtnSet = false; up = drvBtnUp; down = false; downInside = drvBtnDownInside; }
+            else
+            {
+                up = Input.GetMouseButtonUp(0); down = Input.GetMouseButtonDown(0);
+                if (up || down) Poll();                    // this frame's pointer step first (once per frame)
+                downInside = pointerDownInside;
+            }
+            if (up && downInside) return;                  // the pointer path: the gesture decided
+            SubmitActivate();
+        }
+
+        /// <summary>A Submit: one activation, with the gates that have no
+        /// point to test (active, a callback, not behind a modal); no drag or
+        /// release semantics.</summary>
+        private void SubmitActivate()
+        {
+            if (rt == null || onClick == null || !gameObject.activeInHierarchy) return;
+            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;
+            onClick.Invoke();
+        }
+
+        /// <summary>The settings drive's Button seam (NativeUI.SettingsDrive.cs
+        /// only): `invokeButton` runs the Button's real onClick with this
+        /// call's frame facts - a left release this frame or not, and whether
+        /// the last press landed inside the control - in place of the mouse.</summary>
+        internal static bool DriveButtonFrame(bool mouseUp, bool downInside, System.Func<bool> invokeButton)
+        {
+            drvBtnSet = true; drvBtnUp = mouseUp; drvBtnDownInside = downInside;
+            try { return invokeButton(); }
+            finally { drvBtnSet = false; }
         }
 
         /// <summary>The settings drive's seam (called from
@@ -1615,6 +1666,7 @@ namespace CompetitiveRounds
             if(Time.unscaledTime<drivenUntil){if(!drvRelease)return;drvRelease=false;down=false;up=true;held=false;mp=drvAt;}
             else{if(polledFrame==Time.frameCount)return;polledFrame=Time.frameCount;down=Input.GetMouseButtonDown(0);up=Input.GetMouseButtonUp(0);held=Input.GetMouseButton(0);mp=Input.mousePosition;}
             if(!down&&!pressed)return;
+            if(down){if(!cameraResolved)ResolveCamera();pointerDownInside=ContainsScreenPoint(rt,mp);}   // FromButton's pointer/Submit split
             // A press and its release can land in ONE frame (a quick click at
             // a low frame rate): the press is recorded first, then released.
             if(down)GesturePress(mp);
@@ -25056,8 +25108,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         // parameterless Claim() shares one global key, so
                         // clicking Details on two different flagged rows inside
                         // 0.2s silently swallowed the second click.
-                        // SETTINGS-R2 H1: the Button's listener only asks the
-                        // ClickHandler to resolve the gesture; it invokes nothing.
+                        // SETTINGS-R2 H1: the Button's listener resolves a pointer
+                        // click through the ClickHandler's gesture; a Submit is one
+                        // activation (ClickHandler.FromButton).
                         add.Invoke(ev, new object[] { ClickHandler.ButtonListener(btn) });
                     }
                 }

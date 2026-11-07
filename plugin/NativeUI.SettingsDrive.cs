@@ -205,6 +205,8 @@ namespace CompetitiveRounds
                 case "g8": return DriveG8();
                 case "g9": return DriveG9();
                 case "g10": return DriveG10();
+                case "g11": return DriveG11();
+                case "g12": return DriveG12();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
             return DriveNothing();
@@ -3527,6 +3529,61 @@ namespace CompetitiveRounds
             if (held == v0 && v1 != null && v1 != v0) DrvOk("G10 slow press on SChromAb's knob: unchanged while held (" + v0 + "), toggled once (" + v1 + ")");
             else DrvBad("G10 slow press on SChromAb's knob: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + "; want unchanged while held, toggled once");
             yield return DrvPutBack("SChromAb", v0, "G10");
+        }
+
+        /// <summary>Another Switch row of the same tab (G12's bystander).</summary>
+        private static SettingsRowRec DrvOtherSwitch(SettingsRowRec r)
+        {
+            foreach (var o in SettingsFocusList(r.Tab))
+                if (o != null && o.Key != r.Key && o.Kind == SettingsKind.Switch && o.Row != null) return o;
+            return null;
+        }
+
+        /// <summary>G11 (SETTINGS-R2, the Submit path): a Submit on a Switch
+        /// row's Button - its real onClick with no left release this frame,
+        /// as keyboard or gamepad Submit on the selected Button sends it -
+        /// toggles it exactly once. Fails on a listener that ignores Submit
+        /// (unchanged) and on one that activates twice (back to the start).</summary>
+        private static IEnumerator DriveG11()
+        {
+            DrvParkPointer();
+            yield return DrvGestureSetup("SChromAb");
+            var r = DrvRec("SChromAb");
+            if (r == null || r.Row == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G11 the SChromAb row or its row handler is missing"); yield break; }
+            string v0 = DrvValue(r);
+            bool ran = ClickHandler.DriveButtonFrame(false, false, () => DrvUgui(r.Row));
+            yield return 0.3f;
+            string v1 = DrvValue(DrvRec("SChromAb"));
+            if (ran && v1 != null && v1 != v0) DrvOk("G11 a Submit on SChromAb's row Button: toggled once (" + v0 + " -> " + v1 + ")");
+            else DrvBad("G11 a Submit on SChromAb's row Button: " + v0 + " -> " + (v1 ?? "?") + " (listener ran " + ran + "); want toggled once");
+            yield return DrvPutBack("SChromAb", v0, "G11");
+        }
+
+        /// <summary>G12 (SETTINGS-R2, the Submit path beside a mouse-up): a
+        /// Submit on one Switch row's Button in a frame where the left button
+        /// was released somewhere else (the press did not land in that row)
+        /// toggles that row once, and a second Switch row - which saw no
+        /// press - is driven through the same release frame and stays as it
+        /// was. Fails on a listener that treats any mouse-up as a pointer
+        /// click (the Submit lost) and on a poller that acts without a press.</summary>
+        private static IEnumerator DriveG12()
+        {
+            DrvParkPointer();
+            yield return DrvGestureSetup("SChromAb");
+            var r = DrvRec("SChromAb");
+            var o = r != null ? DrvOtherSwitch(r) : null;
+            if (r == null || r.Row == null || o == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G12 the SChromAb row or a second Switch row is missing"); yield break; }
+            string a0 = DrvValue(r), b0 = DrvValue(o);
+            Vector3 away = DrvAt(r, r.Row, 0.5f, 0.5f) + new Vector3(0f, 4000f, 0f);   // a release far off both rows
+            bool ran = false;
+            yield return ClickHandler.DriveGesture(o.Row.transform, away, away, 0f, null,
+                () => ran = ClickHandler.DriveButtonFrame(true, false, () => DrvUgui(r.Row)), uguiFirst: true);
+            yield return 0.3f;
+            string a1 = DrvValue(DrvRec("SChromAb")), b1 = DrvValue(DrvRec(o.Key));
+            if (ran && a1 != null && a1 != a0 && b1 == b0) DrvOk("G12 a Submit on SChromAb beside a mouse-up elsewhere: SChromAb toggled once (" + a0 + " -> " + a1 + "), " + o.Key + " unchanged (" + b0 + ")");
+            else DrvBad("G12 a Submit beside a mouse-up elsewhere: SChromAb " + a0 + " -> " + (a1 ?? "?") + ", " + o.Key + " " + b0 + " -> " + (b1 ?? "?") + " (listener ran " + ran + "); want SChromAb toggled once and " + o.Key + " unchanged");
+            yield return DrvPutBack("SChromAb", a0, "G12");
+            yield return DrvPutBack(o.Key, b0, "G12");
         }
 
         /// <summary>W6: keyboard only (the pointer parked, no click): arrow to

@@ -60,7 +60,8 @@ the round 3 refit tree, with the autolog fold's LogBundleCore.cs field end;
 using-directive ends and the stall detector's stream-snapshot field;
 1142 with the late i18n lane's ServerTextRules.cs using-directive end;
 1147 at the settings-rows tree, with the five DriveScenario g6-g10
-drive-scenario ends of ask item 10's settings-row gesture lane).
+drive-scenario ends of ask item 10's settings-row gesture lane;
+1149 with its two Submit-path witnesses g11 and g12).
 """
 from __future__ import annotations
 
@@ -1000,6 +1001,8 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SShowDc', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SShowDc]', 'NativeUI.cs:PaintShowDiscord'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-STrail', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[STrail]', 'NativeUI.cs:PaintTrails'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g10', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g10]', 'NativeUI.SettingsDrive.cs:DriveG10'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g11', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g11]', 'NativeUI.SettingsDrive.cs:DriveG11'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g12', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g12]', 'NativeUI.SettingsDrive.cs:DriveG12'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g6', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g6]', 'NativeUI.SettingsDrive.cs:DriveG6'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g7', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g7]', 'NativeUI.SettingsDrive.cs:DriveG7'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g8', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g8]', 'NativeUI.SettingsDrive.cs:DriveG8'),
@@ -1926,7 +1929,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1147
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1149
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
