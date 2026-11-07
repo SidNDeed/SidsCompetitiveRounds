@@ -900,20 +900,18 @@ namespace CompetitiveRounds
         SetOverflowMode(tmp,3);
         return tmp;}
 
-        /* guardKey: the ClickGuard key both click paths claim; null = the button
-         * itself (the per-control default, bug #73). A caller passes a shared
-         * key when several targets answer one physical click (ask item 10: a
-         * settings line and the controls inside it). */
-        public static GameObject CreateButton(string name,Transform parent,string label,float fontSize,Color textColor,Color bgColor,UnityEngine.Events.UnityAction onClick,Vector2? sizeDelta=null,object guardKey=null)
+        /* Both click sources (the uGUI Button and the ClickHandler poller) fire
+         * in the release frame and claim the button's own ClickGuard key (bug
+         * #73: per control), so one gesture activates it once. */
+        public static GameObject CreateButton(string name,Transform parent,string label,float fontSize,Color textColor,Color bgColor,UnityEngine.Events.UnityAction onClick,Vector2? sizeDelta=null)
         {
-            var gk=guardKey;
             var sz=sizeDelta??new Vector2(100,28);var go=CreatePanel(name,parent,bgColor,sizeDelta:sz);var rt=go.GetComponent<RectTransform>();rt.anchorMin=rt.anchorMax=new Vector2(0.5f,0.5f);rt.sizeDelta=sz;AddLE(go,prefW:sz.x,prefH:sz.y);
             CreateText(name+"_Txt",go.transform,label,fontSize,textColor,AlignMidCenter,sizeDelta:Vector2.zero);
             var txtRT=go.transform.GetChild(0).GetComponent<RectTransform>();txtRT.anchorMin=Vector2.zero;txtRT.anchorMax=Vector2.one;txtRT.offsetMin=Vector2.zero;txtRT.offsetMax=Vector2.zero;
             var innerLE=go.transform.GetChild(0).GetComponent(tLE);if(innerLE!=null)UnityEngine.Object.Destroy(innerLE as UnityEngine.Object);
             var btn=go.AddComponent(tButton);try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
-            if(pBtnOnClick!=null&&mOnClickAdd!=null&&onClick!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(gk??go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
-            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(gk??go))onClick();};}
+            if(pBtnOnClick!=null&&mOnClickAdd!=null&&onClick!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
+            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};}
             return go;
         }
 
@@ -957,15 +955,16 @@ namespace CompetitiveRounds
         public static void SetMinW(GameObject go,float minW){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEMinW?.SetValue(le,minW);}
         public static void SetPrefWH(GameObject go,float prefW,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le==null)return;pLEPrefW?.SetValue(le,prefW);pLEPrefH?.SetValue(le,prefH);}
         // Make an EXISTING panel clickable (Button on its own Image) — same wiring as
-        // CreateButton but without spawning a new GO. Child buttons still win raycasts.
-        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick){AddClick(go,onClick,null,false);}
-        /* guardKey as in CreateButton (null = go). yieldToChildControls: the
-         * poller leaves a click that lands on a descendant control to that
-         * control (ClickHandler.yieldToChildControls); the uGUI Button half
-         * needs no flag, a child control consumes the event before it bubbles. */
-        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick,object guardKey,bool yieldToChildControls=false){
+        // CreateButton but without spawning a new GO; both sources claim go's own key.
+        /* yieldToChildControls: the poller acts only on a gesture this panel
+         * OWNS (ClickHandler.OwnsPoint: the topmost descendant graphic under
+         * the point belongs to no nearer ClickHandler or Selectable). The uGUI
+         * Button half needs no flag: uGUI already routes a press to the nearest
+         * pointer-down or click handler above the graphic it hits, so a child
+         * Button or Selectable takes it and this panel's Button gets no click. */
+        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick,bool yieldToChildControls=false){
             if(go==null||tButton==null||onClick==null)return;
-            var gk=guardKey??go;
+            var gk=go;
             var btn=go.AddComponent(tButton);
             try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
             if(pBtnOnClick!=null&&mOnClickAdd!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(gk))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}

@@ -53,9 +53,6 @@ namespace CompetitiveRounds
             internal string Desc;
             internal int Tab = -1;
             internal GameObject Row, Cell;
-            // Ask item 10: the one ClickGuard key a row's click and every
-            // control inside it claim, so one physical click fires once.
-            internal readonly object ClickKey = new object();
             // The row background at rest (the zebra); null on the delete
             // row's member records, which do not own the row.
             internal Color? RowBg;
@@ -507,20 +504,31 @@ namespace CompetitiveRounds
             return rest;
         }
 
-        /// <summary>Ask item 10: the whole line is one click target. The row's
-        /// handler claims the row's ClickKey, the same key every control in
-        /// the row claims, and yields to a click that lands on one of those
-        /// controls, so one physical click fires exactly one of them.</summary>
+        /// <summary>Ask item 10: the whole line is one click target. The row
+        /// and every control inside it each claim their OWN ClickGuard key; a
+        /// gesture reaches one owner (ClickHandler.OwnsPoint for the poller,
+        /// uGUI's ancestor walk for the Buttons), and that owner's two sources
+        /// deduplicate on its key. So the row yields to its controls for every
+        /// kind but one. A Slider row does NOT yield (SETTINGS-R1 H3): its
+        /// primary action is select-only and the Slider has no click of its
+        /// own, so the row's poller selects on any gesture inside the row
+        /// (handle, track, fill, ticks, blank space) while uGUI's Slider moves
+        /// the value where the press differs. uGUI sends the press on the
+        /// Slider's graphics to the Slider, so the row's Button gets no click
+        /// there; on the row's blank space both row sources select, deduped on
+        /// the row's key.</summary>
         private static void SettingsWireRowClick(SettingsRowRec rec)
         {
             if (rec == null || rec.Row == null) return;
-            UIFactory.AddClick(rec.Row, () => SettingsRowClicked(rec), rec.ClickKey, yieldToChildControls: true);
+            UIFactory.AddClick(rec.Row, () => SettingsRowClicked(rec), yieldToChildControls: rec.Kind != SettingsKind.Slider);
         }
 
-        /// <summary>A click on the row outside its controls: select the row
-        /// (the pane shows its description, what the retired "?" did), then
-        /// the control's primary action. Segmented, slider, keybind and the
-        /// delete row only select: their parts stay their own buttons.</summary>
+        /// <summary>A gesture the row owns: select the row (the pane shows
+        /// its description, what the retired "?" did), then the control's
+        /// primary action for Switch, Dropdown, Action and Disclosure.
+        /// Segmented, Slider, Keybind and the delete row only select: their
+        /// segments, Slider, key buttons and delete buttons act on their own
+        /// gestures.</summary>
         private static void SettingsRowClicked(SettingsRowRec rec)
         {
             if (rec == null) return;
@@ -557,7 +565,7 @@ namespace CompetitiveRounds
             krt.pivot = new Vector2(0f, 0.5f);
             krt.sizeDelta = new Vector2(18, 18);
             krt.anchoredPosition = new Vector2(2, 0);
-            UIFactory.AddClick(track, () => { SettingsSelectRec(rec); if (rec.Toggle != null) rec.Toggle(); }, rec.ClickKey);
+            UIFactory.AddClick(track, () => { SettingsSelectRec(rec); if (rec.Toggle != null) rec.Toggle(); });
             rec.Track = track;
             rec.Knob = knob;
             var w = UIFactory.CreateText(key + "_w", rec.Cell.transform, "", 14f, C_WHITE,
@@ -580,7 +588,7 @@ namespace CompetitiveRounds
             {
                 string id = rec.Ids[i];
                 var b = UIFactory.CreateButton(key + "_o" + i, rec.Cell.transform, "", 13f, C_WHITE, C_BTN,
-                    () => { SettingsSelectRec(rec); SettingsPickValue(rec, id); }, new Vector2(150, 24), rec.ClickKey);
+                    () => { SettingsSelectRec(rec); SettingsPickValue(rec, id); }, new Vector2(150, 24));
                 UIFactory.SetMinW(b, 150);
                 rec.Opts[i] = b;
                 rec.OptTxts[i] = UIFactory.GetButtonText(b);
@@ -599,7 +607,7 @@ namespace CompetitiveRounds
             rec.NamesF = names;
             rec.Title = title;
             var face = UIFactory.CreateButton(key + "_f", rec.Cell.transform, "", 14f, C_WHITE, C_BTN,
-                () => { SettingsSelectRec(rec); SettingsOpenDropdown(rec); }, new Vector2(320, 26), rec.ClickKey);
+                () => { SettingsSelectRec(rec); SettingsOpenDropdown(rec); }, new Vector2(320, 26));
             UIFactory.SetMinW(face, 320);
             rec.Face = face;
             rec.FaceTxt = UIFactory.GetButtonText(face);
@@ -629,6 +637,11 @@ namespace CompetitiveRounds
             {
                 // One tick per stop, hanging below the track, at the handle's
                 // travel (the handle area is inset 6 px each side).
+                // The ticks stay raycast targets: a press on one is the
+                // Slider's (uGUI routes it to the Slider, the nearest
+                // Selectable above it; OwnsPoint gives it the same owner) and
+                // jumps the value to that stop. The row does not yield
+                // (SettingsWireRowClick), so it selects on that gesture too.
                 for (int i = 0; i < n; i++)
                 {
                     float x = 6f + i * (sw - 12f) / (n - 1);
@@ -654,7 +667,7 @@ namespace CompetitiveRounds
             var rec = SettingsNewRow(parent, key, SettingsKind.Action, desc);
             rec.Act = act;
             var g = UIFactory.CreateButton(key + "_g", rec.Cell.transform, "", 16f, C_WHITE, glyphBg,
-                () => { SettingsSelectRec(rec); if (rec.Act != null) rec.Act(); }, new Vector2(44, 26), rec.ClickKey);
+                () => { SettingsSelectRec(rec); if (rec.Act != null) rec.Act(); }, new Vector2(44, 26));
             UIFactory.SetMinW(g, 44);
             rec.Glyph = g;
             rec.GlyphTxt = UIFactory.GetButtonText(g);
@@ -669,7 +682,7 @@ namespace CompetitiveRounds
             rec.Expanded = expanded;
             rec.Toggle = toggle;
             var g = UIFactory.CreateButton(key + "_g", rec.Cell.transform, "", 16f, C_WHITE, C_BTN,
-                () => { SettingsSelectRec(rec); if (rec.Toggle != null) rec.Toggle(); }, new Vector2(44, 26), rec.ClickKey);
+                () => { SettingsSelectRec(rec); if (rec.Toggle != null) rec.Toggle(); }, new Vector2(44, 26));
             UIFactory.SetMinW(g, 44);
             rec.Glyph = g;
             rec.GlyphTxt = UIFactory.GetButtonText(g);
@@ -682,10 +695,9 @@ namespace CompetitiveRounds
         internal static GameObject SettingsDestructive(Transform cell, string key, string label, Color textColor,
             Color bgColor, Vector2 size, UnityEngine.Events.UnityAction onClick)
         {
-            SettingsRowRec rec = null, sdr;
-            settingsByKey.TryGetValue("SDR", out sdr);
+            SettingsRowRec rec = null;
             var b = UIFactory.CreateButton(key, cell, label ?? "", 14f, textColor, bgColor,
-                () => { SettingsSelectGroupOf(rec); if (onClick != null) onClick(); }, size, sdr != null ? sdr.ClickKey : null);
+                () => { SettingsSelectGroupOf(rec); if (onClick != null) onClick(); }, size);
             UIFactory.SetMinW(b, size.x);
             rec = new SettingsRowRec
             {

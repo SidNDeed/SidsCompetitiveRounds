@@ -383,17 +383,17 @@ namespace CompetitiveRounds
             var rec = SettingsNewRow(parent, key, SettingsKind.Keybind, KeybindRowHelp(row));
             rec.KbRow = row;
             var b = UIFactory.CreateButton(key + "_b", rec.Cell.transform, "", 14f, C_WHITE, C_BTN,
-                () => { SettingsSelectRec(rec); KeybindArm(rec); }, new Vector2(240, 26), rec.ClickKey);
+                () => { SettingsSelectRec(rec); KeybindArm(rec); }, new Vector2(240, 26));
             UIFactory.SetMinW(b, 240);
             rec.Face = b;
             rec.FaceTxt = UIFactory.GetButtonText(b);
             var x = UIFactory.CreateButton(key + "_x", rec.Cell.transform, "", 14f, C_WHITE, C_BTN,
-                () => { SettingsSelectRec(rec); KeybindUnbind(rec); }, new Vector2(26, 26), rec.ClickKey);
+                () => { SettingsSelectRec(rec); KeybindUnbind(rec); }, new Vector2(26, 26));
             UIFactory.SetMinW(x, 26);
             UIFactory.SetTextNoHook(UIFactory.GetButtonText(x), "×");
             rec.KbUnbind = x;
             var rs = UIFactory.CreateButton(key + "_r", rec.Cell.transform, "", 14f, C_WHITE, C_BTN,
-                () => { SettingsSelectRec(rec); KeybindResetRow(rec); }, new Vector2(26, 26), rec.ClickKey);
+                () => { SettingsSelectRec(rec); KeybindResetRow(rec); }, new Vector2(26, 26));
             UIFactory.SetMinW(rs, 26);
             UIFactory.SetTextNoHook(UIFactory.GetButtonText(rs), "↺");
             rec.KbReset = rs;
