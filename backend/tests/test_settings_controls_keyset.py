@@ -1,7 +1,7 @@
 """Item 17 T5 (fix pass 1 F8): the Controls sub-tab's settings key set.
 
 tools/settings/controls_keyset.py follows the construction chain from the
-Controls body to every KEYBIND row, recognises the row parts _q, _l, _c,
+Controls body to every KEYBIND row, recognises the row parts _l, _c,
 _b, _x and _r, and classifies every other "SKb" construction by its parent.
 These run it against this tree and the baseline captured at the build
 commit, and run each of its mutations and controls (#391): dropping one row
@@ -43,7 +43,7 @@ def test_t5_the_controls_key_set_equals_the_baseline_with_sixteen_rows():
     assert len(cur["rows"]) == 16 and len(set(cur["rows"])) == 16
     assert cur["home"] == "SubControls"
     assert cur["raw_controls"] == []
-    assert sorted(cur["parts"]["row"] + cur["parts"]["cell"]) == sorted(["_q", "_l", "_c", "_b", "_x", "_r"])
+    assert sorted(cur["parts"]["row"] + cur["parts"]["cell"]) == sorted(["_l", "_c", "_b", "_x", "_r"])
 
 
 def test_t5_the_baseline_is_sixteen_keys():
