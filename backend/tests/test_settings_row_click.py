@@ -48,13 +48,17 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
 * G12 (M1) the delete row's arm, confirm and cancel claim no shared
   (parameterless) ClickGuard bucket; the arm records sdrArmFrame and the
   two revealed buttons refuse that frame;
-* G14 (the Submit path, kept by class) every factory Button's listener
-  (FromButton, reached from the three registration sites G10 enumerates)
-  takes the pointer path only for a left release after a press inside the
-  control (Poll records where the press landed) and otherwise activates
-  once through SubmitActivate, which keeps the modal gate and invokes
-  onClick; witnesses G11 (a Submit alone) and G12 (a Submit beside a
-  mouse-up elsewhere) drive it through DriveButtonFrame, which only the
+* G14 (SETTINGS-R3 H1: a left release never Submits) every factory
+  Button's listener (FromButton) runs Poll and returns in any frame with a
+  left release, so only Poll's recorded, undragged press inside the
+  control can act on it; only a call in a frame with no left release
+  reaches SubmitActivate (one call site), which keeps the enabled and modal
+  gates and invokes onClick; a DriveGesture in flight counts as a release;
+  G14-seam: DriveButtonFrame's mouseUp reaches that decision unchanged;
+  witnesses G11 (a Submit alone: once), G12 (a bystander released inside
+  with no press history, and a Submit beside that release: no activation)
+  and G13 (pressed while disabled, enabled while held, released inside:
+  no activation) drive it through DriveButtonFrame, which only the
   settings drive reaches;
 * G13 (H2) the press records the nearest PoolBinding and its identity,
   SameTarget compares them at the release, and every pooled row's fill
@@ -299,6 +303,8 @@ SIG = {
     "Submit": r"private void SubmitActivate\(\)",
     "G11": r"private static IEnumerator DriveG11\(\)",
     "G12": r"private static IEnumerator DriveG12\(\)",
+    "G13": r"private static IEnumerator DriveG13\(\)",
+    "Seam": r"internal static bool DriveButtonFrame\(bool mouseUp, System\.Func<bool> invokeButton\)",
 }
 
 # SETTINGS-R2 H2: every pooled row type's fill (file, method, the binds it
@@ -531,22 +537,38 @@ def check(texts):
     if g7 is None or "() => DrvUgui(r.Row), uguiFirst: true);" not in g7:
         bad("G11-g7", "witness G7 does not drive the row's Button listener before the pollers")
 
-    # G14 the Submit path: kept by class, one activation, never on a pointer gesture
+    # G14 (R3 H1) a left release never Submits; only a frame without one reaches SubmitActivate
     fbb = inner("FromButton")
     sub = inner("Submit")
-    need14 = ("if (Time.unscaledTime < drivenUntil) { Poll(); return; }", "if (up || down) Poll();",
-              "downInside = pointerDownInside;", "if (up && downInside) return;", "SubmitActivate();")
-    if fbb is None or any(x not in fbb for x in need14) or re.search(r"\bonClick\b", fbb) \
-            or sub is None or "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;" not in sub \
+    want14 = ["bool up;", "else if (Time.unscaledTime < drivenUntil) up = true;",
+              "else up = Input.GetMouseButtonUp(0);", "Poll();", "if (up) return; SubmitActivate();"]
+    fn = norm(fbb)
+    pos14 = [fn.find(x) for x in want14]
+    if fbb is None or min(pos14) < 0 or pos14 != sorted(pos14) or re.search(r"\bonClick\b", fbb) \
+            or len(re.findall(r"\breturn\b", fbb)) != 1 \
+            or len(re.findall(r"(?<![\w.])SubmitActivate\s*\(\s*\)\s*;", ch)) != 1 \
+            or re.search(r"\b(?:pointerDownInside|downInside)\b", ch) \
+            or sub is None or "if (rt == null || onClick == null || !isActiveAndEnabled) return;" not in sub \
+            or "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;" not in sub \
             or "onClick.Invoke();" not in sub \
-            or "if(down){if(!cameraResolved)ResolveCamera();pointerDownInside=ContainsScreenPoint(rt,mp);}" not in (plb or ""):
-        bad("G14-submit", "FromButton does not split the pointer path (a release after a press inside) from one "
-                          "gated Submit activation")
+            or "if (rt == null || onClick == null || !isActiveAndEnabled) return false;" not in (eb or ""):
+        bad("G14-submit", "FromButton does not refuse every left-release frame to Submit, or SubmitActivate / "
+                          "Eligible lost a gate")
+    seam = inner("Seam")
+    if "if (drvBtnSet) { drvBtnSet = false; up = drvBtnUp; }" not in fn or seam is None \
+            or "drvBtnSet = true; drvBtnUp = mouseUp;" not in norm(seam):
+        bad("G14-seam", "DriveButtonFrame's mouseUp does not reach FromButton's release decision unchanged")
     drv = masked.get("NativeUI.SettingsDrive.cs", ("", ""))[0]
-    g11, g12 = span(drv, SIG["G11"]), span(drv, SIG["G12"])
-    if g11 is None or "ClickHandler.DriveButtonFrame(false, false, () => DrvUgui(r.Row))" not in g11 \
-            or g12 is None or "ClickHandler.DriveButtonFrame(true, false, () => DrvUgui(r.Row))" not in g12:
-        bad("G14-witness", "witnesses G11 and G12 do not drive the Submit path alone and beside a mouse-up")
+    g11, g12, g13 = span(drv, SIG["G11"]), span(drv, SIG["G12"]), span(drv, SIG["G13"])
+    if g11 is None or "ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row))" not in g11 \
+            or g12 is None or "ClickHandler.DriveButtonFrame(true, () => DrvUgui(r.Row))" not in g12 \
+            or "ClickHandler.DriveGesture(o.Row.transform, away, inside," not in g12 \
+            or "ranO = DrvUgui(o.Row);" not in g12 or "if (ranO && ranR && a1 == a0 && b1 == b0)" not in g12 \
+            or g13 is None or "SetButtonInteractable(row, false);" not in g13 \
+            or "() => SetButtonInteractable(row, true)," not in g13 \
+            or "ClickHandler.DriveButtonFrame(true, () => DrvUgui(row))" not in g13 or "if (ran && v1 == v0)" not in g13:
+        bad("G14-witness", "witnesses G11, G12 and G13 do not drive a Submit alone (once), a no-history release "
+                           "inside plus a Submit beside it (nothing), and a press made while disabled (nothing)")
     for name in sorted(masked):
         if name not in ("NativeUI.cs", "NativeUI.SettingsDrive.cs") and re.search(r"\bDriveButtonFrame\b", masked[name][0]):
             bad("G9-seam", "%s reaches ClickHandler.DriveButtonFrame" % name)
@@ -690,24 +712,32 @@ MUTANTS = (
      lambda t: _sub(t, N, "if (h != null) h.FromButton(); };", "if (h != null) h.Poll(); };"),
      ["G10-listener"]),
     ("M21-submit-path-removed",
-     lambda t: _sub(t, N, "            if (up && downInside) return;                  // the pointer path: the gesture decided\n"
+     lambda t: _sub(t, N, "            if (up) return;                                // a left release: the pointer path, decided by Poll alone\n"
                           "            SubmitActivate();\n",
-                    "            if (up && downInside) return;                  // the pointer path: the gesture decided\n"),
+                    "            if (up) return;                                // a left release: the pointer path, decided by Poll alone\n"),
      ["G14-submit"]),
-    ("M22-any-mouse-up-taken-as-a-pointer-click",
-     lambda t: _sub(t, N, "if (up && downInside) return;", "if (up) return;"),
+    ("M22-the-r3-h1-condition-restored",
+     lambda t: _sub(t, N, "if (up) return;", "if (up && pointerDownInside) return;"),
      ["G14-submit"]),
     ("M23-submit-skips-the-modal-gate",
      lambda t: _sub(t, N, "            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;\n            onClick.Invoke();\n",
                     "            onClick.Invoke();\n"),
      ["G14-submit"]),
-    ("M24-poll-records-no-press-location",
-     lambda t: _sub(t, N, "if(down){if(!cameraResolved)ResolveCamera();pointerDownInside=ContainsScreenPoint(rt,mp);}", ""),
-     ["G14-submit"]),
+    ("M24-the-seam-passes-mouse-up-without-refusing",
+     lambda t: _sub(t, N, "if (drvBtnSet) { drvBtnSet = false; up = drvBtnUp; }", "if (drvBtnSet) { drvBtnSet = false; up = false; }"),
+     ["G14-seam"]),
     ("M25-g12-witness-without-the-mouse-up",
-     lambda t: _sub(t, "NativeUI.SettingsDrive.cs", "ClickHandler.DriveButtonFrame(true, false, () => DrvUgui(r.Row))",
-                    "ClickHandler.DriveButtonFrame(false, false, () => DrvUgui(r.Row))"),
+     lambda t: _sub(t, "NativeUI.SettingsDrive.cs", "ClickHandler.DriveButtonFrame(true, () => DrvUgui(r.Row))",
+                    "ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row))"),
      ["G14-witness"]),
+    ("M26-g12-bystander-released-off-the-row-again",
+     lambda t: _sub(t, "NativeUI.SettingsDrive.cs", "ClickHandler.DriveGesture(o.Row.transform, away, inside,",
+                    "ClickHandler.DriveGesture(o.Row.transform, away, away,"),
+     ["G14-witness"]),
+    ("M27-submit-from-a-disabled-handler",
+     lambda t: _sub(t, N, "            if (rt == null || onClick == null || !isActiveAndEnabled) return;\n",
+                    "            if (rt == null || onClick == null || !gameObject.activeInHierarchy) return;\n"),
+     ["G14-submit"]),
     ("C0-comment-only-control",
      lambda t: _sub(t, S, "        private static void SettingsRowClicked(SettingsRowRec rec)\n",
                     "        // comment only: case SettingsKind.Slider: break; key + \"_q\"; SettingsSelectRec(rec);\n"

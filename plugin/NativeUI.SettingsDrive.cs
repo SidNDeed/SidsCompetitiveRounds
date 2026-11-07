@@ -207,6 +207,7 @@ namespace CompetitiveRounds
                 case "g10": return DriveG10();
                 case "g11": return DriveG11();
                 case "g12": return DriveG12();
+                case "g13": return DriveG13();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
             return DriveNothing();
@@ -3551,7 +3552,7 @@ namespace CompetitiveRounds
             var r = DrvRec("SChromAb");
             if (r == null || r.Row == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G11 the SChromAb row or its row handler is missing"); yield break; }
             string v0 = DrvValue(r);
-            bool ran = ClickHandler.DriveButtonFrame(false, false, () => DrvUgui(r.Row));
+            bool ran = ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row));
             yield return 0.3f;
             string v1 = DrvValue(DrvRec("SChromAb"));
             if (ran && v1 != null && v1 != v0) DrvOk("G11 a Submit on SChromAb's row Button: toggled once (" + v0 + " -> " + v1 + ")");
@@ -3559,31 +3560,72 @@ namespace CompetitiveRounds
             yield return DrvPutBack("SChromAb", v0, "G11");
         }
 
-        /// <summary>G12 (SETTINGS-R2, the Submit path beside a mouse-up): a
-        /// Submit on one Switch row's Button in a frame where the left button
-        /// was released somewhere else (the press did not land in that row)
-        /// toggles that row once, and a second Switch row - which saw no
-        /// press - is driven through the same release frame and stays as it
-        /// was. Fails on a listener that treats any mouse-up as a pointer
-        /// click (the Submit lost) and on a poller that acts without a press.</summary>
+        /// <summary>G12 (SETTINGS-R3 H1, a left release never Submits): one
+        /// release frame, two Switch rows. The bystander row sees a gesture
+        /// pressed 4000 px off it and released INSIDE it (its label end), so
+        /// containment admits the release and only the missing press history
+        /// can refuse it; its Button listener is invoked in that frame as uGUI
+        /// does on a release. In the same frame SChromAb's Button is invoked as
+        /// a Submit beside that left release. Asserts: no activation on either
+        /// row, with both listeners invoked. Fails on a listener that turns a
+        /// release without a recorded press into a Submit (R3 H1), on one that
+        /// lets a Submit through beside a left release, and on a poller that
+        /// acts without a press.</summary>
         private static IEnumerator DriveG12()
         {
             DrvParkPointer();
             yield return DrvGestureSetup("SChromAb");
             var r = DrvRec("SChromAb");
             var o = r != null ? DrvOtherSwitch(r) : null;
-            if (r == null || r.Row == null || o == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G12 the SChromAb row or a second Switch row is missing"); yield break; }
+            if (r == null || r.Row == null || o == null || r.Row.GetComponent<ClickHandler>() == null || o.Row.GetComponent<ClickHandler>() == null) { DrvBad("G12 the SChromAb row or a second Switch row is missing"); yield break; }
             string a0 = DrvValue(r), b0 = DrvValue(o);
-            Vector3 away = DrvAt(r, r.Row, 0.5f, 0.5f) + new Vector3(0f, 4000f, 0f);   // a release far off both rows
-            bool ran = false;
-            yield return ClickHandler.DriveGesture(o.Row.transform, away, away, 0f, null,
-                () => ran = ClickHandler.DriveButtonFrame(true, false, () => DrvUgui(r.Row)), uguiFirst: true);
+            Vector3 inside = DrvAt(o, o.Row, 0.15f, 0.5f);                 // the bystander's label end
+            Vector3 away = inside + new Vector3(0f, 4000f, 0f);            // its press: off every row
+            bool ranO = false, ranR = false;
+            yield return ClickHandler.DriveGesture(o.Row.transform, away, inside, 0f, null,
+                () => { ranO = DrvUgui(o.Row); ranR = ClickHandler.DriveButtonFrame(true, () => DrvUgui(r.Row)); }, uguiFirst: true);
             yield return 0.3f;
             string a1 = DrvValue(DrvRec("SChromAb")), b1 = DrvValue(DrvRec(o.Key));
-            if (ran && a1 != null && a1 != a0 && b1 == b0) DrvOk("G12 a Submit on SChromAb beside a mouse-up elsewhere: SChromAb toggled once (" + a0 + " -> " + a1 + "), " + o.Key + " unchanged (" + b0 + ")");
-            else DrvBad("G12 a Submit beside a mouse-up elsewhere: SChromAb " + a0 + " -> " + (a1 ?? "?") + ", " + o.Key + " " + b0 + " -> " + (b1 ?? "?") + " (listener ran " + ran + "); want SChromAb toggled once and " + o.Key + " unchanged");
+            if (ranO && ranR && a1 == a0 && b1 == b0) DrvOk("G12 no activation: " + o.Key + " released inside with no press history, its Button listener invoked: unchanged (" + b0 + "); a Submit on SChromAb beside that left release: unchanged (" + a0 + ")");
+            else DrvBad("G12 want no activation with both listeners invoked: " + o.Key + " " + b0 + " -> " + (b1 ?? "?") + " (listener " + ranO + "), SChromAb " + a0 + " -> " + (a1 ?? "?") + " (listener " + ranR + ")");
             yield return DrvPutBack("SChromAb", a0, "G12");
             yield return DrvPutBack(o.Key, b0, "G12");
+        }
+
+        /// <summary>G13 (SETTINGS-R3 H1): a press the handler missed is never
+        /// activated. SChromAb's row is made non-interactable through
+        /// SetButtonInteractable (Button.interactable false, the ClickHandler
+        /// disabled, as for a greyed Buy button), pressed inside, made
+        /// interactable again while held, and released inside - once at the
+        /// press point and once 20 px away - with its Button listener invoked
+        /// in the release frame as a pointer click (DriveButtonFrame(true)).
+        /// Asserts no activation after either release, with the listener
+        /// invoked. Fails on a listener that takes a release without a
+        /// recorded press as a Submit (the R3 H1 route). G11 is the positive
+        /// control: a Submit with no left release toggles once.</summary>
+        private static IEnumerator DriveG13()
+        {
+            DrvParkPointer();
+            yield return DrvGestureSetup("SChromAb");
+            var r = DrvRec("SChromAb");
+            if (r == null || r.Row == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G13 the SChromAb row or its row handler is missing"); yield break; }
+            string v0 = DrvValue(r);
+            var row = r.Row;
+            Vector3 p = DrvAt(r, row, 0.15f, 0.5f);
+            foreach (float dx in new[] { 0f, 20f })
+            {
+                SetButtonInteractable(row, false);
+                bool ran = false;
+                yield return ClickHandler.DriveGesture(row.transform, p, p + new Vector3(dx, 0f, 0f), 0.3f,
+                    () => SetButtonInteractable(row, true),
+                    () => ran = ClickHandler.DriveButtonFrame(true, () => DrvUgui(row)), uguiFirst: true);
+                SetButtonInteractable(row, true);
+                yield return 0.3f;
+                string v1 = DrvValue(DrvRec("SChromAb"));
+                if (ran && v1 == v0) DrvOk("G13 no activation: SChromAb pressed while disabled, enabled while held, released " + DrvNum(dx) + " px away with its listener invoked: unchanged (" + v0 + ")");
+                else DrvBad("G13 want no activation: SChromAb " + v0 + " -> " + (v1 ?? "?") + " after a release " + DrvNum(dx) + " px away (listener " + ran + ")");
+                if (v1 != v0) yield return DrvPutBack("SChromAb", v0, "G13");
+            }
         }
 
         /// <summary>W6: keyboard only (the pointer parked, no click): arrow to
