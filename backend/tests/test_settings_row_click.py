@@ -35,6 +35,23 @@ survives in a comment or a literal cannot satisfy a gate. The gates:
 * G9 ClickHandler.DriveGesture (the settings drive's seam) is reached from
   NativeUI.SettingsDrive.cs only, never from a player-input path.
 
+SETTINGS-R2 (the one fix sitting under PROCESS-1106):
+
+* G5-update now reads ClickHandler.Poll: Update only calls Poll, and Poll
+  resolves real input once per frame (polledFrame) whichever source asks;
+* G10 (H1) the uGUI Button half invokes nothing: ButtonListener only makes
+  the handler Poll, and CreateButton, AddClick and WireButton each register
+  exactly that listener on the Button;
+* G11 (H1) DriveGesture resolves the release through Poll with the uGUI
+  callback before the pollers when uguiFirst, and witness G7 drives the
+  row's Button listener first (uGUI's release-before-drag order);
+* G12 (M1) the delete row's arm, confirm and cancel claim no shared
+  (parameterless) ClickGuard bucket; the arm records sdrArmFrame and the
+  two revealed buttons refuse that frame;
+* G13 (H2) the press records the nearest PoolBinding and its identity,
+  SameTarget compares them at the release, and every pooled row's fill
+  function (POOLED: 26 row types, 30 fill sites) binds its row's identity.
+
 Each mutation (#391) is asserted by its EXACT diagnostic set (the set of
 gate codes equals the expected set), and a comment-only control stays green.
 """
@@ -264,7 +281,48 @@ SIG = {
     "Drag": r"internal static float DragThreshold\(\)",
     "CreateButton": r"public static GameObject CreateButton\(",
     "AddClick": r"public static void AddClick\(",
+    "Poll": r"private void Poll\(\)",
+    "Listener": r"internal static UnityEngine\.Events\.UnityAction ButtonListener\(GameObject go\)",
+    "SameTarget": r"private bool SameTarget\(\)",
+    "Drive": r"internal static IEnumerator DriveGesture\(",
+    "G7": r"private static IEnumerator DriveG7\(\)",
+    "WireButton": r"private static void WireButton\(GameObject btn, Action onClick\)",
 }
+
+# SETTINGS-R2 H2: every pooled row type's fill (file, method, the binds it
+# must hold, each exactly once in the method's span; masked code, so a
+# literal's contents read as blanks).
+_B = r"PoolBinding\.Bind\("
+POOLED = (
+    ("NativeUI.cs", r"private static void FillRow\(HistoryRow row,ApiClient\.MatchHistoryEntry m,bool indent\)", [_B + r"row\.root,m\.match_id\);"]),
+    ("NativeUI.cs", r"private static void RefreshLeaderboard\(\)", [_B + r"row\.root,e\.steam_id\);"]),
+    ("NativeUI.cs", r"private static void RefreshCardStats\(\)", [_B + r"row\.root,c\.card_name\);"]),
+    ("NativeUI.cs", r"private static void RefreshAchievements\(\)", [_B + r"row\.root,key\);"]),
+    ("NativeUI.cs", r"private static void RenderFfaLobbySection\(\)", [_B + r"row\.root,l\.lobby_id\);"]),
+    ("NativeUI.cs", r"private static void RenderHostLobbySection\(", [_B + r"row\.root,l\.lobby_id\);"]),
+    ("NativeUI.cs", r"private static int FillLobbyMemberRows<T>\(", [_B + r"row\.root,sid\);"]),
+    ("NativeUI.cs", r"private static void BuildFfaRecentRowText\(", [_B + r"row\.root,match\.match_id\);"]),
+    ("NativeUI.cs", r"private static void RenderFfaBettingSection\(\)", [_B + r"ui\.root,lobby\.lobby_id\);",
+                                                                       _B + r"playerUi\.root,lobby\.lobby_id\+[^;]*\+player\.steam_id\);"]),
+    ("NativeUI.cs", r"private static void RefreshArtistTab\(\)", [_B + r"row\.root, it\.sku\);", _B + r"row\.root, b\.steam_id\);"]),
+    ("NativeUI.cs", r"private static void ApplyShopRow\(", [_B + r"r\.root, it\.sku\);"]),
+    ("NativeUI.cs", r"private static void RefreshShopMusicExpansion\(\)", [_B + r"tr\.root, alb\.Sku \+[^;]*\+ i\);"]),
+    ("NativeUI.cs", r"private static void RefreshMusicTab\(\)", [_B + r"h\.root, MusicCatalog\.VANILLA_SKU\);", _B + r"h\.root, alb\.Sku\);"]),
+    ("NativeUI.cs", r"private static void FillMusicTrackRow\(", [_B + r"t\.root, albumSku \+[^;]*\+ trackIdx\);"]),
+    ("NativeUI.cs", r"private static void RefreshTeamTab\(\)", [_B + r"row\.root, g\.game_id\);", _B + r"hdr\.root, [^;]*s\.series_id\);",
+                                                               _B + r"row\.root, [^;]*m\.match_id\);"]),
+    ("NativeUI.cs", r"private static void RenderOvtLiveGames\(\)", [_B + r"row\.root, g\.game_id\);"]),
+    ("NativeUI.cs", r"private static void FillAdminFlagRow\(", [_B + r"row, e\.id\);"]),
+    ("NativeUI.cs", r"private static void FillAdminBanRow\(", [_B + r"row, e\.steam_id\);"]),
+    ("NativeUI.cs", r"private static void FillAdminSeriesRow\(", [_B + r"row, e\.series_id\);"]),
+    ("PlayerCardsUI.cs", r"private static void FillTile\(Tile t, ApiClient\.PcPrint p, int dupes\)", [_B + r"t\.root, p != null \? p\.print_id : null\);"]),
+    ("PlayerCardsUI.cs", r"private static void FillMiniTile\(Tile t, ApiClient\.PcPrint p, bool picked\)", [_B + r"t\.root, p != null \? p\.print_id : null\);"]),
+    ("PlayerCardsUI.cs", r"private static void RefreshOpen\(ApiClient\.PcMe me\)", [_B + r"row\.root, u\.pack_id\);"]),
+    ("PlayerCardsUI.cs", r"private static void FillTradeRow\(", [_B + r"r\.root, t != null \? t\.trade_id : null\);"]),
+    ("TitleLaddersUI.cs", r"internal static int PaintShopEntries\(", [_B + r"e\.root, ln\.line\);"]),
+    ("TitleLaddersUI.cs", r"private static void PaintDrop\(", [_B + r"row\.root, r != null \? r\.sku : null\);"]),
+)
+POOLED_BINDS = 30
 
 CONTROLS = (
     # (file, constructor signature, factory, calls expected, max arguments)
@@ -354,16 +412,20 @@ def check(texts):
         return span(nui, SIG[key], a, b)
 
     ub = inner("Update")
-    if ub is None or "bool down=Input.GetMouseButtonDown(0),up=Input.GetMouseButtonUp(0);" not in ub \
-            or "if(down)GesturePress(mp);" not in ub or "if(up)GestureRelease(mp);" not in ub \
-            or "GestureTrack(mp);" not in ub or re.search(r"\bonClick\s*(?:\.\s*Invoke\s*)?\(", ub):
-        bad("G5-update", "ClickHandler.Update does not record the press on the down edge and release on the up edge")
+    plb = inner("Poll")
+    if ub is None or norm(ub) != "Poll();" or plb is None \
+            or "if(polledFrame==Time.frameCount)return;polledFrame=Time.frameCount;" not in plb \
+            or "down=Input.GetMouseButtonDown(0);up=Input.GetMouseButtonUp(0);" not in plb \
+            or "if(down)GesturePress(mp);" not in plb or "if(up)GestureRelease(mp);" not in plb \
+            or "GestureTrack(mp);" not in plb or re.search(r"\bonClick\s*(?:\.\s*Invoke\s*)?\(", plb):
+        bad("G5-update", "ClickHandler.Update/Poll does not resolve the press on the down edge and the release "
+                         "on the up edge once per frame")
     pb = inner("Press")
     if pb is None or re.search(r"\bonClick\b", pb) or "pressed = true; pressPos = mp;" not in pb \
             or "if (!Eligible(mp)) return;" not in pb:
         bad("G5-press", "GesturePress invokes, or does not record an eligible press")
     relb = inner("Release")
-    if relb is None or "bool click = pressed && !dragged;" not in relb \
+    if relb is None or "bool click = pressed && !dragged && SameTarget();" not in relb \
             or "if (click && Eligible(mp)) onClick.Invoke();" not in relb:
         bad("G5-release", "GestureRelease does not invoke once for an undragged, eligible press")
     if len(re.findall(r"\bonClick\s*\.\s*Invoke\s*\(", ch)) > 1 or re.search(r"\bonClick\s*\(\s*\)", ch):
@@ -409,13 +471,13 @@ def check(texts):
             bad("G8-control", "%s %s: %d %s calls (want %d); with an extra key argument: %s"
                 % (fname, sig, len(cs), factory, count, wide))
     fb = span(nui, SIG["CreateButton"])
-    if fb is None or fb.count("ClickGuard.Claim(go)") != 2 or re.search(r"ClickGuard\.Claim\((?!go\))", fb):
-        bad("G8-factory", "CreateButton does not claim its own GameObject's key on both paths")
+    if fb is None or fb.count("ClickGuard.Claim(go)") != 1 or re.search(r"ClickGuard\.Claim\((?!go\))", fb):
+        bad("G8-factory", "CreateButton does not claim its own GameObject's key, once, in onClick")
     if len(re.findall(SIG["AddClick"], nui)) != 1:
         bad("G8-factory", "AddClick has more than one overload")
     else:
         ab = span(nui, SIG["AddClick"])
-        if ab is None or "var gk=go;" not in ab or ab.count("ClickGuard.Claim(gk)") != 2 \
+        if ab is None or "var gk=go;" not in ab or ab.count("ClickGuard.Claim(gk)") != 1 \
                 or "ch.yieldToChildControls=yieldToChildControls;" not in ab:
             bad("G8-factory", "AddClick does not claim go's own key on both paths and hand the yield flag on")
 
@@ -428,6 +490,60 @@ def check(texts):
     outside = re.sub(r"internal (?:static )?IEnumerator DriveGesture\(", "", nui)
     if re.search(r"\bDriveGesture\b", outside):
         bad("G9-seam", "NativeUI.cs reaches ClickHandler.DriveGesture outside its declaration")
+
+    # G10 (R2 H1) the uGUI half resolves the poller's gesture and invokes nothing
+    lb = inner("Listener")
+    if lb is None or "if (h != null) h.Poll();" not in lb or re.search(r"\bonClick\b|ClickGuard", lb):
+        bad("G10-listener", "ButtonListener does not only make the handler Poll")
+    for key, reg, want in (("CreateButton", "mOnClickAdd.Invoke", "ClickHandler.ButtonListener(go)"),
+                           ("AddClick", "mOnClickAdd.Invoke", "ClickHandler.ButtonListener(gk)"),
+                           ("WireButton", "add.Invoke", "ClickHandler.ButtonListener(btn)")):
+        fb2 = span(nui, SIG[key])
+        regs = calls(fb2 or "", reg)
+        if len(regs) != 1 or want not in regs[0] or re.search(r"\bonClick\b|ClickGuard", regs[0]):
+            bad("G10-listener", "%s does not register exactly %s on its Button: %s" % (key, want, [norm(r) for r in regs]))
+
+    # G11 (R2 H1) the drive's release: Poll, the uGUI callback first when asked; G7 asks
+    dvb = inner("Drive")
+    order = ["if (uguiFirst && released != null) released();",
+             "foreach (var h in hs) if (h != null) h.Poll();",
+             "if (!uguiFirst && released != null) released();"]
+    pos = [(dvb or "").find(x) for x in order]
+    if dvb is None or min(pos) < 0 or pos != sorted(pos) or re.search(r"\bGestureRelease\s*\(", dvb):
+        bad("G11-drive", "DriveGesture does not resolve the release through Poll with the uGUI callback first when uguiFirst")
+    g7 = span(masked.get("NativeUI.SettingsDrive.cs", ("", ""))[0], SIG["G7"])
+    if g7 is None or "() => DrvUgui(r.Row), uguiFirst: true);" not in g7:
+        bad("G11-g7", "witness G7 does not drive the row's Button listener before the pollers")
+
+    # G12 (R2 M1) the delete row: per-control claims, the arming frame refused
+    sdr = {}
+    for nm in ("deleteBtn", "confirmDeleteBtn", "cancelDelBtn"):
+        m = re.search(r"(?<![\w.])%s = SettingsDestructive\(" % nm, nui)
+        cs = calls(nui[m.start():], "SettingsDestructive") if m else []
+        sdr[nm] = cs[0] if cs else ""
+    if not all(sdr.values()) or any(re.search(r"ClickGuard\.Claim\(\s*\)", v) for v in sdr.values()):
+        bad("G12-sdr-shared", "a delete-row callback is missing or claims the shared parameterless ClickGuard bucket")
+    if "sdrArmFrame = Time.frameCount;" not in sdr["deleteBtn"] \
+            or any("if (Time.frameCount == sdrArmFrame) return;" not in sdr[k] for k in ("confirmDeleteBtn", "cancelDelBtn")):
+        bad("G12-sdr-frame", "the arm does not record sdrArmFrame, or a revealed button does not refuse the arming frame")
+
+    # G13 (R2 H2) the release acts on the identity the press saw
+    stb = inner("SameTarget")
+    if stb is None or norm(stb) != "var now = GetComponentInParent<PoolBinding>(); if (now != pressBinding) return false; " \
+                                   "return now == null || Equals(now.Identity, pressIdentity);" \
+            or "pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;" \
+            not in (pb or ""):
+        bad("G13-target", "the press does not record the PoolBinding identity, or SameTarget does not compare it")
+    nbinds = 0
+    for fname, sig, binds in POOLED:
+        mb = span(masked.get(fname, ("", ""))[0], sig)
+        for rx in binds:
+            k = len(re.findall(rx, mb or ""))
+            if k != 1:
+                bad("G13-bind", "%s %s: %d binds matching %s, want 1" % (fname, sig, k, rx))
+        nbinds += len(binds)
+    if nbinds != POOLED_BINDS:
+        bad("G13-bind", "the POOLED table names %d binds, want %d" % (nbinds, POOLED_BINDS))
     return p
 
 
@@ -494,6 +610,44 @@ MUTANTS = (
                     "            var q = UIFactory.CreateButton(key + \"_q\", row.transform, \"\", 14f, C_WHITE, C_BTN,\n"
                     "                () => SettingsSelectRec(settingsByKey[key]), new Vector2(26, 26));\n"),
      ["G1-q"]),
+    ("M10-listener-invokes-without-the-gesture",
+     lambda t: _sub(t, N, "if (h != null) h.Poll(); };", "if (h != null && h.onClick != null) h.onClick(); };"),
+     ["G10-listener", "G5-once"]),
+    ("M11-createbutton-guarded-listener-restored",
+     lambda t: _sub(t, N, "new object[]{ClickHandler.ButtonListener(go)}",
+                    "new object[]{new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();})}"),
+     ["G10-listener", "G8-factory"]),
+    ("M12-wirebutton-guarded-listener-restored",
+     lambda t: _sub(t, N, "add.Invoke(ev, new object[] { ClickHandler.ButtonListener(btn) });",
+                    "add.Invoke(ev, new object[] { (UnityEngine.Events.UnityAction)(() => onClick()) });"),
+     ["G10-listener"]),
+    ("M13-g7-ugui-after-the-pollers",
+     lambda t: _sub(t, "NativeUI.SettingsDrive.cs", "() => DrvUgui(r.Row), uguiFirst: true);", "() => DrvUgui(r.Row));"),
+     ["G11-g7"]),
+    ("M14-drive-ignores-ugui-first",
+     lambda t: _sub(t, N, "                if (uguiFirst && released != null) released();\n", ""),
+     ["G11-drive"]),
+    ("M15-sdr-cancel-shared-claim",
+     lambda t: _sub(t, N, "                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)\n"
+                          "                    deleteArmed = false;\n                    dirty = true;",
+                    "                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)\n"
+                    "                    if (!ClickGuard.Claim()) return;\n"
+                    "                    deleteArmed = false;\n                    dirty = true;"),
+     ["G12-sdr-shared"]),
+    ("M16-sdr-confirm-takes-the-arming-frame",
+     lambda t: _sub(t, N, "                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)\n"
+                          "                    var id = MatchTracker.LocalSteamId;",
+                    "                    var id = MatchTracker.LocalSteamId;"),
+     ["G12-sdr-frame"]),
+    ("M17-release-ignores-the-identity",
+     lambda t: _sub(t, N, "bool click = pressed && !dragged && SameTarget();", "bool click = pressed && !dragged;"),
+     ["G5-release"]),
+    ("M18-same-target-always-true",
+     lambda t: _sub(t, N, "            return now == null || Equals(now.Identity, pressIdentity);", "            return true;"),
+     ["G13-target"]),
+    ("M19-press-records-no-identity",
+     lambda t: _sub(t, N, "            pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;\n", ""),
+     ["G13-target"]),
     ("C0-comment-only-control",
      lambda t: _sub(t, S, "        private static void SettingsRowClicked(SettingsRowRec rec)\n",
                     "        // comment only: case SettingsKind.Slider: break; key + \"_q\"; SettingsSelectRec(rec);\n"
@@ -515,7 +669,28 @@ def test_masking_blanks_comments_and_literals():
     assert len(code) == len(lits)
 
 
-@pytest.mark.parametrize("case", MUTANTS, ids=[m[0] for m in MUTANTS])
+def _bind_mutants():
+    """One mutant per pooled fill route (SETTINGS-R2 H2): each PoolBinding.Bind
+    call in the plugin, removed alone, turns exactly G13-bind red."""
+    out = []
+    for name in ("NativeUI.cs", "PlayerCardsUI.cs", "TitleLaddersUI.cs"):
+        src = TEXTS[name]
+        for k, m in enumerate(re.finditer(r" ?PoolBinding\.Bind\([^;]*\);", src)):
+            a, b = m.span()
+            out.append(("B%02d-unbound-%s-%d" % (len(out) + 1, name, k),
+                        (lambda nm, a, b: lambda t: dict(t, **{nm: t[nm][:a] + t[nm][b:]}))(name, a, b),
+                        ["G13-bind"]))
+    return tuple(out)
+
+
+BIND_MUTANTS = _bind_mutants()
+
+
+def test_every_pooled_bind_has_its_route_mutant():
+    assert len(BIND_MUTANTS) == POOLED_BINDS
+
+
+@pytest.mark.parametrize("case", MUTANTS + BIND_MUTANTS, ids=[m[0] for m in MUTANTS + BIND_MUTANTS])
 def test_ask10_each_mutation_gives_its_exact_diagnostic_set(case):
     cid, mutate, expected = case
     mutated = mutate(TEXTS)
