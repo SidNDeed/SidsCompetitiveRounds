@@ -946,10 +946,11 @@ namespace CompetitiveRounds
                 false,
                 "The RGB color-fringing distortion that pulses on shots/hits/deaths. Turn OFF for crisp edges and a tiny FPS gain (local only)."
             );
-            // A Config.Bind default is written to disk on first launch and never
-            // revisited (learning #190), so this default reaches NEW installs only;
-            // an existing install keeps whatever its cfg holds. Reduced since ask
-            // item 10 (7 Nov 2026); Full is the vanilla rendering.
+            // Config.Bind uses this default only when the cfg holds no
+            // BloomStrength entry - a fresh install, a cfg from before the key
+            // existed, or the key removed by hand - and writes it then
+            // (learning #190); a value already stored is kept as it is.
+            // Reduced since ask item 10 (7 Nov 2026); Full is the vanilla rendering.
             BloomStrength = Config.Bind(
                 "UI", "BloomStrength",
                 "Reduced",

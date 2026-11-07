@@ -3333,15 +3333,16 @@ namespace CompetitiveRounds
         // Ask item 10, SETTINGS-R1 (brief W41b, its W6-W10; named g6-g10
         // here because w6, w9 and w10 already name design-section-11
         // captures). Each drives ONE gesture through ClickHandler.DriveGesture:
-        // the real press, track and release paths of every poller in the
-        // row's subtree, then, in the release frame, the uGUI Button the
-        // EventSystem would click for that point (none for a drag, none for a
-        // press on the Slider, which takes the press itself). Named only;
-        // each puts back what it changed.
+        // the real press path of every poller in the row's subtree, then, in
+        // the release frame, each poller's real Poll at the release point and,
+        // where a witness passes it, the uGUI Button's listener - before the
+        // pollers when uguiFirst (uGUI runs a release before its drag step),
+        // after them otherwise. Named only; each puts back what it changed.
         // ---------------------------------------------------------------
 
         /// <summary>The uGUI half of a click: the Button's own onClick, as the
-        /// EventSystem invokes it on the release.</summary>
+        /// EventSystem invokes it on the release (for a factory control, the
+        /// listener that asks its ClickHandler to resolve the gesture).</summary>
         private static bool DrvUgui(GameObject go)
         {
             if (go == null || UIFactory.tButton == null) return false;
@@ -3410,9 +3411,11 @@ namespace CompetitiveRounds
         }
 
         /// <summary>G7: a press on a Switch row's label released 20 px away
-        /// (past the drag threshold, a drag in the scroll list, which uGUI
-        /// cancels too) toggles nothing and moves no focus. Fails on a
-        /// press-time poller and on a poller without the drag rule.</summary>
+        /// (past the drag threshold) toggles nothing and moves no focus, with
+        /// the row's uGUI Button listener run FIRST in the release frame, as
+        /// uGUI processes a release before its drag step (SETTINGS-R2 H1).
+        /// Fails on a press-time poller, on a poller without the drag rule,
+        /// and on a Button listener that invokes without the gesture.</summary>
         private static IEnumerator DriveG7()
         {
             DrvParkPointer();
@@ -3426,7 +3429,7 @@ namespace CompetitiveRounds
             Vector3 p = DrvAt(r, lab, 0.3f, 0.5f);
             Vector3 q = p + new Vector3(20f, 0f, 0f);
             DrvNote("G7 drag threshold " + DrvNum(ClickHandler.DragThreshold()) + " px; release 20 px from the press");
-            yield return ClickHandler.DriveGesture(r.Row.transform, p, q, 0.1f, () => held = DrvValue(r), null);
+            yield return ClickHandler.DriveGesture(r.Row.transform, p, q, 0.1f, () => held = DrvValue(r), () => DrvUgui(r.Row), uguiFirst: true);
             yield return 0.3f;
             string v1 = DrvValue(DrvRec("SChromAb"));
             bool focusStayed = other != null && SettingsFocusedRec() != null && SettingsFocusedRec().Key == other.Key;

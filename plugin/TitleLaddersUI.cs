@@ -747,7 +747,7 @@ namespace CompetitiveRounds
                         continue;
                     }
                     var ln = b.lines[li];
-                    e.line = ln.line;
+                    e.line = ln.line; PoolBinding.Bind(e.root, ln.line);
                     e.root.SetActive(true);
                     e.root.transform.SetSiblingIndex(sibling++);
                     PaintEntry(e, ln);
@@ -895,7 +895,7 @@ namespace CompetitiveRounds
                 var rr = rungs[idx];
                 var st = TitleLadderRules.StateOf(rr, d.Held, d.NextTier);
                 states.Add(st.ToString());
-                row.rung = r;
+                row.rung = r; PoolBinding.Bind(row.root, r != null ? r.sku : null);
                 row.owned = rr.Owned;
                 row.root.SetActive(true);
                 shown++;

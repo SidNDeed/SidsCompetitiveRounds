@@ -1209,7 +1209,7 @@ namespace CompetitiveRounds
         private static void FillTile(Tile t, ApiClient.PcPrint p, int dupes)
         {
             if (t == null || t.root == null) return;
-            t.print = p; t.dupes = dupes;
+            t.print = p; t.dupes = dupes; PoolBinding.Bind(t.root, p != null ? p.print_id : null);   // SETTINGS-R2 H2: a release acts only on the card pressed
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             t.root.SetActive(true);
@@ -1749,7 +1749,7 @@ namespace CompetitiveRounds
                 {
                     var u = me.unopened[i];
                     var row = packRows[n++];
-                    row.pack = u;
+                    row.pack = u; PoolBinding.Bind(row.root, u.pack_id);
                     row.root.SetActive(true);
                     UIFactory.SetTextRaw(row.txt, PackLabel(u));
                     UIFactory.SetImageColor(row.btnOpen, canAct ? C_BUY : C_BTN);
@@ -4120,7 +4120,7 @@ namespace CompetitiveRounds
         private static void FillMiniTile(Tile t, ApiClient.PcPrint p, bool picked)
         {
             if (t == null || t.root == null) return;
-            t.print = p; t.dupes = 0;
+            t.print = p; t.dupes = 0; PoolBinding.Bind(t.root, p != null ? p.print_id : null);
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             if (!t.root.activeSelf) t.root.SetActive(true);
@@ -4246,7 +4246,7 @@ namespace CompetitiveRounds
 
         private static void FillTradeRow(TradeRow r, ApiClient.PcTrade t, bool incoming, ApiClient.PcTradeFull full)
         {
-            r.trade = t;
+            r.trade = t; PoolBinding.Bind(r.root, t != null ? t.trade_id : null);
             if (!r.root.activeSelf) r.root.SetActive(true);
             string name = TradeName(t);
             if (name.Length == 0) name = I18n.Tr("Unnamed player");

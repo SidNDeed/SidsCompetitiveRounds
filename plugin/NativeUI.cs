@@ -20,14 +20,16 @@ namespace CompetitiveRounds
         // dedup the SAME control's Button+ClickHandler double-fire (learning
         // #7), so the window is now per-control. Callers without a key share
         // one legacy bucket (still deduped against themselves only).
-        // Ask item 10 (SETTINGS-R1 H1): both sources of one control now fire
-        // on the RELEASE (ClickHandler is a press-and-release gesture), each
-        // reading that frame's release edge; they are still two calls, and
-        // this window deduplicates them. Its 0.2 s length is kept from the
-        // press-era design, wider than any frame; it no longer has to bridge
-        // a held press. Keys are per control, so two deliberate clicks on
-        // DIFFERENT controls inside 0.2 s both act; two on the SAME control
-        // inside 0.2 s count once.
+        // Ask item 10 (SETTINGS-R2 H1): a factory control's two sources no
+        // longer invoke separately. Its uGUI Button's listener only asks the
+        // ClickHandler to resolve the frame's gesture (ClickHandler.Poll), so
+        // one gesture reaches onClick at most once whatever the order. What
+        // this window still does: calls made in ONE frame read the same
+        // Time.unscaledTime, so a second claim of the same key in that frame
+        // sees a zero interval and is refused, however long the frame took;
+        // and a second activation of the SAME control less than 0.2 s after
+        // the first (a double-click) counts once. Keys are per control, so
+        // deliberate clicks on DIFFERENT controls inside 0.2 s all act.
         private static readonly Dictionary<object, float> _lastByKey = new Dictionary<object, float>();
         private static readonly object _legacyKey = new object();
         public static bool Claim() => Claim(null);
@@ -900,9 +902,12 @@ namespace CompetitiveRounds
         SetOverflowMode(tmp,3);
         return tmp;}
 
-        /* Both click sources (the uGUI Button and the ClickHandler poller) fire
-         * in the release frame and claim the button's own ClickGuard key (bug
-         * #73: per control), so one gesture activates it once. */
+        /* One gesture result (SETTINGS-R2 H1): the ClickHandler poller resolves
+         * the press and the release, and the uGUI Button's listener only asks
+         * it to resolve the frame now (ClickHandler.ButtonListener), so a
+         * release the gesture cancels (a drag, a press it never saw, a pooled
+         * row bound to another identity) activates nothing from either source.
+         * onClick claims the button's own ClickGuard key (bug #73: per control). */
         public static GameObject CreateButton(string name,Transform parent,string label,float fontSize,Color textColor,Color bgColor,UnityEngine.Events.UnityAction onClick,Vector2? sizeDelta=null)
         {
             var sz=sizeDelta??new Vector2(100,28);var go=CreatePanel(name,parent,bgColor,sizeDelta:sz);var rt=go.GetComponent<RectTransform>();rt.anchorMin=rt.anchorMax=new Vector2(0.5f,0.5f);rt.sizeDelta=sz;AddLE(go,prefW:sz.x,prefH:sz.y);
@@ -910,8 +915,7 @@ namespace CompetitiveRounds
             var txtRT=go.transform.GetChild(0).GetComponent<RectTransform>();txtRT.anchorMin=Vector2.zero;txtRT.anchorMax=Vector2.one;txtRT.offsetMin=Vector2.zero;txtRT.offsetMax=Vector2.zero;
             var innerLE=go.transform.GetChild(0).GetComponent(tLE);if(innerLE!=null)UnityEngine.Object.Destroy(innerLE as UnityEngine.Object);
             var btn=go.AddComponent(tButton);try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
-            if(pBtnOnClick!=null&&mOnClickAdd!=null&&onClick!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
-            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};}
+            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};if(pBtnOnClick!=null&&mOnClickAdd!=null)mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{ClickHandler.ButtonListener(go)});}
             return go;
         }
 
@@ -955,20 +959,23 @@ namespace CompetitiveRounds
         public static void SetMinW(GameObject go,float minW){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEMinW?.SetValue(le,minW);}
         public static void SetPrefWH(GameObject go,float prefW,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le==null)return;pLEPrefW?.SetValue(le,prefW);pLEPrefH?.SetValue(le,prefH);}
         // Make an EXISTING panel clickable (Button on its own Image) — same wiring as
-        // CreateButton but without spawning a new GO; both sources claim go's own key.
+        // CreateButton but without spawning a new GO: one gesture result, the Button's
+        // listener resolving it through the poller, onClick claiming go's own key.
         /* yieldToChildControls: the poller acts only on a gesture this panel
-         * OWNS (ClickHandler.OwnsPoint: the topmost descendant graphic under
-         * the point belongs to no nearer ClickHandler or Selectable). The uGUI
-         * Button half needs no flag: uGUI already routes a press to the nearest
-         * pointer-down or click handler above the graphic it hits, so a child
-         * Button or Selectable takes it and this panel's Button gets no click. */
+         * OWNS (ClickHandler.OwnsPoint: the topmost descendant raycast graphic
+         * under the point belongs to no nearer ClickHandler or Selectable). That
+         * matches uGUI's routing for the hierarchies this mod builds (no
+         * descendant under a CanvasGroup with blocksRaycasts off, no nested
+         * Canvas overriding the sorting, no custom raycast filter); it does not
+         * implement those rules. The Button half takes no flag: its listener
+         * only asks the poller, which applies it. */
         public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick,bool yieldToChildControls=false){
             if(go==null||tButton==null||onClick==null)return;
             var gk=go;
             var btn=go.AddComponent(tButton);
             try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
-            if(pBtnOnClick!=null&&mOnClickAdd!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(gk))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
             var ch=go.AddComponent<ClickHandler>();ch.yieldToChildControls=yieldToChildControls;ch.onClick=()=>{if(ClickGuard.Claim(gk))onClick();};
+            if(pBtnOnClick!=null&&mOnClickAdd!=null)mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{ClickHandler.ButtonListener(gk)});
         }
         public static Component CreateFillBar(string name,Transform parent,Color bgColor,Color fillColor,float height=8f){var bgGO=new GameObject(name+"_BG");bgGO.transform.SetParent(parent,false);bgGO.AddComponent<RectTransform>();AddLE(bgGO,prefH:height,flexH:0);bgGO.AddComponent(tImage);pImgColor?.SetValue(bgGO.GetComponent(tImage),bgColor);var fGO=new GameObject(name+"_Fill");fGO.transform.SetParent(bgGO.transform,false);var fRT=fGO.AddComponent<RectTransform>();fRT.anchorMin=Vector2.zero;fRT.anchorMax=new Vector2(0f,1f);fRT.offsetMin=Vector2.zero;fRT.offsetMax=Vector2.zero;fGO.AddComponent(tImage);pImgColor?.SetValue(fGO.GetComponent(tImage),fillColor);return fRT;}
         public static void SetFill(Component f,float a){if(f==null)return;var rt=f as RectTransform;if(rt!=null)rt.anchorMax=new Vector2(Mathf.Clamp01(a),1f);}
@@ -1272,30 +1279,40 @@ namespace CompetitiveRounds
 
     // ClickHandler - camera-aware click detection for ROUNDS' ScreenSpaceCamera Canvas.
     //
-    // The gesture (ask item 10, SETTINGS-R1 H1): a click is a press AND a
-    // release, as uGUI's own Button sees it. On the left-button press the
-    // handler records the press if it is eligible at that point (active, not
+    // The gesture (ask item 10, SETTINGS-R1 H1, SETTINGS-R2 H1 and H2): a
+    // click is a press AND a release. On the left-button press the handler
+    // records the press if it is eligible at that point (active, not
     // modal-blocked, not under a pinned profile card, the point inside its
     // rect and every ancestor mask, and - with yieldToChildControls - this
-    // handler OWNS the point, OwnsPoint below). Nothing runs on the press. On
-    // the release it invokes onClick once, only if the press was recorded,
-    // the pointer never moved the EventSystem's pixelDragThreshold (10 px
-    // when unreadable) away from the press point while held (a drag, which
-    // uGUI cancels the same way, so a scroll drag that starts on a control
-    // activates nothing), and the handler is still eligible at the release
-    // point. A disable, a new press, or the button found up without a release
-    // edge clears the record.
+    // handler OWNS the point, OwnsPoint below), with the pooled-row identity
+    // (PoolBinding) it saw. Nothing runs on the press. On the release it
+    // invokes onClick once, only if the press was recorded, the pointer never
+    // moved the EventSystem's pixelDragThreshold (10 px when unreadable) from
+    // the press point while held, the row identity is the one the press saw,
+    // and the handler is still eligible at the release point. Past the
+    // threshold the gesture is a drag and stays cancelled even if the pointer
+    // comes back, so a scroll drag that starts on a control activates
+    // nothing. That is this handler's rule, not uGUI's: uGUI runs a release
+    // before its drag step and can click a Button the pointer dragged away
+    // from and back to, which is why the Button no longer decides. A
+    // disable, a new press, or the button found up without a release edge
+    // clears the record.
     //
-    // Ownership: with yieldToChildControls, the owner of a point is found the
-    // way uGUI dispatches it - the topmost raycast-target graphic under the
-    // point among this handler's descendants, walked up to the nearest
-    // ancestor-or-self carrying a ClickHandler or a Selectable. The handler
-    // acts only when that owner is itself, or when no descendant graphic is
-    // under the point (its own surface).
+    // One result per frame (Poll): the handler's Update and its uGUI Button's
+    // listener (ButtonListener, wired by CreateButton, AddClick and
+    // WireButton) both call Poll, which runs the frame's press, track and
+    // release steps once, whichever asks first. The listener invokes nothing
+    // itself.
     //
-    // Dedup: a control built by UIFactory has two sources, this poller and a
-    // uGUI Button; both now fire in the release frame, and each claims the
-    // control's own ClickGuard key, so one gesture activates one owner once.
+    // Ownership: with yieldToChildControls, the owner of a point is found as
+    // uGUI dispatches it in the hierarchies this mod builds - the topmost
+    // raycast-target graphic under the point among this handler's
+    // descendants (the last in hierarchy order), walked up to the nearest
+    // ancestor-or-self carrying a ClickHandler or a Selectable. It assumes no
+    // descendant under a CanvasGroup with blocksRaycasts off, no nested
+    // Canvas overriding the sorting and no custom raycast filter, and
+    // implements none of those rules. The handler acts only when that owner
+    // is itself, or when no descendant graphic is under the point.
     public class ClickHandler : MonoBehaviour
     {
         public System.Action onClick;
@@ -1335,14 +1352,21 @@ namespace CompetitiveRounds
         private bool pressed, dragged;
         private float drivenUntil = -1f;   // DriveGesture in flight: real input ignored until then (self-expiring)
         private Vector3 pressPos;
+        private int polledFrame = -1;                      // the frame Poll last read real input in
+        private bool drvRelease; private Vector3 drvAt;    // DriveGesture's release, consumed by the first Poll
+        private PoolBinding pressBinding; private object pressIdentity;   // the pooled-row identity the press saw
 
-        /// <summary>The owner rule, as uGUI dispatches a press: among this
-        /// handler's active descendants, the raycast-target graphics under the
-        /// point; the last in depth-first hierarchy order is drawn last, so it
-        /// is the one uGUI hits; from it, the nearest ancestor-or-self holding
-        /// a ClickHandler or a Selectable owns the point. True when that owner
-        /// is this handler's own GameObject, or when no descendant graphic is
-        /// under the point (the handler's own surface).</summary>
+        /// <summary>The owner rule, as uGUI dispatches a press in the
+        /// hierarchies this mod builds: among this handler's active
+        /// descendants, the enabled raycast-target graphics under the point;
+        /// the last in depth-first hierarchy order is drawn last, so it is the
+        /// one uGUI hits when no nested Canvas overrides the sorting; from it,
+        /// the nearest ancestor-or-self holding a ClickHandler or a Selectable
+        /// owns the point. Not modelled (none occurs under a settings row): a
+        /// CanvasGroup with blocksRaycasts off, a nested sorting Canvas, a
+        /// graphic's custom raycast filter, depth and culling rules. True when
+        /// that owner is this handler's own GameObject, or when no descendant
+        /// graphic is under the point (the handler's own surface).</summary>
         private bool OwnsPoint(Vector3 point)
         {
             Type sel = UIFactory.tButton != null ? UIFactory.tButton.BaseType : null;   // UnityEngine.UI.Selectable
@@ -1363,7 +1387,9 @@ namespace CompetitiveRounds
 
         private static Type tGraphic; private static PropertyInfo pGraphicRaycast; private static bool graphicTried;
         /// <summary>An enabled UnityEngine.UI.Graphic (an Image, a TMP text)
-        /// whose raycastTarget is true: what uGUI's raycaster can hit.</summary>
+        /// whose raycastTarget is true: the candidates uGUI's raycaster
+        /// considers. uGUI applies more (a CanvasGroup's blocksRaycasts, a
+        /// graphic's raycast filter, culling); this check does not.</summary>
         private static bool IsRaycastGraphic(Transform t)
         {
             if (!graphicTried)
@@ -1431,6 +1457,7 @@ namespace CompetitiveRounds
             pressed = false; dragged = false;
             if (!Eligible(mp)) return;
             pressed = true; pressPos = mp;
+            pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;
         }
 
         /// <summary>While held: a pointer that has moved the drag threshold
@@ -1443,28 +1470,57 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The release: one invoke, only for a recorded, undragged
-        /// press whose handler is still eligible at the release point.</summary>
+        /// press on the same pooled-row identity, whose handler is still
+        /// eligible at the release point.</summary>
         private void GestureRelease(Vector3 mp)
         {
-            bool click = pressed && !dragged;
-            pressed = false; dragged = false;
+            bool click = pressed && !dragged && SameTarget();
+            pressed = false; dragged = false; pressBinding = null; pressIdentity = null;
             if (click && Eligible(mp)) onClick.Invoke();
         }
 
-        private void OnDisable() { pressed = false; dragged = false; drivenUntil = -1f; }
+        /// <summary>SETTINGS-R2 H2: the release acts on what the press saw.
+        /// False when the nearest PoolBinding above this handler is another
+        /// one than at the press, or is now bound to a different identity (a
+        /// pooled row refilled with another card, player or entry between
+        /// the press and the release). A repaint that binds the same identity
+        /// keeps the gesture.</summary>
+        private bool SameTarget()
+        {
+            var now = GetComponentInParent<PoolBinding>();
+            if (now != pressBinding) return false;
+            return now == null || Equals(now.Identity, pressIdentity);
+        }
+
+        private void OnDisable() { pressed = false; dragged = false; drivenUntil = -1f; drvRelease = false; pressBinding = null; pressIdentity = null; }
+
+        /// <summary>The uGUI Button's listener for a control this handler
+        /// polls (CreateButton, AddClick, WireButton). It invokes nothing
+        /// itself: it only makes the handler resolve the frame's gesture now
+        /// (Poll), so the Button can never click a gesture the handler
+        /// cancels, and the gesture resolves once whichever source runs first.
+        /// A Submit on a selected Button (keyboard or gamepad) carries no
+        /// pointer release, so it activates nothing.</summary>
+        internal static UnityEngine.Events.UnityAction ButtonListener(GameObject go)
+        {
+            return () => { var h = go != null ? go.GetComponent<ClickHandler>() : null; if (h != null) h.Poll(); };
+        }
 
         /// <summary>The settings drive's seam (called from
         /// NativeUI.SettingsDrive.cs only; no key, button or console command
         /// reaches it). One driven gesture, delivered to every active
         /// ClickHandler under `root` as a real press reaches every poller: each
         /// runs its real press path at pressAt; after `hold` seconds `held`
-        /// runs (a witness reads what the press alone left); then each runs its
-        /// real track and release paths at releaseAt, and `released` runs in
-        /// the same frame (where a witness delivers the uGUI Button half the
-        /// EventSystem would send). Those handlers ignore real mouse input
-        /// while it is in flight (self-expiring one second past the hold).</summary>
+        /// runs (a witness reads what the press alone left); then, in one
+        /// frame, each handler is handed the release at releaseAt and resolves
+        /// it through its real Poll (track, then release). `released` (where a
+        /// witness invokes the uGUI Button's listener) runs before the pollers
+        /// when uguiFirst - uGUI's order, a release before its drag step - and
+        /// after them otherwise; either way the gesture resolves once. Those
+        /// handlers ignore real mouse input while it is in flight
+        /// (self-expiring one second past the hold).</summary>
         internal static IEnumerator DriveGesture(Transform root, Vector3 pressAt, Vector3 releaseAt, float hold,
-            System.Action held, System.Action released)
+            System.Action held, System.Action released, bool uguiFirst = false)
         {
             var hs = root != null ? root.GetComponentsInChildren<ClickHandler>(false) : new ClickHandler[0];
             float until = Time.unscaledTime + Mathf.Max(0f, hold);
@@ -1473,10 +1529,12 @@ namespace CompetitiveRounds
             try
             {
                 if (held != null) held();
-                foreach (var h in hs) if (h != null) { h.GestureTrack(releaseAt); h.GestureRelease(releaseAt); }
-                if (released != null) released();
+                foreach (var h in hs) if (h != null) { h.drvRelease = true; h.drvAt = releaseAt; }
+                if (uguiFirst && released != null) released();
+                foreach (var h in hs) if (h != null) h.Poll();
+                if (!uguiFirst && released != null) released();
             }
-            finally { foreach (var h in hs) if (h != null) h.drivenUntil = -1f; }
+            finally { foreach (var h in hs) if (h != null) { h.drivenUntil = -1f; h.drvRelease = false; } }
         }
 
         /// <summary>The drive's screen point at fractions (fx, fy) of a
@@ -1543,19 +1601,46 @@ namespace CompetitiveRounds
             }
             return true;
         }
-        private void Update()
+        private void Update(){Poll();}
+
+        /// <summary>The frame's gesture step, run once per frame whichever
+        /// source asks first: this handler's Update or its uGUI Button's
+        /// listener (ButtonListener). While a DriveGesture is in flight real
+        /// input is ignored, and the drive's release is resolved by the first
+        /// Poll that sees it.</summary>
+        private void Poll()
         {
-            if(rt==null||onClick==null||Time.unscaledTime<drivenUntil)return;
-            bool down=Input.GetMouseButtonDown(0),up=Input.GetMouseButtonUp(0);
+            if(rt==null||onClick==null)return;
+            bool down,up,held;Vector3 mp;
+            if(Time.unscaledTime<drivenUntil){if(!drvRelease)return;drvRelease=false;down=false;up=true;held=false;mp=drvAt;}
+            else{if(polledFrame==Time.frameCount)return;polledFrame=Time.frameCount;down=Input.GetMouseButtonDown(0);up=Input.GetMouseButtonUp(0);held=Input.GetMouseButton(0);mp=Input.mousePosition;}
             if(!down&&!pressed)return;
-            Vector3 mp=Input.mousePosition;
             // A press and its release can land in ONE frame (a quick click at
             // a low frame rate): the press is recorded first, then released.
             if(down)GesturePress(mp);
             if(!pressed)return;
             GestureTrack(mp);
             if(up)GestureRelease(mp);
-            else if(!Input.GetMouseButton(0)){pressed=false;dragged=false;}   // the release edge was missed (focus loss): nothing fires
+            else if(!held){pressed=false;dragged=false;pressBinding=null;pressIdentity=null;}   // the release edge was missed (focus loss): nothing fires
+        }
+    }
+
+    // SETTINGS-R2 H2: the semantic identity a POOLED row is bound to - a row
+    // or tile built once and refilled with other data while it stays active.
+    // Its fill function calls Bind(root, identity) on every fill; a
+    // ClickHandler under that root records the identity at the press and
+    // cancels the release when it changed, so a release never acts on a card,
+    // player or entry other than the one pressed. Binding the same identity
+    // again (a repaint) changes nothing.
+    public class PoolBinding : MonoBehaviour
+    {
+        internal object Identity;
+        internal static void Bind(GameObject root, object identity)
+        {
+            if (root == null) return;
+            var b = root.GetComponent<PoolBinding>();
+            if (b == null) b = root.AddComponent<PoolBinding>();
+            b.Identity = identity;
         }
     }
 
@@ -4215,7 +4300,7 @@ namespace CompetitiveRounds
         private static void BuildFfaRecentRowText(ApiClient.FfaRecentMatch match,FfaRecentMatchRow row)
         {
             if(match==null||row==null)return;
-            row.currentMatchId=match.match_id;
+            row.currentMatchId=match.match_id; PoolBinding.Bind(row.root,match.match_id);
             if(row.btnId!=null)row.btnId.SetActive(!string.IsNullOrEmpty(match.match_id));
             if(row.btnSession!=null)row.btnSession.SetActive(!string.IsNullOrEmpty(match.match_id));   // Sept 6 item c
             string date="";
@@ -5100,7 +5185,7 @@ namespace CompetitiveRounds
                 if(eligibleSeat&&!specG.spectatable)
                     note+="  <color=#777>"+FfaSafeRich(ApiClient.SpectateReasonShort(specG.disabled_reason))+"</color>";
                 UIFactory.SetTextRaw(ui.txtHeader,I18n.TrF("Game {0} - {1} players",lobby.game_number,count)+note);
-                ui.watchGameId=canWatch?specG.game_id:null;
+                ui.watchGameId=canWatch?specG.game_id:null; PoolBinding.Bind(ui.root,lobby.lobby_id);
                 if(ui.watchBtn!=null)ui.watchBtn.SetActive(canWatch);
                 while(ui.players.Count<playerRows)
                     ui.players.Add(CreateFfaBetPlayerRow(ui.root.transform,$"Player{ui.players.Count}"));
@@ -5110,7 +5195,7 @@ namespace CompetitiveRounds
                     if(p>=playerRows){playerUi.root.SetActive(false);continue;}
                     var player=players[p];
                     playerUi.lobbyId=lobby.lobby_id;
-                    playerUi.steamId=player.steam_id;
+                    playerUi.steamId=player.steam_id; PoolBinding.Bind(playerUi.root,lobby.lobby_id+"|"+player.steam_id);
                     playerUi.displayName=player.display_name??"Player";
                     playerUi.gameNumber=lobby.game_number;
                     UIFactory.SetTextRaw(playerUi.txtName,FfaSafeRich(Trunc(playerUi.displayName,28)));
@@ -5285,7 +5370,7 @@ namespace CompetitiveRounds
                     if(lobbies==null||i>=lobbies.Count)
                     { row.betTargets=null; row.betAmount=0; row.root.SetActive(false); continue; }
                     var l=lobbies[i];
-                    row.lobbyId=l.lobby_id;
+                    row.lobbyId=l.lobby_id; PoolBinding.Bind(row.root,l.lobby_id);
                     row.hasPassword=l.has_password;
                     int ageMin=l.age_seconds/60;
                     string age=ageMin>0?$"{ageMin}m":$"{l.age_seconds}s";
@@ -5469,7 +5554,7 @@ namespace CompetitiveRounds
                 }
                 var m=members[i];
                 string sid=steamIdOf(m);
-                row.targetSteamId=sid;   // #265: bind what this row RENDERS
+                row.targetSteamId=sid; PoolBinding.Bind(row.root,sid);   // #265: bind what this row RENDERS
                 UIFactory.SetTextRaw(row.txt,lineFor(m));
                 row.kickBtn.SetActive(localIsHost&&!string.IsNullOrEmpty(sid)&&sid!=mySid);
                 row.root.SetActive(true);
@@ -5712,7 +5797,7 @@ namespace CompetitiveRounds
                     if(lobbies==null||i>=lobbies.Count)
                     { row.betTargets=null; row.betAmount=0; row.root.SetActive(false); continue; }
                     var l=lobbies[i];
-                    row.lobbyId=l.lobby_id;
+                    row.lobbyId=l.lobby_id; PoolBinding.Bind(row.root,l.lobby_id);
                     row.hasPassword=l.has_password;
                     int ageMin=l.age_seconds/60;
                     string age=ageMin>0?$"{ageMin}m":$"{l.age_seconds}s";
@@ -6107,7 +6192,7 @@ namespace CompetitiveRounds
                             : $"<color=#888>{FfaSafeRich(ApiClient.SpectateReasonShort(g.disabled_reason))}</color>";
                         UIFactory.SetTextRaw(row.txt,
                             $"<color=#DDD>{FfaSafeRich(Trunc(g.names, 60))}</color>  " + tail);
-                        row.gameId = canWatch ? g.game_id : null;
+                        row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, g.game_id);
                         if (row.watchBtn != null) row.watchBtn.SetActive(canWatch);
                         shown++;
                     }
@@ -9147,7 +9232,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
             if(achSortDesc&&achSort!="default")keys.Reverse();   // re-click = other direction
             int unlocked=0,i=0;
-            foreach(var key in keys){if(i>=achRows.Count)break;var row=achRows[i];string[]def=ApiClient.AchievementDefs[key];row.key=key;bool got=gotOf(key);if(got)unlocked++;
+            foreach(var key in keys){if(i>=achRows.Count)break;var row=achRows[i];string[]def=ApiClient.AchievementDefs[key];row.key=key;PoolBinding.Bind(row.root,key);bool got=gotOf(key);if(got)unlocked++;
             UIFactory.SetText(row.txtIcon,got?"[X]":"[ ]");UIFactory.SetColor(row.txtIcon,got?C_GOLD:new Color(0.3f,0.3f,0.35f));
             UIFactory.SetText(row.txtName,I18n.Tr(def[0]));UIFactory.SetColor(row.txtName,got?C_WHITE:C_DIM);
             {float gp=pctOf(key);string ds=I18n.Tr(def[1]);if(gp>0f)ds+=I18n.TrF("  <color=#66AACC>{0:F1}% of players have this</color>",gp);UIFactory.SetText(row.txtDesc,ds);}
@@ -9864,7 +9949,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 foreach (var it in items)
                 {
                     var row = GetOrCreateArtistRow(i++);
-                    row.sku = it.sku; row.name = it.name; row.price = it.price;
+                    row.sku = it.sku; row.name = it.name; row.price = it.price; PoolBinding.Bind(row.root, it.sku);
                     row.stock = it.stock_limit; row.catalogReady = it.catalog_ready;
                     // Batch-2 C (M2): music stock is SERVER-REJECTED (albums
                     // sell unlimited) — hide the lever so the UI never invites
@@ -9984,7 +10069,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 foreach (var b in blocks)
                 {
                     var row = GetOrCreateArtistBlockRow(bi++);
-                    row.steamId = b.steam_id; row.name = b.display_name;
+                    row.steamId = b.steam_id; row.name = b.display_name; PoolBinding.Bind(row.root, b.steam_id);
                     UIFactory.SetTextRaw(row.txtInfo, $"{b.display_name}  <color=#888>({b.steam_id})</color>");
                     row.root.SetActive(true);
                 }
@@ -12477,7 +12562,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)
         {
             r.itemId = it.id;
-            r.sku = it.sku;
+            r.sku = it.sku; PoolBinding.Bind(r.root, it.sku);
             r.kind = it.kind;
             r.displayName = I18n.Tr(it.name);   // Aug 7 item 10 (Tr'd Aug 15 item 1 — modal title)
             // Click-to-highlight: tint the whole row while selected. Rows are
@@ -13294,7 +13379,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static void FillMusicTrackRow(MusicTrackRow t, string albumSku, int trackIdx, string title, float lenSeconds, bool menuOnly)
         {
-            t.albumSku = albumSku; t.trackIdx = trackIdx; t.menuOnly = menuOnly;   // #265: binding written WITH the visible text
+            t.albumSku = albumSku; t.trackIdx = trackIdx; t.menuOnly = menuOnly; PoolBinding.Bind(t.root, albumSku + "|" + trackIdx);   // #265: binding written WITH the visible text
             bool sel = false;
             if (!menuOnly) { try { sel = MusicEngine.IsSelected(albumSku, trackIdx); } catch { } }
             // Menu theme (D3): listed, tagged, but neither selectable nor
@@ -13498,7 +13583,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 var h = musicAlbumHdrs[hdrI++];
                 if (h.artGO != null && h.artGO.activeSelf) h.artGO.SetActive(false);   // the OST ships no cover art
                 SetMusicAlbumHdrHeight(h, hasArt: false);
-                h.albumSku = MusicCatalog.VANILLA_SKU;   // #265 binding — the master switch covers the vanilla album too
+                h.albumSku = MusicCatalog.VANILLA_SKU; PoolBinding.Bind(h.root, MusicCatalog.VANILLA_SKU);   // #265 binding — the master switch covers the vanilla album too
                 PaintMusicAlbumToggle(h);
                 float vTotal = 0f;
                 for (int i = 0; i < vCount; i++) { try { vTotal += MusicEngine.VanillaTrackLength(i); } catch { } }
@@ -13531,7 +13616,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (hdrI >= musicAlbumHdrs.Count)
                 { Plugin.Log.LogWarning("[MUSIC-UI] album header pool exhausted (raise the pool)"); break; }
                 var h = musicAlbumHdrs[hdrI++];
-                h.albumSku = alb.Sku;   // #265 binding for the master switch
+                h.albumSku = alb.Sku; PoolBinding.Bind(h.root, alb.Sku);   // #265 binding for the master switch
                 PaintMusicAlbumToggle(h);
                 var spCover = GetMusicCoverSprite(alb.Sku);
                 if (h.artImg != null)
@@ -13693,7 +13778,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 var tr = shopMusicTrackRows[i];
                 if (tr == null || tr.root == null) continue;
                 if (i >= n) { if (tr.root.activeSelf) tr.root.SetActive(false); continue; }
-                tr.albumSku = alb.Sku; tr.trackIdx = i;   // #265 binding
+                tr.albumSku = alb.Sku; tr.trackIdx = i; PoolBinding.Bind(tr.root, alb.Sku + "|" + i);   // #265 binding
                 UIFactory.SetTextRaw(tr.txtTitle, HomeSan(alb.Tracks[i] != null ? alb.Tracks[i].Title ?? "" : ""));
                 UIFactory.SetTextRaw(tr.txtLen, alb.Tracks[i] != null ? FmtTrackLen(alb.Tracks[i].DurationSeconds) : "");
                 bool previewing = false; try { previewing = MusicEngine.IsPreviewing(alb.Sku, i); } catch { }
@@ -13757,6 +13842,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object _perfSectionHeaderTxt;
         private static GameObject _perfSectionBody;
         private static bool deleteArmed = false;
+        private static int sdrArmFrame = -1;   // the frame the delete row was armed in (SETTINGS-R2 M1)
 
         /// <summary>Bug 180: "How stats are tracked" explainer body.
         /// PROPERTY, not const — the literal must sit inside I18n.Tr at a
@@ -15129,7 +15215,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 new Vector2(200, 26),
                 () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    // SETTINGS-R2 M1: each of the three buttons claims only its
+                    // own key (SettingsDestructive's CreateButton). The arming
+                    // gesture cannot reach the two buttons it reveals across
+                    // frames (a handler records only a press it saw while
+                    // active); sdrArmFrame refuses them in the arming frame
+                    // itself (a press and release inside one frame).
+                    sdrArmFrame = Time.frameCount;
                     deleteArmed = true;
                     dirty = true;
                 });
@@ -15137,7 +15229,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 new Vector2(220, 26),
                 () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)
                     var id = MatchTracker.LocalSteamId;
                     if (string.IsNullOrEmpty(id) || id == "unknown") return;
                     deleteArmed = false;
@@ -15172,7 +15264,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 new Vector2(90, 26),
                 () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)
                     deleteArmed = false;
                     dirty = true;
                 });
@@ -16389,7 +16481,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         /// rendered "6-x" (Sid's July 12 item 1). Treat >=2 as already-counted.</summary>
         private static string FmtHalfScore(int rounds,int pts){if(pts>=2)pts=0;return pts>0?(rounds+pts*0.5f).ToString("0.#",System.Globalization.CultureInfo.InvariantCulture):rounds.ToString();}
 
-        private static void FillRow(HistoryRow row,ApiClient.MatchHistoryEntry m,bool indent){string r=m.won?"W":"L";Color c=m.won?C_GREEN:C_RED;UIFactory.SetText(row.txtResult,$"{(indent?"    ":"  ")}{r}  {FmtHalfScore(m.player_rounds_won,m.player_points)}-{FmtHalfScore(m.opponent_rounds_won,m.opponent_points)}");UIFactory.SetColor(row.txtResult,c);/* r2 find 3 / Sept 6 item i: the pixel fit is what keeps this cell out of the FPS column, because FitOneLine leaves it unclipped — and since item i it is the ONLY bound that binds (ComposeOpponentCell: full label, else title dropped whole, else the bare name clipped); the character budget is the fallback for a label TMP cannot measure. HIST_OPP_ROW_PX = the 296px cell less a hair of slack. *//* r3 find 14: TrF the whole template — `$"vs {name}"` produced the dynamic string "vs Alice", which can never match the catalogue key "vs {0}", so this cell stayed English in es/ru (compose-after-Tr, learning #298c). Raw because the text is already translated. */UIFactory.SetTextRaw(row.txtOpp,indent?"":ComposeOpponentCell(row.txtOpp,m,s=>I18n.TrF("vs {0}",s),HIST_OPP_ROW_PX,HIST_OPP_BUDGET_ROW));row.opponentSteamId=indent?null:m.opponent_steam_id;ProfileCard.RegisterNameHover(row.txtOpp,row.opponentSteamId);/* Sept 6 item a: the cell names ONE player (A-6); an indented series sub-row renders no name and registers nothing */UIFactory.SetText(row.txtFps,BuildFpsTag(m));UIFactory.SetText(row.txtPing,BuildPingTag(m));RegisterTeleGraphRectFor(row.txtFps,m.player_fps_timeline,m.opp_fps_timeline,false,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);RegisterTeleGraphRectFor(row.txtPing,m.player_ping_timeline,m.opp_ping_timeline,true,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);/* Item 4: per-game combat stats under the FPS line. Only rows with telemetry (post-mig-111 + both mods) render; old rows stay clean. July 22 item 1: split into per-player elements — hovering a Hit% pops that player's fired-vs-hit graph, a Block% pops dmg-taken-vs-blocks, all with point markers. */{string durTag=m.duration_seconds>0?$"      <color=#8FA3B8>{m.duration_seconds/60}:{m.duration_seconds%60:00}</color>":"";UIFactory.SetText(row.txtStats,durTag);string hy="",by="",ky="",ho="",bo="",ko="";if(m.player_bullets_fired>0||m.player_blocks_activated>0){float hp=m.player_bullets_fired>0?100f*m.player_bullets_hit/m.player_bullets_fired:0f;float bp=m.player_blocks_activated>0?100f*m.player_blocks_successful/m.player_blocks_activated:0f;float kps=m.player_active_seconds>0.5f?m.player_keys_pressed/m.player_active_seconds:0f;hy=I18n.TrF("<color=#99B3E6>You: Hit {0}%</color>",hp.ToString("F0",_INV));by=$"<color=#99B3E6>{I18n.TrF("Block {0}%",bp.ToString("F0",_INV))}</color>";ky=$"<color=#99B3E6>{I18n.TrF("{0} keys/s",kps.ToString("F1",_INV))}</color>";if(m.opp_bullets_fired>0||m.opp_blocks_activated>0){/* #308: this disjunction opens the OPPONENT block for blocks alone, which is correct for Block% and keys/s -- but the Hit cell below must gate on opp_bullets_fired SPECIFICALLY. A pre-epoch peer sends JSON null for bullets (ExtractJsonInt reads null back as 0) while opp_blocks_activated stays real, so gating Hit on this disjunction rendered "Opp: Hit 0%" from numbers the epoch deliberately withheld, and registered a hover graph drawn from the un-withheld series underneath it. */float ohp=m.opp_bullets_fired>0?100f*m.opp_bullets_hit/m.opp_bullets_fired:0f;float obp=m.opp_blocks_activated>0?100f*m.opp_blocks_successful/m.opp_blocks_activated:0f;float okps=m.opp_active_seconds>0.5f?m.opp_keys_pressed/m.opp_active_seconds:0f;if(m.opp_bullets_fired>0)ho=I18n.TrF("<color=#E69988>Opp: Hit {0}%</color>",ohp.ToString("F0",_INV));bo=$"<color=#E69988>{I18n.TrF("Block {0}%",obp.ToString("F0",_INV))}</color>";ko=$"<color=#E69988>{I18n.TrF("{0} keys/s",okps.ToString("F1",_INV))}</color>";}}
+        private static void FillRow(HistoryRow row,ApiClient.MatchHistoryEntry m,bool indent){PoolBinding.Bind(row.root,m.match_id);/* SETTINGS-R2 H2 */string r=m.won?"W":"L";Color c=m.won?C_GREEN:C_RED;UIFactory.SetText(row.txtResult,$"{(indent?"    ":"  ")}{r}  {FmtHalfScore(m.player_rounds_won,m.player_points)}-{FmtHalfScore(m.opponent_rounds_won,m.opponent_points)}");UIFactory.SetColor(row.txtResult,c);/* r2 find 3 / Sept 6 item i: the pixel fit is what keeps this cell out of the FPS column, because FitOneLine leaves it unclipped — and since item i it is the ONLY bound that binds (ComposeOpponentCell: full label, else title dropped whole, else the bare name clipped); the character budget is the fallback for a label TMP cannot measure. HIST_OPP_ROW_PX = the 296px cell less a hair of slack. *//* r3 find 14: TrF the whole template — `$"vs {name}"` produced the dynamic string "vs Alice", which can never match the catalogue key "vs {0}", so this cell stayed English in es/ru (compose-after-Tr, learning #298c). Raw because the text is already translated. */UIFactory.SetTextRaw(row.txtOpp,indent?"":ComposeOpponentCell(row.txtOpp,m,s=>I18n.TrF("vs {0}",s),HIST_OPP_ROW_PX,HIST_OPP_BUDGET_ROW));row.opponentSteamId=indent?null:m.opponent_steam_id;ProfileCard.RegisterNameHover(row.txtOpp,row.opponentSteamId);/* Sept 6 item a: the cell names ONE player (A-6); an indented series sub-row renders no name and registers nothing */UIFactory.SetText(row.txtFps,BuildFpsTag(m));UIFactory.SetText(row.txtPing,BuildPingTag(m));RegisterTeleGraphRectFor(row.txtFps,m.player_fps_timeline,m.opp_fps_timeline,false,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);RegisterTeleGraphRectFor(row.txtPing,m.player_ping_timeline,m.opp_ping_timeline,true,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);/* Item 4: per-game combat stats under the FPS line. Only rows with telemetry (post-mig-111 + both mods) render; old rows stay clean. July 22 item 1: split into per-player elements — hovering a Hit% pops that player's fired-vs-hit graph, a Block% pops dmg-taken-vs-blocks, all with point markers. */{string durTag=m.duration_seconds>0?$"      <color=#8FA3B8>{m.duration_seconds/60}:{m.duration_seconds%60:00}</color>":"";UIFactory.SetText(row.txtStats,durTag);string hy="",by="",ky="",ho="",bo="",ko="";if(m.player_bullets_fired>0||m.player_blocks_activated>0){float hp=m.player_bullets_fired>0?100f*m.player_bullets_hit/m.player_bullets_fired:0f;float bp=m.player_blocks_activated>0?100f*m.player_blocks_successful/m.player_blocks_activated:0f;float kps=m.player_active_seconds>0.5f?m.player_keys_pressed/m.player_active_seconds:0f;hy=I18n.TrF("<color=#99B3E6>You: Hit {0}%</color>",hp.ToString("F0",_INV));by=$"<color=#99B3E6>{I18n.TrF("Block {0}%",bp.ToString("F0",_INV))}</color>";ky=$"<color=#99B3E6>{I18n.TrF("{0} keys/s",kps.ToString("F1",_INV))}</color>";if(m.opp_bullets_fired>0||m.opp_blocks_activated>0){/* #308: this disjunction opens the OPPONENT block for blocks alone, which is correct for Block% and keys/s -- but the Hit cell below must gate on opp_bullets_fired SPECIFICALLY. A pre-epoch peer sends JSON null for bullets (ExtractJsonInt reads null back as 0) while opp_blocks_activated stays real, so gating Hit on this disjunction rendered "Opp: Hit 0%" from numbers the epoch deliberately withheld, and registered a hover graph drawn from the un-withheld series underneath it. */float ohp=m.opp_bullets_fired>0?100f*m.opp_bullets_hit/m.opp_bullets_fired:0f;float obp=m.opp_blocks_activated>0?100f*m.opp_blocks_successful/m.opp_blocks_activated:0f;float okps=m.opp_active_seconds>0.5f?m.opp_keys_pressed/m.opp_active_seconds:0f;if(m.opp_bullets_fired>0)ho=I18n.TrF("<color=#E69988>Opp: Hit {0}%</color>",ohp.ToString("F0",_INV));bo=$"<color=#E69988>{I18n.TrF("Block {0}%",obp.ToString("F0",_INV))}</color>";ko=$"<color=#E69988>{I18n.TrF("{0} keys/s",okps.ToString("F1",_INV))}</color>";}}
         /* Aug 6 item 4: avg DPS = damage dealt / game length. A row whose damage
          * column is NULL shows a DASH rather than "0.0 dps" (#257 — 0 is a real
          * value here: a player can genuinely deal no damage).
@@ -17240,7 +17332,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             }
             return "";
         }
-        private static void RefreshLeaderboard(){_podiumLbRows.Clear();lbSelRenderAbsIdx=-1;/* Aug 31 showcase scroll-to-row: reset, re-recorded below when the selected row renders. *//* Item 1 (the "Oro v" bug): translate the base label FIRST, then append the arrow, and write Raw so the composed string is never re-looked-up. */string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};if(lbSortTexts!=null)for(int i=0;i<hK.Length&&i<lbSortTexts.Length;i++){if(lbSortTexts[i]==null)continue;string arrow=lbSort==hK[i]?(lbSortDesc?" v":" ^"):"";UIFactory.SetTextRaw(lbSortTexts[i],hL[i]+arrow);UIFactory.SetColor(lbSortTexts[i],lbSort==hK[i]?C_WHITE:C_LABEL);if(lbSortBtns!=null&&i<lbSortBtns.Length)UIFactory.SetImageColor(lbSortBtns[i],lbSort==hK[i]?C_TABACT:C_TAB);}var board=ApiClient.CachedLeaderboard;foreach(var r in lbRows)r.root.SetActive(false);if(board==null||board.entries==null||board.entries.Length==0){UIFactory.SetText(txtLBDetail,"No leaderboard data");UIFactory.SetText(txtLBDetailB,"");UIFactory.SetText(txtLBCount,"");return;}var entries=new List<ApiClient.LeaderboardEntry>(board.entries);switch(lbSort){case "rank":entries.Sort((a,b)=>lbSortDesc?b.rank.CompareTo(a.rank):a.rank.CompareTo(b.rank));break;case "level":entries.Sort((a,b)=>lbSortDesc?b.level.CompareTo(a.level):a.level.CompareTo(b.level));break;case "display_name":entries.Sort((a,b)=>lbSortDesc?string.Compare(b.display_name,a.display_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.display_name,b.display_name,StringComparison.OrdinalIgnoreCase));break;case "rating":entries.Sort((a,b)=>lbSortDesc?b.rating.CompareTo(a.rating):a.rating.CompareTo(b.rating));break;case "wins":entries.Sort((a,b)=>lbSortDesc?b.wins.CompareTo(a.wins):a.wins.CompareTo(b.wins));break;case "losses":entries.Sort((a,b)=>lbSortDesc?b.losses.CompareTo(a.losses):a.losses.CompareTo(b.losses));break;case "wl_ratio":entries.Sort((a,b)=>{float ra=a.losses>0?(float)a.wins/a.losses:a.wins*100f;float rb=b.losses>0?(float)b.wins/b.losses:b.wins*100f;return lbSortDesc?rb.CompareTo(ra):ra.CompareTo(rb);});break;case "gold":/* Aug 6 item 6: hide_gold players carry gold==-1 — treat as +infinity so they sit at the TOP of the default descending sort (they were sorting below 0-gold players). */entries.Sort((a,b)=>{int ga=a.gold<0?int.MaxValue:a.gold;int gb=b.gold<0?int.MaxValue:b.gold;return lbSortDesc?gb.CompareTo(ga):ga.CompareTo(gb);});break;}/* July 22 item 8: search filter (whole board is client-side; ~500 cap). Reset to page 0 when the query changes. */if(lbSearchField!=null)UIFactory.SetText(lbSearchField,"");string lbQ=(lbSearch??"").Trim();if(lbQ!=lbSearchLast){lbSearchLast=lbQ;lbPage=0;}if(lbQ.Length>0)entries.RemoveAll(e=>e.display_name==null||e.display_name.IndexOf(lbQ,StringComparison.OrdinalIgnoreCase)<0);int lbPP=100,lbTotalP=(entries.Count+lbPP-1)/lbPP;lbPage=Math.Max(0,Math.Min(lbPage,lbTotalP-1));int lbStart=lbPage*lbPP,lbEnd=Math.Min(lbStart+lbPP,entries.Count);for(int i=lbStart;i<lbEnd&&(i-lbStart)<lbRows.Count;i++){var e=entries[i];var row=lbRows[i-lbStart];row.steamId=e.steam_id;bool local=e.steam_id==MatchTracker.LocalSteamId;string ratio=e.losses>0?$"{(float)e.wins/e.losses:F1}":e.wins>0?$"{e.wins}:0":"0:0";UIFactory.SetText(row.txtRank,$"{e.rank}");UIFactory.SetColor(row.txtRank,e.rank==1?new Color(1f,0.84f,0f):e.rank==2?new Color(0.75f,0.75f,0.75f):e.rank==3?new Color(0.8f,0.5f,0.2f):C_GOLD);UIFactory.SetText(row.txtLv,$"{e.level}");string _lbName=(e.is_online?OnlineDot+" ":"")+InactiveName(Nm(e.display_name,20),e.inactive);/* report 3: the one name sanitiser */if(!string.IsNullOrEmpty(e.title)){string _tc=string.IsNullOrEmpty(e.title_color)?"#FFFFFF":e.title_color;if(IsPodiumTitle(e.title)){/* Aug 31: the server now ships "1v1 1st Place"; on the 1v1 board itself the prefix says nothing — strip it exactly as the 2v2/FFA boards strip theirs (both the stored tick entry and the immediate span, or the first sparkle tick repaints the prefix back). */string _pt=PodiumTitleOnOwnBoard(e.title,"1v1");_podiumLbRows.Add(new object[]{row.txtName,_lbName,_pt,_tc});_lbName=$"{_lbName} {PodiumSparkleSpan(_pt,_tc,_podiumTick)}";}else{/* Five-tier ladders (board row 29): the name cell is LB_COL_W[2] (300 px); the title is measured WITH the name and elided to fit, never appended raw past the cell. */_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,LB_COL_W[2]);}}/* SetTextRaw (find 15): a bare display name must never hit the translation catalogue — a player literally named "Done." would render as "Hecho.". */UIFactory.SetTextRaw(row.txtName,_lbName);UIFactory.SetColor(row.txtName,local?C_GREEN:C_WHITE);ProfileCard.RegisterNameHover(row.txtName,e.steam_id);/* Sept 6 item a *//* v1.29: rating cell carries the Discord rank-role color, so ranks read at a glance */string _rc=string.IsNullOrEmpty(e.rank_color)?"#FFFFFF":e.rank_color;UIFactory.SetText(row.txtRating,$"<color={_rc}>{e.rating}</color>");UIFactory.SetText(row.txtW,$"{e.wins}");UIFactory.SetText(row.txtL,$"{e.losses}");UIFactory.SetText(row.txtWL,ratio);if(e.gold<0){UIFactory.SetText(row.txtGold,"<color=#888><i>Hidden</i></color>");}else{UIFactory.SetText(row.txtGold,e.gold>0?$"{e.gold}":"0");}bool sel=e.steam_id==selectedSteamId;if(sel)lbSelRenderAbsIdx=i;/* Aug 31: absolute index in the SORTED+FILTERED list, recorded AS RENDERED so the showcase scroll-to-row lever never has to re-derive the sort (#330 — one mechanism, not two copies). */ /* podium tint alphas halved per Sid feedback — 0.22 read too strong behind text */UIFactory.SetImageColor(row.hlWrap,sel?new Color(0.2f,0.25f,0.4f,0.4f):e.rank==1?new Color(1f,0.84f,0f,0.11f):e.rank==2?new Color(0.75f,0.75f,0.78f,0.10f):e.rank==3?new Color(0.8f,0.5f,0.2f,0.10f):new Color(0.15f,0.15f,0.2f,0.01f));SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount,lbQ.Length>0?I18n.TrF("{0} of {1} players",entries.Count,board.total_players):((Plugin.ShowInactiveOnBoards!=null&&Plugin.ShowInactiveOnBoards.Value)?I18n.TrF("{0} players ranked",board.total_players):(ApiClient.LeaderboardActiveDays>0?I18n.TrF("{0} active players ({1}d)",board.total_players,ApiClient.LeaderboardActiveDays):I18n.TrF("{0} active players",board.total_players))));lbPrev.SetActive(lbPage>0);lbNext.SetActive(lbPage<lbTotalP-1);UIFactory.SetText(txtLBPage,lbTotalP>1?$"{lbPage+1}/{lbTotalP}":"");if(!string.IsNullOrEmpty(selectedSteamId)&&selectedStats!=null){var ps=selectedStats;UIFactory.SetTextRaw(txtLBPlayerName,$"{Nm(ps.display_name)}   <color=#66CCFF>{I18n.TrF("Level {0}",ps.level)}</color>");ProfileCard.RegisterNameHover(txtLBPlayerName,selectedSteamId);/* Sept 6 item a */string _rkLine=!string.IsNullOrEmpty(ps.rank_name)?I18n.TrF("Rank: <b><color={0}>{1}</color></b>",string.IsNullOrEmpty(ps.rank_color)?"#FFFFFF":ps.rank_color,ps.rank_name):"";string _modeBlock=ModeRatingBlock(ps);/* Every emitted mode row ends in a newline; one more creates exactly one empty line before the match summary. */string detail="\n"+(_rkLine.Length>0?_rkLine+"\n":"")+_modeBlock+(_modeBlock.Length>0?"\n":"")+I18n.TrF("{0} matches ({1}W / {2}L)  WR: {3}%",ps.total_matches,ps.wins,ps.losses,(ps.total_matches>0?ps.wins*100f/ps.total_matches:0f).ToString("F0",_INV))+"\n";if(ps.ranked_series_wins+ps.ranked_series_losses>0)detail+=I18n.TrF("<color=#FFD94D>Ranked (series): {0}W / {1}L</color>",ps.ranked_series_wins,ps.ranked_series_losses)+"\n";/* Leave % - denominator includes DCs as their own events */if(ps.ranked_dc_count>0||ps.ranked_series_wins+ps.ranked_series_losses>0){int totalRanked=ps.ranked_series_wins+ps.ranked_series_losses+ps.ranked_dc_count;int dc=ps.ranked_dc_count;if(totalRanked>0){float pct=(float)dc/totalRanked*100f;string dcCol=pct<5f?"#44AA44":pct<15f?"#DDAA33":"#FF4444";detail+=I18n.TrF("<color={0}>Leave: {1}/{2} ({3}%)</color>",dcCol,dc,totalRanked,pct.ToString("F0",_INV))+"\n";}}/* Hit% / Block% - lifetime counters driven by Harmony patches (Gun.Attack / HealthHandler.TakeDamage / Block.TryBlock / Block.DoBlock). Accumulates only when this player reported a match. Show a dash for players who haven't reported yet so the rows stay consistent with the My Stats Record section (instead of silently disappearing). */{string hitLine=ps.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.bullets_hit*100f/ps.bullets_fired).ToString("F1",_INV),ps.bullets_hit,ps.bullets_fired):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=ps.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.blocks_successful*100f/ps.blocks_activated).ToString("F1",_INV),ps.blocks_successful,ps.blocks_activated):I18n.Tr("<color=#99CCFF>Block:</color> -");detail+=$"{hitLine}\n{blkLine}\n";}/* Head to head — server-computed (full matches table) replaces the
+        private static void RefreshLeaderboard(){_podiumLbRows.Clear();lbSelRenderAbsIdx=-1;/* Aug 31 showcase scroll-to-row: reset, re-recorded below when the selected row renders. *//* Item 1 (the "Oro v" bug): translate the base label FIRST, then append the arrow, and write Raw so the composed string is never re-looked-up. */string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};if(lbSortTexts!=null)for(int i=0;i<hK.Length&&i<lbSortTexts.Length;i++){if(lbSortTexts[i]==null)continue;string arrow=lbSort==hK[i]?(lbSortDesc?" v":" ^"):"";UIFactory.SetTextRaw(lbSortTexts[i],hL[i]+arrow);UIFactory.SetColor(lbSortTexts[i],lbSort==hK[i]?C_WHITE:C_LABEL);if(lbSortBtns!=null&&i<lbSortBtns.Length)UIFactory.SetImageColor(lbSortBtns[i],lbSort==hK[i]?C_TABACT:C_TAB);}var board=ApiClient.CachedLeaderboard;foreach(var r in lbRows)r.root.SetActive(false);if(board==null||board.entries==null||board.entries.Length==0){UIFactory.SetText(txtLBDetail,"No leaderboard data");UIFactory.SetText(txtLBDetailB,"");UIFactory.SetText(txtLBCount,"");return;}var entries=new List<ApiClient.LeaderboardEntry>(board.entries);switch(lbSort){case "rank":entries.Sort((a,b)=>lbSortDesc?b.rank.CompareTo(a.rank):a.rank.CompareTo(b.rank));break;case "level":entries.Sort((a,b)=>lbSortDesc?b.level.CompareTo(a.level):a.level.CompareTo(b.level));break;case "display_name":entries.Sort((a,b)=>lbSortDesc?string.Compare(b.display_name,a.display_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.display_name,b.display_name,StringComparison.OrdinalIgnoreCase));break;case "rating":entries.Sort((a,b)=>lbSortDesc?b.rating.CompareTo(a.rating):a.rating.CompareTo(b.rating));break;case "wins":entries.Sort((a,b)=>lbSortDesc?b.wins.CompareTo(a.wins):a.wins.CompareTo(b.wins));break;case "losses":entries.Sort((a,b)=>lbSortDesc?b.losses.CompareTo(a.losses):a.losses.CompareTo(b.losses));break;case "wl_ratio":entries.Sort((a,b)=>{float ra=a.losses>0?(float)a.wins/a.losses:a.wins*100f;float rb=b.losses>0?(float)b.wins/b.losses:b.wins*100f;return lbSortDesc?rb.CompareTo(ra):ra.CompareTo(rb);});break;case "gold":/* Aug 6 item 6: hide_gold players carry gold==-1 — treat as +infinity so they sit at the TOP of the default descending sort (they were sorting below 0-gold players). */entries.Sort((a,b)=>{int ga=a.gold<0?int.MaxValue:a.gold;int gb=b.gold<0?int.MaxValue:b.gold;return lbSortDesc?gb.CompareTo(ga):ga.CompareTo(gb);});break;}/* July 22 item 8: search filter (whole board is client-side; ~500 cap). Reset to page 0 when the query changes. */if(lbSearchField!=null)UIFactory.SetText(lbSearchField,"");string lbQ=(lbSearch??"").Trim();if(lbQ!=lbSearchLast){lbSearchLast=lbQ;lbPage=0;}if(lbQ.Length>0)entries.RemoveAll(e=>e.display_name==null||e.display_name.IndexOf(lbQ,StringComparison.OrdinalIgnoreCase)<0);int lbPP=100,lbTotalP=(entries.Count+lbPP-1)/lbPP;lbPage=Math.Max(0,Math.Min(lbPage,lbTotalP-1));int lbStart=lbPage*lbPP,lbEnd=Math.Min(lbStart+lbPP,entries.Count);for(int i=lbStart;i<lbEnd&&(i-lbStart)<lbRows.Count;i++){var e=entries[i];var row=lbRows[i-lbStart];row.steamId=e.steam_id;PoolBinding.Bind(row.root,e.steam_id);bool local=e.steam_id==MatchTracker.LocalSteamId;string ratio=e.losses>0?$"{(float)e.wins/e.losses:F1}":e.wins>0?$"{e.wins}:0":"0:0";UIFactory.SetText(row.txtRank,$"{e.rank}");UIFactory.SetColor(row.txtRank,e.rank==1?new Color(1f,0.84f,0f):e.rank==2?new Color(0.75f,0.75f,0.75f):e.rank==3?new Color(0.8f,0.5f,0.2f):C_GOLD);UIFactory.SetText(row.txtLv,$"{e.level}");string _lbName=(e.is_online?OnlineDot+" ":"")+InactiveName(Nm(e.display_name,20),e.inactive);/* report 3: the one name sanitiser */if(!string.IsNullOrEmpty(e.title)){string _tc=string.IsNullOrEmpty(e.title_color)?"#FFFFFF":e.title_color;if(IsPodiumTitle(e.title)){/* Aug 31: the server now ships "1v1 1st Place"; on the 1v1 board itself the prefix says nothing — strip it exactly as the 2v2/FFA boards strip theirs (both the stored tick entry and the immediate span, or the first sparkle tick repaints the prefix back). */string _pt=PodiumTitleOnOwnBoard(e.title,"1v1");_podiumLbRows.Add(new object[]{row.txtName,_lbName,_pt,_tc});_lbName=$"{_lbName} {PodiumSparkleSpan(_pt,_tc,_podiumTick)}";}else{/* Five-tier ladders (board row 29): the name cell is LB_COL_W[2] (300 px); the title is measured WITH the name and elided to fit, never appended raw past the cell. */_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,LB_COL_W[2]);}}/* SetTextRaw (find 15): a bare display name must never hit the translation catalogue — a player literally named "Done." would render as "Hecho.". */UIFactory.SetTextRaw(row.txtName,_lbName);UIFactory.SetColor(row.txtName,local?C_GREEN:C_WHITE);ProfileCard.RegisterNameHover(row.txtName,e.steam_id);/* Sept 6 item a *//* v1.29: rating cell carries the Discord rank-role color, so ranks read at a glance */string _rc=string.IsNullOrEmpty(e.rank_color)?"#FFFFFF":e.rank_color;UIFactory.SetText(row.txtRating,$"<color={_rc}>{e.rating}</color>");UIFactory.SetText(row.txtW,$"{e.wins}");UIFactory.SetText(row.txtL,$"{e.losses}");UIFactory.SetText(row.txtWL,ratio);if(e.gold<0){UIFactory.SetText(row.txtGold,"<color=#888><i>Hidden</i></color>");}else{UIFactory.SetText(row.txtGold,e.gold>0?$"{e.gold}":"0");}bool sel=e.steam_id==selectedSteamId;if(sel)lbSelRenderAbsIdx=i;/* Aug 31: absolute index in the SORTED+FILTERED list, recorded AS RENDERED so the showcase scroll-to-row lever never has to re-derive the sort (#330 — one mechanism, not two copies). */ /* podium tint alphas halved per Sid feedback — 0.22 read too strong behind text */UIFactory.SetImageColor(row.hlWrap,sel?new Color(0.2f,0.25f,0.4f,0.4f):e.rank==1?new Color(1f,0.84f,0f,0.11f):e.rank==2?new Color(0.75f,0.75f,0.78f,0.10f):e.rank==3?new Color(0.8f,0.5f,0.2f,0.10f):new Color(0.15f,0.15f,0.2f,0.01f));SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount,lbQ.Length>0?I18n.TrF("{0} of {1} players",entries.Count,board.total_players):((Plugin.ShowInactiveOnBoards!=null&&Plugin.ShowInactiveOnBoards.Value)?I18n.TrF("{0} players ranked",board.total_players):(ApiClient.LeaderboardActiveDays>0?I18n.TrF("{0} active players ({1}d)",board.total_players,ApiClient.LeaderboardActiveDays):I18n.TrF("{0} active players",board.total_players))));lbPrev.SetActive(lbPage>0);lbNext.SetActive(lbPage<lbTotalP-1);UIFactory.SetText(txtLBPage,lbTotalP>1?$"{lbPage+1}/{lbTotalP}":"");if(!string.IsNullOrEmpty(selectedSteamId)&&selectedStats!=null){var ps=selectedStats;UIFactory.SetTextRaw(txtLBPlayerName,$"{Nm(ps.display_name)}   <color=#66CCFF>{I18n.TrF("Level {0}",ps.level)}</color>");ProfileCard.RegisterNameHover(txtLBPlayerName,selectedSteamId);/* Sept 6 item a */string _rkLine=!string.IsNullOrEmpty(ps.rank_name)?I18n.TrF("Rank: <b><color={0}>{1}</color></b>",string.IsNullOrEmpty(ps.rank_color)?"#FFFFFF":ps.rank_color,ps.rank_name):"";string _modeBlock=ModeRatingBlock(ps);/* Every emitted mode row ends in a newline; one more creates exactly one empty line before the match summary. */string detail="\n"+(_rkLine.Length>0?_rkLine+"\n":"")+_modeBlock+(_modeBlock.Length>0?"\n":"")+I18n.TrF("{0} matches ({1}W / {2}L)  WR: {3}%",ps.total_matches,ps.wins,ps.losses,(ps.total_matches>0?ps.wins*100f/ps.total_matches:0f).ToString("F0",_INV))+"\n";if(ps.ranked_series_wins+ps.ranked_series_losses>0)detail+=I18n.TrF("<color=#FFD94D>Ranked (series): {0}W / {1}L</color>",ps.ranked_series_wins,ps.ranked_series_losses)+"\n";/* Leave % - denominator includes DCs as their own events */if(ps.ranked_dc_count>0||ps.ranked_series_wins+ps.ranked_series_losses>0){int totalRanked=ps.ranked_series_wins+ps.ranked_series_losses+ps.ranked_dc_count;int dc=ps.ranked_dc_count;if(totalRanked>0){float pct=(float)dc/totalRanked*100f;string dcCol=pct<5f?"#44AA44":pct<15f?"#DDAA33":"#FF4444";detail+=I18n.TrF("<color={0}>Leave: {1}/{2} ({3}%)</color>",dcCol,dc,totalRanked,pct.ToString("F0",_INV))+"\n";}}/* Hit% / Block% - lifetime counters driven by Harmony patches (Gun.Attack / HealthHandler.TakeDamage / Block.TryBlock / Block.DoBlock). Accumulates only when this player reported a match. Show a dash for players who haven't reported yet so the rows stay consistent with the My Stats Record section (instead of silently disappearing). */{string hitLine=ps.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.bullets_hit*100f/ps.bullets_fired).ToString("F1",_INV),ps.bullets_hit,ps.bullets_fired):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=ps.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.blocks_successful*100f/ps.blocks_activated).ToString("F1",_INV),ps.blocks_successful,ps.blocks_activated):I18n.Tr("<color=#99CCFF>Block:</color> -");detail+=$"{hitLine}\n{blkLine}\n";}/* Head to head — server-computed (full matches table) replaces the
  * earlier client-side iteration over CachedMatchHistory which was
  * limited to the viewer's most-recent 500 matches and silently dropped
  * H2H rows for older opponents. */if(selectedSteamId!=MatchTracker.LocalSteamId){int h2hW=ps.h2h_ranked_wins,h2hL=ps.h2h_ranked_losses,h2hCW=ps.h2h_casual_wins,h2hCL=ps.h2h_casual_losses,h2hSW=ps.h2h_series_wins,h2hSL=ps.h2h_series_losses;int h2hAll=h2hW+h2hCW,h2hAllL=h2hL+h2hCL;if(h2hAll+h2hAllL>0){string h2hColor=h2hAll>h2hAllL?"#00FF00":h2hAll<h2hAllL?"#FF6666":"#AAAAAA";detail+="\n"+I18n.TrF("<b>vs You:</b> <color={0}>{1}W - {2}L ({3} games)</color>",h2hColor,h2hAll,h2hAllL,h2hAll+h2hAllL)+"\n";if(h2hSW+h2hSL>0)detail+="  "+I18n.TrF("Ranked Series: {0}W / {1}L",h2hSW,h2hSL)+"\n";if(h2hCW+h2hCL>0)detail+="  "+I18n.TrF("Casual: {0}W / {1}L",h2hCW,h2hCL)+"\n";}}/* Mod version this player was last seen running (X-Mod-Version
@@ -21411,7 +21503,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         // bottom regardless of direction. Comparator pulls each card's tier
         // from cardTierMap keyed by the active filter.
         int TierRank(string tier){if(string.IsNullOrEmpty(tier))return 99;switch(tier){case "S":return 0;case "A":return 1;case "B":return 2;case "C":return 3;case "D":return 4;case "E":return 5;case "F":return 6;}return 99;}
-        switch(cardSort){case "tier":merged.Sort((a,b)=>{int ar=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,a.card_name),out var av)?av:"");int br=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,b.card_name),out var bv)?bv:"");return cardSortDesc?ar.CompareTo(br):br.CompareTo(ar);});break;case "card_name":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_name,a.card_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_name,b.card_name,StringComparison.OrdinalIgnoreCase));break;case "card_rarity":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_rarity,a.card_rarity,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_rarity,b.card_rarity,StringComparison.OrdinalIgnoreCase));break;case "times_picked":merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;case "wins_with_card":merged.Sort((a,b)=>cardSortDesc?b.wins_with_card.CompareTo(a.wins_with_card):a.wins_with_card.CompareTo(b.wins_with_card));break;case "win_rate":merged.Sort((a,b)=>cardSortDesc?b.win_rate.CompareTo(a.win_rate):a.win_rate.CompareTo(b.win_rate));break;case "pass_rate":merged.Sort((a,b)=>cardSortDesc?b.pass_rate.CompareTo(a.pass_rate):a.pass_rate.CompareTo(b.pass_rate));break;default:merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;}for(int i=0;i<merged.Count&&i<cardRows.Count;i++){var c=merged[i];var row=cardRows[i];float wr=c.win_rate*100;Color wrColor=wr>=55?C_GREEN:wr<=45?C_RED:C_WHITE;row.cardName=c.card_name;/* Item B: DISPLAY-only localized card name (game's own string table);
+        switch(cardSort){case "tier":merged.Sort((a,b)=>{int ar=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,a.card_name),out var av)?av:"");int br=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,b.card_name),out var bv)?bv:"");return cardSortDesc?ar.CompareTo(br):br.CompareTo(ar);});break;case "card_name":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_name,a.card_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_name,b.card_name,StringComparison.OrdinalIgnoreCase));break;case "card_rarity":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_rarity,a.card_rarity,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_rarity,b.card_rarity,StringComparison.OrdinalIgnoreCase));break;case "times_picked":merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;case "wins_with_card":merged.Sort((a,b)=>cardSortDesc?b.wins_with_card.CompareTo(a.wins_with_card):a.wins_with_card.CompareTo(b.wins_with_card));break;case "win_rate":merged.Sort((a,b)=>cardSortDesc?b.win_rate.CompareTo(a.win_rate):a.win_rate.CompareTo(b.win_rate));break;case "pass_rate":merged.Sort((a,b)=>cardSortDesc?b.pass_rate.CompareTo(a.pass_rate):a.pass_rate.CompareTo(b.pass_rate));break;default:merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;}for(int i=0;i<merged.Count&&i<cardRows.Count;i++){var c=merged[i];var row=cardRows[i];float wr=c.win_rate*100;Color wrColor=wr>=55?C_GREEN:wr<=45?C_RED:C_WHITE;row.cardName=c.card_name;PoolBinding.Bind(row.root,c.card_name);/* Item B: DISPLAY-only localized card name (game's own string table);
         row.cardName stays the English identity for sort/click/tier keys. Raw write —
         card names must never pass the translation catalogue. */UIFactory.SetTextRaw(row.txtName,CardTextLocalizer.PrettyName(c.card_name,c.card_name)??"?");string rarity=c.card_rarity??"Unknown";/* Rarity VALUE display map: finite server set, each literal inline in a Tr call so
         the extractor harvests it (Tr(variable) harvests nothing — learning #295a); the switch
@@ -23887,7 +23979,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static void FillAdminFlagRow(GameObject row, ApiClient.FlaggedMatchEntry e)
         {
-            row.SetActive(true);
+            row.SetActive(true); PoolBinding.Bind(row, e.id);   // SETTINGS-R2 H2: WireButton rewires this row's buttons per fill
             // First child = text. The button onClicks are set below.
             var txt = row.transform.Find("AFT");
             if (txt != null)
@@ -23927,7 +24019,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static void FillAdminBanRow(GameObject row, ApiClient.BannedUserEntry e)
         {
-            row.SetActive(true);
+            row.SetActive(true); PoolBinding.Bind(row, e.steam_id);
             var txt = row.transform.Find("ABT");
             if (txt != null)
             {
@@ -24852,7 +24944,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static void FillAdminSeriesRow(GameObject row, ApiClient.AdminSeriesEntry e)
         {
-            row.SetActive(true);
+            row.SetActive(true); PoolBinding.Bind(row, e.series_id);
             string sfx = row.name.Substring(2);
 
             string ladderCol = e.ladder == "2v2" ? "#88CCFF" : "#CFA0FF";
@@ -24943,8 +25035,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             });
         }
 
-        // Replace a Button's onClick listeners - clears via Button.onClick.RemoveAllListeners then re-adds.
-        // Avoids stacking handlers when we re-fill a pooled row with a new entry.
+        // Replace a Button's onClick listeners - clears via Button.onClick.RemoveAllListeners then re-adds
+        // the one-gesture listener. Avoids stacking handlers when we re-fill a pooled row with a new entry.
         private static void WireButton(GameObject btn, Action onClick)
         {
             try
@@ -24964,13 +25056,17 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         // parameterless Claim() shares one global key, so
                         // clicking Details on two different flagged rows inside
                         // 0.2s silently swallowed the second click.
-                        UnityEngine.Events.UnityAction guarded = () => { if (ClickGuard.Claim(btn)) onClick(); };
-                        add.Invoke(ev, new object[] { guarded });
+                        // SETTINGS-R2 H1: the Button's listener only asks the
+                        // ClickHandler to resolve the gesture; it invokes nothing.
+                        add.Invoke(ev, new object[] { ClickHandler.ButtonListener(btn) });
                     }
                 }
-                // Also rewire the secondary ClickHandler attached by CreateButton.
+                // The ClickHandler is the one source that invokes; the pooled
+                // row's fill binds its identity (PoolBinding), so a release
+                // after a refill to another entry acts on nothing.
                 var ch = btn.GetComponent<ClickHandler>();
-                if (ch != null) ch.onClick = () => { if (ClickGuard.Claim(btn)) onClick(); };
+                if (ch == null) ch = btn.AddComponent<ClickHandler>();
+                ch.onClick = () => { if (ClickGuard.Claim(btn)) onClick(); };
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] WireButton failed: {ex.Message}"); }
         }
@@ -28332,7 +28428,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         + $"  <b>{ts.t1_wins}-{ts.t2_wins}</b>  "
                         + $"<color={lh2}>{FfaSafeRich(Trunc(ts.t2a_name, 7))}({ts.t2a_rating})+{FfaSafeRich(Trunc(ts.t2b_name, 7))}({ts.t2b_rating})</color>"
                         + whyOff);
-                    row.gameId = canWatch ? g.game_id : null;
+                    row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, g.game_id);
                     if (row.watchBtn != null) row.watchBtn.SetActive(canWatch);
                 }
             }
@@ -28571,7 +28667,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
                 var hdr = teamHistRows[rowIdx++];
                 hdr.isHeader = true;
-                hdr.seriesKey = s.series_id ?? "";
+                hdr.seriesKey = s.series_id ?? ""; PoolBinding.Bind(hdr.root, "s|" + s.series_id);
                 // Compact header: one rich line — caret + outcome/score + date +
                 // your elo delta + your econ. The vs-line (line2) shows the teams.
                 UIFactory.SetTextRaw(hdr.txtLine1,
@@ -28623,7 +28719,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     var row = teamHistRows[rowIdx++];
                     row.isHeader = false;
                     row.seriesKey = s.series_id ?? "";
-                    row.matchKey = m.match_id;
+                    row.matchKey = m.match_id; PoolBinding.Bind(row.root, "m|" + m.match_id);
                     if (row.btnSession != null) row.btnSession.SetActive(false);   // Sept 6 item c: header-only
                     string durChip = m.duration_seconds > 0 ?
                         $"  <color=#8FA3B8><size=85%>{m.duration_seconds / 60}:{m.duration_seconds % 60:00}</size></color>" : "";
