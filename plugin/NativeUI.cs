@@ -1362,6 +1362,7 @@ namespace CompetitiveRounds
         private int polledFrame = -1;                      // the frame Poll last read real input in
         private bool drvRelease; private Vector3 drvAt;    // DriveGesture's release, consumed by the first Poll
         private PoolBinding pressBinding; private object pressIdentity;   // the pooled-row identity the press saw
+        private int disabledFrame = -1;                    // the frame of the last OnDisable (SETTINGS-R3 M2)
         private static bool drvBtnSet, drvBtnUp;           // DriveButtonFrame's frame fact (a left release or not) for one listener call
 
         /// <summary>The owner rule, as uGUI dispatches a press in the
@@ -1500,7 +1501,51 @@ namespace CompetitiveRounds
             return now == null || Equals(now.Identity, pressIdentity);
         }
 
-        private void OnDisable() { pressed = false; dragged = false; drivenUntil = -1f; drvRelease = false; pressBinding = null; pressIdentity = null; }
+        /// <summary>SETTINGS-R3 M2, the press lifetime: a press is cleared by
+        /// its own release, a new press, a changed identity (SameTarget at
+        /// the release), the object's destruction, or an enable that cannot
+        /// vouch for the gesture - one while the left button is not held (it
+        /// was released while this handler was disabled) or one in a later
+        /// frame than the disable (the handler missed that interval's
+        /// release and drag edges). A disable alone clears nothing, so a
+        /// repaint that hides and shows the control in one frame keeps the
+        /// press, and the release acts once.</summary>
+        private void OnDisable() { disabledFrame = Time.frameCount; drvRelease = false; }
+        private void OnEnable()
+        {
+            if (!pressed) return;
+            bool held = Time.unscaledTime < drivenUntil || Input.GetMouseButton(0);
+            if (!held || disabledFrame != Time.frameCount) ClearPress();
+        }
+        private void ClearPress() { pressed = false; dragged = false; pressBinding = null; pressIdentity = null; }
+
+        /// <summary>SETTINGS-R3 M2: a presentation swap that hides the handler
+        /// holding a press and shows another one for the same target (a
+        /// player-card tile's face and text block) moves the press to the
+        /// shown handler, which then resolves the release; the hidden one
+        /// keeps nothing. Called before the swap's SetActive calls.</summary>
+        internal static void CarryPress(GameObject from, GameObject to)
+        {
+            var a = from != null ? from.GetComponent<ClickHandler>() : null;
+            var b = to != null ? to.GetComponent<ClickHandler>() : null;
+            if (a == null || b == null || a == b || !a.pressed) return;
+            b.pressed = true; b.dragged = a.dragged; b.pressPos = a.pressPos;
+            b.pressBinding = a.pressBinding; b.pressIdentity = a.pressIdentity;
+            b.drivenUntil = a.drivenUntil; b.disabledFrame = Time.frameCount;
+            a.ClearPress();
+        }
+
+        /// <summary>SETTINGS-R3 M2: true while an active, enabled handler under
+        /// root holds a press whose button is still down (or a driven
+        /// gesture is in flight): a renderer that would destroy and rebuild
+        /// those controls defers until the release.</summary>
+        internal static bool PressHeldUnder(Transform root)
+        {
+            if (root == null) return false;
+            foreach (var h in root.GetComponentsInChildren<ClickHandler>(false))
+                if (h.isActiveAndEnabled && h.pressed && (Time.unscaledTime < h.drivenUntil || Input.GetMouseButton(0))) return true;
+            return false;
+        }
 
         /// <summary>The uGUI Button's listener for a control this handler
         /// polls (CreateButton, AddClick, WireButton): FromButton.</summary>
@@ -1578,12 +1623,20 @@ namespace CompetitiveRounds
             try
             {
                 if (held != null) held();
+                hs = DriveRecollect(root, hs);   // a handler `held` showed (a carried press) receives the release too
                 foreach (var h in hs) if (h != null) { h.drvRelease = true; h.drvAt = releaseAt; }
                 if (uguiFirst && released != null) released();
                 foreach (var h in hs) if (h != null) h.Poll();
                 if (!uguiFirst && released != null) released();
             }
             finally { foreach (var h in hs) if (h != null) { h.drivenUntil = -1f; h.drvRelease = false; } }
+        }
+
+        private static ClickHandler[] DriveRecollect(Transform root, ClickHandler[] hs)
+        {
+            var all = new List<ClickHandler>(hs);
+            if (root != null) foreach (var h in root.GetComponentsInChildren<ClickHandler>(false)) if (!all.Contains(h)) all.Add(h);
+            return all.ToArray();
         }
 
         /// <summary>The drive's screen point at fractions (fx, fy) of a
@@ -1670,7 +1723,7 @@ namespace CompetitiveRounds
             if(!pressed)return;
             GestureTrack(mp);
             if(up)GestureRelease(mp);
-            else if(!held){pressed=false;dragged=false;pressBinding=null;pressIdentity=null;}   // the release edge was missed (focus loss): nothing fires
+            else if(!held)ClearPress();   // the release edge was missed (focus loss): nothing fires
         }
     }
 
@@ -10384,6 +10437,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void RefreshLiveSeries()
         {
             if (txtLiveSeries == null) return;
+            // SETTINGS-R3 M2: the rebuild below destroys and recreates every
+            // pooled row's controls. While a handler under the list holds a
+            // press, defer it (the next pulse redraws), so the release acts
+            // once on the control that was pressed.
+            if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;
             // Redraw the header each refresh with an alternating bright/dim dot color. The
             // filled/empty state is flipped in MaybeRefreshLiveSeries so it ticks exactly once
             // per real server poll. We alternate COLOR instead of glyph because the Gravity

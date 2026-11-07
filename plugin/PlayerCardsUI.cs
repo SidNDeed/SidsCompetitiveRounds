@@ -1305,6 +1305,7 @@ namespace CompetitiveRounds
         {
             if (t.face == null) return;
             PlayerCardFaces.SetFace(t.face, spr);
+            ClickHandler.CarryPress(t.textBlock, t.face);   // SETTINGS-R3 M2: a press on the text resolves on the face
             t.face.SetActive(true);
             if (t.textBlock != null) t.textBlock.SetActive(false);
             PlaceTopCard(t);
@@ -1312,6 +1313,7 @@ namespace CompetitiveRounds
 
         private static void ShowTileText(Tile t)
         {
+            ClickHandler.CarryPress(t.face, t.textBlock);   // SETTINGS-R3 M2: a press on the face resolves on the text
             if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
             if (t.textBlock != null) t.textBlock.SetActive(true);
             PlaceTopCard(t);
