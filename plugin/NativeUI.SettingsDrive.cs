@@ -1281,7 +1281,11 @@ namespace CompetitiveRounds
             if (!drvBroadcastLifted) return;
             drvBroadcastLifted = false;
             if (Plugin.BroadcastCustomMusic != null) Plugin.BroadcastCustomMusic.Value = true;
-            DrvNote(tag + " BroadcastCustomMusic put back");
+            // SETTINGS-R6 L2: the final read is asserted, not noted - the
+            // drive fails when the configuration did not take the value back.
+            bool back = Plugin.BroadcastCustomMusic != null && Plugin.BroadcastCustomMusic.Value;
+            string line = tag + " put back: BroadcastCustomMusic=" + (back ? "true" : "false");
+            if (back) DrvOk(line); else DrvBad(line);
         }
 
         /// <summary>Set a row to a value through its own control: a switch's

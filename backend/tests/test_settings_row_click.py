@@ -681,6 +681,13 @@ def check(texts):
     dsf = masked.get("NativeUI.SettingsDrive.cs", ("", ""))[0]
     if dsf.count("ch.onClick = () => hits++;") != 1 or dsf.count("finally { if (ch != null) ch.onClick = saved; }") != 1:
         bad("G13-drive", "DrvSameFrame does not restore the row's saved onClick in a finally")
+    # G22-putback (SETTINGS-R6 L2) the drive's final read of BroadcastCustomMusic
+    # is an assert the run fails on, printed as a line the log keeps
+    rab = span_at(dsf, r"private static void DrvRestoreBroadcastMusic\(string tag\)")
+    rbm = masked.get("NativeUI.SettingsDrive.cs", ("", ""))[1][rab[0]:rab[1]] if rab else ""
+    if 'string line = tag + " put back: BroadcastCustomMusic=" + (back ? "true" : "false");' not in norm(rbm) \
+            or "if (back) DrvOk(line); else DrvBad(line);" not in norm(rbm):
+        bad("G22-putback", "DrvRestoreBroadcastMusic does not assert and print the final BroadcastCustomMusic read")
     # G16-lint (SETTINGS-R6 item 3) the whole-list hides, enumerated and pinned
     for problem in same_frame_lint(tree)[1]:
         bad("G16-lint", problem)
@@ -4643,6 +4650,9 @@ R6_H3_NEGATIVES = (
     ("R6-H3b-fillrow-reshow-with-a-false-argument",
      lambda t: _sub(t, N, "oppBuildBody);row.root.SetActive(true);}", "oppBuildBody);row.root.SetActive(!true);}"),
      ["G16-lint"]),
+    ("R6-L2-putback-noted-not-asserted",
+     lambda t: _sub(t, DRV, "if (back) DrvOk(line); else DrvBad(line);", "DrvNote(line);"),
+     ["G22-putback"]),
     ("R6-sf-drive-swap-not-restored",
      lambda t: _sub(t, DRV, "finally { if (ch != null) ch.onClick = saved; }", "if (ch != null) { }"),
      ["G13-drive"]),
