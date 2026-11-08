@@ -1367,6 +1367,11 @@ namespace CompetitiveRounds
         private PoolBinding pressBinding; private object pressIdentity;   // the pooled-row identity the press saw
         private int disabledFrame = -1;                    // the frame of the last OnDisable (SETTINGS-R3 M2)
         private static bool drvBtnSet, drvBtnUp;           // DriveButtonFrame's frame fact (a left release or not) for one listener call
+        // SETTINGS-R4 M1: the handlers holding a live press, for FlushRelease.
+        // Added on a press and by CarryPress (and at an enable that keeps a
+        // press); removed on a clear, a release and OnDestroy; a destroyed or
+        // inactive member is skipped and removed by the flush itself.
+        private static readonly HashSet<ClickHandler> livePresses = new HashSet<ClickHandler>();
 
         /// <summary>The owner rule, as uGUI dispatches a press in the
         /// hierarchies this mod builds: among this handler's active
@@ -1470,6 +1475,7 @@ namespace CompetitiveRounds
             if (!Eligible(mp)) return;
             pressed = true; pressPos = mp;
             pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;
+            livePresses.Add(this);
         }
 
         /// <summary>While held: a pointer that has moved the drag threshold
@@ -1488,6 +1494,7 @@ namespace CompetitiveRounds
         {
             bool click = pressed && !dragged && SameTarget();
             pressed = false; dragged = false; pressBinding = null; pressIdentity = null;
+            livePresses.Remove(this);
             if (click && Eligible(mp)) onClick.Invoke();
         }
 
@@ -1504,26 +1511,55 @@ namespace CompetitiveRounds
             return now == null || Equals(now.Identity, pressIdentity);
         }
 
-        /// <summary>SETTINGS-R3 M2, the press lifetime: a press ends at its
-        /// own release (acting only when undragged and SameTarget and
-        /// Eligible admit it), a
-        /// new press, a poll that finds the button up with no release edge
-        /// seen, CarryPress moving it to another handler, the object's
-        /// destruction, or an enable that cannot vouch for the gesture - one
-        /// while the left button is not held (it was released while this
-        /// handler was disabled) or one in a later frame than the disable
-        /// (the handler missed that interval's release and drag edges). A
-        /// disable alone clears nothing, so a repaint that hides and shows
-        /// the control in one frame keeps the press, and its release is
-        /// decided exactly as it would be without the repaint.</summary>
+        /// <summary>SETTINGS-R3 M2 and R4 M1, the press lifetime: a press
+        /// ends at its own release (acting only when undragged and SameTarget
+        /// and Eligible admit it), a new press, a poll that finds the button
+        /// up with no release edge seen, CarryPress moving it to another
+        /// handler, the object's destruction, or an enable that cannot vouch
+        /// for the gesture - one in a later frame than the disable (the
+        /// handler missed that interval's release and drag edges), or one in
+        /// the same frame while the left button is neither held nor released
+        /// in this frame. A disable alone clears nothing, so a repaint that
+        /// hides and shows the control in one frame keeps the press, also in
+        /// the frame of its release, which Poll then decides exactly as it
+        /// would without the repaint. A repaint entry that runs before the
+        /// handlers' own Update calls FlushRelease first, so the release is
+        /// decided before anything is hidden or destroyed.</summary>
         private void OnDisable() { disabledFrame = Time.frameCount; drvRelease = false; }
         private void OnEnable()
         {
             if (!pressed) return;
-            bool held = Time.unscaledTime < drivenUntil || Input.GetMouseButton(0);
-            if (!held || disabledFrame != Time.frameCount) ClearPress();
+            bool driven = Time.unscaledTime < drivenUntil;
+            bool held = driven || Input.GetMouseButton(0);
+            bool releasedNow = !driven && Input.GetMouseButtonUp(0);
+            if (disabledFrame != Time.frameCount || (!held && !releasedNow)) { ClearPress(); return; }
+            livePresses.Add(this);
         }
-        private void ClearPress() { pressed = false; dragged = false; pressBinding = null; pressIdentity = null; }
+        private void OnDestroy() { livePresses.Remove(this); }
+        private void ClearPress() { pressed = false; dragged = false; pressBinding = null; pressIdentity = null; livePresses.Remove(this); }
+
+        /// <summary>SETTINGS-R4 M1, the release flush. In a frame with a left
+        /// release (or a driven release handed to a handler), every active
+        /// handler holding a press runs its Poll now - the same once-per-
+        /// frame step its Update and its Button listener run, so the release
+        /// is decided exactly as Poll would decide it and the later Poll is a
+        /// no-op. Called first by every repaint entry that can run before the
+        /// handlers' Update (NativeUI.Tick, RefreshLiveSeries, the tile
+        /// face/text swaps), so no repaint hides, disables or destroys a
+        /// control between its release and that decision. Iterates a
+        /// snapshot; destroyed and inactive members are skipped and removed
+        /// (an enable that keeps a press adds it back).</summary>
+        internal static void FlushRelease()
+        {
+            if (livePresses.Count == 0) return;
+            bool realUp = Input.GetMouseButtonUp(0);
+            foreach (var h in new List<ClickHandler>(livePresses))
+            {
+                if (h == null || !h.isActiveAndEnabled || !h.pressed) { livePresses.Remove(h); continue; }
+                bool driven = Time.unscaledTime < h.drivenUntil;
+                if (driven ? h.drvRelease : realUp) h.Poll();
+            }
+        }
 
         /// <summary>SETTINGS-R3 M2: a presentation swap that hides the handler
         /// holding a press and shows another one for the same target (a
@@ -1538,18 +1574,20 @@ namespace CompetitiveRounds
             b.pressed = true; b.dragged = a.dragged; b.pressPos = a.pressPos;
             b.pressBinding = a.pressBinding; b.pressIdentity = a.pressIdentity;
             b.drivenUntil = a.drivenUntil; b.disabledFrame = Time.frameCount;
+            livePresses.Add(b);
             a.ClearPress();
         }
 
-        /// <summary>SETTINGS-R3 M2: true while an active, enabled handler under
-        /// root holds a press whose button is still down (or a driven
-        /// gesture is in flight): a renderer that would destroy and rebuild
-        /// those controls defers until the release.</summary>
+        /// <summary>SETTINGS-R3 M2 and R4 M1: true while an active, enabled
+        /// handler under root holds a press whose button is still down, or was
+        /// released in this frame and not yet decided (or a driven gesture is
+        /// in flight): a renderer that would destroy and rebuild those
+        /// controls defers until the release is consumed.</summary>
         internal static bool PressHeldUnder(Transform root)
         {
             if (root == null) return false;
             foreach (var h in root.GetComponentsInChildren<ClickHandler>(false))
-                if (h.isActiveAndEnabled && h.pressed && (Time.unscaledTime < h.drivenUntil || Input.GetMouseButton(0))) return true;
+                if (h.isActiveAndEnabled && h.pressed && (Time.unscaledTime < h.drivenUntil || Input.GetMouseButton(0) || Input.GetMouseButtonUp(0))) return true;
             return false;
         }
 

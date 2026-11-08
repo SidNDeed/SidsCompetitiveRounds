@@ -52,7 +52,7 @@ namespace CompetitiveRounds
         /// <summary>The scenarios, in the order "5:drive" runs them.</summary>
         private static readonly string[] SettingsDriveScenarios =
             { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7",
-              "g11", "g12", "g13", "g13b", "g14", "g15", "g16" };
+              "g11", "g12", "g13", "g13b", "g14", "g15", "g16", "g17", "g17b", "g18", "g18b", "g19", "g19b", "g20", "g20b" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
         /// launches ("t7b", then "t7r-&lt;picked&gt;-&lt;previous&gt;-&lt;found&gt;"),
@@ -213,6 +213,14 @@ namespace CompetitiveRounds
                 case "g14": return DriveG14();
                 case "g15": return DriveG15();
                 case "g16": return DriveG16();
+                case "g17": return DriveG17();
+                case "g17b": return DriveG17b();
+                case "g18": return DriveG18();
+                case "g18b": return DriveG18b();
+                case "g19": return DriveG19();
+                case "g19b": return DriveG19b();
+                case "g20": return DriveG20();
+                case "g20b": return DriveG20b();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
             return DriveNothing();
@@ -3751,6 +3759,105 @@ namespace CompetitiveRounds
             UnityEngine.Object.Destroy(tile);
             if (hitsFace == 1 && hitsText == 0) DrvOk("G16 the face/text swap while held: the release activates once, on the shown face");
             else DrvBad("G16 the face/text swap while held: face " + hitsFace + ", text " + hitsText + " activations; want face 1, text 0");
+        }
+
+        /// <summary>G17-G19 (SETTINGS-R4 H1): a factory button bound through a
+        /// production key function to target A is pressed; while held a
+        /// repaint rebinds it to `keyB` (the target the panel now shows);
+        /// released at the press point with its Button listener invoked.
+        /// The panels' own data (a ladder board, an FFA lobby, a ready
+        /// tournament match) is not on the drive seat, so the witness drives
+        /// the binding the paint writes, through the same key function.</summary>
+        private static IEnumerator DrvTargetPress(string name, string keyA, string keyB, int[] hits)
+        {
+            var go = DrvSyntheticButton(name, () => hits[0]++);
+            if (go == null) { hits[0] = -1; yield break; }
+            PoolBinding.Bind(go, keyA);
+            yield return 0.2f;
+            var ch = go.GetComponent<ClickHandler>();
+            Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(go.transform, p, p, 0.3f,
+                () => PoolBinding.Bind(go, keyB), () => DrvUgui(go), uguiFirst: true);
+            yield return 0.2f;
+            UnityEngine.Object.Destroy(go);
+        }
+
+        private static IEnumerator DrvTargetWitness(string id, string what, string keyA, string keyB, int want)
+        {
+            var hits = new int[1];
+            yield return DrvTargetPress("w41d_" + id, keyA, keyB, hits);
+            if (hits[0] == want) DrvOk(id.ToUpperInvariant() + " " + what + ": " + hits[0] + " activation(s)");
+            else DrvBad(id.ToUpperInvariant() + " " + what + ": " + hits[0] + " activations, want " + want);
+        }
+
+        /// <summary>G17: ladder Buy, the tier changed while held (tier 1 -> 2).</summary>
+        private static IEnumerator DriveG17()
+        {
+            return DrvTargetWitness("g17", "ladder Buy with the tier changed while held",
+                TitleLaddersUI.EntryKey("w41d", "w41d_t1", 100, true), TitleLaddersUI.EntryKey("w41d", "w41d_t2", 250, true), 0);
+        }
+        private static IEnumerator DriveG17b()
+        {
+            return DrvTargetWitness("g17b", "ladder Buy with the tier unchanged",
+                TitleLaddersUI.EntryKey("w41d", "w41d_t1", 100, true), TitleLaddersUI.EntryKey("w41d", "w41d_t1", 100, true), 1);
+        }
+        /// <summary>G18: FFA Bet, the slot refilled with game N+1 for the same lobby and player.</summary>
+        private static IEnumerator DriveG18()
+        {
+            return DrvTargetWitness("g18", "FFA Bet with game N replaced by N+1 while held",
+                FfaBetKey("w41d_lobby", 4, "w41d_p", "P"), FfaBetKey("w41d_lobby", 5, "w41d_p", "P"), 0);
+        }
+        private static IEnumerator DriveG18b()
+        {
+            return DrvTargetWitness("g18b", "FFA Bet with the game unchanged",
+                FfaBetKey("w41d_lobby", 4, "w41d_p", "P"), FfaBetKey("w41d_lobby", 4, "w41d_p", "P"), 1);
+        }
+        /// <summary>G19: Forfeit, ready match A replaced by B while held.</summary>
+        private static IEnumerator DriveG19()
+        {
+            return DrvTargetWitness("g19", "Forfeit with match A replaced by B while held",
+                ForfeitKey("w41d_t", "A"), ForfeitKey("w41d_t", "B"), 0);
+        }
+        private static IEnumerator DriveG19b()
+        {
+            return DrvTargetWitness("g19b", "Forfeit with the match unchanged",
+                ForfeitKey("w41d_t", "A"), ForfeitKey("w41d_t", "A"), 1);
+        }
+
+        /// <summary>G20 (SETTINGS-R4 M1, the release frame): a bound factory
+        /// button pressed and held; in the RELEASE frame, with the drive's
+        /// release already handed to the handler, the repaint entry runs
+        /// first - ClickHandler.FlushRelease (what NativeUI.Tick calls before
+        /// any repaint), then a hide and show of the same row - and only then
+        /// the pollers. One activation: the flush decided the release before
+        /// the repaint. G20b changes the identity during the hold: refused.</summary>
+        private static IEnumerator DrvReleaseFrame(string name, bool changeWhileHeld, int[] hits)
+        {
+            var go = DrvSyntheticButton(name, () => hits[0]++);
+            if (go == null) { hits[0] = -1; yield break; }
+            PoolBinding.Bind(go, "row-A");
+            yield return 0.2f;
+            var ch = go.GetComponent<ClickHandler>();
+            Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(go.transform, p, p, 0.3f,
+                () => { if (changeWhileHeld) PoolBinding.Bind(go, "row-B"); },
+                () => { ClickHandler.FlushRelease(); go.SetActive(false); go.SetActive(true); }, uguiFirst: true);
+            yield return 0.2f;
+            UnityEngine.Object.Destroy(go);
+        }
+        private static IEnumerator DriveG20()
+        {
+            var hits = new int[1];
+            yield return DrvReleaseFrame("w41d_g20", false, hits);
+            if (hits[0] == 1) DrvOk("G20 a repaint in the release frame, before the pollers: the flush activates once");
+            else DrvBad("G20 a repaint in the release frame: " + hits[0] + " activations, want 1");
+        }
+        private static IEnumerator DriveG20b()
+        {
+            var hits = new int[1];
+            yield return DrvReleaseFrame("w41d_g20b", true, hits);
+            if (hits[0] == 0) DrvOk("G20b the identity changed while held, repaint in the release frame: no activation");
+            else DrvBad("G20b the identity changed while held: " + hits[0] + " activations, want 0");
         }
 
         /// <summary>W6: keyboard only (the pointer parked, no click): arrow to

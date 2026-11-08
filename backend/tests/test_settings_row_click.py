@@ -330,6 +330,10 @@ SIG = {
     "OnEnable": r"private void OnEnable\(\)",
     "Carry": r"internal static void CarryPress\(GameObject from, GameObject to\)",
     "Held": r"internal static bool PressHeldUnder\(Transform root\)",
+    "Flush": r"internal static void FlushRelease\(\)",
+    "OnDestroy": r"private void OnDestroy\(\)",
+    "Clear": r"private void ClearPress\(\)",
+    "Tick": r"public static void Tick\(\)",
     "Live": r"private static void RefreshLiveSeries\(\)",
     "ShowFace": r"private static void ShowTileFace\(Tile t, Sprite spr\)",
     "ShowText": r"private static void ShowTileText\(Tile t\)",
@@ -630,17 +634,48 @@ def check(texts):
     dfr = "if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;"
     hide = "foreach (var g in liveBetRowPool) g.SetActive(false);"
     if dfr not in lvb or hide not in lvb or lvb.find(dfr) > lvb.find(hide) \
-            or "if (h.isActiveAndEnabled && h.pressed && (Time.unscaledTime < h.drivenUntil || Input.GetMouseButton(0))) " \
-               "return true;" not in norm(inner("Held")):
+            or "if (h.isActiveAndEnabled && h.pressed && (Time.unscaledTime < h.drivenUntil || Input.GetMouseButton(0) " \
+               "|| Input.GetMouseButtonUp(0))) return true;" not in norm(inner("Held")):
         bad("G16-live", "RefreshLiveSeries does not defer its rebuild while a handler under the list holds a press")
     pcu = masked.get("PlayerCardsUI.cs", ("", ""))[0]
     sf, stx = norm(span(pcu, SIG["ShowFace"])), norm(span(pcu, SIG["ShowText"]))
-    if "ClickHandler.CarryPress(t.textBlock, t.face); t.face.SetActive(true);" not in sf \
-            or not stx.startswith("ClickHandler.CarryPress(t.face, t.textBlock); if (t.face != null)"):
+    if "ClickHandler.FlushRelease(); ClickHandler.CarryPress(t.textBlock, t.face); t.face.SetActive(true);" not in sf \
+            or not stx.startswith("ClickHandler.FlushRelease(); ClickHandler.CarryPress(t.face, t.textBlock); if (t.face != null)"):
         bad("G16-tile", "a tile face/text swap does not carry the press to the shown handler before its SetActive calls")
     hides, problems = same_frame_problems(tree)
     for problem in problems:
         bad("G16-sameframe", problem)
+
+    # G20-flush (R4 M1) the release frame: FlushRelease polls every active
+    # handler holding a press in a frame with a release (a snapshot, the
+    # destroyed and inactive skipped and removed); Tick calls it first and
+    # RefreshLiveSeries before its deferral; the set is kept at exactly its
+    # maintenance points (add: press, CarryPress, a press-keeping enable;
+    # remove: release, clear, OnDestroy and the flush's own pruning)
+    flb = norm(inner("Flush") or "")
+    chb = span(nui, SIG["ClickHandler"]) or ""
+    tkb = norm(span(nui, SIG["Tick"]) or "")
+    if "foreach (var h in new List<ClickHandler>(livePresses))" not in flb \
+            or "if (h == null || !h.isActiveAndEnabled || !h.pressed) { livePresses.Remove(h); continue; }" not in flb \
+            or "bool driven = Time.unscaledTime < h.drivenUntil; if (driven ? h.drvRelease : realUp) h.Poll();" not in flb \
+            or "bool realUp = Input.GetMouseButtonUp(0);" not in flb:
+        bad("G20-flush", "FlushRelease does not poll every active pressed handler in a release frame over a snapshot")
+    if not tkb.startswith("ClickHandler.FlushRelease(); SettingsDriveTick();"):
+        bad("G20-flush", "NativeUI.Tick does not call ClickHandler.FlushRelease before anything else")
+    lvn = norm(lvb)
+    lvf, lvh = lvn.find("ClickHandler.FlushRelease();"), lvn.find("ClickHandler.PressHeldUnder(")
+    if lvf < 0 or (lvh >= 0 and lvh < lvf):
+        bad("G20-flush", "RefreshLiveSeries does not flush the release before its deferral")
+    adds = re.findall(r"\blivePresses\s*\.\s*Add\s*\(\s*(\w+)\s*\)", chb)
+    rems = re.findall(r"\blivePresses\s*\.\s*Remove\s*\(\s*(\w+)\s*\)", chb)
+    if "livePresses.Add(this);" not in norm(inner("Press") or "") or "livePresses.Add(b);" not in norm(inner("Carry") or "") \
+            or "livePresses.Add(this);" not in norm(inner("OnEnable") or "") \
+            or "livePresses.Remove(this);" not in norm(inner("Release") or "") \
+            or "livePresses.Remove(this);" not in norm(inner("Clear") or "") \
+            or norm(inner("OnDestroy") or "") != "livePresses.Remove(this);" \
+            or sorted(adds) != ["b", "this", "this"] or sorted(rems) != ["h", "this", "this", "this"]:
+        bad("G20-flush", "the live-press set is not kept at exactly its maintenance points: adds %s, removes %s"
+            % (adds, rems))
 
     # G17-registry (R3 M4) every drive dispatch arm is an accepted input and back
     arms, accepted = drive_registry(masked.get("NativeUI.SettingsDrive.cs", ("", ""))[1])
