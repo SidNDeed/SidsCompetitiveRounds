@@ -1251,8 +1251,11 @@ namespace CompetitiveRounds
             if (setDetailGO == null) return;
             int privacy = SettingsModel.SubTabIndex("privacy");
             bool onPrivacy = settingsSubTab == privacy;
+            // Drive-run A4: the Controls tab's footer is its own reset-all
+            // (kbResetAllBtn); this tab reset is not shown there.
+            bool onControls = settingsSubTab == SettingsModel.SubTabIndex("controls");
             // footer
-            SettingsSetActive(setResetBtn, !settingsResetArmed);
+            SettingsSetActive(setResetBtn, !settingsResetArmed && !onControls);
             SettingsSetActive(setResetConfirmBtn, settingsResetArmed);
             SettingsSetActive(setResetCancelBtn, settingsResetArmed);
             SettingsSetActive(setDetSkipGO, onPrivacy && !settingsResetArmed);
@@ -1425,6 +1428,7 @@ namespace CompetitiveRounds
         private static void SettingsResetClicked()
         {
             if (settingsSubTab == SettingsModel.SubTabIndex("privacy")) return;   // drawn disabled: nothing here is bulk-written
+            if (settingsSubTab == SettingsModel.SubTabIndex("controls")) return;  // not shown: Controls has its own reset-all
             settingsResetArmed = true;
             SettingsRenderPane();
         }

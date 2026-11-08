@@ -1807,6 +1807,7 @@ namespace CompetitiveRounds
                               "SPerf_Menu", "SPerf_OOB", "SPerf_PoolInit", "SPerf_Stun" } },
             { "langmenus", new[] { "SHeavyFont", "SInactiveLb" } },
             { "privacy", new string[0] },
+            { "controls", new string[0] },   // drive-run A4: its footer is the keybind reset-all, not this reset
         };
 
         /// <summary>Rows T5-g does not set by hand, and why: a server row with
@@ -2009,11 +2010,22 @@ namespace CompetitiveRounds
                 var want = new List<string>(wantSet);
                 want.Sort(StringComparer.Ordinal);
                 sum += written.Count;
-                if (home == "privacy")
+                if (wantSet.Length == 0)
                 {
+                    // Drive-run A4: every home with an empty stated set - Privacy
+                    // (the reset drawn disabled) and Controls (not shown; the
+                    // keybind reset-all is that tab's footer).
+                    string homeName = home == "privacy" ? "Privacy" : home == "controls" ? "Controls" : home;
                     if (!armed && !confirmShown && written.Count == 0)
-                        DrvOk(tag + "Reset does not arm on Privacy (no Confirm shown) and 0 rows changed");
+                        DrvOk(tag + "Reset does not arm on " + homeName + " (no Confirm shown) and 0 rows changed");
                     else DrvBad(tag + "Reset armed " + armed + ", Confirm " + (confirmShown ? "shown" : "hidden") + ", changed " + DrvList(written) + ", want none");
+                    if (home == "controls")
+                    {
+                        bool kbAll = kbResetAllBtn != null && kbResetAllBtn.activeInHierarchy;
+                        bool tabReset = setResetBtn != null && setResetBtn.activeInHierarchy;
+                        if (kbAll && !tabReset) DrvOk(tag + "the footer is the keybind reset-all (kbResetAllBtn active) and the tab reset is hidden");
+                        else DrvBad(tag + "kbResetAllBtn active " + kbAll + ", the tab reset shown " + tabReset + "; want the reset-all only");
+                    }
                     continue;
                 }
                 if (!armClicked || !armed || !confirmClicked || !confirmShown)
