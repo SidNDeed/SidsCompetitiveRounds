@@ -617,8 +617,8 @@
   "Aurora",
   "Aurora Gradient",
   "Automatic pick: {0}",
-  "Avatar auto-switch: <color=#88CCFF>OFF</color>",
-  "Avatar auto-switch: <color=#88CCFF>ON</color>",
+  "Avatar auto-switch: <color=#88FF88>ON</color>",
+  "Avatar auto-switch: <color=#FF9966>OFF</color>",
   "Avatar defaults",
   "Avatar swap",
   "Average FPS",
@@ -6862,12 +6862,12 @@
    "location": "FfaPickPhase",
    "kind": "TrF"
   },
-  "Avatar auto-switch: <color=#88CCFF>OFF</color>": {
+  "Avatar auto-switch: <color=#88FF88>ON</color>": {
    "surface": "NativeUI",
    "location": "PaintAvatarAuto",
    "kind": "SetText"
   },
-  "Avatar auto-switch: <color=#88CCFF>ON</color>": {
+  "Avatar auto-switch: <color=#FF9966>OFF</color>": {
    "surface": "NativeUI",
    "location": "PaintAvatarAuto",
    "kind": "SetText"

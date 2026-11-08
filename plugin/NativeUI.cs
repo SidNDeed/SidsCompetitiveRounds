@@ -15942,8 +15942,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void PaintAvatarAuto(object t, bool on)
         {
             UIFactory.SetText(t, on
-                ? "Avatar auto-switch: <color=#88CCFF>ON</color>"
-                : "Avatar auto-switch: <color=#88CCFF>OFF</color>");
+                ? "Avatar auto-switch: <color=#88FF88>ON</color>"
+                : "Avatar auto-switch: <color=#FF9966>OFF</color>");
         }
 
         private static void PaintAvatarModded(object t, int v)

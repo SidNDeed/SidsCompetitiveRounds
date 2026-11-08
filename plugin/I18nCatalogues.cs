@@ -3781,8 +3781,8 @@ namespace CompetitiveRounds
             // Item 19 (two default avatars by queue kind): the settings rows, the
             // switch and unusable notices, the portrait-grid legend and the preset
             // labels. "Preset {0}" is shared with PlayerCardsUI.PresetLabel.
-            ["Avatar auto-switch: <color=#88CCFF>OFF</color>"] = "Cambio autom\u00E1tico de avatar: <color=#88CCFF>NO</color>",
-            ["Avatar auto-switch: <color=#88CCFF>ON</color>"] = "Cambio autom\u00E1tico de avatar: <color=#88CCFF>S\u00CD</color>",
+            ["Avatar auto-switch: <color=#FF9966>OFF</color>"] = "Cambio autom\u00E1tico de avatar: <color=#FF9966>NO</color>",
+            ["Avatar auto-switch: <color=#88FF88>ON</color>"] = "Cambio autom\u00E1tico de avatar: <color=#88FF88>S\u00CD</color>",
             ["Avatar defaults"] = "Avatares predeterminados",
             ["Blue ring: your vanilla default"] = "Anillo azul: tu avatar vanilla predeterminado",
             ["Both rings: this preset is both of your defaults"] = "Ambos anillos: este preset es tus dos predeterminados",
@@ -7820,8 +7820,8 @@ namespace CompetitiveRounds
             // Item 19 (two default avatars by queue kind): the settings rows, the
             // switch and unusable notices, the portrait-grid legend and the preset
             // labels. "Preset {0}" is shared with PlayerCardsUI.PresetLabel.
-            ["Avatar auto-switch: <color=#88CCFF>OFF</color>"] = "\u0410\u0432\u0442\u043E\u0441\u043C\u0435\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#88CCFF>\u0412\u042B\u041A\u041B</color>",
-            ["Avatar auto-switch: <color=#88CCFF>ON</color>"] = "\u0410\u0432\u0442\u043E\u0441\u043C\u0435\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#88CCFF>\u0412\u041A\u041B</color>",
+            ["Avatar auto-switch: <color=#FF9966>OFF</color>"] = "\u0410\u0432\u0442\u043E\u0441\u043C\u0435\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#FF9966>\u0412\u042B\u041A\u041B</color>",
+            ["Avatar auto-switch: <color=#88FF88>ON</color>"] = "\u0410\u0432\u0442\u043E\u0441\u043C\u0435\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#88FF88>\u0412\u041A\u041B</color>",
             ["Avatar defaults"] = "\u0410\u0432\u0430\u0442\u0430\u0440\u044B \u043F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E",
             ["Blue ring: your vanilla default"] = "\u0421\u0438\u043D\u0435\u0435 \u043A\u043E\u043B\u044C\u0446\u043E: \u0432\u0430\u0448 \u0432\u0430\u043D\u0438\u043B\u044C\u043D\u044B\u0439 \u0430\u0432\u0430\u0442\u0430\u0440 \u043F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E",
             ["Both rings: this preset is both of your defaults"] = "\u041E\u0431\u0430 \u043A\u043E\u043B\u044C\u0446\u0430: \u044D\u0442\u043E\u0442 \u043F\u0440\u0435\u0441\u0435\u0442 \u2014 \u043E\u0431\u0430 \u0432\u0430\u0448\u0438\u0445 \u0430\u0432\u0430\u0442\u0430\u0440\u0430 \u043F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E",
@@ -11786,8 +11786,8 @@ namespace CompetitiveRounds
             // Item 19 (two default avatars by queue kind): the settings rows, the
             // switch and unusable notices, the portrait-grid legend and the preset
             // labels. "Preset {0}" is shared with PlayerCardsUI.PresetLabel.
-            ["Avatar auto-switch: <color=#88CCFF>OFF</color>"] = "\u0410\u0432\u0442\u043E\u0437\u043C\u0456\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#88CCFF>\u0412\u0418\u041C\u041A</color>",
-            ["Avatar auto-switch: <color=#88CCFF>ON</color>"] = "\u0410\u0432\u0442\u043E\u0437\u043C\u0456\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#88CCFF>\u0423\u0412\u0406\u041C\u041A</color>",
+            ["Avatar auto-switch: <color=#FF9966>OFF</color>"] = "\u0410\u0432\u0442\u043E\u0437\u043C\u0456\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#FF9966>\u0412\u0418\u041C\u041A</color>",
+            ["Avatar auto-switch: <color=#88FF88>ON</color>"] = "\u0410\u0432\u0442\u043E\u0437\u043C\u0456\u043D\u0430 \u0430\u0432\u0430\u0442\u0430\u0440\u0430: <color=#88FF88>\u0423\u0412\u0406\u041C\u041A</color>",
             ["Avatar defaults"] = "\u0410\u0432\u0430\u0442\u0430\u0440\u0438 \u0437\u0430 \u0437\u0430\u043C\u043E\u0432\u0447\u0443\u0432\u0430\u043D\u043D\u044F\u043C",
             ["Blue ring: your vanilla default"] = "\u0421\u0438\u043D\u0454 \u043A\u0456\u043B\u044C\u0446\u0435: \u0432\u0430\u0448 \u0432\u0430\u043D\u0456\u043B\u044C\u043D\u0438\u0439 \u0430\u0432\u0430\u0442\u0430\u0440 \u0437\u0430 \u0437\u0430\u043C\u043E\u0432\u0447\u0443\u0432\u0430\u043D\u043D\u044F\u043C",
             ["Both rings: this preset is both of your defaults"] = "\u041E\u0431\u0438\u0434\u0432\u0430 \u043A\u0456\u043B\u044C\u0446\u044F: \u0446\u0435\u0439 \u043F\u0440\u0435\u0441\u0435\u0442 \u2014 \u043E\u0431\u0438\u0434\u0432\u0430 \u0432\u0430\u0448\u0456 \u0430\u0432\u0430\u0442\u0430\u0440\u0438 \u0437\u0430 \u0437\u0430\u043C\u043E\u0432\u0447\u0443\u0432\u0430\u043D\u043D\u044F\u043C",
@@ -15752,8 +15752,8 @@ namespace CompetitiveRounds
             // Item 19 (two default avatars by queue kind): the settings rows, the
             // switch and unusable notices, the portrait-grid legend and the preset
             // labels. "Preset {0}" is shared with PlayerCardsUI.PresetLabel.
-            ["Avatar auto-switch: <color=#88CCFF>OFF</color>"] = "Automatiskt avatarbyte: <color=#88CCFF>AV</color>",
-            ["Avatar auto-switch: <color=#88CCFF>ON</color>"] = "Automatiskt avatarbyte: <color=#88CCFF>P\u00C5</color>",
+            ["Avatar auto-switch: <color=#FF9966>OFF</color>"] = "Automatiskt avatarbyte: <color=#FF9966>AV</color>",
+            ["Avatar auto-switch: <color=#88FF88>ON</color>"] = "Automatiskt avatarbyte: <color=#88FF88>P\u00C5</color>",
             ["Avatar defaults"] = "Standardavatarer",
             ["Blue ring: your vanilla default"] = "Bl\u00E5 ring: din vanilla-standard",
             ["Both rings: this preset is both of your defaults"] = "B\u00E5da ringarna: den h\u00E4r f\u00F6rinst\u00E4llningen \u00E4r b\u00E5da dina standarder",
