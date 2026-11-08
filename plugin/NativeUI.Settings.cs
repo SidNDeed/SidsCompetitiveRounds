@@ -768,6 +768,10 @@ namespace CompetitiveRounds
                 rec.LastValue = "";
                 UIFactory.SetTextNoHook(rec.Label, s);
             }
+            // SETTINGS-R4 G18: the row is bound to its key and the label its
+            // dropdown title reads at click time; a release whose press saw
+            // another label (a language switch while held) does nothing.
+            PoolBinding.Bind(rec.Row, rec.Key + "|" + rec.LastLabel);
             SettingsSyncWidget(rec);
             settingsPaneDirty = true;
         }

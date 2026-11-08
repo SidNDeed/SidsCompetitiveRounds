@@ -811,6 +811,20 @@ class Tree(object):
             for f in fs:
                 self.owners.setdefault(f, []).append(k)
         self._callers = {}
+        self.class_spans = {}
+        for n, code in self.code.items():
+            sp = []
+            for m in _CLASS.finditer(code):
+                sp.append((m.end(), _brace_end(code, m.end() - 1), m.group(1)))
+            self.class_spans[n] = sp
+
+    def class_at(self, fname, pos):
+        """The innermost class whose body holds pos, or None."""
+        best = None
+        for a, b, c in self.class_spans.get(fname, ()):
+            if a <= pos < b and (best is None or a > best[0]):
+                best = (a, c)
+        return best[1] if best else None
 
     def _index_file(self, n, code):
         """(methods, [(class, fields)], static fields) of one masked file;
@@ -888,7 +902,26 @@ class Tree(object):
         if not m:
             return
         typ = re.sub(r"\s+", "", m.group(1))
-        for nm in re.split(r"\s*,\s*", m.group(2)):
+        names = re.split(r"\s*,\s*", m.group(2))
+        if "=" in s:
+            # SETTINGS-R4 H2: the later declarators of `T a = x, b = y;`
+            # (top-level commas after the first initializer)
+            depth, start, rest = 0, 0, s[s.index("=") + 1:]
+            parts = []
+            for j, ch in enumerate(rest):
+                if ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    parts.append(rest[start:j])
+                    start = j + 1
+            parts.append(rest[start:])
+            for part in parts[1:]:
+                pm = re.match(r"^\s*(\w+)\s*(?:=(?!=)|$)", part)
+                if pm:
+                    names.append(pm.group(1))
+        for nm in names:
             out[nm] = typ
             if static:
                 statics[nm] = typ
@@ -1150,11 +1183,20 @@ def registrations(tree):
             for n in ([fn] if fn else sorted(tree.code)):
                 code = tree.code[n]
                 lo, hi = (encl[4], encl[5]) if encl else (0, len(code))
-                for m in re.finditer(r"(?:\bvar\s+)?(\w+)\s*=(?![=>])\s*%s\s*;" % re.escape(name), code[lo:hi]):
-                    e2 = tree.enclosing(n, lo + m.start())
-                    k2 = (m.group(1), n, e2[6] if e2 else None)
+                # SETTINGS-R4 H2: an alias may name the adder qualified
+                # (`UIFactory.mOnClickAdd`) and may be a local, a field or an
+                # expression-bodied property; only a declared local of the
+                # method stays scoped to it, every other alias is global
+                for m in re.finditer(r"(?<![\w.])(?:\bvar\s+)?(\w+)\s*(?:=(?![=>])|=>)\s*(?:\w+\s*\.\s*)*%s\s*;"
+                                     % re.escape(name), code[lo:hi]):
+                    pos = lo + m.start(1)
+                    e2 = tree.enclosing(n, pos)
+                    is_local = e2 is not None and m.group(1) in _locals(tree, e2, pos + 1) \
+                        and not re.search(r"=>\s*(?:\w+\s*\.\s*)*%s\s*;$" % re.escape(name), m.group(0))
+                    k2 = (m.group(1), n if is_local else None, e2[6] if is_local else None)
                     if k2 not in adders:
-                        adders[k2] = (n, e2, adders[key][2], n, _line(code, lo + m.start()))
+                        adders[k2] = (n if is_local else None, e2 if is_local else None, adders[key][2], n,
+                                      _line(code, pos))
                         changed = True
     invokes = 0
     for (name, _f, _h), (fn, encl, typed, dfile, dline) in sorted(adders.items(), key=lambda kv: (kv[0][0], kv[0][1] or '', kv[0][2] or 0)):
@@ -1162,14 +1204,16 @@ def registrations(tree):
         for n in files:
             code = tree.code[n]
             lo, hi = (encl[4], encl[5]) if encl else (0, len(code))
-            for m in re.finditer(r"(?<![\w.])%s\b" % re.escape(name), code[lo:hi]):
+            # SETTINGS-R4 H2: every reference, qualified (`X.adder`) or not,
+            # is a site; the qualifier is read off before the context tests
+            for m in re.finditer(r"(?<!\w)%s\b" % re.escape(name), code[lo:hi]):
                 p = lo + m.start()
                 after = code[p + len(name):p + len(name) + 40]
-                before = code[max(0, p - 40):p]
+                before = re.sub(r"(?:\w+\s*\.\s*)+$", "", code[max(0, p - 80):p])[-40:]
                 line = _line(code, p)
                 if re.match(r"\s*=(?![=>])", after) or re.match(r"\s*[!=]=\s*null", after) \
                         or re.search(r"null\s*[!=]=\s*$", before) or re.search(r"\bMethodInfo\s+(?:\w+\s*,\s*)*$", before) \
-                        or re.match(r"\s*;", after) and re.search(r"=\s*$", before) \
+                        or re.match(r"\s*;", after) and re.search(r"=>?\s*$", before) \
                         or re.search(r"\bMethodInfo\s+\w+\s*,\s*$", before):
                     continue
                 if re.match(r"\s*\??\s*\.\s*Invoke\s*\(", after):
@@ -1383,7 +1427,13 @@ def _resolve(tree, n, encl, span, depth, out, rej, origin):
                 if pick is None and len(spans) > k and not re.match(r"\s*\w+\s*:", ccode[spans[k][0]:spans[k][1]]):
                     pick = spans[k]
                 if pick is None:
-                    continue    # an optional callback left out: no registration at that call
+                    # an optional callback left out registers nothing only
+                    # when its default is null (SETTINGS-R4 H2: else REJECT)
+                    pdef = [p_ for p_ in args_of(encl[3]) if re.search(r"\b%s\s*(?:=|$)" % name, p_.strip())]
+                    if not pdef or not re.search(r"=\s*null\s*$", pdef[0].strip()):
+                        rej.append(("G13-census", "%s:%d a call of %s leaves out callback %s whose default is not null"
+                                    % (cn, _line(ccode, cp), encl[1], name)))
+                    continue
                 _resolve(tree, cn, cencl, _strip_span(ccode, *pick), depth + 1, out, rej, origin)
             return
         locs = _locals(tree, encl, a)
@@ -1399,28 +1449,81 @@ def _resolve(tree, n, encl, span, depth, out, rej, origin):
     rej.append(("G13-census", "%s:%d a callback the census cannot resolve: %s" % (n, line, norm(expr)[:70])))
 
 
-def _idx_source(tree, name, locs, depth=0):
-    """F when the captured local's initializer is, transitively, an indexed read F[...] of a static field."""
-    if depth > 4 or name not in locs:
+def _static_name(tree, expr, locs):
+    """The static field an expression names: `F` (not shadowed by a local)
+    or `Class.F` (Class a plugin class), else None."""
+    m = re.match(r"^(?:(\w+)\s*\.\s*)?(\w+)$", expr.strip())
+    if not m:
         return None
-    init = locs[name][1] or ""
-    m = re.match(r"^(\w+)\s*\[", init)
-    if m and m.group(1) in tree.static_fields and m.group(1) not in locs:
-        return m.group(1)
+    q, f = m.group(1), m.group(2)
+    if q is None:
+        return f if (f in tree.static_fields and f not in locs) else None
+    return f if (q in tree.classes and f in tree.static_fields and q not in locs) else None
+
+
+def _prov(tree, name, locs, depth=0):
+    """SETTINGS-R4 H2, the provenance of a captured local: ("elem", F) an
+    element of the static collection F (`var x = F[i]`, `foreach (var x in
+    F)`, through aliases); ("alias", F) the collection F itself (`var a =
+    F`, `Class.F`); ("none", why) proven to hold neither (a `new`, a literal,
+    a parameter, a member of another object); ("rej", why) unresolved -
+    never a silent drop."""
+    if depth > 4:
+        return ("rej", "an alias chain deeper than four")
+    if name not in locs:
+        f = _static_name(tree, name, locs)
+        return ("alias", f) if f else ("rej", "%s is neither a local nor a static field" % name)
+    init = (locs[name][1] or "").strip()
+    if not init:
+        return ("none", "a parameter or an uninitialised local")
+    if init.startswith("foreach:"):
+        coll = init[8:].strip()
+        p = _prov(tree, coll, locs, depth + 1) if re.match(r"^(?:\w+\s*\.\s*)?\w+$", coll) else ("none", "a computed sequence")
+        return ("elem", p[1]) if p[0] in ("alias", "elem") else p
+    f = _static_name(tree, init, locs)
+    if f:
+        return ("alias", f)
     m = re.match(r"^(\w+)$", init)
     if m:
-        return _idx_source(tree, m.group(1), locs, depth + 1)
-    return None
+        return _prov(tree, m.group(1), locs, depth + 1)
+    m = re.match(r"^((?:\w+\s*\.\s*)?\w+)\s*\[[^\[\]]*\]$", init)
+    if m:
+        p = _prov(tree, m.group(1), locs, depth + 1)
+        return ("elem", p[1]) if p[0] in ("alias", "elem") else p
+    if re.match(r"^(?:new\b|\$?\"|'|-?\d|true\b|false\b|null\b)", init) or \
+            re.match(r"^\w+\s*\.\s*\w+(?:\s*\.\s*\w+)*$", init) or re.search(r"[-+*/%<>!=?:]", init) \
+            and "[" not in init:
+        return ("none", "a fresh value or another object's member")
+    if re.match(r"^(?:[\w.]+\.)?\w+\s*(?:<[^<>()]*>)?\s*\([^\[\]]*\)$", init):
+        return ("none", "a call result")
+    return ("rej", "initializer %s" % norm(init)[:50])
+
+
+def _idx_source(tree, name, locs, depth=0):
+    """F when the captured local is, transitively, an element of the static field F."""
+    p = _prov(tree, name, locs, depth)
+    return p[1] if p[0] == "elem" else None
 
 
 def _reads(tree, body, cap, locs, rej, where):
     """({F}, {(C, m)}): the pooled-read candidates in body for the captured names cap."""
     idx, mem = set(), set()
     capn = set(cap)
-    for m in re.finditer(r"(?<![\w.])(\w+)\s*\[([^\[\]]*)\]", body):
+    for m in re.finditer(r"(?<![\w.])((?:\w+\s*\.\s*)?\w+)\s*\[([^\[\]]*)\]", body):
         f, e = m.group(1), m.group(2)
-        if f in tree.static_fields and f not in locs and (set(re.findall(r"\w+", e)) & capn):
-            idx.add(f)
+        sf = _static_name(tree, f, locs)
+        if sf and (set(re.findall(r"\w+", e)) & capn):
+            idx.add(sf)
+            continue
+        # SETTINGS-R4 H2: an indexed captured local is a read of the
+        # collection it aliases (or holds an element of); unresolved = REJECT
+        if "." not in f and f in capn:
+            p = _prov(tree, f, locs)
+            if p[0] in ("alias", "elem"):
+                idx.add(p[1])
+            elif p[0] == "rej":
+                rej.append(("G13-census", "%s: an indexed captured local %s whose provenance the census cannot "
+                                          "resolve (%s)" % (where, f, p[1])))
     for v in sorted(capn):
         src = _idx_source(tree, v, locs)
         if src:
@@ -1452,6 +1555,8 @@ def _expand(tree, body, cap, locs, rej, where):
         argv = [body[x:y].strip() for x, y in spans]
         if not any(set(re.findall(r"\w+", av)) & capn for av in argv):
             continue
+        if not any(len(_params(t[3])) >= len([x for x in argv if x]) for t in tree.by_name[name]):
+            rej.append(("G13-census", "%s: a call of %s with captured arguments no overload takes" % (where, name)))
         for t in tree.by_name[name]:
             ps = _params(t[3])
             if len(ps) < len([x for x in argv if x]):
@@ -1483,18 +1588,29 @@ _ENGINE = ("name", "enabled", "tag", "layer", "hideFlags", "isActiveAndEnabled",
 def _writers(tree, bodies, idx, mem, rej):
     """{datum: [(file, writer method, line, kind, receiver text, offset)]}
     for the pooled data read; kind is elem, assign, grow (Add/AddRange),
-    mutate (the other mutators) or member. Memoised per datum on the tree."""
+    mutate (the other mutators) or member. Memoised per datum on the tree,
+    with the datum's rejections (SETTINGS-R4 H2: a cache hit replays them,
+    so a second census on one tree drops nothing)."""
     cache = tree.__dict__.setdefault("_wcache", {})
     out = {}
     for f in sorted(idx):
         key = ("F", f)
-        if key not in cache:
+        if key in cache:
+            rej.extend(cache[key][1])
+        else:
+            mark = len(rej)
             ws = []
             rx = re.compile(r"%s\s*(?:(\[[^\[\]]*\])\s*(?:=(?![=>])|\+=|-=)|=(?![=>])|\.\s*(\w+)\s*\()" % re.escape(f))
             for n, code in sorted(tree.code.items()):
                 for m in rx.finditer(code):
-                    if m.start() > 0 and (code[m.start() - 1].isalnum() or code[m.start() - 1] in "_."):
+                    if m.start() > 0 and (code[m.start() - 1].isalnum() or code[m.start() - 1] == "_"):
                         continue
+                    if m.start() > 0 and code[m.start() - 1] == ".":
+                        # a member of an object, not the static; `Class.F`
+                        # (Class a plugin class) is the static (SETTINGS-R4 H2)
+                        qm = re.search(r"(?<![\w.])(\w+)\s*\.$", code[max(0, m.start() - 60):m.start()])
+                        if not qm or qm.group(1) not in tree.classes:
+                            continue
                     w = tree.enclosing(n, m.start())
                     line = _line(code, m.start())
                     meth = m.group(2)
@@ -1511,11 +1627,14 @@ def _writers(tree, bodies, idx, mem, rej):
                     kind = "elem" if m.group(1) else ("assign" if meth is None else
                                                       ("grow" if meth in ("Add", "AddRange") else "mutate"))
                     ws.append((n, w, line, kind, f + (m.group(1) or ""), m.start()))
-            cache[key] = ws
-        out[key] = cache[key]
+            cache[key] = (ws, rej[mark:])
+        out[key] = cache[key][0]
     for (c, fld) in sorted(mem):
         key = ("M", c, fld)
-        if key not in cache:
+        if key in cache:
+            rej.extend(cache[key][1])
+        else:
+            mark = len(rej)
             ws = []
             owners = list(tree.owners.get(fld, ()))
             rx = re.compile(r"%s\s*(?:=(?![=>])|\+=|-=|\+\+|--)" % re.escape(fld))
@@ -1527,6 +1646,15 @@ def _writers(tree, bodies, idx, mem, rej):
                     while d > 0 and code[d - 1].isspace():
                         d -= 1
                     if d == 0 or code[d - 1] != ".":
+                        # SETTINGS-R4 H2: a bare write inside class c's own
+                        # method is a member write on this object
+                        w = tree.enclosing(n, m.start())
+                        if w is None or any(n == bn and ba <= m.start() < bb for bn, ba, bb in bodies) \
+                                or fld in _locals(tree, w, m.start() + 1) or tree.class_at(n, m.start()) != c:
+                            continue
+                        if fld in tree.static_fields and tree.classes.get(c, {}).get(fld) is None:
+                            continue
+                        ws.append((n, w, _line(code, m.start()), "member", "this", m.start()))
                         continue
                     k = d - 1
                     while k > 0 and code[k - 1].isspace():
@@ -1534,6 +1662,21 @@ def _writers(tree, bodies, idx, mem, rej):
                     rm = re.search(r"(?<![\w.])(\w+)$", code[max(0, k - 80):k])
                     im = re.search(r"(?<![\w.])(\w+\s*\[[^\[\]]*\])$", code[max(0, k - 120):k])
                     if not rm and not im:
+                        # SETTINGS-R4 H2: a member-chain receiver (`m.Combat.Title =`)
+                        # is typed through its chain; any other receiver (a call
+                        # result, a cast) on a field class c declares is a REJECT
+                        w0 = tree.enclosing(n, m.start())
+                        if w0 is None or fld in _ENGINE or c not in owners \
+                                or any(n == bn and ba <= m.start() < bb for bn, ba, bb in bodies):
+                            continue
+                        cm = re.search(r"(?<![\w.])(\w+(?:\s*\.\s*\w+)+)$", code[max(0, k - 120):k])
+                        ct = _type_of_expr(tree, norm(cm.group(1)), _locals(tree, w0, m.start())) if cm else None
+                        ct = ct.split(".")[-1] if ct else None
+                        if ct == c:
+                            ws.append((n, w0, _line(code, m.start()), "member", norm(cm.group(1)), m.start()))
+                        elif ct is None:
+                            rej.append(("G13-census", "%s:%d a write of .%s on a receiver the census cannot read"
+                                        % (n, _line(code, m.start()), fld)))
                         continue
                     w = tree.enclosing(n, m.start())
                     if w is None or any(n == bn and ba <= m.start() < bb for bn, ba, bb in bodies):
@@ -1551,8 +1694,8 @@ def _writers(tree, bodies, idx, mem, rej):
                         ws.append((n, w, line, "member", rtext, m.start()))
                     elif rc is None and c in owners and fld not in _ENGINE:
                         rej.append(("G13-census", "%s:%d a write of .%s on a receiver of unknown class" % (n, line, fld)))
-            cache[key] = ws
-        out[key] = cache[key]
+            cache[key] = (ws, rej[mark:])
+        out[key] = cache[key][0]
     return out
 
 
@@ -2129,6 +2272,34 @@ R3_MUTANTS = (
 )
 
 
+R4_MUTANTS = (
+    # SETTINGS-R4 H2, the reviewer's two counterexamples: a qualified adder
+    # registering a raw listener after CreateButton's own registration, and
+    # a captured alias of a static collection indexed in a callback whose
+    # binding is removed. Each must be a REJECT naming its line.
+    ("M39-counterexample-qualified-adder-raw-listener",
+     lambda t: _sub(t, N, "new object[]{ClickHandler.ButtonListener(go)});}",
+                    "new object[]{ClickHandler.ButtonListener(go)});UIFactory.mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),\n"
+                    "       new object[]{new UnityEngine.Events.UnityAction(()=>onClick())});}"),
+     ["G10-census"]),
+    ("M40-counterexample-captured-collection-alias",
+     lambda t: _subs(t, [
+         (N, "                GameObject sesBtn=null;\n                var tComp=t as Component;",
+             "                GameObject sesBtn=null;\n                var recentKeys=ovtRecentSessionKeys;\n                var tComp=t as Component;"),
+         (N, "()=>{if(idx<ovtRecentSessionKeys.Count)OpenSessionReport(\"series\",ovtRecentSessionKeys[idx]);}",
+             "()=>{if(idx<recentKeys.Count)OpenSessionReport(\"series\",recentKeys[idx]);}"),
+         (N, "                if(ovtRecentSessionBtns[i]!=null)PoolBinding.Bind(ovtRecentSessionBtns[i],ovtRecentSessionKeys[i]);",
+             "")]),
+     ["G13-bind"]),
+    ("M41-alias-through-a-property",
+     lambda t: _sub(t, N, "new object[]{ClickHandler.ButtonListener(go)});}",
+                    "new object[]{ClickHandler.ButtonListener(go)});AddViaProp.Invoke(pBtnOnClick.GetValue(btn),"
+                    "new object[]{(UnityEngine.Events.UnityAction)(()=>onClick())});}"
+                    "\n        private static System.Reflection.MethodInfo AddViaProp => UIFactory.mOnClickAdd;"),
+     ["G10-census"]),
+)
+
+
 def _bound_writers():
     """[(file, method tuple)]: every writer the census covers by a
     PoolBinding.Bind in its own body (a pooled read's writer, or a
@@ -2223,7 +2394,7 @@ def test_census_that_skips_a_site_is_red():
     assert got == ["G13-count"]
 
 
-ALL_MUTANTS = MUTANTS + R3_MUTANTS + BIND_MUTANTS + ARG_MUTANTS
+ALL_MUTANTS = MUTANTS + R3_MUTANTS + R4_MUTANTS + BIND_MUTANTS + ARG_MUTANTS
 
 
 @pytest.mark.parametrize("case", ALL_MUTANTS, ids=[m[0] for m in ALL_MUTANTS])
