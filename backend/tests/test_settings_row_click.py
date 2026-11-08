@@ -4598,7 +4598,13 @@ def test_same_frame_families_each_have_their_witness():
     row of the family builds its own through the family's fixture (a DrvFx
     whose install is a DrvFx* method of the drive, writing the store the
     family's response handler writes), and the store is put back in a finally
-    (DrvFxPutBack); a family whose fixture shows no row still fails by name."""
+    (DrvFxPutBack); a family whose fixture shows no row still fails by name.
+    W41h: every store write in an install is followed at once by the record of
+    its put-back (rec.Wrote) and the install names its live probe (rec.live);
+    DrvFxInstall puts the record back in its own finally; a pass needs the
+    fixture still live at the release (else "fixture replaced", one retry); the
+    controls sfx1 (a throwing install) and sfx2 (a replaced fixture) run in
+    "5:drive"."""
     tree = tree_of(TEXTS)
     hides, problems = same_frame_lint(tree)
     assert problems == []
@@ -4614,14 +4620,31 @@ def test_same_frame_families_each_have_their_witness():
         assert re.search(rx, drv), (fam, sf, pool)
         ab = span_at(mdrv[0], r"private static IEnumerator Drive%s\(\)" % sf.capitalize())
         body = mdrv[1][ab[0]:ab[1]] if ab else ""
-        fx = re.search(r'new DrvFx \{ via = "[^"]+", clear = "[^"]+", install = (?:\(\) => )?(DrvFx\w+)', body)
+        fx = re.search(r'new DrvFx \{ via = "[^"]+", clear = "[^"]+", install = (?:rec => )?(DrvFx\w+)', body)
         assert fx, (fam, sf, "no fixture")
-        assert re.search(r"private static System\.Action %s\(" % fx.group(1), drv), (fam, sf, fx.group(1))
+        ab = span_at(mdrv[0], r"private static void %s\(DrvFxRec rec" % fx.group(1))
+        assert ab, (fam, sf, fx.group(1))
+        ins = [l.strip() for l in mdrv[1][ab[0]:ab[1]].split("\n") if l.strip()]
+        assert any(l.startswith("rec.live = () => ReferenceEquals(") for l in ins), (fam, sf, "no live probe")
+        writes = 0
+        for i, l in enumerate(ins):
+            if re.match(r"(DrvApiSet\(|ApiClient\.\w+ = |cli\.CachedLobbies = |histSearch = |cardStatsSearch = |rankedPage = |ShowTournamentBetsPopup\(\))", l):
+                writes += 1
+                assert i + 1 < len(ins) and ins[i + 1].startswith("rec.Wrote("), (fam, sf, "write not recorded at once", l)
+        assert writes >= 1, (fam, sf, "no store write")
+    assert '"sfx1", "sfx2"' in scen and "sfx1" in arms and "sfx2" in arms
     ab = span_at(mdrv[0], r"private static IEnumerator DrvSameFrame\(")
     dsf = mdrv[1][ab[0]:ab[1]] if ab else ""
-    assert "finally { DrvFxPutBack(tag, putBack, refresh); }" in dsf
-    assert 'DrvNote(sfn + " fixture: " + shown + " rows via " + fx.via + ", cleared via " + fx.clear);' in dsf
+    assert "finally { if (rec != null) DrvFxPutBack(tag, rec, refresh); }" in dsf
+    assert "replaced = rec != null && !rec.live();" in dsf
+    assert 'if (replaced) line = tag + ": fixture replaced before the release (" + got + ")";' in dsf
+    assert "if (replaced && attempt == 0)" in dsf
+    assert 'say(tag + ": fixture install failed (" + rec.err + "); its stores were put back", false);' in dsf
+    assert 'DrvNote(sfn + " fixture: " + shown + " rows via " + fx.via + ", cleared via " + fx.clear' in dsf
     assert 'DrvNote(sfn + " real row used");' in dsf
+    ab = span_at(mdrv[0], r"private static DrvFxRec DrvFxInstall\(")
+    dfi = mdrv[1][ab[0]:ab[1]] if ab else ""
+    assert "finally { if (!done) DrvFxPutBack(tag, rec, refresh); }" in dfi
 
 
 

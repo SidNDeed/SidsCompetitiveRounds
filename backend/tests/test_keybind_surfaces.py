@@ -68,7 +68,8 @@ the release-frame enable of R4 M1;
 1167 with the SETTINGS-R5 witnesses g21, g21b (Binder Dupes) and g22,
 g22b (the admin series button's operation);
 1193 with the SETTINGS-R6 witnesses d0-d9, d8b, h4a-h4d and dneg (the display
-digest) and sf1-sf10 (the ten same-frame families)).
+digest) and sf1-sf10 (the ten same-frame families);
+1195 with sfx1 and sfx2 (the W41h fixture controls)).
 """
 from __future__ import annotations
 
@@ -1973,6 +1974,8 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf8', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf8]', 'NativeUI.SettingsDrive.cs:DriveSf8'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf9', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf9]', 'NativeUI.SettingsDrive.cs:DriveSf9'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf10', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf10]', 'NativeUI.SettingsDrive.cs:DriveSf10'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sfx1', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sfx1]', 'NativeUI.SettingsDrive.cs:DriveSfx1'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sfx2', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sfx2]', 'NativeUI.SettingsDrive.cs:DriveSfx2'),
 ]
 PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[%s]"
 
@@ -1980,7 +1983,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1193
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1195
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
