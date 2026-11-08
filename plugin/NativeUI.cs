@@ -10472,10 +10472,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void RefreshLiveSeries()
         {
             if (txtLiveSeries == null) return;
-            // SETTINGS-R3 M2: the rebuild below destroys and recreates every
-            // pooled row's controls. While a handler under the list holds a
-            // press, defer it (the next dirty repaint after the release
-            // redraws), so the control that was pressed decides the release.
+            // SETTINGS-R3 M2 and R4 M1: the rebuild below destroys and recreates
+            // every pooled row's controls. A release in this frame is decided
+            // first (FlushRelease); a press still held, or released but not
+            // yet decided, defers the rebuild (the next dirty repaint after
+            // the release redraws).
+            ClickHandler.FlushRelease();
             if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;
             // Redraw the header each refresh with an alternating bright/dim dot color. The
             // filled/empty state is flipped in MaybeRefreshLiveSeries so it ticks exactly once

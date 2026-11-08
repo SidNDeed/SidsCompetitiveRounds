@@ -616,10 +616,12 @@ def check(texts):
     # unless the button is held and the disable was in the same frame
     # (R4 M1) and keeps it at a same-frame enable in the frame of its release
     if norm(inner("OnDisable")) != "disabledFrame = Time.frameCount; drvRelease = false;" \
-            or "bool held = Time.unscaledTime < drivenUntil || Input.GetMouseButton(0); " \
-               "if (!held || disabledFrame != Time.frameCount) ClearPress();" not in norm(inner("OnEnable")) \
-            or "b.drivenUntil = a.drivenUntil; b.disabledFrame = Time.frameCount; a.ClearPress();" \
-               not in norm(inner("Carry")):
+            or "bool driven = Time.unscaledTime < drivenUntil; bool held = driven || Input.GetMouseButton(0); " \
+               "bool releasedNow = !driven && Input.GetMouseButtonUp(0); " \
+               "if (disabledFrame != Time.frameCount || (!held && !releasedNow)) { ClearPress(); return; }" \
+               not in norm(inner("OnEnable")) \
+            or "b.drivenUntil = a.drivenUntil; b.disabledFrame = Time.frameCount;" not in norm(inner("Carry")) \
+            or not norm(inner("Carry") or "").endswith("a.ClearPress();"):
         bad("G15-life", "OnDisable clears the press, OnEnable keeps a press across a release it missed or a "
                         "later-frame enable, or CarryPress does not move the press")
 

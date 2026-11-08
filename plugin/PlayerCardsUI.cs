@@ -1314,6 +1314,7 @@ namespace CompetitiveRounds
 
         private static void ShowTileText(Tile t)
         {
+            ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
             ClickHandler.CarryPress(t.face, t.textBlock);   // SETTINGS-R3 M2: a press on the face resolves on the text
             if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
             if (t.textBlock != null) t.textBlock.SetActive(true);
