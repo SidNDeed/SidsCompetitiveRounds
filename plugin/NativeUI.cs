@@ -1523,13 +1523,16 @@ namespace CompetitiveRounds
         /// and Eligible admit it), a new press, a poll that finds the button
         /// up with no release edge seen, CarryPress moving it to another
         /// handler, the object's destruction, or an enable that cannot vouch
-        /// for the gesture - one in a later frame than the disable (the
-        /// handler missed that interval's release and drag edges), or one in
-        /// the same frame while the left button is neither held nor released
-        /// in this frame. A disable alone clears nothing, so a repaint that
-        /// hides and shows the control in one frame keeps the press, also in
+        /// for the gesture - one in a later frame than the disable, ALWAYS,
+        /// even while the button is still held (the handler missed that
+        /// interval's release and drag edges; G13b), or one in the same frame
+        /// while the left button is neither held nor released in this frame.
+        /// So only a SAME-FRAME hide and show preserves a press: a repaint
+        /// that hides and shows the control in one frame keeps it, also in
         /// the frame of its release, which Poll then decides exactly as it
-        /// would without the repaint. A repaint entry that runs before the
+        /// would without the repaint; a control hidden in frame F and shown
+        /// again in a later frame under a held press activates nothing at
+        /// that release (SETTINGS-R5 M1). A repaint entry that runs before the
         /// handlers' own Update calls FlushRelease first, so the release is
         /// decided before anything is hidden or destroyed.</summary>
         private void OnDisable() { disabledFrame = Time.frameCount; drvRelease = false; }
@@ -1539,6 +1542,8 @@ namespace CompetitiveRounds
             bool driven = Time.unscaledTime < drivenUntil;
             bool held = driven || Input.GetMouseButton(0);
             bool releasedNow = !driven && Input.GetMouseButtonUp(0);
+            // a later-frame enable ends the press unconditionally, held or not;
+            // a same-frame enable keeps it while held or released this frame
             if (disabledFrame != Time.frameCount || (!held && !releasedNow)) { ClearPress(); return; }
             livePresses.Add(this);
         }
