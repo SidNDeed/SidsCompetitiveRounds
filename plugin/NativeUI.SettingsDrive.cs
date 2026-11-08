@@ -143,6 +143,7 @@ namespace CompetitiveRounds
             drvForceRows = false;
             settingsDriveMouseSet = false;
             DrvPutBackBlocks();
+            try { DrvRestoreBroadcastMusic("DONE"); } catch { }
             dirty = true;
             try
             {
@@ -1220,6 +1221,29 @@ namespace CompetitiveRounds
             return null;
         }
 
+        /// <summary>Drive-run A3: on the broadcast identity with
+        /// BroadcastCustomMusic on, the custom album owns the music selection,
+        /// so the menu-music mode T5-f and T5-g read is not the row's. The
+        /// option is read live (MusicEngine.BroadcastPredicate,
+        /// MusicEntitlements), so it is lifted for the scenario and put back
+        /// at its end, or by the DONE path if the run stops first.</summary>
+        private static bool drvBroadcastLifted;
+        private static bool DrvLiftBroadcastMusic(string tag)
+        {
+            if (!(BroadcastMode.IsBroadcastIdentity && Plugin.BroadcastCustomMusic != null && Plugin.BroadcastCustomMusic.Value)) return false;
+            Plugin.BroadcastCustomMusic.Value = false;
+            drvBroadcastLifted = true;
+            DrvNote(tag + " BroadcastCustomMusic lifted for this scenario (the broadcast seat's custom album owns the music selection); it is put back at the end");
+            return true;
+        }
+        private static void DrvRestoreBroadcastMusic(string tag)
+        {
+            if (!drvBroadcastLifted) return;
+            drvBroadcastLifted = false;
+            if (Plugin.BroadcastCustomMusic != null) Plugin.BroadcastCustomMusic.Value = true;
+            DrvNote(tag + " BroadcastCustomMusic put back");
+        }
+
         /// <summary>Set a row to a value through its own control: a switch's
         /// track, a segmented option, a dropdown opened by its face and chosen
         /// in the picker, a slider moved to the stop.</summary>
@@ -1770,6 +1794,7 @@ namespace CompetitiveRounds
         /// Each row is put back.</summary>
         private static IEnumerator DriveT5f()
         {
+            if (DrvLiftBroadcastMusic("T5-f")) yield return DrvSettle(1.0f);
             foreach (var key in new[] { "SMenuMus", "SBloom", "SShake", "SHpPrec", "SDmgNum" })
             {
                 var r = DrvRec(key);
@@ -1808,6 +1833,7 @@ namespace CompetitiveRounds
                 if (back == orig) DrvNote(tag + "put back ('" + back + "' on disk)");
                 else DrvBad(tag + "not put back: the .cfg holds '" + back + "', want '" + orig + "'");
             }
+            DrvRestoreBroadcastMusic("T5-f");
         }
 
         // --- T5-g: reset scope, per tab, the effect half ------------------
@@ -1910,6 +1936,7 @@ namespace CompetitiveRounds
         /// Every row and the page's PlayerPrefs are put back afterwards.</summary>
         private static IEnumerator DriveT5g()
         {
+            if (DrvLiftBroadcastMusic("T5-g")) yield return DrvSettle(1.0f);
             yield return DrvSettle(0.6f);
             var prefs0 = DrvPrefState();
             var orig = DrvSnapshot();
@@ -2135,6 +2162,7 @@ namespace CompetitiveRounds
             if (notBack.Count == 0) DrvNote("T5-g all " + handSet.Count + " rows set by hand are back at their values as found");
             else DrvBad("T5-g rows not put back: " + DrvList(notBack));
             DrvPrefRestore(prefs0, "T5-g");
+            DrvRestoreBroadcastMusic("T5-g");
         }
 
         // --- T5-h: mechanics unchanged ------------------------------------
