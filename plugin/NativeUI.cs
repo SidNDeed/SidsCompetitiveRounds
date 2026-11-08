@@ -23,7 +23,10 @@ namespace CompetitiveRounds
         // checker gate G7-guardkey); a null key still falls back to one
         // shared bucket so a slip cannot throw. The gate refuses a written
         // parameterless or literal-null claim; it cannot see a variable
-        // that is null at run time.
+        // that is null at run time. One key is shared on purpose: the
+        // consent prompt's Decline, "Decline anyway" and Back
+        // (CompetitiveUI consentDeclineClickKey) claim one key so a click
+        // that opens the confirmation cannot also answer it.
         // Ask item 10 (SETTINGS-R2 H1): a factory control's two sources no
         // longer invoke separately. For a pointer click its uGUI Button's
         // listener only asks the ClickHandler to resolve the frame's gesture
@@ -1302,17 +1305,21 @@ namespace CompetitiveRounds
     // comes back, so a scroll drag that starts on a control activates
     // nothing. That is this handler's rule, not uGUI's: uGUI runs a release
     // before its drag step and can click a Button the pointer dragged away
-    // from and back to, which is why the Button no longer decides. A
-    // disable, a new press, or the button found up without a release edge
-    // clears the record.
+    // from and back to, which is why the Button no longer decides. The
+    // record ends at its release, a new press, the button found up without
+    // a release edge, CarryPress, destruction, or an enable that cannot
+    // vouch for the gesture (see OnDisable/OnEnable); a disable alone keeps
+    // it, and FlushRelease decides a release before a repaint runs.
     //
     // One result per frame (Poll): the handler's Update and its uGUI Button's
     // listener (ButtonListener, wired by CreateButton, AddClick and
     // WireButton) both call Poll, which runs the frame's press, track and
     // release steps once, whichever asks first. For a pointer click the
-    // listener invokes nothing itself; a Submit on the selected Button (no
-    // pointer release this frame for a press inside this control) is one
-    // activation under the same gates and claim (FromButton).
+    // listener invokes nothing itself. A Button listener call in a frame
+    // with no left release at all (a Submit on the selected Button) is one
+    // activation gated only on active and enabled, a callback and the modal
+    // block - there is no point, drag or row identity to test
+    // (FromButton, SubmitActivate).
     //
     // Ownership: with yieldToChildControls, the owner of a point is found as
     // uGUI dispatches it in the hierarchies this mod builds - the topmost
