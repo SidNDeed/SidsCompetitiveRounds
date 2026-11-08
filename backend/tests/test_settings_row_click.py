@@ -87,7 +87,10 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
   is re-shown ON THE SAME RECEIVER in the same synchronous body (no yield,
   async, coroutine start or Invoke between, not inside a lambda), deferred
   under a held press and then so re-shown, or retired with its block
-  (G16-sameframe, R4 H3);
+  (G16-sameframe, R4 H3); R5 H3: only a re-show that EXECUTES counts
+  (no lambda of either form, no constant-false or exclusive arm, through
+  every callee), and each of the ten families carries its disposition by
+  name (test_same_frame_families_each_have_their_disposition);
 * G18-target, R5 H1: a reusable control executes its bound operation
   snapshot or refuses - each cache read an operating callee makes is a
   lookup keyed by a bound value, every other bound value is refused on
@@ -3100,18 +3103,162 @@ def _reshow_rx(recv, chain):
     return re.compile(r"%s%s\s*\.\s*SetActive\s*\(\s*(?!false\b)[^)\s]" % (recv, re.escape(chain).replace(r"\.", r"\s*\.\s*")))
 
 
-def _reshows_in(tree, n, lo, hi, coll, chain, depth, seen):
-    """[(offset, how)]: the re-shows of an element of list `coll` (with the
-    member chain `chain`) in code[lo:hi] of file n: on `coll[e]`, on a local
+def _stmt_end(code, j):
+    """End (exclusive) of the statement starting at j: a brace block, or up
+    to its `;` (a nested braceless if/for/while/else counted through)."""
+    while j < len(code) and code[j].isspace():
+        j += 1
+    if j < len(code) and code[j] == "{":
+        return _brace_end(code, j) + 1
+    m = re.compile(r"(?:if|for|foreach|while|using|lock)\s*\(").match(code, j)
+    if m:
+        sp = _arg_spans(code, m.end() - 1)
+        e = _stmt_end(code, sp[-1][1] + 1) if sp else j + 1
+        if code.startswith("if", j):
+            k = e
+            while k < len(code) and code[k].isspace():
+                k += 1
+            if re.compile(r"else\b").match(code, k):
+                e = _stmt_end(code, k + 4)
+        return e
+    if re.compile(r"else\b").match(code, j):
+        return _stmt_end(code, j + 4)
+    depth = 0
+    while j < len(code):
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                return j
+            depth -= 1
+        elif c == ";" and depth == 0:
+            return j + 1
+        j += 1
+    return j
+
+
+def _if_chains(code, a, b):
+    """[[(arm start, arm end), ...]] for every if/else-if/else chain in
+    code[a:b]: its arms in order (the then-statement of each if, then the
+    final else)."""
+    out = []
+    for m in re.finditer(r"(?<![\w.])if\s*\(", code[a:b]):
+        p = a + m.start()
+        if re.search(r"\belse\s*$", code[max(a, p - 12):p]):
+            continue                              # an arm of an earlier chain
+        arms, j = [], p
+        while True:
+            sp = _arg_spans(code, j + code[j:].index("(")) if "(" in code[j:j + 8] else None
+            if not sp:
+                break
+            s0 = sp[-1][1] + 1
+            e = _stmt_end(code, s0)
+            arms.append((s0, e))
+            k = e
+            while k < b and code[k].isspace():
+                k += 1
+            if not re.compile(r"else\b").match(code, k):
+                break
+            k += 4
+            while k < b and code[k].isspace():
+                k += 1
+            if re.compile(r"if\s*\(").match(code, k):
+                j = k
+                continue
+            arms.append((k, _stmt_end(code, k)))
+            break
+        if arms:
+            out.append(arms)
+    return out
+
+
+def _lambda_spans(code, a, b):
+    """(start, end) of every lambda or anonymous-delegate body in code[a:b]
+    (block or expression form)."""
+    out = [(s0, s1) for (s0, s1, _h) in _contexts(code, a, b)[1:]]
+    for m in re.finditer(r"(?<![\w.])delegate\s*(?:\([^()]*\))?\s*\{", code[a:b]):
+        o = a + m.end() - 1
+        out.append((o, _brace_end(code, o) + 1))
+    return out
+
+
+def _executes(tree, n, w, hide, o):
+    """SETTINGS-R5 H3: (runs, conditional) for the statement at o in method
+    w of file n, relative to the hide at `hide` (None inside a callee):
+    runs is False when o is inside a lambda or anonymous delegate the hide
+    is not in, under a constant-false condition, in an arm exclusive with
+    the hide's (another arm of the same if/else chain), or past an
+    unconditional exit of the hide's block; conditional is True when an
+    if/loop/switch holds o but not the hide (the re-show may be skipped)."""
+    code = tree.code[n]
+    a, b = w[4], w[5]
+    for (s0, s1) in _lambda_spans(code, a, b):
+        if s0 <= o < s1 and not (hide is not None and s0 <= hide < s1):
+            return (False, False)
+    for m in re.finditer(r"(?<![\w.])(?:if|while)\s*\(\s*(?:false|!\s*true)\s*\)", code[a:b]):
+        s0 = a + m.end()
+        if s0 <= o < _stmt_end(code, s0):
+            return (False, False)
+    cond = False
+    for arms in _if_chains(code, a, b):
+        ia = [k for k, (s0, s1) in enumerate(arms) if s0 <= o < s1]
+        ih = [k for k, (s0, s1) in enumerate(arms) if hide is not None and s0 <= hide < s1]
+        if ia and ih and ia[0] != ih[0]:
+            return (False, False)
+        if ia and not ih:
+            cond = True
+    for m in re.finditer(r"(?<![\w.])(?:for|foreach|while|switch)\s*\(", code[a:b]):
+        sp = _arg_spans(code, a + m.end() - 1)
+        if not sp:
+            continue
+        s0, s1 = sp[0][0], _stmt_end(code, sp[-1][1] + 1)
+        if s0 <= o < s1 and not (hide is not None and s0 <= hide < s1):
+            cond = True
+    if hide is not None:
+        bo, bc = _g18_block(code, w, hide)
+        if o >= bc:
+            j, depth = hide, 0
+            while j < bc:
+                c = code[j]
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                elif depth == 0:
+                    em = re.compile(r"(?<![\w.])(?:return|break|continue|throw)\b").match(code, j)
+                    if em and (j == 0 or not (code[j - 1].isalnum() or code[j - 1] == "_")):
+                        k = j - 1
+                        while k > bo and code[k].isspace():
+                            k -= 1
+                        prev = code[k]
+                        if prev in ";{}" and not re.search(r"\belse\s*$", code[max(bo, k - 6):k + 1]):
+                            return (False, False)
+                j += 1
+    return (True, cond)
+
+
+def _reshows_in(tree, n, lo, hi, coll, chain, depth, seen, hide=None):
+    """[(offset, how, conditional)]: the re-shows of an element of list
+    `coll` (with the member chain `chain`) in code[lo:hi] of file n that
+    EXECUTE (SETTINGS-R5 H3, _executes): on `coll[e]`, on a local
     initialized from `coll[e]`, on a foreach variable over coll, through a
-    synchronous plugin callee handed `coll[e]` (or such a local), and inside
-    a callee that re-shows an element of coll itself (a GetOrCreate);
-    callees to depth 2."""
+    synchronous plugin callee handed `coll[e]` (or such a local) whose own
+    re-show executes, and inside a callee that re-shows an element of coll
+    itself (a GetOrCreate); the call site must execute too; callees to
+    depth 2."""
     code = tree.code[n]
     out = []
-    for m in _reshow_rx(r"(?<![\w.])%s\s*\[[^\[\]]*\]" % re.escape(coll), chain).finditer(code, lo, hi):
-        out.append((m.start(), "%s[..]%s" % (coll, chain)))
     w = tree.enclosing(n, lo)
+    if w is None:
+        return out
+
+    def ex(o):
+        return _executes(tree, n, w, hide, o)
+    for m in _reshow_rx(r"(?<![\w.])%s\s*\[[^\[\]]*\]" % re.escape(coll), chain).finditer(code, lo, hi):
+        r_, c_ = ex(m.start())
+        if r_:
+            out.append((m.start(), "%s[..]%s" % (coll, chain), c_))
     aliases = set()
     if w is not None:
         for pos, nm, typ, init in _decls(tree, w):
@@ -3119,13 +3266,18 @@ def _reshows_in(tree, n, lo, hi, coll, chain, depth, seen):
                 aliases.add(nm)
     for a in sorted(aliases):
         for m in _reshow_rx(r"(?<![\w.])%s" % re.escape(a), chain).finditer(code, lo, hi):
-            out.append((m.start(), "%s (an element of %s)%s" % (a, coll, chain)))
+            r_, c_ = ex(m.start())
+            if r_:
+                out.append((m.start(), "%s (an element of %s)%s" % (a, coll, chain), c_))
     if depth >= 2:
         return out
     for cm in re.finditer(r"(?<![\w.])(\w+)\s*\(", code[lo:hi]):
         name = cm.group(1)
         if name in _KEYWORDS or not tree.by_name.get(name):
             continue
+        site_runs, site_cond = ex(lo + cm.start())
+        if not site_runs:
+            continue                              # a call that never runs on the hide's path
         pos = lo + cm.end() - 1
         spans = _arg_spans(code, pos)
         for t in tree.by_name[name]:
@@ -3137,13 +3289,17 @@ def _reshows_in(tree, n, lo, hi, coll, chain, depth, seen):
             for k, (x, y) in enumerate(spans):
                 av = norm(code[x:y])
                 if k < len(ps) and (re.match(r"^%s\s*\[" % re.escape(coll), av) or av in aliases):
-                    if _reshow_rx(r"(?<![\w.])%s" % re.escape(ps[k][1]), chain).search(tree.code[t[0]], t[4], t[5]):
-                        out.append((lo + cm.start(), "%s(%s) re-shows its parameter %s" % (name, av, ps[k][1])))
+                    for pm in _reshow_rx(r"(?<![\w.])%s" % re.escape(ps[k][1]), chain).finditer(tree.code[t[0]], t[4], t[5]):
+                        r2, c2 = _executes(tree, t[0], t, None, pm.start())
+                        if r2:
+                            out.append((lo + cm.start(), "%s(%s) re-shows its parameter %s at line %d"
+                                        % (name, av, ps[k][1], _line(tree.code[t[0]], pm.start())), site_cond or c2))
+                            break
             # a callee re-showing an element of the list itself: only a static
             # list names the same object in another method's scope
             if coll in tree.static_fields and w is not None and coll not in _locals(tree, w, lo):
-                for (o2, how) in _reshows_in(tree, t[0], t[4], t[5], coll, chain, depth + 1, seen):
-                    out.append((lo + cm.start(), "%s re-shows %s" % (name, how)))
+                for (o2, how, c2) in _reshows_in(tree, t[0], t[4], t[5], coll, chain, depth + 1, seen):
+                    out.append((lo + cm.start(), "%s re-shows %s" % (name, how), site_cond or c2))
             seen.discard(key)
     return out
 
@@ -3162,11 +3318,20 @@ def same_frame_problems(tree):
       of a synchronous plugin callee handed `L[e]`, or inside a callee that
       re-shows an element of L (a GetOrCreate) - later in the same
       synchronous body: no yield, async or await in the method, no
-      coroutine start or Invoke between the hide and that re-show, which is
-      not inside a lambda. A SetActive on any other object never counts;
+      coroutine start or Invoke between the hide and that re-show. A
+      SetActive on any other object never counts. SETTINGS-R5 H3: the
+      re-show must EXECUTE (_executes), in the hide's method and in every
+      callee on the path, call sites included: never inside a lambda or
+      anonymous delegate (block or expression), under a constant-false
+      condition, in an arm exclusive with the hide's, or past an
+      unconditional exit of the hide's block. A re-show under a condition
+      the hide does not share is RETIRED OR RE-SHOWN: a row it skips stays
+      hidden (the retired half below), a row it reaches is re-shown;
     * RETIRED: the block holding the hide ends in `return` with no re-show
-      of L in it (the rows go away with their panel; a hidden handler is
-      not polled, the flush polls active members only, and the later-frame
+      of L in it, or (R5 H3) the hide sits in one arm of an if/else chain
+      and every re-show of L in the method lies in another arm (the rows
+      give way to another view in this state) - a hidden handler is not
+      polled, the flush polls active members only, and the later-frame
       enable voids its press - G15).
     A hide none of these proves is a problem naming the site, never
     skipped. A tail hide (`for (int i = n; ...)`, the surplus rows past the
@@ -3199,28 +3364,46 @@ def same_frame_problems(tree):
                     out.append("%s %s hides %s in an iterator or async body" % (site, w[1], coll))
                     continue
                 bo, bc = _g18_block(code, w, m.start())
-                rs = sorted(_reshows_in(tree, n, m.end(), w[5], coll, chain, 0, set()))
+                rs = sorted(_reshows_in(tree, n, m.end(), w[5], coll, chain, 0, set(), hide=m.start()))
                 inblock = [r for r in rs if r[0] < bc]
                 tail = code[m.end():bc]
                 if not inblock and not defer and re.search(r"\breturn\s*;\s*$", tail):
                     hides.append((n, line, coll, w[1], "retired: its block returns with no re-show of %s" % coll))
                     continue
+                if not rs and not defer:
+                    # SETTINGS-R5 H3: retired by exclusion - the hide sits in one
+                    # arm of an if/else chain and every re-show of the list the
+                    # method writes lies in another arm (the list is shown in the
+                    # other states, never on this path)
+                    allr = sorted(_reshows_in(tree, n, w[4], w[5], coll, chain, 0, set(), hide=None))
+                    arms = [ar for ar in _if_chains(code, w[4], w[5]) if any(s0 <= m.start() < s1 for s0, s1 in ar)]
+                    excl = [r for r in allr if any(any(s0 <= r[0] < s1 for s0, s1 in ar if not (s0 <= m.start() < s1))
+                                                   for ar in arms)]
+                    if excl:
+                        hides.append((n, line, coll, w[1], "retired: the arm holding the hide re-shows no %s; its "
+                                      "re-shows are in exclusive arms (lines %s)"
+                                      % (coll, ", ".join(str(_line(code, r[0])) for r in excl))))
+                        continue
                 if not rs:
                     hides.append((n, line, coll, w[1], "none"))
                     out.append("%s %s hides %s and never re-shows it in the same body" % (site, w[1], coll))
                     continue
-                first, how = rs[0]
+                first, how, cond_ = rs[0]
+                if all(r[2] for r in rs):
+                    how = "retired or re-shown: %s, under a condition the hide does not share (a row it skips " \
+                          "stays hidden; G13b voids its press)" % how
                 if re.search(r"\bStartCoroutine\b|(?<![\w.])Invoke(?:Repeating)?\s*\(", code[m.end():first]):
                     hides.append((n, line, coll, w[1], "none"))
                     out.append("%s %s defers between the hide of %s and its re-show" % (site, w[1], coll))
                     continue
                 bm = _brace_map(code)
                 if any(o < first < c_ and re.search(r"=>\s*$", code[max(w[4], o - 12):o])
-                       for o, c_ in bm.items() if w[4] <= o < first):
+                       for o, c_ in bm.items() if w[4] <= o < first and not (o < m.start() < c_)):
                     hides.append((n, line, coll, w[1], "none"))
                     out.append("%s %s re-shows %s inside a lambda" % (site, w[1], coll))
                     continue
-                hides.append((n, line, coll, w[1], "%sre-shown by %s at line %d" % (defer, how, _line(code, first))))
+                hides.append((n, line, coll, w[1], ("%s%s at line %d" if how.startswith("retired or") else
+                                                    "%sre-shown by %s at line %d") % (defer, how, _line(code, first))))
     if not hides:
         out.append("no list hide found: the C2 enumeration matched nothing")
     return hides, out
@@ -3786,7 +3969,66 @@ R5_OPERATION_NEGATIVES = (
 )
 
 
-ALL_MUTANTS = MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + R5_OPERATION_NEGATIVES + BIND_MUTANTS + ARG_MUTANTS
+# SETTINGS-R5 H3: a re-show is credited only when it executes. The
+# reviewer's negatives: FillRow's sole re-show as an uninvoked block lambda
+# (both history lists stay hidden), the leaderboard's in an uninvoked
+# expression lambda, and the bracket's two reachable placeholder re-shows
+# removed (only the `if (false)` legacy ones left: nothing shows the
+# placeholders in any state, so the exclusion that retires the hide's arm
+# is gone and the gate is red).
+R5_SAMEFRAME_NEGATIVES = (
+    ("N-S1-fillrow-reshow-in-an-uninvoked-lambda",
+     lambda t: _sub(t, N, "oppBuildBody);row.root.SetActive(true);}",
+                    "oppBuildBody);System.Action neverCalled = () => { row.root.SetActive(true); };}"),
+     ["G16-sameframe"]),
+    ("N-S2-leaderboard-reshow-in-an-uninvoked-expression-lambda",
+     lambda t: _sub(t, N, "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount",
+                    "SetLbRowOutline(row,e.rank<=3);System.Action neverCalled = () => row.root.SetActive(true);}"
+                    "UIFactory.SetTextRaw(txtLBCount"),
+     ["G16-sameframe"]),
+    ("N-S3-bracket-reachable-reshows-removed",
+     lambda t: (lambda c: (c.count("tBracketRowPool[brkIdx].SetActive(true);") == 3 or None) and
+                dict(t, **{N: c.replace("tBracketRowPool[brkIdx].SetActive(true);", ";", 2)}))(t[N]),
+     ["G16-sameframe"]),
+)
+
+# SETTINGS-R5 H3: the ten families, each proven separately, by name:
+# (method, hidden list) -> the disposition's required opening words.
+SAME_FRAME_FAMILIES = {
+    "FFA betting": (("RenderFfaBettingSection", "ffaBetLobbyRows"), "retired: its block returns"),
+    "FFA browser": (("RenderFfaLobbySection", "ffaBrowserRows"), "retired: the arm holding the hide"),
+    "hosted browser": (("RenderHostLobbySection", "rows"), "retired: the arm holding the hide"),
+    "live betting": (("RefreshLiveSeries", "liveBetRowPool"), "deferred (ClickHandler.PressHeldUnder before the hide) "
+                                                             "and retired or re-shown"),
+    "ranked history": (("RefreshHistory", "rankedRows"), "retired or re-shown: FillRow(rankedRows[ri])"),
+    "casual history": (("RefreshHistory", "casualRows"), "retired or re-shown: FillRow(casualRows[ri])"),
+    "leaderboard": (("RefreshLeaderboard", "lbRows"), "retired or re-shown: row (an element of lbRows)"),
+    "card statistics": (("RefreshCardStats", "cardRows"), "retired or re-shown: row (an element of cardRows)"),
+    "tournament betting": (("RefreshTournamentBets", "tTournBetRowPool"),
+                           "deferred (a held or released mouse button returns before the hide) and retired or re-shown"),
+    "bracket placeholders": (("RefreshTournaments", "tBracketRowPool"), "retired: the arm holding the hide"),
+}
+
+
+def test_same_frame_families_each_have_their_disposition():
+    """SETTINGS-R5 H3: every whole-list hide is one of the ten families and
+    each family carries its stated disposition. "retired" (and the retired
+    half of "retired or re-shown"): a hidden handler is not polled,
+    FlushRelease drops an inactive member, and a later-frame re-show voids
+    the press (G15-life / G13b, G20-flush in the contract test): zero
+    activations. "re-shown": the same receiver is shown again in the same
+    frame, where SameTarget decides the release (G13)."""
+    hides, problems = same_frame_problems(tree_of(TEXTS))
+    assert problems == []
+    got = {(h[3], h[2]): h[4] for h in hides}
+    assert len(got) == len(hides) == len(SAME_FRAME_FAMILIES), sorted(got)
+    for fam, (key, want) in sorted(SAME_FRAME_FAMILIES.items()):
+        assert key in got, (fam, key)
+        assert got[key].startswith(want), (fam, got[key])
+
+
+ALL_MUTANTS = MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + R5_OPERATION_NEGATIVES + R5_SAMEFRAME_NEGATIVES \
+    + BIND_MUTANTS + ARG_MUTANTS
 
 
 @pytest.mark.parametrize("case", ALL_MUTANTS, ids=[m[0] for m in ALL_MUTANTS])
