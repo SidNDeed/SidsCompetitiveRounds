@@ -2225,7 +2225,7 @@ namespace CompetitiveRounds
         private class LBRow{public GameObject root,hlWrap;public object txtRank,txtLv,txtName,txtRating,txtW,txtL,txtWL,txtGold;public string steamId;}
         private static List<CardRow> cardRows=new List<CardRow>();private static int cardFilter;private static string cardSort="times_picked";private static bool cardSortDesc=true;
         private static object[] cardSortTexts;private static GameObject[] cardSortBtns,cardFilterBtns;private static object[] cardFilterTexts;
-        private class CardRow{public GameObject root;public GameObject hl;public object txtName,txtRarity,txtPicks,txtWins,txtWR,txtPass,txtTier;public GameObject tierBtn;public string cardName;public int filter;}
+        private class CardRow{public GameObject root;public GameObject hl;public object txtName,txtRarity,txtPicks,txtWins,txtWR,txtPass,txtTier;public GameObject tierBtn;public string cardName;public int filter;public string tier;}
         private static List<AchRow> achRows=new List<AchRow>();
         private class AchRow{public GameObject root;public GameObject main;public object txtIcon,txtName,txtDesc,txtDate;public string key;}
         private static object txtRankedStatus,txtQueueInfo,txtMatchFound,txtConnectLabel;
@@ -7703,7 +7703,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
              * of line, still fits) and gets FitOneLine so the taller line can
              * never trip the Truncate default and blank the cell (#297). */
             row.tierBtn=UIFactory.CreateButton("tb",row.hl.transform,"-",24f,Color.black,new Color(0.18f,0.20f,0.24f,0.85f),
-                ()=>{ if(string.IsNullOrEmpty(row.cardName))return; CycleCardTierInPlace(row,row.cardName,row.filter); },
+                ()=>{ if(string.IsNullOrEmpty(row.cardName))return; CycleCardTierInPlace(row,row.cardName,row.filter,row.tier); },
                 sizeDelta:new Vector2(CS_COL_W[0],30));
             row.txtTier=UIFactory.GetButtonText(row.tierBtn);
             UIFactory.SetBold(row.txtTier,true);
@@ -11617,6 +11617,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public int purchasePrice = -1;
             public string kind;
             public string displayName;   // Aug 7 item 10: for the body-preview modal title
+            // SETTINGS-R5 H1: the Set Active button's whole operation as painted -
+            // the item's own name and preview colour (untranslated, as the stats
+            // carry them) and whether it was shown equipped (the button read
+            // Unequip / Remove / Show Gold). The click acts on these, never on
+            // the shop cache, and refuses when the stats have moved since.
+            public string itemName, itemColor;
+            public bool paintedActive;
             // Item 1 previews: cosmetic art thumbnail (faces), 3-color scheme
             // swatches (map skins), and the admin-only "assign artist" button.
             public GameObject artImgGO;
@@ -12096,126 +12103,25 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         var r = shopRows[captured];
                         string id = MatchTracker.LocalSteamId;
                         if (string.IsNullOrEmpty(id) || id == "unknown") return;
-                        // Resolve kind before logging so the message actually reflects reality.
-                        var cachedItems = ApiClient.CachedShopItems;
-                        string kind = "";
-                        string itemName = "";
+                        // SETTINGS-R5 H1: the operation is the row's bound snapshot - its
+                        // kind, SKU, item id, name and colour, and the equipped state it
+                        // was painted with. A release after the stats moved (an equip
+                        // from elsewhere, a refetch) refuses and repaints instead of
+                        // turning Set Active into Unequip, or the reverse.
+                        string kind = r.kind ?? "";
+                        string itemName = r.itemName ?? "";
                         string itemSku = r.sku;
-                        string itemColor = "";
-                        if (cachedItems != null)
-                            foreach (var it in cachedItems)
-                                if (it.id == r.itemId) { kind = it.kind; itemName = it.name; itemColor = it.preview_color; break; }
+                        string itemColor = r.itemColor ?? "";
+                        bool painted = r.paintedActive;
                         Plugin.Log.LogInfo($"[SHOP] Set Active clicked sku={r.sku} kind={kind}");
-
-                        // Detect re-click of an already-equipped single-active item
-                        // → unequip path. Backend's _set_active_cosmetic clears
-                        // the active_*_id when item_id is None, so we send 0
-                        // (translated to omitted query param in ApiClient).
-                        var cached = ApiClient.CachedPlayerStats;
-                        // Compare titles by SKU (active_title holds the DISPLAY name, which
-                        // the dynamic Current Rank title rewrites to e.g. "Master" — name
-                        // equality made an equipped rank title look unequipped, #48).
-                        // Name fallback covers stats cached by a pre-1.29.1 server.
-                        bool clickedActiveTitle = kind == "title" && cached != null
-                            && (!string.IsNullOrEmpty(cached.active_title_sku)
-                                ? cached.active_title_sku == itemSku
-                                : cached.active_title == itemName);
-                        bool clickedActiveTrail = kind == "trail" && cached != null && cached.active_trail_sku == itemSku;
-                        bool unequipping = clickedActiveTitle || clickedActiveTrail;
-                        long apiItemId = unequipping ? 0L : r.itemId;
-
-                        // Optimistic UI update - flip the cached stats IMMEDIATELY so Refresh
-                        // reflects the equip without waiting for the server round-trip + FetchPlayerStats.
-                        if (cached != null)
+                        if (ShopItemActive(ApiClient.CachedPlayerStats, r.kind, r.sku, r.itemName) != painted)
                         {
-                            if (kind == "title")
-                            {
-                                if (clickedActiveTitle)
-                                {
-                                    cached.active_title = null;
-                                    cached.active_title_color = null;
-                                    cached.active_title_sku = null;
-                                }
-                                else
-                                {
-                                    cached.active_title = itemName;
-                                    cached.active_title_color = itemColor;
-                                    cached.active_title_sku = itemSku;
-                                }
-                            }
-                            else if (kind == "trail")
-                            {
-                                if (clickedActiveTrail)
-                                {
-                                    cached.active_trail_sku = null;
-                                    cached.active_trail_color = null;
-                                }
-                                else
-                                {
-                                    cached.active_trail_sku = itemSku;
-                                    cached.active_trail_color = itemColor;
-                                }
-                            }
-                            else if (kind == "color")
-                            {
-                                // Multi-equip colors: toggle in/out of the active list.
-                                if (cached.active_color_skus == null)
-                                    cached.active_color_skus = new List<string>();
-                                if (cached.active_color_skus.Contains(itemSku))
-                                    cached.active_color_skus.Remove(itemSku);
-                                else
-                                    cached.active_color_skus.Add(itemSku);
-                                // Keep the legacy single-field in sync with the first entry
-                                // so callers reading active_color_sku see something sensible.
-                                cached.active_color_sku = cached.active_color_skus.Count > 0
-                                    ? cached.active_color_skus[0] : null;
-                            }
-                            else if (kind == "nametag")
-                            {
-                                if (cached.active_nametag_skus == null)
-                                    cached.active_nametag_skus = new List<string>();
-                                if (cached.active_nametag_skus.Contains(itemSku))
-                                {
-                                    cached.active_nametag_skus.Remove(itemSku);
-                                }
-                                else
-                                {
-                                    // Single-active subgroups: remove any existing same-subgroup
-                                    // sku before adding ours. Mirrors server enforcement so the
-                                    // optimistic preview lines up with what the server will do.
-                                    string sub = NametagStyler.GetSubgroup(itemSku);
-                                    if (sub != null)
-                                        cached.active_nametag_skus.RemoveAll(
-                                            s => NametagStyler.GetSubgroup(s) == sub);
-                                    cached.active_nametag_skus.Add(itemSku);
-                                }
-                            }
-                            else if (kind == "player_color")
-                            {
-                                // Single-equip; toggling re-equips the same SKU (clears via re-click).
-                                bool same = cached.active_player_color_sku == itemSku;
-                                cached.active_player_color_sku = same ? null : itemSku;
-                                cached.active_player_color_hex = same ? null : itemColor;
-                                cached.active_player_color_name = same ? null : itemName;
-                            }
-                            else if (kind == "cursor_color")
-                            {
-                                bool same = cached.active_cursor_color_sku == itemSku;
-                                cached.active_cursor_color_sku = same ? null : itemSku;
-                                cached.active_cursor_color_hex = same ? null : itemColor;
-                            }
-                            else if (kind == "player_effect")
-                            {
-                                bool same = cached.active_player_effect_sku == itemSku;
-                                cached.active_player_effect_sku = same ? null : itemSku;
-                            }
-                            else if (kind == "utility")
-                            {
-                                // Hide Gold toggle — flip the cached flag for instant UI feedback.
-                                cached.hide_gold = !cached.hide_gold;
-                            }
+                            Plugin.Log.LogInfo($"[SHOP] Set Active on {r.sku}: the equipped state moved since the paint; refused");
                             dirty = true;
+                            return;
                         }
+                        long apiItemId = painted ? 0L : r.itemId;
+                        ShopApplyOptimisticEquip(kind, itemSku, itemName, itemColor, painted);
 
                         Action<bool, string> cb = (ok, resp) =>
                         {
@@ -12255,20 +12161,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         if (kind == "trail") ApiClient.SetActiveTrail(id, apiItemId, cb);
                         else if (kind == "color") ApiClient.ToggleMapColor(id, r.itemId, cb);
                         else if (kind == "nametag") ApiClient.ToggleNametagStyle(id, r.itemId, cb);
-                        else if (kind == "player_color")
-                            // After the optimistic toggle, cached holds post-click state: sku still
-                            // set → equipped (send itemId); cleared → unequipped (send 0). Without
-                            // this check unequip sent the item_id back and the server re-equipped it,
-                            // so the body color reverted after a second / on refresh (a tester's report).
-                            ApiClient.SetActivePlayerColor(id, (cached != null && cached.active_player_color_sku == itemSku) ? r.itemId : 0L, cb);
-                        else if (kind == "cursor_color")
-                            // After the optimistic toggle, cached holds post-click state: sku still
-                            // set → equipped (send itemId); cleared → unequipped (send 0).
-                            ApiClient.SetActiveCursorColor(id, (cached != null && cached.active_cursor_color_sku == itemSku) ? r.itemId : 0L, cb);
-                        else if (kind == "player_effect")
-                            ApiClient.SetActivePlayerEffect(id, (cached != null && cached.active_player_effect_sku == itemSku) ? r.itemId : 0L, cb);
-                        else if (kind == "utility")
-                            ApiClient.SetHideGold(id, cached != null && cached.hide_gold, cb);
+                        // single-active kinds: shown equipped = unequip (0), else equip this item
+                        else if (kind == "player_color") ApiClient.SetActivePlayerColor(id, apiItemId, cb);
+                        else if (kind == "cursor_color") ApiClient.SetActiveCursorColor(id, apiItemId, cb);
+                        else if (kind == "player_effect") ApiClient.SetActivePlayerEffect(id, apiItemId, cb);
+                        else if (kind == "utility") ApiClient.SetHideGold(id, !painted, cb);
                         else ApiClient.SetActiveTitle(id, apiItemId, cb);
                     }
                     catch (Exception ex) { Plugin.Log.LogError($"[SHOP] setActive threw: {ex}"); }
@@ -12765,15 +12662,133 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
         }
 
+        /// <summary>SETTINGS-R5 H1: whether the stats show this shop item
+        /// equipped - the one rule the row paints (ApplyShopRow) and the Set
+        /// Active click re-checks against the painted state.</summary>
+        private static bool ShopItemActive(ApiClient.PlayerStatsData s, string kind, string sku, string name)
+        {
+            if (s == null) return false;
+            // Sku compare, name fallback for pre-1.29.1 server payloads: the dynamic
+            // Current Rank title's DISPLAY name is rewritten to the live rank (#48).
+            if (kind == "title") return !string.IsNullOrEmpty(s.active_title_sku) ? s.active_title_sku == sku : s.active_title == name;
+            if (kind == "trail") return s.active_trail_sku == sku;
+            if (kind == "color") return s.active_color_skus != null && s.active_color_skus.Contains(sku);
+            if (kind == "nametag") return s.active_nametag_skus != null && s.active_nametag_skus.Contains(sku);
+            if (kind == "player_color") return s.active_player_color_sku == sku;
+            if (kind == "cursor_color") return s.active_cursor_color_sku == sku;
+            if (kind == "player_effect") return s.active_player_effect_sku == sku;
+            // Utility (hide-gold) is a stateful toggle, not an equip - "active" means the mask is ON.
+            if (kind == "utility") return sku == "util_hide_gold" && s.hide_gold;
+            return false;
+        }
+
+        /// <summary>The Set Active click's optimistic update: flip the cached
+        /// stats IMMEDIATELY so Refresh reflects the equip without waiting for
+        /// the server round-trip + FetchPlayerStats. Display state only; what
+        /// the click sends is decided from the row's bound snapshot.</summary>
+        private static void ShopApplyOptimisticEquip(string kind, string itemSku, string itemName, string itemColor, bool painted)
+        {
+            var cached = ApiClient.CachedPlayerStats;
+            bool clickedActiveTitle = kind == "title" && painted, clickedActiveTrail = kind == "trail" && painted;
+            if (cached != null)
+            {
+                if (kind == "title")
+                {
+                    if (clickedActiveTitle)
+                    {
+                        cached.active_title = null;
+                        cached.active_title_color = null;
+                        cached.active_title_sku = null;
+                    }
+                    else
+                    {
+                        cached.active_title = itemName;
+                        cached.active_title_color = itemColor;
+                        cached.active_title_sku = itemSku;
+                    }
+                }
+                else if (kind == "trail")
+                {
+                    if (clickedActiveTrail)
+                    {
+                        cached.active_trail_sku = null;
+                        cached.active_trail_color = null;
+                    }
+                    else
+                    {
+                        cached.active_trail_sku = itemSku;
+                        cached.active_trail_color = itemColor;
+                    }
+                }
+                else if (kind == "color")
+                {
+                    // Multi-equip colors: toggle in/out of the active list.
+                    if (cached.active_color_skus == null)
+                        cached.active_color_skus = new List<string>();
+                    if (cached.active_color_skus.Contains(itemSku))
+                        cached.active_color_skus.Remove(itemSku);
+                    else
+                        cached.active_color_skus.Add(itemSku);
+                    // Keep the legacy single-field in sync with the first entry
+                    // so callers reading active_color_sku see something sensible.
+                    cached.active_color_sku = cached.active_color_skus.Count > 0
+                        ? cached.active_color_skus[0] : null;
+                }
+                else if (kind == "nametag")
+                {
+                    if (cached.active_nametag_skus == null)
+                        cached.active_nametag_skus = new List<string>();
+                    if (cached.active_nametag_skus.Contains(itemSku))
+                    {
+                        cached.active_nametag_skus.Remove(itemSku);
+                    }
+                    else
+                    {
+                        // Single-active subgroups: remove any existing same-subgroup
+                        // sku before adding ours. Mirrors server enforcement so the
+                        // optimistic preview lines up with what the server will do.
+                        string sub = NametagStyler.GetSubgroup(itemSku);
+                        if (sub != null)
+                            cached.active_nametag_skus.RemoveAll(
+                                s => NametagStyler.GetSubgroup(s) == sub);
+                        cached.active_nametag_skus.Add(itemSku);
+                    }
+                }
+                else if (kind == "player_color")
+                {
+                    // Single-equip; toggling re-equips the same SKU (clears via re-click).
+                    bool same = cached.active_player_color_sku == itemSku;
+                    cached.active_player_color_sku = same ? null : itemSku;
+                    cached.active_player_color_hex = same ? null : itemColor;
+                    cached.active_player_color_name = same ? null : itemName;
+                }
+                else if (kind == "cursor_color")
+                {
+                    bool same = cached.active_cursor_color_sku == itemSku;
+                    cached.active_cursor_color_sku = same ? null : itemSku;
+                    cached.active_cursor_color_hex = same ? null : itemColor;
+                }
+                else if (kind == "player_effect")
+                {
+                    bool same = cached.active_player_effect_sku == itemSku;
+                    cached.active_player_effect_sku = same ? null : itemSku;
+                }
+                else if (kind == "utility")
+                {
+                    // Hide Gold toggle — flip the cached flag for instant UI feedback.
+                    cached.hide_gold = !cached.hide_gold;
+                }
+                dirty = true;
+            }
+        }
+
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)
         {
             r.itemId = it.id;
-            // SETTINGS-R4 H1: bound by everything the row's buttons act on -
-            // the item id the purchase sends, its kind, name, preview colour
-            // and the price on screen.
-            r.sku = it.sku; PoolBinding.Bind(r.root, it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price);
+            r.sku = it.sku;   // the row is bound once, below, when its painted state is known
             r.kind = it.kind;
             r.displayName = I18n.Tr(it.name);   // Aug 7 item 10 (Tr'd Aug 15 item 1 — modal title)
+            r.itemName = it.name; r.itemColor = it.preview_color;   // SETTINGS-R5 H1: as the stats carry them
             // Click-to-highlight: tint the whole row while selected. Rows are
             // pooled, so both states must be asserted on every fill.
             UIFactory.SetImageColor(r.root, (!string.IsNullOrEmpty(shopSelectedSku) && shopSelectedSku == it.sku) ? C_ROWSEL : C_PANEL);
@@ -13080,25 +13095,14 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     : new Color(0.25f, 0.25f, 0.28f, 0.8f));
             }
             r.setActiveBtn.SetActive(ownsThis && (it.kind == "title" || it.kind == "trail" || it.kind == "color" || it.kind == "nametag" || it.kind == "player_color" || it.kind == "cursor_color" || it.kind == "player_effect" || it.kind == "utility"));
-            // Sku compare, name fallback for pre-1.29.1 server payloads: the dynamic
-            // Current Rank title's DISPLAY name is rewritten to the live rank, so name
-            // equality showed it unequipped while equipped (#48).
-            bool isActiveTitle = s != null && it.kind == "title"
-                && (!string.IsNullOrEmpty(s.active_title_sku)
-                    ? s.active_title_sku == it.sku
-                    : s.active_title == it.name);
-            bool isActiveTrail = s != null && it.kind == "trail" && s.active_trail_sku == it.sku;
-            bool isActiveColor = s != null && it.kind == "color"
-                && s.active_color_skus != null && s.active_color_skus.Contains(it.sku);
-            bool isActiveNametag = s != null && it.kind == "nametag" && s.active_nametag_skus != null
-                && s.active_nametag_skus.Contains(it.sku);
-            bool isActivePlayerColor = s != null && it.kind == "player_color" && s.active_player_color_sku == it.sku;
-            bool isActiveCursor = s != null && it.kind == "cursor_color" && s.active_cursor_color_sku == it.sku;
-            bool isActiveEffect = s != null && it.kind == "player_effect" && s.active_player_effect_sku == it.sku;
-            // Utility (hide-gold) is a stateful toggle, not an equip — "active" means the mask is ON.
-            bool isActiveUtility = s != null && it.kind == "utility" && it.sku == "util_hide_gold" && s.hide_gold;
-            bool isActive = isActiveTitle || isActiveTrail || isActiveColor || isActiveNametag
-                || isActivePlayerColor || isActiveCursor || isActiveEffect || isActiveUtility;
+            // SETTINGS-R5 H1: the one rule (ShopItemActive) the Set Active click
+            // re-checks. SETTINGS-R4 H1, R5 H1: the row is bound by everything
+            // its buttons act on - the item id the purchase sends, its kind,
+            // name, preview colour, the price on screen and the painted state.
+            bool isActive = ShopItemActive(s, it.kind, it.sku, it.name);
+            bool isActiveUtility = it.kind == "utility" && isActive;
+            r.paintedActive = isActive;
+            PoolBinding.Bind(r.root, it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price + "|" + r.paintedActive);
             if (r.setActiveBtn != null)
             {
                 UIFactory.SetImageColor(r.setActiveBtn, isActive
@@ -21725,6 +21729,8 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 string key=CardTierKey(cardFilter,c.card_name);
                 string tierLetter=cardTierMap.TryGetValue(key,out var tv)?tv:"";
                 ApplyRowTierVisuals(row, tierLetter);
+                // SETTINGS-R5 H1: the tier shown is part of what the badge's cycle acts on
+                row.tier = tierLetter; PoolBinding.Bind(row.root, c.card_name + "|" + row.filter + "|" + row.tier);
                 row.root.SetActive(true);}}
 
         // Update one row's tier display in place (no full re-render). Used both
@@ -21755,7 +21761,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         // Click-time tier cycle. Updates state + writes to server + repaints
         // ONLY this single row's visuals — no full re-render and no re-sort,
         // so the row stays put under the user's cursor for follow-up clicks.
-        private static void CycleCardTierInPlace(CardRow row, string cardName, int boundFilter)
+        private static void CycleCardTierInPlace(CardRow row, string cardName, int boundFilter, string boundTier)
         {
             if (string.IsNullOrEmpty(cardName)) return;
             // SETTINGS-R4 H1: the tier belongs to the filter the row was painted
@@ -21764,12 +21770,16 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             string filterStr = cardFilter == 1 ? "ranked" : cardFilter == 2 ? "casual" : "all";
             string key = CardTierKey(cardFilter, cardName);
             string current = cardTierMap.TryGetValue(key, out var c) ? c : "";
-            int idx = Array.IndexOf(TIER_CYCLE, current);
+            // SETTINGS-R5 H1: the cycle steps from the tier the badge SHOWED; a
+            // tier changed since the paint (a tier fetch) writes nothing.
+            if (current != boundTier) return;
+            int idx = Array.IndexOf(TIER_CYCLE, boundTier);
             if (idx < 0) idx = 0;
             string next = TIER_CYCLE[(idx + 1) % TIER_CYCLE.Length];
             cardTierMap[key] = next;
             ApiClient.SetCardTier(MatchTracker.LocalSteamId, cardName, filterStr, next);
             ApplyRowTierVisuals(row, next);
+            row.tier = next; PoolBinding.Bind(row.root, cardName + "|" + boundFilter + "|" + row.tier);   // the badge now shows `next`
             // No `dirty = true` — re-sort would shift cards mid-click and the
             // user would end up cycling a different card on their next tap.
         }
@@ -24195,7 +24205,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static void FillAdminFlagRow(GameObject row, ApiClient.FlaggedMatchEntry e)
         {
-            row.SetActive(true); PoolBinding.Bind(row, e.id);   // SETTINGS-R2 H2: WireButton rewires this row's buttons per fill
+            row.SetActive(true);   // SETTINGS-R5 H1: WireButton binds each button it rewires to that button's whole operation; a row binding is never the one a button press reads
             // First child = text. The button onClicks are set below.
             var txt = row.transform.Find("AFT");
             if (txt != null)
@@ -24219,7 +24229,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetText(c, line); break; }
             }
             var details = row.transform.Find("AFDT" + row.name.Substring(2));
-            if (details != null) WireButton(details.gameObject, () => CompetitiveUI.OpenFlagEvidence(e));
+            if (details != null) WireButton(details.gameObject, "evidence|" + e.id, () => CompetitiveUI.OpenFlagEvidence(e));
         }
 
         private static GameObject BuildAdminBanRow(Transform parent, int idx)
@@ -24235,7 +24245,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static void FillAdminBanRow(GameObject row, ApiClient.BannedUserEntry e)
         {
-            row.SetActive(true); PoolBinding.Bind(row, e.steam_id);
+            row.SetActive(true);   // SETTINGS-R5 H1: the Unban button is bound by WireButton (steam id and name)
             var txt = row.transform.Find("ABT");
             if (txt != null)
             {
@@ -24252,7 +24262,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // the deliberate exception — it is additive, and its second field is
             // a fixed picker rather than free text, so a mis-click grants a
             // listed achievement rather than destroying anything.)
-            if (unbanBtn != null) WireButton(unbanBtn.gameObject, () => ConfirmUnban(e.steam_id, e.display_name));
+            if (unbanBtn != null) WireButton(unbanBtn.gameObject, "unban|" + e.steam_id + "|" + e.display_name, () => ConfirmUnban(e.steam_id, e.display_name));
         }
 
         /// <summary>Confirm + unban, shared by the inline row button and the
@@ -25188,34 +25198,46 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var b1 = row.transform.Find("AStop/ASB1" + sfx)?.gameObject;
             var b2 = row.transform.Find("AStop/ASB2" + sfx)?.gameObject;
             var b3 = row.transform.Find("AStop/ASB3" + sfx)?.gameObject;
-            void setBtn(GameObject b, bool show, string label, Color col, Action onClick)
+            // SETTINGS-R5 H1: each button is bound to its whole operation (the
+            // series, the action and the winner), so a press held while the row
+            // turns Win T1 into Reverse - the series completing under it - is
+            // refused at the release and no confirmation opens.
+            void setBtn(GameObject b, bool show, string label, Color col, string op, Action onClick)
             {
                 if (b == null) return;
                 b.SetActive(show);
                 if (!show) return;
                 UIFactory.SetText(UIFactory.GetButtonText(b), label);
                 UIFactory.SetImageColor(b, col);
-                WireButton(b, onClick);
+                WireButton(b, op, onClick);
             }
 
             if (e.ladder == "2v2" && e.incomplete)
             {
-                setBtn(b1, true, "Win T1", new Color(0.2f, 0.45f, 0.2f, 0.9f), () => ConfirmResolveTeam(e, "complete", 1));
-                setBtn(b2, true, "Win T2", new Color(0.2f, 0.45f, 0.2f, 0.9f), () => ConfirmResolveTeam(e, "complete", 2));
-                setBtn(b3, true, "Void", new Color(0.5f, 0.35f, 0.15f, 0.9f), () => ConfirmResolveTeam(e, "void", 0));
+                setBtn(b1, true, "Win T1", new Color(0.2f, 0.45f, 0.2f, 0.9f), AdminOpKey(e.series_id, "complete", 1), () => ConfirmResolveTeam(e, "complete", 1));
+                setBtn(b2, true, "Win T2", new Color(0.2f, 0.45f, 0.2f, 0.9f), AdminOpKey(e.series_id, "complete", 2), () => ConfirmResolveTeam(e, "complete", 2));
+                setBtn(b3, true, "Void", new Color(0.5f, 0.35f, 0.15f, 0.9f), AdminOpKey(e.series_id, "void", 0), () => ConfirmResolveTeam(e, "void", 0));
             }
             else if (e.status == "completed")
             {
-                setBtn(b1, true, "Reverse", new Color(0.55f, 0.2f, 0.5f, 0.9f), () => ConfirmReverseSeries(e));
-                setBtn(b2, false, "", C_BTN, null);
-                setBtn(b3, false, "", C_BTN, null);
+                setBtn(b1, true, "Reverse", new Color(0.55f, 0.2f, 0.5f, 0.9f), AdminOpKey(e.series_id, "reverse", 0), () => ConfirmReverseSeries(e));
+                setBtn(b2, false, "", C_BTN, null, null);
+                setBtn(b3, false, "", C_BTN, null, null);
             }
             else
             {
-                setBtn(b1, false, "", C_BTN, null);
-                setBtn(b2, false, "", C_BTN, null);
-                setBtn(b3, false, "", C_BTN, null);
+                setBtn(b1, false, "", C_BTN, null, null);
+                setBtn(b2, false, "", C_BTN, null, null);
+                setBtn(b3, false, "", C_BTN, null, null);
             }
+        }
+
+        /// <summary>SETTINGS-R5 H1: an admin series button's whole operation -
+        /// the series, the action and the winner it awards. The settings
+        /// drive's witness g22 binds through this same function.</summary>
+        internal static string AdminOpKey(string seriesId, string action, int winner)
+        {
+            return seriesId + "|" + action + "|" + winner;
         }
 
         private static void ConfirmResolveTeam(ApiClient.AdminSeriesEntry e, string action, int winner)
@@ -25253,10 +25275,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         // Replace a Button's onClick listeners - clears via Button.onClick.RemoveAllListeners then re-adds
         // the one-gesture listener. Avoids stacking handlers when we re-fill a pooled row with a new entry.
-        private static void WireButton(GameObject btn, Action onClick)
+        // SETTINGS-R5 H1: `op` names the whole operation the new callback performs;
+        // the button is bound to it before the callback is replaced, so a press
+        // held across a re-wire to another operation is refused at the release.
+        private static void WireButton(GameObject btn, object op, Action onClick)
         {
             try
             {
+                PoolBinding.Bind(btn, op);
                 var btnComp = btn.GetComponent(UIFactory.tButton);
                 if (btnComp == null) return;
                 var onClickProp = UIFactory.tButton.GetProperty("onClick", BindingFlags.Public | BindingFlags.Instance);

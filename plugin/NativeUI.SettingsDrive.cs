@@ -52,7 +52,8 @@ namespace CompetitiveRounds
         /// <summary>The scenarios, in the order "5:drive" runs them.</summary>
         private static readonly string[] SettingsDriveScenarios =
             { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7",
-              "g11", "g12", "g13", "g13b", "g14", "g15", "g16", "g17", "g17b", "g18", "g18b", "g19", "g19b", "g20", "g20b" };
+              "g11", "g12", "g13", "g13b", "g14", "g15", "g16", "g17", "g17b", "g18", "g18b", "g19", "g19b", "g20", "g20b",
+              "g21", "g21b", "g22", "g22b" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
         /// launches ("t7b", then "t7r-&lt;picked&gt;-&lt;previous&gt;-&lt;found&gt;"),
@@ -222,6 +223,10 @@ namespace CompetitiveRounds
                 case "g19b": return DriveG19b();
                 case "g20": return DriveG20();
                 case "g20b": return DriveG20b();
+                case "g21": return DriveG21();
+                case "g21b": return DriveG21b();
+                case "g22": return DriveG22();
+                case "g22b": return DriveG22b();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
             return DriveNothing();
@@ -3927,6 +3932,67 @@ namespace CompetitiveRounds
             yield return DrvReleaseFrame("w41d_g20b", true, hits);
             if (hits[0] == 0) DrvOk("G20b the identity changed while held, repaint in the release frame: no activation");
             else DrvBad("G20b the identity changed while held: " + hits[0] + " activations, want 0");
+        }
+
+        /// <summary>G21 (SETTINGS-R5 H1, Binder Dupes): a factory button bound
+        /// through PlayerCardsUI.DupesKey to print A with its painted duplicate
+        /// B is pressed; while held the collection gains C and the tile is
+        /// repainted (FillTile's order: the ids, then the binding) to A with B
+        /// and C; released at the press point with its Button listener
+        /// invoked. The callback counts its activation and what it would send
+        /// through PlayerCardsUI.DiscardQueueFor (the production queue).
+        /// g21: no activation and nothing sent. g21b: the same repaint keeping
+        /// the painted set (B only - a refetch that changed nothing on this
+        /// tile, or one not yet painted): one activation, exactly B sent.</summary>
+        private static IEnumerator DrvDupesPress(string name, bool gainC, int[] hits, List<string> sent)
+        {
+            var ids = new string[][] { new[] { "w41e_B" } };
+            var go = DrvSyntheticButton(name, () =>
+            {
+                hits[0]++;
+                sent.AddRange(PlayerCardsUI.DiscardQueueFor("w41e_A", ids[0], true));
+            });
+            if (go == null) { hits[0] = -1; yield break; }
+            PoolBinding.Bind(go, PlayerCardsUI.DupesKey("w41e_A", 2, ids[0]));
+            yield return 0.2f;
+            var ch = go.GetComponent<ClickHandler>();
+            Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
+            yield return ClickHandler.DriveGesture(go.transform, p, p, 0.3f, () =>
+            {
+                ids[0] = gainC ? new[] { "w41e_B", "w41e_C" } : new[] { "w41e_B" };
+                PoolBinding.Bind(go, PlayerCardsUI.DupesKey("w41e_A", 1 + ids[0].Length, ids[0]));
+            }, () => DrvUgui(go), uguiFirst: true);
+            yield return 0.2f;
+            UnityEngine.Object.Destroy(go);
+        }
+
+        private static IEnumerator DriveG21()
+        {
+            var hits = new int[1]; var sent = new List<string>();
+            yield return DrvDupesPress("w41e_g21", true, hits, sent);
+            if (hits[0] == 0 && sent.Count == 0) DrvOk("G21 Dupes with C added while held: no activation, nothing sent");
+            else DrvBad("G21 Dupes with C added while held: " + hits[0] + " activations, sent [" + string.Join(",", sent.ToArray()) + "]; want 0 and none");
+        }
+        private static IEnumerator DriveG21b()
+        {
+            var hits = new int[1]; var sent = new List<string>();
+            yield return DrvDupesPress("w41e_g21b", false, hits, sent);
+            if (hits[0] == 1 && sent.Count == 1 && sent[0] == "w41e_B") DrvOk("G21b Dupes with the painted set unchanged: one activation, exactly B sent");
+            else DrvBad("G21b Dupes with the painted set unchanged: " + hits[0] + " activations, sent [" + string.Join(",", sent.ToArray()) + "]; want 1 and [w41e_B]");
+        }
+        /// <summary>G22 (SETTINGS-R5 H1, admin series): Win T1 bound through
+        /// AdminOpKey; while held the series completes and the button is
+        /// re-wired as Reverse (the binding WireButton writes): no activation,
+        /// so no confirmation opens. g22b: unchanged, one activation.</summary>
+        private static IEnumerator DriveG22()
+        {
+            return DrvTargetWitness("g22", "admin Win T1 turned into Reverse while held",
+                AdminOpKey("w41e_s", "complete", 1), AdminOpKey("w41e_s", "reverse", 0), 0);
+        }
+        private static IEnumerator DriveG22b()
+        {
+            return DrvTargetWitness("g22b", "admin Win T1 unchanged",
+                AdminOpKey("w41e_s", "complete", 1), AdminOpKey("w41e_s", "complete", 1), 1);
         }
 
         /// <summary>W6: keyboard only (the pointer parked, no click): arrow to
