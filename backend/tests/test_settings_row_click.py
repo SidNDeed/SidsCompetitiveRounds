@@ -760,13 +760,14 @@ def check(texts):
             or "ClickHandler.DriveSetSkipDisplay(false);" not in norm(span(sdm, r"private static void SettingsDriveFinish\(\)") or ""):
         bad("G21-digest", "the drive does not reset DriveSkipDisplay in a finally and at its end")
     # G21-volatile (SETTINGS-R6, ruling ASK10-R6-A1, condition E3): every
-    # renderer the digest skips, by its marking statement, with what covers
+    # renderer the digest skips (RowDigest.Volatile: the subtree; SETTINGS-R7
+    # H2, RowDigest.VolatileTint: colour and colour tags only), by its marking statement, with what covers
     # the datum it would have shown (VOLATILE_SITES). A marking site not in
     # the table, or a table row with no site, is red.
     got = []
     for name in sorted(masked):
         mc = masked[name][0]
-        for m in re.finditer(r"\bRowDigest\s*\.\s*Volatile\s*\(", mc):
+        for m in re.finditer(r"\bRowDigest\s*\.\s*Volatile(?:Tint)?\s*\(", mc):   # SETTINGS-R7 H2: the colour-only mark too
             e = tree_of(texts).enclosing(name, m.start())
             got.append((name, e[1] if e else None, norm(mc[m.start():mc.find(";", m.start()) + 1])))
     want = sorted((f, meth, stmt) for (f, meth, stmt, _cover) in VOLATILE_SITES)
@@ -798,6 +799,29 @@ VOLATILE_SITES = (
      "witness d8 only (d8b: the same renderer unmarked is refused)"),
     ("NativeUI.SettingsDrive.cs", "DrvPagerRow", "RowDigest.Volatile(DrvGo(cnt));",
      "witness h1pu only, the production pager's count mark in its shape (h1p: the page beside it stays hashed)"),
+    # SETTINGS-R7 H2: cosmetic changes no operation consumes
+    ("NativeUI.cs", "BuildRankedRow", "RowDigest.VolatileTint(qSearchBtn);",
+     "colour only: TickRankedHint's per-frame tint on Search's own Image; Search consumes no colour, its label stays hashed; witnesses h2s (tint: once), h2sx (label: refused)"),
+    ("NativeUI.cs", "RefreshFfaTab", "RowDigest.VolatileTint((row.txtName as Component)?.gameObject);",
+     "colour only: TickPodiumSparkle's colour tags on the FFA podium name; the characters stay hashed and the row's binding carries the entry; witnesses h2p, h2px"),
+    ("NativeUI.cs", "RefreshLeaderboard", "RowDigest.VolatileTint((row.txtName as Component)?.gameObject);",
+     "colour only: TickPodiumSparkle's colour tags on the leaderboard podium name; the characters stay hashed and the row's binding carries the player; witnesses h2p, h2px"),
+    ("NativeUI.cs", "RefreshTeamTab", "RowDigest.VolatileTint((row.txtName as Component)?.gameObject);",
+     "colour only: TickPodiumSparkle's colour tags on the team podium name; the characters stay hashed and the row's binding carries the entry; witnesses h2p, h2px"),
+    ("NativeUI.cs", "CreateMusicTrackRow", "RowDigest.Volatile((t.txtAgg as Component)?.gameObject);",
+     "the public rating aggregate arrives late and no callback reads it; the star's operand (ownPainted) is in the track row's binding (albumSku|trackIdx|menuOnly|own); witness h2m"),
+    ("NativeUI.cs", "CreateTeamLiveRow", "RowDigest.Volatile((r.txt as Component)?.gameObject);",
+     "the live line's names and watching count; Watch reads only r.gameId, carried by the row's binding (LiveRowKey + gameId); witness h2w"),
+    ("PlayerCardsUI.cs", "CreateTile", "RowDigest.Volatile(t.btnDupes);",
+     "the copy count and Dupes' shown state: consumed only by Dupes, whose own binding DupesKey(print, count, ids) carries them (refused by identity, witness h2dd); Discard and View act on the print, the tile's binding (h4d, h2da, h2db)"),
+    ("NativeUI.SettingsDrive.cs", "DrvTileRow", "RowDigest.Volatile(dupes);",
+     "witnesses h4a-h4d, h2da, h2db, h2dd: the tile row in CreateTile's shape"),
+    ("NativeUI.SettingsDrive.cs", "DrvSearchRow", "RowDigest.VolatileTint(search);",
+     "witnesses h2s and h2sx: BuildRankedRow's mark in its shape"),
+    ("NativeUI.SettingsDrive.cs", "DrvMarkedRow", "RowDigest.Volatile(DrvGo(t));",
+     "witnesses h2m and h2w: the aggregate's and the live line's marks in their shape"),
+    ("NativeUI.SettingsDrive.cs", "DrvPodiumRow", "RowDigest.VolatileTint(DrvGo(name));",
+     "witnesses h2p and h2px: the podium names' mark in its shape"),
     ("NativeUI.cs", "BuildLeaderboardTab", "RowDigest.Volatile((txtLBCount as Component)?.gameObject);",
      "SETTINGS-R7 H1: the active-player count beside the pager; Prev/Next consume only lbPagePainted (txtLBPage, hashed)"),
 )
@@ -3153,18 +3177,18 @@ G19_K_CALL = {
     'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4785', 'opens a text input over its arguments', ()),
     'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4823', 'opens a picker over the labels and ids it is given', ()),
     'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5054', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10307', 'a notice of its two arguments', ()),
+    'ShowArtistResult': ('NativeUI.cs:10326', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1006', 'writes its text to the label it is given', ()),
-    'NativeUI.MarkDirty': ('NativeUI.cs:2477', 'sets the repaint flag', ()),
-    'MarkDirty': ('NativeUI.cs:2477', 'sets the repaint flag', ()),
+    'NativeUI.MarkDirty': ('NativeUI.cs:2495', 'sets the repaint flag', ()),
+    'MarkDirty': ('NativeUI.cs:2495', 'sets the repaint flag', ()),
     'ShowView': ('MailUI.cs:1006', "switches the mail popup's own view", ()),
     'ResetComposer': ('MailUI.cs:1244', "clears the mail composer's own fields", ()),
     'SetComposeStatus': ('MailUI.cs:1394', "writes the composer's status line", ()),
     'RemoveId': ('MailUI.cs:1648', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24561', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
-    'BeginOpenHeld': ('PlayerCardsUI.cs:2592', 'opens the held pack whose id it is given', ()),
+    'ConfirmUnban': ('NativeUI.cs:24581', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'BeginOpenHeld': ('PlayerCardsUI.cs:2593', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:586', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:526', 'deletes the message id it is given', ()),
     'ApiClient.ArtistSetName': ('ApiClient.cs:7494', 'posts its arguments', ()),
@@ -3204,16 +3228,16 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:9954: a test of the file name it is given',
-    'DupesShardSet': 'PlayerCardsUI.cs:3164: a key of its arguments',
-    'SelShardSet': 'PlayerCardsUI.cs:3059: a key of its argument',
+    'IsFrameFileName': 'NativeUI.cs:9973: a test of the file name it is given',
+    'DupesShardSet': 'PlayerCardsUI.cs:3165: a key of its arguments',
+    'SelShardSet': 'PlayerCardsUI.cs:3060: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
     'BinderSortRules.NameOf': 'BinderSortRules.cs:183: the name of the sort it is given',
     'San': 'MailUI.cs:1570: sanitises the text it is given',
     'CleanSubject': 'MailUI.cs:1580: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1593: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1352: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18209: translates the metric key it is given',
+    'TrMetric': 'NativeUI.cs:18229: translates the metric key it is given',
     'ApiClient.PcErrorCode': 'ApiClient.cs:6848: parses the response it is given',
     'ApiClient.PcStr': 'ApiClient.cs:6213: parses the response it is given',
     'ApiClient.PcTopLevel': 'ApiClient.cs:6141: parses the response it is given',
@@ -3228,9 +3252,9 @@ G19_K_LOCAL.update({
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:25695: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:3617: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
-    'ShownPack': 'PlayerCardsUI.cs:3027: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
+    'TFencedTournament': 'NativeUI.cs:25715: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:3636: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'ShownPack': 'PlayerCardsUI.cs:3028: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
     ('NativeUI.cs', 'BuildRankedRow', 'ApiClient.CurrentQueueState'):
@@ -5354,9 +5378,15 @@ R6_DIGEST_MUTANTS = (
      lambda t: _sub(t, N, "            ClickHandler.FlushRelease();\n            // Item 13 round 2:",
                     "            ClickHandler.FlushRelease(); ClickHandler.DriveSetSkipDisplay(true);\n            // Item 13 round 2:"),
      ["G20-flush", "G21-digest"]),
+    # SETTINGS-R7 H2: re-aimed from Dupes (now marked by design, its datum in
+    # its own binding) to Discard, whose label shows the armed state
     ("M79-a-datum-renderer-marked-volatile",
-     lambda t: _sub(t, PC, "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));",
-                    "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds)); RowDigest.Volatile(t.btnDupes);"),
+     lambda t: _sub(t, PC, "t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard);",
+                    "t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard); RowDigest.Volatile(t.btnDiscard);"),
+     ["G21-volatile"]),
+    ("M79b-a-datum-renderer-tint-marked",
+     lambda t: _sub(t, PC, "t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard);",
+                    "t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard); RowDigest.VolatileTint(t.btnDiscard);"),
      ["G21-volatile"]),
 )
 

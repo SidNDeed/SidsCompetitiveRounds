@@ -54,7 +54,8 @@ namespace CompetitiveRounds
             { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7",
               "g11", "g12", "g13", "g13b", "g14", "g15", "g16", "g17", "g17b", "g18", "g18b", "g19", "g19b", "g20", "g20b",
               "g21", "g21b", "g22", "g22b",
-              "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "h1s", "h1su", "h1p", "h1pu", "dneg",
+              "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "h1s", "h1su", "h1p", "h1pu",
+              "h2s", "h2sx", "h2da", "h2db", "h2dd", "h2m", "h2w", "h2p", "h2px", "dneg",
               "sf1", "sf2", "sf3", "sf4", "sf5", "sf6", "sf7", "sf8", "sf9", "sf10", "sfx1", "sfx2" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
@@ -267,6 +268,15 @@ namespace CompetitiveRounds
                 case "h1su": return DriveH1su();
                 case "h1p": return DriveH1p();
                 case "h1pu": return DriveH1pu();
+                case "h2s": return DriveH2s();
+                case "h2sx": return DriveH2sx();
+                case "h2da": return DriveH2da();
+                case "h2db": return DriveH2db();
+                case "h2dd": return DriveH2dd();
+                case "h2m": return DriveH2m();
+                case "h2w": return DriveH2w();
+                case "h2p": return DriveH2p();
+                case "h2px": return DriveH2px();
                 case "dneg": return DriveDneg();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
@@ -4630,7 +4640,11 @@ namespace CompetitiveRounds
         }
         // h4a-h4d (SETTINGS-R6 H4): the tile bound to print A; Dupes bound to its set. B -> C at the same
         // count changes only Dupes' binding: single Discard, View face and View text each act once.
-        // h4d: the count changes too (the Dupes label shows it): View is refused by the display.
+        // h4d (SETTINGS-R7 H2, re-derived): the count changes too. The copy count is consumed only by
+        // Dupes (OnDiscardClick(tile, true) acts on DupesKey's ids, its own binding); Discard, View face
+        // and View text act on the print (the tile's binding). CreateTile marks Dupes volatile, so the
+        // count label no longer refuses them: h4d, h2da and h2db each act once, and Dupes itself is
+        // refused by its own changed binding (h2dd, "identity").
         private static DrvRowCase DrvTileRow(Transform row, System.Action hit, int press, bool countChange)
         {
             PoolBinding.Bind(row.gameObject, "w41f_A");
@@ -4639,14 +4653,15 @@ namespace CompetitiveRounds
             var hf = face.AddComponent<ClickHandler>(); var ht = text.AddComponent<ClickHandler>();
             hf.onClick = () => hit(); ht.onClick = () => hit();
             var discard = DrvBtn(row, "Discard", hit);
-            var dupes = DrvBtn(row, "Dupes", () => { });
+            var dupes = DrvBtn(row, "Dupes", press == 3 ? hit : (System.Action)(() => { }));
             var lbl = UIFactory.GetButtonText(dupes);
+            RowDigest.Volatile(dupes);
             UIFactory.SetTextRaw(lbl, "Dupes (1)");
             PoolBinding.Bind(dupes, PlayerCardsUI.DupesKey("w41f_A", 2, new[] { "w41f_B" }));
             if (press == 1) text.SetActive(false); else if (press == 2) face.SetActive(false);
             return new DrvRowCase
             {
-                Press = press == 0 ? discard : press == 1 ? face : text,
+                Press = press == 0 ? discard : press == 1 ? face : press == 2 ? text : dupes,
                 Repaint = () =>
                 {
                     if (countChange)
@@ -4661,7 +4676,10 @@ namespace CompetitiveRounds
         private static IEnumerator DriveH4a() { return DrvDisplayWitness("h4a", "single Discard A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 0, false)); }
         private static IEnumerator DriveH4b() { return DrvDisplayWitness("h4b", "View face A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 1, false)); }
         private static IEnumerator DriveH4c() { return DrvDisplayWitness("h4c", "View text A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 2, false)); }
-        private static IEnumerator DriveH4d() { return DrvDisplayWitness("h4d", "View text A while the copy count shown 1 -> 2", 0, "display", (r, h) => DrvTileRow(r, h, 2, true)); }
+        private static IEnumerator DriveH4d() { return DrvDisplayWitness("h4d", "View text A while the copy count shown 1 -> 2", 1, null, (r, h) => DrvTileRow(r, h, 2, true)); }
+        private static IEnumerator DriveH2da() { return DrvDisplayWitness("h2da", "single Discard A while the copy count shown 1 -> 2", 1, null, (r, h) => DrvTileRow(r, h, 0, true)); }
+        private static IEnumerator DriveH2db() { return DrvDisplayWitness("h2db", "View face A while the copy count shown 1 -> 2", 1, null, (r, h) => DrvTileRow(r, h, 1, true)); }
+        private static IEnumerator DriveH2dd() { return DrvDisplayWitness("h2dd", "Dupes while its count and set change 2/B -> 3/B,C", 0, "identity", (r, h) => DrvTileRow(r, h, 3, true)); }
         // h1s/h1su (SETTINGS-R7 H1): the FFA stepper in the production shape, MkBoundGroup holding -, the
         // value FfaCfgShown reads and +. A repaint of the value during the hold refuses the release; an
         // unchanged repaint (the same value and the same group binding) executes once.
@@ -4700,6 +4718,45 @@ namespace CompetitiveRounds
         }
         private static IEnumerator DriveH1p() { return DrvDisplayWitness("h1p", "leaderboard Next with the page repainted 2 -> 3", 0, "display", (r, h) => DrvPagerRow(r, h, true)); }
         private static IEnumerator DriveH1pu() { return DrvDisplayWitness("h1pu", "leaderboard Next with only the volatile count repainted", 1, null, (r, h) => DrvPagerRow(r, h, false)); }
+        // h2s/h2sx (SETTINGS-R7 H2): Search Ranked marked DigestTint as BuildRankedRow marks it.
+        // TickRankedHint's tint during the hold executes once; its label changed is still refused.
+        private static DrvRowCase DrvSearchRow(Transform row, System.Action hit, bool label)
+        {
+            var search = DrvBtn(row, "Search", hit);
+            RowDigest.VolatileTint(search);
+            var lbl = UIFactory.GetButtonText(search);
+            return new DrvRowCase
+            {
+                Press = search,
+                Repaint = () => { if (label) UIFactory.SetTextRaw(lbl, "Cancel"); else UIFactory.SetImageColor(search, new Color(0.2f, 0.8f, 0.4f, 0.95f)); }
+            };
+        }
+        private static IEnumerator DriveH2s() { return DrvDisplayWitness("h2s", "Search with the ranked hint's tint changing", 1, null, (r, h) => DrvSearchRow(r, h, false)); }
+        private static IEnumerator DriveH2sx() { return DrvDisplayWitness("h2sx", "Search tint-marked with its label changed", 0, "display", (r, h) => DrvSearchRow(r, h, true)); }
+        // h2m, h2w (SETTINGS-R7 H2): a bound row whose late or live text is marked volatile as production
+        // marks it (the music aggregate; the live-game line with its watching count): the control acts once.
+        private static DrvRowCase DrvMarkedRow(Transform row, System.Action hit, string key, string before, string after, string ctl)
+        {
+            PoolBinding.Bind(row.gameObject, key);
+            var t = DrvText(row, "marked", before);
+            RowDigest.Volatile(DrvGo(t));
+            var b = DrvBtn(row, ctl, hit);
+            return new DrvRowCase { Press = b, Repaint = () => UIFactory.SetTextRaw(t, after) };
+        }
+        private static IEnumerator DriveH2m() { return DrvDisplayWitness("h2m", "track star with the public aggregate arriving", 1, null, (r, h) => DrvMarkedRow(r, h, "w41j_alb|3|False|0", "-", "4.2 (12)", "Star")); }
+        private static IEnumerator DriveH2w() { return DrvDisplayWitness("h2w", "1v2 Watch with the watching count 3 -> 4", 1, null, (r, h) => DrvMarkedRow(r, h, "w41j_live|g1", "A vs B, C  3 watching", "A vs B, C  4 watching", "Watch")); }
+        // h2p/h2px (SETTINGS-R7 H2): a podium name marked DigestTint as the boards mark it, written by
+        // PodiumSparkleSpan. The sparkle's next tick (colour tags only) executes once; the title changed is refused.
+        private static DrvRowCase DrvPodiumRow(Transform row, System.Action hit, string after)
+        {
+            PoolBinding.Bind(row.gameObject, "w41j_p1");
+            var name = DrvText(row, "name", "Alpha " + PodiumSparkleSpan("Champ", "#FFD700", 0));
+            RowDigest.VolatileTint(DrvGo(name));
+            var b = DrvBtn(row, "Profile", hit);
+            return new DrvRowCase { Press = b, Repaint = () => UIFactory.SetTextRaw(name, "Alpha " + PodiumSparkleSpan(after, "#FFD700", 1)) };
+        }
+        private static IEnumerator DriveH2p() { return DrvDisplayWitness("h2p", "podium row with the sparkle's next tick", 1, null, (r, h) => DrvPodiumRow(r, h, "Champ")); }
+        private static IEnumerator DriveH2px() { return DrvDisplayWitness("h2px", "podium row with its title changed", 0, "display", (r, h) => DrvPodiumRow(r, h, "Champs")); }
         // d8 (G21-volatile): a counter marked volatile changes: one activation; d8b the same counter unmarked: refused
         private static DrvRowCase DrvCounterRow(Transform row, System.Action hit, bool mark)
         {

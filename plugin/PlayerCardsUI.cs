@@ -999,6 +999,7 @@ namespace CompetitiveRounds
                 t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard);
                 t.btnDupes = UIFactory.CreateButton(name + "_dd", t.actions.transform, "", 11f, C_WHITE, C_DANGER, () => OnDiscardClick(tile, true), sizeDelta: new Vector2(84, 20));
                 t.btnDupesTxt = UIFactory.GetButtonText(t.btnDupes);
+                RowDigest.Volatile(t.btnDupes);   // SETTINGS-R7 H2: the copy count and Dupes' shown state; Dupes' own binding (DupesKey) carries count and ids
                 // Masking, never Truncate, on the two labels: the tile's own
                 // text lines opted out above and the buttons had not (c4/c5).
                 foreach (var o in new[] { t.btnDiscardTxt, t.btnDupesTxt })
