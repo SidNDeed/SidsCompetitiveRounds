@@ -4594,8 +4594,11 @@ def test_same_frame_families_each_have_their_witness():
     """SETTINGS-R6 item 3: G16-lint is clean, and each family names an in-game
     witness that "5:drive" runs (a dispatch arm and an entry of
     SettingsDriveScenarios) and that presses a row of the family's pool and
-    runs the family's refresh while held (DrvSameFrame). A seat with no row
-    of the family fails that witness by name."""
+    runs the family's refresh while held (DrvSameFrame). W41g: a seat with no
+    row of the family builds its own through the family's fixture (a DrvFx
+    whose install is a DrvFx* method of the drive, writing the store the
+    family's response handler writes), and the store is put back in a finally
+    (DrvFxPutBack); a family whose fixture shows no row still fails by name."""
     tree = tree_of(TEXTS)
     hides, problems = same_frame_lint(tree)
     assert problems == []
@@ -4603,11 +4606,22 @@ def test_same_frame_families_each_have_their_witness():
     drv = TEXTS[DRV]
     arms, _acc = drive_registry(mask(drv)[1])
     scen = re.search(r"SettingsDriveScenarios\s*=\s*\{([^}]*)\}", drv).group(1)
+    mdrv = mask(drv)
     for fam, ((_meth, _coll), sf, pool) in sorted(SAME_FRAME_FAMILIES.items()):
         assert sf in arms and '"%s"' % sf in scen, (fam, sf)
         rx = r'IEnumerator Drive%s\(\) \{ return DrvSameFrame\("%s", "[^"]*\(%s\)", \d+, \(\) => DrvRoots\(%s,' \
              % (sf.capitalize(), sf, pool, pool)
         assert re.search(rx, drv), (fam, sf, pool)
+        ab = span_at(mdrv[0], r"private static IEnumerator Drive%s\(\)" % sf.capitalize())
+        body = mdrv[1][ab[0]:ab[1]] if ab else ""
+        fx = re.search(r'new DrvFx \{ via = "[^"]+", clear = "[^"]+", install = (?:\(\) => )?(DrvFx\w+)', body)
+        assert fx, (fam, sf, "no fixture")
+        assert re.search(r"private static System\.Action %s\(" % fx.group(1), drv), (fam, sf, fx.group(1))
+    ab = span_at(mdrv[0], r"private static IEnumerator DrvSameFrame\(")
+    dsf = mdrv[1][ab[0]:ab[1]] if ab else ""
+    assert "finally { DrvFxPutBack(tag, putBack, refresh); }" in dsf
+    assert 'DrvNote(sfn + " fixture: " + shown + " rows via " + fx.via + ", cleared via " + fx.clear);' in dsf
+    assert 'DrvNote(sfn + " real row used");' in dsf
 
 
 

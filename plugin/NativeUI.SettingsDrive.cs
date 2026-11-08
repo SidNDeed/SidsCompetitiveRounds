@@ -4042,61 +4042,271 @@ namespace CompetitiveRounds
         // activations through a saved and restored onClick, press, run the
         // family's production refresh while the press is held, release.
         // Visible at the release -> exactly one activation; hidden -> none.
-        // A seat with no visible row of the family FAILS by name.
+        // SETTINGS-R6 W41g: a seat with no visible row of the family (the
+        // broadcast spectator account, or an hour with no lobby, bet or
+        // tournament) builds its own rows: the family's fixture writes a
+        // synthetic payload of the family's own data class into the store the
+        // family's API response handler writes (as-found entries kept, the
+        // synthetic one appended), and the family's production refresh renders
+        // it through the populate function a response reaches. The fixture
+        // makes no server call. After the witness the store goes back to its
+        // as-found value unless a real response replaced the fixture meanwhile,
+        // and the refresh re-renders it (the family's own empty-store hide). One
+        // line per family says which. A family whose fixture shows no row with a
+        // control still FAILS by name.
         private static IEnumerable<GameObject> DrvRoots<T>(List<T> rows, System.Func<T, GameObject> root)
         {
             if (rows == null) yield break;
             foreach (var r in new List<T>(rows)) if (r != null) yield return root(r);
         }
-        private static IEnumerator DrvSameFrame(string id, string fam, int tab, System.Func<IEnumerable<GameObject>> rows, System.Action refresh)
+        private static IEnumerator DrvSameFrame(string id, string fam, int tab, System.Func<IEnumerable<GameObject>> rows, System.Action refresh, DrvFx fx = null)
         {
-            string tag = id.ToUpperInvariant() + " " + fam;
+            string sfn = id.ToUpperInvariant();
+            string tag = sfn + " " + fam;
             int prevTab = currentTab;
             SwitchTab(tab); dirty = true;
             yield return 1.0f;
             GameObject row = null; ClickHandler ch = null;
-            try
+            System.Action putBack = null; int shown = 0;
+            for (int pass = 0; pass < 2 && ch == null; pass++)
             {
-                foreach (var g in rows())
+                if (pass == 1)
                 {
-                    if (g == null || !g.activeInHierarchy) continue;
-                    foreach (var h in g.GetComponentsInChildren<ClickHandler>(false))
-                        if (h != null && h.onClick != null && h.isActiveAndEnabled) { row = g; ch = h; break; }
-                    if (ch != null) break;
+                    if (fx == null) break;
+                    try { putBack = fx.install(); refresh(); }
+                    catch (Exception e) { DrvNote(tag + " fixture threw " + e.Message); }
+                    dirty = true;
+                    yield return 0.3f;
                 }
+                shown = 0;
+                try
+                {
+                    foreach (var g in rows())
+                    {
+                        if (g == null || !g.activeInHierarchy) continue;
+                        shown++;
+                        if (ch != null) continue;
+                        foreach (var h in g.GetComponentsInChildren<ClickHandler>(false))
+                            if (h != null && h.onClick != null && h.isActiveAndEnabled) { row = g; ch = h; break; }
+                    }
+                }
+                catch (Exception e) { DrvNote(tag + " row scan threw " + e.Message); }
             }
-            catch (Exception e) { DrvNote(tag + " row scan threw " + e.Message); }
-            if (ch == null) { DrvBad(tag + ": no visible row with a control on this seat"); SwitchTab(prevTab); yield break; }
-            int hits = 0;
-            var saved = ch.onClick;
-            ch.onClick = () => hits++;
-            var go = ch.gameObject;
-            Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
-            ClickHandler.LastRefusal = "unset";
+            if (ch == null)
+            {
+                DrvBad(tag + ": no visible row with a control on this seat"
+                    + (fx == null ? "" : putBack != null ? " (the fixture via " + fx.via + " showed " + shown + " row(s), none with a control)" : " (the fixture did not install)"));
+                DrvFxPutBack(tag, putBack, refresh);
+                SwitchTab(prevTab);
+                yield break;
+            }
+            if (putBack != null) DrvNote(sfn + " fixture: " + shown + " rows via " + fx.via + ", cleared via " + fx.clear);
+            else DrvNote(sfn + " real row used");
             try
             {
-                yield return ClickHandler.DriveGesture(row.transform, p, p, 0.3f,
-                    () => { try { refresh(); } catch (Exception e) { DrvNote(tag + " refresh threw " + e.Message); } },
-                    () => DrvUgui(go), uguiFirst: true);
+                int hits = 0;
+                var saved = ch.onClick;
+                ch.onClick = () => hits++;
+                var go = ch.gameObject;
+                Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
+                ClickHandler.LastRefusal = "unset";
+                try
+                {
+                    yield return ClickHandler.DriveGesture(row.transform, p, p, 0.3f,
+                        () => { try { refresh(); } catch (Exception e) { DrvNote(tag + " refresh threw " + e.Message); } },
+                        () => DrvUgui(go), uguiFirst: true);
+                }
+                finally { if (ch != null) ch.onClick = saved; }
+                yield return 0.2f;
+                bool vis = go != null && go.activeInHierarchy;
+                string got = (vis ? "visible" : "hidden") + ", " + hits + " activation(s), refusal " + (ClickHandler.LastRefusal ?? "none");
+                if ((vis && hits == 1) || (!vis && hits == 0)) DrvOk(tag + ": " + got);
+                else DrvBad(tag + ": " + got + "; want visible + 1 or hidden + 0");
             }
-            finally { if (ch != null) ch.onClick = saved; }
-            yield return 0.2f;
-            bool vis = go != null && go.activeInHierarchy;
-            string got = (vis ? "visible" : "hidden") + ", " + hits + " activation(s), refusal " + (ClickHandler.LastRefusal ?? "none");
-            if ((vis && hits == 1) || (!vis && hits == 0)) DrvOk(tag + ": " + got);
-            else DrvBad(tag + ": " + got + "; want visible + 1 or hidden + 0");
+            finally { DrvFxPutBack(tag, putBack, refresh); }
             SwitchTab(prevTab);
         }
-        private static IEnumerator DriveSf1() { return DrvSameFrame("sf1", "FFA betting (ffaBetLobbyRows)", 12, () => DrvRoots(ffaBetLobbyRows, r => r.root), RefreshFfaTab); }
-        private static IEnumerator DriveSf2() { return DrvSameFrame("sf2", "FFA browser (ffaBrowserRows)", 12, () => DrvRoots(ffaBrowserRows, r => r.root), RefreshFfaTab); }
-        private static IEnumerator DriveSf3() { return DrvSameFrame("sf3", "hosted browser (ovtLobbyBrowserRows)", 11, () => DrvRoots(ovtLobbyBrowserRows, r => r.root), RefreshOneVTwoTab); }
-        private static IEnumerator DriveSf4() { return DrvSameFrame("sf4", "live betting (liveBetRowPool)", 1, () => DrvRoots(liveBetRowPool, g => g), RefreshLiveSeries); }
-        private static IEnumerator DriveSf5() { return DrvSameFrame("sf5", "ranked history (rankedRows)", 0, () => DrvRoots(rankedRows, r => r.root), RefreshMyStats); }
-        private static IEnumerator DriveSf6() { return DrvSameFrame("sf6", "casual history (casualRows)", 0, () => DrvRoots(casualRows, r => r.root), RefreshMyStats); }
-        private static IEnumerator DriveSf7() { return DrvSameFrame("sf7", "leaderboard (lbRows)", 1, () => DrvRoots(lbRows, r => r.root), RefreshLeaderboard); }
-        private static IEnumerator DriveSf8() { return DrvSameFrame("sf8", "card statistics (cardRows)", 2, () => DrvRoots(cardRows, r => r.root), RefreshCardStats); }
-        private static IEnumerator DriveSf9() { return DrvSameFrame("sf9", "tournament betting (tTournBetRowPool)", 7, () => DrvRoots(tTournBetRowPool, g => g), RefreshTournamentBets); }
-        private static IEnumerator DriveSf10() { return DrvSameFrame("sf10", "bracket placeholders (tBracketRowPool)", 7, () => DrvRoots(tBracketRowPool, g => g), RefreshTournaments); }
+
+        // SETTINGS-R6 W41g: the same-frame fixtures. Each install writes the
+        // store its family's response handler writes and returns the put-back;
+        // DrvSameFrame runs the family's refresh after both.
+        private sealed class DrvFx
+        {
+            public string via, clear;
+            public System.Func<System.Action> install;
+        }
+        private const string DrvFxSteamA = "76561190000000001", DrvFxSteamB = "76561190000000002";
+        private static void DrvFxPutBack(string tag, System.Action putBack, System.Action refresh)
+        {
+            if (putBack == null) return;
+            try { putBack(); refresh(); }
+            catch (Exception e) { DrvNote(tag + " fixture put-back threw " + e.Message); }
+        }
+        // The stores whose setter is private (CachedActiveSeries,
+        // CachedMatchHistory, CachedPlayerStats, CachedCardStats, CachedLeaderboard) are written
+        // through that setter by reflection, as the handler's own assignment does.
+        private static void DrvApiSet(string name, object v)
+        {
+            var pi = typeof(ApiClient).GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            pi.GetSetMethod(true).Invoke(null, new object[] { v });
+        }
+        private static List<T> DrvPlus<T>(List<T> was, T add)
+        {
+            var l = was != null ? new List<T>(was) : new List<T>();
+            l.Add(add);
+            return l;
+        }
+        private static ApiClient.ActiveSeriesEntry DrvFxSeries(string sid, bool tournament)
+        {
+            return new ApiClient.ActiveSeriesEntry
+            {
+                series_id = sid,
+                p1_steam_id = DrvFxSteamA, p1_name = "Drive A", p1_rating = 1500, p1_odds = 2f,
+                p2_steam_id = DrvFxSteamB, p2_name = "Drive B", p2_rating = 1500, p2_odds = 2f,
+                bets_locked = false, is_tournament = tournament, tournament_kind = null,
+                phase = tournament ? "pre_match" : "live",
+            };
+        }
+        private static System.Action DrvFxFfaBets()
+        {
+            var was = ApiClient.CachedFfaBettable;
+            var fx = DrvPlus(was, new ApiClient.FfaBettableLobby
+            {
+                lobby_id = "drv-sf1", game_number = 1, player_count = 2, bets_open = true,
+                players = new List<ApiClient.FfaBettablePlayer>
+                {
+                    new ApiClient.FfaBettablePlayer { steam_id = DrvFxSteamA, display_name = "Drive A", rating = 1500, odds_multiplier = 2f, bettable = true },
+                    new ApiClient.FfaBettablePlayer { steam_id = DrvFxSteamB, display_name = "Drive B", rating = 1500, odds_multiplier = 2f, bettable = true },
+                },
+            });
+            ApiClient.CachedFfaBettable = fx;
+            return () => { if (ReferenceEquals(ApiClient.CachedFfaBettable, fx)) ApiClient.CachedFfaBettable = was; };
+        }
+        private static System.Action DrvFxFfaLobbies()
+        {
+            var was = ApiClient.CachedFfaLobbies;
+            var fx = DrvPlus(was, new ApiClient.FfaOpenLobbyEntry { lobby_id = "drv-sf2", host_name = "Drive", player_count = 1, max_players = 8 });
+            ApiClient.CachedFfaLobbies = fx;
+            return () => { if (ReferenceEquals(ApiClient.CachedFfaLobbies, fx)) ApiClient.CachedFfaLobbies = was; };
+        }
+        private static System.Action DrvFxOvtLobbies()
+        {
+            var cli = ApiClient.OvtLobby;
+            var was = cli.CachedLobbies;
+            var fx = DrvPlus(was, new ApiClient.HostLobbyOpenEntry { lobby_id = "drv-sf3", host_name = "Drive", player_count = 1, max_players = 3 });
+            cli.CachedLobbies = fx;
+            return () => { if (ReferenceEquals(cli.CachedLobbies, fx)) cli.CachedLobbies = was; };
+        }
+        private static System.Action DrvFxLiveSeries()
+        {
+            var was = ApiClient.CachedActiveSeries;
+            var fx = DrvPlus(was, DrvFxSeries("drv-sf4", false));
+            DrvApiSet("CachedActiveSeries", fx);
+            return () => { if (ReferenceEquals(ApiClient.CachedActiveSeries, fx)) DrvApiSet("CachedActiveSeries", was); };
+        }
+        private static System.Action DrvFxHistory(bool ranked)
+        {
+            var wasH = ApiClient.CachedMatchHistory;
+            var wasS = ApiClient.CachedPlayerStats;
+            bool wasAll = ApiClient.MatchHistoryLoadedAll;
+            string wasSearch = histSearch;
+            int wasR = rankedPage, wasC = casualPage;
+            var e = new ApiClient.MatchHistoryEntry
+            {
+                match_id = ranked ? "drv-sf5" : "drv-sf6",
+                opponent_steam_id = DrvFxSteamA, opponent_name = "Drive A",
+                player_rounds_won = 5, opponent_rounds_won = 3, won = true, is_ranked = ranked,
+                ended_at = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+                series_id = ranked ? "drv-sf5-series" : null, series_score = ranked ? "1-0" : null,
+                session_uuid = "",
+            };
+            var fx = DrvPlus(wasH, e);
+            DrvApiSet("CachedMatchHistory", fx);
+            ApiClient.PlayerStatsData sfx = null;
+            if (wasS == null)
+            {
+                sfx = new ApiClient.PlayerStatsData { steam_id = MatchTracker.LocalSteamId, display_name = "Drive", rating = 1500f };
+                DrvApiSet("CachedPlayerStats", sfx);
+            }
+            ApiClient.MatchHistoryLoadedAll = true; histSearch = ""; rankedPage = 0; casualPage = 0;
+            return () =>
+            {
+                if (ReferenceEquals(ApiClient.CachedMatchHistory, fx)) DrvApiSet("CachedMatchHistory", wasH);
+                if (sfx != null && ReferenceEquals(ApiClient.CachedPlayerStats, sfx)) DrvApiSet("CachedPlayerStats", wasS);
+                ApiClient.MatchHistoryLoadedAll = wasAll; histSearch = wasSearch; rankedPage = wasR; casualPage = wasC;
+            };
+        }
+        private static System.Action DrvFxCardStats()
+        {
+            var was = ApiClient.CachedCardStats;
+            string wasSearch = cardStatsSearch;
+            int filter = cardFilter;
+            bool addedTier = _tierFiltersLoaded.Add(filter);
+            var fx = DrvPlus(was, new ApiClient.CardStatData { card_name = "Drive Card", card_rarity = "Common", times_picked = 1, wins_with_card = 1, win_rate = 1f, times_offered = 1, pass_rate = 0f });
+            DrvApiSet("CachedCardStats", fx);
+            cardStatsSearch = "";
+            return () =>
+            {
+                if (ReferenceEquals(ApiClient.CachedCardStats, fx)) DrvApiSet("CachedCardStats", was);
+                cardStatsSearch = wasSearch;
+                if (addedTier) _tierFiltersLoaded.Remove(filter);
+            };
+        }
+        private static System.Action DrvFxTournamentBets()
+        {
+            var was = ApiClient.CachedActiveSeries;
+            bool popupWas = tournBetsPopupRows != null;
+            var fx = DrvPlus(was, DrvFxSeries("drv-sf9", true));
+            DrvApiSet("CachedActiveSeries", fx);
+            if (!popupWas) ShowTournamentBetsPopup();
+            return () =>
+            {
+                if (!popupWas) HideTournamentBetsPopup();
+                if (ReferenceEquals(ApiClient.CachedActiveSeries, fx)) DrvApiSet("CachedActiveSeries", was);
+            };
+        }
+        private static System.Action DrvFxLeaderboard()
+        {
+            var was = ApiClient.CachedLeaderboard;
+            var rows = new List<ApiClient.LeaderboardEntry>();
+            if (was != null && was.entries != null) rows.AddRange(was.entries);
+            rows.Add(new ApiClient.LeaderboardEntry { rank = rows.Count + 1, steam_id = DrvFxSteamA, display_name = "Drive A", rating = 1500, rd = 100, total_matches = 10, wins = 5, losses = 5, win_rate = 0.5f, level = 1 });
+            var fx = new ApiClient.LeaderboardData { entries = rows.ToArray(), total_players = (was != null ? was.total_players : 0) + 1 };
+            DrvApiSet("CachedLeaderboard", fx);
+            return () => { if (ReferenceEquals(ApiClient.CachedLeaderboard, fx)) DrvApiSet("CachedLeaderboard", was); };
+        }
+        private static System.Action DrvFxTournament()
+        {
+            var was = ApiClient.CachedTournament;
+            var fx = new ApiClient.TournamentSnapshot
+            {
+                tournament_id = "drv-sf10", status = null, kind = "sync",
+                scheduled_start_ts = DateTime.UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+                signups = new ApiClient.TournamentSignupRow[0], matches = new ApiClient.TournamentMatchRow[0],
+            };
+            ApiClient.CachedTournament = fx;
+            return () => { if (ReferenceEquals(ApiClient.CachedTournament, fx)) ApiClient.CachedTournament = was; };
+        }
+        private static IEnumerator DriveSf1() { return DrvSameFrame("sf1", "FFA betting (ffaBetLobbyRows)", 12, () => DrvRoots(ffaBetLobbyRows, r => r.root), RefreshFfaTab,
+            new DrvFx { via = "RenderFfaBettingSection (NativeUI.cs, from RefreshFfaTab) over ApiClient.CachedFfaBettable", clear = "the as-found CachedFfaBettable re-rendered by RenderFfaBettingSection", install = DrvFxFfaBets }); }
+        private static IEnumerator DriveSf2() { return DrvSameFrame("sf2", "FFA browser (ffaBrowserRows)", 12, () => DrvRoots(ffaBrowserRows, r => r.root), RefreshFfaTab,
+            new DrvFx { via = "RenderFfaLobbySection (from RefreshFfaTab) over ApiClient.CachedFfaLobbies", clear = "the as-found CachedFfaLobbies re-rendered by RenderFfaLobbySection", install = DrvFxFfaLobbies }); }
+        private static IEnumerator DriveSf3() { return DrvSameFrame("sf3", "hosted browser (ovtLobbyBrowserRows)", 11, () => DrvRoots(ovtLobbyBrowserRows, r => r.root), RefreshOneVTwoTab,
+            new DrvFx { via = "RenderHostLobbySection (from RefreshOneVTwoTab) over ApiClient.OvtLobby.CachedLobbies", clear = "the as-found OvtLobby.CachedLobbies re-rendered by RenderHostLobbySection", install = DrvFxOvtLobbies }); }
+        private static IEnumerator DriveSf4() { return DrvSameFrame("sf4", "live betting (liveBetRowPool)", 1, () => DrvRoots(liveBetRowPool, g => g), RefreshLiveSeries,
+            new DrvFx { via = "RefreshLiveSeries over ApiClient.CachedActiveSeries", clear = "the as-found CachedActiveSeries re-rendered by RefreshLiveSeries", install = DrvFxLiveSeries }); }
+        private static IEnumerator DriveSf5() { return DrvSameFrame("sf5", "ranked history (rankedRows)", 0, () => DrvRoots(rankedRows, r => r.root), RefreshMyStats,
+            new DrvFx { via = "RefreshHistory (from RefreshMyStats) over ApiClient.CachedMatchHistory", clear = "the as-found CachedMatchHistory re-rendered by RefreshMyStats", install = () => DrvFxHistory(true) }); }
+        private static IEnumerator DriveSf6() { return DrvSameFrame("sf6", "casual history (casualRows)", 0, () => DrvRoots(casualRows, r => r.root), RefreshMyStats,
+            new DrvFx { via = "RefreshHistory (from RefreshMyStats) over ApiClient.CachedMatchHistory", clear = "the as-found CachedMatchHistory re-rendered by RefreshMyStats", install = () => DrvFxHistory(false) }); }
+        private static IEnumerator DriveSf7() { return DrvSameFrame("sf7", "leaderboard (lbRows)", 1, () => DrvRoots(lbRows, r => r.root), RefreshLeaderboard,
+            new DrvFx { via = "RefreshLeaderboard over ApiClient.CachedLeaderboard", clear = "the as-found CachedLeaderboard re-rendered by RefreshLeaderboard", install = DrvFxLeaderboard }); }
+        private static IEnumerator DriveSf8() { return DrvSameFrame("sf8", "card statistics (cardRows)", 2, () => DrvRoots(cardRows, r => r.root), RefreshCardStats,
+            new DrvFx { via = "RefreshCardStats over ApiClient.CachedCardStats", clear = "the as-found CachedCardStats re-rendered by RefreshCardStats", install = DrvFxCardStats }); }
+        private static IEnumerator DriveSf9() { return DrvSameFrame("sf9", "tournament betting (tTournBetRowPool)", 7, () => DrvRoots(tTournBetRowPool, g => g), RefreshTournamentBets,
+            new DrvFx { via = "FillTournamentBetRows (from RefreshTournamentBets, popup by ShowTournamentBetsPopup) over ApiClient.CachedActiveSeries", clear = "HideTournamentBetsPopup and the as-found CachedActiveSeries", install = DrvFxTournamentBets }); }
+        private static IEnumerator DriveSf10() { return DrvSameFrame("sf10", "bracket placeholders (tBracketRowPool)", 7, () => DrvRoots(tBracketRowPool, g => g), RefreshTournaments,
+            new DrvFx { via = "RefreshTournaments over ApiClient.CachedTournament", clear = "the as-found CachedTournament re-rendered by RefreshTournaments", install = DrvFxTournament }); }
 
         /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1), the display witnesses.
         /// Each builds a row in the production root shape (the bound row,
