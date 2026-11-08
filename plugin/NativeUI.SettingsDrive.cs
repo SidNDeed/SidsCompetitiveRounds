@@ -54,7 +54,8 @@ namespace CompetitiveRounds
             { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7",
               "g11", "g12", "g13", "g13b", "g14", "g15", "g16", "g17", "g17b", "g18", "g18b", "g19", "g19b", "g20", "g20b",
               "g21", "g21b", "g22", "g22b",
-              "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "dneg" };
+              "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "dneg",
+              "sf1", "sf2", "sf3", "sf4", "sf5", "sf6", "sf7", "sf8", "sf9", "sf10" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
         /// launches ("t7b", then "t7r-&lt;picked&gt;-&lt;previous&gt;-&lt;found&gt;"),
@@ -246,6 +247,16 @@ namespace CompetitiveRounds
                 case "d8": return DriveD8();
                 case "d8b": return DriveD8b();
                 case "d9": return DriveD9();
+                case "sf1": return DriveSf1();
+                case "sf2": return DriveSf2();
+                case "sf3": return DriveSf3();
+                case "sf4": return DriveSf4();
+                case "sf5": return DriveSf5();
+                case "sf6": return DriveSf6();
+                case "sf7": return DriveSf7();
+                case "sf8": return DriveSf8();
+                case "sf9": return DriveSf9();
+                case "sf10": return DriveSf10();
                 case "h4a": return DriveH4a();
                 case "h4b": return DriveH4b();
                 case "h4c": return DriveH4c();
@@ -4018,6 +4029,70 @@ namespace CompetitiveRounds
             return DrvTargetWitness("g22b", "admin Win T1 unchanged",
                 AdminOpKey("w41e_s", "complete", 1), AdminOpKey("w41e_s", "complete", 1), 1);
         }
+
+        // SETTINGS-R6 item 3 (ruling ASK10-R6-A1): the same-frame witnesses.
+        // The checker no longer reasons about the ten whole-list hide families
+        // (G16-lint enumerates the hides and pins their known shapes only);
+        // each family is witnessed here on a live pool row: show the family's
+        // tab, take its first visible row with a control, count that control's
+        // activations through a saved and restored onClick, press, run the
+        // family's production refresh while the press is held, release.
+        // Visible at the release -> exactly one activation; hidden -> none.
+        // A seat with no visible row of the family FAILS by name.
+        private static IEnumerable<GameObject> DrvRoots<T>(List<T> rows, System.Func<T, GameObject> root)
+        {
+            if (rows == null) yield break;
+            foreach (var r in new List<T>(rows)) if (r != null) yield return root(r);
+        }
+        private static IEnumerator DrvSameFrame(string id, string fam, int tab, System.Func<IEnumerable<GameObject>> rows, System.Action refresh)
+        {
+            string tag = id.ToUpperInvariant() + " " + fam;
+            int prevTab = currentTab;
+            SwitchTab(tab); dirty = true;
+            yield return 1.0f;
+            GameObject row = null; ClickHandler ch = null;
+            try
+            {
+                foreach (var g in rows())
+                {
+                    if (g == null || !g.activeInHierarchy) continue;
+                    foreach (var h in g.GetComponentsInChildren<ClickHandler>(false))
+                        if (h != null && h.onClick != null && h.isActiveAndEnabled) { row = g; ch = h; break; }
+                    if (ch != null) break;
+                }
+            }
+            catch (Exception e) { DrvNote(tag + " row scan threw " + e.Message); }
+            if (ch == null) { DrvBad(tag + ": no visible row with a control on this seat"); SwitchTab(prevTab); yield break; }
+            int hits = 0;
+            var saved = ch.onClick;
+            ch.onClick = () => hits++;
+            var go = ch.gameObject;
+            Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
+            ClickHandler.LastRefusal = "unset";
+            try
+            {
+                yield return ClickHandler.DriveGesture(row.transform, p, p, 0.3f,
+                    () => { try { refresh(); } catch (Exception e) { DrvNote(tag + " refresh threw " + e.Message); } },
+                    () => DrvUgui(go), uguiFirst: true);
+            }
+            finally { if (ch != null) ch.onClick = saved; }
+            yield return 0.2f;
+            bool vis = go != null && go.activeInHierarchy;
+            string got = (vis ? "visible" : "hidden") + ", " + hits + " activation(s), refusal " + (ClickHandler.LastRefusal ?? "none");
+            if ((vis && hits == 1) || (!vis && hits == 0)) DrvOk(tag + ": " + got);
+            else DrvBad(tag + ": " + got + "; want visible + 1 or hidden + 0");
+            SwitchTab(prevTab);
+        }
+        private static IEnumerator DriveSf1() { return DrvSameFrame("sf1", "FFA betting (ffaBetLobbyRows)", 12, () => DrvRoots(ffaBetLobbyRows, r => r.root), RefreshFfaTab); }
+        private static IEnumerator DriveSf2() { return DrvSameFrame("sf2", "FFA browser (ffaBrowserRows)", 12, () => DrvRoots(ffaBrowserRows, r => r.root), RefreshFfaTab); }
+        private static IEnumerator DriveSf3() { return DrvSameFrame("sf3", "hosted browser (ovtLobbyBrowserRows)", 11, () => DrvRoots(ovtLobbyBrowserRows, r => r.root), RefreshOneVTwoTab); }
+        private static IEnumerator DriveSf4() { return DrvSameFrame("sf4", "live betting (liveBetRowPool)", 1, () => DrvRoots(liveBetRowPool, g => g), RefreshLiveSeries); }
+        private static IEnumerator DriveSf5() { return DrvSameFrame("sf5", "ranked history (rankedRows)", 0, () => DrvRoots(rankedRows, r => r.root), RefreshMyStats); }
+        private static IEnumerator DriveSf6() { return DrvSameFrame("sf6", "casual history (casualRows)", 0, () => DrvRoots(casualRows, r => r.root), RefreshMyStats); }
+        private static IEnumerator DriveSf7() { return DrvSameFrame("sf7", "leaderboard (lbRows)", 1, () => DrvRoots(lbRows, r => r.root), RefreshLeaderboard); }
+        private static IEnumerator DriveSf8() { return DrvSameFrame("sf8", "card statistics (cardRows)", 2, () => DrvRoots(cardRows, r => r.root), RefreshCardStats); }
+        private static IEnumerator DriveSf9() { return DrvSameFrame("sf9", "tournament betting (tTournBetRowPool)", 7, () => DrvRoots(tTournBetRowPool, g => g), RefreshTournamentBets); }
+        private static IEnumerator DriveSf10() { return DrvSameFrame("sf10", "bracket placeholders (tBracketRowPool)", 7, () => DrvRoots(tBracketRowPool, g => g), RefreshTournaments); }
 
         /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1), the display witnesses.
         /// Each builds a row in the production root shape (the bound row,

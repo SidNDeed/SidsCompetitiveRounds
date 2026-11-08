@@ -67,8 +67,8 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
   census (its rules are stated at the census code below; it names no plugin
   method, row type or field) resolves every Button listener registration
   (G10-census), every click callback site and every pooled read it makes
-  (G13-census), proves a PoolBinding.Bind on every writer path of each
-  pooled read (G13-bind), and equals an independent token count of the
+  (G13-census), finds a PoolBinding.Bind on every writer path of each
+  pooled read (G13-bind, a lint), and equals an independent token count of the
   callback sites (G13-count); anything the census cannot resolve - an
   alias, a receiver, a write, an overload - is REJECTED, never dropped
   (R4 H2; on this tree 0 rejected, test_census_resolves_everything);
@@ -84,19 +84,17 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
 * G16 (R3 M2) RefreshLiveSeries defers its rebuild while a press is held
   under it (G16-live); the player-card tile's face/text swap carries the
   press (G16-tile, witness g16); every loop that hides a whole row list
-  is re-shown ON THE SAME RECEIVER in the same synchronous body (no yield,
-  async, coroutine start or Invoke between, not inside a lambda), deferred
-  under a held press and then so re-shown, or retired with its block
-  (G16-sameframe, R4 H3); R5 H3: only a re-show that EXECUTES counts
-  (no lambda of either form, no constant-false or exclusive arm, through
-  every callee), and each of the ten families carries its disposition by
-  name (test_same_frame_families_each_have_their_disposition);
-* G18-target, R5 H1: a reusable control executes its bound operation
-  snapshot or refuses - each cache read an operating callee makes is a
-  lookup keyed by a bound value, every other bound value is refused on
-  against the derived result, derived targets are selected by bound
-  values only, and WireButton binds its control to its whole operation
-  before it replaces the callback;
+  is one of the ten listed families, each still found, with its known
+  re-show or deferral text pinned (G16-lint, SETTINGS-R6 item 3: a lint,
+  not a proof; each family is witnessed in game by drive sf1-sf10,
+  test_same_frame_families_each_have_their_witness);
+* G18-lint (SETTINGS-R6 item 3; R5's operation layer is withdrawn) the
+  operation shapes R5's counterexamples named stay pinned where they are
+  (operation_pins): the discard queue is the bound ids, WireButton binds
+  before it rewires, each admin op key carries its confirm's action, the
+  Dupes binding carries the ids, the ladder refuses on both bound values
+  and selects by the bound sku, Set Active takes the painted state, the
+  tier cycle refuses a moved tier;
 * G20-flush (R4 M1) a release is decided before any repaint:
   FlushRelease polls every active pressed handler over a snapshot, Tick
   and RefreshLiveSeries and the tile swaps call it first, and the
@@ -638,6 +636,9 @@ def check(texts):
     # G18-target (R4 H1) each pooled control bound by its complete target
     for code_, msg in target_problems(tree, res):
         bad(code_, msg)
+    # G18-lint (SETTINGS-R6 item 3) the known operation shapes, pinned
+    for msg in operation_pins(tree):
+        bad("G18-lint", msg)
 
     # G7-guardkey (R3 M1) no parameterless ClickGuard claim anywhere
     for name in sorted(masked):
@@ -675,9 +676,14 @@ def check(texts):
             or not stx.startswith("ClickHandler.FlushRelease(); ClickHandler.CarryPress(t.face, t.textBlock, () => { if (t.face != null)") \
             or not stx.endswith("PlaceTopCard(t); });"):
         bad("G16-tile", "a tile face/text swap does not carry the press to the shown handler before its SetActive calls")
-    hides, problems = same_frame_problems(tree)
-    for problem in problems:
-        bad("G16-sameframe", problem)
+    # G13-drive (SETTINGS-R6 item 3) the drive's counting swap puts the row's
+    # callback back in a finally, whatever the gesture did
+    dsf = masked.get("NativeUI.SettingsDrive.cs", ("", ""))[0]
+    if dsf.count("ch.onClick = () => hits++;") != 1 or dsf.count("finally { if (ch != null) ch.onClick = saved; }") != 1:
+        bad("G13-drive", "DrvSameFrame does not restore the row's saved onClick in a finally")
+    # G16-lint (SETTINGS-R6 item 3) the whole-list hides, enumerated and pinned
+    for problem in same_frame_lint(tree)[1]:
+        bad("G16-lint", problem)
 
     # G20-flush (R4 M1) the release frame: FlushRelease polls every active
     # handler holding a press in a frame with a release (a snapshot, the
@@ -1495,6 +1501,18 @@ def _strip_span(code, a, b):
     return a, b
 
 
+# SETTINGS-R6 item 3: the drive's counting swap. DrvSameFrame (NativeUI.
+# SettingsDrive.cs) replaces a live row control's onClick with a counter and
+# puts the saved callback back in a finally (pinned in check(), G13-drive):
+# a drive seam like the drive writers above, not a production registration,
+# so neither the census nor the independent token count enumerates it.
+_DRIVE_COUNTERS = {("NativeUI.SettingsDrive.cs", "DrvSameFrame")}
+
+
+def _drive_counter(n, encl):
+    return encl is not None and (n, encl[1]) in _DRIVE_COUNTERS
+
+
 def callback_sites(tree):
     """[(file, offset, enclosing method, (a, b) span of the callback expression, origin)]."""
     out = []
@@ -1522,7 +1540,7 @@ def callback_sites(tree):
     for n, code in sorted(tree.code.items()):
         for m in re.finditer(r"(?<![\w.])\w+\s*\.\s*onClick\s*=(?![=>])", code):
             encl = tree.enclosing(n, m.start())
-            if encl is not None and encl[1] in names:
+            if encl is not None and encl[1] in names or _drive_counter(n, encl):
                 continue
             a, depth, j = m.end(), 0, m.end()
             while j < len(code):
@@ -1551,7 +1569,7 @@ def site_token_count(tree):
                      if not (m.start() > 0 and (code[m.start() - 1].isalnum() or code[m.start() - 1] == "_")))
         for m in re.finditer(r"(?<![\w.])\w+\s*\.\s*onClick\s*=(?![=>])", code):
             e = tree.enclosing(n, m.start())
-            k += 0 if (e is not None and e[1] in names) else 1
+            k += 0 if (e is not None and e[1] in names) or _drive_counter(n, e) else 1
     return k - sum(len(tree.by_name.get(f, ())) for f in names)
 
 
@@ -1722,7 +1740,7 @@ def _prov(tree, name, locs, depth=0):
     """SETTINGS-R4 H2, the provenance of a captured local: ("elem", F) an
     element of the static collection F (`var x = F[i]`, `foreach (var x in
     F)`, through aliases); ("alias", F) the collection F itself (`var a =
-    F`, `Class.F`); ("none", why) proven to hold neither (a `new`, a literal,
+    F`, `Class.F`); ("none", why) read to hold neither (a `new`, a literal,
     a parameter, a member of another object); ("rej", why) unresolved -
     never a silent drop."""
     if depth > 4:
@@ -2499,475 +2517,7 @@ def target_problems(tree, res):
                 out.append(("G18-target", "%s:%d writes %s from %s, not in the binding (%s) the callback at %s:%d "
                                           "acts on" % (wn, wline, target, ", ".join(miss),
                                                        " + ".join(t for t, _ in itexts)[:80], n, line)))
-        # SETTINGS-R5 H1: the operation the release performs, by data flow
-        bound_cls = set(d[1] for (d, _wn, _w, _wl, _wk, _r, _o) in writers if d[0] == "M")
-        bound_idx = set(d[1] for (d, _wn, _w, _wl, _wk, _r, _o) in writers if d[0] == "F")
-        out.extend(_g18_operation(tree, n, line, body, cap, locs, bound_fields, bound_cls, bound_idx))
-        # R4's derived-target rule stays alongside: a callee that looks a
-        # plugin static up by a bound field and calls the server must refuse
-        # on that bound value
-        out.extend(_g18_derived(tree, n, line, body, cap, locs, bound_fields))
     out.extend(_g18_direct(tree, res))
-    out.extend(_g18_rewire(tree))
-    return out
-
-
-# ---------------------------------------------------------------- SETTINGS-R5 H1, the operation snapshot
-#
-# G18-target, the operation a release performs (replacing R4's "an inequality
-# on any bound parameter" test, which accepted `lineId != ln.line`):
-# every B-row callback is followed into each plugin method it hands a bound
-# value or a bound row object to, and on into that method's callees (two
-# levels). In a method that OPERATES - an ApiClient call, a call of a plugin
-# method that makes one, or an append to a static queue a sender drains -
-# every read of a SERVER-ANSWER CACHE (`ApiClient.Cached*`, or a static
-# property whose getter names one) must be
-#   (i)   the argument of a lookup whose key argument is a bound value;
-#   (ii)  followed, before the operation, by a refusing `if` that compares
-#         EACH other bound parameter with a chain of the DERIVED result (a
-#         local valued from the lookup, transitively); a comparison of two
-#         bound values, or of a key with its own lookup, proves nothing;
-#   (iii) the source of each derived target argument of the operation only
-#         through a selection whose `==` names a bound value and no derived
-#         chain.
-# Anything else, or anything the rule cannot read, is G18-target. G18_TABLE
-# collects one verdict per (callback, method) for the hand-back.
-
-G18_TABLE = []
-_CACHE_RX = re.compile(r"\bApiClient\s*\.\s*(Cached\w+)\b")
-
-
-def _cache_names(tree):
-    """The static names that read a server-answer cache: ApiClient.Cached*
-    and every static property whose getter names one (transitively)."""
-    hit = tree.__dict__.get("_cachenames")
-    if hit is not None:
-        return hit
-    names = set()
-    for _ in range(4):
-        for pn, vs in tree.props.items():
-            for (_f, _c, st, expr) in vs:
-                if st and expr and (_CACHE_RX.search(expr) or
-                                    any(re.search(r"(?<![\w.])%s\b" % re.escape(x), expr) for x in names)):
-                    names.add(pn)
-    tree._cachenames = names
-    return names
-
-
-def _cache_reads(tree, code, a, b):
-    """[(offset, text)] of the cache reads in code[a:b]."""
-    out = [(m.start(), m.group(0)) for m in _CACHE_RX.finditer(code, a, b)]
-    for nm in sorted(_cache_names(tree)):
-        for m in re.finditer(r"(?<![\w.])(?:\w+\s*\.\s*)?%s\b(?!\s*\()" % re.escape(nm), code[a:b]):
-            out.append((a + m.start(), norm(m.group(0))))
-    return sorted(set(out))
-
-
-def _drained_queues(tree):
-    """Static lists a sender drains: read (`F[`) in a method that makes an
-    ApiClient call."""
-    hit = tree.__dict__.get("_queues")
-    if hit is not None:
-        return hit
-    qs = set()
-    for t in tree.methods:
-        body = tree.code[t[0]][t[4]:t[5]]
-        if not re.search(r"\bApiClient\s*\.\s*\w+\s*\(", body):
-            continue
-        for m in re.finditer(r"(?<![\w.])(\w+)\s*\[", body):
-            f = m.group(1)
-            if f in tree.static_fields and _COLL.search(tree.static_fields.get(f) or "") and f not in _locals(tree, t, t[5]):
-                qs.add(f)
-    tree._queues = qs
-    return qs
-
-
-def _operates(tree, name, depth=0):
-    """True when plugin method `name` makes an ApiClient call (or calls one that does, two levels)."""
-    for t in tree.by_name.get(name, ()):
-        body = tree.code[t[0]][t[4]:t[5]]
-        if re.search(r"\bApiClient\s*\.\s*\w+\s*\(", body):
-            return True
-        if depth < 1:
-            for m in re.finditer(r"(?<![\w.])(\w+)\s*\(", body):
-                if m.group(1) not in _KEYWORDS and m.group(1) != name and tree.by_name.get(m.group(1)) \
-                        and _operates(tree, m.group(1), depth + 1):
-                    return True
-    return False
-
-
-def _ops_in(tree, code, a, b, self_name):
-    """[(offset, kind, [argument texts])] of the operations in code[a:b]."""
-    out = []
-    for m in re.finditer(r"\bApiClient\s*\.\s*(\w+)\s*\(", code[a:b]):
-        if m.group(1).startswith("Cached"):
-            continue
-        sp = _arg_spans(code, a + m.end() - 1)
-        out.append((a + m.start(), "ApiClient." + m.group(1), [norm(code[x:y]) for x, y in sp]))
-    for m in re.finditer(r"(?<![\w.])(\w+)\s*\.\s*(Add|AddRange|Insert)\s*\(", code[a:b]):
-        if m.group(1) in _drained_queues(tree):
-            sp = _arg_spans(code, a + m.end() - 1)
-            out.append((a + m.start(), "%s.%s" % (m.group(1), m.group(2)), [norm(code[x:y]) for x, y in sp]))
-    for m in re.finditer(r"(?<![\w.])(\w+)\s*\(", code[a:b]):
-        nm = m.group(1)
-        if nm in _KEYWORDS or nm == self_name or not tree.by_name.get(nm):
-            continue
-        if re.search(r"\.\s*$", code[max(a, a + m.start() - 3):a + m.start()]):
-            continue
-        if _operates(tree, nm):
-            sp = _arg_spans(code, a + m.end() - 1)
-            out.append((a + m.start(), nm, [norm(code[x:y]) for x, y in sp]))
-    return out
-
-
-def _contexts(code, a, b):
-    """[(start, end, [holes])]: the body code[a:b] outside its nested
-    lambdas first, then each nested lambda body (block or expression), each
-    with the lambdas nested in it as holes."""
-    spans = []
-    for m in re.finditer(r"=>", code[a:b]):
-        j = a + m.end()
-        while j < b and code[j].isspace():
-            j += 1
-        if j < b and code[j] == "{":
-            e = _brace_end(code, j)
-        else:
-            e, depth = j, 0
-            while e < b:
-                c = code[e]
-                if c in "([{":
-                    depth += 1
-                elif c in ")]}":
-                    if depth == 0:
-                        break
-                    depth -= 1
-                elif c in ",;" and depth == 0:
-                    break
-                e += 1
-        spans.append((j, min(e, b)))
-    out = []
-    for (s0, s1) in [(a, b)] + spans:
-        holes = [(h0, h1) for (h0, h1) in spans if s0 <= h0 and h1 <= s1 and (h0, h1) != (s0, s1)]
-        holes = [h for h in holes if not any(o != h and o[0] <= h[0] and h[1] <= o[1] for o in holes)]
-        out.append((s0, s1, holes))
-    return out
-
-
-def _guard_of(code, lo, pos):
-    """The condition text of the innermost `if` in code[lo:pos] whose
-    statement holds pos, or None."""
-    best = None
-    for m in re.finditer(r"\bif\s*\(", code[lo:pos]):
-        o = lo + m.end() - 1
-        sp = _arg_spans(code, o)
-        if not sp:
-            continue
-        ce = sp[-1][1]
-        j = ce + 1
-        while j < len(code) and code[j].isspace():
-            j += 1
-        if j < len(code) and code[j] == "{":
-            se = _brace_end(code, j)
-        else:
-            se = code.find(";", j)
-        if ce < pos <= se:
-            best = code[o + 1:ce]
-    return best
-
-
-def _cmp_pairs(cond, op):
-    """[(left, right)] of the top-level `op` comparisons in cond (op is != or ==),
-    plus `!Equals(a, b)` / `!string.Equals(a, b)` for !=."""
-    out = []
-    for part in re.split(r"\|\||&&", cond):
-        part = part.strip().strip("()").strip()
-        m = re.match(r"^(.+?)\s*%s\s*(.+)$" % re.escape(op), part)
-        if m:
-            out.append((norm(m.group(1)).strip("() "), norm(m.group(2)).strip("() ")))
-        if op == "!=":
-            em = re.match(r"^!\s*(?:string\s*\.\s*)?Equals\s*\((.+),(.+)\)$", part)
-            if em:
-                out.append((norm(em.group(1)), norm(em.group(2))))
-    return out
-
-
-def _root(expr):
-    m = re.match(r"^\s*(?:this\s*\.\s*)?([A-Za-z_]\w*)", expr or "")
-    return m.group(1) if m else None
-
-
-def _g18_operation(tree, n, line, body, cap, locs, bound_fields, bound_cls, bound_idx):
-    out = []
-    capn = set(cap)
-    bobjs = set(v for v in capn if _class_of(tree, v, locs) in bound_cls) | \
-        set(v for v in capn if _idx_source(tree, v, locs) in bound_idx)
-
-    def is_bound(expr, bvals, bo):
-        e = norm(expr)
-        if e in bvals:
-            return True
-        m = re.match(r"^(\w+)\s*\.\s*(\w+)$", e)
-        if m and m.group(1) in bo and m.group(2) in bound_fields:
-            return True
-        m = re.match(r"^(\w+)\s*\[[^\[\]]*\](?:\s*\.\s*(\w+))?$", e)
-        if m and m.group(1) in bound_idx and (m.group(2) is None or m.group(2) in bound_fields):
-            return True
-        return False
-
-    seen = set()
-
-    def visit(fname, a, b, bvals, bo, depth, where, self_name, encl):
-        code = tree.code[fname]
-        key = (fname, a, tuple(sorted(bvals)), tuple(sorted(bo)))
-        if key in seen:
-            return
-        seen.add(key)
-        mlocs = _locals(tree, encl, b) if encl is not None else locs
-        # each execution context judged on its own: the method (or callback)
-        # body outside nested lambdas, and each nested lambda body, which runs
-        # later (a fetch answer, a picker or confirm choice) - its reads and
-        # its operations are its own
-        ctxs = _contexts(code, a, b)
-        for ci, (ca, cb_, holes) in enumerate(ctxs):
-            inside = lambda o, holes=holes, ca=ca, cb_=cb_: ca <= o < cb_ and not any(h0 <= o < h1 for h0, h1 in holes)
-            ops = [x for x in _ops_in(tree, code, a, b, self_name) if inside(x[0])]
-            reads = [x for x in _cache_reads(tree, code, a, b) if inside(x[0])]
-            if ops:
-                verdict = _g18_judge(tree, code, a, b, ops, reads, bvals, bo, mlocs, encl, is_bound)
-                tag = (self_name or "(callback)") + ("" if ci == 0 else " lambda@%d" % _line(code, ca))
-                G18_TABLE.append((where, tag, verdict[0]))
-                for msg in verdict[1]:
-                    out.append(("G18-target", "%s: %s %s" % (where, tag, msg)))
-        if depth >= 2:
-            return
-        for m in re.finditer(r"(?<![\w.])(\w+)\s*\(", code[a:b]):
-            nm = m.group(1)
-            if nm in _KEYWORDS or nm == self_name or not tree.by_name.get(nm):
-                continue
-            sp = _arg_spans(code, a + m.end() - 1)
-            argv = [norm(code[x:y]) for x, y in sp]
-            fed = [(k, av) for k, av in enumerate(argv) if is_bound(av, bvals, bo) or av in bo]
-            if not fed:
-                continue
-            for t in tree.by_name[nm]:
-                ps = _params(t[3])
-                if len(ps) < len([x for x in argv if x]):
-                    continue
-                nb, no = set(), set()
-                for k, av in fed:
-                    if k < len(ps):
-                        (no if av in bo else nb).add(ps[k][1])
-                visit(t[0], t[4], t[5], nb, no, depth + 1, where, t[1], t)
-
-    # the callback body itself, then its callees
-    code = tree.code[n]
-    bpos = code.find(body)
-    if bpos >= 0:
-        visit(n, bpos, bpos + len(body), set(), bobjs, 0, "%s:%d" % (n, line), None, getattr(locs, "encl", None))
-    return out
-
-
-def _g18_judge(tree, code, a, b, ops, reads, bvals, bo, mlocs, encl, is_bound):
-    """(verdict, [problems]) for one operating method."""
-    probs = []
-    if not reads:
-        return ("operates on bound values only (no cache read)", probs)
-    first_op = min(o for o, _, _ in ops)
-    keys, lookups = set(), []
-    for (ro, rt) in reads:
-        # (i) the cache read is an argument of a call whose key argument is bound
-        hit = None
-        for cm in re.finditer(r"(?<![\w.])(\w+)\s*\(", code[max(a, ro - 200):ro]):
-            o = max(a, ro - 200) + cm.end() - 1
-            sp = _arg_spans(code, o)
-            if sp and sp[0][0] <= ro < sp[-1][1]:
-                args = [norm(code[x:y]) for x, y in sp]
-                kb = [x for x in args if is_bound(x, bvals, bo)]
-                if kb and cm.group(1) not in _KEYWORDS:
-                    hit = (cm.group(1), kb, o)
-        if hit is None:
-            probs.append("reads the cache %s at line %d other than through a lookup keyed by a bound value (i)"
-                         % (rt, _line(code, ro)))
-            continue
-        keys |= set(hit[1])
-        lookups.append(hit)
-    if probs:
-        return ("REFUSED (i)", probs)
-    # the derived locals: valued from a lookup, transitively
-    decl_names = set(nm for _, nm, _, _ in _decls(tree, encl)) if encl is not None else set()
-    derived = set()
-    for _ in range(4):
-        for nm in sorted(decl_names):
-            vals = _assigned(tree, encl, nm, mlocs) or []
-            for v in vals:
-                if any(norm(v).find(lk[0] + "(") >= 0 for lk in lookups) or \
-                        any(re.search(r"(?<![\w.])%s\b" % re.escape(d), v) for d in derived) or _CACHE_RX.search(v):
-                    derived.add(nm)
-        # an out argument of a call fed a derived value is derived too
-        for m in re.finditer(r"(?<![\w.])(\w+)\s*\(([^;]*)\)", code[a:b]):
-            if any(re.search(r"(?<![\w.])%s\b" % re.escape(d), m.group(2)) for d in derived):
-                for om in re.finditer(r"\bout\s+(\w+)", m.group(2)):
-                    derived.add(om.group(1))
-    # (ii) each bound parameter that is not a lookup key is compared with a derived chain in a refusal
-    nonkey = sorted(x for x in bvals if x not in keys)
-    refusals = []
-    for m in re.finditer(r"\bif\s*\(", code[a:first_op]):
-        sp = _arg_spans(code, a + m.end() - 1)
-        if not sp:
-            continue
-        cond = code[sp[0][0]:sp[-1][1]]
-        tail = code[sp[-1][1] + 1:sp[-1][1] + 400]
-        stmt = re.match(r"\s*(\{[^{}]*\}|[^;]*;)", tail)
-        if stmt and re.search(r"\breturn\b", stmt.group(1)):
-            refusals.extend(_cmp_pairs(cond, "!="))
-    for q in nonkey:
-        ok = any((l == q and _root(r) in derived) or (r == q and _root(l) in derived) for l, r in refusals)
-        if not ok:
-            probs.append("never refuses on the bound %s against the derived result before it operates (ii)" % q)
-    # (iii) each derived target argument is selected by equality with a bound value only
-    for (oo, kind, args) in ops:
-        for av in args:
-            if "=>" in av:
-                continue
-            r = _root(av)
-            if r is None or r not in derived:
-                continue
-            vals = _assigned(tree, encl, r, mlocs) or []
-            decl = [p for p, nm, _, _ in _decls(tree, encl) if nm == r]
-            sites = [mm.start() for mm in re.finditer(r"(?<![\w.])%s\s*=(?![=>])" % re.escape(r), code[a:oo])]
-            good = bool(sites)
-            for s in sites:
-                cond = _guard_of(code, a, a + s)
-                eqs = _cmp_pairs(cond or "", "==")
-                fine = [p for p in eqs if is_bound(p[0], bvals, bo) or is_bound(p[1], bvals, bo)]
-                bad = [p for p in eqs if not (is_bound(p[0], bvals, bo) or is_bound(p[1], bvals, bo))
-                       and (_root(p[0]) in derived or _root(p[1]) in derived)
-                       and not re.match(r"^null$", p[1]) and not re.match(r"^null$", p[0])]
-                init_only = norm(code[a + s:a + s + 80]).startswith(r + " = null")
-                if init_only:
-                    continue
-                if not fine or bad:
-                    good = False
-            if not good:
-                probs.append("sends %s (%s), a target derived without a selection by a bound value (iii)" % (av, kind))
-    return ("REFUSED" if probs else "lookup by %s; refuses on %s; targets selected by bound values"
-            % (", ".join(sorted(keys)), ", ".join(nonkey) or "(no other bound value)"), probs)
-
-
-def _g18_rewire(tree):
-    """SETTINGS-R5 H1, re-registration: WireButton binds its control to its
-    `op` parameter before it replaces the callback, and every WireButton call
-    passes an `op` holding every chain and literal its callback captures
-    (resolved through a wrapper's parameters, three levels)."""
-    out = []
-    ts = tree.by_name.get("WireButton", ())
-    for t in ts:
-        code = tree.code[t[0]]
-        ps = [p for _, p in _params(t[3])]
-        body = code[t[4]:t[5]]
-        bm = re.search(r"\bPoolBinding\s*\.\s*Bind\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*;", body)
-        am = re.search(r"\.\s*onClick\s*=(?![=>])", body)
-        if len(ps) < 3 or not bm or (bm.group(1), bm.group(2)) != (ps[0], ps[1]) or not am or bm.start() > am.start():
-            out.append(("G18-target", "%s:%d WireButton does not bind its control to its op before it replaces the "
-                                      "callback" % (t[0], _line(code, t[4]))))
-    for (cn, cencl, cp, _) in tree.callers("WireButton"):
-        if cencl is None:
-            continue
-        ccode = tree.code[cn]
-        sp = _arg_spans(ccode, ccode.find("(", cp))
-        if len(sp) != 3:
-            out.append(("G18-target", "%s:%d a WireButton call without its op" % (cn, _line(ccode, cp))))
-            continue
-        out.extend(_rewire_pair(tree, cn, cencl, sp[1], sp[2], 0))
-    return out
-
-
-def _rewire_pair(tree, n, encl, ops, cbs, depth):
-    code, lits = tree.code[n], tree.lits[n]
-    op, cb = norm(code[ops[0]:ops[1]]), norm(code[cbs[0]:cbs[1]])
-    pnames = [p for _, p in _params(encl[3])]
-    if op in pnames and cb in pnames:
-        if depth >= 3:
-            return [("G18-target", "%s:%d a WireButton op passed on past three levels" % (n, _line(code, ops[0])))]
-        out = []
-        ko, kc = pnames.index(op), pnames.index(cb)
-        for (cn, cencl, cp, _) in tree.callers(encl[1]):
-            if cencl is None:
-                continue
-            cc = tree.code[cn]
-            sp = _arg_spans(cc, cc.find("(", cp))
-            if max(ko, kc) >= len(sp):
-                continue
-            if norm(cc[sp[kc][0]:sp[kc][1]]) == "null":
-                continue                          # a hidden button: no callback wired
-            out.extend(_rewire_pair(tree, cn, cencl, sp[ko], sp[kc], depth + 1))
-        return out
-    lm = _LAMBDA.match(cb)
-    if not lm:
-        return [("G18-target", "%s:%d a WireButton callback the rule cannot read: %s" % (n, _line(code, cbs[0]), cb[:60]))]
-    wl = _locals(tree, encl, cbs[0])
-    cch = _g18_chains(tree, cb[lm.end():], wl)
-    och = _g18_expand(tree, _g18_chains(tree, op, wl), wl)
-    miss = sorted(c for c in cch if not (c in och or any(x.startswith(c + ".") for x in och)))
-    tok = lambda s: set(re.findall(r'"[^"]*"|(?<![\w.])\d+(?![\w.])', s))
-    lc, lo = tok(lits[cbs[0]:cbs[1]]), tok(lits[ops[0]:ops[1]])
-    miss += sorted(x for x in lc - lo)
-    if miss:
-        return [("G18-target", "%s:%d a WireButton op (%s) without %s, which its callback acts on"
-                 % (n, _line(code, ops[0]), op[:60], ", ".join(miss)))]
-    return []
-
-
-def _g18_derived(tree, n, line, body, cap, locs, bound_fields):
-    out = []
-    for m in re.finditer(r"(?<![\w.])(\w+)\s*\(", body):
-        name = m.group(1)
-        if name in _KEYWORDS or not tree.by_name.get(name):
-            continue
-        spans = _arg_spans(body, m.end() - 1)
-        argv = [norm(body[x:y]) for x, y in spans]
-        fed = [k for k, av in enumerate(argv)
-               if re.match(r"^(\w+)\s*\.\s*(\w+)$", av) and re.match(r"^(\w+)\s*\.\s*(\w+)$", av).group(1) in cap
-               and re.match(r"^(\w+)\s*\.\s*(\w+)$", av).group(2) in bound_fields]
-        if not fed:
-            continue
-        for t in tree.by_name[name]:
-            ps = _params(t[3])
-            if len(ps) < len([a for a in argv if a]):
-                continue
-            names = [ps[k][1] for k in fed if k < len(ps)]
-            cbody = tree.code[t[0]][t[4]:t[5]]
-            clocs = _locals(tree, t, t[5])
-            look = None
-            for lm in re.finditer(r"(?<![\w.])(\w+)\s*\(|(?<![\w.])((?:\w+\s*\.\s*)?\w+)\s*\[", cbody):
-                if lm.group(1):
-                    sp = _arg_spans(cbody, lm.end() - 1)
-                    args = [norm(cbody[x:y]) for x, y in sp]
-                else:
-                    args = [norm(lm.group(2))]
-                    j = cbody.find("]", lm.end())
-                    args.append(norm(cbody[lm.end():j]) if j > 0 else "")
-                uses_p = any(re.search(r"(?<![\w.])%s\b" % re.escape(q), a) for a in args for q in names)
-                stat = [a for a in args if _static_name(tree, a, clocs)]
-                if uses_p and stat:
-                    look = (stat[0], _line(tree.code[t[0]], t[4] + lm.start()),
-                            [q for q in names if any(re.search(r"(?<![\w.])%s\b" % re.escape(q), a_) for a_ in args)])
-                    break
-            # an operation: a server call (ApiClient.*) the method makes after
-            # deriving; a lookup that only paints (a dropdown toggle) acts on
-            # the bound key itself. SETTINGS-R5 H1: EACH bound value is refused
-            # on by its own comparison, unless it is the lookup's key or is
-            # sent to the server as it is (then it is the snapshot itself)
-            if look and re.search(r"\bApiClient\s*\.\s*\w+\s*\(", cbody):
-                sent = set()
-                for am in re.finditer(r"\bApiClient\s*\.\s*\w+\s*\(", cbody):
-                    sent |= set(norm(cbody[x:y]) for x, y in _arg_spans(cbody, am.end() - 1))
-                for q in names:
-                    if q in look[2] or q in sent or _g18_refuses(cbody, [q]):
-                        continue
-                    out.append(("G18-target", "%s:%d hands %s to %s, which derives its target from %s at %s:%d "
-                                              "and never refuses on the bound %s" % (n, line, ", ".join(names), name,
-                                                                                   look[0], t[0], look[1], q)))
     return out
 
 
@@ -3175,318 +2725,132 @@ _HIDE_ALL = (
     re.compile(r"for\s*\(\s*int\s+(\w+)\s*=\s*0\s*;\s*\1\s*<\s*(\w+)\s*\.\s*(?:Count|Length)\s*;[^)]*\)\s*\{?\s*"
                r"\2\s*\[\s*\1\s*\](?:\s*\.\s*\w+)*\s*\.\s*SetActive\s*\(\s*false\s*\)"),
 )
-_SHOW = re.compile(r"\.\s*SetActive\s*\(\s*(?!false\b)[^)\s]")
 
 
-def _reshow_rx(recv, chain):
-    """A non-false SetActive on `recv` + `chain` (recv a regex)."""
-    return re.compile(r"%s%s\s*\.\s*SetActive\s*\(\s*(?!false\b)[^)\s]" % (recv, re.escape(chain).replace(r"\.", r"\s*\.\s*")))
+# ---------------------------------------------------------------- G16-lint / G18-lint (SETTINGS-R6 item 3)
+#
+# Ruling ASK10-R6-A1 withdraws the checker's proof claims: R4/R5's same-frame
+# proof (a re-show must execute, through every callee) and R5's operation
+# layer are deleted. What stays is a lint of KNOWN SHAPES, which a change can
+# step around: the guarantee is the runtime display digest (G21-digest) and
+# the in-game witnesses (sf1-sf10 for the hides, g21/g22/d0-d9 for the
+# operations). Each lint flags exactly the shapes listed below and nothing
+# else; the census's pooled/fresh letters (B/N/M/C) are information, it
+# enumerates the callbacks and no longer certifies them.
+#
+# G16-lint: every whole-list hide (the two _HIDE_ALL forms) is one of the ten
+# families of SAME_FRAME_FAMILIES, each family's hide is still found, and
+# each family's known re-show or deferral text holds its count (in its method,
+# or file-wide in NativeUI.cs where the method is None).
+SAME_FRAME_PINS = {
+    "ranked history": [("RefreshHistory", "FillRow(rankedRows[ri]", 2),
+                       (None, "oppBuildBody);row.root.SetActive(true);}", 1)],
+    "casual history": [("RefreshHistory", "FillRow(casualRows[ri]", 1)],
+    "leaderboard": [("RefreshLeaderboard", "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount", 1)],
+    "card statistics": [(None, " + \"|\" + row.tier);\n                row.root.SetActive(true);}}", 1)],
+    "live betting": [("RefreshLiveSeries", "ClickHandler.PressHeldUnder(", 1),
+                     (None, "                UnityEngine.Object.Destroy(child);\n            }\n            row.SetActive(true);\n", 1)],
+    "tournament betting": [("RefreshTournamentBets", "Input.GetMouseButtonUp(0)", 1),
+                           (None, "                UnityEngine.Object.Destroy(row.transform.GetChild(i).gameObject);\n"
+                                  "            row.SetActive(true);\n", 1)],
+    "FFA betting": [(None, "ffaBetLobbyRows[i].root.SetActive(false);\n                return;\n", 1),
+                    (None, "                SetFfaBetLobbyHeight(ui,playerRows);\n                ui.root.SetActive(true);\n", 1)],
+    "FFA browser": [(None, "                    row.root.SetActive(true);\n                }\n"
+                           "                UIFactory.SetText(txtFfaLobbyBody,n==0", 1)],
+    "hosted browser": [(None, "                    row.root.SetActive(true);\n                }\n"
+                              "                UIFactory.SetTextRaw(bodyTxt,n==0", 1)],
+    "bracket placeholders": [("RefreshTournaments", "tBracketRowPool[brkIdx].SetActive(true);", 3),
+                             (None, "row.SetActive(true);\n                        _tBracketRowPurposes.Add(", 1)],
+}
+# a family method that yields, starts a coroutine or Invokes splits its hide
+# from its re-show across frames: refused (M33, M34)
+_SF_DEFER = re.compile(r"\byield\b|\bStartCoroutine\b|(?<![\w.])Invoke(?:Repeating)?\s*\(")
 
 
-def _stmt_end(code, j):
-    """End (exclusive) of the statement starting at j: a brace block, or up
-    to its `;` (a nested braceless if/for/while/else counted through)."""
-    while j < len(code) and code[j].isspace():
-        j += 1
-    if j < len(code) and code[j] == "{":
-        return _brace_end(code, j) + 1
-    m = re.compile(r"(?:if|for|foreach|while|using|lock)\s*\(").match(code, j)
-    if m:
-        sp = _arg_spans(code, m.end() - 1)
-        e = _stmt_end(code, sp[-1][1] + 1) if sp else j + 1
-        if code.startswith("if", j):
-            k = e
-            while k < len(code) and code[k].isspace():
-                k += 1
-            if re.compile(r"else\b").match(code, k):
-                e = _stmt_end(code, k + 4)
-        return e
-    if re.compile(r"else\b").match(code, j):
-        return _stmt_end(code, j + 4)
-    depth = 0
-    while j < len(code):
-        c = code[j]
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            if depth == 0:
-                return j
-            depth -= 1
-        elif c == ";" and depth == 0:
-            return j + 1
-        j += 1
-    return j
+def _nui_bodies(tree, meth, f="NativeUI.cs"):
+    """The literal views (comments blanked, strings kept) of meth's bodies in f."""
+    return [tree.lits[f][t[4]:t[5]] for t in tree.by_name.get(meth, ()) if t[0] == f]
 
 
-def _if_chains(code, a, b):
-    """[[(arm start, arm end), ...]] for every if/else-if/else chain in
-    code[a:b]: its arms in order (the then-statement of each if, then the
-    final else)."""
-    out = []
-    for m in re.finditer(r"(?<![\w.])if\s*\(", code[a:b]):
-        p = a + m.start()
-        if re.search(r"\belse\s*$", code[max(a, p - 12):p]):
-            continue                              # an arm of an earlier chain
-        arms, j = [], p
-        while True:
-            sp = _arg_spans(code, j + code[j:].index("(")) if "(" in code[j:j + 8] else None
-            if not sp:
-                break
-            s0 = sp[-1][1] + 1
-            e = _stmt_end(code, s0)
-            arms.append((s0, e))
-            k = e
-            while k < b and code[k].isspace():
-                k += 1
-            if not re.compile(r"else\b").match(code, k):
-                break
-            k += 4
-            while k < b and code[k].isspace():
-                k += 1
-            if re.compile(r"if\s*\(").match(code, k):
-                j = k
-                continue
-            arms.append((k, _stmt_end(code, k)))
-            break
-        if arms:
-            out.append(arms)
-    return out
-
-
-def _lambda_spans(code, a, b):
-    """(start, end) of every lambda or anonymous-delegate body in code[a:b]
-    (block or expression form)."""
-    out = [(s0, s1) for (s0, s1, _h) in _contexts(code, a, b)[1:]]
-    for m in re.finditer(r"(?<![\w.])delegate\s*(?:\([^()]*\))?\s*\{", code[a:b]):
-        o = a + m.end() - 1
-        out.append((o, _brace_end(code, o) + 1))
-    return out
-
-
-def _executes(tree, n, w, hide, o):
-    """SETTINGS-R5 H3: (runs, conditional) for the statement at o in method
-    w of file n, relative to the hide at `hide` (None inside a callee):
-    runs is False when o is inside a lambda or anonymous delegate the hide
-    is not in, under a constant-false condition, in an arm exclusive with
-    the hide's (another arm of the same if/else chain), or past an
-    unconditional exit of the hide's block; conditional is True when an
-    if/loop/switch holds o but not the hide (the re-show may be skipped)."""
-    code = tree.code[n]
-    a, b = w[4], w[5]
-    for (s0, s1) in _lambda_spans(code, a, b):
-        if s0 <= o < s1 and not (hide is not None and s0 <= hide < s1):
-            return (False, False)
-    for m in re.finditer(r"(?<![\w.])(?:if|while)\s*\(\s*(?:false|!\s*true)\s*\)", code[a:b]):
-        s0 = a + m.end()
-        if s0 <= o < _stmt_end(code, s0):
-            return (False, False)
-    cond = False
-    for arms in _if_chains(code, a, b):
-        ia = [k for k, (s0, s1) in enumerate(arms) if s0 <= o < s1]
-        ih = [k for k, (s0, s1) in enumerate(arms) if hide is not None and s0 <= hide < s1]
-        if ia and ih and ia[0] != ih[0]:
-            return (False, False)
-        if ia and not ih:
-            cond = True
-    for m in re.finditer(r"(?<![\w.])(?:for|foreach|while|switch)\s*\(", code[a:b]):
-        sp = _arg_spans(code, a + m.end() - 1)
-        if not sp:
-            continue
-        s0, s1 = sp[0][0], _stmt_end(code, sp[-1][1] + 1)
-        if s0 <= o < s1 and not (hide is not None and s0 <= hide < s1):
-            cond = True
-    if hide is not None:
-        bo, bc = _g18_block(code, w, hide)
-        if o >= bc:
-            j, depth = hide, 0
-            while j < bc:
-                c = code[j]
-                if c == "{":
-                    depth += 1
-                elif c == "}":
-                    depth -= 1
-                elif depth == 0:
-                    em = re.compile(r"(?<![\w.])(?:return|break|continue|throw)\b").match(code, j)
-                    if em and (j == 0 or not (code[j - 1].isalnum() or code[j - 1] == "_")):
-                        k = j - 1
-                        while k > bo and code[k].isspace():
-                            k -= 1
-                        prev = code[k]
-                        if prev in ";{}" and not re.search(r"\belse\s*$", code[max(bo, k - 6):k + 1]):
-                            return (False, False)
-                j += 1
-    return (True, cond)
-
-
-def _reshows_in(tree, n, lo, hi, coll, chain, depth, seen, hide=None):
-    """[(offset, how, conditional)]: the re-shows of an element of list
-    `coll` (with the member chain `chain`) in code[lo:hi] of file n that
-    EXECUTE (SETTINGS-R5 H3, _executes): on `coll[e]`, on a local
-    initialized from `coll[e]`, on a foreach variable over coll, through a
-    synchronous plugin callee handed `coll[e]` (or such a local) whose own
-    re-show executes, and inside a callee that re-shows an element of coll
-    itself (a GetOrCreate); the call site must execute too; callees to
-    depth 2."""
-    code = tree.code[n]
-    out = []
-    w = tree.enclosing(n, lo)
-    if w is None:
-        return out
-
-    def ex(o):
-        return _executes(tree, n, w, hide, o)
-    for m in _reshow_rx(r"(?<![\w.])%s\s*\[[^\[\]]*\]" % re.escape(coll), chain).finditer(code, lo, hi):
-        r_, c_ = ex(m.start())
-        if r_:
-            out.append((m.start(), "%s[..]%s" % (coll, chain), c_))
-    aliases = set()
-    if w is not None:
-        for pos, nm, typ, init in _decls(tree, w):
-            if init and (re.match(r"^%s\s*\[" % re.escape(coll), init) or init.strip() == "foreach:" + coll):
-                aliases.add(nm)
-    for a in sorted(aliases):
-        for m in _reshow_rx(r"(?<![\w.])%s" % re.escape(a), chain).finditer(code, lo, hi):
-            r_, c_ = ex(m.start())
-            if r_:
-                out.append((m.start(), "%s (an element of %s)%s" % (a, coll, chain), c_))
-    if depth >= 2:
-        return out
-    for cm in re.finditer(r"(?<![\w.])(\w+)\s*\(", code[lo:hi]):
-        name = cm.group(1)
-        if name in _KEYWORDS or not tree.by_name.get(name):
-            continue
-        site_runs, site_cond = ex(lo + cm.start())
-        if not site_runs:
-            continue                              # a call that never runs on the hide's path
-        pos = lo + cm.end() - 1
-        spans = _arg_spans(code, pos)
-        for t in tree.by_name[name]:
-            key = (t[0], t[6], coll, chain)
-            if key in seen or (w is not None and t[0] == w[0] and t[6] == w[6]):
-                continue
-            seen.add(key)
-            ps = _params(t[3])
-            for k, (x, y) in enumerate(spans):
-                av = norm(code[x:y])
-                if k < len(ps) and (re.match(r"^%s\s*\[" % re.escape(coll), av) or av in aliases):
-                    for pm in _reshow_rx(r"(?<![\w.])%s" % re.escape(ps[k][1]), chain).finditer(tree.code[t[0]], t[4], t[5]):
-                        r2, c2 = _executes(tree, t[0], t, None, pm.start())
-                        if r2:
-                            out.append((lo + cm.start(), "%s(%s) re-shows its parameter %s at line %d"
-                                        % (name, av, ps[k][1], _line(tree.code[t[0]], pm.start())), site_cond or c2))
-                            break
-            # a callee re-showing an element of the list itself: only a static
-            # list names the same object in another method's scope
-            if coll in tree.static_fields and w is not None and coll not in _locals(tree, w, lo):
-                for (o2, how, c2) in _reshows_in(tree, t[0], t[4], t[5], coll, chain, depth + 1, seen):
-                    out.append((lo + cm.start(), "%s re-shows %s" % (name, how), site_cond or c2))
-            seen.discard(key)
-    return out
-
-
-def same_frame_problems(tree):
-    """C2 (W41c), receiver-associated (SETTINGS-R4 H3): ([hide sites], [problems]).
-    Every loop in the plugin that hides a whole list of objects (the two
-    forms of _HIDE_ALL: `foreach (var r in L) r.CH.SetActive(false)` and
-    `for (..) L[i].CH.SetActive(false)`) gets one disposition:
-    * DEFERRED: the method returns before the hide while a press is held
-      (ClickHandler.PressHeldUnder, or a guard on Input.GetMouseButton(0) and
-      Input.GetMouseButtonUp(0)) - the live pools - and, when it does run,
-      re-shows exactly as below (a deferral alone proves nothing);
-    * RE-SHOWN: a non-false SetActive on the SAME receiver - `L[e].CH`, a
-      local initialized from `L[e]`, a foreach variable over L, a parameter
-      of a synchronous plugin callee handed `L[e]`, or inside a callee that
-      re-shows an element of L (a GetOrCreate) - later in the same
-      synchronous body: no yield, async or await in the method, no
-      coroutine start or Invoke between the hide and that re-show. A
-      SetActive on any other object never counts. SETTINGS-R5 H3: the
-      re-show must EXECUTE (_executes), in the hide's method and in every
-      callee on the path, call sites included: never inside a lambda or
-      anonymous delegate (block or expression), under a constant-false
-      condition, in an arm exclusive with the hide's, or past an
-      unconditional exit of the hide's block. A re-show under a condition
-      the hide does not share is RETIRED OR RE-SHOWN: a row it skips stays
-      hidden (the retired half below), a row it reaches is re-shown;
-    * RETIRED: the block holding the hide ends in `return` with no re-show
-      of L in it, or (R5 H3) the hide sits in one arm of an if/else chain
-      and every re-show of L in the method lies in another arm (the rows
-      give way to another view in this state) - a hidden handler is not
-      polled, the flush polls active members only, and the later-frame
-      enable voids its press - G15).
-    A hide none of these proves is a problem naming the site, never
-    skipped. A tail hide (`for (int i = n; ...)`, the surplus rows past the
-    new count) does not match _HIDE_ALL. Each hide site is returned as
-    (file, line, list, method, disposition)."""
+def same_frame_lint(tree):
+    """G16-lint: ([(file, line, list, method)], [problems])."""
     hides, out = [], []
+    fam_of = {v[0]: fam for fam, v in SAME_FRAME_FAMILIES.items()}
     for n, code in sorted(tree.code.items()):
         for rx in _HIDE_ALL:
             for m in rx.finditer(code):
-                line = code.count("\n", 0, m.start()) + 1
-                coll = m.group(2)
-                hm = re.search(r"((?:\s*\.\s*\w+)*)\s*\.\s*SetActive\s*\(\s*false\s*\)$", m.group(0))
-                chain = norm(hm.group(1)).replace(" ", "") if hm else ""
                 w = tree.enclosing(n, m.start())
-                site = "%s:%d" % (n, line)
-                if w is None:
-                    hides.append((n, line, coll, None, "none"))
-                    out.append("%s hides %s outside any method" % (site, coll))
-                    continue
-                pre = code[w[4]:m.start()]
-                defer = ""
-                if "PressHeldUnder(" in pre:
-                    defer = "deferred (ClickHandler.PressHeldUnder before the hide) and "
-                elif re.search(r"Input\s*\.\s*GetMouseButton\s*\(\s*0\s*\)\s*\|\|\s*Input\s*\.\s*GetMouseButtonUp\s*\(\s*0\s*\)", pre) \
-                        and re.search(r"\breturn\s*;", pre):
-                    defer = "deferred (a held or released mouse button returns before the hide) and "
-                body = code[w[4]:w[5]]
-                if re.search(r"\byield\b|\basync\b|\bawait\b", body) or re.search(r"\bIEnumerator\b", w[2] or ""):
-                    hides.append((n, line, coll, w[1], "none"))
-                    out.append("%s %s hides %s in an iterator or async body" % (site, w[1], coll))
-                    continue
-                bo, bc = _g18_block(code, w, m.start())
-                rs = sorted(_reshows_in(tree, n, m.end(), w[5], coll, chain, 0, set(), hide=m.start()))
-                inblock = [r for r in rs if r[0] < bc]
-                tail = code[m.end():bc]
-                if not inblock and not defer and re.search(r"\breturn\s*;\s*$", tail):
-                    hides.append((n, line, coll, w[1], "retired: its block returns with no re-show of %s" % coll))
-                    continue
-                if not rs and not defer:
-                    # SETTINGS-R5 H3: retired by exclusion - the hide sits in one
-                    # arm of an if/else chain and every re-show of the list the
-                    # method writes lies in another arm (the list is shown in the
-                    # other states, never on this path)
-                    allr = sorted(_reshows_in(tree, n, w[4], w[5], coll, chain, 0, set(), hide=None))
-                    arms = [ar for ar in _if_chains(code, w[4], w[5]) if any(s0 <= m.start() < s1 for s0, s1 in ar)]
-                    excl = [r for r in allr if any(any(s0 <= r[0] < s1 for s0, s1 in ar if not (s0 <= m.start() < s1))
-                                                   for ar in arms)]
-                    if excl:
-                        hides.append((n, line, coll, w[1], "retired: the arm holding the hide re-shows no %s; its "
-                                      "re-shows are in exclusive arms (lines %s)"
-                                      % (coll, ", ".join(str(_line(code, r[0])) for r in excl))))
-                        continue
-                if not rs:
-                    hides.append((n, line, coll, w[1], "none"))
-                    out.append("%s %s hides %s and never re-shows it in the same body" % (site, w[1], coll))
-                    continue
-                first, how, cond_ = rs[0]
-                if all(r[2] for r in rs):
-                    how = "retired or re-shown: %s, under a condition the hide does not share (a row it skips " \
-                          "stays hidden; G13b voids its press)" % how
-                if re.search(r"\bStartCoroutine\b|(?<![\w.])Invoke(?:Repeating)?\s*\(", code[m.end():first]):
-                    hides.append((n, line, coll, w[1], "none"))
-                    out.append("%s %s defers between the hide of %s and its re-show" % (site, w[1], coll))
-                    continue
-                bm = _brace_map(code)
-                if any(o < first < c_ and re.search(r"=>\s*$", code[max(w[4], o - 12):o])
-                       for o, c_ in bm.items() if w[4] <= o < first and not (o < m.start() < c_)):
-                    hides.append((n, line, coll, w[1], "none"))
-                    out.append("%s %s re-shows %s inside a lambda" % (site, w[1], coll))
-                    continue
-                hides.append((n, line, coll, w[1], ("%s%s at line %d" if how.startswith("retired or") else
-                                                    "%sre-shown by %s at line %d") % (defer, how, _line(code, first))))
-    if not hides:
-        out.append("no list hide found: the C2 enumeration matched nothing")
+                meth, coll, line = (w[1] if w else None), m.group(2), _line(code, m.start())
+                hides.append((n, line, coll, meth))
+                if (meth, coll) not in fam_of:
+                    out.append("%s:%d %s hides the whole list %s, which is no listed family" % (n, line, meth, coll))
+    seen = set((h[3], h[2]) for h in hides)
+    for fam, v in sorted(SAME_FRAME_FAMILIES.items()):
+        if v[0] not in seen:
+            out.append("family %s: no hide of %s in %s" % (fam, v[0][1], v[0][0]))
+        for b in _nui_bodies(tree, v[0][0]):
+            if _SF_DEFER.search(b):
+                out.append("family %s: %s yields, starts a coroutine or Invokes" % (fam, v[0][0]))
+    for fam, pins in sorted(SAME_FRAME_PINS.items()):
+        for meth, text, want in pins:
+            got = sum(b.count(text) for b in _nui_bodies(tree, meth)) if meth else tree.lits["NativeUI.cs"].count(text)
+            if got != want:
+                out.append("family %s: %s holds %d of %r, want %d" % (fam, meth or "NativeUI.cs", got, text, want))
     return hides, out
+
+
+# G18-lint: the operation shapes R5's counterexamples named, pinned where they
+# are: the discard queue is the bound ids, WireButton binds before it
+# rewires, each admin op key carries the action its confirm performs, the
+# Dupes binding carries the ids, the ladder refuses on both bound values and
+# selects its rung by the bound sku, Set Active takes the painted state, and
+# the tier cycle refuses a moved tier or filter.
+_ADMIN_OP = re.compile(r'AdminOpKey\(e\.series_id, "(\w*)", (\d+)\), \(\) => '
+                       r'(?:ConfirmResolveTeam\(e, "(\w*)", (\d+)\)|(ConfirmReverseSeries)\(e\))')
+
+
+def operation_pins(tree):
+    out = []
+
+    def count(f, meth, text):
+        if meth is None:
+            return tree.lits.get(f, "").count(text)
+        bs = _nui_bodies(tree, meth, f)
+        return bs[0].count(text) if len(bs) == 1 else -1
+
+    def pin(f, meth, text, want, why):
+        got = count(f, meth, text)
+        if got != want:
+            out.append("%s %s: %s (%r %d times, want %d)" % (f, meth or "(file)", why, text, got, want))
+
+    pin("PlayerCardsUI.cs", "OnDiscardClick", "DiscardQueueFor(p.print_id, t.dupeIds, dupes)", 1,
+        "the discard queue is not the bound ids")
+    pin("PlayerCardsUI.cs", "OnDiscardClick", "CachedPcCollection", 0, "the discard re-derives from the collection")
+    wb = _nui_bodies(tree, "WireButton")
+    if len(wb) != 1 or not re.match(r"\s*\{?\s*try\s*\{\s*PoolBinding\.Bind\(btn, op\);", wb[0]):
+        out.append("NativeUI.cs WireButton: does not bind its control to its op first, before it replaces the callback")
+    pin("PlayerCardsUI.cs", None,
+        "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));", 1,
+        "the Dupes binding does not carry the ids")
+    lits = tree.lits.get("NativeUI.cs", "")
+    calls = lits.count("AdminOpKey(e.series_id")
+    ok = 0
+    for m in _ADMIN_OP.finditer(lits):
+        if m.group(5) == "ConfirmReverseSeries":
+            ok += m.group(1) == "reverse"
+        else:
+            ok += m.group(1) == m.group(3) and m.group(2) == m.group(4)
+    if calls != 4 or ok != calls:
+        out.append("NativeUI.cs: %d AdminOpKey(e.series_id ...) bindings, %d carry the action and winner their confirm "
+                   "performs, want 4 and 4" % (calls, ok))
+    pin("TitleLaddersUI.cs", "OnActionClicked", "if (d.TargetSku != boundSku || d.Price != boundPrice)", 1,
+        "the ladder does not refuse on both bound values")
+    pin("TitleLaddersUI.cs", "OnActionClicked", "ln.rungs[i].sku == boundSku) { r = ln.rungs[i]; break; }", 1,
+        "the ladder rung is not selected by the bound sku")
+    pin("NativeUI.cs", None, "long apiItemId = painted ? 0L : r.itemId;", 1, "Set Active does not take the painted state")
+    pin("NativeUI.cs", None, "if (current != boundTier) return;", 1, "the tier cycle does not refuse a moved tier")
+    pin("NativeUI.cs", None, "if (cardFilter != boundFilter) return;", 1, "the tier cycle does not refuse a moved filter")
+    return out
 
 
 def drive_registry(drv_lits):
@@ -4805,7 +4169,7 @@ R3_MUTANTS = (
      ["G15-life"]),
     ("M31-live-rebuild-not-deferred",
      lambda t: _sub(t, N, "            if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;\n", ""),
-     ["G16-live"]),
+     ["G16-lint", "G16-live"]),
     ("M32-tile-swap-drops-the-press",
      lambda t: _sub(t, PC, "            ClickHandler.CarryPress(t.textBlock, t.face, () =>\n            {\n"
                           "                t.face.SetActive(true);\n                if (t.textBlock != null) t.textBlock.SetActive(false);\n"
@@ -4816,11 +4180,11 @@ R3_MUTANTS = (
     ("M33-yield-between-hide-and-show",
      lambda t: _sub(t, N, "foreach(var r in lbRows)r.root.SetActive(false);",
                     "foreach(var r in lbRows)r.root.SetActive(false);yield return null;"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M34-coroutine-between-hide-and-show",
      lambda t: _sub(t, N, "foreach(var r in cardRows)r.root.SetActive(false);",
                     "foreach(var r in cardRows)r.root.SetActive(false);Plugin.Instance.StartCoroutine(CardRowsLater());"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M35-g12-not-accepted",
      lambda t: _sub(t, DRV, '"g11", "g12", "g13",', '"g11", "g13",'),
      ["G17-registry"]),
@@ -4895,7 +4259,7 @@ R4_MUTANTS = (
                                "                return;\n            }\n", ""),
          ("TitleLaddersUI.cs", "ln.rungs[i].sku == boundSku) { r = ln.rungs[i]; break; }",
                                "ln.rungs[i].sku == d.TargetSku) { r = ln.rungs[i]; break; }")]),
-     ["G18-target"]),
+     ["G18-lint"]),
     ("M56-lobby-bet-binding-without-the-amount",
      lambda t: _sub(t, N, "                    // all of it is the target a held press keeps.\n"
                           "                    PoolBinding.Bind(row.root,row.lobbyId+\"|\"+row.hasPassword+\"|\"+row.betAmount+\"|\"+LobbyTargetsKey(row.betTargets));",
@@ -4907,46 +4271,46 @@ R4_MUTANTS = (
      ["G18-target"]),
     ("M58-card-tier-ignores-the-painted-filter",
      lambda t: _sub(t, N, "            if (cardFilter != boundFilter) return;\n", ""),
-     ["G18-target"]),
+     ["G18-lint"]),
     # SETTINGS-R4 H3: each list hide's re-show removed (receiver-associated)
     ("M59-live-pool-reshow-removed",
      lambda t: _sub(t, N, "                UnityEngine.Object.Destroy(child);\n            }\n            row.SetActive(true);\n",
                     "                UnityEngine.Object.Destroy(child);\n            }\n"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M60-history-fillrow-reshow-removed",
      lambda t: _sub(t, N, "oppBuildBody);row.root.SetActive(true)", "oppBuildBody);"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M61-leaderboard-reshow-removed-lbprev-left",
      lambda t: _sub(t, N, "row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount", "}UIFactory.SetTextRaw(txtLBCount"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M62-cardstats-reshow-removed",
      lambda t: _sub(t, N, " + \"|\" + row.tier);\n                row.root.SetActive(true);}}",
                     " + \"|\" + row.tier);\n                }}"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M63-tournament-bet-pool-reshow-removed",
      lambda t: _sub(t, N, "                UnityEngine.Object.Destroy(row.transform.GetChild(i).gameObject);\n            row.SetActive(true);\n",
                     "                UnityEngine.Object.Destroy(row.transform.GetChild(i).gameObject);\n"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M64-ffa-bet-lobbies-neither-retired-nor-reshown",
      lambda t: _subs(t, [
          (N, "ffaBetLobbyRows[i].root.SetActive(false);\n                return;\n", "ffaBetLobbyRows[i].root.SetActive(false);\n"),
          (N, "                SetFfaBetLobbyHeight(ui,playerRows);\n                ui.root.SetActive(true);\n",
              "                SetFfaBetLobbyHeight(ui,playerRows);\n")]),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M65-ffa-browser-reshow-removed",
      lambda t: _sub(t, N, "                    row.root.SetActive(true);\n                }\n                UIFactory.SetText(txtFfaLobbyBody,n==0",
                     "                }\n                UIFactory.SetText(txtFfaLobbyBody,n==0"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M66-hosted-rows-reshow-removed",
      lambda t: _sub(t, N, "                    row.root.SetActive(true);\n                }\n                UIFactory.SetTextRaw(bodyTxt,n==0",
                     "                }\n                UIFactory.SetTextRaw(bodyTxt,n==0"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M67-bracket-reshows-removed",   # all four of the method's re-shows of the pool
      lambda t: (lambda c: (c.count("tBracketRowPool[brkIdx].SetActive(true);") == 3 or None) and
                 _sub(dict(t, **{N: c.replace("tBracketRowPool[brkIdx].SetActive(true);", ";")}), N,
                      "row.SetActive(true);\n                        _tBracketRowPurposes.Add(",
                      "_tBracketRowPurposes.Add("))(t[N]),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("M41-alias-through-a-property",
      lambda t: _sub(t, N, "new object[]{ClickHandler.ButtonListener(go)});}",
                     "new object[]{ClickHandler.ButtonListener(go)});AddViaProp.Invoke(pBtnOnClick.GetValue(btn),"
@@ -4984,7 +4348,7 @@ def _bound_writers():
 def _bind_mutants():
     """One mutant per bound writer (SETTINGS-R3 M3, derived): every
     PoolBinding.Bind call in that writer's body removed, exactly G13-bind
-    red. The census proves each bound writer needs its binds; it does not
+    red. The census lint finds each bound writer needs its binds; it does not
     attribute each Bind call to one read (a method with two binds naming
     `row`, or a static list's fill, is covered by either)."""
     out = []
@@ -5001,11 +4365,15 @@ def _bind_mutants():
         # R4 H1: a writer that also binds a refused static control (the
         # tournament Forfeit, checked by _g18_direct) loses that binding too
         exp = ["G13-bind", "G18-target"] if (wn, t[1]) in _BIND_ALSO_TARGET else ["G13-bind"]
+        exp = sorted(exp + [_BIND_ALSO_LINT[(wn, t[1])]]) if (wn, t[1]) in _BIND_ALSO_LINT else exp
         out.append(("B%02d-unbound-writer-%s-%s" % (len(out) + 1, wn, t[1]), mut, exp))
     return tuple(out)
 
 
 _BIND_ALSO_TARGET = {("NativeUI.cs", "RefreshTournaments")}   # binds tForfeitBtn by tForfeitPaintedKey
+# SETTINGS-R6 item 3: a writer whose Bind is part of a pinned known shape
+_BIND_ALSO_LINT = {("PlayerCardsUI.cs", "FillTile"): "G18-lint",          # the Dupes binding carries the ids
+                   ("NativeUI.cs", "RefreshCardStats"): "G16-lint"}       # the card row's bind ends its re-show pin
 
 
 def _arg_mutants():
@@ -5130,19 +4498,21 @@ def test_census_negatives_are_never_n():
         assert res["rej"] or (hits and "N" not in hits), (cid, hits, res["rej"][:2])
 
 
-# SETTINGS-R5 H1: the operation snapshot. N-L1/N-L2 are the reviewer's two
-# in-memory ladder replacements (each green on the R4 gate); M69-M74 restore
-# a re-derived operation or drop part of a bound one.
+# SETTINGS-R5 H1's counterexamples, re-dispositioned by SETTINGS-R6 item 3
+# onto G18-lint (operation_pins): N-L1/N-L2 the two in-memory ladder
+# replacements; M69-M74 a re-derived operation or a dropped part of a bound
+# one. Each is a known shape the lint pins; the runtime digest and the
+# g21/g22 witnesses are the guarantee.
 TL = "TitleLaddersUI.cs"
 R5_OPERATION_NEGATIVES = (
     ("N-L1-ladder-refusal-compares-the-key-with-its-own-lookup",
      lambda t: _sub(t, TL, "            if (d.TargetSku != boundSku || d.Price != boundPrice)\n",
                     "            if (lineId != ln.line)\n"),
-     ["G18-target"]),
+     ["G18-lint"]),
     ("N-L2-ladder-rung-selected-by-the-derived-sku",
      lambda t: _sub(t, TL, "ln.rungs[i].sku == boundSku) { r = ln.rungs[i]; break; }",
                     "ln.rungs[i].sku == d.TargetSku) { r = ln.rungs[i]; break; }"),
-     ["G18-target"]),
+     ["G18-lint"]),
     ("M69-dupes-queue-re-derived-from-the-collection",
      lambda t: _sub(t, PC, "            discardQueue.AddRange(DiscardQueueFor(p.print_id, t.dupeIds, dupes));\n",
                     "            if (!dupes) discardQueue.Add(p.print_id);\n            else\n            {\n"
@@ -5150,32 +4520,32 @@ R5_OPERATION_NEGATIVES = (
                     "                if (col != null)\n                    foreach (var o in col.prints)\n"
                     "                        if (o.print_id != p.print_id && FaceKey(o) == key) discardQueue.Add(o.print_id);\n"
                     "            }\n"),
-     ["G18-target"]),
+     ["G18-lint"]),
     # M70 is also G13-bind: the admin flag and ban rows no longer bind
     # themselves, so without WireButton's binding their buttons are unbound.
     ("M70-wirebutton-replaces-the-callback-without-binding-its-operation",
      lambda t: _sub(t, N, "            try\n            {\n                PoolBinding.Bind(btn, op);\n", "            try\n            {\n"),
-     ["G13-bind", "G18-target"]),
+     ["G13-bind", "G18-lint"]),
     ("M71-admin-win-t1-op-without-its-action",
      lambda t: _sub(t, N, 'AdminOpKey(e.series_id, "complete", 1), () => ConfirmResolveTeam(e, "complete", 1));',
                     'AdminOpKey(e.series_id, "", 0), () => ConfirmResolveTeam(e, "complete", 1));'),
-     ["G18-target"]),
+     ["G18-lint"]),
     ("M72-dupes-binding-without-its-ids",
      lambda t: _sub(t, PC, "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));",
                     "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, null));"),
-     ["G18-target"]),
+     ["G18-lint", "G18-target"]),
     ("M73-set-active-re-derives-equip-from-the-stats",
      lambda t: _sub(t, N, "                        long apiItemId = painted ? 0L : r.itemId;\n",
                     "                        long apiItemId = ShopItemActive(ApiClient.CachedPlayerStats, r.kind, r.sku, r.itemName) ? 0L : r.itemId;\n"),
-     ["G18-target"]),
+     ["G18-lint"]),
     ("M74-card-tier-cycles-from-the-current-map",
      lambda t: _sub(t, N, "            if (current != boundTier) return;\n", ""),
-     ["G18-target"]),
+     ["G18-lint"]),
 )
 
 
-# SETTINGS-R5 H3: a re-show is credited only when it executes. The
-# reviewer's negatives: FillRow's sole re-show as an uninvoked block lambda
+# SETTINGS-R5 H3's negatives, re-dispositioned by SETTINGS-R6 item 3 onto
+# G16-lint (the pinned re-show texts; drive sf5-sf7 and sf10 witness them): FillRow's sole re-show as an uninvoked block lambda
 # (both history lists stay hidden), the leaderboard's in an uninvoked
 # expression lambda, and the bracket's two reachable placeholder re-shows
 # removed (only the `if (false)` legacy ones left: nothing shows the
@@ -5185,51 +4555,53 @@ R5_SAMEFRAME_NEGATIVES = (
     ("N-S1-fillrow-reshow-in-an-uninvoked-lambda",
      lambda t: _sub(t, N, "oppBuildBody);row.root.SetActive(true);}",
                     "oppBuildBody);System.Action neverCalled = () => { row.root.SetActive(true); };}"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("N-S2-leaderboard-reshow-in-an-uninvoked-expression-lambda",
      lambda t: _sub(t, N, "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount",
                     "SetLbRowOutline(row,e.rank<=3);System.Action neverCalled = () => row.root.SetActive(true);}"
                     "UIFactory.SetTextRaw(txtLBCount"),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
     ("N-S3-bracket-reachable-reshows-removed",
      lambda t: (lambda c: (c.count("tBracketRowPool[brkIdx].SetActive(true);") == 3 or None) and
                 dict(t, **{N: c.replace("tBracketRowPool[brkIdx].SetActive(true);", ";", 2)}))(t[N]),
-     ["G16-sameframe"]),
+     ["G16-lint"]),
 )
 
-# SETTINGS-R5 H3: the ten families, each proven separately, by name:
-# (method, hidden list) -> the disposition's required opening words.
+# SETTINGS-R6 item 3: the ten families, each with its in-game witness and the
+# pool that witness presses: (method, hidden list) -> (drive id, pool).
 SAME_FRAME_FAMILIES = {
-    "FFA betting": (("RenderFfaBettingSection", "ffaBetLobbyRows"), "retired: its block returns"),
-    "FFA browser": (("RenderFfaLobbySection", "ffaBrowserRows"), "retired: the arm holding the hide"),
-    "hosted browser": (("RenderHostLobbySection", "rows"), "retired: the arm holding the hide"),
-    "live betting": (("RefreshLiveSeries", "liveBetRowPool"), "deferred (ClickHandler.PressHeldUnder before the hide) "
-                                                             "and retired or re-shown"),
-    "ranked history": (("RefreshHistory", "rankedRows"), "retired or re-shown: FillRow(rankedRows[ri])"),
-    "casual history": (("RefreshHistory", "casualRows"), "retired or re-shown: FillRow(casualRows[ri])"),
-    "leaderboard": (("RefreshLeaderboard", "lbRows"), "retired or re-shown: row (an element of lbRows)"),
-    "card statistics": (("RefreshCardStats", "cardRows"), "retired or re-shown: row (an element of cardRows)"),
-    "tournament betting": (("RefreshTournamentBets", "tTournBetRowPool"),
-                           "deferred (a held or released mouse button returns before the hide) and retired or re-shown"),
-    "bracket placeholders": (("RefreshTournaments", "tBracketRowPool"), "retired: the arm holding the hide"),
+    "FFA betting": (("RenderFfaBettingSection", "ffaBetLobbyRows"), "sf1", "ffaBetLobbyRows"),
+    "FFA browser": (("RenderFfaLobbySection", "ffaBrowserRows"), "sf2", "ffaBrowserRows"),
+    "hosted browser": (("RenderHostLobbySection", "rows"), "sf3", "ovtLobbyBrowserRows"),
+    "live betting": (("RefreshLiveSeries", "liveBetRowPool"), "sf4", "liveBetRowPool"),
+    "ranked history": (("RefreshHistory", "rankedRows"), "sf5", "rankedRows"),
+    "casual history": (("RefreshHistory", "casualRows"), "sf6", "casualRows"),
+    "leaderboard": (("RefreshLeaderboard", "lbRows"), "sf7", "lbRows"),
+    "card statistics": (("RefreshCardStats", "cardRows"), "sf8", "cardRows"),
+    "tournament betting": (("RefreshTournamentBets", "tTournBetRowPool"), "sf9", "tTournBetRowPool"),
+    "bracket placeholders": (("RefreshTournaments", "tBracketRowPool"), "sf10", "tBracketRowPool"),
 }
 
 
-def test_same_frame_families_each_have_their_disposition():
-    """SETTINGS-R5 H3: every whole-list hide is one of the ten families and
-    each family carries its stated disposition. "retired" (and the retired
-    half of "retired or re-shown"): a hidden handler is not polled,
-    FlushRelease drops an inactive member, and a later-frame re-show voids
-    the press (G15-life / G13b, G20-flush in the contract test): zero
-    activations. "re-shown": the same receiver is shown again in the same
-    frame, where SameTarget decides the release (G13)."""
-    hides, problems = same_frame_problems(tree_of(TEXTS))
+def test_same_frame_families_each_have_their_witness():
+    """SETTINGS-R6 item 3: G16-lint is clean, and each family names an in-game
+    witness that "5:drive" runs (a dispatch arm and an entry of
+    SettingsDriveScenarios) and that presses a row of the family's pool and
+    runs the family's refresh while held (DrvSameFrame). A seat with no row
+    of the family fails that witness by name."""
+    tree = tree_of(TEXTS)
+    hides, problems = same_frame_lint(tree)
     assert problems == []
-    got = {(h[3], h[2]): h[4] for h in hides}
-    assert len(got) == len(hides) == len(SAME_FRAME_FAMILIES), sorted(got)
-    for fam, (key, want) in sorted(SAME_FRAME_FAMILIES.items()):
-        assert key in got, (fam, key)
-        assert got[key].startswith(want), (fam, got[key])
+    assert len(set((h[3], h[2]) for h in hides)) == len(SAME_FRAME_FAMILIES)
+    drv = TEXTS[DRV]
+    arms, _acc = drive_registry(mask(drv)[1])
+    scen = re.search(r"SettingsDriveScenarios\s*=\s*\{([^}]*)\}", drv).group(1)
+    for fam, ((_meth, _coll), sf, pool) in sorted(SAME_FRAME_FAMILIES.items()):
+        assert sf in arms and '"%s"' % sf in scen, (fam, sf)
+        rx = r'IEnumerator Drive%s\(\) \{ return DrvSameFrame\("%s", "[^"]*\(%s\)", \d+, \(\) => DrvRoots\(%s,' \
+             % (sf.capitalize(), sf, pool, pool)
+        assert re.search(rx, drv), (fam, sf, pool)
+
 
 
 # SETTINGS-R6 (ruling ASK10-R6-A1): the digest's mutants. M75 the release
@@ -5261,7 +4633,23 @@ R6_DIGEST_MUTANTS = (
 )
 
 
-ALL_MUTANTS = R6_DIGEST_MUTANTS + MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + R5_OPERATION_NEGATIVES + R5_SAMEFRAME_NEGATIVES \
+# SETTINGS-R6 H3's two shapes at FillRow's re-show (both were green on the
+# R5 proof): an unreachable re-show and a false activation argument. G16-lint
+# pins the re-show text; drive sf5/sf6 witness it in game.
+R6_H3_NEGATIVES = (
+    ("R6-H3a-fillrow-reshow-after-a-return",
+     lambda t: _sub(t, N, "oppBuildBody);row.root.SetActive(true);}", "oppBuildBody);return; row.root.SetActive(true);}"),
+     ["G16-lint"]),
+    ("R6-H3b-fillrow-reshow-with-a-false-argument",
+     lambda t: _sub(t, N, "oppBuildBody);row.root.SetActive(true);}", "oppBuildBody);row.root.SetActive(!true);}"),
+     ["G16-lint"]),
+    ("R6-sf-drive-swap-not-restored",
+     lambda t: _sub(t, DRV, "finally { if (ch != null) ch.onClick = saved; }", "if (ch != null) { }"),
+     ["G13-drive"]),
+)
+
+
+ALL_MUTANTS = R6_H3_NEGATIVES + R6_DIGEST_MUTANTS + MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + R5_OPERATION_NEGATIVES + R5_SAMEFRAME_NEGATIVES \
     + BIND_MUTANTS + ARG_MUTANTS
 
 
