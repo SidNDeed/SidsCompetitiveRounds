@@ -1305,6 +1305,7 @@ namespace CompetitiveRounds
         {
             if (t.face == null) return;
             PlayerCardFaces.SetFace(t.face, spr);
+            ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
             ClickHandler.CarryPress(t.textBlock, t.face);   // SETTINGS-R3 M2: a press on the text resolves on the face
             t.face.SetActive(true);
             if (t.textBlock != null) t.textBlock.SetActive(false);

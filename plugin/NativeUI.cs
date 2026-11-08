@@ -2381,6 +2381,10 @@ namespace CompetitiveRounds
 
         public static void Tick()
         {
+            // SETTINGS-R4 M1: this runs before the ClickHandlers' own Update in
+            // a frame; a release in this frame is decided before any repaint
+            // below can hide, disable or destroy the pressed control.
+            ClickHandler.FlushRelease();
             // Item 13 round 2: the settings driven-input harness ticks before the
             // open gate, so a scenario that closes or rebuilds the page keeps going.
             SettingsDriveTick();
@@ -6325,7 +6329,7 @@ namespace CompetitiveRounds
                             : $"<color=#888>{FfaSafeRich(ApiClient.SpectateReasonShort(g.disabled_reason))}</color>";
                         UIFactory.SetTextRaw(row.txt,
                             $"<color=#DDD>{FfaSafeRich(Trunc(g.names, 60))}</color>  " + tail);
-                        row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, g.game_id);
+                        row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, LiveRowKey(null, g) + "|" + row.gameId);
                         if (row.watchBtn != null) row.watchBtn.SetActive(canWatch);
                         shown++;
                     }
@@ -28370,6 +28374,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                                   + "about whether the row holds a marker"));
         }
 
+        /// <summary>SETTINGS-R4 M2: a live row's binding key, read the same way
+        /// by both live lists: the spectate game when there is one, else the
+        /// series with an explicit absent marker (a null game never
+        /// dereferenced, never equal to a present game's key).</summary>
+        internal static string LiveRowKey(string seriesId, ApiClient.SpectateGameInfo g)
+        {
+            return g != null ? "g|" + g.game_id : "s|" + (seriesId ?? "") + "|absent";
+        }
+
         private static void RefreshTeamTab()
         {
             // Preserve the Recent-2v2-Series scroll position across this re-render
@@ -28601,7 +28614,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         + $"  <b>{ts.t1_wins}-{ts.t2_wins}</b>  "
                         + $"<color={lh2}>{FfaSafeRich(Trunc(ts.t2a_name, 7))}({ts.t2a_rating})+{FfaSafeRich(Trunc(ts.t2b_name, 7))}({ts.t2b_rating})</color>"
                         + whyOff);
-                    row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, g.game_id);
+                    // SETTINGS-R4 M2: a series whose spectate entry has not
+                    // arrived binds its own absent key; the refresh goes on.
+                    row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, LiveRowKey(ts.series_id, g) + "|" + row.gameId);
                     if (row.watchBtn != null) row.watchBtn.SetActive(canWatch);
                 }
             }

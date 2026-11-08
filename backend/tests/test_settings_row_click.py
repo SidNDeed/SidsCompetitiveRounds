@@ -614,6 +614,7 @@ def check(texts):
 
     # G15-life (R3 M2) the press outlives a disable; an enable voids it
     # unless the button is held and the disable was in the same frame
+    # (R4 M1) and keeps it at a same-frame enable in the frame of its release
     if norm(inner("OnDisable")) != "disabledFrame = Time.frameCount; drvRelease = false;" \
             or "bool held = Time.unscaledTime < drivenUntil || Input.GetMouseButton(0); " \
                "if (!held || disabledFrame != Time.frameCount) ClearPress();" not in norm(inner("OnEnable")) \
