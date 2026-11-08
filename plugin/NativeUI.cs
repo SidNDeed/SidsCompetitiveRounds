@@ -2431,9 +2431,12 @@ namespace CompetitiveRounds
 
         public static void Tick()
         {
-            // SETTINGS-R4 M1: this runs before the ClickHandlers' own Update in
-            // a frame; a release in this frame is decided before any repaint
-            // below can hide, disable or destroy the pressed control.
+            // SETTINGS-R4 M1, R5 L1: Unity may run this before or after the
+            // ClickHandlers' own Update in a frame (either order is permitted).
+            // When Tick runs first, this flush decides the frame's release
+            // before any repaint below can hide, disable or destroy the pressed
+            // control; when a handler's Update ran first, its Poll already
+            // decided it and this flush finds nothing left to do.
             ClickHandler.FlushRelease();
             // Item 13 round 2: the settings driven-input harness ticks before the
             // open gate, so a scenario that closes or rebuilds the page keeps going.

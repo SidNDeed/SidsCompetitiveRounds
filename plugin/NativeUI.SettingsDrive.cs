@@ -106,9 +106,9 @@ namespace CompetitiveRounds
             drvStack.Push(DriveRun(list));
         }
 
-        /// <summary>Called first in every NativeUI.Tick, before the page's own
-        /// open gate, so a scenario that closes or rebuilds the page keeps
-        /// running. A scenario yields a number (a wait in seconds) or another
+        /// <summary>Called by every NativeUI.Tick right after its release flush
+        /// (ClickHandler.FlushRelease) and before the page's own open gate, so
+        /// a scenario that closes or rebuilds the page keeps running. A scenario yields a number (a wait in seconds) or another
         /// scenario step (run to its end first). A step that throws is
         /// reported and abandoned; its caller carries on.</summary>
         internal static void SettingsDriveTick()
