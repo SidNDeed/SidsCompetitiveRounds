@@ -69,7 +69,13 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
   (G10-census), every click callback site and every pooled read it makes
   (G13-census), proves a PoolBinding.Bind on every writer path of each
   pooled read (G13-bind), and equals an independent token count of the
-  callback sites (G13-count);
+  callback sites (G13-count); anything the census cannot resolve - an
+  alias, a receiver, a write, an overload - is REJECTED, never dropped
+  (R4 H2; on this tree 0 rejected, test_census_resolves_everything);
+* G18-target (R4 H1) every pooled control's binding identity carries the
+  complete target its release acts on - each datum the callback reads,
+  bound after its write in the same writer - or the callback refuses a
+  target that moved since the paint;
 * G7-guardkey (R3 M1) no parameterless ClickGuard.Claim call and no such
   overload: every claim names the control's own GameObject;
 * G15-life (R3 M2) a disable keeps the press; an enable voids it unless
@@ -78,9 +84,15 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
 * G16 (R3 M2) RefreshLiveSeries defers its rebuild while a press is held
   under it (G16-live); the player-card tile's face/text swap carries the
   press (G16-tile, witness g16); every loop that hides a whole row list
-  re-shows in the same synchronous body - no yield, async, coroutine start
-  or Invoke between the hide and the first re-show, and that re-show not
-  inside a lambda - or defers under a held press first (G16-sameframe);
+  is re-shown ON THE SAME RECEIVER in the same synchronous body (no yield,
+  async, coroutine start or Invoke between, not inside a lambda), deferred
+  under a held press and then so re-shown, or retired with its block
+  (G16-sameframe, R4 H3);
+* G20-flush (R4 M1) a release is decided before any repaint:
+  FlushRelease polls every active pressed handler over a snapshot, Tick
+  and RefreshLiveSeries and the tile swaps call it first, and the
+  live-press set is kept at exactly its maintenance points (witness g20,
+  in-game only);
 * G17-registry (R3 M4) every settings-drive dispatch arm is an accepted
   scenario id (SettingsDriveScenarios or SettingsDriveNamed) and back.
 
@@ -2906,6 +2918,26 @@ def test_every_bind_and_registration_has_its_mutant():
     assert len(BIND_MUTANTS) == len(_bound_writers()) > 0
     regs = registrations(tree_of(TEXTS))[0]
     assert len(ARG_MUTANTS) == sum(1 for r in regs if r[2] != "E") > 0
+
+
+def test_census_resolves_everything_on_this_tree():
+    """R4 H2 / D4: the census on this tree - every registration and callback
+    site resolved, 0 rejected, 0 uncovered (no R row), and the production
+    PoolBinding.Bind sites (outside the settings drive) counted."""
+    import collections
+    tree = tree_of(TEXTS)
+    regs, rrej, tok = registrations(tree)
+    res = pooled(tree)
+    kinds = collections.Counter(r[2] for r in res["rows"])
+    assert rrej == [] and res["rej"] == []
+    assert len(regs) == 7 and res["sites"] == res["tokens"]
+    assert kinds["R"] == 0 and kinds["B"] > 0
+    binds = sum(len(re.findall(r"\bPoolBinding\s*\.\s*Bind\s*\(", c))
+                for n, c in tree.code.items() if n != "NativeUI.SettingsDrive.cs")
+    assert binds == BIND_SITES, binds
+
+
+BIND_SITES = 44   # the production Bind call sites at W41d (37 at f7fd9394)
 
 
 def test_census_that_skips_a_site_is_red():
