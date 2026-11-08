@@ -2894,7 +2894,7 @@ SAME_FRAME_PINS = {
     "card statistics": [(None, " + \"|\" + row.tier);\n                row.root.SetActive(true);}}", 1)],
     "live betting": [("RefreshLiveSeries", "ClickHandler.PressHeldUnder(", 1),
                      (None, "                UnityEngine.Object.Destroy(child);\n            }\n            row.SetActive(true);\n", 1)],
-    "tournament betting": [("RefreshTournamentBets", "Input.GetMouseButtonUp(0)", 1),
+    "tournament betting": [("RefreshTournamentBets", "if (TournBetsMouseHeld())", 1),   # SETTINGS-R7 H5: the deferral on its source
                            (None, "                UnityEngine.Object.Destroy(row.transform.GetChild(i).gameObject);\n"
                                   "            row.SetActive(true);\n", 1)],
     "FFA betting": [(None, "ffaBetLobbyRows[i].root.SetActive(false);\n                return;\n", 1),
@@ -3177,7 +3177,7 @@ G19_K_CALL = {
     'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4785', 'opens a text input over its arguments', ()),
     'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4823', 'opens a picker over the labels and ids it is given', ()),
     'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5054', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10326', 'a notice of its two arguments', ()),
+    'ShowArtistResult': ('NativeUI.cs:10333', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1006', 'writes its text to the label it is given', ()),
     'NativeUI.MarkDirty': ('NativeUI.cs:2495', 'sets the repaint flag', ()),
     'MarkDirty': ('NativeUI.cs:2495', 'sets the repaint flag', ()),
@@ -3187,7 +3187,7 @@ G19_K_CALL = {
     'RemoveId': ('MailUI.cs:1648', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24581', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:24588', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:2593', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:586', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:526', 'deletes the message id it is given', ()),
@@ -3228,7 +3228,7 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:9973: a test of the file name it is given',
+    'IsFrameFileName': 'NativeUI.cs:9980: a test of the file name it is given',
     'DupesShardSet': 'PlayerCardsUI.cs:3165: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3060: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
@@ -3237,7 +3237,7 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1580: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1593: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1352: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18229: translates the metric key it is given',
+    'TrMetric': 'NativeUI.cs:18236: translates the metric key it is given',
     'ApiClient.PcErrorCode': 'ApiClient.cs:6848: parses the response it is given',
     'ApiClient.PcStr': 'ApiClient.cs:6213: parses the response it is given',
     'ApiClient.PcTopLevel': 'ApiClient.cs:6141: parses the response it is given',
@@ -3252,7 +3252,7 @@ G19_K_LOCAL.update({
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:25715: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'TFencedTournament': 'NativeUI.cs:25722: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
     'FfaCfgShown': 'NativeUI.cs:3636: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3028: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
@@ -5555,6 +5555,143 @@ def test_h1_painted_negative_is_named(case):
     mutated = mutate(TEXTS)
     assert mutated != TEXTS, cid
     probs = painted_problems(tree_of(mutated))
+    assert any(want in p for p in probs), (cid, probs)
+
+
+# SETTINGS-R7 H5: the same-frame transitions. Each retirement branch has a
+# transition scenario (want "hidden", its retire setup) and a runtime mutant
+# (the branch's hide undone, red required); sf9 runs through the real deferral
+# predicate with its input source held, and sf9m with it free.
+SAME_FRAME_RETIRES = {
+    "sf1": ("sf1r", "sf1m", "DrvRetireFfaBets", "RenderFfaBettingSection",
+            "for(int i=0;i<ffaBetLobbyRows.Count;i++)ffaBetLobbyRows[i].root.SetActive(false);"),
+    "sf2": ("sf2r", "sf2m", "DrvRetireFfaInLobby", "RenderFfaLobbySection",
+            "for(int i=0;i<ffaBrowserRows.Count;i++)ffaBrowserRows[i].root.SetActive(false);"),
+    "sf3": ("sf3r", "sf3m", "DrvRetireOvtSeated", "RenderHostLobbySection",
+            "for(int i=0;i<rows.Count;i++)rows[i].root.SetActive(false);"),
+    "sf10": ("sf10r", "sf10m", "DrvRetireBracket", "RefreshTournaments",
+             "for (int i = 0; i < tBracketRowPool.Count; i++) tBracketRowPool[i].SetActive(false);"),
+}
+
+
+def same_frame_retire_problems(texts):
+    """Named problems of the H5 transitions on this tree: [] when every
+    retirement branch's hide exists in its method, its transition asserts
+    hidden through its retire setup, its mutant undoes the hide under the
+    mutant verdict, sf9/sf9m drive the deferral source, and the verdict is one
+    outcome per scenario."""
+    out = []
+    drv = texts[DRV]
+    md = mask(drv)
+    arms, _acc = drive_registry(md[1])
+    scen = re.search(r"SettingsDriveScenarios\s*=\s*\{([^}]*)\}", drv).group(1)
+    tree = tree_of(texts)
+
+    def body(name):
+        ab = span_at(md[0], r"private static IEnumerator Drive%s\(\)" % (name[0].upper() + name[1:]))
+        return md[1][ab[0]:ab[1]] if ab else ""
+    for sf, (r, m, setup, meth, hide) in sorted(SAME_FRAME_RETIRES.items()):
+        ms = [t for t in tree.by_name.get(meth, ()) if t[0] == N]
+        if len(ms) != 1 or hide not in tree.code[N][ms[0][4]:ms[0][5]]:
+            out.append("%s: the hide %r is not in %s" % (sf, hide, meth))
+        for x in (r, m):
+            if x not in arms or '"%s"' % x not in scen:
+                out.append("%s: %s is not a registered drive scenario" % (sf, x))
+        br, bm = body(r), body(m)
+        if 'want: "hidden", retire: %s)' % setup not in br or "undoHide" in br:
+            out.append("%s: %s does not assert hidden through %s" % (sf, r, setup))
+        if 'verdict: DrvMutantVerdict("%s"), want: "hidden", retire: %s, undoHide: true)' % (m.upper(), setup) not in bm:
+            out.append("%s: %s does not undo the hide under the mutant verdict" % (sf, m))
+        ab = span_at(md[0], r"private static void %s\(DrvFxRec rec\)" % setup)
+        sb = md[1][ab[0]:ab[1]] if ab else ""
+        if "rec.retire = () =>" not in sb or not ("rec.Wrote(" in sb or "rec.unretire = () =>" in sb):
+            out.append("%s: %s names no change with its put-back" % (sf, setup))
+    b9, b9m = body("sf9"), body("sf9m")
+    if "retire: DrvRetireTournBetsHeld, check: () => tournBetsFillPending ? null :" not in b9:
+        out.append("sf9: the held press does not run through the deferral with its check")
+    if 'verdict: DrvMutantVerdict("SF9M"), retire: DrvRetireTournBetsFree)' not in b9m:
+        out.append("sf9m: the deferral-off mutant is missing")
+    ab = span_at(md[0], r"private static void DrvRetireTournBets\(DrvFxRec rec, bool held\)")
+    sb = md[1][ab[0]:ab[1]] if ab else ""
+    if "if (held) TournBetsMouseHeld = DrvHeldInput;" not in sb or "rec.unretire = () => TournBetsMouseHeld = PhysicalMouseHeld;" not in sb:
+        out.append("sf9: the input source is not set held and put back")
+    ab = span_at(md[0], r"private static IEnumerator DrvSameFrame\(")
+    dsf = md[1][ab[0]:ab[1]] if ab else ""
+    if 'good = want == "hidden" ? (!visNow && hits == 0 && whyNow == "display") : (visNow && hits == 1 && whyNow == null);' not in dsf:
+        out.append("DrvSameFrame: the verdict is not one outcome per scenario")
+    if "if (pass == 0 && retire != null) continue;" not in dsf:
+        out.append("DrvSameFrame: a transition may use a real row")
+    return out
+
+
+def deferral_source_problems(texts):
+    """The unit control for sf9's seam: production's source is the physical
+    mouse (the field's initializer), the deferral reads the source, and only
+    the drive writes it (and resets it at its finish)."""
+    out = []
+    nat = mask(texts[N])[1]
+    if "internal static System.Func<bool> TournBetsMouseHeld = PhysicalMouseHeld;" not in nat:
+        out.append("the deferral source's default is not PhysicalMouseHeld")
+    if "private static bool PhysicalMouseHeld() { return Input.GetMouseButton(0) || Input.GetMouseButtonUp(0); }" not in nat:
+        out.append("PhysicalMouseHeld does not read the physical mouse")
+    tree = tree_of(texts)
+    ms = [t for t in tree.by_name.get("RefreshTournamentBets", ()) if t[0] == N]
+    if len(ms) != 1 or not re.search(r"if \(TournBetsMouseHeld\(\)\)\s*\{\s*tournBetsFillPending = true;\s*return;", tree.code[N][ms[0][4]:ms[0][5]]):
+        out.append("RefreshTournamentBets does not defer on the source")
+    for name in sorted(texts):
+        mc = mask(texts[name])[1]
+        for mm in re.finditer(r"\bTournBetsMouseHeld\s*=(?!=)", mc):
+            line = mc[mc.rfind("\n", 0, mm.start()) + 1:mc.find("\n", mm.start())]
+            if name != DRV and "internal static System.Func<bool> TournBetsMouseHeld = PhysicalMouseHeld;" not in line:
+                out.append("%s:%d writes TournBetsMouseHeld outside the settings drive" % (name, _line(texts[name], mm.start())))
+    ab = span_at(mask(texts[DRV])[0], r"private static void SettingsDriveFinish\(\)")
+    if not ab or "TournBetsMouseHeld = PhysicalMouseHeld;" not in mask(texts[DRV])[1][ab[0]:ab[1]]:
+        out.append("SettingsDriveFinish does not reset the deferral source")
+    return out
+
+
+def test_h5_same_frame_transitions_hold():
+    assert same_frame_retire_problems(TEXTS) == []
+
+
+def test_h5_deferral_source_defaults_to_the_physical_mouse():
+    assert deferral_source_problems(TEXTS) == []
+
+
+H5_NEGATIVES = (
+    ("q1-transition-asserts-either-outcome",
+     lambda t: _sub(t, DRV, 'want: "hidden", retire: DrvRetireFfaBets); }', 'retire: DrvRetireFfaBets); }'),
+     same_frame_retire_problems, "sf1: sf1r does not assert hidden through DrvRetireFfaBets"),
+    ("q2-mutant-keeps-the-hide",
+     lambda t: _sub(t, DRV, 'verdict: DrvMutantVerdict("SF10M"), want: "hidden", retire: DrvRetireBracket, undoHide: true); }',
+                    'verdict: DrvMutantVerdict("SF10M"), want: "hidden", retire: DrvRetireBracket); }'),
+     same_frame_retire_problems, "sf10: sf10m does not undo the hide under the mutant verdict"),
+    ("q3-the-hide-removed",
+     lambda t: _sub(t, N, "for(int i=0;i<ffaBrowserRows.Count;i++)ffaBrowserRows[i].root.SetActive(false);", ""),
+     same_frame_retire_problems, "sf2: the hide"),
+    ("q4-either-or-verdict",
+     lambda t: _sub(t, DRV, 'good = want == "hidden" ? (!visNow && hits == 0 && whyNow == "display") : (visNow && hits == 1 && whyNow == null);',
+                    'good = (visNow && hits == 1) || (!visNow && hits == 0);'),
+     same_frame_retire_problems, "DrvSameFrame: the verdict is not one outcome per scenario"),
+    ("q5-source-default-changed",
+     lambda t: _sub(t, N, "internal static System.Func<bool> TournBetsMouseHeld = PhysicalMouseHeld;",
+                    "internal static System.Func<bool> TournBetsMouseHeld = () => false;"),
+     deferral_source_problems, "the deferral source's default is not PhysicalMouseHeld"),
+    ("q6-source-written-in-production",
+     lambda t: _sub(t, N, "            if (TournBetsMouseHeld())", "            TournBetsMouseHeld = PhysicalMouseHeld; if (TournBetsMouseHeld())"),
+     deferral_source_problems, "writes TournBetsMouseHeld outside the settings drive"),
+    ("q7-deferral-on-the-physical-mouse-again",
+     lambda t: _sub(t, N, "            if (TournBetsMouseHeld())", "            if (Input.GetMouseButton(0) || Input.GetMouseButtonUp(0))"),
+     deferral_source_problems, "RefreshTournamentBets does not defer on the source"),
+)
+
+
+@pytest.mark.parametrize("case", H5_NEGATIVES, ids=[c[0] for c in H5_NEGATIVES])
+def test_h5_negative_is_named(case):
+    cid, mutate, lint, want = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    probs = lint(mutated)
     assert any(want in p for p in probs), (cid, probs)
 
 

@@ -9047,6 +9047,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // r8 find 1: a refresh requested mid-click retries from Tick() on
         // the first frame with the mouse fully released.
         private static bool tournBetsFillPending;
+        // SETTINGS-R7 H5: RefreshTournamentBets' deferral reads its held-input
+        // source here. Production's source is the physical mouse
+        // (PhysicalMouseHeld, the field's initializer); only the settings drive
+        // replaces it (sf9 drives a held press the physical mouse never shows)
+        // and puts it back in the release's frame and in SettingsDriveFinish.
+        internal static System.Func<bool> TournBetsMouseHeld = PhysicalMouseHeld;
+        private static bool PhysicalMouseHeld() { return Input.GetMouseButton(0) || Input.GetMouseButtonUp(0); }
 
         public static void HideTournamentBetsPopup()
         {
@@ -26988,7 +26995,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // INITIAL fill, which runs inside the opening click's mouse-up
             // frame: Tick() retries on the first fully-released frame, so
             // the popup never sits empty.
-            if (Input.GetMouseButton(0) || Input.GetMouseButtonUp(0))
+            if (TournBetsMouseHeld())
             {
                 tournBetsFillPending = true;
                 return;
