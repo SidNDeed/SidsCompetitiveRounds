@@ -831,8 +831,13 @@ def codes(problems):
 # * CAPTURED: a local or parameter of the registering method declared before
 #   the site; a local's values are traced (`var row = F[e]` makes row an
 #   indexed read of F).
-# * PROVENANCE (SETTINGS-R5 H2, by data flow, never by the text of one
-#   declaration): a local's provenance is the JOIN of every value it takes
+# * PROVENANCE (SETTINGS-R5 H2: over every assignment the census reads,
+#   never by the text of one declaration alone; SETTINGS-R7 H6: this and
+#   every classification below is a fallible SYNTACTIC census
+#   classification of the masked source text, not a semantic guarantee -
+#   a shape the patterns do not model is classified by what its text looks
+#   like, and _H6_PROBES records two such results): a local's provenance
+#   is the JOIN of every value the census reads it taking
 #   in the block that declares it - its initializer and every later
 #   `x = expr`, inside lambdas and loops included - and an `out x` argument
 #   (an element of the receiver of TryGetValue; a TryParse is a number; any
@@ -844,8 +849,8 @@ def codes(problems):
 #   collection-typed PARAMETER is what every caller passes in its place
 #   (three levels of callers); an element-typed parameter is an object
 #   reference fixed at the call, its fields read through MEM below. A
-#   plugin CALL RESULT is the join of every return path of every overload
-#   (two levels of callees). A lazy LINQ view over a static collection is
+#   plugin CALL RESULT is the join of every return statement the census
+#   reads in every overload (two levels of callees). A lazy LINQ view over a static collection is
 #   REJECTED. Anything past those depth limits is UNRESOLVED and therefore
 #   REJECTED - never N.
 # * POOLED READ, in the callback body and one level into each plugin method
@@ -861,9 +866,13 @@ def codes(problems):
 #   body do not count (a control changing its own slot keeps its identity).
 #   Not writers: a write that constructs the control's own data (a member
 #   write or append in the registering method, or a member write on an
-#   object created by `new` there or by a factory method returning `new`
-#   on EVERY return path - SETTINGS-R5 H2: a GetOrCreate that can hand back
-#   a pooled element is a refill, whatever else its body builds),
+#   object whose initializer text is one whole `new` expression there or a
+#   call of a factory method every return statement of which classifies
+#   the same way - SETTINGS-R5 H2: a GetOrCreate that can hand back a
+#   pooled element classifies as a refill; SETTINGS-R7 H6: this is a
+#   SYNTACTIC classification of return-statement text and it is fallible,
+#   _H6_PROBES records what it states for the Holder shape and one shape
+#   it cannot see),
 #   and writes in NativeUI.SettingsDrive.cs (the test seam G9 confines),
 #   listed as drive writers. A member write on a receiver of unknown class
 #   is REJECTED when the field belongs to a pooled read's class (engine
@@ -1290,7 +1299,7 @@ def _type_of(tree, name, locs, depth=0):
     if t:
         return t
     m = re.match(r"^new\s+([\w.]+(?:<[^<>()]*>)?(?:\[\])?)\s*[({\[]", init)
-    if m:
+    if m and _whole_new(init):                   # R7 H6: `new H{..}.Row` is not an H
         return m.group(1).split(".")[-1]
     m = re.match(r"^(\w+)\s*\[[^\[\]]*\]$", init)
     if m:
@@ -1855,7 +1864,7 @@ def _prov_value(tree, init, locs, depth):
     if lm and lm.group(2) in _LINQ and _static_name(tree, lm.group(1), locs) \
             and not re.search(r"\.\s*(?:ToList|ToArray|ToDictionary|ToHashSet|Count|Any|First\w*|Last\w*|Sum|Max|Min)\s*\([^()]*\)\s*$", init):
         return ("rej", "a lazy view over the static %s" % lm.group(1))
-    # a plugin call: the join of every return path of every overload
+    # a plugin call: the join of every return statement read in every overload
     cm = re.match(r"^(?:(?:[\w.]+)\s*\.\s*)?(\w+)\s*(?:<[^<>()]*>)?\s*\(", init)
     if cm and tree.by_name.get(cm.group(1)):
         sp = _arg_spans(init, cm.end() - 1)
@@ -1872,7 +1881,7 @@ def _prov_value(tree, init, locs, depth):
 
 def _prov_call(tree, name, depth):
     """SETTINGS-R5 H2: what a plugin method returns, over every return
-    path of every overload (two levels of callees; beyond, a REJECT)."""
+    statement the census reads in every overload (a syntactic reading) (two levels of callees; beyond, a REJECT)."""
     if depth > 3:
         return ("rej", "a call of %s beyond two levels of callees" % name)
     got = []
@@ -2248,34 +2257,90 @@ def _covered(tree, w, recv, depth, memo, any_bind=False):
     return ok
 
 
+def _whole_new(expr):
+    """SETTINGS-R7 H6: a SYNTACTIC classification of one expression's text,
+    fallible: True only when the WHOLE expression is one object-creation
+    expression, `new T(..)`, `new T(..) { .. }` or `new T { .. }`, with
+    nothing after it. A member access or call on the created object
+    (`new Holder { Row = rows[0] }.Row`) is not a creation and classifies
+    False. It says nothing about what a constructor or initializer does
+    with the object; the recorded probes (_H6_PROBES) state one shape it
+    cannot see."""
+    e = (expr or "").strip()
+    m = re.match(r"^new\s+[\w.]+\s*(?:<[^<>()]*>)?\s*", e)
+    if not m:
+        return False
+    j, seen = m.end(), False
+
+    def close(o, a, b):
+        depth = 0
+        for k in range(o, len(e)):
+            if e[k] == a:
+                depth += 1
+            elif e[k] == b:
+                depth -= 1
+                if depth == 0:
+                    return k
+        return -1
+
+    while j < len(e) and e[j] == "[":            # array ranks: new T[n], new T[] { .. }
+        k = close(j, "[", "]")
+        if k < 0:
+            return False
+        j, seen = k + 1, True
+        while j < len(e) and e[j].isspace():
+            j += 1
+    if j < len(e) and e[j] == "(":
+        k = close(j, "(", ")")
+        if k < 0:
+            return False
+        j, seen = k + 1, True
+        while j < len(e) and e[j].isspace():
+            j += 1
+    if j < len(e) and e[j] == "{":
+        k = close(j, "{", "}")
+        if k < 0:
+            return False
+        j, seen = k + 1, True
+    return seen and e[j:].strip() == ""
+
+
 def _construction(tree, wn, w, kind, recv, off, encl):
-    """A write that builds the control's own data rather than refilling it:
-    a member write in the registering method or on an object that method
-    created with `new`, and an append (grow) in the registering method."""
+    """A write the census CLASSIFIES as building the control's own data
+    rather than refilling it - a syntactic classification, fallible (see
+    _whole_new): a member write in the registering method, a member write
+    on a local whose initializer text is one whole `new` expression or a
+    call of a factory _fresh_factory classifies fresh, and an append (grow)
+    in the registering method."""
     if encl is not None and w[0] == encl[0] and w[6] == encl[6] and kind in ("member", "grow"):
         return True
     if kind == "member" and recv and re.match(r"^\w+$", recv):
         init = _locals(tree, w, off).get(recv, (None, None))[1] or ""
-        if re.match(r"^new\s+[\w.]+\s*[({]", init):
+        if _whole_new(init):
             return True
         fm = re.match(r"^(\w+)\s*\(", init)
         if fm:
             sp = _arg_spans(init, fm.end() - 1)
             whole = bool(sp) and init[sp[-1][1]:].strip() == ")"
             ts = tree.by_name.get(fm.group(1), ())
-            # SETTINGS-R5 H2: fresh only when EVERY overload returns a fresh
-            # object on EVERY return path (a GetOrCreate that can hand back a
-            # pooled element is a refill, whatever else its body builds)
+            # SETTINGS-R5 H2 / R7 H6: classified fresh only when the census
+            # classifies every return of every overload as a whole `new`
+            # expression (a GetOrCreate that can hand back a pooled element
+            # classifies as a refill). A syntactic reading of return
+            # statements, not a guarantee about the returned object.
             if whole and ts and all(_fresh_factory(tree, t) for t in ts):
                 return True
     return False
 
 
 def _fresh_factory(tree, t):
-    """True when every return of method t yields an object built by `new`
-    in that call: `return new T(..)`, or a local every assignment of which
-    (initializer included) is `new`. An expression-bodied method is its one
-    return. No return found: not fresh."""
+    """SETTINGS-R7 H6: a SYNTACTIC census classification, fallible. True
+    when the text of every return statement of method t is one whole `new`
+    expression (_whole_new), or a non-parameter local every assignment
+    text of which (initializer included) is one. An expression-bodied
+    method is its one return. No return found: not fresh. It reads return
+    statements only; a constructor that stores the object somewhere a later
+    fill reuses is invisible to it (_H6_PROBES records that shape)."""
     code = tree.code[t[0]]
     body = code[t[4]:t[5]]
     if t[5] < len(code) and code[t[5]:t[5] + 1] == ";" and not re.search(r"\breturn\b", body):
@@ -2299,14 +2364,58 @@ def _fresh_factory(tree, t):
     locs = _locals(tree, t, t[5])
     for r in rets:
         r = r.strip()
-        if re.match(r"^new\s+[\w.]+\s*(?:<[^<>()]*>)?\s*[({]", r):
+        if _whole_new(r):
             continue
         if re.match(r"^\w+$", r) and r in locs and r not in [p for _, p in _params(t[3])]:
             vals = _assigned(tree, t, r, locs)
-            if vals is not None and vals and all(re.match(r"^new\s+[\w.]+\s*(?:<[^<>()]*>)?\s*[({]", v) for v in vals):
+            if vals is not None and vals and all(_whole_new(v) for v in vals):
                 continue
         return False
     return True
+
+
+# SETTINGS-R7 H6: recorded probes of the fallible freshness classification.
+# Each row is (id, plugin text, the method, the RESULT the census states).
+# They record what the syntactic census says, not what is true of the
+# object: "ctor-registers" is a pooled object the census classifies fresh,
+# because a constructor's body is not a return statement it reads.
+_H6_PROBES = [
+    ("holder", "class Row { public int x; } class Holder { public Row Row; } static class P {"
+               " static List<Row> artistRows = new List<Row>();"
+               " static Row Make() { return new Holder { Row = artistRows[0] }.Row; } }", "Make", False),
+    ("holder-local", "class Row { public int x; } class Holder { public Row Row; } static class P {"
+                     " static List<Row> artistRows = new List<Row>();"
+                     " static Row Make() { var r = new Holder { Row = artistRows[0] }.Row; return r; } }", "Make", False),
+    ("ctor-registers", "class Row { public static List<Row> All = new List<Row>(); public int x;"
+                       " public Row() { All.Add(this); } } static class P {"
+                       " static Row Make() { return new Row(); } }", "Make", True),
+    ("plain-new", "class Row { public int x; } static class P { static Row Make() { return new Row { x = 1 }; } }",
+     "Make", True),
+    ("pooled", "class Row { public int x; } static class P { static List<Row> artistRows = new List<Row>();"
+               " static Row Make() { return artistRows[0]; } }", "Make", False),
+]
+
+
+@pytest.mark.parametrize("pid,text,meth,want", _H6_PROBES, ids=[p[0] for p in _H6_PROBES])
+def test_h6_fresh_census_probe_recorded(pid, text, meth, want):
+    tree = Tree({"Probe.cs": text})
+    ts = list({(t[0], t[4], t[5]): t for t in tree.by_name.get(meth, ())}.values())
+    assert len(ts) == 1, "probe %s: method %s indexed at %d spans" % (pid, meth, len(ts))
+    got = _fresh_factory(tree, ts[0])
+    assert got is want, "probe %s: the census states %s, recorded %s" % (pid, got, want)
+
+
+def test_h6_holder_probe_discriminates():
+    """Negative control: the round-6 prefix test admitted the Holder return
+    (the probe is red under it); _whole_new refuses it and still admits a
+    creation with an initializer and an array creation."""
+    old = re.compile(r"^new\s+[\w.]+\s*(?:<[^<>()]*>)?\s*[({]")
+    ret = "new Holder { Row = artistRows[0] }.Row"
+    assert old.match(ret), "the old prefix test no longer admits the Holder shape: the control is vacuous"
+    assert not _whole_new(ret)
+    assert _whole_new("new Row { x = 1 }") and _whole_new("new Row(a, b) { x = 1 }")
+    assert _whole_new("new int[] { 1, 2 }") and _whole_new("new List<Row>()")
+    assert not _whole_new("new Row().Clone()") and not _whole_new("new Row()[0]")
 
 
 def _view_class(tree, c):
@@ -3334,6 +3443,9 @@ def _g19_declared(text):
                 continue
             if typ == "var":
                 init = re.match(r"\s*=\s*new\s+([\w.]+(?:<[^<>;()]*>)?)\s*[({]", text[m.end():])
+                if init:                         # R7 H6: only a WHOLE `new` initializer types the local
+                    whole = re.match(r"\s*=\s*([^;]*);", text[m.end():])
+                    init = init if whole and _whole_new(whole.group(1)) else None
                 typ = "var:" + init.group(1) if init else "var"
             out[nm] = typ
         else:
@@ -3530,7 +3642,7 @@ def _g19_var_type(tree, init, known, depth=0):
     of a typed array or List<T>), a call of the one plugin method of that name."""
     init = (init or "").strip()
     m = re.match(r"^new\s+([\w.]+(?:<[^;()]*>)?)\s*([\[({])", init)
-    if m:
+    if m and _whole_new(init):                   # R7 H6: `new H{..}.Row` is not an H
         return m.group(1) + ("[]" if m.group(2) == "[" else "")
     m = re.match(r"^.+\s+as\s+([\w.]+)$", init)
     if m:
