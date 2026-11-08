@@ -796,6 +796,10 @@ VOLATILE_SITES = (
      "the motion overlay animates every tick; the tile's binding is the print; witness d9"),
     ("NativeUI.SettingsDrive.cs", "DrvCounterRow", "RowDigest.Volatile(DrvGo(cnt));",
      "witness d8 only (d8b: the same renderer unmarked is refused)"),
+    ("NativeUI.SettingsDrive.cs", "DrvPagerRow", "RowDigest.Volatile(DrvGo(cnt));",
+     "witness h1pu only, the production pager's count mark in its shape (h1p: the page beside it stays hashed)"),
+    ("NativeUI.cs", "BuildLeaderboardTab", "RowDigest.Volatile((txtLBCount as Component)?.gameObject);",
+     "SETTINGS-R7 H1: the active-player count beside the pager; Prev/Next consume only lbPagePainted (txtLBPage, hashed)"),
 )
 
 
@@ -3149,7 +3153,7 @@ G19_K_CALL = {
     'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4785', 'opens a text input over its arguments', ()),
     'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4823', 'opens a picker over the labels and ids it is given', ()),
     'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5054', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10278', 'a notice of its two arguments', ()),
+    'ShowArtistResult': ('NativeUI.cs:10307', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1006', 'writes its text to the label it is given', ()),
     'NativeUI.MarkDirty': ('NativeUI.cs:2477', 'sets the repaint flag', ()),
     'MarkDirty': ('NativeUI.cs:2477', 'sets the repaint flag', ()),
@@ -3159,7 +3163,7 @@ G19_K_CALL = {
     'RemoveId': ('MailUI.cs:1648', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24532', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:24561', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:2592', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:586', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:526', 'deletes the message id it is given', ()),
@@ -3200,7 +3204,7 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:9925: a test of the file name it is given',
+    'IsFrameFileName': 'NativeUI.cs:9954: a test of the file name it is given',
     'DupesShardSet': 'PlayerCardsUI.cs:3164: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3059: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
@@ -3209,7 +3213,7 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1580: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1593: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1352: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18180: translates the metric key it is given',
+    'TrMetric': 'NativeUI.cs:18209: translates the metric key it is given',
     'ApiClient.PcErrorCode': 'ApiClient.cs:6848: parses the response it is given',
     'ApiClient.PcStr': 'ApiClient.cs:6213: parses the response it is given',
     'ApiClient.PcTopLevel': 'ApiClient.cs:6141: parses the response it is given',
@@ -3224,8 +3228,8 @@ G19_K_LOCAL.update({
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:25666: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:3605: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'TFencedTournament': 'NativeUI.cs:25695: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:3617: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3027: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
@@ -4398,6 +4402,188 @@ def g19_member_reaches(tree, q, allow=(), fname=None):
     return got
 
 
+# ---------------------------------------------------------------- SETTINGS-R7 H1: painted-operand admission
+# A callback that reads a PAINTED operand (a static or row field named
+# *Painted, or a G19_W_PAINTED accessor) is admitted only when that
+# operand's renderer is covered at the release. Each (file, method, operand)
+# read has a row: ("root", control, renderer): the control and the renderer
+# share a bound ancestor in the building method (a MkBoundGroup group or a
+# PoolBinding.Bind holder), so RowDigest hashes the renderer with the
+# control; ("self", control, None): the operand is painted onto the control's
+# own label (a GetButtonText(control) write naming it); ("identity", copy,
+# key): the pooled row's binding key carries the bound copy the callback
+# reads; ("fence", accessor, None): the accessor refuses unless the object
+# is the one the panel painted (ReferenceEquals); ("arm", gate, None): the
+# operation runs only on the exact set an earlier release armed and showed
+# (the gate call precedes it in the method); ("display", None, None): the
+# read only words a label in a method that makes no ApiClient call.
+PAINTED_OPERANDS = {
+    ("NativeUI.cs", "BuildFfaTab", "FfaCfgShown"): ("root", "minus|plus", "valTxt"),
+    ("NativeUI.cs", "BuildFfaTab", "ffaSamePainted"): ("self", "ffaCfgSameBtn", None),
+    ("NativeUI.cs", "BuildFfaTab", "ffaRankedPainted"): ("self", "ffaCfgRankedBtn", None),
+    ("NativeUI.cs", "BuildLeaderboardTab", "lbPagePainted"): ("root", "lbPrev|lbNext", "txtLBPage"),
+    ("NativeUI.cs", "BuildOneVTwoTab", "ovtSidePainted"): ("root", "ovtLobbyCreateBtn|ovtLobbyCreatePrivBtn|ovtSideBtn", "ovtSideBtn"),
+    ("NativeUI.cs", "BuildOneVTwoTab", "ovtExtraPainted"): ("root", "ovtLobbyCreateBtn|ovtLobbyCreatePrivBtn|ovtExtraBtn", "ovtExtraBtn"),
+    ("NativeUI.cs", "BuildOneVTwoTab", "ovtSeatedPainted"): ("root", "ovtSideBtn|ovtExtraBtn", "ovtLobbyCreateBtn"),
+    ("NativeUI.cs", "BuildOneVTwoTab", "ovtFfPainted"): ("self", "ovtLobbyFfBtn", "RenderHostLobbySection:ffBtn:ff"),
+    ("NativeUI.cs", "BuildOneVTwoTab", "ovtScPainted"): ("self", "ovtLobbyScBtn", "RenderHostLobbySection:scBtn:sc"),
+    ("NativeUI.cs", "BuildTeamTab", "teamPrefPainted"): ("root", "teamLobbyCreateBtn|teamLobbyCreatePrivBtn|teamLobbyPrefBtn", "teamLobbyPrefBtn"),
+    ("NativeUI.cs", "BuildTeamTab", "teamSeatedPainted"): ("root", "teamLobbyPrefBtn", "teamLobbyCreateBtn"),
+    ("NativeUI.cs", "BuildTeamTab", "teamFfPainted"): ("self", "teamLobbyFfBtn", "RenderHostLobbySection:ffBtn:ff"),
+    ("NativeUI.cs", "BuildTeamTab", "teamScPainted"): ("self", "teamLobbyScBtn", "RenderHostLobbySection:scBtn:sc"),
+    ("NativeUI.cs", "CreateMusicTrackRow", "ownPainted"): ("root", "t.starBtns[si]", "t.starBtns[si]"),
+    ("NativeUI.cs", "JoinHostLobbyRow", "prefTeamBound"): ("identity", "prefTeamBound", "PoolBinding.Bind(row.root"),
+    ("NativeUI.cs", "BuildTournamentsTab", "TFencedTournament"): ("fence", "TFencedTournament", None),
+    ("NativeUI.cs", "OnForfeitClicked", "TFencedTournament"): ("fence", "TFencedTournament", None),
+    # the shown pack is response-populated (a reveal appends to packHistory):
+    # its consumers act only on a set an earlier release armed and showed
+    ("PlayerCardsUI.cs", "OnShardPackClick", "ShownPack"): ("arm", "ShardConfirmed", None),
+    ("PlayerCardsUI.cs", "OnShardDupesClick", "ShownPack"): ("arm", "ShardConfirmed", None),
+    # a callee of a settings row's release that paints the detail pane's
+    # title from the row's last painted label: a display, no request
+    ("NativeUI.Settings.cs", "SettingsRenderPane", "LastPainted"): ("display", None, None),
+}
+_PAINTED_RD = re.compile(r"(?<![\w])(\w*Painted|prefTeamBound|prefSideBound|prefExtraBound)\b(?!\s*=(?!=))")
+_PAINTED_ACC = re.compile(r"(?<![\w.])(FfaCfgShown|TFencedTournament|ShownPack)\s*\(")
+
+
+def g19_bodies(tree):
+    """[(file, enclosing method, lo, hi)] of every release callback body G19 checks."""
+    sites = callback_sites(tree)
+    bodies, seen = [], set()
+    for (n, p, encl, span, origin) in sites:
+        if span is None:
+            continue
+        got, r0 = _G19Got(), []
+        _resolve(tree, n, encl, span, 0, got, r0, origin)
+        for (bn, bencl, sp, kind, _o) in got:
+            if sp is not None and (bn, sp[0]) not in seen:
+                seen.add((bn, sp[0]))
+                bodies.append((bn, bencl, sp[0], sp[1]))
+        for nm in got.groups:
+            ms = tree.by_name.get(nm, ())
+            if len(ms) == 1 and (ms[0][0], ms[0][4]) not in seen:
+                seen.add((ms[0][0], ms[0][4]))
+                bodies.append((ms[0][0], ms[0], ms[0][4], ms[0][5]))
+    return bodies
+
+
+def painted_reads(tree):
+    """{(file, method, operand): first line} for each painted read in a
+    callback body and one level into each plugin method the body calls
+    (keyed by that callee: JoinHostLobbyRow), the accessors excepted."""
+    out = {}
+    spans = []
+    for (n, encl, lo, hi) in g19_bodies(tree):
+        spans.append((n, encl[1] if encl else "?", lo, hi))
+        for cm in re.finditer(r"(?<![\w.])([A-Z]\w*)\s*\(", tree.code[n][lo:hi]):
+            if _PAINTED_ACC.match(cm.group(0) + ")"):
+                continue
+            ms = tree.by_name.get(cm.group(1), ())
+            if len(ms) == 1:
+                spans.append((ms[0][0], ms[0][1], ms[0][4], ms[0][5]))
+    for (n, meth, lo, hi) in spans:
+        code = tree.code[n]
+        body = code[lo:hi]
+        for m in list(_PAINTED_RD.finditer(body)) + list(_PAINTED_ACC.finditer(body)):
+            nm = m.group(1)
+            if nm in ("prefSideBound", "prefExtraBound"):
+                nm = "prefTeamBound"                  # one row: the three copies share the key
+            out.setdefault((n, meth, nm), _line(code, lo + m.start()))
+    return out
+
+
+def _bound_chain(text, file_text, expr, depth=0):
+    """The ancestors of a control expression in a building method's text,
+    itself first: each `V = ...Create*(name, P.transform` / `CreateIconButton
+    (P.transform` / `MkBoundGroup(name, P.transform` / `V.transform.SetParent
+    (P.transform` step. Returns [(expr, bound)]: bound when the expression is
+    a MkBoundGroup result or a PoolBinding.Bind holder in the file."""
+    out = []
+    cur = expr
+    for _ in range(8):
+        e = re.escape(cur)
+        bound = bool(re.search(r"(?<![\w.])%s\s*=\s*MkBoundGroup\s*\(" % e, text)) or \
+            bool(re.search(r"PoolBinding\s*\.\s*Bind\s*\(\s*%s\s*," % e, file_text))
+        out.append((cur, bound))
+        m = re.search(r"(?<![\w.])%s\s*=\s*(?:UIFactory\s*\.\s*)?(?:Create\w*|MkBoundGroup)\s*\(\s*(?:[^,()]|\([^()]*\))*,\s*([\w.\[\]]+?)\.transform\b" % e, text)
+        if m is None:
+            m = re.search(r"(?<![\w.])%s\s*=\s*UIFactory\s*\.\s*CreateIconButton\s*\(\s*([\w.\[\]]+?)\.transform\b" % e, text)
+        if m is None:
+            m = re.search(r"(?<![\w.])%s\s*\.\s*transform\s*\.\s*SetParent\s*\(\s*([\w.\[\]]+?)\.transform\b" % e, text)
+        if m is None:
+            break
+        cur = m.group(1)
+    return out
+
+
+def painted_problems(tree):
+    """SETTINGS-R7 H1: each painted read has a PAINTED_OPERANDS row and the
+    row's relation holds in the source; a row no read uses is stale."""
+    out = []
+    reads = painted_reads(tree)
+    for key, ln in sorted(reads.items()):
+        if key not in PAINTED_OPERANDS:
+            out.append("%s:%d %s reads the painted %s with no PAINTED_OPERANDS row" % (key[0], ln, key[1], key[2]))
+    for key, (kind, ctl, rnd) in sorted(PAINTED_OPERANDS.items()):
+        n, meth, nm = key
+        if key not in reads:
+            out.append("%s %s: PAINTED_OPERANDS row for %s matches no read (stale)" % (n, meth, nm))
+            continue
+        code = tree.code.get(n, "")
+        ms = [t for t in tree.by_name.get(meth, ()) if t[0] == n]
+        text = "".join(code[t[4]:t[5]] for t in ms)
+        if kind == "root":
+            rchain = _bound_chain(text, code, rnd)
+            rb = set(e for e, b in rchain if b)
+            for c in ctl.split("|"):
+                cb = set(e for e, b in _bound_chain(text, code, c) if b)
+                if not cb or not (cb & rb):
+                    out.append("%s %s: the renderer %s of %s is outside the bound root of %s (control %s, renderer %s)"
+                               % (n, meth, rnd, nm, c, [e for e, _ in _bound_chain(text, code, c)], [e for e, _ in rchain]))
+        elif kind == "self":
+            if rnd is None:
+                ok = re.search(r"GetButtonText\s*\(\s*%s\s*\)[^;]*\b%s\b" % (re.escape(ctl), re.escape(nm)), code)
+            else:
+                # painted by a shared painter: nm is written from the local v,
+                # the painter's parameter prm's label shows v, and every call
+                # of the painter that names ctl passes it at prm's position
+                pm, prm, v = rnd.split(":")
+                ts = [t for t in tree.by_name.get(pm, ()) if t[0] == n]
+                ok = len(ts) == 1
+                if ok:
+                    pt = code[ts[0][4]:ts[0][5]]
+                    idx = [i for i, (_, q) in enumerate(_params(ts[0][3])) if q == prm]
+                    ok = bool(idx) and bool(re.search(r"\b%s\s*=\s*%s\s*;" % (re.escape(nm), re.escape(v)), pt)) \
+                        and bool(re.search(r"GetButtonText\s*\(\s*%s\s*\)[^;]*\b%s\b" % (re.escape(prm), re.escape(v)), pt))
+                    calls = [cm for cm in re.finditer(r"(?<![\w.])%s\s*\(" % re.escape(pm), code)
+                             if not (ts[0][6] <= cm.start() < ts[0][4])]
+                    named = []
+                    for cm in calls:
+                        args = [code[a:b].strip() for (a, b) in _arg_spans(code, cm.end() - 1)]
+                        if ctl in args:
+                            named.append(args.index(ctl) == idx[0] if idx else False)
+                    ok = ok and bool(named) and all(named)
+            if not ok:
+                out.append("%s %s: %s is not painted onto %s's own label" % (n, meth, nm, ctl))
+        elif kind == "fence":
+            ts = tree.by_name.get(ctl, ())
+            if len(ts) != 1 or not re.search(r"\bReferenceEquals\s*\(", tree.code[ts[0][0]][ts[0][4]:ts[0][5]]):
+                out.append("%s %s: the accessor %s does not fence by ReferenceEquals" % (n, meth, ctl))
+        elif kind == "arm":
+            if not re.search(r"\b%s\s*\(" % re.escape(ctl), text):
+                out.append("%s %s: %s is read with no %s arm gate" % (n, meth, nm, ctl))
+        elif kind == "display":
+            if re.search(r"\bApiClient\s*\.\s*\w+\s*\(", text):
+                out.append("%s %s: %s is read in a method that makes an ApiClient call" % (n, meth, nm))
+        elif kind == "identity":
+            if not re.search(r"%s[^;]*\.%s\b" % (re.escape(rnd), re.escape(ctl)), code):
+                out.append("%s %s: no binding %s...) carries %s" % (n, meth, rnd, ctl))
+        else:
+            out.append("%s %s: unknown PAINTED_OPERANDS kind %s" % (n, meth, kind))
+    return out
+
+
 _G19_CITE = re.compile(r"^([\w.]+\.cs):(\d+)(?::|$)")
 
 
@@ -4914,7 +5100,7 @@ def test_census_resolves_everything_on_this_tree():
     assert binds == BIND_SITES, binds
 
 
-BIND_SITES = 44   # SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
+BIND_SITES = 46   # SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
 
 
 def test_census_that_skips_a_site_is_red():
@@ -5301,6 +5487,45 @@ G19_POSITIVES = (
                     "                            var localRow = t;\n"
                     "                            int own = localRow.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n")),
 )
+
+
+# SETTINGS-R7 H1: painted-operand admission holds on this tree, and each red
+# control (a renderer moved outside, a binding dropped, an identity copy
+# dropped, a new unlisted painted read) is named.
+def test_h1_painted_operands_hold():
+    probs = painted_problems(tree_of(TEXTS))
+    assert probs == [], probs
+    assert len(painted_reads(tree_of(TEXTS))) >= 20
+
+
+H1_PAINTED_NEGATIVES = (
+    ("p1-stepper-value-outside-the-group",
+     lambda t: _sub(t, N, 'var valTxt=UIFactory.CreateText("V_"+field,stepGrp.transform,',
+                    'var valTxt=UIFactory.CreateText("V_"+field,ffaSettingsRow.transform,'),
+     "NativeUI.cs BuildFfaTab: the renderer valTxt of FfaCfgShown is outside the bound root of minus"),
+    ("p2-pager-unbound",
+     lambda t: _sub(t, N, 'PoolBinding.Bind(lbPg,"lbpager");', ''),
+     "NativeUI.cs BuildLeaderboardTab: the renderer txtLBPage of lbPagePainted is outside the bound root of lbPrev"),
+    ("p3-ovt-side-outside-the-group",
+     lambda t: _sub(t, N, 'ovtSideBtn=UIFactory.CreateButton("O1HSide",o1hPrefs.transform,',
+                    'ovtSideBtn=UIFactory.CreateButton("O1HSide",o1hCtl.transform,'),
+     "NativeUI.cs BuildOneVTwoTab: the renderer ovtSideBtn of ovtSidePainted is outside the bound root of ovtLobbyCreateBtn"),
+    ("p4-browser-row-identity-dropped",
+     lambda t: _sub(t, N, '+"|p"+(team?row.prefTeamBound.ToString():row.prefSideBound+","+row.prefExtraBound)', ''),
+     "NativeUI.cs JoinHostLobbyRow: no binding PoolBinding.Bind(row.root...) carries prefTeamBound"),
+    ("p5-unlisted-painted-read",
+     lambda t: _sub(t, N, '()=>{lbPage=lbPagePainted+1;', '()=>{lbPage=lbPagePainted+1+(ovtSidePainted>9?1:0);'),
+     "reads the painted ovtSidePainted with no PAINTED_OPERANDS row"),
+)
+
+
+@pytest.mark.parametrize("case", H1_PAINTED_NEGATIVES, ids=[c[0] for c in H1_PAINTED_NEGATIVES])
+def test_h1_painted_negative_is_named(case):
+    cid, mutate, want = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    probs = painted_problems(tree_of(mutated))
+    assert any(want in p for p in probs), (cid, probs)
 
 
 @pytest.mark.parametrize("case", G19_POSITIVES, ids=[c[0] for c in G19_POSITIVES])

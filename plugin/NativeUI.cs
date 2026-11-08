@@ -3602,6 +3602,18 @@ namespace CompetitiveRounds
         // SETTINGS-R6 G19 F2: the value each stepper shows, written with its text
         // (-1 before the first paint, when a step refuses).
         private static int ffaTargetPainted = -1, ffaCandPainted = -1, ffaPicksPainted = -1, ffaCapPainted = -1;
+        // SETTINGS-R7 H1: a bound control group. The controls whose callbacks
+        // read a painted operand and the renderer of that operand are its
+        // children, and it carries the PoolBinding, so RowDigest.RootOf picks
+        // it and the release-time digest covers the value the callback reads
+        // (a repaint during the hold refuses the release).
+        private static GameObject MkBoundGroup(string name, Transform parent, float spacing, string identity)
+        {
+            var g = new GameObject(name); g.transform.SetParent(parent, false); g.AddComponent<RectTransform>();
+            UIFactory.AddHLG(g, spacing: spacing);
+            PoolBinding.Bind(g, identity);
+            return g;
+        }
         private static int FfaCfgShown(string field)
         {
             switch (field)
@@ -3653,6 +3665,13 @@ namespace CompetitiveRounds
             // CLICK (#265).
             public List<ApiClient.LobbyBetTarget> betTargets;
             public int betAmount;
+            // SETTINGS-R7 H1: the join preferences this row's Join sends, copied
+            // from the painted pref controls at FILL and carried in the row's
+            // binding identity (a repaint with other prefs rebinds the row, so a
+            // held Join's release is refused by SameTarget). The pref labels
+            // cannot share the pooled row's digest root.
+            public int prefTeamBound, prefSideBound;
+            public bool prefExtraBound;
         }
         private static readonly List<HostLobbyBrowserRow> teamLobbyBrowserRows = new List<HostLobbyBrowserRow>();
         private static readonly List<HostLobbyBrowserRow> ovtLobbyBrowserRows = new List<HostLobbyBrowserRow>();
@@ -3924,9 +3943,12 @@ namespace CompetitiveRounds
             ffaCfgHostBtns.Clear();
             Action<string,string,int,int> mkStepper=(label,field,min,max)=>{
                 UIFactory.CreateText("L_"+field,ffaSettingsRow.transform,label,15f,C_LABEL,UIFactory.AlignMidRight,sizeDelta:new Vector2(label.Length*11+18,28));
-                var minus=UIFactory.CreateButton("M_"+field,ffaSettingsRow.transform,"-",16f,C_WHITE,C_BTN,()=>{int cur=FfaCfgShown(field);if(cur<0)return;int v=Mathf.Clamp(cur-1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
-                var valTxt=UIFactory.CreateText("V_"+field,ffaSettingsRow.transform,"?",17f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(28,28));
-                var plus=UIFactory.CreateButton("P_"+field,ffaSettingsRow.transform,"+",16f,C_WHITE,C_BTN,()=>{int cur=FfaCfgShown(field);if(cur<0)return;int v=Mathf.Clamp(cur+1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
+                // SETTINGS-R7 H1: -/value/+ share one bound group, so the value
+                // text FfaCfgShown reads back is inside both steppers' digest root.
+                var stepGrp=MkBoundGroup("G_"+field,ffaSettingsRow.transform,5,"ffacfg|"+field);
+                var minus=UIFactory.CreateButton("M_"+field,stepGrp.transform,"-",16f,C_WHITE,C_BTN,()=>{int cur=FfaCfgShown(field);if(cur<0)return;int v=Mathf.Clamp(cur-1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
+                var valTxt=UIFactory.CreateText("V_"+field,stepGrp.transform,"?",17f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(28,28));
+                var plus=UIFactory.CreateButton("P_"+field,stepGrp.transform,"+",16f,C_WHITE,C_BTN,()=>{int cur=FfaCfgShown(field);if(cur<0)return;int v=Mathf.Clamp(cur+1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
                 ffaCfgHostBtns.Add(minus);ffaCfgHostBtns.Add(plus);
                 // #217/#5-r5: explicit case per field — the old bare `else`
                 // caught card_cap and would silently bind a 4th field's text
@@ -6034,8 +6056,9 @@ namespace CompetitiveRounds
             // the password modal outlives this click.
             string id=row.lobbyId;
             // SETTINGS-R6 G19 F1/F2: the preferences the controls showed,
-            // held by value for the password modal's continuation.
-            int tPref=teamPrefPainted,oSide=ovtSidePainted;bool oExtra=ovtExtraPainted;
+            // held by value for the password modal's continuation. R7 H1: the
+            // row's bound copies (its identity carries them), never the statics.
+            int tPref=row.prefTeamBound,oSide=row.prefSideBound;bool oExtra=row.prefExtraBound;
             if(row.hasPassword)
             {
                 CompetitiveUI.OpenArtistInput(
@@ -6233,7 +6256,9 @@ namespace CompetitiveRounds
                     var belief=LobbyBetBeliefFor("team",l.lobby_id);
                     row.betTargets=l.bet_targets;
                     row.betAmount=l.my_bet_amount>0?l.my_bet_amount:(belief!=null?belief.amount:0);
-                    PoolBinding.Bind(row.root,row.lobbyId+"|"+row.hasPassword+"|"+row.betAmount+"|"+LobbyTargetsKey(row.betTargets));   // SETTINGS-R4 H1: as the FFA browser row
+                    row.prefTeamBound=teamPrefPainted;row.prefSideBound=ovtSidePainted;row.prefExtraBound=ovtExtraPainted;   // SETTINGS-R7 H1
+                    PoolBinding.Bind(row.root,row.lobbyId+"|"+row.hasPassword+"|"+row.betAmount+"|"+LobbyTargetsKey(row.betTargets)
+                        +"|p"+(team?row.prefTeamBound.ToString():row.prefSideBound+","+row.prefExtraBound));   // SETTINGS-R4 H1: as the FFA browser row; R7 H1: and the prefs its Join sends
                     string betTag="";
                     if(row.betAmount>0)
                     {
@@ -6429,13 +6454,17 @@ namespace CompetitiveRounds
             UIFactory.FitOneLine(txtOvtHostLobbyHeader);
             var o1hCtl=new GameObject("O1HCtl");o1hCtl.transform.SetParent(ovtHostPanel.transform,false);o1hCtl.AddComponent<RectTransform>();
             UIFactory.AddHLG(o1hCtl,spacing:8);UIFactory.AddLE(o1hCtl,prefH:32,minH:32,flexH:0);
-            ovtLobbyCreateBtn=UIFactory.CreateButton("O1HCreate",o1hCtl.transform,"Create Lobby",16f,C_WHITE,new Color(0.25f,0.45f,0.18f,0.9f),
+            // SETTINGS-R7 H1: Create/Private read ovtSidePainted and
+            // ovtExtraPainted (the Side and Extra labels) and Side/Extra read
+            // ovtSeatedPainted (the Create buttons' shown state): one bound group.
+            var o1hPrefs=MkBoundGroup("O1HPrefs",o1hCtl.transform,8,"o1h-prefs");
+            ovtLobbyCreateBtn=UIFactory.CreateButton("O1HCreate",o1hPrefs.transform,"Create Lobby",16f,C_WHITE,new Color(0.25f,0.45f,0.18f,0.9f),
                 ()=>{ApiClient.OvtLobbyCreate(ovtSidePainted,ovtExtraPainted);dirty=true;},sizeDelta:new Vector2(160,28));
-            ovtLobbyCreatePrivBtn=UIFactory.CreateButton("O1HPriv",o1hCtl.transform,"Create Private...",16f,C_WHITE,new Color(0.40f,0.30f,0.55f,0.9f),
+            ovtLobbyCreatePrivBtn=UIFactory.CreateButton("O1HPriv",o1hPrefs.transform,"Create Private...",16f,C_WHITE,new Color(0.40f,0.30f,0.55f,0.9f),
                 ()=>{int oSide=ovtSidePainted;bool oExtra=ovtExtraPainted;   // SETTINGS-R6 G19 F1
                     CompetitiveUI.OpenArtistInput(I18n.Tr("Create Private 1v2 Lobby"),I18n.Tr("Password (share it with friends)"),"",
                     pw=>{ApiClient.OvtLobbyCreate(oSide,oExtra,pw);dirty=true;});},sizeDelta:new Vector2(180,28));
-            ovtSideBtn=UIFactory.CreateButton("O1HSide",o1hCtl.transform,"Side: Any",16f,C_WHITE,C_BTN,
+            ovtSideBtn=UIFactory.CreateButton("O1HSide",o1hPrefs.transform,"Side: Any",16f,C_WHITE,C_BTN,
                 ()=>{
                     ovtPreferredSide=(ovtSidePainted+1)%3;   // SETTINGS-R6 G19 F2: from what the button showed
                     // Codex r1 f4: seated members PATCH the one changed field
@@ -6450,7 +6479,7 @@ namespace CompetitiveRounds
              * server's hosted Start reads only the host's value. Non-hosts
              * see it; only the host's click changes it (FFA settings-row
              * host-gating pattern - the server stays the real gate). */
-            ovtExtraBtn=UIFactory.CreateButton("O1HExtra",o1hCtl.transform,"Solo extra pick (host): OFF",16f,C_WHITE,C_BTN,
+            ovtExtraBtn=UIFactory.CreateButton("O1HExtra",o1hPrefs.transform,"Solo extra pick (host): OFF",16f,C_WHITE,C_BTN,
                 ()=>{
                     bool seated=ovtSeatedPainted;   // SETTINGS-R6 G19 F2
                     if(seated&&!ApiClient.OvtLobby.IsHost)
@@ -7834,7 +7863,7 @@ UIFactory.SetWordWrap(txtMyBets,true);UIFactory.SetTextAutoHeight(txtMyBets);UIF
 liveBetsPager.SetActive(false);
 /* Visual spacer between Live and Recent panels - was visually jammed previously. */
 {var liveRecentSpacer=new GameObject("LRSp");liveRecentSpacer.transform.SetParent(seriesCol.transform,false);liveRecentSpacer.AddComponent<RectTransform>();UIFactory.AddLE(liveRecentSpacer,prefH:18,minH:18,flexH:0);}
-UIFactory.CreateText("RSL",seriesCol.transform,"Recent Ranked Series",17f,new Color(0.6f,0.67f,0.93f),UIFactory.AlignMidLeft,sizeDelta:new Vector2(280,26));var rsSV=UIFactory.CreateScrollView("RSSV",seriesCol.transform,spacing:1);UIFactory.AddLE(rsSV.scrollGO,flexH:1);txtRecentSeries=UIFactory.CreateText("RST",rsSV.content.transform,"Loading...",16f,C_DIM,sizeDelta:new Vector2(380,20));recentSeriesRows.Clear();recentSeriesRowsParent=rsSV.content.transform;/* Round 5 item 1: no wrap — names are truncated to fit and residue clips at the mask. */UIFactory.SetWordWrap(txtRecentSeries,false);UIFactory.SetTextAutoHeight(txtRecentSeries);var sPg=new GameObject("SPg");sPg.transform.SetParent(seriesCol.transform,false);sPg.AddComponent<RectTransform>();UIFactory.AddHLG(sPg,spacing:4,forceExpandH:true);UIFactory.AddLE(sPg,prefH:20,flexH:0);var sS1=new GameObject("S");sS1.transform.SetParent(sPg.transform,false);sS1.AddComponent<RectTransform>();UIFactory.AddLE(sS1,flexW:1);seriesPrev=UIFactory.CreateButton("sP",sPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(recentSeriesPage>0){recentSeriesPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtSeriesPage=UIFactory.CreateText("sPI",sPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));seriesNext=UIFactory.CreateButton("sN",sPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{recentSeriesPage++;dirty=true;},sizeDelta:new Vector2(50,18));var sS2=new GameObject("S");sS2.transform.SetParent(sPg.transform,false);sS2.AddComponent<RectTransform>();UIFactory.AddLE(sS2,flexW:1);/* === MIDDLE: Leaderboard list === */var mid=new GameObject("LBMid");mid.transform.SetParent(panel.transform,false);mid.AddComponent<RectTransform>();UIFactory.AddVLG(mid,spacing:2);/* Round 5 item 2 + round 6: width = exactly the table (768) + slack. flexW:0 is LOAD-BEARING — the pager row's internal flexW:1 spacers otherwise bubble up as the column's flexible width (layout groups inherit max child flex), stretching it ~100px past the table: that WAS the dead wheel-scroll strip beyond Gold, and it dragged the anchored sub-tabs off the table's center. */UIFactory.AddLE(mid,prefW:772,minW:620,flexW:0,flexH:1);/* Round 5 item 3: sub-tabs live at the TOP OF THIS COLUMN — the side panels keep full height. */MakeSubTabAnchor(1,mid.transform,true);/* July 22 item 8: search row under the sub-tabs — IMGUI field drawn over the empty anchor (CompetitiveUI.DrawLeaderboardSearch), focus-mutexed vs T-chat. No flexW:1 spacers here (learning #132 — this column's flexW:0 is load-bearing). */var lbSr=new GameObject("LBSearch");lbSr.transform.SetParent(mid.transform,false);lbSr.AddComponent<RectTransform>();UIFactory.AddHLG(lbSr,spacing:6);UIFactory.AddLE(lbSr,prefH:24,flexH:0,flexW:0);UIFactory.CreateText("LBSc",lbSr.transform,"<color=#8899AA>Search</color>",13f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(52,22));lbSearchField=UIFactory.CreateText("LBSLbl",lbSr.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,22));UIFactory.CreateButton("LBSClr",lbSr.transform,"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{lbSearch="";dirty=true;},sizeDelta:new Vector2(48,20));string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};var hRow=new GameObject("LBH");hRow.transform.SetParent(mid.transform,false);hRow.AddComponent<RectTransform>();UIFactory.AddHLG(hRow,spacing:2,forceExpandH:true);UIFactory.AddLE(hRow,prefH:28,minH:28,flexH:0);lbSortTexts=new object[hL.Length];lbSortBtns=new GameObject[hL.Length];/* Round 4 item 4: no centering spacers — table fills the column flush-left. */for(int hi=0;hi<hL.Length;hi++){int idx=hi;string arrow=lbSort==hK[hi]?(lbSortDesc?" v":" ^"):"";var hBtn=UIFactory.CreateButton($"LH{hi}",hRow.transform,hL[hi]+arrow,14f,lbSort==hK[hi]?C_WHITE:C_LABEL,lbSort==hK[hi]?C_TABACT:C_TAB,()=>{if(lbSort==hK[idx])lbSortDesc=!lbSortDesc;else{lbSort=hK[idx];lbSortDesc=(idx>=3);}dirty=true;},sizeDelta:new Vector2(LB_COL_W[hi],22));if(UIFactory.tLE!=null){var el=hBtn.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}UIFactory.AddLE(hBtn,prefW:LB_COL_W[hi],prefH:22,flexH:0);lbSortBtns[hi]=hBtn;lbSortTexts[hi]=UIFactory.GetButtonText(hBtn);}var sv=UIFactory.CreateScrollView("LBSV",mid.transform);UIFactory.AddLE(sv.scrollGO,flexH:1);lbListScrollGO=sv.scrollGO;/* Aug 31: captured for the showcase scroll-to-row lever (the #439-family gap: this scrollGO used to be a local). */for(int i=0;i<100;i++)lbRows.Add(CreateLBRow(sv.content.transform,$"lb{i}",i));var lbPg=new GameObject("LBPg");lbPg.transform.SetParent(mid.transform,false);lbPg.AddComponent<RectTransform>();UIFactory.AddHLG(lbPg,spacing:6,forceExpandH:true);UIFactory.AddLE(lbPg,prefH:24,flexH:0);txtLBCount=UIFactory.CreateText("LBC",lbPg.transform,"",15f,C_LABEL,sizeDelta:new Vector2(230,22));/* item d: room for "{0} active players ({1}d)" - the window is a server setting (ApiClient.LeaderboardActiveDays), so the count is an argument, not a literal */var lbS1=new GameObject("S");lbS1.transform.SetParent(lbPg.transform,false);lbS1.AddComponent<RectTransform>();UIFactory.AddLE(lbS1,flexW:1);lbPrev=UIFactory.CreateButton("lbP",lbPg.transform,"< Prev",13f,C_LABEL,C_BTN,()=>{if(lbPagePainted>0){lbPage=lbPagePainted-1;dirty=true;}},sizeDelta:new Vector2(60,22));txtLBPage=UIFactory.CreateText("lbPI",lbPg.transform,"",13f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(40,22));lbNext=UIFactory.CreateButton("lbN",lbPg.transform,"Next >",13f,C_LABEL,C_BTN,()=>{lbPage=lbPagePainted+1;dirty=true;},sizeDelta:new Vector2(60,22));/* === RIGHT: Player detail === */var right=UIFactory.CreatePanel("LBR",panel.transform,C_PANEL);UIFactory.AddVLG(right,spacing:4,padL:12,padR:12,padT:8,padB:8);/* prefW mirrors the LEFT column so the table centers (round 7). */UIFactory.AddLE(right,prefW:400,flexW:1,flexH:1);txtLBPlayerName=UIFactory.CreateText("LBName",right.transform,"Click a player",20f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,26));UIFactory.SetBold(txtLBPlayerName,true);/* item 7c sweep: 20pt in a 26px box holding a user-authored display name (routinely Cyrillic). */UIFactory.FitOneLine(txtLBPlayerName);lbGraphPanel=new GameObject("Graph");lbGraphPanel.transform.SetParent(right.transform,false);var grt=lbGraphPanel.AddComponent<RectTransform>();UIFactory.AddLE(lbGraphPanel,prefH:110,minH:110,flexH:0);/* Add mask to clip graph bars within bounds */var gMaskImg=lbGraphPanel.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMaskImg,new Color(0,0,0,0.01f));if(UIFactory.tMask!=null){var gMask=lbGraphPanel.AddComponent(UIFactory.tMask);try{UIFactory.tMask.GetProperty("showMaskGraphic",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMask,false);}catch{}}lbGraphPanel.SetActive(false);
+UIFactory.CreateText("RSL",seriesCol.transform,"Recent Ranked Series",17f,new Color(0.6f,0.67f,0.93f),UIFactory.AlignMidLeft,sizeDelta:new Vector2(280,26));var rsSV=UIFactory.CreateScrollView("RSSV",seriesCol.transform,spacing:1);UIFactory.AddLE(rsSV.scrollGO,flexH:1);txtRecentSeries=UIFactory.CreateText("RST",rsSV.content.transform,"Loading...",16f,C_DIM,sizeDelta:new Vector2(380,20));recentSeriesRows.Clear();recentSeriesRowsParent=rsSV.content.transform;/* Round 5 item 1: no wrap — names are truncated to fit and residue clips at the mask. */UIFactory.SetWordWrap(txtRecentSeries,false);UIFactory.SetTextAutoHeight(txtRecentSeries);var sPg=new GameObject("SPg");sPg.transform.SetParent(seriesCol.transform,false);sPg.AddComponent<RectTransform>();UIFactory.AddHLG(sPg,spacing:4,forceExpandH:true);UIFactory.AddLE(sPg,prefH:20,flexH:0);var sS1=new GameObject("S");sS1.transform.SetParent(sPg.transform,false);sS1.AddComponent<RectTransform>();UIFactory.AddLE(sS1,flexW:1);seriesPrev=UIFactory.CreateButton("sP",sPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(recentSeriesPage>0){recentSeriesPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtSeriesPage=UIFactory.CreateText("sPI",sPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));seriesNext=UIFactory.CreateButton("sN",sPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{recentSeriesPage++;dirty=true;},sizeDelta:new Vector2(50,18));var sS2=new GameObject("S");sS2.transform.SetParent(sPg.transform,false);sS2.AddComponent<RectTransform>();UIFactory.AddLE(sS2,flexW:1);/* === MIDDLE: Leaderboard list === */var mid=new GameObject("LBMid");mid.transform.SetParent(panel.transform,false);mid.AddComponent<RectTransform>();UIFactory.AddVLG(mid,spacing:2);/* Round 5 item 2 + round 6: width = exactly the table (768) + slack. flexW:0 is LOAD-BEARING — the pager row's internal flexW:1 spacers otherwise bubble up as the column's flexible width (layout groups inherit max child flex), stretching it ~100px past the table: that WAS the dead wheel-scroll strip beyond Gold, and it dragged the anchored sub-tabs off the table's center. */UIFactory.AddLE(mid,prefW:772,minW:620,flexW:0,flexH:1);/* Round 5 item 3: sub-tabs live at the TOP OF THIS COLUMN — the side panels keep full height. */MakeSubTabAnchor(1,mid.transform,true);/* July 22 item 8: search row under the sub-tabs — IMGUI field drawn over the empty anchor (CompetitiveUI.DrawLeaderboardSearch), focus-mutexed vs T-chat. No flexW:1 spacers here (learning #132 — this column's flexW:0 is load-bearing). */var lbSr=new GameObject("LBSearch");lbSr.transform.SetParent(mid.transform,false);lbSr.AddComponent<RectTransform>();UIFactory.AddHLG(lbSr,spacing:6);UIFactory.AddLE(lbSr,prefH:24,flexH:0,flexW:0);UIFactory.CreateText("LBSc",lbSr.transform,"<color=#8899AA>Search</color>",13f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(52,22));lbSearchField=UIFactory.CreateText("LBSLbl",lbSr.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,22));UIFactory.CreateButton("LBSClr",lbSr.transform,"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{lbSearch="";dirty=true;},sizeDelta:new Vector2(48,20));string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};var hRow=new GameObject("LBH");hRow.transform.SetParent(mid.transform,false);hRow.AddComponent<RectTransform>();UIFactory.AddHLG(hRow,spacing:2,forceExpandH:true);UIFactory.AddLE(hRow,prefH:28,minH:28,flexH:0);lbSortTexts=new object[hL.Length];lbSortBtns=new GameObject[hL.Length];/* Round 4 item 4: no centering spacers — table fills the column flush-left. */for(int hi=0;hi<hL.Length;hi++){int idx=hi;string arrow=lbSort==hK[hi]?(lbSortDesc?" v":" ^"):"";var hBtn=UIFactory.CreateButton($"LH{hi}",hRow.transform,hL[hi]+arrow,14f,lbSort==hK[hi]?C_WHITE:C_LABEL,lbSort==hK[hi]?C_TABACT:C_TAB,()=>{if(lbSort==hK[idx])lbSortDesc=!lbSortDesc;else{lbSort=hK[idx];lbSortDesc=(idx>=3);}dirty=true;},sizeDelta:new Vector2(LB_COL_W[hi],22));if(UIFactory.tLE!=null){var el=hBtn.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}UIFactory.AddLE(hBtn,prefW:LB_COL_W[hi],prefH:22,flexH:0);lbSortBtns[hi]=hBtn;lbSortTexts[hi]=UIFactory.GetButtonText(hBtn);}var sv=UIFactory.CreateScrollView("LBSV",mid.transform);UIFactory.AddLE(sv.scrollGO,flexH:1);lbListScrollGO=sv.scrollGO;/* Aug 31: captured for the showcase scroll-to-row lever (the #439-family gap: this scrollGO used to be a local). */for(int i=0;i<100;i++)lbRows.Add(CreateLBRow(sv.content.transform,$"lb{i}",i));var lbPg=new GameObject("LBPg");lbPg.transform.SetParent(mid.transform,false);lbPg.AddComponent<RectTransform>();UIFactory.AddHLG(lbPg,spacing:6,forceExpandH:true);UIFactory.AddLE(lbPg,prefH:24,flexH:0);/* SETTINGS-R7 H1: Prev/Next read lbPagePainted, which txtLBPage shows: the bar is their bound root */PoolBinding.Bind(lbPg,"lbpager");txtLBCount=UIFactory.CreateText("LBC",lbPg.transform,"",15f,C_LABEL,sizeDelta:new Vector2(230,22));RowDigest.Volatile((txtLBCount as Component)?.gameObject);/* item d: room for "{0} active players ({1}d)" - the window is a server setting (ApiClient.LeaderboardActiveDays), so the count is an argument, not a literal */var lbS1=new GameObject("S");lbS1.transform.SetParent(lbPg.transform,false);lbS1.AddComponent<RectTransform>();UIFactory.AddLE(lbS1,flexW:1);lbPrev=UIFactory.CreateButton("lbP",lbPg.transform,"< Prev",13f,C_LABEL,C_BTN,()=>{if(lbPagePainted>0){lbPage=lbPagePainted-1;dirty=true;}},sizeDelta:new Vector2(60,22));txtLBPage=UIFactory.CreateText("lbPI",lbPg.transform,"",13f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(40,22));lbNext=UIFactory.CreateButton("lbN",lbPg.transform,"Next >",13f,C_LABEL,C_BTN,()=>{lbPage=lbPagePainted+1;dirty=true;},sizeDelta:new Vector2(60,22));/* === RIGHT: Player detail === */var right=UIFactory.CreatePanel("LBR",panel.transform,C_PANEL);UIFactory.AddVLG(right,spacing:4,padL:12,padR:12,padT:8,padB:8);/* prefW mirrors the LEFT column so the table centers (round 7). */UIFactory.AddLE(right,prefW:400,flexW:1,flexH:1);txtLBPlayerName=UIFactory.CreateText("LBName",right.transform,"Click a player",20f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,26));UIFactory.SetBold(txtLBPlayerName,true);/* item 7c sweep: 20pt in a 26px box holding a user-authored display name (routinely Cyrillic). */UIFactory.FitOneLine(txtLBPlayerName);lbGraphPanel=new GameObject("Graph");lbGraphPanel.transform.SetParent(right.transform,false);var grt=lbGraphPanel.AddComponent<RectTransform>();UIFactory.AddLE(lbGraphPanel,prefH:110,minH:110,flexH:0);/* Add mask to clip graph bars within bounds */var gMaskImg=lbGraphPanel.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMaskImg,new Color(0,0,0,0.01f));if(UIFactory.tMask!=null){var gMask=lbGraphPanel.AddComponent(UIFactory.tMask);try{UIFactory.tMask.GetProperty("showMaskGraphic",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMask,false);}catch{}}lbGraphPanel.SetActive(false);
 var lbDetailSV=UIFactory.CreateScrollView("LBDSV",right.transform,spacing:0);UIFactory.AddLE(lbDetailSV.scrollGO,flexH:1);lbDetailScrollGO=lbDetailSV.scrollGO;/* Aug 31: captured for the showcase profile-sweep lever. */txtLBDetail=UIFactory.CreateText("LBD",lbDetailSV.content.transform,"",16f,C_DIM,sizeDelta:new Vector2(340,24));UIFactory.SetTextAutoHeight(txtLBDetail);
 /* H2H series pager (item 10 rework) — the "Series vs You" pager used to be parented to
  * the right column ABOVE the detail scroll view, so it floated at the top of the panel
@@ -28034,11 +28063,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             thlCtl.AddComponent<RectTransform>();
             UIFactory.AddHLG(thlCtl, spacing: 8);
             UIFactory.AddLE(thlCtl, prefH: 32, minH: 32, flexH: 0);
-            teamLobbyCreateBtn = UIFactory.CreateButton("THLCreate", thlCtl.transform, "Create Lobby", 15f, C_WHITE,
+            // SETTINGS-R7 H1: Create/Private read teamPrefPainted (the Team
+            // label) and Team reads teamSeatedPainted (the Create buttons'
+            // shown state): one bound group.
+            var thlPrefs = MkBoundGroup("THLPrefs", thlCtl.transform, 8, "thl-prefs");
+            teamLobbyCreateBtn = UIFactory.CreateButton("THLCreate", thlPrefs.transform, "Create Lobby", 15f, C_WHITE,
                 new Color(0.25f, 0.45f, 0.18f, 0.9f),
                 () => { ApiClient.TeamLobbyCreate(teamPrefPainted); dirty = true; },
                 sizeDelta: new Vector2(150, 26));
-            teamLobbyCreatePrivBtn = UIFactory.CreateButton("THLPriv", thlCtl.transform, "Create Private...", 15f, C_WHITE,
+            teamLobbyCreatePrivBtn = UIFactory.CreateButton("THLPriv", thlPrefs.transform, "Create Private...", 15f, C_WHITE,
                 new Color(0.40f, 0.30f, 0.55f, 0.9f),
                 () =>
                 {
@@ -28048,7 +28081,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         pw => { ApiClient.TeamLobbyCreate(tPref, pw); dirty = true; });
                 },
                 sizeDelta: new Vector2(170, 26));
-            teamLobbyPrefBtn = UIFactory.CreateButton("THLPref", thlCtl.transform, "Team: Any", 15f, C_WHITE, C_BTN,
+            teamLobbyPrefBtn = UIFactory.CreateButton("THLPref", thlPrefs.transform, "Team: Any", 15f, C_WHITE, C_BTN,
                 () =>
                 {
                     teamLobbyPrefTeam = (teamPrefPainted + 1) % 3;   // SETTINGS-R6 G19 F2: from what the button showed

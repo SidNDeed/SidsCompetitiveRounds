@@ -54,7 +54,7 @@ namespace CompetitiveRounds
             { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7",
               "g11", "g12", "g13", "g13b", "g14", "g15", "g16", "g17", "g17b", "g18", "g18b", "g19", "g19b", "g20", "g20b",
               "g21", "g21b", "g22", "g22b",
-              "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "dneg",
+              "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "h1s", "h1su", "h1p", "h1pu", "dneg",
               "sf1", "sf2", "sf3", "sf4", "sf5", "sf6", "sf7", "sf8", "sf9", "sf10", "sfx1", "sfx2" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
@@ -263,6 +263,10 @@ namespace CompetitiveRounds
                 case "h4b": return DriveH4b();
                 case "h4c": return DriveH4c();
                 case "h4d": return DriveH4d();
+                case "h1s": return DriveH1s();
+                case "h1su": return DriveH1su();
+                case "h1p": return DriveH1p();
+                case "h1pu": return DriveH1pu();
                 case "dneg": return DriveDneg();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
@@ -4658,6 +4662,44 @@ namespace CompetitiveRounds
         private static IEnumerator DriveH4b() { return DrvDisplayWitness("h4b", "View face A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 1, false)); }
         private static IEnumerator DriveH4c() { return DrvDisplayWitness("h4c", "View text A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 2, false)); }
         private static IEnumerator DriveH4d() { return DrvDisplayWitness("h4d", "View text A while the copy count shown 1 -> 2", 0, "display", (r, h) => DrvTileRow(r, h, 2, true)); }
+        // h1s/h1su (SETTINGS-R7 H1): the FFA stepper in the production shape, MkBoundGroup holding -, the
+        // value FfaCfgShown reads and +. A repaint of the value during the hold refuses the release; an
+        // unchanged repaint (the same value and the same group binding) executes once.
+        private static DrvRowCase DrvStepperRow(Transform row, System.Action hit, bool change)
+        {
+            var grp = MkBoundGroup("G_w41j", row, 5, "ffacfg|w41j");
+            var minus = DrvBtn(grp.transform, "-", hit);
+            var val = DrvText(grp.transform, "V_w41j", "3");
+            DrvBtn(grp.transform, "+", () => { });
+            return new DrvRowCase
+            {
+                Press = minus,
+                Repaint = () => { UIFactory.SetTextRaw(val, change ? "4" : "3"); PoolBinding.Bind(grp, "ffacfg|w41j"); }
+            };
+        }
+        private static IEnumerator DriveH1s() { return DrvDisplayWitness("h1s", "FFA stepper - with its value repainted 3 -> 4", 0, "display", (r, h) => DrvStepperRow(r, h, true)); }
+        private static IEnumerator DriveH1su() { return DrvDisplayWitness("h1su", "FFA stepper - with its value repainted unchanged", 1, null, (r, h) => DrvStepperRow(r, h, false)); }
+        // h1p/h1pu (SETTINGS-R7 H1): the leaderboard pager bar in the production shape, bound "lbpager",
+        // holding the volatile-marked count, Prev, the page lbPagePainted shows and Next. The page
+        // repainted during the hold refuses Next; the active-player count alone repainted executes once.
+        private static DrvRowCase DrvPagerRow(Transform row, System.Action hit, bool page)
+        {
+            var bar = new GameObject("LBPg_w41j"); bar.transform.SetParent(row, false); bar.AddComponent<RectTransform>();
+            UIFactory.AddHLG(bar, spacing: 6);
+            PoolBinding.Bind(bar, "lbpager");
+            var cnt = DrvText(bar.transform, "LBC", "41 active players");
+            RowDigest.Volatile(DrvGo(cnt));
+            DrvBtn(bar.transform, "Prev", () => { });
+            var pg = DrvText(bar.transform, "lbPI", "2");
+            var next = DrvBtn(bar.transform, "Next", hit);
+            return new DrvRowCase
+            {
+                Press = next,
+                Repaint = () => { if (page) UIFactory.SetTextRaw(pg, "3"); else UIFactory.SetTextRaw(cnt, "42 active players"); }
+            };
+        }
+        private static IEnumerator DriveH1p() { return DrvDisplayWitness("h1p", "leaderboard Next with the page repainted 2 -> 3", 0, "display", (r, h) => DrvPagerRow(r, h, true)); }
+        private static IEnumerator DriveH1pu() { return DrvDisplayWitness("h1pu", "leaderboard Next with only the volatile count repainted", 1, null, (r, h) => DrvPagerRow(r, h, false)); }
         // d8 (G21-volatile): a counter marked volatile changes: one activation; d8b the same counter unmarked: refused
         private static DrvRowCase DrvCounterRow(Transform row, System.Action hit, bool mark)
         {
