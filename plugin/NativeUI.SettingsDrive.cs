@@ -4229,7 +4229,7 @@ namespace CompetitiveRounds
         // d9 (G21-volatile): PlayerCardsUI.CreateMotionOverlay's overlay animating over a pressed face: one activation
         private static IEnumerator DriveD9()
         {
-            return DrvDisplayWitness("d9", "View face with the motion overlay playing", 1, null, (row, hit) =>
+            return DrvDisplayWitness("d9", "View face with the motion overlay playing", 1, null, (Transform row, System.Action hit) =>
             {
                 PoolBinding.Bind(row.gameObject, "w41f_A");
                 var face = UIFactory.CreatePanel("face", row, C_BTN, new Vector2(80, 80));

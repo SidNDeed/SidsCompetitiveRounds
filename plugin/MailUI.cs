@@ -72,6 +72,9 @@ namespace CompetitiveRounds
 
         // ── reader state ────────────────────────────────────────────────────
         private static MailClient.Message current;
+        // SETTINGS-R6 G19 F2 (E1): `current` is written by the fetch's response;
+        // the reader's actions act on the message PaintReader last showed.
+        private static MailClient.Message readerShown;
         private static MailClient.Summary readerSummary;
         private static bool readerFromSent, readerLoading;
         private static string readerError;
@@ -434,10 +437,10 @@ namespace CompetitiveRounds
 
             var actions = Row(readerRoot.transform, "MailRdActions", 30, 6);
             Btn(actions.transform, "MailRdBack", I18n.Tr("Back"), () => ShowView(readerFromSent ? View.Sent : View.Inbox), 90, 26);
-            btnReply = Btn(actions.transform, "MailRdReply", I18n.Tr("Reply"), () => { if (current != null) OpenReply(current, false); }, 100, 26);
-            btnReplyAll = Btn(actions.transform, "MailRdReplyAll", I18n.Tr("Reply all"), () => { if (current != null) OpenReply(current, true); }, 110, 26);
+            btnReply = Btn(actions.transform, "MailRdReply", I18n.Tr("Reply"), () => { var m = readerShown; if (m != null) OpenReply(m, false); }, 100, 26);
+            btnReplyAll = Btn(actions.transform, "MailRdReplyAll", I18n.Tr("Reply all"), () => { var m = readerShown; if (m != null) OpenReply(m, true); }, 110, 26);
             btnCopy = Btn(actions.transform, "MailRdCopy", I18n.Tr("Copy"), CopyCurrent, 90, 26);
-            btnReport = Btn(actions.transform, "MailRdReport", I18n.Tr("Report"), () => { if (current != null) OpenReport(current); }, 100, 26);
+            btnReport = Btn(actions.transform, "MailRdReport", I18n.Tr("Report"), () => { var m = readerShown; if (m != null) OpenReport(m); }, 100, 26);
             btnBlock = Btn(actions.transform, "MailRdBlock", I18n.Tr("Block sender"), BlockCurrentSender, 140, 26);
             btnDelete = Btn(actions.transform, "MailRdDelete", I18n.Tr("Delete"), DeleteCurrent, 100, 26, C_DANGER);
 
@@ -840,10 +843,11 @@ namespace CompetitiveRounds
             }
             for (int i = 0; i < items.Count; i++)
             {
-                var s = items[i];
+                MailClient.Summary s = items[i];   // SETTINGS-R6 G19 F2: the row's record, typed
                 bool unread = view == View.Inbox && s.IsUnread;
+                bool rowSent = view == View.Sent;   // SETTINGS-R6 G19 F2: the list this row was painted in
                 var row = UIFactory.CreateButton($"MailRow{i}", listContent.transform, "", 13f, unread ? C_WHITE : C_LABEL,
-                    unread ? C_ROWUNREAD : C_ROW, () => OpenMessage(s, view == View.Sent), new Vector2(0, 30));
+                    unread ? C_ROWUNREAD : C_ROW, () => OpenMessage(s, rowSent), new Vector2(0, 30));
                 UIFactory.SetFlexW(row, 1);
                 var txt = UIFactory.GetButtonText(row);
                 UIFactory.SetAlign(txt, UIFactory.AlignMidLeft);
@@ -892,6 +896,7 @@ namespace CompetitiveRounds
             if (readerPainted == readerVersion) return;
             readerPainted = readerVersion;
             var m = current;
+            readerShown = m;
             bool has = m != null;
             if (btnReply != null) btnReply.SetActive(has && !readerFromSent && m.sender != null);
             if (btnReplyAll != null) btnReplyAll.SetActive(has && !readerFromSent && m.sender != null && !m.IsBroadcast && (m.to.Count + m.cc.Count) > 1);
@@ -1108,10 +1113,11 @@ namespace CompetitiveRounds
 
         private static void CopyCurrent()
         {
-            if (current == null) return;
+            var shown = readerShown;   // SETTINGS-R6 G19 F2
+            if (shown == null) return;
             try
             {
-                GUIUtility.systemCopyBuffer = (current.subject ?? "") + "\n\n" + (current.body ?? "");
+                GUIUtility.systemCopyBuffer = (shown.subject ?? "") + "\n\n" + (shown.body ?? "");
                 CompetitiveUI.ShowNotification(I18n.Tr("Copied to clipboard."), C_TOAST, 3f);
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[MAIL] copy: {ex.Message}"); }
@@ -1119,7 +1125,7 @@ namespace CompetitiveRounds
 
         private static void BlockCurrentSender()
         {
-            var m = current;
+            var m = readerShown;   // SETTINGS-R6 G19 F2
             if (m == null || m.sender == null || string.IsNullOrEmpty(m.sender.steamId)) return;
             string sid = m.sender.steamId, name = m.sender.name;
             CompetitiveUI.OpenConfirm(I18n.TrF("Block {0}? Their mail will no longer reach you. You can unblock them in Settings.", San(name)), () =>
@@ -1149,7 +1155,7 @@ namespace CompetitiveRounds
 
         private static void DeleteCurrent()
         {
-            var m = current;
+            var m = readerShown;   // SETTINGS-R6 G19 F2
             if (m == null) return;
             string id = m.id;
             var summary = (readerSummary != null && !readerFromSent) ? readerSummary : null;

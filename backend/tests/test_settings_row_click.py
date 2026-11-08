@@ -103,7 +103,15 @@ SETTINGS-R2 (the one fix sitting under PROCESS-1106):
   live-press set is kept at exactly its maintenance points (witness g20,
   in-game only);
 * G17-registry (R3 M4) every settings-drive dispatch arm is an accepted
-  scenario id (SettingsDriveScenarios or SettingsDriveNamed) and back.
+  scenario id (SettingsDriveScenarios or SettingsDriveNamed) and back;
+* G19-rule (SETTINGS-R6, ruling ASK10-R6-A1) one finite, fail-closed
+  syntactic rule over the enumerated release callbacks: continuations see
+  only immutable captures, whitelisted statics and statement-position
+  operations; a release reads no fetched store except through a painted
+  value, a cited pure/local helper or a keyed accepted row; its tables are
+  linted at each callee's definition (condition E2). It runs as its own
+  tests (test_g19_*), not inside check(), so each mutant does not pay its
+  cost; its negatives are red by the rule alone and by name.
 
 Each mutation (#391) is asserted by its EXACT diagnostic set (the set of
 gate codes equals the expected set), and a comment-only control stays green.
@@ -1622,6 +1630,8 @@ def _resolve(tree, n, encl, span, depth, out, rej, origin):
                 return
         if tree.by_name.get(name) and name not in locs:
             out.append((n, encl, None, "M", origin))
+            if hasattr(out, "groups"):
+                out.groups.append(name)        # G19-rule reads the named method's body
             return
     rej.append(("G13-census", "%s:%d a callback the census cannot resolve: %s" % (n, line, norm(expr)[:70])))
 
@@ -3490,6 +3500,1125 @@ def drive_registry(drv_lits):
             acc |= set(re.findall(r'"(\w+)"', m.group(1)))
     return arms, acc
 
+# ---------------------------------------------------------------- G19-rule
+# SETTINGS-R6 (ruling ASK10-R6-A1, item 2): ONE finite, fail-closed syntactic
+# rule over the release callbacks the census enumerates (the bodies _resolve
+# returns: a lambda, a method group's method, a forwarded parameter's caller
+# arguments, both arms of a ternary). It is a rule about the TEXT of those
+# bodies, not a proof about the program: it reads no callee except where the
+# table lint (g19_table_problems, condition E2) reads a cited row's own body;
+# the stated gap is the bodies of callees called in statement position. It
+# trades soundness over all source for coverage over the enumerated callbacks:
+# the gap is narrowed to the rule's whitelists, not closed by proof. The
+# runtime display digest (G21-digest) is what refuses a release whose row
+# changed. Its two clauses:
+#
+# F1, continuations. In a lambda or anonymous delegate NESTED in a release
+#   body, every free identifier is (a) its own parameter or local (a deeper
+#   lambda's included), (b) a literal or keyword, (c) an outer local or
+#   parameter whose DECLARED type is immutable (G19_IMM, plugin enums and
+#   readonly structs; `var` only where _g19_var_type reads its exact type
+#   from one of five initializer shapes) or a
+#   chain rooted there, (d) a static in G19_W_STATIC, (e) a call in
+#   G19_K_CALL in statement position (its result discarded; its arguments
+#   are held to these same rules), (f) a G19_K_PURE or G19_K_LOCAL member,
+#   or (g) inside the continuation of a fetch in G19_W_FETCH, the store that
+#   fetch fills. Anything else is refused.
+# F2, release-time reads. In the body outside its nested lambdas: a call
+#   whose VALUE is used (an initializer, an operand, a condition, an
+#   argument, a return) is a K-PURE or K-LOCAL member or an immutable
+#   local's member; a `Type.Member` read of another class is in W-STATIC,
+#   K-PURE or K-LOCAL; a captured outer local is immutable, a ROW (a plugin
+#   class with a `GameObject root` field) read through its FIELDS only, a UI
+#   handle (G19_HANDLES) or a server RECORD (G19_RECORDS), and is assigned
+#   exactly once in its method (or declared `= null` and assigned once,
+#   unconditionally, in its declaring block); an own-class static read is listed in
+#   G19_OWN_STATICS and none of its writes sits in a response continuation
+#   (a lambda handed to an ApiClient call) or an iterator (condition E1). A
+#   read whose only use is the condition of an `if` whose body is notices
+#   and `return` (it can stop the release, never redirect it) is exempt.
+#
+# Also exempt, each by a named table: notice-call argument lists, locals used
+# only in exempt spans, writes (as opposed to reads), enum members and type
+# names, display suppliers (G19_DISPLAY_ARGS: what a picker paints), publishers
+# of this client's own appearance (G19_K_SELF, statement position only), and
+# the reads G19_SITE_ACCEPT keys by (file, method, identifier) with the reason
+# that read cannot redirect the operation.
+#
+# An identifier the rule cannot classify is refused; a callback the census
+# cannot resolve to a body is refused. Every refusal is G19-rule.
+
+G19_IMM = {"string", "int", "long", "short", "byte", "sbyte", "uint", "ulong", "ushort", "float", "double",
+           "decimal", "bool", "char"}
+G19_KW = set("if else for foreach while do switch case default break continue return new typeof sizeof nameof "
+             "try catch finally throw using lock in is as out ref params true false null this base var void "
+             "await async yield when checked unchecked goto object dynamic".split()) | G19_IMM
+# UI handles a release body may hold: reading them is reading the display,
+# which the runtime digest compares.
+G19_HANDLES = {"GameObject", "Transform", "RectTransform", "Component", "object", "Sprite"}
+# Server records: the parse builds a new object per response and nothing
+# writes their fields afterwards (each listed type: no `.<field> =` write
+# outside ApiClient.cs's parser, checked by g19_records_unwritten).
+G19_RECORDS = {"ApiClient.AdminSeriesEntry", "ApiClient.BannedUserEntry", "ApiClient.FlaggedMatchEntry"}
+# Statics a release body may name anywhere (reason per row).
+G19_W_STATIC = {
+    "MatchTracker.LocalSteamId": "the local player's own id: set at sign-in, never by a fetch of another entity",
+    "MatchTracker.LocalDisplayName": "the local player's own name, as LocalSteamId",
+    "MusicCatalog.VANILLA_SKU": "a const",
+    "dirty": "NativeUI's repaint flag: written (set) by a release, never read to choose an operation",
+    "txtShopStatus": "a label handle written once at build; a release writes its text",
+    "I18N_GRANT_LANG_LABELS": "static readonly array of literals",
+    "I18N_GRANT_LANG_CODES": "static readonly array of literals",
+    "ApiClient.PriceChangedSentinel": "a const string compared against a response",
+    "C_WARN": "static readonly colour", "C_DIM": "static readonly colour", "C_WHITE": "static readonly colour",
+    "C_LABEL": "static readonly colour", "C_GOLD": "static readonly colour", "C_GREEN": "static readonly colour",
+    "C_RED": "static readonly colour", "C_BLUE": "static readonly colour", "C_TAB": "static readonly colour",
+    "C_TABACT": "static readonly colour", "C_BTN": "static readonly colour", "C_SUB": "static readonly colour",
+}
+# Pure helpers: they read only their arguments (or constant tables).
+G19_K_PURE = {
+    "ClickGuard.Claim": "NativeUI.cs:44 the control's own debounce key",
+    "string": "System.String members", "String": "System.String members", "Mathf": "UnityEngine.Mathf",
+    "Math": "System.Math", "Time": "UnityEngine.Time (the clock)", "Color": "UnityEngine.Color", "I18n": "I18n.Tr/TrF: catalogue lookups",
+    "ModeInfoText": "ModeInfoText.cs: literal mode descriptions", "Trunc": "NativeUI.cs: truncates its argument",
+    "PointerInsideRect": "the pointer test of the release itself", "PointerOverActive": "the pointer test of the release itself",
+    "NativeUI.PointerOverActive": "the pointer test of the release itself", "MouseInsidePickerBox": "the pointer test of the release itself",
+    "Vector2": "UnityEngine.Vector2", "Vector3": "UnityEngine.Vector3", "Input": "this client's own input devices",
+    "StringComparison": "an enum", "CultureInfo": "System.Globalization", "Array": "System.Array helpers on its arguments",
+    "TrShopRefusal": "NativeUI.cs: maps its argument to a message",
+}
+# Client-local state: written only by this client's own input or engine,
+# never by a fetch.
+G19_K_LOCAL = {
+    "MusicEngine": "the local music engine's own selection and playback state",
+    "MusicAssets": "the local asset cache's own tiers",
+    "Keybinds": "the local keybind store",
+    "ApiClient.TournamentKind": "the local tournament sub-tab selection (written only by its own buttons)",
+    "System.IO": "the local file system", "CosmeticUploadDir": "a local folder path",
+    "Plugin": "the plugin's own config entries and logger",
+    "GameStateWatcher.IsInMatch": "the local game state",
+    "BroadcastMode.IsBroadcastIdentity": "the local identity check",
+}
+# Statement-position calls a continuation may make: each is judged at its
+# definition (condition E2) as acting only on its arguments or on this
+# client's own input state; a callee that reads a fetched store is not here.
+
+# A continuation of one of these fetches may read the store that fetch fills.
+G19_W_FETCH = {"ApiClient.FetchArtistsList": "ApiClient.CachedAllArtists",
+               "ApiClient.FetchI18nGrants": "ApiClient.CachedI18nGrants",
+               "ApiClient.FetchAdminAlerts": "ApiClient.CachedAdminAlerts"}
+# Condition E1: each own-class static a release body reads, by its writers'
+# class ("input": written only by releases and this client's own UI state;
+# "paint": written only by fill and refresh code beside what it renders).
+# A static written in a response continuation or an iterator is never here.
+
+
+
+
+G19_DISPLAY_ARGS = {"ShowPicker": (1, 2, 3, 4)}
+
+
+G19_RENDER_RX = r"^(?:Refresh|Render|Fill|Paint|Hydrate|Show|Update|Rebuild|Build|Draw|Layout|Set\w*Visual)"
+
+# External (engine and BCL) classes: a statement-position call of one is an
+# operation; a value read needs a K-PURE or K-LOCAL row.
+G19_EXTERN = {"Application", "PlayerPrefs", "StringComparer", "Guid", "Convert", "DateTime", "TimeSpan", "Enum",
+              "Path", "File", "Directory", "Debug", "GUIUtility", "Screen", "Cursor", "PhotonNetwork", "UnityEngine",
+              "System", "Math", "Mathf", "Time", "Color", "Vector2", "Vector3", "Input", "string", "String", "Array",
+              "StringComparison", "CultureInfo", "Encoding", "Uri", "Process", "Resources", "Object", "GC"}
+G19_K_PURE.update({
+    "StringComparer": "System.StringComparer: comparers", "Guid.NewGuid": "a fresh random id",
+    "Convert": "System.Convert: conversions of its arguments", "DateTime": "System.DateTime: the clock and parsing",
+    "TimeSpan": "System.TimeSpan", "Path": "System.IO.Path: string operations on its arguments",
+    "UnityEngine.Object": "the engine's object identity tests", "Encoding": "System.Text.Encoding",
+})
+G19_K_LOCAL.update({
+    "Application": "this client's own process and paths", "PlayerPrefs": "this client's own preference store",
+    "Screen": "this client's own screen", "Cursor": "this client's own cursor", "GUIUtility": "this client's IMGUI state",
+})
+G19_W_STATIC.update({
+    "GROUP_MEMBERS": "static readonly literal table (tab groups)",
+    "RECORD_PAGES": "static readonly literal table (record pages)",
+    "ApiClient.PC_DISCARD_BATCH_CAP": "a const", "C_TOAST": "static readonly colour",
+})
+# ---- G19 GENERATED BEGIN (scratch gen_tables.py; cites each callee at its definition)
+# ---- generated by gen_tables.py from the spec: each plugin callee cited at its definition
+
+G19_K_CALL = {
+    'CompetitiveUI.ShowNotification': ('CompetitiveUI.cs:43', 'queues a notice of its text', ()),
+    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4706', 'opens a confirm over its text and its callback', ()),
+    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4785', 'opens a text input over its arguments', ()),
+    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4823', 'opens a picker over the labels and ids it is given', ()),
+    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5054', 'opens a preview of the bytes it is given', ()),
+    'ShowArtistResult': ('NativeUI.cs:10278', 'a notice of its two arguments', ()),
+    'UIFactory.SetTextRaw': ('NativeUI.cs:1006', 'writes its text to the label it is given', ()),
+    'NativeUI.MarkDirty': ('NativeUI.cs:2477', 'sets the repaint flag', ()),
+    'MarkDirty': ('NativeUI.cs:2477', 'sets the repaint flag', ()),
+    'ShowView': ('MailUI.cs:1006', "switches the mail popup's own view", ()),
+    'ResetComposer': ('MailUI.cs:1244', "clears the mail composer's own fields", ()),
+    'SetComposeStatus': ('MailUI.cs:1394', "writes the composer's status line", ()),
+    'RemoveId': ('MailUI.cs:1648', 'removes the id from the list it is given', ()),
+    'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
+    'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
+    'ConfirmUnban': ('NativeUI.cs:24532', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'BeginOpenHeld': ('PlayerCardsUI.cs:2592', 'opens the held pack whose id it is given', ()),
+    'MailClient.AddBlock': ('MailClient.cs:586', 'blocks the steam id it is given', ()),
+    'MailClient.Delete': ('MailClient.cs:526', 'deletes the message id it is given', ()),
+    'ApiClient.ArtistSetName': ('ApiClient.cs:7494', 'posts its arguments', ()),
+    'ApiClient.ArtistSetDesc': ('ApiClient.cs:7506', 'posts its arguments', ()),
+    'ApiClient.ArtistSetPrice': ('ApiClient.cs:7482', 'posts its arguments', ()),
+    'ApiClient.ArtistSetStock': ('ApiClient.cs:7583', 'posts its arguments', ()),
+    'ApiClient.ArtistGift': ('ApiClient.cs:8276', 'posts its arguments', ()),
+    'ApiClient.ArtistBlock': ('ApiClient.cs:8288', 'posts its arguments', ()),
+    'ApiClient.ArtistStartCatalogPlacementRevision': ('ApiClient.cs:8158', 'posts its arguments', ()),
+    'ApiClient.ArtistUpdateCosmeticPlacement': ('ApiClient.cs:8132', 'posts its arguments', ()),
+    'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8397', 'posts its arguments', ()),
+    'ApiClient.AdminSetArtist': ('ApiClient.cs:8386', 'posts its arguments', ()),
+    'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8362', 'posts its arguments', ()),
+    'ApiClient.AdminCreateAlert': ('ApiClient.cs:15647', 'posts its arguments', ()),
+    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:15661', 'posts its arguments', ()),
+    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20241', 'posts its arguments', ()),
+    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20265', 'posts its arguments', ()),
+    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:22888', 'posts its arguments', ()),
+    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:22882', 'posts its arguments', ()),
+    'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8110', 'fetches the submission id it is given', ()),
+    'ApiClient.FetchActiveTeamSeries': ('ApiClient.cs:3828', 'a fetch', ()),
+    'ApiClient.FetchPlayerStats': ('ApiClient.cs:10342', 'a fetch of the id it is given', ('CachedPlayerStats',)),
+    'ApiClient.FetchActiveSeries': ('ApiClient.cs:3245', 'a fetch of the id it is given', ('CachedActiveSeries',)),
+    'ApiClient.FetchMyBets': ('ApiClient.cs:3456', 'a fetch of the id it is given', ('CachedMyBets',)),
+    'ApiClient.FetchRecordsBoard': ('ApiClient.cs:11286', 'a fetch of the board it is given', ()),
+    'ApiClient.FetchPcMe': ('ApiClient.cs:4891', 'a fetch of the id it is given', ('CachedPcMe',)),
+}
+G19_K_SELF = {
+    'NametagStyler.PublishToPhoton': ('NametagStyler.cs:402', "republishes the local player's nametag style from the local player's own stats"),
+    'PlayerColorCosmetic.PublishLocalProps': ('PlayerColorCosmetic.cs:157', "republishes the local player's colour prop from the local player's own stats"),
+    'PlayerColorCosmetic.OnMatchStart': ('PlayerColorCosmetic.cs:174', 're-applies the local colour'),
+    'PlayerColorCosmetic.OnMatchEnd': ('PlayerColorCosmetic.cs:195', 'clears the local colour'),
+    'PlayerEffectCosmetic.PublishLocalProps': ('PlayerEffectCosmetic.cs:71', "republishes the local player's effect prop from the local player's own stats"),
+    'PlayerEffectCosmetic.OnMatchStart': ('PlayerEffectCosmetic.cs:88', 're-applies the local effect'),
+    'PlayerEffectCosmetic.OnMatchEnd': ('PlayerEffectCosmetic.cs:103', 'clears the local effect'),
+    'CursorColorCosmetic.ApplyFromStats': ('CursorColorCosmetic.cs:101', "re-tints the local hardware cursor from the local player's own stats"),
+}
+G19_K_PURE.update({
+    'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
+    'IsFrameFileName': 'NativeUI.cs:9925: a test of the file name it is given',
+    'DupesShardSet': 'PlayerCardsUI.cs:3164: a key of its arguments',
+    'SelShardSet': 'PlayerCardsUI.cs:3059: a key of its argument',
+    'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
+    'BinderSortRules.NameOf': 'BinderSortRules.cs:183: the name of the sort it is given',
+    'San': 'MailUI.cs:1570: sanitises the text it is given',
+    'CleanSubject': 'MailUI.cs:1580: trims the subject it is given',
+    'CleanBody': 'MailUI.cs:1593: trims the body it is given',
+    'Fingerprint': 'MailUI.cs:1352: a hash of its arguments',
+    'TrMetric': 'NativeUI.cs:18180: translates the metric key it is given',
+    'ApiClient.PcErrorCode': 'ApiClient.cs:6848: parses the response it is given',
+    'ApiClient.PcStr': 'ApiClient.cs:6213: parses the response it is given',
+    'ApiClient.PcTopLevel': 'ApiClient.cs:6141: parses the response it is given',
+    'MailClient.RetryAfterSeconds': 'MailClient.cs:391: parses the response it is given',
+    'MailClient.ErrorDetail': 'MailClient.cs:419: parses the response it is given',
+})
+G19_K_LOCAL.update({
+    'LocalId': "PlayerCardsUI.cs:262: the local player's own steam id",
+    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:27230: this client's own Photon region",
+    'SettingsModel': "the local settings model (this client's own configuration)",
+    'SettingsDescriptorWriters': "the local settings writers (this client's own configuration)",
+})
+G19_W_PAINTED = {
+    'TFencedTournament': 'NativeUI.cs:25666: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:3605: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'ShownPack': 'PlayerCardsUI.cs:3027: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
+}
+G19_SITE_ACCEPT = {
+    ('NativeUI.cs', 'BuildRankedRow', 'ApiClient.CurrentQueueState'):
+        'a cleanup: turning ranked off leaves the queue when the live queue state says queued; the target is the local player',
+    ('NativeUI.cs', 'StartCosmeticPlacementAdjustment', 'ApiClient.CachedMySubmissions'):
+        'builds the picker this release opens; the picked id names an entry of this same snapshot, which the picker shows',
+    ('NativeUI.cs', 'StartCosmeticPlacementAdjustment', 'ApiClient.CachedArtistItems'):
+        'builds the picker this release opens (as above)',
+    ('NativeUI.cs', 'StartCosmeticPlacementAdjustment', 'legacyItems.FirstOrDefault'):
+        "the picker's own snapshot, built at the release (as above)",
+    ('NativeUI.cs', 'StartCosmeticPlacementAdjustment', 'linkedSkus.Contains'):
+        "the picker's own snapshot, built at the release (as above)",
+    ('NativeUI.cs', 'StartCosmeticUpload', 'ValidateAndNameCosmetic'):
+        "the local file picker's continuation: acts on the path the player chose",
+    ('NativeUI.cs', 'OpenBanSearchPicker', 'FindBannedUser'):
+        'the display name shown in the unban confirm beside the target id; the operation takes the picked id',
+    ('NativeUI.cs', 'BuildCompareRecordsPanel', 'ApiClient.RecordsBoards'):
+        "drops the board's cached page so the next paint refetches it (a write)",
+    ('PlayerCardsUI.cs', 'CycleSort', 'CurrentStandings'):
+        'a local view preference: which sort modes the current answer can serve; no operation',
+    ('PlayerCardsUI.cs', 'ClaimDaily', 'ApiClient.CachedPcMe'):
+        "the player's own daily state: the server refuses a second claim and the held pack is the player's own",
+    ('PlayerCardsUI.cs', 'OnShardPackClick', 'PackShardIds'):
+        "two-press arm on the exact set: the first press shows the set's count and arms its key (ShardConfirmed); the second sends only an identical set",
+    ('PlayerCardsUI.cs', 'OnShardDupesClick', 'PackDupeIds'):
+        'two-press arm on the exact set (as above)',
+    ('PlayerCardsUI.cs', 'OnShardDupesClick', 'ApiClient.CachedPcCollection'):
+        'two-press arm on the exact set (as above)',
+    ('PlayerCardsUI.cs', 'OnShardSelectedClick', 'ApiClient.CachedPcCollection'):
+        'two-press arm on the exact set (as above)',
+    ('PlayerCardsUI.cs', 'OnShardSelectedClick', 'byId.ContainsKey'):
+        'two-press arm on the exact set (as above)',
+    ('PlayerCardsUI.cs', 'SendProposal', 'composeNonce'):
+        "the retry nonce bound to the terms this release builds from the composer's own lists: reused only when composeNonceKey equals this release's TermsKey (the same proposal re-sent after a lost answer), else fresh; it names no target",
+    ('PlayerCardsUI.cs', 'SendProposal', 'composeNonceKey'):
+        "the retry nonce's terms key (as above)",
+    ('MailUI.cs', 'PaintChips', 'list.Remove'):
+        "the composer's own recipient list (this client's input); the chip removes its own entry",
+    ('MailUI.cs', 'DeleteCurrent', 'Unread'):
+        "the delete's response bookkeeping for the id it took; it issues no operation",
+    ('MailUI.cs', 'DeleteCurrent', 'current'):
+        "the delete's response bookkeeping (as above)",
+    ('MailUI.cs', 'DeleteCurrent', 'current.id'):
+        "the delete's response bookkeeping (as above)",
+    ('MailUI.cs', 'DeleteCurrent', 'inboxItems'):
+        "the delete's response bookkeeping (as above)",
+    ('MailUI.cs', 'DeleteCurrent', 'sentItems'):
+        "the delete's response bookkeeping (as above)",
+    ('MailUI.cs', 'DeleteCurrent', 'view'):
+        "the delete's response bookkeeping (as above)",
+    ('MailUI.cs', 'DeleteCurrent', 'summary'):
+        "the delete's response bookkeeping (as above)",
+    ('MailUI.cs', 'DeleteCurrent', 'summary.IsUnread'):
+        "the delete's response bookkeeping (as above)",
+}
+G19_ROWS_EXTRA = {'SettingsRowRec': "one record per settings row, built once with the row; its fields are that row's own controls"}
+G19_RECORDS = G19_RECORDS | set(['MailClient.Block', 'MailClient.Person', 'MailClient.Summary'])
+G19_RECORDS_WHY = {'MailClient.Block': 'parsed per response', 'MailClient.Person': 'parsed per response', 'MailClient.Summary': 'parsed per response; the one later write marks its own row read (a display mark)'}
+# Condition E1: each own-class static a release body reads, by the class of its writers
+# ('input': no write in a fill or render method; 'render': a write in one). A static
+# written in a response continuation or an iterator is never listed: the read is refused.
+G19_OWN_STATICS = {
+    'ActiveMetricIndex': ('render',),
+    'ActiveMetrics': ('input',),
+    'Now': ('input',),
+    'PP_CARD_NAMES_FULL': ('input',),
+    'SETTINGS_TABS': ('input',),
+    'TAB_COLLECTION': ('input',),
+    'TAB_INFO': ('input',),
+    '_historyCardsFull': ('input',),
+    '_nextManualRefreshAt': ('render',),
+    '_tBracketExpanded': ('render',),
+    '_tBracketRowPurposes': ('render',),
+    '_tInfoInstructions': ('render',),
+    '_tInfoPrizes': ('render',),
+    '_tInfoTitle': ('render',),
+    '_teamSeriesExpanded': ('input',),
+    '_tournamentDispatchedMatches': ('render',),
+    'achEarnersPage': ('render',),
+    'achSort': ('render',),
+    'achSortDesc': ('render',),
+    'binderSort': ('render',),
+    'cBody': ('render',),
+    'cCc': ('input',),
+    'cIdem': ('input',),
+    'cIdemFor': ('input',),
+    'cReplyAll': ('input',),
+    'cReplyToId': ('input',),
+    'cSubject': ('render',),
+    'cTo': ('input',),
+    'cardFilterBtns': ('render',),
+    'cardFilterTexts': ('render',),
+    'cardPopupFrame': ('render',),
+    'cardSort': ('render',),
+    'cardSortDesc': ('render',),
+    'casualPage': ('render',),
+    'compareCardsSelected': ('render',),
+    'compareSelected': ('render',),
+    'compareSubTab': ('render',),
+    'composeGet': ('input',),
+    'composeGive': ('input',),
+    'composeSeq': ('input',),
+    'composeTo': ('input',),
+    'discordRevealed': ('render',),
+    'ffaRankedPainted': ('render',),
+    'ffaRecentCasPageReq': ('render',),
+    'ffaRecentPageReq': ('render',),
+    'ffaSamePainted': ('render',),
+    'h2hSeriesPage': ('render',),
+    'langPromptGO': ('input',),
+    'lbBlockPaintedSid': ('render',),
+    'lbPagePainted': ('render',),
+    'lbRows': ('render',),
+    'lbSort': ('render',),
+    'lbSortDesc': ('render',),
+    'listLoading': ('render',),
+    'liveSeriesPage': ('render',),
+    'ovtExtraPainted': ('render',),
+    'ovtFfPainted': ('render',),
+    'ovtPreferredSide': ('render',),
+    'ovtRecentPageReq': ('render',),
+    'ovtRecentSessionKeys': ('render',),
+    'ovtScPainted': ('render',),
+    'ovtSeatedPainted': ('render',),
+    'ovtSidePainted': ('render',),
+    'ovtSoloExtraPick': ('render',),
+    'pickerGO': ('render',),
+    'pickerItems': ('render',),
+    'pickerMulti': ('render',),
+    'pickerPickFn': ('render',),
+    'popupGen': ('input',),
+    'rankedPage': ('render',),
+    'readerFromSent': ('input',),
+    'readerShown': ('render',),
+    'readerSummary': ('input',),
+    'recExclArmAt': ('render',),
+    'recExclArmKey': ('render',),
+    'recentSeriesPage': ('render',),
+    'recordsPage': ('render',),
+    'selectedIds': ('render',),
+    'selectedSteamId': ('input',),
+    'selecting': ('input',),
+    'settingsMoreKey': ('input',),
+    'settingsRebuildOwed': ('input',),
+    'settingsResetDepth': ('input',),
+    'settingsSubTab': ('input',),
+    'shardFlight': ('input',),
+    'shardKey': ('input',),
+    'shardKeyFor': ('input',),
+    'shopArtistBtnNames': ('render',),
+    'shopRows': ('render',),
+    'shopSelectedSku': ('input',),
+    'tForfeitBtn': ('render',),
+    'tSlotChecked': ('render',),
+    'teamFfPainted': ('render',),
+    'teamLobbyPrefTeam': ('render',),
+    'teamPrefPainted': ('render',),
+    'teamScPainted': ('render',),
+    'teamSeriesPageReq': ('render',),
+    'uiEpoch': ('input',),
+}
+# ---- G19 GENERATED END
+_G19_LAM = re.compile(r"(\(\s*[^()]*\)|\b\w+)\s*=>|\bdelegate\s*(\([^()]*\))?\s*(?=\{)")
+_G19_DECL = re.compile(r"(?:\b(var|[A-Za-z_][\w.]*(?:<[^<>;=()]*(?:<[^<>;=()]*>)?[^<>;=()]*>)?(?:\[\])?\??)\s+(\w+)\s*(?==|;|\bin\b|\)|,))"
+                       r"|\bout\s+(?:var|[\w.<>\[\]]+)\s+(\w+)|\bcatch\s*\(\s*[\w.]+\s+(\w+)")
+_G19_VALUE = re.compile(r"(==|!=|<=|>=|&&|\|\||\?\?|[=(,!?:+\-*/<>\[%&|^~]|\breturn|\bin|\bthrow)\s*$")
+_G19_ENUMS = {}
+
+
+def _g19_enums(tree):
+    k = id(tree)
+    if k not in _G19_ENUMS:
+        e = set()
+        for code in tree.code.values():
+            e.update(re.findall(r"\benum\s+(\w+)", code))
+            e.update(re.findall(r"\breadonly\s+struct\s+(\w+)", code))
+        _G19_ENUMS.clear()
+        _G19_ENUMS[k] = e
+    return _G19_ENUMS[k]
+
+
+def _g19_expr_end(code, j, hi):
+    depth = 0
+    while j < hi:
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                return j
+            depth -= 1
+        elif c in ",;" and depth == 0:
+            return j
+        j += 1
+    return hi
+
+
+def _g19_lambdas(code, a, b):
+    """The outermost lambdas strictly inside [a, b): (parameter text, body a, body b, arrow start)."""
+    out, j = [], a
+    while j < b:
+        m = _G19_LAM.search(code, j, b)
+        if not m:
+            break
+        k = m.end()
+        while k < b and code[k].isspace():
+            k += 1
+        if k < b and code[k] == "{":
+            e = _brace_end(code, k)
+            body = (k, e + 1)
+        else:
+            body = (k, _g19_expr_end(code, k, b))
+        out.append((m.group(1) or m.group(2) or "", body[0], body[1], m.start()))
+        j = body[1]
+    return out
+
+
+def _g19_params(ptext):
+    names = set()
+    for p in ptext.strip().strip("()").split(","):
+        w = p.strip().split()
+        if w:
+            names.add(w[-1])
+    return names
+
+
+def _g19_declared(text):
+    """{name: declared type or 'var:<T>' or 'var'} for the declarations in text."""
+    out = {}
+    for m in _G19_DECL.finditer(text):
+        if m.group(2):
+            typ, nm = m.group(1), m.group(2)
+            if typ in G19_KW and typ != "var" and typ not in G19_IMM:
+                continue
+            if typ == "var":
+                init = re.match(r"\s*=\s*new\s+([\w.]+(?:<[^<>;()]*>)?)\s*[({]", text[m.end():])
+                typ = "var:" + init.group(1) if init else "var"
+            out[nm] = typ
+        else:
+            for g in (m.group(3), m.group(4)):
+                if g:
+                    out[g] = "out"
+    for m in _G19_LAM.finditer(text):
+        for nm in _g19_params(m.group(1) or m.group(2) or ""):
+            out.setdefault(nm, "param")
+    return out
+
+
+def _g19_roots(text):
+    """(root, chain, is_call, pos) for each identifier chain not after a dot."""
+    for m in re.finditer(r"(?<![\w.])([A-Za-z_]\w*)((?:\s*\??\.\s*\w+)*)\s*(\()?", text):
+        r = m.group(1)
+        if r in G19_KW:
+            continue
+        pre = text[max(0, m.start() - 120):m.start()].rstrip()
+        post = text[m.end(2):]
+        if not m.group(3) and re.match(r"\s*:(?!:)", post) and pre[-1:] in ("(", ","):
+            continue                                   # a named-argument label
+        if pre.endswith("new") or re.search(r"\b(?:typeof|nameof|is|as)\s*\(?$", pre):
+            continue                                   # a type
+        if not m.group(2) and not m.group(3) and re.match(r"\s*(?:<[^<>;()]*>)?\s*\??\s*(?:\[\s*\])?\s*[A-Za-z_]", post):
+            continue                                   # a declaration's type
+        if pre.endswith("(") and re.match(r"\s*\)\s*[\w(]", post) and not m.group(3):
+            continue                                   # a cast
+        if re.match(r"\s*<[^<>;()=]*>\s*\(", post) and not m.group(3):
+            pass
+        chain = re.sub(r"\s+", "", m.group(2)).replace("?", "")
+        yield r, chain, bool(m.group(3)), m.start()
+
+
+def _g19_q(root, chain):
+    parts = [p for p in chain.split(".") if p]
+    return root + ("." + parts[0] if parts else "")
+
+
+def _g19_listed(q, root, table):
+    return q in table or root in table
+
+
+def _g19_type_ok(tree, typ):
+    base = (typ or "").strip().rstrip("?")
+    if base.startswith("var:"):
+        base = base[4:]
+    return base in G19_IMM or base in _g19_enums(tree)
+
+
+_G19_RESP = {}
+
+
+def _g19_response_spans(tree, n):
+    """The bodies of lambdas handed to an ApiClient call in file n (cached on its text)."""
+    code = tree.code[n]
+    hit = _G19_RESP.get(n)
+    if hit is not None and hit[0] is code:
+        return hit[1]
+    spans = []
+    for lm in _G19_LAM.finditer(code):
+        call = code[max(0, lm.start() - 400):lm.start()]
+        if not re.search(r"\bApiClient\s*\.\s*\w+\s*\([^;{}]*$", call):
+            continue
+        k = lm.end()
+        while k < len(code) and code[k].isspace():
+            k += 1
+        end = _brace_end(code, k) + 1 if k < len(code) and code[k] == "{" else _g19_expr_end(code, k, min(len(code), k + 4000))
+        spans.append((lm.start(), end))
+    _G19_RESP[n] = (code, spans)
+    return spans
+
+
+_G19_WRX = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\s*(?:\[[^\]\n]*\]\s*)?(?:[+\-*/|&]?=(?![=>])|\+\+|--)"
+                      r"|(?:\+\+|--)([A-Za-z_]\w*)"
+                      r"|(?<![\w.])([A-Za-z_]\w*)\s*\.\s*(?:Add|AddRange|Clear|Insert|Remove|RemoveAt|RemoveAll|Sort|Reverse)\s*\(")
+_G19_WIDX = {}
+
+
+def _g19_write_index(tree):
+    """{name: [(file, offset)]} of every write-shaped token, one pass per file text."""
+    key = tuple(sorted((n, id(c)) for n, c in tree.code.items()))
+    hit = _G19_WIDX.get("k")
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    idx = {}
+    for n, code in tree.code.items():
+        for m in _G19_WRX.finditer(code):
+            nm = m.group(1) or m.group(2) or m.group(3)
+            pre = code[max(0, m.start() - 160):m.start()]
+            if re.search(r"\b(?:static|readonly|const)\b[^;{}()]*$", pre):
+                continue                               # a declaration's initializer
+            idx.setdefault(nm, []).append((n, m.start()))
+    _G19_WIDX["k"] = (key, idx)
+    return idx
+
+
+class _G19Got(list):
+    def __init__(self):
+        list.__init__(self)
+        self.groups = []
+
+
+
+
+_G19_NOTICE = re.compile(r"(?<![\w.])(?:Say|ShowArtistResult|SetComposeStatus|CompetitiveUI\s*\.\s*ShowNotification\w*|"
+                         r"Plugin\s*\.\s*Log\s*\.\s*Log\w+|Debug\s*\.\s*Log\w*|DrvNote|DrvOk|DrvBad)\s*\(")
+_G19_WRITE = re.compile(r"\s*(?:\[[^\]\n]*\]\s*)?(?:[+\-*/|&]?=(?![=>])|\+\+|--)")
+_G19_REASSIGN = re.compile(r"\s*(?:[+\-*/|&]?=(?![=>])|\+\+|--)")
+
+
+def _g19_roots5(text):
+    """_g19_roots with the end offset of each chain."""
+    for m in re.finditer(r"(?<![\w.])([A-Za-z_]\w*)((?:\s*\??\.\s*\w+)*)\s*(\()?", text):
+        r = m.group(1)
+        if r in G19_KW:
+            continue
+        pre = text[max(0, m.start() - 120):m.start()].rstrip()
+        post = text[m.end(2):]
+        if not m.group(3) and re.match(r"\s*:(?!:)", post[:4]) and pre[-1:] in ("(", ","):
+            continue                                   # a named-argument label
+        if pre.endswith("new") or re.search(r"\b(?:typeof|nameof|is|as)\s*\(?$", pre):
+            continue                                   # a type
+        if not m.group(2) and not m.group(3) and re.match(r"\s*(?:<[^<>;()]*>)?\s*\??\s*(?:\[\s*\])?\s*[A-Za-z_]", post[:120]):
+            continue                                   # a declaration's type
+        if pre.endswith("(") and re.match(r"\s*\)\s*[\w(]", post[:40]) and not m.group(3):
+            continue                                   # a cast
+        chain = re.sub(r"\s+", "", m.group(2)).replace("?", "")
+        yield r, chain, bool(m.group(3)), m.start(), m.end(2)
+
+
+def _g19_paren_end(text, o):
+    depth, j = 0, o
+    while j < len(text):
+        if text[j] == "(":
+            depth += 1
+        elif text[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return len(text)
+
+
+def _g19_exempt(text):
+    """Spans whose reads cannot redirect an operation: the condition of an
+    `if` whose body only notifies, marks dirty, logs and returns (it can
+    stop the release, never choose its target), and the argument list of a
+    notice call (a message, never an operation's input)."""
+    out = []
+    for gm in re.finditer(r"\bif\s*\(", text):
+        o = gm.end() - 1
+        j = _g19_paren_end(text, o)
+        stmt = r"(?:(?:[\w.]+\s*\([^;{}]*\)|dirty\s*=\s*true|\w+\s*=\s*null)\s*;\s*)"
+        if re.match(r"\s*(?:%s)?return(?:\s+(?:false|null|true|0))?\s*;|\s*\{\s*%s*return(?:\s+(?:false|null|true|0))?\s*;\s*\}"
+                    % (stmt, stmt), text[j + 1:j + 1 + 600]):
+            out.append((o, j))
+    for nm in _G19_NOTICE.finditer(text):
+        o = nm.end() - 1
+        out.append((o, _g19_paren_end(text, o)))
+    return out
+
+
+def _g19_exempt_locals(text, ex):
+    """Extend the exempt spans with the initializer of each local whose every
+    later use already sits in an exempt span (a value used only to stop the
+    release or to word a notice); twice, for a local feeding another."""
+    for _ in range(2):
+        for m in re.finditer(r"(?:\bvar|\b[A-Za-z_][\w.]*(?:<[^;=()]*>)?(?:\[\])?)\s+(\w+)\s*=(?![=>])", text):
+            nm = m.group(1)
+            j = m.end()
+            depth = 0
+            while j < len(text):
+                c = text[j]
+                if c in "([{":
+                    depth += 1
+                elif c in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif c == ";" and depth == 0:
+                    break
+                j += 1
+            uses = [u.start() for u in re.finditer(r"(?<![\w.])%s(?!\w)" % re.escape(nm), text[j:])]
+            if uses and all(any(o < j + u < e for (o, e) in ex) for u in uses):
+                if not any(o <= m.start() and j <= e for (o, e) in ex):
+                    ex.append((m.start() - 1, j))
+    return ex
+
+
+def _g19_var_type(tree, init, known, depth=0):
+    """The exact type of `var x = init` for five initializer shapes, else None:
+    new T(...) / new T[...], `y` (a typed local), `y as T`, `y[...]` (an element
+    of a typed array or List<T>), a call of the one plugin method of that name."""
+    init = (init or "").strip()
+    m = re.match(r"^new\s+([\w.]+(?:<[^;()]*>)?)\s*([\[({])", init)
+    if m:
+        return m.group(1) + ("[]" if m.group(2) == "[" else "")
+    m = re.match(r"^.+\s+as\s+([\w.]+)$", init)
+    if m:
+        return m.group(1)
+    m = re.match(r"^(\w+)$", init)
+    if m and m.group(1) not in known and m.group(1) in tree.static_fields:
+        return tree.static_fields[m.group(1)]
+    if m and m.group(1) in known and depth < 3:
+        t = known[m.group(1)]
+        return t if t and t != "var" else None
+    m = re.match(r"^(\w+)\s*\[[^\[\]]*\]$", init)
+    if m and (m.group(1) in known or m.group(1) in tree.static_fields):
+        t = known.get(m.group(1)) or tree.static_fields.get(m.group(1)) or ""
+        if t.endswith("[]"):
+            return t[:-2]
+        lm = re.match(r"^(?:List|IList|IReadOnlyList)<(.+)>$", t)
+        if lm:
+            return lm.group(1)
+        return None
+    m = re.match(r"^(?:[\w.]+\.)?(\w+)\s*\(", init)
+    if m and init.endswith(")") and len(tree.by_name.get(m.group(1), ())) == 1:
+        return re.sub(r"\s+", "", tree.by_name[m.group(1)][0][2])
+    return None
+
+
+def _g19_types(tree, encl, lo):
+    """{name: type} for the method's parameters and the locals declared before lo, var resolved."""
+    out = {}
+    if encl is None:
+        return out
+    for typ, nm in _params(encl[3]):
+        out[nm] = typ
+    for pos, nm, typ, init in _decls(tree, encl):
+        if pos >= lo:
+            break
+        if typ:
+            out[nm] = typ
+        elif init and init.startswith("foreach:"):
+            src = init[8:].strip()
+            out[nm] = _g19_var_type(tree, src + "[0]", out) or "var"
+        else:
+            out[nm] = _g19_var_type(tree, init, out) or "var"
+    code = tree.code[encl[0]]
+    for m in re.finditer(r"(?<![\w.])([A-Za-z_][\w.]*(?:\[\])+)\s*([A-Za-z_]\w*)\s*=(?!=)", code[encl[4]:lo]):
+        out.setdefault(m.group(2), re.sub(r"\s+", "", m.group(1)))
+    # the parameters of an enclosing lambda: typed when the lambda is written
+    # with explicit parameter types or assigned to an Action<...>/Func<...>
+    for lm in _G19_LAM.finditer(code, encl[4], lo):
+        k = lm.end()
+        while k < lo and code[k].isspace():
+            k += 1
+        end = _brace_end(code, k) + 1 if k < len(code) and code[k] == "{" else _g19_expr_end(code, k, encl[5])
+        if not (lm.start() < lo < end):
+            continue
+        ptext = (lm.group(1) or lm.group(2) or "").strip().strip("()")
+        names = [x.strip() for x in ptext.split(",") if x.strip()]
+        decl = re.search(r"\b(Action|Func)\s*<(.*)>\s*\w+\s*=\s*$", code[max(encl[4], lm.start() - 300):lm.start()])
+        gargs = []
+        if decl:
+            depth, cur = 0, ""
+            for ch in decl.group(2):
+                if ch == "<":
+                    depth += 1
+                elif ch == ">":
+                    depth -= 1
+                if ch == "," and depth == 0:
+                    gargs.append(cur.strip()); cur = ""
+                else:
+                    cur += ch
+            gargs.append(cur.strip())
+        for i, nm in enumerate(names):
+            w = nm.split()
+            if len(w) >= 2:
+                out[w[-1]] = re.sub(r"\s+", "", " ".join(w[:-1]))
+            elif decl and i < len(gargs):
+                out[w[-1]] = re.sub(r"\s+", "", gargs[i])
+            else:
+                out[w[-1]] = "var"
+    return out
+
+
+def _g19_base(typ):
+    t = (typ or "").strip().rstrip("?")
+    t = re.sub(r"^global::", "", t)
+    return t
+
+
+def _g19_imm(tree, typ):
+    t = _g19_base(typ)
+    return t in G19_IMM or t in _g19_enums(tree) or t.split(".")[-1] in _g19_enums(tree)
+
+
+def _g19_rows(tree):
+    rows = {c for c, f in tree.classes.items() if f.get("root") == "GameObject"}
+    return rows | set(G19_ROWS_EXTRA)
+
+
+def _g19_writes_after(code, name, a, b, whole=False):
+    """Writes of the local `name` in code[a:b] that are not a redeclaration.
+    whole=True counts only writes of the variable itself (an element write
+    `name[i] = ...` leaves the captured reference unchanged)."""
+    k = 0
+    pat = _G19_REASSIGN.pattern if whole else _G19_WRITE.pattern
+    for m in re.finditer(r"(?<![\w.])%s%s" % (re.escape(name), pat), code[a:b]):
+        pre = code[max(a, a + m.start() - 60):a + m.start()]
+        if re.search(r"(?:\b[A-Za-z_][\w.<>\[\],]*|\bvar)\s+$", pre) and not re.search(r"\b(?:return|else|in)\s+$", pre):
+            continue                                   # a declaration of another local of that name
+        k += 1
+    return k
+
+
+def _g19_same_block(code, a, b):
+    """True when code[a:b] never leaves or enters a block (its braces balance at
+    every prefix) and the statement at b is not the body of a brace-less
+    if/else/for/foreach/while: so a write at b runs once, in the block that
+    holds a."""
+    before = code[max(a, b - 200):b].rstrip()
+    if not before or before[-1] not in ";{}" or re.search(r"\belse\s*$", before):
+        return False
+    d = 0
+    for ch in code[a:b]:
+        if ch == "{":
+            d += 1
+        elif ch == "}":
+            d -= 1
+            if d < 0:
+                return False
+    return d == 0
+
+
+def _g19_class_names(tree):
+    return set(tree.classes) | _g19_enums(tree)
+
+
+def _g19_static_class(tree, name, writers):
+    """'response' / 'iterator' when any write sits in a response continuation
+    or an iterator; else 'render' when one sits in a fill or render method,
+    else 'input'."""
+    kinds = set(k for (_, _, k, _) in writers)
+    if "response" in kinds:
+        return "response"
+    if "iterator" in kinds:
+        return "iterator"
+    if any(re.match(G19_RENDER_RX, m or "") for (_, _, _, m) in writers):
+        return "render"
+    return "input"
+
+
+def _g19_static_writers2(tree, name):
+    out = []
+    for (n, pos) in _g19_write_index(tree).get(name, ()):
+        code = tree.code[n]
+        e = tree.enclosing(n, pos)
+        kind = "ok"
+        if n == "ApiClient.cs":
+            kind = "response"
+        elif e is not None and re.search(r"\bIEnumerator\b", e[2] or ""):
+            kind = "iterator"
+        elif any(a < pos < b for (a, b) in _g19_response_spans(tree, n)):
+            kind = "response"
+        out.append((n, _line(code, pos), kind, e[1] if e else None))
+    return out
+
+
+def _g19_display_spans(code, lo, hi):
+    """The argument spans (absolute) of each G19_DISPLAY_ARGS callee at its
+    listed positions: display suppliers (what a picker paints), never the
+    operation's continuation."""
+    out = []
+    for callee, idxs in G19_DISPLAY_ARGS.items():
+        for cm in re.finditer(r"(?<![\w.])%s\s*\(" % re.escape(callee), code[lo:hi]):
+            o = lo + cm.end() - 1
+            spans = _arg_spans(code, o)
+            for i in idxs:
+                if i < len(spans):
+                    out.append(spans[i])
+    return out
+
+
+def _g19_display_lambdas(code, lo, hi, lams):
+    skip = set()
+    for (a, b) in _g19_display_spans(code, lo, hi):
+        for (pt, la, lb, s0) in lams:
+            if a <= s0 < b:
+                skip.add(s0)
+    return skip
+
+
+def g19_refusals(tree):
+    """([(site, method, identifier, clause)], bodies checked, statics {name: class})."""
+    sites = callback_sites(tree)
+    out, bodies, seen = [], [], set()
+    for (n, p, encl, span, origin) in sites:
+        if span is None:
+            out.append(("%s:%d" % (n, _line(tree.code[n], p)), encl[1] if encl else "?", "an unresolvable callback", "F0"))
+            continue
+        got, r0 = _G19Got(), []
+        _resolve(tree, n, encl, span, 0, got, r0, origin)
+        for (_, msg) in r0:
+            out.append((msg.split(" ")[0], encl[1] if encl else "?", msg, "F0"))
+        for (bn, bencl, sp, kind, _o) in got:
+            if sp is not None and (bn, sp[0]) not in seen:
+                seen.add((bn, sp[0]))
+                bodies.append((bn, bencl, sp[0], sp[1]))
+        for nm in got.groups:
+            ms = tree.by_name.get(nm, ())
+            if len(ms) != 1:
+                out.append(("%s:%d" % (n, _line(tree.code[n], p)), encl[1] if encl else "?",
+                            "a method group %s with %d bodies" % (nm, len(ms)), "F0"))
+                continue
+            m = ms[0]
+            if (m[0], m[4]) not in seen:
+                seen.add((m[0], m[4]))
+                bodies.append((m[0], m, m[4], m[5]))
+    rows = _g19_rows(tree)
+    classes = _g19_class_names(tree)
+    enums = _g19_enums(tree)
+    statics = {}
+
+    def static_ok(r):
+        if r in G19_W_STATIC:
+            return None
+        cls = statics.get(r)
+        if cls is None:
+            cls = statics[r] = _g19_static_class(tree, r, _g19_static_writers2(tree, r))
+        if cls in ("response", "iterator"):
+            return "%s (an own-class static written in %s)" % (r, "an iterator" if cls == "iterator" else "a response")
+        want = G19_OWN_STATICS.get(r)
+        if want is None:
+            return "%s (an own-class static not in G19_OWN_STATICS)" % r
+        if want[0] != cls:
+            return "%s (G19_OWN_STATICS says %s, its writers are %s)" % (r, want[0], cls)
+        return None
+
+    for (n, encl, lo, hi) in bodies:
+        code = tree.code[n]
+        site = "%s:%d" % (n, _line(code, lo))
+        meth = encl[1] if encl else "?"
+        own_cls = tree.class_at(n, lo)
+        otypes = _g19_types(tree, encl, lo)
+        lams = _g19_lambdas(code, lo, hi)
+        disp = _g19_display_lambdas(code, lo, hi, lams)
+        topl = list(code[lo:hi])
+        for (_, a, b, s0) in lams:
+            for i in range(s0 - lo, b - lo):
+                topl[i] = " "
+        top = "".join(topl)
+        cdecl = {}
+        for nm, t in _g19_declared(top).items():
+            cdecl[nm] = t
+        for m in _G19_DECL.finditer(top):
+            if m.group(2) and m.group(1) == "var":
+                im = re.match(r"\s*=\s*([^;]+);", top[m.end():])
+                cdecl[m.group(2)] = _g19_var_type(tree, im.group(1) if im else "", dict(otypes, **cdecl)) or "var"
+        mend = encl[5] if encl else hi
+        if encl is not None:
+            for (o, nm2, t2, i2) in _decls(tree, encl):
+                if lo <= o < hi and nm2 not in cdecl:
+                    cdecl[nm2] = t2 or "var"
+
+        def accepted(q):
+            return (n, meth, q) in G19_SITE_ACCEPT
+
+        def common(r, chain, is_call, pos, end, text, exempt):
+            """True when the identifier is allowed by a clause F1 and F2 share."""
+            if any(o < pos < j for (o, j) in exempt):
+                return True
+            q = _g19_q(r, chain)
+            if not is_call and _G19_WRITE.match(text, end) and chain.count(".") <= 1:
+                return True                            # a write of the name or of its member, not a read
+            if r in enums:
+                return True                            # an enum member
+            parts = [x for x in chain.split(".") if x]
+            if r in classes and (not parts or parts[0] in classes):
+                return True                            # a type name
+            if q in G19_W_STATIC or r in G19_W_STATIC or q in G19_K_PURE or r in G19_K_PURE \
+                    or q in G19_K_LOCAL or r in G19_K_LOCAL:
+                return True
+            if accepted(q):
+                return True
+            return False
+
+        # F1: the nested lambdas (continuations)
+        for (ptext, a, b, s0) in lams:
+            if s0 in disp:
+                continue
+            text = code[a:b]
+            inner = _g19_declared(text)
+            inner.update({k: "param" for k in _g19_params(ptext)})
+            ex = _g19_exempt_locals(text, _g19_exempt(text))
+            fetch = None
+            call = code[max(lo, s0 - 300):s0]
+            for f, store in G19_W_FETCH.items():
+                if re.search(r"\b%s\s*\([^;{}]*$" % re.escape(f), call):
+                    fetch = store
+            for (r, chain, is_call, pos, end) in _g19_roots5(text):
+                if r in inner:
+                    continue
+                if common(r, chain, is_call, pos, end, text, ex):
+                    continue
+                q = _g19_q(r, chain)
+                pre40 = text[max(0, pos - 40):pos].rstrip()
+                stmt = pre40.endswith("=>") or not _G19_VALUE.search(pre40)
+                if r in cdecl or r in otypes:
+                    typ = cdecl.get(r) or otypes.get(r)
+                    base = _g19_base(typ)
+                    if _g19_imm(tree, base):
+                        continue
+                    if base.endswith("[]") and _g19_imm(tree, base[:-2]) \
+                            and not re.search(r"(?<![\w.])%s\s*\[[^\]]*\]\s*=(?!=)" % re.escape(r), code[encl[4]:mend] if encl else ""):
+                        continue                       # an array of immutables never written element-wise
+                    out.append((site, meth, "%s%s (outer %s)" % (r, chain, typ), "F1"))
+                    continue
+                if fetch and q == fetch:
+                    continue
+                if r in G19_EXTERN and chain and not is_call:
+                    out.append((site, meth, q, "F1"))
+                    continue
+                if is_call:
+                    if (q in G19_K_CALL or (not chain and r in G19_K_CALL) or q in G19_K_SELF) and stmt:
+                        continue
+                    out.append((site, meth, "%s() in a continuation%s" % (q, "" if stmt else " (value position)"), "F1"))
+                    continue
+                out.append((site, meth, q, "F1"))
+        # F2: the release body outside its nested lambdas
+        ex = _g19_exempt_locals(top, _g19_exempt(top))
+        ex.extend((a - lo - 1, b - lo) for (a, b) in _g19_display_spans(code, lo, hi))
+        for (r, chain, is_call, pos, end) in _g19_roots5(top):
+            if r in cdecl:
+                continue
+            if common(r, chain, is_call, pos, end, top, ex):
+                continue
+            q = _g19_q(r, chain)
+            value = bool(_G19_VALUE.search(top[max(0, pos - 40):pos].rstrip()))
+            if r in otypes:
+                typ = otypes.get(r) or ""
+                base = _g19_base(typ)
+                if typ == "var":
+                    out.append((site, meth, "%s (a var capture the rule cannot type)" % r, "F2"))
+                    continue
+                decl_at = None
+                if encl is not None:
+                    for (o, nm2, _t, _i) in _decls(tree, encl):
+                        if nm2 == r and o < lo:
+                            decl_at = o
+                first = re.compile(r"(?<![\w.])%s\s*=(?![=>])" % re.escape(r)).search(code, decl_at) if decl_at is not None else None
+                if encl is not None and first is not None:
+                    later = list(re.finditer(r"(?<![\w.])%s%s" % (re.escape(r), _G19_REASSIGN.pattern), code[first.end():mend]))
+                    nlater = _g19_writes_after(code, r, first.end(), mend, whole=True)
+                    # the one allowed shape: declared `= null`, then assigned exactly once in
+                    # the declaring block itself (same brace depth, so never in a loop or branch)
+                    null_once = (nlater == 1 and re.match(r"\s*null\s*;", code[first.end():first.end() + 12]) is not None
+                                 and bool(later) and _g19_same_block(code, first.end(), first.end() + later[0].start()))
+                    if nlater > 0 and not null_once:
+                        out.append((site, meth, "%s (a capture assigned again)" % r, "F2"))
+                        continue
+                if re.match(r"^(?:System\.)?(?:Action|Func)\b|^UnityEngine\.Events\.UnityAction\b", base):
+                    if is_call and value and not accepted(q):
+                        out.append((site, meth, "%s() (a captured delegate invoked for its value)" % r, "F2"))
+                    continue
+                if _g19_imm(tree, base) or base in G19_HANDLES or base in G19_RECORDS:
+                    continue
+                if base.endswith("[]") and (_g19_imm(tree, base[:-2]) or base[:-2] in G19_HANDLES):
+                    continue
+                if base in rows:
+                    parts = [x for x in chain.split(".") if x]
+                    flds = tree.classes.get(base, {})
+                    prop = parts and any(pv[1] == base for pv in tree.props.get(parts[0], ()))
+                    if parts and (parts[0] not in flds or prop):
+                        out.append((site, meth, "%s.%s (a row member that is not a field)" % (r, parts[0]), "F2"))
+                    continue
+                out.append((site, meth, "%s (captured %s)" % (r, base or "?"), "F2"))
+                continue
+            if r in G19_EXTERN and chain:
+                if is_call and not value:
+                    continue                           # an operation in statement position
+                out.append((site, meth, q + ("()" if is_call else ""), "F2"))
+                continue
+            if r in tree.by_name and not chain and not is_call and r not in tree.static_fields:
+                if r in G19_K_PURE or r in G19_W_PAINTED or accepted(r):
+                    continue
+                out.append((site, meth, "%s (a method passed as a delegate)" % r, "F2"))
+                continue
+            if r in classes:
+                parts = [x for x in chain.split(".") if x]
+                if r == own_cls and parts:
+                    r, chain = parts[0], "".join("." + x for x in parts[1:])
+                    q = _g19_q(r, chain)
+                else:
+                    if is_call and not value:
+                        continue                       # an operation in statement position
+                    if q in G19_W_PAINTED:
+                        continue
+                    out.append((site, meth, q + ("()" if is_call else ""), "F2"))
+                    continue
+            if is_call and not chain:
+                if not value:
+                    continue                           # an own operation in statement position
+                if r in G19_W_PAINTED or accepted(r):
+                    continue
+                out.append((site, meth, r + "()", "F2"))
+                continue
+            if r in tree.static_fields:
+                why = static_ok(r)
+                if why and not accepted(r):
+                    out.append((site, meth, why, "F2-static"))
+                continue
+            if accepted(q):
+                continue
+            out.append((site, meth, "%s (an identifier the rule cannot classify)" % q, "F2"))
+    for r, row in sorted(G19_OWN_STATICS.items()):
+        if r not in statics:
+            out.append(("G19_OWN_STATICS", "-", "%s (a row no release body reads)" % r, "table"))
+    return out, len(bodies), statics
+
+
+_G19_CITE = re.compile(r"^([\w.]+\.cs):(\d+)(?::|$)")
+
+
+def g19_table_problems(tree):
+    """Condition E2, a lint of the cited tables: each cited row names the line
+    of its callee's definition, a K-CALL body names no fetched store beyond
+    the ones it fills, a cited K-PURE/K-LOCAL body names none, and a K-SELF
+    body makes no ApiClient call."""
+    out = []
+
+    def body_of(q, cite):
+        m = _G19_CITE.match(cite or "")
+        if not m:
+            out.append("%s: no file:line citation" % q)
+            return None
+        f, ln = m.group(1), int(m.group(2))
+        nm = q.split(".")[-1]
+        for t in tree.by_name.get(nm, ()):
+            if t[0] == f and _line(tree.code[f], t[6]) == ln:
+                return tree.code[f][t[4]:t[5]]
+        out.append("%s: %s is not its definition" % (q, cite))
+        return None
+
+    for q, (cite, why, fills) in sorted(G19_K_CALL.items()):
+        b = body_of(q, cite)
+        if b is not None:
+            extra = sorted(set(re.findall(r"\bCached\w+", b)) - set(fills))
+            if extra:
+                out.append("%s (K-CALL) reads the fetched store %s" % (q, ", ".join(extra)))
+    for q, (cite, why) in sorted(G19_K_SELF.items()):
+        b = body_of(q, cite)
+        if b is not None and re.search(r"\bApiClient\s*\.\s*\w+\s*\(", b):
+            out.append("%s (K-SELF) makes an ApiClient call" % q)
+    for table, label in ((G19_K_PURE, "K-PURE"), (G19_K_LOCAL, "K-LOCAL"), (G19_W_PAINTED, "W-PAINTED")):
+        for q, why in sorted(table.items()):
+            if not _G19_CITE.match(why):
+                continue
+            b = body_of(q, why)
+            if b is not None and label != "W-PAINTED" and re.search(r"\bCached\w+", b):
+                out.append("%s (%s) reads a fetched store" % (q, label))
+    return out
+
+
 TEXTS = read_tree(REPO)
 
 
@@ -4142,3 +5271,115 @@ def test_ask10_each_mutation_gives_its_exact_diagnostic_set(case):
     mutated = mutate(TEXTS)
     assert mutated != TEXTS, cid
     assert codes(check(mutated)) == sorted(expected), (cid, check(mutated))
+
+# SETTINGS-R6 item 2: the rule's negatives, each red by G19-rule alone and by
+# name (the refusal names the identifier in the third field). A negative that
+# stops naming its identifier, or that leaves the rule silent, fails.
+MU = "MailUI.cs"
+G19_NEGATIVES = (
+    ("n1-ternary-captured-list",
+     lambda t: _subs(t, [
+         (MU, "                bool unread = view == View.Inbox && s.IsUnread;\n",
+          "                List<string> n1ids = s.IsUnread ? new List<string>() : null;\n"
+          "                bool unread = view == View.Inbox && s.IsUnread;\n"),
+         (MU, "() => OpenMessage(s, rowSent)", "() => OpenMessage(s, rowSent && n1ids.Count > 0)")]),
+     "n1ids (captured List<string>)"),
+    ("n2-lazy-enumerable-capture",
+     lambda t: _subs(t, [
+         (MU, "                bool unread = view == View.Inbox && s.IsUnread;\n",
+          "                IEnumerable<string> n2lz = items.Select(x => x.id);\n"
+          "                bool unread = view == View.Inbox && s.IsUnread;\n"),
+         (MU, "() => OpenMessage(s, rowSent)", "() => OpenMessage(s, rowSent && n2lz.Contains(s.id))")]),
+     "n2lz (captured IEnumerable<string>)"),
+    ("n3-continuation-reads-the-row",
+     lambda t: _sub(t, N, "                            ApiClient.ArtistSetName(MatchTracker.LocalSteamId, rSku, v,",
+                    "                            ApiClient.ArtistSetName(MatchTracker.LocalSteamId, r.sku, v,"),
+     "r.sku (outer ArtistRow)"),
+    ("n4-release-reads-the-store",
+     lambda t: _sub(t, N, "int own = t.ownPainted;", "int own = MusicRatings.GetOwn(t.albumSku, t.trackIdx);"),
+     "MusicRatings.GetOwn()"),
+    ("n5-var-capture",
+     lambda t: _sub(t, MU, "MailClient.Summary s = items[i];", "var s = items[i];"),
+     "s (a var capture"),
+    ("n6-reassigned-capture",
+     lambda t: _sub(t, MU, "                UIFactory.SetFlexW(row, 1);\n                var txt = UIFactory.GetButtonText(row);",
+                    "                UIFactory.SetFlexW(row, 1); s = items[0];\n                var txt = UIFactory.GetButtonText(row);"),
+     "s (a capture assigned again)"),
+    ("n7-unresolvable-callback",
+     lambda t: _sub(t, N, '"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{lbSearch="";dirty=true;}',
+                    '"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),lbClearCbs[0]'),
+     "a callback the census cannot resolve: lbClearCbs[0]"),
+    ("n8-operation-in-value-position",
+     lambda t: _sub(t, N, "()=>{ApiClient.OvtLobbyCreate(ovtSidePainted,ovtExtraPainted);dirty=true;}",
+                    "()=>{var z=ApiClient.OvtLobbyCreate(ovtSidePainted,ovtExtraPainted);dirty=true;}"),
+     "ApiClient.OvtLobbyCreate()"),
+    ("n9-row-property-read",
+     lambda t: _subs(t, [
+         (N, "            public int ownPainted;", "            public int OwnShown { get { return ownPainted; } }\n            public int ownPainted;"),
+         (N, "int own = t.ownPainted;", "int own = t.OwnShown;")]),
+     "t.OwnShown (a row member that is not a field)"),
+    ("n10-painted-static-written-in-an-iterator",
+     lambda t: _sub(t, N, "        private static System.Collections.IEnumerator ScrollLbToSelectedCo(string sid)\n        {\n",
+                    "        private static System.Collections.IEnumerator ScrollLbToSelectedCo(string sid)\n        {\n"
+                    "            lbPagePainted = 0;\n"),
+     "lbPagePainted (an own-class static written in an iterator)"),
+    ("n6b-null-declared-capture-assigned-twice",
+     lambda t: _sub(t, S, "            rec = new SettingsRowRec\n            {\n                Key = key, Kind = SettingsKind.Destructive,",
+                    "            if (cell == null) rec = null;\n            rec = new SettingsRowRec\n            {\n                Key = key, Kind = SettingsKind.Destructive,"),
+     "rec (a capture assigned again)"),
+    ("n6c-null-declared-capture-assigned-in-a-branch",
+     lambda t: _sub(t, S, "            rec = new SettingsRowRec\n            {\n                Key = key, Kind = SettingsKind.Destructive,",
+                    "            if (cell != null) rec = new SettingsRowRec\n            {\n                Key = key, Kind = SettingsKind.Destructive,"),
+     "rec (a capture assigned again)"),
+)
+
+
+# Condition E2's lint, red by name: a K-CALL whose body reads a fetched store,
+# a cited row whose definition moved, a K-SELF body that calls the server.
+G19_TABLE_NEGATIVES = (
+    ("t1-k-call-reads-a-store",
+     lambda t: _sub(t, N, "            string known = ok ? null : TrShopRefusal(msg);",
+                    "            string known = ok ? null : TrShopRefusal(msg); var zz = ApiClient.CachedPcMe;"),
+     "ShowArtistResult (K-CALL) reads the fetched store CachedPcMe"),
+    ("t2-cited-definition-moved",
+     lambda t: _sub(t, N, "        private static void ShowArtistResult(bool ok, string msg)",
+                    "\n        private static void ShowArtistResult(bool ok, string msg)"),
+     "ShowArtistResult: NativeUI.cs:"),
+    ("t3-k-self-calls-the-server",
+     lambda t: _sub(t, "CursorColorCosmetic.cs", "            var s = ApiClient.CachedPlayerStats;\n            string sku = s?.active_cursor_color_sku",
+                    "            var s = ApiClient.CachedPlayerStats;\n            ApiClient.FetchPcMe(MatchTracker.LocalSteamId); string sku = s?.active_cursor_color_sku"),
+     "CursorColorCosmetic.ApplyFromStats (K-SELF) makes an ApiClient call"),
+)
+
+
+def test_g19_rule_holds_on_this_tree():
+    """SETTINGS-R6 item 2 (G19-rule): no release callback on this tree is
+    refused, the tables' citations and bodies pass the E2 lint, and the cost
+    is printed (pytest -s shows it)."""
+    import time
+    t0 = time.perf_counter()
+    tree = tree_of(TEXTS)
+    out, nb, _statics = g19_refusals(tree)
+    dt = time.perf_counter() - t0
+    print("G19-rule: %d bodies, %d refusals, %.1f s" % (nb, len(out), dt))
+    assert out == [], ["G19-rule %s %s: %s (%s)" % r for r in out]
+    assert nb >= 300, nb
+    assert g19_table_problems(tree) == []
+
+
+@pytest.mark.parametrize("case", G19_NEGATIVES, ids=[c[0] for c in G19_NEGATIVES])
+def test_g19_negative_is_refused_by_name(case):
+    cid, mutate, want = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    out, _nb, _st = g19_refusals(tree_of(mutated))
+    assert out and all(want in r[2] for r in out), (cid, out)
+
+
+@pytest.mark.parametrize("case", G19_TABLE_NEGATIVES, ids=[c[0] for c in G19_TABLE_NEGATIVES])
+def test_g19_table_negative_is_named(case):
+    cid, mutate, want = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    probs = g19_table_problems(tree_of(mutated))
+    assert any(p.startswith(want) for p in probs), (cid, probs)
