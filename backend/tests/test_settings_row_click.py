@@ -2563,7 +2563,7 @@ MUTANTS = (
                     "        private static object SettingsDecorateRow(GameObject row, string key)\n        {\n"
                     "            var q = UIFactory.CreateButton(key + \"_q\", row.transform, \"\", 14f, C_WHITE, C_BTN,\n"
                     "                () => SettingsSelectRec(settingsByKey[key]), new Vector2(26, 26));\n"),
-     ["G1-q"]),
+     ["G1-q", "G18-target"]),   # R4: the restored cell's callback also reads an unbound pooled target
     ("M10-listener-invokes-without-the-gesture",
      lambda t: _sub(t, N, "if (h != null) h.FromButton(); };", "if (h != null && h.onClick != null) h.onClick(); };"),
      ["G10-listener", "G5-once"]),
@@ -2665,7 +2665,7 @@ def _filltile_unbound(t):
     ab = span_at(code, SIG["FillTile"])
     assert m and ab
     copy = src[m.start():ab[1] + 1].replace("private static void FillTile(", "private static void FillTileUnbound(", 1)
-    bind = " PoolBinding.Bind(t.root, p != null ? p.print_id : null);"
+    bind = " PoolBinding.Bind(t.root, (p != null ? p.print_id : null) + \"|\" + t.dupes);"
     assert copy.count(bind) == 1
     copy = copy.replace(bind, "")
     out = src[:ab[1] + 1] + "\n\n        " + copy + src[ab[1] + 1:]
@@ -2878,8 +2878,14 @@ def _bind_mutants():
             for (x, y) in reversed(sp):
                 src = src[:x] + src[y:]
             return dict(tx, **{nm: src})
-        out.append(("B%02d-unbound-writer-%s-%s" % (len(out) + 1, wn, t[1]), mut, ["G13-bind"]))
+        # R4 H1: a writer that also binds a refused static control (the
+        # tournament Forfeit, checked by _g18_direct) loses that binding too
+        exp = ["G13-bind", "G18-target"] if (wn, t[1]) in _BIND_ALSO_TARGET else ["G13-bind"]
+        out.append(("B%02d-unbound-writer-%s-%s" % (len(out) + 1, wn, t[1]), mut, exp))
     return tuple(out)
+
+
+_BIND_ALSO_TARGET = {("NativeUI.cs", "RefreshTournaments")}   # binds tForfeitBtn by tForfeitPaintedKey
 
 
 def _arg_mutants():
@@ -2937,7 +2943,7 @@ def test_census_resolves_everything_on_this_tree():
     assert binds == BIND_SITES, binds
 
 
-BIND_SITES = 44   # the production Bind call sites at W41d (37 at f7fd9394)
+BIND_SITES = 42   # the production Bind call sites at W41d (37 at f7fd9394)
 
 
 def test_census_that_skips_a_site_is_red():

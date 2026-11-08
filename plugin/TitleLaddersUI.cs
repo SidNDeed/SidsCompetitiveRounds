@@ -764,7 +764,7 @@ namespace CompetitiveRounds
                         continue;
                     }
                     var ln = b.lines[li];
-                    e.line = ln.line; PoolBinding.Bind(e.root, ln.line);
+                    e.line = ln.line;   // SETTINGS-R4 H1: bound by PaintEntry below (line, sku, price, enabled)
                     e.root.SetActive(true);
                     e.root.transform.SetSiblingIndex(sibling++);
                     PaintEntry(e, ln);
