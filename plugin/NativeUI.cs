@@ -2076,7 +2076,7 @@ namespace CompetitiveRounds
         /// "Session" button. The binding lives ON the row and is read at click
         /// time (#265) — never an index into a cache that a refresh may reorder.
         /// `sel` is series / match / session; null hides the button.</summary>
-        private static void SetSessionButton(HistoryRow row,string sel,string key){if(row==null)return;bool on=!string.IsNullOrEmpty(sel)&&!string.IsNullOrEmpty(key);row.sessionSel=on?sel:null;row.sessionKey=on?key:null;if(row.btnSession!=null&&row.btnSession.activeSelf!=on)row.btnSession.SetActive(on);}
+        private static void SetSessionButton(HistoryRow row,string sel,string key){if(row==null)return;bool on=!string.IsNullOrEmpty(sel)&&!string.IsNullOrEmpty(key);row.sessionSel=on?sel:null;row.sessionKey=on?key:null;PoolBinding.Bind(row.root,row.currentMatchId+"|"+row.sessionSel+"|"+row.sessionKey);/* SETTINGS-R4 H1: the session the button opens */if(row.btnSession!=null&&row.btnSession.activeSelf!=on)row.btnSession.SetActive(on);}
 
         /// <summary>Sept 6 item c: open the interactive session report (F5-owned
         /// IMGUI pager, SessionReportView) on one set. Shared by the Ranked/Casual
@@ -2180,7 +2180,7 @@ namespace CompetitiveRounds
         private class LBRow{public GameObject root,hlWrap;public object txtRank,txtLv,txtName,txtRating,txtW,txtL,txtWL,txtGold;public string steamId;}
         private static List<CardRow> cardRows=new List<CardRow>();private static int cardFilter;private static string cardSort="times_picked";private static bool cardSortDesc=true;
         private static object[] cardSortTexts;private static GameObject[] cardSortBtns,cardFilterBtns;private static object[] cardFilterTexts;
-        private class CardRow{public GameObject root;public GameObject hl;public object txtName,txtRarity,txtPicks,txtWins,txtWR,txtPass,txtTier;public GameObject tierBtn;public string cardName;}
+        private class CardRow{public GameObject root;public GameObject hl;public object txtName,txtRarity,txtPicks,txtWins,txtWR,txtPass,txtTier;public GameObject tierBtn;public string cardName;public int filter;}
         private static List<AchRow> achRows=new List<AchRow>();
         private class AchRow{public GameObject root;public GameObject main;public object txtIcon,txtName,txtDesc,txtDate;public string key;}
         private static object txtRankedStatus,txtQueueInfo,txtMatchFound,txtConnectLabel;
@@ -5255,6 +5255,22 @@ namespace CompetitiveRounds
             }
         }
 
+        /// <summary>SETTINGS-R4 H1: an FFA bet row's binding key - lobby, game
+        /// number, player and the name the prompt shows. The settings drive's
+        /// witness g18 binds through this same function.</summary>
+        internal static string FfaBetKey(string lobbyId,int gameNumber,string steamId,string name)
+        {
+            return lobbyId+"|"+gameNumber+"|"+steamId+"|"+name;
+        }
+
+        /// <summary>SETTINGS-R4 H1: the Forfeit button's binding key, the
+        /// (tournament, match) it was painted for, or "none". The settings
+        /// drive's witness g19 binds through this same function.</summary>
+        internal static string ForfeitKey(string tournamentId,string matchId)
+        {
+            return string.IsNullOrEmpty(tournamentId)||string.IsNullOrEmpty(matchId)?"none":tournamentId+":"+matchId;
+        }
+
         private static void RenderFfaBettingSection()
         {
             if(ffaBetPanel==null||ffaBetContainer==null)return;
@@ -5293,7 +5309,7 @@ namespace CompetitiveRounds
                 if(eligibleSeat&&!specG.spectatable)
                     note+="  <color=#777>"+FfaSafeRich(ApiClient.SpectateReasonShort(specG.disabled_reason))+"</color>";
                 UIFactory.SetTextRaw(ui.txtHeader,I18n.TrF("Game {0} - {1} players",lobby.game_number,count)+note);
-                ui.watchGameId=canWatch?specG.game_id:null; PoolBinding.Bind(ui.root,lobby.lobby_id);
+                ui.watchGameId=canWatch?specG.game_id:null; PoolBinding.Bind(ui.root,lobby.lobby_id+"|"+ui.watchGameId);   /* SETTINGS-R4 H1: the game WATCH opens */
                 if(ui.watchBtn!=null)ui.watchBtn.SetActive(canWatch);
                 while(ui.players.Count<playerRows)
                     ui.players.Add(CreateFfaBetPlayerRow(ui.root.transform,$"Player{ui.players.Count}"));
@@ -5303,9 +5319,13 @@ namespace CompetitiveRounds
                     if(p>=playerRows){playerUi.root.SetActive(false);continue;}
                     var player=players[p];
                     playerUi.lobbyId=lobby.lobby_id;
-                    playerUi.steamId=player.steam_id; PoolBinding.Bind(playerUi.root,lobby.lobby_id+"|"+player.steam_id);
+                    playerUi.steamId=player.steam_id;
                     playerUi.displayName=player.display_name??"Player";
                     playerUi.gameNumber=lobby.game_number;
+                    // SETTINGS-R4 H1: bound by the complete target the Bet button
+                    // opens (lobby, game number, player, the name the prompt
+                    // shows): a slot refilled with game N+1 cancels a held press.
+                    PoolBinding.Bind(playerUi.root,FfaBetKey(lobby.lobby_id,playerUi.gameNumber,player.steam_id,playerUi.displayName));
                     UIFactory.SetTextRaw(playerUi.txtName,FfaSafeRich(Trunc(playerUi.displayName,28)));
                     UIFactory.SetText(playerUi.txtRating,$"{player.rating}");
                     UIFactory.SetText(playerUi.txtOdds,"x"+player.odds_multiplier.ToString(
@@ -5494,6 +5514,10 @@ namespace CompetitiveRounds
                     var belief=LobbyBetBeliefFor("ffa",l.lobby_id);
                     row.betTargets=l.bet_targets;
                     row.betAmount=l.my_bet_amount>0?l.my_bet_amount:(belief!=null?belief.amount:0);
+                    // SETTINGS-R4 H1: Join reads hasPassword; Bet places when
+                    // betAmount is 0 and CANCELS when it is not, over betTargets:
+                    // all of it is the target a held press keeps.
+                    PoolBinding.Bind(row.root,row.lobbyId+"|"+row.hasPassword+"|"+row.betAmount+"|"+LobbyTargetsKey(row.betTargets));
                     string betTag="";
                     if(row.betAmount>0)
                     {
@@ -5920,6 +5944,7 @@ namespace CompetitiveRounds
                     var belief=LobbyBetBeliefFor("team",l.lobby_id);
                     row.betTargets=l.bet_targets;
                     row.betAmount=l.my_bet_amount>0?l.my_bet_amount:(belief!=null?belief.amount:0);
+                    PoolBinding.Bind(row.root,row.lobbyId+"|"+row.hasPassword+"|"+row.betAmount+"|"+LobbyTargetsKey(row.betTargets));   // SETTINGS-R4 H1: as the FFA browser row
                     string betTag="";
                     if(row.betAmount>0)
                     {
@@ -7629,7 +7654,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
              * of line, still fits) and gets FitOneLine so the taller line can
              * never trip the Truncate default and blank the cell (#297). */
             row.tierBtn=UIFactory.CreateButton("tb",row.hl.transform,"-",24f,Color.black,new Color(0.18f,0.20f,0.24f,0.85f),
-                ()=>{ if(string.IsNullOrEmpty(row.cardName))return; CycleCardTierInPlace(row,row.cardName); },
+                ()=>{ if(string.IsNullOrEmpty(row.cardName))return; CycleCardTierInPlace(row,row.cardName,row.filter); },
                 sizeDelta:new Vector2(CS_COL_W[0],30));
             row.txtTier=UIFactory.GetButtonText(row.tierBtn);
             UIFactory.SetBold(row.txtTier,true);
@@ -11377,6 +11402,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         /// <summary>The browser row's Bet/Cancel click. existingAmount &gt; 0
         /// means a bet is already down on this lobby, in which case the button
         /// withdraws it instead of opening a second one.</summary>
+        /// <summary>SETTINGS-R4 H1: a lobby's bet targets as a binding key
+        /// (each id and name, in order): a list's own reference or type name
+        /// would compare equal across different targets.</summary>
+        private static string LobbyTargetsKey(List<ApiClient.LobbyBetTarget> ts)
+        {
+            if (ts == null) return "-";
+            var sb = new System.Text.StringBuilder();
+            foreach (var x in ts) sb.Append(x != null ? x.id + "=" + x.name : "-").Append(';');
+            return sb.ToString();
+        }
+
         private static void ClickLobbyBet(string mode, string lobbyId,
             List<ApiClient.LobbyBetTarget> targets, int existingAmount)
         {
@@ -12677,7 +12713,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)
         {
             r.itemId = it.id;
-            r.sku = it.sku; PoolBinding.Bind(r.root, it.sku);
+            // SETTINGS-R4 H1: bound by everything the row's buttons act on -
+            // the item id the purchase sends, its kind, name, preview colour
+            // and the price on screen.
+            r.sku = it.sku; PoolBinding.Bind(r.root, it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price);
             r.kind = it.kind;
             r.displayName = I18n.Tr(it.name);   // Aug 7 item 10 (Tr'd Aug 15 item 1 — modal title)
             // Click-to-highlight: tint the whole row while selected. Rows are
@@ -13494,7 +13533,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static void FillMusicTrackRow(MusicTrackRow t, string albumSku, int trackIdx, string title, float lenSeconds, bool menuOnly)
         {
-            t.albumSku = albumSku; t.trackIdx = trackIdx; t.menuOnly = menuOnly; PoolBinding.Bind(t.root, albumSku + "|" + trackIdx);   // #265: binding written WITH the visible text
+            t.albumSku = albumSku; t.trackIdx = trackIdx; t.menuOnly = menuOnly; PoolBinding.Bind(t.root, albumSku + "|" + trackIdx + "|" + menuOnly);   // #265: binding written WITH the visible text; SETTINGS-R4 H1: and the menu-only state the click reads
             bool sel = false;
             if (!menuOnly) { try { sel = MusicEngine.IsSelected(albumSku, trackIdx); } catch { } }
             // Menu theme (D3): listed, tagged, but neither selectable nor
@@ -21621,7 +21660,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         // bottom regardless of direction. Comparator pulls each card's tier
         // from cardTierMap keyed by the active filter.
         int TierRank(string tier){if(string.IsNullOrEmpty(tier))return 99;switch(tier){case "S":return 0;case "A":return 1;case "B":return 2;case "C":return 3;case "D":return 4;case "E":return 5;case "F":return 6;}return 99;}
-        switch(cardSort){case "tier":merged.Sort((a,b)=>{int ar=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,a.card_name),out var av)?av:"");int br=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,b.card_name),out var bv)?bv:"");return cardSortDesc?ar.CompareTo(br):br.CompareTo(ar);});break;case "card_name":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_name,a.card_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_name,b.card_name,StringComparison.OrdinalIgnoreCase));break;case "card_rarity":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_rarity,a.card_rarity,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_rarity,b.card_rarity,StringComparison.OrdinalIgnoreCase));break;case "times_picked":merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;case "wins_with_card":merged.Sort((a,b)=>cardSortDesc?b.wins_with_card.CompareTo(a.wins_with_card):a.wins_with_card.CompareTo(b.wins_with_card));break;case "win_rate":merged.Sort((a,b)=>cardSortDesc?b.win_rate.CompareTo(a.win_rate):a.win_rate.CompareTo(b.win_rate));break;case "pass_rate":merged.Sort((a,b)=>cardSortDesc?b.pass_rate.CompareTo(a.pass_rate):a.pass_rate.CompareTo(b.pass_rate));break;default:merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;}for(int i=0;i<merged.Count&&i<cardRows.Count;i++){var c=merged[i];var row=cardRows[i];float wr=c.win_rate*100;Color wrColor=wr>=55?C_GREEN:wr<=45?C_RED:C_WHITE;row.cardName=c.card_name;PoolBinding.Bind(row.root,c.card_name);/* Item B: DISPLAY-only localized card name (game's own string table);
+        switch(cardSort){case "tier":merged.Sort((a,b)=>{int ar=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,a.card_name),out var av)?av:"");int br=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,b.card_name),out var bv)?bv:"");return cardSortDesc?ar.CompareTo(br):br.CompareTo(ar);});break;case "card_name":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_name,a.card_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_name,b.card_name,StringComparison.OrdinalIgnoreCase));break;case "card_rarity":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_rarity,a.card_rarity,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_rarity,b.card_rarity,StringComparison.OrdinalIgnoreCase));break;case "times_picked":merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;case "wins_with_card":merged.Sort((a,b)=>cardSortDesc?b.wins_with_card.CompareTo(a.wins_with_card):a.wins_with_card.CompareTo(b.wins_with_card));break;case "win_rate":merged.Sort((a,b)=>cardSortDesc?b.win_rate.CompareTo(a.win_rate):a.win_rate.CompareTo(b.win_rate));break;case "pass_rate":merged.Sort((a,b)=>cardSortDesc?b.pass_rate.CompareTo(a.pass_rate):a.pass_rate.CompareTo(b.pass_rate));break;default:merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;}for(int i=0;i<merged.Count&&i<cardRows.Count;i++){var c=merged[i];var row=cardRows[i];float wr=c.win_rate*100;Color wrColor=wr>=55?C_GREEN:wr<=45?C_RED:C_WHITE;row.cardName=c.card_name;row.filter=cardFilter;PoolBinding.Bind(row.root,c.card_name+"|"+row.filter);/* SETTINGS-R4 H1: the card and the filter its tier belongs to *//* Item B: DISPLAY-only localized card name (game's own string table);
         row.cardName stays the English identity for sort/click/tier keys. Raw write —
         card names must never pass the translation catalogue. */UIFactory.SetTextRaw(row.txtName,CardTextLocalizer.PrettyName(c.card_name,c.card_name)??"?");string rarity=c.card_rarity??"Unknown";/* Rarity VALUE display map: finite server set, each literal inline in a Tr call so
         the extractor harvests it (Tr(variable) harvests nothing — learning #295a); the switch
@@ -21661,9 +21700,12 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         // Click-time tier cycle. Updates state + writes to server + repaints
         // ONLY this single row's visuals — no full re-render and no re-sort,
         // so the row stays put under the user's cursor for follow-up clicks.
-        private static void CycleCardTierInPlace(CardRow row, string cardName)
+        private static void CycleCardTierInPlace(CardRow row, string cardName, int boundFilter)
         {
             if (string.IsNullOrEmpty(cardName)) return;
+            // SETTINGS-R4 H1: the tier belongs to the filter the row was painted
+            // under; a filter switched since then writes nothing.
+            if (cardFilter != boundFilter) return;
             string filterStr = cardFilter == 1 ? "ranked" : cardFilter == 2 ? "casual" : "all";
             string key = CardTierKey(cardFilter, cardName);
             string current = cardTierMap.TryGetValue(key, out var c) ? c : "";
@@ -25237,6 +25279,11 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static GameObject tForfeitBtn;
         private static string tForfeitArmKey = null;
         private static float tForfeitArmedAt = -1f;
+        // SETTINGS-R4 H1: the (tournament, match) key the last paint showed
+        // the button for ("none" while hidden); also its PoolBinding identity,
+        // so a press held across a repaint that changes it does nothing, and
+        // OnForfeitClicked refuses a derived key that is not this one.
+        private static string tForfeitPaintedKey = "none";
 
         // The exact snapshot OBJECT the last COMPLETE RefreshTournaments
         // pass painted. Null whenever no clean paint stands: the
@@ -25317,6 +25364,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             }
             if (matchId == null) return;
             string key = t.tournament_id + ":" + matchId;
+            if (ForfeitKey(t.tournament_id, matchId) != tForfeitPaintedKey) return;   // SETTINGS-R4 H1: only the match the button was painted for
             float nowT = Time.unscaledTime;
             if (tForfeitArmKey == key && tForfeitArmedAt > 0f)
             {
@@ -26832,11 +26880,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 }
                 tSlotToggles[i].transform.parent.gameObject.SetActive(voteVisible);
                 string iso = t.time_slot_options[i];
-                PoolBinding.Bind(tSlotToggles[i], t.tournament_id + "|" + iso);   // SETTINGS-R3 H2: the slot this checkbox toggles
                 bool alreadyVoted = myVotes.Contains(iso);
                 // On first render after fetch, reflect server-side vote state in the UI checkboxes.
                 if (i >= tSlotChecked.Count) tSlotChecked.Add(alreadyVoted);
                 else if (!_tVoteLocalEdited) tSlotChecked[i] = alreadyVoted;
+                // SETTINGS-R3 H2: the slot this checkbox toggles; SETTINGS-R4 H1:
+                // and the state it shows, which the toggle flips.
+                PoolBinding.Bind(tSlotToggles[i], t.tournament_id + "|" + iso + "|" + tSlotChecked[i]);
                 UIFactory.SetText(UIFactory.GetButtonText(tSlotToggles[i]), tSlotChecked[i] ? "[X]" : "[ ]");
                 int votes; tallies.TryGetValue(iso, out votes);
                 // Compact "(N)" + tz-less label + no wrap: the two-column cell
@@ -27091,6 +27141,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // the click handler independently rechecks the window).
             string ffKey = (showForfeit && !string.IsNullOrEmpty(t.tournament_id))
                 ? t.tournament_id + ":" + myReadyMatchId : null;
+            tForfeitPaintedKey = ForfeitKey(showForfeit ? t.tournament_id : null, myReadyMatchId);
+            PoolBinding.Bind(tForfeitBtn, tForfeitPaintedKey);   // SETTINGS-R4 H1
             if (tForfeitArmKey != null
                 && (ffKey == null || tForfeitArmKey != ffKey
                     || Time.unscaledTime - tForfeitArmedAt > 4f))
@@ -28840,7 +28892,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     var row = teamHistRows[rowIdx++];
                     row.isHeader = false;
                     row.seriesKey = s.series_id ?? "";
-                    row.matchKey = m.match_id; PoolBinding.Bind(row.root, "m|" + m.match_id);
+                    row.matchKey = m.match_id; PoolBinding.Bind(row.root, "m|" + m.match_id + "|" + row.seriesKey);   // SETTINGS-R4 H1: and the series the row opens
                     if (row.btnSession != null) row.btnSession.SetActive(false);   // Sept 6 item c: header-only
                     string durChip = m.duration_seconds > 0 ?
                         $"  <color=#8FA3B8><size=85%>{m.duration_seconds / 60}:{m.duration_seconds % 60:00}</size></color>" : "";

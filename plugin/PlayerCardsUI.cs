@@ -1209,7 +1209,7 @@ namespace CompetitiveRounds
         private static void FillTile(Tile t, ApiClient.PcPrint p, int dupes)
         {
             if (t == null || t.root == null) return;
-            t.print = p; t.dupes = dupes; PoolBinding.Bind(t.root, p != null ? p.print_id : null);   // SETTINGS-R2 H2: a release acts only on the card pressed
+            t.print = p; t.dupes = dupes; PoolBinding.Bind(t.root, (p != null ? p.print_id : null) + "|" + t.dupes);   // SETTINGS-R2 H2: a release acts only on the card pressed; SETTINGS-R4 H1: and the duplicate count it acts on
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             t.root.SetActive(true);
