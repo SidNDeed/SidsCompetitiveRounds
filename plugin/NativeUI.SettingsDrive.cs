@@ -53,7 +53,8 @@ namespace CompetitiveRounds
         private static readonly string[] SettingsDriveScenarios =
             { "m1", "l3", "l2", "l11", "r4", "t5d", "t4", "t5a", "t5b", "t5c", "t5e", "t5f", "t5g", "t5h", "t7",
               "g11", "g12", "g13", "g13b", "g14", "g15", "g16", "g17", "g17b", "g18", "g18b", "g19", "g19b", "g20", "g20b",
-              "g21", "g21b", "g22", "g22b" };
+              "g21", "g21b", "g22", "g22b",
+              "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "dneg" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
         /// launches ("t7b", then "t7r-&lt;picked&gt;-&lt;previous&gt;-&lt;found&gt;"),
@@ -95,6 +96,7 @@ namespace CompetitiveRounds
             drvIds = string.Join(",", list.ToArray());
             drvPass = 0;
             drvFail = 0;
+            ClickHandler.DigestMaxMicros = 0; ClickHandler.DigestGestures = 0;   // SETTINGS-R6: the run's own digest cost
             drvSavedTab = settingsSubTab;
             settingsDriveKey = SettingsModel.SettingsKey.None;
             settingsDrivePad = -1;
@@ -145,6 +147,12 @@ namespace CompetitiveRounds
             settingsDriveMouseSet = false;
             DrvPutBackBlocks();
             try { DrvRestoreBroadcastMusic("DONE"); } catch { }
+            ClickHandler.DriveSetSkipDisplay(false);   // SETTINGS-R6: the dneg seam never outlives the run
+            // SETTINGS-R6 (ruling ASK10-R6-A1, demonstration 1e): the digest's
+            // cost per decided gesture (the press read plus the release read)
+            string dg = "DIGEST max=" + ClickHandler.DigestMaxMicros.ToString("0", CultureInfo.InvariantCulture) + "us n=" + ClickHandler.DigestGestures;
+            if (ClickHandler.DigestGestures > 0 && ClickHandler.DigestMaxMicros < 1000.0) DrvOk(dg + " (under 1000 us)");
+            else DrvBad(dg + " (want n > 0 and max under 1000 us)");
             dirty = true;
             try
             {
@@ -227,6 +235,22 @@ namespace CompetitiveRounds
                 case "g21b": return DriveG21b();
                 case "g22": return DriveG22();
                 case "g22b": return DriveG22b();
+                case "d0": return DriveD0();
+                case "d1": return DriveD1();
+                case "d2": return DriveD2();
+                case "d3": return DriveD3();
+                case "d4": return DriveD4();
+                case "d5": return DriveD5();
+                case "d6": return DriveD6();
+                case "d7": return DriveD7();
+                case "d8": return DriveD8();
+                case "d8b": return DriveD8b();
+                case "d9": return DriveD9();
+                case "h4a": return DriveH4a();
+                case "h4b": return DriveH4b();
+                case "h4c": return DriveH4c();
+                case "h4d": return DriveH4d();
+                case "dneg": return DriveDneg();
             }
             if (id.StartsWith("t7r-", StringComparison.Ordinal)) return DriveT7r(id.Substring(4));
             return DriveNothing();
@@ -3828,7 +3852,7 @@ namespace CompetitiveRounds
             var th = text.GetComponent<ClickHandler>();
             Vector3 p = th.DriveScreenPoint(text.GetComponent<RectTransform>(), 0.5f, 0.5f);
             yield return ClickHandler.DriveGesture(tile.transform, p, p, 0.3f,
-                () => { ClickHandler.CarryPress(text, face); face.SetActive(true); text.SetActive(false); }, null);
+                () => ClickHandler.CarryPress(text, face, () => { face.SetActive(true); text.SetActive(false); }), null);
             yield return 0.2f;
             UnityEngine.Object.Destroy(tile);
             if (hitsFace == 1 && hitsText == 0) DrvOk("G16 the face/text swap while held: the release activates once, on the shown face");
@@ -3993,6 +4017,252 @@ namespace CompetitiveRounds
         {
             return DrvTargetWitness("g22b", "admin Win T1 unchanged",
                 AdminOpKey("w41e_s", "complete", 1), AdminOpKey("w41e_s", "complete", 1), 1);
+        }
+
+        /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1), the display witnesses.
+        /// Each builds a row in the production root shape (the bound row,
+        /// tile or lobby block, or an unbound row around a control bound by
+        /// itself) with UIFactory's real renderers, presses `Press` through
+        /// DriveGesture, runs `Repaint` while the press is held (the fill's
+        /// writes, in the fill's order), releases at the press point with
+        /// the Button listener first (uGUI's order), and asserts the count of
+        /// activations and ClickHandler.LastRefusal. In the display cases
+        /// every binding is held constant, so only SameDisplay can refuse.
+        /// `skip` (dneg only) sets the drive-only seam that disables the
+        /// comparison, reset in a finally and again by SettingsDriveFinish.</summary>
+        private sealed class DrvRowCase { public GameObject Press; public System.Action Repaint; }
+        private static IEnumerator DrvDisplayWitness(string id, string what, int want, string wantWhy,
+            System.Func<Transform, System.Action, DrvRowCase> build, bool skip = false)
+        {
+            var root = OverlayRoot;
+            if (root == null) { DrvBad(id.ToUpperInvariant() + " no overlay root"); yield break; }
+            int hits = 0;
+            var row = UIFactory.CreatePanel("w41f_" + id, root, C_PANEL, new Vector2(420, 90));
+            UIFactory.AddHLG(row, spacing: 4);
+            DrvRowCase c = null;
+            try { c = build(row.transform, () => hits++); } catch (Exception e) { DrvBad(id.ToUpperInvariant() + " build threw " + e.Message); }
+            if (c == null || c.Press == null) { UnityEngine.Object.Destroy(row); if (c != null) DrvBad(id.ToUpperInvariant() + " no control"); yield break; }
+            yield return 0.2f;
+            var ch = c.Press.GetComponent<ClickHandler>();
+            Vector3 p = ch.DriveScreenPoint(c.Press.GetComponent<RectTransform>(), 0.5f, 0.5f);
+            ClickHandler.LastRefusal = "unset";
+            if (skip) ClickHandler.DriveSetSkipDisplay(true);
+            try
+            {
+                yield return ClickHandler.DriveGesture(row.transform, p, p, 0.3f, c.Repaint, () => DrvUgui(c.Press), uguiFirst: true);
+            }
+            finally { ClickHandler.DriveSetSkipDisplay(false); }
+            string why = ClickHandler.LastRefusal;
+            yield return 0.2f;
+            UnityEngine.Object.Destroy(row);
+            string tag = id.ToUpperInvariant() + (skip ? " (comparison off)" : "") + " " + what;
+            if (hits == want && (want == 1 ? why == null : why == wantWhy))
+                DrvOk(tag + ": " + hits + " activation(s), refusal " + (why ?? "none") + ", digest " + ClickHandler.DigestLastMicros.ToString("0", CultureInfo.InvariantCulture) + " us");
+            else DrvBad(tag + ": " + hits + " activations, refusal " + (why ?? "none") + "; want " + want + (want == 0 ? " and " + wantWhy : ""));
+        }
+
+        private static object DrvText(Transform parent, string name, string s)
+        {
+            return UIFactory.CreateText(name, parent, s, 13f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(150, 22));
+        }
+        private static GameObject DrvGo(object c) { var k = c as Component; return k != null ? k.gameObject : null; }
+        private static GameObject DrvBtn(Transform parent, string name, System.Action onClick)
+        {
+            return UIFactory.CreateButton(name, parent, name, 12f, C_WHITE, C_BTN, () => onClick(), new Vector2(110, 30));
+        }
+
+        // d1: Dupes, its own count label 1 -> 2 (the tile and DupesKey binding unchanged)
+        private static IEnumerator DriveD1()
+        {
+            return DrvDisplayWitness("d1", "Dupes with its count label repainted, bindings held", 0, "display", (row, hit) =>
+            {
+                PoolBinding.Bind(row.gameObject, "w41f_A");
+                var dupes = DrvBtn(row, "Dupes", hit);
+                var lbl = UIFactory.GetButtonText(dupes);
+                UIFactory.SetTextRaw(lbl, "Dupes (1)");
+                PoolBinding.Bind(dupes, PlayerCardsUI.DupesKey("w41f_A", 2, new[] { "w41f_B" }));
+                return new DrvRowCase { Press = dupes, Repaint = () => UIFactory.SetTextRaw(lbl, "Dupes (2)") };
+            });
+        }
+        // d2: ladder Buy, the price the entry shows 100g -> 250g (EntryKey held)
+        private static IEnumerator DriveD2() { return DrvDisplayWitness("d2", "ladder Buy with the shown price repainted, binding held", 0, "display", DrvLadderRow); }
+        private static DrvRowCase DrvLadderRow(Transform row, System.Action hit)
+        {
+            PoolBinding.Bind(row.gameObject, TitleLaddersUI.EntryKey("w41f", "w41f_t1", 100, true));
+            var price = DrvText(row, "price", "100g");
+            var buy = DrvBtn(row, "Buy", hit);
+            return new DrvRowCase { Press = buy, Repaint = () => UIFactory.SetTextRaw(price, "250g") };
+        }
+        // d3: FFA Bet, the lobby block's game header N -> N+1 (both bindings held)
+        private static IEnumerator DriveD3() { return DrvDisplayWitness("d3", "FFA Bet with the game header repainted, bindings held", 0, "display", DrvFfaRow); }
+        private static DrvRowCase DrvFfaRow(Transform row, System.Action hit)
+        {
+            PoolBinding.Bind(row.gameObject, "w41f_lob|");
+            var header = DrvText(row, "hdr", "Game 3 - 4 players");
+            var player = UIFactory.CreatePanel("player", row, C_BTN, new Vector2(200, 60));
+            UIFactory.AddHLG(player, spacing: 4);
+            PoolBinding.Bind(player, FfaBetKey("w41f_lob", 3, "w41f_sid", "Player"));
+            var bet = DrvBtn(player.transform, "Bet", hit);
+            return new DrvRowCase { Press = bet, Repaint = () => UIFactory.SetTextRaw(header, "Game 4 - 4 players") };
+        }
+        // d4: Forfeit, bound by itself to the painted match A -> B: the identity refuses
+        private static IEnumerator DriveD4()
+        {
+            return DrvDisplayWitness("d4", "Forfeit with the match rebound A -> B", 0, "identity", (row, hit) =>
+            {
+                var ff = DrvBtn(row, "Forfeit", hit);
+                PoolBinding.Bind(ff, ForfeitKey("w41f_t", "A"));
+                return new DrvRowCase { Press = ff, Repaint = () => PoolBinding.Bind(ff, ForfeitKey("w41f_t", "B")) };
+            });
+        }
+        // d5: artist row, its info line A -> B (the row binding held)
+        private static IEnumerator DriveD5() { return DrvDisplayWitness("d5", "artist row repainted A -> B, binding held", 0, "display", DrvArtistRow); }
+        private static DrvRowCase DrvArtistRow(Transform row, System.Action hit)
+        {
+            PoolBinding.Bind(row.gameObject, "w41f_skuA|Alpha|100|5|True|False");
+            var info = DrvText(row, "i", "Alpha  100g  stock 5");
+            var gift = DrvBtn(row, "Gift", hit);
+            return new DrvRowCase { Press = gift, Repaint = () => UIFactory.SetTextRaw(info, "Beta  100g  stock 5") };
+        }
+        // d6: music stars, the five sprites off -> on as FillMusicTrackRow paints them (binding held)
+        private static IEnumerator DriveD6() { return DrvDisplayWitness("d6", "star 5 with the stars repainted 0 -> 5, binding held", 0, "display", DrvStarsRow); }
+        private static DrvRowCase DrvStarsRow(Transform row, System.Action hit)
+        {
+            PoolBinding.Bind(row.gameObject, "w41f_alb|0|False");
+            var stars = new GameObject[5];
+            for (int i = 0; i < 5; i++)
+                stars[i] = UIFactory.CreateIconButton(row, "w41f_st" + i, "mus_ic_star_off.png", 16f, () => { if (stars[4] != null) hit(); });
+            return new DrvRowCase
+            {
+                Press = stars[4],
+                Repaint = () =>
+                {
+                    foreach (var sb in stars)
+                    {
+                        UIFactory.SetImageSprite(sb, GetEmbeddedSprite("mus_ic_star_on.png"));
+                        UIFactory.SetImageColor(sb, C_GOLD);
+                    }
+                }
+            };
+        }
+        // d7: the session button, bound by itself to the painted key A -> B (and its row text): the identity refuses
+        private static IEnumerator DriveD7()
+        {
+            return DrvDisplayWitness("d7", "session slot refilled A -> B", 0, "identity", (row, hit) =>
+            {
+                var txt = DrvText(row, "series", "Series A");
+                var ses = DrvBtn(DrvGo(txt).transform, "Session", hit);
+                PoolBinding.Bind(ses, "w41f_seriesA");
+                return new DrvRowCase
+                {
+                    Press = ses,
+                    Repaint = () => { UIFactory.SetTextRaw(txt, "Series B"); PoolBinding.Bind(ses, "w41f_seriesB"); }
+                };
+            });
+        }
+        // d0: a repaint writing the same values (and a same-frame hide/show of a label): one activation
+        private static IEnumerator DriveD0()
+        {
+            return DrvDisplayWitness("d0", "identical repaint while held", 1, null, (row, hit) =>
+            {
+                PoolBinding.Bind(row.gameObject, "w41f_same");
+                var t = DrvText(row, "t", "same");
+                var b = DrvBtn(row, "Act", hit);
+                return new DrvRowCase
+                {
+                    Press = b,
+                    Repaint = () =>
+                    {
+                        UIFactory.SetTextRaw(t, "same");
+                        DrvGo(t).SetActive(false); DrvGo(t).SetActive(true);
+                        PoolBinding.Bind(row.gameObject, "w41f_same");
+                    }
+                };
+            });
+        }
+        // h4a-h4d (SETTINGS-R6 H4): the tile bound to print A; Dupes bound to its set. B -> C at the same
+        // count changes only Dupes' binding: single Discard, View face and View text each act once.
+        // h4d: the count changes too (the Dupes label shows it): View is refused by the display.
+        private static DrvRowCase DrvTileRow(Transform row, System.Action hit, int press, bool countChange)
+        {
+            PoolBinding.Bind(row.gameObject, "w41f_A");
+            var face = UIFactory.CreatePanel("face", row, C_BTN, new Vector2(80, 80));
+            var text = UIFactory.CreatePanel("text", row, C_BTN, new Vector2(80, 80));
+            var hf = face.AddComponent<ClickHandler>(); var ht = text.AddComponent<ClickHandler>();
+            hf.onClick = () => hit(); ht.onClick = () => hit();
+            var discard = DrvBtn(row, "Discard", hit);
+            var dupes = DrvBtn(row, "Dupes", () => { });
+            var lbl = UIFactory.GetButtonText(dupes);
+            UIFactory.SetTextRaw(lbl, "Dupes (1)");
+            PoolBinding.Bind(dupes, PlayerCardsUI.DupesKey("w41f_A", 2, new[] { "w41f_B" }));
+            if (press == 1) text.SetActive(false); else if (press == 2) face.SetActive(false);
+            return new DrvRowCase
+            {
+                Press = press == 0 ? discard : press == 1 ? face : text,
+                Repaint = () =>
+                {
+                    if (countChange)
+                    {
+                        UIFactory.SetTextRaw(lbl, "Dupes (2)");
+                        PoolBinding.Bind(dupes, PlayerCardsUI.DupesKey("w41f_A", 3, new[] { "w41f_B", "w41f_C" }));
+                    }
+                    else PoolBinding.Bind(dupes, PlayerCardsUI.DupesKey("w41f_A", 2, new[] { "w41f_C" }));
+                }
+            };
+        }
+        private static IEnumerator DriveH4a() { return DrvDisplayWitness("h4a", "single Discard A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 0, false)); }
+        private static IEnumerator DriveH4b() { return DrvDisplayWitness("h4b", "View face A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 1, false)); }
+        private static IEnumerator DriveH4c() { return DrvDisplayWitness("h4c", "View text A while the set B -> C", 1, null, (r, h) => DrvTileRow(r, h, 2, false)); }
+        private static IEnumerator DriveH4d() { return DrvDisplayWitness("h4d", "View text A while the copy count shown 1 -> 2", 0, "display", (r, h) => DrvTileRow(r, h, 2, true)); }
+        // d8 (G21-volatile): a counter marked volatile changes: one activation; d8b the same counter unmarked: refused
+        private static DrvRowCase DrvCounterRow(Transform row, System.Action hit, bool mark)
+        {
+            PoolBinding.Bind(row.gameObject, "w41f_live");
+            var name = DrvText(row, "names", "Alpha vs Beta");
+            var cnt = DrvText(row, "watching", "3 watching");
+            if (mark) RowDigest.Volatile(DrvGo(cnt));
+            var watch = DrvBtn(row, "Watch", hit);
+            return new DrvRowCase { Press = watch, Repaint = () => UIFactory.SetTextRaw(cnt, "4 watching") };
+        }
+        private static IEnumerator DriveD8() { return DrvDisplayWitness("d8", "a volatile-marked counter repainted", 1, null, (r, h) => DrvCounterRow(r, h, true)); }
+        private static IEnumerator DriveD8b() { return DrvDisplayWitness("d8b", "the same counter not marked", 0, "display", (r, h) => DrvCounterRow(r, h, false)); }
+        // d9 (G21-volatile): PlayerCardsUI.CreateMotionOverlay's overlay animating over a pressed face: one activation
+        private static IEnumerator DriveD9()
+        {
+            return DrvDisplayWitness("d9", "View face with the motion overlay playing", 1, null, (row, hit) =>
+            {
+                PoolBinding.Bind(row.gameObject, "w41f_A");
+                var face = UIFactory.CreatePanel("face", row, C_BTN, new Vector2(80, 80));
+                var hf = face.AddComponent<ClickHandler>(); hf.onClick = () => hit();
+                var mo = PlayerCardsUI.CreateMotionOverlay(face);
+                return new DrvRowCase
+                {
+                    Press = face,
+                    Repaint = () =>
+                    {
+                        UIFactory.SetImageSprite(mo, GetEmbeddedSprite("mus_ic_star_on.png"));
+                        UIFactory.SetImageColor(mo, C_GOLD);
+                        mo.SetActive(!mo.activeSelf);
+                    }
+                };
+            });
+        }
+        // dneg: d1, d2, d3, d5, d6 replayed with the comparison switched off: each now activates
+        private static IEnumerator DriveDneg()
+        {
+            yield return DrvDisplayWitness("d1", "Dupes count repainted", 1, null, (row, hit) =>
+            {
+                PoolBinding.Bind(row.gameObject, "w41f_A");
+                var dupes = DrvBtn(row, "Dupes", hit);
+                var lbl = UIFactory.GetButtonText(dupes);
+                UIFactory.SetTextRaw(lbl, "Dupes (1)");
+                PoolBinding.Bind(dupes, PlayerCardsUI.DupesKey("w41f_A", 2, new[] { "w41f_B" }));
+                return new DrvRowCase { Press = dupes, Repaint = () => UIFactory.SetTextRaw(lbl, "Dupes (2)") };
+            }, skip: true);
+            yield return DrvDisplayWitness("d2", "ladder price repainted", 1, null, DrvLadderRow, skip: true);
+            yield return DrvDisplayWitness("d3", "FFA header repainted", 1, null, DrvFfaRow, skip: true);
+            yield return DrvDisplayWitness("d5", "artist row repainted", 1, null, DrvArtistRow, skip: true);
+            yield return DrvDisplayWitness("d6", "stars repainted", 1, null, DrvStarsRow, skip: true);
         }
 
         /// <summary>W6: keyboard only (the pointer parked, no click): arrow to

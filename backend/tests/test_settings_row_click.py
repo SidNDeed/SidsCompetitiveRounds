@@ -349,7 +349,9 @@ SIG = {
     "Seam": r"internal static bool DriveButtonFrame\(bool mouseUp, System\.Func<bool> invokeButton\)",
     "OnDisable": r"private void OnDisable\(\)",
     "OnEnable": r"private void OnEnable\(\)",
-    "Carry": r"internal static void CarryPress\(GameObject from, GameObject to\)",
+    "Carry": r"internal static void CarryPress\(GameObject from, GameObject to, System\.Action swap\)",
+    "SameDisplay": r"private bool SameDisplay\(\)",
+    "Motion": r"internal static GameObject CreateMotionOverlay\(GameObject face\)",
     "Held": r"internal static bool PressHeldUnder\(Transform root\)",
     "Flush": r"internal static void FlushRelease\(\)",
     "OnDestroy": r"private void OnDestroy\(\)",
@@ -462,7 +464,7 @@ def check(texts):
             or "if (!Eligible(mp)) return;" not in pb:
         bad("G5-press", "GesturePress invokes, or does not record an eligible press")
     relb = inner("Release")
-    if relb is None or "bool click = pressed && !dragged && SameTarget();" not in relb \
+    if relb is None or "bool click = pressed && !dragged && SameTarget() && SameDisplay();" not in relb \
             or "if (click && Eligible(mp)) onClick.Invoke();" not in relb:
         bad("G5-release", "GestureRelease does not invoke once for an undragged, eligible press")
     sab = span_at(nui, SIG["Submit"], a, b)
@@ -660,8 +662,10 @@ def check(texts):
         bad("G16-live", "RefreshLiveSeries does not defer its rebuild while a handler under the list holds a press")
     pcu = masked.get("PlayerCardsUI.cs", ("", ""))[0]
     sf, stx = norm(span(pcu, SIG["ShowFace"])), norm(span(pcu, SIG["ShowText"]))
-    if "ClickHandler.FlushRelease(); ClickHandler.CarryPress(t.textBlock, t.face); t.face.SetActive(true);" not in sf \
-            or not stx.startswith("ClickHandler.FlushRelease(); ClickHandler.CarryPress(t.face, t.textBlock); if (t.face != null)"):
+    if "ClickHandler.FlushRelease(); ClickHandler.CarryPress(t.textBlock, t.face, () => { t.face.SetActive(true); " \
+            "if (t.textBlock != null) t.textBlock.SetActive(false); PlaceTopCard(t); });" not in sf \
+            or not stx.startswith("ClickHandler.FlushRelease(); ClickHandler.CarryPress(t.face, t.textBlock, () => { if (t.face != null)") \
+            or not stx.endswith("PlaceTopCard(t); });"):
         bad("G16-tile", "a tile face/text swap does not carry the press to the shown handler before its SetActive calls")
     hides, problems = same_frame_problems(tree)
     for problem in problems:
@@ -698,6 +702,57 @@ def check(texts):
         bad("G20-flush", "the live-press set is not kept at exactly its maintenance points: adds %s, removes %s"
             % (adds, rems))
 
+    # G21-digest (SETTINGS-R6, ruling ASK10-R6-A1): the release compares what
+    # the row renders with what it rendered at the press. A pin of the four
+    # load-bearing statements and of the seam's single writer; it checks
+    # these texts and nothing else - the guarantee is the runtime
+    # comparison, witnessed in the drive (d0-d9, h4a-h4d, dneg).
+    sdb = norm(inner("SameDisplay") or "")
+    cyb = norm(inner("Carry") or "")
+    if "pressRoot = RowDigest.RootOf(this); pressDigest = RowDigest.Timed(pressRoot, out pressDigestN, out pressMicros);" \
+            not in norm(pb or "") \
+            or "var root = RowDigest.RootOf(this);" not in sdb \
+            or "bool same = DriveSkipDisplay || (root == pressRoot && d == pressDigest && n == pressDigestN);" not in sdb \
+            or not re.search(r"LastRefusal = same \? null : \"\s*\"; return same;$", sdb):
+        bad("G21-digest", "the press does not record the row digest, or SameDisplay does not compare it at the release")
+    if "bool click = pressed && !dragged && SameTarget() && SameDisplay();" not in norm(relb or ""):
+        bad("G21-digest", "the release does not compare the display (SameDisplay) beside the identity")
+    c1, c2, c3 = cyb.find("if (carry && !a.SameDisplay()) { a.ClearPress(); carry = false; }"), \
+        cyb.find("if (swap != null) swap(); if (!carry) return;"), \
+        cyb.find("b.pressRoot = RowDigest.RootOf(b); b.pressDigest = RowDigest.Timed(b.pressRoot, out b.pressDigestN, out b.pressMicros);")
+    if not (0 <= c1 < c2 < c3):
+        bad("G21-digest", "CarryPress does not compare the display before the swap and read the carried baseline after it")
+    if "internal static bool DriveSkipDisplay { get; private set; }" not in norm(ch) \
+            or "internal static void DriveSetSkipDisplay(bool on) { DriveSkipDisplay = on; }" not in norm(ch):
+        bad("G21-digest", "DriveSkipDisplay is not a get-only property with its one setter method")
+    for name in sorted(masked):
+        mc = masked[name][0]
+        for m in re.finditer(r"\bDriveSetSkipDisplay\s*\(", mc):
+            if name == "NativeUI.cs" and cab[0] <= m.start() < cab[1] and \
+                    mc[max(0, m.start() - 40):m.start()].rstrip().endswith("internal static void"):
+                continue
+            if name != "NativeUI.SettingsDrive.cs":
+                bad("G21-digest", "%s:%d writes DriveSkipDisplay outside the settings drive"
+                    % (name, mc.count("\n", 0, m.start()) + 1))
+    sdm = masked.get("NativeUI.SettingsDrive.cs", ("", ""))[0]
+    if "finally { ClickHandler.DriveSetSkipDisplay(false); }" not in norm(sdm) \
+            or "ClickHandler.DriveSetSkipDisplay(false);" not in norm(span(sdm, r"private static void SettingsDriveFinish\(\)") or ""):
+        bad("G21-digest", "the drive does not reset DriveSkipDisplay in a finally and at its end")
+    # G21-volatile (SETTINGS-R6, ruling ASK10-R6-A1, condition E3): every
+    # renderer the digest skips, by its marking statement, with what covers
+    # the datum it would have shown (VOLATILE_SITES). A marking site not in
+    # the table, or a table row with no site, is red.
+    got = []
+    for name in sorted(masked):
+        mc = masked[name][0]
+        for m in re.finditer(r"\bRowDigest\s*\.\s*Volatile\s*\(", mc):
+            e = tree_of(texts).enclosing(name, m.start())
+            got.append((name, e[1] if e else None, norm(mc[m.start():mc.find(";", m.start()) + 1])))
+    want = sorted((f, meth, stmt) for (f, meth, stmt, _cover) in VOLATILE_SITES)
+    if sorted(got) != want:
+        bad("G21-volatile", "the digest's volatile marks are not exactly VOLATILE_SITES: %s"
+            % sorted(set(got) ^ set(want)))
+
     # G17-registry (R3 M4) every drive dispatch arm is an accepted input and back
     arms, accepted = drive_registry(masked.get("NativeUI.SettingsDrive.cs", ("", ""))[1])
     if not arms:
@@ -706,6 +761,21 @@ def check(texts):
         bad("G17-registry", "drive scenario %r is %s" % (x, "dispatched but not accepted" if x in arms
                                                           else "accepted but not dispatched"))
     return p
+
+
+# SETTINGS-R6 condition E3: each renderer RowDigest skips, the statement
+# marking it, and the binding or witness that covers the datum it would have
+# shown. A renderer showing an operation's datum is never listed.
+VOLATILE_SITES = (
+    ("PlayerCardsUI.cs", "CreateTile", "RowDigest.Volatile(t.topBack);",
+     "the top-card backing arrives asynchronously; the tile's binding is the print (PoolBinding t.root = print_id)"),
+    ("PlayerCardsUI.cs", "CreateTile", "RowDigest.Volatile(t.topArt);",
+     "the top-card art arrives asynchronously; the tile's binding is the print (PoolBinding t.root = print_id)"),
+    ("PlayerCardsUI.cs", "CreateMotionOverlay", "RowDigest.Volatile(go);",
+     "the motion overlay animates every tick; the tile's binding is the print; witness d9"),
+    ("NativeUI.SettingsDrive.cs", "DrvCounterRow", "RowDigest.Volatile(DrvGo(cnt));",
+     "witness d8 only (d8b: the same renderer unmarked is refused)"),
+)
 
 
 def codes(problems):
@@ -3509,8 +3579,9 @@ MUTANTS = (
                     "                    var id = MatchTracker.LocalSteamId;"),
      ["G12-sdr-frame"]),
     ("M17-release-ignores-the-identity",
-     lambda t: _sub(t, N, "bool click = pressed && !dragged && SameTarget();", "bool click = pressed && !dragged;"),
-     ["G5-release"]),
+     lambda t: _sub(t, N, "bool click = pressed && !dragged && SameTarget() && SameDisplay();",
+                    "bool click = pressed && !dragged && SameDisplay();"),
+     ["G21-digest", "G5-release"]),
     ("M18-same-target-always-true",
      lambda t: _sub(t, N, "            return now == null || Equals(now.Identity, pressIdentity);", "            return true;"),
      ["G13-target"]),
@@ -3580,9 +3651,10 @@ def _filltile_unbound(t):
     ab = span_at(code, SIG["FillTile"])
     assert m and ab
     copy = src[m.start():ab[1] + 1].replace("private static void FillTile(", "private static void FillTileUnbound(", 1)
-    bind = "\n            PoolBinding.Bind(t.root, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));"
-    assert copy.count(bind) == 1
-    copy = copy.replace(bind, "")
+    bind = "\n            PoolBinding.Bind(t.root, p != null ? p.print_id : null);"
+    bind2 = "\n            if (t.btnDupes != null) PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));"
+    assert copy.count(bind) == 1 and copy.count(bind2) == 1
+    copy = copy.replace(bind, "").replace(bind2, "")   # SETTINGS-R6 H4: the copy carries neither binding
     out = src[:ab[1] + 1] + "\n\n        " + copy + src[ab[1] + 1:]
     call = "FillTile(binderTiles[i], p, d, others);"
     assert out.count(call) == 1
@@ -3606,7 +3678,11 @@ R3_MUTANTS = (
      lambda t: _sub(t, N, "            if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;\n", ""),
      ["G16-live"]),
     ("M32-tile-swap-drops-the-press",
-     lambda t: _sub(t, PC, "            ClickHandler.CarryPress(t.textBlock, t.face);", "           "),
+     lambda t: _sub(t, PC, "            ClickHandler.CarryPress(t.textBlock, t.face, () =>\n            {\n"
+                          "                t.face.SetActive(true);\n                if (t.textBlock != null) t.textBlock.SetActive(false);\n"
+                          "                PlaceTopCard(t);\n            });\n",
+                    "            t.face.SetActive(true);\n            if (t.textBlock != null) t.textBlock.SetActive(false);\n"
+                    "            PlaceTopCard(t);\n"),
      ["G16-tile"]),
     ("M33-yield-between-hide-and-show",
      lambda t: _sub(t, N, "foreach(var r in lbRows)r.root.SetActive(false);",
@@ -3858,7 +3934,7 @@ def test_census_resolves_everything_on_this_tree():
     assert binds == BIND_SITES, binds
 
 
-BIND_SITES = 43   # the production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
+BIND_SITES = 44   # SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
 
 
 def test_census_that_skips_a_site_is_red():
@@ -3956,8 +4032,8 @@ R5_OPERATION_NEGATIVES = (
                     'AdminOpKey(e.series_id, "", 0), () => ConfirmResolveTeam(e, "complete", 1));'),
      ["G18-target"]),
     ("M72-dupes-binding-without-its-ids",
-     lambda t: _sub(t, PC, "PoolBinding.Bind(t.root, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));",
-                    "PoolBinding.Bind(t.root, DupesKey(p != null ? p.print_id : null, t.dupes, null));"),
+     lambda t: _sub(t, PC, "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));",
+                    "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, null));"),
      ["G18-target"]),
     ("M73-set-active-re-derives-equip-from-the-stats",
      lambda t: _sub(t, N, "                        long apiItemId = painted ? 0L : r.itemId;\n",
@@ -4027,7 +4103,36 @@ def test_same_frame_families_each_have_their_disposition():
         assert got[key].startswith(want), (fam, got[key])
 
 
-ALL_MUTANTS = MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + R5_OPERATION_NEGATIVES + R5_SAMEFRAME_NEGATIVES \
+# SETTINGS-R6 (ruling ASK10-R6-A1): the digest's mutants. M75 the release
+# no longer compares the display; M76 the press records no digest; M77
+# CarryPress takes its baseline before the swap; M78 a write of the drive's
+# seam outside the drive; M79 a renderer marked volatile outside the table.
+R6_DIGEST_MUTANTS = (
+    ("M75-release-without-the-display-comparison",
+     lambda t: _sub(t, N, "bool click = pressed && !dragged && SameTarget() && SameDisplay();",
+                    "bool click = pressed && !dragged && SameTarget();"),
+     ["G5-release", "G21-digest"]),
+    ("M76-press-records-no-digest",
+     lambda t: _sub(t, N, "            pressRoot = RowDigest.RootOf(this); pressDigest = RowDigest.Timed(pressRoot, out pressDigestN, out pressMicros);\n"
+                          "            livePresses.Add(this);",
+                    "            livePresses.Add(this);"),
+     ["G21-digest"]),
+    ("M77-carry-baseline-before-the-swap",
+     lambda t: _sub(t, N, "            if (swap != null) swap();\n            if (!carry) return;\n",
+                    "            if (!carry) { if (swap != null) swap(); return; }\n"),
+     ["G21-digest"]),
+    ("M78-seam-written-outside-the-drive",
+     lambda t: _sub(t, N, "            ClickHandler.FlushRelease();\n            // Item 13 round 2:",
+                    "            ClickHandler.FlushRelease(); ClickHandler.DriveSetSkipDisplay(true);\n            // Item 13 round 2:"),
+     ["G20-flush", "G21-digest"]),
+    ("M79-a-datum-renderer-marked-volatile",
+     lambda t: _sub(t, PC, "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));",
+                    "PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds)); RowDigest.Volatile(t.btnDupes);"),
+     ["G21-volatile"]),
+)
+
+
+ALL_MUTANTS = R6_DIGEST_MUTANTS + MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + R5_OPERATION_NEGATIVES + R5_SAMEFRAME_NEGATIVES \
     + BIND_MUTANTS + ARG_MUTANTS
 
 

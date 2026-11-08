@@ -941,6 +941,7 @@ namespace CompetitiveRounds
             // Created BEFORE the stamp so the stamp stays on top.
             t.topBack = CreatePanelCentred(name + "_tcb", t.face.transform, C_BADGE_DARK);
             t.topArt = CreatePanelCentred(name + "_tca", t.face.transform, Color.white);
+            RowDigest.Volatile(t.topBack); RowDigest.Volatile(t.topArt);   // SETTINGS-R6 G21-volatile: arrives asynchronously; the print is the tile's binding
             // The DISCARDED stamp: a centred label over the picture, shown for
             // a discarded print whose face is showing.
             t.faceMark = UIFactory.CreateText(name + "_fm", t.face.transform, "", 14f, C_WARN, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TILE_W - 24, 40));
@@ -1239,7 +1240,10 @@ namespace CompetitiveRounds
             // SETTINGS-R2 H2: a release acts only on the card pressed; R4 H1: and
             // the copy count; R5 H1: and the exact prints its Dupes discards.
             t.print = p; t.dupes = dupes; t.dupeIds = dupeIds ?? NoIds;
-            PoolBinding.Bind(t.root, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));
+            // SETTINGS-R6 H4: the tile (its face, text and single Discard) is the
+            // one print; Dupes alone is bound to the set it discards.
+            PoolBinding.Bind(t.root, p != null ? p.print_id : null);
+            if (t.btnDupes != null) PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             t.root.SetActive(true);
@@ -1336,19 +1340,26 @@ namespace CompetitiveRounds
             if (t.face == null) return;
             PlayerCardFaces.SetFace(t.face, spr);
             ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
-            ClickHandler.CarryPress(t.textBlock, t.face);   // SETTINGS-R3 M2: a press on the text resolves on the face
-            t.face.SetActive(true);
-            if (t.textBlock != null) t.textBlock.SetActive(false);
-            PlaceTopCard(t);
+            // SETTINGS-R3 M2: a press on the text resolves on the face; R6: the
+            // carried baseline is read after the whole swap, placement included
+            ClickHandler.CarryPress(t.textBlock, t.face, () =>
+            {
+                t.face.SetActive(true);
+                if (t.textBlock != null) t.textBlock.SetActive(false);
+                PlaceTopCard(t);
+            });
         }
 
         private static void ShowTileText(Tile t)
         {
             ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
-            ClickHandler.CarryPress(t.face, t.textBlock);   // SETTINGS-R3 M2: a press on the face resolves on the text
-            if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
-            if (t.textBlock != null) t.textBlock.SetActive(true);
-            PlaceTopCard(t);
+            // SETTINGS-R3 M2: a press on the face resolves on the text; R6: as ShowTileFace
+            ClickHandler.CarryPress(t.face, t.textBlock, () =>
+            {
+                if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
+                if (t.textBlock != null) t.textBlock.SetActive(true);
+                PlaceTopCard(t);
+            });
         }
 
         // ── the Top card overlay (Sept 14 batch, C3; regeometried for 9a) ────
@@ -1522,6 +1533,7 @@ namespace CompetitiveRounds
             if (face == null) return null;
             var go = CreatePanelCentred("DcMo", face.transform, Color.white);
             go.transform.SetAsFirstSibling();
+            RowDigest.Volatile(go);   // SETTINGS-R6 G21-volatile: animates every tick; the print is the tile's binding (witness d9)
             return go;
         }
 
@@ -2779,7 +2791,7 @@ namespace CompetitiveRounds
             if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
             // SETTINGS-R5 H1: the arm records the tile's whole operation; a
             // second click on a tile now standing for other prints arms again.
-            string opKey = DupesKey(p.print_id, t.dupes, t.dupeIds);
+            string opKey = dupes ? DupesKey(p.print_id, t.dupes, t.dupeIds) : "1|" + p.print_id;   // SETTINGS-R6 H4: a single Discard arms on its one print
             if (armedPrintId != p.print_id || armedDupes != dupes || armedOpKey != opKey || Now - armedAt > 6f)
             {
                 armedPrintId = p.print_id; armedDupes = dupes; armedOpKey = opKey; armedAt = Now;

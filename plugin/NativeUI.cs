@@ -1372,6 +1372,7 @@ namespace CompetitiveRounds
         private int polledFrame = -1;                      // the frame Poll last read real input in
         private bool drvRelease; private Vector3 drvAt;    // DriveGesture's release, consumed by the first Poll
         private PoolBinding pressBinding; private object pressIdentity;   // the pooled-row identity the press saw
+        private Transform pressRoot; private ulong pressDigest; private int pressDigestN; private double pressMicros;   // SETTINGS-R6: what the row showed at the press (RowDigest)
         private int disabledFrame = -1;                    // the frame of the last OnDisable (SETTINGS-R3 M2)
         private static bool drvBtnSet, drvBtnUp;           // DriveButtonFrame's frame fact (a left release or not) for one listener call
         // SETTINGS-R4 M1: the handlers holding a live press, for FlushRelease.
@@ -1379,6 +1380,19 @@ namespace CompetitiveRounds
         // press); removed on a clear, a release and OnDestroy; a destroyed or
         // inactive member is skipped and removed by the flush itself.
         private static readonly HashSet<ClickHandler> livePresses = new HashSet<ClickHandler>();
+        /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1): why the last decided
+        /// release did not act ("identity": SameTarget; "display": SameDisplay;
+        /// null: it acted or was not a click), and the digest's cost - the press
+        /// read plus the release read of each decided gesture - for the drive.</summary>
+        internal static string LastRefusal;
+        internal static double DigestLastMicros, DigestMaxMicros; internal static int DigestGestures;
+        /// <summary>The settings drive's negative control (dneg): while set,
+        /// SameDisplay admits every release, so the display witnesses show the
+        /// comparison is what refuses them. Written only through
+        /// DriveSetSkipDisplay, which only NativeUI.SettingsDrive.cs calls
+        /// (G21-digest), and reset there in a finally.</summary>
+        internal static bool DriveSkipDisplay { get; private set; }
+        internal static void DriveSetSkipDisplay(bool on) { DriveSkipDisplay = on; }
 
         /// <summary>The owner rule, as uGUI dispatches a press in the
         /// hierarchies this mod builds: among this handler's active
@@ -1482,6 +1496,7 @@ namespace CompetitiveRounds
             if (!Eligible(mp)) return;
             pressed = true; pressPos = mp;
             pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;
+            pressRoot = RowDigest.RootOf(this); pressDigest = RowDigest.Timed(pressRoot, out pressDigestN, out pressMicros);
             livePresses.Add(this);
         }
 
@@ -1499,8 +1514,9 @@ namespace CompetitiveRounds
         /// eligible at the release point.</summary>
         private void GestureRelease(Vector3 mp)
         {
-            bool click = pressed && !dragged && SameTarget();
-            pressed = false; dragged = false; pressBinding = null; pressIdentity = null;
+            LastRefusal = pressed && !dragged ? "identity" : null;   // SameDisplay replaces it once the identity holds
+            bool click = pressed && !dragged && SameTarget() && SameDisplay();
+            pressed = false; dragged = false; pressBinding = null; pressIdentity = null; pressRoot = null;
             livePresses.Remove(this);
             if (click && Eligible(mp)) onClick.Invoke();
         }
@@ -1516,6 +1532,26 @@ namespace CompetitiveRounds
             var now = GetComponentInParent<PoolBinding>();
             if (now != pressBinding) return false;
             return now == null || Equals(now.Identity, pressIdentity);
+        }
+
+        /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1, learning #265 at run
+        /// time): the release acts on what the row SHOWED at the press. The
+        /// row is RowDigest.RootOf (the outermost PoolBinding holder above the
+        /// handler, else the handler); false when that root is another object
+        /// than at the press or its digest - every rendered text, sprite,
+        /// colour, toggle, slider, interactable and active flag under it -
+        /// differs. A repaint that shows the same values keeps the gesture.
+        /// Records the release read's cost beside the press read's.</summary>
+        private bool SameDisplay()
+        {
+            var root = RowDigest.RootOf(this);
+            int n; double us;
+            ulong d = RowDigest.Timed(root, out n, out us);
+            DigestLastMicros = pressMicros + us; DigestGestures++;
+            if (DigestLastMicros > DigestMaxMicros) DigestMaxMicros = DigestLastMicros;
+            bool same = DriveSkipDisplay || (root == pressRoot && d == pressDigest && n == pressDigestN);
+            LastRefusal = same ? null : "display";
+            return same;
         }
 
         /// <summary>SETTINGS-R3 M2 and R4 M1, the press lifetime: a press
@@ -1548,7 +1584,7 @@ namespace CompetitiveRounds
             livePresses.Add(this);
         }
         private void OnDestroy() { livePresses.Remove(this); }
-        private void ClearPress() { pressed = false; dragged = false; pressBinding = null; pressIdentity = null; livePresses.Remove(this); }
+        private void ClearPress() { pressed = false; dragged = false; pressBinding = null; pressIdentity = null; pressRoot = null; livePresses.Remove(this); }
 
         /// <summary>SETTINGS-R4 M1, the release flush. In a frame with a left
         /// release (or a driven release handed to a handler), every active
@@ -1577,14 +1613,22 @@ namespace CompetitiveRounds
         /// holding a press and shows another one for the same target (a
         /// player-card tile's face and text block) moves the press to the
         /// shown handler, which then resolves the release; the hidden one
-        /// keeps nothing. Called before the swap's SetActive calls.</summary>
-        internal static void CarryPress(GameObject from, GameObject to)
+        /// keeps nothing. SETTINGS-R6: `swap` is the swap itself (its
+        /// SetActive calls and the placement after them). The row's display
+        /// is compared BEFORE the swap - a press whose row already changed is
+        /// cleared, as its release would refuse it - and the carried baseline
+        /// is read AFTER the swap, so the swap is the only change vouched for.</summary>
+        internal static void CarryPress(GameObject from, GameObject to, System.Action swap)
         {
             var a = from != null ? from.GetComponent<ClickHandler>() : null;
             var b = to != null ? to.GetComponent<ClickHandler>() : null;
-            if (a == null || b == null || a == b || !a.pressed) return;
+            bool carry = a != null && b != null && a != b && a.pressed;
+            if (carry && !a.SameDisplay()) { a.ClearPress(); carry = false; }
+            if (swap != null) swap();
+            if (!carry) return;
             b.pressed = true; b.dragged = a.dragged; b.pressPos = a.pressPos;
             b.pressBinding = a.pressBinding; b.pressIdentity = a.pressIdentity;
+            b.pressRoot = RowDigest.RootOf(b); b.pressDigest = RowDigest.Timed(b.pressRoot, out b.pressDigestN, out b.pressMicros);
             b.drivenUntil = a.drivenUntil; b.disabledFrame = Time.frameCount;
             livePresses.Add(b);
             a.ClearPress();
@@ -1799,6 +1843,168 @@ namespace CompetitiveRounds
             var b = root.GetComponent<PoolBinding>();
             if (b == null) b = root.AddComponent<PoolBinding>();
             b.Identity = identity;
+        }
+    }
+
+    // SETTINGS-R6 (ruling ASK10-R6-A1): a renderer that changes while the
+    // operation of every control on its row stays the same (an animation, an
+    // asynchronously arriving decoration). RowDigest skips its subtree. Every
+    // marking site is pinned with the binding or witness that covers what it
+    // shows (G21-volatile); a renderer showing an operation's datum is never
+    // marked. A renderer that should have been marked fails as a refusal.
+    public class DigestVolatile : MonoBehaviour { }
+
+    // SETTINGS-R6 (ruling ASK10-R6-A1): the digest of what a row renders,
+    // read from its renderers by reflection, compared by ClickHandler at the
+    // release against the press (SameDisplay). Read: every transform under
+    // the root, inactive ones included, in hierarchy order - its sibling
+    // index and active flag; for an object active in the hierarchy, each
+    // uGUI Graphic's colour, enabled flag and its text, sprite or texture
+    // (by instance), each Selectable's interactable flag and its isOn or
+    // value, a CanvasGroup's alpha and a ClickHandler's enabled flag. Sizes
+    // and positions are not read. FNV-1a 64 over the values, plus the count.
+    internal static class RowDigest
+    {
+        internal static void Volatile(GameObject go)
+        {
+            if (go != null && go.GetComponent<DigestVolatile>() == null) go.AddComponent<DigestVolatile>();
+        }
+
+        /// <summary>The row a handler belongs to: the OUTERMOST PoolBinding
+        /// holder at or above it (the whole bound entity), or the handler's
+        /// own object when nothing above it is bound.</summary>
+        internal static Transform RootOf(Component h)
+        {
+            if (h == null) return null;
+            Transform best = null;
+            for (var t = h.transform; t != null; t = t.parent) if (t.GetComponent<PoolBinding>() != null) best = t;
+            return best != null ? best : h.transform;
+        }
+
+        private static Type tGraphic, tSelectable, tCanvasGroup; private static bool typesTried;
+        private static readonly Dictionary<Type, PropertyInfo[]> props = new Dictionary<Type, PropertyInfo[]>();
+        private static readonly List<Component> comps = new List<Component>();
+        private static readonly List<Transform> stack = new List<Transform>();
+
+        private static void Types()
+        {
+            typesTried = true;
+            try
+            {
+                for (var b = UIFactory.tImage; b != null; b = b.BaseType)
+                    if (b.FullName == "UnityEngine.UI.Graphic") { tGraphic = b; break; }
+                tSelectable = UIFactory.tButton != null ? UIFactory.tButton.BaseType : null;
+                tCanvasGroup = UIFactory.tCanvasGroup;
+            }
+            catch { }
+        }
+
+        private static PropertyInfo Prop(Type t, string name, Type ret)
+        {
+            try
+            {
+                foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                    if (p.Name == name && p.CanRead && p.GetIndexParameters().Length == 0 && (ret == null || ret.IsAssignableFrom(p.PropertyType)))
+                        return p;
+            }
+            catch { }
+            return null;
+        }
+
+        private static PropertyInfo[] PropsOf(Type t)
+        {
+            PropertyInfo[] a;
+            if (props.TryGetValue(t, out a)) return a;
+            var l = new List<PropertyInfo>();
+            if (tGraphic != null && tGraphic.IsAssignableFrom(t))
+            {
+                l.Add(Prop(t, "color", typeof(Color)));
+                l.Add(Prop(t, "text", typeof(string)));
+                l.Add(Prop(t, "sprite", typeof(Sprite)));
+                l.Add(Prop(t, "texture", typeof(Texture)));
+            }
+            if (tSelectable != null && tSelectable.IsAssignableFrom(t))
+            {
+                l.Add(Prop(t, "interactable", typeof(bool)));
+                l.Add(Prop(t, "isOn", typeof(bool)));
+                l.Add(Prop(t, "value", typeof(float)));
+            }
+            if (tCanvasGroup != null && tCanvasGroup.IsAssignableFrom(t)) l.Add(Prop(t, "alpha", typeof(float)));
+            l.RemoveAll(p => p == null);
+            a = l.ToArray();
+            props[t] = a;
+            return a;
+        }
+
+        private static ulong Mix(ulong h, ulong v)
+        {
+            for (int i = 0; i < 8; i++) { h ^= v & 0xffUL; h *= 1099511628211UL; v >>= 8; }
+            return h;
+        }
+
+        private static ulong MixValue(ulong h, object v)
+        {
+            if (v == null) return Mix(h, 0x9e3779b97f4a7c15UL);
+            var s = v as string;
+            if (s != null) { h = Mix(h, (ulong)s.Length); foreach (char c in s) h = Mix(h, c); return h; }
+            if (v is bool) return Mix(h, (bool)v ? 3UL : 5UL);
+            if (v is float) return Mix(h, (uint)BitConverter.SingleToInt32Bits((float)v));
+            if (v is Color) { var c = (Color)v; h = MixValue(h, c.r); h = MixValue(h, c.g); h = MixValue(h, c.b); return MixValue(h, c.a); }
+            var o = v as UnityEngine.Object;
+            if (o != null) return Mix(h, (uint)o.GetInstanceID());
+            if (v is UnityEngine.Object) return Mix(h, 0x7fUL);   // a destroyed object
+            return Mix(h, (uint)v.GetHashCode());
+        }
+
+        /// <summary>The digest of everything under root (see the class
+        /// comment); count is the number of transforms read.</summary>
+        internal static ulong Read(Transform root, out int count)
+        {
+            count = 0;
+            ulong h = 14695981039346656037UL;
+            if (root == null) return 0UL;
+            if (!typesTried) Types();
+            stack.Clear(); stack.Add(root);
+            while (stack.Count > 0)
+            {
+                var t = stack[stack.Count - 1]; stack.RemoveAt(stack.Count - 1);
+                if (t == null) continue;
+                count++;
+                h = Mix(h, (ulong)t.GetSiblingIndex());
+                if (t != root && t.GetComponent<DigestVolatile>() != null) { h = Mix(h, 0x56UL); continue; }
+                var go = t.gameObject;
+                h = Mix(h, go.activeSelf ? 1UL : 2UL);
+                if (go.activeInHierarchy)
+                {
+                    comps.Clear(); go.GetComponents(comps);
+                    foreach (var c in comps)
+                    {
+                        if (c == null) continue;
+                        var ty = c.GetType();
+                        var ps = PropsOf(ty);
+                        bool graphic = tGraphic != null && tGraphic.IsAssignableFrom(ty);
+                        if (graphic || c is ClickHandler || (tSelectable != null && tSelectable.IsAssignableFrom(ty)))
+                            h = Mix(h, ((Behaviour)c).enabled ? 7UL : 11UL);
+                        foreach (var p in ps)
+                        {
+                            object v;
+                            try { v = p.GetValue(c, null); } catch { v = ""; }
+                            h = MixValue(h, v);
+                        }
+                    }
+                }
+                for (int i = t.childCount - 1; i >= 0; i--) stack.Add(t.GetChild(i));
+            }
+            return h;
+        }
+
+        /// <summary>Read, with its cost in microseconds.</summary>
+        internal static ulong Timed(Transform root, out int count, out double micros)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            ulong d = Read(root, out count);
+            micros = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000000.0 / System.Diagnostics.Stopwatch.Frequency;
+            return d;
         }
     }
 
