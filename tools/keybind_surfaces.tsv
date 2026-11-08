@@ -670,8 +670,8 @@ e97c8c30a26c65e3	N	rule:N1	Async Tournament - {0}
 eeee9b76ec5d1cfa	N	rule:N1	Aurora
 96fe497e8d08bf63	N	rule:N1	Aurora Gradient
 0ef31b05fb51c0f4	N	rule:N1	Automatic pick: {0}
-4b223773afab914d	N	rule:N1	Avatar auto-switch: <color=#88CCFF>OFF</color>
-bea9ed715393b1ce	N	rule:N1	Avatar auto-switch: <color=#88CCFF>ON</color>
+bf6775780a4133b6	N	rule:N1	Avatar auto-switch: <color=#88FF88>ON</color>
+7963fb1ae7f8e08f	N	rule:N1	Avatar auto-switch: <color=#FF9966>OFF</color>
 d6c1ae4f4abe4b83	N	rule:N1	Avatar defaults
 5055532922ff4f34	N	rule:N1	Avatar swap
 54f2de771fcc83e1	N	rule:N1	Average FPS

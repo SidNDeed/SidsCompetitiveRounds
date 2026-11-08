@@ -62,7 +62,9 @@ using-directive ends and the stall detector's stream-snapshot field;
 1147 at the settings-rows tree, with the five DriveScenario g6-g10
 drive-scenario ends of ask item 10's settings-row gesture lane;
 1149 with its two Submit-path witnesses g11 and g12;
-1154 with the SETTINGS-R3 witnesses g13, g13b, g14, g15 and g16).
+1154 with the SETTINGS-R3 witnesses g13, g13b, g14, g15 and g16;
+1163 with the SETTINGS-R4 witnesses g17-g20b and ClickHandler.OnEnable,
+the release-frame enable of R4 M1).
 """
 from __future__ import annotations
 
@@ -1009,6 +1011,14 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g14', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g14]', 'NativeUI.SettingsDrive.cs:DriveG14'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g15', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g15]', 'NativeUI.SettingsDrive.cs:DriveG15'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g16', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g16]', 'NativeUI.SettingsDrive.cs:DriveG16'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g17', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g17]', 'NativeUI.SettingsDrive.cs:DriveG17'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g17b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g17b]', 'NativeUI.SettingsDrive.cs:DriveG17b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g18', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g18]', 'NativeUI.SettingsDrive.cs:DriveG18'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g18b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g18b]', 'NativeUI.SettingsDrive.cs:DriveG18b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g19', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g19]', 'NativeUI.SettingsDrive.cs:DriveG19'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g19b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g19b]', 'NativeUI.SettingsDrive.cs:DriveG19b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g20', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g20]', 'NativeUI.SettingsDrive.cs:DriveG20'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g20b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g20b]', 'NativeUI.SettingsDrive.cs:DriveG20b'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g6', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g6]', 'NativeUI.SettingsDrive.cs:DriveG6'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g7', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g7]', 'NativeUI.SettingsDrive.cs:DriveG7'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g8', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g8]', 'NativeUI.SettingsDrive.cs:DriveG8'),
@@ -1918,6 +1928,7 @@ FIX5_ENDS = [
     ('unity-MusicEngine.cs-MusicEngineHost.OnDestroy', 'unity:MusicEngine.cs:MusicEngineHost.OnDestroy', 'MusicEngine.cs:OnDestroy'),
     ('unity-MusicEngine.cs-MusicEngineHost.Update', 'unity:MusicEngine.cs:MusicEngineHost.Update', 'MusicEngine.cs:Update'),
     ('unity-NativeUI.cs-ClickHandler.Update', 'unity:NativeUI.cs:ClickHandler.Update', 'NativeUI.cs:Update'),
+    ('unity-NativeUI.cs-ClickHandler.OnEnable', 'unity:NativeUI.cs:ClickHandler.OnEnable', 'NativeUI.cs:OnEnable'),
     ('unity-NativeUI.cs-FfaRecentGraphDrawer.OnGUI-1', 'unity:NativeUI.cs:FfaRecentGraphDrawer.OnGUI#1', 'NativeUI.cs:OnGUI#1'),
     ('unity-NativeUI.cs-OneVTwoHoverDrawer.OnGUI-2', 'unity:NativeUI.cs:OneVTwoHoverDrawer.OnGUI#2', 'NativeUI.cs:OnGUI#2'),
     ('unity-Plugin.cs-CompetitiveRoundsBehaviour.OnDestroy', 'unity:Plugin.cs:CompetitiveRoundsBehaviour.OnDestroy', 'Plugin.cs:OnDestroy'),
@@ -1935,7 +1946,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1154
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1163
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

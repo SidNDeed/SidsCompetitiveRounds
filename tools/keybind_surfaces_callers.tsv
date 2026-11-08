@@ -75,7 +75,7 @@ NativeUI.Keybinds.cs:KbDescInGameChat	NativeUI.cs:BuildSettingsTab	1	35c249015a2
 NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.Keybinds.cs:KbRefreshNamedDescs	1	c5f21af97f724f1e	display	re-sets the setting's description, the record field the Settings tab shows
 NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.cs:BuildSettingsTab	1	35c249015a22f27a	display	builds the setting with its description
 NativeUI.Keybinds.cs:KbMoveAndJumpFaces	NativeUI.Keybinds.cs:KbDescInputOverlay	1	8594568d04fc1e1e	pass	the input overlay setting's description
-NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	2f55c986be569fff	display	a shop row's description
+NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	2c6a26611d33f238	display	a shop row's description
 NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:BuildShopTab	1	9ad00e7d5574301b	display	the shop tab's first description
 NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:RefreshShop	1	8b8203cc5001dd68	display	the shop category's description
 NativeUI.Keybinds.cs:KeybindChangedToast	Keybinds.cs:OnRoundStart	1	9e044bb0ab3c4cd7	display	shows the binding-changed toast at the round start
@@ -105,7 +105,7 @@ NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KbShopTabDesc	1	7d48383
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindChangedToast	1	eb3ea4f80d78430c	pass	the binding-changed toast's text
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindJoinPrompt	1	946fbd2796b0356d	pass	the join prompt's text
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindOverlayCap	1	a021ca9b932a57f7	producer	the input overlay's cap
-NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindPaintRow	1	befb2074ef840355	display	the Controls row's key face
+NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindPaintRow	1	d530dd4705735b97	display	the Controls row's key face
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindReadyPrompt	1	d6ed6b5d91337bfb	pass	the ready-up prompt's text
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindRenderPane	1	5c52385ad591cdba	display	the Controls pane's Currently line
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:BuildHomeTab	1	d0af768a8685ec83	display	the Home tab's chat header
