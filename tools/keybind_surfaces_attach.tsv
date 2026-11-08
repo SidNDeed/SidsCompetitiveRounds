@@ -26907,7 +26907,7 @@ hop	NativeUI.SettingsDrive.cs:DrvFxInstall	69cc3319d5300723	NativeUI.SettingsDri
 hop	NativeUI.SettingsDrive.cs:DrvFxLeaderboard	65acb02c497ffb2b	NativeUI.SettingsDrive.cs:DriveSf7	entry[DrvSameFrame(#5)/DrvFx.install/&]>NativeUI.SettingsDrive.cs:DriveSf7
 hop	NativeUI.SettingsDrive.cs:DrvFxLiveSeries	b29a7cc93553e387	NativeUI.SettingsDrive.cs:DriveSf4	entry[DrvSameFrame(#5)/DrvFx.install/&]>NativeUI.SettingsDrive.cs:DriveSf4
 hop	NativeUI.SettingsDrive.cs:DrvFxOvtLobbies	5f6468ca8f78e56f	NativeUI.SettingsDrive.cs:DriveSf3	entry[DrvSameFrame(#5)/DrvFx.install/&]>NativeUI.SettingsDrive.cs:DriveSf3
-hop	NativeUI.SettingsDrive.cs:DrvFxPutBack	4e822d169705cab2	NativeUI.SettingsDrive.cs:DrvSameFrame	ref>NativeUI.SettingsDrive.cs:DrvSameFrame
+hop	NativeUI.SettingsDrive.cs:DrvFxPutBack	bb63c06ead2a0b36	NativeUI.SettingsDrive.cs:DrvSameFrame	ref>NativeUI.SettingsDrive.cs:DrvSameFrame
 hop	NativeUI.SettingsDrive.cs:DrvFxPutBack	f8f625c7dea67b70	NativeUI.SettingsDrive.cs:DrvFxInstall	ref>NativeUI.SettingsDrive.cs:DrvFxInstall
 hop	NativeUI.SettingsDrive.cs:DrvFxTournament	72dd3f62732242cc	NativeUI.SettingsDrive.cs:DriveSf10	entry[DrvSameFrame(#5)/DrvFx.install/&]>NativeUI.SettingsDrive.cs:DriveSf10
 hop	NativeUI.SettingsDrive.cs:DrvFxTournamentBets	5c61f1d3032cf22f	NativeUI.SettingsDrive.cs:DriveSf9	entry[DrvSameFrame(#5)/DrvFx.install/&]>NativeUI.SettingsDrive.cs:DriveSf9
@@ -26988,9 +26988,9 @@ hop	NativeUI.SettingsDrive.cs:DrvPaneKey	ff295925a13edd12	NativeUI.SettingsDrive
 hop	NativeUI.SettingsDrive.cs:DrvPerfRows	c554621ad9d815b9	NativeUI.SettingsDrive.cs:DriveT5h	ref>NativeUI.SettingsDrive.cs:DriveT5h
 hop	NativeUI.SettingsDrive.cs:DrvPlus	022aa53bf62a853a	NativeUI.SettingsDrive.cs:DrvFxFfaBets	ref>NativeUI.SettingsDrive.cs:DrvFxFfaBets
 hop	NativeUI.SettingsDrive.cs:DrvPlus	0e26460ef0e9f713	NativeUI.SettingsDrive.cs:DrvFxCardStats	ref>NativeUI.SettingsDrive.cs:DrvFxCardStats
-hop	NativeUI.SettingsDrive.cs:DrvPlus	46454e86abec75f5	NativeUI.SettingsDrive.cs:DrvFxFfaLobbies	ref>NativeUI.SettingsDrive.cs:DrvFxFfaLobbies
 hop	NativeUI.SettingsDrive.cs:DrvPlus	49126ae594a31592	NativeUI.SettingsDrive.cs:DrvFxLiveSeries	ref>NativeUI.SettingsDrive.cs:DrvFxLiveSeries
 hop	NativeUI.SettingsDrive.cs:DrvPlus	870cd4ad5b93a306	NativeUI.SettingsDrive.cs:DrvFxTournamentBets	ref>NativeUI.SettingsDrive.cs:DrvFxTournamentBets
+hop	NativeUI.SettingsDrive.cs:DrvPlus	9d5f737fe7623825	NativeUI.SettingsDrive.cs:DrvFxFfaLobbies	ref>NativeUI.SettingsDrive.cs:DrvFxFfaLobbies
 hop	NativeUI.SettingsDrive.cs:DrvPlus	a3b761c0efc5816c	NativeUI.SettingsDrive.cs:DrvFxOvtLobbies	ref>NativeUI.SettingsDrive.cs:DrvFxOvtLobbies
 hop	NativeUI.SettingsDrive.cs:DrvPlus	e354085cb2eca6bd	NativeUI.SettingsDrive.cs:DrvFxHistory	ref>NativeUI.SettingsDrive.cs:DrvFxHistory
 hop	NativeUI.SettingsDrive.cs:DrvPooledRepaint	56d0316d2ecd6d3d	NativeUI.SettingsDrive.cs:DriveG15	ref>NativeUI.SettingsDrive.cs:DriveG15
@@ -27067,14 +27067,14 @@ hop	NativeUI.SettingsDrive.cs:DrvResolutionRestore	9a1c269ebfdb05d8	NativeUI.Set
 hop	NativeUI.SettingsDrive.cs:DrvResolutionRestore	a15538f7e0d3b861	NativeUI.SettingsDrive.cs:DriveW3	ref>NativeUI.SettingsDrive.cs:DriveW3
 hop	NativeUI.SettingsDrive.cs:DrvResolutionRestore	bda91c5f25040dbd	NativeUI.SettingsDrive.cs:DriveW3b	ref>NativeUI.SettingsDrive.cs:DriveW3b
 hop	NativeUI.SettingsDrive.cs:DrvResolutionRestore	dfabb5475396a29d	NativeUI.SettingsDrive.cs:DriveW10	ref>NativeUI.SettingsDrive.cs:DriveW10
-hop	NativeUI.SettingsDrive.cs:DrvSameFrame	0938c3232909fa4e	NativeUI.SettingsDrive.cs:DriveSf2	ref>NativeUI.SettingsDrive.cs:DriveSf2
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	3a5b3410033dea02	NativeUI.SettingsDrive.cs:DriveSf8	ref>NativeUI.SettingsDrive.cs:DriveSf8
+hop	NativeUI.SettingsDrive.cs:DrvSameFrame	47be28330b05afad	NativeUI.SettingsDrive.cs:DriveSfx1	ref>NativeUI.SettingsDrive.cs:DriveSfx1
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	51f292fc31119649	NativeUI.SettingsDrive.cs:DriveSf5	ref>NativeUI.SettingsDrive.cs:DriveSf5
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	54ba9a3f1e7e9228	NativeUI.SettingsDrive.cs:DriveSf6	ref>NativeUI.SettingsDrive.cs:DriveSf6
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	6d7dc7a17c2bd429	NativeUI.SettingsDrive.cs:DriveSf1	ref>NativeUI.SettingsDrive.cs:DriveSf1
+hop	NativeUI.SettingsDrive.cs:DrvSameFrame	9a7558d47be40144	NativeUI.SettingsDrive.cs:DriveSf2	ref>NativeUI.SettingsDrive.cs:DriveSf2
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	b5368bb7c81509f5	NativeUI.SettingsDrive.cs:DriveSf7	ref>NativeUI.SettingsDrive.cs:DriveSf7
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	b563c4a2c9fc19e3	NativeUI.SettingsDrive.cs:DriveSf4	ref>NativeUI.SettingsDrive.cs:DriveSf4
-hop	NativeUI.SettingsDrive.cs:DrvSameFrame	b6614fc4ac663665	NativeUI.SettingsDrive.cs:DriveSfx1	ref>NativeUI.SettingsDrive.cs:DriveSfx1
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	bc38f5d711740d1f	NativeUI.SettingsDrive.cs:DriveSf9	ref>NativeUI.SettingsDrive.cs:DriveSf9
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	c11aa01814a802bf	NativeUI.SettingsDrive.cs:DriveSf3	ref>NativeUI.SettingsDrive.cs:DriveSf3
 hop	NativeUI.SettingsDrive.cs:DrvSameFrame	fab91be360f7ddae	NativeUI.SettingsDrive.cs:DriveSf10	ref>NativeUI.SettingsDrive.cs:DriveSf10
@@ -27198,8 +27198,8 @@ hop	NativeUI.SettingsDrive.cs:SettingsWitnessShowRows	ac1eaf00639ecef8	NativeUI.
 hop	NativeUI.SettingsDrive.cs:Wrote	02fed0c696e76511	NativeUI.SettingsDrive.cs:DrvFxLiveSeries	ref>NativeUI.SettingsDrive.cs:DrvFxLiveSeries
 hop	NativeUI.SettingsDrive.cs:Wrote	2736b5aa385a0893	NativeUI.SettingsDrive.cs:DrvFxLeaderboard	ref>NativeUI.SettingsDrive.cs:DrvFxLeaderboard
 hop	NativeUI.SettingsDrive.cs:Wrote	29174b629068c39f	NativeUI.SettingsDrive.cs:DrvFxOvtLobbies	ref>NativeUI.SettingsDrive.cs:DrvFxOvtLobbies
+hop	NativeUI.SettingsDrive.cs:Wrote	3a742738d4fc74b8	NativeUI.SettingsDrive.cs:DrvFxFfaLobbies	ref>NativeUI.SettingsDrive.cs:DrvFxFfaLobbies
 hop	NativeUI.SettingsDrive.cs:Wrote	4a7f386a46497f82	NativeUI.SettingsDrive.cs:DrvFxTournament	ref>NativeUI.SettingsDrive.cs:DrvFxTournament
-hop	NativeUI.SettingsDrive.cs:Wrote	5951208560e8cbbc	NativeUI.SettingsDrive.cs:DrvFxFfaLobbies	ref>NativeUI.SettingsDrive.cs:DrvFxFfaLobbies
 hop	NativeUI.SettingsDrive.cs:Wrote	5be60e6422db0a68	PcQuickShardRules.cs:ConfirmedWrite	ref>PcQuickShardRules.cs:ConfirmedWrite
 hop	NativeUI.SettingsDrive.cs:Wrote	62fcda4b7e99de29	PcQuickShardRules.cs:SettingsLate	ref>PcQuickShardRules.cs:SettingsLate
 hop	NativeUI.SettingsDrive.cs:Wrote	66e587ec4873d7ed	PcQuickShardRules.cs:RecoveryRead	ref>PcQuickShardRules.cs:RecoveryRead
@@ -28294,11 +28294,11 @@ hop	NativeUI.cs:RefreshCompareCardsTab	2c7a204bbd867a18	NativeUI.cs:RefreshCompa
 hop	NativeUI.cs:RefreshData	2764a3e7ab19e10f	NativeUI.cs:BuildPage	delegate[UIFactory.CreateButton(#6=>)/=>{}]>NativeUI.cs:BuildPage
 hop	NativeUI.cs:RefreshData	feb6f49265c5674b	NativeUI.cs:Open	ref>NativeUI.cs:Open
 hop	NativeUI.cs:RefreshFfaTab	1c2876f9c6620a3a	NativeUI.SettingsDrive.cs:DriveSf1	delegate[DrvSameFrame(#4)/&]>NativeUI.SettingsDrive.cs:DriveSf1
+hop	NativeUI.cs:RefreshFfaTab	277f2cbc4dd1cae3	NativeUI.SettingsDrive.cs:DriveSf2	delegate[DrvSameFrame(#4)/&]>NativeUI.SettingsDrive.cs:DriveSf2
 hop	NativeUI.cs:RefreshFfaTab	4a50221fa01ac143	NativeUI.SettingsDrive.cs:DriveSfx2	ref>NativeUI.SettingsDrive.cs:DriveSfx2
-hop	NativeUI.cs:RefreshFfaTab	672f987765267256	NativeUI.SettingsDrive.cs:DriveSfx1	delegate[DrvSameFrame(#4)/&]>NativeUI.SettingsDrive.cs:DriveSfx1
 hop	NativeUI.cs:RefreshFfaTab	782d1263e4e6982c	NativeUI.SettingsDrive.cs:DriveSfx2	delegate[DrvSameFrame(#4)/&]>NativeUI.SettingsDrive.cs:DriveSfx2
 hop	NativeUI.cs:RefreshFfaTab	cb269ca93ef99f22	NativeUI.cs:RefreshCurrentTab	ref[case 12]>NativeUI.cs:RefreshCurrentTab
-hop	NativeUI.cs:RefreshFfaTab	e4a32308d9c76088	NativeUI.SettingsDrive.cs:DriveSf2	delegate[DrvSameFrame(#4)/&]>NativeUI.SettingsDrive.cs:DriveSf2
+hop	NativeUI.cs:RefreshFfaTab	cbc16809c237b307	NativeUI.SettingsDrive.cs:DriveSfx1	delegate[DrvSameFrame(#4)/&]>NativeUI.SettingsDrive.cs:DriveSfx1
 hop	NativeUI.cs:RefreshHistory	f00a361a5fe366be	NativeUI.cs:RefreshMyStats	ref>NativeUI.cs:RefreshMyStats
 hop	NativeUI.cs:RefreshHomeTab	c586f1924d5a2515	NativeUI.cs:RefreshCurrentTab	ref[case 13]>NativeUI.cs:RefreshCurrentTab
 hop	NativeUI.cs:RefreshLeaderboard	62e9610a7bc84040	NativeUI.SettingsDrive.cs:DriveSf7	delegate[DrvSameFrame(#4)/&]>NativeUI.SettingsDrive.cs:DriveSf7
@@ -67695,7 +67695,7 @@ member	NativeUI.SettingsDrive.cs:DriveRun	56d36e225c3ce3f4
 member	NativeUI.SettingsDrive.cs:DriveScenario	fabdaf00587c2542
 member	NativeUI.SettingsDrive.cs:DriveSf1	392e017cfde380eb
 member	NativeUI.SettingsDrive.cs:DriveSf10	36c5140c584b1a28
-member	NativeUI.SettingsDrive.cs:DriveSf2	c4a18fc04a7f283f
+member	NativeUI.SettingsDrive.cs:DriveSf2	77e589e4707c5a30
 member	NativeUI.SettingsDrive.cs:DriveSf3	fd0eb97dccd76ca2
 member	NativeUI.SettingsDrive.cs:DriveSf4	88776cbe2c41c926
 member	NativeUI.SettingsDrive.cs:DriveSf5	1505957b3b63c86b
@@ -67703,7 +67703,7 @@ member	NativeUI.SettingsDrive.cs:DriveSf6	392090923a06efd0
 member	NativeUI.SettingsDrive.cs:DriveSf7	60bc4097e705e222
 member	NativeUI.SettingsDrive.cs:DriveSf8	1f58c668ee718eb3
 member	NativeUI.SettingsDrive.cs:DriveSf9	e9b1b07e9dc415ba
-member	NativeUI.SettingsDrive.cs:DriveSfx1	78ebb0131f2b95dd
+member	NativeUI.SettingsDrive.cs:DriveSfx1	17cd4b18879ae8ac
 member	NativeUI.SettingsDrive.cs:DriveSfx2	30631d3a9f0c32d1
 member	NativeUI.SettingsDrive.cs:DriveT4	4de5ecb68a7be34c
 member	NativeUI.SettingsDrive.cs:DriveT5a	95d460dcba2bd312
@@ -67759,7 +67759,7 @@ member	NativeUI.SettingsDrive.cs:DrvFocusOther	0bb2b013368f80b4
 member	NativeUI.SettingsDrive.cs:DrvForceRows	7434d4ef626cd1e5
 member	NativeUI.SettingsDrive.cs:DrvFxCardStats	315fdab648ebce0b
 member	NativeUI.SettingsDrive.cs:DrvFxFfaBets	40a3a2029cbe6444
-member	NativeUI.SettingsDrive.cs:DrvFxFfaLobbies	bc74b1994f48eb4a
+member	NativeUI.SettingsDrive.cs:DrvFxFfaLobbies	695acb36e75616f3
 member	NativeUI.SettingsDrive.cs:DrvFxHistory	eef0766d271f8ce0
 member	NativeUI.SettingsDrive.cs:DrvFxInstall	2a68f95a4e6b0d02
 member	NativeUI.SettingsDrive.cs:DrvFxLeaderboard	8d31b574aeb08d13
@@ -67804,7 +67804,7 @@ member	NativeUI.SettingsDrive.cs:DrvResolution	be4c773be30fd519
 member	NativeUI.SettingsDrive.cs:DrvResolutionAspect	bf0d4c3c3488e6ff
 member	NativeUI.SettingsDrive.cs:DrvResolutionMode	aa276eec60e0a214
 member	NativeUI.SettingsDrive.cs:DrvResolutionRestore	23ceeabd9b734414
-member	NativeUI.SettingsDrive.cs:DrvSameFrame	a3a8a1a1e3de96a3
+member	NativeUI.SettingsDrive.cs:DrvSameFrame	3d26e80e6c862f9b
 member	NativeUI.SettingsDrive.cs:DrvScreenArgs	940816424dbc844d
 member	NativeUI.SettingsDrive.cs:DrvScreenPrefs	9a761e4e79431b5a
 member	NativeUI.SettingsDrive.cs:DrvScreenState	2574639fb23d7150
@@ -70559,12 +70559,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	f2b16c849c09700e	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	75517cbac7d14c37	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	5412be93d9435cb0	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	e23b05213e46a588	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	6032	58013	5fd380843774a7b4	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	6032	58013	5fd380843774a7b4	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	6032	58013	5fd380843774a7b4	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	6032	58013	5fd380843774a7b4	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	6032	58013	5fd380843774a7b4	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	6032	58013	5fd380843774a7b4	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	6032	58013	d3d7cfd6f400a8d7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	6032	58013	d3d7cfd6f400a8d7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	6032	58013	d3d7cfd6f400a8d7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	6032	58013	d3d7cfd6f400a8d7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	6032	58013	d3d7cfd6f400a8d7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	6032	58013	d3d7cfd6f400a8d7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	fc1f4abd24c0772a	attached	GameStateWatcher.cs:PollMatchState
@@ -70580,7 +70580,7 @@ sink	NativeUI.cs:BuildSettingsTab	2	1	25b48afd16bd4ac8	attached	NativeUI.cs:Buil
 sink	NativeUI.cs:BuildShopTab	2	1	ca6cc51110d39e99	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	411c5b2fab64ebc1	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	7124ef0fc0ab7566	attached	NativeUI.cs:RefreshCurrentTab
-sink	TabStatsOverlay.cs:EnsureLocaleStrings	55	86	7ef7f654d6dba033	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
+sink	TabStatsOverlay.cs:EnsureLocaleStrings	55	86	446ef803302b8118	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
 unresolved	dispatch:ApiClient.cs:KickRefusalText[cannot_kick_yourself]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-cannot_kick_yourself]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[cannot_kick_yourself]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:ApiClient.cs:KickRefusalText[not_host]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-not_host]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[not_host]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:ApiClient.cs:KickRefusalText[target_is_admin]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-target_is_admin]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[target_is_admin]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source

@@ -4604,7 +4604,11 @@ def test_same_frame_families_each_have_their_witness():
     DrvFxInstall puts the record back in its own finally; a pass needs the
     fixture still live at the release (else "fixture replaced", one retry); the
     controls sfx1 (a throwing install) and sfx2 (a replaced fixture) run in
-    "5:drive"."""
+    "5:drive". W41i: every store put-back restores the exact reference the
+    install found (`var wasX = <store>;`), a fixture replaced before the scan
+    retries like one replaced before the release, sfx1 takes its as-found
+    reference inside the install and compares it in the verdict sink, and the
+    FFA browser fixture has a row shape that renders Join and Bet."""
     tree = tree_of(TEXTS)
     hides, problems = same_frame_lint(tree)
     assert problems == []
@@ -4628,9 +4632,15 @@ def test_same_frame_families_each_have_their_witness():
         assert any(l.startswith("rec.live = () => ReferenceEquals(") for l in ins), (fam, sf, "no live probe")
         writes = 0
         for i, l in enumerate(ins):
-            if re.match(r"(DrvApiSet\(|ApiClient\.\w+ = |cli\.CachedLobbies = |histSearch = |cardStatsSearch = |rankedPage = |ShowTournamentBetsPopup\(\))", l):
+            if re.match(r"(DrvApiSet\(|ApiClient\.\w+ = |cli\.CachedLobbies = |histSearch = |cardStatsSearch = |rankedPage = |ShowTournamentBetsPopup\(\)|thr\.SetValue\()", l):
                 writes += 1
                 assert i + 1 < len(ins) and ins[i + 1].startswith("rec.Wrote("), (fam, sf, "write not recorded at once", l)
+            if l.startswith("rec.Wrote(() => { if (ReferenceEquals("):
+                m = re.match(r'rec\.Wrote\(\(\) => \{ if \(ReferenceEquals\(([\w.]+), (\w+)\)\) (?:\1 = (\w+)|DrvApiSet\("(\w+)", (\w+)\)); \}\);$', l)
+                v = m and (m.group(3) or m.group(5))
+                ok = bool(v) and v.startswith("was") and ("var %s = %s;" % (v, m.group(1))) in "\n".join(ins) \
+                    and (m.group(4) is None or m.group(1) == "ApiClient." + m.group(4))
+                assert ok, (fam, sf, "put-back does not restore the as-found reference", l)
         assert writes >= 1, (fam, sf, "no store write")
     assert '"sfx1", "sfx2"' in scen and "sfx1" in arms and "sfx2" in arms
     ab = span_at(mdrv[0], r"private static IEnumerator DrvSameFrame\(")
@@ -4639,6 +4649,18 @@ def test_same_frame_families_each_have_their_witness():
     assert "replaced = rec != null && !rec.live();" in dsf
     assert 'if (replaced) line = tag + ": fixture replaced before the release (" + got + ")";' in dsf
     assert "if (replaced && attempt == 0)" in dsf
+    assert "if (!rec.live()) { replacedAtScan = true; break; }" in dsf
+    assert 'say(tag + ": fixture replaced before the scan", false);' in dsf
+    assert 'say(tag + ": no visible row with a control on this seat; " + blockedWhy, false);' in dsf
+    ab = span_at(mdrv[0], r"private static IEnumerator DriveSfx1\(\)")
+    dx1 = mdrv[1][ab[0]:ab[1]] if ab else ""
+    assert "install = rec => { asFound = ApiClient.CachedFfaBettable; DrvFxFfaBets(rec);" in dx1, "sfx1 takes its as-found reference outside the install"
+    assert "storeAsFound = ReferenceEquals(now, asFound);" in dx1.split("yield return DrvSameFrame(", 1)[-1].split("string line", 1)[0], \
+        "sfx1 compares outside the verdict sink"
+    ab = span_at(mdrv[0], r"private static void DrvFxFfaLobbies\(DrvFxRec rec")
+    dfl = re.sub(r"\s+", " ", mdrv[1][ab[0]:ab[1]] if ab else "")
+    assert "player_count = 1, max_players = 8, bets_open = true," in dfl \
+        and "bet_targets = new List<ApiClient.LobbyBetTarget> { new ApiClient.LobbyBetTarget { id = DrvFxSteamA," in dfl, "the FFA browser fixture renders no control"
     assert 'say(tag + ": fixture install failed (" + rec.err + "); its stores were put back", false);' in dsf
     assert 'DrvNote(sfn + " fixture: " + shown + " rows via " + fx.via + ", cleared via " + fx.clear' in dsf
     assert 'DrvNote(sfn + " real row used");' in dsf

@@ -4077,16 +4077,23 @@ namespace CompetitiveRounds
             {
                 GameObject row = null; ClickHandler ch = null;
                 DrvFxRec rec = null; int shown = 0;
+                string blockedWhy = null; bool replacedAtScan = false;
                 for (int pass = 0; pass < 2 && ch == null; pass++)
                 {
                     if (pass == 1)
                     {
                         if (fx == null) break;
+                        blockedWhy = fx.blocked != null ? fx.blocked() : null;
+                        if (blockedWhy != null) break;
                         rec = DrvFxInstall(tag, fx, refresh);
                         if (rec.err != null) break;
                         try { refresh(); } catch (Exception e) { DrvNote(tag + " refresh threw " + e.Message); }
                         dirty = true;
                         yield return 0.3f;
+                        // W41i: a response that replaced the fixture before the
+                        // scan leaves no fixture row to find; that is a replaced
+                        // fixture, not a family without a control.
+                        if (!rec.live()) { replacedAtScan = true; break; }
                     }
                     shown = 0;
                     try
@@ -4105,6 +4112,18 @@ namespace CompetitiveRounds
                 if (rec != null && rec.err != null)
                 {
                     say(tag + ": fixture install failed (" + rec.err + "); its stores were put back", false);
+                    break;
+                }
+                if (blockedWhy != null)
+                {
+                    say(tag + ": no visible row with a control on this seat; " + blockedWhy, false);
+                    break;
+                }
+                if (replacedAtScan)
+                {
+                    DrvFxPutBack(tag, rec, refresh);
+                    if (attempt == 0) { DrvNote(sfn + " fixture replaced before the scan; retrying once from a fresh install"); continue; }
+                    say(tag + ": fixture replaced before the scan", false);
                     break;
                 }
                 if (ch == null)
@@ -4170,6 +4189,10 @@ namespace CompetitiveRounds
         {
             public string via, clear;
             public System.Action<DrvFxRec> install;
+            // W41i: the seat's own state under which the family hides its rows
+            // by design (null when none applies); the witness FAILS by name
+            // with this reason instead of installing.
+            public System.Func<string> blocked;
         }
         private sealed class DrvFxRec
         {
@@ -4248,8 +4271,22 @@ namespace CompetitiveRounds
         }
         private static void DrvFxFfaLobbies(DrvFxRec rec)
         {
+            // W41i: FetchFfaLobbies runs every 3 s on this tab and its response
+            // replaces the store; its throttle is held while the fixture lives.
+            var thr = typeof(ApiClient).GetField("_ffaLobbiesLastAt", BindingFlags.NonPublic | BindingFlags.Static);
+            float wasAt = (float)thr.GetValue(null);
+            thr.SetValue(null, Time.unscaledTime + 10f);
+            rec.Wrote(() => thr.SetValue(null, wasAt));
             var was = ApiClient.CachedFfaLobbies;
-            var fx = DrvPlus(was, new ApiClient.FfaOpenLobbyEntry { lobby_id = "drv-sf2", host_name = "Drive", player_count = 1, max_players = 8 });
+            // Join renders when player_count < max_players and the queue is not
+            // leaving; Bet renders when bets are open over a target that is not
+            // this seat (RenderFfaLobbySection, LobbyBetAvailable). Both are set,
+            // so the row carries a control on any seat outside a lobby.
+            var fx = DrvPlus(was, new ApiClient.FfaOpenLobbyEntry
+            {
+                lobby_id = "drv-sf2", host_name = "Drive", player_count = 1, max_players = 8, bets_open = true,
+                bet_targets = new List<ApiClient.LobbyBetTarget> { new ApiClient.LobbyBetTarget { id = DrvFxSteamA, name = "Drive A" } },
+            });
             ApiClient.CachedFfaLobbies = fx;
             rec.Wrote(() => { if (ReferenceEquals(ApiClient.CachedFfaLobbies, fx)) ApiClient.CachedFfaLobbies = was; });
             rec.live = () => ReferenceEquals(ApiClient.CachedFfaLobbies, fx);
@@ -4361,18 +4398,29 @@ namespace CompetitiveRounds
         // "fixture replaced", never a pass. Each passes only on that refusal.
         private static IEnumerator DriveSfx1()
         {
-            var was = ApiClient.CachedFfaBettable;
-            string got = null; bool gotGood = true;
+            // W41i: the as-found reference is the one the install found (the
+            // tab switch's own FetchFfaBettable may replace the store before
+            // the install, NativeUI.cs:5267-5270, ApiClient.cs:24005), and the
+            // store is compared in the verdict sink, which DrvSameFrame calls
+            // with no frame between the install's put-back and the sink.
+            object asFound = null, fixtureRef = null;
+            string got = null; bool gotGood = true; bool storeAsFound = false, fixtureGone = false;
             var throwing = new DrvFx
             {
                 via = "an install that throws after its first write", clear = "its own record",
-                install = rec => { DrvFxFfaBets(rec); throw new InvalidOperationException("sfx1 throws after its first write"); },
+                install = rec => { asFound = ApiClient.CachedFfaBettable; DrvFxFfaBets(rec); fixtureRef = ApiClient.CachedFfaBettable; throw new InvalidOperationException("sfx1 throws after its first write"); },
             };
             yield return DrvSameFrame("sfx1", "throwing install (ffaBetLobbyRows)", 12, () => DrvRoots(new List<FfaBetLobbyRow>(), r => r.root), RefreshFfaTab,
-                throwing, null, (l, good) => { got = l; gotGood = good; });
-            bool asFound = ReferenceEquals(ApiClient.CachedFfaBettable, was);
-            string line = "SFX1 throwing install: store " + (asFound ? "as found" : "NOT as found") + "; verdict " + (got ?? "none");
-            if (asFound && !gotGood && got != null && got.Contains("fixture install failed")) DrvOk(line); else DrvBad(line);
+                throwing, null, (l, good) =>
+                {
+                    got = l; gotGood = good;
+                    var now = ApiClient.CachedFfaBettable;
+                    storeAsFound = ReferenceEquals(now, asFound);
+                    fixtureGone = fixtureRef != null && !ReferenceEquals(now, fixtureRef);
+                });
+            string line = "SFX1 throwing install: store " + (storeAsFound ? "as found" : "NOT as found") + (fixtureGone ? ", fixture gone" : ", fixture NOT gone")
+                + " at the verdict; verdict " + (got ?? "none");
+            if (storeAsFound && fixtureGone && !gotGood && got != null && got.Contains("fixture install failed")) DrvOk(line); else DrvBad(line);
         }
         private static IEnumerator DriveSfx2()
         {
@@ -4395,7 +4443,9 @@ namespace CompetitiveRounds
         private static IEnumerator DriveSf1() { return DrvSameFrame("sf1", "FFA betting (ffaBetLobbyRows)", 12, () => DrvRoots(ffaBetLobbyRows, r => r.root), RefreshFfaTab,
             new DrvFx { via = "RenderFfaBettingSection (NativeUI.cs, from RefreshFfaTab) over ApiClient.CachedFfaBettable", clear = "the as-found CachedFfaBettable re-rendered by RenderFfaBettingSection", install = DrvFxFfaBets }); }
         private static IEnumerator DriveSf2() { return DrvSameFrame("sf2", "FFA browser (ffaBrowserRows)", 12, () => DrvRoots(ffaBrowserRows, r => r.root), RefreshFfaTab,
-            new DrvFx { via = "RenderFfaLobbySection (from RefreshFfaTab) over ApiClient.CachedFfaLobbies", clear = "the as-found CachedFfaLobbies re-rendered by RenderFfaLobbySection", install = DrvFxFfaLobbies }); }
+            new DrvFx { via = "RenderFfaLobbySection (from RefreshFfaTab) over ApiClient.CachedFfaLobbies", clear = "the as-found CachedFfaLobbies re-rendered by RenderFfaLobbySection", install = DrvFxFfaLobbies,
+                blocked = () => string.IsNullOrEmpty(ApiClient.OpenFfaLobbyId) ? null
+                    : "this seat sits in an FFA lobby (ApiClient.OpenFfaLobbyId), and RenderFfaLobbySection hides the browser rows by design while it does (NativeUI.cs:5732-5736)" }); }
         private static IEnumerator DriveSf3() { return DrvSameFrame("sf3", "hosted browser (ovtLobbyBrowserRows)", 11, () => DrvRoots(ovtLobbyBrowserRows, r => r.root), RefreshOneVTwoTab,
             new DrvFx { via = "RenderHostLobbySection (from RefreshOneVTwoTab) over ApiClient.OvtLobby.CachedLobbies", clear = "the as-found OvtLobby.CachedLobbies re-rendered by RenderHostLobbySection", install = DrvFxOvtLobbies }); }
         private static IEnumerator DriveSf4() { return DrvSameFrame("sf4", "live betting (liveBetRowPool)", 1, () => DrvRoots(liveBetRowPool, g => g), RefreshLiveSeries,
