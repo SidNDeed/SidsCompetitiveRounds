@@ -3059,8 +3059,11 @@ G19_W_STATIC = {
 G19_K_PURE = {
     "ClickGuard.Claim": "NativeUI.cs:44 the control's own debounce key",
     "string": "System.String members", "String": "System.String members", "Mathf": "UnityEngine.Mathf",
-    "Math": "System.Math", "Time": "UnityEngine.Time (the clock)", "Color": "UnityEngine.Color", "I18n": "I18n.Tr/TrF: catalogue lookups",
-    "ModeInfoText": "ModeInfoText.cs: literal mode descriptions", "Trunc": "NativeUI.cs: truncates its argument",
+    "Math": "System.Math", "Time": "UnityEngine.Time (the clock)", "Color": "UnityEngine.Color",
+    # SETTINGS-R7 H4: member entries only for a plugin class (no whole-class row)
+    "I18n.Tr": "I18n.cs:923: a catalogue lookup of its argument (the text it returns words a label or notice)",
+    "I18n.TrF": "I18n.cs:951: a catalogue lookup of its template, formatted with its arguments",
+    "Trunc": "NativeUI.cs: truncates its argument",
     "PointerInsideRect": "the pointer test of the release itself", "PointerOverActive": "the pointer test of the release itself",
     "NativeUI.PointerOverActive": "the pointer test of the release itself", "MouseInsidePickerBox": "the pointer test of the release itself",
     "Vector2": "UnityEngine.Vector2", "Vector3": "UnityEngine.Vector3", "Input": "this client's own input devices",
@@ -3070,12 +3073,23 @@ G19_K_PURE = {
 # Client-local state: written only by this client's own input or engine,
 # never by a fetch.
 G19_K_LOCAL = {
-    "MusicEngine": "the local music engine's own selection and playback state",
-    "MusicAssets": "the local asset cache's own tiers",
-    "Keybinds": "the local keybind store",
+    # SETTINGS-R7 H4: member entries only for a plugin class (no whole-class row)
+    "MusicEngine.IsSelected": "MusicEngine.cs:435: the local engine's own track selection",
+    "MusicEngine.IsAlbumEnabled": "MusicEngine.cs:459: the local engine's own album toggles",
+    "MusicEngine.PlayPause": "MusicEngine.cs:508: the local player's own playback",
+    "MusicEngine.Stop": "MusicEngine.cs:542: the local player's own playback",
+    "MusicEngine.Skip": "MusicEngine.cs:555: the local player's own playback",
+    "MusicEngine.PlayPrevious": "MusicEngine.cs:577: the local player's own playback",
+    "MusicEngine.UseVanilla": "MusicEngine.cs:677: the local engine's own source choice",
+    "MusicEngine.LoopEnabled": "the local engine's own loop toggle (a property, MusicEngine.cs line 693)",
+    "MusicEngine.ShuffleEnabled": "the local engine's own shuffle toggle (a property, MusicEngine.cs line 706)",
+    "MusicAssets.TierReady": "MusicAssets.cs:460: the local asset cache's own tier state",
+    "MusicAssets.RetryFailedTier": "MusicAssets.cs:593: retries the local asset cache's own failed tier",
     "ApiClient.TournamentKind": "the local tournament sub-tab selection (written only by its own buttons)",
     "System.IO": "the local file system", "CosmeticUploadDir": "a local folder path",
-    "Plugin": "the plugin's own config entries and logger",
+    "Plugin.Log": "the plugin logger (a field, Plugin.cs line 35)",
+    "Plugin.RankedEnabled": "this client's own config entry (a field, Plugin.cs line 51)",
+    "Plugin.BinderSort": "this client's own config entry, the binder order its header button writes (a field, Plugin.cs line 194)",
     "GameStateWatcher.IsInMatch": "the local game state",
     "BroadcastMode.IsBroadcastIdentity": "the local identity check",
 }
@@ -3095,7 +3109,12 @@ G19_W_FETCH = {"ApiClient.FetchArtistsList": "ApiClient.CachedAllArtists",
 
 
 
-G19_DISPLAY_ARGS = {"ShowPicker": (1, 2, 3, 4)}
+# SETTINGS-R7 H4: ShowInfoPopup(title, body) opens a read-only popup that
+# paints its two strings and issues nothing: both arguments are display
+# suppliers (ModeInfoText.Ffa's live lobby numbers are what the popup shows,
+# never an operation's input). The ModeInfoText members are therefore no
+# K-PURE entry at all.
+G19_DISPLAY_ARGS = {"ShowPicker": (1, 2, 3, 4), "ShowInfoPopup": (0, 1)}
 
 
 G19_RENDER_RX = r"^(?:Refresh|Render|Fill|Paint|Hydrate|Show|Update|Rebuild|Build|Draw|Layout|Set\w*Visual)"
@@ -3158,9 +3177,9 @@ G19_K_CALL = {
     'ApiClient.AdminCreateAlert': ('ApiClient.cs:15647', 'posts its arguments', ()),
     'ApiClient.AdminRevokeAlert': ('ApiClient.cs:15661', 'posts its arguments', ()),
     'ApiClient.FfaCreateLobby': ('ApiClient.cs:20241', 'posts its arguments', ()),
-    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20265', 'posts its arguments', ()),
-    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:22888', 'posts its arguments', ()),
-    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:22882', 'posts its arguments', ()),
+    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20270', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
+    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:22893', 'posts its arguments', ()),
+    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:22887', 'posts its arguments', ()),
     'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8110', 'fetches the submission id it is given', ()),
     'ApiClient.FetchActiveTeamSeries': ('ApiClient.cs:3828', 'a fetch', ()),
     'ApiClient.FetchPlayerStats': ('ApiClient.cs:10342', 'a fetch of the id it is given', ('CachedPlayerStats',)),
@@ -3199,9 +3218,10 @@ G19_K_PURE.update({
 })
 G19_K_LOCAL.update({
     'LocalId': "PlayerCardsUI.cs:262: the local player's own steam id",
-    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:27230: this client's own Photon region",
-    'SettingsModel': "the local settings model (this client's own configuration)",
-    'SettingsDescriptorWriters': "the local settings writers (this client's own configuration)",
+    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:27235: this client's own Photon region",
+    'SettingsModel.SubTabHomes': "a static readonly table of the settings sub-tab homes (a field, SettingsModel.cs line 20)",
+    'SettingsModel.ResetSet': "SettingsModel.cs:108: the keys of the settings home it is given (this client's own configuration)",
+    'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
     'TFencedTournament': 'NativeUI.cs:25666: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
@@ -3229,6 +3249,16 @@ G19_SITE_ACCEPT = {
         'a local view preference: which sort modes the current answer can serve; no operation',
     ('PlayerCardsUI.cs', 'ClaimDaily', 'ApiClient.CachedPcMe'):
         "the player's own daily state: the server refuses a second claim and the held pack is the player's own",
+    # SETTINGS-R7 H3: guards whose bodies hold an operation (no longer exempt
+    # by shape); each condition reviewed here by name.
+    ('PlayerCardsUI.cs', 'ClaimDaily', 'HasIntent'):
+        "this client's own pending-open journal (Plugin.PcOpenIntent, a local config entry): a pending entry stops the claim with a notice and runs the local recovery",
+    ('PlayerCardsUI.cs', 'ClaimDaily', 'HasUnopened'):
+        "the player's own daily state (as ApiClient.CachedPcMe above): a held daily pack opens instead of a second claim the server would refuse",
+    ('PlayerCardsUI.cs', 'OnShardPackClick', 'ApiClient.CachedPcCollection'):
+        "a null guard on the binder: while it is absent the release refetches it and refuses with a notice; its one later read words the confirm notice",
+    ('NativeUI.cs', 'BuildAdminTab', 'ApiClient.IsAdmin'):
+        "the refresh button's choice of which reads to refetch, by this client's own role flag: every branch is a fetch, and the admin reads require admin server-side",
     ('PlayerCardsUI.cs', 'OnShardPackClick', 'PackShardIds'):
         "two-press arm on the exact set: the first press shows the set's count and arms its key (ShardConfirmed); the second sends only an identical set",
     ('PlayerCardsUI.cs', 'OnShardDupesClick', 'PackDupeIds'):
@@ -3280,9 +3310,6 @@ G19_OWN_STATICS = {
     '_nextManualRefreshAt': ('render',),
     '_tBracketExpanded': ('render',),
     '_tBracketRowPurposes': ('render',),
-    '_tInfoInstructions': ('render',),
-    '_tInfoPrizes': ('render',),
-    '_tInfoTitle': ('render',),
     '_teamSeriesExpanded': ('input',),
     '_tournamentDispatchedMatches': ('render',),
     'achEarnersPage': ('render',),
@@ -3553,6 +3580,24 @@ class _G19Got(list):
 
 _G19_NOTICE = re.compile(r"(?<![\w.])(?:Say|ShowArtistResult|SetComposeStatus|CompetitiveUI\s*\.\s*ShowNotification\w*|"
                          r"Plugin\s*\.\s*Log\s*\.\s*Log\w+|Debug\s*\.\s*Log\w*|DrvNote|DrvOk|DrvBad)\s*\(")
+# SETTINGS-R7 H3: the NAMED notice-only operations a guard body may hold
+# (each writes a message, a log line or the repaint flag, and none takes an
+# operation's input): the guard's condition is exempt only when every
+# statement before its return is one of these.
+G19_NOTICE_ONLY = {
+    "Say": "PlayerCardsUI.cs:271: a notice of its text",
+    "ShowArtistResult": "NativeUI.cs: a notice of its two arguments",
+    "SetComposeStatus": "MailUI.cs: writes the composer's status line",
+    "CompetitiveUI.ShowNotification": "CompetitiveUI.cs:43: queues a notice of its text",
+    "Plugin.Log.Log*": "the plugin logger",
+    "Debug.Log*": "the engine logger",
+    "DrvNote / DrvOk / DrvBad": "the settings drive's log lines (the test seam)",
+    "MarkDirty / NativeUI.MarkDirty / dirty = true": "the repaint flag",
+    "FrozenInput": "PlayerCardsUI.cs:4629: one log line naming the refused input",
+}
+_G19_NOTICE_STMT = (r"(?:(?:(?<![\w.])(?:Say|ShowArtistResult|SetComposeStatus|CompetitiveUI\s*\.\s*ShowNotification\w*|"
+                    r"Plugin\s*\.\s*Log\s*\.\s*Log\w+|Debug\s*\.\s*Log\w*|DrvNote|DrvOk|DrvBad|FrozenInput|(?:NativeUI\s*\.\s*)?MarkDirty)"
+                    r"\s*\([^;{}]*\)|(?<![\w.])dirty\s*=\s*true)\s*;\s*)")
 _G19_WRITE = re.compile(r"\s*(?:\[[^\]\n]*\]\s*)?(?:[+\-*/|&]?=(?![=>])|\+\+|--)")
 _G19_REASSIGN = re.compile(r"\s*(?:[+\-*/|&]?=(?![=>])|\+\+|--)")
 
@@ -3592,14 +3637,17 @@ def _g19_paren_end(text, o):
 
 def _g19_exempt(text):
     """Spans whose reads cannot redirect an operation: the condition of an
-    `if` whose body only notifies, marks dirty, logs and returns (it can
-    stop the release, never choose its target), and the argument list of a
-    notice call (a message, never an operation's input)."""
+    `if` whose body is only statements of the NAMED notice-only list
+    (G19_NOTICE_ONLY: a notice, a log line, the repaint flag) and a return
+    (it can stop the release, never choose its target), and the argument
+    list of a notice call (a message, never an operation's input).
+    SETTINGS-R7 H3: any other statement in the body - a call of any other
+    method, an assignment - leaves the condition subject to the rule."""
     out = []
     for gm in re.finditer(r"\bif\s*\(", text):
         o = gm.end() - 1
         j = _g19_paren_end(text, o)
-        stmt = r"(?:(?:[\w.]+\s*\([^;{}]*\)|dirty\s*=\s*true|\w+\s*=\s*null)\s*;\s*)"
+        stmt = _G19_NOTICE_STMT
         if re.match(r"\s*(?:%s)?return(?:\s+(?:false|null|true|0))?\s*;|\s*\{\s*%s*return(?:\s+(?:false|null|true|0))?\s*;\s*\}"
                     % (stmt, stmt), text[j + 1:j + 1 + 600]):
             out.append((o, j))
@@ -3607,6 +3655,34 @@ def _g19_exempt(text):
         o = nm.end() - 1
         out.append((o, _g19_paren_end(text, o)))
     return out
+
+
+def _g19_local_values(text, nm):
+    """SETTINGS-R7 H3: every value text the local nm takes in text - its
+    initializer and each later `nm = expr` (a compound assignment, a ++ or
+    a foreach/out binding is recorded as a non-alias value)."""
+    vals = []
+    for m in re.finditer(r"(?<![\w.])%s\s*(=(?![=>])|[+\-*/|&]=|\+\+|--)" % re.escape(nm), text):
+        if m.group(1) != "=":
+            vals.append("<compound>")
+            continue
+        j, depth = m.end(), 0
+        while j < len(text):
+            c = text[j]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif c in ";," and depth == 0:
+                break
+            j += 1
+        vals.append(text[m.end():j].strip())
+    if re.search(r"\bforeach\s*\(\s*[\w.<>\[\]]+\s+%s\s+in\b" % re.escape(nm), text) \
+            or re.search(r"\bout\s+(?:[\w.<>\[\]]+\s+)?%s(?!\w)" % re.escape(nm), text):
+        vals.append("<binding>")
+    return vals
 
 
 def _g19_exempt_locals(text, ex):
@@ -3906,6 +3982,46 @@ def g19_refusals(tree):
         def accepted(q):
             return (n, meth, q) in G19_SITE_ACCEPT
 
+        def local_member(r, chain, text, decl, depth=0):
+            """SETTINGS-R7 H3: a member read through a local of the body (or of
+            a continuation), by position through its values. None: admitted;
+            (root, chain): classify it in its source's place; a string: the
+            refusal. A local whose every value is one bare identifier chain is
+            an ALIAS of it (`var localRow = t;` makes localRow.m a read of
+            t.m); a local of an immutable, handle or record type admits its
+            members; a row-typed local admits fields only; any other local
+            admits members that are not a plugin-class instance PROPERTY (a
+            getter that computes from other state)."""
+            typ = decl.get(r) or ""
+            if typ in ("param", "out"):
+                return None
+            base = _g19_base(typ[4:] if typ.startswith("var:") else typ)
+            if base and base != "var" and (_g19_imm(tree, base) or base in G19_HANDLES or base in G19_RECORDS):
+                return None
+            vals = _g19_local_values(text, r)
+            bare = [re.sub(r"\s+", "", v) for v in vals if re.match(r"^[A-Za-z_]\w*(?:\s*\.\s*\w+)*$", v)]
+            if vals and len(bare) == len(vals) and len(set(bare)) == 1:
+                parts = bare[0].split(".")
+                root, ch = parts[0], "".join("." + x for x in parts[1:]) + chain
+                if root == r:
+                    return "%s%s (a local assigned only from itself)" % (r, chain)
+                if root in decl:
+                    return local_member(root, ch, text, decl, depth + 1) if depth < 4 else \
+                        "%s%s (an alias chain past four locals)" % (r, chain)
+                return (root, ch)
+            parts = [x for x in chain.split(".") if x]
+            if not parts:
+                return None
+            if base in rows:
+                flds = tree.classes.get(base, {})
+                if parts[0] not in flds or any(pv[1] == base for pv in tree.props.get(parts[0], ())):
+                    return "%s.%s (a row member that is not a field, through the local %s)" % (r, parts[0], r)
+                return None
+            if any(not pv[2] for pv in tree.props.get(parts[0], ())) and not any(
+                    parts[0] in tree.classes.get(c, {}) for c in tree.classes):
+                return "%s.%s (a plugin property read through the local %s)" % (r, parts[0], r)
+            return None
+
         def common(r, chain, is_call, pos, end, text, exempt):
             """True when the identifier is allowed by a clause F1 and F2 share."""
             if any(o < pos < j for (o, j) in exempt):
@@ -3940,7 +4056,15 @@ def g19_refusals(tree):
                     fetch = store
             for (r, chain, is_call, pos, end) in _g19_roots5(text):
                 if r in inner:
-                    continue
+                    if not chain or common(r, chain, is_call, pos, end, text, ex):
+                        continue
+                    lm = local_member(r, chain, text, inner)       # SETTINGS-R7 H3: taint through locals
+                    if lm is None:
+                        continue
+                    if isinstance(lm, str):
+                        out.append((site, meth, lm, "F1-local"))
+                        continue
+                    r, chain = lm
                 if common(r, chain, is_call, pos, end, text, ex):
                     continue
                 q = _g19_q(r, chain)
@@ -3972,7 +4096,15 @@ def g19_refusals(tree):
         ex.extend((a - lo - 1, b - lo) for (a, b) in _g19_display_spans(code, lo, hi))
         for (r, chain, is_call, pos, end) in _g19_roots5(top):
             if r in cdecl:
-                continue
+                if not chain or common(r, chain, is_call, pos, end, top, ex):
+                    continue
+                lm = local_member(r, chain, top, cdecl)            # SETTINGS-R7 H3: taint through locals
+                if lm is None:
+                    continue
+                if isinstance(lm, str):
+                    out.append((site, meth, lm, "F2-local"))
+                    continue
+                r, chain = lm
             if common(r, chain, is_call, pos, end, top, ex):
                 continue
             q = _g19_q(r, chain)
@@ -4059,6 +4191,213 @@ def g19_refusals(tree):
     return out, len(bodies), statics
 
 
+# ---------------------------------------------------------------- SETTINGS-R7 H4: the response-writer census
+# Each (table member, response-populated static) read the lint found and a
+# reviewer dispositioned: the read cannot choose an operation's target or
+# arguments. Any other read refuses; a row that matches no read refuses
+# (stale). None of round 7's three cases is here: ModeInfoText is no entry
+# (its members feed a display argument), the Plugin getters have no entry,
+# and FfaJoinLobby takes its recovery flag from its caller.
+G19_REACH_REVIEWED = {
+    ("ClickGuard.Claim", "ClickGuard._lastByKey"):
+        "the debounce map Claim itself keeps (the stamp of the control's own key); it can only refuse a repeat",
+    ("I18n.Tr", "I18n._serverOverlay"): "the translation overlay: it chooses the wording of the returned text only",
+    ("I18n.Tr", "I18n._serverOverlayLocale"): "the translation overlay's locale (as above)",
+    ("MouseInsidePickerBox", "NativeUI.pickerBoxRT"): "the open picker's own rect handle: the pointer test of the release",
+    ("PointerInsideRect", "NativeUI.overlayCanvasGO"): "the overlay canvas handle: the pointer test of the release",
+    ("GameStateWatcher.IsInMatch", "GameStateWatcher.isTracking"): "this client's own match-tracking flag",
+    ("LocalId", "MatchTracker.LocalSteamId"): "the local player's own id (a G19_W_STATIC row: set at sign-in)",
+    ("ApiClient.AdminCreateAlert", "MatchTracker.LocalSteamId"): "the local player's own id, the request's actor",
+    ("ApiClient.AdminRevokeAlert", "MatchTracker.LocalSteamId"): "the local player's own id, the request's actor",
+    ("ConfirmUnban", "MatchTracker.LocalSteamId"): "the local player's own id, the request's actor",
+    ("ApiClient.FetchPcMe", "ApiClient._pcCacheEpoch"):
+        "the identity epoch captured at the call for the answer's staleness check; it names no target",
+    ("ApiClient.FetchPcMe", "ApiClient.pcMeAttemptAt"): "the fetch's own throttle stamp: it can only skip the fetch",
+    ("ApiClient.FetchPcMe", "ApiClient.pcMeInFlight"): "the fetch's own in-flight flag: it can only skip the fetch",
+    ("ApiClient.FetchPlayerStats", "ApiClient.IdentityEpoch"):
+        "the identity epoch captured at the call for the answer's staleness check; it names no target",
+    ("ApiClient.FfaCreateLobby", "ApiClient._ffaLobbyActionGen"):
+        "the action generation captured at the call so a later answer can tell it is stale; it names no target",
+    ("ApiClient.FfaCreateLobby", "ApiClient.ffaGen"): "the lobby generation, captured and advanced at the call (as above)",
+    ("ApiClient.FfaJoinLobby", "ApiClient._ffaLobbyActionGen"): "the action generation (as FfaCreateLobby)",
+    ("ApiClient.FfaJoinLobby", "ApiClient.ffaGen"): "the lobby generation (as FfaCreateLobby)",
+    ("CompetitiveUI.OpenCosmeticTestPreview", "CompetitiveUI.cosTestInitialOffset"):
+        "the preview's own offset, read on the line after the call assigns it from its argument",
+}
+_G19_REQ_CALL = re.compile(r"(?<![\w.])(?:GetRequest|PostRequest\w*|SendRequest)\s*\(")
+_G19_RESPF = {}
+
+
+def _g19_static_keys(tree, fname, pos, nm, qual=None):
+    """SETTINGS-R7 H4: the `Class.Name` keys a static reference names: a
+    qualified `C.X` is C.X; a bare X inside class C is C.X when C declares
+    X, else every class that declares a static X (a census by name, widened
+    to every owner when the reference cannot be pinned)."""
+    if qual is not None:
+        return {"%s.%s" % (qual, nm)}
+    c = tree.class_at(fname, pos)
+    if c is not None and (nm in tree.classes.get(c, {}) or any(pv[1] == c for pv in tree.props.get(nm, ()))):
+        return {"%s.%s" % (c, nm)}
+    own = set(tree.owners.get(nm, ())) | set(pv[1] for pv in tree.props.get(nm, ()) if pv[2])
+    return {"%s.%s" % (o, nm) for o in own} or ({"?.%s" % nm} if nm in tree.static_fields else set())
+
+
+def _g19_written_keys(tree, fname, a, text, local):
+    """The static keys a span writes: a bare `X =` / `X[..] =` / `X++` /
+    `X.Add(..)`-style write (locals excluded) and a qualified `C.X =`."""
+    got = set()
+    for m in _G19_WRX.finditer(text):
+        nm = m.group(1) or m.group(2) or m.group(3)
+        if nm and nm not in local and nm not in G19_KW and nm in tree.static_fields:
+            got |= _g19_static_keys(tree, fname, a + m.start(), nm)
+    for m in re.finditer(r"(?<![\w.])([A-Z]\w*)\s*\.\s*(\w+)\s*(?:\[[^\]\n]*\]\s*)?(?:[+\-*/|&]?=(?![=>])|\+\+|--)", text):
+        if m.group(1) in tree.classes and m.group(2) in tree.static_fields:
+            got |= _g19_static_keys(tree, fname, a + m.start(), m.group(2), m.group(1))
+    return got
+
+
+def g19_response_fields(tree):
+    """SETTINGS-R7 H4: the RESPONSE-POPULATED statics, by a census of the
+    response writers rather than a name pattern. Writers: (1) every lambda
+    handed to an ApiClient call in any file, and every lambda or method group
+    handed to a request helper (GetRequest, PostRequest*, SendRequest) in
+    ApiClient.cs; (2) an iterator method's body after its first yield; (3)
+    every plugin method a writer calls, two levels down. Populated: each
+    static a writer assigns, appends to or mutates (its own locals and
+    parameters excluded), keyed `Class.Name`, and each static property
+    whose getter names a populated static (twice, for a property over a
+    property). A syntactic census: `{key: 'file:line of one writer'}`."""
+    key = tuple(sorted((n, id(c)) for n, c in tree.code.items()))
+    hit = _G19_RESPF.get("k")
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    spans = []                                   # (file, a, b)
+    for n, code in tree.code.items():
+        for (a, b) in _g19_response_spans(tree, n):
+            spans.append((n, a, b))
+        if n == "ApiClient.cs":
+            for cm in _G19_REQ_CALL.finditer(code):
+                o = cm.end() - 1
+                for (sa, sb) in _arg_spans(code, o):
+                    arg = code[sa:sb].strip()
+                    if _G19_LAM.match(arg):
+                        spans.append((n, sa, sb))
+                    elif re.match(r"^\w+$", arg) and arg in tree.by_name:
+                        for t in tree.by_name[arg]:
+                            spans.append((t[0], t[4], t[5]))
+        for t in tree.ranges.get(n, ()):
+            if re.search(r"\bIEnumerator\b", t[2] or ""):
+                y = re.search(r"\byield\b", code[t[4]:t[5]])
+                if y:
+                    spans.append((n, t[4] + y.start(), t[5]))
+    pop, seen, frontier = {}, set(), list(spans)
+    for depth in range(3):
+        nxt = []
+        for (n, a, b) in frontier:
+            if (n, a, b) in seen:
+                continue
+            seen.add((n, a, b))
+            code = tree.code[n]
+            text = code[a:b]
+            e = tree.enclosing(n, a)
+            local = set(_g19_declared(text))
+            if e is not None:
+                local |= set(p for _, p in _params(e[3]))
+                local |= set(nm2 for (_o, nm2, _t, _i) in _decls(tree, e))
+            for k in _g19_written_keys(tree, n, a, text, local):
+                pop.setdefault(k, "%s:%d" % (n, _line(code, a)))
+            if depth < 2:
+                for cm in re.finditer(r"(?<![\w.])(?:[A-Z]\w*\s*\.\s*)?(\w+)\s*\(", text):
+                    for t in tree.by_name.get(cm.group(1), ()):
+                        nxt.append((t[0], t[4], t[5]))
+        frontier = nxt
+    for _ in range(2):
+        for pn, pvs in tree.props.items():
+            for pv in pvs:
+                if not pv[2]:
+                    continue                     # an instance property: the row rules judge it
+                pk = "%s.%s" % (pv[1], pn)
+                if pk in pop:
+                    continue
+                g = pv[3] or ""
+                hits = set()
+                for rm in re.finditer(r"(?<![\w.])(?:([A-Z]\w*)\s*\.\s*)?([A-Za-z_]\w*)", g):
+                    q, nm = rm.group(1), rm.group(2)
+                    if q is not None and q not in tree.classes:
+                        continue
+                    for k in ({"%s.%s" % (q, nm)} if q else
+                              ({"%s.%s" % (pv[1], nm)} if nm in tree.classes.get(pv[1], {}) else
+                               {"%s.%s" % (o, nm) for o in tree.owners.get(nm, ())})):
+                        if k in pop:
+                            hits.add(k)
+                if hits:
+                    pop[pk] = "%s: a getter over %s" % (pv[0], ", ".join(sorted(hits))[:120])
+    _G19_RESPF["k"] = (key, pop)
+    return pop
+
+
+def _g19_member_body(tree, q, fname=None):
+    """The definition(s) of a table member `C.M` / `M`: [(file, offset,
+    text)] for each method body of that name in class C (any class when
+    unqualified), else each property getter (offset None). [] when the
+    member is not a plugin method or property."""
+    parts = q.split(".")
+    nm, cls = parts[-1], (parts[-2] if len(parts) > 1 else None)
+    out = []
+    for t in tree.by_name.get(nm, ()):
+        if (cls is None or tree.class_at(t[0], t[4]) == cls) and (fname is None or t[0] == fname):
+            out.append((t[0], t[4], tree.code[t[0]][t[4]:t[5]]))
+    if not out:
+        for pv in tree.props.get(nm, ()):
+            if (cls is None or pv[1] == cls) and (fname is None or pv[0] == fname):
+                out.append((pv[0], None, pv[3] or "", pv[1]))
+    return out
+
+
+def g19_member_reaches(tree, q, allow=(), fname=None):
+    """SETTINGS-R7 H4: the response-populated statics member q's definition
+    reads at the call itself: its body outside nested lambdas (a lambda is
+    a continuation that runs on the answer), writes and notice-only guard
+    conditions excluded. A property it reads counts when the census closed
+    that property over a populated static (FfaTargetNow -> OpenFfaLobbyId).
+    The bodies of the methods it calls are not followed: the stated
+    statement-callee-body gap, unchanged by this lint. Keys `Class.Name`."""
+    pop = g19_response_fields(tree)
+    got = set()
+    for d in _g19_member_body(tree, q, fname):
+        dfile, off, body = d[0], d[1], d[2]
+        lams = _g19_lambdas(body, 0, len(body))
+        tl = list(body)
+        for (_, a, b, s0) in lams:
+            for i in range(s0, b):
+                tl[i] = " "
+        top = "".join(tl)
+        ex = _g19_exempt(top)
+        local = set(_g19_declared(top))
+        for (r, chain, is_call, pos, end) in _g19_roots5(top):
+            if any(o < pos < j for (o, j) in ex):
+                continue
+            names = [r] + [x for x in chain.split(".") if x]
+            if not is_call and _G19_WRITE.match(top, end) and len(names) <= 2:
+                continue
+            if len(names) > 1 and r in tree.classes:
+                keys = {"%s.%s" % (r, names[1])}
+            elif r in local or r in G19_KW:
+                continue
+            elif off is not None:
+                keys = _g19_static_keys(tree, dfile, off + pos, r)
+            else:
+                cls = d[3]
+                if r in tree.classes.get(cls, {}) or any(pv[1] == cls for pv in tree.props.get(r, ())):
+                    keys = {"%s.%s" % (cls, r)}
+                else:
+                    keys = {"%s.%s" % (o, r) for o in set(tree.owners.get(r, ())) | set(pv[1] for pv in tree.props.get(r, ()) if pv[2])}
+            for k in keys:
+                if k in pop and k not in allow and k.split(".")[-1] not in allow:
+                    got.add(k)
+    return got
+
+
 _G19_CITE = re.compile(r"^([\w.]+\.cs):(\d+)(?::|$)")
 
 
@@ -4099,6 +4438,31 @@ def g19_table_problems(tree):
             b = body_of(q, why)
             if b is not None and label != "W-PAINTED" and re.search(r"\bCached\w+", b):
                 out.append("%s (%s) reads a fetched store" % (q, label))
+    # SETTINGS-R7 H4: no entry names a whole plugin class; every entry that
+    # names a plugin member is linted against the response-writer census,
+    # cited or not (a K-CALL's own filled stores excepted).
+    pcls = set(tree.classes) | set(c for sp in tree.class_spans.values() for (_, _, c) in sp)
+    reached = set()
+    for table, label in ((G19_K_PURE, "K-PURE"), (G19_K_LOCAL, "K-LOCAL"), (G19_K_CALL, "K-CALL")):
+        for q in sorted(table):
+            parts = q.split(".")
+            if len(parts) == 1 and q in pcls:
+                out.append("%s (%s) is a whole-class entry for a plugin class" % (q, label))
+                continue
+            if len(parts) > 1 and parts[-2] in pcls and not _g19_member_body(tree, q) \
+                    and parts[-1] not in tree.classes.get(parts[-2], {}) and parts[-1] not in tree.static_fields \
+                    and not any(re.search(r"\bstatic\b[^;{}=()]*\b%s\b" % re.escape(parts[-1]), c) for c in tree.code.values()):
+                out.append("%s (%s) names no member of the plugin class %s" % (q, label, parts[-2]))
+                continue
+            fills = tuple(table[q][2]) if label == "K-CALL" else ()
+            cm = _G19_CITE.match(table[q][0] if label == "K-CALL" else table[q])
+            reach = g19_member_reaches(tree, q, allow=fills, fname=cm.group(1) if cm else None)
+            for k in sorted(reach):
+                reached.add((q, k))
+                if (q, k) not in G19_REACH_REVIEWED:
+                    out.append("%s (%s) reaches the response-populated %s" % (q, label, k))
+    for (q, k) in sorted(set(G19_REACH_REVIEWED) - reached):
+        out.append("%s: G19_REACH_REVIEWED row for %s matches no read (stale)" % (q, k))
     return out
 
 
@@ -4900,7 +5264,52 @@ G19_NEGATIVES = (
      lambda t: _sub(t, S, "            rec = new SettingsRowRec\n            {\n                Key = key, Kind = SettingsKind.Destructive,",
                     "            if (cell != null) rec = new SettingsRowRec\n            {\n                Key = key, Kind = SettingsKind.Destructive,"),
      "rec (a capture assigned again)"),
+    # SETTINGS-R7 H3 (a): a guard whose body holds an operation is not
+    # notice-only; its fetched condition is refused.
+    ("n11-operation-bearing-guard",
+     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
+                    "                            if (MusicRatings.GetOwn(t.albumSku, t.trackIdx) == starN) { MusicRatings.Rate(t.albumSku, t.trackIdx, 0); return; }\n"
+                    "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"),
+     "MusicRatings.GetOwn()"),
+    # SETTINGS-R7 H3 (b): a row property reached through a callback-local alias.
+    ("n12-row-property-through-a-local-alias",
+     lambda t: _subs(t, [
+         (N, "            public int ownPainted;", "            public int OwnFetched { get { return MusicRatings.GetOwn(albumSku, trackIdx); } }\n            public int ownPainted;"),
+         (N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
+          "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"
+          "                            var localRow = t;\n                            own = localRow.OwnFetched;\n")]),
+     "t.OwnFetched (a row member that is not a field)"),
+    # SETTINGS-R7 H4 (b): a response-derived Plugin getter is no longer admitted
+    # by a whole-class K-LOCAL entry.
+    ("n13-plugin-pending-getter",
+     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
+                    "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"
+                    "                            own = Plugin.PendingFfaSlot;\n"),
+     "Plugin.PendingFfaSlot"),
 )
+
+# SETTINGS-R7 H3: positive controls - the legitimate notice-only guard (a
+# notice, the repaint flag, a return) still exempts its fetched condition,
+# and an alias of a row FIELD is still admitted.
+G19_POSITIVES = (
+    ("p1-notice-only-guard",
+     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
+                    "                            if (MusicRatings.GetOwn(t.albumSku, t.trackIdx) < 0) { CompetitiveUI.ShowNotification(I18n.Tr(\"x\"), C_WARN, 3f); dirty = true; return; }\n"
+                    "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n")),
+    ("p2-alias-of-a-field",
+     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
+                    "                            var localRow = t;\n"
+                    "                            int own = localRow.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n")),
+)
+
+
+@pytest.mark.parametrize("case", G19_POSITIVES, ids=[c[0] for c in G19_POSITIVES])
+def test_g19_positive_is_admitted(case):
+    cid, mutate = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    out, _nb, _st = g19_refusals(tree_of(mutated))
+    assert out == [], (cid, out)
 
 
 # Condition E2's lint, red by name: a K-CALL whose body reads a fetched store,
@@ -4918,7 +5327,38 @@ G19_TABLE_NEGATIVES = (
      lambda t: _sub(t, "CursorColorCosmetic.cs", "            var s = ApiClient.CachedPlayerStats;\n            string sku = s?.active_cursor_color_sku",
                     "            var s = ApiClient.CachedPlayerStats;\n            ApiClient.FetchPcMe(MatchTracker.LocalSteamId); string sku = s?.active_cursor_color_sku"),
      "CursorColorCosmetic.ApplyFromStats (K-SELF) makes an ApiClient call"),
+    # SETTINGS-R7 H4 (c): FfaJoinLobby choosing its recovery flag from the
+    # lobby poll again is refused by the census lint.
+    ("t4-k-call-reads-a-response-populated-static",
+     lambda t: _sub(t, "ApiClient.cs", "            bool wasRecovery = recovery;", "            bool wasRecovery = OpenFfaLobbyId == lobbyId;"),
+     "ApiClient.FfaJoinLobby (K-CALL) reaches the response-populated ApiClient.OpenFfaLobbyId"),
 )
+
+# SETTINGS-R7 H4: table-entry red controls - each re-adds one entry round 7
+# found admitting fetched state, and the table lint names it.
+G19_ENTRY_NEGATIVES = (
+    ("e1-modeinfotext-whole-class", "G19_K_PURE", "ModeInfoText", "literal mode descriptions",
+     "ModeInfoText (K-PURE) is a whole-class entry for a plugin class"),
+    ("e2-modeinfotext-ffa-member", "G19_K_PURE", "ModeInfoText.Ffa", "the FFA description",
+     "ModeInfoText.Ffa (K-PURE) reaches the response-populated ModeInfoText.FfaTargetNow"),
+    ("e3-plugin-whole-class", "G19_K_LOCAL", "Plugin", "the plugin's own config entries and logger",
+     "Plugin (K-LOCAL) is a whole-class entry for a plugin class"),
+    ("e4-plugin-pending-getter", "G19_K_LOCAL", "Plugin.PendingFfaSlot", "the pending FFA slot",
+     "Plugin.PendingFfaSlot (K-LOCAL) reaches the response-populated Plugin.pendingFfaSlot"),
+)
+
+
+@pytest.mark.parametrize("case", G19_ENTRY_NEGATIVES, ids=[c[0] for c in G19_ENTRY_NEGATIVES])
+def test_g19_entry_negative_is_named(case):
+    cid, table, key, why, want = case
+    tab = globals()[table]
+    assert key not in tab, cid
+    tab[key] = why
+    try:
+        probs = g19_table_problems(tree_of(TEXTS))
+    finally:
+        del tab[key]
+    assert any(p.startswith(want) for p in probs), (cid, probs)
 
 
 def test_g19_rule_holds_on_this_tree():
