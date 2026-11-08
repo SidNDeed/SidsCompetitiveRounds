@@ -10132,7 +10132,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 foreach (var it in items)
                 {
                     var row = GetOrCreateArtistRow(i++);
-                    row.sku = it.sku; row.name = it.name; row.price = it.price; PoolBinding.Bind(row.root, it.sku);
+                    row.sku = it.sku; row.name = it.name; row.price = it.price;
                     row.stock = it.stock_limit; row.catalogReady = it.catalog_ready;
                     // Batch-2 C (M2): music stock is SERVER-REJECTED (albums
                     // sell unlimited) — hide the lever so the UI never invites
@@ -10140,6 +10140,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     // Gift stay (the shipped music mutations).
                     bool isMusicRow = it.kind == "music_album";
                     row.isMusic = isMusicRow;   // N16: the Name modal labels music renames storefront-only
+                    // SETTINGS-R5 H2: the row's six callbacks act on all of it (the
+                    // SKU, name, price, stock, readiness and music flag shown), so a
+                    // press held across a refill that changes any of them does nothing.
+                    PoolBinding.Bind(row.root, row.sku + "|" + row.name + "|" + row.price + "|" + row.stock + "|" + row.catalogReady + "|" + row.isMusic);
                     if (row.stockBtn != null) row.stockBtn.SetActive(it.catalog_ready && !isMusicRow);
                     if (row.giftBtn != null) row.giftBtn.SetActive(it.catalog_ready);
                     // Item 9: cosmetic art thumbnail (face items have runtime sprites;
@@ -10252,7 +10256,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 foreach (var b in blocks)
                 {
                     var row = GetOrCreateArtistBlockRow(bi++);
-                    row.steamId = b.steam_id; row.name = b.display_name; PoolBinding.Bind(row.root, b.steam_id);
+                    row.steamId = b.steam_id; row.name = b.display_name; PoolBinding.Bind(row.root, row.steamId + "|" + row.name);   // SETTINGS-R5 H2: the player shown, id and name
                     UIFactory.SetTextRaw(row.txtInfo, $"{b.display_name}  <color=#888>({b.steam_id})</color>");
                     row.root.SetActive(true);
                 }

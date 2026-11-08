@@ -729,8 +729,25 @@ def codes(problems):
 #   (resolved at each call of the wrapper, three levels); anything else is
 #   REJECTED.
 # * CAPTURED: a local or parameter of the registering method declared before
-#   the site; a local's initializer is traced (`var row = F[e]` makes row an
+#   the site; a local's values are traced (`var row = F[e]` makes row an
 #   indexed read of F).
+# * PROVENANCE (SETTINGS-R5 H2, by data flow, never by the text of one
+#   declaration): a local's provenance is the JOIN of every value it takes
+#   in the block that declares it - its initializer and every later
+#   `x = expr`, inside lambdas and loops included - and an `out x` argument
+#   (an element of the receiver of TryGetValue; a TryParse is a number; any
+#   other out is REJECTED). A local with no value the census can read is
+#   REJECTED. A static PROPERTY is its backing store (`P => F`, `get =>
+#   F`, `get { return F; }`, transitively); any other getter is REJECTED
+#   wherever the property is read as a collection, and a member property is
+#   the fields its getter names (an unreadable getter is REJECTED). A
+#   collection-typed PARAMETER is what every caller passes in its place
+#   (three levels of callers); an element-typed parameter is an object
+#   reference fixed at the call, its fields read through MEM below. A
+#   plugin CALL RESULT is the join of every return path of every overload
+#   (two levels of callees). A lazy LINQ view over a static collection is
+#   REJECTED. Anything past those depth limits is UNRESOLVED and therefore
+#   REJECTED - never N.
 # * POOLED READ, in the callback body and one level into each plugin method
 #   it calls with a captured argument: IDX `F[e]` with F a static field and
 #   e mentioning a captured name; MEM `v.m` with v captured and m a field of
@@ -744,7 +761,9 @@ def codes(problems):
 #   body do not count (a control changing its own slot keeps its identity).
 #   Not writers: a write that constructs the control's own data (a member
 #   write or append in the registering method, or a member write on an
-#   object created by `new` there or by a factory method returning `new`),
+#   object created by `new` there or by a factory method returning `new`
+#   on EVERY return path - SETTINGS-R5 H2: a GetOrCreate that can hand back
+#   a pooled element is a refill, whatever else its body builds),
 #   and writes in NativeUI.SettingsDrive.cs (the test seam G9 confines),
 #   listed as drive writers. A member write on a receiver of unknown class
 #   is REJECTED when the field belongs to a pooled read's class (engine
@@ -780,6 +799,7 @@ _METHOD = re.compile(r"(?:\b%s\s+)+([\w<>\[\],.?]+(?:\s*<[^;{}()]*>)?)\s+(\w+)\s
 _EXPR_METHOD = re.compile(r"(?:\b%s\s+)+([\w<>\[\],.?]+(?:\s*<[^;{}()]*>)?)\s+(\w+)\s*(?:<[^;{}()]*>)?\s*\(([^;{}]*?)\)\s*=>" % _MODS)
 _LOCAL_FN = re.compile(r"(?<=[;{}])\s*(?:static\s+)?(void|bool|int|string|float|[A-Z][\w.]*(?:<[^<>;{}()]*>)?)\s+(\w+)\s*\(([^;{}()]*(?:\([^;{}()]*\)[^;{}()]*)*)\)\s*\{")
 _CLASS = re.compile(r"\b(?:class|struct)\s+(\w+)[^{;]*\{")
+_PROP = re.compile(r"(?:\b%s\s+)+([\w<>\[\],.?]+(?:\s*<[^;{}()=]*>)?)\s+(\w+)\s*(?:=>\s*()([^;]+);|\{\s*get\s*(?:=>\s*([^;]+);|\{\s*return\s+([^;]+);\s*\}|(?=\{)))" % _MODS)
 _MUTATORS = ("Clear", "Add", "AddRange", "Insert", "Remove", "RemoveAt", "RemoveAll", "Sort", "Reverse")
 _READS = ("Contains", "IndexOf", "ContainsKey", "TryGetValue", "ToArray", "GetRange", "Find", "Exists", "CopyTo",
           "GetEnumerator", "Equals", "GetHashCode", "ToString")
@@ -840,16 +860,19 @@ class Tree(object):
         self.methods = []        # (file, name, ret, params, a, b): body is code[a:b]
         self.classes = {}        # class name -> {field: type}
         self.static_fields = {}  # name -> type
+        self.props = {}          # SETTINGS-R5 H2: property name -> [(file, class, static, getter expression or None)]
         for n, code in sorted(self.code.items()):
             key = (n, code)
             hit = _FILE_IDX.get(key)
             if hit is None:
                 hit = _FILE_IDX[key] = self._index_file(n, code)
-            methods, classes, statics = hit
+            methods, classes, statics, props = hit
             self.methods.extend(methods)
             for cname, flds in classes:
                 self.classes.setdefault(cname, {}).update(flds)
             self.static_fields.update(statics)
+            for pn, pv in props:
+                self.props.setdefault(pn, []).append(pv)
         self.by_name = {}
         for t in self.methods:
             self.by_name.setdefault(t[1], []).append(t)
@@ -916,9 +939,24 @@ class Tree(object):
             a = m.end()
             b = _brace_end(code, a - 1)
             classes.append((m.group(1), self._fields(code, a, b, m.group(1), statics)))
+        # SETTINGS-R5 H2: computed properties (a getter that evaluates an
+        # expression; an auto-property `{ get; set; }` is a store, not one):
+        # `T P => expr;`, `T P { get => expr; ...}`, `T P { get { return expr; } ...}`;
+        # any other getter body is recorded with no expression (unresolvable)
+        props = []
+        for m in _PROP.finditer(code):
+            if any(t[4] <= m.start() < t[5] for t in methods):
+                continue
+            expr = m.group(4) or m.group(5) or m.group(6)   # None: a getter body the census cannot read
+            cname = None
+            for a_, b_, c_ in [(k.end(), _brace_end(code, k.end() - 1), k.group(1)) for k in _CLASS.finditer(code)]:
+                if a_ <= m.start() < b_:
+                    cname = c_
+            props.append((m.group(2), (n, cname, re.search(r"\bstatic\b", m.group(0)) is not None,
+                                       expr.strip() if expr else None)))
         if len(_FILE_IDX) > 400:
             _FILE_IDX.clear()
-        return methods, classes, statics
+        return methods, classes, statics, props
 
     def _fields(self, code, a, b, cname, statics):
         out, depth, start = {}, 0, a
@@ -1104,10 +1142,17 @@ def _decls(tree, encl):
     return out
 
 
+class _Locs(dict):
+    """A locals map that knows its method and position (SETTINGS-R5 H2)."""
+    encl = None
+    upto = None
+
+
 def _locals(tree, encl, upto):
     """{name: (type or None, initializer or None)} for the method's
     parameters and the locals declared before `upto` (the latest wins)."""
-    out = {}
+    out = _Locs()
+    out.encl, out.upto = encl, upto
     for typ, nm in _params(encl[3]):
         out[nm] = (typ, None)
     for pos, nm, typ, init in _decls(tree, encl):
@@ -1510,8 +1555,78 @@ def _static_name(tree, expr, locs):
         return None
     q, f = m.group(1), m.group(2)
     if q is None:
-        return f if (f in tree.static_fields and f not in locs) else None
-    return f if (q in tree.classes and f in tree.static_fields and q not in locs) else None
+        hit = f if (f in tree.static_fields and f not in locs) else None
+    else:
+        hit = f if (q in tree.classes and f in tree.static_fields and q not in locs) else None
+    return _store(tree, hit) if hit else None
+
+
+def _store(tree, f, depth=0):
+    """SETTINGS-R5 H2: a static property IS its backing store: `P =>
+    F` (or `get { return F; }`) names F, transitively. A property whose
+    getter is anything else is returned as itself, and every reader REJECTS
+    a name that is still a computed property (_unresolved_prop)."""
+    st = [p for p in tree.props.get(f, ()) if p[2]]
+    if not st or depth > 4:
+        return f
+    expr = st[0][3]
+    if expr is None or len(st) > 1:
+        return f
+    m = re.match(r"^(?:(\w+)\s*\.\s*)?(\w+)$", expr)
+    if not m:
+        return f
+    q, g = m.group(1), m.group(2)
+    if g in tree.static_fields and (q is None or q in tree.classes):
+        return _store(tree, g, depth + 1)
+    return f
+
+
+def _unresolved_prop(tree, f):
+    """True when f is a static computed property _store could not resolve."""
+    return any(p[2] for p in tree.props.get(f, ()))
+
+
+def _assigned(tree, encl, name, locs):
+    """SETTINGS-R5 H2: every value the local `name` takes in its scope -
+    its initializer and every later `name = expr` (inside lambdas and loops
+    too) up to the end of the block that declares it; an `out name`
+    argument contributes `out:<call receiver>`. None when the local has no
+    declaration the census can read."""
+    code = tree.code[encl[0]]
+    decl = None
+    for pos, nm, typ, init in _decls(tree, encl):
+        if nm == name and (locs.upto is None or pos < locs.upto):
+            decl = (pos, init)
+    if decl is None:
+        return None
+    o, c = _g18_block(code, encl, decl[0])
+    vals = [decl[1]] if decl[1] else []
+    rx = re.compile(r"(?<![\w.])%s\s*(=(?![=>])|\+=|-=)" % re.escape(name))
+    for m in rx.finditer(code, decl[0] + len(name), c):
+        if m.group(1) != "=":
+            continue
+        j, depth = m.end(), 0
+        while j < c:
+            ch = code[j]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch in ";," and depth == 0:
+                break
+            j += 1
+        vals.append(code[m.end():j].strip())
+    for m in re.finditer(r"\b(?:out|ref)\s+%s\b" % re.escape(name), code[decl[0]:c]):
+        k = decl[0] + m.start()
+        call = re.search(r"((?:\w+\s*\.\s*)*\w+)\s*\.\s*(\w+)\s*\([^;]*$", code[max(o, k - 200):k])
+        vals.append("out:%s.%s" % (norm(call.group(1)), call.group(2)) if call else "out:?")
+    return vals
+
+
+_COLL = re.compile(r"^(?:List|IList|HashSet|Queue|Stack|IEnumerable|IReadOnlyList|ICollection|Dictionary|IDictionary|"
+                   r"SortedList|SortedDictionary)<|\[\]$")
 
 
 def _prov(tree, name, locs, depth=0):
@@ -1525,31 +1640,161 @@ def _prov(tree, name, locs, depth=0):
         return ("rej", "an alias chain deeper than four")
     if name not in locs:
         f = _static_name(tree, name, locs)
+        if f and _unresolved_prop(tree, f):
+            return ("rej", "%s is a property whose getter the census cannot resolve" % f)
         return ("alias", f) if f else ("rej", "%s is neither a local nor a static field" % name)
-    init = (locs[name][1] or "").strip()
-    if not init:
-        return ("none", "a parameter or an uninitialised local")
+    encl = getattr(locs, "encl", None)
+    if encl is None:
+        return ("rej", "%s: a local whose method the census was not given" % name)
+    pnames = [p for _, p in _params(encl[3])]
+    vals = _assigned(tree, encl, name, locs)
+    if vals is None and name in pnames:
+        return _prov_param(tree, encl, name, locs, depth)
+    if not vals:
+        return ("rej", "%s: a local with no assignment the census can read" % name)
+    # SETTINGS-R5 H2: the join of every value the local takes
+    got = []
+    for v in vals:
+        p = _prov_value(tree, v, locs, depth)
+        if p[0] == "rej":
+            return p
+        if p[0] != "none":
+            got.append(p)
+    if not got:
+        return ("none", "every assignment is a fresh value or another object's member")
+    if len(set(got)) > 1:
+        return ("rej", "%s takes more than one collection: %s" % (name, sorted(set(got))))
+    return got[0]
+
+
+def _prov_param(tree, encl, name, locs, depth):
+    """SETTINGS-R5 H2: a parameter of a collection type is what every
+    caller passes in its place (three levels of callers; beyond that,
+    unresolved, a REJECT). A parameter of an element type is an object
+    reference fixed at the call: the object it names is the one the caller
+    displayed, and its fields are read through the MEM rule."""
+    typ = ([t for t, p in _params(encl[3]) if p == name] or [""])[0]
+    if not _COLL.search(typ or ""):
+        return ("none", "an element-typed parameter (its fields are MEM reads)")
+    if depth > 2:
+        return ("rej", "%s: a collection parameter beyond three levels of callers" % name)
+    k = [p for _, p in _params(encl[3])].index(name)
+    cs = tree.callers(encl[1])
+    if not cs:
+        return ("rej", "%s: a collection parameter of %s, which has no caller the census can read" % (name, encl[1]))
+    got = []
+    for (cn, cencl, cp, _) in cs:
+        if cencl is None:
+            return ("rej", "%s: a call of %s outside any method" % (name, encl[1]))
+        ccode = tree.code[cn]
+        spans = _arg_spans(ccode, ccode.find("(", cp))
+        if k >= len(spans):
+            continue                             # an optional argument left out: its default
+        av = norm(ccode[spans[k][0]:spans[k][1]])
+        av = re.sub(r"^(?:ref|out|in)\s+", "", av)
+        p = _prov_value(tree, av, _locals(tree, cencl, cp), depth + 1)
+        if p[0] == "rej":
+            return p
+        if p[0] != "none":
+            got.append(p)
+    if len(set(got)) > 1:
+        return ("rej", "%s: callers pass more than one collection" % name)
+    return got[0] if got else ("none", "every caller passes a fresh value")
+
+
+_LINQ = ("Where", "Select", "OrderBy", "OrderByDescending", "ThenBy", "Skip", "Take", "Reverse", "Concat",
+         "Distinct", "SelectMany", "Cast", "OfType", "AsEnumerable", "TakeWhile", "SkipWhile")
+
+
+def _prov_value(tree, init, locs, depth):
+    """The provenance of one value a local takes (see _prov)."""
+    init = (init or "").strip()
     if init.startswith("foreach:"):
         coll = init[8:].strip()
-        p = _prov(tree, coll, locs, depth + 1) if re.match(r"^(?:\w+\s*\.\s*)?\w+$", coll) else ("none", "a computed sequence")
+        p = _prov(tree, coll, locs, depth + 1) if re.match(r"^(?:\w+\s*\.\s*)?\w+$", coll) else \
+            _prov_value(tree, coll, locs, depth + 1)
         return ("elem", p[1]) if p[0] in ("alias", "elem") else p
+    if init.startswith("out:"):
+        recv = init[4:]
+        m = re.match(r"^(.*)\.TryGetValue$", recv)
+        if m:
+            p = _prov_value(tree, m.group(1), locs, depth + 1)
+            return ("elem", p[1]) if p[0] in ("alias", "elem") else p
+        if re.match(r"^(?:\w+\.)*(?:int|float|double|long|bool)\.TryParse$|^(?:int|float|double|long)\.TryParse$", recv):
+            return ("none", "a parsed number")
+        return ("rej", "an out argument of %s" % recv)
     f = _static_name(tree, init, locs)
     if f:
+        if _unresolved_prop(tree, f):
+            return ("rej", "%s is a property whose getter the census cannot resolve" % f)
         return ("alias", f)
     m = re.match(r"^(\w+)$", init)
     if m:
         return _prov(tree, m.group(1), locs, depth + 1)
     m = re.match(r"^((?:\w+\s*\.\s*)?\w+)\s*\[[^\[\]]*\]$", init)
     if m:
-        p = _prov(tree, m.group(1), locs, depth + 1)
+        p = _prov(tree, m.group(1), locs, depth + 1) if "." not in m.group(1) or _static_name(tree, m.group(1), locs) \
+            else ("none", "an element of another object's member")
         return ("elem", p[1]) if p[0] in ("alias", "elem") else p
+    # a LINQ view over a static collection that is never materialised
+    lm = re.match(r"^((?:\w+\s*\.\s*)?\w+)\s*\.\s*(\w+)\s*\(", init)
+    if lm and lm.group(2) in _LINQ and _static_name(tree, lm.group(1), locs) \
+            and not re.search(r"\.\s*(?:ToList|ToArray|ToDictionary|ToHashSet|Count|Any|First\w*|Last\w*|Sum|Max|Min)\s*\([^()]*\)\s*$", init):
+        return ("rej", "a lazy view over the static %s" % lm.group(1))
+    # a plugin call: the join of every return path of every overload
+    cm = re.match(r"^(?:(?:[\w.]+)\s*\.\s*)?(\w+)\s*(?:<[^<>()]*>)?\s*\(", init)
+    if cm and tree.by_name.get(cm.group(1)):
+        sp = _arg_spans(init, cm.end() - 1)
+        if sp and init[sp[-1][1]:].strip() == ")":
+            return _prov_call(tree, cm.group(1), depth)
     if re.match(r"^(?:new\b|\$?\"|'|-?\d|true\b|false\b|null\b)", init) or \
             re.match(r"^\w+\s*\.\s*\w+(?:\s*\.\s*\w+)*$", init) or re.search(r"[-+*/%<>!=?:]", init) \
             and "[" not in init:
         return ("none", "a fresh value or another object's member")
     if re.match(r"^(?:[\w.]+\.)?\w+\s*(?:<[^<>()]*>)?\s*\([^\[\]]*\)$", init):
-        return ("none", "a call result")
+        return ("none", "a call result outside the plugin")
     return ("rej", "initializer %s" % norm(init)[:50])
+
+
+def _prov_call(tree, name, depth):
+    """SETTINGS-R5 H2: what a plugin method returns, over every return
+    path of every overload (two levels of callees; beyond, a REJECT)."""
+    if depth > 3:
+        return ("rej", "a call of %s beyond two levels of callees" % name)
+    got = []
+    for t in tree.by_name.get(name, ()):
+        if re.match(r"^(?:void|bool|int|float|double|long|string|object)$", re.sub(r"\s+", "", t[2] or "")):
+            continue
+        code = tree.code[t[0]]
+        body = code[t[4]:t[5]]
+        expr_bodied = t[5] < len(code) and code[t[5]:t[5] + 1] == ";" and not re.search(r"\breturn\b", body)
+        rets = [body] if expr_bodied else []
+        if not expr_bodied:
+            for m in re.finditer(r"\breturn\b", body):
+                j, d = m.end(), 0
+                while j < len(body):
+                    c = body[j]
+                    if c in "([{":
+                        d += 1
+                    elif c in ")]}":
+                        d -= 1
+                    elif c == ";" and d <= 0:
+                        break
+                    j += 1
+                rets.append((t[4] + m.end(), body[m.end():j]))
+        cl = _locals(tree, t, t[5])
+        for r in rets:
+            if isinstance(r, tuple):
+                cl = _locals(tree, t, r[0])
+                r = r[1]
+            p = _prov_value(tree, r, cl, depth + 1)
+            if p[0] == "rej":
+                return p
+            if p[0] != "none":
+                got.append(p)
+    if len(set(got)) > 1:
+        return ("rej", "%s returns more than one collection" % name)
+    return got[0] if got else ("none", "%s returns fresh values" % name)
 
 
 def _idx_source(tree, name, locs, depth=0):
@@ -1566,6 +1811,9 @@ def _reads(tree, body, cap, locs, rej, where):
         f, e = m.group(1), m.group(2)
         sf = _static_name(tree, f, locs)
         if sf and (set(re.findall(r"\w+", e)) & capn):
+            if _unresolved_prop(tree, sf):
+                rej.append(("G13-census", "%s: %s, a property whose getter the census cannot resolve" % (where, sf)))
+                continue
             idx.add(sf)
             continue
         # SETTINGS-R4 H2: an indexed captured local is a read of the
@@ -1585,6 +1833,20 @@ def _reads(tree, body, cap, locs, rej, where):
         for m in re.finditer(r"(?<![\w.])%s\s*\.\s*(\w+)\b(?!\s*\()" % re.escape(v), body):
             fld = m.group(1)
             owners = list(tree.owners.get(fld, ()))
+            cp = [p for p in tree.props.get(fld, ()) if not p[2] and (c is None or p[1] == c)]
+            if cp:
+                # SETTINGS-R5 H2: a member property is the fields its getter reads
+                if len(cp) > 1 or cp[0][3] is None:
+                    rej.append(("G13-census", "%s: %s.%s, a property whose getter the census cannot resolve"
+                                % (where, v, fld)))
+                    continue
+                pc = cp[0][1]
+                for g in sorted(set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\b(?!\s*\()", cp[0][3]))):
+                    if g in tree.classes.get(pc, {}) and not any(not p[2] and p[1] == pc for p in tree.props.get(g, ())):
+                        mem.add((pc, g))
+                    elif g in tree.classes.get(pc, {}):
+                        rej.append(("G13-census", "%s: %s.%s reads the property %s in turn" % (where, v, fld, g)))
+                continue
             if c and fld in tree.classes.get(c, {}):
                 mem.add((c, fld))
             elif c is None and len(owners) == 1:
@@ -1884,11 +2146,53 @@ def _construction(tree, wn, w, kind, recv, off, encl):
             return True
         fm = re.match(r"^(\w+)\s*\(", init)
         if fm:
-            for t in tree.by_name.get(fm.group(1), ()):
-                ret = re.sub(r"\s+", "", t[2])
-                if re.search(r"\bnew\s+%s\s*[({]" % re.escape(ret), tree.code[t[0]][t[4]:t[5]]):
-                    return True
+            sp = _arg_spans(init, fm.end() - 1)
+            whole = bool(sp) and init[sp[-1][1]:].strip() == ")"
+            ts = tree.by_name.get(fm.group(1), ())
+            # SETTINGS-R5 H2: fresh only when EVERY overload returns a fresh
+            # object on EVERY return path (a GetOrCreate that can hand back a
+            # pooled element is a refill, whatever else its body builds)
+            if whole and ts and all(_fresh_factory(tree, t) for t in ts):
+                return True
     return False
+
+
+def _fresh_factory(tree, t):
+    """True when every return of method t yields an object built by `new`
+    in that call: `return new T(..)`, or a local every assignment of which
+    (initializer included) is `new`. An expression-bodied method is its one
+    return. No return found: not fresh."""
+    code = tree.code[t[0]]
+    body = code[t[4]:t[5]]
+    if t[5] < len(code) and code[t[5]:t[5] + 1] == ";" and not re.search(r"\breturn\b", body):
+        rets = [body]                            # `=> expr`
+    else:
+        rets = []
+        for m in re.finditer(r"\breturn\b", body):
+            j, depth = m.end(), 0
+            while j < len(body):
+                c = body[j]
+                if c in "([{":
+                    depth += 1
+                elif c in ")]}":
+                    depth -= 1
+                elif c == ";" and depth <= 0:
+                    break
+                j += 1
+            rets.append(body[m.end():j])
+    if not rets:
+        return False
+    locs = _locals(tree, t, t[5])
+    for r in rets:
+        r = r.strip()
+        if re.match(r"^new\s+[\w.]+\s*(?:<[^<>()]*>)?\s*[({]", r):
+            continue
+        if re.match(r"^\w+$", r) and r in locs and r not in [p for _, p in _params(t[3])]:
+            vals = _assigned(tree, t, r, locs)
+            if vals is not None and vals and all(re.match(r"^new\s+[\w.]+\s*(?:<[^<>()]*>)?\s*[({]", v) for v in vals):
+                continue
+        return False
+    return True
 
 
 def _view_class(tree, c):
@@ -2956,7 +3260,61 @@ def test_census_that_skips_a_site_is_red():
     assert got == ["G13-count"]
 
 
-ALL_MUTANTS = MUTANTS + R3_MUTANTS + R4_MUTANTS + BIND_MUTANTS + ARG_MUTANTS
+# SETTINGS-R5 H2: the reviewer's three counterexamples, applied exactly as
+# given (each green on the R4 census), plus a property getter the census
+# cannot read. Each must be red: a non-N row the target gate refuses, or a
+# REJECT.
+_ART_BIND = ('PoolBinding.Bind(row.root, row.sku + "|" + row.name + "|" + row.price + "|" + row.stock + "|" + '
+             'row.catalogReady + "|" + row.isMusic);')
+_BLK_BIND = 'PoolBinding.Bind(row.root, row.steamId + "|" + row.name);'
+_SES_CB = '()=>{if(idx<ovtRecentSessionKeys.Count)OpenSessionReport("series",ovtRecentSessionKeys[idx]);}'
+_SES_ALIAS_CB = '()=>{if(idx<recentKeys.Count)OpenSessionReport("series",recentKeys[idx]);}'
+_SES_BIND = 'if(ovtRecentSessionBtns[i]!=null)PoolBinding.Bind(ovtRecentSessionBtns[i],ovtRecentSessionKeys[i]);'
+_SES_SLOT = 'if(ovtRecentSessionBtns[i]!=null)PoolBinding.Bind(ovtRecentSessionBtns[i],i);'
+_SES_ANCHOR = "                var tComp=t as Component;"
+_SES_DECL = "        private static readonly List<string> ovtRecentSessionKeys = new List<string>();\n"
+
+
+def _ses_alias(decl_prop, local):
+    pairs = [(N, _SES_ANCHOR, local + "\n" + _SES_ANCHOR), (N, _SES_CB, _SES_ALIAS_CB), (N, _SES_BIND, _SES_SLOT)]
+    if decl_prop:
+        pairs.insert(0, (N, _SES_DECL, _SES_DECL + decl_prop + "\n"))
+    return lambda t: _subs(t, pairs)
+
+
+R5_CENSUS_NEGATIVES = (
+    ("N-A1-artist-callbacks-bound-to-the-slot",
+     lambda t: _subs(t, [(N, _ART_BIND, "PoolBinding.Bind(row.root, i);"), (N, _BLK_BIND, "PoolBinding.Bind(row.root, bi);")]),
+     ["G18-target"]),
+    ("N-A2-collection-through-a-property",
+     _ses_alias("        private static List<string> RecentKeys => ovtRecentSessionKeys;",
+                "                var recentKeys=NativeUI.RecentKeys;"),
+     ["G18-target"]),
+    ("N-A3-collection-assigned-after-its-declaration",
+     _ses_alias(None, "                List<string> recentKeys; recentKeys=ovtRecentSessionKeys;"),
+     ["G18-target"]),
+    ("N-A4-property-getter-the-census-cannot-read",
+     _ses_alias("        private static List<string> RecentKeys => isOpen ? ovtRecentSessionKeys : null;",
+                "                var recentKeys=NativeUI.RecentKeys;"),
+     ["G13-census"]),
+)
+
+
+def test_census_negatives_are_never_n():
+    """SETTINGS-R5 H2: under each counterexample the Session or artist
+    callback is a non-N row or the census REJECTS it."""
+    for cid, mutate, _exp in R5_CENSUS_NEGATIVES:
+        tx = mutate(TEXTS)
+        tree = tree_of(tx)
+        res = pooled(tree)
+        lines = [i + 1 for i, s in enumerate(tx[N].split("\n"))
+                 if "OpenSessionReport(\"series\",recentKeys[idx])" in s or "CreateButton(\"nm\", row.root.transform, \"Name\"" in s]
+        rows = {r[1]: r[2] for r in res["rows"] if r[0] == N}
+        hits = [rows.get(ln) for ln in lines if ln in rows]
+        assert res["rej"] or (hits and "N" not in hits), (cid, hits, res["rej"][:2])
+
+
+ALL_MUTANTS = MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + BIND_MUTANTS + ARG_MUTANTS
 
 
 @pytest.mark.parametrize("case", ALL_MUTANTS, ids=[m[0] for m in ALL_MUTANTS])
