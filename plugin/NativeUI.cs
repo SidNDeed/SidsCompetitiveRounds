@@ -1882,8 +1882,28 @@ namespace CompetitiveRounds
             if (go != null && go.GetComponent<DigestTint>() == null) go.AddComponent<DigestTint>();
         }
 
-        private static readonly System.Text.RegularExpressions.Regex ColourTag =
-            new System.Text.RegularExpressions.Regex(@"</?color(=[^>]*)?>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        // SETTINGS-R7 H2: the text a tint mark hashes: rich-text colour tags
+        // (<color=...>, </color>, any case) removed, every other character kept.
+        private static string StripColourTags(string s)
+        {
+            var buf = new char[s.Length];
+            int n = 0, i = 0;
+            while (i < s.Length)
+            {
+                int j = i + 1;
+                if (s[i] == '<' && j < s.Length && s[j] == '/') j++;
+                int k = j + 5;
+                if (s[i] == '<' && k < s.Length && (s[j] | 32) == 'c' && (s[j + 1] | 32) == 'o' && (s[j + 2] | 32) == 'l'
+                    && (s[j + 3] | 32) == 'o' && (s[j + 4] | 32) == 'r' && (s[k] == '>' || (s[k] == '=' && j == i + 1)))
+                {
+                    int e = k;
+                    while (e < s.Length && s[e] != '>') e++;
+                    if (e < s.Length) { i = e + 1; continue; }
+                }
+                buf[n++] = s[i++];
+            }
+            return new string(buf, 0, n);
+        }
 
         /// <summary>The row a handler belongs to: the OUTERMOST PoolBinding
         /// holder at or above it (the whole bound entity), or the handler's
@@ -2003,10 +2023,10 @@ namespace CompetitiveRounds
                             h = Mix(h, ((Behaviour)c).enabled ? 7UL : 11UL);
                         foreach (var p in ps)
                         {
-                            if (tint && p.Name == "color") { h = Mix(h, 0x54UL); continue; }
+                            if (tint && p.PropertyType == typeof(Color)) { h = Mix(h, 0x54UL); continue; }   // PropsOf: colour is the one Color property
                             object v;
                             try { v = p.GetValue(c, null); } catch { v = ""; }
-                            if (tint && p.Name == "text" && v is string) v = ColourTag.Replace((string)v, "");
+                            if (tint && v is string) v = StripColourTags((string)v);   // PropsOf: text is the one string property
                             h = MixValue(h, v);
                         }
                     }

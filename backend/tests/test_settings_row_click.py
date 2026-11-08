@@ -3177,17 +3177,17 @@ G19_K_CALL = {
     'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4785', 'opens a text input over its arguments', ()),
     'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4823', 'opens a picker over the labels and ids it is given', ()),
     'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5054', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10333', 'a notice of its two arguments', ()),
+    'ShowArtistResult': ('NativeUI.cs:10353', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1006', 'writes its text to the label it is given', ()),
-    'NativeUI.MarkDirty': ('NativeUI.cs:2495', 'sets the repaint flag', ()),
-    'MarkDirty': ('NativeUI.cs:2495', 'sets the repaint flag', ()),
+    'NativeUI.MarkDirty': ('NativeUI.cs:2515', 'sets the repaint flag', ()),
+    'MarkDirty': ('NativeUI.cs:2515', 'sets the repaint flag', ()),
     'ShowView': ('MailUI.cs:1006', "switches the mail popup's own view", ()),
     'ResetComposer': ('MailUI.cs:1244', "clears the mail composer's own fields", ()),
     'SetComposeStatus': ('MailUI.cs:1394', "writes the composer's status line", ()),
     'RemoveId': ('MailUI.cs:1648', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24588', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:24608', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:2593', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:586', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:526', 'deletes the message id it is given', ()),
@@ -3228,7 +3228,7 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:9980: a test of the file name it is given',
+    'IsFrameFileName': 'NativeUI.cs:10000: a test of the file name it is given',
     'DupesShardSet': 'PlayerCardsUI.cs:3165: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3060: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
@@ -3237,7 +3237,7 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1580: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1593: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1352: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18236: translates the metric key it is given',
+    'TrMetric': 'NativeUI.cs:18256: translates the metric key it is given',
     'ApiClient.PcErrorCode': 'ApiClient.cs:6848: parses the response it is given',
     'ApiClient.PcStr': 'ApiClient.cs:6213: parses the response it is given',
     'ApiClient.PcTopLevel': 'ApiClient.cs:6141: parses the response it is given',
@@ -3252,8 +3252,8 @@ G19_K_LOCAL.update({
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:25722: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:3636: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'TFencedTournament': 'NativeUI.cs:25742: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:3656: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3028: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
