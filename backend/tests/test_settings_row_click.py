@@ -681,6 +681,14 @@ def check(texts):
     dsf = masked.get("NativeUI.SettingsDrive.cs", ("", ""))[0]
     if dsf.count("ch.onClick = () => hits++;") != 1 or dsf.count("finally { if (ch != null) ch.onClick = saved; }") != 1:
         bad("G13-drive", "DrvSameFrame does not restore the row's saved onClick in a finally")
+    # W41l (K8, the class swept): DrvRealControl's counting swap chains the real
+    # callback and puts it back in a finally, inside that method only
+    rcb = span_at(dsf, r"private static IEnumerator DrvRealControl\(")
+    rct = dsf[rcb[0]:rcb[1]] if rcb else ""
+    for t in ("ch.onClick = () => { hits++; real(); };", "finally { if (ch != null) ch.onClick = real; }"):
+        if dsf.count(t) != 1 or rct.count(t) != 1:
+            bad("G13-drive", "DrvRealControl does not restore the control's real onClick in a finally")
+            break
     # G22-putback (SETTINGS-R6 L2) the drive's final read of BroadcastCustomMusic
     # is an assert the run fails on, printed as a line the log keeps
     rab = span_at(dsf, r"private static void DrvRestoreBroadcastMusic\(string tag\)")
@@ -1557,7 +1565,8 @@ def _strip_span(code, a, b):
 # puts the saved callback back in a finally (pinned in check(), G13-drive):
 # a drive seam like the drive writers above, not a production registration,
 # so neither the census nor the independent token count enumerates it.
-_DRIVE_COUNTERS = {("NativeUI.SettingsDrive.cs", "DrvSameFrame")}
+_DRIVE_COUNTERS = {("NativeUI.SettingsDrive.cs", "DrvSameFrame"),
+                   ("NativeUI.SettingsDrive.cs", "DrvRealControl")}   # W41l K8: the same swap on a real control, G13-drive
 
 
 def _drive_counter(n, encl):
@@ -5637,6 +5646,9 @@ R6_H3_NEGATIVES = (
     ("R6-sf-drive-swap-not-restored",
      lambda t: _sub(t, DRV, "finally { if (ch != null) ch.onClick = saved; }", "if (ch != null) { }"),
      ["G13-drive"]),
+    ("K8-real-control-swap-not-restored",
+     lambda t: _sub(t, DRV, "finally { if (ch != null) ch.onClick = real; }", "if (ch != null) { }"),
+     ["G13-drive"]),
 )
 
 
@@ -6291,3 +6303,285 @@ def test_k6_pure_notice_argument_is_admitted():
     out, _nb, _st = g19_refusals(tree_of(mutated))
     assert [r for r in out if r[3] == "N1"] == [], out
     assert out == [], out
+
+
+# ------------------------------------------------- W41l (brief_W41k K8): real controls
+# The production controls the H1 fix bound, driven on the real controls through
+# the real click path, with no request leaving the client. Each scenario: the
+# control it presses (a NativeUI static), the tab whose panel holds it, want
+# (1: an unchanged repaint during the hold, one activation that moves the page
+# or the preference by one; 0: the shown page or label repainted during the
+# hold, refused "display", nothing moved) and the case builder it hands to
+# DrvRealControl.
+REAL_CONTROL_SCENARIOS = {
+    "k8n": ("lbNext", 1, 1, "DrvLbPagerCase(true, false)"),
+    "k8nx": ("lbNext", 1, 0, "DrvLbPagerCase(true, true)"),
+    "k8p": ("lbPrev", 1, 1, "DrvLbPagerCase(false, false)"),
+    "k8px": ("lbPrev", 1, 0, "DrvLbPagerCase(false, true)"),
+    "k8s": ("ovtSideBtn", 11, 1, "DrvOvtSideCase(false)"),
+    "k8sx": ("ovtSideBtn", 11, 0, "DrvOvtSideCase(true)"),
+    "k8t": ("teamLobbyPrefBtn", 8, 1, "DrvTeamPrefCase(false)"),
+    "k8tx": ("teamLobbyPrefBtn", 8, 0, "DrvTeamPrefCase(true)"),
+}
+# The pressed controls' production callbacks: (the anchor of the CreateButton
+# call, the one statement a press may make a call in, whitespace removed). The
+# pager's callbacks make no call; Side's and Team's only call is the prefs
+# PATCH, under the seated flag the callback reads.
+REAL_CONTROL_CALLBACKS = {
+    "lbNext": ('lbNext=UIFactory.CreateButton("lbN",', None),
+    "lbPrev": ('lbPrev=UIFactory.CreateButton("lbP",', None),
+    "ovtSideBtn": ('ovtSideBtn=UIFactory.CreateButton("O1HSide",', "if(ovtSeatedPainted)ApiClient.OvtLobbyPrefsSide(ovtPreferredSide);"),
+    "teamLobbyPrefBtn": ('teamLobbyPrefBtn = UIFactory.CreateButton("THLPref",', "if(teamSeatedPainted)ApiClient.TeamLobbyPrefs(teamLobbyPrefTeam);"),
+}
+# A builder whose control sends a request while seated refuses a seated
+# account as its first statement, before any write.
+REAL_CONTROL_SEATED = {
+    "DrvOvtSideCase": "if (ovtSeatedPainted || !string.IsNullOrEmpty(ApiClient.OvtLobby.OpenLobbyId)) return new DrvRealCase { Refused = ",
+    "DrvTeamPrefCase": "if (teamSeatedPainted || !string.IsNullOrEmpty(ApiClient.TeamLobby.OpenLobbyId)) return new DrvRealCase { Refused = ",
+}
+# Not driven, each because its press sends a request: no drive code names them.
+REAL_CONTROL_NOT_DRIVEN = {
+    "ovtLobbyCreateBtn": "Create: a 1v2 lobby create",
+    "ovtLobbyCreatePrivBtn": "Create Private: a 1v2 lobby create",
+    "ovtExtraBtn": "Solo extra pick: a prefs PATCH while seated",
+    "teamLobbyCreateBtn": "Create: a 2v2 lobby create",
+    "teamLobbyCreatePrivBtn": "Create Private: a 2v2 lobby create",
+    "ffaCfgHostBtns": "the FFA steppers: the seated config write",
+}
+_RC_ASSIGN = re.compile(r"(?<![\w.])(\w+)\s*=(?![=>])")
+_RC_ACTIVE = re.compile(r"(?<![\w.])(\w+)\s*\.\s*SetActive\s*\(")
+_RC_TEXT = re.compile(r"UIFactory\s*\.\s*SetTextRaw\s*\(\s*(\w+)\s*,")
+_RC_CALL = re.compile(r"(?<![\w.])([A-Za-z_][\w.]*)\s*\(")
+
+
+def _rc_block(code, i):
+    """(a, b): the offsets inside the first brace block at or after code[i:],
+    braces counted in the masked code view; None when there is none."""
+    k = code.find("{", i)
+    if k < 0:
+        return None
+    depth = 0
+    for e in range(k, len(code)):
+        if code[e] == "{":
+            depth += 1
+        elif code[e] == "}":
+            depth -= 1
+            if depth == 0:
+                return (k + 1, e)
+    return None
+
+
+def _rc_writes(text):
+    """The targets a text writes: (assigned names, SetActive targets, SetTextRaw targets)."""
+    return (set(_RC_ASSIGN.findall(text)) - {"dirty"}, set(_RC_ACTIVE.findall(text)), set(_RC_TEXT.findall(text)))
+
+
+def real_control_problems(texts):
+    """Named problems of the K8 real-control scenarios on this tree: [] when each
+    is a registered scenario pressing its production control through
+    ClickHandler.DriveGesture with one outcome, request-free (no tab switch, no
+    ApiClient call but the seated reads, a seated account refused before any
+    write, the not-driven controls never named, each pressed callback making no
+    call but its seated-guarded PATCH) and putting back every write: the
+    builder's setup, its repaint and the pressed callback's own."""
+    out = []
+    md = mask(texts[DRV])
+    code, lits = md
+    arms, _acc = drive_registry(lits)
+    scen = re.search(r"SettingsDriveScenarios\s*=\s*\{([^}]*)\}", lits).group(1)
+
+    def body(sig):
+        ab = span_at(code, sig)
+        return ab
+    nmd = mask(texts[N])
+    effects = {}
+    for ctl, (anchor, guarded) in sorted(REAL_CONTROL_CALLBACKS.items()):
+        if nmd[1].count(anchor) != 1:
+            out.append("%s: its CreateButton call is not found once in NativeUI.cs" % ctl)
+            continue
+        i = nmd[1].find(anchor)
+        j = nmd[0].find("=>", i)
+        ab = _rc_block(nmd[0], j) if j >= 0 else None
+        if ab is None:
+            out.append("%s: its callback is not found" % ctl)
+            continue
+        bc, bl = nmd[0][ab[0]:ab[1]], nmd[1][ab[0]:ab[1]]
+        calls = [c for c in _RC_CALL.findall(bc) if c not in ("if", "for", "while", "switch", "return")]
+        effects[ctl] = _rc_writes(bc)[0]
+        if guarded is None:
+            if calls:
+                out.append("%s's press calls %s" % (ctl, ", ".join(calls)))
+        else:
+            want = re.match(r"if\(\w+\)([\w.]+)\(", guarded).group(1)
+            if calls != [want] or guarded not in re.sub(r"\s+", "", bl):
+                out.append("%s's press calls %s outside %s" % (ctl, ", ".join(calls) or "nothing", guarded.split(")")[0] + ")"))
+    seen = {}
+    builders = {}
+    for sid, (ctl, tab, want, build) in sorted(REAL_CONTROL_SCENARIOS.items()):
+        if sid not in arms or '"%s"' % sid not in scen:
+            out.append("%s is not a registered drive scenario" % sid)
+        ab = body(r"private static IEnumerator Drive%s\(\)" % (sid[0].upper() + sid[1:]))
+        b = norm(lits[ab[0]:ab[1]]) if ab else ""
+        rx = r'^return DrvRealControl\("%s", "[^"]*\(%s\)[^"]*", %d, %d, \(\) => %s\);$' % (sid, ctl, tab, want, re.escape(build))
+        if not re.match(rx, b):
+            out.append("%s does not press %s on tab %d wanting %d through %s" % (sid, ctl, tab, want, build))
+        seen.setdefault(ctl, set()).add(want)
+        builders.setdefault(build.split("(")[0], set()).add(ctl)
+    for ctl in sorted(REAL_CONTROL_CALLBACKS):
+        if seen.get(ctl) != {0, 1}:
+            out.append("%s has no pair of scenarios (an unchanged repaint, want 1; a repainted one, want 0)" % ctl)
+    k8 = []
+    ab = span_at(code, r"private sealed class DrvRealCase\b")
+    fields = set(re.findall(r"(\w+)\s*(?=[;,])", code[ab[0]:ab[1]])) if ab else set()
+    if fields != {"Press", "Repaint", "PutBack", "Moved", "Refused"}:
+        out.append("DrvRealCase's fields are %s" % sorted(fields))
+    for bname, ctls in sorted(builders.items()):
+        ab = body(r"private static DrvRealCase %s\(" % bname)
+        if ab is None:
+            out.append("%s is not found" % bname)
+            continue
+        k8.append((bname, ab))
+        bc, bl = code[ab[0]:ab[1]], lits[ab[0]:ab[1]]
+        for ctl in sorted(ctls):
+            if not re.search(r"\bPress = [^,\n]*(?<![\w.])%s\b" % ctl, bc):
+                out.append("%s: Press is not %s" % (bname, ctl))
+        seat = REAL_CONTROL_SEATED.get(bname)
+        if seat is not None and not norm(bl).startswith(seat):
+            out.append("%s does not refuse a seated account before its first write" % bname)
+        m = re.search(r"\btry\s*\{", bc)
+        sb = _rc_block(bc, m.start()) if m else None
+        if sb is None or not norm(bc[sb[1] + 1:]).startswith("catch { c.PutBack(); throw; }"):
+            out.append("%s has no setup block that puts back on a throw" % bname)
+            continue
+        pre = bc[:m.start()]
+        pm = re.search(r"\bPutBack\s*=\s*\(\)\s*=>", pre)
+        pb = _rc_block(pre, pm.end()) if pm else None
+        rm = re.search(r"\bc\s*\.\s*Repaint\s*=\s*\(\)\s*=>", bc)
+        rb = _rc_block(bc, rm.end()) if rm else None
+        if pb is None or rb is None:
+            out.append("%s names no PutBack or no Repaint" % bname)
+            continue
+        put = _rc_writes(pre[pb[0]:pb[1]])
+        need = [_rc_writes(bc[sb[0]:sb[1]]), _rc_writes(bc[rb[0]:rb[1]])]
+        need.append((set().union(*(effects.get(c, set()) for c in ctls)), set(), set()))
+        for (asg, act, txt) in need:
+            for x in sorted(asg - put[0]):
+                out.append("%s does not put back %s" % (bname, x))
+            for x in sorted(act - put[1]):
+                out.append("%s does not put back the active flag of %s" % (bname, x))
+            for x in sorted(txt - put[2]):
+                out.append("%s does not put back the text of %s" % (bname, x))
+        # before the setup block: declarations of locals and the case's own
+        # fields only (no static, active flag or text is written there)
+        outside = pre[:pb[0]] + pre[pb[1]:]
+        local = set()
+        for dm in re.finditer(r"\b(?:var|int|bool|string)\s+(\w+)\s*=([^;]*);", outside):
+            local.add(dm.group(1))
+            local |= set(re.findall(r",\s*(\w+)\s*=", dm.group(2)))
+        w = _rc_writes(outside)
+        extra = sorted(w[0] - local - fields) + sorted(w[1]) + sorted(w[2])
+        if extra:
+            out.append("%s writes %s before its setup block" % (bname, ", ".join(extra)))
+    ab = body(r"private static IEnumerator DrvRealControl\(")
+    rc = norm(lits[ab[0]:ab[1]]) if ab else ""
+    if ab:
+        k8.append(("DrvRealControl", ab))
+    if "yield return ClickHandler.DriveGesture(c.Press.transform, p, p, 0.3f, c.Repaint, () => DrvUgui(c.Press), uguiFirst: true);" not in rc:
+        out.append("DrvRealControl does not press through ClickHandler.DriveGesture (the pressed control its root, the Button listener first)")
+    if re.search(r"onClick\s*(?:\.\s*Invoke\s*)?\(|\breal\s*\((?!\); \};)", rc):
+        out.append("DrvRealControl invokes the control's callback outside the gesture")
+    if "if (panel == null || !isOpen || currentTab != TAB_SETTINGS || panel.activeSelf)" not in rc:
+        out.append("DrvRealControl does not require the settings page with the control's panel hidden")
+    if not (0 <= rc.find("if (c.Refused != null)") < rc.find("panel.SetActive(true);")):
+        out.append("DrvRealControl shows the panel before honouring a builder's refusal")
+    if "finally { if (scrollBack != null) scrollBack(); panel.SetActive(false); c.PutBack(); }" not in rc:
+        out.append("DrvRealControl does not put back the panel, the scroll and the case in a finally")
+    if 'bool good = want == 1 ? (hits == 1 && why == null && moved == 1) : (hits == 0 && why == "display" && moved == 0);' not in rc:
+        out.append("DrvRealControl: the verdict is not one outcome per scenario")
+    ab = body(r"private static System\.Action DrvScrollIntoView\(GameObject go\)")
+    if ab:
+        k8.append(("DrvScrollIntoView", ab))
+    for sid in REAL_CONTROL_SCENARIOS:
+        ab = body(r"private static IEnumerator Drive%s\(\)" % (sid[0].upper() + sid[1:]))
+        if ab:
+            k8.append(("Drive" + sid[0].upper() + sid[1:], ab))
+    for (name, (a, b)) in k8:
+        bc = code[a:b]
+        if re.search(r"(?<![\w.])(?:SwitchTab|DevOpenTab|DrvShowTab|DrvOpenSettings)\s*\(", bc):
+            out.append("%s switches the tab (a tab switch fetches the tab's data)" % name)
+        for mm in re.finditer(r"\bApiClient\s*\.\s*(\w+)", bc):
+            if mm.group(1) not in ("OvtLobby", "TeamLobby") or not bc[mm.end():].lstrip().startswith(".OpenLobbyId"):
+                out.append("%s calls ApiClient.%s (only the seated reads are request-free)" % (name, mm.group(1)))
+    if len(k8) != len(builders) + 2 + len(REAL_CONTROL_SCENARIOS):
+        out.append("the K8 methods read are %s" % sorted(n for (n, _ab) in k8))
+    for name, why in sorted(REAL_CONTROL_NOT_DRIVEN.items()):
+        if re.search(r"(?<![\w.])%s\b" % name, code):
+            out.append("the drive names the not-driven %s (%s)" % (name, why))
+    return out
+
+
+def test_l1_real_controls_hold():
+    """W41l (K8): every real-control scenario holds on this tree; each control has
+    its pair; each not-driven name is a NativeUI static the drive never names."""
+    assert real_control_problems(TEXTS) == []
+    assert set(c for (c, _t, _w, _b) in REAL_CONTROL_SCENARIOS.values()) == set(REAL_CONTROL_CALLBACKS)
+    nat = mask(TEXTS[N])[0]
+    for name in REAL_CONTROL_NOT_DRIVEN:
+        assert re.search(r"(?<![\w.])%s\s*=" % name, nat) or re.search(r"(?<![\w.])%s\s*\.\s*Clear\s*\(" % name, nat), name
+
+
+REAL_CONTROL_NEGATIVES = (
+    ("r1-scenario-unregistered",
+     lambda t: _sub(t, DRV, '"k8n", "k8nx", ', '"k8nx", '),
+     "k8n is not a registered drive scenario"),
+    ("r2-callback-invoked-not-pressed",
+     lambda t: _sub(t, DRV, "yield return ClickHandler.DriveGesture(c.Press.transform, p, p, 0.3f, c.Repaint, () => DrvUgui(c.Press), uguiFirst: true);",
+                    "c.Repaint(); ch.onClick(); yield return 0f;"),
+     "DrvRealControl does not press through ClickHandler.DriveGesture"),
+    ("r3-side-pressed-while-seated",
+     lambda t: _sub(t, DRV, '            if (ovtSeatedPainted || !string.IsNullOrEmpty(ApiClient.OvtLobby.OpenLobbyId)) return new DrvRealCase { Refused = "seated in a 1v2 lobby: Side would send a prefs PATCH" };\n', ''),
+     "DrvOvtSideCase does not refuse a seated account before its first write"),
+    ("r4-tab-switched",
+     lambda t: _sub(t, DRV, "            panel.SetActive(true);\n            try\n", "            SwitchTab(tab);\n            panel.SetActive(true);\n            try\n"),
+     "DrvRealControl switches the tab"),
+    ("r5-page-not-put-back",
+     lambda t: _sub(t, DRV, "                    lbPage = page0;\n", ""),
+     "DrvLbPagerCase does not put back lbPage"),
+    ("r6-not-driven-control-named",
+     lambda t: _sub(t, DRV, "                Press = ovtSideBtn,\n", "                Press = ovtLobbyCreateBtn,\n"),
+     "the drive names the not-driven ovtLobbyCreateBtn"),
+    ("r7-pager-press-sends",
+     lambda t: _sub(t, N, "()=>{lbPage=lbPagePainted+1;dirty=true;}", "()=>{lbPage=lbPagePainted+1;ApiClient.FetchLeaderboard();dirty=true;}"),
+     "lbNext's press calls ApiClient.FetchLeaderboard"),
+    ("r8-side-patch-unguarded",
+     lambda t: _sub(t, N, "                    if(ovtSeatedPainted)\n                        ApiClient.OvtLobbyPrefsSide(ovtPreferredSide);",
+                    "                        ApiClient.OvtLobbyPrefsSide(ovtPreferredSide);"),
+     "ovtSideBtn's press calls ApiClient.OvtLobbyPrefsSide outside if(ovtSeatedPainted)"),
+    ("r9-verdict-either-way",
+     lambda t: _sub(t, DRV, 'bool good = want == 1 ? (hits == 1 && why == null && moved == 1) : (hits == 0 && why == "display" && moved == 0);',
+                    'bool good = (hits == 1 && why == null) || (hits == 0 && why == "display");'),
+     "DrvRealControl: the verdict is not one outcome per scenario"),
+    ("r10-repainted-scenario-wants-once",
+     lambda t: _sub(t, DRV, '"k8nx", "leaderboard Next (lbNext) with the page repainted 2/4 -> 3/4", 1, 0,',
+                    '"k8nx", "leaderboard Next (lbNext) with the page repainted 2/4 -> 3/4", 1, 1,'),
+     "k8nx does not press lbNext on tab 1 wanting 0"),
+    ("r11-repaint-text-not-put-back",
+     lambda t: _sub(t, DRV, '                    UIFactory.SetTextRaw(txtLBCount, cntTxt0 ?? "");\n', ""),
+     "DrvLbPagerCase does not put back the text of txtLBCount"),
+    ("r12-panel-left-shown",
+     lambda t: _sub(t, DRV, "finally { if (scrollBack != null) scrollBack(); panel.SetActive(false); c.PutBack(); }", "finally { c.PutBack(); }"),
+     "DrvRealControl does not put back the panel, the scroll and the case in a finally"),
+    ("r13-team-request-in-the-drive",
+     lambda t: _sub(t, DRV, "                teamLobbyPrefTeam = 0; teamPrefPainted = 0;\n",
+                    "                teamLobbyPrefTeam = 0; teamPrefPainted = 0; ApiClient.TeamLobbyPrefs(0);\n"),
+     "DrvTeamPrefCase calls ApiClient.TeamLobbyPrefs"),
+)
+
+
+@pytest.mark.parametrize("case", REAL_CONTROL_NEGATIVES, ids=[c[0] for c in REAL_CONTROL_NEGATIVES])
+def test_l1_real_control_negative_is_named(case):
+    cid, mutate, want = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    probs = real_control_problems(mutated)
+    assert any(want in p for p in probs), (cid, probs)

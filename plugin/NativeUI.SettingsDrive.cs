@@ -56,6 +56,7 @@ namespace CompetitiveRounds
               "g21", "g21b", "g22", "g22b",
               "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d8b", "d9", "h4a", "h4b", "h4c", "h4d", "h1s", "h1su", "h1p", "h1pu",
               "h2s", "h2sx", "h2da", "h2db", "h2dd", "h2m", "h2w", "h2p", "h2px", "dneg",
+              "k8n", "k8nx", "k8p", "k8px", "k8s", "k8sx", "k8t", "k8tx",
               "sf1", "sf2", "sf3", "sf4", "sf5", "sf6", "sf7", "sf8", "sf9", "sf10", "sfx1", "sfx2",
               "sf1r", "sf1m", "sf2r", "sf2m", "sf3r", "sf3m", "sf10r", "sf10m", "sf9m" };
 
@@ -279,6 +280,14 @@ namespace CompetitiveRounds
                 case "h1su": return DriveH1su();
                 case "h1p": return DriveH1p();
                 case "h1pu": return DriveH1pu();
+                case "k8n": return DriveK8n();
+                case "k8nx": return DriveK8nx();
+                case "k8p": return DriveK8p();
+                case "k8px": return DriveK8px();
+                case "k8s": return DriveK8s();
+                case "k8sx": return DriveK8sx();
+                case "k8t": return DriveK8t();
+                case "k8tx": return DriveK8tx();
                 case "h2s": return DriveH2s();
                 case "h2sx": return DriveH2sx();
                 case "h2da": return DriveH2da();
@@ -4911,6 +4920,220 @@ namespace CompetitiveRounds
         }
         private static IEnumerator DriveH1p() { return DrvDisplayWitness("h1p", "leaderboard Next with the page repainted 2 -> 3", 0, "display", (r, h) => DrvPagerRow(r, h, true)); }
         private static IEnumerator DriveH1pu() { return DrvDisplayWitness("h1pu", "leaderboard Next with only the volatile count repainted", 1, null, (r, h) => DrvPagerRow(r, h, false)); }
+
+        // W41l (brief_W41k K8): the production controls the H1 fix bound, pressed on their real
+        // callbacks through the real click path (ClickHandler.DriveGesture, the Button listener first,
+        // as DrvDisplayWitness presses): the leaderboard pager's lbNext and lbPrev (bound "lbpager"),
+        // the 1v2 Side button and the 2v2 Team button (the bound groups "o1h-prefs" and "thl-prefs").
+        // k8n, k8p, k8s and k8t: an unchanged repaint during the hold; the release activates once and
+        // moves the page or the preference by one. k8nx, k8px, k8sx and k8tx: the shown page or label
+        // repainted during the hold; the release is refused "display" and nothing moves.
+        // No request leaves the client: the control's tab panel is shown by its own active flag (and
+        // the control scrolled into its viewport, both put back) and never by SwitchTab (a tab switch
+        // fetches that tab's data); the page stays on the settings tab, and the tab tickers return
+        // unless their tab is currentTab, so no tab poll runs; the gesture's root is the pressed control, so the handlers of Create and
+        // Create Private beside Side and Team receive nothing; lbNext and lbPrev only set lbPage and
+        // dirty; Side and Team are pressed only while not seated, and their callbacks send a prefs PATCH
+        // only when the seated flag they read is set. Not driven, each because its press sends a
+        // request: Create and Create Private (a lobby create), Solo extra pick while seated and Side or
+        // Team while seated (a prefs PATCH), the FFA steppers (the seated config write).
+        // A case builder is a plain method (no painted static is written in an iterator): it refuses a
+        // seat it cannot press request-free before any write, writes the shown state the way the fill
+        // writes it, and returns the put-back of every write; Moved reads how far the release moved the
+        // page or the preference in the press's direction.
+        private sealed class DrvRealCase { public GameObject Press; public System.Action Repaint, PutBack; public System.Func<int> Moved; public string Refused; }
+        private static IEnumerator DrvRealControl(string id, string what, int tab, int want, System.Func<DrvRealCase> build)
+        {
+            string tag = id.ToUpperInvariant() + " " + what;
+            var panel = tabPanels != null && tab >= 0 && tab < tabPanels.Length ? tabPanels[tab] : null;
+            if (panel == null || !isOpen || currentTab != TAB_SETTINGS || panel.activeSelf)
+            {
+                DrvBad(tag + ": not on the settings page with tab " + tab + "'s panel hidden (open " + isOpen + ", tab " + currentTab + ")");
+                yield break;
+            }
+            DrvRealCase c = null;
+            try { c = build(); } catch (Exception e) { DrvBad(tag + " build threw " + e.Message); }
+            if (c == null) yield break;
+            if (c.Refused != null) { DrvBad(tag + ": not pressed, " + c.Refused); yield break; }
+            var ch = c.Press != null ? c.Press.GetComponent<ClickHandler>() : null;
+            System.Action real = ch != null ? ch.onClick : null;
+            if (real == null) { c.PutBack(); DrvBad(tag + ": the control has no ClickHandler callback"); yield break; }
+            int hits = 0, moved = -1;
+            string why = "unset";
+            System.Action scrollBack = null;
+            panel.SetActive(true);
+            try
+            {
+                yield return 0.4f;   // the panel's layout settles; every ClickGuard window has expired
+                if (!c.Press.activeInHierarchy) { DrvBad(tag + ": the control is not shown"); yield break; }
+                scrollBack = DrvScrollIntoView(c.Press);
+                yield return 0.2f;
+                Vector3 p = ch.DriveScreenPoint(c.Press.GetComponent<RectTransform>(), 0.5f, 0.5f);
+                ClickHandler.LastRefusal = "unset";
+                ch.onClick = () => { hits++; real(); };
+                try
+                {
+                    yield return ClickHandler.DriveGesture(c.Press.transform, p, p, 0.3f, c.Repaint, () => DrvUgui(c.Press), uguiFirst: true);
+                }
+                finally { if (ch != null) ch.onClick = real; }
+                why = ClickHandler.LastRefusal;
+                moved = c.Moved();
+            }
+            finally { if (scrollBack != null) scrollBack(); panel.SetActive(false); c.PutBack(); }
+            bool good = want == 1 ? (hits == 1 && why == null && moved == 1) : (hits == 0 && why == "display" && moved == 0);
+            string line = tag + ": " + hits + " activation(s), refusal " + (why ?? "none") + ", moved " + moved;
+            if (good) DrvOk(line);
+            else DrvBad(line + (want == 1 ? "; want 1 activation, refusal none, moved 1" : "; want 0 activations, refusal display, moved 0"));
+        }
+        // The pressed control brought inside every clipping viewport above it (that ScrollView's
+        // content moved, as SettingsEnsureVisible moves the settings list); returns the put-back.
+        private static System.Action DrvScrollIntoView(GameObject go)
+        {
+            System.Action back = () => { };
+            var rt = go.GetComponent<RectTransform>();
+            for (var t = go.transform.parent; rt != null && t != null && t.parent != null; t = t.parent)
+            {
+                var vpT = t.parent;
+                bool clips = (UIFactory.tRectMask2D != null && vpT.GetComponent(UIFactory.tRectMask2D) != null)
+                          || (UIFactory.tMask != null && vpT.GetComponent(UIFactory.tMask) != null);
+                var content = t as RectTransform;
+                var vp = vpT as RectTransform;
+                if (!clips || content == null || vp == null) continue;
+                var rc = new Vector3[4]; rt.GetWorldCorners(rc);
+                var vc = new Vector3[4]; vp.GetWorldCorners(vc);
+                float scale = vp.lossyScale.y > 0f ? vp.lossyScale.y : 1f;
+                var at0 = content.anchoredPosition;
+                var pos = at0;
+                if (rc[1].y > vc[1].y) pos.y -= (rc[1].y - vc[1].y) / scale;
+                else if (rc[0].y < vc[0].y) pos.y += (vc[0].y - rc[0].y) / scale;
+                else continue;
+                content.anchoredPosition = pos;
+                var prev = back;
+                back = () => { content.anchoredPosition = at0; prev(); };
+            }
+            return back;
+        }
+        // lbNext / lbPrev: page 2 of 4 shown (lbPagePainted 1, both controls shown, the count beside
+        // them); the unchanged repaint writes the same page and a new count (volatile-marked), the
+        // changed one the page 3 of 4 as RefreshLeaderboard writes it.
+        private static DrvRealCase DrvLbPagerCase(bool next, bool change)
+        {
+            int page0 = lbPage, painted0 = lbPagePainted;
+            bool prevOn0 = lbPrev != null && lbPrev.activeSelf, nextOn0 = lbNext != null && lbNext.activeSelf;
+            string pageTxt0 = UIFactory.GetTmpText(txtLBPage), cntTxt0 = UIFactory.GetTmpText(txtLBCount);
+            var c = new DrvRealCase
+            {
+                Press = next ? lbNext : lbPrev,
+                PutBack = () =>
+                {
+                    lbPage = page0;
+                    lbPagePainted = painted0;
+                    if (lbPrev != null) lbPrev.SetActive(prevOn0);
+                    if (lbNext != null) lbNext.SetActive(nextOn0);
+                    UIFactory.SetTextRaw(txtLBPage, pageTxt0 ?? "");
+                    UIFactory.SetTextRaw(txtLBCount, cntTxt0 ?? "");
+                    dirty = true;
+                },
+            };
+            if (lbPrev == null || lbNext == null || txtLBPage == null) return new DrvRealCase { Refused = "the leaderboard pager is not built" };
+            try
+            {
+                lbPagePainted = 1; lbPage = 1;
+                lbPrev.SetActive(true); lbNext.SetActive(true);
+                UIFactory.SetTextRaw(txtLBPage, "2/4");
+                UIFactory.SetTextRaw(txtLBCount, "41 active players");
+            }
+            catch { c.PutBack(); throw; }
+            c.Repaint = () =>
+            {
+                if (change) { lbPagePainted = 2; UIFactory.SetTextRaw(txtLBPage, "3/4"); }
+                else { lbPagePainted = 1; UIFactory.SetTextRaw(txtLBPage, "2/4"); UIFactory.SetTextRaw(txtLBCount, "42 active players"); }
+            };
+            c.Moved = () => next ? lbPage - 1 : 1 - lbPage;
+            return c;
+        }
+        private static IEnumerator DriveK8n() { return DrvRealControl("k8n", "leaderboard Next (lbNext) with the page repainted unchanged", 1, 1, () => DrvLbPagerCase(true, false)); }
+        private static IEnumerator DriveK8nx() { return DrvRealControl("k8nx", "leaderboard Next (lbNext) with the page repainted 2/4 -> 3/4", 1, 0, () => DrvLbPagerCase(true, true)); }
+        private static IEnumerator DriveK8p() { return DrvRealControl("k8p", "leaderboard Prev (lbPrev) with the page repainted unchanged", 1, 1, () => DrvLbPagerCase(false, false)); }
+        private static IEnumerator DriveK8px() { return DrvRealControl("k8px", "leaderboard Prev (lbPrev) with the page repainted 2/4 -> 3/4", 1, 0, () => DrvLbPagerCase(false, true)); }
+        // 1v2 Side while not seated: "Side: Any" shown (ovtSidePainted 0); the changed repaint writes
+        // what the fill writes for Solo (ovtSidePainted, then the label).
+        private static DrvRealCase DrvOvtSideCase(bool change)
+        {
+            if (ovtSeatedPainted || !string.IsNullOrEmpty(ApiClient.OvtLobby.OpenLobbyId)) return new DrvRealCase { Refused = "seated in a 1v2 lobby: Side would send a prefs PATCH" };
+            if (ovtSideBtn == null) return new DrvRealCase { Refused = "the 1v2 Side button is not built" };
+            int pref0 = ovtPreferredSide, painted0 = ovtSidePainted;
+            bool on0 = ovtSideBtn.activeSelf;
+            var lbl = UIFactory.GetButtonText(ovtSideBtn);
+            string lblTxt0 = UIFactory.GetTmpText(lbl);
+            var c = new DrvRealCase
+            {
+                Press = ovtSideBtn,
+                PutBack = () =>
+                {
+                    ovtPreferredSide = pref0;
+                    ovtSidePainted = painted0;
+                    ovtSideBtn.SetActive(on0);
+                    UIFactory.SetTextRaw(lbl, lblTxt0 ?? "");
+                    dirty = true;
+                },
+            };
+            try
+            {
+                ovtPreferredSide = 0; ovtSidePainted = 0;
+                ovtSideBtn.SetActive(true);
+                UIFactory.SetTextRaw(lbl, "Side: Any");
+            }
+            catch { c.PutBack(); throw; }
+            c.Repaint = () =>
+            {
+                if (change) { ovtSidePainted = 1; UIFactory.SetTextRaw(lbl, "Side: Solo"); }
+                else { ovtSidePainted = 0; UIFactory.SetTextRaw(lbl, "Side: Any"); }
+            };
+            c.Moved = () => (ovtPreferredSide + 3) % 3;
+            return c;
+        }
+        private static IEnumerator DriveK8s() { return DrvRealControl("k8s", "1v2 Side (ovtSideBtn), not seated, repainted unchanged", 11, 1, () => DrvOvtSideCase(false)); }
+        private static IEnumerator DriveK8sx() { return DrvRealControl("k8sx", "1v2 Side (ovtSideBtn), not seated, repainted Any -> Solo", 11, 0, () => DrvOvtSideCase(true)); }
+        // 2v2 Team while not seated: "Team: Any" shown (teamPrefPainted 0); the changed repaint writes
+        // what RenderHostLobbySection writes for team 1 (teamPrefPainted, then the label).
+        private static DrvRealCase DrvTeamPrefCase(bool change)
+        {
+            if (teamSeatedPainted || !string.IsNullOrEmpty(ApiClient.TeamLobby.OpenLobbyId)) return new DrvRealCase { Refused = "seated in a 2v2 lobby: Team would send a prefs PATCH" };
+            if (teamLobbyPrefBtn == null) return new DrvRealCase { Refused = "the 2v2 Team button is not built" };
+            int pref0 = teamLobbyPrefTeam, painted0 = teamPrefPainted;
+            bool on0 = teamLobbyPrefBtn.activeSelf;
+            var lbl = UIFactory.GetButtonText(teamLobbyPrefBtn);
+            string lblTxt0 = UIFactory.GetTmpText(lbl);
+            var c = new DrvRealCase
+            {
+                Press = teamLobbyPrefBtn,
+                PutBack = () =>
+                {
+                    teamLobbyPrefTeam = pref0;
+                    teamPrefPainted = painted0;
+                    teamLobbyPrefBtn.SetActive(on0);
+                    UIFactory.SetTextRaw(lbl, lblTxt0 ?? "");
+                    dirty = true;
+                },
+            };
+            try
+            {
+                teamLobbyPrefTeam = 0; teamPrefPainted = 0;
+                teamLobbyPrefBtn.SetActive(true);
+                UIFactory.SetTextRaw(lbl, "Team: Any");
+            }
+            catch { c.PutBack(); throw; }
+            c.Repaint = () =>
+            {
+                if (change) { teamPrefPainted = 1; UIFactory.SetTextRaw(lbl, "Team: <color=#FFB347>1</color>"); }
+                else { teamPrefPainted = 0; UIFactory.SetTextRaw(lbl, "Team: Any"); }
+            };
+            c.Moved = () => (teamLobbyPrefTeam + 3) % 3;
+            return c;
+        }
+        private static IEnumerator DriveK8t() { return DrvRealControl("k8t", "2v2 Team (teamLobbyPrefBtn), not seated, repainted unchanged", 8, 1, () => DrvTeamPrefCase(false)); }
+        private static IEnumerator DriveK8tx() { return DrvRealControl("k8tx", "2v2 Team (teamLobbyPrefBtn), not seated, repainted Any -> 1", 8, 0, () => DrvTeamPrefCase(true)); }
         // h2s/h2sx (SETTINGS-R7 H2): Search Ranked marked DigestTint as BuildRankedRow marks it.
         // TickRankedHint's tint during the hold executes once; its label changed is still refused.
         private static DrvRowCase DrvSearchRow(Transform row, System.Action hit, bool label)
