@@ -5904,7 +5904,8 @@ def same_frame_retire_problems(texts):
     ab = span_at(md[0], r"private static IEnumerator DrvSameFrame\(")
     dsf = md[1][ab[0]:ab[1]] if ab else ""
     if 'good = want == "hidden" ? (!visNow && hits == 0 && whyNow == refusal) : (visNow && hits == 1 && whyNow == null);' not in dsf \
-            or '"; want hidden + 0, refusal " + refusal' not in dsf or 'string refusal = "display", bool unbind = false)' not in dsf:
+            or '"; want hidden + 0, refusal " + refusal' not in dsf \
+            or md[1].replace("\r\n", "\n").count('System.Func<string> check = null,\n            string refusal = "display", bool unbind = false)') != 1:
         out.append("DrvSameFrame: the verdict is not one outcome per scenario")
     # ASK10-DRIVE-KINDS: the kind control removes the pressed row's bindings
     # only when asked, and puts each back in a finally around the gesture.
@@ -6640,30 +6641,3 @@ def test_l1_real_control_negative_is_named(case):
     assert mutated != TEXTS, cid
     probs = real_control_problems(mutated)
     assert any(want in p for p in probs), (cid, probs)
-
-
-def test_w41m_attach_probe_temporary():
-    """TEMPORARY (W41m L2 only; the re-pin commit removes it): the attach tool,
-    tools/keybind_surfaces.py attach --tree <this tree>, run in this process on
-    the seat (whose wrapper admits pytest only). When its rows differ from the
-    manifest's, its whole output is printed between markers with its md5 and
-    the test fails, so the seat's log carries the tool's own output."""
-    import contextlib
-    import hashlib
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("keybind_surfaces_w41m", str(REPO / "tools" / "keybind_surfaces.py"))
-    ks = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ks)
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        rc = ks.main(["attach", "--tree", str(REPO)])
-    text = buf.getvalue()
-    man = io.open(str(REPO / "tools" / "keybind_surfaces_attach.tsv"), encoding="utf-8", newline="").read().replace("\r\n", "\n")
-    rows = [ln for ln in text.split("\n") if ln and not ln.startswith("#")]
-    mrows = [ln for ln in man.split("\n") if ln and not ln.startswith("#")]
-    if rc == 0 and rows == mrows:
-        return
-    print("W41M-ATTACH-BEGIN rc=%d lines=%d md5=%s" % (rc, len(text.splitlines()), hashlib.md5(text.encode("utf-8")).hexdigest()))
-    print(text, end="")
-    print("W41M-ATTACH-END")
-    pytest.fail("W41M the attach tool's rows differ from the manifest: %d rows, manifest %d" % (len(rows), len(mrows)))
