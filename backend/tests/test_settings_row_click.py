@@ -5814,6 +5814,14 @@ SAME_FRAME_RETIRES = {
     "sf10": ("sf10r", "sf10m", "DrvRetireBracket", "RefreshTournaments",
              "for (int i = 0; i < tBracketRowPool.Count; i++) tBracketRowPool[i].SetActive(false);"),
 }
+# Ruling ASK10-DRIVE-KINDS: the refusal kind each transition and its mutant
+# name. A bound row hidden under the hold is refused by identity: the release
+# checks identity first (NativeUI.cs GestureRelease) and the binding lookup
+# does not search inactive objects. The bracket rows carry no binding and are
+# refused by display. Each bound transition has a kind control (its row's
+# bindings removed for the gesture), which must read DrvRedNoIdentity.
+SAME_FRAME_KIND = {"sf1": "identity", "sf2": "identity", "sf3": "identity", "sf10": "display"}
+SAME_FRAME_KIND_CONTROLS = {"sf1": "sf1i", "sf2": "sf2i", "sf3": "sf3i"}
 
 
 def same_frame_retire_problems(texts):
@@ -5840,10 +5848,20 @@ def same_frame_retire_problems(texts):
             if x not in arms or '"%s"' % x not in scen:
                 out.append("%s: %s is not a registered drive scenario" % (sf, x))
         br, bm = body(r), body(m)
-        if 'want: "hidden", retire: %s)' % setup not in br or "undoHide" in br:
+        kind = SAME_FRAME_KIND[sf]
+        kw = 'want: "hidden", ' + ("" if kind == "display" else 'refusal: "%s", ' % kind)
+        if 'want: "hidden", ' not in br or 'retire: %s)' % setup not in br or "undoHide" in br or "unbind" in br:
             out.append("%s: %s does not assert hidden through %s" % (sf, r, setup))
-        if 'verdict: DrvMutantVerdict("%s"), want: "hidden", retire: %s, undoHide: true)' % (m.upper(), setup) not in bm:
+        elif kw + 'retire: %s)' % setup not in br:
+            out.append("%s: %s does not want refusal %s" % (sf, r, kind))
+        if 'verdict: DrvMutantVerdict("%s"), ' % m.upper() + kw + 'retire: %s, undoHide: true)' % setup not in bm:
             out.append("%s: %s does not undo the hide under the mutant verdict" % (sf, m))
+        ctl = SAME_FRAME_KIND_CONTROLS.get(sf)
+        if ctl:
+            if ctl not in arms or '"%s"' % ctl not in scen:
+                out.append("%s: %s is not a registered drive scenario" % (sf, ctl))
+            if 'verdict: DrvMutantVerdict("%s"), ' % ctl.upper() + kw + 'retire: %s, unbind: true)' % setup not in body(ctl):
+                out.append("%s: %s does not remove the bindings under the mutant verdict" % (sf, ctl))
         ab = span_at(md[0], r"private static void %s\(DrvFxRec rec\)" % setup)
         sb = md[1][ab[0]:ab[1]] if ab else ""
         if "rec.retire = () =>" not in sb or not ("rec.Wrote(" in sb or "rec.unretire = () =>" in sb):
@@ -5856,7 +5874,8 @@ def same_frame_retire_problems(texts):
     # W41k K7: each mutant passes only on its own stated red, read from the
     # release's measured line; the red texts are in that line's own format.
     for cn, val in (("DrvRedUndoneHide", "visible, 1 activation(s), refusal none"),
-                    ("DrvRedNoDeferral", "visible, 0 activation(s), refusal identity")):
+                    ("DrvRedNoDeferral", "visible, 0 activation(s), refusal display"),
+                    ("DrvRedNoIdentity", "hidden, 0 activation(s), refusal display")):
         if 'private const string %s = "%s";' % (cn, val) not in md[1]:
             out.append("the stated red %s is not %r" % (cn, val))
     ab = span_at(md[0], r"private static System\.Action<string, bool> DrvMutantVerdict\(string sfn\)")
@@ -5864,11 +5883,14 @@ def same_frame_retire_problems(texts):
     if 'bool stated = red != null && measured && !good && l.Contains(": " + red + "; want ");' not in mvb \
             or "if (stated) DrvOk(" not in mvb or "DrvOk(" in mvb.replace("if (stated) DrvOk(", ""):
         out.append("DrvMutantVerdict: a mutant passes on any red, not only on its stated red")
-    if 'string red = sfn == "SF9M" ? DrvRedNoDeferral\n                : (sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M" || sfn == "SF10M") ? DrvRedUndoneHide : null;' \
+    if 'string red = sfn == "SF9M" ? DrvRedNoDeferral\n                : (sfn == "SF1I" || sfn == "SF2I" || sfn == "SF3I") ? DrvRedNoIdentity\n' \
+            '                : (sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M" || sfn == "SF10M") ? DrvRedUndoneHide : null;' \
             not in mvb.replace("\r\n", "\n"):
-        out.append("DrvMutantVerdict: the stated reds are not mapped (sf9m DrvRedNoDeferral; sf1m, sf2m, sf3m, sf10m DrvRedUndoneHide)")
-    mapped = set(re.findall(r'sfn == "(SF\d+M)"', mvb))
-    named = set(m.upper() for (_r, m, _s, _h, _hd) in SAME_FRAME_RETIRES.values()) | {"SF9M"}
+        out.append("DrvMutantVerdict: the stated reds are not mapped (sf9m DrvRedNoDeferral; sf1i, sf2i, sf3i DrvRedNoIdentity; "
+                   "sf1m, sf2m, sf3m, sf10m DrvRedUndoneHide)")
+    mapped = set(re.findall(r'sfn == "(SF\d+[MI])"', mvb))
+    named = set(m.upper() for (_r, m, _s, _h, _hd) in SAME_FRAME_RETIRES.values()) | {"SF9M"} \
+        | set(c.upper() for c in SAME_FRAME_KIND_CONTROLS.values())
     if mapped != named:
         out.append("DrvMutantVerdict: the stated-red map names %s, the mutants are %s" % (sorted(mapped), sorted(named)))
     ab = span_at(md[0], r"private static IEnumerator DrvSameFrame\(")
@@ -5881,8 +5903,16 @@ def same_frame_retire_problems(texts):
         out.append("sf9: the input source is not set held and put back")
     ab = span_at(md[0], r"private static IEnumerator DrvSameFrame\(")
     dsf = md[1][ab[0]:ab[1]] if ab else ""
-    if 'good = want == "hidden" ? (!visNow && hits == 0 && whyNow == "display") : (visNow && hits == 1 && whyNow == null);' not in dsf:
+    if 'good = want == "hidden" ? (!visNow && hits == 0 && whyNow == refusal) : (visNow && hits == 1 && whyNow == null);' not in dsf \
+            or '"; want hidden + 0, refusal " + refusal' not in dsf or 'string refusal = "display", bool unbind = false)' not in dsf:
         out.append("DrvSameFrame: the verdict is not one outcome per scenario")
+    # ASK10-DRIVE-KINDS: the kind control removes the pressed row's bindings
+    # only when asked, and puts each back in a finally around the gesture.
+    for t in ("if (unbind)", "UnityEngine.Object.DestroyImmediate(ub);",
+              "finally { foreach (var ux in unbound) if (ux.Key != null) PoolBinding.Bind(ux.Key, ux.Value); }"):
+        if dsf.count(t) != 1:
+            out.append("DrvSameFrame: the kind control does not remove the row's bindings and put each back in a finally")
+            break
     if "if (pass == 0 && retire != null) continue;" not in dsf:
         out.append("DrvSameFrame: a transition may use a real row")
     return out
@@ -5924,8 +5954,31 @@ def test_h5_deferral_source_defaults_to_the_physical_mouse():
 
 H5_NEGATIVES = (
     ("q1-transition-asserts-either-outcome",
-     lambda t: _sub(t, DRV, 'want: "hidden", retire: DrvRetireFfaBets); }', 'retire: DrvRetireFfaBets); }'),
+     lambda t: _sub(t, DRV, 'want: "hidden", refusal: "identity", retire: DrvRetireFfaBets); }', 'refusal: "identity", retire: DrvRetireFfaBets); }'),
      same_frame_retire_problems, "sf1: sf1r does not assert hidden through DrvRetireFfaBets"),
+    # Ruling ASK10-DRIVE-KINDS: a bound transition wanting display again, a
+    # kind control that keeps the bindings or that is read under another red,
+    # a changed kind red, and bindings not put back are each refused by name.
+    ("q12-bound-transition-wants-display-again",
+     lambda t: _sub(t, DRV, 'want: "hidden", refusal: "identity", retire: DrvRetireOvtSeated); }', 'want: "hidden", retire: DrvRetireOvtSeated); }'),
+     same_frame_retire_problems, "sf3: sf3r does not want refusal identity"),
+    ("q13-kind-control-keeps-the-bindings",
+     lambda t: _sub(t, DRV, 'verdict: DrvMutantVerdict("SF2I"), want: "hidden", refusal: "identity", retire: DrvRetireFfaInLobby, unbind: true); }',
+                    'verdict: DrvMutantVerdict("SF2I"), want: "hidden", refusal: "identity", retire: DrvRetireFfaInLobby); }'),
+     same_frame_retire_problems, "sf2: sf2i does not remove the bindings under the mutant verdict"),
+    ("q14-kind-control-under-another-red",
+     lambda t: _sub(t, DRV, '(sfn == "SF1I" || sfn == "SF2I" || sfn == "SF3I") ? DrvRedNoIdentity', '(sfn == "SF1I" || sfn == "SF2I" || sfn == "SF3I") ? DrvRedUndoneHide'),
+     same_frame_retire_problems, "DrvMutantVerdict: the stated reds are not mapped"),
+    ("q15-kind-red-changed",
+     lambda t: _sub(t, DRV, 'private const string DrvRedNoIdentity = "hidden, 0 activation(s), refusal display";',
+                    'private const string DrvRedNoIdentity = "hidden, 0 activation(s), refusal identity";'),
+     same_frame_retire_problems, "the stated red DrvRedNoIdentity is not"),
+    ("q16-bindings-not-put-back",
+     lambda t: _sub(t, DRV, "finally { foreach (var ux in unbound) if (ux.Key != null) PoolBinding.Bind(ux.Key, ux.Value); }", "finally { }"),
+     same_frame_retire_problems, "DrvSameFrame: the kind control does not remove the row's bindings and put each back in a finally"),
+    ("q17-verdict-ignores-the-kind",
+     lambda t: _sub(t, DRV, "whyNow == refusal) :", 'whyNow == "display") :'),
+     same_frame_retire_problems, "DrvSameFrame: the verdict is not one outcome per scenario"),
     ("q2-mutant-keeps-the-hide",
      lambda t: _sub(t, DRV, 'verdict: DrvMutantVerdict("SF10M"), want: "hidden", retire: DrvRetireBracket, undoHide: true); }',
                     'verdict: DrvMutantVerdict("SF10M"), want: "hidden", retire: DrvRetireBracket); }'),
@@ -5940,9 +5993,11 @@ H5_NEGATIVES = (
     ("q9-mutant-under-another-red",
      lambda t: _sub(t, DRV, 'string red = sfn == "SF9M" ? DrvRedNoDeferral\n', 'string red = sfn == "SF9M" ? DrvRedUndoneHide\n'),
      same_frame_retire_problems, "DrvMutantVerdict: the stated reds are not mapped"),
-    ("q10-stated-red-changed",
-     lambda t: _sub(t, DRV, 'private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal identity";',
-                    'private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal unset";'),
+    # ASK10-DRIVE-KINDS: sf9m's red is the display kind; the old stated kind
+    # (identity, which assumed a binding the bet rows do not carry) is refused.
+    ("q10-stated-red-the-old-kind",
+     lambda t: _sub(t, DRV, 'private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal display";',
+                    'private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal identity";'),
      same_frame_retire_problems, "the stated red DrvRedNoDeferral is not"),
     ("q11-a-mutant-without-a-stated-red",
      lambda t: _sub(t, DRV, '(sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M" || sfn == "SF10M")', '(sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M")'),
@@ -5951,7 +6006,7 @@ H5_NEGATIVES = (
      lambda t: _sub(t, N, "for(int i=0;i<ffaBrowserRows.Count;i++)ffaBrowserRows[i].root.SetActive(false);", ""),
      same_frame_retire_problems, "sf2: the hide"),
     ("q4-either-or-verdict",
-     lambda t: _sub(t, DRV, 'good = want == "hidden" ? (!visNow && hits == 0 && whyNow == "display") : (visNow && hits == 1 && whyNow == null);',
+     lambda t: _sub(t, DRV, 'good = want == "hidden" ? (!visNow && hits == 0 && whyNow == refusal) : (visNow && hits == 1 && whyNow == null);',
                     'good = (visNow && hits == 1) || (!visNow && hits == 0);'),
      same_frame_retire_problems, "DrvSameFrame: the verdict is not one outcome per scenario"),
     ("q5-source-default-changed",
@@ -6585,3 +6640,30 @@ def test_l1_real_control_negative_is_named(case):
     assert mutated != TEXTS, cid
     probs = real_control_problems(mutated)
     assert any(want in p for p in probs), (cid, probs)
+
+
+def test_w41m_attach_probe_temporary():
+    """TEMPORARY (W41m L2 only; the re-pin commit removes it): the attach tool,
+    tools/keybind_surfaces.py attach --tree <this tree>, run in this process on
+    the seat (whose wrapper admits pytest only). When its rows differ from the
+    manifest's, its whole output is printed between markers with its md5 and
+    the test fails, so the seat's log carries the tool's own output."""
+    import contextlib
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("keybind_surfaces_w41m", str(REPO / "tools" / "keybind_surfaces.py"))
+    ks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ks)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = ks.main(["attach", "--tree", str(REPO)])
+    text = buf.getvalue()
+    man = io.open(str(REPO / "tools" / "keybind_surfaces_attach.tsv"), encoding="utf-8", newline="").read().replace("\r\n", "\n")
+    rows = [ln for ln in text.split("\n") if ln and not ln.startswith("#")]
+    mrows = [ln for ln in man.split("\n") if ln and not ln.startswith("#")]
+    if rc == 0 and rows == mrows:
+        return
+    print("W41M-ATTACH-BEGIN rc=%d lines=%d md5=%s" % (rc, len(text.splitlines()), hashlib.md5(text.encode("utf-8")).hexdigest()))
+    print(text, end="")
+    print("W41M-ATTACH-END")
+    pytest.fail("W41M the attach tool's rows differ from the manifest: %d rows, manifest %d" % (len(rows), len(mrows)))

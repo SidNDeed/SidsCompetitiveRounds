@@ -1985,6 +1985,9 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf3m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf3m]', 'NativeUI.SettingsDrive.cs:DriveSf3m'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf3r', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf3r]', 'NativeUI.SettingsDrive.cs:DriveSf3r'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf9m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf9m]', 'NativeUI.SettingsDrive.cs:DriveSf9m'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf1i', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf1i]', 'NativeUI.SettingsDrive.cs:DriveSf1i'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf2i', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf2i]', 'NativeUI.SettingsDrive.cs:DriveSf2i'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf3i', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf3i]', 'NativeUI.SettingsDrive.cs:DriveSf3i'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-dneg', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[dneg]', 'NativeUI.SettingsDrive.cs:DriveDneg'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf1', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf1]', 'NativeUI.SettingsDrive.cs:DriveSf1'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf2', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf2]', 'NativeUI.SettingsDrive.cs:DriveSf2'),
@@ -2013,7 +2016,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1225
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1228
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

@@ -58,7 +58,7 @@ namespace CompetitiveRounds
               "h2s", "h2sx", "h2da", "h2db", "h2dd", "h2m", "h2w", "h2p", "h2px", "dneg",
               "k8n", "k8nx", "k8p", "k8px", "k8s", "k8sx", "k8t", "k8tx",
               "sf1", "sf2", "sf3", "sf4", "sf5", "sf6", "sf7", "sf8", "sf9", "sf10", "sfx1", "sfx2",
-              "sf1r", "sf1m", "sf2r", "sf2m", "sf3r", "sf3m", "sf10r", "sf10m", "sf9m" };
+              "sf1r", "sf1m", "sf1i", "sf2r", "sf2m", "sf2i", "sf3r", "sf3m", "sf3i", "sf10r", "sf10m", "sf9m" };
 
         /// <summary>Scenarios that run only when named: design T7-b's two
         /// launches ("t7b", then "t7r-&lt;picked&gt;-&lt;previous&gt;-&lt;found&gt;"),
@@ -263,10 +263,13 @@ namespace CompetitiveRounds
                 case "sf10": return DriveSf10();
                 case "sf1r": return DriveSf1r();
                 case "sf1m": return DriveSf1m();
+                case "sf1i": return DriveSf1i();
                 case "sf2r": return DriveSf2r();
                 case "sf2m": return DriveSf2m();
+                case "sf2i": return DriveSf2i();
                 case "sf3r": return DriveSf3r();
                 case "sf3m": return DriveSf3m();
+                case "sf3i": return DriveSf3i();
                 case "sf10r": return DriveSf10r();
                 case "sf10m": return DriveSf10m();
                 case "sf9m": return DriveSf9m();
@@ -4100,15 +4103,27 @@ namespace CompetitiveRounds
         }
         // SETTINGS-R7 H5: one outcome per scenario. `want` "visible" (the
         // unchanged refresh): visible + 1, no refusal. `want` "hidden" (a
-        // transition): hidden + 0, refused by the display. A transition names
-        // its `retire` setup, run inside the family's install: what the held
-        // refresh changes (rec.retire, run just before the refresh), its live
-        // probe and put-backs; it never uses a real row. `undoHide` (the
+        // transition): hidden + 0, refused by the kind `refusal` names. The
+        // kind follows the release's order (NativeUI.cs GestureRelease
+        // :1517-1518: identity is checked before display). A hidden row that
+        // carries a PoolBinding is refused by "identity": SameTarget looks its
+        // binding up with GetComponentInParent (:1532), which does not search
+        // inactive objects, so the press binding is no longer found. A hidden
+        // row with no PoolBinding (sf10r's bracket rows) keeps its identity
+        // and is refused by "display" (ruling ASK10-DRIVE-KINDS). A transition
+        // names its `retire` setup, run inside the family's install: what the
+        // held refresh changes (rec.retire, run just before the refresh), its
+        // live probe and put-backs; it never uses a real row. `undoHide` (the
         // runtime mutant of a branch) re-shows what the refresh hid, so the
-        // scenario must go red. `check` is read in the release's frame.
+        // scenario must go red. `unbind` (the runtime control of a bound
+        // transition's kind) removes every PoolBinding on the pressed row's
+        // chain for the gesture and puts each back after it, so the release
+        // passes the identity check and reaches the display check. `check` is
+        // read in the release's frame.
         private static IEnumerator DrvSameFrame(string id, string fam, int tab, System.Func<IEnumerable<GameObject>> rows, System.Action refresh,
             DrvFx fx = null, System.Action hold = null, System.Action<string, bool> verdict = null,
-            string want = "visible", System.Action<DrvFxRec> retire = null, bool undoHide = false, System.Func<string> check = null)
+            string want = "visible", System.Action<DrvFxRec> retire = null, bool undoHide = false, System.Func<string> check = null,
+            string refusal = "display", bool unbind = false)
         {
             if (retire != null && fx != null)
             {
@@ -4194,25 +4209,39 @@ namespace CompetitiveRounds
                     ch.onClick = () => hits++;
                     var go = ch.gameObject;
                     Vector3 p = ch.DriveScreenPoint(go.GetComponent<RectTransform>(), 0.5f, 0.5f);
+                    // ASK10-DRIVE-KINDS: the control's bindings, removed before the press and put back after the release.
+                    var unbound = new List<KeyValuePair<GameObject, object>>();
+                    if (unbind)
+                        for (var ut = ch.transform; ut != null; ut = ut.parent)
+                        {
+                            var ub = ut.GetComponent<PoolBinding>();
+                            if (ub == null) continue;
+                            unbound.Add(new KeyValuePair<GameObject, object>(ut.gameObject, ub.Identity));
+                            UnityEngine.Object.DestroyImmediate(ub);
+                        }
                     ClickHandler.LastRefusal = "unset";
                     try
                     {
-                        yield return ClickHandler.DriveGesture(row.transform, p, p, 0.3f,
-                            () =>
-                            {
-                                try
+                        try
+                        {
+                            yield return ClickHandler.DriveGesture(row.transform, p, p, 0.3f,
+                                () =>
                                 {
-                                    List<GameObject> shownBefore = undoHide ? DrvShownChain(rows()) : null;
-                                    if (rec != null && rec.retire != null) rec.retire();
-                                    if (hold != null) hold();
-                                    refresh();
-                                    if (shownBefore != null) foreach (var g in shownBefore) if (g != null && !g.activeSelf) g.SetActive(true);
-                                }
-                                catch (Exception e) { DrvNote(tag + " refresh threw " + e.Message); }
-                            },
-                            () => DrvUgui(go), uguiFirst: true);
+                                    try
+                                    {
+                                        List<GameObject> shownBefore = undoHide ? DrvShownChain(rows()) : null;
+                                        if (rec != null && rec.retire != null) rec.retire();
+                                        if (hold != null) hold();
+                                        refresh();
+                                        if (shownBefore != null) foreach (var g in shownBefore) if (g != null && !g.activeSelf) g.SetActive(true);
+                                    }
+                                    catch (Exception e) { DrvNote(tag + " refresh threw " + e.Message); }
+                                },
+                                () => DrvUgui(go), uguiFirst: true);
+                        }
+                        finally { if (ch != null) ch.onClick = saved; }
                     }
-                    finally { if (ch != null) ch.onClick = saved; }
+                    finally { foreach (var ux in unbound) if (ux.Key != null) PoolBinding.Bind(ux.Key, ux.Value); }
                     // SETTINGS-R7 H5: the outcome is read in the release's frame, before
                     // a transition's seat state goes back (DrvUnretire) and before any tick
                     visNow = go != null && go.activeInHierarchy;
@@ -4229,10 +4258,10 @@ namespace CompetitiveRounds
                     if (replaced) line = tag + ": fixture replaced before the release (" + got + ")";
                     else
                     {
-                        good = want == "hidden" ? (!visNow && hits == 0 && whyNow == "display") : (visNow && hits == 1 && whyNow == null);
+                        good = want == "hidden" ? (!visNow && hits == 0 && whyNow == refusal) : (visNow && hits == 1 && whyNow == null);
                         if (chk != null) good = false;
                         line = tag + ": " + got + (chk != null ? "; " + chk : "")
-                            + (good ? "" : want == "hidden" ? "; want hidden + 0, refusal display" : "; want visible + 1, refusal none");
+                            + (good ? "" : want == "hidden" ? "; want hidden + 0, refusal " + refusal : "; want visible + 1, refusal none");
                     }
                 }
                 finally { if (rec != null) DrvFxPutBack(tag, rec, refresh); }
@@ -4546,18 +4575,32 @@ namespace CompetitiveRounds
         // whole-pool hide); sf2r sits in an FFA lobby for the held refresh (RenderFfaLobbySection's
         // browser hide); sf3r is seated in a 1v2 lobby (RenderHostLobbySection's seated hide); sf10r
         // installs a built bracket (RefreshTournaments' placeholder retirement for the visual bracket).
+        // ASK10-DRIVE-KINDS: sf1r, sf2r and sf3r want "identity". Each hides a bound row root
+        // (RenderFfaBettingSection's pool hide, bound at NativeUI.cs:5655/:5671; RenderFfaLobbySection's
+        // browser hide, bound at :5844/:5863; RenderHostLobbySection's seated hide, bound at :6283/:6299),
+        // and the release checks identity first, which no longer finds the hidden row's binding. sf10r
+        // wants "display": the bracket rows carry no PoolBinding. Each mutant names its transition's kind.
+        // sf1i, sf2i and sf3i are the kind's controls: the same transition with the row's bindings removed
+        // for the gesture (unbind), so the release passes identity and reaches display, which the
+        // transition's want refuses; each reads red as DrvRedNoIdentity states.
         private static IEnumerator DriveSf1r() { return DrvSameFrame("sf1r", "FFA betting emptied while held (ffaBetLobbyRows)", 12, () => DrvRoots(ffaBetLobbyRows, r => r.root), RefreshFfaTab,
             new DrvFx { via = "RenderFfaBettingSection (NativeUI.cs, from RefreshFfaTab) over ApiClient.CachedFfaBettable", clear = "the as-found CachedFfaBettable re-rendered by RenderFfaBettingSection", install = DrvFxFfaBets },
-            want: "hidden", retire: DrvRetireFfaBets); }
+            want: "hidden", refusal: "identity", retire: DrvRetireFfaBets); }
         private static IEnumerator DriveSf1m() { return DrvSameFrame("sf1m", "FFA betting emptied, hide undone (ffaBetLobbyRows)", 12, () => DrvRoots(ffaBetLobbyRows, r => r.root), RefreshFfaTab,
             new DrvFx { via = "RenderFfaBettingSection (NativeUI.cs, from RefreshFfaTab) over ApiClient.CachedFfaBettable", clear = "the as-found CachedFfaBettable re-rendered by RenderFfaBettingSection", install = DrvFxFfaBets },
-            verdict: DrvMutantVerdict("SF1M"), want: "hidden", retire: DrvRetireFfaBets, undoHide: true); }
+            verdict: DrvMutantVerdict("SF1M"), want: "hidden", refusal: "identity", retire: DrvRetireFfaBets, undoHide: true); }
+        private static IEnumerator DriveSf1i() { return DrvSameFrame("sf1i", "FFA betting emptied, bindings removed (ffaBetLobbyRows)", 12, () => DrvRoots(ffaBetLobbyRows, r => r.root), RefreshFfaTab,
+            new DrvFx { via = "RenderFfaBettingSection (NativeUI.cs, from RefreshFfaTab) over ApiClient.CachedFfaBettable", clear = "the as-found CachedFfaBettable re-rendered by RenderFfaBettingSection", install = DrvFxFfaBets },
+            verdict: DrvMutantVerdict("SF1I"), want: "hidden", refusal: "identity", retire: DrvRetireFfaBets, unbind: true); }
         private static IEnumerator DriveSf2r() { return DrvSameFrame("sf2r", "FFA browser, in a lobby while held (ffaBrowserRows)", 12, () => DrvRoots(ffaBrowserRows, r => r.root), RefreshFfaTab,
             new DrvFx { via = "RenderFfaLobbySection (from RefreshFfaTab) over ApiClient.CachedFfaLobbies", clear = "the as-found CachedFfaLobbies re-rendered by RenderFfaLobbySection", install = DrvFxFfaLobbies, blocked = DrvSf2Blocked },
-            want: "hidden", retire: DrvRetireFfaInLobby); }
+            want: "hidden", refusal: "identity", retire: DrvRetireFfaInLobby); }
         private static IEnumerator DriveSf2m() { return DrvSameFrame("sf2m", "FFA browser, in a lobby, hide undone (ffaBrowserRows)", 12, () => DrvRoots(ffaBrowserRows, r => r.root), RefreshFfaTab,
             new DrvFx { via = "RenderFfaLobbySection (from RefreshFfaTab) over ApiClient.CachedFfaLobbies", clear = "the as-found CachedFfaLobbies re-rendered by RenderFfaLobbySection", install = DrvFxFfaLobbies, blocked = DrvSf2Blocked },
-            verdict: DrvMutantVerdict("SF2M"), want: "hidden", retire: DrvRetireFfaInLobby, undoHide: true); }
+            verdict: DrvMutantVerdict("SF2M"), want: "hidden", refusal: "identity", retire: DrvRetireFfaInLobby, undoHide: true); }
+        private static IEnumerator DriveSf2i() { return DrvSameFrame("sf2i", "FFA browser, in a lobby, bindings removed (ffaBrowserRows)", 12, () => DrvRoots(ffaBrowserRows, r => r.root), RefreshFfaTab,
+            new DrvFx { via = "RenderFfaLobbySection (from RefreshFfaTab) over ApiClient.CachedFfaLobbies", clear = "the as-found CachedFfaLobbies re-rendered by RenderFfaLobbySection", install = DrvFxFfaLobbies, blocked = DrvSf2Blocked },
+            verdict: DrvMutantVerdict("SF2I"), want: "hidden", refusal: "identity", retire: DrvRetireFfaInLobby, unbind: true); }
         private static string DrvSf2Blocked()
         {
             return string.IsNullOrEmpty(ApiClient.OpenFfaLobbyId) ? null
@@ -4565,10 +4608,13 @@ namespace CompetitiveRounds
         }
         private static IEnumerator DriveSf3r() { return DrvSameFrame("sf3r", "hosted browser, seated while held (ovtLobbyBrowserRows)", 11, () => DrvRoots(ovtLobbyBrowserRows, r => r.root), RefreshOneVTwoTab,
             new DrvFx { via = "RenderHostLobbySection (from RefreshOneVTwoTab) over ApiClient.OvtLobby.CachedLobbies", clear = "the as-found OvtLobby.CachedLobbies re-rendered by RenderHostLobbySection", install = DrvFxOvtLobbies },
-            want: "hidden", retire: DrvRetireOvtSeated); }
+            want: "hidden", refusal: "identity", retire: DrvRetireOvtSeated); }
         private static IEnumerator DriveSf3m() { return DrvSameFrame("sf3m", "hosted browser, seated, hide undone (ovtLobbyBrowserRows)", 11, () => DrvRoots(ovtLobbyBrowserRows, r => r.root), RefreshOneVTwoTab,
             new DrvFx { via = "RenderHostLobbySection (from RefreshOneVTwoTab) over ApiClient.OvtLobby.CachedLobbies", clear = "the as-found OvtLobby.CachedLobbies re-rendered by RenderHostLobbySection", install = DrvFxOvtLobbies },
-            verdict: DrvMutantVerdict("SF3M"), want: "hidden", retire: DrvRetireOvtSeated, undoHide: true); }
+            verdict: DrvMutantVerdict("SF3M"), want: "hidden", refusal: "identity", retire: DrvRetireOvtSeated, undoHide: true); }
+        private static IEnumerator DriveSf3i() { return DrvSameFrame("sf3i", "hosted browser, seated, bindings removed (ovtLobbyBrowserRows)", 11, () => DrvRoots(ovtLobbyBrowserRows, r => r.root), RefreshOneVTwoTab,
+            new DrvFx { via = "RenderHostLobbySection (from RefreshOneVTwoTab) over ApiClient.OvtLobby.CachedLobbies", clear = "the as-found OvtLobby.CachedLobbies re-rendered by RenderHostLobbySection", install = DrvFxOvtLobbies },
+            verdict: DrvMutantVerdict("SF3I"), want: "hidden", refusal: "identity", retire: DrvRetireOvtSeated, unbind: true); }
         private static IEnumerator DriveSf10r() { return DrvSameFrame("sf10r", "bracket built while held (tBracketRowPool)", 7, () => DrvRoots(tBracketRowPool, g => g), RefreshTournaments,
             new DrvFx { via = "RefreshTournaments over ApiClient.CachedTournament", clear = "the as-found CachedTournament re-rendered by RefreshTournaments", install = DrvFxTournament },
             want: "hidden", retire: DrvRetireBracket); }
@@ -4580,11 +4626,18 @@ namespace CompetitiveRounds
         // must show at the release. An undone hide (sf1m, sf2m, sf3m, sf10m):
         // the stale row is still shown and the release activates it once with
         // no refusal. The deferral removed (sf9m): with the input source free,
-        // RefreshTournamentBets fills inside the hold, so the store's swap
-        // (the pressed series replaced by drv-sf9b) rebinds the pressed row:
-        // the row stays shown, nothing activates, the refusal is "identity".
+        // RefreshTournamentBets fills inside the hold and repaints the pressed
+        // row. The tournament bet rows carry no PoolBinding (NativeUI.cs
+        // FillTournamentBetRows and GetOrCreateTournBetRow :27067-27098,
+        // AddBetButton :11851), so the identity check holds and the display
+        // check refuses: the row stays shown, nothing activates, the refusal is
+        // "display" (ruling ASK10-DRIVE-KINDS). A bound transition with its
+        // bindings removed (sf1i, sf2i, sf3i): the release passes identity and
+        // the hidden row's digest differs, so it is refused by "display" where
+        // its transition wants "identity".
         private const string DrvRedUndoneHide = "visible, 1 activation(s), refusal none";
-        private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal identity";
+        private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal display";
+        private const string DrvRedNoIdentity = "hidden, 0 activation(s), refusal display";
         // A mutant passes only on a measured release showing exactly its
         // stated red; any other outcome (an unresolved release, "refusal
         // unset", another refusal, a fixture failure or a replaced fixture),
@@ -4592,6 +4645,7 @@ namespace CompetitiveRounds
         private static System.Action<string, bool> DrvMutantVerdict(string sfn)
         {
             string red = sfn == "SF9M" ? DrvRedNoDeferral
+                : (sfn == "SF1I" || sfn == "SF2I" || sfn == "SF3I") ? DrvRedNoIdentity
                 : (sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M" || sfn == "SF10M") ? DrvRedUndoneHide : null;
             return (l, good) =>
             {
