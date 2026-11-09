@@ -3653,20 +3653,14 @@ G19_NOTICE_PURE = {
     "OnlyCopyNote": "PlayerCardsUI.cs: words the last-copy warning",
     "TradedNote": "PlayerCardsUI.cs: words the traded-copies note",
     "string.Join": "joins text",
-    "string.Format": "formats text",
-    ".ToString": "formats a value",
-    "Math.Min": "arithmetic",
-    "Math.Max": "arithmetic",
-    "PcShort": "shortens an id for a log line",
-    "NonceForLog": "shortens a nonce for a log line",
-    "Trunc120": "truncates text",
-    ".GetType": "the exception's type for a log line",
-    "DrvList": "the drive's list formatter",
-    "DrvNum": "the drive's number formatter",
-    "DrvValue": "the drive's value formatter",
-    "DrvShow": "the drive's shown-text formatter",
     "San": "MailUI.cs:1570: escapes tags in text",
+    "Trunc": "MailUI.cs:1576: truncates text",
     "MailClient.ErrorDetail": "MailClient.cs:419: the localised wording of a response's error code",
+    "MailClient.RateLimitText": "MailClient.cs:406: the localised wording of a wait in seconds",
+    "TradeState": "PlayerCardsUI.cs:3951: the localised wording of the trading state",
+    "Math.Ceiling": "arithmetic",
+    ".ToArray": "copies a collection for string.Join",
+    ".ToUpperInvariant": "upper-cases text",
 }
 _G19_CALLEE = re.compile(r"(\bnew\s+)?(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
 _G19_CALL_KEYWORDS = {"if", "for", "foreach", "while", "switch", "return", "catch", "using", "lock"}
@@ -4518,14 +4512,16 @@ def g19_member_reaches(tree, q, allow=(), fname=None):
 
 
 # ---------------------------------------------------------------- SETTINGS-R7 H1: painted-operand admission
-# A callback that reads a PAINTED operand (a static or row field named
-# *Painted, or a G19_W_PAINTED accessor) is admitted only when that
-# operand's renderer is covered at the release. Each (file, method, operand)
-# read has a row: ("root", control, renderer): the control and the renderer
-# share a bound ancestor in the building method (a MkBoundGroup group or a
-# PoolBinding.Bind holder), so RowDigest hashes the renderer with the
-# control; ("self", control, None): the operand is painted onto the control's
-# own label (a GetButtonText(control) statement naming it); ("self", control,
+# A painted read (W41k K3: as _PAINTED_RD and _PAINTED_ACC match it: any
+# identifier ending in Painted, the row copies prefTeamBound, prefSideBound
+# and prefExtraBound, or a call of FfaCfgShown, TFencedTournament or
+# ShownPack) in a callback body or one plugin callee down needs a row whose
+# relation holds in the source. Each (file, method, operand) read has a row:
+# ("root", control, renderer): the control and the renderer share a bound
+# ancestor in the building method (a MkBoundGroup group or a PoolBinding.Bind
+# holder in the file; that RowDigest then hashes the renderer with the control
+# is the binding's own rule, not checked here); ("self", control, None): a
+# GetButtonText(control) statement anywhere in the file names the operand; ("self", control,
 # "painter:param:local"): a shared painter writes the operand from the local
 # its param's label shows, and every call naming the control passes it at
 # that param; W41k K4 ("identity", "copy=static|...", "binder:bind call"):
@@ -4562,13 +4558,12 @@ PAINTED_OPERANDS = {
     ("NativeUI.cs", "BuildTournamentsTab", "TFencedTournament"): ("fence", "TFencedTournament", None),
     ("NativeUI.cs", "OnForfeitClicked", "TFencedTournament"): ("fence", "TFencedTournament", None),
     # the shown pack is response-populated (a reveal appends to packHistory):
-    # its consumers send only after the ShardConfirmed guard refused the
-    # first press for the set derived from the read
+    # its consumers call SendShard only after a refusing ShardConfirmed guard
+    # on a value derived from the read
     ("PlayerCardsUI.cs", "OnShardPackClick", "ShownPack"): ("arm", "ShardConfirmed", "SendShard"),
     ("PlayerCardsUI.cs", "OnShardDupesClick", "ShownPack"): ("arm", "ShardConfirmed", "SendShard"),
-    # a callee of a settings row's release that words the detail pane's
-    # title from the row's last painted label: no ApiClient call in it or
-    # in the plugin methods it calls
+    # a callee of a settings row's release that reads LastPainted: no
+    # ApiClient call in it or in the plugin methods it calls (one level)
     ("NativeUI.Settings.cs", "SettingsRenderPane", "LastPainted"): ("display", None, None),
 }
 _PAINTED_RD = re.compile(r"(?<![\w])(\w*Painted|prefTeamBound|prefSideBound|prefExtraBound)\b(?!\s*=(?!=))")
@@ -6076,8 +6071,13 @@ def id_keyed_cache_problems(src):
     out = []
     head = src.split("\nTEXTS = read_tree(REPO)", 1)[0]
     lines = head.split("\n")
-    fn = None
+    fn, doc = None, False
     for i, ln in enumerate(lines):
+        if ln.count('"""') % 2 == 1:
+            doc = not doc                             # a docstring line is text, not code
+            continue
+        if doc:
+            continue
         m = re.match(r"^def (\w+)", ln)
         if m:
             fn = m.group(1)
