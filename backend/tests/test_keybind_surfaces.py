@@ -1998,6 +1998,14 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf10', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf10]', 'NativeUI.SettingsDrive.cs:DriveSf10'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sfx1', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sfx1]', 'NativeUI.SettingsDrive.cs:DriveSfx1'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sfx2', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sfx2]', 'NativeUI.SettingsDrive.cs:DriveSfx2'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8n', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8n]', 'NativeUI.SettingsDrive.cs:DriveK8n'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8nx', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8nx]', 'NativeUI.SettingsDrive.cs:DriveK8nx'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8p', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8p]', 'NativeUI.SettingsDrive.cs:DriveK8p'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8px', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8px]', 'NativeUI.SettingsDrive.cs:DriveK8px'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8s', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8s]', 'NativeUI.SettingsDrive.cs:DriveK8s'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8sx', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8sx]', 'NativeUI.SettingsDrive.cs:DriveK8sx'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8t', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8t]', 'NativeUI.SettingsDrive.cs:DriveK8t'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8tx', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8tx]', 'NativeUI.SettingsDrive.cs:DriveK8tx'),
 ]
 PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[%s]"
 
@@ -2005,7 +2013,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1217
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1225
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

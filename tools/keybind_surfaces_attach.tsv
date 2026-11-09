@@ -23102,6 +23102,7 @@ hop	KeybindRules.cs:Repaint	3c1ff168f78d9303	CompetitiveUI.cs:DrawFPS	delegate[&
 hop	KeybindRules.cs:Repaint	550716d22b31a74f	CompetitiveUI.cs:DrawDanceWheel	delegate[&]>CompetitiveUI.cs:DrawDanceWheel
 hop	KeybindRules.cs:Repaint	5c6873ec21ae8111	NativeUI.cs:DrawFfaRecentHoverGraph	delegate[&]>NativeUI.cs:DrawFfaRecentHoverGraph
 hop	KeybindRules.cs:Repaint	6076eb66f566f2f7	CompetitiveUI.cs:DrawDanceCountdown	delegate[&]>CompetitiveUI.cs:DrawDanceCountdown
+hop	KeybindRules.cs:Repaint	64fc24c55fa7825d	NativeUI.SettingsDrive.cs:DrvRealControl	delegate[ClickHandler.DriveGesture(#4)/&]>NativeUI.SettingsDrive.cs:DrvRealControl
 hop	KeybindRules.cs:Repaint	70248ceaf2174c0a	CompetitiveUI.cs:DrawInputOverlay	delegate[&]>CompetitiveUI.cs:DrawInputOverlay
 hop	KeybindRules.cs:Repaint	720750770d54f705	CompetitiveUI.cs:DrawH2HBanner	delegate[&]>CompetitiveUI.cs:DrawH2HBanner
 hop	KeybindRules.cs:Repaint	7295d2549a72576d	CompetitiveUI.cs:DrawFpsHoverGraph	delegate[&]>CompetitiveUI.cs:DrawFpsHoverGraph
@@ -26786,6 +26787,14 @@ hop	NativeUI.SettingsDrive.cs:DriveH4a	4b6f5d671eae8083	NativeUI.SettingsDrive.c
 hop	NativeUI.SettingsDrive.cs:DriveH4b	1e3021e171428b18	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "h4b"]{h4b}>NativeUI.SettingsDrive.cs:DriveScenario
 hop	NativeUI.SettingsDrive.cs:DriveH4c	011cd2110b3a5862	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "h4c"]{h4c}>NativeUI.SettingsDrive.cs:DriveScenario
 hop	NativeUI.SettingsDrive.cs:DriveH4d	f9ef9d8b04123d3a	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "h4d"]{h4d}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8n	5c4f0f0cdd62935c	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8n"]{k8n}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8nx	fc1dd073ba1b34bc	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8nx"]{k8nx}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8p	4259e67918a3cb93	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8p"]{k8p}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8px	fe46aa217d718228	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8px"]{k8px}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8s	c715627fff14591c	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8s"]{k8s}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8sx	3804baa9fb1d6888	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8sx"]{k8sx}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8t	ef3141fe453e6761	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8t"]{k8t}>NativeUI.SettingsDrive.cs:DriveScenario
+hop	NativeUI.SettingsDrive.cs:DriveK8tx	8f891ac2b5210242	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "k8tx"]{k8tx}>NativeUI.SettingsDrive.cs:DriveScenario
 hop	NativeUI.SettingsDrive.cs:DriveL11	5c2548509d0b32d2	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "l11"]{l11}>NativeUI.SettingsDrive.cs:DriveScenario
 hop	NativeUI.SettingsDrive.cs:DriveL2	0b10a78295a8c197	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "l2"]{l2}>NativeUI.SettingsDrive.cs:DriveScenario
 hop	NativeUI.SettingsDrive.cs:DriveL3	b42fe36d444bab86	NativeUI.SettingsDrive.cs:DriveScenario	dispatch[case "l3"]{l3}>NativeUI.SettingsDrive.cs:DriveScenario
@@ -26993,6 +27002,10 @@ hop	NativeUI.SettingsDrive.cs:DrvLangPrefsVerdict	9e271f15e6c83316	NativeUI.Sett
 hop	NativeUI.SettingsDrive.cs:DrvLanguage	b6d69b35641d696a	NativeUI.SettingsDrive.cs:DriveW2	ref>NativeUI.SettingsDrive.cs:DriveW2
 hop	NativeUI.SettingsDrive.cs:DrvLanguage	e7daf112864246a6	NativeUI.SettingsDrive.cs:DriveW3	ref>NativeUI.SettingsDrive.cs:DriveW3
 hop	NativeUI.SettingsDrive.cs:DrvLayoutRects	9a6d5fbdc7841604	NativeUI.SettingsDrive.cs:DriveW3	ref>NativeUI.SettingsDrive.cs:DriveW3
+hop	NativeUI.SettingsDrive.cs:DrvLbPagerCase	0219a37f71ade9f7	NativeUI.SettingsDrive.cs:DriveK8px	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8px
+hop	NativeUI.SettingsDrive.cs:DrvLbPagerCase	71a29fc9a5da5323	NativeUI.SettingsDrive.cs:DriveK8p	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8p
+hop	NativeUI.SettingsDrive.cs:DrvLbPagerCase	7f3f15c0aaabd44d	NativeUI.SettingsDrive.cs:DriveK8n	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8n
+hop	NativeUI.SettingsDrive.cs:DrvLbPagerCase	94bebf0a30919e89	NativeUI.SettingsDrive.cs:DriveK8nx	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8nx
 hop	NativeUI.SettingsDrive.cs:DrvList	02bcba6071dbc345	NativeUI.SettingsDrive.cs:DriveT5h	ref[DrvOk(#0)]>NativeUI.SettingsDrive.cs:DriveT5h
 hop	NativeUI.SettingsDrive.cs:DrvList	1fad7acf1fb9d0cb	NativeUI.SettingsDrive.cs:DriveW3c	ref[DrvBad(#0)]>NativeUI.SettingsDrive.cs:DriveW3c
 hop	NativeUI.SettingsDrive.cs:DrvList	231b401994fcec2b	NativeUI.SettingsDrive.cs:DriveW3	ref[DrvBad(#0)]>NativeUI.SettingsDrive.cs:DriveW3
@@ -27044,6 +27057,8 @@ hop	NativeUI.SettingsDrive.cs:DrvOptions	1658137362fd1e18	NativeUI.SettingsDrive
 hop	NativeUI.SettingsDrive.cs:DrvOptions	95c622cd14eac59a	NativeUI.SettingsDrive.cs:DrvSetValue	ref[case SettingsKind.Slider]>NativeUI.SettingsDrive.cs:DrvSetValue
 hop	NativeUI.SettingsDrive.cs:DrvOptions	fc18f9274340715f	NativeUI.SettingsDrive.cs:DrvAway	ref>NativeUI.SettingsDrive.cs:DrvAway
 hop	NativeUI.SettingsDrive.cs:DrvOtherSwitch	9310539dbc504893	NativeUI.SettingsDrive.cs:DriveG12	ref>NativeUI.SettingsDrive.cs:DriveG12
+hop	NativeUI.SettingsDrive.cs:DrvOvtSideCase	742dfd34fc7433ae	NativeUI.SettingsDrive.cs:DriveK8s	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8s
+hop	NativeUI.SettingsDrive.cs:DrvOvtSideCase	fd0d7279bf2c9240	NativeUI.SettingsDrive.cs:DriveK8sx	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8sx
 hop	NativeUI.SettingsDrive.cs:DrvPagerRow	4cf851e2251f9b1e	NativeUI.SettingsDrive.cs:DriveH1p	delegate[DrvDisplayWitness(#4=>)]>NativeUI.SettingsDrive.cs:DriveH1p
 hop	NativeUI.SettingsDrive.cs:DrvPagerRow	a54b5bf995420a49	NativeUI.SettingsDrive.cs:DriveH1pu	delegate[DrvDisplayWitness(#4=>)]>NativeUI.SettingsDrive.cs:DriveH1pu
 hop	NativeUI.SettingsDrive.cs:DrvPaneKey	1c8fd18cd628e84a	NativeUI.SettingsDrive.cs:DrvShootRow	ref>NativeUI.SettingsDrive.cs:DrvShootRow
@@ -27116,6 +27131,14 @@ hop	NativeUI.SettingsDrive.cs:DrvPutBack	fb27acee1529c4cf	NativeUI.SettingsDrive
 hop	NativeUI.SettingsDrive.cs:DrvR	42882478a02dda1b	NativeUI.SettingsDrive.cs:DrvLayoutRects	ref[l.Add(#0)]>NativeUI.SettingsDrive.cs:DrvLayoutRects
 hop	NativeUI.SettingsDrive.cs:DrvR4Class	4aae287f4b92dba6	NativeUI.SettingsDrive.cs:DriveR4	ref>NativeUI.SettingsDrive.cs:DriveR4
 hop	NativeUI.SettingsDrive.cs:DrvR4Sweep	80f54f57dad328a6	NativeUI.SettingsDrive.cs:DrvR4Class	ref>NativeUI.SettingsDrive.cs:DrvR4Class
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	01b44c50ca3316a7	NativeUI.SettingsDrive.cs:DriveK8tx	ref>NativeUI.SettingsDrive.cs:DriveK8tx
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	154ddb3e55938612	NativeUI.SettingsDrive.cs:DriveK8px	ref>NativeUI.SettingsDrive.cs:DriveK8px
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	2b94364f199791af	NativeUI.SettingsDrive.cs:DriveK8sx	ref>NativeUI.SettingsDrive.cs:DriveK8sx
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	56c2c0ca11b47c56	NativeUI.SettingsDrive.cs:DriveK8n	ref>NativeUI.SettingsDrive.cs:DriveK8n
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	8c512f6d9125e441	NativeUI.SettingsDrive.cs:DriveK8s	ref>NativeUI.SettingsDrive.cs:DriveK8s
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	cb301d768d12cf90	NativeUI.SettingsDrive.cs:DriveK8p	ref>NativeUI.SettingsDrive.cs:DriveK8p
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	dd56902c816f5363	NativeUI.SettingsDrive.cs:DriveK8t	ref>NativeUI.SettingsDrive.cs:DriveK8t
+hop	NativeUI.SettingsDrive.cs:DrvRealControl	e78284c03b0b4938	NativeUI.SettingsDrive.cs:DriveK8nx	ref>NativeUI.SettingsDrive.cs:DriveK8nx
 hop	NativeUI.SettingsDrive.cs:DrvReleaseFrame	740537a6b6b2e0db	NativeUI.SettingsDrive.cs:DriveG20	ref>NativeUI.SettingsDrive.cs:DriveG20
 hop	NativeUI.SettingsDrive.cs:DrvReleaseFrame	ae9641ced6dd0e2c	NativeUI.SettingsDrive.cs:DriveG20b	ref>NativeUI.SettingsDrive.cs:DriveG20b
 hop	NativeUI.SettingsDrive.cs:DrvResolution	5b1a2ac99680a405	NativeUI.SettingsDrive.cs:DriveW3	ref>NativeUI.SettingsDrive.cs:DriveW3
@@ -27227,6 +27250,8 @@ hop	NativeUI.SettingsDrive.cs:DrvTargetWitness	7f184f17f73338aa	NativeUI.Setting
 hop	NativeUI.SettingsDrive.cs:DrvTargetWitness	989f18722e135e61	NativeUI.SettingsDrive.cs:DriveG17b	ref>NativeUI.SettingsDrive.cs:DriveG17b
 hop	NativeUI.SettingsDrive.cs:DrvTargetWitness	a6012779df5b9f6c	NativeUI.SettingsDrive.cs:DriveG19b	ref>NativeUI.SettingsDrive.cs:DriveG19b
 hop	NativeUI.SettingsDrive.cs:DrvTargetWitness	bab39776dc54cec7	NativeUI.SettingsDrive.cs:DriveG22b	ref>NativeUI.SettingsDrive.cs:DriveG22b
+hop	NativeUI.SettingsDrive.cs:DrvTeamPrefCase	37f8bdfc344f627b	NativeUI.SettingsDrive.cs:DriveK8t	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8t
+hop	NativeUI.SettingsDrive.cs:DrvTeamPrefCase	c73499bcdd3d216f	NativeUI.SettingsDrive.cs:DriveK8tx	delegate[DrvRealControl(#4=>)]>NativeUI.SettingsDrive.cs:DriveK8tx
 hop	NativeUI.SettingsDrive.cs:DrvText	0fbc6553a997c9a6	NativeUI.SettingsDrive.cs:DrvPodiumRow	ref>NativeUI.SettingsDrive.cs:DrvPodiumRow
 hop	NativeUI.SettingsDrive.cs:DrvText	1a6a747a598ef0ed	NativeUI.SettingsDrive.cs:DrvPagerRow	ref>NativeUI.SettingsDrive.cs:DrvPagerRow
 hop	NativeUI.SettingsDrive.cs:DrvText	2aead62104cbf283	NativeUI.SettingsDrive.cs:DrvFfaRow	ref>NativeUI.SettingsDrive.cs:DrvFfaRow
@@ -27828,6 +27853,7 @@ hop	NativeUI.cs:DrawWideTooltip	e4d0f2101accd6ca	NativeUI.cs:DrawFfaCardsTooltip
 hop	NativeUI.cs:DriveGesture	054c59cae813f8df	NativeUI.SettingsDrive.cs:DriveG12	ref>NativeUI.SettingsDrive.cs:DriveG12
 hop	NativeUI.cs:DriveGesture	054ffc8ed4f1940d	NativeUI.SettingsDrive.cs:DriveG8	ref>NativeUI.SettingsDrive.cs:DriveG8
 hop	NativeUI.cs:DriveGesture	0605f75ac99b9387	NativeUI.SettingsDrive.cs:DrvSameFrame	ref>NativeUI.SettingsDrive.cs:DrvSameFrame
+hop	NativeUI.cs:DriveGesture	108383d1bc1e83b6	NativeUI.SettingsDrive.cs:DrvRealControl	ref>NativeUI.SettingsDrive.cs:DrvRealControl
 hop	NativeUI.cs:DriveGesture	1e373d54c2ce8097	NativeUI.SettingsDrive.cs:DrvTargetPress	ref>NativeUI.SettingsDrive.cs:DrvTargetPress
 hop	NativeUI.cs:DriveGesture	32aef813c6aa0029	NativeUI.SettingsDrive.cs:DrvDisplayWitness	ref>NativeUI.SettingsDrive.cs:DrvDisplayWitness
 hop	NativeUI.cs:DriveGesture	49cb5bb3ba917fa0	NativeUI.SettingsDrive.cs:DriveG9	ref>NativeUI.SettingsDrive.cs:DriveG9
@@ -27849,6 +27875,7 @@ hop	NativeUI.cs:DriveScreenPoint	9a57963701ec10ff	NativeUI.SettingsDrive.cs:DrvT
 hop	NativeUI.cs:DriveScreenPoint	9d029599a3c2bf05	NativeUI.SettingsDrive.cs:DrvReleaseFrame	ref>NativeUI.SettingsDrive.cs:DrvReleaseFrame
 hop	NativeUI.cs:DriveScreenPoint	a6e95ed06b05f13c	NativeUI.SettingsDrive.cs:DrvDupesPress	ref>NativeUI.SettingsDrive.cs:DrvDupesPress
 hop	NativeUI.cs:DriveScreenPoint	cd0ba29227b86a67	NativeUI.SettingsDrive.cs:DrvSameFrame	ref>NativeUI.SettingsDrive.cs:DrvSameFrame
+hop	NativeUI.cs:DriveScreenPoint	d70d8ae76927a0b2	NativeUI.SettingsDrive.cs:DrvRealControl	ref>NativeUI.SettingsDrive.cs:DrvRealControl
 hop	NativeUI.cs:Eligible	a7c3f4200209fdfd	NativeUI.cs:GesturePress	ref>NativeUI.cs:GesturePress
 hop	NativeUI.cs:Eligible	cce99712c5dc00ae	NativeUI.cs:GestureRelease	ref>NativeUI.cs:GestureRelease
 hop	NativeUI.cs:EnsureFfaDotSprites	3d014e3aee77a3e0	NativeUI.cs:BuildFfaRecentRowText	ref>NativeUI.cs:BuildFfaRecentRowText
@@ -27998,6 +28025,7 @@ hop	NativeUI.cs:GetButtonText	5254231932e25fae	TitleLaddersUI.cs:BuildEntry	ref>
 hop	NativeUI.cs:GetButtonText	58b9c364f4ee7727	NativeUI.cs:BuildTabBar	ref>NativeUI.cs:BuildTabBar
 hop	NativeUI.cs:GetButtonText	5e6b16b736369325	NativeUI.SettingsDrive.cs:DriveDneg	delegate[DrvDisplayWitness(#4=>)/=>{}]>NativeUI.SettingsDrive.cs:DriveDneg
 hop	NativeUI.cs:GetButtonText	611396b29f6e7942	NativeUI.cs:BuildTournamentsTab	ref[UIFactory.FitOneLine(#0)]>NativeUI.cs:BuildTournamentsTab
+hop	NativeUI.cs:GetButtonText	671c98091efa9f3a	NativeUI.SettingsDrive.cs:DrvOvtSideCase	ref>NativeUI.SettingsDrive.cs:DrvOvtSideCase
 hop	NativeUI.cs:GetButtonText	67b285c410d4b0d2	NativeUI.cs:CreateShopRow	ref>NativeUI.cs:CreateShopRow
 hop	NativeUI.cs:GetButtonText	6be55367d5b8e3e9	NativeUI.cs:SyncShopArtistFilterButtons	ref[shopArtistBtnTexts.Add(#0)]>NativeUI.cs:SyncShopArtistFilterButtons
 hop	NativeUI.cs:GetButtonText	6c67422cf95db047	NativeUI.cs:RenderFfaLobbySection	ref[UIFactory.SetTextRaw(#0)]>NativeUI.cs:RenderFfaLobbySection
@@ -28036,6 +28064,7 @@ hop	NativeUI.cs:GetButtonText	e48e9abb1ac71f3e	NativeUI.cs:RefreshFfaTab	ref[UIF
 hop	NativeUI.cs:GetButtonText	e7a03e3b16edc9c1	NativeUI.cs:RefreshOneVTwoTab	ref[UIFactory.SetText(#0)]>NativeUI.cs:RefreshOneVTwoTab
 hop	NativeUI.cs:GetButtonText	e83d285df2176fe0	NativeUI.cs:RefreshCompareCardsTab	ref[comparePickerTexts.Add(#0)]>NativeUI.cs:RefreshCompareCardsTab
 hop	NativeUI.cs:GetButtonText	effdff37629ccac4	PlayerCardsUI.cs:CreateTile	ref>PlayerCardsUI.cs:CreateTile
+hop	NativeUI.cs:GetButtonText	f062ad0c27955bdf	NativeUI.SettingsDrive.cs:DrvTeamPrefCase	ref>NativeUI.SettingsDrive.cs:DrvTeamPrefCase
 hop	NativeUI.cs:GetButtonText	f0f81dca4ee6af07	NativeUI.cs:RefreshTournaments	ref[UIFactory.SetColor(#0)]>NativeUI.cs:RefreshTournaments
 hop	NativeUI.cs:GetButtonText	f2b26313217270b8	NativeUI.cs:CreateMusicTrackRow	ref>NativeUI.cs:CreateMusicTrackRow
 hop	NativeUI.cs:GetButtonText	f6f7b02e363cfb8e	NativeUI.SettingsDrive.cs:DriveD1	delegate[DrvDisplayWitness(#4=>)/=>{}]>NativeUI.SettingsDrive.cs:DriveD1
@@ -28645,6 +28674,7 @@ hop	NativeUI.cs:SetTextRaw	36df362cf99a0b23	NativeUI.SettingsDrive.cs:DriveD1	en
 hop	NativeUI.cs:SetTextRaw	3780b29de8953aae	TitleLaddersUI.cs:PaintDrop	ref>TitleLaddersUI.cs:PaintDrop
 hop	NativeUI.cs:SetTextRaw	38c0fcf9ed88deb0	NativeUI.cs:RefreshMusicTab	ref>NativeUI.cs:RefreshMusicTab
 hop	NativeUI.cs:SetTextRaw	420b1ccb6fa426b7	NativeUI.cs:PaintAvatarVanilla	ref>NativeUI.cs:PaintAvatarVanilla
+hop	NativeUI.cs:SetTextRaw	425ee4a5a66aa372	NativeUI.SettingsDrive.cs:DrvTeamPrefCase	delegate[=>{}]>NativeUI.SettingsDrive.cs:DrvTeamPrefCase
 hop	NativeUI.cs:SetTextRaw	42e229aa482753c5	NativeUI.cs:RefreshTopLeftName	ref>NativeUI.cs:RefreshTopLeftName
 hop	NativeUI.cs:SetTextRaw	434df189e2b2b5bf	NativeUI.cs:RenderOvtLiveGames	ref>NativeUI.cs:RenderOvtLiveGames
 hop	NativeUI.cs:SetTextRaw	4409b5f736f2b70d	NativeUI.cs:RenderHostLobbySection	ref>NativeUI.cs:RenderHostLobbySection
@@ -28668,8 +28698,10 @@ hop	NativeUI.cs:SetTextRaw	68aa52a3ec823a7a	NativeUI.cs:BuildSettingsPaneTexts	d
 hop	NativeUI.cs:SetTextRaw	6a21f9f89bd190ce	NativeUI.cs:PaintAvatarModded	ref>NativeUI.cs:PaintAvatarModded
 hop	NativeUI.cs:SetTextRaw	6e1b3d0f391b1bd3	NativeUI.cs:AddRecentTournRow	ref>NativeUI.cs:AddRecentTournRow
 hop	NativeUI.cs:SetTextRaw	6edd4c78aab3efc4	PlayerCardsUI.cs:RefreshPictureRows	ref>PlayerCardsUI.cs:RefreshPictureRows
+hop	NativeUI.cs:SetTextRaw	703698bce12e1ccc	NativeUI.SettingsDrive.cs:DrvTeamPrefCase	ref>NativeUI.SettingsDrive.cs:DrvTeamPrefCase
 hop	NativeUI.cs:SetTextRaw	7054bc9aec020246	NativeUI.cs:RenderFfaLobbySection	ref>NativeUI.cs:RenderFfaLobbySection
 hop	NativeUI.cs:SetTextRaw	713b59be03ec226b	PlayerCardsUI.cs:RefreshSelectRow	ref>PlayerCardsUI.cs:RefreshSelectRow
+hop	NativeUI.cs:SetTextRaw	7580699d2a7f4975	NativeUI.SettingsDrive.cs:DrvLbPagerCase	delegate[=>{}]>NativeUI.SettingsDrive.cs:DrvLbPagerCase
 hop	NativeUI.cs:SetTextRaw	76cb189460f0c252	NativeUI.cs:PaintDateFormat	ref>NativeUI.cs:PaintDateFormat
 hop	NativeUI.cs:SetTextRaw	76f51d86b790fff2	NativeUI.cs:PaintCursorShape	ref>NativeUI.cs:PaintCursorShape
 hop	NativeUI.cs:SetTextRaw	779dc5c8646e8ccc	TitleLaddersUI.cs:SetMsgRaw	ref>TitleLaddersUI.cs:SetMsgRaw
@@ -28682,8 +28714,10 @@ hop	NativeUI.cs:SetTextRaw	7fae60a6e4539130	NativeUI.cs:CreateBracketCellRow	ref
 hop	NativeUI.cs:SetTextRaw	81295068ce2b9e9e	NativeUI.cs:RefreshOvtRecent	ref>NativeUI.cs:RefreshOvtRecent
 hop	NativeUI.cs:SetTextRaw	834a7edb0662968c	NativeUI.SettingsDrive.cs:DrvTileRow	ref>NativeUI.SettingsDrive.cs:DrvTileRow
 hop	NativeUI.cs:SetTextRaw	839433695c619b77	NativeUI.cs:ShowRecentSeriesRows	ref>NativeUI.cs:ShowRecentSeriesRows
+hop	NativeUI.cs:SetTextRaw	83a0279a5c03d547	NativeUI.SettingsDrive.cs:DrvLbPagerCase	entry[DrvRealCase.PutBack=>/=>{}]>NativeUI.SettingsDrive.cs:DrvLbPagerCase
 hop	NativeUI.cs:SetTextRaw	852d04a28977ce1e	PlayerCardsUI.cs:RefreshTrades	ref>PlayerCardsUI.cs:RefreshTrades
 hop	NativeUI.cs:SetTextRaw	8730122766017bc6	NativeUI.cs:RefreshChatLog	ref>NativeUI.cs:RefreshChatLog
+hop	NativeUI.cs:SetTextRaw	889d3fffeab03570	NativeUI.SettingsDrive.cs:DrvLbPagerCase	ref>NativeUI.SettingsDrive.cs:DrvLbPagerCase
 hop	NativeUI.cs:SetTextRaw	88eab331908835a6	NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue	delegate[setLangNoteGate.Repaint(#1=>)]>NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue
 hop	NativeUI.cs:SetTextRaw	8ca2973396a4515d	NativeUI.cs:PaintHealthPrecision	ref>NativeUI.cs:PaintHealthPrecision
 hop	NativeUI.cs:SetTextRaw	8caac3812227e50d	PlayerCardsUI.cs:RefreshBinder	ref>PlayerCardsUI.cs:RefreshBinder
@@ -28717,10 +28751,13 @@ hop	NativeUI.cs:SetTextRaw	c4b10598aa24d721	MailUI.cs:PaintList	ref>MailUI.cs:Pa
 hop	NativeUI.cs:SetTextRaw	c526d77e960f354e	NativeUI.cs:RefreshTeamTab	ref>NativeUI.cs:RefreshTeamTab
 hop	NativeUI.cs:SetTextRaw	c5274225cd715a6e	NativeUI.cs:FillOvtRoleBoard	ref>NativeUI.cs:FillOvtRoleBoard
 hop	NativeUI.cs:SetTextRaw	c595df11af06e5be	NativeUI.cs:BuildComparePlayerNemesisPanel	ref>NativeUI.cs:BuildComparePlayerNemesisPanel
+hop	NativeUI.cs:SetTextRaw	c7a42c1fd55e8131	NativeUI.SettingsDrive.cs:DrvOvtSideCase	delegate[=>{}]>NativeUI.SettingsDrive.cs:DrvOvtSideCase
 hop	NativeUI.cs:SetTextRaw	c841ad89d656b52f	PlayerCardsUI.cs:FillMiniTile	ref>PlayerCardsUI.cs:FillMiniTile
 hop	NativeUI.cs:SetTextRaw	c9e16064499a8c4e	NativeUI.cs:PaintPerfHeader	ref>NativeUI.cs:PaintPerfHeader
 hop	NativeUI.cs:SetTextRaw	ca1c2d647764ee4a	NativeUI.cs:RefreshRecentTournamentPlacements	ref>NativeUI.cs:RefreshRecentTournamentPlacements
 hop	NativeUI.cs:SetTextRaw	cd7c266317aba88e	PlayerCardsUI.cs:FillTile	ref>PlayerCardsUI.cs:FillTile
+hop	NativeUI.cs:SetTextRaw	ce011a41358449ba	NativeUI.SettingsDrive.cs:DrvOvtSideCase	ref>NativeUI.SettingsDrive.cs:DrvOvtSideCase
+hop	NativeUI.cs:SetTextRaw	cf9e5e455b19b08a	NativeUI.SettingsDrive.cs:DrvTeamPrefCase	entry[DrvRealCase.PutBack=>/=>{}]>NativeUI.SettingsDrive.cs:DrvTeamPrefCase
 hop	NativeUI.cs:SetTextRaw	d0e9cffede212b3d	NativeUI.cs:PaintPerfRow	ref>NativeUI.cs:PaintPerfRow
 hop	NativeUI.cs:SetTextRaw	d17da2a7bba3d7cd	NativeUI.cs:ApplyShopRow	ref>NativeUI.cs:ApplyShopRow
 hop	NativeUI.cs:SetTextRaw	d1a087c87c3fd0ab	PlayerCardsUI.cs:FillSide	ref>PlayerCardsUI.cs:FillSide
@@ -28742,6 +28779,7 @@ hop	NativeUI.cs:SetTextRaw	e65635ea92264d8e	NativeUI.cs:WriteModeLine	ref>Native
 hop	NativeUI.cs:SetTextRaw	eb9a6336ace64562	PlayerCardsUI.cs:RefreshShardDupesButton	ref>PlayerCardsUI.cs:RefreshShardDupesButton
 hop	NativeUI.cs:SetTextRaw	f07758f0b7f969f3	NativeUI.SettingsDrive.cs:DriveDneg	entry[DrvDisplayWitness(#4=>)/=>{}/DrvRowCase.Repaint=>]>NativeUI.SettingsDrive.cs:DriveDneg
 hop	NativeUI.cs:SetTextRaw	f1778a6d23ade7cf	NativeUI.SettingsDrive.cs:DriveDneg	delegate[DrvDisplayWitness(#4=>)/=>{}]>NativeUI.SettingsDrive.cs:DriveDneg
+hop	NativeUI.cs:SetTextRaw	f31cbc1fe8b09bf2	NativeUI.SettingsDrive.cs:DrvOvtSideCase	entry[DrvRealCase.PutBack=>/=>{}]>NativeUI.SettingsDrive.cs:DrvOvtSideCase
 hop	NativeUI.cs:SetTextRaw	f4d9c3895ad28d83	NativeUI.SettingsDrive.cs:DrvMarkedRow	entry[DrvRowCase.Repaint=>]>NativeUI.SettingsDrive.cs:DrvMarkedRow
 hop	NativeUI.cs:SetTextRaw	f4de86289e2d32e1	ChatOverlayTmp.cs:End	ref>ChatOverlayTmp.cs:End
 hop	NativeUI.cs:SetTextRaw	f53d34cb2ffa174a	MailUI.cs:PaintComposer	ref>MailUI.cs:PaintComposer
@@ -67828,6 +67866,14 @@ member	NativeUI.SettingsDrive.cs:DriveH4a	f4441168ce5a9e5a
 member	NativeUI.SettingsDrive.cs:DriveH4b	d365d71e6b7c6320
 member	NativeUI.SettingsDrive.cs:DriveH4c	57c67c14c2b16305
 member	NativeUI.SettingsDrive.cs:DriveH4d	1f71e3a136ecfaaa
+member	NativeUI.SettingsDrive.cs:DriveK8n	99df716cec2fc22e
+member	NativeUI.SettingsDrive.cs:DriveK8nx	905e5aa2b7e8a3c1
+member	NativeUI.SettingsDrive.cs:DriveK8p	bb7908533fdc6581
+member	NativeUI.SettingsDrive.cs:DriveK8px	783577d0ffff005b
+member	NativeUI.SettingsDrive.cs:DriveK8s	46c4b6b72efa4230
+member	NativeUI.SettingsDrive.cs:DriveK8sx	41c364c325b4f550
+member	NativeUI.SettingsDrive.cs:DriveK8t	8406fa931cc15905
+member	NativeUI.SettingsDrive.cs:DriveK8tx	f4f009e3721b788f
 member	NativeUI.SettingsDrive.cs:DriveL11	502fbc8c73802583
 member	NativeUI.SettingsDrive.cs:DriveL2	81fb42615f15ef0d
 member	NativeUI.SettingsDrive.cs:DriveL3	a902d78914f364e6
@@ -67836,7 +67882,7 @@ member	NativeUI.SettingsDrive.cs:DriveM1	142890f06590c5e2
 member	NativeUI.SettingsDrive.cs:DrivePpwr	9bc252c555adab1e
 member	NativeUI.SettingsDrive.cs:DriveR4	19e8a012cb7cc778
 member	NativeUI.SettingsDrive.cs:DriveRun	56d36e225c3ce3f4
-member	NativeUI.SettingsDrive.cs:DriveScenario	90b1c8222e997f5b
+member	NativeUI.SettingsDrive.cs:DriveScenario	f586362743630a45
 member	NativeUI.SettingsDrive.cs:DriveSf1	392e017cfde380eb
 member	NativeUI.SettingsDrive.cs:DriveSf10	36c5140c584b1a28
 member	NativeUI.SettingsDrive.cs:DriveSf10m	5246371d402e9919
@@ -67927,6 +67973,7 @@ member	NativeUI.SettingsDrive.cs:DrvLadderRow	ee57dda306df560f
 member	NativeUI.SettingsDrive.cs:DrvLangPrefsVerdict	482f5791b9a7bb42
 member	NativeUI.SettingsDrive.cs:DrvLanguage	32a4d0c5c7c8baec
 member	NativeUI.SettingsDrive.cs:DrvLayoutRects	fdab6c4ac9afb36e
+member	NativeUI.SettingsDrive.cs:DrvLbPagerCase	26f0608298850387
 member	NativeUI.SettingsDrive.cs:DrvList	f331846639eebe31
 member	NativeUI.SettingsDrive.cs:DrvMarkedRow	5a4798740285f7f1
 member	NativeUI.SettingsDrive.cs:DrvMeasureA5A8	3381464fe77175cf
@@ -67936,6 +67983,7 @@ member	NativeUI.SettingsDrive.cs:DrvOpenSettings	8287df610c273a17
 member	NativeUI.SettingsDrive.cs:DrvOperand	d94f311f9607910e
 member	NativeUI.SettingsDrive.cs:DrvOptions	7c54055dc7aaa665
 member	NativeUI.SettingsDrive.cs:DrvOtherSwitch	952a1c4a5a4ad14c
+member	NativeUI.SettingsDrive.cs:DrvOvtSideCase	420a502713b7d062
 member	NativeUI.SettingsDrive.cs:DrvPagerRow	0a8aff17de3331c4
 member	NativeUI.SettingsDrive.cs:DrvPaneKey	0fcffca54da1cd00
 member	NativeUI.SettingsDrive.cs:DrvPerfRows	63dc16d7775ce831
@@ -67955,6 +68003,7 @@ member	NativeUI.SettingsDrive.cs:DrvPutBack	eef61cd219c8fda5
 member	NativeUI.SettingsDrive.cs:DrvR	696e94cc9237c2b0
 member	NativeUI.SettingsDrive.cs:DrvR4Class	66a1c12720a19ed6
 member	NativeUI.SettingsDrive.cs:DrvR4Sweep	3ed735a591709f16
+member	NativeUI.SettingsDrive.cs:DrvRealControl	31a1ff2906c28ea5
 member	NativeUI.SettingsDrive.cs:DrvReleaseFrame	5492365ad5d07453
 member	NativeUI.SettingsDrive.cs:DrvResolution	be4c773be30fd519
 member	NativeUI.SettingsDrive.cs:DrvResolutionAspect	bf0d4c3c3488e6ff
@@ -67986,6 +68035,7 @@ member	NativeUI.SettingsDrive.cs:DrvSyntheticButton	5fbb7b5b421918c7
 member	NativeUI.SettingsDrive.cs:DrvT5dEarly	0c01a62b0437749d
 member	NativeUI.SettingsDrive.cs:DrvTargetPress	e036725cb4bfe300
 member	NativeUI.SettingsDrive.cs:DrvTargetWitness	eeb6d72a0fe6e8e6
+member	NativeUI.SettingsDrive.cs:DrvTeamPrefCase	c3ddf483a7337253
 member	NativeUI.SettingsDrive.cs:DrvText	a437ec4e0c4cba06
 member	NativeUI.SettingsDrive.cs:DrvTileRow	c3d050eaa2329995
 member	NativeUI.SettingsDrive.cs:DrvValue	1d040ad8f5e76e43
@@ -70723,12 +70773,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	f2b16c849c09700e	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	75517cbac7d14c37	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	5412be93d9435cb0	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	e23b05213e46a588	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	6065	58144	80de73411bf798fe	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	6065	58144	80de73411bf798fe	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	6065	58144	80de73411bf798fe	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	6065	58144	80de73411bf798fe	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	6065	58144	80de73411bf798fe	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	6065	58144	80de73411bf798fe	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	6077	58182	00a8646a573fe6e0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	6077	58182	00a8646a573fe6e0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	6077	58182	00a8646a573fe6e0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	6077	58182	00a8646a573fe6e0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	6077	58182	00a8646a573fe6e0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	6077	58182	00a8646a573fe6e0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	fc1f4abd24c0772a	attached	GameStateWatcher.cs:PollMatchState
@@ -70744,7 +70794,7 @@ sink	NativeUI.cs:BuildSettingsTab	2	1	25b48afd16bd4ac8	attached	NativeUI.cs:Buil
 sink	NativeUI.cs:BuildShopTab	2	1	ca6cc51110d39e99	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	411c5b2fab64ebc1	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	7124ef0fc0ab7566	attached	NativeUI.cs:RefreshCurrentTab
-sink	TabStatsOverlay.cs:EnsureLocaleStrings	61	98	d9f5fd59881c43a6	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
+sink	TabStatsOverlay.cs:EnsureLocaleStrings	61	98	2b6cf3256664db02	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
 unresolved	dispatch:ApiClient.cs:KickRefusalText[cannot_kick_yourself]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-cannot_kick_yourself]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[cannot_kick_yourself]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:ApiClient.cs:KickRefusalText[not_host]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-not_host]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[not_host]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:ApiClient.cs:KickRefusalText[target_is_admin]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-target_is_admin]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[target_is_admin]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
@@ -71025,6 +71075,14 @@ unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4a]	backend/tests/t
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4b]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h4b]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[h4b]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4c]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h4c]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[h4c]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4d]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h4d]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[h4d]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8n]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8n]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8n]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8nx]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8nx]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8nx]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8p]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8p]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8p]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8px]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8px]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8px]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8s]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8s]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8s]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8sx]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8sx]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8sx]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8t]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8t]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8t]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
+unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8tx]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8tx]	a string-keyed dispatch at a switch that is not a declared dispatcher (dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8tx]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l11]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l11]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l11]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l2]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l2]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l2]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l3]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l3]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l3]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
