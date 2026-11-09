@@ -5034,8 +5034,18 @@ def _bound_writers():
             continue
         t = [x for x in tree.ranges.get(wn, ()) if x[6] == h]
         if t and _bind_calls(tree, t[0]):
+            binds = re.findall(r"\bPoolBinding\s*\.\s*Bind\s*\([^;]*\);", TEXTS[wn][t[0][4]:t[0][5]])
+            if binds and all(x in _PAINTED_ROOT_BINDS for x in binds):
+                continue
             out.append((wn, t[0]))
     return out
+
+
+# SETTINGS-R7 H1: a writer whose only PoolBinding.Bind binds a painted-operand
+# root (the leaderboard pager bar: BuildLeaderboardTab also builds the lbRows
+# pool, whose census binding is CreateLBRow's) has no census binding to drop;
+# that Bind's red control is H1_PAINTED_NEGATIVES p2-pager-unbound.
+_PAINTED_ROOT_BINDS = {'PoolBinding.Bind(lbPg,"lbpager");'}
 
 
 def _bind_mutants():
