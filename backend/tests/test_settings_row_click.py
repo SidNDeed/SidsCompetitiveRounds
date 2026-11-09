@@ -1187,8 +1187,15 @@ class Tree(object):
         return out
 
 
+def _content_key(texts):
+    """W41k K1: the one cache key for a whole tree, its (name, text) pairs.
+    It holds the texts themselves, so an entry is found only for equal
+    content, never for an object that happens to reuse a freed address."""
+    return tuple(sorted(texts.items()))
+
+
 def tree_of(texts):
-    key = tuple(sorted((n, id(s), len(s)) for n, s in texts.items()))
+    key = _content_key(texts)
     t = _INDEX.get(key)
     if t is None:
         if len(_INDEX) > 8:
@@ -3432,15 +3439,16 @@ _G19_ENUMS = {}
 
 
 def _g19_enums(tree):
-    k = id(tree)
-    if k not in _G19_ENUMS:
-        e = set()
-        for code in tree.code.values():
-            e.update(re.findall(r"\benum\s+(\w+)", code))
-            e.update(re.findall(r"\breadonly\s+struct\s+(\w+)", code))
-        _G19_ENUMS.clear()
-        _G19_ENUMS[k] = e
-    return _G19_ENUMS[k]
+    key = _content_key(tree.code)
+    hit = _G19_ENUMS.get("k")
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    e = set()
+    for code in tree.code.values():
+        e.update(re.findall(r"\benum\s+(\w+)", code))
+        e.update(re.findall(r"\breadonly\s+struct\s+(\w+)", code))
+    _G19_ENUMS["k"] = (key, e)
+    return e
 
 
 def _g19_expr_end(code, j, hi):
@@ -3582,7 +3590,7 @@ _G19_WIDX = {}
 
 def _g19_write_index(tree):
     """{name: [(file, offset)]} of every write-shaped token, one pass per file text."""
-    key = tuple(sorted((n, id(c)) for n, c in tree.code.items()))
+    key = _content_key(tree.code)
     hit = _G19_WIDX.get("k")
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -3606,26 +3614,84 @@ class _G19Got(list):
 
 
 
-_G19_NOTICE = re.compile(r"(?<![\w.])(?:Say|ShowArtistResult|SetComposeStatus|CompetitiveUI\s*\.\s*ShowNotification\w*|"
-                         r"Plugin\s*\.\s*Log\s*\.\s*Log\w+|Debug\s*\.\s*Log\w*|DrvNote|DrvOk|DrvBad)\s*\(")
 # SETTINGS-R7 H3: the NAMED notice-only operations a guard body may hold
-# (each writes a message, a log line or the repaint flag, and none takes an
-# operation's input): the guard's condition is exempt only when every
-# statement before its return is one of these.
+# (each writes a message, a log line or the repaint flag): the guard's
+# condition is exempt only when every statement before its return is one of
+# these (or `dirty = true`), and the argument list of a call marked `msg`
+# is a message, exempt from the read rule. W41k K6: this table is the ONE
+# source of both expressions below, and a notice's arguments may call only
+# the pure helpers of G19_NOTICE_PURE (g19_notice_problems refuses any other
+# call there, an ApiClient call included).
+#   name: (expression of the callee, msg, why)
 G19_NOTICE_ONLY = {
-    "Say": "PlayerCardsUI.cs:271: a notice of its text",
-    "ShowArtistResult": "NativeUI.cs: a notice of its two arguments",
-    "SetComposeStatus": "MailUI.cs: writes the composer's status line",
-    "CompetitiveUI.ShowNotification": "CompetitiveUI.cs:43: queues a notice of its text",
-    "Plugin.Log.Log*": "the plugin logger",
-    "Debug.Log*": "the engine logger",
-    "DrvNote / DrvOk / DrvBad": "the settings drive's log lines (the test seam)",
-    "MarkDirty / NativeUI.MarkDirty / dirty = true": "the repaint flag",
-    "FrozenInput": "PlayerCardsUI.cs:4629: one log line naming the refused input",
+    "Say": (r"Say", True, "PlayerCardsUI.cs:271: a notice of its text"),
+    "ShowArtistResult": (r"ShowArtistResult", True, "NativeUI.cs: a notice of its two arguments"),
+    "SetComposeStatus": (r"SetComposeStatus", True, "MailUI.cs: writes the composer's status line"),
+    "CompetitiveUI.ShowNotification*": (r"CompetitiveUI\s*\.\s*ShowNotification\w*", True,
+                                        "CompetitiveUI.cs:43: queues a notice of its text"),
+    "Plugin.Log.Log*": (r"Plugin\s*\.\s*Log\s*\.\s*Log\w+", True, "the plugin logger"),
+    "Debug.Log*": (r"Debug\s*\.\s*Log\w*", True, "the engine logger"),
+    "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
+    "DrvOk": (r"DrvOk", True, "the settings drive's log line (the test seam)"),
+    "DrvBad": (r"DrvBad", True, "the settings drive's log line (the test seam)"),
+    "FrozenInput": (r"FrozenInput", False, "PlayerCardsUI.cs:4629: one log line naming the refused input"),
+    "MarkDirty / NativeUI.MarkDirty": (r"(?:NativeUI\s*\.\s*)?MarkDirty", False, "the repaint flag"),
 }
-_G19_NOTICE_STMT = (r"(?:(?:(?<![\w.])(?:Say|ShowArtistResult|SetComposeStatus|CompetitiveUI\s*\.\s*ShowNotification\w*|"
-                    r"Plugin\s*\.\s*Log\s*\.\s*Log\w+|Debug\s*\.\s*Log\w*|DrvNote|DrvOk|DrvBad|FrozenInput|(?:NativeUI\s*\.\s*)?MarkDirty)"
-                    r"\s*\([^;{}]*\)|(?<![\w.])dirty\s*=\s*true)\s*;\s*)")
+_G19_NOTICE = re.compile(r"(?<![\w.])(?:%s)\s*\(" % "|".join(v[0] for v in G19_NOTICE_ONLY.values() if v[1]))
+_G19_NOTICE_ANY = re.compile(r"(?<![\w.])(?:%s)\s*\(" % "|".join(v[0] for v in G19_NOTICE_ONLY.values()))
+_G19_NOTICE_STMT = (r"(?:(?:(?<![\w.])(?:%s)" % "|".join(v[0] for v in G19_NOTICE_ONLY.values())
+                    + r"\s*\([^;{}]*\)|(?<![\w.])dirty\s*=\s*true)\s*;\s*)")
+# W41k K6: the pure helpers a notice's arguments may call - the translation
+# and formatting calls the admitted notice bodies use today (each entry is
+# used by at least one release body: test_k6_notice_arguments_are_pure). An
+# entry starting with "." admits that method on any receiver.
+G19_NOTICE_PURE = {
+    "I18n.Tr": "the translation lookup",
+    "I18n.TrF": "the translation lookup with format arguments",
+    "ReasonText": "the refusal reason's translated wording",
+    "new Color": "a colour value",
+    "OnlyCopyNote": "PlayerCardsUI.cs: words the last-copy warning",
+    "TradedNote": "PlayerCardsUI.cs: words the traded-copies note",
+    "string.Join": "joins text",
+    "string.Format": "formats text",
+    ".ToString": "formats a value",
+    "Math.Min": "arithmetic",
+    "Math.Max": "arithmetic",
+    "PcShort": "shortens an id for a log line",
+    "NonceForLog": "shortens a nonce for a log line",
+    "Trunc120": "truncates text",
+    ".GetType": "the exception's type for a log line",
+    "DrvList": "the drive's list formatter",
+    "DrvNum": "the drive's number formatter",
+    "DrvValue": "the drive's value formatter",
+    "DrvShow": "the drive's shown-text formatter",
+}
+_G19_CALLEE = re.compile(r"(\bnew\s+)?(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
+_G19_CALL_KEYWORDS = {"if", "for", "foreach", "while", "switch", "return", "catch", "using", "lock"}
+
+
+def _g19_notice_callees(args):
+    """[(callee, pure entry or None)] for each call in a notice's argument text."""
+    out = []
+    flat = re.sub(r"\s*\??\.\s*", ".", args)
+    for m in _G19_CALLEE.finditer(flat):
+        nm = ("new " if m.group(1) else "") + m.group(2)
+        if nm in _G19_CALL_KEYWORDS:
+            continue
+        hit = nm if nm in G19_NOTICE_PURE else None
+        if hit is None and "." in nm and "." + nm.rsplit(".", 1)[1] in G19_NOTICE_PURE:
+            hit = "." + nm.rsplit(".", 1)[1]
+        out.append((nm, hit))
+    return out
+
+
+def _g19_notice_impure(text):
+    """The callees, on no pure-helper entry, of every notice call in text."""
+    bad = []
+    for nm in _G19_NOTICE_ANY.finditer(text):
+        o = nm.end() - 1
+        bad.extend(c for c, hit in _g19_notice_callees(text[o + 1:_g19_paren_end(text, o)]) if hit is None)
+    return bad
 _G19_WRITE = re.compile(r"\s*(?:\[[^\]\n]*\]\s*)?(?:[+\-*/|&]?=(?![=>])|\+\+|--)")
 _G19_REASSIGN = re.compile(r"\s*(?:[+\-*/|&]?=(?![=>])|\+\+|--)")
 
@@ -3676,13 +3742,35 @@ def _g19_exempt(text):
         o = gm.end() - 1
         j = _g19_paren_end(text, o)
         stmt = _G19_NOTICE_STMT
-        if re.match(r"\s*(?:%s)?return(?:\s+(?:false|null|true|0))?\s*;|\s*\{\s*%s*return(?:\s+(?:false|null|true|0))?\s*;\s*\}"
-                    % (stmt, stmt), text[j + 1:j + 1 + 600]):
+        gm2 = re.match(r"\s*(?:%s)?return(?:\s+(?:false|null|true|0))?\s*;|\s*\{\s*%s*return(?:\s+(?:false|null|true|0))?\s*;\s*\}"
+                       % (stmt, stmt), text[j + 1:j + 1 + 600])
+        if gm2 and not _g19_notice_impure(gm2.group(0)):      # W41k K6: a notice of pure arguments only
             out.append((o, j))
     for nm in _G19_NOTICE.finditer(text):
         o = nm.end() - 1
-        out.append((o, _g19_paren_end(text, o)))
+        e = _g19_paren_end(text, o)
+        if not _g19_notice_impure(text[nm.start():e + 1]):   # W41k K6: an argument calling an operation is not a message
+            out.append((o, e))
     return out
+
+
+def g19_notice_problems(tree, bodies):
+    """W41k K6: (problems, pure entries used) over the release bodies: each
+    call inside a notice's arguments is on G19_NOTICE_PURE, else refused by
+    the callee's name."""
+    probs, used = [], set()
+    for (n, encl, lo, hi) in bodies:
+        code = tree.code[n]
+        body = code[lo:hi]
+        for nm in _G19_NOTICE_ANY.finditer(body):
+            o = nm.end() - 1
+            for c, hit in _g19_notice_callees(body[o + 1:_g19_paren_end(body, o)]):
+                if hit is None:
+                    probs.append(("%s:%d" % (n, _line(code, lo + nm.start())), encl[1] if encl else "?",
+                                  "a notice argument calls %s, which is not a G19_NOTICE_PURE helper" % c, "N1"))
+                else:
+                    used.add(hit)
+    return probs, used
 
 
 def _g19_local_values(text, nm):
@@ -4216,6 +4304,7 @@ def g19_refusals(tree):
     for r, row in sorted(G19_OWN_STATICS.items()):
         if r not in statics:
             out.append(("G19_OWN_STATICS", "-", "%s (a row no release body reads)" % r, "table"))
+    out.extend(g19_notice_problems(tree, bodies)[0])         # W41k K6
     return out, len(bodies), statics
 
 
@@ -4295,7 +4384,7 @@ def g19_response_fields(tree):
     parameters excluded), keyed `Class.Name`, and each static property
     whose getter names a populated static (twice, for a property over a
     property). A syntactic census: `{key: 'file:line of one writer'}`."""
-    key = tuple(sorted((n, id(c)) for n, c in tree.code.items()))
+    key = _content_key(tree.code)
     hit = _G19_RESPF.get("k")
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -4434,13 +4523,23 @@ def g19_member_reaches(tree, q, allow=(), fname=None):
 # share a bound ancestor in the building method (a MkBoundGroup group or a
 # PoolBinding.Bind holder), so RowDigest hashes the renderer with the
 # control; ("self", control, None): the operand is painted onto the control's
-# own label (a GetButtonText(control) write naming it); ("identity", copy,
-# key): the pooled row's binding key carries the bound copy the callback
-# reads; ("fence", accessor, None): the accessor refuses unless the object
-# is the one the panel painted (ReferenceEquals); ("arm", gate, None): the
-# operation runs only on the exact set an earlier release armed and showed
-# (the gate call precedes it in the method); ("display", None, None): the
-# read only words a label in a method that makes no ApiClient call.
+# own label (a GetButtonText(control) statement naming it); ("self", control,
+# "painter:param:local"): a shared painter writes the operand from the local
+# its param's label shows, and every call naming the control passes it at
+# that param; W41k K4 ("identity", "copy=static|...", "binder:bind call"):
+# in the binder method each row copy is assigned from its painted static,
+# from no other source, before the bind call whose key names the copy, and
+# the callback reads every copy and none of the statics; W41k K5 ("fence",
+# accessor, None): the accessor's only non-null return is the statement of
+# an `if` whose condition is a conjunction (no top-level ||) holding
+# ReferenceEquals(returned, ...), every other return being `return null`;
+# W41k K3 ("arm", gate, operation): in the method's own text a refusing
+# guard `if (!gate(arg)) {... return;}` follows the painted read, its arg
+# names the read's local (or a local initialised from it), and every call of
+# the operation comes after that guard (the gate's own two-press rule is not
+# checked here); W41k K5 ("display", None, None): neither the method nor any
+# plugin method it calls (one level down, as painted_reads walks) makes an
+# ApiClient call.
 PAINTED_OPERANDS = {
     ("NativeUI.cs", "BuildFfaTab", "FfaCfgShown"): ("root", "minus|plus", "valTxt"),
     ("NativeUI.cs", "BuildFfaTab", "ffaSamePainted"): ("self", "ffaCfgSameBtn", None),
@@ -4456,15 +4555,18 @@ PAINTED_OPERANDS = {
     ("NativeUI.cs", "BuildTeamTab", "teamFfPainted"): ("self", "teamLobbyFfBtn", "RenderHostLobbySection:ffBtn:ff"),
     ("NativeUI.cs", "BuildTeamTab", "teamScPainted"): ("self", "teamLobbyScBtn", "RenderHostLobbySection:scBtn:sc"),
     ("NativeUI.cs", "CreateMusicTrackRow", "ownPainted"): ("root", "t.starBtns[si]", "t.starBtns[si]"),
-    ("NativeUI.cs", "JoinHostLobbyRow", "prefTeamBound"): ("identity", "prefTeamBound", "PoolBinding.Bind(row.root"),
+    ("NativeUI.cs", "JoinHostLobbyRow", "prefTeamBound"): ("identity", "prefTeamBound=teamPrefPainted|prefSideBound=ovtSidePainted|prefExtraBound=ovtExtraPainted",
+                                                           "RenderHostLobbySection:PoolBinding.Bind(row.root"),
     ("NativeUI.cs", "BuildTournamentsTab", "TFencedTournament"): ("fence", "TFencedTournament", None),
     ("NativeUI.cs", "OnForfeitClicked", "TFencedTournament"): ("fence", "TFencedTournament", None),
     # the shown pack is response-populated (a reveal appends to packHistory):
-    # its consumers act only on a set an earlier release armed and showed
-    ("PlayerCardsUI.cs", "OnShardPackClick", "ShownPack"): ("arm", "ShardConfirmed", None),
-    ("PlayerCardsUI.cs", "OnShardDupesClick", "ShownPack"): ("arm", "ShardConfirmed", None),
-    # a callee of a settings row's release that paints the detail pane's
-    # title from the row's last painted label: a display, no request
+    # its consumers send only after the ShardConfirmed guard refused the
+    # first press for the set derived from the read
+    ("PlayerCardsUI.cs", "OnShardPackClick", "ShownPack"): ("arm", "ShardConfirmed", "SendShard"),
+    ("PlayerCardsUI.cs", "OnShardDupesClick", "ShownPack"): ("arm", "ShardConfirmed", "SendShard"),
+    # a callee of a settings row's release that words the detail pane's
+    # title from the row's last painted label: no ApiClient call in it or
+    # in the plugin methods it calls
     ("NativeUI.Settings.cs", "SettingsRenderPane", "LastPainted"): ("display", None, None),
 }
 _PAINTED_RD = re.compile(r"(?<![\w])(\w*Painted|prefTeamBound|prefSideBound|prefExtraBound)\b(?!\s*=(?!=))")
@@ -4541,6 +4643,118 @@ def _bound_chain(text, file_text, expr, depth=0):
     return out
 
 
+def _top_or(cond):
+    """True when cond holds a || outside every parenthesis."""
+    depth = 0
+    for i, c in enumerate(cond):
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "|" and depth == 0 and cond[i:i + 2] == "||":
+            return True
+    return False
+
+
+def _fence_problem(tree, acc):
+    """W41k K5: None when the accessor's only non-null return is guarded by a
+    conjunction holding ReferenceEquals(returned, ...)."""
+    ts = tree.by_name.get(acc, ())
+    if len(ts) != 1:
+        return "%d bodies" % len(ts)
+    body = tree.code[ts[0][0]][ts[0][4]:ts[0][5]]
+    rets = [(m.start(), m.group(1)) for m in re.finditer(r"\breturn\s+([^;]*?)\s*;", body)]
+    live = [(p, v) for (p, v) in rets if v != "null"]
+    if len(live) != 1 or not re.match(r"^\w+$", live[0][1]):
+        return "non-null returns %s" % [v for _, v in live]
+    p, v = live[0]
+    for im in re.finditer(r"\bif\s*\(", body):
+        o = im.end() - 1
+        j = _g19_paren_end(body, o)
+        if re.match(r"\s*return\s+%s\s*;" % re.escape(v), body[j + 1:]) and j + 1 + len(body[j + 1:]) - len(body[j + 1:].lstrip()) == p:
+            cond = body[o + 1:j]
+            if _top_or(cond):
+                return "the guard of `return %s;` is a disjunction" % v
+            if not re.search(r"\bReferenceEquals\s*\(\s*%s\s*,|\bReferenceEquals\s*\([^;()]*,\s*%s\s*\)" % (re.escape(v), re.escape(v)), cond):
+                return "the guard of `return %s;` holds no ReferenceEquals(%s, ...)" % (v, v)
+            return None
+    return "`return %s;` is not the statement of an if" % v
+
+
+def _arm_problem(tree, text, nm, gate, op):
+    """W41k K3: None when, in the method's own text, a refusing guard
+    `if (!gate(arg)) {... return;}` follows the painted read, arg names the
+    read's local or a local initialised from it, and every call of op comes
+    after the guard."""
+    rd = re.search(r"(?<![\w.])(\w+)\s*=\s*%s\s*\(\s*\)" % re.escape(nm), text)
+    if rd is None:
+        return "the read is not bound to a local"
+    loc = rd.group(1)
+    names = {loc}
+    for dm in re.finditer(r"(?<![\w.])(\w+)\s*=(?![=>])([^;]*);", text):
+        if re.search(r"(?<![\w.])%s\b" % re.escape(loc), dm.group(2)) and dm.group(1) != loc:
+            names.add(dm.group(1))
+    guard = None
+    for gm in re.finditer(r"\bif\s*\(\s*!\s*%s\s*\(" % re.escape(gate), text):
+        o = gm.end() - 1
+        arg = text[o + 1:_g19_paren_end(text, o)]
+        j = _g19_paren_end(text, text.index("(", gm.start()))
+        after = text[j + 1:]
+        if after.lstrip().startswith("{"):
+            k = j + 1 + (len(after) - len(after.lstrip()))
+            blk = text[k:_brace_end(text, k) + 1]
+        else:
+            blk = after[:after.find(";") + 1]
+        if re.search(r"\breturn\s*;", blk) and any(re.search(r"(?<![\w.])%s\b" % re.escape(x), arg) for x in names):
+            guard = gm.start()
+            break
+    if guard is None:
+        return "no refusing guard if (!%s(...)) {... return;} on the read's value (%s)" % (gate, sorted(names))
+    if guard < rd.start():
+        return "the guard precedes the read"
+    ops = [m.start() for m in re.finditer(r"(?<![\w.])%s\s*\(" % re.escape(op), text)]
+    if not ops:
+        return "no call of %s" % op
+    if min(ops) < guard:
+        return "a call of %s precedes the guard" % op
+    return None
+
+
+def _identity_problems(tree, n, text, ctl, rnd):
+    """W41k K4: in the binder each row copy is assigned from its painted
+    static (from no other source) before the bind call naming the copy; the
+    callback (text) reads every copy and none of the statics."""
+    out = []
+    binder, bcall = rnd.split(":", 1)
+    code = tree.code.get(n, "")
+    bs = [t for t in tree.by_name.get(binder, ()) if t[0] == n]
+    btext = "".join(code[t[4]:t[5]] for t in bs)
+    pairs = [p.split("=") for p in ctl.split("|")]
+    bre = r"PoolBinding\s*\.\s*Bind\s*\(\s*row\s*\.\s*root\b" if bcall == "PoolBinding.Bind(row.root" else re.escape(bcall)
+    binds = []
+    for bm in re.finditer(bre, btext):
+        o = btext.index("(", bm.start())
+        binds.append((bm.start(), btext[o:_g19_paren_end(btext, o) + 1]))
+    for cp, st in pairs:
+        named = [p for (p, a) in binds if re.search(r"\.\s*%s\b" % re.escape(cp), a)]
+        if not named:
+            out.append("no binding %s...) in %s carries %s" % (bcall, binder, cp))
+            continue
+        asg = [(m.start(), m.group(1)) for m in re.finditer(r"\brow\s*\.\s*%s\s*=(?!=)\s*([^;]*?)\s*;" % re.escape(cp), btext)]
+        other = [v for (_, v) in asg if v != st]
+        if other:
+            out.append("%s's copy %s is assigned from %s, not its painted static %s" % (binder, cp, other[0], st))
+        if not any(p < min(named) for (p, v) in asg if v == st):
+            out.append("%s assigns %s from %s only after the binding that names it" % (binder, cp, st))
+        if not re.search(r"\.\s*%s\b" % re.escape(cp), text):
+            out.append("the callback does not read the copy %s" % cp)
+        if re.search(r"(?<![\w.])%s\b" % re.escape(st), text):
+            out.append("the callback reads the painted static %s, not its row copy %s" % (st, cp))
+    if not bs:
+        out.append("no binder method %s" % binder)
+    return out
+
+
 def painted_problems(tree):
     """SETTINGS-R7 H1: each painted read has a PAINTED_OPERANDS row and the
     row's relation holds in the source; a row no read uses is stale."""
@@ -4591,18 +4805,27 @@ def painted_problems(tree):
             if not ok:
                 out.append("%s %s: %s is not painted onto %s's own label" % (n, meth, nm, ctl))
         elif kind == "fence":
-            ts = tree.by_name.get(ctl, ())
-            if len(ts) != 1 or not re.search(r"\bReferenceEquals\s*\(", tree.code[ts[0][0]][ts[0][4]:ts[0][5]]):
-                out.append("%s %s: the accessor %s does not fence by ReferenceEquals" % (n, meth, ctl))
+            why = _fence_problem(tree, ctl)
+            if why:
+                out.append("%s %s: the accessor %s does not fence its returned object: %s" % (n, meth, ctl, why))
         elif kind == "arm":
-            if not re.search(r"\b%s\s*\(" % re.escape(ctl), text):
-                out.append("%s %s: %s is read with no %s arm gate" % (n, meth, nm, ctl))
+            why = _arm_problem(tree, text, nm, ctl, rnd)
+            if why:
+                out.append("%s %s: %s is not gated by %s before %s: %s" % (n, meth, nm, ctl, rnd, why))
         elif kind == "display":
-            if re.search(r"\bApiClient\s*\.\s*\w+\s*\(", text):
-                out.append("%s %s: %s is read in a method that makes an ApiClient call" % (n, meth, nm))
+            callers = [(meth, text)]
+            for cm in re.finditer(r"(?<![\w.])([A-Z]\w*)\s*\(", text):
+                cs = tree.by_name.get(cm.group(1), ())
+                if len(cs) == 1 and cm.group(1) != meth:
+                    callers.append((cm.group(1), tree.code[cs[0][0]][cs[0][4]:cs[0][5]]))
+            for (cn, ct) in callers:
+                am = re.search(r"\bApiClient\s*\.\s*(\w+)\s*\(", ct)
+                if am:
+                    out.append("%s %s: %s is read where %s makes the ApiClient call %s"
+                               % (n, meth, nm, cn if cn != meth else "the method itself", am.group(1)))
         elif kind == "identity":
-            if not re.search(r"%s[^;]*\.%s\b" % (re.escape(rnd), re.escape(ctl)), code):
-                out.append("%s %s: no binding %s...) carries %s" % (n, meth, rnd, ctl))
+            for why in _identity_problems(tree, n, text, ctl, rnd):
+                out.append("%s %s: %s" % (n, meth, why))
         else:
             out.append("%s %s: unknown PAINTED_OPERANDS kind %s" % (n, meth, kind))
     return out
@@ -5552,7 +5775,7 @@ H1_PAINTED_NEGATIVES = (
      "NativeUI.cs BuildOneVTwoTab: the renderer ovtSideBtn of ovtSidePainted is outside the bound root of ovtLobbyCreateBtn"),
     ("p4-browser-row-identity-dropped",
      lambda t: _sub(t, N, '+"|p"+(team?row.prefTeamBound.ToString():row.prefSideBound+","+row.prefExtraBound)', ''),
-     "NativeUI.cs JoinHostLobbyRow: no binding PoolBinding.Bind(row.root...) carries prefTeamBound"),
+     "NativeUI.cs JoinHostLobbyRow: no binding PoolBinding.Bind(row.root...) in RenderHostLobbySection carries prefTeamBound"),
     ("p5-unlisted-painted-read",
      lambda t: _sub(t, N, '()=>{lbPage=lbPagePainted+1;', '()=>{lbPage=lbPagePainted+1+(ovtSidePainted>9?1:0);'),
      "reads the painted ovtSidePainted with no PAINTED_OPERANDS row"),
@@ -5794,3 +6017,234 @@ def test_g19_table_negative_is_named(case):
     assert mutated != TEXTS, cid
     probs = g19_table_problems(tree_of(mutated))
     assert any(p.startswith(want) for p in probs), (cid, probs)
+
+
+# ---------------------------------------------------------------- W41k (integrator 80a77003): the lint's own controls
+# K1: every whole-tree cache answers by content. The census, write index and
+# enum caches were keyed on id() of objects they did not hold, so a later
+# tree could be answered from an earlier tree's entry once an address was
+# reused. id_keyed_cache_problems reads this module's source: an id() key is
+# admitted only in the three per-text caches whose entry holds the text and
+# checks `hit[0] is code` before answering.
+_ID_GUARDED = ("_brace_map", "_line", "_decls")
+
+
+def id_keyed_cache_problems(src):
+    """Each id() call in the module's lint half (before TEXTS is read) sits in a
+    guarded per-text cache; every empty module cache is declared there."""
+    out = []
+    head = src.split("\nTEXTS = read_tree(REPO)", 1)[0]
+    lines = head.split("\n")
+    fn = None
+    for i, ln in enumerate(lines):
+        m = re.match(r"^def (\w+)", ln)
+        if m:
+            fn = m.group(1)
+        elif re.match(r"^\S", ln):
+            fn = None
+        code = ln.split("#", 1)[0]
+        if re.search(r"(?<![\w.])id\s*\(", code):
+            if fn not in _ID_GUARDED:
+                out.append("%s keys a cache on id() at line %d" % (fn or "module", i + 1))
+    for fn in _ID_GUARDED:
+        m = re.search(r"\ndef %s\(.*?(?=\ndef |\Z)" % fn, head, re.S)
+        if m is None or not re.search(r"hit\[0\] is (?:not )?code\b", m.group(0)):
+            out.append("%s keys on id() without holding the text (no `hit[0] is code`)" % fn)
+    tail = src.split("\nTEXTS = read_tree(REPO)", 1)[1] if "\nTEXTS = read_tree(REPO)" in src else ""
+    for m in re.finditer(r"(?m)^(_[A-Z0-9_]+) = \{\}$", tail):
+        out.append("%s is a module cache declared after the lint half" % m.group(1))
+    return out
+
+
+_K1_SRC = Path(__file__).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def test_k1_no_cache_is_keyed_on_an_address():
+    assert id_keyed_cache_problems(_K1_SRC) == []
+
+
+K1_NEGATIVES = (
+    ("k1-write-index-keyed-on-id",
+     lambda s: s.replace('    """{name: [(file, offset)]} of every write-shaped token, one pass per file text."""\n'
+                         '    key = _content_key(tree.code)\n',
+                         '    """{name: [(file, offset)]} of every write-shaped token, one pass per file text."""\n'
+                         '    key = tuple(sorted((n, id(c)) for n, c in tree.code.items()))\n', 1),
+     "_g19_write_index keys a cache on id()"),
+    ("k1-enums-keyed-on-the-tree-object",
+     lambda s: s.replace("    key = _content_key(tree.code)\n    hit = _G19_ENUMS.get(\"k\")\n",
+                         "    key = id(tree)\n    hit = _G19_ENUMS.get(\"k\")\n", 1),
+     "_g19_enums keys a cache on id()"),
+    ("k1-guard-dropped",
+     lambda s: s.replace("    if hit is None or hit[0] is not code:\n", "    if hit is None:\n", 1),
+     "_line keys on id() without holding the text"),
+)
+
+
+@pytest.mark.parametrize("case", K1_NEGATIVES, ids=[c[0] for c in K1_NEGATIVES])
+def test_k1_id_key_is_refused_by_name(case):
+    cid, mutate, want = case
+    mutated = mutate(_K1_SRC)
+    assert mutated != _K1_SRC, cid
+    probs = id_keyed_cache_problems(mutated)
+    assert any(want in p for p in probs), (cid, probs)
+
+
+def test_k1_trees_differing_in_one_file_are_never_one_entry():
+    """Behaviour, without relying on address reuse: equal content in new string
+    objects is ONE entry (so the key is the content, not the object), and a
+    tree whose code differs in one file gets its own answer from each cache,
+    and the first tree its own again afterwards."""
+    a = dict(TEXTS)
+    b = {k: (v[:1] + v[1:]) if len(v) > 1 else v for k, v in a.items()}
+    assert any(b[k] is not a[k] for k in a)
+    assert tree_of(b) is tree_of(a)
+    c = _sub(TEXTS, N, "            public int ownPainted;",
+             "            public int ownPainted;\n            enum K1ProbeEnum { A }\n"
+             "            static void K1ProbeWriter() { k1ProbeStatic = 1; }")
+    ta, tc = tree_of(a), tree_of(c)
+    assert ta is not tc
+    assert "K1ProbeEnum" not in _g19_enums(ta)
+    assert "K1ProbeEnum" in _g19_enums(tc)
+    assert "K1ProbeEnum" not in _g19_enums(ta)
+    assert "k1ProbeStatic" not in _g19_write_index(ta)
+    assert "k1ProbeStatic" in _g19_write_index(tc)
+    assert "k1ProbeStatic" not in _g19_write_index(ta)
+    g19_response_fields(tc)
+    assert _G19_RESPF["k"][0] == _content_key(tc.code)
+    g19_response_fields(ta)
+    assert _G19_RESPF["k"][0] == _content_key(ta.code)
+
+
+# K2-K5: one named red control per PAINTED_OPERANDS kind (root's are H1's p1-p3)
+# and per stale check, each executed through painted_problems and asserted by
+# the identifier its problem text names.
+PAINTED_KIND_NEGATIVES = (
+    ("k2-self-label-of-another-control",
+     lambda t: _sub(t, N, "UIFactory.SetText(UIFactory.GetButtonText(ffaCfgSameBtn),",
+                    "UIFactory.SetText(UIFactory.GetButtonText(ffaCfgRankedBtn),"),
+     "NativeUI.cs BuildFfaTab: ffaSamePainted is not painted onto ffaCfgSameBtn's own label"),
+    ("k5-fence-disjunction",
+     lambda t: _sub(t, N, "&& ReferenceEquals(t, tPaintedTournament))", "|| ReferenceEquals(t, tPaintedTournament))"),
+     "the accessor TFencedTournament does not fence its returned object: the guard of `return t;` is a disjunction"),
+    ("k5-fence-reference-not-on-the-returned-object",
+     lambda t: _sub(t, N, "&& ReferenceEquals(t, tPaintedTournament))",
+                    "&& ReferenceEquals(tPaintedTournament, tPaintedTournament))"),
+     "the accessor TFencedTournament does not fence its returned object: the guard of `return t;` holds no ReferenceEquals(t, ...)"),
+    ("k3-arm-operation-before-the-guard",
+     lambda t: _sub(t, "PlayerCardsUI.cs", "            if (!ShardConfirmed(PackShardSet(shown.pack_id, ids)))",
+                    "            SendShard(id, shown.pack_id, ids, shown.pack_id);\n"
+                    "            if (!ShardConfirmed(PackShardSet(shown.pack_id, ids)))"),
+     "PlayerCardsUI.cs OnShardPackClick: ShownPack is not gated by ShardConfirmed before SendShard: a call of SendShard precedes the guard"),
+    ("k3-arm-gate-on-another-value",
+     lambda t: _sub(t, "PlayerCardsUI.cs", "ShardConfirmed(PackShardSet(shown.pack_id, ids))", "ShardConfirmed(armedShard)"),
+     "PlayerCardsUI.cs OnShardPackClick: ShownPack is not gated by ShardConfirmed before SendShard: no refusing guard"),
+    ("k3-arm-guard-before-the-read",
+     lambda t: _sub(t, "PlayerCardsUI.cs",
+                    "            var shown = ShownPack();\n            if (shown == null || !ShardToken(shown.pack_id)) return;",
+                    "            if (!ShardConfirmed(shown.pack_id)) { return; }\n"
+                    "            var shown = ShownPack();\n            if (shown == null || !ShardToken(shown.pack_id)) return;"),
+     "PlayerCardsUI.cs OnShardDupesClick: ShownPack is not gated by ShardConfirmed before SendShard: the guard precedes the read"),
+    ("k5-display-own-api-call",
+     lambda t: _sub(t, S, "            settingsPaneDirty = false;",
+                    "            settingsPaneDirty = false;\n            ApiClient.FetchTournamentCurrent(\"x\", force: true);"),
+     "NativeUI.Settings.cs SettingsRenderPane: LastPainted is read where the method itself makes the ApiClient call FetchTournamentCurrent"),
+    ("k5-display-callee-api-call",
+     lambda t: _sub(t, S, "            settingsPaneDirty = false;",
+                    "            settingsPaneDirty = false;\n            TFencedTournament();"),
+     "NativeUI.Settings.cs SettingsRenderPane: LastPainted is read where TFencedTournament makes the ApiClient call FetchTournamentCurrent"),
+    ("k4-identity-copy-after-the-bind",
+     lambda t: _subs(t, [
+         (N, "                    row.prefTeamBound=teamPrefPainted;row.prefSideBound=ovtSidePainted;row.prefExtraBound=ovtExtraPainted;   // SETTINGS-R7 H1\n", ""),
+         (N, '+"|p"+(team?row.prefTeamBound.ToString():row.prefSideBound+","+row.prefExtraBound));',
+          '+"|p"+(team?row.prefTeamBound.ToString():row.prefSideBound+","+row.prefExtraBound));'
+          'row.prefTeamBound=teamPrefPainted;row.prefSideBound=ovtSidePainted;row.prefExtraBound=ovtExtraPainted;')]),
+     "NativeUI.cs JoinHostLobbyRow: RenderHostLobbySection assigns prefTeamBound from teamPrefPainted only after the binding that names it"),
+    ("k4-identity-copy-from-another-source",
+     lambda t: _sub(t, N, "row.prefSideBound=ovtSidePainted;", "row.prefSideBound=ovtSideCycle;"),
+     "NativeUI.cs JoinHostLobbyRow: RenderHostLobbySection's copy prefSideBound is assigned from ovtSideCycle, not its painted static ovtSidePainted"),
+    ("k4-identity-callback-reads-the-static",
+     lambda t: _sub(t, N, "int tPref=row.prefTeamBound,", "int tPref=teamPrefPainted,"),
+     "NativeUI.cs JoinHostLobbyRow: the callback reads the painted static teamPrefPainted, not its row copy prefTeamBound"),
+    ("k2-stale-row-no-read",
+     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
+                    "                            int own = 0;\n"),
+     "NativeUI.cs CreateMusicTrackRow: PAINTED_OPERANDS row for ownPainted matches no read (stale)"),
+)
+
+
+@pytest.mark.parametrize("case", PAINTED_KIND_NEGATIVES, ids=[c[0] for c in PAINTED_KIND_NEGATIVES])
+def test_k2_painted_kind_negative_is_named(case):
+    cid, mutate, want = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    probs = painted_problems(tree_of(mutated))
+    assert any(want in p for p in probs), (cid, probs)
+
+
+def test_k2_every_painted_kind_has_a_red_control():
+    """Each kind used by PAINTED_OPERANDS has a named negative: root in H1's
+    p1-p3, the others here; the kinds this tree uses are exactly these six."""
+    kinds = set(v[0] for v in PAINTED_OPERANDS.values())
+    assert kinds == {"root", "self", "identity", "fence", "arm", "display"}, kinds
+    named = {"root": [c[0] for c in H1_PAINTED_NEGATIVES if "outside the bound root" in c[2]]}
+    for k, pre in (("self", "k2-self"), ("identity", "k4-identity"), ("fence", "k5-fence"),
+                   ("arm", "k3-arm"), ("display", "k5-display")):
+        named[k] = [c[0] for c in PAINTED_KIND_NEGATIVES if c[0].startswith(pre)]
+    assert all(named[k] for k in kinds), named
+
+
+def test_k2_stale_painted_row_is_named(monkeypatch):
+    monkeypatch.setitem(PAINTED_OPERANDS, ("NativeUI.cs", "BuildFfaTab", "k2NoSuchPainted"), ("self", "ffaCfgSameBtn", None))
+    probs = painted_problems(tree_of(TEXTS))
+    assert any("NativeUI.cs BuildFfaTab: PAINTED_OPERANDS row for k2NoSuchPainted matches no read (stale)" in p
+               for p in probs), probs
+
+
+def test_k2_stale_reach_reviewed_pair_is_named(monkeypatch):
+    monkeypatch.setitem(G19_REACH_REVIEWED, ("I18n.Tr", "I18n._k2NoSuchField"), "a pair no longer reached")
+    probs = g19_table_problems(tree_of(TEXTS))
+    assert "I18n.Tr: G19_REACH_REVIEWED row for I18n._k2NoSuchField matches no read (stale)" in probs, probs
+
+
+# K6: the notice-only table is the one source of both notice expressions, and
+# a notice's arguments call only the pure helpers of G19_NOTICE_PURE.
+def test_k6_notice_expressions_derive_from_the_table():
+    for name, (rx, msg, _why) in G19_NOTICE_ONLY.items():
+        assert rx in _G19_NOTICE_STMT, name
+        assert (rx in _G19_NOTICE.pattern) == msg, name
+        assert rx in _G19_NOTICE_ANY.pattern, name
+
+
+def test_k6_notice_arguments_are_pure():
+    tree = tree_of(TEXTS)
+    probs, used = g19_notice_problems(tree, g19_bodies(tree))
+    assert probs == [], probs
+    assert used == set(G19_NOTICE_PURE), ("entries no release body uses", sorted(set(G19_NOTICE_PURE) - used))
+
+
+_K6_AT = "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"
+
+G19_NOTICE_NEGATIVES = (
+    ("k6-api-call-as-a-notice-argument",
+     lambda t: _sub(t, N, _K6_AT, "                            CompetitiveUI.ShowNotification(ApiClient.RateTrackProbe(t.albumSku));\n" + _K6_AT),
+     "a notice argument calls ApiClient.RateTrackProbe, which is not a G19_NOTICE_PURE helper"),
+    ("k6-operation-in-a-guard-notice",
+     lambda t: _sub(t, N, _K6_AT, "                            if (t.trackIdx < 0) { Say(MusicRatings.Rate(t.albumSku, t.trackIdx, 0)); return; }\n" + _K6_AT),
+     "a notice argument calls MusicRatings.Rate, which is not a G19_NOTICE_PURE helper"),
+)
+
+
+@pytest.mark.parametrize("case", G19_NOTICE_NEGATIVES, ids=[c[0] for c in G19_NOTICE_NEGATIVES])
+def test_k6_impure_notice_argument_is_refused_by_name(case):
+    cid, mutate, want = case
+    mutated = mutate(TEXTS)
+    assert mutated != TEXTS, cid
+    out, _nb, _st = g19_refusals(tree_of(mutated))
+    assert any(want in r[2] and r[3] == "N1" for r in out), (cid, out)
+
+
+def test_k6_pure_notice_argument_is_admitted():
+    mutated = _sub(TEXTS, N, _K6_AT, "                            CompetitiveUI.ShowNotification(I18n.Tr(\"k6\"));\n" + _K6_AT)
+    out, _nb, _st = g19_refusals(tree_of(mutated))
+    assert [r for r in out if r[3] == "N1"] == [], out
+    assert out == [], out
