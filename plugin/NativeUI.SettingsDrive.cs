@@ -4567,15 +4567,29 @@ namespace CompetitiveRounds
             new DrvFx { via = "RefreshTournaments over ApiClient.CachedTournament", clear = "the as-found CachedTournament re-rendered by RefreshTournaments", install = DrvFxTournament },
             verdict: DrvMutantVerdict("SF10M"), want: "hidden", retire: DrvRetireBracket, undoHide: true); }
 
-        // A mutant passes only on a measured release that is red; a fixture
-        // failure or a replaced fixture is never a pass.
+        // W41k K7: each mutant's stated red, the exact outcome its undone branch
+        // must show at the release. An undone hide (sf1m, sf2m, sf3m, sf10m):
+        // the stale row is still shown and the release activates it once with
+        // no refusal. The deferral removed (sf9m): with the input source free,
+        // RefreshTournamentBets fills inside the hold, so the store's swap
+        // (the pressed series replaced by drv-sf9b) rebinds the pressed row:
+        // the row stays shown, nothing activates, the refusal is "identity".
+        private const string DrvRedUndoneHide = "visible, 1 activation(s), refusal none";
+        private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal identity";
+        // A mutant passes only on a measured release showing exactly its
+        // stated red; any other outcome (an unresolved release, "refusal
+        // unset", another refusal, a fixture failure or a replaced fixture),
+        // or a mutant with no stated red, is DrvBad naming what was read.
         private static System.Action<string, bool> DrvMutantVerdict(string sfn)
         {
+            string red = sfn == "SF9M" ? DrvRedNoDeferral
+                : (sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M" || sfn == "SF10M") ? DrvRedUndoneHide : null;
             return (l, good) =>
             {
                 bool measured = l.Contains(" activation(s), refusal ") && !l.Contains("fixture replaced");
-                if (measured && !good) DrvOk(sfn + " red as required (the branch undone): " + l);
-                else DrvBad(sfn + " not red" + (measured ? "" : " (no measured release)") + ": " + l);
+                bool stated = red != null && measured && !good && l.Contains(": " + red + "; want ");
+                if (stated) DrvOk(sfn + " red as stated (" + red + "): " + l);
+                else DrvBad(sfn + " not its stated red (want " + (red ?? "no stated red") + ")" + (measured ? "" : " (no measured release)") + ", read: " + l);
             };
         }
         private static List<GameObject> DrvShownChain(IEnumerable<GameObject> rows)

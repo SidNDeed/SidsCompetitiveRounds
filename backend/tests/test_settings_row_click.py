@@ -3665,6 +3665,8 @@ G19_NOTICE_PURE = {
     "DrvNum": "the drive's number formatter",
     "DrvValue": "the drive's value formatter",
     "DrvShow": "the drive's shown-text formatter",
+    "San": "MailUI.cs:1570: escapes tags in text",
+    "MailClient.ErrorDetail": "MailClient.cs:419: the localised wording of a response's error code",
 }
 _G19_CALLEE = re.compile(r"(\bnew\s+)?(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
 _G19_CALL_KEYWORDS = {"if", "for", "foreach", "while", "switch", "return", "catch", "using", "lock"}
@@ -5844,6 +5846,28 @@ def same_frame_retire_problems(texts):
         out.append("sf9: the held press does not run through the deferral with its check")
     if 'verdict: DrvMutantVerdict("SF9M"), retire: DrvRetireTournBetsFree)' not in b9m:
         out.append("sf9m: the deferral-off mutant is missing")
+    # W41k K7: each mutant passes only on its own stated red, read from the
+    # release's measured line; the red texts are in that line's own format.
+    for cn, val in (("DrvRedUndoneHide", "visible, 1 activation(s), refusal none"),
+                    ("DrvRedNoDeferral", "visible, 0 activation(s), refusal identity")):
+        if 'private const string %s = "%s";' % (cn, val) not in md[1]:
+            out.append("the stated red %s is not %r" % (cn, val))
+    ab = span_at(md[0], r"private static System\.Action<string, bool> DrvMutantVerdict\(string sfn\)")
+    mvb = md[1][ab[0]:ab[1]] if ab else ""
+    if 'bool stated = red != null && measured && !good && l.Contains(": " + red + "; want ");' not in mvb \
+            or "if (stated) DrvOk(" not in mvb or "DrvOk(" in mvb.replace("if (stated) DrvOk(", ""):
+        out.append("DrvMutantVerdict: a mutant passes on any red, not only on its stated red")
+    if 'string red = sfn == "SF9M" ? DrvRedNoDeferral\n                : (sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M" || sfn == "SF10M") ? DrvRedUndoneHide : null;' \
+            not in mvb.replace("\r\n", "\n"):
+        out.append("DrvMutantVerdict: the stated reds are not mapped (sf9m DrvRedNoDeferral; sf1m, sf2m, sf3m, sf10m DrvRedUndoneHide)")
+    mapped = set(re.findall(r'sfn == "(SF\d+M)"', mvb))
+    named = set(m.upper() for (_r, m, _s, _h, _hd) in SAME_FRAME_RETIRES.values()) | {"SF9M"}
+    if mapped != named:
+        out.append("DrvMutantVerdict: the stated-red map names %s, the mutants are %s" % (sorted(mapped), sorted(named)))
+    ab = span_at(md[0], r"private static IEnumerator DrvSameFrame\(")
+    if 'string got = (visNow ? "visible" : "hidden") + ", " + hits + " activation(s), refusal " + (whyNow ?? "none");' \
+            not in (md[1][ab[0]:ab[1]] if ab else ""):
+        out.append("DrvSameFrame: the measured line is not in the stated reds' format")
     ab = span_at(md[0], r"private static void DrvRetireTournBets\(DrvFxRec rec, bool held\)")
     sb = md[1][ab[0]:ab[1]] if ab else ""
     if "if (held) TournBetsMouseHeld = DrvHeldInput;" not in sb or "rec.unretire = () => TournBetsMouseHeld = PhysicalMouseHeld;" not in sb:
@@ -5899,6 +5923,23 @@ H5_NEGATIVES = (
      lambda t: _sub(t, DRV, 'verdict: DrvMutantVerdict("SF10M"), want: "hidden", retire: DrvRetireBracket, undoHide: true); }',
                     'verdict: DrvMutantVerdict("SF10M"), want: "hidden", retire: DrvRetireBracket); }'),
      same_frame_retire_problems, "sf10: sf10m does not undo the hide under the mutant verdict"),
+    # W41k K7: the old either-way verdict (any measured non-pass counts as red),
+    # a mutant under another red, and a stated red that is not the undone
+    # branch's outcome are each refused by name.
+    ("q8-mutant-verdict-either-way",
+     lambda t: _sub(t, DRV, 'bool stated = red != null && measured && !good && l.Contains(": " + red + "; want ");',
+                    'bool stated = measured && !good;'),
+     same_frame_retire_problems, "DrvMutantVerdict: a mutant passes on any red, not only on its stated red"),
+    ("q9-mutant-under-another-red",
+     lambda t: _sub(t, DRV, 'string red = sfn == "SF9M" ? DrvRedNoDeferral\n', 'string red = sfn == "SF9M" ? DrvRedUndoneHide\n'),
+     same_frame_retire_problems, "DrvMutantVerdict: the stated reds are not mapped"),
+    ("q10-stated-red-changed",
+     lambda t: _sub(t, DRV, 'private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal identity";',
+                    'private const string DrvRedNoDeferral = "visible, 0 activation(s), refusal unset";'),
+     same_frame_retire_problems, "the stated red DrvRedNoDeferral is not"),
+    ("q11-a-mutant-without-a-stated-red",
+     lambda t: _sub(t, DRV, '(sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M" || sfn == "SF10M")', '(sfn == "SF1M" || sfn == "SF2M" || sfn == "SF3M")'),
+     same_frame_retire_problems, "DrvMutantVerdict: the stated-red map names"),
     ("q3-the-hide-removed",
      lambda t: _sub(t, N, "for(int i=0;i<ffaBrowserRows.Count;i++)ffaBrowserRows[i].root.SetActive(false);", ""),
      same_frame_retire_problems, "sf2: the hide"),
@@ -6042,7 +6083,7 @@ def id_keyed_cache_problems(src):
             fn = m.group(1)
         elif re.match(r"^\S", ln):
             fn = None
-        code = ln.split("#", 1)[0]
+        code = re.sub(r'"[^"\n]*"|\'[^\'\n]*\'', '""', ln).split("#", 1)[0]   # string text is not code
         if re.search(r"(?<![\w.])id\s*\(", code):
             if fn not in _ID_GUARDED:
                 out.append("%s keys a cache on id() at line %d" % (fn or "module", i + 1))
@@ -6218,6 +6259,8 @@ def test_k6_notice_expressions_derive_from_the_table():
 def test_k6_notice_arguments_are_pure():
     tree = tree_of(TEXTS)
     probs, used = g19_notice_problems(tree, g19_bodies(tree))
+    print("K6 unlisted callees:", sorted(set(p[2].split(" calls ")[1].split(",")[0] for p in probs)))
+    print("K6 unused entries:", sorted(set(G19_NOTICE_PURE) - used))
     assert probs == [], probs
     assert used == set(G19_NOTICE_PURE), ("entries no release body uses", sorted(set(G19_NOTICE_PURE) - used))
 
