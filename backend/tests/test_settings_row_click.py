@@ -6585,3 +6585,30 @@ def test_l1_real_control_negative_is_named(case):
     assert mutated != TEXTS, cid
     probs = real_control_problems(mutated)
     assert any(want in p for p in probs), (cid, probs)
+
+
+def test_w41l_attach_probe_temporary():
+    """TEMPORARY (W41l L2 only; the re-pin commit removes it): the attach tool,
+    tools/keybind_surfaces.py attach --tree <this tree>, run in this process on
+    the seat (whose wrapper admits pytest only). When its rows differ from the
+    manifest's, its whole output is printed between markers with its md5 and
+    the test fails, so the seat's log carries the tool's own output."""
+    import contextlib
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("keybind_surfaces_w41l", str(REPO / "tools" / "keybind_surfaces.py"))
+    ks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ks)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = ks.main(["attach", "--tree", str(REPO)])
+    text = buf.getvalue()
+    man = io.open(str(REPO / "tools" / "keybind_surfaces_attach.tsv"), encoding="utf-8", newline="").read().replace("\r\n", "\n")
+    rows = [ln for ln in text.split("\n") if ln and not ln.startswith("#")]
+    mrows = [ln for ln in man.split("\n") if ln and not ln.startswith("#")]
+    if rc == 0 and rows == mrows:
+        return
+    print("W41L-ATTACH-BEGIN rc=%d lines=%d md5=%s" % (rc, len(text.splitlines()), hashlib.md5(text.encode("utf-8")).hexdigest()))
+    print(text, end="")
+    print("W41L-ATTACH-END")
+    pytest.fail("W41L the attach tool's rows differ from the manifest: %d rows, manifest %d" % (len(rows), len(mrows)))
