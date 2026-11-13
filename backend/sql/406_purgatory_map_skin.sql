@@ -1,4 +1,4 @@
--- 402_purgatory_map_skin.sql
+-- 406_purgatory_map_skin.sql
 -- The Purgatory map skin: one shop_items row (ask 4 of the 2026-11-04 batch).
 -- The number is provisional (the integrator assigns the final one at landing);
 -- nothing in this file depends on it.
@@ -35,7 +35,7 @@
 -- description before and after); a colour skin has no placement and no prior
 -- description, so this file writes no provenance row, like 246.
 --
--- Rollback: rollback_402_purgatory_map_skin.sql (refuses while any player
+-- Rollback: rollback_406_purgatory_map_skin.sql (refuses while any player
 -- owns the item).
 --
 -- DEPLOY ORDER: THIS FILE FIRST, any time after 397 (the column it writes);
