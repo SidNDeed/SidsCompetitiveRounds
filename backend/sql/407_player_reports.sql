@@ -1,4 +1,4 @@
--- 404_player_reports.sql
+-- 407_player_reports.sql
 --
 -- Ask 14 (the player report form): the store of one player's report about
 -- another player of one of the reporter's own recent games, and of the log the
@@ -62,7 +62,7 @@
 -- ON CONFLICT DO NOTHING, so a second run changes nothing, and an operator's
 -- own value for the key is kept. Nothing existing is altered and no existing
 -- table is locked: both tables are new.
--- Rollback: rollback_404_player_reports.sql.
+-- Rollback: rollback_407_player_reports.sql.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';

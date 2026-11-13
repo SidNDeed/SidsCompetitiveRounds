@@ -1,6 +1,6 @@
--- rollback_404_player_reports.sql
+-- rollback_407_player_reports.sql
 --
--- Removes what 404_player_reports.sql added: the tables player_report_logs and
+-- Removes what 407_player_reports.sql added: the tables player_report_logs and
 -- player_reports with every report and attached log stored in them, and the
 -- runtime_settings row player_reports_accept. No other object references the
 -- two tables. Re-runnable: every DROP is IF EXISTS and the DELETE of an absent

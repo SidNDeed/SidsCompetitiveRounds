@@ -45064,7 +45064,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"), {"sid": steam_id})
     await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"), {"sid": steam_id})
     await db.execute(text("DELETE FROM player_blocks WHERE blocker_id = :pid OR blocked_id = :pid"), {"pid": pid})
-    # Player reports (ask 14, migration 404). Every report this account filed
+    # Player reports (ask 14, migration 407). Every report this account filed
     # or is named in goes, and its attached log with it (ON DELETE CASCADE
     # from the report row). A report this account closed as an admin keeps
     # its verdict and loses its closer. Handled by name, both sides, in the

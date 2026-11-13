@@ -87,7 +87,7 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # it (two _connect opens, _snap and _internal_not_enabled). Neither file has
 # a d2_seed prerequisite. So _connect 1114 -> 1118, record 426 -> 427, run
 # 377 -> 378, test_zz 22 -> 23; every other count is unchanged.
-# Re-frozen on ask 14 (claude/ask14-player-report): the lane's only backend/sql change is migration 404
+# Re-frozen on ask 14 (claude/ask14-player-report): the lane's only backend/sql change is migration 407 (404 at 1ad7974b)
 # and its rollback file, and the whole-module run on seat-3 at the lane's 1ad7974b
 # differs from this table at exactly the four sites the B10 note above names, each by one file's cost:
 # _connect 1118 -> 1122, record 427 -> 428, run 378 -> 379, test_zz 23 -> 24; every other count is unchanged.
