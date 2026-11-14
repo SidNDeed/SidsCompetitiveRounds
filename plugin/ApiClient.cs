@@ -7310,6 +7310,13 @@ namespace CompetitiveRounds
         public class BannedUserEntry
         {
             public string id, steam_id, display_name, reason, banned_by_steam_id, banned_at;
+            // The ban lane (B4): the end of the ban. seconds_left is null for a
+            // permanent ban; seconds_left_known is false on a server that does
+            // not send the key (then no time is shown and Length is hidden).
+            public string expires_at;
+            public long? seconds_left;
+            public bool seconds_left_known;
+            public float fetched_at;
         }
 
         public class QuarantineReportEntry
@@ -8542,10 +8549,19 @@ namespace CompetitiveRounds
             return list;
         }
 
-        public static void AdminBan(string adminSteamId, string targetSteamId, string reason, Action<bool, string> callback = null)
+        /// <summary>POST /api/v1/admin/ban. The ban lane (B4, B7): a timed ban
+        /// sends duration_minutes; a new permanent ban sends nothing (absent
+        /// is permanent). `lengthChange` is the Banned Users tab's Length
+        /// button: the request always carries the field (minutes, or null for
+        /// permanent), which on an active ban changes its end and nothing
+        /// else. The signed string does not change.</summary>
+        public static void AdminBan(string adminSteamId, string targetSteamId, string reason, Action<bool, string> callback = null,
+                                    int durationMinutes = 0, bool lengthChange = false)
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:ban:{targetSteamId}");
-            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"reason\":\"{Escape(reason)}\",\"hmac_signature\":\"{sig}\"}}";
+            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"reason\":\"{Escape(reason)}\""
+                          + BanRules.DurationFragment(durationMinutes, lengthChange)
+                          + $",\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/ban", body, (ok, resp) => callback?.Invoke(ok, resp)));
         }
 
@@ -8987,6 +9003,10 @@ namespace CompetitiveRounds
                 e.reason = ExtractJsonString(chunk, "reason");
                 e.banned_by_steam_id = ExtractJsonString(chunk, "banned_by_steam_id");
                 e.banned_at = ExtractJsonString(chunk, "banned_at");
+                e.expires_at = ExtractJsonString(chunk, "expires_at");
+                e.seconds_left = BanRules.ChunkLong(chunk, "seconds_left");
+                e.seconds_left_known = BanRules.ChunkHasKey(chunk, "seconds_left");
+                e.fetched_at = Time.realtimeSinceStartup;
                 list.Add(e);
             }
             return list;
