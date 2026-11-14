@@ -75,9 +75,9 @@ NativeUI.Keybinds.cs:KbDescInGameChat	NativeUI.cs:BuildSettingsTab	1	b9ee5280ea8
 NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.Keybinds.cs:KbRefreshNamedDescs	1	c5f21af97f724f1e	display	re-sets the setting's description, the record field the Settings tab shows
 NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.cs:BuildSettingsTab	1	b9ee5280ea8f1741	display	builds the setting with its description
 NativeUI.Keybinds.cs:KbMoveAndJumpFaces	NativeUI.Keybinds.cs:KbDescInputOverlay	1	8594568d04fc1e1e	pass	the input overlay setting's description
-NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	34c81894b9442b91	display	a shop row's description
-NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:BuildShopTab	1	9ad00e7d5574301b	display	the shop tab's first description
-NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:RefreshShop	1	8b8203cc5001dd68	display	the shop category's description
+NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	1f75986531886e35	display	a shop row's description
+NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:BuildShopTab	1	d1eb33a724f46c1e	display	the shop tab's first description
+NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:RefreshShop	1	706bdb104483db2f	display	the shop category's description
 NativeUI.Keybinds.cs:KeybindChangedToast	Keybinds.cs:OnRoundStart	1	9e044bb0ab3c4cd7	display	shows the binding-changed toast at the round start
 NativeUI.Keybinds.cs:KeybindFace	NativeUI.Keybinds.cs:KeybindRowFace	1	8ad08b4f28d18909	producer	a row's face
 NativeUI.Keybinds.cs:KeybindJoinPrompt	Keybinds.cs:ApplyJoin	1	299f79c617f04fad	display	writes the join prompt's label
