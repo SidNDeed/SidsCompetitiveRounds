@@ -35411,11 +35411,13 @@ hop	Plugin.cs:RepeatedCompetitiveCosmeticReapply	a9a52e2ed65abf6e	Plugin.cs:OnJo
 hop	Plugin.cs:ResendLocalFaceForSpectator	af5569ac974dde4d	Plugin.cs:OnPlayerEnteredRoom	ref[Plugin.Instance.StartCoroutine(#0)]>Plugin.cs:OnPlayerEnteredRoom
 hop	Plugin.cs:ResolveTestSkin	5104473fa4ba006a	Plugin.cs:Prefix#26	ref>Plugin.cs:Prefix#26
 hop	Plugin.cs:RestoreVanillaArtParts	b20ab812e2cb9da9	Plugin.cs:DelayedRestoreVanillaSky	ref>Plugin.cs:DelayedRestoreVanillaSky
+hop	Plugin.cs:RestoreVanillaArtParts	f6c3e5a0a7dd5755	Plugin.cs:ApplyPhysicalTintsForSku	ref>Plugin.cs:ApplyPhysicalTintsForSku
 hop	Plugin.cs:RestoreVanillaBackdrop	2f99fa50bebde26b	Plugin.cs:OnSpectatorSessionEnd	ref>Plugin.cs:OnSpectatorSessionEnd
 hop	Plugin.cs:RestoreVanillaBackdrop	473c84ea22c95e80	Plugin.cs:Postfix#21	ref>Plugin.cs:Postfix#21
 hop	Plugin.cs:RestoreVanillaBackdrop	d1a44a6e42bca73e	Plugin.cs:Prefix#26	ref>Plugin.cs:Prefix#26
+hop	Plugin.cs:RestoreVanillaSky	0b755292d68d0903	Plugin.cs:TintArtBackground	ref>Plugin.cs:TintArtBackground
+hop	Plugin.cs:RestoreVanillaSky	48163f52612c3a7a	Plugin.cs:ApplyBackdropNow	ref>Plugin.cs:ApplyBackdropNow
 hop	Plugin.cs:RestoreVanillaSky	a41f9468332aaa13	Plugin.cs:DelayedRestoreVanillaSky	ref>Plugin.cs:DelayedRestoreVanillaSky
-hop	Plugin.cs:RestoreVanillaSky	d233165351463056	Plugin.cs:ApplyBackdropNow	ref>Plugin.cs:ApplyBackdropNow
 hop	Plugin.cs:RetintAfterChildrenSpawn	290dd6e6cc8c5e4b	Plugin.cs:Postfix#8	ref[Plugin.Instance.StartCoroutine(#0)]>Plugin.cs:Postfix#8
 hop	Plugin.cs:RetintLiveParticles	1b8f1c690ec72e19	Plugin.cs:ApplyPhysicalTintsForSku	ref>Plugin.cs:ApplyPhysicalTintsForSku
 hop	Plugin.cs:RetintLiveParticles	4c468a490d051117	Plugin.cs:RestoreVanillaSky	ref>Plugin.cs:RestoreVanillaSky
@@ -64971,7 +64973,7 @@ member	CustomCosmetics.cs:Postfix#1	71368af4dcfe618e
 member	CustomCosmetics.cs:Postfix#2	d1949b64827057c3
 member	CustomCosmetics.cs:RebuildAfterDownload	5a4b196e7492f609
 member	CustomCosmetics.cs:TryGetPublishedPlacement	3d7d58fea234ae46
-member	CustomMapColors.cs:BuildOrGetClone	502ed04b8973daf3
+member	CustomMapColors.cs:BuildOrGetClone	a102b1a9dc2128b8
 member	CustomMapColors.cs:FriendlyName	25d7980f5e286af5
 member	CustomMapColors.cs:IsVanillaStyled	677c1b8bff1d4a62
 member	DamageNumberRules.cs:CapAnchors	806949b9e13a0dc4
@@ -68064,12 +68066,12 @@ member	PlayerEffectCosmetic.cs:TogglePreview	6923831d6e5a5c40
 member	Plugin.cs:Applied	d5a7b7124f09e199
 member	Plugin.cs:Apply#3	17cc5162da7cfdbb
 member	Plugin.cs:ApplyBackdrop	c8894479a5fb8b51
-member	Plugin.cs:ApplyBackdropNow	296b098e809120ba
+member	Plugin.cs:ApplyBackdropNow	2f9d6ff1920bf194
 member	Plugin.cs:ApplyCameraBackground	3bdda8fa11ad2972
 member	Plugin.cs:ApplyLighting	07da4f48753a7b6b
 member	Plugin.cs:ApplyLive	b36389fdaadb08f2
 member	Plugin.cs:ApplyNow	c1c6754887038302
-member	Plugin.cs:ApplyPhysicalTintsForSku	928539a9f8f5e2d6
+member	Plugin.cs:ApplyPhysicalTintsForSku	dafcfc60184b7ca8
 member	Plugin.cs:Arrived	8d0281082740f361
 member	Plugin.cs:AttachPersistentCompanions	1f4834fa73674c7b
 member	Plugin.cs:Auto2v2SpawnCoroutine	bf0e8d544792bfb7
@@ -68087,8 +68089,8 @@ member	Plugin.cs:Count	113635afbebaca93
 member	Plugin.cs:CstateTick	a2eb6eb61fee1e6d
 member	Plugin.cs:Cycle	29cf901fb3191d32
 member	Plugin.cs:DelayedApplyTints	58b1744fc678b30b
-member	Plugin.cs:DelayedBackdrop	1144fe5c18e863ee
-member	Plugin.cs:DelayedRestoreVanillaSky	7503b4a26b95a829
+member	Plugin.cs:DelayedBackdrop	d33041c379e0c0e3
+member	Plugin.cs:DelayedRestoreVanillaSky	796fab69df090e8d
 member	Plugin.cs:DescribeRoom	e462e36c326d0baa
 member	Plugin.cs:DevReporterElectionSentinelTest	7767083d9f8f73d9
 member	Plugin.cs:DevTeamGameNumberSentinelTest	efc883275150f6a5
@@ -68239,7 +68241,7 @@ member	Plugin.cs:TickTestSessionReport	9006eb1b8cc67810
 member	Plugin.cs:TickTestSilence	721373739ec08340
 member	Plugin.cs:TickTestTeamGameNumberSentinel	088a87e7371b32e5
 member	Plugin.cs:TickTestWatchedSet	12f965da22e926db
-member	Plugin.cs:TintArtBackground	acfbef5678e85d2d
+member	Plugin.cs:TintArtBackground	05073c306efe8916
 member	Plugin.cs:ToTitleCase	e6f01499085bfc25
 member	Plugin.cs:TryResolveTeamColors	3692ccdbeffbd5db
 member	Plugin.cs:TrySendLocalFace	e648cddc98cdf1ce
@@ -69745,12 +69747,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	f2b16c849c09700e	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	75517cbac7d14c37	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	5412be93d9435cb0	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	e23b05213e46a588	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	5919	57402	cd58e08a6482e3d0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	5919	57402	cd58e08a6482e3d0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	5919	57402	cd58e08a6482e3d0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	5919	57402	cd58e08a6482e3d0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	5919	57402	cd58e08a6482e3d0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	5919	57402	cd58e08a6482e3d0	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	5919	57404	609f2aafae32f244	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	5919	57404	609f2aafae32f244	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	5919	57404	609f2aafae32f244	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	5919	57404	609f2aafae32f244	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	5919	57404	609f2aafae32f244	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	5919	57404	609f2aafae32f244	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	fc1f4abd24c0772a	attached	GameStateWatcher.cs:PollMatchState
