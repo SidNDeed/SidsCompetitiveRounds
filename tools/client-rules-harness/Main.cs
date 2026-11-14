@@ -219,6 +219,17 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // The ban lane (ask 2026-11-13): the countdown formatter, the
+            // three ban answers read with every new key optional, the lock's
+            // allow-list, the room sweep's cache and the admin length step.
+            if (!RunSuite("ban", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = BanRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // FAQ-R2 M2: the leave-figure 422 is non-terminal in both
             // IsTerminalRefusal overloads, with a mutant per overload.
             if (!RunSuite("ffaleavefigure", quiet, ref totalRun, ref totalFail, ref suites,

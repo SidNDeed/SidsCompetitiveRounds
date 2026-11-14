@@ -505,8 +505,9 @@ namespace CompetitiveRounds
 
         /// <summary>Every member of ONE JSON object, key to its raw value span;
         /// false on a duplicate key, junk between members, an unbalanced
-        /// value or anything after the closing brace.</summary>
-        private static bool Members(string s, out Dictionary<string, string> members)
+        /// value or anything after the closing brace. Internal: BanRules reads
+        /// the ban answers with it (one reader, not two).</summary>
+        internal static bool Members(string s, out Dictionary<string, string> members)
         {
             members = new Dictionary<string, string>(StringComparer.Ordinal);
             if (s == null) return false;
@@ -529,6 +530,30 @@ namespace CompetitiveRounds
                 i = Ws(s, ve);
                 if (i < s.Length && s[i] == ',') { i = Ws(s, i + 1); continue; }
                 if (i < s.Length && s[i] == '}') return Ws(s, i + 1) == s.Length;
+                return false;
+            }
+        }
+
+        /// <summary>Every element of ONE JSON array, as raw value spans; false
+        /// on junk between elements, an unbalanced value or anything after the
+        /// closing bracket. The array twin of Members (BanRules reads the
+        /// appeal thread's items with it).</summary>
+        internal static bool Elements(string s, out List<string> items)
+        {
+            items = new List<string>();
+            if (s == null) return false;
+            int i = Ws(s, 0);
+            if (i >= s.Length || s[i] != '[') return false;
+            i = Ws(s, i + 1);
+            if (i < s.Length && s[i] == ']') return Ws(s, i + 1) == s.Length;
+            while (true)
+            {
+                int ve = ValueEnd(s, i);
+                if (ve < 0) return false;
+                items.Add(s.Substring(i, ve - i));
+                i = Ws(s, ve);
+                if (i < s.Length && s[i] == ',') { i = Ws(s, i + 1); continue; }
+                if (i < s.Length && s[i] == ']') return Ws(s, i + 1) == s.Length;
                 return false;
             }
         }
@@ -588,7 +613,7 @@ namespace CompetitiveRounds
         }
 
         /// <summary>A raw span that is exactly one JSON string, unescaped.</summary>
-        private static bool JsonString(string raw, out string val)
+        internal static bool JsonString(string raw, out string val)
         {
             val = null;
             if (string.IsNullOrEmpty(raw) || raw.Length < 2 || raw[0] != '"' || StringEnd(raw, 0) != raw.Length - 1)
