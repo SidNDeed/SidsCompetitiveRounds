@@ -23880,7 +23880,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                             int m;
                             if (!BanRules.CustomDaysToMinutes(raw, out m))
                             {
-                                CompetitiveUI.ShowNotification("Enter a whole number of days from 1 to 3650.", new Color(1f, 0.6f, 0.4f), 5f);
+                                CompetitiveUI.ShowNotification("Type a whole number of days from 1 to 3650.", new Color(1f, 0.6f, 0.4f), 5f);
                                 return;
                             }
                             onPicked(m);
