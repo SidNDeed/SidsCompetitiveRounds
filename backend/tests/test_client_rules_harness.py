@@ -1668,7 +1668,10 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
     assert run >= BAN_SUITE_FLOOR, "the BanRules suite shrank to %d cases" % run
 
 
-BAN_SUITE_FLOOR = 0
+# 138 cases on the commit that added the suite: formatter 12, countdown 5,
+# parsers 31, sign-in 6, answers 15, allow-list 30, sweep 12, lengths 14,
+# appeal 13.
+BAN_SUITE_FLOOR = 138
 
 
 @pytest.mark.parametrize("name", [
