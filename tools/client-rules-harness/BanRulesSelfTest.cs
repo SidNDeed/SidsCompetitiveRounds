@@ -95,8 +95,26 @@ namespace CompetitiveRounds
             Eq(r, "bansession: a null token is no session", Info(bs) + " tok=" + (bs.Token ?? "null") + " in=" + bs.ExpiresIn, "parsed free nokey reason=null exp=null left=null tok=null in=0");
             Eq(r, "bansession: keys absent is no session", Info(ParseBanSession("{\"ok\":true}")), "parsed free nokey reason=null exp=null left=null");
 
+            // The end of the ban is known only when the key is in the answer:
+            // null there is a permanent ban, absent is a server that does not
+            // say (BanState shows no time rather than "permanent").
+            Eq(r, "end key: modcheck present", End(ParseModCheck("{\"banned\":true,\"ban_seconds_left\":5}")), "end");
+            Eq(r, "end key: modcheck null", End(ParseModCheck("{\"banned\":true,\"ban_seconds_left\":null}")), "end");
+            Eq(r, "end key: modcheck absent", End(ParseModCheck("{\"banned\":true}")), "noend");
+            Eq(r, "end key: banme present", End(ParseBanMe("{\"banned\":true,\"ban_seconds_left\":5}")), "end");
+            Eq(r, "end key: banme null", End(ParseBanMe("{\"banned\":true,\"ban_seconds_left\":null}")), "end");
+            Eq(r, "end key: banme absent", End(ParseBanMe("{\"banned\":true}")), "noend");
+            Eq(r, "end key: bansession present", End(ParseBanSession("{\"ban_token\":\"t\",\"ban_seconds_left\":5}")), "end");
+            Eq(r, "end key: bansession null", End(ParseBanSession("{\"ban_token\":\"t\",\"ban_seconds_left\":null}")), "end");
+            Eq(r, "end key: bansession absent", End(ParseBanSession("{\"ban_token\":\"t\"}")), "noend");
+            Eq(r, "end key: not JSON", End(ParseModCheck("nope")), "noend");
+
             Eq(r, "chunk: seconds_left present", Show(ChunkLong("x\",\"reason\":\"say \\\"seconds_left\\\":5\",\"expires_at\":\"t\",\"seconds_left\":120}", "seconds_left")), "120");
             Eq(r, "chunk: seconds_left null", Show(ChunkLong("x\",\"expires_at\":null,\"seconds_left\":null}", "seconds_left")), "null");
+            Eq(r, "chunk key: present", ChunkHasKey("x\",\"seconds_left\":120}", "seconds_left") ? "yes" : "no", "yes");
+            Eq(r, "chunk key: null is present", ChunkHasKey("x\",\"seconds_left\":null}", "seconds_left") ? "yes" : "no", "yes");
+            Eq(r, "chunk key: absent", ChunkHasKey("x\",\"reason\":\"r\"}", "seconds_left") ? "yes" : "no", "no");
+            Eq(r, "chunk key: only inside a reason is absent", ChunkHasKey("x\",\"reason\":\"say \\\"seconds_left\\\":5\"}", "seconds_left") ? "yes" : "no", "no");
             Eq(r, "chunk: seconds_left absent (a 1.41.0 server)", Show(ChunkLong("x\",\"reason\":\"r\"}", "seconds_left")), "null");
         }
 
@@ -243,6 +261,7 @@ namespace CompetitiveRounds
 
         // ── helpers ─────────────────────────────────────────────────────────
         private static string Show(long? v) => v.HasValue ? v.Value.ToString() : "null";
+        private static string End(BanInfo b) => b.EndKeyPresent ? "end" : "noend";
 
         private static string Info(BanInfo b)
         {

@@ -1805,13 +1805,18 @@ namespace CompetitiveRounds
         /// "the F5 chat panel covers this" — which is only true on ONE of the 14
         /// tabs; on the other 13, arriving chat was invisible.</summary>
         public static bool HomeChatPaneVisible => isOpen && currentTab == TAB_HOME;
-        public static void Toggle(){if(isOpen)Close();else Open();}
+        public static void Toggle(){if(BanUI.PageOpen){BanUI.ClosePage();return;}if(isOpen)Close();else Open();}
         public static void MarkDirty()=>dirty=true;
         public static void SetLinkCode(string code){if(txtLinkCode!=null)UIFactory.SetTextRaw(txtLinkCode,I18n.TrF("<color=#00FFFF>{0}</color>  - type <color=#FFFFFF>!link {1}</color> in Discord",code,code));}
 
         public static void Open()
         {
             if(!UIFactory.Ready){UIFactory.InitTypes();UIFactory.InitFont();}if(!UIFactory.Ready)return;
+            // The ban lane (ask 2026-11-13, B5/B6): while this account is
+            // banned the menu's one entry opens the ban page instead of the
+            // tabs. The overlay canvas still comes up: the click blocker the
+            // page's modal term raises is its child.
+            if(BanState.Locked){try{EnsureOverlayCanvas();}catch{}BanUI.ShowPage();return;}
             /* Bug #46: use IsInOnlineRoom, not IsInRoom — Photon's OfflineMode (Sandbox)
              * counts as "in a room" and lingers at the main menu after leaving Sandbox,
              * which kept inGameMode=true and hid the ranked Disable button until relaunch. */
@@ -1962,7 +1967,8 @@ namespace CompetitiveRounds
         {
             get
             {
-                try { return isOpen && pageBuilt && pageGO != null && pageGO.activeInHierarchy; }
+                // The ban page (ask 2026-11-13) captures while it is drawn.
+                try { return (isOpen && pageBuilt && pageGO != null && pageGO.activeInHierarchy) || BanUI.PageCapturing; }
                 catch { return false; }
             }
         }
@@ -1972,6 +1978,8 @@ namespace CompetitiveRounds
             // Item 13 round 2: the settings driven-input harness ticks before the
             // open gate, so a scenario that closes or rebuilds the page keeps going.
             SettingsDriveTick();
+            // The ban lane: no tab page stays open on a locked account.
+            if(isOpen&&BanState.Locked){Close();return;}
             if(!isOpen||!pageBuilt)return;
             ApplyPendingInfoScroll();
             if(pageGO==null||!pageGO.activeInHierarchy)
@@ -6513,6 +6521,7 @@ namespace CompetitiveRounds
             try
             {
                 if (isOpen) return false;   // an operator's page — never claim it
+                if (BanState.Locked || BanUI.PageOpen) return false;   // the ban page is not the page
                 Open();
                 if (!InputCaptureActive) { showcaseOwned = false; return false; }
                 showcaseOwned = true;
@@ -6656,6 +6665,7 @@ namespace CompetitiveRounds
         /// from outside, #622). Never user navigation.</summary>
         internal static void DevOpenTab(int idx)
         {
+            if (BanState.Locked) return;   // the ban page has no tabs
             try { Open(); SwitchTab(idx); MarkDirty(); }
             catch (Exception ex) { Plugin.Log.LogWarning("[NATIVE] dev open tab threw: " + ex.Message); }
         }

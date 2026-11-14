@@ -59,6 +59,7 @@ namespace CompetitiveRounds
             internal string BannedAt;
             internal string ExpiresAt;     // null: permanent, or a server without the key
             internal long? SecondsLeft;    // null: permanent, or a server without the key
+            internal bool EndKeyPresent;   // ban_seconds_left is in the answer (null or a number)
             internal string AppealRev;
             internal string Token;         // the ban session (POST /auth/steam/banned only)
             internal long ExpiresIn;
@@ -78,6 +79,7 @@ namespace CompetitiveRounds
             b.Reason = Str(m, "ban_reason");
             b.ExpiresAt = Str(m, "ban_expires_at");
             b.SecondsLeft = Long(m, "ban_seconds_left");
+            b.EndKeyPresent = m.ContainsKey("ban_seconds_left");
             return b;
         }
 
@@ -96,6 +98,7 @@ namespace CompetitiveRounds
             b.BannedAt = Str(m, "banned_at");
             b.ExpiresAt = Str(m, "ban_expires_at");
             b.SecondsLeft = Long(m, "ban_seconds_left");
+            b.EndKeyPresent = m.ContainsKey("ban_seconds_left");
             b.AppealRev = Raw(m, "appeal_rev");
             return b;
         }
@@ -118,6 +121,7 @@ namespace CompetitiveRounds
             b.BannedAt = Str(m, "banned_at");
             b.ExpiresAt = Str(m, "ban_expires_at");
             b.SecondsLeft = Long(m, "ban_seconds_left");
+            b.EndKeyPresent = m.ContainsKey("ban_seconds_left");
             return b;
         }
 
@@ -500,6 +504,14 @@ namespace CompetitiveRounds
         /// text as ApiClient's row splitter cut it, not a whole object, so
         /// this reads the member by its quoted key: an escaped quote in a
         /// reason cannot form `"seconds_left":`.</summary>
+        internal static bool ChunkHasKey(string chunk, string key)
+        {
+            // The quoted key followed by a colon: inside a string value every
+            // quote is escaped, so `\"key\":` there never matches.
+            return !string.IsNullOrEmpty(chunk) && !string.IsNullOrEmpty(key)
+                   && chunk.IndexOf("\"" + key + "\":", StringComparison.Ordinal) >= 0;
+        }
+
         internal static long? ChunkLong(string chunk, string key)
         {
             if (string.IsNullOrEmpty(chunk) || string.IsNullOrEmpty(key)) return null;
