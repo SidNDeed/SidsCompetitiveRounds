@@ -94,14 +94,18 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # opens); none of the five files has a d2_seed prerequisite. So _connect
 # 1118 -> 1128, record 427 -> 431, run 378 -> 382, test_zz 23 -> 24; every
 # other count is unchanged.
+# Then one d2_seed prerequisite for rollback_384 (d2_seed_data's seed under
+# that file's name): test_zz runs it right before the file, on one _connect
+# open (_prereq) and no start. So _connect 1128 -> 1129; every other count is
+# unchanged.
 # Re-frozen on ask 14 (claude/ask14-player-report): the lane's only backend/sql change is migration 407 (404 at 1ad7974b)
 # and its rollback file. The whole-module run on seat-3 at the lane's 1ad7974b, made before main's re-freeze above,
 # differed from the table then at exactly the four sites the B10 note above names, each by one file's cost
 # (_connect 1118 -> 1122, record 427 -> 428, run 378 -> 379, test_zz 23 -> 24). Re-derived on the fold from main's
-# counts plus that pair: _connect 1128 -> 1132, record 431 -> 432, run 382 -> 383, test_zz 24 -> 25; every other
+# counts plus that pair: _connect 1129 -> 1133, record 431 -> 432, run 382 -> 383, test_zz 24 -> 25; every other
 # count is unchanged.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1132, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1133, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
