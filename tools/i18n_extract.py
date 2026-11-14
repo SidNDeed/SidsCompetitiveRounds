@@ -169,6 +169,12 @@ FILES = [
     # Recent Series FFA labels, all I18n.Tr/TrF sites in a Unity-free rules
     # file the client rules harness executes.
     "ServerTextRules.cs",
+    # The ban lane (ask 2026-11-13): the band, the ban page and its mail to
+    # the admins (BanUI), the unlock notice (BanState), and the appeal
+    # refusals and the countdown formatter (BanRules, a Unity-free rules
+    # file the client rules harness executes). A ban reason is an admin's
+    # text and never reaches a Tr site.
+    "BanRules.cs", "BanState.cs", "BanUI.cs",
 ]
 
 # call(...) sites and which ARGUMENT POSITIONS carry display text (wave-2

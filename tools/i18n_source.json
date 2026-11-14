@@ -476,6 +476,7 @@
   "A pack is still being resolved - it will be checked again shortly",
   "A player hasn't received the new settings yet - try again in a moment.",
   "A player in this game has spectating disabled.",
+  "A player in this room is banned from the mod - leaving.",
   "A player joined the match",
   "A player's mod is too old for these settings - they need to update, or turn the setting off.",
   "A quick follow-up shot (QShoot) counts as Conditional damage",
@@ -593,6 +594,7 @@
   "Anti-cheat",
   "Apex",
   "Apex Shark",
+  "Appeal",
   "Appear offline (Home lists): <color=#88FF88>ON</color>",
   "Appear offline (Home lists): <color=#FF9966>OFF</color>",
   "Apple Stem",
@@ -607,6 +609,7 @@
   "Ascendant",
   "Ash Gradient",
   "Ash walls with a dark crimson accent over a deep blood-red dark, red embers rising.",
+  "Asking the server how long the ban lasts...",
   "Async (6-week)",
   "Async Champion",
   "Async Finalist",
@@ -653,6 +656,9 @@
   "Ban {0}",
   "Banned",
   "Banned Players",
+  "Banned from the mod's online features",
+  "Banned from the mod's online features - permanent",
+  "Banned from the mod's online features - {0} left",
   "Banned players - type to search",
   "Be right back",
   "Bear",
@@ -928,6 +934,7 @@
   "Confirm",
   "Confirm accept",
   "Confirm — really delete",
+  "Connecting the mail to the admins...",
   "Connecting to the game...",
   "Connection was lost — returning to menu.",
   "Constantly cycles through the rainbow during a match.",
@@ -961,6 +968,7 @@
   "Could not confirm your seat. Retrying",
   "Could not decode one of the animation frames.",
   "Could not join as spectator - the game may have ended.",
+  "Could not load the messages.",
   "Could not load this report",
   "Could not load this report (error {0})",
   "Could not open that cosmetic preview.",
@@ -1091,6 +1099,7 @@
   "Delete a chat message - type to search",
   "Delete chat message",
   "Delete this message?",
+  "Deleting...",
   "Demolitionist",
   "Demon Wings",
   "Demonic",
@@ -1218,6 +1227,7 @@
   "English",
   "Enter a denial reason first.",
   "Enter a whole number from 1 to 2000 gold for this bet.",
+  "Enter a whole number of days from 1 to 3650.",
   "Epic",
   "Equip",
   "Esc cancels",
@@ -1671,6 +1681,7 @@
   "Left your game to join the queued match - no leave will be recorded.",
   "Legendary",
   "Lemon",
+  "Length",
   "Less than 5",
   "Lets others see which cards you hold, in the mod and in Discord.",
   "Level 1",
@@ -1685,6 +1696,7 @@
   "Lightning",
   "Lightspeed",
   "Lime",
+  "Limits: one message every 10 minutes and five a day.",
   "Link code: {0}",
   "Link codes are disabled on the broadcast seat.",
   "Link your Discord account first (Home tab) to use RLFP pings.",
@@ -1745,6 +1757,7 @@
   "Mail",
   "Mail ({0})",
   "Mail needs a secure connection to the server - it is unavailable on this connection.",
+  "Mail to the admins is unavailable right now.",
   "Main menu music: Default = ROUNDS' own theme, My playlist = your selected custom music, None = silence. Matches always use your picks.",
   "Manage your cosmetics and earn 30% on each paid purchase - gifts and your own buys pay nothing. Size or placement changes return to admin review; unsuitable art may be rejected or adjusted.",
   "Manual restoration marked complete.",
@@ -1780,6 +1793,7 @@
   "Menu music: <color=#88FF88>My playlist</color>",
   "Menu music: <color=#FF9966>None</color>",
   "Menu update bail",
+  "Message",
   "Message (shown to every player)",
   "Midas",
   "Middle Mouse",
@@ -1924,9 +1938,11 @@
   "No mail yet.",
   "No matches.",
   "No messages in this channel yet.",
+  "No messages yet.",
   "No opponent has enough ranked series against this group yet.",
   "No preset is free of modded items yet.",
   "No ranked 1v1 series recorded for the selected players yet.",
+  "No reason was given.",
   "No recent series",
   "No server-issued chat lines are in this session's log.\n\nOnly messages this client received from the server can be deleted - the request keys on the server's row id, which a local echo does not carry.",
   "No server-issued chat lines are in this session's log.\n\nPick a message the author sent; the mute lands on whatever platform identity wrote it (Steam, Discord, Twitch or YouTube).",
@@ -1961,6 +1977,7 @@
   "Now Playing: {0} - {1}",
   "Now spectating.",
   "Nuclear glasses",
+  "Number of days (1-3650)",
   "Numlock",
   "OFF",
   "ONE CONDITIONAL HIT",
@@ -1999,6 +2016,7 @@
   "Open for {0} gold",
   "Open for {0} shards",
   "Open the Info library",
+  "Open the mod menu to write to the admins.",
   "Open today's free pack",
   "Open with gold",
   "Open with shards",
@@ -2112,6 +2130,7 @@
   "Perfect balance. One light, one dark.",
   "Performance",
   "Performance master switch — flips ALL the patches below at once.",
+  "Permanent",
   "Pestilence",
   "Phantom",
   "Phoenix",
@@ -2333,6 +2352,7 @@
   "Ready-up failed — retrying search",
   "Reason",
   "Reason (optional)",
+  "Reason:",
   "Rebirth",
   "Reborn after defeat",
   "Recent",
@@ -2529,6 +2549,7 @@
   "Sending...",
   "Sent",
   "Sent.",
+  "Sent. The admins answer here.",
   "Series",
   "Series ID (UUID)",
   "Series Score: {0} - {1}",
@@ -2601,6 +2622,7 @@
   "Show inactive players ({0}d+): <color=#FF9966>OFF</color>",
   "Show inactive players: <color=#88FF88>ON</color>",
   "Show inactive players: <color=#FF9966>OFF</color>",
+  "Show older messages",
   "Showing {0} of {1}",
   "Showing: Elo",
   "Showing: {0}",
@@ -2617,6 +2639,7 @@
   "Sienna",
   "Sign Up for Tournament",
   "Sign up to unlock force-start",
+  "Sign-in for mail to the admins is not ready yet - try again in a moment.",
   "Sign-in is not ready yet - try again in a moment.",
   "Sign-in still pending - try again in a moment.",
   "Signed animation fields are required",
@@ -2910,6 +2933,7 @@
   "The selected cosmetic is still loading.",
   "The server could not answer about your pack - checking again shortly",
   "The server could not read that trade request - update the mod or try again",
+  "The server did not say when the ban ends.",
   "The server is busy with that trade - try again in a moment",
   "The server kept asking us to pause - we waited as long as we can; the rest are still in your binder",
   "The server refused that - try again in a moment",
@@ -2939,6 +2963,7 @@
   "This account was deleted - there is no pack to recover",
   "This album requires a newer mod version",
   "This artist has restricted you from buying their items",
+  "This ban is permanent.",
   "This cosmetic has not shipped in the mod yet and cannot be gifted",
   "This cosmetic has not shipped in the mod yet; stock stays closed until it does",
   "This cosmetic has not shipped yet; adjust its existing submission instead",
@@ -2966,6 +2991,7 @@
   "Tier",
   "Tier {0}",
   "Time in lead",
+  "Time left: {0}",
   "Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot",
   "Time's up - {0} picked automatically.",
   "Timeline",
@@ -2982,6 +3008,7 @@
   "To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
   "To pick the best server region for a match, the mod measures your ping to each Photon region and sends the result to the server, where it is kept for at most one hour.",
   "To {0}",
+  "To: the admins",
   "To: {0}",
   "To: {0} and {1} others",
   "Today's free pack is already claimed",
@@ -2991,6 +3018,7 @@
   "Too many messages - try again in {0} minutes.",
   "Too many messages - try again in {0} seconds.",
   "Too many messages - wait a minute and try again.",
+  "Too many messages to the admins.",
   "Too many recipients for one message.",
   "Too many requests at once - wait a few seconds and try again",
   "Top Dog",
@@ -3036,6 +3064,10 @@
   "Trigger Refresh",
   "Tropical teal sinking into deep blue. Two-color gradient.",
   "True",
+  "Try again in {0} hours.",
+  "Try again in {0} minutes.",
+  "Try again in {0} seconds.",
+  "Try again later.",
   "Tryhard",
   "Trying, hard.",
   "Turtle",
@@ -3186,6 +3218,7 @@
   "Which channel for {0}?",
   "Which character your picture shows: Follow uses the one you have selected in the character menu, or pin a saved preset. The preview below is what your card will show.",
   "Which language for {0}?",
+  "While the ban lasts, the mod's online features are off for this account.",
   "White Cursor",
   "Who can mail me: <color=#88FF88>Everyone</color>",
   "Who can mail me: <color=#FF9966>Nobody</color>",
@@ -3257,6 +3290,8 @@
   "Wrap your name in <b>bold</b>. Stackable with other name styles.",
   "Wrap your name in <i>italic</i>. Stackable with other name styles.",
   "Write a message first.",
+  "Write a subject and a message.",
+  "Write to the admins",
   "Wrong password - try again",
   "Wrong password — try again.",
   "XL Name",
@@ -3306,6 +3341,7 @@
   "Your FFA match is still running. Rejoin? {0}",
   "Your Hit Rate",
   "Your Player Cards settings changed elsewhere - refreshed, try again",
+  "Your ban has ended.",
   "Your block list is full - unblock someone first.",
   "Your card as other players see it.",
   "Your card could not be loaded right now - it is tried again shortly.",
@@ -3316,6 +3352,7 @@
   "Your match (R{0}{1}): vs <color=#FFDE88>{2}</color>",
   "Your match is still running. Rejoin? {0}",
   "Your message was removed and you are muted for {0} minutes (auto-moderation).",
+  "Your messages to the admins",
   "Your name fades from warm amber into deep pink.",
   "Your no-show penalty: <color=#FFCC44>{0}%</color>",
   "Your opponent is banned from the mod - leaving match.",
@@ -3778,6 +3815,7 @@
   "{0}-player FFA starting in 5 seconds!",
   "{0}: <color=#888>(not bound)</color>",
   "{0}: <color=#FF9966>OFF</color>",
+  "{0}d {1}h {2}m",
   "{0}h ago",
   "{0}ms opp (peer-reported)"
  ],
@@ -5213,9 +5251,9 @@
    "kind": "Tr"
   },
   "<color=#88FF88>Profile anonymized. Data reporting is now off; past matches stay.</color>": {
-   "surface": "NativeUI",
-   "location": "BuildSettingsTab",
-   "kind": "SetText"
+   "surface": "BanUI, NativeUI",
+   "location": "BuildSettingsTab, DeleteMyData",
+   "kind": "SetText, Tr"
   },
   "<color=#88FF88>Purchased!</color>": {
    "surface": "NativeUI, TitleLaddersUI",
@@ -5523,8 +5561,8 @@
    "kind": "Tr"
   },
   "<color=#FF6666>Deletion failed: {0}</color>": {
-   "surface": "NativeUI",
-   "location": "BuildSettingsTab",
+   "surface": "BanUI, NativeUI",
+   "location": "BuildSettingsTab, DeleteMyData",
    "kind": "TrF"
   },
   "<color=#FF6666>LOST</color>": {
@@ -6157,6 +6195,11 @@
    "location": "SpectateReason, SpectateReasonExact",
    "kind": "Tr"
   },
+  "A player in this room is banned from the mod - leaving.": {
+   "surface": "GameStateWatcher",
+   "location": "LeaveRoomForBan",
+   "kind": "ShowNotification"
+  },
   "A player joined the match": {
    "surface": "FfaLateEntry",
    "location": "AfterPair",
@@ -6453,8 +6496,8 @@
    "kind": "CreateButton"
   },
   "Admin": {
-   "surface": "NativeUI",
-   "location": "(file scope), OpenAdminRosterPicker, UpdateTabBarVisual",
+   "surface": "BanRules, NativeUI",
+   "location": "(file scope), OpenAdminRosterPicker, SenderLabel +1",
    "kind": "SetText, ShowInfoPopup, Tr"
   },
   "Admin action": {
@@ -6742,6 +6785,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Appeal": {
+   "surface": "MailUI",
+   "location": "RowLabel",
+   "kind": "Tr"
+  },
   "Appear offline (Home lists): <color=#88FF88>ON</color>": {
    "surface": "NativeUI",
    "location": "PaintAppearOffline",
@@ -6811,6 +6859,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "Asking the server how long the ban lasts...": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
   },
   "Async (6-week)": {
    "surface": "NativeUI",
@@ -7033,14 +7086,29 @@
    "kind": "TrF"
   },
   "Banned": {
-   "surface": "NativeUI",
-   "location": "(file scope)",
+   "surface": "NativeUI, ProfileCard",
+   "location": "(file scope), Render",
    "kind": "Tr"
   },
   "Banned Players": {
    "surface": "NativeUI",
    "location": "BuildBannedTab",
    "kind": "CreateText"
+  },
+  "Banned from the mod's online features": {
+   "surface": "BanUI",
+   "location": "BandTitle, DrawPage",
+   "kind": "Tr"
+  },
+  "Banned from the mod's online features - permanent": {
+   "surface": "BanUI",
+   "location": "BandTitle",
+   "kind": "Tr"
+  },
+  "Banned from the mod's online features - {0} left": {
+   "surface": "BanUI",
+   "location": "BandTitle",
+   "kind": "TrF"
   },
   "Banned players - type to search": {
    "surface": "NativeUI",
@@ -7713,8 +7781,8 @@
    "kind": "TrF"
   },
   "Cancel": {
-   "surface": "CompetitiveUI, MailUI, NativeUI +3",
-   "location": "BuildRankedRow, BuildSettingsChrome, CreateTradeRow +11",
+   "surface": "BanUI, CompetitiveUI, MailUI +4",
+   "location": "BuildRankedRow, BuildSettingsChrome, CreateTradeRow +12",
    "kind": "CreateButton, SetText, Tr"
   },
   "Cannot spectate: {0}": {
@@ -8263,8 +8331,8 @@
    "kind": "CreateText"
   },
   "Close": {
-   "surface": "CompetitiveUI, NativeUI, SessionReportView",
-   "location": "BuildUtilityPopup, DrawFooter, DrawLogViewerModal +3",
+   "surface": "BanUI, CompetitiveUI, NativeUI +1",
+   "location": "BuildUtilityPopup, DrawFooter, DrawLogViewerModal +4",
    "kind": "CreateButton, Tr"
   },
   "Clown": {
@@ -8413,9 +8481,14 @@
    "kind": "SetText"
   },
   "Confirm — really delete": {
-   "surface": "NativeUI",
-   "location": "PaintDeleteRow",
-   "kind": "SetText"
+   "surface": "BanUI, NativeUI",
+   "location": "DrawPage, PaintDeleteRow",
+   "kind": "SetText, Tr"
+  },
+  "Connecting the mail to the admins...": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
   },
   "Connecting to the game...": {
    "surface": "SpectatorHud",
@@ -8580,6 +8653,11 @@
   "Could not join as spectator - the game may have ended.": {
    "surface": "SpectatorJoiner",
    "location": "Fail",
+   "kind": "Tr"
+  },
+  "Could not load the messages.": {
+   "surface": "BanUI",
+   "location": "DrawThread",
    "kind": "Tr"
   },
   "Could not load this report": {
@@ -9208,8 +9286,8 @@
    "kind": "CreateButton"
   },
   "Delete My Data": {
-   "surface": "NativeUI, NativeUI.Settings",
-   "location": "BuildSettingsTab, SettingsRenderDestructivePane",
+   "surface": "BanUI, NativeUI, NativeUI.Settings",
+   "location": "BuildSettingsTab, DrawPage, SettingsRenderDestructivePane",
    "kind": "CreateText, Tr"
   },
   "Delete My Data...": {
@@ -9230,6 +9308,11 @@
   "Delete this message?": {
    "surface": "MailUI",
    "location": "DeleteCurrent",
+   "kind": "Tr"
+  },
+  "Deleting...": {
+   "surface": "BanUI",
+   "location": "DeleteMyData",
    "kind": "Tr"
   },
   "Demolitionist": {
@@ -9865,6 +9948,11 @@
   "Enter a whole number from 1 to 2000 gold for this bet.": {
    "surface": "NativeUI",
    "location": "SubmitCustomBet",
+   "kind": "ShowNotification"
+  },
+  "Enter a whole number of days from 1 to 3650.": {
+   "surface": "NativeUI",
+   "location": "PickBanLength",
    "kind": "ShowNotification"
   },
   "Epic": {
@@ -11394,7 +11482,7 @@
   },
   "How long for {0}?": {
    "surface": "NativeUI",
-   "location": "StartChatMuteFlow",
+   "location": "PickBanLength, StartChatMuteFlow",
    "kind": "TrF"
   },
   "How long?": {
@@ -12132,6 +12220,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Length": {
+   "surface": "NativeUI",
+   "location": "BuildAdminBanRow, StartBanLengthChange",
+   "kind": "CreateButton, Tr"
+  },
   "Less than 5": {
    "surface": "InfoViz",
    "location": "BuildRefreshFlow, TextFallback",
@@ -12201,6 +12294,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "Limits: one message every 10 minutes and five a day.": {
+   "surface": "BanRules",
+   "location": "AppealRefusalText",
+   "kind": "Tr"
   },
   "Link code: {0}": {
    "surface": "ApiClient",
@@ -12313,8 +12411,8 @@
    "kind": "Tr"
   },
   "Loading...": {
-   "surface": "MailUI, NativeUI, PlayerCardsUI +2",
-   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +25",
+   "surface": "BanUI, MailUI, NativeUI +3",
+   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +26",
    "kind": "CreateButton, CreateText, SetText +1"
   },
   "Locked": {
@@ -12502,6 +12600,11 @@
    "location": "ErrorDetail",
    "kind": "Tr"
   },
+  "Mail to the admins is unavailable right now.": {
+   "surface": "BanRules, BanUI",
+   "location": "AppealRefusalText, DrawPage",
+   "kind": "Tr"
+  },
   "Main menu music: Default = ROUNDS' own theme, My playlist = your selected custom music, None = silence. Matches always use your picks.": {
    "surface": "NativeUI",
    "location": "BuildSettingsTab",
@@ -12675,6 +12778,11 @@
   "Menu update bail": {
    "surface": "NativeUI",
    "location": "PerfRowLabel",
+   "kind": "Tr"
+  },
+  "Message": {
+   "surface": "BanUI",
+   "location": "DrawPage",
    "kind": "Tr"
   },
   "Message (shown to every player)": {
@@ -13249,7 +13357,7 @@
   },
   "Next": {
    "surface": "NativeUI",
-   "location": "ChatMuteMsgDuration, StartChatLockdownFlow, StartChatMuteFlow",
+   "location": "ChatMuteMsgDuration, PickBanLength, StartChatLockdownFlow +1",
    "kind": "Tr"
   },
   "Next >": {
@@ -13397,6 +13505,11 @@
    "location": "RefreshChatLog",
    "kind": "Tr"
   },
+  "No messages yet.": {
+   "surface": "BanUI",
+   "location": "DrawThread",
+   "kind": "Tr"
+  },
   "No opponent has enough ranked series against this group yet.": {
    "surface": "NativeUI",
    "location": "BuildCompareNemesisPanel",
@@ -13410,6 +13523,11 @@
   "No ranked 1v1 series recorded for the selected players yet.": {
    "surface": "NativeUI",
    "location": "BuildComparePlayerNemesisPanel",
+   "kind": "Tr"
+  },
+  "No reason was given.": {
+   "surface": "BanUI",
+   "location": "DrawPage",
    "kind": "Tr"
   },
   "No recent series": {
@@ -13581,6 +13699,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "Number of days (1-3650)": {
+   "surface": "NativeUI",
+   "location": "PickBanLength",
+   "kind": "Tr"
   },
   "Numlock": {
    "surface": "NativeUI.Keybinds",
@@ -13771,6 +13894,11 @@
    "surface": "NativeUI",
    "location": "PaintActionRows",
    "kind": "SetText"
+  },
+  "Open the mod menu to write to the admins.": {
+   "surface": "BanUI",
+   "location": "DrawBand",
+   "kind": "Tr"
   },
   "Open today's free pack": {
    "surface": "PlayerCardsUI",
@@ -14335,6 +14463,11 @@
   "Performance master switch — flips ALL the patches below at once.": {
    "surface": "NativeUI",
    "location": "BuildSettingsTab",
+   "kind": "Tr"
+  },
+  "Permanent": {
+   "surface": "BanRules",
+   "location": "TimeLeftText",
    "kind": "Tr"
   },
   "Pestilence": {
@@ -15442,6 +15575,11 @@
    "location": "ChatMuteMsgDuration, StartAdminBanFlow, StartAdminReverseFlow +1",
    "kind": "Tr"
   },
+  "Reason:": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
+  },
   "Rebirth": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -16378,8 +16516,8 @@
    "kind": "shop"
   },
   "Send": {
-   "surface": "MailUI",
-   "location": "BuildComposerView",
+   "surface": "BanUI, MailUI",
+   "location": "BuildComposerView, DrawPage",
    "kind": "Tr"
   },
   "Send logs automatically: <color=#88FF88>ON</color>": {
@@ -16408,8 +16546,8 @@
    "kind": "Tr"
   },
   "Sending...": {
-   "surface": "MailUI",
-   "location": "DrawReportModal, SendCurrent",
+   "surface": "BanUI, MailUI",
+   "location": "DrawPage, DrawReportModal, Send +1",
    "kind": "Tr"
   },
   "Sent": {
@@ -16420,6 +16558,11 @@
   "Sent.": {
    "surface": "MailUI",
    "location": "SendCurrent",
+   "kind": "Tr"
+  },
+  "Sent. The admins answer here.": {
+   "surface": "BanUI",
+   "location": "Send",
    "kind": "Tr"
   },
   "Series": {
@@ -16782,6 +16925,11 @@
    "location": "PaintInactiveBoards",
    "kind": "Tr"
   },
+  "Show older messages": {
+   "surface": "BanUI",
+   "location": "DrawThread",
+   "kind": "Tr"
+  },
   "Showing {0} of {1}": {
    "surface": "NativeUI",
    "location": "RebuildPickerList",
@@ -16860,6 +17008,11 @@
   "Sign up to unlock force-start": {
    "surface": "NativeUI",
    "location": "RefreshTournaments",
+   "kind": "Tr"
+  },
+  "Sign-in for mail to the admins is not ready yet - try again in a moment.": {
+   "surface": "BanRules, MailClient",
+   "location": "AppealRefusalText, ErrorDetail",
    "kind": "Tr"
   },
   "Sign-in is not ready yet - try again in a moment.": {
@@ -17463,9 +17616,9 @@
    "kind": "Tr"
   },
   "Subject": {
-   "surface": "MailUI",
-   "location": "BuildComposerView",
-   "kind": "CreateText"
+   "surface": "BanUI, MailUI",
+   "location": "BuildComposerView, DrawPage",
+   "kind": "CreateText, Tr"
   },
   "Submit": {
    "surface": "CompetitiveUI",
@@ -18327,6 +18480,11 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
+  "The server did not say when the ban ends.": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
+  },
   "The server is busy with that trade - try again in a moment": {
    "surface": "PlayerCardsUI",
    "location": "ReasonText",
@@ -18472,6 +18630,11 @@
    "location": "TrRefusalDetail",
    "kind": "Tr"
   },
+  "This ban is permanent.": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
+  },
   "This cosmetic has not shipped in the mod yet and cannot be gifted": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -18607,6 +18770,11 @@
    "location": "BuildTotalsPages",
    "kind": "Tr"
   },
+  "Time left: {0}": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "TrF"
+  },
   "Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -18687,6 +18855,11 @@
    "location": "FillTradeRow, RecentLine, RefreshCompose",
    "kind": "TrF"
   },
+  "To: the admins": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
+  },
   "To: {0}": {
    "surface": "MailUI",
    "location": "PaintComposer",
@@ -18730,6 +18903,11 @@
   "Too many messages - wait a minute and try again.": {
    "surface": "MailClient",
    "location": "RateLimitText",
+   "kind": "Tr"
+  },
+  "Too many messages to the admins.": {
+   "surface": "BanRules",
+   "location": "AppealRefusalText",
    "kind": "Tr"
   },
   "Too many recipients for one message.": {
@@ -18955,6 +19133,26 @@
   "True": {
    "surface": "InfoViz",
    "location": "SeqTable, SeqText",
+   "kind": "Tr"
+  },
+  "Try again in {0} hours.": {
+   "surface": "BanRules",
+   "location": "AppealRefusalText",
+   "kind": "TrF"
+  },
+  "Try again in {0} minutes.": {
+   "surface": "BanRules",
+   "location": "AppealRefusalText",
+   "kind": "TrF"
+  },
+  "Try again in {0} seconds.": {
+   "surface": "BanRules",
+   "location": "AppealRefusalText",
+   "kind": "TrF"
+  },
+  "Try again later.": {
+   "surface": "BanRules",
+   "location": "AppealRefusalText",
    "kind": "Tr"
   },
   "Tryhard": {
@@ -19707,6 +19905,11 @@
    "location": "BuildAdminTab",
    "kind": "TrF"
   },
+  "While the ban lasts, the mod's online features are off for this account.": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
+  },
   "White Cursor": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -20062,6 +20265,16 @@
    "location": "ErrorDetail, SendCurrent",
    "kind": "Tr"
   },
+  "Write a subject and a message.": {
+   "surface": "BanUI",
+   "location": "Send",
+   "kind": "Tr"
+  },
+  "Write to the admins": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
+  },
   "Wrong password - try again": {
    "surface": "ApiClient",
    "location": "EnrollResult, FfaEnrollResult",
@@ -20128,8 +20341,8 @@
    "kind": "shop"
   },
   "You": {
-   "surface": "MailUI",
-   "location": "PaintReader",
+   "surface": "BanRules, MailUI",
+   "location": "PaintReader, SenderLabel",
    "kind": "Tr"
   },
   "You already have an open trade with that player": {
@@ -20307,6 +20520,11 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
+  "Your ban has ended.": {
+   "surface": "BanRules, BanState, MailClient",
+   "location": "AppealRefusalText, ErrorDetail, Unlock",
+   "kind": "ShowNotification, Tr"
+  },
   "Your block list is full - unblock someone first.": {
    "surface": "MailClient",
    "location": "ErrorDetail",
@@ -20357,6 +20575,11 @@
    "location": "OnChatMessage",
    "kind": "TrF"
   },
+  "Your messages to the admins": {
+   "surface": "BanUI",
+   "location": "DrawPage",
+   "kind": "Tr"
+  },
   "Your name fades from warm amber into deep pink.": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -20368,8 +20591,8 @@
    "kind": "TrF"
   },
   "Your opponent is banned from the mod - leaving match.": {
-   "surface": "ApiClient",
-   "location": "CheckOpponentRanked",
+   "surface": "GameStateWatcher",
+   "location": "LeaveRoomForBan",
    "kind": "ShowNotification"
   },
   "Your opponent never joined. Returning to menu - you stay ready, and the server forfeits the match to you if they don't show.": {
@@ -22665,6 +22888,11 @@
   "{0}: <color=#FF9966>OFF</color>": {
    "surface": "NativeUI",
    "location": "PaintPerfRow",
+   "kind": "TrF"
+  },
+  "{0}d {1}h {2}m": {
+   "surface": "BanRules",
+   "location": "TimeLeftText",
    "kind": "TrF"
   },
   "{0}h ago": {
