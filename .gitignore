@@ -19,9 +19,10 @@ dist/
 # through git (a re-master would otherwise become permanent repo history).
 # Masters remain local-only.
 plugin/music/
-# Thunderstore template mirror of the same files (pack step copies them in at pack
-# time; the template dir is otherwise git-tracked, so ignore the music subtree BY NAME
-# or every re-master enters public history).
+# Thunderstore template mirror of the same files. The albums were withdrawn after
+# community feedback and the package carries no music now; the rule stays so a
+# leftover local copy can never enter history (the template dir is otherwise
+# git-tracked). backend/tests/test_music_withdrawn_client.py fails while one exists.
 thunderstore/SidsCompetitiveRounds_upload/plugins/music/
 
 # Log captures and one-off drops

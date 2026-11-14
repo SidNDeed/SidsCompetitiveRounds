@@ -8,7 +8,10 @@ shipped cosmetic from the purchase route, and the not-yet-shipped cosmetic
 from the artist gift and set-stock routes. The client recognises each by its
 status and exact detail in ServerTextRules (NativeUI.TrShopRefusal calls it),
 reading the body structurally, and shows the catalogue row instead of the raw
-body.
+body. The one exception is the music album floor: the albums were withdrawn
+after community feedback (every purchase refunded in full), this client lists
+none to buy, so it maps that detail to nothing; the server still sends it to
+older clients, and test_the_withdrawn_album_floor_is_not_mapped holds both.
 
 The same lane routes the tournament bracket's "BYE" / "TBD" labels, the time
 slot's "(TBD)", and the tournament page's status, deadline, countdown, room
@@ -42,6 +45,8 @@ UNSHIPPED_STOCK = "This cosmetic has not shipped in the mod yet; stock stays clo
 REFUSALS = {G1: "purchase_item", G2: "artist_gift", ALBUM: "purchase_item",
             UNSHIPPED_BUY: "purchase_item", UNSHIPPED_GIFT: "artist_gift",
             UNSHIPPED_STOCK: "artist_set_stock"}
+# The details the client maps: every refusal but the withdrawn album floor.
+MAPPED = {s: fn for s, fn in REFUSALS.items() if s != ALBUM}
 
 
 def _read(rel):
@@ -104,10 +109,23 @@ def test_helper_matches_each_detail_and_returns_its_catalogue_row():
     assert "if (r.Detail != null) return TrRefusalDetail(r.Status, r.Detail);" in tr
     body = _helper()
     assert 'string k = status + "|" + d;' in body
-    for s in REFUSALS:
+    for s in MAPPED:
         lit = '"%s"' % s
         assert body.count('if (k == "409|%s") return I18n.Tr(%s);' % (s, lit)) == 1, s
         assert body.count('return I18n.Tr(%s);' % lit) == 1, s
+
+
+def test_the_withdrawn_album_floor_is_not_mapped():
+    # The server still raises it (test_server_still_sends_every_detail_as_409
+    # keeps ALBUM in REFUSALS); the client shows nothing of its own for it and
+    # no longer harvests its text.
+    assert ALBUM in REFUSALS and ALBUM not in MAPPED
+    rules = _read("plugin/ServerTextRules.cs")
+    assert '"%s"' % ALBUM not in rules, "the withdrawn album floor is mapped again"
+    assert "music_purchase_requires_update" not in rules.split("TrRefusalObject(int status, string code)", 1)[1].split("\n        }", 1)[0]
+    assert '"%s",' % ALBUM not in _read("plugin/I18nSourceKeys.g.cs")
+    # Control: the same scan sees a mapped detail.
+    assert '"%s"' % G1 in rules
 
 
 def test_every_purchase_gift_and_stock_failure_routes_through_the_helper():
@@ -245,7 +263,7 @@ def test_no_replaced_tournament_literal_is_left():
 # every catalogue (the convention the "Pumpking Hat" rows follow); SYNC and
 # ASYNC keep the English mode names the "Sync (weekly)" rows keep; every other
 # row must be a real translation.
-LANE_KEYS = dict({s: False for s in REFUSALS},
+LANE_KEYS = dict({s: False for s in MAPPED},
                  **{"BYE": False, "TBD": False, "(TBD)": False,
                     "Straw Hat": False, "FloraBelle": True,
                     "Red mouth": False, "Soft eyes": False, "Clavar la Bala": True})

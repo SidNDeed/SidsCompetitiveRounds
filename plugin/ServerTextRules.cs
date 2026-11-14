@@ -100,10 +100,12 @@ namespace CompetitiveRounds
 
         // An object-shaped detail. price_changed (409) is answered by both
         // purchase callbacks before this is called (the sentinel PurchaseItem hands them).
+        // The one other code, music_purchase_requires_update (426), left with the
+        // music albums: they were withdrawn after community feedback, every
+        // purchase refunded in full, and this client lists none to buy. No
+        // object-shaped detail is mapped now; the reader stays for the next one.
         private static string TrRefusalObject(int status, string code)
         {
-            string k = status + "|" + code;
-            if (k == "426|music_purchase_requires_update") return I18n.Tr("This album requires a newer mod version");
             return null;
         }
 
@@ -133,7 +135,6 @@ namespace CompetitiveRounds
             if (k == "410|Account deleted") return I18n.Tr("Account deleted");
             if (k == "404|Item not found") return I18n.Tr("Item not found");
             if (k == "409|This cosmetic is approved but has not shipped in the mod yet") return I18n.Tr("This cosmetic is approved but has not shipped in the mod yet");
-            if (k == "409|This album requires a newer mod version") return I18n.Tr("This album requires a newer mod version");
             if (k == "409|This item requires a newer mod version") return I18n.Tr("This item requires a newer mod version");
             if (k == "403|Unlocked by achievement, not purchasable") return I18n.Tr("Unlocked by achievement, not purchasable");
             if (k == "403|This artist has restricted you from buying their items") return I18n.Tr("This artist has restricted you from buying their items");
@@ -164,7 +165,6 @@ namespace CompetitiveRounds
             if (k == "400|Invalid PNG data") return I18n.Tr("Invalid PNG data");
             if (k == "404|Artist-owned face cosmetic not found") return I18n.Tr("Artist-owned face cosmetic not found");
             if (k == "409|This cosmetic has not shipped yet; adjust its existing submission instead") return I18n.Tr("This cosmetic has not shipped yet; adjust its existing submission instead");
-            if (k == "409|Music albums have no stock — they are unlimited by design") return I18n.Tr("Music albums have no stock — they are unlimited by design");
             if (k == "409|This cosmetic has not shipped in the mod yet; stock stays closed until it does") return I18n.Tr("This cosmetic has not shipped in the mod yet; stock stays closed until it does");
             if (k == "409|This cosmetic has not shipped in the mod yet and cannot be gifted") return I18n.Tr("This cosmetic has not shipped in the mod yet and cannot be gifted");
             if (k == "404|Player not found — they need to have used the mod once") return I18n.Tr("Player not found — they need to have used the mod once");
