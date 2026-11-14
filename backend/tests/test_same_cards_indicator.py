@@ -289,6 +289,9 @@ def test_spectator_bar_claims_its_own_band_and_paints_inside_it():
 # the test below is what stops an edit from reordering the calls without
 # reordering the layout.
 TOP_STRIP_CLAIMANTS = (
+    # The ban band (ask 2026-11-13, B5): the first claim, so nothing paints
+    # over a banned player's notice.
+    "BanUI.DrawBand();",
     "SpectatorHud.Draw();",
     "DrawFfaScoreStrip();",
     "DrawMatchStatus();",
