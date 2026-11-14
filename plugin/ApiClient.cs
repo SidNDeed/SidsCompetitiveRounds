@@ -9530,6 +9530,24 @@ namespace CompetitiveRounds
             return json.Remove(open, close - open + 1);
         }
 
+        // ── The ban sweep's ask (ask 2026-11-13, B2) ──────────
+        /// <summary>GET /api/v1/mod/check/{id} for the room sweep. The
+        /// callback gets (answered, banned); an answer that does not parse is
+        /// not an answer.</summary>
+        internal static void ModCheckBanned(string steamId, Action<bool, bool> callback)
+        {
+            if (Plugin.Instance == null || !BanRules.IsSteamId(steamId)) { try { callback(false, false); } catch { } return; }
+            Plugin.Instance.StartCoroutine(GetRequest(
+                $"{baseUrl}/api/v1/mod/check/{steamId}",
+                (success, response) =>
+                {
+                    if (!success) { callback(false, false); return; }
+                    var b = BanRules.ParseModCheck(response);
+                    if (!b.Parsed) { callback(false, false); return; }
+                    callback(true, b.Banned);
+                }));
+        }
+
         // ── Opponent ranked check ─────────────────────────────
 
         public static void CheckOpponentRanked(string steamId, Action<bool> callback)
@@ -9552,14 +9570,14 @@ namespace CompetitiveRounds
                             // Item 4: matched against a mod-banned cheater → tell the
                             // player and leave the room. Treated as not-ranked so no
                             // series spins up around a ban-aborted match.
+                            // The ban lane (B2): the same answer feeds the
+                            // room sweep's cache, and the leave is the
+                            // sweep's one leave path (the room is flagged:
+                            // no disconnect report or win for it).
+                            GameStateWatcher.NoteBanAnswer(steamId, data.banned);
                             if (data.banned)
                             {
-                                Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
-                                CompetitiveUI.ShowNotification(
-                                    "Your opponent is banned from the mod - leaving match.",
-                                    new Color(1f, 0.3f, 0.3f), 8f);
-                                try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }
-                                catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] LeaveRoom failed: {ex.Message}"); }
+                                GameStateWatcher.LeaveRoomForBan(true);
                                 callback(false);
                                 return;
                             }
@@ -16870,6 +16888,12 @@ namespace CompetitiveRounds
             int t1PointsTotal, int t2PointsTotal,
             string observedRoom = null, bool fallback = false)
         {
+            // The ban lane (B2): none for a room that held a banned actor.
+            if (GameStateWatcher.BanRefusesDcReport(observedRoom, dcPlayerSteamId))
+            {
+                Plugin.Log.LogInfo("[BAN] team report-dc not sent: the room held a banned player");
+                return;
+            }
             // THE ZERO FORM IS ENFORCED HERE AND NOWHERE ELSE, in either lane.
             // Against a server that predates the deferral, a fallback carrying real
             // totals could select the rated completion — the one property the watch
@@ -24512,6 +24536,12 @@ namespace CompetitiveRounds
             // §2c identity fence: the broadcast service account never reports.
             if (BroadcastMode.FenceBlocksFighterPath("report-dc")) return;
             if (string.IsNullOrEmpty(reporterSteamId) || string.IsNullOrEmpty(disconnectedSteamId)) return;
+            // The ban lane (B2): none for a room that held a banned actor.
+            if (GameStateWatcher.BanRefusesDcReport(null, disconnectedSteamId))
+            {
+                Plugin.Log.LogInfo("[BAN] report-disconnect not sent: the room held a banned player");
+                return;
+            }
             string url = $"{baseUrl}/api/v1/report-disconnect?reporter_steam_id={Escape(reporterSteamId)}&disconnected_steam_id={Escape(disconnectedSteamId)}";
             bool durable = !string.IsNullOrEmpty(seriesId);
             if (durable) url += $"&series_id={Escape(seriesId)}";
@@ -24580,6 +24610,12 @@ namespace CompetitiveRounds
             if (BroadcastMode.FenceBlocksFighterPath("report-casual-dc")) return;
             if (string.IsNullOrEmpty(reporterSteamId) || string.IsNullOrEmpty(leaverSteamId)
                 || string.IsNullOrEmpty(roomId)) return;
+            // The ban lane (B2): none for a room that held a banned actor.
+            if (GameStateWatcher.BanRefusesDcReport(roomId, leaverSteamId))
+            {
+                Plugin.Log.LogInfo("[BAN] report-casual-dc not sent: the room held a banned player");
+                return;
+            }
             /* Optional and advisory, so it must never cost us the report. The
              * server declares it Query(max_length=64) and FastAPI rejects the
              * whole request at 422 on overflow, so trim rather than risk that;
