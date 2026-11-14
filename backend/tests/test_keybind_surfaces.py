@@ -58,7 +58,9 @@ merged round 3 tree, with the RJ Stage 2 and readmission ends; 1137 at
 the round 3 refit tree, with the autolog fold's LogBundleCore.cs field end;
 1141 at the round 3 fold tree, with the net-stall lane's three
 using-directive ends and the stall detector's stream-snapshot field;
-1142 with the late i18n lane's ServerTextRules.cs using-directive end).
+1142 with the late i18n lane's ServerTextRules.cs using-directive end;
+1146 with the ban lane's BanRules.cs using-directive end and its three
+mail case labels).
 """
 from __future__ import annotations
 
@@ -838,6 +840,8 @@ FIX5_ENDS = [
     ('dispatch-InfoViz.cs-TextFallback-refresh-sequences', 'dispatch:InfoViz.cs:TextFallback[refresh-sequences]', 'I18n.cs:Tr'),
     ('dispatch-InfoViz.cs-TextFallback-refresh-window-sequences', 'dispatch:InfoViz.cs:TextFallback[refresh-window-sequences]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail', 'dispatch:MailClient.cs:ErrorDetail[]', 'I18n.cs:Tr'),
+    ('dispatch-MailClient.cs-ErrorDetail-appeal_rate_limited', 'dispatch:MailClient.cs:ErrorDetail[appeal_rate_limited]', 'BanRules.cs:AppealRefusalText'),
+    ('dispatch-MailClient.cs-ErrorDetail-ban_session_required', 'dispatch:MailClient.cs:ErrorDetail[ban_session_required]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-banned', 'dispatch:MailClient.cs:ErrorDetail[banned]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-body_control_character', 'dispatch:MailClient.cs:ErrorDetail[body_control_character]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-body_empty', 'dispatch:MailClient.cs:ErrorDetail[body_empty]', 'I18n.cs:Tr'),
@@ -852,6 +856,7 @@ FIX5_ENDS = [
     ('dispatch-MailClient.cs-ErrorDetail-no-consent', 'dispatch:MailClient.cs:ErrorDetail[no-consent]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-not-ready', 'dispatch:MailClient.cs:ErrorDetail[not ready]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-not_authorised', 'dispatch:MailClient.cs:ErrorDetail[not_authorised]', 'I18n.cs:Tr'),
+    ('dispatch-MailClient.cs-ErrorDetail-not_banned', 'dispatch:MailClient.cs:ErrorDetail[not_banned]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-not_found', 'dispatch:MailClient.cs:ErrorDetail[not_found]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-outdated', 'dispatch:MailClient.cs:ErrorDetail[outdated]', 'I18n.cs:Tr'),
     ('dispatch-MailClient.cs-ErrorDetail-rate_limited', 'dispatch:MailClient.cs:ErrorDetail[rate_limited]', 'MailClient.cs:RateLimitText'),
@@ -1439,6 +1444,7 @@ FIX5_ENDS = [
     ('field-ApiClient.cs', 'field:ApiClient.cs:?', 'ApiClient.cs:FetchChatMutes'),
     ('field-ApiClient.cs-body', 'field:ApiClient.cs:body', 'KeybindRules.cs:ToString'),
     ('field-AutoLogUpload.cs', 'field:AutoLogUpload.cs:?', 'DamageNumberRules.cs:Text#1'),
+    ('field-BanRules.cs', 'field:BanRules.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-BinderSortRules.cs', 'field:BinderSortRules.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-BroadcastHud.cs', 'field:BroadcastHud.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-BroadcastMode.cs', 'field:BroadcastMode.cs:?', 'DamageNumberRules.cs:Text#1'),
@@ -1919,7 +1925,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1142
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1146
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
