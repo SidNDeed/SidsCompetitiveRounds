@@ -167,6 +167,7 @@ FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	RemoveFromRoom	RecordL
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	StartCurrent	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	StartNew	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Seat	Dictionary	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
+GameStateWatcher.cs	GameStateWatcher	BanOwnPickOn	players	N	the ban sweep's free-moment input (BanRules.FreeNow): finds this client's own player (IsMine) to compare with vanilla's picker; it counts no actor and feeds no result, pick or send, and an FFA room is Never whatever it returns	
 GameStateWatcher.cs	GameStateWatcher	BothPlayersSupportSharedGameToken	ActiveFighters	N	two-fighter shared-token consensus (1v1 rooms)	
 GameStateWatcher.cs	GameStateWatcher	BuildTeamReportPayload	ActiveFighters	N	2v2 report payload (team rooms)	
 GameStateWatcher.cs	GameStateWatcher	BuildTeamReportPayload	players	N	2v2 report payload (team rooms)	
