@@ -1670,13 +1670,14 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
     assert run >= BAN_SUITE_FLOOR, "the BanRules suite shrank to %d cases" % run
 
 
-# 219 cases on the commit that raised it last (the suite began at 138), by
-# section, controls included: allow 36, sweep 19, lock 15, format 12, book 10,
-# end key 10, free 10, banme 9, custom 7, end 7, mint 7, modcheck 7, signin 6,
-# stay 6, appeal 5, countdown 5, recorded 5, refusal 5, chunk key 4, draft 4,
-# fragment 4, offer 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
-# retryafter 3, length 2, lengthtext 1.
-BAN_SUITE_FLOOR = 219
+# 272 cases on the commit that raised it last (the suite began at 138), by
+# section, controls included: allow 36, free 21, sweep 19, book 17, lock 15,
+# format 12, end key 10, banme 9, custom 7, end 7, keep 7, mint 7, modcheck 7,
+# stay 7, signin 6, signin answer 6, appeal 5, countdown 5, defer 5, kind 5,
+# recorded 5, refusal 5, chunk key 4, cr_tgid 4, draft 4, fragment 4, offer 4,
+# opponent 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
+# retryafter 3, length 2, ruled 2, late 1, lengthtext 1.
+BAN_SUITE_FLOOR = 272
 
 
 @pytest.mark.parametrize("name", [
@@ -1721,18 +1722,47 @@ BAN_SUITE_FLOOR = 219
     "lock (B1): two hours refused: one sign-in per 600 s, never two within 300 s, the lock kept",
     "end (B4): a timed answer then one without the key reads not known, never Permanent",
     "end (B4): the fallback's timed answer then a keyless one",
-    # one shared request per id (A5) and what it remembers (A3)
+    # one shared request per id (A5) and what it remembers (A3); a waiter
+    # belongs to its request (A1), and an id has one request in flight (A2)
     "book (A5): the sweep, the opponent check and the length step share one request",
     "book (A3): not banned is remembered for 300 s from the ask",
     "book (A3): banned is remembered no longer than its ban_seconds_left",
-    # the stay (A2), the free moment (A4, A6) and the plan (A3, A4, A7)
+    "book (A1): a waiter is called only with the answer of the request it joined",
+    "book (A2): a second asker at 61 s joins the request that still lives; no second request is sent",
+    "book (A2): the longest life of a request, from the read gate's retry rules",
+    "book (A2): the slot's expiry is longer than that life",
+    "book (A2): after the host's end a new ask sends a new request; no old waiter is called",
+    # the sign-in answer's decision (D5), the stay's keeping and the opponent
+    # check's gate (A4), what a stay asked (A3) and the ruled memory (A6)
+    "signin answer (D5): a 200 that set a session unlocks",
+    "keep: a room and no stay on: a stay begins",
+    "keep (control): the stay's own room object: the stay is kept, no second begin",
+    "opponent (A4): another stay is on at the landing: nothing runs",
+    "opponent (A4): an ask made with no stay on never leaves",
+    "late (A3): an answer that lands after its stay ended moves nothing in the later stay; that stay acts on its own answer",
+    "ruled (A6): a new stay with the account remembered as banned asks when the cache says and acts only on its own answer",
+    "ruled (A6): a new stay with the account remembered as not banned asks when the cache says and acts only on its own answer",
+    # the stay (A2), the free table (B3-B5) and the plan (A3, A4, A7, C)
     "stay (A2): an answer asked before the stay began is not taken",
     "stay (A2): ended twice is ended once; an ended stay takes no answer",
-    "free (A6): a spectator is free in every state",
-    "free: an FFA room, a tournament match: never, the own pick too",
-    "free: no game yet and the game scene not loaded: free",
-    "free: after a game over, the own pick is free from 3 s on",
-    "free: after a game over, without the own pick it waits however long",
+    "free (row 1): a spectator is free in every state",
+    "free (rows 2, 3): an FFA room, a tournament match: never, the own pick too",
+    "free (row 4): a 1v1 kind or a casual room, the own opening pick: free",
+    "free (row 5): after a game over, a 1v1 kind's own pick is free from 3 s on",
+    "free (row 6): after a game over, without the own pick it waits however long",
+    "free (row 7, B3): a team 2v2 or 1v2 room's own opening pick of the first game: wait",
+    "free (row 7, B3): after a game over, a team room's own pick of every next game: wait",
+    "free (row 8): a team 2v2 or 1v2 room with no game yet: free",
+    "free (B4): cr_tgid showing a started game is never free for a fighter",
+    "free (B4): a seat that came back into a held game waits, its scene not loaded and no game over seen",
+    "free (B5): a kind added later falls into Wait",
+    "free (B5): a stay the poll found without a join waits",
+    "free (B5): a fighter is free only on rows 4, 5 and 8",
+    "defer (C1, C2): the round's case: a one-second ban deferred in a game, then failing checks: at most one ask per 300 s",
+    "defer (C1): a deferral ends at its answer's landing plus ban_seconds_left; then the ordinary schedule",
+    "defer (C1): a deferral of a permanent ban, or from an answer without the key, outlives any number of seconds",
+    "defer (C2): a deferred account whose checks fail is asked at most once per 300 s at free moments",
+    "defer (C1): a deferral whose ban ended does not put the stay's notice up a second time",
     "sweep (A3): a fresh banned answer of the stay leaves at a free moment",
     "sweep (A4): not free: stay, defer, and show the one notice",
     "sweep (A4): at the first free moment an answer over 30 s old never leaves; it is asked again",

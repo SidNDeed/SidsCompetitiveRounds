@@ -36,8 +36,14 @@ namespace CompetitiveRounds
             LockEnd(r);
             Book(r);
             Stay(r);
+            Keep(r);
+            Opponent(r);
+            Room(r);
             Free(r);
             Sweep(r);
+            Late(r);
+            Defer(r);
+            Ruled(r);
             Lengths(r);
             Appeal(r);
             return r;
@@ -138,6 +144,23 @@ namespace CompetitiveRounds
             Eq(r, "signin (control): the word under another status is not the ban", b.ToString(), "False");
             b = IsBannedSignInRefusal("request timed out", out why);
             Eq(r, "signin (control): a transport failure is not the ban", b.ToString(), "False");
+
+            // D5: a sign-in answer as ApiClient's callback hands it to
+            // BanState, decided by Lock.SignInAnswer.
+            bool refused;
+            var k = new Lock();
+            Eq(r, "signin answer (D5): a 409 Banned locks and is the banned refusal",
+               k.SignInAnswer(false, Banned409, false, 0, out refused) + " " + refused + " " + k.Locked, "Locked True True");
+            Eq(r, "signin answer (D5): a second 409 Banned keeps the lock",
+               k.SignInAnswer(false, Banned409, false, 1, out refused) + " " + refused + " " + k.Locked, "None True True");
+            Eq(r, "signin answer (D5, control): a 200 that set no session changes nothing",
+               k.SignInAnswer(true, "{\"expires_in\":86400}", false, 2, out refused) + " " + refused + " " + k.Locked, "None False True");
+            Eq(r, "signin answer (D5, control): another failure changes nothing",
+               k.SignInAnswer(false, "HTTP 500: {}", false, 3, out refused) + " " + refused + " " + k.Locked, "None False True");
+            Eq(r, "signin answer (D5): a 200 that set a session unlocks",
+               k.SignInAnswer(true, SessionBody, true, 4, out refused) + " " + refused + " " + k.Locked, "Unlocked False False");
+            Eq(r, "signin answer (D5, control): a session on a client that is not locked changes nothing",
+               new Lock().SignInAnswer(true, SessionBody, true, 5, out refused) + " " + refused, "None False");
         }
 
         private static void Outcomes(SelfTestResult r)
@@ -202,6 +225,8 @@ namespace CompetitiveRounds
 
         // ── the lock in the fallback (B1, B7) ───────────────────────────────
         private const string Mint404 = "HTTP 404: {\"detail\":\"Not Found\"}";
+        private const string Banned409 = "HTTP 409: {\"detail\":\"Banned: made-up reason\"}";
+        private const string SessionBody = "{\"session_token\":\"tok-made-up\",\"expires_in\":86400}";
 
         /// <summary>A lock that the mint at 0 put in the fallback.</summary>
         private static Lock InFallback()
@@ -235,9 +260,10 @@ namespace CompetitiveRounds
                 if (p == TicketPurpose.None) continue;
                 k.TicketRequested(p, t);
                 tickets.Add(t + ":" + p);
+                bool refused;
                 if (p == TicketPurpose.Mint) k.MintAnswer(false, Mint404, t);
-                else if (++signIns < 3) last = k.SignInRefused("made-up reason", t).ToString();
-                else last = k.SignedIn().ToString();
+                else if (++signIns < 3) last = k.SignInAnswer(false, Banned409, false, t, out refused).ToString();
+                else last = k.SignInAnswer(true, SessionBody, true, t, out refused).ToString();
                 k.ExchangeEnded();
             }
             Eq(r, "lock (B1): the fallback signs in at 300 s and every 600 s after, the mint between",
@@ -316,15 +342,15 @@ namespace CompetitiveRounds
             Eq(r, "end: an answer with no end key at all reads not known", ShowEnd(true, EndView.Of(ParseBanMe("{\"banned\":true}"))) + " " + ShowEnd(true, EndView.Of(null)), "Unknown Unknown");
         }
 
-        // ── the shared /mod/check book (A5) ─────────────────────────────────
+        // ── the shared /mod/check book (A5, BAN-R19) ─────────────────────────
         private static void Book(SelfTestResult r)
         {
             var book = new ModCheckBook();
             var got = new List<string>();
             long s1, s2, s3;
-            bool b1 = book.Join(OtherId, 0, a => got.Add("sweep " + a.SaysBanned), out s1);
-            bool b2 = book.Join(OtherId, 1, a => got.Add("opponent " + a.SaysBanned), out s2);
-            bool b3 = book.Join(OtherId, 2, a => got.Add("admin " + a.SaysBanned), out s3);
+            bool b1 = book.Join(OtherId, 0, null, a => got.Add("sweep " + a.SaysBanned), out s1);
+            bool b2 = book.Join(OtherId, 1, null, a => got.Add("opponent " + a.SaysBanned), out s2);
+            bool b3 = book.Join(OtherId, 2, null, a => got.Add("admin " + a.SaysBanned), out s3);
             Eq(r, "book (A5): the sweep, the opponent check and the length step share one request",
                b1 + " " + b2 + " " + b3 + " same=" + (s1 == s2 && s2 == s3) + " inflight=" + book.InFlight(OtherId, 3), "True False False same=True inflight=True");
             var ans = ModCheckAnswer.Of(OtherId, true, "{\"banned\":true}", 0, 4);
@@ -334,75 +360,337 @@ namespace CompetitiveRounds
 
             var b = new ModCheckBook();
             long old, cur;
-            b.Join(OtherId, 0, null, out old);
-            Eq(r, "book: a request 60 s in flight no longer holds the slot", b.Join(OtherId, 59, null, out cur) + " " + b.Join(OtherId, 60, null, out cur) + " new=" + (cur != old), "False True new=True");
+            b.Join(OtherId, 0, null, null, out old);
+            Eq(r, "book (A2): a request holds the slot until ModCheckSlotExpirySeconds have passed, then it is superseded",
+               b.Join(OtherId, ModCheckSlotExpirySeconds - 1, null, null, out cur) + " " + b.Join(OtherId, ModCheckSlotExpirySeconds, null, null, out cur) + " new=" + (cur != old),
+               "False True new=True");
             Eq(r, "book: the superseded request's late answer is dropped",
-               b.Land(OtherId, old, ModCheckAnswer.Of(OtherId, true, "{\"banned\":true}", 0, 61)).Count + " " + b.RemembersBanned(OtherId, 62), "0 False");
+               b.Land(OtherId, old, ModCheckAnswer.Of(OtherId, true, "{\"banned\":true}", 0, ModCheckSlotExpirySeconds + 1)).Count + " " + b.RemembersBanned(OtherId, ModCheckSlotExpirySeconds + 2), "0 False");
+
+            // A1 (HIGH 1): a waiter belongs to the request it joined. Request
+            // 1 never lands (its host went without telling the book); a join
+            // after the slot's expiry sends request 2; request 2's answer
+            // goes to its own waiter only, and request 1's late answer to no
+            // one.
+            var one = new ModCheckBook();
+            var called = new List<string>();
+            long q1, q2;
+            bool sent1 = one.Join(OtherId, 0, null, a => called.Add("first"), out q1);
+            double t2 = ModCheckSlotExpirySeconds + 1;
+            bool sent2 = one.Join(OtherId, t2, null, a => called.Add("second"), out q2);
+            var ans2 = ModCheckAnswer.Of(OtherId, true, BannedBody, t2, t2 + 1);
+            foreach (var w in one.Land(OtherId, q2, ans2)) w(ans2);
+            int late = one.Land(OtherId, q1, ModCheckAnswer.Of(OtherId, true, BannedBody, 0, t2 + 2)).Count;
+            Eq(r, "book (A1): a waiter is called only with the answer of the request it joined",
+               sent1 + " " + sent2 + " called=" + string.Join(",", called) + " late=" + late, "True True called=second late=0");
+
+            // A2 (MEDIUM 3), the round's case: three replication-pending
+            // answers of 19 s, each retried after the read gate's own delay;
+            // the request still lives at 61 s, so a second asker joins it.
+            var rg = new ReadGateRules();
+            var att = new ReadGateRules.Attempts();
+            double life = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                life += 19;
+                var v = rg.OnRefusal(503, "{\"detail\":\"session_replication_pending\"}", null, att);
+                if (v.Next != ReadGateRules.Next.DelayRetry) { life = -1; break; }
+                life += v.Delay;
+            }
+            var two = new ModCheckBook();
+            long r1, r2;
+            two.Join(OtherId, 0, null, null, out r1);
+            bool second = two.Join(OtherId, 61, null, null, out r2);
+            Eq(r, "book (A2): a second asker at 61 s joins the request that still lives; no second request is sent",
+               "fourth send due at " + life + " s; second asker sends " + second, "fourth send due at 64 s; second asker sends False");
+
+            // A2: the longest life a request can have, counted from the read
+            // gate's own retry rules: every answer is a refusal that still
+            // earns a retry, until none does.
+            var gate = new ReadGateRules();
+            var tries = new ReadGateRules.Attempts();
+            string[][] refusals =
+            {
+                new[] { "401", "{\"detail\":\"read_credential_required\"}" },
+                new[] { "503", "{\"detail\":\"session_replication_pending\"}" },
+                new[] { "503", "{\"detail\":\"read_gate_unavailable\"}" },
+            };
+            int sends = 1;
+            double waits = 0;
+            for (bool retried = true; retried && sends < 100; )
+            {
+                retried = false;
+                foreach (var f in refusals)
+                {
+                    var v = gate.OnRefusal(long.Parse(f[0]), f[1], null, tries);
+                    if (v.Next == ReadGateRules.Next.Deliver) continue;
+                    sends++;
+                    if (v.Next == ReadGateRules.Next.DelayRetry) waits += v.Delay;
+                    retried = true;
+                    break;
+                }
+            }
+            double longest = ModCheckLongestLifeSeconds(sends, waits);
+            Eq(r, "book (A2): the longest life of a request, from the read gate's retry rules",
+               "sends=" + sends + " waits=" + waits.ToString(System.Globalization.CultureInfo.InvariantCulture)
+               + " life=" + longest.ToString(System.Globalization.CultureInfo.InvariantCulture),
+               "sends=7 waits=20 life=303.5");
+            Eq(r, "book (A2): the slot's expiry is longer than that life", (ModCheckSlotExpirySeconds > longest).ToString(), "True");
+
+            // A2: the host's end. Its request ends without an answer; a new
+            // ask sends a new request, and no old waiter is ever called.
+            var hostA = new object();
+            var hostB = new object();
+            var hb = new ModCheckBook();
+            var heard = new List<string>();
+            long h1, h2;
+            bool hs1 = hb.Join(OtherId, 0, hostA, a => heard.Add("old"), out h1);
+            hb.HostEnded(hostA);
+            bool hs2 = hb.Join(OtherId, 1, hostB, a => heard.Add("new"), out h2);
+            var hans = ModCheckAnswer.Of(OtherId, true, BannedBody, 1, 2);
+            foreach (var w in hb.Land(OtherId, h2, hans)) w(hans);
+            int hlate = hb.Land(OtherId, h1, ModCheckAnswer.Of(OtherId, true, BannedBody, 0, 3)).Count;
+            Eq(r, "book (A2): after the host's end a new ask sends a new request; no old waiter is called",
+               hs1 + " " + hs2 + " called=" + string.Join(",", heard) + " late=" + hlate, "True True called=new late=0");
+            var hc = new ModCheckBook();
+            hc.Join(OtherId, 0, hostA, null, out h1);
+            hc.HostEnded(hostB);
+            Eq(r, "book (A2, control): the end of another host leaves the request in flight", hc.InFlight(OtherId, 1).ToString(), "True");
+            var ab = new ModCheckBook();
+            long a1, a2;
+            ab.Join(OtherId, 0, null, null, out a1);
+            ab.Abandon(OtherId, a1 + 1);
+            string kept = ab.InFlight(OtherId, 1).ToString();
+            ab.Abandon(OtherId, a1);
+            Eq(r, "book (A2): a request that could not start frees its slot; another seq frees nothing",
+               kept + " " + ab.InFlight(OtherId, 2) + " " + ab.Join(OtherId, 3, null, null, out a2), "True False True");
 
             long q;
             var c = new ModCheckBook();
-            c.Join(OtherId, 100, null, out q);
+            c.Join(OtherId, 100, null, null, out q);
             c.Land(OtherId, q, ModCheckAnswer.Of(OtherId, true, "{\"banned\":false}", 100, 101));
             Eq(r, "book (A3): not banned is remembered for 300 s from the ask", c.RemembersNotBanned(OtherId, 399) + " " + c.RemembersNotBanned(OtherId, 400), "True False");
-            c.Join(OtherId, 500, null, out q);
+            c.Join(OtherId, 500, null, null, out q);
             c.Land(OtherId, q, ModCheckAnswer.Of(OtherId, true, "{\"banned\":true,\"ban_seconds_left\":100}", 500, 501));
             Eq(r, "book (A3): banned is remembered no longer than its ban_seconds_left", c.RemembersBanned(OtherId, 599) + " " + c.RemembersBanned(OtherId, 600), "True False");
-            c.Join(OtherId, 700, null, out q);
+            c.Join(OtherId, 700, null, null, out q);
             c.Land(OtherId, q, ModCheckAnswer.Of(OtherId, false, "request timed out", 700, 720));
             Eq(r, "book: a failed request counts for 300 s from its landing", c.FailedRecently(OtherId, 1019) + " " + c.FailedRecently(OtherId, 1020), "True False");
-            c.Join(OtherId, 1100, null, out q);
+            c.Join(OtherId, 1100, null, null, out q);
             c.Land(OtherId, q, ModCheckAnswer.Of(OtherId, true, "<html>502</html>", 1100, 1101));
             Eq(r, "book: an unreadable 200 counts as a failure", c.FailedRecently(OtherId, 1102).ToString(), "True");
             long z;
-            Eq(r, "book (control): an empty id is never sent", new ModCheckBook().Join("", 0, null, out z).ToString(), "False");
+            Eq(r, "book (control): an empty id is never sent", new ModCheckBook().Join("", 0, null, null, out z).ToString(), "False");
         }
 
         // ── one stay in one room (A2) ───────────────────────────────────────
+        /// <summary>A stay begun by this client's own join, as Plugin's
+        /// OnJoinedRoom begins one.</summary>
+        private static SweepStay Joined(long id, double at, bool gameOverNow = false)
+        {
+            return new SweepStay(id, at, gameOverNow, true, false);
+        }
+
         private static void Stay(SelfTestResult r)
         {
             string ban = "{\"banned\":true}";
-            var st = new SweepStay(1, 100, false);
+            var st = Joined(1, 100);
             Eq(r, "stay (A2): an answer asked before the stay began is not taken", st.Land(ModCheckAnswer.Of(OtherId, true, ban, 99, 101)).ToString(), "False");
             Eq(r, "stay (A2): an answer asked during the stay is taken", st.Land(ModCheckAnswer.Of(OtherId, true, ban, 100, 101)).ToString(), "True");
             st.End();
             st.End();
             Eq(r, "stay (A2): ended twice is ended once; an ended stay takes no answer",
                st.Ended + " " + st.Land(ModCheckAnswer.Of(OtherId, true, ban, 102, 103)), "True False");
-            var s2 = new SweepStay(2, 0, false);
+            var s2 = Joined(2, 0);
             Eq(r, "stay (A7): an unreadable or failed answer is not taken",
                s2.Land(ModCheckAnswer.Of(OtherId, true, "<html>", 1, 2)) + " " + s2.Land(ModCheckAnswer.Of(OtherId, false, "HTTP 500: {}", 1, 2)), "False False");
-            var g = new SweepStay(3, 0, true);
+            var g = Joined(3, 0, true);
             g.ObserveGameOver(true, 5);
-            string before = double.IsNegativeInfinity(g.GameOverAt) ? "none" : ((long)g.GameOverAt).ToString();
+            string before = g.GameOverSeen + " " + (double.IsNegativeInfinity(g.GameOverAt) ? "none" : ((long)g.GameOverAt).ToString());
             g.ObserveGameOver(false, 6);
             g.ObserveGameOver(true, 7);
-            Eq(r, "stay: a game over from before the stay is not this stay's; the flag's rise is", before + " " + (long)g.GameOverAt, "none 7");
-            var a = new SweepStay(4, 0, false);
-            a.NoteAsking(OtherId, 10);
-            Eq(r, "stay: an ask is open until it lands or 60 s pass", a.Asking(OtherId, 69) + " " + a.Asking(OtherId, 70), "True False");
+            Eq(r, "stay: a game over from before the stay is not this stay's; the flag's rise is",
+               before + " " + g.GameOverSeen + " " + (long)g.GameOverAt, "False none True 7");
+            var sc = Joined(4, 0);
+            string seen = sc.SceneSeen.ToString();
+            sc.ObserveScene(false);
+            seen += " " + sc.SceneSeen;
+            sc.ObserveScene(true);
+            sc.ObserveScene(false);
+            Eq(r, "stay (B4): the game scene once seen loaded in the stay stays seen", seen + " " + sc.SceneSeen, "False False True");
+            var how = new SweepStay(5, 0, false, false, true);
+            Eq(r, "stay (B4, B5): how the stay began is kept as given",
+               how.BeganByJoin + " " + how.BeganReturning + " " + Joined(6, 0).BeganByJoin + " " + Joined(6, 0).BeganReturning, "False True True False");
         }
 
-        // ── the free moment (A4, A6; tools/ban_sweep/FREE-NOW.md) ───────────
+        // ── the stay's keeping on every poll (A4's begin step) ──────────────
+        private static void Keep(SelfTestResult r)
+        {
+            Eq(r, "keep: out of a room the stay ends", KeepStay(false, true, true, false, true).ToString(), "End");
+            Eq(r, "keep: in a room with no room object the stay ends", KeepStay(true, false, true, false, true).ToString(), "End");
+            Eq(r, "keep: a room and no stay on: a stay begins", KeepStay(true, true, false, false, false).ToString(), "Begin");
+            Eq(r, "keep: a room and an ended stay: a stay begins", KeepStay(true, true, true, true, true).ToString(), "Begin");
+            Eq(r, "keep: another room object than the stay's: a stay begins", KeepStay(true, true, true, false, false).ToString(), "Begin");
+            Eq(r, "keep (control): the stay's own room object: the stay is kept, no second begin", KeepStay(true, true, true, false, true).ToString(), "Keep");
+            int keep = 0, end = 0;
+            for (int bits = 0; bits < 32; bits++)
+            {
+                var k = KeepStay((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0);
+                if (k == StayKeep.Keep) keep++;
+                if (k == StayKeep.End) end++;
+            }
+            Eq(r, "keep: of all 32 readings one keeps, and every reading out of a room or without a room object ends",
+               keep + " keep, " + end + " end", "1 keep, 24 end");
+        }
+
+        // ── the opponent check's leave (A4) ─────────────────────────────────
+        private static void Opponent(SelfTestResult r)
+        {
+            Eq(r, "opponent (A4): the stay on at the landing is the stay that asked: leave and notice run", OpponentCheckActs(7, 7).ToString(), "True");
+            Eq(r, "opponent (A4): another stay is on at the landing: nothing runs", OpponentCheckActs(7, 8).ToString(), "False");
+            Eq(r, "opponent (A4): no stay is on at the landing: nothing runs", OpponentCheckActs(7, 0).ToString(), "False");
+            Eq(r, "opponent (A4): an ask made with no stay on never leaves", OpponentCheckActs(0, 0) + " " + OpponentCheckActs(0, 7), "False False");
+        }
+
+        // ── the room's kind and its published game state (B4, B5) ───────────
+        private static void Room(SelfTestResult r)
+        {
+            Eq(r, "kind: the team hold's pin for the room is a team room, whatever else is read",
+               RoomKindOf(true, false, false, 2) + " " + RoomKindOf(true, false, true, 0), "Team Team");
+            Eq(r, "kind: the cr_ff marker is a team room", RoomKindOf(false, true, false, 0) + " " + RoomKindOf(false, true, false, 2), "Team Team");
+            Eq(r, "kind: the game's own count of 2 with no team signal is a 1v1 kind or a casual room", RoomKindOf(false, false, false, 2).ToString(), "Duel");
+            Eq(r, "kind: a team_ or ovt_ name with no pin and no marker is not told apart",
+               RoomKindOf(false, false, true, 2) + " " + RoomKindOf(false, false, true, 4), "Unknown Unknown");
+            Eq(r, "kind: no game scene (count 0), a count of 3 or 4, an FFA size: not told apart",
+               RoomKindOf(false, false, false, 0) + " " + RoomKindOf(false, false, false, 3) + " " + RoomKindOf(false, false, false, 4) + " " + RoomKindOf(false, false, false, 6),
+               "Unknown Unknown Unknown Unknown");
+            Eq(r, "cr_tgid: properties that cannot be read", ReadRoomGame(false, false, null) + " " + ReadRoomGame(false, true, "g1:s"), "Unreadable Unreadable");
+            Eq(r, "cr_tgid: absent is no game published", ReadRoomGame(true, false, null).ToString(), "None");
+            Eq(r, "cr_tgid: {G}:s is a started game, {G}:g one that is over",
+               ReadRoomGame(true, true, "0f8fad5b-d9cb-469f-a165-70867728950e:s") + " " + ReadRoomGame(true, true, "0f8fad5b-d9cb-469f-a165-70867728950e:g"), "Started Over");
+            Eq(r, "cr_tgid: any other value or type cannot be read",
+               ReadRoomGame(true, true, "g1:x") + " " + ReadRoomGame(true, true, "s") + " " + ReadRoomGame(true, true, "") + " "
+               + ReadRoomGame(true, true, 42) + " " + ReadRoomGame(true, true, null),
+               "Unreadable Unreadable Unreadable Unreadable Unreadable");
+        }
+
+        // ── the free moment (B3-B5, BAN-R18; tools/ban_sweep/FREE-NOW.md) ───
+        private static readonly BanRoomKind[] AllKinds = { BanRoomKind.Unknown, BanRoomKind.Duel, BanRoomKind.Team, (BanRoomKind)99 };
+        private static readonly RoomGame[] AllGames = { RoomGame.Unreadable, RoomGame.None, RoomGame.Started, RoomGame.Over };
+
         private static void Free(SelfTestResult r)
         {
-            var s = new SweepStay(1, 0, false);
-            int spectatorFree = 0;
-            for (int bits = 0; bits < 32; bits++)
-                if (FreeNow(true, (bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0, s, 0) == FreeVerdict.Free) spectatorFree++;
-            Eq(r, "free (A6): a spectator is free in every state", spectatorFree + "/32", "32/32");
-            Eq(r, "free: an FFA room, a tournament match: never, the own pick too",
-               FreeNow(false, true, false, false, true, true, s, 0) + " " + FreeNow(false, false, true, false, true, true, s, 0), "Never Never");
-            Eq(r, "free: a game running waits, through the own pick inside it", FreeNow(false, false, false, true, true, true, s, 0).ToString(), "Wait");
-            Eq(r, "free: no game yet and the game scene not loaded: free", FreeNow(false, false, false, false, false, false, s, 0).ToString(), "Free");
-            Eq(r, "free: no game yet, the game scene loaded, no own pick on: wait", FreeNow(false, false, false, false, true, false, s, 0).ToString(), "Wait");
-            Eq(r, "free: no game yet and the own opening pick on: free", FreeNow(false, false, false, false, true, true, s, 0).ToString(), "Free");
-            s.ObserveGameOver(true, 100);
-            Eq(r, "free: after a game over, the own pick is free from 3 s on",
-               FreeNow(false, false, false, false, true, true, s, 102.9) + " " + FreeNow(false, false, false, false, true, true, s, 103), "Wait Free");
-            Eq(r, "free: after a game over, without the own pick it waits however long",
-               FreeNow(false, false, false, false, true, false, s, 1000) + " " + FreeNow(false, false, false, false, false, false, s, 1000), "Wait Wait");
-            Eq(r, "free: the next game running waits again", FreeNow(false, false, false, true, true, true, s, 200).ToString(), "Wait");
-            Eq(r, "free (control): no stay waits", FreeNow(false, false, false, false, false, true, null, 0).ToString(), "Wait");
+            var joined = Joined(1, 0);
+            var polled = new SweepStay(2, 0, false, false, false);
+            var back = new SweepStay(3, 0, false, true, true);
+            var stays = new[] { joined, polled, back, null };
+
+            // Row 1: a spectator.
+            int spectatorFree = 0, all = 0;
+            foreach (var kind in AllKinds)
+                foreach (var game in AllGames)
+                    foreach (var s in stays)
+                        for (int bits = 0; bits < 32; bits++)
+                        {
+                            all++;
+                            if (FreeNow(true, (bits & 1) != 0, (bits & 2) != 0, kind, game, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0, s, 0) == FreeVerdict.Free)
+                                spectatorFree++;
+                        }
+            Eq(r, "free (row 1): a spectator is free in every state", spectatorFree + "/" + all, "2048/2048");
+
+            // Rows 2 and 3: an FFA room, a tournament match.
+            Eq(r, "free (rows 2, 3): an FFA room, a tournament match: never, the own pick too",
+               FreeNow(false, true, false, BanRoomKind.Duel, RoomGame.None, false, true, true, joined, 0) + " "
+               + FreeNow(false, false, true, BanRoomKind.Duel, RoomGame.None, false, true, true, joined, 0) + " "
+               + FreeNow(false, false, true, BanRoomKind.Team, RoomGame.None, false, false, false, joined, 0), "Never Never Never");
+
+            // Row 4: a 1v1 kind or a casual room, the own opening pick, no
+            // game over seen in the stay. Row 6: any other state there.
+            Eq(r, "free (row 4): a 1v1 kind or a casual room, the own opening pick: free",
+               FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, true, joined, 5).ToString(), "Free");
+            Eq(r, "free (row 6): a 1v1 kind or a casual room without the own pick: wait, the game scene loaded or not",
+               FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, false, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, false, false, joined, 5), "Wait Wait");
+            // Row 10: a game running.
+            Eq(r, "free (row 10): a game running waits, through an own pick inside it",
+               FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, true, true, true, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, true, false, false, joined, 5), "Wait Wait");
+
+            // Row 8: a team 2v2 or 1v2 room with no game yet. Row 7 (B3):
+            // its own opening pick. Row 9: any other state there.
+            Eq(r, "free (row 8): a team 2v2 or 1v2 room with no game yet: free",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, false, false, joined, 5).ToString(), "Free");
+            Eq(r, "free (row 7, B3): a team 2v2 or 1v2 room's own opening pick of the first game: wait",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, true, true, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Team, RoomGame.Started, false, true, true, joined, 5), "Wait Wait");
+            var sceneOnce = Joined(4, 0);
+            sceneOnce.ObserveScene(true);
+            Eq(r, "free (row 9): a team room with the game scene loaded now, or once in the stay: wait",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, true, false, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, false, false, sceneOnce, 5), "Wait Wait");
+
+            var over = Joined(5, 0);
+            over.ObserveGameOver(true, 100);
+            // Row 5: the next game's own pick in a 1v1 kind or a casual room.
+            Eq(r, "free (row 5): after a game over, a 1v1 kind's own pick is free from 3 s on",
+               FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, true, over, 102.9) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, true, over, 103), "Wait Free");
+            Eq(r, "free (row 6): after a game over, without the own pick it waits however long",
+               FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, false, over, 1000) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, false, false, over, 1000), "Wait Wait");
+            // Row 7 (B3): the own pick of every next game in a team room.
+            Eq(r, "free (row 7, B3): after a game over, a team room's own pick of every next game: wait",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, true, true, over, 103) + " "
+               + FreeNow(false, false, false, BanRoomKind.Team, RoomGame.Over, false, true, true, over, 1000) + " "
+               + FreeNow(false, false, false, BanRoomKind.Team, RoomGame.Started, false, true, true, over, 1000), "Wait Wait Wait");
+            Eq(r, "free (row 9): after a game over a team room is never 'no game yet'",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, false, false, over, 1000).ToString(), "Wait");
+
+            // B4, B5: every case the table does not show free waits.
+            Eq(r, "free (B5): a kind that cannot be told apart waits, in the states free for a known kind",
+               FreeNow(false, false, false, BanRoomKind.Unknown, RoomGame.None, false, true, true, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Unknown, RoomGame.None, false, false, false, joined, 5), "Wait Wait");
+            Eq(r, "free (B5): a kind added later falls into Wait",
+               FreeNow(false, false, false, (BanRoomKind)99, RoomGame.None, false, true, true, joined, 5) + " "
+               + FreeNow(false, false, false, (BanRoomKind)99, RoomGame.None, false, false, false, joined, 5), "Wait Wait");
+            Eq(r, "free (B4): cr_tgid that cannot be read waits",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.Unreadable, false, false, false, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.Unreadable, false, true, true, joined, 5), "Wait Wait");
+            Eq(r, "free (B4): cr_tgid showing a started game is never free for a fighter",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.Started, false, false, false, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.Started, false, true, true, joined, 5), "Wait Wait");
+            Eq(r, "free (B4): cr_tgid showing a game that is over waits",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.Over, false, false, false, joined, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.Over, false, true, true, joined, 5), "Wait Wait");
+            Eq(r, "free (B4): a seat that came back into a held game waits, its scene not loaded and no game over seen",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, false, false, back, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Team, RoomGame.Started, false, false, false, back, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, true, back, 5), "Wait Wait Wait");
+            Eq(r, "free (B5): a stay the poll found without a join waits",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, false, false, polled, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, true, polled, 5), "Wait Wait");
+            Eq(r, "free (B5): no stay waits",
+               FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, false, false, null, 5) + " "
+               + FreeNow(false, false, false, BanRoomKind.Duel, RoomGame.None, false, true, true, null, 5), "Wait Wait");
+
+            // The whole table for a fighter: Free on rows 4, 5 and 8 only. A
+            // Free anywhere else adds 1000.
+            int free = 0, cases = 0;
+            var stayKinds = new[] { joined, polled, back, over, sceneOnce, null };
+            foreach (var kind in AllKinds)
+                foreach (var game in AllGames)
+                    foreach (var s in stayKinds)
+                        for (int bits = 0; bits < 32; bits++)
+                        {
+                            bool ffa = (bits & 1) != 0, tourn = (bits & 2) != 0, running = (bits & 4) != 0, scene = (bits & 8) != 0, pick = (bits & 16) != 0;
+                            cases++;
+                            var v = FreeNow(false, ffa, tourn, kind, game, running, scene, pick, s, 1000);
+                            bool rows45 = !ffa && !tourn && kind == BanRoomKind.Duel && game == RoomGame.None && !running && pick
+                                          && (s == joined || s == sceneOnce || s == over);
+                            bool row8 = !ffa && !tourn && kind == BanRoomKind.Team && game == RoomGame.None && !running && !scene && !pick && s == joined;
+                            if (v == FreeVerdict.Free) { free++; if (!rows45 && !row8) free += 1000; }
+                        }
+            Eq(r, "free (B5): a fighter is free only on rows 4, 5 and 8", free + " of " + cases, "7 of 3072");
         }
 
         // ── the sweep (A3, A4, A6, A7) ──────────────────────────────────────
@@ -410,18 +698,17 @@ namespace CompetitiveRounds
         private const string NotBannedBody = "{\"registered\":true,\"banned\":false}";
 
         /// <summary>The asks of `plan`, made as GameStateWatcher makes them
-        /// (the stay notes it, the book counts the sweep's ask, one shared
-        /// request), each landed with `body` (null: the request failed).
-        /// Returns the requests sent.</summary>
+        /// (the book counts the sweep's ask, one shared request), each landed
+        /// with `body` (null: the request failed). Returns the requests
+        /// sent.</summary>
         private static int AskAndLand(SweepStay stay, ModCheckBook book, SweepPlan plan, double now, string body, double delay = 1)
         {
             int sent = 0;
             foreach (string id in plan.Ask)
             {
-                stay.NoteAsking(id, now);
                 book.NoteSweepAsk(id, now);
                 long seq;
-                if (!book.Join(id, now, null, out seq)) continue;
+                if (!book.Join(id, now, null, null, out seq)) continue;
                 sent++;
                 var a = ModCheckAnswer.Of(id, body != null, body ?? "request timed out", now, now + delay);
                 book.Land(id, seq, a);
@@ -437,13 +724,12 @@ namespace CompetitiveRounds
             string[] room = { OtherId, OwnId, "photon_12", "" };
 
             var book = new ModCheckBook();
-            var st = new SweepStay(1, 0, false);
+            var st = Joined(1, 0);
             var p = PlanSweep(st, book, room, OwnId, FreeVerdict.Free, 0);
             Eq(r, "sweep: first sight asks once; the own id and ids that are not Steam ids never", string.Join(",", p.Ask).Replace(OtherId, "{other}") + " leave=" + Who(p.LeaveFor), "{other} leave=none");
-            st.NoteAsking(OtherId, 0);
             book.NoteSweepAsk(OtherId, 0);
             long seq;
-            book.Join(OtherId, 0, null, out seq);
+            book.Join(OtherId, 0, null, null, out seq);
             Eq(r, "sweep (A7): one request in flight per actor", PlanSweep(st, book, room, OwnId, FreeVerdict.Free, 2).Ask.Count.ToString(), "0");
             var a = ModCheckAnswer.Of(OtherId, true, BannedBody, 0, 3);
             book.Land(OtherId, seq, a);
@@ -452,7 +738,7 @@ namespace CompetitiveRounds
 
             // A new stay with the banned answer only remembered: it never
             // leaves on it; it asks anew. Then the deferral (A4).
-            var s2 = new SweepStay(2, 10, false);
+            var s2 = Joined(2, 10);
             p = PlanSweep(s2, book, room, OwnId, FreeVerdict.Free, 10);
             Eq(r, "sweep (A3): a remembered banned answer never leaves; it is asked anew 30 s after the last ask",
                Who(p.LeaveFor) + " ask=" + p.Ask.Count + " then " + PlanSweep(s2, book, room, OwnId, FreeVerdict.Wait, 30).Ask.Count, "none ask=0 then 1");
@@ -469,14 +755,14 @@ namespace CompetitiveRounds
             Eq(r, "sweep (A4): and the fresh answer leaves", Who(PlanSweep(s2, book, room, OwnId, FreeVerdict.Free, 72).LeaveFor), "{other}");
 
             // A banned answer that lands late never leaves (A7).
-            var s3 = new SweepStay(3, 0, false);
+            var s3 = Joined(3, 0);
             var b3 = new ModCheckBook();
             AskAndLand(s3, b3, PlanSweep(s3, b3, room, OwnId, FreeVerdict.Free, 0), 0, BannedBody, 40);
             p = PlanSweep(s3, b3, room, OwnId, FreeVerdict.Free, 41);
             Eq(r, "sweep (A7): a banned answer that lands 40 s after its ask never leaves; it is asked again", Who(p.LeaveFor) + " ask=" + p.Ask.Count, "none ask=1");
 
             // An FFA or tournament room: the other notice, never a leave, no asks.
-            var s4 = new SweepStay(4, 100, false);
+            var s4 = Joined(4, 100);
             var b4 = new ModCheckBook();
             AskAndLand(s4, b4, PlanSweep(s4, b4, room, OwnId, FreeVerdict.Never, 100), 100, BannedBody);
             p = PlanSweep(s4, b4, room, OwnId, FreeVerdict.Never, 102);
@@ -491,20 +777,20 @@ namespace CompetitiveRounds
             Eq(r, "sweep (A4): a room never free shows the other notice, never leaves, asks nothing more", never + " " + leaves + " " + asks, "none Never 0 0");
 
             // A spectator (A6).
-            var s5 = new SweepStay(5, 0, false);
+            var s5 = Joined(5, 0);
             var b5 = new ModCheckBook();
-            AskAndLand(s5, b5, PlanSweep(s5, b5, room, OwnId, FreeNow(true, false, false, true, true, false, s5, 0), 0), 0, BannedBody);
+            AskAndLand(s5, b5, PlanSweep(s5, b5, room, OwnId, FreeNow(true, false, false, BanRoomKind.Unknown, RoomGame.Unreadable, true, true, false, s5, 0), 0), 0, BannedBody);
             Eq(r, "sweep (A6): a spectator leaves on a fresh banned answer while the game runs",
-               Who(PlanSweep(s5, b5, room, OwnId, FreeNow(true, false, false, true, true, false, s5, 2), 2).LeaveFor), "{other}");
+               Who(PlanSweep(s5, b5, room, OwnId, FreeNow(true, false, false, BanRoomKind.Unknown, RoomGame.Unreadable, true, true, false, s5, 2), 2).LeaveFor), "{other}");
 
             // An actor who has gone; a not-banned answer at the free moment.
-            var s6 = new SweepStay(6, 0, false);
+            var s6 = Joined(6, 0);
             var b6 = new ModCheckBook();
             AskAndLand(s6, b6, PlanSweep(s6, b6, room, OwnId, FreeVerdict.Wait, 0), 0, BannedBody);
             PlanSweep(s6, b6, room, OwnId, FreeVerdict.Wait, 2);
             p = PlanSweep(s6, b6, new[] { OwnId }, OwnId, FreeVerdict.Free, 4);
             Eq(r, "sweep (A3): an actor who has gone causes no leave and is no longer deferred", Who(p.LeaveFor) + " deferred=" + s6.DeferredCount, "none deferred=0");
-            var s7 = new SweepStay(7, 0, false);
+            var s7 = Joined(7, 0);
             var b7 = new ModCheckBook();
             AskAndLand(s7, b7, PlanSweep(s7, b7, room, OwnId, FreeVerdict.Wait, 0), 0, BannedBody);
             PlanSweep(s7, b7, room, OwnId, FreeVerdict.Wait, 2);
@@ -524,7 +810,7 @@ namespace CompetitiveRounds
             foreach (var kind in kinds)
             {
                 var bk = new ModCheckBook();
-                var sy = new SweepStay(10, 0, false);
+                var sy = Joined(10, 0);
                 int moved = 0, sent = 0, minGap = int.MaxValue;
                 var lastAsk = new Dictionary<string, int>();
                 for (int t = 0; t < 3600; t += 2)
@@ -547,6 +833,192 @@ namespace CompetitiveRounds
             st.End();
             p = PlanSweep(st, book, room, OwnId, FreeVerdict.Free, 5);
             Eq(r, "sweep (A2): an ended stay plans nothing, though its banned answer is fresh", Who(p.LeaveFor) + " ask=" + p.Ask.Count, "none ask=0");
+        }
+
+        // ── what a stay asked ends with the stay (A3) ───────────────────────
+        private static void Late(SelfTestResult r)
+        {
+            string[] room = { OtherId, OwnId };
+            var bk = new ModCheckBook();
+            var one = Joined(1, 0);
+            SweepStay on = one;
+            // Stay 1 asks as GameStateWatcher.AskForBanStay does: the book
+            // counts the sweep's ask, and the waiter lands the answer only in
+            // the stay that asked, and only while that stay is the one on.
+            long q = 0;
+            foreach (string id in PlanSweep(one, bk, room, OwnId, FreeVerdict.Wait, 0).Ask)
+            {
+                bk.NoteSweepAsk(id, 0);
+                long asked = one.Id;
+                bk.Join(id, 0, null, a => { var s = on; if (s == null || s.Id != asked) return; s.Land(a); }, out q);
+            }
+            one.End();
+            var two = Joined(2, 6);
+            on = two;
+            var late = ModCheckAnswer.Of(OtherId, true, BannedBody, 0, 25);
+            int called = 0;
+            foreach (var w in bk.Land(OtherId, q, late)) { w(late); called++; }
+            string landed = "called " + called + ", taken by the later stay " + two.Land(late) + ", asked mark " + bk.SweepAskedAt(OtherId);
+            int moved = 0, firstAsk = -1;
+            SweepPlan p = null;
+            for (int t = 26; t < 400; t += 2)
+            {
+                var pl = PlanSweep(two, bk, room, OwnId, (t / 10) % 2 == 0 ? FreeVerdict.Free : FreeVerdict.Wait, t);
+                if (pl.LeaveFor != null || pl.Notice != SweepNotice.None || two.DeferredCount > 0) moved++;
+                if (pl.Ask.Count > 0) { firstAsk = t; p = pl; break; }
+            }
+            string after = "none";
+            if (p != null)
+            {
+                AskAndLand(two, bk, p, firstAsk, BannedBody);
+                after = Who(PlanSweep(two, bk, room, OwnId, FreeVerdict.Free, firstAsk + 2).LeaveFor);
+            }
+            Eq(r, "late (A3): an answer that lands after its stay ended moves nothing in the later stay; that stay acts on its own answer",
+               landed + "; moved " + moved + " before its first ask at " + firstAsk + ", then leave=" + after,
+               "called 1, taken by the later stay False, asked mark 0; moved 0 before its first ask at 30, then leave={other}");
+        }
+
+        // ── a deferral ends with its ban; a failed check holds it back (C) ──
+        private static string BanFor(int? left)
+        {
+            return "{\"registered\":true,\"banned\":true,\"ban_reason\":\"made-up reason\""
+                   + (left.HasValue ? ",\"ban_seconds_left\":" + left.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "") + "}";
+        }
+
+        private static void Defer(SelfTestResult r)
+        {
+            string[] room = { OtherId, OwnId };
+
+            // The round's case (C1, C2): a one-second ban deferred in a game,
+            // then failing checks at every later free moment.
+            var bk = new ModCheckBook();
+            var st = Joined(3, 0);
+            AskAndLand(st, bk, PlanSweep(st, bk, room, OwnId, FreeVerdict.Wait, 0), 0, BanFor(1));
+            var pd = PlanSweep(st, bk, room, OwnId, FreeVerdict.Wait, 1);
+            string deferred = "deferred=" + st.DeferredCount + " notice=" + pd.Notice;
+            int asks = 0, minGap = int.MaxValue, lastAsk = -1;
+            for (int t = 2; t <= 1200; t += 2)
+            {
+                var pl = PlanSweep(st, bk, room, OwnId, FreeVerdict.Free, t);
+                if (pl.Ask.Count > 0)
+                {
+                    asks++;
+                    if (lastAsk >= 0) minGap = Math.Min(minGap, t - lastAsk);
+                    lastAsk = t;
+                }
+                AskAndLand(st, bk, pl, t, null);
+            }
+            Eq(r, "defer (C1, C2): the round's case: a one-second ban deferred in a game, then failing checks: at most one ask per 300 s",
+               deferred + " asks=" + asks + " gaps>=300 " + (minGap >= 300), "deferred=1 notice=Wait asks=3 gaps>=300 True");
+
+            // C1: a deferral made from an answer with ban_seconds_left ends at
+            // its landing plus those seconds; then the ordinary schedule.
+            var be = new ModCheckBook();
+            var se = Joined(4, 0);
+            AskAndLand(se, be, PlanSweep(se, be, room, OwnId, FreeVerdict.Wait, 0), 0, BanFor(100));
+            var first = PlanSweep(se, be, room, OwnId, FreeVerdict.Wait, 2);
+            string atEnd = se.Deferred(OtherId, 100.9) + " " + se.Deferred(OtherId, 101);
+            PlanSweep(se, be, room, OwnId, FreeVerdict.Wait, 101);
+            int early = 0;
+            for (int t = 102; t < 300; t += 2) early += PlanSweep(se, be, room, OwnId, FreeVerdict.Free, t).Ask.Count;
+            Eq(r, "defer (C1): a deferral ends at its answer's landing plus ban_seconds_left; then the ordinary schedule",
+               "notice " + first.Notice + ", deferred at 100.9 and 101: " + atEnd + ", kept after its end " + se.DeferredCount + ", asks before 300 " + early,
+               "notice Wait, deferred at 100.9 and 101: True False, kept after its end 0, asks before 300 0");
+
+            // C1: a deferral made from an answer without a number there (a
+            // permanent ban, or a server that does not send the key) lasts as
+            // long as the stay.
+            var bp = new ModCheckBook();
+            var sp = Joined(5, 0);
+            AskAndLand(sp, bp, PlanSweep(sp, bp, room, OwnId, FreeVerdict.Wait, 0), 0, "{\"registered\":true,\"banned\":true,\"ban_seconds_left\":null}");
+            PlanSweep(sp, bp, room, OwnId, FreeVerdict.Wait, 2);
+            var bq = new ModCheckBook();
+            var sq = Joined(6, 0);
+            AskAndLand(sq, bq, PlanSweep(sq, bq, room, OwnId, FreeVerdict.Wait, 0), 0, BanFor(null));
+            PlanSweep(sq, bq, room, OwnId, FreeVerdict.Wait, 2);
+            PlanSweep(sp, bp, room, OwnId, FreeVerdict.Wait, 1e6);
+            PlanSweep(sq, bq, room, OwnId, FreeVerdict.Wait, 1e6);
+            Eq(r, "defer (C1): a deferral of a permanent ban, or from an answer without the key, outlives any number of seconds",
+               sp.Deferred(OtherId, 1e6) + " " + sq.Deferred(OtherId, 1e6) + " " + sp.DeferredCount + " " + sq.DeferredCount
+               + " end=" + DeferralEnd(ModCheckAnswer.Of(OtherId, true, BanFor(100), 0, 1)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+               "True True 1 1 end=101");
+
+            // C2: a failed check counts for a deferred account as for any
+            // other: no new ask before the failure bound is over.
+            var bf = new ModCheckBook();
+            var sf = Joined(7, 0);
+            AskAndLand(sf, bf, PlanSweep(sf, bf, room, OwnId, FreeVerdict.Wait, 0), 0, BanFor(null));
+            PlanSweep(sf, bf, room, OwnId, FreeVerdict.Wait, 2);
+            int fasks = 0, fgap = int.MaxValue, flast = -1;
+            for (int t = 32; t <= 1200; t += 2)
+            {
+                var pl = PlanSweep(sf, bf, room, OwnId, FreeVerdict.Free, t);
+                if (pl.LeaveFor != null) { fasks = -1000; break; }
+                if (pl.Ask.Count > 0)
+                {
+                    fasks++;
+                    if (flast >= 0) fgap = Math.Min(fgap, t - flast);
+                    flast = t;
+                }
+                AskAndLand(sf, bf, pl, t, null);
+            }
+            Eq(r, "defer (C2): a deferred account whose checks fail is asked at most once per 300 s at free moments",
+               "deferred=" + sf.DeferredCount + " asks=" + fasks + " gaps>=300 " + (fgap >= 300), "deferred=1 asks=4 gaps>=300 True");
+
+            // C1: a deferral whose ban ended does not put the stay's notice up
+            // a second time.
+            var bn = new ModCheckBook();
+            var sn = Joined(8, 0);
+            AskAndLand(sn, bn, PlanSweep(sn, bn, room, OwnId, FreeVerdict.Wait, 0), 0, BanFor(100));
+            var n1 = PlanSweep(sn, bn, room, OwnId, FreeVerdict.Wait, 2);
+            SweepPlan again = null;
+            int againAt = -1;
+            for (int t = 4; t <= 400; t += 2)
+            {
+                var pl = PlanSweep(sn, bn, room, OwnId, FreeVerdict.Wait, t);
+                if (pl.Ask.Count > 0) { again = pl; againAt = t; break; }
+            }
+            string second = "none";
+            if (again != null)
+            {
+                AskAndLand(sn, bn, again, againAt, BanFor(100));
+                var n2 = PlanSweep(sn, bn, room, OwnId, FreeVerdict.Wait, againAt + 2);
+                second = n2.Notice + " deferred=" + sn.DeferredCount;
+            }
+            Eq(r, "defer (C1): a deferral whose ban ended does not put the stay's notice up a second time",
+               "first " + n1.Notice + ", asked again at " + againAt + ", then " + second, "first Wait, asked again at 300, then None deferred=1");
+        }
+
+        // ── the book's memory outlives a stay; a stay acts on its own answers (A6) ──
+        private static void Ruled(SelfTestResult r)
+        {
+            string[] room = { OtherId, OwnId };
+            foreach (var kind in new[] { new[] { "banned", BannedBody }, new[] { "not banned", NotBannedBody } })
+            {
+                var bm = new ModCheckBook();
+                var before = Joined(4, 0);
+                AskAndLand(before, bm, PlanSweep(before, bm, room, OwnId, FreeVerdict.Wait, 0), 0, kind[1]);
+                PlanSweep(before, bm, room, OwnId, FreeVerdict.Wait, 2);
+                before.End();
+                var next = Joined(5, 10);
+                int moved = 0, firstAsk = -1;
+                SweepPlan asked = null;
+                for (int t = 10; t < 400; t += 2)
+                {
+                    var pl = PlanSweep(next, bm, room, OwnId, (t / 10) % 2 == 0 ? FreeVerdict.Free : FreeVerdict.Wait, t);
+                    if (pl.LeaveFor != null || pl.Notice != SweepNotice.None || next.DeferredCount > 0) moved++;
+                    if (pl.Ask.Count > 0) { firstAsk = t; asked = pl; break; }
+                }
+                string after = "none";
+                if (asked != null)
+                {
+                    AskAndLand(next, bm, asked, firstAsk, kind[1]);
+                    after = Who(PlanSweep(next, bm, room, OwnId, FreeVerdict.Free, firstAsk + 2).LeaveFor);
+                }
+                Eq(r, "ruled (A6): a new stay with the account remembered as " + kind[0] + " asks when the cache says and acts only on its own answer",
+                   "first ask at " + firstAsk + ", moved " + moved + ", then leave=" + after,
+                   kind[0] == "banned" ? "first ask at 30, moved 0, then leave={other}" : "first ask at 300, moved 0, then leave=none");
+            }
         }
 
         // ── the admin length step ───────────────────────────────────────────
