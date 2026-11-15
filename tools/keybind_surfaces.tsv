@@ -495,6 +495,8 @@ e831ea71c5159050	N	rule:N1	<size=80%><color=#7CFF7C>(you)</color></size>
 7a7005c30bcb5cd0	N	rule:N1	A NON-MODDED PLAYER SEES
 c790d4c7e5ac933c	N	rule:N1	A SERIES IS FIRST TO 2
 ba1d0e86c4762d03	N	rule:N1	A Shiny trinket for those who feel lucky
+d3f4a33a4b78aef3	N	rule:N1	A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you.
+fd888eb0fa8590e4	N	rule:N1	A banned player is in this room. You will leave when this game is over.
 28329a6c2291ab34	N	rev:562041c9a3736663 a mouse-cursor cosmetic; names the pointer, not a binding	A bold red mouse cursor.
 f26aed94347cea2e	N	rule:N1	A braided crown of twisted thorns, blood-tipped.
 23e39b1ad591fe7b	N	rev:3026edeb518819e9 a mouse-cursor cosmetic; names the pointer, not a binding	A bright orange mouse cursor.
@@ -707,6 +709,9 @@ c663090066ad025d	N	rule:N1	Balance: <color=#FFD94D>{0}</color> gold
 bfa1bfbf6c1cd85f	N	rule:N1	Ban
 b5f65d80008ad5bc	N	rule:N1	Ban Steam ID...
 d8bb8f01ecddcbb6	N	rule:N1	Ban a player
+9f319b6beb08df2f	N	rule:N1	Ban length recorded by the server: {0}
+967a8dab7cb87e1c	N	rule:N1	Ban lengths could not be checked - only Permanent is offered.
+0240faea1113bb07	N	rule:N1	Ban recorded by the server: {0}
 eb7f64cd8b72a17b	N	rule:N1	Ban {0}
 c8cd83f62e9d6c90	N	rule:N1	Banned
 82dc4c9ba2d0d389	N	rule:N1	Banned Players
@@ -3112,6 +3117,7 @@ e1b42ad8989065e6	N	rule:N1	This lobby uses settings your mod version can't play 
 27694ce8fa62968a	N	rule:N1	This release only ships a zip — opening the releases page to update manually
 50227628c89ba9e0	N	rule:N1	This report is not available
 9f97bda8874100ce	N	rule:N1	This rung has no shop row on the server, so it cannot be worn.
+aef354d94c6d213d	N	rule:N1	This server does not record ban lengths yet - only Permanent is offered.
 526a09199b53f93b	N	rule:N1	Thorn Crown
 87ddac4d6d5fa465	N	rule:N1	Those cards cannot be sent in a trade - choose them again
 cb7c351d80fb7f2e	N	rule:N1	Three orbiting spheres of raw energy. ANIMATED.
