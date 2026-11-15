@@ -960,6 +960,25 @@ namespace CompetitiveRounds
             }
         }
 
+        /// <summary>The verdict the stay's one notice is planned with
+        /// (PlanSweep reads Never and Wait alike except for the notice):
+        /// FreeNow's, except that a Wait after which no state of this stay can
+        /// be free is Never, so the notice does not say the seat will leave
+        /// when the game is over where it stays until the room ends (B6). No
+        /// state can be free in a stay the poll found without a join, in one
+        /// begun while coming back to a held seat (both kept for the stay),
+        /// and in a team or 1v2 room once this stay has seen a game over or
+        /// the game scene (FreeNow's Team row needs neither, and both stay
+        /// seen). Every other Wait, Free and Never are passed as they
+        /// are.</summary>
+        internal static FreeVerdict NoticeVerdict(FreeVerdict free, BanRoomKind kind, SweepStay stay, bool gameSceneLoaded)
+        {
+            if (free != FreeVerdict.Wait || stay == null) return free;
+            if (!stay.BeganByJoin || stay.BeganReturning) return FreeVerdict.Never;
+            if (kind == BanRoomKind.Team && (stay.GameOverSeen || stay.SceneSeen || gameSceneLoaded)) return FreeVerdict.Never;
+            return free;
+        }
+
         internal enum StayKeep { Keep, Begin, End }
 
         /// <summary>The tick's keeping of the stay (A4), from one reading of

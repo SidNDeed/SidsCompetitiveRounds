@@ -9505,7 +9505,10 @@ namespace CompetitiveRounds
                     string id = RoomActors.SteamIdOf(actor);
                     if (BanRules.IsSteamId(id) && !ids.Contains(id)) ids.Add(id);
                 }
-            var plan = BanRules.PlanSweep(stay, ApiClient.ModCheckRequests, ids, MatchTracker.LocalSteamId, free, now);
+            // The notice is planned with NoticeVerdict: where no state of the
+            // stay can be free, the stay's notice says the mod will not leave.
+            var plan = BanRules.PlanSweep(stay, ApiClient.ModCheckRequests, ids, MatchTracker.LocalSteamId,
+                                          BanRules.NoticeVerdict(free, BanRoomKindNow(), stay, BanGameSceneLoaded()), now);
             if (plan.Notice == BanRules.SweepNotice.Wait)
                 CompetitiveUI.ShowNotification("A banned player is in this room. You will leave when this game is over.", new Color(1f, 0.6f, 0.3f), 10f);
             else if (plan.Notice == BanRules.SweepNotice.Never)
