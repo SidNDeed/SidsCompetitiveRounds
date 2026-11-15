@@ -1665,15 +1665,18 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
     printed = len(re.findall(r"^\[ban\] (PASS|FAIL) ", harness_run.stdout, re.M))
     assert printed == run, (
         "the suite declared run=%d but printed %d case lines" % (run, printed))
-    # The count on the commit that added the suite (#342). Raise it when
+    # The count on the last commit that added cases (#342). Raise it when
     # cases are added.
     assert run >= BAN_SUITE_FLOOR, "the BanRules suite shrank to %d cases" % run
 
 
-# 138 cases on the commit that added the suite: formatter 12, countdown 5,
-# parsers 31, sign-in 6, answers 15, allow-list 30, sweep 12, lengths 14,
-# appeal 13.
-BAN_SUITE_FLOOR = 138
+# 219 cases on the commit that raised it last (the suite began at 138), by
+# section, controls included: allow 36, sweep 19, lock 15, format 12, book 10,
+# end key 10, free 10, banme 9, custom 7, end 7, mint 7, modcheck 7, signin 6,
+# stay 6, appeal 5, countdown 5, recorded 5, refusal 5, chunk key 4, draft 4,
+# fragment 4, offer 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
+# retryafter 3, length 2, lengthtext 1.
+BAN_SUITE_FLOOR = 219
 
 
 @pytest.mark.parametrize("name", [

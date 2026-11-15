@@ -231,7 +231,8 @@ def _read(src: str, defined: frozenset):
     if got is None or got[0] != src:
         masked = mask_code(src, defined)
         kept = strip_comments_only(src, defined)
-        lits = "".join(k if k != m else " " for k, m in zip(kept, masked))
+        # Line breaks stay, so a line number read in this view is the file's.
+        lits = "".join(k if k != m or k == "\n" else " " for k, m in zip(kept, masked))
         pairs = _pairs(masked)
         loops = [(o, c) for (o, c) in pairs if _block_word(masked, o) in LOOP_WORDS]
         got = (src, (masked, lits, pairs, _methods(masked, pairs), loops))
@@ -407,13 +408,14 @@ def attempt_problems(src: str, defined: frozenset = frozenset()):
             loop = _innermost(loops, p)
             if loop != _innermost(loops, s):
                 out.append("{}:{}: the send and its BuildRequest are not in the same loop".format(name, _line(masked, s)))
-            # From the call (past its null check) to the send: no wait. The
-            # send's own `yield return x` and a send of the same request in
-            # another branch are not waits before this send.
+            # From the call (past its null check) to the send: no wait (a
+            # `yield return` or an `await`). The send's own `yield return x`
+            # and a send of the same request in another branch are not waits
+            # before this send; a `yield break` leaves without sending.
             use = next((u for u in uses if u.start() < p < u.end()), None)
             between = _OTHER_SEND.sub(" ", masked[use.end() if use else p:s])
             between = re.sub(r"\byield\s+return\s+\w+\s*$", " ", between)
-            if re.search(r"\byield\b|\bawait\b", between):
+            if re.search(r"\byield\s+return\b|\bawait\b", between):
                 out.append("{}:{}: a wait between BuildRequest and the send".format(name, _line(masked, s)))
             if holds and not any(h < p and _innermost(loops, h) == loop for h in holds):
                 out.append("{}:{}: BuildRequest does not follow the read gate's hold in its loop".format(name, _line(masked, s)))
@@ -677,6 +679,31 @@ def test_control_a_helper_that_builds_once_for_every_attempt_fails():
     srcs["ApiClient.cs"] = src[:loop] + block + src[loop:]
     out = attempt_problems(srcs["ApiClient.cs"])[0]
     assert any(p.startswith("GetRequest:") and "not in the same loop" in p for p in out), out
+
+
+_GET_REQUEST_BUILT = ("                    callback(false, refusalNow); yield break;\n                }\n"
+                      "                NoteAttempt();\n")
+
+
+def _get_request_after_build(insert: str) -> str:
+    src = _plugin_sources()["ApiClient.cs"]
+    start, use = _get_request_loop(src)
+    i = src.index(_GET_REQUEST_BUILT, use)
+    assert src.count(_GET_REQUEST_BUILT, start) >= 1
+    at = i + len(_GET_REQUEST_BUILT) - len("                NoteAttempt();\n")
+    return src[:at] + insert + src[at:]
+
+
+def test_control_a_wait_between_the_build_and_the_send_fails():
+    out = attempt_problems(_get_request_after_build("                yield return null;\n"))[0]
+    assert any(p.startswith("GetRequest:") and p.endswith("a wait between BuildRequest and the send") for p in out), out
+
+
+def test_control_an_exit_between_the_build_and_the_send_is_not_a_wait():
+    # The tree's own shape (SeatEvidencePostRaw: `if (!go) { ...; yield break; }`
+    # after the build): leaving without a send is not a wait before it.
+    out = attempt_problems(_get_request_after_build("                if (url == null) yield break;\n"))[0]
+    assert out == [], out
 
 
 def test_control_a_construction_in_a_comment_is_not_counted():
