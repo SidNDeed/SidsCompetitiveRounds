@@ -25023,28 +25023,25 @@ namespace CompetitiveRounds
                     {
                         try
                         {
-                            if (!success)
-                            {
-                                // The ban lane (B5): a 409 whose detail starts
-                                // with "Banned" locks the client (BanState); the
-                                // reason is an admin's text and is not logged.
-                                // One return for both (the finally below ends
-                                // the ticket on every path).
-                                string banReason;
-                                if (BanRules.IsBannedSignInRefusal(response, out banReason))
-                                    BanState.OnSignInRefused(banReason);
-                                else
-                                    Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange failed: {response}");
-                                return;
-                            }
-                            string token = ExtractJsonString(response, "session_token");
-                            int expiresIn = ExtractJsonInt(response, "expires_in");
+                            // The ban lane (B5, D5): what the answer does to the
+                            // lock is BanRules.Lock.SignInAnswer's (a 409 whose
+                            // detail starts with "Banned" locks the client, a
+                            // success that set a session unlocks it); the reason
+                            // is an admin's text and is not logged. The finally
+                            // below ends the ticket on every path.
+                            string token = success ? ExtractJsonString(response, "session_token") : null;
                             if (!string.IsNullOrEmpty(token))
                             {
+                                int expiresIn = ExtractJsonInt(response, "expires_in");
                                 SteamAuth.SetSession(token, expiresIn > 0 ? expiresIn : 86400);
-                                BanState.OnSignedIn();
                             }
-                            else Plugin.Log.LogWarning("[STEAM-AUTH] session response had no token");
+                            bool bannedRefusal = BanState.OnSignInAnswer(success, response, !string.IsNullOrEmpty(token));
+                            if (!success)
+                            {
+                                if (!bannedRefusal) Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange failed: {response}");
+                                return;
+                            }
+                            if (string.IsNullOrEmpty(token)) Plugin.Log.LogWarning("[STEAM-AUTH] session response had no token");
                         }
                         finally
                         {

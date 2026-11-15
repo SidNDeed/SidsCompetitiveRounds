@@ -467,8 +467,25 @@ namespace CompetitiveRounds
                 return LockEvent.Locked;
             }
 
-            /// <summary>Sign-in answered 200: the server let this account in.</summary>
-            internal LockEvent SignedIn() => Unlock();
+            /// <summary>One answer of the ordinary sign-in (POST /auth/steam)
+            /// as ApiClient's callback hands it (D5): `ok`, the request
+            /// succeeded; `body`, its body or the request's error text;
+            /// `sessionSet`, a session token was in it and has been set. A 409
+            /// "Banned..." refusal locks, or keeps the lock; a success that set
+            /// a session unlocks; anything else changes nothing.
+            /// `bannedRefusal` says whether it was that refusal.</summary>
+            internal LockEvent SignInAnswer(bool ok, string body, bool sessionSet, double now, out bool bannedRefusal)
+            {
+                bannedRefusal = false;
+                if (!ok)
+                {
+                    string reason;
+                    if (!IsBannedSignInRefusal(body, out reason)) return LockEvent.None;
+                    bannedRefusal = true;
+                    return SignInRefused(reason, now);
+                }
+                return sessionSet ? Unlock() : LockEvent.None;
+            }
 
             private LockEvent Unlock()
             {

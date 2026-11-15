@@ -71,18 +71,17 @@ namespace CompetitiveRounds
 
         // ── entering and leaving the lock ───────────────────────────────────
 
-        /// <summary>Sign-in answered 409 "Banned...". `reason` is the detail
-        /// after the word, or null when the answer was cut.</summary>
-        internal static void OnSignInRefused(string reason)
+        /// <summary>One answer of the ordinary sign-in, as ApiClient's
+        /// callback hands it; BanRules.Lock.SignInAnswer decides what it does
+        /// to the lock. A 409 "Banned..." locks; a success that set a session
+        /// unlocks, and that session is kept. True when the answer was the
+        /// banned refusal.</summary>
+        internal static bool OnSignInAnswer(bool ok, string body, bool sessionSet)
         {
-            Act(_lock.SignInRefused(reason, Now), "sign-in refused");
-        }
-
-        /// <summary>Sign-in succeeded: whatever the lock believed, the server
-        /// has let this account in. The session it just set is kept.</summary>
-        internal static void OnSignedIn()
-        {
-            Act(_lock.SignedIn(), "sign-in succeeded", signedIn: true);
+            bool bannedRefusal;
+            var ev = _lock.SignInAnswer(ok, body, sessionSet, Now, out bannedRefusal);
+            Act(ev, ok ? "sign-in succeeded" : "sign-in refused", signedIn: ok && sessionSet);
+            return bannedRefusal;
         }
 
         /// <summary>The Unity work for each of the lock's events.</summary>
