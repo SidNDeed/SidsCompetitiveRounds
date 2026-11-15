@@ -24996,13 +24996,13 @@ namespace CompetitiveRounds
                                 // The ban lane (B5): a 409 whose detail starts
                                 // with "Banned" locks the client (BanState); the
                                 // reason is an admin's text and is not logged.
+                                // One return for both (the finally below ends
+                                // the ticket on every path).
                                 string banReason;
                                 if (BanRules.IsBannedSignInRefusal(response, out banReason))
-                                {
                                     BanState.OnSignInRefused(banReason);
-                                    return;
-                                }
-                                Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange failed: {response}");
+                                else
+                                    Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange failed: {response}");
                                 return;
                             }
                             string token = ExtractJsonString(response, "session_token");
