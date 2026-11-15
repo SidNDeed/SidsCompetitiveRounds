@@ -108,28 +108,27 @@ namespace CompetitiveRounds
                     return;
                 }
                 // The ban lane (B5): while this account is banned the next
-                // ticket goes to the ban route, at BanState's cadence (one
-                // mint a minute at most), never to the plain sign-in, which
-                // would only answer the same 409 again.
+                // ticket goes to the ban route (OnWebTicket picks the route),
+                // at BanState's cadence (one mint a minute at most), never to
+                // the plain sign-in, which would only answer the same 409
+                // again. Both branches only decide WHETHER to request; the one
+                // request below is the same held, latched ticket either way.
                 if (BanState.Locked)
                 {
                     if (!_latch.MayRequest) return;
                     float nowB = Time.realtimeSinceStartup;
                     if (!BanState.WantsTicket(nowB)) return;
                     BanState.NoteTicketRequested(nowB);
-                    _lastAttemptAt = nowB;
-                    if (_webTicketCb == null)
-                        _webTicketCb = Callback<GetTicketForWebApiResponse_t>.Create(OnWebTicket);
-                    _ticket = SteamUser.GetAuthTicketForWebApi("competitive-rounds");
-                    _latch.Took(nowB);
-                    return;
                 }
-                if (HasFreshToken || !_latch.MayRequest) return;
-                // Hammer until the FIRST session lands (enforced actions 401
-                // without one, so the startup window must be short); relax to
-                // a 60s pre-expiry refresh cadence once established.
-                float backoff = string.IsNullOrEmpty(SessionToken) ? 4f : 60f;
-                if (Time.realtimeSinceStartup - _lastAttemptAt < backoff) return;
+                else
+                {
+                    if (HasFreshToken || !_latch.MayRequest) return;
+                    // Hammer until the FIRST session lands (enforced actions 401
+                    // without one, so the startup window must be short); relax to
+                    // a 60s pre-expiry refresh cadence once established.
+                    float backoff = string.IsNullOrEmpty(SessionToken) ? 4f : 60f;
+                    if (Time.realtimeSinceStartup - _lastAttemptAt < backoff) return;
+                }
                 _lastAttemptAt = Time.realtimeSinceStartup;
                 if (_webTicketCb == null)
                     _webTicketCb = Callback<GetTicketForWebApiResponse_t>.Create(OnWebTicket);
