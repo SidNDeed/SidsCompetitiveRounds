@@ -9430,6 +9430,12 @@ namespace CompetitiveRounds
         /// (a rejoin of the same room is a new object, so a new stay).</summary>
         private static object banStayRoom;
         private static long banStaySeq;
+        /// <summary>The sequence number of the stay on now, or 0 when no
+        /// stay is on (the opponent check binds its leave to it, A4).</summary>
+        internal static long BanStaySeqNow
+        {
+            get { var s = banStay; return s != null && !s.Ended ? s.Id : 0; }
+        }
         private static float lastBanSweepAt = -999f;
         private const float BanSweepEverySeconds = 2f;
         /// <summary>The tick's spacing while the stay holds a deferred leave,

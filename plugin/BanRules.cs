@@ -906,6 +906,16 @@ namespace CompetitiveRounds
             return StayKeep.Keep;
         }
 
+        /// <summary>The opponent check's leave and notice (A4, BAN-R19) run
+        /// only when the stay on at the landing is the stay that was on at
+        /// the ask, by the stay's sequence number; an ask made with no stay
+        /// on (0) never leaves. What the check hands its caller does not
+        /// depend on this.</summary>
+        internal static bool OpponentCheckActs(long stayAtAsk, long stayAtLanding)
+        {
+            return stayAtAsk != 0 && stayAtAsk == stayAtLanding;
+        }
+
         /// <summary>All of the room sweep's state for one stay in one room
         /// (A2). A stay begins at every room join and ends at every leave or
         /// disconnect, and where the poll finds a room no callback reported.
