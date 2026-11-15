@@ -864,31 +864,83 @@ namespace CompetitiveRounds
 
         internal enum FreeVerdict { Free, Wait, Never }
 
+        /// <summary>The room's kind as far as the free table tells kinds
+        /// apart. Duel: a 1v1 kind (ranked, or by room code) or a casual
+        /// room. Team: a team 2v2 or a 1v2 room. Unknown: neither is
+        /// shown.</summary>
+        internal enum BanRoomKind { Unknown, Duel, Team }
+
+        /// <summary>What the room's cr_tgid shows (TeamHoldRules.KEY_TGID:
+        /// {G}:s from the master's game start, {G}:g from that game's game
+        /// over; published only in a flagged team or 1v2 room).</summary>
+        internal enum RoomGame { Unreadable, None, Started, Over }
+
+        /// <summary>The room's kind from the client's own state. `pinTeam`:
+        /// the team hold's pin for this room (written only from the team and
+        /// 1v2 server answers that name the room) says team or 1v2.
+        /// `ffMarker`: the room carries cr_ff, the 2v2 room's marker.
+        /// `teamName`: the room's name starts team_ or ovt_. `engineNeed`:
+        /// the game's GM_ArmsRace.playersNeededToStart, 0 while its scene is
+        /// not loaded (2 unless the mod set 3, 4 or the FFA size). The name
+        /// is read only toward Unknown: it never shows a kind.</summary>
+        internal static BanRoomKind RoomKindOf(bool pinTeam, bool ffMarker, bool teamName, int engineNeed)
+        {
+            if (pinTeam || ffMarker) return BanRoomKind.Team;
+            if (teamName) return BanRoomKind.Unknown;
+            return engineNeed == 2 ? BanRoomKind.Duel : BanRoomKind.Unknown;
+        }
+
+        /// <summary>cr_tgid as read from the room's properties: `readable`,
+        /// the properties could be read; `present`, the key is in them;
+        /// `value`, its value. A value of another type or shape is
+        /// Unreadable.</summary>
+        internal static RoomGame ReadRoomGame(bool readable, bool present, object value)
+        {
+            if (!readable) return RoomGame.Unreadable;
+            if (!present) return RoomGame.None;
+            var s = value as string;
+            if (s == null || s.Length < 3 || s[s.Length - 2] != ':') return RoomGame.Unreadable;
+            char state = s[s.Length - 1];
+            if (state == 's') return RoomGame.Started;
+            if (state == 'g') return RoomGame.Over;
+            return RoomGame.Unreadable;
+        }
+
         /// <summary>Whether leaving now costs this client's player nothing on
-        /// the live server (BAN-R15): no rating, gold, XP, win, loss,
-        /// disconnect count or departure, from this client's exit calls or
-        /// from another client's report about the exit. The rows and the
-        /// server lines behind each are tools/ban_sweep/FREE-NOW.md. The
-        /// inputs are the client's own state (for `ffa` see BanFfaRoom).
+        /// the live server (BAN-R15, BAN-R18): Free only on a row of
+        /// tools/ban_sweep/FREE-NOW.md, Wait for every state not shown free,
+        /// Never in a room where no state is shown free.
         ///   spectator: Free.
-        ///   an FFA room, a tournament match: Never (no state shown free).
+        ///   an FFA room, a tournament match: Never.
+        ///   no stay, a stay the poll found without a join, a stay begun
+        ///     while coming back to a held seat: Wait.
+        ///   cr_tgid unreadable, or showing a game of the room: Wait.
         ///   a game running: Wait.
-        ///   this client's own pick of a game's opening pick phase is on
-        ///     (`ownPickOn`): Free, and when a game over was seen in this stay,
-        ///     only from SettleSeconds after it. The other clients wait in that
-        ///     pick for this client's answer, so no game starts while it is on.
-        ///   no game over seen in this stay and the game scene not loaded: Free.
-        ///   anything else: Wait.</summary>
-        internal static FreeVerdict FreeNow(bool spectator, bool ffa, bool tournament, bool gameRunning,
-                                            bool gameSceneLoaded, bool ownPickOn, SweepStay stay, double now)
+        ///   Duel: this client's own opening pick (`ownPickOn`) is Free; after
+        ///     a game over seen in this stay, from SettleSeconds after it.
+        ///     Every other state of a Duel room is Wait.
+        ///   Team: the own opening pick is Wait (BAN-R18). No game yet is
+        ///     Free: no game over seen in this stay, the game scene not loaded
+        ///     at any tick of it nor now, and cr_tgid present in no form.
+        ///   any other kind (Unknown, or one added later): Wait.</summary>
+        internal static FreeVerdict FreeNow(bool spectator, bool ffa, bool tournament, BanRoomKind kind, RoomGame roomGame,
+                                            bool gameRunning, bool gameSceneLoaded, bool ownPickOn, SweepStay stay, double now)
         {
             if (spectator) return FreeVerdict.Free;
             if (ffa || tournament) return FreeVerdict.Never;
-            if (gameRunning || stay == null) return FreeVerdict.Wait;
-            bool overSeen = !double.IsNegativeInfinity(stay.GameOverAt);
-            if (ownPickOn)
-                return !overSeen || now - stay.GameOverAt >= SettleSeconds ? FreeVerdict.Free : FreeVerdict.Wait;
-            return !overSeen && !gameSceneLoaded ? FreeVerdict.Free : FreeVerdict.Wait;
+            if (stay == null || !stay.BeganByJoin || stay.BeganReturning) return FreeVerdict.Wait;
+            if (roomGame != RoomGame.None || gameRunning) return FreeVerdict.Wait;
+            switch (kind)
+            {
+                case BanRoomKind.Duel:
+                    if (!ownPickOn) return FreeVerdict.Wait;
+                    return !stay.GameOverSeen || now - stay.GameOverAt >= SettleSeconds ? FreeVerdict.Free : FreeVerdict.Wait;
+                case BanRoomKind.Team:
+                    if (ownPickOn) return FreeVerdict.Wait;
+                    return !stay.GameOverSeen && !stay.SceneSeen && !gameSceneLoaded ? FreeVerdict.Free : FreeVerdict.Wait;
+                default:
+                    return FreeVerdict.Wait;
+            }
         }
 
         internal enum StayKeep { Keep, Begin, End }
@@ -925,25 +977,37 @@ namespace CompetitiveRounds
         {
             internal readonly long Id;
             internal readonly double BeganAt;
+            /// <summary>Begun by this client's own join of the room (Plugin's
+            /// OnJoinedRoom); false for a stay the poll found (KeepStay's
+            /// Begin), which is never free (BAN-R18).</summary>
+            internal readonly bool BeganByJoin;
+            /// <summary>Begun while this client was coming back to a held seat
+            /// (TeamHoldReturn.Returning): never free (BAN-R18).</summary>
+            internal readonly bool BeganReturning;
             internal bool Ended { get; private set; }
             internal bool Left { get; private set; }
             internal bool NoticeShown { get; private set; }
             /// <summary>When a game of this stay was last seen to be over;
             /// NegativeInfinity while none has been.</summary>
             internal double GameOverAt { get; private set; } = double.NegativeInfinity;
+            internal bool GameOverSeen => !double.IsNegativeInfinity(GameOverAt);
+            /// <summary>The game scene was loaded at a tick of this stay.</summary>
+            internal bool SceneSeen { get; private set; }
 
-            private bool _gameOverSeen;
+            private bool _gameOverFlag;
             private readonly Dictionary<string, ModCheckAnswer> _answers = new Dictionary<string, ModCheckAnswer>(StringComparer.Ordinal);
             private readonly HashSet<string> _deferred = new HashSet<string>(StringComparer.Ordinal);
 
             /// <summary>`gameOverNow` is the client's game-over flag at the
             /// start: a game over that happened before the stay is not this
             /// stay's.</summary>
-            internal SweepStay(long id, double beganAt, bool gameOverNow)
+            internal SweepStay(long id, double beganAt, bool gameOverNow, bool beganByJoin, bool beganReturning)
             {
                 Id = id;
                 BeganAt = beganAt;
-                _gameOverSeen = gameOverNow;
+                _gameOverFlag = gameOverNow;
+                BeganByJoin = beganByJoin;
+                BeganReturning = beganReturning;
             }
 
             internal void End()
@@ -958,8 +1022,15 @@ namespace CompetitiveRounds
             /// of a game of this stay.</summary>
             internal void ObserveGameOver(bool gameOver, double now)
             {
-                if (gameOver && !_gameOverSeen) GameOverAt = now;
-                _gameOverSeen = gameOver;
+                if (gameOver && !_gameOverFlag) GameOverAt = now;
+                _gameOverFlag = gameOver;
+            }
+
+            /// <summary>Whether the game scene is loaded now; once seen in
+            /// the stay it stays seen.</summary>
+            internal void ObserveScene(bool sceneLoaded)
+            {
+                if (sceneLoaded) SceneSeen = true;
             }
 
             /// <summary>An answer this stay asked for has landed. Kept only

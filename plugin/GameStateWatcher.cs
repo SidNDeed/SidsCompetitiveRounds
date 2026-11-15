@@ -9443,16 +9443,18 @@ namespace CompetitiveRounds
         /// sends nothing more: what is asked, and when, is PlanSweep's.</summary>
         private const float BanSweepDeferredEverySeconds = 0.25f;
 
-        /// <summary>A stay begins (Plugin.OnJoinedRoom, and the tick when it
-        /// finds a room object no callback reported). The last one ends
-        /// first.</summary>
-        internal static void BeginBanStay()
+        /// <summary>A stay begins: `byJoin` from Plugin.OnJoinedRoom; not by
+        /// a join from the tick when it finds a room object no callback
+        /// reported (BanRules.KeepStay). The last one ends first.</summary>
+        internal static void BeginBanStay(bool byJoin)
         {
             EndBanStay();
             object room = null;
             try { room = PhotonNetwork.CurrentRoom; } catch { }
             if (room == null) return;
-            banStay = new BanRules.SweepStay(++banStaySeq, Time.realtimeSinceStartup, gameOverReported);
+            bool returning;
+            try { returning = TeamHoldReturn.Returning; } catch { returning = true; }
+            banStay = new BanRules.SweepStay(++banStaySeq, Time.realtimeSinceStartup, gameOverReported, byJoin, returning);
             banStayRoom = room;
         }
 
@@ -9479,7 +9481,7 @@ namespace CompetitiveRounds
             var keep = BanRules.KeepStay(inRoom, room != null, banStay != null, banStay != null && banStay.Ended,
                                          ReferenceEquals(banStayRoom, room));
             if (keep == BanRules.StayKeep.End) { EndBanStay(); return; }
-            if (keep == BanRules.StayKeep.Begin) BeginBanStay();
+            if (keep == BanRules.StayKeep.Begin) BeginBanStay(false);
             float nowF = Time.realtimeSinceStartup;
             float every = banStay != null && banStay.DeferredCount > 0 ? BanSweepDeferredEverySeconds : BanSweepEverySeconds;
             if (nowF - lastBanSweepAt < every) return;
@@ -9488,12 +9490,13 @@ namespace CompetitiveRounds
             var stay = banStay;
             if (stay == null) return;
             stay.ObserveGameOver(gameOverReported, now);
+            stay.ObserveScene(BanGameSceneLoaded());
             // A banned client's own requests are refused anyway; without
             // consent nothing is sent.
             if (BanState.Locked || !Plugin.DataConsentGranted) return;
             bool spectator = RoomActors.LocalIsSpectator;
-            var free = BanRules.FreeNow(spectator, BanFfaRoom(), IsTournamentMatch, BanGameRunning(),
-                                        BanGameSceneLoaded(), BanOwnPickOn(), stay, now);
+            var free = BanRules.FreeNow(spectator, BanFfaRoom(), IsTournamentMatch, BanRoomKindNow(), BanRoomGameNow(),
+                                        BanGameRunning(), BanGameSceneLoaded(), BanOwnPickOn(), stay, now);
             var ids = new List<string>();
             var others = PhotonNetwork.PlayerListOthers;
             if (others != null)
@@ -9565,6 +9568,42 @@ namespace CompetitiveRounds
             }
             catch { }
             return false;
+        }
+
+        /// <summary>The room's kind for the free table (BanRules.RoomKindOf):
+        /// the team hold's pin for this room, the room's cr_ff marker, the
+        /// game's own player count, and the room's name, which is read only
+        /// toward Unknown. Anything that cannot be read is Unknown.</summary>
+        private static BanRules.BanRoomKind BanRoomKindNow()
+        {
+            try
+            {
+                var room = PhotonNetwork.CurrentRoom;
+                if (room == null) return BanRules.BanRoomKind.Unknown;
+                string name = room.Name ?? "";
+                var pin = TeamHoldRules.PinFor(name);
+                bool pinTeam = pin != null && (pin.Mode == TeamHoldRules.MODE_TEAM || pin.Mode == TeamHoldRules.MODE_OVT);
+                var props = room.CustomProperties;
+                bool ffMarker = props != null && props.ContainsKey("cr_ff");
+                bool teamName = name.StartsWith("team_", StringComparison.Ordinal) || name.StartsWith("ovt_", StringComparison.Ordinal);
+                int need = GM_ArmsRace.instance != null ? GM_ArmsRace.instance.playersNeededToStart : 0;
+                return BanRules.RoomKindOf(pinTeam, ffMarker, teamName, need);
+            }
+            catch { return BanRules.BanRoomKind.Unknown; }
+        }
+
+        /// <summary>What the room's cr_tgid shows (BanRules.ReadRoomGame).
+        /// A room or properties that cannot be read are Unreadable.</summary>
+        private static BanRules.RoomGame BanRoomGameNow()
+        {
+            try
+            {
+                var props = PhotonNetwork.CurrentRoom?.CustomProperties;
+                if (props == null) return BanRules.ReadRoomGame(false, false, null);
+                bool present = props.ContainsKey(TeamHoldRules.KEY_TGID);
+                return BanRules.ReadRoomGame(true, present, present ? props[TeamHoldRules.KEY_TGID] : null);
+            }
+            catch { return BanRules.RoomGame.Unreadable; }
         }
 
         /// <summary>This client's FFA state. The room-exit handler sends the FFA

@@ -5782,7 +5782,7 @@ namespace CompetitiveRounds
         {
             // The ban sweep: every join, a rejoin of the same room included,
             // begins a new stay; nothing of the last one carries over (A2).
-            try { GameStateWatcher.BeginBanStay(); } catch { }
+            try { GameStateWatcher.BeginBanStay(true); } catch { }
             // v1.41.0 beta round 7, finding F29: every join, a rejoin of the
             // same room included, breaks the physical-game ordinal and the
             // game token this seat held (the poll can miss a leave+join inside

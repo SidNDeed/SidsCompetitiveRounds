@@ -81,6 +81,10 @@ namespace CompetitiveRounds
         /// <summary>The offer shown to this player, or null.</summary>
         internal static TeamHoldNet.MineAnswer Offer { get { return _route == null ? _offer : null; } }
         internal static double OfferLeft { get { return _offer == null ? 0 : Math.Max(0, _offer.HoldS - (Now - _offerAt)); } }
+        /// <summary>This client is coming back to a held seat: from the claim
+        /// until it is back in the match or the return ended (the ban sweep
+        /// reads it when a stay begins).</summary>
+        internal static bool Returning => _route != null;
 
         /// <summary>GET mine: shown only for a readmissible answer (T3.9).</summary>
         internal static void Discover(string why)
