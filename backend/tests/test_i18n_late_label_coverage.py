@@ -349,6 +349,17 @@ def client_refusals(rules=None):
 # before they call the map; every other object detail is mapped in the rules.
 SENTINEL_DICT = {(409, "price_changed")}
 
+# The music albums were withdrawn after community feedback; every purchase
+# was refunded in full. The server still holds these refusals, but this client
+# lists no album to buy and none in the artist tab, so no client request can
+# draw them and the map holds no row for them. When the server drops one, its
+# line here goes too (test_the_withdrawn_refusals_are_still_sent_and_unmapped).
+WITHDRAWN = {
+    (426, "dict", "music_purchase_requires_update"),
+    (409, "exact", "This album requires a newer mod version"),
+    (409, "exact", "Music albums have no stock — they are unlimited by design"),
+}
+
 # Templates whose hole carries an exception's or a chunk's text, not a number.
 TEXT_HOLES = {
     "bad frame PNG: {0}",
@@ -362,6 +373,8 @@ TEXT_HOLES = {
 def coverage_gaps(server, client):
     gaps = []
     for status, kind, text in sorted(server):
+        if (status, kind, text) in WITHDRAWN:
+            continue
         if kind == "dict":
             ok = (status, text) in client["dict"] | SENTINEL_DICT
         elif kind == "exact":
@@ -427,11 +440,26 @@ def test_the_enumeration_reaches_every_shop_and_artist_route():
                 assert '"%s",' % p in rg, p
     # the request helpers answer the version gate's 426 themselves
     assert re.search(r'"outdated"', _member(_read(API), "private static bool HandleVersionGate("))
-    assert {(s, t) for s, k, t in server if k == "dict"} == client_refusals()["dict"] | SENTINEL_DICT
+    assert ({(s, t) for s, k, t in server if k == "dict" and (s, k, t) not in WITHDRAWN}
+            == client_refusals()["dict"] | SENTINEL_DICT)
 
 
 def test_every_reachable_refusal_is_mapped():
     assert coverage_gaps(server_refusals(), client_refusals()) == []
+
+
+def test_the_withdrawn_refusals_are_still_sent_and_unmapped():
+    server = server_refusals()
+    client = client_refusals()
+    assert WITHDRAWN <= server, sorted(WITHDRAWN - server)
+    mapped = ({(s, "exact", t) for s, t in client["exact"]} | {(s, "dict", t) for s, t in client["dict"]})
+    assert WITHDRAWN & mapped == set(), sorted(WITHDRAWN & mapped)
+    rules = _read(RULES)
+    for _, _, text in WITHDRAWN:
+        assert '"%s"' % text not in rules, text
+    # Control: a planted row for one of them is read as mapped.
+    body = "if (k == \"409|This album requires a newer mod version\") return I18n.Tr(\"This album requires a newer mod version\");"
+    assert _rows_of(body) == [("409", "This album requires a newer mod version", "This album requires a newer mod version")]
 
 
 def test_no_mapping_is_stale():

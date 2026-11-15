@@ -93,7 +93,7 @@ f6768922f2f9a8ed	N	rule:N1	2v2: the series settles for the other team only if th
 1cd566ededf6a757	N	rule:N1	3/3 ready! Joining 1v2 — you are on the DUO...
 c8bafd89a7a5719e	N	rule:N1	3/3 ready! Joining 1v2 — you are the SOLO...
 7d592751d4d4fafe	N	rule:N1	30 FPS
-2b0f48724a24afff	N	rule:N1	30-second previews - they stop on their own
+2b0f48724a24afff	O	rule:O	30-second previews - they stop on their own
 de0ac0c428d1d09d	N	rule:N1	3rd Place
 ed84fabdf972de2f	N	rule:N1	3rd place
 8d8fcef4337c7ea0	N	rule:N1	4 players
@@ -241,7 +241,7 @@ be046cfb0183635a	N	rule:N1	<color=#7788AA><i>write your message... (plain text, 
 96ee7b1438ffe3f1	N	rule:N1	<color=#7FE8C3>Every signup past 8 grows the pot - 16 players doubles it! (now: {0})</color>
 1933cbafaed52c8b	N	rule:N1	<color=#7FE8C3>Max pot - 16 players!</color>
 803af7293eaf4ae7	N	rule:N1	<color=#7FE8C3>Sales log</color>  <color=#888>(every purchase and gift, newest first - gifts earn 0)
-c64430c93ebef3db	N	rev:4ef6f8b6a8be890c a click or press on one of the mod's own buttons, rows, tiles or links; names no key	<color=#888>(click the row to preview tracks)</color>
+c64430c93ebef3db	O	rule:O	<color=#888>(click the row to preview tracks)</color>
 89e542520d4d0415	N	rule:N1	<color=#888>(equip in the character editor)</color>
 4623a6a3410fc70b	N	rule:N1	<color=#888>(in progress)</color>
 4cd18a046f43841d	N	rule:N1	<color=#888>(last approved placement stays active)</color>
@@ -324,7 +324,7 @@ c3c2d5bc1a17669e	N	rule:N1	<color=#88FF88>ready</color>
 990d4ad856fdff5f	N	rev:87381eb51f82315e info-library prose (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); the text names no key	<color=#8A8A93>Research and write-up by Spirit - 'On Damage Types and Buff Activation', University o
 99b4a291eaa09a27	N	rule:N1	<color=#8FA3B8>finished in {0}</color>
 794de690ee3249fb	N	rule:N1	<color=#8FA3B8>{0} fps</color>
-8a57dce3d90f3f7c	N	rule:N1	<color=#8FB8FF>=  MUSIC  =</color>
+8a57dce3d90f3f7c	O	rule:O	<color=#8FB8FF>=  MUSIC  =</color>
 3be3caf7dc4aae34	N	rule:N1	<color=#99AAEE>Achievements:</color>
 99179cc9e74d882f	N	rule:N1	<color=#99AAEE>Ranked History:</color> <color=#888><i>no ranked series yet</i></color>
 12fb0ff3ca8074a3	N	rule:N1	<color=#99AAEE>Ranked History</color>  <color=#888>(recent series)</color>
@@ -598,7 +598,7 @@ d565f607bd7cf6e7	N	rule:N1	Admins - type to search
 efbaa99c9e12efda	N	rule:N1	After a game you played in, this sends the same logs the bug-report form sends, so a problem can be 
 d738ebfc6a7ca0bf	N	rule:N1	Aged metallic bronze with a warm gleam.
 cc6b2a579218473a	N	rule:N1	Aged wine — deep red with a brown undertone.
-05353af9d3b5d51e	N	rule:N1	Albums have unlimited stock
+05353af9d3b5d51e	O	rule:O	Albums have unlimited stock
 d86a6e9a016d86b1	N	rule:N1	Alert category
 49ec9e731f057222	N	rule:N1	Alert is live.
 56ca995f75e4f3ad	N	rule:N1	Alert revoked.
@@ -1222,7 +1222,7 @@ f45f0a3752ff13d0	K	rule:K	Down Arrow
 f0bc18fb5a18627d	N	rule:N1	Downloading music previews...
 8319e5a5268114bf	N	rule:N1	Downloading music...
 097433a5c6393020	N	rule:N1	Downloading update...
-66f3ac75224897b5	N	rule:N1	Downloading...
+66f3ac75224897b5	O	rule:O	Downloading...
 689010aa4282379f	N	rule:N1	Dragoman
 3c5d9cd03387fb41	N	rule:N1	Duo
 872a0ac7105096e6	N	rule:N1	Duo -
@@ -1430,7 +1430,7 @@ cf9480db8e8c2876	N	rule:N1	Friendly fire: OFF
 c4d63e4c56f1d2b7	N	rule:N1	From:
 6032a672e309a4df	N	rule:N1	Frost
 b13b4fc382a1c06e	N	rule:N1	Full log...
-090784407ecb4e04	N	rev:4a3cbf0bd7c75940 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Full music albums that replace ROUNDS' combat soundtrack for you. Click an album row for 30-second t
+090784407ecb4e04	O	rule:O	Full music albums that replace ROUNDS' combat soundtrack for you. Click an album row for 30-second t
 256eaeedbdddb39d	N	rule:N1	GAME ENDS
 9905006070eedb6a	N	rule:N1	GAMEPLAY
 f4711dbd478dfa86	N	rule:N1	GET READY - fire and block unlock in a moment
@@ -1937,7 +1937,7 @@ d1f12c7e7490233a	N	rule:N1	Moves your character right.
 c18e089c0f379334	N	rev:bc73c96a5a3664b4 Controls-page text (a row's help, a refusal, an outcome or a button) that names no key; the bound key is drawn beside it by the row's own face	Moves your character up. This is the game's own control - the mod rewrites the game's binding.
 21bd0337ae792298	N	rule:N1	Multiplayer
 131260cbfbb0c821	N	rule:N1	Music
-b728807194b623c2	N	rule:N1	Music albums have no stock — they are unlimited by design
+b728807194b623c2	O	rule:O	Music albums have no stock — they are unlimited by design
 7f8a9cb51f9b1319	N	rule:N1	Music credit toast: <color=#88FF88>ON</color>
 30c66db52a244cf8	N	rule:N1	Music credit toast: <color=#FF9966>OFF</color>
 b436e67207eb767f	N	rev:9dfff8a9340fb636 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Music download failed - press Retry
@@ -2519,7 +2519,7 @@ fb3558e7ba6e103a	N	rev:cb9794d1ccd581c4 'tab' is a tab of the mod's menu; names 
 f2772649a524f4d2	N	rev:63d3ec9fd7342f14 'tab' is a tab of the mod's menu; names no key	Reset this tab to recommended?
 3e4d1a0220051e28	N	rule:N1	Restore the vanilla random map color rotation.
 51e8026c9a204f54	N	rule:N1	Resuming series at {0}-{1}
-9f5cd8a2e8807d73	N	rule:N1	Retry
+9f5cd8a2e8807d73	O	rule:O	Retry
 24f096b221f9534b	K	rule:K	Return
 9c3fe9f3b161a19b	N	rev:1de96406baddd545 the match-found stuck overlay's own text (DrawMatchFoundStuckOverlay is binding-dependent: it names the Jump key through KeybindRowFace); names no key	Return to menu
 35cf82f9d2a9c8ba	N	rule:N1	Revenue
@@ -2706,8 +2706,8 @@ b301c10b3d0a20c4	N	rule:N1	Shoot
 55de88709232ec03	N	rule:N1	Shop
 13ec3760f87bc615	N	rev:19ce9a567579512f a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	Shop & cosmetics
 05d289b3fe377471	N	rule:N1	Shop Sales
-3c9a7b75e6c2a229	N	rule:N1	Shop listing name - {0}
-c57c6f7f29a8f6c4	N	rev:901a023111a0bcd0 'tab' is a tab of the mod's menu; names no key	Shop listing name only - the Music tab and now-playing keep the compiled album name (max 64 chars)
+3c9a7b75e6c2a229	O	rule:O	Shop listing name - {0}
+c57c6f7f29a8f6c4	O	rule:O	Shop listing name only - the Music tab and now-playing keep the compiled album name (max 64 chars)
 0493923fe233433d	N	rule:N1	Shop sales
 336db96685dee964	O	rule:O	Shop sales (community-wide)
 0d3453916dd932f8	N	rule:N1	Shop still loading
@@ -3070,7 +3070,7 @@ b21bd14ee4c5c4af	N	rule:N1	Third-Place Match
 0bf3d6b67e43f2f4	N	rule:N1	This account is not ready for mail yet - try again later.
 8d3f894fef9a0d61	N	rule:N1	This account isn't registered as an artist.
 04d45c0b9eb0bed3	N	rule:N1	This account was deleted - there is no pack to recover
-7b7e7647c4513701	N	rule:N1	This album requires a newer mod version
+7b7e7647c4513701	O	rule:O	This album requires a newer mod version
 9a8fa1b99f5627a9	N	rule:N1	This artist has restricted you from buying their items
 eed2a5ec4901e253	N	rule:N1	This cosmetic has not shipped in the mod yet and cannot be gifted
 4ff7d5fcbf5b0a58	N	rule:N1	This cosmetic has not shipped in the mod yet; stock stays closed until it does
@@ -4115,7 +4115,7 @@ d095d2d4194c396b	N	rule:N1	menu code cannot matter mid-match
 7dd30f0a95d522bf	N	rev:5cb2e60aa382f7fd a keyboard-guide label at a fixed physical cap, or the guide's heading and legend; the Fill producer colours each cap from the bindings, the label names the cap itself	mod
 aa50bfd83ec8c810	N	rule:N1	mod-issued
 4bf611ca20f506ef	N	rule:N1	mod-issued: queue / 2v2 / tournament / ranked FFA = ranked
-1d4c4223850b4c5a	N	rule:N1	music album
+1d4c4223850b4c5a	O	rule:O	music album
 19a3ae6e5d002af9	N	rule:N1	must be exactly 512x512 (got {0}x{1})
 4448b532f041bf03	N	rule:N1	mutual forfeit
 f517659313aa5eac	N	rule:N1	name too short (letters/numbers/spaces only)
@@ -4327,7 +4327,7 @@ affafc49cfe48945	P	rule:P	{0} (hold) - quick-chat wheel, release to send
 383be83bbc34d04d	P	rule:P	{0} (hold, in a lobby) - ready up / join
 acf6ba0a98909fa0	P	rule:P	{0} (hold, in a match) - live scoreboard
 c19aa76eb50f3ad7	P	rule:P	{0} (tap, while typing in chat) - switch the chat language channel
-2e5c88d9dff1ac89	N	rule:N1	{0} ({1} ratings, {2} listeners)
+2e5c88d9dff1ac89	O	rule:O	{0} ({1} ratings, {2} listeners)
 01af2476cdb74ff6	N	rule:N1	{0} + {1} more
 4b712bd125fc9151	P	rule:P	{0} - cycle the chat overlay mode
 1e395c4e58f63399	P	rule:P	{0} - cycle your equipped map skins
@@ -4403,7 +4403,7 @@ fdbd930f257ec2e3	N	rule:N1	{0} series played
 2a700ab30dddcc9d	N	rev:6f511835808ea0b0 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	{0} tiers - click to see them all
 3a0bdc132cd5be4c	N	rule:N1	{0} total
 5e337b6470b963b5	N	rule:N1	{0} tracks
-9c2e955e1da510a3	N	rule:N1	{0} tracks - {1} - {2}
+9c2e955e1da510a3	O	rule:O	{0} tracks - {1} - {2}
 28724d54e1d94f4f	N	rule:N1	{0} unread
 93a527feb58430da	N	rule:N1	{0} weeks ago
 16c142f517d5cd3c	N	rule:N1	{0} winning picks

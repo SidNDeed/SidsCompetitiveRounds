@@ -171,7 +171,7 @@ namespace CompetitiveRounds
         internal static ConfigEntry<bool> BroadcastEnabled;
         internal static ConfigEntry<string> BroadcastStatusPath;   // §3b lease file
         internal static ConfigEntry<bool> BroadcastHideChatPane;   // broadcast seat only
-        internal static ConfigEntry<bool> BroadcastCustomMusic;    // broadcast seat only — custom album autoplay + credit (music v3 §7)
+        internal static ConfigEntry<bool> BroadcastCustomMusic;    // never bound: the custom albums were withdrawn, so the dormant album code reads null = off
         internal static ConfigEntry<string> BroadcastTestMapSkin;  // broadcast seat only — map-skin test lever
         internal static ConfigEntry<bool> BroadcastTestMapSkinSandbox;    // broadcast seat only — auto LOCAL→SANDBOX for the lever
         internal static ConfigEntry<int> BroadcastTestMapSkinTourSeconds; // broadcast seat only — advance a comma list every N s
@@ -1253,10 +1253,6 @@ namespace CompetitiveRounds
             BroadcastHideChatPane = Config.Bind(
                 "Broadcast", "HideChatPane", true,
                 "Hide the floating in-game chat pane on the broadcast seat so stream frames stay clean. Only consulted on the broadcast identity."
-            );
-            BroadcastCustomMusic = Config.Bind(
-                "Broadcast", "BroadcastCustomMusic", true,
-                "Broadcast seat only: play the custom album pack instead of vanilla music, with the permanent on-stream credit line. Overrides SELECTION and ownership only - the seat's normal Music shuffle/loop settings still apply. Only consulted on the broadcast identity; grants nothing to players."
             );
             BroadcastTestMapSkin = Config.Bind(
                 "Broadcast", "TestMapSkin", "",
@@ -3899,10 +3895,12 @@ namespace CompetitiveRounds
             GameStateWatcher.Initialize();
             CardImageLoader.Initialize();
             try { CustomCosmetics.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] init failed: {ex.Message}"); }
-            // Music: assets FIRST (tier-tree resolution + stale-revision/orphan
-            // sweep must finish before the engine creates any AudioSource —
-            // MusicAssets contract), then the engine's static init/host spawn.
-            try { MusicAssets.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] assets init failed: {ex.Message}"); }
+            // Music: the engine's static init/host spawn (the game's own
+            // soundtrack and the Music page's transport). The custom albums
+            // were withdrawn after community feedback; every purchase refunded
+            // in full. MusicAssets.Initialize is deliberately NOT called: the
+            // asset code stays dormant, its music root stays unresolved, and
+            // EnsureTier refuses before any download can start.
             try { MusicEngine.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] engine init failed: {ex.Message}"); }
             // Bug 333 step 2: colour-emoji atlas (levers, cache dir, starting state; no decode or download here).
             try { EmojiSprites.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[EMOJI] init failed: {ex.Message}"); }
@@ -3977,13 +3975,6 @@ namespace CompetitiveRounds
                     // Warm the shop cache so the character editor knows owned
                     // cosmetics even if the F5 page was never opened this session.
                     try { ApiClient.FetchShopItems(sid); } catch { }
-                    // Broadcast identity resolution site (music contract): the
-                    // broadcast predicate is undecidable until the steam id
-                    // resolves — kick the engine once here so the broadcast
-                    // seat's bootstrap (full-tier fetch + custom autoplay)
-                    // fires without waiting for a tab open. A no-op mode
-                    // recompute on every other seat.
-                    try { MusicEngine.Reconcile("broadcast-identity"); } catch { }
                     yield break;
                 }
                 yield return new WaitForSeconds(0.5f);

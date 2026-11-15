@@ -93,7 +93,6 @@
   "3/3 ready! Joining 1v2 — you are on the DUO...",
   "3/3 ready! Joining 1v2 — you are the SOLO...",
   "30 FPS",
-  "30-second previews - they stop on their own",
   "3rd Place",
   "3rd place",
   "4 players",
@@ -226,7 +225,6 @@
   "<color=#7FE8C3>Every signup past 8 grows the pot - 16 players doubles it! (now: {0})</color>",
   "<color=#7FE8C3>Max pot - 16 players!</color>",
   "<color=#7FE8C3>Sales log</color>  <color=#888>(every purchase and gift, newest first - gifts earn 0)</color>",
-  "<color=#888>(click the row to preview tracks)</color>",
   "<color=#888>(equip in the character editor)</color>",
   "<color=#888>(in progress)</color>",
   "<color=#888>(last approved placement stays active)</color>",
@@ -297,7 +295,6 @@
   "<color=#8A8A93>Research and write-up by Spirit - 'On Damage Types and Buff Activation', University of Rounds. Reproduced for this library with light reformatting; the testing, the findings and the voice are all his.</color>\n\nVia thorough testing in the sandbox game mode with an additional controller player, I have catalogued which types of damage trigger which cards and buffs. The main cards in question are Scavenger, Refresh, Brawler, and Taste of Blood. Lifesteal as a character stat bestowed by numerous cards has also been considered. My results split damage into three main categories: opponent damage, self-damage, and Conditional damage. Damage to your opponent via nearly any means will trigger all cards and buffs, with the exception of specific types of Conditional damage. For various reasons, some Conditional damage, typically from block cards, will not consistently trigger Refresh but will still trigger all other buffs. Finally, any form of self-damage will always activate Scavenger, but nothing else. There are, of course, numerous oddities and exceptions.",
   "<color=#8FA3B8>finished in {0}</color>",
   "<color=#8FA3B8>{0} fps</color>",
-  "<color=#8FB8FF>=  MUSIC  =</color>",
   "<color=#99AAEE>Achievements:</color>",
   "<color=#99AAEE>Ranked History:</color> <color=#888><i>no ranked series yet</i></color>",
   "<color=#99AAEE>Ranked History</color>  <color=#888>(recent series)</color>",
@@ -546,7 +543,6 @@
   "After a game you played in, this sends the same logs the bug-report form sends, so a problem can be looked at without you filing a report. Also sent: your Steam ID and name, your opponent's Steam ID when the game had one, the room name, the game mode, the series ID, and the mod and game version. Removed first: every path through a Users folder, however the slashes are written, and this PC's own profile folder; and this PC's Windows account name where it stands on its own in a line, when it is three characters or longer. The Steam login ticket the game writes into its log is replaced by its length and a short fingerprint. Nothing else is removed - the same name inside a path we did not recognise, or in an e-mail address, stays. At most one upload every five minutes. Nothing new is sent while this is off, and turning it off cuts off an upload already in progress - though any part of it that had already reached the server stays there.",
   "Aged metallic bronze with a warm gleam.",
   "Aged wine — deep red with a brown undertone.",
-  "Albums have unlimited stock",
   "Alert category",
   "Alert is live.",
   "Alert revoked.",
@@ -1150,7 +1146,6 @@
   "Downloading music previews...",
   "Downloading music...",
   "Downloading update...",
-  "Downloading...",
   "Dragoman",
   "Duo",
   "Duo -",
@@ -1348,7 +1343,6 @@
   "From:",
   "Frost",
   "Full log...",
-  "Full music albums that replace ROUNDS' combat soundtrack for you. Click an album row for 30-second track previews; after buying, pick tracks and control playback in the Music tab.",
   "GAME ENDS",
   "GAMEPLAY",
   "GET READY - fire and block unlock in a moment",
@@ -1840,7 +1834,6 @@
   "Moves your character up. This is the game's own control - the mod rewrites the game's binding.",
   "Multiplayer",
   "Music",
-  "Music albums have no stock — they are unlimited by design",
   "Music credit toast: <color=#88FF88>ON</color>",
   "Music credit toast: <color=#FF9966>OFF</color>",
   "Music download failed - press Retry",
@@ -2403,7 +2396,6 @@
   "Reset this tab to recommended?",
   "Restore the vanilla random map color rotation.",
   "Resuming series at {0}-{1}",
-  "Retry",
   "Return",
   "Return to menu",
   "Revenue",
@@ -2586,8 +2578,6 @@
   "Shop",
   "Shop & cosmetics",
   "Shop Sales",
-  "Shop listing name - {0}",
-  "Shop listing name only - the Music tab and now-playing keep the compiled album name (max 64 chars)",
   "Shop sales",
   "Shop still loading",
   "Shortest Game",
@@ -2937,7 +2927,6 @@
   "This account is not ready for mail yet - try again later.",
   "This account isn't registered as an artist.",
   "This account was deleted - there is no pack to recover",
-  "This album requires a newer mod version",
   "This artist has restricted you from buying their items",
   "This cosmetic has not shipped in the mod yet and cannot be gifted",
   "This cosmetic has not shipped in the mod yet; stock stays closed until it does",
@@ -3489,7 +3478,6 @@
   "mod",
   "mod-issued",
   "mod-issued: queue / 2v2 / tournament / ranked FFA = ranked",
-  "music album",
   "must be exactly 512x512 (got {0}x{1})",
   "mutual forfeit",
   "name too short (letters/numbers/spaces only)",
@@ -3694,7 +3682,6 @@
   "{0} (hold, in a lobby) - ready up / join",
   "{0} (hold, in a match) - live scoreboard",
   "{0} (tap, while typing in chat) - switch the chat language channel",
-  "{0} ({1} ratings, {2} listeners)",
   "{0} + {1} more",
   "{0} - cycle the chat overlay mode",
   "{0} - cycle your equipped map skins",
@@ -3764,7 +3751,6 @@
   "{0} tiers - click to see them all",
   "{0} total",
   "{0} tracks",
-  "{0} tracks - {1} - {2}",
   "{0} unread",
   "{0} weeks ago",
   "{0} winning picks",
@@ -4241,11 +4227,6 @@
    "surface": "InfoViz",
    "location": "BuildGrowCurve",
    "kind": "Tr"
-  },
-  "30-second previews - they stop on their own": {
-   "surface": "NativeUI",
-   "location": "RefreshShopMusicExpansion",
-   "kind": "SetText"
   },
   "3rd Place": {
    "surface": "NativeUI",
@@ -4907,11 +4888,6 @@
    "location": "BuildArtistTab",
    "kind": "CreateText"
   },
-  "<color=#888>(click the row to preview tracks)</color>": {
-   "surface": "NativeUI",
-   "location": "ApplyShopRow",
-   "kind": "Tr"
-  },
   "<color=#888>(equip in the character editor)</color>": {
    "surface": "NativeUI",
    "location": "ApplyShopRow",
@@ -5261,11 +5237,6 @@
    "surface": "NativeUI",
    "location": "BuildFfaRecentRowText",
    "kind": "TrF"
-  },
-  "<color=#8FB8FF>=  MUSIC  =</color>": {
-   "surface": "NativeUI",
-   "location": "BuildShopTab",
-   "kind": "CreateSectionHeader"
   },
   "<color=#99AAEE>Achievements:</color>": {
    "surface": "NativeUI",
@@ -6506,11 +6477,6 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
-  },
-  "Albums have unlimited stock": {
-   "surface": "NativeUI",
-   "location": "RefreshArtistTab",
-   "kind": "Tr"
   },
   "Alert category": {
    "surface": "NativeUI",
@@ -9527,11 +9493,6 @@
    "location": "DoAutoUpdate",
    "kind": "ShowNotification"
   },
-  "Downloading...": {
-   "surface": "NativeUI",
-   "location": "RefreshShopMusicExpansion",
-   "kind": "SetText"
-  },
   "Dragoman": {
    "surface": "ApiClient, shop catalog",
    "location": "AchievementDefs, cosmetic name/description",
@@ -10516,11 +10477,6 @@
    "surface": "NativeUI",
    "location": "BuildAdminTab",
    "kind": "CreateButton"
-  },
-  "Full music albums that replace ROUNDS' combat soundtrack for you. Click an album row for 30-second track previews; after buying, pick tracks and control playback in the Music tab.": {
-   "surface": "NativeUI",
-   "location": "SHOP_TAB_DESCS",
-   "kind": "table"
   },
   "GAME ENDS": {
    "surface": "InfoViz",
@@ -12977,11 +12933,6 @@
    "location": "(file scope), BuildMusicTab, OpenUtilityPopup",
    "kind": "CreateText, Tr"
   },
-  "Music albums have no stock — they are unlimited by design": {
-   "surface": "ServerTextRules",
-   "location": "TrRefusalDetail",
-   "kind": "Tr"
-  },
   "Music credit toast: <color=#88FF88>ON</color>": {
    "surface": "NativeUI",
    "location": "PaintMusicCredit",
@@ -14709,7 +14660,7 @@
   },
   "Preview": {
    "surface": "NativeUI",
-   "location": "ApplyShopRow, BuildShopTab, CreateShopRow +1",
+   "location": "ApplyShopRow, CreateShopRow",
    "kind": "CreateButton, SetText"
   },
   "Preview art isn't downloaded yet - try again in a minute.": {
@@ -15792,11 +15743,6 @@
    "location": "ApplyResumedSeriesScore",
    "kind": "TrF"
   },
-  "Retry": {
-   "surface": "NativeUI",
-   "location": "BuildMusicTab",
-   "kind": "CreateButton"
-  },
   "Return": {
    "surface": "NativeUI.Keybinds",
    "location": "KeybindKeyName",
@@ -16707,16 +16653,6 @@
    "location": "TrMetric",
    "kind": "Tr"
   },
-  "Shop listing name - {0}": {
-   "surface": "NativeUI",
-   "location": "GetOrCreateArtistRow",
-   "kind": "TrF"
-  },
-  "Shop listing name only - the Music tab and now-playing keep the compiled album name (max 64 chars)": {
-   "surface": "NativeUI",
-   "location": "GetOrCreateArtistRow",
-   "kind": "Tr"
-  },
   "Shop sales": {
    "surface": "InfoViz",
    "location": "GoldBucketName",
@@ -17399,7 +17335,7 @@
   },
   "Stop": {
    "surface": "NativeUI",
-   "location": "ApplyShopRow, RefreshShopMusicExpansion",
+   "location": "ApplyShopRow",
    "kind": "SetText"
   },
   "Stop Avoiding in Ranked": {
@@ -18460,11 +18396,6 @@
   "This account was deleted - there is no pack to recover": {
    "surface": "PlayerCardsUI",
    "location": "HandleAnswer",
-   "kind": "Tr"
-  },
-  "This album requires a newer mod version": {
-   "surface": "ServerTextRules",
-   "location": "TrRefusalDetail, TrRefusalObject",
    "kind": "Tr"
   },
   "This artist has restricted you from buying their items": {
@@ -21222,11 +21153,6 @@
    "location": "BuildWhenCounts",
    "kind": "Tr"
   },
-  "music album": {
-   "surface": "NativeUI",
-   "location": "TrKindWord",
-   "kind": "Tr"
-  },
   "must be exactly 512x512 (got {0}x{1})": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -22247,11 +22173,6 @@
    "location": "BuildKeyboard",
    "kind": "TrF"
   },
-  "{0} ({1} ratings, {2} listeners)": {
-   "surface": "NativeUI",
-   "location": "RefreshMusicTab",
-   "kind": "TrF"
-  },
   "{0} + {1} more": {
    "surface": "SpectatorHud",
    "location": "BuildTerminalLine",
@@ -22595,11 +22516,6 @@
   "{0} tracks": {
    "surface": "NativeUI",
    "location": "RefreshMusicTab",
-   "kind": "TrF"
-  },
-  "{0} tracks - {1} - {2}": {
-   "surface": "NativeUI",
-   "location": "ApplyShopRow",
    "kind": "TrF"
   },
   "{0} unread": {
