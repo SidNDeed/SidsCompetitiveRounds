@@ -9568,30 +9568,44 @@ namespace CompetitiveRounds
         internal static readonly BanRules.ModCheckBook ModCheckRequests = new BanRules.ModCheckBook();
 
         /// <summary>GET /api/v1/mod/check/{id} through the book: joins the
-        /// request in flight for the id, or sends one. `callback` gets the
-        /// next answer the book takes for the id, when one lands (never null);
-        /// an id that is not a Steam id is answered at once as failed.</summary>
+        /// request in flight for the id, or sends one on the plugin's host.
+        /// `callback` gets the answer of the request it joined, once, when
+        /// that request lands; it is never called when that request ends
+        /// without an answer (its host ended, it could not be started, or it
+        /// was superseded). An id that is not a Steam id is answered at once
+        /// as failed.</summary>
         internal static void ModCheckAsk(string steamId, Action<BanRules.ModCheckAnswer> callback)
         {
             double asked = Time.realtimeSinceStartup;
-            if (Plugin.Instance == null || !BanRules.IsSteamId(steamId))
+            var host = Plugin.Instance;
+            if (host == null || !BanRules.IsSteamId(steamId))
             {
                 try { callback?.Invoke(BanRules.ModCheckAnswer.Of(steamId, false, "not sent", asked, asked)); } catch { }
                 return;
             }
             long seq;
-            if (!ModCheckRequests.Join(steamId, asked, callback, out seq)) return;
-            Plugin.Instance.StartCoroutine(GetRequest(
-                $"{baseUrl}/api/v1/mod/check/{steamId}",
-                (success, response) =>
-                {
-                    var a = BanRules.ModCheckAnswer.Of(steamId, success, response, asked, Time.realtimeSinceStartup);
-                    foreach (var waiter in ModCheckRequests.Land(steamId, seq, a))
+            if (!ModCheckRequests.Join(steamId, asked, host, callback, out seq)) return;
+            try
+            {
+                host.StartCoroutine(GetRequest(
+                    $"{baseUrl}/api/v1/mod/check/{steamId}",
+                    (success, response) =>
                     {
-                        try { waiter(a); }
-                        catch (Exception ex) { Plugin.Log.LogWarning("[BAN] a /mod/check answer handler threw: " + ex.Message); }
-                    }
-                }));
+                        var a = BanRules.ModCheckAnswer.Of(steamId, success, response, asked, Time.realtimeSinceStartup);
+                        foreach (var waiter in ModCheckRequests.Land(steamId, seq, a))
+                        {
+                            try { waiter(a); }
+                            catch (Exception ex) { Plugin.Log.LogWarning("[BAN] a /mod/check answer handler threw: " + ex.Message); }
+                        }
+                    }));
+            }
+            catch
+            {
+                // Not started: the slot is freed, and what the caller sees is
+                // what it saw before the book (the exception).
+                ModCheckRequests.Abandon(steamId, seq);
+                throw;
+            }
         }
 
         // ── Opponent ranked check ─────────────────────────────

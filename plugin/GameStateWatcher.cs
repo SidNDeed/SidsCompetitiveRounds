@@ -9506,7 +9506,6 @@ namespace CompetitiveRounds
         private static void AskForBanStay(BanRules.SweepStay stay, string id, double now)
         {
             long stayId = stay.Id;
-            stay.NoteAsking(id, now);
             ApiClient.ModCheckRequests.NoteSweepAsk(id, now);
             ApiClient.ModCheckAsk(id, a =>
             {

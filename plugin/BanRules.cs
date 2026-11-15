@@ -646,10 +646,32 @@ namespace CompetitiveRounds
         /// the same end, and this is a margin for that, counted from when this
         /// client's sweep saw the end.</summary>
         internal const double SettleSeconds = 3.0;
-        /// <summary>A /mod/check request that has not landed after this long
-        /// no longer holds its id's one request slot; a later ask sends a new
-        /// request, and the old one's late answer is dropped.</summary>
-        internal const double ModCheckInFlightSeconds = 60.0;
+        /// <summary>ApiClient.GetRequest's own timeout for one send
+        /// (`request.timeout = 20;`; test_ban_sweep_client holds the two
+        /// equal).</summary>
+        internal const double ModCheckSendTimeoutSeconds = 20.0;
+        /// <summary>A /mod/check request's slot is freed by its landing, by
+        /// the end of the host that runs it (ModCheckBook.HostEnded), or
+        /// when this long has passed since it was sent. It is longer than the
+        /// longest life the request's own constants allow
+        /// (ModCheckLongestLifeSeconds; the harness drives the read gate's
+        /// retry rules to count it and holds the relation), so a second
+        /// request for an id is not sent while the first can still land,
+        /// unless main-thread stalls add more than the difference to the
+        /// first one's life.</summary>
+        internal const double ModCheckSlotExpirySeconds = 600.0;
+
+        /// <summary>The longest a GET through ApiClient.GetRequest can live
+        /// with `sends` sends and `retryWaits` seconds of waits between them:
+        /// before each send the read gate's hold (ApiClient.ReadGateHold
+        /// sends or gives up at the first poll at or past HoldLimitSeconds,
+        /// polling every HoldPollSeconds), then the send's own
+        /// timeout.</summary>
+        internal static double ModCheckLongestLifeSeconds(int sends, double retryWaits)
+        {
+            return sends * (ReadGateRules.HoldLimitSeconds + ReadGateRules.HoldPollSeconds + ModCheckSendTimeoutSeconds)
+                   + retryWaits;
+        }
 
         /// <summary>One /mod/check answer as the shared request landed it.
         /// Info is never null: a failed request reads as Parsed false.</summary>
@@ -688,21 +710,31 @@ namespace CompetitiveRounds
             }
         }
 
-        /// <summary>The client's one book of /mod/check requests (A5), shared
-        /// by every asker (the room sweep, the opponent check, the admin
-        /// length step): an asker joins the id's request in flight (one sent
-        /// less than ModCheckInFlightSeconds ago), else sends one; the answer
-        /// is stored once and handed to every waiter. Per id it keeps the last
-        /// answer that parsed, when the last request failed, and when the room
-        /// sweep last asked. Nothing in it is keyed by a room.</summary>
+        /// <summary>The client's one book of /mod/check requests (A5,
+        /// BAN-R19), shared by every asker (the room sweep, the opponent
+        /// check, the admin length step). An id has at most one request in
+        /// flight: an asker joins it or, when there is none, makes one and
+        /// sends it. A waiter belongs to the request it joined and is handed
+        /// that request's answer once, or never: a request that is superseded
+        /// (in flight ModCheckSlotExpirySeconds), abandoned, or ended with
+        /// its host takes its waiters with it. Per id the book also keeps the
+        /// last answer that parsed, when the last request failed, and when
+        /// the room sweep last asked: that memory is about the account, it
+        /// outlives a stay, and it decides only when the sweep asks again.
+        /// Nothing in it is keyed by a room.</summary>
         internal sealed class ModCheckBook
         {
+            private sealed class Request
+            {
+                internal long Seq;
+                internal object Host;
+                internal double SentAt;
+                internal readonly List<Action<ModCheckAnswer>> Waiters = new List<Action<ModCheckAnswer>>();
+            }
+
             private sealed class Entry
             {
-                internal bool InFlight;
-                internal double InFlightSince;
-                internal long Seq;
-                internal readonly List<Action<ModCheckAnswer>> Waiters = new List<Action<ModCheckAnswer>>();
+                internal Request Live;
                 internal ModCheckAnswer LastOk;
                 internal double FailedAt = double.NegativeInfinity;
                 internal double SweepAskedAt = double.NegativeInfinity;
@@ -718,45 +750,78 @@ namespace CompetitiveRounds
                 return e;
             }
 
-            /// <summary>Adds `waiter` for `id`. True when the caller must send
-            /// request `seq` now; false when it joined the request in flight.</summary>
-            internal bool Join(string id, double now, Action<ModCheckAnswer> waiter, out long seq)
+            /// <summary>The id's request in flight, or null. One sent
+            /// ModCheckSlotExpirySeconds ago or more is superseded here: it
+            /// and its waiters are dropped.</summary>
+            private static Request Live(Entry e, double now)
+            {
+                if (e.Live != null && now - e.Live.SentAt >= ModCheckSlotExpirySeconds) e.Live = null;
+                return e.Live;
+            }
+
+            /// <summary>Joins `waiter` to the id's request in flight and
+            /// returns false; when there is none, makes request `seq` with
+            /// `waiter` as its first waiter and returns true: the caller sends
+            /// it now, on `host`.</summary>
+            internal bool Join(string id, double now, object host, Action<ModCheckAnswer> waiter, out long seq)
             {
                 seq = 0;
                 if (string.IsNullOrEmpty(id)) return false;
                 Entry e = Get(id);
-                if (waiter != null) e.Waiters.Add(waiter);
-                if (e.InFlight && now - e.InFlightSince < ModCheckInFlightSeconds) { seq = e.Seq; return false; }
-                e.InFlight = true;
-                e.InFlightSince = now;
-                e.Seq = ++_seq;
-                seq = e.Seq;
+                Request live = Live(e, now);
+                if (live != null)
+                {
+                    if (waiter != null) live.Waiters.Add(waiter);
+                    seq = live.Seq;
+                    return false;
+                }
+                live = new Request { Seq = ++_seq, Host = host, SentAt = now };
+                if (waiter != null) live.Waiters.Add(waiter);
+                e.Live = live;
+                seq = live.Seq;
                 return true;
             }
 
             internal bool InFlight(string id, double now)
             {
                 Entry e;
-                return id != null && _ids.TryGetValue(id, out e) && e.InFlight && now - e.InFlightSince < ModCheckInFlightSeconds;
+                return id != null && _ids.TryGetValue(id, out e) && Live(e, now) != null;
             }
 
             /// <summary>Request `seq` for `id` landed with `a`. When it is the
-            /// request in flight, the answer is stored once (an answer that
-            /// parsed as LastOk, else the failure time) and the waiters are
-            /// returned for the caller to call; a late answer of a superseded
-            /// request is dropped (empty list).</summary>
+            /// id's request in flight, the answer is stored once (an answer
+            /// that parsed as LastOk, else the failure time) and that
+            /// request's waiters are returned for the caller to call. Any
+            /// other request's answer (superseded, abandoned, or ended with
+            /// its host) changes nothing and is handed to no one.</summary>
             internal List<Action<ModCheckAnswer>> Land(string id, long seq, ModCheckAnswer a)
             {
                 var none = new List<Action<ModCheckAnswer>>();
                 Entry e;
                 if (a == null || string.IsNullOrEmpty(id) || !_ids.TryGetValue(id, out e)) return none;
-                if (!e.InFlight || e.Seq != seq) return none;
-                e.InFlight = false;
+                Request live = e.Live;
+                if (live == null || live.Seq != seq) return none;
+                e.Live = null;
                 if (a.Ok && a.Info.Parsed) e.LastOk = a;
                 else e.FailedAt = a.LandedAt;
-                var waiters = new List<Action<ModCheckAnswer>>(e.Waiters);
-                e.Waiters.Clear();
-                return waiters;
+                return new List<Action<ModCheckAnswer>>(live.Waiters);
+            }
+
+            /// <summary>The host that runs these requests has ended (the
+            /// plugin's teardown): every request it was running ends here
+            /// without an answer, and its waiters are never called.</summary>
+            internal void HostEnded(object host)
+            {
+                foreach (var e in _ids.Values)
+                    if (e.Live != null && ReferenceEquals(e.Live.Host, host)) e.Live = null;
+            }
+
+            /// <summary>Request `seq` could not be started: it ends without
+            /// an answer, and its waiters are never called.</summary>
+            internal void Abandon(string id, long seq)
+            {
+                Entry e;
+                if (id != null && _ids.TryGetValue(id, out e) && e.Live != null && e.Live.Seq == seq) e.Live = null;
             }
 
             internal void NoteSweepAsk(string id, double now)
@@ -844,7 +909,6 @@ namespace CompetitiveRounds
 
             private bool _gameOverSeen;
             private readonly Dictionary<string, ModCheckAnswer> _answers = new Dictionary<string, ModCheckAnswer>(StringComparer.Ordinal);
-            private readonly Dictionary<string, double> _asking = new Dictionary<string, double>(StringComparer.Ordinal);
             private readonly HashSet<string> _deferred = new HashSet<string>(StringComparer.Ordinal);
 
             /// <summary>`gameOverNow` is the client's game-over flag at the
@@ -860,7 +924,6 @@ namespace CompetitiveRounds
             internal void End()
             {
                 Ended = true;
-                _asking.Clear();
                 _deferred.Clear();
             }
 
@@ -874,24 +937,12 @@ namespace CompetitiveRounds
                 _gameOverSeen = gameOver;
             }
 
-            /// <summary>This stay asked for `id` now. The ask counts as open
-            /// until its answer lands here or ModCheckInFlightSeconds pass,
-            /// so an answer that never comes holds nothing back for longer
-            /// than the shared request's own slot.</summary>
-            internal void NoteAsking(string id, double now) { if (!Ended && !string.IsNullOrEmpty(id)) _asking[id] = now; }
-            internal bool Asking(string id, double now)
-            {
-                double at;
-                return id != null && _asking.TryGetValue(id, out at) && now - at < ModCheckInFlightSeconds;
-            }
-
             /// <summary>An answer this stay asked for has landed. Kept only
             /// while the stay lasts, when it was asked during the stay and
             /// parsed; true when kept.</summary>
             internal bool Land(ModCheckAnswer a)
             {
                 if (a == null || string.IsNullOrEmpty(a.Id)) return false;
-                _asking.Remove(a.Id);
                 if (Ended || a.RequestedAt < BeganAt || !a.Ok || !a.Info.Parsed) return false;
                 _answers[a.Id] = a;
                 return true;
@@ -952,8 +1003,8 @@ namespace CompetitiveRounds
         ///     it due at once (at most once per FreshSeconds); a remembered
         ///     "not banned" makes it not due; else it is asked when the sweep
         ///     has not asked for it in SweepCacheSeconds.
-        /// Nothing is asked while this stay's or the book's request for the
-        /// id is in flight.</summary>
+        /// Nothing is asked while the book's request for the id is in
+        /// flight.</summary>
         internal static SweepPlan PlanSweep(SweepStay stay, ModCheckBook book, IEnumerable<string> present,
                                             string ownId, FreeVerdict free, double now)
         {
@@ -985,7 +1036,7 @@ namespace CompetitiveRounds
                     }
                     continue;
                 }
-                if (stay.Asking(id, now) || book.InFlight(id, now)) continue;
+                if (book.InFlight(id, now)) continue;
                 double sinceAsk = now - book.SweepAskedAt(id);
                 bool due;
                 if (stay.Deferred(id)) due = free == FreeVerdict.Free && sinceAsk >= FreshSeconds;

@@ -4056,6 +4056,9 @@ namespace CompetitiveRounds
             try { PlayerColorCosmetic.OnHostDestroyed(this); } catch { }
             // Finalize this host's entered request before this teardown creates its replacement.
             try { FfaReadmit.OnHostDestroyed(this); } catch { }
+            // The /mod/check requests this host was running end here without
+            // an answer; their waiters are never called (BAN-R19).
+            try { ApiClient.ModCheckRequests.HostEnded(this); } catch { }
             // The same fact by a second route: Unity cancels Application.exitCancellationToken
             // in Internal_ApplicationQuit before it invokes the quitting subscribers, and only
             // after wantsToQuit let the quit through, so a quitting subscriber of another mod
