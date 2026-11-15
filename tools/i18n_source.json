@@ -441,6 +441,8 @@
   "A NON-MODDED PLAYER SEES",
   "A SERIES IS FIRST TO 2",
   "A Shiny trinket for those who feel lucky",
+  "A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you.",
+  "A banned player is in this room. You will leave when this game is over.",
   "A bold red mouse cursor.",
   "A braided crown of twisted thorns, blood-tipped.",
   "A bright orange mouse cursor.",
@@ -649,6 +651,9 @@
   "Ban",
   "Ban Steam ID...",
   "Ban a player",
+  "Ban length recorded by the server: {0}",
+  "Ban lengths could not be checked - only Permanent is offered.",
+  "Ban recorded by the server: {0}",
   "Ban {0}",
   "Banned",
   "Banned Players",
@@ -2968,6 +2973,7 @@
   "This release only ships a zip — opening the releases page to update manually",
   "This report is not available",
   "This rung has no shop row on the server, so it cannot be worn.",
+  "This server does not record ban lengths yet - only Permanent is offered.",
   "Thorn Crown",
   "Those cards cannot be sent in a trade - choose them again",
   "Three orbiting spheres of raw energy. ANIMATED.",
@@ -6006,6 +6012,16 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you.": {
+   "surface": "GameStateWatcher",
+   "location": "TickBanSweep",
+   "kind": "ShowNotification"
+  },
+  "A banned player is in this room. You will leave when this game is over.": {
+   "surface": "GameStateWatcher",
+   "location": "TickBanSweep",
+   "kind": "ShowNotification"
+  },
   "A bold red mouse cursor.": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -7045,6 +7061,21 @@
    "surface": "NativeUI",
    "location": "StartAdminBanFlow",
    "kind": "Tr"
+  },
+  "Ban length recorded by the server: {0}": {
+   "surface": "BanRules",
+   "location": "RecordedLengthLine",
+   "kind": "TrF"
+  },
+  "Ban lengths could not be checked - only Permanent is offered.": {
+   "surface": "BanRules",
+   "location": "LengthOfferFor",
+   "kind": "Tr"
+  },
+  "Ban recorded by the server: {0}": {
+   "surface": "BanRules",
+   "location": "RecordedLengthLine",
+   "kind": "TrF"
   },
   "Ban {0}": {
    "surface": "NativeUI",
@@ -18641,6 +18672,11 @@
    "location": "OnWearClicked",
    "kind": "Tr"
   },
+  "This server does not record ban lengths yet - only Permanent is offered.": {
+   "surface": "BanRules",
+   "location": "LengthOfferFor",
+   "kind": "Tr"
+  },
   "Thorn Crown": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -20453,7 +20489,7 @@
   },
   "Your ban has ended.": {
    "surface": "BanRules, BanState, MailClient",
-   "location": "AppealRefusalText, ErrorDetail, Unlock",
+   "location": "Act, AppealRefusalText, ErrorDetail",
    "kind": "ShowNotification, Tr"
   },
   "Your block list is full - unblock someone first.": {
@@ -20522,8 +20558,8 @@
    "kind": "TrF"
   },
   "Your opponent is banned from the mod - leaving match.": {
-   "surface": "GameStateWatcher",
-   "location": "LeaveRoomForBan",
+   "surface": "ApiClient",
+   "location": "CheckOpponentRanked",
    "kind": "ShowNotification"
   },
   "Your opponent never joined. Returning to menu - you stay ready, and the server forfeits the match to you if they don't show.": {
