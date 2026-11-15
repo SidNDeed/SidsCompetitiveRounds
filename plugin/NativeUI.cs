@@ -23370,7 +23370,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// and the step offers BanRules.LengthOfferFor's choices: the timed
         /// lengths only when that answer carries ban_seconds_left, otherwise
         /// Permanent alone and one line that says why. `onPicked` gets
-        /// minutes, 0 for permanent. A cancel at any step calls nothing.</summary>
+        /// minutes, 0 for permanent; a cancel at any step never calls it.</summary>
         private static void PickBanLength(string who, string targetSteamId, Action<int> onPicked)
         {
             ApiClient.ModCheckAsk(targetSteamId, answer =>

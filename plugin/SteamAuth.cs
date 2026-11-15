@@ -175,9 +175,9 @@ namespace CompetitiveRounds
                 Plugin.Log.LogInfo($"[STEAM-AUTH] web ticket minted ({cb.m_cubTicket} bytes) — exchanging for session");
                 // A locked client exchanges a mint ticket for a ban session;
                 // every other ticket (a sign-in ticket of the fallback, or one
-                // requested before the lock) goes to the ordinary sign-in. The
-                // ticket that sign-in already refused was cancelled at its end,
-                // so this is always a second, fresh one.
+                // requested before the lock) goes to the ordinary sign-in. A
+                // ticket the sign-in refused was cancelled when its exchange
+                // ended, so the ticket sent here is never that one.
                 if (BanState.Locked && _ticketPurpose == BanRules.TicketPurpose.Mint)
                     ApiClient.PostSteamBanned(hex, outcome => EndTicket(serial, outcome));
                 else

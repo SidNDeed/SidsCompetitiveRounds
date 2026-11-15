@@ -35,9 +35,9 @@ namespace CompetitiveRounds
         internal const double MintSpacingSeconds = 60.0;
         /// <summary>While on the fallback (the mint answered 404, 503 or
         /// 410), the least spacing of two tickets of any kind. The ordinary
-        /// sign-in and the mint take turns (Lock.WantsTicket), so each is
-        /// tried every 600 s and a sign-in ticket is never requested twice
-        /// within 300 s.</summary>
+        /// sign-in and the mint take turns (Lock.WantsTicket), so while the
+        /// fallback lasts each is tried every 600 s, and the lock never names
+        /// two sign-in tickets within 300 s.</summary>
         internal const double FallbackTicketSeconds = 300.0;
         /// <summary>How long the room sweep keeps a "not banned" answer, and
         /// the least spacing of its own asks for one id (A7).</summary>
@@ -506,8 +506,8 @@ namespace CompetitiveRounds
             ///   Fallback: at most one ticket per FallbackTicketSeconds, the
             ///   ordinary sign-in and the mint taking turns, the sign-in first
             ///   after the mint that found the ban routes missing.
-            /// A sign-in ticket is never requested within FallbackTicketSeconds
-            /// of the last one.</summary>
+            /// The lock never names a sign-in ticket within FallbackTicketSeconds
+            /// of the last one it named.</summary>
             internal TicketPurpose WantsTicket(double now)
             {
                 if (!Locked || now - _exchangeSince < InFlightBoundSeconds) return TicketPurpose.None;
@@ -634,8 +634,8 @@ namespace CompetitiveRounds
         // ── the room sweep (BAN-R8 as BAN-R15 narrows it) ───────────────────
 
         /// <summary>The oldest a "banned" answer may be and still cause a
-        /// leave, counted from when it was asked (A3). 30 s: a request gives
-        /// up after 20 s (GetRequest's timeout) and the sweep looks every 2 s,
+        /// leave, counted from when it was asked (A3). 30 s: a request's send
+        /// times out after 20 s (GetRequest) and the sweep looks every 2 s,
         /// so an answer asked at a free moment can still be acted on when it
         /// lands; and once the server stops saying banned (a lift, or a timed
         /// ban's end), the last "banned" answer stops counting within 30 s.</summary>
@@ -688,13 +688,13 @@ namespace CompetitiveRounds
             }
         }
 
-        /// <summary>The client's one book of /mod/check requests (A5): one
-        /// request in flight per id, shared by every asker (the room sweep,
-        /// the opponent check, the admin length step). A second asker joins
-        /// the request in flight; the answer is stored once and handed to
-        /// every waiter. Per id it keeps the last answer that parsed, when the
-        /// last request failed, and when the room sweep last asked. Nothing
-        /// in it is keyed by a room.</summary>
+        /// <summary>The client's one book of /mod/check requests (A5), shared
+        /// by every asker (the room sweep, the opponent check, the admin
+        /// length step): an asker joins the id's request in flight (one sent
+        /// less than ModCheckInFlightSeconds ago), else sends one; the answer
+        /// is stored once and handed to every waiter. Per id it keeps the last
+        /// answer that parsed, when the last request failed, and when the room
+        /// sweep last asked. Nothing in it is keyed by a room.</summary>
         internal sealed class ModCheckBook
         {
             private sealed class Entry
@@ -771,8 +771,8 @@ namespace CompetitiveRounds
             }
 
             /// <summary>A "banned" answer held, inside its own
-            /// ban_seconds_left. It never causes a leave; it makes the id due
-            /// a new request at once (A3).</summary>
+            /// ban_seconds_left. It never causes a leave; it makes the id due a
+            /// new request, at most once per FreshSeconds (A3, PlanSweep).</summary>
             internal bool RemembersBanned(string id, double now)
             {
                 Entry e;
@@ -803,8 +803,8 @@ namespace CompetitiveRounds
         /// the live server (BAN-R15): no rating, gold, XP, win, loss,
         /// disconnect count or departure, from this client's exit calls or
         /// from another client's report about the exit. The rows and the
-        /// server lines behind each are tools/ban_sweep/FREE-NOW.md. Every
-        /// input is the client's own state.
+        /// server lines behind each are tools/ban_sweep/FREE-NOW.md. The
+        /// inputs are the client's own state (for `ffa` see BanFfaRoom).
         ///   spectator: Free.
         ///   an FFA room, a tournament match: Never (no state shown free).
         ///   a game running: Wait.

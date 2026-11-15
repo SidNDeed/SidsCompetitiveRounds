@@ -9410,7 +9410,7 @@ namespace CompetitiveRounds
         // ── The ban sweep (BAN-R8 as BAN-R15 narrows it) ─────────────────────
         // Each actor in the room that publishes an id (RoomActors.SteamIdOf) is
         // asked through the shared GET /mod/check/{id} (ApiClient.ModCheckAsk:
-        // one request per id at a time, for every asker). A leave happens only
+        // the askers of an id share one request). A leave happens only
         // on an answer of the current stay that says banned, asked at most
         // BanRules.FreshSeconds ago, for an actor still in the room, and only
         // at a moment BanRules.FreeNow calls free (tools/ban_sweep/FREE-NOW.md).

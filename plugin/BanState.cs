@@ -128,7 +128,9 @@ namespace CompetitiveRounds
         }
 
         /// <summary>SteamAuth.EndTicket: the held ticket's exchange ended,
-        /// whichever way (every ticket ends there exactly once).</summary>
+        /// whichever way (at most once per ticket; a ticket the latch abandons
+        /// does not end there, and the lock frees its slot after
+        /// BanRules.Lock.InFlightBoundSeconds).</summary>
         internal static void NoteExchangeEnded() { _lock.ExchangeEnded(); }
 
         /// <summary>The answer of POST /auth/steam/banned.</summary>

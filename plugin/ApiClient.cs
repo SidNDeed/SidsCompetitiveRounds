@@ -9563,14 +9563,14 @@ namespace CompetitiveRounds
         // ── The one /mod/check request per id (the ban lane, A5) ──────────
         /// <summary>The client's book of /mod/check requests
         /// (BanRules.ModCheckBook). The room sweep, the opponent check and the
-        /// admin length step all ask through ModCheckAsk, so an id has one
-        /// request in flight and its answer is stored once.</summary>
+        /// admin length step all ask through ModCheckAsk, so the askers of an
+        /// id share one request and its answer is stored once.</summary>
         internal static readonly BanRules.ModCheckBook ModCheckRequests = new BanRules.ModCheckBook();
 
         /// <summary>GET /api/v1/mod/check/{id} through the book: joins the
         /// request in flight for the id, or sends one. `callback` gets the
-        /// landed answer, never null; an id that is not a Steam id is answered
-        /// at once as a failed request.</summary>
+        /// next answer the book takes for the id, when one lands (never null);
+        /// an id that is not a Steam id is answered at once as failed.</summary>
         internal static void ModCheckAsk(string steamId, Action<BanRules.ModCheckAnswer> callback)
         {
             double asked = Time.realtimeSinceStartup;
