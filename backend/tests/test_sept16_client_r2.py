@@ -6491,6 +6491,10 @@ def test_r5_the_status_channel_reports_before_every_callback():
                 out.append(("report", i))
             elif "callback(" in ln and "Action<bool" not in ln:
                 out.append(("call", i))
+            elif re.search(r"[(,]\s*callback\s*\)", ln):
+                # the raw callback handed to a callee that invokes it: a call
+                # with no report of this method's own in front of it
+                out.append(("call", i))
         return out
 
     def claim(s):
@@ -6501,9 +6505,12 @@ def test_r5_the_status_channel_reports_before_every_callback():
             return False
         ev = events(b)
         calls = [e for e in ev if e[0] == "call"]
-        if len(calls) < 5:
-            return False                      # the five exits must all be there
-            # (verified reads added the fifth: the read-gate hold's refusal)
+        if len(calls) != 6:
+            return False                      # the six exits, and no other
+            # (verified reads added the fifth: the read-gate hold's refusal;
+            # the ban lock the sixth: BuildRequest's refusal at each attempt).
+            # The count is exact so that an exit which vanishes is seen; a new
+            # exit is added to it by name.
         for idx, (kind, _line) in enumerate(ev):
             if kind != "call":
                 continue
@@ -6556,6 +6563,21 @@ def test_r5_the_status_channel_reports_before_every_callback():
                 "                    callback(false, rgFail); yield break;",
                 "R5 the read-gate refusal drops its report"),
         "R5 the read-gate refusal reports before its callback")
+
+    # MUTATION 4: the build refusal (the ban lock, checked at each attempt)
+    # leaves the method whole, report and callback alike, so only the exact
+    # count sees that an exit is gone
+    _assert_discriminating(
+        claim, api,
+        _mutate(api,
+                "                if (built == null)\n"
+                "                {\n"
+                "                    if (onResponseCode != null) onResponseCode(0);\n"
+                "                    callback(false, refusalNow); yield break;\n"
+                "                }\n",
+                "",
+                "R5 the build refusal's exit is removed"),
+        "R5 the exact count sees a removed exit")
 
     # NEGATIVE CONTROL: rewording the sink's own comment changes no ordering
     assert claim(_mutate(api, "Both pre-wire refusals report 0 before the callback",
