@@ -6492,8 +6492,8 @@ def test_r5_the_status_channel_reports_before_every_callback():
             elif "callback(" in ln and "Action<bool" not in ln:
                 out.append(("call", i))
             elif re.search(r"[(,]\s*callback\s*\)", ln):
-                # the raw callback handed to a callee that invokes it: a call
-                # with no report of this method's own in front of it
+                # the raw callback handed to a callee, which invokes it:
+                # counted as a call, so it too must follow a report
                 out.append(("call", i))
         return out
 
@@ -6509,8 +6509,7 @@ def test_r5_the_status_channel_reports_before_every_callback():
             return False                      # the six exits, and no other
             # (verified reads added the fifth: the read-gate hold's refusal;
             # the ban lock the sixth: BuildRequest's refusal at each attempt).
-            # The count is exact so that an exit which vanishes is seen; a new
-            # exit is added to it by name.
+            # Exact: a GetRequest with five exits or seven fails here.
         for idx, (kind, _line) in enumerate(ev):
             if kind != "call":
                 continue
@@ -6564,9 +6563,9 @@ def test_r5_the_status_channel_reports_before_every_callback():
                 "R5 the read-gate refusal drops its report"),
         "R5 the read-gate refusal reports before its callback")
 
-    # MUTATION 4: the build refusal (the ban lock, checked at each attempt)
-    # leaves the method whole, report and callback alike, so only the exact
-    # count sees that an exit is gone
+    # MUTATION 4: the build refusal's exit (the ban lock, checked at each
+    # attempt) is removed, report and callback alike; every call left still
+    # follows a report, so only the exact count fails it
     _assert_discriminating(
         claim, api,
         _mutate(api,
