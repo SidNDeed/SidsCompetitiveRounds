@@ -23316,8 +23316,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string target = (raw ?? "").Trim();
                 if (string.IsNullOrEmpty(target)) return;
                 // The ban lane (B4): the length step, between the target and
-                // the reason (BAN-R14's choices).
-                PickBanLength(target, minutes =>
+                // the reason (BAN-R14's choices, offered as BAN-R16 allows).
+                PickBanLength(target, target, minutes =>
                 {
                     CompetitiveUI.OpenArtistInput(I18n.TrF("Ban {0}", target), I18n.Tr("Reason (optional)"), "", why =>
                     {
@@ -23349,8 +23349,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 {
                     Plugin.Log.LogInfo($"[ADMIN] ban {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
                     // Mirrors the old prompt's refresh set: a new ban can also
-                    // resolve a flag, so both lists are re-pulled.
-                    if (ok) { ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid); }
+                    // resolve a flag, so both lists are re-pulled. BAN-R16: the
+                    // admin is shown the length the SERVER recorded, read from
+                    // its answer, never the one that was asked.
+                    if (ok)
+                    {
+                        CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, false), new Color(0.4f, 1f, 0.5f), 8f);
+                        ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid);
+                    }
                     // Aug 7 item 7: surface failures — the server's new
                     // ban-velocity 429 (5 bans / 5 min) was invisible while
                     // this branch only logged ("the button does nothing").
@@ -23358,35 +23364,45 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 }, minutes));
         }
 
-        /// <summary>The ban lane (B4, B7): the length step, shared by a new
-        /// ban and the Length button. `onPicked` gets minutes, 0 for
-        /// permanent. A cancel at any step calls nothing.</summary>
-        private static void PickBanLength(string who, Action<int> onPicked)
+        /// <summary>The ban lane (B4, B7; BAN-R16): the length step, shared
+        /// by a new ban and the Length button. The target's /mod/check is
+        /// asked first, through the shared request (ApiClient.ModCheckAsk),
+        /// and the step offers BanRules.LengthOfferFor's choices: the timed
+        /// lengths only when that answer carries ban_seconds_left, otherwise
+        /// Permanent alone and one line that says why. `onPicked` gets
+        /// minutes, 0 for permanent. A cancel at any step calls nothing.</summary>
+        private static void PickBanLength(string who, string targetSteamId, Action<int> onPicked)
         {
-            CompetitiveUI.OpenArtistPicker(I18n.TrF("How long for {0}?", who),
-                BanRules.LengthLabels, BanRules.LengthIds,
-                id =>
-                {
-                    if (string.IsNullOrEmpty(id)) return;   // cancelled
-                    if (id == BanRules.CustomLengthId)
+            ApiClient.ModCheckAsk(targetSteamId, answer =>
+            {
+                var offer = BanRules.LengthOfferFor(answer);
+                if (offer.Note != null)
+                    CompetitiveUI.ShowNotification(offer.Note, new Color(1f, 0.8f, 0.4f), 8f);
+                CompetitiveUI.OpenArtistPicker(I18n.TrF("How long for {0}?", who),
+                    offer.Labels, offer.Ids,
+                    id =>
                     {
-                        CompetitiveUI.OpenArtistInput(I18n.TrF("How long for {0}?", who), I18n.Tr("Number of days (1-3650)"), "", raw =>
+                        if (string.IsNullOrEmpty(id)) return;   // cancelled
+                        if (id == BanRules.CustomLengthId)
                         {
-                            int m;
-                            if (!BanRules.CustomDaysToMinutes(raw, out m))
+                            CompetitiveUI.OpenArtistInput(I18n.TrF("How long for {0}?", who), I18n.Tr("Number of days (1-3650)"), "", raw =>
                             {
-                                CompetitiveUI.ShowNotification("Type a whole number of days from 1 to 3650.", new Color(1f, 0.6f, 0.4f), 5f);
-                                return;
-                            }
-                            onPicked(m);
-                        });
-                        return;
-                    }
-                    int minutes = BanRules.LengthIdMinutes(id);
-                    if (minutes < 0) return;
-                    onPicked(minutes);
-                },
-                actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "", showIds: false);
+                                int m;
+                                if (!BanRules.CustomDaysToMinutes(raw, out m))
+                                {
+                                    CompetitiveUI.ShowNotification("Type a whole number of days from 1 to 3650.", new Color(1f, 0.6f, 0.4f), 5f);
+                                    return;
+                                }
+                                onPicked(m);
+                            });
+                            return;
+                        }
+                        int minutes = BanRules.LengthIdMinutes(id);
+                        if (minutes < 0) return;
+                        onPicked(minutes);
+                    },
+                    actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "", showIds: false);
+            });
         }
 
         /// <summary>The Length button: a new end time for an active ban,
@@ -23398,7 +23414,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string who = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? e.steam_id : e.display_name, 28);
             string target = e.steam_id;
             string reason = string.IsNullOrEmpty(e.reason) ? "violation" : e.reason;
-            PickBanLength(who, minutes =>
+            PickBanLength(who, target, minutes =>
             {
                 string now = BannedRowTimeLeft(e);
                 CompetitiveUI.OpenConfirm(
@@ -23408,7 +23424,11 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     () => ApiClient.AdminBan(sid, target, reason, (ok, resp) =>
                     {
                         Plugin.Log.LogInfo($"[ADMIN] ban length {(ok ? "OK" : "FAIL")}");
-                        if (ok) ApiClient.FetchBannedUsers(sid);
+                        if (ok)
+                        {
+                            CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);
+                            ApiClient.FetchBannedUsers(sid);
+                        }
                         else ShowModerationRefusal(I18n.Tr("Length"), resp);
                     }, minutes, lengthChange: true));
             });

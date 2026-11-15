@@ -167,7 +167,6 @@ FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	RemoveFromRoom	RecordL
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	StartCurrent	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	StartNew	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Seat	Dictionary	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
-GameStateWatcher.cs	GameStateWatcher	ActorStillInRoom	PlayerListOthers	R	the ban sweep's presence re-check (ban lane C4): whether the actor a ban answer names still publishes that id in the room, over every remote actor whatever the kept view admits; a true answer only makes this seat leave the room, and it feeds no count, damage, pick or result	
 GameStateWatcher.cs	GameStateWatcher	BothPlayersSupportSharedGameToken	ActiveFighters	N	two-fighter shared-token consensus (1v1 rooms)	
 GameStateWatcher.cs	GameStateWatcher	BuildTeamReportPayload	ActiveFighters	N	2v2 report payload (team rooms)	
 GameStateWatcher.cs	GameStateWatcher	BuildTeamReportPayload	players	N	2v2 report payload (team rooms)	
@@ -200,7 +199,7 @@ GameStateWatcher.cs	GameStateWatcher	RecordFfaSession	ActiveFighters	N	local ses
 GameStateWatcher.cs	GameStateWatcher	RecordFfaSession	Leavers	N	the local session tally, display only (GameStateWatcher.cs:6615-6621)	
 GameStateWatcher.cs	GameStateWatcher	RecordFfaSession	players	N	local session history for the post-session screen	
 GameStateWatcher.cs	GameStateWatcher	RegisteredFighterBodies	players	N	used only when not an FFA room (GameStateWatcher.cs:3791)	
-GameStateWatcher.cs	GameStateWatcher	TickBanSweep	PlayerListOthers	R	the ban sweep (ban lane C4): every remote actor that publishes an id is checked on the sweep's per-room schedule, whatever the kept view admits, in every room kind; a banned answer makes this seat leave the room and send no disconnect report for it, and it feeds no count, damage, pick or result	
+GameStateWatcher.cs	GameStateWatcher	TickBanSweep	PlayerListOthers	R	the ban sweep (BAN-R15): every remote actor that publishes an id is asked on the sweep's schedule (one shared /mod/check request per id), whatever the kept view admits, in every room kind; a fresh banned answer of the stay makes this seat leave the room at a moment tools/ban_sweep/FREE-NOW.md calls free, and it feeds no count, damage, pick or result	
 GameStateWatcher.cs	GameStateWatcher	TickSpectateAttest	ActiveFighters	R	attestation roster (the third freeze); a gated room passes the lock roster (K47)	
 GameStateWatcher.cs	GameStateWatcher	TickSpectateAttest	IsMasterClient	N	code-room master attestation (codeRoom guard, GameStateWatcher.cs:1478)	
 GameStateWatcher.cs	GameStateWatcher	TickSpectateAttest	IsMasterClient#2	N	the master's spectate-validation cadence (GameStateWatcher.cs:1502-1518); its callees SpectateValidateActors and MasterSweepUnvalidated read the fence in their own spans (row 48; V9 per-occurrence override, N5)	

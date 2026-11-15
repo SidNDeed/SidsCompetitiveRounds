@@ -128,9 +128,11 @@
       BanRules.cs       the ban lane (ask 2026-11-13): the time-left formatter
                         and the countdown that never reads the PC clock, the
                         three ban answers read with each new key absent, null
-                        and present, the lock's allow-list, the room sweep's
-                        cache and the admin length step. Its cases live in the
-                        harness-only BanRulesSelfTest.cs.
+                        and present, the lock's allow-list, the lock's ticket
+                        and poll schedule, the shared /mod/check book, the room
+                        sweep's stay, free moment and plan, and the admin
+                        length step. Its cases live in the harness-only
+                        BanRulesSelfTest.cs.
 
       ServerTextRules.cs    server text on the shop, ladder, artist and Recent
                         Series surfaces (v1.41.0 late i18n): a refusal is read

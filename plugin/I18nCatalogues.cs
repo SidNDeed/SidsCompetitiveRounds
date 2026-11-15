@@ -4115,6 +4115,12 @@ namespace CompetitiveRounds
             ["Your ban has ended."] = "Tu baneo ha terminado.",
             ["Your messages to the admins"] = "Tus mensajes a los admins",
             ["{0}d {1}h {2}m"] = "{0} d {1} h {2} min",
+            ["A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you."] = "Hay un jugador baneado en esta sala. Salir de ella puede contar en tu contra aquí, así que el mod no saldrá por ti.",
+            ["A banned player is in this room. You will leave when this game is over."] = "Hay un jugador baneado en esta sala. Saldrás cuando termine esta partida.",
+            ["Ban length recorded by the server: {0}"] = "Duración del baneo registrada por el servidor: {0}",
+            ["Ban lengths could not be checked - only Permanent is offered."] = "No se pudo comprobar la duración de los baneos - solo se ofrece Permanente.",
+            ["Ban recorded by the server: {0}"] = "Baneo registrado por el servidor: {0}",
+            ["This server does not record ban lengths yet - only Permanent is offered."] = "Este servidor aún no registra la duración de los baneos - solo se ofrece Permanente.",
         };
 
         private static readonly Dictionary<string, string> RU = new Dictionary<string, string>
@@ -8192,6 +8198,12 @@ namespace CompetitiveRounds
             ["Your ban has ended."] = "Ваш бан закончился.",
             ["Your messages to the admins"] = "Ваши сообщения админам",
             ["{0}d {1}h {2}m"] = "{0} д {1} ч {2} мин",
+            ["A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you."] = "В этой комнате забаненный игрок. Выход отсюда может засчитаться против вас, поэтому мод не выйдет за вас.",
+            ["A banned player is in this room. You will leave when this game is over."] = "В этой комнате забаненный игрок. Вы выйдете, когда эта игра закончится.",
+            ["Ban length recorded by the server: {0}"] = "Длительность бана, записанная сервером: {0}",
+            ["Ban lengths could not be checked - only Permanent is offered."] = "Не удалось проверить длительность бана - доступно только «Навсегда».",
+            ["Ban recorded by the server: {0}"] = "Бан записан сервером: {0}",
+            ["This server does not record ban lengths yet - only Permanent is offered."] = "Этот сервер пока не записывает длительность бана - доступно только «Навсегда».",
         };
 
         private static readonly Dictionary<string, string> UK = new Dictionary<string, string>
@@ -12196,6 +12208,12 @@ namespace CompetitiveRounds
             ["Your ban has ended."] = "Ваш бан закінчився.",
             ["Your messages to the admins"] = "Ваші повідомлення адмінам",
             ["{0}d {1}h {2}m"] = "{0} д {1} год {2} хв",
+            ["A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you."] = "У цій кімнаті забанений гравець. Вихід звідси може зарахуватися проти вас, тому мод не вийде за вас.",
+            ["A banned player is in this room. You will leave when this game is over."] = "У цій кімнаті забанений гравець. Ви вийдете, коли ця гра закінчиться.",
+            ["Ban length recorded by the server: {0}"] = "Тривалість бану, записана сервером: {0}",
+            ["Ban lengths could not be checked - only Permanent is offered."] = "Не вдалося перевірити тривалість бану - доступно лише «Назавжди».",
+            ["Ban recorded by the server: {0}"] = "Бан записано сервером: {0}",
+            ["This server does not record ban lengths yet - only Permanent is offered."] = "Цей сервер поки не записує тривалість бану - доступно лише «Назавжди».",
         };
 
         private static readonly Dictionary<string, string> SV = new Dictionary<string, string>
@@ -16200,6 +16218,12 @@ namespace CompetitiveRounds
             ["Your ban has ended."] = "Din avstängning har upphört.",
             ["Your messages to the admins"] = "Dina meddelanden till admins",
             ["{0}d {1}h {2}m"] = "{0} d {1} h {2} min",
+            ["A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you."] = "En avstängd spelare är i det här rummet. Att lämna det kan räknas emot dig här, så modden lämnar det inte åt dig.",
+            ["A banned player is in this room. You will leave when this game is over."] = "En avstängd spelare är i det här rummet. Du lämnar när den här matchen är slut.",
+            ["Ban length recorded by the server: {0}"] = "Avstängningslängd registrerad av servern: {0}",
+            ["Ban lengths could not be checked - only Permanent is offered."] = "Avstängningslängder kunde inte kontrolleras - bara Permanent erbjuds.",
+            ["Ban recorded by the server: {0}"] = "Avstängning registrerad av servern: {0}",
+            ["This server does not record ban lengths yet - only Permanent is offered."] = "Den här servern registrerar inte avstängningslängder än - bara Permanent erbjuds.",
         };
     }
 }

@@ -1,26 +1,45 @@
-"""The ban lock's construction census (ask 2026-11-13, B6, client half).
+"""The ban lock's construction census (ask 2026-11-13: B6; the fold fix's B3
+and D2; client half).
 
-While an account is banned the client sends nothing but a named list of
-requests. The lock lives in ONE local check that every request path already
-runs (ApiClient.LocalRefusal: consent first, then BanState.Refusal), in the
-chat connect, and in the menu's one entry. This test holds the whole plugin to
-that: it DERIVES every construction of a network request from the source
-(UnityWebRequest and its Texture/Multimedia/AssetBundle factories,
-`new UnityWebRequest(`, ClientWebSocket, WebClient, WebRequest.Create,
-HttpClient, raw sockets), finds the method each one is built in, and
-classifies it:
+While an account is banned the client sends nothing but BanRules.AllowList.
+The shared send paths decide that in ONE place, ApiClient.BuildRequest: it
+runs LocalRefusal (consent first, then BanState.Refusal) at the moment it
+builds a request, and on a refusal it builds nothing. The chat socket has its
+own check before each socket (ChatClient.RunLoop), and the menu its own at its
+entry.
 
-  gated   - the method runs the ban check before the construction
-            (`LocalRefusal(`, or `if (BanState.Locked)` for the chat socket);
-  allowed - the method is on ALLOWED below, each entry with its reason.
+This test derives from the source every construction of a network request in
+the plugin and the method it stands in (comments, string literals and
+inactive `#if` branches are blanked first, and the census is taken for both
+builds), and holds each one to:
 
-The hand lists GATED and ALLOWED must EQUAL what is derived (lesson 1035: a
-hand list that is only checked one way drifts silently). A construction added
-anywhere without the check and without an ALLOWED entry fails the census; the
-controls at the bottom plant one and remove a gate to prove the census can
-fail. Comments, string literals and inactive `#if` branches are blanked first
-(_cs_structure.mask_code), so a construction in prose is not counted and the
-census is taken for both builds (Release, and THUNDERSTORE).
+  gated   - the whole body of its method is BUILD_SHAPE (the refusal decides,
+            and a refusal returns before anything is built), or the statement
+            just before it is CHAT_GATE (the check ends the loop);
+  allowed - its method is on ALLOWED below, with the reason.
+
+GATED and ALLOWED must EQUAL what is derived (lesson 1035). A construction
+counts in each of these forms: a factory call, a factory method group
+(`UnityWebRequest.Get` with or without the call), `new` of a request type under
+any qualifier, `WebRequest.Create`, the socket and client types. And the census
+refuses what a construction could hide behind:
+
+  - any other mention of a request type in code that is not a declaration, a
+    generic argument, a cast, an `is`/`as` test or one of UnityWebRequest's
+    statics that build nothing (EscapeURL, Result, ...): an alias directive
+    (`using X = ...UnityWebRequest;`, `using static ...`), `typeof(...)` (the
+    reflective form), a base class;
+  - a target-typed `new(...)`: the census cannot read its type;
+  - a request type named inside a string or an interpolation (the other
+    reflective form, or a construction in an interpolation hole);
+  - a helper that sends through BuildRequest without calling it at every
+    attempt: the call must stand in the same loop as the send, with no wait
+    between the two, after the read gate's hold where the helper has one, and
+    its result must be checked for null at once (BUILD_CALLERS).
+
+The one check, its ban half, the chat connect and the menu entry are each held
+to the shape in which their refusal takes effect. What no source reading can
+see: a type name assembled from pieces at run time.
 """
 
 from __future__ import annotations
@@ -30,34 +49,62 @@ from pathlib import Path
 
 import pytest
 
-from _cs_structure import code_of, mask_code
+from _cs_structure import code_of, mask_code, strip_comments_only
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
 
+# Any qualifier in front of a type name: `System.Net.`, `global::UnityEngine.`.
+_QUAL = r"(?:global\s*::\s*)?(?:[A-Za-z_]\w*\s*\.\s*)*"
+
+_FACTORY = (r"\bUnityWebRequest(?:Texture|Multimedia|AssetBundle)?\s*\.\s*"
+            r"(?:Get|Post|Put|Delete|Head|PostWwwForm|GetTexture|GetAudioClip|GetMovieTexture|GetAssetBundle)\b")
+
 CONSTRUCTION = re.compile(
-    r"(?:\bUnityWebRequest(?:Texture|Multimedia|AssetBundle)?\s*\.\s*"
-    r"(?:Get|Post|Put|Delete|Head|GetTexture|GetAudioClip|GetAssetBundle)\w*\s*\("
-    r"|\bnew\s+(?:UnityEngine\.Networking\.)?UnityWebRequest\s*\("
-    r"|\bnew\s+(?:System\.Net\.WebSockets\.)?ClientWebSocket\s*\("
-    r"|\bnew\s+(?:System\.Net\.)?WebClient\s*\("
-    r"|\b(?:System\.Net\.)?(?:Http)?WebRequest\s*\.\s*Create(?:Http)?\s*\("
-    r"|\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\("
-    r"|\bnew\s+(?:System\.Net\.Sockets\.)?(?:Socket|TcpClient|UdpClient)\s*\()"
+    _FACTORY
+    + r"|\bnew\s+" + _QUAL
+    + r"(?:UnityWebRequest|ClientWebSocket|WebClient|HttpClient|Socket|TcpClient|UdpClient|WWW)\s*\("
+    + r"|\b(?:Http|Ftp|File)?WebRequest\s*\.\s*Create(?:Http|Default)?\b"
+    + r"|\bWWW\s*\.\s*LoadFromCacheOrDownload\b"
+    + r"|\bSteamHTTP\s*\.\s*CreateHTTPRequest\b"
 )
 
-GATE = re.compile(r"\bLocalRefusal\s*\(|\bif\s*\(\s*BanState\.Locked\s*\)")
+TYPE_TOKEN = re.compile(
+    r"\b(?:UnityWebRequest(?:Texture|Multimedia|AssetBundle)?|ClientWebSocket|WebClient|HttpClient"
+    r"|(?:Http|Ftp|File)?WebRequest|Socket|TcpClient|UdpClient|WWW|SteamHTTP)\b")
 
-# Every method that builds a request after the ban check.
+# UnityWebRequest's statics that build nothing.
+STATIC_OK = re.compile(
+    r"\s*\.\s*(?:Result|kHttpVerb\w+|EscapeURL|UnEscapeURL|ClearCookieCache"
+    r"|SerializeSimpleForm|SerializeFormSections|GenerateBoundary)\b")
+
+
+def _norm(text: str) -> str:
+    """Whitespace collapsed, and dropped next to punctuation."""
+    text = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r" ?([^\w ]) ?", r"\1", text)
+
+
+# The one function the shared send paths build through (B3): the refusal
+# decides, a refusal returns before anything is built, and the request is
+# built for the url the refusal read.
+BUILD_SHAPE = re.compile(
+    r"\{(\w+)=LocalRefusal\((\w+)\);if\(\1!=null\)return null;"
+    r"return (\w+)==null\?UnityWebRequest\.Get\(\2\):new UnityWebRequest\(\2,\3\);\}")
+
+# The chat socket's check, as the statement just before the `try` that builds
+# the socket: it ends the loop.
+CHAT_GATE = re.compile(r"if\(BanState\.Locked\)\{[^{}]*;(?:break|return);\}try\{\w+=$")
+
+# Every method that builds a request, gated as above.
 GATED = {
-    ("ApiClient.cs", "SeatEvidencePostRaw"),
-    ("ApiClient.cs", "GetMotionAtlas"),
-    ("ApiClient.cs", "GetBytes"),
-    ("ApiClient.cs", "PostBytes"),
-    ("ApiClient.cs", "GetRequest"),
-    ("ApiClient.cs", "PostRequestRaw"),
-    ("ApiClient.cs", "SendRequest"),
-    ("ApiClient.cs", "PostRequestWithRetryAnswered"),
+    ("ApiClient.cs", "BuildRequest"),
     ("ChatClient.cs", "RunLoop"),
+}
+
+# The helpers that send through BuildRequest (B3).
+BUILD_CALLERS = {
+    "SeatEvidencePostRaw", "GetMotionAtlas", "GetBytes", "PostBytes",
+    "GetRequest", "PostRequestRaw", "SendRequest", "PostRequestWithRetryAnswered",
 }
 
 # Every method that builds a request WITHOUT the ban check, and why it may.
@@ -92,6 +139,10 @@ ALLOWED = {
         "UDP to Photon's region servers: the region ping, never this server",
 }
 
+# A string that names a request type for a reason other than building one:
+# (file, the literal's text) -> why. None today.
+LITERAL_OK: dict = {}
+
 METHOD_HEADER = re.compile(
     r"^(?:\[[^\]]*\]\s*)*"
     r"(?:(?:public|private|internal|protected|static|async|override|virtual|sealed|extern|unsafe|partial)\s+)*"
@@ -100,10 +151,11 @@ METHOD_HEADER = re.compile(
 )
 NOT_A_NAME = {"if", "for", "foreach", "while", "switch", "using", "lock", "catch", "fixed",
               "return", "typeof", "nameof", "sizeof", "default", "checked", "unchecked", "when"}
+LOOP_WORDS = {"for", "foreach", "while", "do"}
 
 
-def _methods(masked: str):
-    """(open, close, name) for every brace block whose header is a method."""
+def _pairs(masked: str):
+    """Every brace pair (open, close) in `masked`."""
     out = []
     stack = []
     for i, ch in enumerate(masked):
@@ -112,67 +164,115 @@ def _methods(masked: str):
         elif ch == "}":
             if not stack:
                 raise AssertionError("unbalanced braces at offset {}".format(i))
-            o = stack.pop()
-            start = max(masked.rfind(";", 0, o), masked.rfind("{", 0, o), masked.rfind("}", 0, o)) + 1
-            header = masked[start:o].strip()
-            if not header or "=>" in header or re.search(r"\bnew\b", header.split("(")[0]):
-                continue
-            # A field initialiser or an assignment has '=' outside the parens.
-            depth = 0
-            assigns = False
-            for c in header:
-                if c == "(":
-                    depth += 1
-                elif c == ")":
-                    depth -= 1
-                elif c == "=" and depth == 0:
-                    assigns = True
-                    break
-            if assigns:
-                continue
-            m = METHOD_HEADER.match(header)
-            if m and m.group("name") not in NOT_A_NAME:
-                out.append((o, i, m.group("name")))
+            out.append((stack.pop(), i))
     if stack:
         raise AssertionError("unbalanced braces: {} unclosed".format(len(stack)))
     return out
 
 
-_MASKED = {}
+def _methods(masked: str, pairs):
+    """(open, close, name) for every brace block whose header is a method."""
+    out = []
+    for o, i in pairs:
+        start = max(masked.rfind(";", 0, o), masked.rfind("{", 0, o), masked.rfind("}", 0, o)) + 1
+        header = masked[start:o].strip()
+        if not header or "=>" in header or re.search(r"\bnew\b", header.split("(")[0]):
+            continue
+        # A field initialiser or an assignment has '=' outside the parens.
+        depth = 0
+        assigns = False
+        for c in header:
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            elif c == "=" and depth == 0:
+                assigns = True
+                break
+        if assigns:
+            continue
+        m = METHOD_HEADER.match(header)
+        if m and m.group("name") not in NOT_A_NAME:
+            out.append((o, i, m.group("name")))
+    return out
 
 
-def _masked(src: str, defined: frozenset):
-    """mask_code, once per (text, symbols): the controls change one file
-    and re-read the rest."""
+def _block_word(masked: str, open_brace: int):
+    """The keyword a brace block belongs to: `while`, `for`, `do`, `if`, ..."""
+    j = open_brace - 1
+    while j >= 0 and masked[j].isspace():
+        j -= 1
+    if j >= 1 and masked[j - 1:j + 1] == "do" and (j < 2 or not (masked[j - 2].isalnum() or masked[j - 2] == "_")):
+        return "do"
+    if j < 0 or masked[j] != ")":
+        return None
+    depth = 0
+    while j >= 0:
+        if masked[j] == ")":
+            depth += 1
+        elif masked[j] == "(":
+            depth -= 1
+            if depth == 0:
+                break
+        j -= 1
+    m = re.search(r"(\w+)\s*$", masked[max(0, j - 40):j])
+    return m.group(1) if m else None
+
+
+_CACHE = {}
+
+
+def _read(src: str, defined: frozenset):
+    """(masked, literal view, pairs, methods, loops), once per (text, symbols).
+    The literal view holds only what a string or an interpolation holds, at
+    its own offsets, and blanks everything else."""
     key = (hash(src), len(src), defined)
-    got = _MASKED.get(key)
+    got = _CACHE.get(key)
     if got is None or got[0] != src:
-        m = mask_code(src, defined)
-        got = (src, m, _methods(m))
-        _MASKED[key] = got
-    return got[1], got[2]
+        masked = mask_code(src, defined)
+        kept = strip_comments_only(src, defined)
+        lits = "".join(k if k != m else " " for k, m in zip(kept, masked))
+        pairs = _pairs(masked)
+        loops = [(o, c) for (o, c) in pairs if _block_word(masked, o) in LOOP_WORDS]
+        got = (src, (masked, lits, pairs, _methods(masked, pairs), loops))
+        _CACHE[key] = got
+    return got[1]
+
+
+def _innermost(spans, at):
+    inner = [(o, c) for (o, c) in spans if o < at < c]
+    return max(inner, key=lambda t: t[0]) if inner else None
+
+
+def _line(text: str, at: int) -> int:
+    return text.count("\n", 0, at) + 1
+
+
+def _gated(masked: str, o: int, c: int, at: int) -> bool:
+    if BUILD_SHAPE.fullmatch(_norm(masked[o:c + 1])):
+        return True
+    return CHAT_GATE.search(_norm(masked[o:at])) is not None
 
 
 def census(sources: dict, defined: frozenset = frozenset()):
-    """{(file, method): 'gated'|'ungated'} for every construction, plus the
-    count of constructions found. `sources` maps a file name to its text."""
+    """For every construction found: (file, method) -> 'gated' when `_gated`
+    holds for it (BUILD_SHAPE or CHAT_GATE; see the module's docstring), else
+    'ungated'; a method with two constructions is gated only when both are.
+    Also the count of constructions found."""
     found = {}
     count = 0
     for name, src in sorted(sources.items()):
-        masked, methods = _masked(src, defined)
+        masked, _, _, methods, _ = _read(src, defined)
         for m in CONSTRUCTION.finditer(masked):
             count += 1
             at = m.start()
             inner = [(o, c, n) for (o, c, n) in methods if o < at < c]
             if not inner:
-                raise AssertionError("{}: a construction outside any method at offset {}".format(name, at))
+                raise AssertionError("{}:{}: a construction outside any method".format(name, _line(masked, at)))
             o, c, meth = max(inner, key=lambda t: t[0])
-            gated = GATE.search(masked, o, at) is not None
             key = (name, meth)
-            # A method with two constructions is gated only when both are.
-            prev = found.get(key)
-            state = "gated" if gated else "ungated"
-            found[key] = "ungated" if prev == "ungated" else state
+            state = "gated" if _gated(masked, o, c, at) else "ungated"
+            found[key] = "ungated" if found.get(key) == "ungated" else state
     return found, count
 
 
@@ -194,22 +294,169 @@ def problems(found: dict, exact: bool = True):
     return out
 
 
+_DECL_AFTER = re.compile(
+    r"(?:\s*\?|\s*\[\s*(?:,\s*)*\])*\s+(?!(?:is|as|in|and|or|not|when|where|with)\b)[A-Za-z_]\w*")
+_GENERIC_AFTER = re.compile(r"(?:\s*\?|\s*\[\s*\])*\s*[,>]")
+_QUAL_TAIL = re.compile(r"(?:global\s*::\s*)?(?:[A-Za-z_]\w*\s*\.\s*)*$")
+
+
+def _mention_ok(text: str, m) -> bool:
+    """A mention of a request type that builds nothing and names nothing."""
+    tok = m.group(0)
+    after = text[m.end():m.end() + 160]
+    head = text[max(0, m.start() - 200):m.start()]
+    pre = head[:_QUAL_TAIL.search(head).start()].rstrip()
+    if tok == "UnityWebRequest" and STATIC_OK.match(after):
+        return True
+    if _DECL_AFTER.match(after):
+        return True                                  # a declaration
+    if pre.endswith(("<", ",")) and _GENERIC_AFTER.match(after):
+        return True                                  # a generic argument
+    if re.search(r"\b(?:is|as)$", pre):
+        return True                                  # a type test
+    if pre.endswith("(") and re.match(r"\s*\)", after):
+        k = pre[:-1].rstrip()
+        return not k or not (k[-1].isalnum() or k[-1] == "_")   # a cast, never typeof(...)
+    return False
+
+
+def _match_paren(text: str, open_paren: int) -> int:
+    depth = 0
+    for i in range(open_paren, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise AssertionError("unbalanced parentheses at offset {}".format(open_paren))
+
+
+def hiding_places(sources: dict, defined: frozenset = frozenset()):
+    """Every form a construction could hide behind (the module's docstring),
+    as 'file:line: what'; and how many mentions were read (a scan that read
+    nothing proves nothing)."""
+    out = []
+    read = 0
+    for name, src in sorted(sources.items()):
+        masked, lits, _, _, _ = _read(src, defined)
+        spans = [(m.start(), m.end()) for m in CONSTRUCTION.finditer(masked)]
+        for m in TYPE_TOKEN.finditer(masked):
+            read += 1
+            if any(s <= m.start() < e for (s, e) in spans):
+                continue
+            if not _mention_ok(masked, m):
+                out.append("{}:{}: a mention of {} that is not a declaration, a generic argument, a cast, a type test "
+                           "or a static that builds nothing".format(name, _line(masked, m.start()), m.group(0)))
+        for m in re.finditer(r"\bnew\s*\(", masked):
+            close = _match_paren(masked, m.end() - 1)
+            if masked[close + 1:close + 40].lstrip()[:1] == "[":
+                continue                                 # `new (A, B)[] { ... }`: an array of tuples
+            out.append("{}:{}: a target-typed new(...), whose type the census cannot read".format(name, _line(masked, m.start())))
+        for m in CONSTRUCTION.finditer(lits):
+            out.append("{}:{}: a construction inside a string or an interpolation".format(name, _line(lits, m.start())))
+        for m in TYPE_TOKEN.finditer(lits):
+            read += 1
+            if m.group(0) == "UnityWebRequest" and STATIC_OK.match(lits, m.end()):
+                continue
+            line = src.splitlines()[_line(lits, m.start()) - 1].strip()
+            if (name, line) in LITERAL_OK:
+                continue
+            out.append("{}:{}: a string or an interpolation names {}".format(name, _line(lits, m.start()), m.group(0)))
+    return out, read
+
+
+_BUILD_USE = re.compile(
+    r"\bvar\s+(?P<b>\w+)\s*=\s*BuildRequest\s*\([^;]*\)\s*;\s*"
+    r"if\s*\(\s*(?P=b)\s*==\s*null\s*\)\s*\{[^{}]*?\b(?:yield\s+break|return\b[^;{}]*|continue|break)\s*;\s*\}")
+_SEND = re.compile(r"\.\s*SendWebRequest\s*\(")
+_OTHER_SEND = re.compile(r"\byield\s+return\s+\w+\s*\.\s*SendWebRequest\s*\(\s*\)\s*;")
+
+
+def attempt_problems(src: str, defined: frozenset = frozenset()):
+    """B3, for every method of ApiClient.cs that calls BuildRequest: each call
+    is `var b = BuildRequest(...);` with `if (b == null) {... leave ...}` at
+    once, and `using (var x = b)` after; each send has a call before it in
+    the same innermost loop, with no wait between the two; and where the
+    method holds for the read gate, the hold comes first in that loop.
+    Returns (problems, the callers found)."""
+    masked, _, _, methods, loops = _read(src, defined)
+    out = []
+    callers = set()
+    calls = [m.start() for m in re.finditer(r"\bBuildRequest\s*\(", masked)]
+    for (o, c, name) in methods:
+        if name == "BuildRequest":
+            continue
+        mine = [p for p in calls if o < p < c and _innermost_method(methods, p) == (o, c, name)]
+        if not mine:
+            continue
+        callers.add(name)
+        uses = [m for m in _BUILD_USE.finditer(masked, o, c)]
+        if len(uses) != len(mine):
+            out.append("{}: {} BuildRequest calls, {} of them checked for null at once".format(name, len(mine), len(uses)))
+        for u in uses:
+            if not re.search(r"\busing\s*\(\s*var\s+\w+\s*=\s*" + u.group("b") + r"\s*\)", masked[u.end():c]):
+                out.append("{}: the request built as {} is not what it sends".format(name, u.group("b")))
+        holds = [o + m.start() for m in re.finditer(r"\bReadGateHold\s*\(", masked[o:c])]
+        for s in [o + m.start() for m in _SEND.finditer(masked[o:c])]:
+            prior = [p for p in mine if p < s]
+            if not prior:
+                out.append("{}:{}: a send with no BuildRequest before it".format(name, _line(masked, s)))
+                continue
+            p = prior[-1]
+            loop = _innermost(loops, p)
+            if loop != _innermost(loops, s):
+                out.append("{}:{}: the send and its BuildRequest are not in the same loop".format(name, _line(masked, s)))
+            # From the call (past its null check) to the send: no wait. The
+            # send's own `yield return x` and a send of the same request in
+            # another branch are not waits before this send.
+            use = next((u for u in uses if u.start() < p < u.end()), None)
+            between = _OTHER_SEND.sub(" ", masked[use.end() if use else p:s])
+            between = re.sub(r"\byield\s+return\s+\w+\s*$", " ", between)
+            if re.search(r"\byield\b|\bawait\b", between):
+                out.append("{}:{}: a wait between BuildRequest and the send".format(name, _line(masked, s)))
+            if holds and not any(h < p and _innermost(loops, h) == loop for h in holds):
+                out.append("{}:{}: BuildRequest does not follow the read gate's hold in its loop".format(name, _line(masked, s)))
+    return out, callers
+
+
+def _innermost_method(methods, at):
+    inner = [(o, c, n) for (o, c, n) in methods if o < at < c]
+    return max(inner, key=lambda t: t[0]) if inner else None
+
+
 def _plugin_sources():
     return {p.name: p.read_text(encoding="utf-8") for p in sorted(PLUGIN.glob("*.cs"))}
 
 
 def test_release_census_equals_the_hand_lists():
-    found, count = census(_plugin_sources())
+    srcs = _plugin_sources()
+    found, count = census(srcs)
     assert count >= len(GATED) + len(ALLOWED), count
     assert problems(found) == []
 
 
 def test_thunderstore_census_stays_within_the_hand_lists():
     # The Thunderstore build drops the downloaders; whatever it keeps is held
-    # to the same lists, and the gated helpers are all still there.
+    # to the same lists, and the gated methods are all still there.
     found, _ = census(_plugin_sources(), frozenset({"THUNDERSTORE"}))
     assert problems(found, exact=False) == []
     assert {k for k, v in found.items() if v == "gated"} == GATED
+
+
+@pytest.mark.parametrize("defined", [frozenset(), frozenset({"THUNDERSTORE"})], ids=["release", "thunderstore"])
+def test_no_construction_hides(defined):
+    out, read = hiding_places(_plugin_sources(), defined)
+    assert out == []
+    # The scan read the request types where they are (the declarations, the
+    # statics, the escapes in interpolations): it is not reading nothing.
+    assert read >= 50, read
+
+
+def test_every_send_through_build_request_decides_at_each_attempt():
+    out, callers = attempt_problems(_plugin_sources()["ApiClient.cs"])
+    assert out == []
+    assert callers == BUILD_CALLERS
 
 
 def test_every_allowed_entry_has_a_reason():
@@ -218,42 +465,66 @@ def test_every_allowed_entry_has_a_reason():
 
 
 def test_the_one_check_runs_consent_then_the_ban_lock():
-    body = code_of(PLUGIN / "ApiClient.cs", "private static string LocalRefusal(string url)")
-    assert body.count("ConsentBlocksRequest(url)") == 1
-    assert body.count("BanState.Refusal(url)") == 1
-    assert body.index("ConsentBlocksRequest(url)") < body.index("BanState.Refusal(url)")
+    body = _norm(code_of(PLUGIN / "ApiClient.cs", "private static string LocalRefusal(string url)"))
+    assert body == '{if(ConsentBlocksRequest(url))return"no-consent";return BanState.Refusal(url);}', body
+
+
+def test_the_ban_half_refuses_while_locked_and_lets_the_list_through():
+    src = (PLUGIN / "BanState.cs").read_text(encoding="utf-8")
+    body = code_of(src, "internal static string Refusal(string url)")
+    n = _norm(body)
+    assert n.startswith("{if(!_locked)return null;"), n
+    assert n.count("return null;") == 2, n
+    assert "if(BanRules.AllowReason(url,own)!=null)return null;" in n, n
+    assert n.endswith('return"banned";}'), n
 
 
 def test_chat_connect_and_the_menu_entry_refuse_while_locked():
-    chat = code_of(PLUGIN / "ChatClient.cs", "public static void Connect()")
-    assert "if (BanState.Locked)" in chat
-    assert chat.index("if (BanState.Locked)") < chat.index("running = true")
-    menu = code_of(PLUGIN / "NativeUI.cs", "public static void Open()")
-    assert "if(BanState.Locked)" in menu
-    assert menu.index("if(BanState.Locked)") < menu.index("BuildPage(")
+    chat = _norm(code_of(PLUGIN / "ChatClient.cs", "public static void Connect()"))
+    gate = 'if(BanState.Locked){BanState.NoteRefused("/api/v1/ws/chat");return;}'
+    assert chat.count(gate) == 1, chat
+    assert chat.index(gate) < chat.index("running=true")
+    menu = _norm(code_of(PLUGIN / "NativeUI.cs", "public static void Open()"))
+    entry = "if(BanState.Locked){try{EnsureOverlayCanvas();}catch{}BanUI.ShowPage();return;}"
+    assert menu.count(entry) == 1, menu[:400]
+    assert menu.index(entry) < menu.index("BuildPage(")
 
 
 # ── controls: the census must be able to fail ──────────────────────────────
 
-PLANT = """
+def _replace_once(src: str, old: str, new: str) -> str:
+    assert src.count(old) == 1, "the anchor is not there exactly once: " + old
+    return src.replace(old, new)
+
+
+_ANCHOR = "        private static string LocalRefusal(string url)"
+
+
+def _planted(method: str, top: str = "") -> dict:
+    """ApiClient.cs with `method` added before LocalRefusal, and `top` as
+    its first line."""
+    srcs = _plugin_sources()
+    srcs["ApiClient.cs"] = top + _replace_once(srcs["ApiClient.cs"], _ANCHOR, method + _ANCHOR)
+    return srcs
+
+
+def _all_problems(srcs: dict):
+    found, _ = census(srcs)
+    return problems(found) + hiding_places(srcs)[0] + attempt_problems(srcs["ApiClient.cs"])[0]
+
+
+def test_control_the_tree_as_it_stands_has_no_problem():
+    assert _all_problems(_plugin_sources()) == []
+
+
+def test_control_a_planted_ungated_construction_fails():
+    srcs = _planted("""
         private static IEnumerator PlantedUngated(string url)
         {
             using (var r = UnityWebRequest.Get(url)) { yield return r.SendWebRequest(); }
         }
-"""
-
-
-def _with_planted(src: str) -> str:
-    anchor = "        private static string LocalRefusal(string url)"
-    assert src.count(anchor) == 1
-    return src.replace(anchor, PLANT + anchor)
-
-
-def test_control_a_planted_ungated_construction_fails():
-    srcs = _plugin_sources()
-    srcs["ApiClient.cs"] = _with_planted(srcs["ApiClient.cs"])
-    found, _ = census(srcs)
-    assert problems(found) == ["UNGATED, not on ALLOWED: ApiClient.cs.PlantedUngated"]
+""")
+    assert _all_problems(srcs) == ["UNGATED, not on ALLOWED: ApiClient.cs.PlantedUngated"]
 
 
 def test_control_a_planted_construction_in_a_new_file_fails():
@@ -265,34 +536,183 @@ def test_control_a_planted_construction_in_a_new_file_fails():
     assert problems(found) == ["UNGATED, not on ALLOWED: Planted.cs.Go"]
 
 
-def test_control_a_removed_gate_fails():
+def test_control_an_alias_of_the_type_fails():
+    srcs = _planted("""
+        private static IEnumerator PlantedAlias(string url)
+        {
+            using (var r = new UWR(url, "GET")) { yield return r.SendWebRequest(); }
+        }
+""", top="using UWR = UnityEngine.Networking.UnityWebRequest;\n")
+    out = _all_problems(srcs)
+    assert len(out) == 1 and out[0].startswith("ApiClient.cs:1: a mention of UnityWebRequest"), out
+
+
+def test_control_a_static_import_of_the_type_fails():
+    srcs = _planted("""
+        private static IEnumerator PlantedStatic(string url)
+        {
+            using (var r = Get(url)) { yield return r.SendWebRequest(); }
+        }
+""", top="using static UnityEngine.Networking.UnityWebRequest;\n")
+    out = _all_problems(srcs)
+    assert len(out) == 1 and out[0].startswith("ApiClient.cs:1: a mention of UnityWebRequest"), out
+
+
+def test_control_a_factory_method_group_fails():
+    srcs = _planted("""
+        private static IEnumerator PlantedGroup(string url)
+        {
+            Func<string, UnityWebRequest> make = UnityWebRequest.Get;
+            using (var r = make(url)) { yield return r.SendWebRequest(); }
+        }
+""")
+    assert _all_problems(srcs) == ["UNGATED, not on ALLOWED: ApiClient.cs.PlantedGroup"]
+
+
+def test_control_a_target_typed_new_fails():
+    srcs = _planted("""
+        private static IEnumerator PlantedTargetTyped(string url)
+        {
+            UnityWebRequest r = new(url, "GET");
+            yield return r.SendWebRequest();
+        }
+""")
+    out = _all_problems(srcs)
+    assert len(out) == 1 and "a target-typed new(...)" in out[0], out
+
+
+def test_control_a_construction_by_reflection_on_the_type_fails():
+    srcs = _planted("""
+        private static IEnumerator PlantedReflection(string url)
+        {
+            var r = (UnityWebRequest)Activator.CreateInstance(typeof(UnityWebRequest), url, "GET");
+            yield return r.SendWebRequest();
+        }
+""")
+    out = _all_problems(srcs)
+    assert len(out) == 1 and "a mention of UnityWebRequest" in out[0], out
+
+
+def test_control_a_construction_by_reflection_on_a_name_fails():
+    srcs = _planted("""
+        private static IEnumerator PlantedByName(string url)
+        {
+            var t = Type.GetType("UnityEngine.Networking.UnityWebRequest, UnityEngine.UnityWebRequestModule");
+            dynamic r = Activator.CreateInstance(t, url, "GET");
+            yield return r.SendWebRequest();
+        }
+""")
+    out = _all_problems(srcs)
+    assert len(out) == 1 and "a string or an interpolation names UnityWebRequest" in out[0], out
+
+
+def test_control_a_construction_in_an_interpolation_fails():
+    srcs = _planted("""
+        private static string PlantedHole(string url)
+        {
+            return $"{UnityWebRequest.Get(url).SendWebRequest()}";
+        }
+""")
+    out = _all_problems(srcs)
+    assert "a construction inside a string or an interpolation" in " ".join(out), out
+
+
+def _with_build_request(old: str, new: str) -> dict:
+    srcs = _plugin_sources()
+    srcs["ApiClient.cs"] = _replace_once(srcs["ApiClient.cs"], old, new)
+    return srcs
+
+
+_BUILD_CHECK = "            if (refusal != null) return null;\n"
+
+
+def test_control_a_removed_refusal_fails():
+    srcs = _with_build_request("refusal = LocalRefusal(url);", "refusal = ConsentOnly(url);")
+    out = _all_problems(srcs)
+    assert "UNGATED, not on ALLOWED: ApiClient.cs.BuildRequest" in out, out
+
+
+def test_control_a_refusal_under_a_constant_false_condition_fails():
+    srcs = _with_build_request(_BUILD_CHECK, "            if (false && refusal != null) return null;\n")
+    out = _all_problems(srcs)
+    assert "UNGATED, not on ALLOWED: ApiClient.cs.BuildRequest" in out, out
+
+
+def test_control_a_refusal_whose_result_is_ignored_fails():
+    srcs = _with_build_request(_BUILD_CHECK, "")
+    out = _all_problems(srcs)
+    assert "UNGATED, not on ALLOWED: ApiClient.cs.BuildRequest" in out, out
+
+
+def _get_request_loop(src: str):
+    start = src.index("private static IEnumerator GetRequest(")
+    use = src.index("                string refusalNow;\n                var built = BuildRequest(url, null, out refusalNow);", start)
+    return start, use
+
+
+def test_control_a_helper_that_ignores_the_refusal_fails():
     srcs = _plugin_sources()
     src = srcs["ApiClient.cs"]
-    start = src.index("private static IEnumerator GetRequest(")
-    end = src.index("UnityWebRequest.Get(url)", start)
-    cut = src[start:end]
-    assert cut.count("LocalRefusal(url)") == 1
-    srcs["ApiClient.cs"] = src[:start] + cut.replace("LocalRefusal(url)", "ConsentOnly(url)") + src[end:]
-    found, _ = census(srcs)
-    assert "UNGATED, not on ALLOWED: ApiClient.cs.GetRequest" in problems(found)
+    start, _ = _get_request_loop(src)
+    old = ("                if (built == null)\n                {\n                    if (onResponseCode != null) onResponseCode(0);\n"
+           "                    callback(false, refusalNow); yield break;\n                }\n")
+    assert src.count(old, start) >= 1
+    i = src.index(old, start)
+    srcs["ApiClient.cs"] = src[:i] + src[i + len(old):]
+    out = attempt_problems(srcs["ApiClient.cs"])[0]
+    assert out == ["GetRequest: 1 BuildRequest calls, 0 of them checked for null at once"], out
+
+
+def test_control_a_helper_that_builds_once_for_every_attempt_fails():
+    srcs = _plugin_sources()
+    src = srcs["ApiClient.cs"]
+    start, use = _get_request_loop(src)
+    block = ("                string refusalNow;\n                var built = BuildRequest(url, null, out refusalNow);\n"
+             "                if (built == null)\n                {\n                    if (onResponseCode != null) onResponseCode(0);\n"
+             "                    callback(false, refusalNow); yield break;\n                }\n")
+    assert src[use:use + len(block)] == block
+    loop = src.index("            while (true)\n", start)
+    assert loop < use
+    src = src[:use] + src[use + len(block):]
+    srcs["ApiClient.cs"] = src[:loop] + block + src[loop:]
+    out = attempt_problems(srcs["ApiClient.cs"])[0]
+    assert any(p.startswith("GetRequest:") and "not in the same loop" in p for p in out), out
 
 
 def test_control_a_construction_in_a_comment_is_not_counted():
+    # Prose is not code: the census counts neither. The string is still
+    # reported, as a string that names a request type.
     srcs = {"Doc.cs": "namespace X { class Y { void Z() {\n"
                       "    // var r = UnityWebRequest.Get(url);\n"
                       "    string s = \"new ClientWebSocket()\";\n"
                       "} } }\n"}
     found, count = census(srcs)
     assert count == 0 and found == {}
+    out, read = hiding_places(srcs)
+    assert out == ["Doc.cs:3: a construction inside a string or an interpolation",
+                   "Doc.cs:3: a string or an interpolation names ClientWebSocket"], out
+    assert read == 1
 
 
-def test_control_the_chat_gate_removed_fails():
+def _chat_gate(old: str, new: str) -> list:
     srcs = _plugin_sources()
     src = srcs["ChatClient.cs"]
     start = src.index("private static async Task RunLoop(")
     end = src.index("new ClientWebSocket()", start)
     cut = src[start:end]
-    assert cut.count("if (BanState.Locked)") == 1
-    srcs["ChatClient.cs"] = src[:start] + cut.replace("if (BanState.Locked)", "if (false)") + src[end:]
+    assert cut.count(old) == 1
+    srcs["ChatClient.cs"] = src[:start] + cut.replace(old, new) + src[end:]
     found, _ = census(srcs)
-    assert "UNGATED, not on ALLOWED: ChatClient.cs.RunLoop" in problems(found)
+    return problems(found)
+
+
+def test_control_the_chat_gate_removed_fails():
+    assert "UNGATED, not on ALLOWED: ChatClient.cs.RunLoop" in _chat_gate("if (BanState.Locked)", "if (false)")
+
+
+def test_control_the_chat_gate_under_a_constant_false_condition_fails():
+    assert "UNGATED, not on ALLOWED: ChatClient.cs.RunLoop" in _chat_gate("if (BanState.Locked)", "if (false && BanState.Locked)")
+
+
+def test_control_the_chat_gate_that_does_not_end_the_loop_fails():
+    assert "UNGATED, not on ALLOWED: ChatClient.cs.RunLoop" in _chat_gate(" running = false; break; }", " running = false; }")

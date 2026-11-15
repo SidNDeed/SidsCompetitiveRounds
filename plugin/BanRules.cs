@@ -17,9 +17,11 @@ namespace CompetitiveRounds
     ///   - the time left: ban_seconds_left less the real time the answer has
     ///     been held on this PC (never the PC's clock), and its one formatter;
     ///   - the lock's allow-list: what a banned account's client still sends;
-    ///   - the room sweep's cache: which ids are due a /mod/check;
-    ///   - the admin length step's choices and the one request fragment that
-    ///     carries a length.
+    ///   - the lock's own state and ticket schedule (Lock);
+    ///   - the room sweep: the shared /mod/check book, the stay, whether
+    ///     leaving now is free (FreeNow), and each tick's plan;
+    ///   - the admin length step's choices, the one request fragment that
+    ///     carries a length, and what the server recorded.
     ///
     /// BanState (Unity side) acts on these and decides nothing itself.
     /// </summary>
@@ -31,14 +33,15 @@ namespace CompetitiveRounds
         /// allows one a minute per account: each mint is an outbound Steam
         /// call).</summary>
         internal const double MintSpacingSeconds = 60.0;
-        /// <summary>While on the fallback (the ban routes answered 404 or
-        /// 503), how often the ban route is asked again.</summary>
-        internal const double RouteRetrySeconds = 600.0;
-        /// <summary>How long a room sweep's /mod/check answer is reused.</summary>
+        /// <summary>While on the fallback (the mint answered 404, 503 or
+        /// 410), the least spacing of two tickets of any kind. The ordinary
+        /// sign-in and the mint take turns (Lock.WantsTicket), so each is
+        /// tried every 600 s and a sign-in ticket is never requested twice
+        /// within 300 s.</summary>
+        internal const double FallbackTicketSeconds = 300.0;
+        /// <summary>How long the room sweep keeps a "not banned" answer, and
+        /// the least spacing of its own asks for one id (A7).</summary>
         internal const double SweepCacheSeconds = 300.0;
-        /// <summary>After a /mod/check that failed, the wait before the same
-        /// id is asked again.</summary>
-        internal const double SweepRetrySeconds = 30.0;
         internal const int AppealSubjectMax = 120;
         internal const int AppealBodyMax = 2000;
         internal const int CustomDaysMin = 1;
@@ -270,6 +273,23 @@ namespace CompetitiveRounds
             new[] { "/api/v1/auth/steam/banned", "the ban session: the one credential a banned account gets" },
             new[] { "/api/v1/ban/me", "the ban's own status: reason, end time, appeal revision" },
             new[] { "/api/v1/ban/appeal", "mail to the admins, the one thing a banned account may do" },
+            new[] { "/api/v1/auth/steam", "the ordinary sign-in, retried from the fallback (B1): a 200 unlocks, a 409 keeps the lock" },
+            // BAN-R17: the caller's own leave and escape calls. Each was read
+            // on main's backend: it removes the caller's own queue, lobby or
+            // lease state; where a group cannot start without the caller the
+            // group closes, and no rating, gold, XP, win, loss, disconnect
+            // count or departure is written for anyone else. Not here: the
+            // queue decline (it keeps the caller searching and adds a pair
+            // block) and the tournament forfeit (it decides the match for the
+            // opponent).
+            new[] { "/api/v1/queues/escape", "the queue escape: deletes the caller's own queue leases" },
+            new[] { "/api/v1/queue/leave", "the 1v1 queue leave: the caller's own lease and queue row" },
+            new[] { "/api/v1/team/queue/leave", "the team queue leave, the assembly abandon and the team direct queue leave: the caller's own lease and row" },
+            new[] { "/api/v1/ovt/queue/leave", "the 1v2 queue leave and the 1v2 direct queue leave: the caller's own lease and row" },
+            new[] { "/api/v1/ffa/queue/leave", "the FFA queue leave: the caller's own row, and the caller's own departure when a game is live" },
+            new[] { "/api/v1/team/lobby/leave", "the team lobby leave: the caller's own seat and lease; an empty lobby closes" },
+            new[] { "/api/v1/ovt/lobby/leave", "the 1v2 lobby leave: the caller's own seat and lease; an empty lobby closes" },
+            new[] { "/api/v1/spectate/leave", "the spectate leave: revokes the caller's own spectate lease" },
         };
 
         internal const string OwnCheckTemplate = "/api/v1/mod/check/{own}";
@@ -342,95 +362,640 @@ namespace CompetitiveRounds
             return true;
         }
 
-        // ── the room sweep's cache ──────────────────────────────────────────
+        // ── the lock's state (B1, B4, B7) ───────────────────────────────────
 
-        /// <summary>Which ids in a room are due a /mod/check, and which are
-        /// known banned. An id is asked once when first seen in a room, unless
-        /// an answer younger than SweepCacheSeconds is held (from this room or
-        /// the last); while the room lasts it is asked again only when that
-        /// answer ages out, so at most once per five minutes per id. A failed
-        /// ask is retried after SweepRetrySeconds. One request per id at a
-        /// time.</summary>
-        internal sealed class SweepCache
+        internal enum LockMode { None, Minting, Session, Fallback }
+        internal enum TicketPurpose { None, Mint, SignIn }
+        internal enum LockEvent { None, Locked, Unlocked, SessionEstablished, FallbackEntered, Answered }
+        internal enum PollKind { None, BanMe, OwnCheck }
+
+        /// <summary>What is known of the ban's end, from ONE answer (B4): the
+        /// key ban_seconds_left present means known, with its value (null
+        /// there: permanent); absent means not known. Each answer replaces
+        /// the whole view, so a timed answer followed by one without the key
+        /// reads "not known", never "permanent".</summary>
+        internal struct EndView
         {
-            private sealed class Entry { internal bool Banned; internal double At = double.NegativeInfinity; internal double FailedAt = double.NegativeInfinity; internal bool InFlight; }
-            private readonly Dictionary<string, Entry> _ids = new Dictionary<string, Entry>(StringComparer.Ordinal);
-            private string _room;
-            private readonly HashSet<string> _flaggedRooms = new HashSet<string>(StringComparer.Ordinal);
+            internal bool Known;
+            internal long? SecondsLeft;
 
-            internal string Room => _room;
-
-            /// <summary>The ids of this room that are due now (each is marked
-            /// in flight; the caller asks them and reports each answer).</summary>
-            internal List<string> Due(string room, IEnumerable<string> ids, string ownId, double now)
+            internal static EndView Of(BanInfo b)
             {
-                if (!string.Equals(room, _room, StringComparison.Ordinal))
+                var v = new EndView();
+                if (b != null && b.EndKeyPresent) { v.Known = true; v.SecondsLeft = b.SecondsLeft; }
+                return v;
+            }
+        }
+
+        internal enum EndShown { Asking, Unknown, Permanent, Timed }
+
+        /// <summary>What the band and the ban page say about the end: asking
+        /// (no answer yet), not known, permanent, or the time left.</summary>
+        internal static EndShown ShowEnd(bool answered, EndView v)
+        {
+            if (!answered) return EndShown.Asking;
+            if (!v.Known) return EndShown.Unknown;
+            return v.SecondsLeft.HasValue ? EndShown.Timed : EndShown.Permanent;
+        }
+
+        /// <summary>The lock: its state and every decision it makes. BanState
+        /// holds one and does the Unity work (requests, notices, the menu, the
+        /// chat). Times are seconds on one monotonic clock.</summary>
+        internal sealed class Lock
+        {
+            /// <summary>A session is replaced this long before its end.</summary>
+            internal const double SessionRenewSeconds = 120.0;
+            /// <summary>A ticket's exchange, or a status poll, that has not
+            /// ended after this long no longer holds back the next one.</summary>
+            internal const double InFlightBoundSeconds = 120.0;
+
+            internal bool Locked { get; private set; }
+            internal LockMode Mode { get; private set; }
+            internal string Reason { get; private set; }
+            internal string AppealRev { get; private set; }
+            /// <summary>An answer about the ban (mint, /ban/me or the
+            /// fallback) has been applied since the lock.</summary>
+            internal bool Answered { get; private set; }
+            internal EndView End { get; private set; }
+            /// <summary>Bumped on every lock, unlock and answer.</summary>
+            internal int Generation { get; private set; }
+
+            private string _token;
+            private double _tokenExpiresAt = double.NegativeInfinity;
+            private double _answerAt;
+            private double _lastMintTicketAt = double.NegativeInfinity;
+            private double _lastSignInTicketAt = double.NegativeInfinity;
+            private double _lastFallbackTicketAt = double.NegativeInfinity;
+            private TicketPurpose _lastFallbackPurpose = TicketPurpose.Mint;
+            private double _exchangeSince = double.NegativeInfinity;
+            private double _lastPollAt = double.NegativeInfinity;
+            private double _pollSince = double.NegativeInfinity;
+            private bool _zeroPollDone;
+
+            internal string TokenAt(double now) => Locked && now < _tokenExpiresAt ? _token : null;
+            internal bool MailAvailableAt(double now) => Locked && Mode == LockMode.Session && TokenAt(now) != null;
+            internal long? SecondsLeftAt(double now) => SecondsLeftNow(End.SecondsLeft, _answerAt, now);
+
+            /// <summary>Sign-in answered 409 "Banned...": lock, or keep the
+            /// lock (a reason the lock did not have yet is taken).</summary>
+            internal LockEvent SignInRefused(string reason, double now)
+            {
+                if (Locked)
                 {
-                    _room = room;
-                    // A request from the last room may still land; it is kept
-                    // as an answer (it is about the id, not the room) but
-                    // stops counting as in flight here.
-                    foreach (var e in _ids.Values) e.InFlight = false;
+                    if (!string.IsNullOrEmpty(reason) && string.IsNullOrEmpty(Reason)) { Reason = reason; Generation++; }
+                    return LockEvent.None;
                 }
-                var due = new List<string>();
-                if (ids == null) return due;
-                foreach (string id in ids)
-                {
-                    if (!IsSteamId(id) || string.Equals(id, ownId, StringComparison.Ordinal)) continue;
-                    Entry e;
-                    if (!_ids.TryGetValue(id, out e)) { e = new Entry(); _ids[id] = e; }
-                    if (e.InFlight) continue;
-                    if (now - e.At < SweepCacheSeconds) continue;
-                    if (now - e.FailedAt < SweepRetrySeconds) continue;
-                    if (due.Contains(id)) continue;
-                    e.InFlight = true;
-                    due.Add(id);
-                }
-                return due;
+                Locked = true;
+                Mode = LockMode.Minting;
+                Reason = reason;
+                AppealRev = null;
+                Answered = false;
+                End = new EndView();
+                _answerAt = now;
+                _token = null;
+                _tokenExpiresAt = double.NegativeInfinity;
+                _lastMintTicketAt = double.NegativeInfinity;
+                _lastFallbackTicketAt = double.NegativeInfinity;
+                _lastFallbackPurpose = TicketPurpose.Mint;
+                _exchangeSince = double.NegativeInfinity;
+                // The first own-status poll waits one period: the mint that
+                // follows within seconds carries the same answer.
+                _lastPollAt = now;
+                _pollSince = double.NegativeInfinity;
+                _zeroPollDone = false;
+                Generation++;
+                return LockEvent.Locked;
             }
 
-            internal void Answer(string id, bool banned, double now)
+            /// <summary>Sign-in answered 200: the server let this account in.</summary>
+            internal LockEvent SignedIn() => Unlock();
+
+            private LockEvent Unlock()
             {
-                if (string.IsNullOrEmpty(id)) return;
+                if (!Locked) return LockEvent.None;
+                Locked = false;
+                Mode = LockMode.None;
+                Reason = null;
+                AppealRev = null;
+                Answered = false;
+                End = new EndView();
+                _token = null;
+                _tokenExpiresAt = double.NegativeInfinity;
+                _exchangeSince = double.NegativeInfinity;
+                _pollSince = double.NegativeInfinity;
+                Generation++;
+                return LockEvent.Unlocked;
+            }
+
+            private void Apply(BanInfo b, double now)
+            {
+                if (b == null) return;
+                if (!string.IsNullOrEmpty(b.Reason)) Reason = b.Reason;
+                Answered = true;
+                End = EndView.Of(b);
+                _answerAt = now;
+                if (End.SecondsLeft.HasValue && End.SecondsLeft.Value > 0) _zeroPollDone = false;
+                if (b.AppealRev != null) AppealRev = b.AppealRev;
+                Generation++;
+            }
+
+            /// <summary>The ticket to request now, or None; at most one
+            /// exchange at a time.
+            ///   Minting: a mint, at most once per MintSpacingSeconds.
+            ///   Session: a mint SessionRenewSeconds before the session ends.
+            ///   Fallback: at most one ticket per FallbackTicketSeconds, the
+            ///   ordinary sign-in and the mint taking turns, the sign-in first
+            ///   after the mint that found the ban routes missing.
+            /// A sign-in ticket is never requested within FallbackTicketSeconds
+            /// of the last one.</summary>
+            internal TicketPurpose WantsTicket(double now)
+            {
+                if (!Locked || now - _exchangeSince < InFlightBoundSeconds) return TicketPurpose.None;
+                switch (Mode)
+                {
+                    case LockMode.Minting:
+                        return now - _lastMintTicketAt >= MintSpacingSeconds ? TicketPurpose.Mint : TicketPurpose.None;
+                    case LockMode.Session:
+                        return now >= _tokenExpiresAt - SessionRenewSeconds && now - _lastMintTicketAt >= MintSpacingSeconds
+                            ? TicketPurpose.Mint : TicketPurpose.None;
+                    case LockMode.Fallback:
+                        if (now - _lastFallbackTicketAt < FallbackTicketSeconds) return TicketPurpose.None;
+                        if (_lastFallbackPurpose == TicketPurpose.Mint && now - _lastSignInTicketAt >= FallbackTicketSeconds)
+                            return TicketPurpose.SignIn;
+                        return TicketPurpose.Mint;
+                }
+                return TicketPurpose.None;
+            }
+
+            /// <summary>A ticket for `purpose` was requested now; its exchange
+            /// runs until ExchangeEnded (or InFlightBoundSeconds).</summary>
+            internal void TicketRequested(TicketPurpose purpose, double now)
+            {
+                if (purpose == TicketPurpose.None) return;
+                if (purpose == TicketPurpose.Mint) _lastMintTicketAt = now;
+                else _lastSignInTicketAt = now;
+                if (Mode == LockMode.Fallback) { _lastFallbackTicketAt = now; _lastFallbackPurpose = purpose; }
+                _exchangeSince = now;
+            }
+
+            /// <summary>The ticket's exchange ended, whichever way.</summary>
+            internal void ExchangeEnded() { _exchangeSince = double.NegativeInfinity; }
+
+            /// <summary>The answer of POST /auth/steam/banned.</summary>
+            internal LockEvent MintAnswer(bool ok, string resp, double now)
+            {
+                if (!Locked) return LockEvent.None;
+                switch (ClassifyMint(ok, resp))
+                {
+                    case Outcome.Banned:
+                        var b = ParseBanSession(resp);
+                        _token = b.Token;
+                        long life = b.ExpiresIn > 0 ? b.ExpiresIn : 3600;
+                        if (life > 86400) life = 86400;
+                        _tokenExpiresAt = now + life;
+                        bool fresh = Mode != LockMode.Session;
+                        Mode = LockMode.Session;
+                        _lastPollAt = now;
+                        Apply(b, now);
+                        return fresh ? LockEvent.SessionEstablished : LockEvent.Answered;
+                    case Outcome.NotBanned:
+                        return Unlock();
+                    case Outcome.Unavailable:
+                        return EnterFallback(now);
+                }
+                return LockEvent.None;   // asked again after the mint spacing
+            }
+
+            private LockEvent EnterFallback(double now)
+            {
+                bool fresh = Mode != LockMode.Fallback;
+                Mode = LockMode.Fallback;
+                _token = null;
+                _tokenExpiresAt = double.NegativeInfinity;
+                if (fresh)
+                {
+                    // The mint that found the routes missing is the
+                    // fallback's first ticket: the sign-in comes next.
+                    _lastFallbackTicketAt = _lastMintTicketAt > now ? now : _lastMintTicketAt;
+                    _lastFallbackPurpose = TicketPurpose.Mint;
+                }
+                _lastPollAt = double.NegativeInfinity;   // the fallback's first poll at once
+                Generation++;
+                return fresh ? LockEvent.FallbackEntered : LockEvent.None;
+            }
+
+            /// <summary>The status poll due now, if any (it is then counted as
+            /// started): /ban/me while a session is held, else the own
+            /// /mod/check (which needs the own id); one more when the
+            /// countdown reaches 0.</summary>
+            internal PollKind PollDue(double now, bool ownIdKnown)
+            {
+                if (!Locked || now - _pollSince < InFlightBoundSeconds) return PollKind.None;
+                bool due = now - _lastPollAt >= PollSeconds;
+                long? left = SecondsLeftAt(now);
+                if (!due && left.HasValue && left.Value <= 0 && !_zeroPollDone) { _zeroPollDone = true; due = true; }
+                if (!due) return PollKind.None;
+                if (Mode == LockMode.Session && TokenAt(now) != null) { _lastPollAt = now; _pollSince = now; return PollKind.BanMe; }
+                if (!ownIdKnown) return PollKind.None;
+                _lastPollAt = now;
+                _pollSince = now;
+                return PollKind.OwnCheck;
+            }
+
+            internal LockEvent BanMeAnswer(bool ok, string resp, double now)
+            {
+                _pollSince = double.NegativeInfinity;
+                if (!Locked) return LockEvent.None;
+                switch (ClassifyBanMe(ok, resp))
+                {
+                    case Outcome.Banned: Apply(ParseBanMe(resp), now); return LockEvent.Answered;
+                    case Outcome.NotBanned: return Unlock();
+                    case Outcome.NeedSession:
+                        _token = null; _tokenExpiresAt = double.NegativeInfinity; Mode = LockMode.Minting; Generation++;
+                        return LockEvent.None;
+                    case Outcome.Unavailable: return EnterFallback(now);
+                }
+                return LockEvent.None;
+            }
+
+            internal LockEvent OwnCheckAnswer(bool ok, string resp, double now)
+            {
+                _pollSince = double.NegativeInfinity;
+                if (!Locked) return LockEvent.None;
+                switch (ClassifyOwnCheck(ok, resp))
+                {
+                    case Outcome.Banned: Apply(ParseModCheck(resp), now); return LockEvent.Answered;
+                    case Outcome.NotBanned: return Unlock();
+                }
+                return LockEvent.None;
+            }
+        }
+
+        // ── the room sweep (BAN-R8 as BAN-R15 narrows it) ───────────────────
+
+        /// <summary>The oldest a "banned" answer may be and still cause a
+        /// leave, counted from when it was asked (A3). 30 s: a request gives
+        /// up after 20 s (GetRequest's timeout) and the sweep looks every 2 s,
+        /// so an answer asked at a free moment can still be acted on when it
+        /// lands; and once the server stops saying banned (a lift, or a timed
+        /// ban's end), the last "banned" answer stops counting within 30 s.</summary>
+        internal const double FreshSeconds = 30.0;
+        /// <summary>After a game of the stay is over, the least time before the
+        /// room can count as free again (tools/ban_sweep/FREE-NOW.md): each
+        /// other client closes its own disconnect paths when its watcher sees
+        /// the same end, and this is a margin for that, counted from when this
+        /// client's sweep saw the end.</summary>
+        internal const double SettleSeconds = 3.0;
+        /// <summary>A /mod/check request that has not landed after this long
+        /// no longer holds its id's one request slot; a later ask sends a new
+        /// request, and the old one's late answer is dropped.</summary>
+        internal const double ModCheckInFlightSeconds = 60.0;
+
+        /// <summary>One /mod/check answer as the shared request landed it.
+        /// Info is never null: a failed request reads as Parsed false.</summary>
+        internal sealed class ModCheckAnswer
+        {
+            internal string Id;
+            internal bool Ok;              // the request succeeded
+            internal string Body;          // the body, or the request's error text
+            internal BanInfo Info = new BanInfo();
+            internal double RequestedAt;
+            internal double LandedAt;
+
+            internal bool SaysBanned => Ok && Info.Parsed && Info.Banned;
+            internal bool SaysNotBanned => Ok && Info.Parsed && Info.BannedKeyPresent && !Info.Banned;
+
+            internal static ModCheckAnswer Of(string id, bool ok, string body, double requestedAt, double landedAt)
+            {
+                return new ModCheckAnswer
+                {
+                    Id = id,
+                    Ok = ok,
+                    Body = body,
+                    Info = ok ? ParseModCheck(body) : new BanInfo(),
+                    RequestedAt = requestedAt,
+                    LandedAt = landedAt,
+                };
+            }
+
+            /// <summary>How long what this answer says may be kept: `limit`,
+            /// cut to the ban_seconds_left it carries (A3).</summary>
+            internal double KeepFor(double limit)
+            {
+                if (Info.EndKeyPresent && Info.SecondsLeft.HasValue)
+                    return Math.Min(limit, Math.Max(0.0, (double)Info.SecondsLeft.Value));
+                return limit;
+            }
+        }
+
+        /// <summary>The client's one book of /mod/check requests (A5): one
+        /// request in flight per id, shared by every asker (the room sweep,
+        /// the opponent check, the admin length step). A second asker joins
+        /// the request in flight; the answer is stored once and handed to
+        /// every waiter. Per id it keeps the last answer that parsed, when the
+        /// last request failed, and when the room sweep last asked. Nothing
+        /// in it is keyed by a room.</summary>
+        internal sealed class ModCheckBook
+        {
+            private sealed class Entry
+            {
+                internal bool InFlight;
+                internal double InFlightSince;
+                internal long Seq;
+                internal readonly List<Action<ModCheckAnswer>> Waiters = new List<Action<ModCheckAnswer>>();
+                internal ModCheckAnswer LastOk;
+                internal double FailedAt = double.NegativeInfinity;
+                internal double SweepAskedAt = double.NegativeInfinity;
+            }
+
+            private readonly Dictionary<string, Entry> _ids = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            private long _seq;
+
+            private Entry Get(string id)
+            {
                 Entry e;
                 if (!_ids.TryGetValue(id, out e)) { e = new Entry(); _ids[id] = e; }
-                e.InFlight = false;
-                e.Banned = banned;
-                e.At = now;
+                return e;
             }
 
-            internal void Failed(string id, double now)
+            /// <summary>Adds `waiter` for `id`. True when the caller must send
+            /// request `seq` now; false when it joined the request in flight.</summary>
+            internal bool Join(string id, double now, Action<ModCheckAnswer> waiter, out long seq)
+            {
+                seq = 0;
+                if (string.IsNullOrEmpty(id)) return false;
+                Entry e = Get(id);
+                if (waiter != null) e.Waiters.Add(waiter);
+                if (e.InFlight && now - e.InFlightSince < ModCheckInFlightSeconds) { seq = e.Seq; return false; }
+                e.InFlight = true;
+                e.InFlightSince = now;
+                e.Seq = ++_seq;
+                seq = e.Seq;
+                return true;
+            }
+
+            internal bool InFlight(string id, double now)
             {
                 Entry e;
-                if (string.IsNullOrEmpty(id) || !_ids.TryGetValue(id, out e)) return;
-                e.InFlight = false;
-                e.FailedAt = now;
+                return id != null && _ids.TryGetValue(id, out e) && e.InFlight && now - e.InFlightSince < ModCheckInFlightSeconds;
             }
 
-            /// <summary>True when a held answer younger than the cache window
-            /// says this id is banned.</summary>
-            internal bool KnownBanned(string id, double now)
+            /// <summary>Request `seq` for `id` landed with `a`. When it is the
+            /// request in flight, the answer is stored once (an answer that
+            /// parsed as LastOk, else the failure time) and the waiters are
+            /// returned for the caller to call; a late answer of a superseded
+            /// request is dropped (empty list).</summary>
+            internal List<Action<ModCheckAnswer>> Land(string id, long seq, ModCheckAnswer a)
+            {
+                var none = new List<Action<ModCheckAnswer>>();
+                Entry e;
+                if (a == null || string.IsNullOrEmpty(id) || !_ids.TryGetValue(id, out e)) return none;
+                if (!e.InFlight || e.Seq != seq) return none;
+                e.InFlight = false;
+                if (a.Ok && a.Info.Parsed) e.LastOk = a;
+                else e.FailedAt = a.LandedAt;
+                var waiters = new List<Action<ModCheckAnswer>>(e.Waiters);
+                e.Waiters.Clear();
+                return waiters;
+            }
+
+            internal void NoteSweepAsk(string id, double now)
+            {
+                if (!string.IsNullOrEmpty(id)) Get(id).SweepAskedAt = now;
+            }
+
+            internal double SweepAskedAt(string id)
             {
                 Entry e;
-                return !string.IsNullOrEmpty(id) && _ids.TryGetValue(id, out e) && e.Banned
-                       && now - e.At < SweepCacheSeconds;
+                return id != null && _ids.TryGetValue(id, out e) ? e.SweepAskedAt : double.NegativeInfinity;
             }
 
-            /// <summary>Mark a room as holding a banned actor: from then on
-            /// this client sends no disconnect report and no disconnect win
-            /// for it. Kept for the rest of the process (a room name is not
-            /// reused for another sitting), bounded to the last 64 rooms.</summary>
-            internal void FlagRoom(string room)
+            /// <summary>A "banned" answer held, inside its own
+            /// ban_seconds_left. It never causes a leave; it makes the id due
+            /// a new request at once (A3).</summary>
+            internal bool RemembersBanned(string id, double now)
             {
-                if (string.IsNullOrEmpty(room)) return;
-                if (_flaggedRooms.Count >= 64) _flaggedRooms.Clear();
-                _flaggedRooms.Add(room);
+                Entry e;
+                if (id == null || !_ids.TryGetValue(id, out e) || e.LastOk == null || !e.LastOk.SaysBanned) return false;
+                return now - e.LastOk.RequestedAt < e.LastOk.KeepFor(double.PositiveInfinity);
             }
 
-            internal bool RoomFlagged(string room)
+            /// <summary>A "not banned" answer younger than SweepCacheSeconds,
+            /// and inside its ban_seconds_left when it carries one.</summary>
+            internal bool RemembersNotBanned(string id, double now)
             {
-                return !string.IsNullOrEmpty(room) && _flaggedRooms.Contains(room);
+                Entry e;
+                if (id == null || !_ids.TryGetValue(id, out e) || e.LastOk == null || !e.LastOk.SaysNotBanned) return false;
+                double age = now - e.LastOk.RequestedAt;
+                return age >= 0 && age < e.LastOk.KeepFor(SweepCacheSeconds);
             }
+
+            internal bool FailedRecently(string id, double now)
+            {
+                Entry e;
+                return id != null && _ids.TryGetValue(id, out e) && now - e.FailedAt < SweepCacheSeconds;
+            }
+        }
+
+        internal enum FreeVerdict { Free, Wait, Never }
+
+        /// <summary>Whether leaving now costs this client's player nothing on
+        /// the live server (BAN-R15): no rating, gold, XP, win, loss,
+        /// disconnect count or departure, from this client's exit calls or
+        /// from another client's report about the exit. The rows and the
+        /// server lines behind each are tools/ban_sweep/FREE-NOW.md. Every
+        /// input is the client's own state.
+        ///   spectator: Free.
+        ///   an FFA room, a tournament match: Never (no state shown free).
+        ///   a game running: Wait.
+        ///   this client's own pick of a game's opening pick phase is on
+        ///     (`ownPickOn`): Free, and when a game over was seen in this stay,
+        ///     only from SettleSeconds after it. The other clients wait in that
+        ///     pick for this client's answer, so no game starts while it is on.
+        ///   no game over seen in this stay and the game scene not loaded: Free.
+        ///   anything else: Wait.</summary>
+        internal static FreeVerdict FreeNow(bool spectator, bool ffa, bool tournament, bool gameRunning,
+                                            bool gameSceneLoaded, bool ownPickOn, SweepStay stay, double now)
+        {
+            if (spectator) return FreeVerdict.Free;
+            if (ffa || tournament) return FreeVerdict.Never;
+            if (gameRunning || stay == null) return FreeVerdict.Wait;
+            bool overSeen = !double.IsNegativeInfinity(stay.GameOverAt);
+            if (ownPickOn)
+                return !overSeen || now - stay.GameOverAt >= SettleSeconds ? FreeVerdict.Free : FreeVerdict.Wait;
+            return !overSeen && !gameSceneLoaded ? FreeVerdict.Free : FreeVerdict.Wait;
+        }
+
+        /// <summary>All of the room sweep's state for one stay in one room
+        /// (A2). A stay begins at every room join and ends at every leave or
+        /// disconnect, and where the poll finds a room no callback reported.
+        /// An answer counts only when this stay asked for it after it began;
+        /// an ended stay takes no answer. Nothing in it names the room.</summary>
+        internal sealed class SweepStay
+        {
+            internal readonly long Id;
+            internal readonly double BeganAt;
+            internal bool Ended { get; private set; }
+            internal bool Left { get; private set; }
+            internal bool NoticeShown { get; private set; }
+            /// <summary>When a game of this stay was last seen to be over;
+            /// NegativeInfinity while none has been.</summary>
+            internal double GameOverAt { get; private set; } = double.NegativeInfinity;
+
+            private bool _gameOverSeen;
+            private readonly Dictionary<string, ModCheckAnswer> _answers = new Dictionary<string, ModCheckAnswer>(StringComparer.Ordinal);
+            private readonly Dictionary<string, double> _asking = new Dictionary<string, double>(StringComparer.Ordinal);
+            private readonly HashSet<string> _deferred = new HashSet<string>(StringComparer.Ordinal);
+
+            /// <summary>`gameOverNow` is the client's game-over flag at the
+            /// start: a game over that happened before the stay is not this
+            /// stay's.</summary>
+            internal SweepStay(long id, double beganAt, bool gameOverNow)
+            {
+                Id = id;
+                BeganAt = beganAt;
+                _gameOverSeen = gameOverNow;
+            }
+
+            internal void End()
+            {
+                Ended = true;
+                _asking.Clear();
+                _deferred.Clear();
+            }
+
+            internal void MarkLeft() { Left = true; }
+
+            /// <summary>The client's game-over flag now; its rise is the end
+            /// of a game of this stay.</summary>
+            internal void ObserveGameOver(bool gameOver, double now)
+            {
+                if (gameOver && !_gameOverSeen) GameOverAt = now;
+                _gameOverSeen = gameOver;
+            }
+
+            /// <summary>This stay asked for `id` now. The ask counts as open
+            /// until its answer lands here or ModCheckInFlightSeconds pass,
+            /// so an answer that never comes holds nothing back for longer
+            /// than the shared request's own slot.</summary>
+            internal void NoteAsking(string id, double now) { if (!Ended && !string.IsNullOrEmpty(id)) _asking[id] = now; }
+            internal bool Asking(string id, double now)
+            {
+                double at;
+                return id != null && _asking.TryGetValue(id, out at) && now - at < ModCheckInFlightSeconds;
+            }
+
+            /// <summary>An answer this stay asked for has landed. Kept only
+            /// while the stay lasts, when it was asked during the stay and
+            /// parsed; true when kept.</summary>
+            internal bool Land(ModCheckAnswer a)
+            {
+                if (a == null || string.IsNullOrEmpty(a.Id)) return false;
+                _asking.Remove(a.Id);
+                if (Ended || a.RequestedAt < BeganAt || !a.Ok || !a.Info.Parsed) return false;
+                _answers[a.Id] = a;
+                return true;
+            }
+
+            internal ModCheckAnswer AnswerFor(string id)
+            {
+                ModCheckAnswer a;
+                return id != null && _answers.TryGetValue(id, out a) ? a : null;
+            }
+
+            internal bool Deferred(string id) => id != null && _deferred.Contains(id);
+            internal int DeferredCount => _deferred.Count;
+            internal void Defer(string id) { if (!Ended) _deferred.Add(id); }
+            internal void Undefer(string id) { _deferred.Remove(id); }
+            internal void ShowedNotice() { NoticeShown = true; }
+
+            internal void KeepDeferredOnly(HashSet<string> present)
+            {
+                if (_deferred.Count == 0) return;
+                var gone = new List<string>();
+                foreach (string id in _deferred) if (present == null || !present.Contains(id)) gone.Add(id);
+                foreach (string id in gone) _deferred.Remove(id);
+            }
+        }
+
+        /// <summary>A "banned" answer of the stay that may still cause a
+        /// leave: asked at most FreshSeconds ago, and inside the
+        /// ban_seconds_left it carries.</summary>
+        internal static bool Fresh(ModCheckAnswer a, double now)
+        {
+            if (a == null) return false;
+            double age = now - a.RequestedAt;
+            return age >= 0 && age <= a.KeepFor(FreshSeconds);
+        }
+
+        internal enum SweepNotice { None, Wait, Never }
+
+        internal sealed class SweepPlan
+        {
+            internal readonly List<string> Ask = new List<string>();
+            /// <summary>Non-null: leave now, for this actor.</summary>
+            internal string LeaveFor;
+            /// <summary>The stay's one notice, when it is due now.</summary>
+            internal SweepNotice Notice;
+        }
+
+        /// <summary>One sweep tick (A3, A4, A7). `present` is the ids in the
+        /// room now; the own id is skipped. Per actor:
+        ///   - an answer of this stay that says banned and is Fresh: leave
+        ///     when `free` is Free, else the leave is deferred and the stay's
+        ///     one notice is shown;
+        ///   - a deferred actor is asked again at a free moment (at most once
+        ///     per FreshSeconds), and dropped when it has gone or an answer of
+        ///     this stay says not banned;
+        ///   - otherwise: after a failed request, not asked for
+        ///     SweepCacheSeconds; a "banned" answer the book remembers makes
+        ///     it due at once (at most once per FreshSeconds); a remembered
+        ///     "not banned" makes it not due; else it is asked when the sweep
+        ///     has not asked for it in SweepCacheSeconds.
+        /// Nothing is asked while this stay's or the book's request for the
+        /// id is in flight.</summary>
+        internal static SweepPlan PlanSweep(SweepStay stay, ModCheckBook book, IEnumerable<string> present,
+                                            string ownId, FreeVerdict free, double now)
+        {
+            var plan = new SweepPlan();
+            if (stay == null || stay.Ended || stay.Left || book == null) return plan;
+            var here = new HashSet<string>(StringComparer.Ordinal);
+            var order = new List<string>();
+            if (present != null)
+                foreach (string id in present)
+                    if (IsSteamId(id) && !string.Equals(id, ownId, StringComparison.Ordinal) && here.Add(id)) order.Add(id);
+            stay.KeepDeferredOnly(here);
+            foreach (string id in order)
+            {
+                ModCheckAnswer mine = stay.AnswerFor(id);
+                if (mine != null && mine.SaysNotBanned) stay.Undefer(id);
+                if (mine != null && mine.SaysBanned && Fresh(mine, now))
+                {
+                    if (free == FreeVerdict.Free)
+                    {
+                        plan.Ask.Clear();
+                        plan.LeaveFor = id;
+                        return plan;
+                    }
+                    stay.Defer(id);
+                    if (!stay.NoticeShown)
+                    {
+                        plan.Notice = free == FreeVerdict.Never ? SweepNotice.Never : SweepNotice.Wait;
+                        stay.ShowedNotice();
+                    }
+                    continue;
+                }
+                if (stay.Asking(id, now) || book.InFlight(id, now)) continue;
+                double sinceAsk = now - book.SweepAskedAt(id);
+                bool due;
+                if (stay.Deferred(id)) due = free == FreeVerdict.Free && sinceAsk >= FreshSeconds;
+                else if (book.FailedRecently(id, now)) due = false;
+                else if (book.RemembersBanned(id, now)) due = sinceAsk >= FreshSeconds;
+                else if (book.RemembersNotBanned(id, now)) due = false;
+                else due = sinceAsk >= SweepCacheSeconds;
+                if (due) plan.Ask.Add(id);
+            }
+            return plan;
         }
 
         // ── the admin length step ───────────────────────────────────────────
@@ -497,6 +1062,56 @@ namespace CompetitiveRounds
                 return ",\"duration_minutes\":" + m.ToString(CultureInfo.InvariantCulture);
             }
             return change ? ",\"duration_minutes\":null" : "";
+        }
+
+        /// <summary>The length step's offer (BAN-R16, C1).</summary>
+        internal sealed class LengthOffer
+        {
+            internal string[] Labels;
+            internal string[] Ids;
+            /// <summary>The one line that says why only Permanent is offered;
+            /// null when the whole list is.</summary>
+            internal string Note;
+        }
+
+        /// <summary>The timed lengths only when the target's /mod/check
+        /// answer carries ban_seconds_left (ParseModCheck's EndKeyPresent: the
+        /// server records ban lengths); otherwise Permanent alone, with the
+        /// line that says why (a server without the key, or no answer).</summary>
+        internal static LengthOffer LengthOfferFor(ModCheckAnswer a)
+        {
+            bool parsed = a != null && a.Ok && a.Info.Parsed;
+            if (parsed && a.Info.EndKeyPresent)
+                return new LengthOffer { Labels = LengthLabels, Ids = LengthIds, Note = null };
+            return new LengthOffer
+            {
+                Labels = new[] { "Permanent" },
+                Ids = new[] { "0" },
+                Note = parsed
+                    ? I18n.Tr("This server does not record ban lengths yet - only Permanent is offered.")
+                    : I18n.Tr("Ban lengths could not be checked - only Permanent is offered."),
+            };
+        }
+
+        /// <summary>What the server recorded, read from the answer of POST
+        /// /admin/ban (BAN-R16, C2), never what was asked: an end time in the
+        /// answer (seconds_left, else expires_at) is that length; neither is
+        /// Permanent. A body that is not one object reads as no end time.</summary>
+        internal static string RecordedLengthLine(string body, bool lengthChange)
+        {
+            Dictionary<string, string> m;
+            long? left = null;
+            string expires = null;
+            if (Object(body, out m))
+            {
+                left = Long(m, "seconds_left");
+                expires = Str(m, "expires_at");
+            }
+            string length = left.HasValue ? TimeLeftText(left.Value < 0 ? 0 : left.Value)
+                          : !string.IsNullOrEmpty(expires) ? expires
+                          : TimeLeftText(null);
+            return lengthChange ? I18n.TrF("Ban length recorded by the server: {0}", length)
+                                : I18n.TrF("Ban recorded by the server: {0}", length);
         }
 
         /// <summary>The seconds_left member of one admin list row's chunk (an
@@ -574,6 +1189,19 @@ namespace CompetitiveRounds
                 });
             }
             return p;
+        }
+
+        /// <summary>After a send that succeeded (D1): true when the fields
+        /// still hold the text that was sent (read the way Send reads them:
+        /// trimmed and cut to the limits), so the draft may be cleared; an
+        /// edit made while the send was in flight is kept.</summary>
+        internal static bool DraftStillSent(string sentSubject, string sentBody, string nowSubject, string nowBody)
+        {
+            string s = (nowSubject ?? "").Trim(), b = (nowBody ?? "").Trim();
+            if (s.Length > AppealSubjectMax) s = s.Substring(0, AppealSubjectMax);
+            if (b.Length > AppealBodyMax) b = b.Substring(0, AppealBodyMax);
+            return string.Equals(s, sentSubject ?? "", StringComparison.Ordinal)
+                   && string.Equals(b, sentBody ?? "", StringComparison.Ordinal);
         }
 
         /// <summary>"You" or "Admin": never an admin's name or id (BAN-R7).</summary>

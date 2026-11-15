@@ -116,10 +116,15 @@ namespace CompetitiveRounds
 
         private static string BandTitle()
         {
-            if (!BanState.Answered || !BanState.EndKnown) return I18n.Tr("Banned from the mod's online features");
-            long? left = BanState.SecondsLeftNow();
-            if (!left.HasValue) return I18n.Tr("Banned from the mod's online features - permanent");
-            return I18n.TrF("Banned from the mod's online features - {0} left", BanRules.TimeLeftText(left));
+            switch (BanRules.ShowEnd(BanState.Answered, BanState.End))
+            {
+                case BanRules.EndShown.Permanent:
+                    return I18n.Tr("Banned from the mod's online features - permanent");
+                case BanRules.EndShown.Timed:
+                    return I18n.TrF("Banned from the mod's online features - {0} left", BanRules.TimeLeftText(BanState.SecondsLeftNow()));
+                default:
+                    return I18n.Tr("Banned from the mod's online features");
+            }
         }
 
         // ── the page ────────────────────────────────────────────────────────
@@ -278,7 +283,11 @@ namespace CompetitiveRounds
                 if (ok)
                 {
                     Plugin.Log.LogInfo("[BAN] message to the admins sent");
-                    _subject = ""; _body = ""; _idem = null;
+                    // D1: the draft is cleared only when the fields still hold
+                    // what was sent; text typed while the send was in flight
+                    // stays (that edit already dropped _idem, so it is a new
+                    // message). The fields stay live while sending.
+                    if (BanRules.DraftStillSent(subject, body, _subject, _body)) { _subject = ""; _body = ""; _idem = null; }
                     _status = I18n.Tr("Sent. The admins answer here.");
                     _statusOk = true;
                     _threadLoaded = false;   // Tick asks for the thread again
@@ -347,13 +356,12 @@ namespace CompetitiveRounds
             GUI.Label(new Rect(x, cy, w, 28), I18n.Tr("Banned from the mod's online features"), _pTitle);
             cy += 30;
             string timeLine;
-            if (!BanState.Answered) timeLine = I18n.Tr("Asking the server how long the ban lasts...");
-            else if (!BanState.EndKnown) timeLine = I18n.Tr("The server did not say when the ban ends.");
-            else
+            switch (BanRules.ShowEnd(BanState.Answered, BanState.End))
             {
-                long? left = BanState.SecondsLeftNow();
-                timeLine = left.HasValue ? I18n.TrF("Time left: {0}", BanRules.TimeLeftText(left))
-                                         : I18n.Tr("This ban is permanent.");
+                case BanRules.EndShown.Asking: timeLine = I18n.Tr("Asking the server how long the ban lasts..."); break;
+                case BanRules.EndShown.Unknown: timeLine = I18n.Tr("The server did not say when the ban ends."); break;
+                case BanRules.EndShown.Permanent: timeLine = I18n.Tr("This ban is permanent."); break;
+                default: timeLine = I18n.TrF("Time left: {0}", BanRules.TimeLeftText(BanState.SecondsLeftNow())); break;
             }
             GUI.Label(new Rect(x, cy, w, 22), timeLine, _pBold);
             cy += 24;
@@ -386,7 +394,7 @@ namespace CompetitiveRounds
             float bottomRow = y + h - 34f;
             if (!BanState.MailAvailable)
             {
-                string why = BanState.Current == BanState.Mode.Fallback
+                string why = BanState.Current == BanRules.LockMode.Fallback
                     ? I18n.Tr("Mail to the admins is unavailable right now.")
                     : I18n.Tr("Connecting the mail to the admins...");
                 GUI.Label(new Rect(x, cy, w, 22), why, _pLabel);

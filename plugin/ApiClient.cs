@@ -3095,7 +3095,10 @@ namespace CompetitiveRounds
                 answer(false, false, "no-session", false); yield break;
             }
             byte[] raw = Encoding.UTF8.GetBytes(body ?? "");
-            using (var request = new UnityWebRequest(url, "POST"))
+            string refusalNow;
+            var built = BuildRequest(url, "POST", out refusalNow);
+            if (built == null) { answer(false, false, refusalNow, false); yield break; }
+            using (var request = built)
             {
                 if (raw.Length > 0) request.uploadHandler = new UploadHandlerRaw(raw);
                 request.downloadHandler = new DownloadHandlerBuffer();
@@ -5868,9 +5871,12 @@ namespace CompetitiveRounds
             string rgFail = null;
             yield return ReadGateHold(url, w => rgFail = w);
             if (rgFail != null) { callback(false, null, 0, rgFail); yield break; }
+            string refusalNow;
+            var built = BuildRequest(url, null, out refusalNow);
+            if (built == null) { callback(false, null, 0, refusalNow); yield break; }
             NoteAttempt();
             ReadGateRules.Verdict rgv;
-            using (var request = UnityWebRequest.Get(url))
+            using (var request = built)
             {
                 var handler = new CappedDownload(cap);
                 request.downloadHandler = handler;
@@ -6055,9 +6061,12 @@ namespace CompetitiveRounds
             string rgFail = null;
             yield return ReadGateHold(url, w => rgFail = w);
             if (rgFail != null) { callback(false, null, 0); yield break; }
+            string refusalNow;
+            var built = BuildRequest(url, null, out refusalNow);
+            if (built == null) { callback(false, null, 0); yield break; }
             NoteAttempt();
             ReadGateRules.Verdict rgv;
-            using (var request = UnityWebRequest.Get(url))
+            using (var request = built)
             {
                 var handler = new CappedDownload(cap);
                 request.downloadHandler = handler;
@@ -6109,8 +6118,11 @@ namespace CompetitiveRounds
         private static IEnumerator PostBytes(string url, byte[] body, string contentType, Action<bool, string> callback)
         {
             { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
+            string refusalNow;
+            var built = BuildRequest(url, "POST", out refusalNow);
+            if (built == null) { callback(false, refusalNow); yield break; }
             NoteAttempt();
-            using (var request = new UnityWebRequest(url, "POST"))
+            using (var request = built)
             {
                 request.uploadHandler = new UploadHandlerRaw(body);
                 // The handler's own type as well as the header: the motion writer
@@ -9548,21 +9560,37 @@ namespace CompetitiveRounds
             return json.Remove(open, close - open + 1);
         }
 
-        // ── The ban sweep's ask (ask 2026-11-13, B2) ──────────
-        /// <summary>GET /api/v1/mod/check/{id} for the room sweep. The
-        /// callback gets (answered, banned); an answer that does not parse is
-        /// not an answer.</summary>
-        internal static void ModCheckBanned(string steamId, Action<bool, bool> callback)
+        // ── The one /mod/check request per id (the ban lane, A5) ──────────
+        /// <summary>The client's book of /mod/check requests
+        /// (BanRules.ModCheckBook). The room sweep, the opponent check and the
+        /// admin length step all ask through ModCheckAsk, so an id has one
+        /// request in flight and its answer is stored once.</summary>
+        internal static readonly BanRules.ModCheckBook ModCheckRequests = new BanRules.ModCheckBook();
+
+        /// <summary>GET /api/v1/mod/check/{id} through the book: joins the
+        /// request in flight for the id, or sends one. `callback` gets the
+        /// landed answer, never null; an id that is not a Steam id is answered
+        /// at once as a failed request.</summary>
+        internal static void ModCheckAsk(string steamId, Action<BanRules.ModCheckAnswer> callback)
         {
-            if (Plugin.Instance == null || !BanRules.IsSteamId(steamId)) { try { callback(false, false); } catch { } return; }
+            double asked = Time.realtimeSinceStartup;
+            if (Plugin.Instance == null || !BanRules.IsSteamId(steamId))
+            {
+                try { callback?.Invoke(BanRules.ModCheckAnswer.Of(steamId, false, "not sent", asked, asked)); } catch { }
+                return;
+            }
+            long seq;
+            if (!ModCheckRequests.Join(steamId, asked, callback, out seq)) return;
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/mod/check/{steamId}",
                 (success, response) =>
                 {
-                    if (!success) { callback(false, false); return; }
-                    var b = BanRules.ParseModCheck(response);
-                    if (!b.Parsed) { callback(false, false); return; }
-                    callback(true, b.Banned);
+                    var a = BanRules.ModCheckAnswer.Of(steamId, success, response, asked, Time.realtimeSinceStartup);
+                    foreach (var waiter in ModCheckRequests.Land(steamId, seq, a))
+                    {
+                        try { waiter(a); }
+                        catch (Exception ex) { Plugin.Log.LogWarning("[BAN] a /mod/check answer handler threw: " + ex.Message); }
+                    }
                 }));
         }
 
@@ -9576,10 +9604,13 @@ namespace CompetitiveRounds
                 return;
             }
 
-            Plugin.Instance.StartCoroutine(GetRequest(
-                $"{baseUrl}/api/v1/mod/check/{steamId}",
-                (success, response) =>
+            // The request is the shared one (ModCheckAsk, the ban lane's A5):
+            // the room sweep or the admin length step may be asking about the
+            // same id. What follows is the shipped check.
+            ModCheckAsk(steamId, answer =>
                 {
+                    bool success = answer.Ok;
+                    string response = answer.Body;
                     if (success)
                     {
                         try
@@ -9588,14 +9619,14 @@ namespace CompetitiveRounds
                             // Item 4: matched against a mod-banned cheater → tell the
                             // player and leave the room. Treated as not-ranked so no
                             // series spins up around a ban-aborted match.
-                            // The ban lane (B2): the same answer feeds the
-                            // room sweep's cache, and the leave is the
-                            // sweep's one leave path (the room is flagged:
-                            // no disconnect report or win for it).
-                            GameStateWatcher.NoteBanAnswer(steamId, data.banned);
                             if (data.banned)
                             {
-                                GameStateWatcher.LeaveRoomForBan(true);
+                                Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
+                                CompetitiveUI.ShowNotification(
+                                    "Your opponent is banned from the mod - leaving match.",
+                                    new Color(1f, 0.3f, 0.3f), 8f);
+                                try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }
+                                catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] LeaveRoom failed: {ex.Message}"); }
                                 callback(false);
                                 return;
                             }
@@ -9613,8 +9644,7 @@ namespace CompetitiveRounds
                         Plugin.Log.LogWarning($"Opponent rank check failed: {response}");
                         callback(false);
                     }
-                }
-            ));
+                });
         }
 
         // ── Match reporting ───────────────────────────────────
@@ -16906,12 +16936,6 @@ namespace CompetitiveRounds
             int t1PointsTotal, int t2PointsTotal,
             string observedRoom = null, bool fallback = false)
         {
-            // The ban lane (B2): none for a room that held a banned actor.
-            if (GameStateWatcher.BanRefusesDcReport(observedRoom, dcPlayerSteamId))
-            {
-                Plugin.Log.LogInfo("[BAN] team report-dc not sent: the room held a banned player");
-                return;
-            }
             // THE ZERO FORM IS ENFORCED HERE AND NOWHERE ELSE, in either lane.
             // Against a server that predates the deferral, a fallback carrying real
             // totals could select the rated completion — the one property the watch
@@ -24554,12 +24578,6 @@ namespace CompetitiveRounds
             // §2c identity fence: the broadcast service account never reports.
             if (BroadcastMode.FenceBlocksFighterPath("report-dc")) return;
             if (string.IsNullOrEmpty(reporterSteamId) || string.IsNullOrEmpty(disconnectedSteamId)) return;
-            // The ban lane (B2): none for a room that held a banned actor.
-            if (GameStateWatcher.BanRefusesDcReport(null, disconnectedSteamId))
-            {
-                Plugin.Log.LogInfo("[BAN] report-disconnect not sent: the room held a banned player");
-                return;
-            }
             string url = $"{baseUrl}/api/v1/report-disconnect?reporter_steam_id={Escape(reporterSteamId)}&disconnected_steam_id={Escape(disconnectedSteamId)}";
             bool durable = !string.IsNullOrEmpty(seriesId);
             if (durable) url += $"&series_id={Escape(seriesId)}";
@@ -24628,12 +24646,6 @@ namespace CompetitiveRounds
             if (BroadcastMode.FenceBlocksFighterPath("report-casual-dc")) return;
             if (string.IsNullOrEmpty(reporterSteamId) || string.IsNullOrEmpty(leaverSteamId)
                 || string.IsNullOrEmpty(roomId)) return;
-            // The ban lane (B2): none for a room that held a banned actor.
-            if (GameStateWatcher.BanRefusesDcReport(roomId, leaverSteamId))
-            {
-                Plugin.Log.LogInfo("[BAN] report-casual-dc not sent: the room held a banned player");
-                return;
-            }
             /* Optional and advisory, so it must never cost us the report. The
              * server declares it Query(max_length=64) and FastAPI rejects the
              * whole request at 422 on overflow, so trim rather than risk that;
@@ -25139,6 +25151,22 @@ namespace CompetitiveRounds
             return BanState.Refusal(url);
         }
 
+        /// <summary>The one place the shared send paths build a request (B3),
+        /// at every attempt: a first send, a retry after a delay, a send
+        /// released from the read gate's hold, an outbox send. LocalRefusal
+        /// decides at the moment of building; a refusal builds nothing and
+        /// hands back its reason. `method` null is a GET built by
+        /// UnityWebRequest.Get (with its download buffer); any other method is
+        /// a bare request the caller fills. backend/tests/test_ban_lock_census.py
+        /// holds every construction in the plugin to this method, to its own
+        /// named list, or to the chat socket's check.</summary>
+        private static UnityWebRequest BuildRequest(string url, string method, out string refusal)
+        {
+            refusal = LocalRefusal(url);
+            if (refusal != null) return null;
+            return method == null ? UnityWebRequest.Get(url) : new UnityWebRequest(url, method);
+        }
+
         /// <summary>Hook from the consent modal — kick the initial data fetches the moment
         /// the user grants consent (otherwise they'd wait for the next poll cycle).
         /// On revoke, drop the local cache AND turn off ranked mode so the mod runs
@@ -25584,9 +25612,16 @@ namespace CompetitiveRounds
                     if (onResponseCode != null) onResponseCode(0);
                     callback(false, rgFail); yield break;
                 }
+                string refusalNow;
+                var built = BuildRequest(url, null, out refusalNow);
+                if (built == null)
+                {
+                    if (onResponseCode != null) onResponseCode(0);
+                    callback(false, refusalNow); yield break;
+                }
                 NoteAttempt();
                 ReadGateRules.Verdict rgv;
-                using (var request = UnityWebRequest.Get(url))
+                using (var request = built)
                 {
                     StampVersionHeader(request);
                     if (!string.IsNullOrEmpty(extraHeaderName) && extraHeaderValue != null)
@@ -25806,8 +25841,11 @@ namespace CompetitiveRounds
         {
             { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
             if (SensitiveTransportBlocked(url, sensitiveProbe, callback)) yield break;
+            string refusalNow;
+            var built = BuildRequest(url, "POST", out refusalNow);
+            if (built == null) { callback(false, refusalNow); yield break; }
             var attemptMark = MarkApiAttempt();
-            using (var request = new UnityWebRequest(url, "POST"))
+            using (var request = built)
             {
                 if (bodyRaw != null && bodyRaw.Length > 0)
                 {
@@ -25951,8 +25989,11 @@ namespace CompetitiveRounds
         {
             { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
             if (SensitiveTransportBlocked(url, json, callback)) yield break;
+            string refusalNow;
+            var built = BuildRequest(url, method, out refusalNow);
+            if (built == null) { callback(false, refusalNow); yield break; }
             NoteAttempt();
-            using (var request = new UnityWebRequest(url, method))
+            using (var request = built)
             {
                 if (!string.IsNullOrEmpty(json))
                 {
@@ -26053,8 +26094,11 @@ namespace CompetitiveRounds
             if (SensitiveTransportBlocked(url, json, (ok, resp) => callback(ok, resp, true))) yield break;
             for (int attempt = 1; attempt <= maxRetries; attempt++)
             {
+                string refusalNow;
+                var built = BuildRequest(url, "POST", out refusalNow);
+                if (built == null) { callback(false, refusalNow, true); yield break; }
                 NoteAttempt();
-                using (var request = new UnityWebRequest(url, "POST"))
+                using (var request = built)
                 {
                     if (!string.IsNullOrEmpty(json))
                     {

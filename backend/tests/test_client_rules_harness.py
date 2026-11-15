@@ -1655,7 +1655,9 @@ def test_the_read_gate_suite_ran_every_case_and_none_failed(harness_run):
 def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
     """The ban lane's pure rules: the countdown and its formatter, the
     parsers, the sign-in refusal, the answer classifiers, the allow-list,
-    the room sweep's cache, the length step and the appeal texts."""
+    the lock's ticket and poll schedule, the shown end, the shared
+    /mod/check book, the room sweep's stay, free moment and plan, the
+    length step and the appeal texts."""
     suites = _suites(harness_run)
     assert "ban" in suites, "the BanRules suite did not report"
     run, fail, verdict = suites["ban"]
@@ -1704,6 +1706,46 @@ BAN_SUITE_FLOOR = 138
     "allow: /api/v1/queue/join is refused",
     "allow (control): the own check without a known id is refused",
     "token: never on any other route",
+    # BAN-R17's own-state calls, and two that stay refused
+    "allow: /api/v1/queues/escape is sent",
+    "allow: /api/v1/spectate/leave is sent",
+    "allow: /api/v1/queue/decline is refused",
+    "allow: /api/v1/tournaments/7/matches/9/forfeit is refused",
+    # the lock's fallback signs in again (B1) and shows a whole answer (B4)
+    "lock (B1): the fallback signs in at 300 s and every 600 s after, the mint between",
+    "lock (B1): two sign-in 409s keep the lock, the 200 unlocks without a restart",
+    "lock (B1): the own-status reads ran, failing, all the while",
+    "lock (B1): two hours refused: one sign-in per 600 s, never two within 300 s, the lock kept",
+    "end (B4): a timed answer then one without the key reads not known, never Permanent",
+    "end (B4): the fallback's timed answer then a keyless one",
+    # one shared request per id (A5) and what it remembers (A3)
+    "book (A5): the sweep, the opponent check and the length step share one request",
+    "book (A3): not banned is remembered for 300 s from the ask",
+    "book (A3): banned is remembered no longer than its ban_seconds_left",
+    # the stay (A2), the free moment (A4, A6) and the plan (A3, A4, A7)
+    "stay (A2): an answer asked before the stay began is not taken",
+    "stay (A2): ended twice is ended once; an ended stay takes no answer",
+    "free (A6): a spectator is free in every state",
+    "free: an FFA room, a tournament match: never, the own pick too",
+    "free: no game yet and the game scene not loaded: free",
+    "free: after a game over, the own pick is free from 3 s on",
+    "free: after a game over, without the own pick it waits however long",
+    "sweep (A3): a fresh banned answer of the stay leaves at a free moment",
+    "sweep (A4): not free: stay, defer, and show the one notice",
+    "sweep (A4): at the first free moment an answer over 30 s old never leaves; it is asked again",
+    "sweep (A7): a banned answer that lands 40 s after its ask never leaves; it is asked again",
+    "sweep (A7): answers not banned: no leave, no notice, at most one ask per actor per 300 s",
+    "sweep (A7): answers failed: no leave, no notice, at most one ask per actor per 300 s",
+    "sweep (A7): answers unreadable: no leave, no notice, at most one ask per actor per 300 s",
+    "sweep (A7): answers without the banned key: no leave, no notice, at most one ask per actor per 300 s",
+    "sweep (A2): an ended stay plans nothing, though its banned answer is fresh",
+    # the length step offers what the server can record (C1) and shows what it did (C2)
+    "offer (C1): an answer with ban_seconds_left offers every length",
+    "offer (C1): an answer without the key offers Permanent only, and says why",
+    "recorded (C2): the live server's answer (no end time) reads Permanent",
+    "recorded (C2): seconds_left is the length recorded",
+    # the appeal draft (D1)
+    "draft (D1): an edit made while the send was in flight is kept",
 ])
 def test_the_ban_rules_each_have_a_case(harness_run, name):
     line = _named_case(harness_run, name, "ban")

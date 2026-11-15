@@ -5664,6 +5664,8 @@ namespace CompetitiveRounds
         }
         public void OnDisconnected(Photon.Realtime.DisconnectCause cause)
         {
+            // The ban sweep's stay ends with the connection (A2).
+            try { GameStateWatcher.EndBanStay(); } catch { }
             // Bug 392 items A(2)+B: this is the ONLY place the DisconnectCause
             // exists on this client, and it was logged and dropped — so no
             // exit hook could tell a transport failure from a player who chose
@@ -5775,6 +5777,9 @@ namespace CompetitiveRounds
         }
         public void OnJoinedRoom()
         {
+            // The ban sweep: every join, a rejoin of the same room included,
+            // begins a new stay; nothing of the last one carries over (A2).
+            try { GameStateWatcher.BeginBanStay(); } catch { }
             // v1.41.0 beta round 7, finding F29: every join, a rejoin of the
             // same room included, breaks the physical-game ordinal and the
             // game token this seat held (the poll can miss a leave+join inside
@@ -6452,6 +6457,8 @@ namespace CompetitiveRounds
             // hooks read it immediately after a disconnect-driven leave, and
             // the join edge plus the validity window are what bound it.
             try { TransportExit.ClearSilence(); } catch { }
+            // The ban sweep's stay ends with the room (A2).
+            try { GameStateWatcher.EndBanStay(); } catch { }
             // Release B §1: the head-to-head line dies with the room — first
             // statement (same reason as OnDisconnected). Idempotent.
             try { H2HSummary.Invalidate(); } catch { }
