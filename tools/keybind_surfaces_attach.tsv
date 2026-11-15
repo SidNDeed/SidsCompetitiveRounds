@@ -145,6 +145,7 @@ hop	ApiClient.cs:ComputeSha256Hex	14d3727bd03ce4da	ApiClient.cs:ArtistStartCatal
 hop	ApiClient.cs:ComputeSha256Hex	4b42654046722581	ApiClient.cs:ArtistSubmitCosmetic	ref>ApiClient.cs:ArtistSubmitCosmetic
 hop	ApiClient.cs:ComputeSha256Hex	847a73e1be70244e	ApiClient.cs:DoSubmitAnimated	ref>ApiClient.cs:DoSubmitAnimated
 hop	ApiClient.cs:ComputeSha256Hex	d4a5545da838fa17	ApiClient.cs:ArtistSubmitCosmeticGif	ref>ApiClient.cs:ArtistSubmitCosmeticGif
+hop	ApiClient.cs:Create	06c496cd9a3e8927	SteamAuth.cs:MaybeRefresh	ref>SteamAuth.cs:MaybeRefresh
 hop	ApiClient.cs:Create	072659528bd9fc24	PlayerCardMotion.cs:UploadBand	ref>PlayerCardMotion.cs:UploadBand
 hop	ApiClient.cs:Create	0b8e44b7c7447df9	MusicAssets.cs:DownloadWithCap	ref>MusicAssets.cs:DownloadWithCap
 hop	ApiClient.cs:Create	0d189cbe7fa56d34	PlayerCardMotionDev.cs:DevT51	ref>PlayerCardMotionDev.cs:DevT51
@@ -183,7 +184,6 @@ hop	ApiClient.cs:Create	a1c9c6010c707c79	IdentityClockCore.cs:GdigUnit	ref>Ident
 hop	ApiClient.cs:Create	a3f6e838f1ed566e	MusicAssets.cs:ExtractAndVerify	ref>MusicAssets.cs:ExtractAndVerify
 hop	ApiClient.cs:Create	a51d451095e3c5d6	PortraitRenderDanceDev.cs:DanceMultiCheck	ref>PortraitRenderDanceDev.cs:DanceMultiCheck
 hop	ApiClient.cs:Create	a7ebd52844d43253	FfaMode.cs:OpenOnPromotion	ref>FfaMode.cs:OpenOnPromotion
-hop	ApiClient.cs:Create	bbcfc58eea151ced	SteamAuth.cs:MaybeRefresh	ref>SteamAuth.cs:MaybeRefresh
 hop	ApiClient.cs:Create	bc25b53de155c5dd	CustomCosmetics.cs:LoadCosmeticSprite	ref>CustomCosmetics.cs:LoadCosmeticSprite
 hop	ApiClient.cs:Create	beab4943d049f274	EmojiSprites.cs:Sha256Hex	ref>EmojiSprites.cs:Sha256Hex
 hop	ApiClient.cs:Create	c0fe3d183ae68116	PortraitRenderDance.cs:DanceTarget	ref>PortraitRenderDance.cs:DanceTarget
@@ -40652,6 +40652,7 @@ hop	PoisonLedgerCore.cs:Create	33c95856f1808488	IdentityClockCore.cs:LdirUnit	re
 hop	PoisonLedgerCore.cs:Create	3a1cd76144c9cd78	FfaReadmitEntryRules.cs:Sha256Hex	ref>FfaReadmitEntryRules.cs:Sha256Hex
 hop	PoisonLedgerCore.cs:Create	425beb04a2827546	ApiClient.cs:PcPortraitUpload	ref>ApiClient.cs:PcPortraitUpload
 hop	PoisonLedgerCore.cs:Create	4974c124e26e9e70	NativeUI.cs:GetUtilBadgeSprite	ref>NativeUI.cs:GetUtilBadgeSprite
+hop	PoisonLedgerCore.cs:Create	4bcfd79a3ee2889d	SteamAuth.cs:MaybeRefresh	ref>SteamAuth.cs:MaybeRefresh
 hop	PoisonLedgerCore.cs:Create	4f7ab7c138d2959a	AvatarDefaults.cs:RingSprite	ref>AvatarDefaults.cs:RingSprite
 hop	PoisonLedgerCore.cs:Create	5090b43566352564	IdentityClockCore.cs:GdigUnit	ref>IdentityClockCore.cs:GdigUnit
 hop	PoisonLedgerCore.cs:Create	52742697a132bfb6	TeamHoldRules.cs:TokenOk	ref>TeamHoldRules.cs:TokenOk
@@ -40687,7 +40688,6 @@ hop	PoisonLedgerCore.cs:Create	d05e035047f34847	ApiClient.cs:TeamLobbyCreate	ref
 hop	PoisonLedgerCore.cs:Create	d7cb0d952d28809d	NativeUI.cs:GetCircleSprite	ref>NativeUI.cs:GetCircleSprite
 hop	PoisonLedgerCore.cs:Create	d8732d5504c96494	PortraitRender.cs:Sha12	ref>PortraitRender.cs:Sha12
 hop	PoisonLedgerCore.cs:Create	de9b5edd8c3deaad	NativeUI.cs:GetEmbeddedSprite	ref>NativeUI.cs:GetEmbeddedSprite
-hop	PoisonLedgerCore.cs:Create	eaca874ab4d32353	SteamAuth.cs:MaybeRefresh	ref>SteamAuth.cs:MaybeRefresh
 hop	PoisonLedgerCore.cs:Create	ecd32014922a8e5a	SeatEvidence.cs:Save	delegate[new FileStream(#1)/&]>SeatEvidence.cs:Save
 hop	PoisonLedgerCore.cs:Create	ed50e48dc765f6e5	CardImageLoader.cs:GetSprite	ref>CardImageLoader.cs:GetSprite
 hop	PoisonLedgerCore.cs:Create	f753b52e1284982e	NativeUI.SettingsDrive.cs:DrvHex	ref>NativeUI.SettingsDrive.cs:DrvHex
@@ -53755,7 +53755,7 @@ hop	SteamAuth.cs:MaybeRefresh	65bbae5d05067f67	ApiClient.cs:PresenceLoop	ref>Api
 hop	SteamAuth.cs:MaybeRefresh	8b37f18b698abd93	SeatEvidence.cs:DisabledSeatSession	ref[case C.SendStep.Auth]>SeatEvidence.cs:DisabledSeatSession
 hop	SteamAuth.cs:MaybeRefresh	96d6b6bdb602505b	ApiClient.cs:OpenPortalWhenSessionReady	ref>ApiClient.cs:OpenPortalWhenSessionReady
 hop	SteamAuth.cs:MaybeRefresh	c24d2a33c286558a	ApiClient.cs:SteamAuthLoop	ref>ApiClient.cs:SteamAuthLoop
-hop	SteamAuth.cs:OnWebTicket	4b1da564c6fb7aa4	SteamAuth.cs:MaybeRefresh	delegate[.Create(#0)/&]>SteamAuth.cs:MaybeRefresh
+hop	SteamAuth.cs:OnWebTicket	718a12fa78ba99f1	SteamAuth.cs:MaybeRefresh	delegate[.Create(#0)/&]>SteamAuth.cs:MaybeRefresh
 hop	SteamAuth.cs:SetSession	d8e40a865115c45d	ApiClient.cs:PostSteamAuth	delegate[Plugin.Instance.StartCoroutine(#0)/PostRequest(#2=>)/=>{}]>ApiClient.cs:PostSteamAuth
 hop	TabStatsOverlay.cs:BroadcastEnsureFresh	e344c805136c5d6f	BroadcastHud.cs:Draw	ref>BroadcastHud.cs:Draw
 hop	TabStatsOverlay.cs:BroadcastFighterBody	81f979488a8f3165	BroadcastHud.cs:SteamIdOfFighter	ref>BroadcastHud.cs:SteamIdOfFighter
@@ -69583,7 +69583,7 @@ member	StatusIndicatorGuard.cs:Prefix#3	3080b5766ec52949
 member	StatusIndicatorGuard.cs:Prefix#4	5919abdd0dd58585
 member	StatusIndicatorGuard.cs:RewireSilenceX	38610e432ff4d4f8
 member	SteamAuth.cs:EndTicket	a504187089fea540
-member	SteamAuth.cs:MaybeRefresh	701097fa53dfe35c
+member	SteamAuth.cs:MaybeRefresh	3bf35d13dc39bdee
 member	SteamAuth.cs:OnWebTicket	da96b40517bebd32
 member	SteamAuth.cs:SetSession	464f4e96b844216c
 member	SteamTicketLogRedaction.cs:Prefix	99f8c9519925aff6
@@ -70165,12 +70165,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	24645c4602e5da2a	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	20880c50a2080e09	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	f7666a8066950f91	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	771d59f9def70254	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	5968	57723	dfd56337160fd814	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	5968	57723	dfd56337160fd814	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	5968	57723	dfd56337160fd814	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	5968	57723	dfd56337160fd814	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	5968	57723	dfd56337160fd814	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	5968	57723	dfd56337160fd814	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	5968	57723	1f400aa9040f3dd8	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	5968	57723	1f400aa9040f3dd8	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	5968	57723	1f400aa9040f3dd8	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	5968	57723	1f400aa9040f3dd8	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	5968	57723	1f400aa9040f3dd8	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	5968	57723	1f400aa9040f3dd8	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	0820df51faa3bfec	attached	GameStateWatcher.cs:PollMatchState
