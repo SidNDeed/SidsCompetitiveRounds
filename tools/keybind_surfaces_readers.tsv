@@ -3,7 +3,7 @@ CompetitiveUI.cs	DrawChatInput	2	4be333f13d21acf3	input	-	matches the ChatOpen a
 CompetitiveUI.cs	DrawDanceWheel	3	a3b6dcb6d2012b67	input	-	the DanceWheel key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
 CompetitiveUI.cs	DrawInputOverlay	7	86fd3e02f1ba9af3	display	self	lights each overlay cap while its bound source is held; the cap labels are this member's KeybindOverlayCap site
 CompetitiveUI.cs	DrawQuickChat	3	6ea6e40bf85a9330	input	-	the QuickChat key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
-CompetitiveUI.cs	Tick	1	ad1b283fd6ec5433	input	-	a ChatChannel tap cycles the chat send channel
+CompetitiveUI.cs	Tick	1	ffd70830cb5e9fb6	input	-	a ChatChannel tap cycles the chat send channel (the ban page tick it also calls reads no binding)
 GameStateWatcher.cs	TickInputSampling	7	bdfd66699fcf5abb	input	-	achievement input sampling: counts bound-row edges, renders nothing
 GameStateWatcher.cs	UnionActed	1	5a329bea5d0ea936	input	-	achievement input: whether a union of bound rows acted, renders nothing
 InfoViz.cs	Fill	1	69fb7fdb2ba78913	producer	-	the keyboard guide's cap colour: the board role of the bindings now (fix pass 4 M2: no swallow, a failure fails the guide's build)

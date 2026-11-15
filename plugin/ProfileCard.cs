@@ -88,6 +88,10 @@ namespace CompetitiveRounds
             public int rating = 1500, rd = 350, level;
             public bool? isOnline;
             public int? lastSeenS;
+            /// <summary>The ban lane (B3): the account the card is about is
+            /// actively banned from the mod. Absent (an older server) or null
+            /// is false.</summary>
+            public bool isBanned;
             public bool hasModes;
             public int seriesW, seriesL, gamesW, gamesL;
             public WinLoss casual = new WinLoss(), team = new WinLoss(), ffa = new WinLoss();
@@ -488,7 +492,14 @@ namespace CompetitiveRounds
             Check(ref failed, warn, "null profile member", np != null && !np.hasProfile && np.hasModes);
             Check(ref failed, warn, "no card members at all", Parse("{\"opponent_display_name\":\"profile\",\"games_total\":0}") == null);
             Check(ref failed, warn, "cut-off body", Parse("{\"profile\":{\"display_name\":\"a") == null);
-            if (failed == 0) info("[CARD] parse self-test: 13 checks passed");
+            Check(ref failed, warn, "is_banned absent reads not banned", d != null && !d.isBanned);
+            var bn = Parse("{\"is_banned\":true,\"profile\":{\"display_name\":\"x\",\"is_online\":false},\"modes\":null}");
+            Check(ref failed, warn, "is_banned true at the top level", bn != null && bn.isBanned);
+            var bp = Parse("{\"profile\":{\"display_name\":\"is_banned\",\"is_banned\":true}}");
+            Check(ref failed, warn, "is_banned true inside the profile", bp != null && bp.isBanned);
+            var bz = Parse("{\"is_banned\":null,\"profile\":{\"display_name\":\"\\\"is_banned\\\":true\"}}");
+            Check(ref failed, warn, "is_banned null, and the key inside a name, read not banned", bz != null && !bz.isBanned);
+            if (failed == 0) info("[CARD] parse self-test: 17 checks passed");
             else warn("[CARD] parse self-test: " + failed + " check(s) FAILED");
             return failed == 0;
         }
@@ -511,6 +522,9 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(json)) return null;
             var d = new CardData();
+            // B3: /h2h's is_banned, at the top level or inside the profile
+            // member; absent, null or anything but true reads as not banned.
+            d.isBanned = TopBool(json, "is_banned");
             string prof = TopObject(json, "profile");
             if (prof != null)
             {
@@ -525,6 +539,7 @@ namespace CompetitiveRounds
                 d.level = TopInt(prof, "level", 0);
                 d.isOnline = TopIsNull(prof, "is_online") ? (bool?)null : TopBool(prof, "is_online");
                 d.lastSeenS = TopIsNull(prof, "last_seen_s") ? (int?)null : TopInt(prof, "last_seen_s", 0);
+                if (TopBool(prof, "is_banned")) d.isBanned = true;
             }
             string modes = TopObject(json, "modes");
             if (modes != null)
@@ -763,7 +778,11 @@ namespace CompetitiveRounds
                 l2.Append("<color=#8FA3B8>").Append(I18n.TrF("Lv {0}", d.level)).Append("</color>");
                 UIFactory.SetTextRaw(txtLine2, l2.ToString());
                 string pres = "";
-                if (d.isOnline == true) pres = "<color=#66FF88>●</color> <color=#66FF88>" + I18n.Tr("Online") + "</color>";
+                // B3: a banned account's presence line reads a red "Banned"
+                // (the server already reports it offline). One change for all
+                // six hover sites: each opens this card.
+                if (d.isBanned) pres = "<color=#FF4D4D><b>" + I18n.Tr("Banned") + "</b></color>";
+                else if (d.isOnline == true) pres = "<color=#66FF88>●</color> <color=#66FF88>" + I18n.Tr("Online") + "</color>";
                 else if (d.lastSeenS.HasValue) pres = "<color=#8FA3B8>" + I18n.TrF("Last seen {0}", Ago(d.lastSeenS.Value)) + "</color>";
                 UIFactory.SetTextRaw(txtPresence, pres);
                 SetActive(txtPresence, pres.Length > 0);

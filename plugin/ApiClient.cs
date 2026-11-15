@@ -736,6 +736,9 @@ namespace CompetitiveRounds
             while (true)
             {
                 try { SteamAuth.MaybeRefresh(); } catch { }
+                // The ban lane: the locked client's status poll (no session
+                // is held while locked, so this runs every 3 s).
+                try { BanState.Tick(); } catch { }
                 yield return new WaitForSecondsRealtime(
                     SteamAuth.HasFreshToken ? 30f : 3f);
             }
@@ -3074,7 +3077,7 @@ namespace CompetitiveRounds
         private static IEnumerator SeatEvidencePostRaw(string url, string body, Func<bool> beforeSend, Func<string> clockHeader, Action<bool, bool, string, bool> callback)
         {
             Action<bool, bool, string, bool> answer = (left, ok, text, carried) => { try { callback(left, ok, text, carried); } catch { } };
-            if (ConsentBlocksRequest(url)) { answer(false, false, "no-consent", false); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { answer(false, false, localRefusal, false); yield break; } }
             bool refused = false;
             if (SensitiveTransportBlocked(url, body, (ok0, text0) => refused = true) || refused)
             {
@@ -5850,7 +5853,7 @@ namespace CompetitiveRounds
 
         private static IEnumerator GetMotionAtlas(string url, int cap, Action<bool, byte[], long, string> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, null, 0, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, null, 0, localRefusal); yield break; } }
             // Verified reads (requirements 33-34): the same hold and the same
             // refusal retries as GetRequest.
             var rgAttempts = new ReadGateRules.Attempts();
@@ -6037,7 +6040,7 @@ namespace CompetitiveRounds
 
         private static IEnumerator GetBytes(string url, int cap, Action<bool, byte[], long> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, null, 0); yield break; }
+            if (LocalRefusal(url) != null) { callback(false, null, 0); yield break; }
             // Verified reads (requirements 33-34): the same hold and the same
             // refusal retries as GetRequest.
             var rgAttempts = new ReadGateRules.Attempts();
@@ -6099,7 +6102,7 @@ namespace CompetitiveRounds
         /// handling, same "HTTP &lt;code&gt;: &lt;body&gt;" error format.</summary>
         private static IEnumerator PostBytes(string url, byte[] body, string contentType, Action<bool, string> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
             NoteAttempt();
             using (var request = new UnityWebRequest(url, "POST"))
             {
@@ -7299,6 +7302,13 @@ namespace CompetitiveRounds
         public class BannedUserEntry
         {
             public string id, steam_id, display_name, reason, banned_by_steam_id, banned_at;
+            // The ban lane (B4): the end of the ban. seconds_left is null for a
+            // permanent ban; seconds_left_known is false on a server that does
+            // not send the key (then no time is shown and Length is hidden).
+            public string expires_at;
+            public long? seconds_left;
+            public bool seconds_left_known;
+            public float fetched_at;
         }
 
         public class QuarantineReportEntry
@@ -8531,10 +8541,19 @@ namespace CompetitiveRounds
             return list;
         }
 
-        public static void AdminBan(string adminSteamId, string targetSteamId, string reason, Action<bool, string> callback = null)
+        /// <summary>POST /api/v1/admin/ban. The ban lane (B4, B7): a timed ban
+        /// sends duration_minutes; a new permanent ban sends nothing (absent
+        /// is permanent). `lengthChange` is the Banned Users tab's Length
+        /// button: the request always carries the field (minutes, or null for
+        /// permanent), which on an active ban changes its end and nothing
+        /// else. The signed string does not change.</summary>
+        public static void AdminBan(string adminSteamId, string targetSteamId, string reason, Action<bool, string> callback = null,
+                                    int durationMinutes = 0, bool lengthChange = false)
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:ban:{targetSteamId}");
-            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"reason\":\"{Escape(reason)}\",\"hmac_signature\":\"{sig}\"}}";
+            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"reason\":\"{Escape(reason)}\""
+                          + BanRules.DurationFragment(durationMinutes, lengthChange)
+                          + $",\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/ban", body, (ok, resp) => callback?.Invoke(ok, resp)));
         }
 
@@ -8976,6 +8995,10 @@ namespace CompetitiveRounds
                 e.reason = ExtractJsonString(chunk, "reason");
                 e.banned_by_steam_id = ExtractJsonString(chunk, "banned_by_steam_id");
                 e.banned_at = ExtractJsonString(chunk, "banned_at");
+                e.expires_at = ExtractJsonString(chunk, "expires_at");
+                e.seconds_left = BanRules.ChunkLong(chunk, "seconds_left");
+                e.seconds_left_known = BanRules.ChunkHasKey(chunk, "seconds_left");
+                e.fetched_at = Time.realtimeSinceStartup;
                 list.Add(e);
             }
             return list;
@@ -9519,6 +9542,24 @@ namespace CompetitiveRounds
             return json.Remove(open, close - open + 1);
         }
 
+        // ── The ban sweep's ask (ask 2026-11-13, B2) ──────────
+        /// <summary>GET /api/v1/mod/check/{id} for the room sweep. The
+        /// callback gets (answered, banned); an answer that does not parse is
+        /// not an answer.</summary>
+        internal static void ModCheckBanned(string steamId, Action<bool, bool> callback)
+        {
+            if (Plugin.Instance == null || !BanRules.IsSteamId(steamId)) { try { callback(false, false); } catch { } return; }
+            Plugin.Instance.StartCoroutine(GetRequest(
+                $"{baseUrl}/api/v1/mod/check/{steamId}",
+                (success, response) =>
+                {
+                    if (!success) { callback(false, false); return; }
+                    var b = BanRules.ParseModCheck(response);
+                    if (!b.Parsed) { callback(false, false); return; }
+                    callback(true, b.Banned);
+                }));
+        }
+
         // ── Opponent ranked check ─────────────────────────────
 
         public static void CheckOpponentRanked(string steamId, Action<bool> callback)
@@ -9541,14 +9582,14 @@ namespace CompetitiveRounds
                             // Item 4: matched against a mod-banned cheater → tell the
                             // player and leave the room. Treated as not-ranked so no
                             // series spins up around a ban-aborted match.
+                            // The ban lane (B2): the same answer feeds the
+                            // room sweep's cache, and the leave is the
+                            // sweep's one leave path (the room is flagged:
+                            // no disconnect report or win for it).
+                            GameStateWatcher.NoteBanAnswer(steamId, data.banned);
                             if (data.banned)
                             {
-                                Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
-                                CompetitiveUI.ShowNotification(
-                                    "Your opponent is banned from the mod - leaving match.",
-                                    new Color(1f, 0.3f, 0.3f), 8f);
-                                try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }
-                                catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] LeaveRoom failed: {ex.Message}"); }
+                                GameStateWatcher.LeaveRoomForBan(true);
                                 callback(false);
                                 return;
                             }
@@ -16859,6 +16900,12 @@ namespace CompetitiveRounds
             int t1PointsTotal, int t2PointsTotal,
             string observedRoom = null, bool fallback = false)
         {
+            // The ban lane (B2): none for a room that held a banned actor.
+            if (GameStateWatcher.BanRefusesDcReport(observedRoom, dcPlayerSteamId))
+            {
+                Plugin.Log.LogInfo("[BAN] team report-dc not sent: the room held a banned player");
+                return;
+            }
             // THE ZERO FORM IS ENFORCED HERE AND NOWHERE ELSE, in either lane.
             // Against a server that predates the deferral, a fallback carrying real
             // totals could select the rated completion — the one property the watch
@@ -24501,6 +24548,12 @@ namespace CompetitiveRounds
             // §2c identity fence: the broadcast service account never reports.
             if (BroadcastMode.FenceBlocksFighterPath("report-dc")) return;
             if (string.IsNullOrEmpty(reporterSteamId) || string.IsNullOrEmpty(disconnectedSteamId)) return;
+            // The ban lane (B2): none for a room that held a banned actor.
+            if (GameStateWatcher.BanRefusesDcReport(null, disconnectedSteamId))
+            {
+                Plugin.Log.LogInfo("[BAN] report-disconnect not sent: the room held a banned player");
+                return;
+            }
             string url = $"{baseUrl}/api/v1/report-disconnect?reporter_steam_id={Escape(reporterSteamId)}&disconnected_steam_id={Escape(disconnectedSteamId)}";
             bool durable = !string.IsNullOrEmpty(seriesId);
             if (durable) url += $"&series_id={Escape(seriesId)}";
@@ -24569,6 +24622,12 @@ namespace CompetitiveRounds
             if (BroadcastMode.FenceBlocksFighterPath("report-casual-dc")) return;
             if (string.IsNullOrEmpty(reporterSteamId) || string.IsNullOrEmpty(leaverSteamId)
                 || string.IsNullOrEmpty(roomId)) return;
+            // The ban lane (B2): none for a room that held a banned actor.
+            if (GameStateWatcher.BanRefusesDcReport(roomId, leaverSteamId))
+            {
+                Plugin.Log.LogInfo("[BAN] report-casual-dc not sent: the room held a banned player");
+                return;
+            }
             /* Optional and advisory, so it must never cost us the report. The
              * server declares it Query(max_length=64) and FastAPI rejects the
              * whole request at 422 on overflow, so trim rather than risk that;
@@ -24836,6 +24895,16 @@ namespace CompetitiveRounds
             // v22 §1.3: the mod's locale, informational only (never signed); the
             // server folds it to a locale it serves, else English.
             try { req.SetRequestHeader("X-Locale", string.IsNullOrEmpty(I18n.Locale) ? "en" : I18n.Locale); } catch { }
+            // The ban lane (B6): the ban session rides the two /ban/ routes
+            // and nothing else, under the same transport rule as the session
+            // token.
+            try
+            {
+                string banTok = BanState.Token;
+                if (!string.IsNullOrEmpty(banTok) && BanRules.CarriesBanToken(req.url) && CredentialedTransportAllowed(req.url))
+                    req.SetRequestHeader("X-Ban-Token", banTok);
+            }
+            catch { }
             try
             {
                 if (!string.IsNullOrEmpty(SteamAuth.SessionToken))
@@ -24918,12 +24987,25 @@ namespace CompetitiveRounds
                         {
                             if (!success)
                             {
+                                // The ban lane (B5): a 409 whose detail starts
+                                // with "Banned" locks the client (BanState); the
+                                // reason is an admin's text and is not logged.
+                                string banReason;
+                                if (BanRules.IsBannedSignInRefusal(response, out banReason))
+                                {
+                                    BanState.OnSignInRefused(banReason);
+                                    return;
+                                }
                                 Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange failed: {response}");
                                 return;
                             }
                             string token = ExtractJsonString(response, "session_token");
                             int expiresIn = ExtractJsonInt(response, "expires_in");
-                            if (!string.IsNullOrEmpty(token)) SteamAuth.SetSession(token, expiresIn > 0 ? expiresIn : 86400);
+                            if (!string.IsNullOrEmpty(token))
+                            {
+                                SteamAuth.SetSession(token, expiresIn > 0 ? expiresIn : 86400);
+                                BanState.OnSignedIn();
+                            }
                             else Plugin.Log.LogWarning("[STEAM-AUTH] session response had no token");
                         }
                         finally
@@ -24941,6 +25023,84 @@ namespace CompetitiveRounds
             }
         }
 
+        // ── The ban routes (ask 2026-11-13; design note contract table) ─────
+        // POST /auth/steam/banned (a Steam-verified ticket; an active ban) mints
+        // the ban session; GET /ban/me, POST and GET /ban/appeal carry it as
+        // X-Ban-Token (StampVersionHeader). Until a server has them they answer
+        // 404 and BanState falls back to GET /mod/check/{own}. Every answer is
+        // read by BanRules; nothing here decides.
+
+        /// <summary>Exchange a Steam ticket for a ban session. `onEnded` is
+        /// called exactly once, on every path (SteamAuth cancels the ticket
+        /// there), and BanState.OnMintAnswer exactly once as well.</summary>
+        internal static void PostSteamBanned(string ticketHex, Action<string> onEnded)
+        {
+            bool ended = false;
+            Action<bool, string, string> end = (ok, resp, outcome) =>
+            {
+                if (ended) return;
+                ended = true;
+                try { BanState.OnMintAnswer(ok, resp); } catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] mint answer threw: {ex.Message}"); }
+                try { onEnded?.Invoke(outcome); } catch (Exception ex) { Plugin.Log.LogWarning($"[STEAM-AUTH] ticket end hook threw: {ex.Message}"); }
+            };
+            string sid = SteamAuth.Identity();
+            if (string.IsNullOrEmpty(sid) || sid == "unknown" || Plugin.Instance == null) { end(false, "", "not sent: no identity"); return; }
+            if (!TicketExchangeAllowed())
+            {
+                NoteTicketExchangeRefused();
+                end(false, "", "not sent: plaintext base");
+                return;
+            }
+            string json = $"{{\"steam_id\":\"{Escape(sid)}\",\"ticket_hex\":\"{Escape(ticketHex)}\",\"mod_version\":\"{Escape(Plugin.ModVersion ?? "0.0.0")}\"}}";
+            try
+            {
+                Plugin.Instance.StartCoroutine(PostRequest(
+                    $"{baseUrl}/api/v1/auth/steam/banned", json,
+                    (success, response) => end(success, response, success ? "answered" : "failed"),
+                    timeoutSeconds: SecureRouteRules.SteamAuthExchangeTimeoutSeconds,
+                    redactErrorText: true));
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[BAN] ban session exchange not started: {ex.Message}");
+                end(false, "", "not started");
+            }
+        }
+
+        /// <summary>GET /api/v1/ban/me with the ban session.</summary>
+        internal static void BanMe(Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/ban/me", callback, detailedErrors: true));
+        }
+
+        /// <summary>The fallback: GET /api/v1/mod/check/{own}, which requires
+        /// nothing of its caller and carries part 1's ban keys.</summary>
+        internal static void BanOwnCheck(string ownSteamId, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null || !BanRules.IsSteamId(ownSteamId)) { try { callback(false, "not ready"); } catch { } return; }
+            Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/mod/check/{ownSteamId}", callback, detailedErrors: true));
+        }
+
+        /// <summary>POST /api/v1/ban/appeal: one message to the admins. The
+        /// request names no recipient; the server addresses every admin.</summary>
+        internal static void BanAppealSend(string subject, string body, string idempotencyKey, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            string json = "{\"subject\":\"" + JsonEscapeFull(subject) + "\",\"body\":\"" + JsonEscapeFull(body)
+                          + "\",\"idempotency_key\":\"" + Escape(idempotencyKey) + "\"}";
+            Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/ban/appeal", json, callback));
+        }
+
+        /// <summary>GET /api/v1/ban/appeal: the player's own appeal thread.</summary>
+        internal static void BanAppealThread(string cursor, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            string url = $"{baseUrl}/api/v1/ban/appeal?limit=50"
+                         + (string.IsNullOrEmpty(cursor) ? "" : "&cursor=" + UnityWebRequest.EscapeURL(cursor));
+            Plugin.Instance.StartCoroutine(GetRequest(url, callback, detailedErrors: true));
+        }
+
         // Paths that MUST work before consent is granted (version probe so we can auto-update
         // out-of-date clients regardless of consent state).
         private static bool IsConsentBypassed(string url)
@@ -24956,6 +25116,21 @@ namespace CompetitiveRounds
             if (Plugin.DataConsentGranted) return false;
             if (IsConsentBypassed(url)) return false;
             return true;
+        }
+
+        /// <summary>The one local refusal every request path runs before it
+        /// builds a request (the eight helpers that construct one): null when
+        /// the request may go, else the word its callback is handed instead of
+        /// an answer. "no-consent" first, as it always was; then the ban lock
+        /// (ask 2026-11-13, B6): while this account is banned every path but
+        /// BanRules.AllowList answers "banned" and logs
+        /// "[BAN-LOCK] refused &lt;path&gt;" once per path
+        /// (backend/tests/test_ban_lock_census.py holds every construction in
+        /// the plugin to this check or to its named list).</summary>
+        private static string LocalRefusal(string url)
+        {
+            if (ConsentBlocksRequest(url)) return "no-consent";
+            return BanState.Refusal(url);
         }
 
         /// <summary>Hook from the consent modal — kick the initial data fetches the moment
@@ -25376,10 +25551,13 @@ namespace CompetitiveRounds
             // SensitiveTransportBlocked invokes the callback itself, so it is given
             // a wrapper rather than the raw one — otherwise the code would arrive
             // after the body it describes.
-            if (ConsentBlocksRequest(url))
             {
-                if (onResponseCode != null) onResponseCode(0);
-                callback(false, "no-consent"); yield break;
+                string localRefusal = LocalRefusal(url);
+                if (localRefusal != null)
+                {
+                    if (onResponseCode != null) onResponseCode(0);
+                    callback(false, localRefusal); yield break;
+                }
             }
             if (SensitiveTransportBlocked(url, null, (ok0, body0) =>
                 {
@@ -25462,7 +25640,12 @@ namespace CompetitiveRounds
             while (true)
             {
                 double w = Time.realtimeSinceStartup - t0;
-                var h = rules.ShouldHold(url, CredentialedTransportAllowed(url), SteamAuth.HasFreshToken, w);
+                // A /ban/ route carrying the ban session is credentialed in
+                // its own class (the ban lane), so it is not held for a
+                // session a banned account can never get.
+                bool credentialed = SteamAuth.HasFreshToken
+                                    || (BanRules.CarriesBanToken(url) && BanState.Token != null);
+                var h = rules.ShouldHold(url, CredentialedTransportAllowed(url), credentialed, w);
                 if (h == ReadGateRules.Hold.Send)
                 {
                     if (waited) Plugin.Log.LogInfo($"[READ-GATE] held {(int)(w * 1000)} ms");
@@ -25615,7 +25798,7 @@ namespace CompetitiveRounds
                                                   int timeoutSeconds = 20,
                                                   bool redactErrorText = false)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
             if (SensitiveTransportBlocked(url, sensitiveProbe, callback)) yield break;
             var attemptMark = MarkApiAttempt();
             using (var request = new UnityWebRequest(url, "POST"))
@@ -25760,7 +25943,7 @@ namespace CompetitiveRounds
 
         private static IEnumerator SendRequest(string method, string url, string json, Action<bool, string> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
             if (SensitiveTransportBlocked(url, json, callback)) yield break;
             NoteAttempt();
             using (var request = new UnityWebRequest(url, method))
@@ -25860,7 +26043,7 @@ namespace CompetitiveRounds
                                                                 Action<bool> onTokenStamped = null)
         {
             bool allAnswered = true;
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent", true); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal, true); yield break; } }
             if (SensitiveTransportBlocked(url, json, (ok, resp) => callback(ok, resp, true))) yield break;
             for (int attempt = 1; attempt <= maxRetries; attempt++)
             {

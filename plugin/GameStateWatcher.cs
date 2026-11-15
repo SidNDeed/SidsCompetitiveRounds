@@ -1807,6 +1807,7 @@ namespace CompetitiveRounds
                                 || !string.IsNullOrEmpty(Plugin.PendingRankedRoom)
                                 || Plugin.Pending2v2Slot >= 0 || Plugin.PendingOvtSlot >= 0
                                 || LeavingForRanked
+                                || LeavingForBan
                                 || isTracking;
                 try { excluded = excluded || EscapeMenuHandler.isEscMenu; } catch { }
                 try { excluded = excluded || (NetworkConnectionHandler.instance != null && NetworkConnectionHandler.instance.m_restarting); } catch { }
@@ -3425,6 +3426,11 @@ namespace CompetitiveRounds
             // Poll() — which returns long before this method — gets it too.
             TickRunInBackground();
 
+            // The ban sweep (ask 2026-11-13, B2): every actor of every room
+            // kind that publishes an id. Its own try: a throw costs only the
+            // sweep.
+            try { TickBanSweep(inRoom); } catch (Exception e) { SafeAchLog("TickBanSweep threw: " + e.Message); }
+
             // Watchdog: detect "stuck on the ready-up screen specifically".
             // Tight gates: suppress in mod-issued rooms (we manage those),
             // suppress once pick phase has started (cards are being chosen),
@@ -3880,6 +3886,14 @@ namespace CompetitiveRounds
                         CompetitiveUI.ShowNotification("Left your game to join the queued match - no leave will be recorded.", new Color(0.4f, 0.8f, 1f));
                         LeavingForRanked = false;
                     }
+                    else if (LeavingForBan || BanFlaggedRoom(photonRoomId))
+                    {
+                        // The ban lane (B2): from the moment a banned actor
+                        // was found in this room, this client awards no
+                        // disconnect win for it. The leave itself was
+                        // announced by LeaveRoomForBan; nothing is reported.
+                        Plugin.Log.LogInfo($"[POLL] === {matchType} Canceled === the room held a banned player, at {localRounds}-{oppRounds} (not counted)");
+                    }
                     else if (opponentDCReported
                         && localRounds >= 4 && oppRounds >= 4)
                     {
@@ -4052,6 +4066,9 @@ namespace CompetitiveRounds
                 // it silently suppressed the NEXT genuine DC score and the
                 // roomless-recovery watchdog. Single-shot by construction now.
                 LeavingForRanked = false;
+                // The ban lane's own flag, by the same rule (B2).
+                if (LeavingForBan) Plugin.Log.LogInfo("[BAN] left the room that held a banned player");
+                LeavingForBan = false;
                 // Spectate attest edge state dies with the room (find 14's
                 // other half — a stale true battle state from THIS room must
                 // not suppress the next room's first edge).
@@ -4435,7 +4452,15 @@ namespace CompetitiveRounds
                         //    DC'er already in a losing position when they leave at 4-X
                         //    is recorded as a regular DC win, not a leave-% incident.
                         bool meaningfulPlay = totalPts >= 2 || seriesGames >= 1;
-                        if (matchIsRanked && meaningfulPlay && localR < 4 && oppR < 4
+                        if (BanFlaggedRoom(photonRoomId) || BanFlaggedRoom(PhotonNetwork.CurrentRoom?.Name)
+                            || BanKnownBanned(opponentSteamId))
+                        {
+                            // The ban lane (B2): no disconnect report for a
+                            // room that held a banned actor, or for a banned
+                            // leaver. The server refuses such a report too.
+                            Plugin.Log.LogInfo("[DC] Opponent left a room that held a banned player - no leave report");
+                        }
+                        else if (matchIsRanked && meaningfulPlay && localR < 4 && oppR < 4
                             && opponentSteamIdResolved && !opponentSteamId.StartsWith("photon_"))
                         {
                             // The series id as it stands NOW, at the
@@ -9398,6 +9423,145 @@ namespace CompetitiveRounds
             }
         }
         public static bool LeavingForRanked { get; set; } = false;
+
+        // ── The ban sweep (ask 2026-11-13, B2) ───────────────────────────────
+        // Every actor in the room that publishes an id (u_id, RoomActors.SteamIdOf;
+        // vanilla clients publish it too) is asked through GET /mod/check/{id}
+        // once per room, the answer cached five minutes (BanRules.SweepCache).
+        // On a banned actor: a notice, LeavingForBan, and leave the room. From
+        // that moment the room is flagged: this client sends no disconnect
+        // report and awards no disconnect win for it (the exit branch above,
+        // the opponent-left report, and the senders in ApiClient). Spectator
+        // seats return from Poll() before PollRoomState, so they do not sweep.
+
+        /// <summary>Set while this client is leaving a room because a banned
+        /// actor is in it. Cleared at every room exit. Never LeavingForRanked,
+        /// whose notice says the player left for a queued match.</summary>
+        public static bool LeavingForBan { get; set; } = false;
+        private static readonly BanRules.SweepCache banSweep = new BanRules.SweepCache();
+        private static float lastBanSweepAt = -999f;
+        private const float BanSweepEverySeconds = 2f;
+
+        /// <summary>True when `room` was found to hold a banned actor.</summary>
+        internal static bool BanFlaggedRoom(string room) => banSweep.RoomFlagged(room);
+
+        /// <summary>True when a held answer younger than five minutes says
+        /// this id is banned.</summary>
+        internal static bool BanKnownBanned(string steamId) =>
+            banSweep.KnownBanned(steamId, Time.realtimeSinceStartup);
+
+        /// <summary>The disconnect report senders' refusal (ApiClient): the
+        /// room the report names, or the current one, held a banned actor, or
+        /// the leaver is known banned.</summary>
+        internal static bool BanRefusesDcReport(string room, string leaverSteamId)
+        {
+            string cur = null;
+            try { cur = PhotonNetwork.CurrentRoom?.Name; } catch { }
+            return banSweep.RoomFlagged(room) || banSweep.RoomFlagged(cur) || BanKnownBanned(leaverSteamId);
+        }
+
+        /// <summary>An answer about an id from outside the sweep (the
+        /// opponent check), kept in the same cache.</summary>
+        internal static void NoteBanAnswer(string steamId, bool banned)
+        {
+            if (BanRules.IsSteamId(steamId)) banSweep.Answer(steamId, banned, Time.realtimeSinceStartup);
+        }
+
+        private static void TickBanSweep(bool inRoom)
+        {
+            if (!inRoom) return;
+            float now = Time.realtimeSinceStartup;
+            if (now - lastBanSweepAt < BanSweepEverySeconds) return;
+            lastBanSweepAt = now;
+            // A banned client's own requests are refused anyway; without
+            // consent nothing is sent; an offline room has no other actors.
+            if (BanState.Locked || !Plugin.DataConsentGranted || LeavingForBan) return;
+            if (PhotonNetwork.OfflineMode) return;
+            string room = PhotonNetwork.CurrentRoom?.Name;
+            if (string.IsNullOrEmpty(room)) return;
+            var ids = new List<string>();
+            var others = PhotonNetwork.PlayerListOthers;
+            if (others != null)
+                foreach (var actor in others)
+                {
+                    string id = RoomActors.SteamIdOf(actor);
+                    if (BanRules.IsSteamId(id) && !ids.Contains(id)) ids.Add(id);
+                }
+            // A banned answer still held (asked in the last room, or by the
+            // opponent check) acts at once.
+            foreach (string id in ids)
+                if (BanKnownBanned(id)) { LeaveRoomForBan(false); return; }
+            foreach (string id in banSweep.Due(room, ids, localSteamId, now))
+            {
+                string askedId = id;
+                string askedRoom = room;
+                ApiClient.ModCheckBanned(askedId, (ok, banned) =>
+                {
+                    float t = Time.realtimeSinceStartup;
+                    if (!ok) { banSweep.Failed(askedId, t); return; }
+                    banSweep.Answer(askedId, banned, t);
+                    if (!banned) return;
+                    string roomNow = null;
+                    try { roomNow = PhotonNetwork.CurrentRoom?.Name; } catch { }
+                    // A room changed since the ask: the next sweep of the new
+                    // room acts on the held answer if the actor is there too.
+                    if (!string.Equals(roomNow, askedRoom, StringComparison.Ordinal)) return;
+                    if (BanRules.IsSteamId(askedId) && !ActorStillInRoom(askedId))
+                    {
+                        // Gone before the answer: nothing to leave, but the
+                        // room stays flagged (no report for it).
+                        banSweep.FlagRoom(askedRoom);
+                        return;
+                    }
+                    LeaveRoomForBan(false);
+                });
+            }
+        }
+
+        private static bool ActorStillInRoom(string steamId)
+        {
+            try
+            {
+                var others = PhotonNetwork.PlayerListOthers;
+                if (others == null) return false;
+                foreach (var actor in others)
+                    if (string.Equals(RoomActors.SteamIdOf(actor), steamId, StringComparison.Ordinal)) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>The one leave path for a banned actor (the sweep and the
+        /// opponent check): flag the room, a notice, LeavingForBan, and
+        /// PhotonNetwork.LeaveRoom. `opponent` picks the opponent check's
+        /// wording.</summary>
+        internal static void LeaveRoomForBan(bool opponent)
+        {
+            string room = null;
+            try { room = PhotonNetwork.CurrentRoom?.Name; } catch { }
+            banSweep.FlagRoom(room);
+            if (LeavingForBan) return;
+            bool inRoomNow = false;
+            try { inRoomNow = PhotonNetwork.InRoom && !PhotonNetwork.OfflineMode; } catch { }
+            if (!inRoomNow) return;
+            LeavingForBan = true;
+            Plugin.Log.LogWarning("[BAN] banned player in the room (" + (opponent ? "opponent check" : "room sweep") + ") - leaving");
+            try
+            {
+                if (opponent)
+                    CompetitiveUI.ShowNotification("Your opponent is banned from the mod - leaving match.", new Color(1f, 0.3f, 0.3f), 8f);
+                else
+                    CompetitiveUI.ShowNotification("A player in this room is banned from the mod - leaving.", new Color(1f, 0.3f, 0.3f), 8f);
+            }
+            catch { }
+            try { PhotonNetwork.LeaveRoom(); }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("[BAN] LeaveRoom failed: " + ex.Message);
+                LeavingForBan = false;
+            }
+        }
+
         public static string LocalSteamId => localSteamId;
 
         /// <summary>Seat evidence: this game's T0. With the shared token adopted

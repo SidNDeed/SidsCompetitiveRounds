@@ -125,6 +125,13 @@
                         rule functions one at a time against copies of these
                         files and checks each control's FAIL set.
 
+      BanRules.cs       the ban lane (ask 2026-11-13): the time-left formatter
+                        and the countdown that never reads the PC clock, the
+                        three ban answers read with each new key absent, null
+                        and present, the lock's allow-list, the room sweep's
+                        cache and the admin length step. Its cases live in the
+                        harness-only BanRulesSelfTest.cs.
+
       ServerTextRules.cs    server text on the shop, ladder, artist and Recent
                         Series surfaces (v1.41.0 late i18n): a refusal is read
                         as "HTTP status: body", its body parsed as one JSON
@@ -191,6 +198,8 @@
     <Compile Include="../../plugin/ReadGateRules.cs" />
     <Compile Include="ReadGateRulesSelfTest.cs" />
     <Compile Include="FfaLeaveFigureRefusalCases.cs" />
+    <Compile Include="../../plugin/BanRules.cs" />
+    <Compile Include="BanRulesSelfTest.cs" />
   </ItemGroup>
 
 </Project>

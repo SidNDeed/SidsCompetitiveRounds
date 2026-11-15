@@ -276,6 +276,9 @@ namespace CompetitiveRounds
             // event source is live.
             try { if (Keybinds.ChatChannelTapped(chatInputOpen)) CycleChatSendChannel(); }
             catch (Exception e) { VanillaFixSupport.DiagLimited("KeybindChatTap", "[KEYBIND] chat tap: " + e.Message, 3); }
+            // The ban page (ask 2026-11-13): closes when the ban ends or its
+            // draw stops, and holds the EventSystem's navigation while open.
+            try { BanUI.Tick(); } catch { }
             NativeUI.Tick();
         }
 
@@ -314,7 +317,9 @@ namespace CompetitiveRounds
             // Sept 6 mail: the report-reason picker (IMGUI, backdrop-less).
             || MailUI.ModalOpen
             // Sept 6 item c: the full-screen IMGUI session report over the F5 page.
-            || SessionReportView.Active;
+            || SessionReportView.Active
+            // The ban page (ask 2026-11-13): IMGUI over whatever screen is up.
+            || BanUI.PageOpen;
 
         // AnyModalOwnsInput — the above PLUS every modal that raises its own
         // uGUI backdrop. A backdrop absorbs EventSystem clicks; NOTHING absorbs
@@ -396,6 +401,10 @@ namespace CompetitiveRounds
             // FIRST, before anything that can throw: releases the chat input lock
             // if the box stopped rendering (bug #128 — see TickChatLockWatchdog).
             TickChatLockWatchdog();
+            // The ban band (ask 2026-11-13, B5): the first claim on the
+            // top-centre column, so nothing paints over it; Repaint only, no
+            // control, its own try so it can never starve what follows.
+            try { BanUI.DrawBand(); } catch { }
             // Spectator blackout/HUD draws EARLY (#255): it must not be
             // starveable by a later overlay throwing, and everything after it
             // may legitimately paint on top (notifications, Tab stats, chat).
@@ -439,6 +448,7 @@ namespace CompetitiveRounds
             DrawAdminPrompt();
             DrawConfirm();
             DrawBugReportModal();
+            try { BanUI.DrawPage(); } catch { }   // the ban page (ask 2026-11-13, B5)
             DrawBugReportAdminViewer();
             DrawLogViewerModal();
             DrawBlockDebug();  // debug-only; toggle via BlockDebugEnabled below

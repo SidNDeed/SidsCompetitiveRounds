@@ -528,6 +528,7 @@ d5995564f7e4524b	N	rev:7bb32bf7cd947a61 'hold' means wait, keep or own here; nam
 82c81663b6e1bf07	N	rule:N1	A pack is still being resolved - it will be checked again shortly
 69c0abe342301e52	N	rule:N1	A player hasn't received the new settings yet - try again in a moment.
 24ad5e206229cc67	N	rule:N1	A player in this game has spectating disabled.
+65210eda5ac0b34b	N	rule:N1	A player in this room is banned from the mod - leaving.
 0372c4d71395a2ad	N	rule:N1	A player joined the match
 6176dc518ac6e5e3	N	rule:N1	A player's mod is too old for these settings - they need to update, or turn the setting off.
 9954788202428cec	N	rule:N1	A quick follow-up shot (QShoot) counts as Conditional damage
@@ -645,6 +646,7 @@ c294dd8cfffa97ad	N	rule:N1	Anonymizes your Steam ID, display name, and Discord l
 4c632b2b3d50160e	N	rev:2c0a303db2f9d4f6 a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	Anti-cheat
 4c459601c34257dd	N	rule:N1	Apex
 cfde026b5eb11e8b	N	rule:N1	Apex Shark
+d8cb03e33092755b	N	rule:N1	Appeal
 fa7e5eb35adccb3e	N	rule:N1	Appear offline (Home lists): <color=#88FF88>ON</color>
 8b978ab93e691bc5	N	rule:N1	Appear offline (Home lists): <color=#FF9966>OFF</color>
 5f7ffa4a353bda2e	N	rule:N1	Apple Stem
@@ -660,6 +662,7 @@ adca584b7f8c32ec	N	rule:N1	Artist Studio
 c6db2ec02dcf3556	N	rule:N1	Ascendant
 ac1861b407332050	N	rule:N1	Ash Gradient
 6f2d396e557b5f76	N	rule:N1	Ash walls with a dark crimson accent over a deep blood-red dark, red embers rising.
+eab320f77c0676f6	N	rule:N1	Asking the server how long the ban lasts...
 f538f0d0c876ecdf	N	rule:N1	Async (6-week)
 c40497b1048c1314	N	rule:N1	Async Champion
 732bc6ebb89a10d9	N	rule:N1	Async Finalist
@@ -707,6 +710,9 @@ d8bb8f01ecddcbb6	N	rule:N1	Ban a player
 eb7f64cd8b72a17b	N	rule:N1	Ban {0}
 c8cd83f62e9d6c90	N	rule:N1	Banned
 82dc4c9ba2d0d389	N	rule:N1	Banned Players
+3333d3ba83f57f13	N	rule:N1	Banned from the mod's online features
+0e45b4394413c96e	N	rule:N1	Banned from the mod's online features - permanent
+874c89e485b935e6	N	rule:N1	Banned from the mod's online features - {0} left
 2b1074ee9054cc37	N	rule:N1	Banned players - type to search
 3f16022a617b9c28	N	rule:N1	Be right back
 7b9f56b445e86e6a	N	rule:N1	Bear
@@ -993,6 +999,7 @@ c3accb895f001e39	N	rule:N1	Conditional
 04a212215ef9fbf6	N	rule:N1	Confirm
 bf82cf62059bdd3c	N	rule:N1	Confirm accept
 cfd434e1ceba2df1	N	rule:N1	Confirm — really delete
+f095ba8f8f22f768	N	rule:N1	Connecting the mail to the admins...
 be82ac865c3763a4	N	rule:N1	Connecting to the game...
 5fca22cb07b3971d	O	rule:O	Connection was lost - returning to menu.
 84a7957aad998fb6	N	rule:N1	Connection was lost — returning to menu.
@@ -1028,6 +1035,7 @@ a7a003049dda8ac7	O	rule:O	Could not close repair reminder:
 a946a02658260725	N	rule:N1	Could not confirm your seat. Retrying
 121a6b29710d7dbf	N	rule:N1	Could not decode one of the animation frames.
 030e0672400e1534	N	rule:N1	Could not join as spectator - the game may have ended.
+a97e4c2c698e4b52	N	rule:N1	Could not load the messages.
 eb7a493539c5d8c3	N	rule:N1	Could not load this report
 e85a2435937a0b9f	N	rule:N1	Could not load this report (error {0})
 c5df9fd9a7f89cc7	N	rule:N1	Could not open that cosmetic preview.
@@ -1162,6 +1170,7 @@ e29fa79082af77a5	N	rule:N1	Delete Chat Message...
 13030ba667c11d42	N	rule:N1	Delete a chat message - type to search
 0e629a058d09bbfb	N	rule:N1	Delete chat message
 e0a26141796cf26a	N	rule:N1	Delete this message?
+e16cac651b17ed9e	N	rule:N1	Deleting...
 3d44114e197112dc	N	rule:N1	Demolitionist
 a957d1b7bc867ae0	N	rule:N1	Demon Wings
 607586a5c7a6fab4	N	rule:N1	Demonic
@@ -1765,6 +1774,7 @@ b073357d5e9db54d	N	rule:N1	Left tournament signup
 a2c2f1934a27f01d	N	rule:N1	Left your game to join the queued match - no leave will be recorded.
 b7e8916505bf72d3	N	rule:N1	Legendary
 4459b791a6805728	N	rule:N1	Lemon
+3bade34ecbc5d996	N	rule:N1	Length
 9a1e0ba477c99177	N	rule:N1	Less than 5
 cf0f814cc1ca088e	N	rev:53e49690215f493b 'hold' means wait, keep or own here; names no key	Lets others see which cards you hold, in the mod and in Discord.
 f25d3c50abaee5db	N	rule:N1	Level 1
@@ -1779,6 +1789,7 @@ fef54a0228deda82	N	rule:N1	Lifetime totals for your account, from the live serve
 4504e5f0bfccb6e4	N	rule:N1	Lightning
 10c2ab251935320b	N	rule:N1	Lightspeed
 7e845d62d2ff3863	N	rule:N1	Lime
+439aaa791f8ff5ce	N	rule:N1	Limits: one message every 10 minutes and five a day.
 d5cc324443a8277d	N	rule:N1	Link code: {0}
 275b7baf4f13ac03	N	rule:N1	Link codes are disabled on the broadcast seat.
 9a079643ddf31581	N	rev:eb2b27235249e4b7 'tab' is a tab of the mod's menu; names no key	Link your Discord account first (Home tab) to use RLFP pings.
@@ -1802,7 +1813,7 @@ cbda8c4ca3faccb0	N	rule:N1	Loading your card...
 1ee7469705bf8cf5	P	rule:P	Loading your dances - try {0} again in a second.
 13c6b6b00c3614b6	N	rule:N1	Loading your dances...
 06763d5bb728c2a4	N	rule:N1	Loading your packs...
-b04ba49f848624bb	N	rev:a0dceb19c09749d7 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace); names no key	Loading...
+b04ba49f848624bb	N	rev:e048232553d8877f a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace) and the ban page's message-thread status (BanUI); names no key	Loading...
 a798882f1c31099b	N	rule:N1	Locked
 7ecb9e49219df7f9	N	rule:N1	Locks the map to ROUNDS' Gold palette (warm yellow).
 1ca68d13c18e8e43	N	rule:N1	Locks the map to ROUNDS' Poison palette (acid green).
@@ -1840,6 +1851,7 @@ e2ae05adfe58ad36	N	rule:N1	Machine translation - the English notes are on GitHub
 92379cbb8ecf6961	N	rule:N1	Mail
 9119f6e8e1e6380c	N	rule:N1	Mail ({0})
 e431694e93597eaf	N	rule:N1	Mail needs a secure connection to the server - it is unavailable on this connection.
+b3a27b607a4a75e5	N	rule:N1	Mail to the admins is unavailable right now.
 5fb0b4362428b56f	N	rule:N1	Main menu music: Default = ROUNDS' own theme, My playlist = your selected custom music, None = silen
 abf0c9e2bd591cf8	N	rule:N1	Manage your cosmetics and earn 30% on each paid purchase - gifts and your own buys pay nothing. Size
 357c98d97ceb16fd	N	rule:N1	Manual restoration marked complete.
@@ -1877,6 +1889,7 @@ fe604db7833da029	N	rule:N1	Max {0} players
 798a99d1d8ff14b5	N	rule:N1	Menu music: <color=#88FF88>My playlist</color>
 af1789e79d5ee6ea	N	rule:N1	Menu music: <color=#FF9966>None</color>
 ea6dfcad0bbb0197	N	rule:N1	Menu update bail
+68f4145fee7dde76	N	rule:N1	Message
 fc0146814b020018	N	rule:N1	Message (shown to every player)
 c7e4e114997188bb	N	rule:N1	Midas
 4c7bdd811c9f29e0	K	rule:K	Middle Mouse
@@ -2022,9 +2035,11 @@ eddf8963477756fa	N	rule:N1	No leaderboard data
 d5204921aec730c6	N	rule:N1	No mail yet.
 0be6a25758e1f32b	N	rule:N1	No matches.
 21c960d176f4b50c	N	rev:4ae2243ab4c0ea86 the chat box's own status text (DrawChatInput and RefreshChatLog are binding-dependent: they name the chat keys through KeybindRowFace); names no key	No messages in this channel yet.
+048dda89e153e722	N	rule:N1	No messages yet.
 d1a321b6ff6c3937	N	rule:N1	No opponent has enough ranked series against this group yet.
 6043e614319ca2a3	N	rule:N1	No preset is free of modded items yet.
 7b6404043fbac559	N	rule:N1	No ranked 1v1 series recorded for the selected players yet.
+945cedaaca99369c	N	rule:N1	No reason was given.
 29ac10d1f29b9a81	N	rule:N1	No recent series
 31c3631d596f2157	N	rev:a99af20110a01b73 'keys on the server's row id' is database keying; names no key	No server-issued chat lines are in this session's log.\n\nOnly messages this client received from th
 29873ae5ee306392	N	rule:N1	No server-issued chat lines are in this session's log.\n\nPick a message the author sent; the mute l
@@ -2060,6 +2075,7 @@ db2c45d557936743	N	rule:N1	Not started
 182fb22139d51c8a	N	rule:N1	Now Playing: {0} - {1}
 22ad4e1e5ad8f9cc	N	rule:N1	Now spectating.
 8114ab3a57601ffc	N	rule:N1	Nuclear glasses
+e096da0b07306cee	N	rule:N1	Number of days (1-3650)
 7a967cbeea59c2f0	K	rule:K	Numlock
 ad50489054ddaae0	N	rule:N1	OFF
 311b3d10cac9612a	N	rule:N1	ONE CONDITIONAL HIT
@@ -2101,6 +2117,7 @@ e5850c4c7089ff14	N	rule:N1	Open for {0} gold
 01767e2914ca8270	N	rule:N1	Open for {0} shards
 24ecf950cbf20b50	N	rule:N1	Open the Info library
 d473263c91c2576d	O	rule:O	Open the Shop
+3f8398a2ea8d76f6	N	rule:N1	Open the mod menu to write to the admins.
 3e6e4a38853c4960	N	rule:N1	Open today's free pack
 92f3f98eec9ee74a	N	rule:N1	Open with gold
 1f299c295b149deb	N	rule:N1	Open with shards
@@ -2216,6 +2233,7 @@ cbdb204cfdf33767	N	rule:N1	Per-letter violet → hot pink gradient.
 32efb45b331be9c8	N	rule:N1	Perfect balance. One light, one dark.
 63c904559993935c	N	rule:N1	Performance
 baae5e74ea779b7a	N	rule:N1	Performance master switch — flips ALL the patches below at once.
+af0fa7cd4eb8ae17	N	rule:N1	Permanent
 c65996e876d952c7	N	rule:N1	Pestilence
 023f16c08cac4b78	N	rule:N1	Phantom
 3e978fbf8aad93b7	N	rule:N1	Phoenix
@@ -2444,6 +2462,7 @@ ea1e194a903d0c5f	N	rev:8a3f00c495d08e30 a page or section title of the info libr
 164da91182aa67ab	N	rule:N1	Ready-up failed — retrying search
 f219cc0614ae6860	N	rule:N1	Reason
 f6826f8fc9b458f2	N	rule:N1	Reason (optional)
+2c25e64f53a5c729	N	rule:N1	Reason:
 89992da5b314fd67	N	rule:N1	Rebirth
 c4097eedd44962a5	N	rule:N1	Reborn after defeat
 76eec760c9b6e63e	N	rule:N1	Recent
@@ -2648,6 +2667,7 @@ a5b32af957ef73ce	N	rule:N1	Send report
 c338c191ab1e9319	N	rule:N1	Sending...
 35f49dcfbfb2e03f	N	rule:N1	Sent
 03c6d014658f7f8a	N	rule:N1	Sent.
+d29b63abdf62021f	N	rule:N1	Sent. The admins answer here.
 40c20d94e78fa142	N	rule:N1	Series
 3618548cc4b479da	N	rule:N1	Series ID (UUID)
 35b9dec4c7256309	N	rule:N1	Series Score: {0} - {1}
@@ -2722,6 +2742,7 @@ b76e070645519586	N	rule:N1	Show Gold
 3957743fc4987882	N	rule:N1	Show inactive players ({0}d+): <color=#FF9966>OFF</color>
 0f368c6f7044d2e8	N	rule:N1	Show inactive players: <color=#88FF88>ON</color>
 f5e9b43b1d2e552d	N	rule:N1	Show inactive players: <color=#FF9966>OFF</color>
+e870fd889a51000c	N	rule:N1	Show older messages
 4fc8a40beb83bfd8	N	rule:N1	Showing {0} of {1}
 575fb28d1b6dfec7	N	rule:N1	Showing: Elo
 223b8527cddb50f5	O	rule:O	Showing: Elo over games
@@ -2741,6 +2762,7 @@ bf5674bc86b15488	P	rule:P	Shows community chat in the corner while you play. Pre
 16c45d0311571f2a	N	rule:N1	Sign Up for Tournament
 8e3b550f91ba0367	O	rule:O	Sign in on Steam to see your ladders.
 393bd9e94e9108ea	N	rule:N1	Sign up to unlock force-start
+fc38c2323893737c	N	rule:N1	Sign-in for mail to the admins is not ready yet - try again in a moment.
 7fd7ede55c126b5c	N	rule:N1	Sign-in is not ready yet - try again in a moment.
 884cce215dc902e0	N	rule:N1	Sign-in still pending - try again in a moment.
 0ffe1574e8168b10	N	rule:N1	Signed animation fields are required
@@ -3043,6 +3065,7 @@ a0ec6c71c98888b2	N	rule:N1	The secure connection to {0} was refused. The portal 
 e5701337d8b35a27	N	rule:N1	The selected cosmetic is still loading.
 0fd73328ec70e8e0	N	rule:N1	The server could not answer about your pack - checking again shortly
 1874f33a0c88ff4e	N	rule:N1	The server could not read that trade request - update the mod or try again
+cf394573d757e635	N	rule:N1	The server did not say when the ban ends.
 7c49586ebb3a3722	N	rule:N1	The server is busy with that trade - try again in a moment
 fa0fcaf674f50ff0	N	rule:N1	The server kept asking us to pause - we waited as long as we can; the rest are still in your binder
 335870f68a38779d	N	rule:N1	The server refused that - try again in a moment
@@ -3072,6 +3095,7 @@ b21bd14ee4c5c4af	N	rule:N1	Third-Place Match
 04d45c0b9eb0bed3	N	rule:N1	This account was deleted - there is no pack to recover
 7b7e7647c4513701	O	rule:O	This album requires a newer mod version
 9a8fa1b99f5627a9	N	rule:N1	This artist has restricted you from buying their items
+e6efa679cdeadb80	N	rule:N1	This ban is permanent.
 eed2a5ec4901e253	N	rule:N1	This cosmetic has not shipped in the mod yet and cannot be gifted
 4ff7d5fcbf5b0a58	N	rule:N1	This cosmetic has not shipped in the mod yet; stock stays closed until it does
 ab0cb0ac1b37ac2e	N	rule:N1	This cosmetic has not shipped yet; adjust its existing submission instead
@@ -3099,6 +3123,7 @@ c4780f4837eebde8	N	rule:N1	Thunderbird
 5bd44ebe63cd3b94	N	rule:N1	Tier
 30dcd8cab0b0f64b	N	rule:N1	Tier {0}
 ef0fc164f793f689	N	rule:N1	Time in lead
+0e16b12bbe3d1a81	N	rule:N1	Time left: {0}
 f54d4c1fe052a104	N	rule:N1	Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot
 698e542479926ac3	N	rule:N1	Time's up - {0} picked automatically.
 018514a3d58aa083	N	rule:N1	Timeline
@@ -3116,6 +3141,7 @@ a116f7255e19431f	N	rev:421590b16f48f162 a page or section title of the info libr
 05e759d3a5611e8a	N	rule:N1	To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and 
 56506086c6aef291	N	rule:N1	To pick the best server region for a match, the mod measures your ping to each Photon region and sen
 a201e92f6e7c9226	N	rule:N1	To {0}
+91dee8c86b97a03b	N	rule:N1	To: the admins
 a88aedfc4f2bb81f	N	rule:N1	To: {0}
 1b4230aae70d4644	N	rule:N1	To: {0} and {1} others
 07a7384e5943f8b3	N	rule:N1	Today's free pack is already claimed
@@ -3125,6 +3151,7 @@ fd7a242888698ca0	N	rule:N1	Too many messages - try again in {0} hours.
 b4add5d9c65f50ac	N	rule:N1	Too many messages - try again in {0} minutes.
 f7bc8ed90c03af92	N	rule:N1	Too many messages - try again in {0} seconds.
 3a10c33de5c861b4	N	rule:N1	Too many messages - wait a minute and try again.
+e598580a6b8ca003	N	rule:N1	Too many messages to the admins.
 6f9591653d343912	N	rule:N1	Too many recipients for one message.
 27c832cb50f6c0ab	N	rule:N1	Too many requests at once - wait a few seconds and try again
 a77ff322dbbf723c	N	rule:N1	Top Dog
@@ -3171,6 +3198,10 @@ f5b022a24101fc5a	N	rule:N1	Translate SCR (web portal)
 073d3d4eea1bed0f	N	rule:N1	Trigger Refresh
 35f58c657c654b24	N	rule:N1	Tropical teal sinking into deep blue. Two-color gradient.
 88b33e4e12f75ac8	N	rule:N1	True
+9736644cd040e379	N	rule:N1	Try again in {0} hours.
+1807ea6ffce55dae	N	rule:N1	Try again in {0} minutes.
+fa809f432f5a9ac1	N	rule:N1	Try again in {0} seconds.
+fdbd645ec0a71fc9	N	rule:N1	Try again later.
 0c06f367e6f12965	N	rule:N1	Tryhard
 05622e2e52c968bb	N	rule:N1	Trying, hard.
 7039da614328dbb7	N	rule:N1	Turtle
@@ -3186,6 +3217,7 @@ fc31465be9e079df	N	rule:N1	Two glowing green feelers. Take me to your leader.
 9c58c47f379b8af7	N	rev:95f9ac391228671d rules prose: its input words are actions (press block, hold jump), the mod's own buttons and tabs, possession (hold a rung) or articles, numerals and variables; it names no rebindable key	Two teams of two play a best-of-3 series.\n\n<color=#FFD94D><b>HOW TO PLAY</b></color>\n\n- Random q
 1379a85c7654f115	N	rule:N1	Tycoon
 de6c0edd74bd1146	N	rev:e8b7d027057c8ff3 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace); names no key	Type !link CODE in Discord
+9eab7314f93eb425	N	rule:N1	Type a whole number of days from 1 to 3650.
 6f038cc9011f8772	N	rev:bd3f434205634b9d a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace); names no key	Typing channel
 be2aacc29e7b8ad4	P	rule:P	Typing: {0}  ({1} to change)
 7a9e4183785b6990	N	rule:N1	UNC
@@ -3808,6 +3840,7 @@ b7333d5b1bdacbc3	N	rule:N1	Where their gold came from
 6c7e2155b7b8c086	N	rule:N1	Which channel for {0}?
 1e3593aa9e3efe1e	N	rule:N1	Which character your picture shows: Follow uses the one you have selected in the character menu, or 
 8f6f68e46a3e45f4	N	rule:N1	Which language for {0}?
+95c962ad3896c746	N	rule:N1	While the ban lasts, the mod's online features are off for this account.
 7afa3cb197e2dfdf	N	rule:N1	White Cursor
 1f64f5776b09e927	N	rule:N1	Who can mail me: <color=#88FF88>Everyone</color>
 8d0da7eaad5c45b2	N	rule:N1	Who can mail me: <color=#FF9966>Nobody</color>
@@ -3880,6 +3913,8 @@ e6ddadd0a7369a74	O	rule:O	Worn: {0}
 c99d12a2a8f36120	N	rule:N1	Wrap your name in <b>bold</b>. Stackable with other name styles.
 609dfb565c93a98b	N	rule:N1	Wrap your name in <i>italic</i>. Stackable with other name styles.
 89da64f4fb77bd76	N	rule:N1	Write a message first.
+c7eb4708d76b851d	N	rule:N1	Write a subject and a message.
+90ecb357e45a52d4	N	rule:N1	Write to the admins
 d46cc0b91a618d58	N	rule:N1	Wrong password - try again
 6703be73dbca5860	N	rule:N1	Wrong password — try again.
 b8c7196ddeefdf59	N	rule:N1	XL Name
@@ -3930,6 +3965,7 @@ e03e13e5bb0bbe77	N	rule:N1	Your Block Rate
 a09387a2e372ec9a	N	rule:N1	Your FFA match is still running. Rejoin? {0}
 068fd40efe11d831	N	rule:N1	Your Hit Rate
 fafa7a2e2b4157b6	N	rule:N1	Your Player Cards settings changed elsewhere - refreshed, try again
+a320ccc59cd96de0	N	rule:N1	Your ban has ended.
 ef6344b64f474181	N	rule:N1	Your block list is full - unblock someone first.
 5aeaf96140298b59	N	rule:N1	Your card as other players see it.
 6e1b2cec7ca0d70c	N	rule:N1	Your card could not be loaded right now - it is tried again shortly.
@@ -3940,6 +3976,7 @@ a2e51f8d50cb3129	N	rule:N1	Your last pack ({0}) - {1}
 c2c4b1271a540c47	N	rule:N1	Your match (R{0}{1}): vs <color=#FFDE88>{2}</color>
 3bddba2aa07f0439	N	rule:N1	Your match is still running. Rejoin? {0}
 71214d5968543108	N	rule:N1	Your message was removed and you are muted for {0} minutes (auto-moderation).
+12f528f69dbc7ed6	N	rule:N1	Your messages to the admins
 2bbe77e5794acb11	N	rule:N1	Your name fades from warm amber into deep pink.
 932d39ba6afffe50	N	rule:N1	Your no-show penalty: <color=#FFCC44>{0}%</color>
 9928a61ba2ff6720	N	rule:N1	Your opponent is banned from the mod - leaving match.
@@ -4420,5 +4457,6 @@ b4be910bc862aeca	N	rule:N1	{0}'s binder is private - they can still propose a tr
 dda3e8d0871cf0a2	O	rule:O	{0}: rating {1}
 6b488e114d476ea9	O	rule:O	{0}: rating {1} -> {2} ({3})
 69d21100feea50e4	O	rule:O	{0}: {1} gold
+e5f0de62e9b456cf	N	rule:N1	{0}d {1}h {2}m
 f7ce37d55c66b97c	N	rule:N1	{0}h ago
 90cee0472af31ee4	N	rule:N1	{0}ms opp (peer-reported)

@@ -244,6 +244,8 @@ namespace CompetitiveRounds
                 Plugin.Log.LogInfo("[CHAT] Connect skipped — no data consent");
                 return;
             }
+            // The ban lane (B6): a banned account does not connect.
+            if (BanState.Locked) { BanState.NoteRefused("/api/v1/ws/chat"); return; }
             running = true;
             cts = new CancellationTokenSource();
             sendSignal = new SemaphoreSlim(0);
@@ -424,6 +426,9 @@ namespace CompetitiveRounds
                 string wsUrl = baseHttp.Replace("https://", "wss://").Replace("http://", "ws://") + "/api/v1/ws/chat";
                 Task senderTask = null;
                 bool connected = false;
+                // The ban lane (B6): checked again before every socket, as
+                // a lock can begin while the loop runs.
+                if (BanState.Locked) { BanState.NoteRefused("/api/v1/ws/chat"); running = false; break; }
                 try
                 {
                     socket = new ClientWebSocket();

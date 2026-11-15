@@ -1116,7 +1116,8 @@ def test_the_harness_compiles_only_the_rule_files():
                       "plugin/NameGlyphs.cs",
                       "plugin/SessionReportRules.cs", "plugin/ShowcaseRules.cs",
                       "plugin/DamageNumberRules.cs",
-                      "plugin/KeybindRules.cs", "plugin/ServerTextRules.cs"):
+                      "plugin/KeybindRules.cs", "plugin/ServerTextRules.cs",
+                      "plugin/BanRules.cs"):
         assert any(p.endswith(rule_file) for p in included), (
             "%s is not compiled into the harness" % rule_file)
     # The ladder rules' cases are the harness's own half of the partial
@@ -1125,6 +1126,11 @@ def test_the_harness_compiles_only_the_rule_files():
     plugin_proj = (REPO / "plugin" / "CompetitiveRounds.csproj").read_text(encoding="utf-8")
     assert "TitleLadderRulesSelfTest" not in plugin_proj
     assert not (REPO / "plugin" / "TitleLadderRulesSelfTest.cs").exists()
+    # The ban lane: BanRules' cases are the harness's own half of its
+    # partial class, compiled here and never shipped in the plugin.
+    assert "BanRulesSelfTest.cs" in included
+    assert "BanRulesSelfTest" not in plugin_proj
+    assert not (REPO / "plugin" / "BanRulesSelfTest.cs").exists()
     # Item 13: the settings model's cases are the harness's own file; the plugin
     # compiles the model and never it. Its I18n stand-in is the board-row-27
     # I18nHarnessStub.cs, asserted below (merge pass 3: one stand-in, not two).
@@ -1642,6 +1648,67 @@ def test_the_read_gate_suite_ran_every_case_and_none_failed(harness_run):
     # (latched_before_any_advert: log, off and its control). The floor is
     # that count (#342). Raise it when cases are added.
     assert run >= 41, "the ReadGateRules suite shrank to %d cases" % run
+
+
+# -- the ban lane (ask 2026-11-13): BanRules, executed ------------------------
+
+def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
+    """The ban lane's pure rules: the countdown and its formatter, the
+    parsers, the sign-in refusal, the answer classifiers, the allow-list,
+    the room sweep's cache, the length step and the appeal texts."""
+    suites = _suites(harness_run)
+    assert "ban" in suites, "the BanRules suite did not report"
+    run, fail, verdict = suites["ban"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[ban\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, (
+        "the suite declared run=%d but printed %d case lines" % (run, printed))
+    # The count on the commit that added the suite (#342). Raise it when
+    # cases are added.
+    assert run >= BAN_SUITE_FLOOR, "the BanRules suite shrank to %d cases" % run
+
+
+# 138 cases on the commit that added the suite: formatter 12, countdown 5,
+# parsers 31, sign-in 6, answers 15, allow-list 30, sweep 12, lengths 14,
+# appeal 13.
+BAN_SUITE_FLOOR = 138
+
+
+@pytest.mark.parametrize("name", [
+    # the formatter's boundaries: 0, 59 s, 1 h, 1 day, permanent
+    "format: 0 s reads 0m",
+    "format: 59 s reads 59s",
+    "format: 1 h reads 1h 0m",
+    "format: 1 day reads 1d 0h 0m",
+    "format: no end time reads Permanent",
+    # the countdown is the answer less the real time held
+    "countdown: 60.5 s held takes 60 s off",
+    "countdown: a clock behind the answer takes nothing off",
+    # each parser with its keys present, null and absent
+    "modcheck: keys present",
+    "modcheck: keys null",
+    "modcheck: banned absent is not banned",
+    "banme: keys present",
+    "banme: keys null is a permanent ban",
+    "banme: keys absent",
+    "bansession: keys present",
+    "bansession: a null token is no session",
+    "bansession: keys absent is no session",
+    "end key: modcheck absent",
+    "end key: banme null",
+    # the allow-list classification
+    "allow: /api/v1/mod-version is sent",
+    "allow: /api/v1/ban/me is sent",
+    "allow: /api/v1/mod/check/{own} is sent",
+    "allow: /api/v1/mod/check/{other} is refused",
+    "allow: /api/v1/queue/join is refused",
+    "allow (control): the own check without a known id is refused",
+    "token: never on any other route",
+])
+def test_the_ban_rules_each_have_a_case(harness_run, name):
+    line = _named_case(harness_run, name, "ban")
+    assert line.startswith("[ban] PASS"), line
+    assert " | got=" in line, "the case printed no measurement: " + line
 
 
 @pytest.mark.parametrize("name", [

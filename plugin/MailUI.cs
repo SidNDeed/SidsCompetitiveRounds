@@ -870,6 +870,8 @@ namespace CompetitiveRounds
             var sb = new StringBuilder(160);
             if (unread) sb.Append("<color=#FFD94D>*</color> ");
             if (s.IsBroadcast) sb.Append("<color=#FFD94D>[").Append(I18n.Tr("Announcement")).Append("]</color> ");
+            // The ban lane (B6): a banned player's mail to the admins.
+            if (s.IsAppeal) sb.Append("<color=#FF7A7A>[").Append(I18n.Tr("Appeal")).Append("]</color> ");
             if (view == View.Inbox)
             {
                 string name = s.sender != null ? s.sender.name : "?";

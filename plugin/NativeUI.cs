@@ -1805,13 +1805,18 @@ namespace CompetitiveRounds
         /// "the F5 chat panel covers this" — which is only true on ONE of the 14
         /// tabs; on the other 13, arriving chat was invisible.</summary>
         public static bool HomeChatPaneVisible => isOpen && currentTab == TAB_HOME;
-        public static void Toggle(){if(isOpen)Close();else Open();}
+        public static void Toggle(){if(BanUI.PageOpen){BanUI.ClosePage();return;}if(isOpen)Close();else Open();}
         public static void MarkDirty()=>dirty=true;
         public static void SetLinkCode(string code){if(txtLinkCode!=null)UIFactory.SetTextRaw(txtLinkCode,I18n.TrF("<color=#00FFFF>{0}</color>  - type <color=#FFFFFF>!link {1}</color> in Discord",code,code));}
 
         public static void Open()
         {
             if(!UIFactory.Ready){UIFactory.InitTypes();UIFactory.InitFont();}if(!UIFactory.Ready)return;
+            // The ban lane (ask 2026-11-13, B5/B6): while this account is
+            // banned the menu's one entry opens the ban page instead of the
+            // tabs. The overlay canvas still comes up: the click blocker the
+            // page's modal term raises is its child.
+            if(BanState.Locked){try{EnsureOverlayCanvas();}catch{}BanUI.ShowPage();return;}
             /* Bug #46: use IsInOnlineRoom, not IsInRoom — Photon's OfflineMode (Sandbox)
              * counts as "in a room" and lingers at the main menu after leaving Sandbox,
              * which kept inGameMode=true and hid the ranked Disable button until relaunch. */
@@ -1962,7 +1967,8 @@ namespace CompetitiveRounds
         {
             get
             {
-                try { return isOpen && pageBuilt && pageGO != null && pageGO.activeInHierarchy; }
+                // The ban page (ask 2026-11-13) captures while it is drawn.
+                try { return (isOpen && pageBuilt && pageGO != null && pageGO.activeInHierarchy) || BanUI.PageCapturing; }
                 catch { return false; }
             }
         }
@@ -1972,6 +1978,8 @@ namespace CompetitiveRounds
             // Item 13 round 2: the settings driven-input harness ticks before the
             // open gate, so a scenario that closes or rebuilds the page keeps going.
             SettingsDriveTick();
+            // The ban lane: no tab page stays open on a locked account.
+            if(isOpen&&BanState.Locked){Close();return;}
             if(!isOpen||!pageBuilt)return;
             ApplyPendingInfoScroll();
             if(pageGO==null||!pageGO.activeInHierarchy)
@@ -6513,6 +6521,7 @@ namespace CompetitiveRounds
             try
             {
                 if (isOpen) return false;   // an operator's page — never claim it
+                if (BanState.Locked || BanUI.PageOpen) return false;   // the ban page is not the page
                 Open();
                 if (!InputCaptureActive) { showcaseOwned = false; return false; }
                 showcaseOwned = true;
@@ -6656,6 +6665,7 @@ namespace CompetitiveRounds
         /// from outside, #622). Never user navigation.</summary>
         internal static void DevOpenTab(int idx)
         {
+            if (BanState.Locked) return;   // the ban page has no tabs
             try { Open(); SwitchTab(idx); MarkDirty(); }
             catch (Exception ex) { Plugin.Log.LogWarning("[NATIVE] dev open tab threw: " + ex.Message); }
         }
@@ -23193,9 +23203,26 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static GameObject BuildAdminBanRow(Transform parent, int idx)
         {
             var row = UIFactory.CreatePanel($"AB{idx}", parent, new Color(0.2f, 0.13f, 0.13f, 0.85f));
-            UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: 4, padB: 4);
-            UIFactory.AddLE(row, prefH: 32, flexH: 0);
-            UIFactory.CreateText("ABT", row.transform, "", 13f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(220, 26));
+            // The ban lane (B4, B7): two lines of flexible width - the name and
+            // the time left, then the WHOLE reason, wrapped. minH only, no
+            // prefH: the row's height is derived from the reason's wrapped
+            // height (the FFA browser row's shape), so a long reason grows
+            // the row and the tab's scroll absorbs it.
+            UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: 4, padB: 4, forceExpandH: false);
+            UIFactory.AddLE(row, minH: 32, flexH: 0);
+            var col = new GameObject("ABC");
+            col.transform.SetParent(row.transform, false);
+            col.AddComponent<RectTransform>();
+            UIFactory.AddVLG(col, spacing: 1);
+            // prefW pins the column: the wrapped reason below reports its
+            // unwrapped width upward otherwise (#132).
+            UIFactory.AddLE(col, prefW: 600, minW: 200, flexW: 1);
+            var head = UIFactory.CreateText("ABT", col.transform, "", 13f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 22));
+            UIFactory.SetWordWrap(head, false);
+            var why = UIFactory.CreateText("ABR", col.transform, "", 12f, new Color(0.75f, 0.75f, 0.75f), UIFactory.AlignTopLeft, sizeDelta: new Vector2(0, 16));
+            UIFactory.SetWordWrap(why, true);
+            UIFactory.SetTextAutoHeight(why, 20);
+            UIFactory.CreateButton($"ABL{idx}", row.transform, "Length", 11f, C_WHITE, new Color(0.35f, 0.30f, 0.15f, 0.9f), () => { }, sizeDelta: new Vector2(70, 24));
             UIFactory.CreateButton($"ABU{idx}", row.transform, "Unban", 11f, C_WHITE, new Color(0.2f, 0.45f, 0.2f, 0.9f), () => { }, sizeDelta: new Vector2(70, 24));
             row.SetActive(false);
             return row;
@@ -23204,11 +23231,30 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static void FillAdminBanRow(GameObject row, ApiClient.BannedUserEntry e)
         {
             row.SetActive(true);
-            var txt = row.transform.Find("ABT");
+            // Names and reasons are other people's text: AdminDisplay flattens
+            // markup and control characters, and both lines are set raw (a
+            // reason is shown as written, never translated). The server cuts a
+            // reason at 256 characters, so 300 here is the whole of it.
+            var txt = row.transform.Find("ABC/ABT");
             if (txt != null)
             {
-                string line = $"<b>{Trunc(e.display_name ?? e.steam_id, 16)}</b>  <color=#999>{Trunc(e.reason, 28)}</color>";
-                foreach (var c in txt.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetText(c, line); break; }
+                string name = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? e.steam_id : e.display_name, 28);
+                string left = BannedRowTimeLeft(e);
+                string line = $"<b>{name}</b>" + (left.Length > 0 ? $"  <color=#FFB0B0>{left}</color>" : "");
+                foreach (var c in txt.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetTextRaw(c, line); break; }
+            }
+            var rtxt = row.transform.Find("ABC/ABR");
+            if (rtxt != null)
+            {
+                string reason = AdminDisplay(e.reason, 300);
+                foreach (var c in rtxt.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetTextRaw(c, "<color=#BBBBBB>" + reason + "</color>"); break; }
+            }
+            var lengthBtn = row.transform.Find("ABL" + row.name.Substring(2));
+            if (lengthBtn != null)
+            {
+                // A server that sends no end time cannot change one either.
+                lengthBtn.gameObject.SetActive(e.seconds_left_known);
+                WireButton(lengthBtn.gameObject, () => StartBanLengthChange(e));
             }
             var unbanBtn = row.transform.Find("ABU" + row.name.Substring(2));
             // Aug 7 item 4: unbanning used to fire on the raw click. Every
@@ -23269,13 +23315,18 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 string target = (raw ?? "").Trim();
                 if (string.IsNullOrEmpty(target)) return;
-                CompetitiveUI.OpenArtistInput(I18n.TrF("Ban {0}", target), I18n.Tr("Reason (optional)"), "", why =>
+                // The ban lane (B4): the length step, between the target and
+                // the reason (BAN-R14's choices).
+                PickBanLength(target, minutes =>
                 {
-                    // "violation" is the same fallback the old prompt applied, so
-                    // an empty reason still produces the ban row it always did.
-                    string reason = (why ?? "").Trim();
-                    if (string.IsNullOrEmpty(reason)) reason = "violation";
-                    ConfirmAdminBan(sid, target, reason);
+                    CompetitiveUI.OpenArtistInput(I18n.TrF("Ban {0}", target), I18n.Tr("Reason (optional)"), "", why =>
+                    {
+                        // "violation" is the same fallback the old prompt applied, so
+                        // an empty reason still produces the ban row it always did.
+                        string reason = (why ?? "").Trim();
+                        if (string.IsNullOrEmpty(reason)) reason = "violation";
+                        ConfirmAdminBan(sid, target, reason, minutes);
+                    });
                 });
             });
         }
@@ -23284,7 +23335,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// re-reading the id is the whole point of the step — that is the digit
         /// a mistype lands in, and no name is available to cross-check it
         /// against (the target may not be in any cache).</summary>
-        private static void ConfirmAdminBan(string sid, string targetSteamId, string reason)
+        private static void ConfirmAdminBan(string sid, string targetSteamId, string reason, int minutes)
         {
             if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(targetSteamId)) return;
             // AdminDisplay because the reason is free text the operator just
@@ -23292,7 +23343,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // treatment every other operator-authored string in this panel gets.
             string why = AdminDisplay(reason, 80);
             CompetitiveUI.OpenConfirm(
-                $"Ban this Steam ID?\n\n{targetSteamId}\n\nReason: {why}\n\n"
+                $"Ban this Steam ID?\n\n{targetSteamId}\n\nLength: {BanRules.LengthText(minutes)}\n\nReason: {why}\n\n"
                 + "It ends their sessions and clears their queue state immediately.",
                 () => ApiClient.AdminBan(sid, targetSteamId, reason, (ok, resp) =>
                 {
@@ -23304,7 +23355,73 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     // ban-velocity 429 (5 bans / 5 min) was invisible while
                     // this branch only logged ("the button does nothing").
                     else ShowModerationRefusal(I18n.Tr("Ban"), resp);
-                }));
+                }, minutes));
+        }
+
+        /// <summary>The ban lane (B4, B7): the length step, shared by a new
+        /// ban and the Length button. `onPicked` gets minutes, 0 for
+        /// permanent. A cancel at any step calls nothing.</summary>
+        private static void PickBanLength(string who, Action<int> onPicked)
+        {
+            CompetitiveUI.OpenArtistPicker(I18n.TrF("How long for {0}?", who),
+                BanRules.LengthLabels, BanRules.LengthIds,
+                id =>
+                {
+                    if (string.IsNullOrEmpty(id)) return;   // cancelled
+                    if (id == BanRules.CustomLengthId)
+                    {
+                        CompetitiveUI.OpenArtistInput(I18n.TrF("How long for {0}?", who), I18n.Tr("Number of days (1-3650)"), "", raw =>
+                        {
+                            int m;
+                            if (!BanRules.CustomDaysToMinutes(raw, out m))
+                            {
+                                CompetitiveUI.ShowNotification("Type a whole number of days from 1 to 3650.", new Color(1f, 0.6f, 0.4f), 5f);
+                                return;
+                            }
+                            onPicked(m);
+                        });
+                        return;
+                    }
+                    int minutes = BanRules.LengthIdMinutes(id);
+                    if (minutes < 0) return;
+                    onPicked(minutes);
+                },
+                actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "", showIds: false);
+        }
+
+        /// <summary>The Length button: a new end time for an active ban,
+        /// counted from now, with a confirm. The reason does not change.</summary>
+        private static void StartBanLengthChange(ApiClient.BannedUserEntry e)
+        {
+            var sid = MatchTracker.LocalSteamId;
+            if (e == null || string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(e.steam_id)) return;
+            string who = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? e.steam_id : e.display_name, 28);
+            string target = e.steam_id;
+            string reason = string.IsNullOrEmpty(e.reason) ? "violation" : e.reason;
+            PickBanLength(who, minutes =>
+            {
+                string now = BannedRowTimeLeft(e);
+                CompetitiveUI.OpenConfirm(
+                    $"Change the length of this ban?\n\n{who}\n{target}\n\n"
+                    + (now.Length > 0 ? $"Now: {now}\n" : "")
+                    + $"New length: {BanRules.LengthText(minutes)}, counted from now.\n\nThe reason stays as it is.",
+                    () => ApiClient.AdminBan(sid, target, reason, (ok, resp) =>
+                    {
+                        Plugin.Log.LogInfo($"[ADMIN] ban length {(ok ? "OK" : "FAIL")}");
+                        if (ok) ApiClient.FetchBannedUsers(sid);
+                        else ShowModerationRefusal(I18n.Tr("Length"), resp);
+                    }, minutes, lengthChange: true));
+            });
+        }
+
+        /// <summary>A banned row's time left, in English like the rest of
+        /// the Admin bodies: "3d 4h 0m left", "Permanent", or "" when the
+        /// server sends no end time.</summary>
+        private static string BannedRowTimeLeft(ApiClient.BannedUserEntry e)
+        {
+            if (e == null || !e.seconds_left_known) return "";
+            long? left = BanRules.SecondsLeftNow(e.seconds_left, e.fetched_at, Time.realtimeSinceStartup);
+            return left.HasValue ? BanRules.TimeLeftText(left, translate: false) + " left" : "Permanent";
         }
 
         /* Same treatment for the reverse-by-UUID path, which was unconfirmed for
@@ -23399,10 +23516,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var e = FindBannedUser(steamId);
             if (e == null) return steamId;
             string name = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? steamId : e.display_name, 22);
-            string reason = AdminDisplay(e.reason, 40);
+            string reason = AdminDisplay(e.reason, 120);
             string when = "";
             try { if (!string.IsNullOrEmpty(e.banned_at)) when = DateFmt.Short(DateTime.Parse(e.banned_at)) + "  "; } catch { }
-            return $"{name}   {when}{reason}   {steamId}";
+            // The ban lane (B7): the time left, plain like the rest of the row.
+            string left = BannedRowTimeLeft(e);
+            if (left.Length > 0) left += "   ";
+            return $"{name}   {when}{left}{reason}   {steamId}";
         }
 
         // -- Moderation: admin roster, audit log, chat mutes, chat deletion -

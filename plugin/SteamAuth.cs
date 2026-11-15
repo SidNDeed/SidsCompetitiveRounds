@@ -107,6 +107,23 @@ namespace CompetitiveRounds
                     ApiClient.NoteTicketExchangeRefused();
                     return;
                 }
+                // The ban lane (B5): while this account is banned the next
+                // ticket goes to the ban route, at BanState's cadence (one
+                // mint a minute at most), never to the plain sign-in, which
+                // would only answer the same 409 again.
+                if (BanState.Locked)
+                {
+                    if (!_latch.MayRequest) return;
+                    float nowB = Time.realtimeSinceStartup;
+                    if (!BanState.WantsTicket(nowB)) return;
+                    BanState.NoteTicketRequested(nowB);
+                    _lastAttemptAt = nowB;
+                    if (_webTicketCb == null)
+                        _webTicketCb = Callback<GetTicketForWebApiResponse_t>.Create(OnWebTicket);
+                    _ticket = SteamUser.GetAuthTicketForWebApi("competitive-rounds");
+                    _latch.Took(nowB);
+                    return;
+                }
                 if (HasFreshToken || !_latch.MayRequest) return;
                 // Hammer until the FIRST session lands (enforced actions 401
                 // without one, so the startup window must be short); relax to
@@ -149,7 +166,16 @@ namespace CompetitiveRounds
                 }
                 string hex = BitConverter.ToString(cb.m_rgubTicket, 0, cb.m_cubTicket).Replace("-", "");
                 Plugin.Log.LogInfo($"[STEAM-AUTH] web ticket minted ({cb.m_cubTicket} bytes) — exchanging for session");
-                ApiClient.PostSteamAuth(hex, outcome => EndTicket(serial, outcome));
+                // A locked client exchanges the ticket for a ban session; the
+                // ticket that sign-in already refused was cancelled at its end,
+                // so this is always a second, fresh one.
+                if (BanState.Locked)
+                {
+                    BanState.NoteMintStarted();
+                    ApiClient.PostSteamBanned(hex, outcome => EndTicket(serial, outcome));
+                }
+                else
+                    ApiClient.PostSteamAuth(hex, outcome => EndTicket(serial, outcome));
             }
             catch (Exception ex)
             {
@@ -206,6 +232,15 @@ namespace CompetitiveRounds
         /// <summary>Server rejected our session (hard-enforce mode) — drop it so
         /// the next MaybeRefresh mints a fresh ticket immediately.</summary>
         public static void InvalidateSession()
+        {
+            SessionToken = null;
+            _sessionExpiresAt = -1f;
+            _lastAttemptAt = -999f;
+        }
+
+        /// <summary>The ban has ended (BanState.Unlock): the next tick requests
+        /// a sign-in ticket at once instead of waiting out the backoff.</summary>
+        internal static void ResumeAfterBan()
         {
             SessionToken = null;
             _sessionExpiresAt = -1f;
