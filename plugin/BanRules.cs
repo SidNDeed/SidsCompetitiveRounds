@@ -891,6 +891,21 @@ namespace CompetitiveRounds
             return !overSeen && !gameSceneLoaded ? FreeVerdict.Free : FreeVerdict.Wait;
         }
 
+        internal enum StayKeep { Keep, Begin, End }
+
+        /// <summary>The tick's keeping of the stay (A4), from one reading of
+        /// the room on every poll: not in a room, or no room object, ends the
+        /// stay; a room with no stay on, an ended stay, or another room object
+        /// than the stay's begins one; anything else keeps it. It is the
+        /// fallback: on the normal path Plugin's OnJoinedRoom begins the stay
+        /// and OnLeftRoom and OnDisconnected end it.</summary>
+        internal static StayKeep KeepStay(bool inRoom, bool roomPresent, bool stayOn, bool stayEnded, bool sameRoom)
+        {
+            if (!inRoom || !roomPresent) return StayKeep.End;
+            if (!stayOn || stayEnded || !sameRoom) return StayKeep.Begin;
+            return StayKeep.Keep;
+        }
+
         /// <summary>All of the room sweep's state for one stay in one room
         /// (A2). A stay begins at every room join and ends at every leave or
         /// disconnect, and where the poll finds a room no callback reported.

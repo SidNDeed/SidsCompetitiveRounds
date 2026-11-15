@@ -9463,16 +9463,22 @@ namespace CompetitiveRounds
 
         private static void TickBanSweep()
         {
+            // The stay's keeping, decided by one reading of the room on every
+            // poll, above the rate limit: a room no callback reported has its
+            // stay before PollRoomState's asks in the same poll
+            // (BanRules.KeepStay).
+            object room = null;
+            bool inRoom = false;
+            try { inRoom = PhotonNetwork.InRoom && !PhotonNetwork.OfflineMode; room = PhotonNetwork.CurrentRoom; } catch { }
+            var keep = BanRules.KeepStay(inRoom, room != null, banStay != null, banStay != null && banStay.Ended,
+                                         ReferenceEquals(banStayRoom, room));
+            if (keep == BanRules.StayKeep.End) { EndBanStay(); return; }
+            if (keep == BanRules.StayKeep.Begin) BeginBanStay();
             float nowF = Time.realtimeSinceStartup;
             float every = banStay != null && banStay.DeferredCount > 0 ? BanSweepDeferredEverySeconds : BanSweepEverySeconds;
             if (nowF - lastBanSweepAt < every) return;
             lastBanSweepAt = nowF;
             double now = nowF;
-            object room = null;
-            bool inRoom = false;
-            try { inRoom = PhotonNetwork.InRoom && !PhotonNetwork.OfflineMode; room = PhotonNetwork.CurrentRoom; } catch { }
-            if (!inRoom || room == null) { EndBanStay(); return; }
-            if (banStay == null || banStay.Ended || !ReferenceEquals(banStayRoom, room)) BeginBanStay();
             var stay = banStay;
             if (stay == null) return;
             stay.ObserveGameOver(gameOverReported, now);
