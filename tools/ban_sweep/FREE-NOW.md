@@ -55,7 +55,7 @@ tracked game.** The room-exit handler (`GameStateWatcher` 3784-4075): the
 tracked-game branches at 3793 and 3841 need `isTracking && !gameOverReported`
 and do not run; what runs is `SpectateClose` (3982, the room leaves the
 spectate list), `OnRoomExitPolled` (3994, local state), the tournament context
-and the `ovt_` slot cleared locally (4002-4006), and the local resets. Nothing
+(3997) and the `ovt_` slot (4002-4006) cleared locally, and the local resets. Nothing
 in it records a result.
 
 **No other client reports the exit.** The 1v1 opponent-left report needs
@@ -83,7 +83,7 @@ left to run for a fighter's departure outside FFA by
 | any of the above | a game running (a tracked game, or a battle) | WAIT | none: stay, play, report as shipped; one notice for the stay | - |
 | any of the above | scene loaded before the own pick; the victory screen and rematch prompt; another player's pick; the own pick made | WAIT | none | - |
 | FFA | any state | NEVER | none; the stay's other notice | once a game has started the exit sends the FFA leave with an in-room cause (`GameStateWatcher` 4035), a recorded departure (60660-60670, 60736-60801); before the start, the startup window and the `start_granted_at` gate (63041-63045) can count one too |
-| tournament match | any state | NEVER | none; the stay's other notice | a missing player can be scored a no-show or a forfeit (`tournaments.py` 4111-4145) |
+| tournament match | any state | NEVER | none; the stay's other notice | at the ready deadline the no-show pass (`_apply_no_show_forfeits`, `tournaments.py` 4408-4447) settles the match in `_resolve_overdue_match` (4080-4407): when exactly one seat is banned the other seat wins by forfeit whatever its heartbeat (4111-4144); otherwise the no-show arbitration decides it (4302-4402; an async match by the deadline alone), so a seat that left a room it could have played in can lose the match. The verdict does not read which actor holds a seat, so no tournament state is shown free |
 
 ## Spectating (A6)
 
