@@ -49,7 +49,7 @@ from pathlib import Path
 
 import pytest
 
-from _cs_structure import code_of, mask_code, strip_comments_only
+from _cs_structure import CsParseError, code_of, guard_chain, mask_code, strip_comments_only
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
 
@@ -466,30 +466,99 @@ def test_every_allowed_entry_has_a_reason():
         assert why and len(why) > 20, k
 
 
+def _chain(src: str, sig: str, needle: str):
+    """The `if` conditions that dominate `needle` in `sig` (guard_chain), or
+    None when it does not stand there once in the code."""
+    try:
+        return guard_chain(src, sig, needle)
+    except CsParseError:
+        return None
+
+
+def _one_check_problems(api: str) -> list:
+    body = _norm(code_of(api, "private static string LocalRefusal(string url)"))
+    if body != '{if(ConsentBlocksRequest(url))return"no-consent";return BanState.Refusal(url);}':
+        return ["LocalRefusal is not consent, then the ban half"]
+    return []
+
+
 def test_the_one_check_runs_consent_then_the_ban_lock():
-    body = _norm(code_of(PLUGIN / "ApiClient.cs", "private static string LocalRefusal(string url)"))
-    assert body == '{if(ConsentBlocksRequest(url))return"no-consent";return BanState.Refusal(url);}', body
+    api = (PLUGIN / "ApiClient.cs").read_text(encoding="utf-8")
+    assert _one_check_problems(api) == []
+    # FIX-2 D7's plant: the ban half's call commented out.
+    dropped = _replace_once(api, "return BanState.Refusal(url);", "return null; // return BanState.Refusal(url);")
+    assert _one_check_problems(dropped) == ["LocalRefusal is not consent, then the ban half"]
+
+
+REFUSAL = "internal static string Refusal(string url)"
+ALLOW_RETURN = "if (BanRules.AllowReason(url, own) != null) return null;"
+
+
+def _ban_half_problems(src: str) -> list:
+    out = []
+    n = _norm(code_of(src, REFUSAL))
+    if not n.startswith("{if(!_locked)return null;"):
+        out.append("the refusal does not stop at once while not locked")
+    if n.count("return null;") != 2 or "if(BanRules.AllowReason(url,own)!=null)return null;" not in n:
+        out.append("the allow list does not let its entries through")
+    if not n.endswith('return"banned";}'):
+        out.append("the refusal does not end refused")
+    chain = _chain(src, REFUSAL, ALLOW_RETURN)
+    if chain != []:
+        out.append(f"the allow list's return runs under {chain}, want []")
+    return out
 
 
 def test_the_ban_half_refuses_while_locked_and_lets_the_list_through():
     src = (PLUGIN / "BanState.cs").read_text(encoding="utf-8")
-    body = code_of(src, "internal static string Refusal(string url)")
-    n = _norm(body)
-    assert n.startswith("{if(!_locked)return null;"), n
-    assert n.count("return null;") == 2, n
-    assert "if(BanRules.AllowReason(url,own)!=null)return null;" in n, n
-    assert n.endswith('return"banned";}'), n
+    assert _ban_half_problems(src) == []
+    # FIX-2 D7's plant: the allow list's return under `if (false)`.
+    planted = _replace_once(src, ALLOW_RETURN, "if (false) " + ALLOW_RETURN)
+    assert _ban_half_problems(planted) == ["the allow list's return runs under ['false'], want []"]
+    negated = _replace_once(src, "if (!_locked) return null;", "if (_locked) return null;")
+    assert _ban_half_problems(negated) == ["the refusal does not stop at once while not locked"]
+
+
+CONNECT = "public static void Connect()"
+MENU_OPEN = "public static void Open()"
+CONNECT_GATE = 'if(BanState.Locked){BanState.NoteRefused("/api/v1/ws/chat");return;}'
+MENU_ENTRY = "if(BanState.Locked){try{EnsureOverlayCanvas();}catch{}BanUI.ShowPage();return;}"
+
+
+def _entry_gate_problems(chat_src: str, ui_src: str) -> list:
+    out = []
+    chat = _norm(code_of(chat_src, CONNECT))
+    if chat.count(CONNECT_GATE) != 1 or chat.index(CONNECT_GATE) > chat.find("running=true"):
+        out.append("the chat does not refuse before it connects")
+    menu = _norm(code_of(ui_src, MENU_OPEN))
+    if menu.count(MENU_ENTRY) != 1 or menu.index(MENU_ENTRY) > menu.find("BuildPage("):
+        out.append("the menu entry does not open the ban page before it builds")
+    for what, src, sig, needle, want in (
+            ("the chat gate", chat_src, CONNECT, "if (BanState.Locked)", []),
+            ("the chat gate", chat_src, CONNECT, "BanState.NoteRefused(", ["BanState.Locked"]),
+            ("the menu entry", ui_src, MENU_OPEN, "if(BanState.Locked)", []),
+            ("the menu entry", ui_src, MENU_OPEN, "BanUI.ShowPage();", ["BanState.Locked"])):
+        chain = _chain(src, sig, needle)
+        if chain != want:
+            out.append(f"{what}: {needle} runs under {chain}, want {want}")
+    return out
 
 
 def test_chat_connect_and_the_menu_entry_refuse_while_locked():
-    chat = _norm(code_of(PLUGIN / "ChatClient.cs", "public static void Connect()"))
-    gate = 'if(BanState.Locked){BanState.NoteRefused("/api/v1/ws/chat");return;}'
-    assert chat.count(gate) == 1, chat
-    assert chat.index(gate) < chat.index("running=true")
-    menu = _norm(code_of(PLUGIN / "NativeUI.cs", "public static void Open()"))
-    entry = "if(BanState.Locked){try{EnsureOverlayCanvas();}catch{}BanUI.ShowPage();return;}"
-    assert menu.count(entry) == 1, menu[:400]
-    assert menu.index(entry) < menu.index("BuildPage(")
+    assert _entry_gate_problems((PLUGIN / "ChatClient.cs").read_text(encoding="utf-8"),
+                                (PLUGIN / "NativeUI.cs").read_text(encoding="utf-8")) == []
+
+
+def test_control_the_chat_gate_and_the_menu_entry_under_a_false_if_fail():
+    # FIX-2 D7's plant: each gate under `if (false)`.
+    chat_src = (PLUGIN / "ChatClient.cs").read_text(encoding="utf-8")
+    ui_src = (PLUGIN / "NativeUI.cs").read_text(encoding="utf-8")
+    chat_off = _replace_once(chat_src, 'if (BanState.Locked) { BanState.NoteRefused("/api/v1/ws/chat"); return; }',
+                             'if (false) if (BanState.Locked) { BanState.NoteRefused("/api/v1/ws/chat"); return; }')
+    assert _entry_gate_problems(chat_off, ui_src) == ["the chat gate: if (BanState.Locked) runs under ['false'], want []"]
+    menu_off = _replace_once(ui_src, "if(BanState.Locked){try{EnsureOverlayCanvas();}",
+                             "if(false)if(BanState.Locked){try{EnsureOverlayCanvas();}")
+    assert _entry_gate_problems(chat_src, menu_off) == ["the menu entry: if(BanState.Locked) runs under ['false'], want []"]
 
 
 # ── controls: the census must be able to fail ──────────────────────────────
@@ -643,6 +712,15 @@ def test_control_a_refusal_under_a_constant_false_condition_fails():
 def test_control_a_refusal_whose_result_is_ignored_fails():
     srcs = _with_build_request(_BUILD_CHECK, "")
     out = _all_problems(srcs)
+    assert "UNGATED, not on ALLOWED: ApiClient.cs.BuildRequest" in out, out
+
+
+def test_control_the_thunderstore_census_catches_a_refusal_under_a_constant_false_condition():
+    # FIX-2 D7's plant for the Thunderstore census: the same refusal under a
+    # constant false condition, read with THUNDERSTORE defined.
+    srcs = _with_build_request(_BUILD_CHECK, "            if (false && refusal != null) return null;\n")
+    found, _ = census(srcs, frozenset({"THUNDERSTORE"}))
+    out = problems(found, exact=False)
     assert "UNGATED, not on ALLOWED: ApiClient.cs.BuildRequest" in out, out
 
 
