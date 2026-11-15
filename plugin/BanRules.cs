@@ -996,7 +996,7 @@ namespace CompetitiveRounds
 
             private bool _gameOverFlag;
             private readonly Dictionary<string, ModCheckAnswer> _answers = new Dictionary<string, ModCheckAnswer>(StringComparer.Ordinal);
-            private readonly HashSet<string> _deferred = new HashSet<string>(StringComparer.Ordinal);
+            private readonly Dictionary<string, double> _deferredUntil = new Dictionary<string, double>(StringComparer.Ordinal);
 
             /// <summary>`gameOverNow` is the client's game-over flag at the
             /// start: a game over that happened before the stay is not this
@@ -1013,7 +1013,7 @@ namespace CompetitiveRounds
             internal void End()
             {
                 Ended = true;
-                _deferred.Clear();
+                _deferredUntil.Clear();
             }
 
             internal void MarkLeft() { Left = true; }
@@ -1050,18 +1050,27 @@ namespace CompetitiveRounds
                 return id != null && _answers.TryGetValue(id, out a) ? a : null;
             }
 
-            internal bool Deferred(string id) => id != null && _deferred.Contains(id);
-            internal int DeferredCount => _deferred.Count;
-            internal void Defer(string id) { if (!Ended) _deferred.Add(id); }
-            internal void Undefer(string id) { _deferred.Remove(id); }
+            /// <summary>A leave for `id` is deferred now: until the end its
+            /// deferral was given (DeferralEnd).</summary>
+            internal bool Deferred(string id, double now)
+            {
+                double until;
+                return id != null && _deferredUntil.TryGetValue(id, out until) && now < until;
+            }
+            internal int DeferredCount => _deferredUntil.Count;
+            internal void Defer(string id, double until) { if (!Ended && id != null) _deferredUntil[id] = until; }
+            internal void Undefer(string id) { if (id != null) _deferredUntil.Remove(id); }
             internal void ShowedNotice() { NoticeShown = true; }
 
-            internal void KeepDeferredOnly(HashSet<string> present)
+            /// <summary>Drops the deferral of an actor no longer present, and
+            /// a deferral whose end has come (C1).</summary>
+            internal void KeepDeferredOnly(HashSet<string> present, double now)
             {
-                if (_deferred.Count == 0) return;
+                if (_deferredUntil.Count == 0) return;
                 var gone = new List<string>();
-                foreach (string id in _deferred) if (present == null || !present.Contains(id)) gone.Add(id);
-                foreach (string id in gone) _deferred.Remove(id);
+                foreach (var kv in _deferredUntil)
+                    if (present == null || !present.Contains(kv.Key) || !(now < kv.Value)) gone.Add(kv.Key);
+                foreach (string id in gone) _deferredUntil.Remove(id);
             }
         }
 
@@ -1073,6 +1082,18 @@ namespace CompetitiveRounds
             if (a == null) return false;
             double age = now - a.RequestedAt;
             return age >= 0 && age <= a.KeepFor(FreshSeconds);
+        }
+
+        /// <summary>When a leave deferred on `a` (a banned answer of the
+        /// stay) stops being deferred (C1): the answer's landing plus its
+        /// ban_seconds_left; an answer without a number there (a permanent
+        /// ban, or a server that does not send the key) defers for as long
+        /// as the stay lasts.</summary>
+        internal static double DeferralEnd(ModCheckAnswer a)
+        {
+            if (a != null && a.Info.EndKeyPresent && a.Info.SecondsLeft.HasValue)
+                return a.LandedAt + Math.Max(0.0, (double)a.Info.SecondsLeft.Value);
+            return double.PositiveInfinity;
         }
 
         internal enum SweepNotice { None, Wait, Never }
@@ -1089,16 +1110,17 @@ namespace CompetitiveRounds
         /// <summary>One sweep tick (A3, A4, A7). `present` is the ids in the
         /// room now; the own id is skipped. Per actor:
         ///   - an answer of this stay that says banned and is Fresh: leave
-        ///     when `free` is Free, else the leave is deferred and the stay's
-        ///     one notice is shown;
+        ///     when `free` is Free, else the leave is deferred until
+        ///     DeferralEnd and the stay's one notice is shown;
+        ///   - after a failed request, an actor is not asked for
+        ///     SweepCacheSeconds, a deferred one too (C2);
         ///   - a deferred actor is asked again at a free moment (at most once
-        ///     per FreshSeconds), and dropped when it has gone or an answer of
-        ///     this stay says not banned;
-        ///   - otherwise: after a failed request, not asked for
-        ///     SweepCacheSeconds; a "banned" answer the book remembers makes
-        ///     it due at once (at most once per FreshSeconds); a remembered
-        ///     "not banned" makes it not due; else it is asked when the sweep
-        ///     has not asked for it in SweepCacheSeconds.
+        ///     per FreshSeconds), and dropped when it has gone, when an answer
+        ///     of this stay says not banned, or when its deferral ends (C1);
+        ///   - otherwise: a "banned" answer the book remembers makes it due
+        ///     at once (at most once per FreshSeconds); a remembered "not
+        ///     banned" makes it not due; else it is asked when the sweep has
+        ///     not asked for it in SweepCacheSeconds.
         /// Nothing is asked while the book's request for the id is in
         /// flight.</summary>
         internal static SweepPlan PlanSweep(SweepStay stay, ModCheckBook book, IEnumerable<string> present,
@@ -1111,7 +1133,7 @@ namespace CompetitiveRounds
             if (present != null)
                 foreach (string id in present)
                     if (IsSteamId(id) && !string.Equals(id, ownId, StringComparison.Ordinal) && here.Add(id)) order.Add(id);
-            stay.KeepDeferredOnly(here);
+            stay.KeepDeferredOnly(here, now);
             foreach (string id in order)
             {
                 ModCheckAnswer mine = stay.AnswerFor(id);
@@ -1124,7 +1146,7 @@ namespace CompetitiveRounds
                         plan.LeaveFor = id;
                         return plan;
                     }
-                    stay.Defer(id);
+                    stay.Defer(id, DeferralEnd(mine));
                     if (!stay.NoticeShown)
                     {
                         plan.Notice = free == FreeVerdict.Never ? SweepNotice.Never : SweepNotice.Wait;
@@ -1135,8 +1157,8 @@ namespace CompetitiveRounds
                 if (book.InFlight(id, now)) continue;
                 double sinceAsk = now - book.SweepAskedAt(id);
                 bool due;
-                if (stay.Deferred(id)) due = free == FreeVerdict.Free && sinceAsk >= FreshSeconds;
-                else if (book.FailedRecently(id, now)) due = false;
+                if (book.FailedRecently(id, now)) due = false;
+                else if (stay.Deferred(id, now)) due = free == FreeVerdict.Free && sinceAsk >= FreshSeconds;
                 else if (book.RemembersBanned(id, now)) due = sinceAsk >= FreshSeconds;
                 else if (book.RemembersNotBanned(id, now)) due = false;
                 else due = sinceAsk >= SweepCacheSeconds;
