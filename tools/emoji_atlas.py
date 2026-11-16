@@ -52,8 +52,8 @@ vectors; backend/tests/test_emoji_atlas.py compares the two vector lists as text
 Release step (the integrator's): the tool also writes emoji-atlas-v1.zip (flat: index,
 sheets, licence) and prints the index's SHA-256 - paste that hex into
 EmojiSprites.INDEX_SHA256. The runtime refuses any index whose hash differs, and each
-sheet is checked against the sha256 the index carries, so the DLL pins the bytes the way
-MusicAssets.ASSET_REVISION pins the music (#458). Publish the zip on the dedicated
+sheet is checked against the sha256 the index carries, so the DLL pins the bytes
+(#458); the release address is EmojiSprites.EMOJI_RELEASE_BASE. Publish the zip on the dedicated
 immutable GitHub release "emoji-atlas-v1" with --latest=false (#474), never on a
 version release and never under /latest/.
 """

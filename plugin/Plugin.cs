@@ -171,7 +171,7 @@ namespace CompetitiveRounds
         internal static ConfigEntry<bool> BroadcastEnabled;
         internal static ConfigEntry<string> BroadcastStatusPath;   // §3b lease file
         internal static ConfigEntry<bool> BroadcastHideChatPane;   // broadcast seat only
-        internal static ConfigEntry<bool> BroadcastCustomMusic;    // never bound: the custom albums were withdrawn, so the dormant album code reads null = off
+        internal static ConfigEntry<bool> BroadcastCustomMusic;    // broadcast seat only — plays album files already on its disk; no download path
         internal static ConfigEntry<string> BroadcastTestMapSkin;  // broadcast seat only — map-skin test lever
         internal static ConfigEntry<bool> BroadcastTestMapSkinSandbox;    // broadcast seat only — auto LOCAL→SANDBOX for the lever
         internal static ConfigEntry<int> BroadcastTestMapSkinTourSeconds; // broadcast seat only — advance a comma list every N s
@@ -1253,6 +1253,10 @@ namespace CompetitiveRounds
             BroadcastHideChatPane = Config.Bind(
                 "Broadcast", "HideChatPane", true,
                 "Hide the floating in-game chat pane on the broadcast seat so stream frames stay clean. Only consulted on the broadcast identity."
+            );
+            BroadcastCustomMusic = Config.Bind(
+                "Broadcast", "BroadcastCustomMusic", true,
+                "Broadcast seat only: play the album files already in this seat's plugin folder instead of vanilla music, with the on-stream credit line. Nothing is downloaded; without valid files the game's own soundtrack plays. Only consulted on the broadcast identity; grants nothing to players."
             );
             BroadcastTestMapSkin = Config.Bind(
                 "Broadcast", "TestMapSkin", "",
@@ -3898,9 +3902,9 @@ namespace CompetitiveRounds
             // Music: the engine's static init/host spawn (the game's own
             // soundtrack and the Music page's transport). The custom albums
             // were withdrawn after community feedback; every purchase refunded
-            // in full. MusicAssets.Initialize is deliberately NOT called: the
-            // asset code stays dormant, its music root stays unresolved, and
-            // EnsureTier refuses before any download can start.
+            // in full. The client holds no music download path; the local
+            // album folder is resolved only on the broadcast seat with
+            // BroadcastCustomMusic on (MusicEngine.TickBroadcastEdges).
             try { MusicEngine.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] engine init failed: {ex.Message}"); }
             // Bug 333 step 2: colour-emoji atlas (levers, cache dir, starting state; no decode or download here).
             try { EmojiSprites.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[EMOJI] init failed: {ex.Message}"); }

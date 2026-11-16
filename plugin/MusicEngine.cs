@@ -396,8 +396,9 @@ namespace CompetitiveRounds
             get { try { return S.menuSilenced; } catch { return false; } }
         }
 
-        /// <summary>Bootstrap (Plugin.DoInitialize, after MusicAssets.Initialize
-        /// so tier trees are resolved before any AudioSource exists).</summary>
+        /// <summary>Bootstrap (Plugin.DoInitialize). The local album folder is
+        /// resolved later, and only on the broadcast seat with
+        /// BroadcastCustomMusic on (TickBroadcastEdges).</summary>
         internal static void Initialize()
         {
             if (_initialized) return;
@@ -2001,7 +2002,7 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        // Path became available after EnsureTier finished.
+                        // Path became available (the tier validated on disk).
                         var album = MusicCatalog.Get(s.previewTrack.Value.Sku);
                         if (album != null && album.Tracks != null && s.previewTrack.Value.Idx < album.Tracks.Length)
                         {
@@ -2119,11 +2120,21 @@ namespace CompetitiveRounds
             S.queueSignature = null;    // selection override flips with the predicate
             if (now)
             {
-                // Identity resolution: full-tier bootstrap + the background
-                // lease so menu/idle playback ticks while unfocused [F18].
-                try { if (!MusicAssets.TierReady(MusicTier.Full)) MusicAssets.EnsureTier(MusicTier.Full, "broadcast-identity"); } catch { }
+                // Identity resolution: the background lease so menu/idle
+                // playback ticks while unfocused [F18]. The albums play only
+                // from files already on this seat's disk; nothing is fetched.
+                // Without a valid full tier no track ever loads, the mode
+                // stays Loading (non-owned) and the game's own soundtrack plays.
                 try { S.broadcastHeld = RunInBackgroundLease.Acquire("broadcast-music"); } catch { }
-                SafeLog(LogLevel.Info, "[MUSIC] broadcast custom-music predicate ON");
+                // The ONLY call that resolves the local album folder: under
+                // the broadcast predicate's rising edge. On every other seat
+                // the music root stays null and nothing under it is read.
+                try { MusicAssets.Initialize(); } catch { }
+                bool fullOnDisk = false;
+                try { fullOnDisk = MusicAssets.TierReady(MusicTier.Full); } catch { }
+                SafeLog(LogLevel.Info, fullOnDisk
+                    ? "[MUSIC] broadcast custom-music predicate ON - album files on disk are valid; playing them"
+                    : "[MUSIC] broadcast custom-music predicate ON - album files on disk are absent or not valid; the game's own soundtrack plays (nothing is downloaded)");
             }
             else if (S.broadcastHeld)
             {
@@ -2273,8 +2284,8 @@ namespace CompetitiveRounds
             EnsureQueueCurrent();
             s.selectionNonEmpty = s.queue.Count > 0;
             s.hasReadyTrack = ScanHasReadyTrack();
-            // Tier triggers + residency-window requests for a selection that
-            // wants files we don't hold (requests only — never a decode).
+            // Residency-window local-file loads for a selection that wants
+            // clips we don't hold (requests only — never a decode).
             if (s.selectionNonEmpty && !s.hasReadyTrack) KickDesiredLoads();
         }
 
@@ -3290,76 +3301,15 @@ namespace CompetitiveRounds
             if (album == null || album.Tracks == null || t.Idx < 0 || t.Idx >= album.Tracks.Length) return;
             string path = null;
             try { path = MusicAssets.PathFor(album.Tracks[t.Idx].PreviewFile); } catch { }
-            if (path == null) { try { MusicAssets.EnsureTier(MusicTier.Previews, "preview"); } catch { } return; }
+            if (path == null) return;   // previews tier not valid on disk; nothing is fetched
             EnsureClipLoading("p:" + t, path);
-        }
-
-        /// <summary>Music-tab status line (design v2 §2.3.2 — replaces the
-        /// Prepare affordance): what the desired set's requests are doing for the
-        /// desired custom keys. null = nothing to say (every desired key is
-        /// open). Not a control: a RETRYABLE failed key is retried by that
-        /// track's own Play (ClearTombstone), the tier install by the Shop; a
-        /// STICKY key (D10) has its own line and nothing retries it (R10).</summary>
-        internal static string MusicStatusLine()
-        {
-            try
-            {
-                var keys = _desiredScratch;
-                int n = DesiredKeys(keys);
-                int total = 0, ready = 0, loading = 0;
-                float progress = 0f;
-                for (int i = 0; i < n; i++)
-                {
-                    if (keys[i].StartsWith("p:", StringComparison.Ordinal)) continue;
-                    total++;
-                    if (!Clips.TryGetValue(keys[i], out var e)) continue;
-                    if (e.Clip != null) { ready++; continue; }
-                    if (e.Failed || e.Req == null) continue;
-                    loading++;
-                    float p = 1f;
-                    if (!e.Downloaded) { try { p = e.Req.downloadProgress; } catch { p = 0f; } }
-                    progress += Mathf.Clamp01(p);
-                }
-                // r3 MEDIUM 2 / r5 MEDIUM 6: EVERY failed non-preview key counts
-                // exactly once — a RETRYABLE tombstone or a Failed entry on the
-                // retry line; a STICKY tombstone (D10) on its own line (R10:
-                // a click retries nothing, so the line promises nothing). The
-                // retry line wins while any retryable key exists (it is the
-                // actionable one); the sticky line shows once none is left.
-                var failedKeys = new HashSet<string>(StringComparer.Ordinal);
-                var stickyKeys = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var tk in StickyTombstones) if (!tk.StartsWith("p:", StringComparison.Ordinal)) stickyKeys.Add(tk);
-                foreach (var tk in Tombstones) if (!tk.StartsWith("p:", StringComparison.Ordinal) && !stickyKeys.Contains(tk)) failedKeys.Add(tk);
-                foreach (var kv in Clips) if (kv.Value.Failed && !kv.Key.StartsWith("p:", StringComparison.Ordinal) && !stickyKeys.Contains(kv.Key)) failedKeys.Add(kv.Key);
-                if (failedKeys.Count > 0) return I18n.TrF("Music failed to load ({0}) — play the track to retry", failedKeys.Count);
-                if (stickyKeys.Count > 0) return I18n.Tr("Unavailable until the game restarts");
-                if (total == 0 || ready == total) return null;
-                if (loading > 0)
-                {
-                    int pct = Mathf.Clamp(Mathf.RoundToInt(progress / loading * 100f), 0, 99);
-                    return I18n.TrF("Loading music ({0}%)", pct);
-                }
-                // Nothing requested for an unresolved key: the full tier is not
-                // on disk. MusicAssets.TierStatusLine speaks while a download or
-                // a failure is in progress; this line covers the quiet case.
-                bool tierReady = false;
-                try { tierReady = MusicAssets.TierReady(MusicTier.Full); } catch { }
-                if (!tierReady)
-                {
-                    string tier = null;
-                    try { tier = MusicAssets.TierStatusLine(); } catch { }
-                    return string.IsNullOrEmpty(tier) ? I18n.Tr("Music files not installed") : null;
-                }
-                return I18n.TrF("Loading music ({0} of {1} ready)", ready, total);
-            }
-            catch { return null; }
         }
 
         /// <summary>Start (or re-check) a custom track's clip load. Returns
         /// true when a load is now in flight. Validation authority is the
         /// compiled manifest via MusicAssets.PathFor — a null path means the
-        /// tier is not installed/validated, so the tier trigger fires instead
-        /// [F12][F22].</summary>
+        /// tier is not valid on disk, and the track simply does not load
+        /// (nothing is fetched) [F12][F22].</summary>
         private static bool KickLoad(TrackRef t)
         {
             if (IsVanillaSku(t.Sku)) return false;
@@ -3369,11 +3319,7 @@ namespace CompetitiveRounds
             if (a == null || a.Tracks == null || t.Idx >= a.Tracks.Length) return false;
             string path = null;
             try { path = MusicAssets.PathFor(a.Tracks[t.Idx].OggFile); } catch { }
-            if (path == null)
-            {
-                try { if (!MusicAssets.TierReady(MusicTier.Full)) MusicAssets.EnsureTier(MusicTier.Full, "selection"); } catch { }
-                return false;
-            }
+            if (path == null) return false;
             EnsureClipLoading(key, path);
             return true;
         }
@@ -4059,16 +4005,6 @@ namespace CompetitiveRounds
                 // resubmits intent through Reconcile, which re-validates.
                 s.previewGen++;
                 if (s.previewTrack.HasValue) StopPreviewAndRestoreInternal("entitlements-changed");
-                // Full-tier trigger on ownership (design §3).
-                bool ownsAny = false;
-                var albums = MusicCatalog.Albums;
-                if (albums != null)
-                    for (int i = 0; i < albums.Length; i++)
-                        if (albums[i] != null && IsAlbumPlayable(albums[i].Sku) && !IsVanillaSku(albums[i].Sku)) { ownsAny = true; break; }
-                if (ownsAny)
-                {
-                    try { if (!MusicAssets.TierReady(MusicTier.Full)) MusicAssets.EnsureTier(MusicTier.Full, "entitlement"); } catch { }
-                }
                 // Ownership LOSS is deterministic and immediate [F15]: stop a
                 // now-unplayable current track. Its clips stay resident (D:
                 // nothing releases); selection and PlayTrack refuse the album,

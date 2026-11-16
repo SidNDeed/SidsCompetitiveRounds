@@ -67,13 +67,6 @@ namespace CompetitiveRounds
             owned.Clear();
             owned.UnionWith(fresh);
             Plugin.Log?.LogInfo($"[MUSIC] entitlements applied (gen {generation}): {owned.Count} album(s) owned");
-            // Ownership is the full-tier trigger (design §3): idempotent and
-            // coalesced, so firing before Changed just means the engine's
-            // Reconcile sees the download already in flight (Loading, not Fault).
-            if (owned.Count > 0)
-            {
-                try { MusicAssets.EnsureTier(MusicTier.Full, "entitlement"); } catch { }
-            }
             FireChanged();
         }
 

@@ -56,7 +56,14 @@ namespace CompetitiveRounds
     internal static class EmojiSprites
     {
         internal const string ATLAS_VERSION = "emoji-atlas-v1";
-        internal const string ATLAS_REVISION = MusicAssets.EMOJI_ATLAS_REVISION;
+        // Bug 333 step 2: the colour-emoji atlas ships from a DEDICATED
+        // immutable release (never /latest/, #458/#474) whose bytes the DLL pins
+        // (INDEX_SHA256). Changed bytes = next revision, never an edit of a
+        // published release.
+        internal const string EMOJI_ATLAS_REVISION = "v1";
+        internal const string EMOJI_RELEASE_BASE =
+            "https://github.com/SidNDeed/SidsCompetitiveRounds/releases/download/emoji-atlas-" + EMOJI_ATLAS_REVISION + "/";
+        internal const string ATLAS_REVISION = EMOJI_ATLAS_REVISION;
         /// <summary>SHA-256 (lower-case hex) of emoji-index.json exactly as
         /// tools/emoji_atlas.py wrote it (the tool prints this line). "" = no
         /// atlas is pinned for this build: the feature stays off with one log
@@ -653,7 +660,7 @@ namespace CompetitiveRounds
             var box = new WorkerBox();
             _box = box;
             _state = State.Downloading;
-            string url = MusicAssets.EMOJI_RELEASE_BASE + ZIP_FILE;
+            string url = EMOJI_RELEASE_BASE + ZIP_FILE;
             Plugin.Log?.LogInfo("[EMOJI] downloading " + url);
             try
             {
