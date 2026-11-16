@@ -751,7 +751,7 @@ namespace CompetitiveRounds
 
             private sealed class Entry
             {
-                internal Request Live;
+                internal Request Outstanding;
                 internal ModCheckAnswer LastOk;
                 internal double FailedAt = double.NegativeInfinity;
                 internal double SweepAskedAt = double.NegativeInfinity;
@@ -770,10 +770,10 @@ namespace CompetitiveRounds
             /// <summary>The id's request in flight, or null. One sent
             /// ModCheckSlotExpirySeconds ago or more is superseded here: it
             /// and its waiters are dropped.</summary>
-            private static Request Live(Entry e, double now)
+            private static Request OutstandingOf(Entry e, double now)
             {
-                if (e.Live != null && now - e.Live.SentAt >= ModCheckSlotExpirySeconds) e.Live = null;
-                return e.Live;
+                if (e.Outstanding != null && now - e.Outstanding.SentAt >= ModCheckSlotExpirySeconds) e.Outstanding = null;
+                return e.Outstanding;
             }
 
             /// <summary>Joins `waiter` to the id's request in flight and
@@ -785,7 +785,7 @@ namespace CompetitiveRounds
                 seq = 0;
                 if (string.IsNullOrEmpty(id)) return false;
                 Entry e = Get(id);
-                Request live = Live(e, now);
+                Request live = OutstandingOf(e, now);
                 if (live != null)
                 {
                     if (waiter != null) live.Waiters.Add(waiter);
@@ -794,7 +794,7 @@ namespace CompetitiveRounds
                 }
                 live = new Request { Seq = ++_seq, Host = host, SentAt = now };
                 if (waiter != null) live.Waiters.Add(waiter);
-                e.Live = live;
+                e.Outstanding = live;
                 seq = live.Seq;
                 return true;
             }
@@ -802,7 +802,7 @@ namespace CompetitiveRounds
             internal bool InFlight(string id, double now)
             {
                 Entry e;
-                return id != null && _ids.TryGetValue(id, out e) && Live(e, now) != null;
+                return id != null && _ids.TryGetValue(id, out e) && OutstandingOf(e, now) != null;
             }
 
             /// <summary>Request `seq` for `id` landed with `a`. When it is the
@@ -816,9 +816,9 @@ namespace CompetitiveRounds
                 var none = new List<Action<ModCheckAnswer>>();
                 Entry e;
                 if (a == null || string.IsNullOrEmpty(id) || !_ids.TryGetValue(id, out e)) return none;
-                Request live = e.Live;
+                Request live = e.Outstanding;
                 if (live == null || live.Seq != seq) return none;
-                e.Live = null;
+                e.Outstanding = null;
                 if (a.Ok && a.Info.Parsed) e.LastOk = a;
                 else e.FailedAt = a.LandedAt;
                 return new List<Action<ModCheckAnswer>>(live.Waiters);
@@ -830,7 +830,7 @@ namespace CompetitiveRounds
             internal void HostEnded(object host)
             {
                 foreach (var e in _ids.Values)
-                    if (e.Live != null && ReferenceEquals(e.Live.Host, host)) e.Live = null;
+                    if (e.Outstanding != null && ReferenceEquals(e.Outstanding.Host, host)) e.Outstanding = null;
             }
 
             /// <summary>Request `seq` could not be started: it ends without
@@ -838,7 +838,7 @@ namespace CompetitiveRounds
             internal void Abandon(string id, long seq)
             {
                 Entry e;
-                if (id != null && _ids.TryGetValue(id, out e) && e.Live != null && e.Live.Seq == seq) e.Live = null;
+                if (id != null && _ids.TryGetValue(id, out e) && e.Outstanding != null && e.Outstanding.Seq == seq) e.Outstanding = null;
             }
 
             internal void NoteSweepAsk(string id, double now)
