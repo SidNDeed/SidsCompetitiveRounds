@@ -157,9 +157,9 @@ namespace CompetitiveRounds
             public int best_casual_streak;
             // Bug report 463: the current casual game streak from the server's
             // full-history walk (the one best_casual_streak comes from), SIGNED like
-            // current_ranked_game_streak (negative = loss streak). A server without
-            // it leaves the key out and JsonUtility leaves this 0; the profile then
-            // shows the local count. Flat int => JsonUtility parses it (learning #73).
+            // current_ranked_game_streak (negative = loss streak). An absent key leaves
+            // it 0 (JsonUtility keeps the default); the profile shows only this number,
+            // 0 as an empty line, never a local count. Flat int => JsonUtility (#73).
             public int current_casual_streak;
             // July 21 item 8: seconds until the next LFP Discord ping is allowed
             // (0 = available now). Flat int — JsonUtility parses free (learning #73).
