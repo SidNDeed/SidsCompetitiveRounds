@@ -238,9 +238,15 @@ opponent's id resolves in a 1v1 room and on its 5 s retries
 (`GameStateWatcher` 4277-4310), which can be inside a running game. That moment
 is not always free; it is BAN-R15's residual 3, kept as main has it. The
 request is shared through `ApiClient.ModCheckAsk`, and the leave and its
-notice run only when the stay on at the landing is the stay that was on at the
-ask (`BanRules.OpponentCheckActs`, BAN-R19); an ask made with no stay on never
-leaves. What the check hands its caller is main's either way.
+notice run on the sweep's terms for a leave, its free moment aside
+(`BanRules.OpponentCheckActs`, BAN-R19): the stay on at the landing is the stay
+that was on at the ask, by its sequence number (an ask made with no stay on
+never leaves); the answer was requested at or after that stay's begin, so a
+shared request sent in an earlier stay, which the check joined, moves nothing
+(A3); it is Fresh at the landing (asked at most 30 s before, and inside the
+`ban_seconds_left` it carries); and the opponent is still among the room's
+others. An answer the check does not act on moves nothing; the sweep's own
+asks in the stay decide. What the check hands its caller is main's either way.
 
 ## Limits
 
