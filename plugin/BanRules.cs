@@ -962,19 +962,28 @@ namespace CompetitiveRounds
 
         /// <summary>The verdict the stay's one notice is planned with
         /// (PlanSweep reads Never and Wait alike except for the notice):
-        /// FreeNow's, except that a Wait after which no state of this stay can
-        /// be free is Never, so the notice does not say the seat will leave
-        /// when the game is over where it stays until the room ends (B6). No
-        /// state can be free in a stay the poll found without a join, in one
-        /// begun while coming back to a held seat (both kept for the stay),
-        /// and in a team or 1v2 room once this stay has seen a game over or
-        /// the game scene (FreeNow's Team row needs neither, and both stay
-        /// seen). Every other Wait, Free and Never are passed as they
-        /// are.</summary>
-        internal static FreeVerdict NoticeVerdict(FreeVerdict free, BanRoomKind kind, SweepStay stay, bool gameSceneLoaded)
+        /// FreeNow's, except that a Wait is Never in the stays below, where
+        /// no state of the stay can be free, so that the notice does not say
+        /// the seat will leave when the game is over where it stays until the
+        /// room ends (B6). A Wait is a fighter's (FreeNow calls a spectator
+        /// Free), and a fighter does not become a spectator inside a room
+        /// (SpectatorSession.BeginSession refuses there). The stays: one the
+        /// poll found without a join, or begun while coming back to a held
+        /// seat (both kept for the stay); a room whose cr_tgid shows a game,
+        /// started or over (FreeNow needs the key absent, and TeamHoldWriter
+        /// only ever replaces it); a team or 1v2 room once this stay has seen
+        /// a game over or the game scene (FreeNow's Team row needs neither,
+        /// and both stay seen; the pin and cr_ff come with a team_ or ovt_
+        /// name, which reads Unknown, never Duel). Every other verdict is
+        /// passed as it is, Unknown's Wait included: a team_ or ovt_ room
+        /// showing neither pin nor cr_ff has a free state only if one of them
+        /// appears.</summary>
+        internal static FreeVerdict NoticeVerdict(FreeVerdict free, BanRoomKind kind, RoomGame roomGame, SweepStay stay,
+                                                  bool gameSceneLoaded)
         {
             if (free != FreeVerdict.Wait || stay == null) return free;
             if (!stay.BeganByJoin || stay.BeganReturning) return FreeVerdict.Never;
+            if (roomGame == RoomGame.Started || roomGame == RoomGame.Over) return FreeVerdict.Never;
             if (kind == BanRoomKind.Team && (stay.GameOverSeen || stay.SceneSeen || gameSceneLoaded)) return FreeVerdict.Never;
             return free;
         }
