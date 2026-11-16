@@ -1254,9 +1254,13 @@ namespace CompetitiveRounds
                 "Broadcast", "HideChatPane", true,
                 "Hide the floating in-game chat pane on the broadcast seat so stream frames stay clean. Only consulted on the broadcast identity."
             );
+            // The released description, unchanged. Since the albums were
+            // withdrawn the pack is the album files already in this seat's
+            // plugin folder: nothing is downloaded, and without valid files the
+            // game's own soundtrack plays (MusicEngine.TickBroadcastEdges).
             BroadcastCustomMusic = Config.Bind(
                 "Broadcast", "BroadcastCustomMusic", true,
-                "Broadcast seat only: play the album files already in this seat's plugin folder instead of vanilla music, with the on-stream credit line. Nothing is downloaded; without valid files the game's own soundtrack plays. Only consulted on the broadcast identity; grants nothing to players."
+                "Broadcast seat only: play the custom album pack instead of vanilla music, with the permanent on-stream credit line. Overrides SELECTION and ownership only - the seat's normal Music shuffle/loop settings still apply. Only consulted on the broadcast identity; grants nothing to players."
             );
             BroadcastTestMapSkin = Config.Bind(
                 "Broadcast", "TestMapSkin", "",

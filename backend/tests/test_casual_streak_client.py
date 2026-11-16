@@ -16,8 +16,10 @@ This file pins, in the plugin source:
     `public int current_ranked_game_streak;`, and that class is filled by
     JsonUtility.FromJson<PlayerStatsData>.
 (b) In RefreshMyStats the casual streak `st` is exactly
-    `s.current_casual_streak`, and its line is written only when `st!=0`
-    (else the line is empty, as for a player without a streak).
+    `s.current_casual_streak`, and its line is blank only when both figures
+    on it are 0 (`if(st!=0||s.best_casual_streak>0)`); a current 0 with a best
+    above 0 shows the 0 through the W key, then the best, as the ranked line
+    does (review music2b-r1 L1).
 (c) In RefreshMyStats the ranked game streak `gCur` is exactly
     `s.current_ranked_game_streak`.
 (d) No local walk stands behind either: no CalcStreak is declared or called
@@ -90,8 +92,10 @@ def casual_problems(native_src):
     if init != "s.current_casual_streak":
         problems.append("the casual streak is not the server's number alone: %r" % init)
     body = _flat(code_of(native_src, PROFILE))
-    if "if(st!=0){" not in body or "if(st!=0||" in body:
-        problems.append("the casual streak line is not written exactly when st!=0")
+    if body.count("if(st!=0||s.best_casual_streak>0){") != 1 or "if(st!=0){" in body:
+        problems.append("the casual streak line is not blank exactly when both st and the best are 0")
+    if "UIFactory.SetText(txtCasualStrk,(st>=0?I18n.TrF(" not in body:
+        problems.append("a current casual streak of 0 is not shown through the W key")
     return problems
 
 
@@ -255,7 +259,8 @@ _API_OK = ("namespace X { class ApiClient { public class PlayerStatsData { publi
 _NAT_OK = ("class N { private static void RefreshMyStats(){var s=Get();var sC=Rows();"
            "{int gCur=s.current_ranked_game_streak;Show(gCur);}"
            "{int st=s.current_casual_streak;"
-           "if(st!=0){Show(st);}else Show(0);}} }")
+           "if(st!=0||s.best_casual_streak>0){UIFactory.SetText(txtCasualStrk,(st>=0?I18n.TrF(\"W\",st)"
+           ":I18n.TrF(\"L\",-st)));}else Show(0);}} }")
 
 
 def test_the_well_formed_controls_pass():
@@ -281,9 +286,24 @@ def test_a_planted_casual_fallback_fails_the_casual_and_walk_checks():
 
 
 def test_a_planted_line_for_a_zero_streak_fails_the_casual_check():
-    planted = _NAT_OK.replace("if(st!=0){", "if(st!=0||sC.Count>0){")
+    planted = _NAT_OK.replace("if(st!=0||s.best_casual_streak>0){", "if(st!=0||sC.Count>0){")
     assert planted != _NAT_OK
     assert casual_problems(planted)
+
+
+def test_mutant_the_casual_line_blank_while_a_best_exists_is_red():
+    """L1: the line was blank whenever the current streak was 0, even with a
+    best above 0. Putting that condition back, or the W key for a strictly
+    positive current only, is red."""
+    native = _read("NativeUI.cs")
+    cond = "if(st!=0||s.best_casual_streak>0){"
+    assert native.count(cond) == 1
+    assert casual_problems(native.replace(cond, "if(st!=0){", 1)) == [
+        "the casual streak line is not blank exactly when both st and the best are 0"]
+    key = "UIFactory.SetText(txtCasualStrk,(st>=0?"
+    assert native.count(key) == 1
+    assert casual_problems(native.replace(key, "UIFactory.SetText(txtCasualStrk,(st>0?", 1)) == [
+        "a current casual streak of 0 is not shown through the W key"]
 
 
 def test_a_planted_ranked_fallback_fails_only_the_ranked_check():
