@@ -1232,9 +1232,6 @@ e2bcda84facb3954	N	rule:N1	Done.
 019b92f53aad498f	N	rule:N1	Double KO - nobody scored this round.
 dd9ef4e5a287b826	N	rule:N1	Double Nova
 f45f0a3752ff13d0	K	rule:K	Down Arrow
-438d7ff95d32eb9e	N	rule:N1	Downloading full album...
-f0bc18fb5a18627d	N	rule:N1	Downloading music previews...
-8319e5a5268114bf	N	rule:N1	Downloading music...
 097433a5c6393020	N	rule:N1	Downloading update...
 66f3ac75224897b5	O	rule:O	Downloading...
 689010aa4282379f	N	rule:N1	Dragoman
@@ -1807,8 +1804,6 @@ d9f50ba23a933f8c	N	rule:N1	Lists players who have not run the mod recently on ev
 ce6afbd4b60bf8df	N	rev:12c29e6acc376b0d a live-scoreboard stat label (TabStatsOverlay.EnsureLocaleStrings is binding-dependent: it names the scoreboard key through KeybindRowFace); names no key	Lives
 ece6bccb7dadb22b	N	rule:N1	Living on the Edge
 1fd2394cf3947091	N	rule:N1	Loading achievements...
-9f70dc8f53163d9a	N	rule:N1	Loading music ({0} of {1} ready)
-d5fc55fa69fbb26b	N	rule:N1	Loading music ({0}%)
 a47ce0315faa83ad	N	rule:N1	Loading recent series...
 9757b29440e4b4ef	N	rule:N1	Loading shop sales...
 835607ccc7a2843d	N	rule:N1	Loading the reviewed cosmetic...
@@ -1958,12 +1953,6 @@ c18e089c0f379334	N	rev:bc73c96a5a3664b4 Controls-page text (a row's help, a refu
 b728807194b623c2	O	rule:O	Music albums have no stock — they are unlimited by design
 7f8a9cb51f9b1319	N	rule:N1	Music credit toast: <color=#88FF88>ON</color>
 30c66db52a244cf8	N	rule:N1	Music credit toast: <color=#FF9966>OFF</color>
-b436e67207eb767f	N	rev:9dfff8a9340fb636 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Music download failed - press Retry
-9638ffe3063b4481	N	rule:N1	Music download is rate-limited - waiting to retry
-37e552ceec0a96e6	N	rule:N1	Music failed to load ({0}) — play the track to retry
-9ffc71853c15ce02	N	rule:N1	Music files are missing - reinstall the mod through your mod manager
-bd2754668fb8f42a	N	rev:26c521267fe65676 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Music files failed verification - press Retry
-1023fe321ab26587	N	rule:N1	Music files not installed
 931e8d8cc7286798	N	rule:N1	Mustard
 52e0adc5e18938e1	N	rule:N1	Mute From Message...
 04a185ca6b9d0f63	N	rule:N1	Mute Player...
@@ -3234,7 +3223,6 @@ be2aacc29e7b8ad4	P	rule:P	Typing: {0}  ({1} to change)
 1255b7d12b59020b	N	rule:N1	Umber
 3c688a6b39eb7b8e	O	rule:O	Un-stacked, full flight. The mod pins every eligible Grow bullet to the same 240 FPS growth clock.
 2c9c1f79142df1b6	N	rule:N1	Unavailable
-7e5925410b95b8d0	N	rule:N1	Unavailable until the game restarts
 d2671bfbfdd28d91	N	rule:N1	Unban
 12aabd251c4213f1	N	rule:N1	Unblock
 8ee98a7371967a46	N	rule:N1	Unblocked {0}.
