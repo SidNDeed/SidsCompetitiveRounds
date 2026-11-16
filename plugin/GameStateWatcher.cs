@@ -9410,20 +9410,29 @@ namespace CompetitiveRounds
         // ── The ban sweep (BAN-R8 as BAN-R15 narrows it) ─────────────────────
         // Each actor in the room that publishes an id (RoomActors.SteamIdOf) is
         // asked through the shared GET /mod/check/{id} (ApiClient.ModCheckAsk:
-        // the askers of an id share one request). A leave happens only
-        // on an answer of the current stay that says banned, asked at most
-        // BanRules.FreshSeconds ago, for an actor still in the room, and only
-        // at a moment BanRules.FreeNow calls free (tools/ban_sweep/FREE-NOW.md).
-        // At a moment that is not free this client stays, plays and reports as
-        // it would without the sweep, shows one notice for the stay, and asks
-        // again at the first free moment. The leave is the exit this client
-        // already makes in that state: a fighter leaves the Photon room and the
-        // room-exit handler above does what it does for any exit; a spectator
-        // leaves through SpectatorSync.LeaveToMenu. Everything the sweep keeps
-        // for a room lives in the stay (BanRules.SweepStay), begun at every
-        // join and ended at every leave or disconnect; nothing is kept by a
-        // room's name, and no report is held back. Poll calls the tick above
-        // the spectator branch's return, so spectator seats sweep too.
+        // the askers of an id share one request). A leave happens only on an
+        // answer this stay asked for that says banned, asked at most
+        // BanRules.FreshSeconds ago (less when the answer's ban ends sooner),
+        // for an actor still in the room, and only at a moment BanRules.FreeNow
+        // calls free (tools/ban_sweep/FREE-NOW.md). At a moment that is not
+        // free this client stays, plays and reports as it would without the
+        // sweep, shows one notice for the stay, and asks again at a free
+        // moment if one comes. Where none can come in the stay (a team or 1v2
+        // room once its game has begun for this seat, a stay the poll found, a
+        // stay begun while coming back to a held seat), the notice says the
+        // mod will not leave (BanRules.NoticeVerdict). The leave is the exit
+        // this client already makes in that state: a fighter leaves the Photon
+        // room and the room-exit handler above does what it does for any exit;
+        // a spectator leaves through SpectatorSync.LeaveToMenu. What the sweep
+        // keeps for one stay lives in the stay (BanRules.SweepStay), begun at
+        // this client's join or by the tick for a room no callback reported,
+        // and ended at a leave, a disconnect, the poll's room-exit edge or a
+        // poll that finds no room. What is remembered of an account across
+        // stays is the shared book's (ApiClient.ModCheckRequests): its request
+        // in flight, its last answer and last failure, and when the sweep last
+        // asked, keyed by the account id. Nothing is kept by a room's name, and
+        // no report is held back. Poll calls the tick above the spectator
+        // branch's return, so spectator seats sweep too.
 
         private static BanRules.SweepStay banStay;
         /// <summary>The Photon Room object of the stay, compared by reference
@@ -9438,7 +9447,7 @@ namespace CompetitiveRounds
         }
         private static float lastBanSweepAt = -999f;
         private const float BanSweepEverySeconds = 2f;
-        /// <summary>The tick's spacing while the stay holds a deferred leave,
+        /// <summary>The tick's spacing while the stay holds a deferred actor,
         /// so a short free moment (this client's own pick) is not missed. It
         /// sends nothing more: what is asked, and when, is PlanSweep's.</summary>
         private const float BanSweepDeferredEverySeconds = 0.25f;
@@ -9459,8 +9468,8 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The stay ends (Plugin.OnLeftRoom, Plugin.OnDisconnected,
-        /// the poll's room-exit edge, a new stay). Ending it twice changes
-        /// nothing.</summary>
+        /// the poll's room-exit edge, the tick on a poll that finds no room, a
+        /// new stay). Ending it twice changes nothing.</summary>
         internal static void EndBanStay()
         {
             var s = banStay;

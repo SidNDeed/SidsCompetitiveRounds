@@ -1004,11 +1004,15 @@ namespace CompetitiveRounds
             return stayAtAsk != 0 && stayAtAsk == stayAtLanding;
         }
 
-        /// <summary>All of the room sweep's state for one stay in one room
-        /// (A2). A stay begins at every room join and ends at every leave or
-        /// disconnect, and where the poll finds a room no callback reported.
-        /// An answer counts only when this stay asked for it after it began;
-        /// an ended stay takes no answer. Nothing in it names the room.</summary>
+        /// <summary>The room sweep's state for one stay in one room (A2): its
+        /// answers, its deferred actors, its one notice and what it saw of the
+        /// game. A stay begins at this client's join (Plugin.OnJoinedRoom), or
+        /// where the poll finds a room object no callback reported
+        /// (KeepStay), and ends at a leave, a disconnect, the poll's room-exit
+        /// edge or a poll that finds no room. An answer counts only when this
+        /// stay asked for it after it began; an ended stay takes no answer.
+        /// What outlives a stay is the shared ModCheckBook's, keyed by the
+        /// account id. Nothing in either names the room.</summary>
         internal sealed class SweepStay
         {
             internal readonly long Id;
@@ -1146,8 +1150,10 @@ namespace CompetitiveRounds
         /// <summary>One sweep tick (A3, A4, A7). `present` is the ids in the
         /// room now; the own id is skipped. Per actor:
         ///   - an answer of this stay that says banned and is Fresh: leave
-        ///     when `free` is Free, else the leave is deferred until
-        ///     DeferralEnd and the stay's one notice is shown;
+        ///     when `free` is Free, else the actor is deferred until
+        ///     DeferralEnd and the stay's one notice is shown (Never's notice
+        ///     for a Never verdict, Wait's otherwise; the tick passes
+        ///     NoticeVerdict's verdict);
         ///   - after a failed request, an actor is not asked for
         ///     SweepCacheSeconds, a deferred one too (C2);
         ///   - a deferred actor is asked again at a free moment (at most once
