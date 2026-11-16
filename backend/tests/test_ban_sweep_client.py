@@ -508,6 +508,9 @@ def _free_input_problems(gsw: str) -> list:
         out.append("the tick's FreeNow call does not pass the client's own state")
     if "boolspectator=RoomActors.LocalIsSpectator;" not in tick:
         out.append("the spectator input is not the client's own seat")
+    if ("BanRules.PlanSweep(stay,ApiClient.ModCheckRequests,ids,MatchTracker.LocalSteamId,"
+            "BanRules.NoticeVerdict(free,BanRoomKindNow(),stay,BanGameSceneLoaded()),now);") not in tick:
+        out.append("the stay's notice is not planned with NoticeVerdict over the same readings")
     if "stay.ObserveGameOver(gameOverReported,now);stay.ObserveScene(BanGameSceneLoaded());" not in tick:
         out.append("the stay does not take the game over and the game scene at every sweep")
     pick = _flat(code_of(gsw, "private static bool BanOwnPickOn()"))
@@ -537,9 +540,12 @@ def _free_input_problems(gsw: str) -> list:
 def test_free_moment_reads_the_clients_own_state():
     gsw = _src("GameStateWatcher.cs")
     assert _free_input_problems(gsw) == []
-    plan = "            var plan = BanRules.PlanSweep(stay, ApiClient.ModCheckRequests, ids, MatchTracker.LocalSteamId, free, now);\n"
+    plan = "            var plan = BanRules.PlanSweep(stay, ApiClient.ModCheckRequests, ids, MatchTracker.LocalSteamId,\n"
     named = _swap(gsw, plan, "            if ((PhotonNetwork.CurrentRoom?.Name ?? \"\").StartsWith(\"x\")) return;\n" + plan)
     assert _free_input_problems(named) == ["private static void TickBanSweep() reads a room name"]
+    # B6's notice: the plan given FreeNow's verdict straight.
+    straight = _swap(gsw, "BanRules.NoticeVerdict(free, BanRoomKindNow(), stay, BanGameSceneLoaded()), now);", "free, now);")
+    assert _free_input_problems(straight) == ["the stay's notice is not planned with NoticeVerdict over the same readings"]
     anyone = _swap(gsw, "return cc.pickrID == p.PlayerID;", "return true;")
     assert _free_input_problems(anyone), "control: a pick that is not the own one is caught"
     # D2: the tracking guard switched off, under `if (false)` and negated.

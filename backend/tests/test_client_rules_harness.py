@@ -1670,14 +1670,14 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
     assert run >= BAN_SUITE_FLOOR, "the BanRules suite shrank to %d cases" % run
 
 
-# 272 cases on the commit that raised it last (the suite began at 138), by
+# 283 cases on the commit that raised it last (the suite began at 138), by
 # section, controls included: allow 36, free 21, sweep 19, book 17, lock 15,
-# format 12, end key 10, banme 9, custom 7, end 7, keep 7, mint 7, modcheck 7,
+# format 12, notice 11, end key 10, banme 9, custom 7, end 7, keep 7, mint 7, modcheck 7,
 # stay 7, signin 6, signin answer 6, appeal 5, countdown 5, defer 5, kind 5,
 # recorded 5, refusal 5, chunk key 4, cr_tgid 4, draft 4, fragment 4, offer 4,
 # opponent 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
 # retryafter 3, length 2, ruled 2, late 1, lengthtext 1.
-BAN_SUITE_FLOOR = 272
+BAN_SUITE_FLOOR = 283
 
 
 @pytest.mark.parametrize("name", [
@@ -1742,6 +1742,18 @@ BAN_SUITE_FLOOR = 272
     "late (A3): an answer that lands after its stay ended moves nothing in the later stay; that stay acts on its own answer",
     "ruled (A6): a new stay with the account remembered as banned asks when the cache says and acts only on its own answer",
     "ruled (A6): a new stay with the account remembered as not banned asks when the cache says and acts only on its own answer",
+    # the stay's notice where no state of it can be free (B6)
+    "notice: a team room once this stay saw the game scene plans Never",
+    "notice: a team room after a game over this stay saw plans Never",
+    "notice: a team room with the game scene loaded now plans Never",
+    "notice: a team room before its first game keeps Wait",
+    "notice: a stay the poll found without a join plans Never",
+    "notice: a stay begun while coming back to a held seat plans Never",
+    "notice: a 1v1 room after a game over keeps Wait (its next own pick is free)",
+    "notice: a kind not shown keeps Wait",
+    "notice: Free and Never pass through",
+    "notice: no stay passes through",
+    "notice (B6): a team room's banned answer after the game scene shows the notice that the mod will not leave",
     # the stay (A2), the free table (B3-B5) and the plan (A3, A4, A7, C)
     "stay (A2): an answer asked before the stay began is not taken",
     "stay (A2): ended twice is ended once; an ended stay takes no answer",

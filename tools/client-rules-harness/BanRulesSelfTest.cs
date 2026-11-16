@@ -44,6 +44,7 @@ namespace CompetitiveRounds
             Late(r);
             Defer(r);
             Ruled(r);
+            Notice(r);
             Lengths(r);
             Appeal(r);
             return r;
@@ -1019,6 +1020,51 @@ namespace CompetitiveRounds
                    "first ask at " + firstAsk + ", moved " + moved + ", then leave=" + after,
                    kind[0] == "banned" ? "first ask at 30, moved 0, then leave={other}" : "first ask at 300, moved 0, then leave=none");
             }
+        }
+
+        // ── the stay's notice where no state of it can be free (B6) ─────────
+        private static void Notice(SelfTestResult r)
+        {
+            var scene = Joined(1, 0);
+            scene.ObserveScene(true);
+            Eq(r, "notice: a team room once this stay saw the game scene plans Never",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Team, scene, false).ToString(), "Never");
+            var over = Joined(2, 0);
+            over.ObserveGameOver(true, 5);
+            Eq(r, "notice: a team room after a game over this stay saw plans Never",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Team, over, false).ToString(), "Never");
+            Eq(r, "notice: a team room with the game scene loaded now plans Never",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Team, Joined(3, 0), true).ToString(), "Never");
+            Eq(r, "notice: a team room before its first game keeps Wait",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Team, Joined(4, 0), false).ToString(), "Wait");
+            Eq(r, "notice: a stay the poll found without a join plans Never",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Duel, new SweepStay(5, 0, false, false, false), false).ToString(), "Never");
+            Eq(r, "notice: a stay begun while coming back to a held seat plans Never",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Team, new SweepStay(6, 0, false, true, true), false).ToString(), "Never");
+            var duel = Joined(7, 0);
+            duel.ObserveGameOver(true, 5);
+            duel.ObserveScene(true);
+            Eq(r, "notice: a 1v1 room after a game over keeps Wait (its next own pick is free)",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Duel, duel, true).ToString(), "Wait");
+            Eq(r, "notice: a kind not shown keeps Wait",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Unknown, scene, true).ToString(), "Wait");
+            Eq(r, "notice: Free and Never pass through",
+               NoticeVerdict(FreeVerdict.Free, BanRoomKind.Team, scene, true) + " "
+               + NoticeVerdict(FreeVerdict.Never, BanRoomKind.Duel, Joined(8, 0), false), "Free Never");
+            Eq(r, "notice: no stay passes through",
+               NoticeVerdict(FreeVerdict.Wait, BanRoomKind.Team, null, true).ToString(), "Wait");
+            // The tick's order: FreeNow, the notice's verdict, then the plan.
+            string[] room = { OtherId, OwnId };
+            var bm = new ModCheckBook();
+            var st = Joined(9, 0);
+            st.ObserveScene(true);
+            var free = FreeNow(false, false, false, BanRoomKind.Team, RoomGame.None, false, true, false, st, 1);
+            var planned = NoticeVerdict(free, BanRoomKind.Team, st, true);
+            AskAndLand(st, bm, PlanSweep(st, bm, room, OwnId, planned, 1), 1, BannedBody);
+            var pl = PlanSweep(st, bm, room, OwnId, planned, 3);
+            Eq(r, "notice (B6): a team room's banned answer after the game scene shows the notice that the mod will not leave",
+               "free " + free + ", planned " + planned + ", notice " + pl.Notice + ", leave " + Who(pl.LeaveFor),
+               "free Wait, planned Never, notice Never, leave none");
         }
 
         // ── the admin length step ───────────────────────────────────────────
