@@ -2221,7 +2221,8 @@ namespace CompetitiveRounds
         /// no clip can depend - and its entry leaves Clips with no tombstone,
         /// so the next rising edge may request the key again. A request on
         /// which a read threw, or whose dispose throws, is rooted instead
-        /// (D10/R16, the conservative direction). An entry already opened
+        /// (D10/R16, the conservative direction), cancelled first by
+        /// RootFailed, so none stays in flight. An entry already opened
         /// keeps its request and clip for the process (D1): its clip streams
         /// from the request's memory buffer and reads nothing more from disk.
         /// One log line when anything was pending.</summary>
@@ -3113,9 +3114,16 @@ namespace CompetitiveRounds
         /// rooted for the process (RootedFailedEntry: never played, never
         /// bound, never released) and the key's tombstone is STICKY. Callers
         /// run the recovery tail themselves (§7 2-1). Never called inside an
-        /// enumeration of Clips (it removes from it).</summary>
+        /// enumeration of Clips (it removes from it). THE BOUND: no rooted
+        /// request is in flight. A request whose open never ran may still be
+        /// reading its file (a send that threw, a read that threw, a dispose
+        /// that threw): it is cancelled HERE, before it is rooted. One whose
+        /// open ran had finished its read first (OpenStreamedClip takes only
+        /// a finished read) and is left as it is, since its clip may stream
+        /// from its buffer (D1/D10). Abort on a finished request does nothing.</summary>
         private static void RootFailed(ClipEntry e, UnityWebRequest req, AudioClip clip, string why)
         {
+            if (req != null && !e.GetContentInvoked) { try { req.Abort(); } catch { } }
             e.Failed = true;
             e.Req = null; e.Clip = null; e.Downloaded = false;
             if (e.Key != null && Clips.TryGetValue(e.Key, out var listed) && ReferenceEquals(listed, e)) Clips.Remove(e.Key);

@@ -35,6 +35,14 @@ R7. THE ENGINE'S PLAYBACK STARTS. An album clip opened earlier stays in memory
     condition; EnterWaiting starts an album current only under it;
     TogglePreview refuses an album preview, StartPreviewOwnership returns
     first, and the preview start in the tick ends the preview, off it.
+R8. NO READ IN FLIGHT ONCE IT IS LET GO (review round music2b-r2, G1). Every
+    place where a request that reads an album file leaves the variable or the
+    list a tick watches is in a site table: of the cancel-first form (the
+    request is cancelled, then handed on, then let go) or a named exemption
+    whose reason the rule checks (the read is shown finished there). The
+    probe's CloseObjects, which every end of a run passes, is the bound for the
+    probe; RootFailed, through which every rooted request passes, for the
+    engine. The rule counts the places: a new one outside the table is red.
 
 Each rule has a planted mutant that must be red for its stated reason alone,
 and the tree as it stands is the control. Counts are taken inside a member's
@@ -291,10 +299,151 @@ def r7_problems(src: dict) -> list:
     return out
 
 
+# -- R8. no album read stays in flight once it is let go -------------------------
+
+# The stream probe's tick watches `_req`. Every place that clears it, by the
+# member that holds it, with its form: "cancel-first" (the request is cancelled,
+# then handed on to the retained store, then cleared) or "done" (an exemption:
+# the read is shown finished before the place, so nothing is in flight).
+PROBE_REQ_SITES = {
+    "CloseObjects": "cancel-first",   # every end of a run passes here: the bound
+    "BeginOpen": "cancel-first",      # an allocation or a send that threw: retained on the key's record
+    "PumpRequest": "done",            # the member returns above while !_req.isDone
+}
+
+# The engine's ticks watch the ClipEntry list (Clips). Every place where a
+# request leaves its entry ("leaves": `.Req = null;`) or joins the rooted list
+# ("rooted": RootedFailed.Add), by member and kind.
+ENGINE_REQ_SITES = {
+    ("RootFailed", "leaves"): "cancel-first",             # cancelled before it is rooted
+    ("RootFailed", "rooted"): "cancel-first",
+    ("DropPendingAlbumLoads", "leaves"): "cancel-first",  # cancelled before its dispose
+    ("FailBeforeOpen", "leaves"): "done",                 # called only for a finished read (a transport or HTTP result)
+}
+
+ROOT_CANCEL = "if(req!=null&&!e.GetContentInvoked){try{req.Abort();}catch{}}"
+DROP_CANCEL = "var req=e.Req;e.Req=null;e.Downloaded=false;try{req.Abort();}catch{}try{req.Dispose();}"
+FAIL_BEFORE_OPEN_CALL = ("if(!e.ReadThrew&&!e.GetContentInvoked&&(result==UnityWebRequest.Result.ConnectionError"
+                         "||result==UnityWebRequest.Result.ProtocolError))FailBeforeOpen(e);")
+
+
+def _enclosing_open(text: str, at: int) -> int:
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        if text[i] == "}":
+            depth += 1
+        elif text[i] == "{":
+            if depth == 0:
+                return i
+            depth -= 1
+    return 0
+
+
+def _sites(masked: str, members, raw: str, normed: str):
+    """[(holder, normalised body or None, position in it)] for every match of
+    `raw` in the masked file; the positions are those of `normed` in the
+    holder's normalised body, in order."""
+    by = {}
+    for m in re.finditer(raw, masked):
+        h = _holder(members, m.start())
+        by[h] = by.get(h, 0) + 1
+    out = []
+    for h in sorted(by, key=lambda x: x or ""):
+        body = _span_body(masked, members, h) if h else None
+        if body is None:
+            out.extend((h, None, -1) for _ in range(by[h]))
+            continue
+        body = _norm(body)
+        out.extend((h, body, m.start()) for m in re.finditer(normed, body))
+    return out
+
+
+def _probe_cancel_first(body: str, at: int):
+    seg = body[_enclosing_open(body, at):at]
+    hands = [m.start() for m in re.finditer(r"RetainOpen\(_req,|=_req;", seg)]
+    if not hands:
+        return "the request leaves `_req` without being retained"
+    a = seg.rfind("_req.Abort();")
+    if a < 0:
+        return "no cancellation before the request is handed on"
+    if a > hands[-1]:
+        return "the request is cancelled after it is handed on"
+    return None
+
+
+def _probe_done(body: str, at: int):
+    g = body.find("if(!_req.isDone){")
+    blk = _block_after(body, g) if g >= 0 else None
+    if blk is None or not body[blk[0]:blk[1]].endswith("return;}") or blk[1] > at:
+        return "the read is not shown finished: no `if (!_req.isDone) {... return;}` before the place"
+    return None
+
+
+def r8_problems(src: dict) -> list:
+    out = []
+    # The probe.
+    masked = mask_code(src["MusicStreamProbe.cs"])
+    members = _members(masked)
+    seen = {}
+    for h, body, at in _sites(masked, members, r"\b_req\s*=\s*null\s*;", r"\b_req=null;"):
+        seen[h] = seen.get(h, 0) + 1
+        if body is None:
+            out.append("MusicStreamProbe.%s: clears `_req` where no single member span holds it" % h)
+            continue
+        kind = PROBE_REQ_SITES.get(h)
+        why = _probe_done(body, at) if kind == "done" else _probe_cancel_first(body, at)
+        if kind is None:
+            out.append("MusicStreamProbe.%s: clears `_req` outside the site table: %s"
+                       % (h, why or "cancel-first; the table needs its row"))
+        elif why:
+            out.append("MusicStreamProbe.%s: %s" % (h, why))
+    for h in sorted(PROBE_REQ_SITES):
+        if seen.get(h, 0) != 1:
+            out.append("MusicStreamProbe.%s: the site table's place is found %d times" % (h, seen.get(h, 0)))
+    # The engine.
+    eng = src["MusicEngine.cs"]
+    masked = mask_code(eng)
+    members = _members(masked)
+    seen = {}
+    for kind, raw, normed in (("leaves", r"\.\s*Req\s*=\s*null\s*;", r"\.Req=null;"),
+                              ("rooted", r"\bRootedFailed\s*\.\s*Add\s*\(", r"\bRootedFailed\.Add\(")):
+        for h, body, at in _sites(masked, members, raw, normed):
+            seen[(h, kind)] = seen.get((h, kind), 0) + 1
+            if (h, kind) not in ENGINE_REQ_SITES:
+                out.append("MusicEngine.%s: a request %s outside the site table"
+                           % (h, "leaves its entry" if kind == "leaves" else "is rooted"))
+    for key in sorted(ENGINE_REQ_SITES):
+        if seen.get(key, 0) != 1:
+            out.append("MusicEngine.%s: the site table's %s place is found %d times" % (key[0], key[1], seen.get(key, 0)))
+    rf = _span_body(masked, members, "RootFailed")
+    rf = _norm(rf) if rf else ""
+    c, add, clr = rf.find(ROOT_CANCEL), rf.find("RootedFailed.Add("), rf.find("e.Req=null;")
+    if c < 0:
+        out.append("MusicEngine.RootFailed: a request whose open never ran is rooted without being cancelled first")
+    elif c > add or c > clr:
+        out.append("MusicEngine.RootFailed: the request is cancelled after it leaves its entry")
+    dp = _span_body(masked, members, "DropPendingAlbumLoads")
+    dp = _norm(dp) if dp else ""
+    if DROP_CANCEL not in dp or "if(e.ReadThrew){RootFailed(e,e.Req,null," not in dp:
+        out.append("MusicEngine.DropPendingAlbumLoads: a pending request is not cancelled before its dispose,"
+                   " or not rooted through RootFailed")
+    # Its declaration lies in no member span (""); its one call is PollClipLoads'.
+    calls = sorted(_holder(members, m.start()) or "" for m in re.finditer(r"\bFailBeforeOpen\s*\(", masked))
+    poll = _span_body(masked, members, "PollClipLoads")
+    poll = _norm(poll) if poll else ""
+    done, failed = poll.find("if(!done)continue;"), poll.find("(failed??(failed=new List<ClipEntry>())).Add(e);")
+    fbo = _span_body(masked, members, "FailBeforeOpen")
+    if (calls != ["", "PollClipLoads"] or FAIL_BEFORE_OPEN_CALL not in poll or done < 0 or failed < done
+            or not _norm(fbo or "").startswith("{if(e.ReadThrew||e.GetContentInvoked){RootFailed(")):
+        out.append("MusicEngine.FailBeforeOpen: its exemption does not hold (called other than for a finished"
+                   " read with a transport or HTTP result): %s" % calls)
+    return out
+
+
 def _all(src):
     return {"R1": r1_problems(src), "R2": r2_problems(src), "R3": r3_problems(src),
             "R4": r4_problems(src), "R5": r5_problems(src), "R6": r6_problems(src),
-            "R7": r7_problems(src)}
+            "R7": r7_problems(src), "R8": r8_problems(src)}
 
 
 # -- the rules on the tree ------------------------------------------------------
@@ -325,6 +474,10 @@ def test_r6_the_condition_is_stated_once():
 
 def test_r7_the_engine_starts_album_playback_only_under_the_condition():
     assert r7_problems(_sources()) == []
+
+
+def test_r8_no_album_read_stays_in_flight_once_it_is_let_go():
+    assert r8_problems(_sources()) == []
 
 
 # -- mutants: each red for its stated reason alone ------------------------------
@@ -394,5 +547,38 @@ def test_mutant_7_a_resident_album_clip_handed_out_off_the_condition_is_red():
     _only(src, "R7", ["ResolveReadyClip hands out an album clip off the condition"])
 
 
+_CLOSE_CANCEL = "if (_req != null) { try { _req.Abort(); } catch { } RetainOpen(_req, null); _req = null; }"
+
+
+def test_mutant_8a_closeobjects_without_the_cancellation_is_red():
+    src = _plant("MusicStreamProbe.cs", _CLOSE_CANCEL, "if (_req != null) { RetainOpen(_req, null); _req = null; }")
+    _only(src, "R8", ["MusicStreamProbe.CloseObjects: no cancellation before the request is handed on"])
+
+
+def test_mutant_8b_closeobjects_cancelling_behind_the_retain_is_red():
+    src = _plant("MusicStreamProbe.cs", _CLOSE_CANCEL,
+                 "if (_req != null) { RetainOpen(_req, null); try { _req.Abort(); } catch { } _req = null; }")
+    _only(src, "R8", ["MusicStreamProbe.CloseObjects: the request is cancelled after it is handed on"])
+
+
+def test_mutant_8c_a_new_place_clearing_req_without_cancelling_is_red():
+    src = _plant("MusicStreamProbe.cs", "                    Stop(\"broadcast-predicate-off\");\n",
+                 "                    RetainOpen(_req, null); _req = null;\n"
+                 "                    Stop(\"broadcast-predicate-off\");\n")
+    _only(src, "R8", ["MusicStreamProbe.Tick: clears `_req` outside the site table: "
+                      "no cancellation before the request is handed on"])
+
+
+def test_mutant_8d_rootfailed_without_the_cancellation_is_red():
+    src = _plant("MusicEngine.cs", "            if (req != null && !e.GetContentInvoked) { try { req.Abort(); } catch { } }\n", "")
+    _only(src, "R8", ["MusicEngine.RootFailed: a request whose open never ran is rooted without being cancelled first"])
+
+
+def test_mutant_8e_a_new_engine_place_letting_a_request_go_is_red():
+    src = _plant("MusicEngine.cs", "if (e.GetContentInvoked || e.Req != null || e.Clip != null) return;",
+                 "if (e.GetContentInvoked || e.Clip != null) return; e.Req = null;")
+    _only(src, "R8", ["MusicEngine.ClearTombstone: a request leaves its entry outside the site table"])
+
+
 def test_control_the_tree_as_it_stands_is_green():
-    assert _all(_sources()) == {"R1": [], "R2": [], "R3": [], "R4": [], "R5": [], "R6": [], "R7": []}
+    assert _all(_sources()) == {"R1": [], "R2": [], "R3": [], "R4": [], "R5": [], "R6": [], "R7": [], "R8": []}
