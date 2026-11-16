@@ -548,7 +548,7 @@ def _free_input_problems(gsw: str) -> list:
     if "boolspectator=RoomActors.LocalIsSpectator;" not in tick:
         out.append("the spectator input is not the client's own seat")
     if ("BanRules.PlanSweep(stay,ApiClient.ModCheckRequests,ids,MatchTracker.LocalSteamId,"
-            "BanRules.NoticeVerdict(free,BanRoomKindNow(),stay,BanGameSceneLoaded()),now);") not in tick:
+            "BanRules.NoticeVerdict(free,BanRoomKindNow(),BanRoomGameNow(),stay,BanGameSceneLoaded()),now);") not in tick:
         out.append("the stay's notice is not planned with NoticeVerdict over the same readings")
     if "stay.ObserveGameOver(gameOverReported,now);stay.ObserveScene(BanGameSceneLoaded());" not in tick:
         out.append("the stay does not take the game over and the game scene at every sweep")
@@ -583,7 +583,8 @@ def test_free_moment_reads_the_clients_own_state():
     named = _swap(gsw, plan, "            if ((PhotonNetwork.CurrentRoom?.Name ?? \"\").StartsWith(\"x\")) return;\n" + plan)
     assert _free_input_problems(named) == ["private static void TickBanSweep() reads a room name"]
     # B6's notice: the plan given FreeNow's verdict straight.
-    straight = _swap(gsw, "BanRules.NoticeVerdict(free, BanRoomKindNow(), stay, BanGameSceneLoaded()), now);", "free, now);")
+    straight = _swap(gsw, "BanRules.NoticeVerdict(free, BanRoomKindNow(), BanRoomGameNow(), stay, BanGameSceneLoaded()), now);",
+                     "free, now);")
     assert _free_input_problems(straight) == ["the stay's notice is not planned with NoticeVerdict over the same readings"]
     anyone = _swap(gsw, "return cc.pickrID == p.PlayerID;", "return true;")
     assert _free_input_problems(anyone), "control: a pick that is not the own one is caught"
