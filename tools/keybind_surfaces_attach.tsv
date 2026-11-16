@@ -26284,11 +26284,11 @@ hop	MusicEngine.cs:StopPreviewAndRestoreInternal	00871412b2ef848e	MusicEngine.cs
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	0ae89c49a0720e7b	MusicEngine.cs:OnEntitlementsChanged	ref>MusicEngine.cs:OnEntitlementsChanged
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	101a4a7e4c0ee8cc	MusicEngine.cs:Stop	ref>MusicEngine.cs:Stop
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	1931fed6c6f0d0e8	MusicEngine.cs:PlayTrack	ref>MusicEngine.cs:PlayTrack
+hop	MusicEngine.cs:StopPreviewAndRestoreInternal	2af05d316401f740	MusicEngine.cs:RepairAfterBroadcastEdge	ref>MusicEngine.cs:RepairAfterBroadcastEdge
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	2ce548b013359f6c	MusicEngine.cs:PollManagerIdentity	ref>MusicEngine.cs:PollManagerIdentity
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	531d8576f228745f	MusicEngine.cs:OnHostAwake	ref>MusicEngine.cs:OnHostAwake
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	6502a42487261915	MusicEngine.cs:TogglePreview	ref>MusicEngine.cs:TogglePreview
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	7334cea66f9b2006	MusicEngine.cs:UseVanilla	ref>MusicEngine.cs:UseVanilla
-hop	MusicEngine.cs:StopPreviewAndRestoreInternal	7d5301e779a869fe	MusicEngine.cs:RepairAfterBroadcastEdge	ref>MusicEngine.cs:RepairAfterBroadcastEdge
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	7e2e4137c5a2be7b	MusicEngine.cs:Skip	ref>MusicEngine.cs:Skip
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	89a0779fe3fae7e9	MusicEngine.cs:PlayPause	ref>MusicEngine.cs:PlayPause
 hop	MusicEngine.cs:StopPreviewAndRestoreInternal	9061a6ad324c5295	MusicEngine.cs:TsRestore	ref>MusicEngine.cs:TsRestore
@@ -61591,7 +61591,7 @@ cycle	MusicEngine.cs:SelectionUniverseEmpty	0eeb68649ea5b815	MusicEngine.cs:Comp
 cycle	MusicEngine.cs:StopMainNoThrow	21b911c55b2c6eb3	MusicEngine.cs:RepairAfterBroadcastEdge
 cycle	MusicEngine.cs:StopPreviewAndRestore	6959e98dd2533bb6	NativeUI.cs:TeardownOverlaySurfaces
 cycle	MusicEngine.cs:StopPreviewAndRestore	76698c9d80312163	NativeUI.cs:SwitchTab
-cycle	MusicEngine.cs:StopPreviewAndRestoreInternal	7d5301e779a869fe	MusicEngine.cs:RepairAfterBroadcastEdge
+cycle	MusicEngine.cs:StopPreviewAndRestoreInternal	2af05d316401f740	MusicEngine.cs:RepairAfterBroadcastEdge
 cycle	MusicEngine.cs:StopPreviewAndRestoreInternal	e0efe1713101cd9e	MusicEngine.cs:StopPreviewAndRestore
 cycle	MusicEngine.cs:StopPreviewSourceNoThrow	24b8e23fc2c125ac	MusicEngine.cs:StopPreviewAndRestoreInternal
 cycle	MusicEngine.cs:StopPreviewSourceNoThrow	54ae142679b52bfb	MusicEngine.cs:ApplyOwnedPlayback
@@ -67154,12 +67154,12 @@ member	MusicEngine.cs:RecoverFailedCurrent	622f4536d1c40812
 member	MusicEngine.cs:ReenterVanillaForContext	e964a211a3a456d2
 member	MusicEngine.cs:RefreshDerivedState	8122ba2f7da9cf29
 member	MusicEngine.cs:RefreshDeselectedCache	dcab742e48e45b6c
-member	MusicEngine.cs:RepairAfterBroadcastEdge	5255876e53cde57d
+member	MusicEngine.cs:RepairAfterBroadcastEdge	f40ff3cfe03af85d
 member	MusicEngine.cs:ResidencyFields	e3749047f791b291
 member	MusicEngine.cs:ResolveOracle	51e626d791b03ff2
 member	MusicEngine.cs:ResolveReadyClip	b8c3c48e948c3011
 member	MusicEngine.cs:ResolveTrackGain	a28a3b29287d20fb
-member	MusicEngine.cs:RootFailed	30f6d2e4402fa510
+member	MusicEngine.cs:RootFailed	3ee1f43a94d8c768
 member	MusicEngine.cs:RouteSources	3acdab5ea2df8c2f
 member	MusicEngine.cs:SampleMenuAudibility	a1822932fcc1263f
 member	MusicEngine.cs:ScanHasReadyTrack	9b3acc077fe33d18
@@ -67258,9 +67258,9 @@ member	MusicRatings.cs:OnSendComplete	79f7094dfb8333da
 member	MusicRatings.cs:Rate	57a2324bedf999a6
 member	MusicRatings.cs:SendLoop	e7adbf8fca521eb9
 member	MusicStreamProbe.cs:BarVerdict	0cea3dd27ca052df
-member	MusicStreamProbe.cs:BeginOpen	3e60aa0c49397a06
+member	MusicStreamProbe.cs:BeginOpen	eacedb404134c3b5
 member	MusicStreamProbe.cs:BindAndPlay	b9a8e8a8249154ba
-member	MusicStreamProbe.cs:CloseObjects	59a17350095bcb9e
+member	MusicStreamProbe.cs:CloseObjects	2e45f99190b43c08
 member	MusicStreamProbe.cs:DeficitMs	a7a4e6bf7c93eaec
 member	MusicStreamProbe.cs:Dmb	7641cf9e6d4fa97a
 member	MusicStreamProbe.cs:DmbOr	8e9d4ff56e88b6d8
@@ -67283,7 +67283,7 @@ member	MusicStreamProbe.cs:SilentRunIsScripted	e97cbaba688973db
 member	MusicStreamProbe.cs:Start	789f9492dc1d6b77
 member	MusicStreamProbe.cs:StartBusy	f93cb047acd7ec0e
 member	MusicStreamProbe.cs:Stop	15bf1a2b6e0813bb
-member	MusicStreamProbe.cs:Tick	8049649dc8876df2
+member	MusicStreamProbe.cs:Tick	01be53b0beacc25e
 member	NameGlyphs.cs:C	db882d6df172b3f3
 member	NameGlyphs.cs:Check	e71d13f267b48133
 member	NameGlyphs.cs:Dump	278de048653d7714
@@ -70235,12 +70235,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	24645c4602e5da2a	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	20880c50a2080e09	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	f7666a8066950f91	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	771d59f9def70254	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	5975	57859	445fb30b5051844d	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	5975	57859	445fb30b5051844d	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	5975	57859	445fb30b5051844d	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	5975	57859	445fb30b5051844d	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	5975	57859	445fb30b5051844d	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	5975	57859	445fb30b5051844d	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	5975	57859	bb2f025297044d40	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	5975	57859	bb2f025297044d40	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	5975	57859	bb2f025297044d40	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	5975	57859	bb2f025297044d40	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	5975	57859	bb2f025297044d40	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	5975	57859	bb2f025297044d40	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	0820df51faa3bfec	attached	GameStateWatcher.cs:PollMatchState
