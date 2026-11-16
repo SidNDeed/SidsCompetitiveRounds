@@ -39,7 +39,10 @@ B. THE FOLDER IS RESOLVED ONLY ON THE BROADCAST'S PATH.
    B2. MusicAssets.Initialize is called exactly once in the plugin: inside the
        `if (now)` block of MusicEngine.TickBroadcastEdges, where
        `now = BroadcastPredicate()`, and BroadcastPredicate is exactly the
-       broadcast identity AND BroadcastCustomMusic on.
+       broadcast identity AND BroadcastCustomMusic on. By span: the edge guard
+       is exactly `if (now == _lastBroadcastPredicate)` and returns, the one
+       `if (now)` block lies after it, and every Initialize and TierReady call
+       in that member lies inside the block.
    B3. In MusicAssets.cs every member that touches the file system is private
        and reachable only from TierReady or PathFor, each of which returns
        before anything else while Root() is null; Initialize touches no file.
@@ -351,27 +354,43 @@ def b2_problems(sources: dict) -> list:
     tick = mask_code(cs_block(eng, "private static bool TickBroadcastEdges()"))
     if "bool now = BroadcastPredicate();" not in tick or len(re.findall(r"\bnow\s*=(?!=)", tick)) != 1:
         out.append("TickBroadcastEdges' `now` is not BroadcastPredicate() alone")
-    # The call must sit inside the block of `if (now)`.
-    start = masked.rfind("bool TickBroadcastEdges()", 0, at)
-    ifs = [m for m in re.finditer(r"\bif\s*\(\s*now\s*\)\s*\{", masked[start:at])]
-    ok = False
-    for m in ifs:
-        brace = start + m.end() - 1
-        depth = 0
-        for i in range(brace, len(masked)):
-            if masked[i] == "{":
-                depth += 1
-            elif masked[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    ok = ok or brace < at < i
-                    break
-    if not ok:
-        out.append("MusicAssets.Initialize is not inside `if (now)` in TickBroadcastEdges")
+    # Containment by span (review music2b-r1 M1): the edge guard is exactly
+    # `if (now == _lastBroadcastPredicate)` and its block returns; the one
+    # `if (now)` block lies after it; and every call of Initialize and TierReady
+    # in the member lies inside that block.
+    t = _norm(tick)
+    guards = [m.start() for m in re.finditer(r"\bif\(now==_lastBroadcastPredicate\)\{", t)]
+    gblk = _brace_block(t, guards[0]) if len(guards) == 1 else None
+    if gblk is None or not t[gblk[0]:gblk[1]].endswith("return false;}"):
+        out.append("TickBroadcastEdges' edge guard is not `if (now == _lastBroadcastPredicate) {... return false;}`")
+    ifs = [m.start() for m in re.finditer(r"\bif\(now\)\{", t)]
+    rising = _brace_block(t, ifs[0]) if len(ifs) == 1 else None
+    if rising is None or gblk is None or ifs[0] < gblk[1]:
+        out.append("TickBroadcastEdges has no single `if (now)` block after the edge guard")
+    for name in ("Initialize", "TierReady"):
+        for m in re.finditer(r"\bMusicAssets\.%s\(" % name, t):
+            if rising is None or not rising[0] < m.start() < rising[1]:
+                out.append("MusicAssets.%s is not inside `if (now)` in TickBroadcastEdges" % name)
     pred = _norm(mask_code(cs_block(eng, "internal static bool BroadcastPredicate()")))
     if pred != _norm(PREDICATE):
         out.append("BroadcastPredicate is not the broadcast identity AND BroadcastCustomMusic: %s" % pred)
     return out
+
+
+def _brace_block(text: str, at: int):
+    """(open, close_exclusive) of the brace block opening at or after `at`."""
+    brace = text.find("{", at)
+    if brace < 0:
+        return None
+    depth = 0
+    for i in range(brace, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return brace, i + 1
+    return None
 
 
 def _first_statement_guards(block: str) -> bool:
@@ -614,6 +633,26 @@ def test_control_initialize_moved_out_of_the_rising_edge_is_red():
     assert eng.count(anchor) == 1
     src["MusicEngine.cs"] = eng.replace(anchor, anchor + " " + call, 1)
     assert b2_problems(src) == ["MusicAssets.Initialize is not inside `if (now)` in TickBroadcastEdges"]
+
+
+def test_control_tierready_moved_in_front_of_the_rising_edge_is_red():
+    src = _sources()
+    eng = src["MusicEngine.cs"]
+    call = "try { fullOnDisk = MusicAssets.TierReady(MusicTier.Full); } catch { }"
+    assert eng.count(call) == 1
+    eng = eng.replace(call, "", 1)
+    anchor = "bool now = BroadcastPredicate();"
+    assert eng.count(anchor) == 1
+    src["MusicEngine.cs"] = eng.replace(anchor, anchor + " " + call, 1)
+    assert b2_problems(src) == ["MusicAssets.TierReady is not inside `if (now)` in TickBroadcastEdges"]
+
+
+def test_control_the_edge_guard_replaced_by_false_is_red():
+    src = _plant("MusicEngine.cs", "if (now == _lastBroadcastPredicate)", "if (false)")
+    assert b2_problems(src) == [
+        "TickBroadcastEdges' edge guard is not `if (now == _lastBroadcastPredicate) {... return false;}`",
+        "TickBroadcastEdges has no single `if (now)` block after the edge guard",
+    ]
 
 
 def test_control_a_widened_predicate_is_red():

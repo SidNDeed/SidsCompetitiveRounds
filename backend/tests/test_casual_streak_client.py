@@ -22,6 +22,15 @@ This file pins, in the plugin source:
     `s.current_ranked_game_streak`.
 (d) No local walk stands behind either: no CalcStreak is declared or called
     anywhere in the plugin.
+(e) Provenance of the SHOWN value, for both streaks: between the declaration
+    from the server's field and the variable's last use in RefreshMyStats,
+    nothing writes it (no plain or compound assignment, no increment or
+    decrement, no ref, out or in pass), and the text handed to the UI is built
+    from it (the casual text in its SetText call, the ranked text in `l1`).
+    The other streak sites (the Top Streaks leaderboard columns in NativeUI,
+    ProfileCard's series streak, TitleLaddersUI's runs) hold no local between
+    the server's field and the text: each formats the parsed field where it is
+    read, so this check has nothing to cover there.
 
 Each check is a function over source text. The planted controls below feed
 each one a small made-up source that breaks its own rule and nothing else,
@@ -95,6 +104,73 @@ def ranked_problems(native_src):
     return []
 
 
+# A write to a local: a plain or compound assignment, an increment or decrement
+# on either side, or a pass by ref or out. `{v}` is the variable's name.
+_WRITES = (
+    r"(?<![\w.]){v}\s*(?:=(?!=)|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=|\?\?=|\+\+|--)",
+    r"(?:\+\+|--)\s*{v}\b",
+    r"\b(?:ref|out|in)\s+{v}\b",
+)
+
+# Where the UI is handed each shown streak's text (ruling 9's two streaks): the
+# SetText call, and the local the text is built in when it is not built in the
+# call itself.
+SHOWN = {
+    "st": ("UIFactory.SetText(txtCasualStrk,", None),
+    "gCur": ("UIFactory.SetText(txtRankedStrk,", "l1"),
+}
+
+
+def _call_text(flat, at):
+    """The flat text of the call whose `(` is the first one at or after `at`."""
+    i = flat.find("(", at)
+    depth = 0
+    for j in range(i, len(flat)):
+        if flat[j] == "(":
+            depth += 1
+        elif flat[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return flat[i:j + 1]
+    return flat[i:]
+
+
+def provenance_problems(native_src, var):
+    """Between the declaration `int <var>=<server field>;` and the variable's
+    last use inside RefreshMyStats nothing writes the variable, and the text
+    the UI is handed is built from it."""
+    code = code_of(native_src, PROFILE)
+    decl = [m for m in re.finditer(r"(?<![\w.])int\s+%s\s*=" % re.escape(var), code)]
+    if len(decl) != 1:
+        return ["RefreshMyStats declares `int %s=` %d times, not once" % (var, len(decl))]
+    start = code.find(";", decl[0].end()) + 1
+    ident = re.compile(r"(?<![\w.])%s\b" % re.escape(var))
+    uses = [m.end() for m in ident.finditer(code, start)]
+    span = code[start:uses[-1] + 2] if uses else ""
+    out = []
+    for pat in _WRITES:
+        for m in re.finditer(pat.format(v=re.escape(var)), span):
+            out.append("RefreshMyStats writes %s after its declaration: %r" % (var, _flat(m.group(0))))
+    call, local = SHOWN[var]
+    flat = _flat(code[start:])
+    # Every non-blank text this member hands that UI line (the blank `""` of
+    # the no-streak case shows no figure).
+    shown = [(m.start(), _call_text(flat, m.start())) for m in re.finditer(re.escape(call), flat)]
+    shown = [(at, text) for at, text in shown if not text.endswith(',"")')]
+    if not shown:
+        return out + ["RefreshMyStats hands the UI no %s text" % var]
+    for at, text in shown:
+        if local is not None:
+            if not re.match(r"\(txtRankedStrk,%s\+" % local, text):
+                out.append("the %s text handed to the UI is not built in %s" % (var, local))
+                continue
+            d = flat.rfind("string%s=" % local, 0, at)
+            text = flat[d:flat.find(";", d)] if d >= 0 else ""
+        if not ident.search(text):
+            out.append("the %s text handed to the UI is not built from %s" % (var, var))
+    return out
+
+
 def local_walk_problems(sources):
     out = []
     for name, src in sorted(sources.items()):
@@ -129,6 +205,33 @@ def test_c_the_ranked_game_streak_is_the_servers_number_only():
 
 def test_d_no_local_walk_stands_behind_a_shown_streak():
     assert local_walk_problems(_plugin_sources()) == []
+
+
+def test_e_both_shown_streaks_reach_the_ui_unchanged_from_the_server():
+    native = _read("NativeUI.cs")
+    assert provenance_problems(native, "st") == []
+    assert provenance_problems(native, "gCur") == []
+
+
+DECLS = {"st": "int st=s.current_casual_streak;", "gCur": "int gCur=s.current_ranked_game_streak;"}
+LATER_WRITES = {
+    "plain": ("{v}=Recount(rows);", "{v}="),
+    "compound": ("{v}+=Recount(rows);", "{v}+="),
+    "ref": ("Recount(ref {v});", "ref{v}"),
+}
+
+
+def test_mutants_a_later_write_to_a_shown_streak_is_red():
+    native = _read("NativeUI.cs")
+    for var, decl in DECLS.items():
+        assert native.count(decl) == 1
+        for kind, (stmt, flat) in LATER_WRITES.items():
+            mutant = native.replace(decl, decl + stmt.format(v=var), 1)
+            got = provenance_problems(mutant, var)
+            assert got == ["RefreshMyStats writes %s after its declaration: %r" % (var, flat.format(v=var))], (var, kind, got)
+            # red for that reason alone: the other streak and the other checks hold
+            other = "gCur" if var == "st" else "st"
+            assert provenance_problems(mutant, other) == [], (var, kind)
 
 
 def test_mutant_the_old_fallbacks_put_back_are_red():
