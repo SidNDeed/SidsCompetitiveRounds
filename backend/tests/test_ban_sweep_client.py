@@ -406,6 +406,24 @@ def test_opponent_check_handler_is_mains():
         raise AssertionError("control: a gate that changes what the caller is handed is caught")
 
 
+STAY_BEGAN_AT = "{get{vars=banStay;returns!=null&&!s.Ended?s.BeganAt:double.PositiveInfinity;}}"
+OPPONENT_IN_ROOM = ("{try{varothers=PhotonNetwork.PlayerListOthers;if(others==null||!BanRules.IsSteamId(steamId))returnfalse;"
+                    "foreach(varactorinothers)if(string.Equals(RoomActors.SteamIdOf(actor),steamId,StringComparison.Ordinal))"
+                    "returntrue;}catch{}returnfalse;}")
+
+
+def _opponent_input_problems(gsw: str) -> list:
+    """The two readings the opponent check takes from GameStateWatcher: the
+    begin of the stay on now, and whether the opponent is among the room's
+    others, read as the tick reads them."""
+    out = []
+    if _flat(code_of(gsw, "internal static double BanStayBeganAtNow")) != STAY_BEGAN_AT:
+        out.append("BanStayBeganAtNow is not the begin of the stay on now")
+    if _flat(code_of(gsw, "internal static bool BanIdInRoomNow(string steamId)")) != OPPONENT_IN_ROOM:
+        out.append("BanIdInRoomNow does not read the room's others as the tick does")
+    return out
+
+
 def _opponent_gate_problems(api: str) -> list:
     out = []
     if _flat(code_of(api, OPPONENT)).count("longaskStay=GameStateWatcher.BanStaySeqNow;"
@@ -426,6 +444,14 @@ def test_the_opponent_checks_leave_belongs_to_the_stay_that_asked():
     before it leaves or shows its notice."""
     api = _src("ApiClient.cs")
     assert _opponent_gate_problems(api) == []
+    gsw = _src("GameStateWatcher.cs")
+    assert _opponent_input_problems(gsw) == []
+    # The two readings switched off: the begin read as 0, the presence true.
+    zero = _swap(gsw, "? s.BeganAt : double.PositiveInfinity;", "? 0 : double.PositiveInfinity;")
+    assert _opponent_input_problems(zero) == ["BanStayBeganAtNow is not the begin of the stay on now"]
+    always = _swap(gsw, "if (string.Equals(RoomActors.SteamIdOf(actor), steamId, StringComparison.Ordinal)) return true;",
+                   "return true;")
+    assert _opponent_input_problems(always) == ["BanIdInRoomNow does not read the room's others as the tick does"]
     for planted in (_swap(api, "if (" + OPPONENT_GATE + ")", "if (true)"),
                     _swap(api, "if (" + OPPONENT_GATE + ")", "if (!" + OPPONENT_GATE + ")"),
                     _swap(api, "if (" + OPPONENT_GATE + ")", "if (false || " + OPPONENT_GATE + ")")):
