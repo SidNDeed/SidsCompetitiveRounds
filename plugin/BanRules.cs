@@ -995,15 +995,16 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The opponent check's leave and notice (A4, BAN-R19) run
-        /// on the sweep's terms for a leave, its free moment aside: the stay
-        /// on at the landing is the stay that was on at the ask, by the
-        /// stay's sequence number (an ask made with no stay on, 0, never
-        /// leaves); the answer was requested at or after that stay's begin
-        /// (`stayBeganAt`), so a shared request sent in an earlier stay, which
-        /// the check joined, moves nothing (A3); it is Fresh at the landing;
-        /// and the opponent is still among the room's others. The caller has
-        /// read that the answer says banned. What the check hands its caller
-        /// does not depend on this.</summary>
+        /// only when the stay on at the landing is the stay that was on at
+        /// the ask, by the stay's sequence number (an ask made with no stay
+        /// on, 0, never leaves); the answer was requested at or after that
+        /// stay's begin (`stayBeganAt`), so a shared request sent in an
+        /// earlier stay, which the check joined, moves nothing (A3); it is
+        /// Fresh at the landing; and the opponent is still among the room's
+        /// others. These are the sweep's terms for a leave without its free
+        /// moment, except that whether the answer says banned is read by the
+        /// caller, with the shipped check's reader. What the check hands its
+        /// caller does not depend on this.</summary>
         internal static bool OpponentCheckActs(long stayAtAsk, double stayBeganAt, long stayAtLanding,
                                                ModCheckAnswer a, bool opponentInRoom, double now)
         {
