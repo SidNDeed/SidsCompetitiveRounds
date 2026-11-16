@@ -363,9 +363,12 @@ def test_the_longest_life_counts_the_requests_own_timeout():
 # and its log line now under the stay gate (A4): the gate opens as the
 # branch's first statement and closes, with its else line, right before the
 # branch's own `callback(false); return;`.
-OPPONENT_GATE = "BanRules.OpponentCheckActs(askStay, GameStateWatcher.BanStaySeqNow)"
-OPPONENT_GATE_OPEN = "if(data.banned){if(BanRules.OpponentCheckActs(askStay,GameStateWatcher.BanStaySeqNow)){"
-OPPONENT_GATE_CLOSE = ('}elsePlugin.Log.LogInfo($"[BAN]Opponent{steamId}ismod-banned;thestaythataskedisnoton-noleave");'
+OPPONENT_GATE = ("BanRules.OpponentCheckActs(askStay, askBegan, GameStateWatcher.BanStaySeqNow, answer, "
+                 "GameStateWatcher.BanIdInRoomNow(steamId), Time.realtimeSinceStartup)")
+OPPONENT_GATE_OPEN = ("if(data.banned){if(BanRules.OpponentCheckActs(askStay,askBegan,GameStateWatcher.BanStaySeqNow,answer,"
+                      "GameStateWatcher.BanIdInRoomNow(steamId),Time.realtimeSinceStartup)){")
+OPPONENT_GATE_CLOSE = ('}elsePlugin.Log.LogInfo($"[BAN]Opponent{steamId}ismod-banned;'
+                       'notafreshanswerofthestaythatasked,ortheopponenthasleft-noleave");'
                        'callback(false);return;}')
 
 
@@ -393,8 +396,8 @@ def test_opponent_check_handler_is_mains():
     assert _opponent_handler_sha(stays) != MAIN_OPPONENT_HANDLER_SHA, "control: a changed handler is caught"
     # What the caller is handed changed: the banned branch's callback
     # dropped after the gate's else line.
-    wide = _swap(api, 'is mod-banned; the stay that asked is not on - no leave");\n                                callback(false);\n',
-                 'is mod-banned; the stay that asked is not on - no leave");\n')
+    wide = _swap(api, 'or the opponent has left - no leave");\n                                callback(false);\n',
+                 'or the opponent has left - no leave");\n')
     try:
         _opponent_handler_sha(wide)
     except AssertionError:
@@ -405,7 +408,9 @@ def test_opponent_check_handler_is_mains():
 
 def _opponent_gate_problems(api: str) -> list:
     out = []
-    if _flat(code_of(api, OPPONENT)).count("longaskStay=GameStateWatcher.BanStaySeqNow;ModCheckAsk(steamId,answer=>") != 1:
+    if _flat(code_of(api, OPPONENT)).count("longaskStay=GameStateWatcher.BanStaySeqNow;"
+                                           "doubleaskBegan=GameStateWatcher.BanStayBeganAtNow;"
+                                           "ModCheckAsk(steamId,answer=>") != 1:
         out.append("the stay on at the ask is not read right before the ask")
     out += _call_problems("the opponent check's leave", api, OPPONENT, ("Photon.Pun.PhotonNetwork.LeaveRoom();",),
                           ["success", "data.banned", OPPONENT_GATE, "Photon.Pun.PhotonNetwork.InRoom"])
@@ -415,9 +420,10 @@ def _opponent_gate_problems(api: str) -> list:
 
 
 def test_the_opponent_checks_leave_belongs_to_the_stay_that_asked():
-    """A4: the closure decides by BanRules.OpponentCheckActs, with the stay's
-    sequence number read at the ask and at the landing, before it leaves or
-    shows its notice."""
+    """A4 and A3: the closure decides by BanRules.OpponentCheckActs, with the
+    stay's sequence number and its begin read at the ask, and at the landing
+    the sequence number, the answer, the opponent's presence and the clock,
+    before it leaves or shows its notice."""
     api = _src("ApiClient.cs")
     assert _opponent_gate_problems(api) == []
     for planted in (_swap(api, "if (" + OPPONENT_GATE + ")", "if (true)"),
@@ -427,6 +433,13 @@ def test_the_opponent_checks_leave_belongs_to_the_stay_that_asked():
             "the opponent check's leave", "the opponent check's notice"]
     landing = _swap(api, "            long askStay = GameStateWatcher.BanStaySeqNow;\n", "")
     assert _opponent_gate_problems(landing) == ["the stay on at the ask is not read right before the ask"]
+    began = _swap(api, "            double askBegan = GameStateWatcher.BanStayBeganAtNow;\n", "")
+    assert _opponent_gate_problems(began) == ["the stay on at the ask is not read right before the ask"]
+    # The opponent's presence not read at the landing.
+    present = _swap(api, "GameStateWatcher.BanIdInRoomNow(steamId), Time.realtimeSinceStartup))",
+                    "true, Time.realtimeSinceStartup))")
+    assert [p.split(":")[0] for p in _opponent_gate_problems(present)] == [
+        "the opponent check's leave", "the opponent check's notice"]
     out = _swap(api, "                                    try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }\n",
                 "")
     out = _swap(out, "                                callback(false);\n                                return;\n                            }\n"

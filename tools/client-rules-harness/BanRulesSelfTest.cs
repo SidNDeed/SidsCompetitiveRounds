@@ -547,10 +547,32 @@ namespace CompetitiveRounds
         // ── the opponent check's leave (A4) ─────────────────────────────────
         private static void Opponent(SelfTestResult r)
         {
-            Eq(r, "opponent (A4): the stay on at the landing is the stay that asked: leave and notice run", OpponentCheckActs(7, 7).ToString(), "True");
-            Eq(r, "opponent (A4): another stay is on at the landing: nothing runs", OpponentCheckActs(7, 8).ToString(), "False");
-            Eq(r, "opponent (A4): no stay is on at the landing: nothing runs", OpponentCheckActs(7, 0).ToString(), "False");
-            Eq(r, "opponent (A4): an ask made with no stay on never leaves", OpponentCheckActs(0, 0) + " " + OpponentCheckActs(0, 7), "False False");
+            // Stay 7 began at 100; the check asked at 110 and its own request
+            // landed at 111 with a banned answer.
+            var mine = ModCheckAnswer.Of(OtherId, true, BannedBody, 110, 111);
+            Eq(r, "opponent (A4): the stay on at the landing is the stay that asked: leave and notice run",
+               OpponentCheckActs(7, 100, 7, mine, true, 111).ToString(), "True");
+            Eq(r, "opponent (A4): another stay is on at the landing: nothing runs",
+               OpponentCheckActs(7, 100, 8, mine, true, 111).ToString(), "False");
+            Eq(r, "opponent (A4): no stay is on at the landing: nothing runs",
+               OpponentCheckActs(7, 100, 0, mine, true, 111).ToString(), "False");
+            Eq(r, "opponent (A4): an ask made with no stay on never leaves",
+               OpponentCheckActs(0, double.PositiveInfinity, 0, mine, true, 111) + " "
+               + OpponentCheckActs(0, double.PositiveInfinity, 7, mine, true, 111), "False False");
+            // A3: the sweep of the stay before sent the request at 90; stay 7
+            // began at 100 and its check joined that request, which landed at
+            // 111. The control: the same answer where stay 7 began at 90.
+            var shared = ModCheckAnswer.Of(OtherId, true, BannedBody, 90, 111);
+            Eq(r, "opponent (A3): a shared request sent before the asking stay began moves nothing",
+               OpponentCheckActs(7, 100, 7, shared, true, 111) + " " + OpponentCheckActs(7, 90, 7, shared, true, 111), "False True");
+            Eq(r, "opponent (K1): an answer asked more than FreshSeconds before its landing moves nothing",
+               OpponentCheckActs(7, 100, 7, mine, true, 110 + FreshSeconds) + " "
+               + OpponentCheckActs(7, 100, 7, mine, true, 110 + FreshSeconds + 1), "True False");
+            var shortBan = ModCheckAnswer.Of(OtherId, true, "{\"banned\":true,\"ban_seconds_left\":5}", 110, 111);
+            Eq(r, "opponent (K1): a short ban's answer moves the seat only inside its ban_seconds_left",
+               OpponentCheckActs(7, 100, 7, shortBan, true, 115) + " " + OpponentCheckActs(7, 100, 7, shortBan, true, 116), "True False");
+            Eq(r, "opponent (K1): an opponent who has left the room moves nothing",
+               OpponentCheckActs(7, 100, 7, mine, false, 111) + " " + OpponentCheckActs(7, 100, 7, mine, true, 111), "False True");
         }
 
         // ── the room's kind and its published game state (B4, B5) ───────────

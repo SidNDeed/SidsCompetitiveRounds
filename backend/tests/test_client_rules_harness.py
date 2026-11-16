@@ -1670,14 +1670,14 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
     assert run >= BAN_SUITE_FLOOR, "the BanRules suite shrank to %d cases" % run
 
 
-# 283 cases on the commit that raised it last (the suite began at 138), by
+# 287 cases on the commit that raised it last (the suite began at 138), by
 # section, controls included: allow 36, free 21, sweep 19, book 17, lock 15,
-# format 12, notice 11, end key 10, banme 9, custom 7, end 7, keep 7, mint 7, modcheck 7,
-# stay 7, signin 6, signin answer 6, appeal 5, countdown 5, defer 5, kind 5,
-# recorded 5, refusal 5, chunk key 4, cr_tgid 4, draft 4, fragment 4, offer 4,
-# opponent 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
+# format 12, notice 11, end key 10, banme 9, opponent 8, custom 7, end 7, keep 7,
+# mint 7, modcheck 7, stay 7, signin 6, signin answer 6, appeal 5, countdown 5,
+# defer 5, kind 5, recorded 5, refusal 5, chunk key 4, cr_tgid 4, draft 4,
+# fragment 4, offer 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
 # retryafter 3, length 2, ruled 2, late 1, lengthtext 1.
-BAN_SUITE_FLOOR = 283
+BAN_SUITE_FLOOR = 287
 
 
 @pytest.mark.parametrize("name", [
@@ -1739,6 +1739,10 @@ BAN_SUITE_FLOOR = 283
     "keep (control): the stay's own room object: the stay is kept, no second begin",
     "opponent (A4): another stay is on at the landing: nothing runs",
     "opponent (A4): an ask made with no stay on never leaves",
+    "opponent (A3): a shared request sent before the asking stay began moves nothing",
+    "opponent (K1): an answer asked more than FreshSeconds before its landing moves nothing",
+    "opponent (K1): a short ban's answer moves the seat only inside its ban_seconds_left",
+    "opponent (K1): an opponent who has left the room moves nothing",
     "late (A3): an answer that lands after its stay ended moves nothing in the later stay; that stay acts on its own answer",
     "ruled (A6): a new stay with the account remembered as banned asks when the cache says and acts only on its own answer",
     "ruled (A6): a new stay with the account remembered as not banned asks when the cache says and acts only on its own answer",
