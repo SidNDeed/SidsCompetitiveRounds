@@ -9417,10 +9417,11 @@ namespace CompetitiveRounds
         // calls free (tools/ban_sweep/FREE-NOW.md). At a moment that is not
         // free this client stays, plays and reports as it would without the
         // sweep, shows one notice for the stay, and asks again at a free
-        // moment if one comes. Where none can come in the stay (a team or 1v2
-        // room once its game has begun for this seat, a stay the poll found, a
-        // stay begun while coming back to a held seat), the notice says the
-        // mod will not leave (BanRules.NoticeVerdict). The leave is the exit
+        // moment if one comes. Where none can come in the stay (a room whose
+        // cr_tgid shows a game, a team or 1v2 room once its game has begun for
+        // this seat, a stay the poll found, a stay begun while coming back to
+        // a held seat), the notice says the mod will not leave
+        // (BanRules.NoticeVerdict). The leave is the exit
         // this client already makes in that state: a fighter leaves the Photon
         // room and the room-exit handler above does what it does for any exit;
         // a spectator leaves through SpectatorSync.LeaveToMenu. What the sweep
@@ -9432,7 +9433,9 @@ namespace CompetitiveRounds
         // in flight, its last answer and last failure, and when the sweep last
         // asked, keyed by the account id. Nothing is kept by a room's name, and
         // no report is held back. Poll calls the tick above the spectator
-        // branch's return, so spectator seats sweep too.
+        // branch's return, so spectator seats sweep too. The opponent check's
+        // own leave (ApiClient.CheckOpponentRanked) takes the same terms for
+        // its answer, without the free moment (BanRules.OpponentCheckActs).
 
         private static BanRules.SweepStay banStay;
         /// <summary>The Photon Room object of the stay, compared by reference
@@ -9536,8 +9539,9 @@ namespace CompetitiveRounds
                     string id = RoomActors.SteamIdOf(actor);
                     if (BanRules.IsSteamId(id) && !ids.Contains(id)) ids.Add(id);
                 }
-            // The notice is planned with NoticeVerdict: where no state of the
-            // stay can be free, the stay's notice says the mod will not leave.
+            // The notice is planned with NoticeVerdict: in the stays where it
+            // shows that no state can be free, the notice says the mod will
+            // not leave.
             var plan = BanRules.PlanSweep(stay, ApiClient.ModCheckRequests, ids, MatchTracker.LocalSteamId,
                                           BanRules.NoticeVerdict(free, BanRoomKindNow(), BanRoomGameNow(), stay, BanGameSceneLoaded()), now);
             if (plan.Notice == BanRules.SweepNotice.Wait)

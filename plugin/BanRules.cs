@@ -925,8 +925,9 @@ namespace CompetitiveRounds
 
         /// <summary>Whether leaving now costs this client's player nothing on
         /// the live server (BAN-R15, BAN-R18): Free only on a row of
-        /// tools/ban_sweep/FREE-NOW.md, Wait for every state not shown free,
-        /// Never in a room where no state is shown free.
+        /// tools/ban_sweep/FREE-NOW.md; Never in the rooms where that table
+        /// shows a fighter no free state at all (an FFA room, a tournament
+        /// match); Wait for every other state.
         ///   spectator: Free.
         ///   an FFA room, a tournament match: Never.
         ///   no stay, a stay the poll found without a join, a stay begun
@@ -1036,10 +1037,12 @@ namespace CompetitiveRounds
             internal readonly double BeganAt;
             /// <summary>Begun by this client's own join of the room (Plugin's
             /// OnJoinedRoom); false for a stay the poll found (KeepStay's
-            /// Begin), which is never free (BAN-R18).</summary>
+            /// Begin), which FreeNow never calls free for a fighter
+            /// (BAN-R18).</summary>
             internal readonly bool BeganByJoin;
             /// <summary>Begun while this client was coming back to a held seat
-            /// (TeamHoldReturn.Returning): never free (BAN-R18).</summary>
+            /// (TeamHoldReturn.Returning), which FreeNow never calls free for
+            /// a fighter (BAN-R18).</summary>
             internal readonly bool BeganReturning;
             internal bool Ended { get; private set; }
             internal bool Left { get; private set; }
