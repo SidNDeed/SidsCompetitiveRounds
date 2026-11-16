@@ -86,8 +86,10 @@ FILES = [
     "InfoViz.cs",
     # Esc-menu LEAVE MATCH row (Aug 30) — labels + honest leave copy.
     "EscLeaveRow.cs",
-    # Music feature (Sept 2) — download status lines (MusicAssets), the
-    # now-playing credit format (MusicEngine). MusicCatalog/MusicEntitlements
+    # Music feature (Sept 2) — the now-playing credit format (MusicEngine);
+    # MusicAssets has held no display text since its download path went
+    # (the albums were withdrawn), and stays listed so any new text is
+    # harvested. MusicCatalog/MusicEntitlements
     # deliberately absent: album/track/artist text stays raw (#368) and their
     # log lines are not user-visible.
     "MusicAssets.cs", "MusicEngine.cs",

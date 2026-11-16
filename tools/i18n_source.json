@@ -1156,9 +1156,6 @@
   "Double KO - nobody scored this round.",
   "Double Nova",
   "Down Arrow",
-  "Downloading full album...",
-  "Downloading music previews...",
-  "Downloading music...",
   "Downloading update...",
   "Dragoman",
   "Duo",
@@ -1706,8 +1703,6 @@
   "Lives",
   "Living on the Edge",
   "Loading achievements...",
-  "Loading music ({0} of {1} ready)",
-  "Loading music ({0}%)",
   "Loading recent series...",
   "Loading shop sales...",
   "Loading the reviewed cosmetic...",
@@ -1854,12 +1849,6 @@
   "Music",
   "Music credit toast: <color=#88FF88>ON</color>",
   "Music credit toast: <color=#FF9966>OFF</color>",
-  "Music download failed - press Retry",
-  "Music download is rate-limited - waiting to retry",
-  "Music failed to load ({0}) — play the track to retry",
-  "Music files are missing - reinstall the mod through your mod manager",
-  "Music files failed verification - press Retry",
-  "Music files not installed",
   "Mustard",
   "Mute From Message...",
   "Mute Player...",
@@ -3086,7 +3075,6 @@
   "UP",
   "Umber",
   "Unavailable",
-  "Unavailable until the game restarts",
   "Unban",
   "Unblock",
   "Unblocked {0}.",
@@ -9587,21 +9575,6 @@
    "location": "KeybindKeyName",
    "kind": "Tr"
   },
-  "Downloading full album...": {
-   "surface": "MusicAssets",
-   "location": "TierStatusLine",
-   "kind": "Tr"
-  },
-  "Downloading music previews...": {
-   "surface": "MusicAssets",
-   "location": "TierStatusLine",
-   "kind": "Tr"
-  },
-  "Downloading music...": {
-   "surface": "MusicAssets",
-   "location": "TierStatusLine",
-   "kind": "Tr"
-  },
   "Downloading update...": {
    "surface": "ApiClient",
    "location": "DoAutoUpdate",
@@ -12337,16 +12310,6 @@
    "location": "BuildCompareAchievementGrid",
    "kind": "Tr"
   },
-  "Loading music ({0} of {1} ready)": {
-   "surface": "MusicEngine",
-   "location": "MusicStatusLine",
-   "kind": "TrF"
-  },
-  "Loading music ({0}%)": {
-   "surface": "MusicEngine",
-   "location": "MusicStatusLine",
-   "kind": "TrF"
-  },
   "Loading recent series...": {
    "surface": "NativeUI",
    "location": "RefreshRecentSeries",
@@ -13076,36 +13039,6 @@
    "surface": "NativeUI",
    "location": "PaintMusicCredit",
    "kind": "SetText"
-  },
-  "Music download failed - press Retry": {
-   "surface": "MusicAssets",
-   "location": "TierStatusLine",
-   "kind": "Tr"
-  },
-  "Music download is rate-limited - waiting to retry": {
-   "surface": "MusicAssets",
-   "location": "TierStatusLine",
-   "kind": "Tr"
-  },
-  "Music failed to load ({0}) — play the track to retry": {
-   "surface": "MusicEngine",
-   "location": "MusicStatusLine",
-   "kind": "TrF"
-  },
-  "Music files are missing - reinstall the mod through your mod manager": {
-   "surface": "MusicAssets",
-   "location": "TierStatusLine",
-   "kind": "Tr"
-  },
-  "Music files failed verification - press Retry": {
-   "surface": "MusicAssets",
-   "location": "TierStatusLine",
-   "kind": "Tr"
-  },
-  "Music files not installed": {
-   "surface": "MusicEngine",
-   "location": "MusicStatusLine",
-   "kind": "Tr"
   },
   "Mustard": {
    "surface": "shop catalog",
@@ -19235,11 +19168,6 @@
   "Unavailable": {
    "surface": "ApiClient",
    "location": "SpectateReason",
-   "kind": "Tr"
-  },
-  "Unavailable until the game restarts": {
-   "surface": "MusicEngine",
-   "location": "MusicStatusLine",
    "kind": "Tr"
   },
   "Unban": {
