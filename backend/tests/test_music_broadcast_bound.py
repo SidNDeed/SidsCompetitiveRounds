@@ -17,7 +17,8 @@ R2. THE READERS. `_musicRoot` is named only in its declaration, in Root(), in
 R3. THE FALL. The `else` of `if (now)` in TickBroadcastEdges (the falling
     edge) calls MusicAssets.ClearRoot (which forgets the root, the resolved
     flag and both readiness caches) and DropPendingAlbumLoads (which ends
-    every album request whose open has not run).
+    every album request whose open has not run). The `now` it branches on is
+    BroadcastPredicate() alone, assigned once.
 R4. THE PROBE. MusicStreamProbe.Start refuses first when the condition does
     not hold, and Tick ends a run whose condition has fallen before it pumps
     the request or the playback.
@@ -26,7 +27,12 @@ R5. THE TEST SCRIPT. Every step that names album files is in TsAlbumVerbs (the
     fail, reset); a script holding one is refused at admission and stopped on
     any tick, and each such step at its begin, when the condition does not
     hold; and EnsureClipLoading, the one place an album request is made,
-    returns first when it does not.
+    returns first when it does not. The flag the two TickTestScript guards
+    read is shown set (review round music2b-r2, G3): before the admission
+    guard it is reset, then a loop over the script's steps sets it true for a
+    step TsStepNamesAlbumFiles names, and nothing else writes it; the verb
+    that member judges is the step's own, and TsBegin judges the step it
+    begins.
 R6. ONE DEFINITION. No plugin code names the BroadcastCustomMusic setting
     outside BroadcastPredicate(), but for its declaration and its binding.
 R7. THE ENGINE'S PLAYBACK STARTS. An album clip opened earlier stays in memory
@@ -162,6 +168,10 @@ def r3_problems(src: dict) -> list:
         fall = _block_after(tick, rising[1])
     if fall is None:
         return ["TickBroadcastEdges has no `else` after `if (now)`"]
+    # The `now` the edge branches on is the condition itself (review music2b-r2,
+    # G3's sweep: a guard read as text must be shown set from the right source).
+    if not tick.startswith("{bool now=BroadcastPredicate();") or len(re.findall(r"\bnow=(?!=)", tick)) != 1:
+        out.append("TickBroadcastEdges' `now` is not BroadcastPredicate() alone")
     body = tick[fall[0]:fall[1]]
     if "MusicAssets.ClearRoot();" not in body:
         out.append("the fall does not clear the root")
@@ -209,6 +219,12 @@ def r4_problems(src: dict) -> list:
 # -- R5. the test script --------------------------------------------------------
 
 SINGLE_ALBUM_VERBS = {"album", "preview", "fail", "reset"}
+TS_FLAG_RESET = "_tsAlbumScript=false;"
+TS_FLAG_LOOP = "for(int i=0;i<_tsSteps.Count;i++)"
+TS_FLAG_TRUE = "if(TsStepNamesAlbumFiles(_tsSteps[i])){_tsAlbumScript=true;break;}"
+# The literals are masked: `(step ?? "")` and `IndexOf(':')` read `(step??)`, `IndexOf()`.
+STEP_VERB = ("{string s=(step??).Trim();int colon=s.IndexOf();"
+             "string name=(colon<0?s:s.Substring(0,colon)).Trim().ToLowerInvariant();")
 
 
 def r5_problems(src: dict) -> list:
@@ -228,10 +244,28 @@ def r5_problems(src: dict) -> list:
     names = _norm(mask_code(cs_block(eng, "private static bool TsStepNamesAlbumFiles(string step)")))
     if "if(TsAlbumVerbs.Contains(name))return true;" not in names:
         out.append("TsStepNamesAlbumFiles does not read TsAlbumVerbs")
+    sn = _norm(mask_code(cs_block(eng, "private static bool TsStepNamesAlbumFiles(string step)")))
+    if (not sn.startswith(STEP_VERB) or len(re.findall(r"\bname=(?!=)", sn)) != 1
+            or len(re.findall(r"(?<![\w.])s=(?!=)", sn)) != 1):
+        out.append("TsStepNamesAlbumFiles' `name` is not the verb of the step it is given")
     tick = _norm(mask_code(cs_block(eng, "internal static void TickTestScript()")))
     adm = tick.find("if(_tsAlbumScript&&!BroadcastPredicate()){")
     if adm < 0 or adm > tick.find("TsBegin();"):
         out.append("TickTestScript admits an album script off the condition")
+    # The flag the two guards read is set, from the script's own steps, before
+    # the admission guard (review music2b-r2, G3): reset, loop, true.
+    reset, loop = tick.find(TS_FLAG_RESET), tick.find(TS_FLAG_LOOP)
+    if reset < 0 or (loop >= 0 and reset > loop):
+        out.append("TickTestScript does not reset the album-script flag before the loop over the steps")
+    if loop < 0 or loop > adm:
+        out.append("TickTestScript does not loop over the script's steps before the admission guard")
+    if TS_FLAG_TRUE not in tick or (loop >= 0 and not tick.startswith(TS_FLAG_TRUE, loop + len(TS_FLAG_LOOP))):
+        out.append("TickTestScript's loop does not set the album-script flag for a step that names album files")
+    masked = mask_code(eng)
+    members = _members(masked)
+    writers = sorted(_holder(members, m.start()) or "" for m in re.finditer(r"\b_tsAlbumScript\s*=(?!=)", masked))
+    if writers != ["TickTestScript", "TickTestScript"]:
+        out.append("_tsAlbumScript is written other than by TickTestScript's reset and loop: %s" % writers)
     run = tick.find("if(_tsAlbumScript&&!BroadcastPredicate()){TsStopForPredicate();return;}")
     if run < 0 or run > tick.find("TsRun();"):
         out.append("TickTestScript runs an album step off the condition")
@@ -239,6 +273,8 @@ def r5_problems(src: dict) -> list:
     g = tb.find("if(TsStepNamesAlbumFiles(step)&&!BroadcastPredicate()){TsStopForPredicate();return;}")
     if g < 0 or g > tb.find("switch("):
         out.append("TsBegin starts an album step off the condition")
+    if not tb.startswith("{string step=_tsSteps[_tsIdx];") or len(re.findall(r"\bstep=(?!=)", tb)) != 1:
+        out.append("TsBegin's guard does not judge the step it begins")
     ecl = _norm(mask_code(cs_block(eng, "private static void EnsureClipLoading(string key, string path, bool selfTest = false)")))
     if not ecl.startswith("{if(!BroadcastPredicate())return;"):
         out.append("EnsureClipLoading does not return first off the condition")
@@ -560,6 +596,42 @@ def test_mutant_4_the_probe_start_without_the_condition_is_red():
 def test_mutant_5_openall_without_the_condition_is_red():
     src = _plant("MusicEngine.cs", '"s6", "s6neg", "openall",', '"s6", "s6neg",')
     _only(src, "R5", ["openall is not an album verb"])
+
+
+_TS_LOOP = ("                for (int i = 0; i < _tsSteps.Count; i++)\n"
+            "                    if (TsStepNamesAlbumFiles(_tsSteps[i])) { _tsAlbumScript = true; break; }\n")
+
+
+def test_mutant_5a_the_album_script_flag_never_set_true_is_red():
+    src = _plant("MusicEngine.cs", "{ _tsAlbumScript = true; break; }", "{ _tsAlbumScript = false; break; }")
+    _only(src, "R5", ["TickTestScript's loop does not set the album-script flag for a step that names album files"])
+
+
+def test_mutant_5b_the_loop_over_the_steps_negated_is_red():
+    src = _plant("MusicEngine.cs", _TS_LOOP, _TS_LOOP.replace("i < _tsSteps.Count", "!(i < _tsSteps.Count)"))
+    _only(src, "R5", ["TickTestScript does not loop over the script's steps before the admission guard"])
+
+
+def test_mutant_5c_the_reset_moved_behind_the_loop_is_red():
+    src = _plant("MusicEngine.cs", "                _tsAlbumScript = false;\n" + _TS_LOOP,
+                 _TS_LOOP + "                _tsAlbumScript = false;\n")
+    _only(src, "R5", ["TickTestScript does not reset the album-script flag before the loop over the steps"])
+
+
+def test_mutant_5d_the_step_verb_from_another_source_is_red():
+    src = _plant("MusicEngine.cs", "string name = (colon < 0 ? s : s.Substring(0, colon)).Trim().ToLowerInvariant();",
+                 "string name = \"\";")
+    _only(src, "R5", ["TsStepNamesAlbumFiles' `name` is not the verb of the step it is given"])
+
+
+def test_mutant_5e_tsbegin_judging_another_step_is_red():
+    src = _plant("MusicEngine.cs", "string step = _tsSteps[_tsIdx];", "string step = _tsArg;")
+    _only(src, "R5", ["TsBegin's guard does not judge the step it begins"])
+
+
+def test_mutant_3a_the_edge_reading_another_source_is_red():
+    src = _plant("MusicEngine.cs", "bool now = BroadcastPredicate();", "bool now = BroadcastMode.IsBroadcastIdentity;")
+    _only(src, "R3", ["TickBroadcastEdges' `now` is not BroadcastPredicate() alone"])
 
 
 def test_mutant_6_a_second_statement_of_the_condition_is_red():

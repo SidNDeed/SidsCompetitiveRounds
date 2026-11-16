@@ -28,7 +28,9 @@ This file pins, in the plugin source:
     from the server's field and the variable's last use in RefreshMyStats,
     nothing writes it (no plain or compound assignment, no increment or
     decrement, no ref, out or in pass), and the text handed to the UI is built
-    from it (the casual text in its SetText call, the ranked text in `l1`).
+    from it (the casual text in its SetText call, the ranked text in `l1`):
+    the figure argument of the streak text behind the W key is the variable,
+    behind the L key its negation, and nothing else (review music2b-r2, G4).
     The other streak sites (the Top Streaks leaderboard columns in NativeUI,
     ProfileCard's series streak, TitleLaddersUI's runs) hold no local between
     the server's field and the text: each formats the parsed field where it is
@@ -170,8 +172,56 @@ def provenance_problems(native_src, var):
                 continue
             d = flat.rfind("string%s=" % local, 0, at)
             text = flat[d:flat.find(";", d)] if d >= 0 else ""
-        if not ident.search(text):
-            out.append("the %s text handed to the UI is not built from %s" % (var, var))
+        out.extend(figure_problems(text, var))
+    return out
+
+
+def _top_args(inner):
+    """The top-level arguments of a call's flat inner text; a string literal is
+    kept whole (a comma or a bracket inside it is not structure)."""
+    args, cur, depth, quoted, i = [], [], 0, False, 0
+    while i < len(inner):
+        ch = inner[i]
+        cur.append(ch)
+        if quoted:
+            if ch == "\\" and i + 1 < len(inner):
+                cur.append(inner[i + 1])
+                i += 1
+            elif ch == '"':
+                quoted = False
+        elif ch == '"':
+            quoted = True
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            cur.pop()
+            args.append("".join(cur))
+            cur = []
+        i += 1
+    args.append("".join(cur))
+    return args
+
+
+_STREAK_KEY = re.compile(r'\{1\}([WL])</color>"$')
+
+
+def figure_problems(text, var):
+    """The streak texts in `text` (flat) are the I18n.TrF calls whose format
+    ends in the W or the L key; the figure argument of each (the last) is the
+    variable behind the W key and its negation behind the L key, and nothing
+    else - one of each (review music2b-r2, G4)."""
+    figs = {"W": [], "L": []}
+    for m in re.finditer(r"I18n\.TrF\(", text):
+        args = _top_args(_call_text(text, m.start())[1:-1])
+        k = _STREAK_KEY.search(args[0])
+        if k:
+            figs[k.group(1)].append(args[-1])
+    out = []
+    for key, want in (("W", var), ("L", "-" + var)):
+        if figs[key] != [want]:
+            out.append("the %s text's %s figure is not %s alone: %s" % (var, key, want, figs[key]))
     return out
 
 
@@ -236,6 +286,36 @@ def test_mutants_a_later_write_to_a_shown_streak_is_red():
             # red for that reason alone: the other streak and the other checks hold
             other = "gCur" if var == "st" else "st"
             assert provenance_problems(mutant, other) == [], (var, kind)
+
+
+# The streak texts as the source writes them, and their figure arguments.
+FIGURES = {
+    "st": {"W": ('"  <color={0}>Streak: {1}W</color>",c,st)', "st"),
+           "L": ('"  <color={0}>Streak: {1}L</color>",c,-st)', "-st")},
+    "gCur": {"W": ('"  <color={0}>Game streak: {1}W</color>",gc,gCur)', "gCur"),
+             "L": ('"  <color={0}>Game streak: {1}L</color>",gc,-gCur)', "-gCur")},
+}
+# Per route, the figure put in place of the right one: another local of the
+# member (sweepG, gBest), and an arithmetic expression on the variable.
+FIGURE_ROUTES = {
+    "another local": {"st": {"W": "sweepG", "L": "-sweepG"}, "gCur": {"W": "gBest", "L": "-gBest"}},
+    "arithmetic": {"st": {"W": "st+1", "L": "-st+1"}, "gCur": {"W": "gCur+1", "L": "-gCur+1"}},
+}
+
+
+def test_mutants_a_shown_streak_figure_other_than_the_variable_is_red():
+    native = _read("NativeUI.cs")
+    assert provenance_problems(native, "st") == [] and provenance_problems(native, "gCur") == []
+    for route, per_var in FIGURE_ROUTES.items():
+        for var, per_key in per_var.items():
+            for key, fig in per_key.items():
+                text, right = FIGURES[var][key]
+                assert native.count(text) == 1, text
+                mutant = native.replace(text, text[:-len(right) - 1] + fig + ")", 1)
+                got = provenance_problems(mutant, var)
+                assert got == ["the %s text's %s figure is not %s alone: %s" % (var, key, right, [fig])], (route, var, key, got)
+                other = "gCur" if var == "st" else "st"
+                assert provenance_problems(mutant, other) == [], (route, var, key)
 
 
 def test_mutant_the_old_fallbacks_put_back_are_red():
