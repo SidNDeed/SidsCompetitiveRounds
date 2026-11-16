@@ -21,7 +21,10 @@ namespace CompetitiveRounds
     /// unreachable on a player seat (review r9). While enabled the probe
     /// re-reads the config file itself every 2 s, so a new command starts a new
     /// run and turning the key off ends a live one. A command that is refused
-    /// is not retried until it changes or the key is toggled.
+    /// is not retried until it changes or the key is toggled. A run starts
+    /// only while the broadcast condition holds (MusicEngine.BroadcastPredicate)
+    /// and ends when it falls: every run plays an album file, and album files
+    /// are read only there.
     ///
     /// Per run it logs [MUSIC-PROBE] records: seat context and any music owner
     /// already sounding (custom music REFUSES the run; vanilla is reported),
@@ -86,7 +89,15 @@ namespace CompetitiveRounds
         /// Every other refusal the reviews put here STANDS: never inside an
         /// online room (a second music owner during someone's match), and
         /// ":stress" only inside an offline Sandbox round, re-checked every tick
-        /// and cancelled on exit.</summary>
+        /// and cancelled on exit.
+        ///
+        /// Since the albums were withdrawn, album files are read only under
+        /// the broadcast condition (MusicEngine.BroadcastPredicate: the
+        /// broadcast identity with BroadcastCustomMusic on), and every run of
+        /// this probe plays an album file. So this key is the opt-in, and a run
+        /// STARTS only while that condition holds (Start refuses with one line
+        /// otherwise) and ENDS at the tick it falls (Tick). The player-hardware
+        /// question above is therefore no longer measurable here.</summary>
         private static bool SeatAllowed()
         {
             try { return Plugin.MusicProbeEnabled != null && Plugin.MusicProbeEnabled.Value; }
@@ -311,6 +322,15 @@ namespace CompetitiveRounds
                 // request and the clip are retained either way (D11): a
                 // disabled run keeps them on the key's record, by design.
                 if (!SeatAllowed()) { Stop("probe key turned off"); return; }
+                // The broadcast condition fell mid-run: the album read in
+                // flight is aborted (the request object is still retained,
+                // D11) and the run ends now, its `end` record the one line.
+                if (!MusicEngine.BroadcastPredicate())
+                {
+                    if (_req != null) { try { _req.Abort(); } catch { } }
+                    Stop("broadcast-predicate-off");
+                    return;
+                }
                 if (_req != null) { PumpRequest(now); return; }
                 if (_src != null) PumpPlayback(now);
             }
@@ -323,6 +343,14 @@ namespace CompetitiveRounds
 
         private static void Start(string raw, float now)
         {
+            // Every run plays an album file: none starts off the broadcast
+            // condition. One line per command (Tick runs Start once per new
+            // value), and not a missing-file line.
+            if (!MusicEngine.BroadcastPredicate())
+            {
+                MusicEngine.SafeLog(BepInEx.Logging.LogLevel.Info, "[MUSIC-PROBE] refused: the stream probe plays album files, which are read only on the broadcast seat with BroadcastCustomMusic on");
+                return;
+            }
             string[] parts = raw.Split(':');
             if (parts.Length < 2) { MusicEngine.SafeLog(BepInEx.Logging.LogLevel.Warning, "[MUSIC-PROBE] bad lever '" + raw + "' (want sku:idx[:stress|:churn])"); return; }
             var album = MusicCatalog.Get(parts[0]);

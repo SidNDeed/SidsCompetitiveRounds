@@ -30,20 +30,22 @@ A. NO REQUEST FOR A MUSIC FILE.
        MusicAssets.PathFor (or null), directly or through the one list the
        self-test fills; and PathFor returns only null or
        Path.Combine(TierDir(...), name) under the root Initialize builds from
-       the plugin DLL's own folder. So every audio request is a file: URL of a
+       the plugin DLL's own folder, which TierDir reaches only through Root(). So every audio request is a file: URL of a
        file beside the plugin.
 
 B. THE FOLDER IS RESOLVED ONLY ON THE BROADCAST'S PATH.
-   B1. `_musicRoot` is written only in MusicAssets.Initialize.
+   B1. `_musicRoot` is written only in MusicAssets.Initialize, and set to null
+       in MusicAssets.ClearRoot (the predicate's fall).
    B2. MusicAssets.Initialize is called exactly once in the plugin: inside the
        `if (now)` block of MusicEngine.TickBroadcastEdges, where
        `now = BroadcastPredicate()`, and BroadcastPredicate is exactly the
        broadcast identity AND BroadcastCustomMusic on.
    B3. In MusicAssets.cs every member that touches the file system is private
        and reachable only from TierReady or PathFor, each of which returns
-       before anything else while `_musicRoot` is null; Initialize touches no
-       file. So with the root null (every seat but the broadcast with the
-       setting on) no reader of PathFor, TierReady or the manifest reads disk.
+       before anything else while Root() is null; Initialize touches no file.
+       So off the broadcast predicate (Root() answers null; the bound itself
+       is test_music_broadcast_bound.py) no reader of PathFor, TierReady or
+       the manifest reads disk.
 
 C. NOTHING UNDER THE FOLDER IS WRITTEN, MOVED OR DELETED.
    C1. MusicAssets.cs calls only the file-system READS in READ_CALLS; any
@@ -295,11 +297,13 @@ def a3_problems(sources: dict) -> list:
     except Exception as ex:   # noqa: BLE001
         return out + ["PathFor: %s" % ex]
     rets = [r.strip() for r in re.findall(r"\breturn\b([^;]*);", pf)]
-    if sorted(set(rets)) != sorted({"null", "Path.Combine(TierDir(e.Tier),fileName)"}):
+    if (sorted(set(rets)) != sorted({"null", "dir==null?null:Path.Combine(dir,fileName)"})
+            or "string dir=TierDir(e.Tier);" not in pf):
         out.append("PathFor returns %s" % rets)
     ma = _norm(mask_code(assets))
-    if "private static string TierDir(MusicTier t)=>Path.Combine(_musicRoot,ASSET_REVISION,TierDirName(t));" not in ma:
-        out.append("TierDir is not Path.Combine(_musicRoot, ...)")
+    if ("private static string TierDir(MusicTier t){string root=Root();"
+            "return root==null?null:Path.Combine(root,ASSET_REVISION,TierDirName(t));}") not in ma:
+        out.append("TierDir is not Path.Combine(Root(), ...)")
     init = _norm(strip_comments_only(cs_block(assets, "internal static void Initialize()")))
     if ('_musicRoot=Path.Combine(dllDir,"music");' not in init
             or "string dllDir=Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);" not in init):
@@ -321,6 +325,8 @@ def b1_problems(sources: dict) -> list:
     out = []
     for m in re.finditer(r"\b_musicRoot\s*=(?!=)", assets):
         h = _holder(members, m.start())
+        if h == "ClearRoot" and re.match(r"=\s*null\s*;", assets[m.end() - 1:]):
+            continue
         if h != "Initialize":
             out.append("_musicRoot is written in %s" % (h or "a field initialiser"))
     return out
@@ -362,17 +368,17 @@ def b2_problems(sources: dict) -> list:
                     break
     if not ok:
         out.append("MusicAssets.Initialize is not inside `if (now)` in TickBroadcastEdges")
-    pred = _norm(mask_code(cs_block(eng, "private static bool BroadcastPredicate()")))
+    pred = _norm(mask_code(cs_block(eng, "internal static bool BroadcastPredicate()")))
     if pred != _norm(PREDICATE):
         out.append("BroadcastPredicate is not the broadcast identity AND BroadcastCustomMusic: %s" % pred)
     return out
 
 
 def _first_statement_guards(block: str) -> bool:
-    """The block's first statement is `if (<terms incl. _musicRoot == null>) return ...;`."""
+    """The block's first statement is `if (<terms incl. Root() == null>) return ...;`."""
     b = _norm(block)
     m = re.match(r"\{if\(([^)]*(?:\([^)]*\)[^)]*)*)\)return[^;]*;", b)
-    return bool(m) and "_musicRoot==null" in m.group(1).split("||")
+    return bool(m) and "Root()==null" in m.group(1).split("||")
 
 
 def b3_problems(sources: dict) -> list:
@@ -393,7 +399,7 @@ def b3_problems(sources: dict) -> list:
     for g in GUARDED:
         spans = [(o, c) for (n, o, c) in members if n == g]
         if len(spans) != 1 or not _first_statement_guards(masked[spans[0][0]:spans[0][1]]):
-            out.append("%s does not return first while _musicRoot is null" % g)
+            out.append("%s does not return first while Root() is null" % g)
     # Every IO member reaches the outside only through TierReady/PathFor.
     callers = {n: set() for n in names}
     for n in names:
@@ -535,8 +541,8 @@ def _plant_in_assets(old_suffix, code):
     base = _sources()
     anchor = _assets_anchor(base)
     nl = "\r\n" if "\r\n" in anchor else "\n"
-    return _plant("MusicAssets.cs", "private static bool ValidateTierTree(string dir, MusicTier t)",
-                  code.replace("\n", nl) + nl + "        private static bool ValidateTierTree(string dir, MusicTier t)")
+    return _plant("MusicAssets.cs", "private static bool ValidateTierTree(MusicTier t)",
+                  code.replace("\n", nl) + nl + "        private static bool ValidateTierTree(MusicTier t)")
 
 
 def test_control_a_planted_release_address_is_red():
@@ -623,11 +629,11 @@ def test_control_a_reader_without_the_null_root_guard_is_red():
 
 
 def test_control_the_guard_taken_out_of_tierready_is_red():
-    src = _plant("MusicAssets.cs", "if (_musicRoot == null) return false;\r\n            var s = St(t);"
+    src = _plant("MusicAssets.cs", "if (Root() == null) return false;\r\n            var s = St(t);"
                  if "\r\n" in _sources()["MusicAssets.cs"] else
-                 "if (_musicRoot == null) return false;\n            var s = St(t);",
+                 "if (Root() == null) return false;\n            var s = St(t);",
                  "var s = St(t);")
-    assert "TierReady does not return first while _musicRoot is null" in b3_problems(src)
+    assert "TierReady does not return first while Root() is null" in b3_problems(src)
 
 
 def test_control_a_planted_delete_is_red():

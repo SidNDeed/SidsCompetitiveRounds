@@ -108,16 +108,15 @@ namespace CompetitiveRounds
 
         /// <summary>True when the local player may play the album: purchased,
         /// or the broadcast seat with custom music enabled (the ONE broadcast
-        /// predicate, design §7 — gated on catalog membership so it never
-        /// claims an unknown sku).</summary>
+        /// predicate, design §7, read from its one statement
+        /// MusicEngine.BroadcastPredicate — gated on catalog membership so it
+        /// never claims an unknown sku).</summary>
         internal static bool Owns(string albumSku)
         {
             if (string.IsNullOrEmpty(albumSku)) return false;
             try
             {
-                if (BroadcastMode.IsBroadcastIdentity
-                    && Plugin.BroadcastCustomMusic != null && Plugin.BroadcastCustomMusic.Value
-                    && MusicCatalog.Get(albumSku) != null)
+                if (MusicEngine.BroadcastPredicate() && MusicCatalog.Get(albumSku) != null)
                     return true;
             }
             catch { }

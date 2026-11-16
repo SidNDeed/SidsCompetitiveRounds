@@ -1,0 +1,398 @@
+"""Album files are reachable only under the broadcast condition (lane MUSIC-2B,
+fix F1 of review round music2b-r1).
+
+The requirement: no code path reads under the music root, or starts playback
+of an album file, unless the broadcast condition holds at that moment - the
+broadcast identity AND the BroadcastCustomMusic setting, stated once, in
+MusicEngine.BroadcastPredicate(). It holds for every caller, the diagnostics
+included. It is built as a bound, and each part of the bound is a rule here:
+
+R1. THE ACCESSOR. MusicAssets hands out the root through one member,
+    `Root() => MusicEngine.BroadcastPredicate() ? _musicRoot : null`.
+R2. THE READERS. `_musicRoot` is named only in its declaration, in Root(), in
+    Initialize and in ClearRoot; every member that reads under the root takes
+    it from Root(): TierDir starts from it, TierReady, PathFor and
+    TreeEntriesExact return first when it is null, ValidateTierTree takes its
+    folder from TierDir.
+R3. THE FALL. The `else` of `if (now)` in TickBroadcastEdges (the falling
+    edge) calls MusicAssets.ClearRoot (which forgets the root, the resolved
+    flag and both readiness caches) and DropPendingAlbumLoads (which ends
+    every album request whose open has not run).
+R4. THE PROBE. MusicStreamProbe.Start refuses first when the condition does
+    not hold, and Tick ends a run whose condition has fallen before it pumps
+    the request or the playback.
+R5. THE TEST SCRIPT. Every step that names album files is in TsAlbumVerbs (the
+    multi-tick steps TsBegin lists, openall among them, and album, preview,
+    fail, reset); a script holding one is refused at admission and stopped on
+    any tick, and each such step at its begin, when the condition does not
+    hold; and EnsureClipLoading, the one place an album request is made,
+    returns first when it does not.
+R6. ONE DEFINITION. No plugin code names the BroadcastCustomMusic setting
+    outside BroadcastPredicate(), but for its declaration and its binding.
+R7. THE ENGINE'S PLAYBACK STARTS. An album clip opened earlier stays in memory
+    (design D1), so the engine's starts are bound too: ResolveReadyClip (the
+    clip EnsureMainPlaying starts) hands out an album clip only under the
+    condition; EnterWaiting starts an album current only under it;
+    TogglePreview refuses an album preview, StartPreviewOwnership returns
+    first, and the preview start in the tick ends the preview, off it.
+
+Each rule has a planted mutant that must be red for its stated reason alone,
+and the tree as it stands is the control. Counts are taken inside a member's
+span, never over a whole file.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _cs_structure import cs_block, mask_code, strip_comments_only  # noqa: E402
+from test_music_no_network_path import _holder, _members, _norm, _sources  # noqa: E402
+
+# The rules re-read the same large files for every mutant: each pure helper is
+# memoised on its (text, signature) arguments, which changes no answer.
+mask_code = lru_cache(maxsize=64)(mask_code)
+strip_comments_only = lru_cache(maxsize=64)(strip_comments_only)
+cs_block = lru_cache(maxsize=512)(cs_block)
+_members = lru_cache(maxsize=64)(_members)
+
+
+def _span_body(masked: str, members, name: str):
+    spans = [(o, c) for (n, o, c) in members if n == name]
+    return masked[spans[0][0]:spans[0][1]] if len(spans) == 1 else None
+
+
+def _block_after(text: str, at: int):
+    """(open, close_exclusive) of the brace block opening at or after `at`."""
+    brace = text.find("{", at)
+    if brace < 0:
+        return None
+    depth = 0
+    for i in range(brace, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return brace, i + 1
+    return None
+
+
+# -- R1. the accessor -----------------------------------------------------------
+
+ACCESSOR = "private static string Root()=>MusicEngine.BroadcastPredicate()?_musicRoot:null;"
+
+
+def r1_problems(src: dict) -> list:
+    ma = _norm(mask_code(src.get("MusicAssets.cs", "")))
+    got = re.findall(r"private static string Root\(\)=>[^;]*;", ma)
+    if got != [ACCESSOR]:
+        return ["Root() is not the root under the broadcast condition: %s" % got]
+    return []
+
+
+# -- R2. the readers ------------------------------------------------------------
+
+ROOT_HOLDERS = {"Initialize", "ClearRoot"}
+GUARD_FIRST = {"TierReady", "PathFor", "TreeEntriesExact"}
+
+
+def _first_if_terms(body: str):
+    m = re.match(r"\{if\((.*?)\)return[^;]*;", _norm(body))
+    return m.group(1).split("||") if m else []
+
+
+def r2_problems(src: dict) -> list:
+    masked = mask_code(src.get("MusicAssets.cs", ""))
+    members = _members(masked)
+    out = []
+    for m in re.finditer(r"\b_musicRoot\b", masked):
+        h = _holder(members, m.start())
+        if h in ROOT_HOLDERS:
+            continue
+        ls = masked.rfind("\n", 0, m.start()) + 1
+        le = masked.find("\n", m.start())
+        line = _norm(masked[ls:le if le >= 0 else len(masked)])
+        # The declaration, and the accessor's own line (R1 judges what it says).
+        if h is None and (line == "private static string _musicRoot;"
+                          or line.startswith("private static string Root()=>")):
+            continue
+        out.append("_musicRoot is named in %s" % (h or line))
+    for r in sorted(GUARD_FIRST):
+        body = _span_body(masked, members, r)
+        if body is None or "Root()==null" not in _first_if_terms(body):
+            out.append("%s does not return first when Root() is null" % r)
+    tierdir = _span_body(masked, members, "TierDir")
+    if tierdir is None or not _norm(tierdir).startswith("{string root=Root();"):
+        out.append("TierDir does not start from Root()")
+    vtt = _span_body(masked, members, "ValidateTierTree")
+    if vtt is None or "string dir=TierDir(t);" not in _norm(vtt):
+        out.append("ValidateTierTree does not take its folder from TierDir")
+    return out
+
+
+# -- R3. the fall ---------------------------------------------------------------
+
+CLEAR_TERMS = ("_musicRoot=null;", "_initialized=false;", "_previews.ReadyCacheValid=false;",
+               "_full.ReadyCacheValid=false;")
+
+
+def r3_problems(src: dict) -> list:
+    out = []
+    tick = _norm(mask_code(cs_block(src["MusicEngine.cs"], "private static bool TickBroadcastEdges()")))
+    at = tick.find("if(now){")
+    rising = _block_after(tick, at) if at >= 0 else None
+    fall = None
+    if rising and tick.startswith("else{", rising[1]):
+        fall = _block_after(tick, rising[1])
+    if fall is None:
+        return ["TickBroadcastEdges has no `else` after `if (now)`"]
+    body = tick[fall[0]:fall[1]]
+    if "MusicAssets.ClearRoot();" not in body:
+        out.append("the fall does not clear the root")
+    if "DropPendingAlbumLoads();" not in body:
+        out.append("the fall does not end pending album loads")
+    if tick.count("MusicAssets.ClearRoot();") != 1:
+        out.append("ClearRoot is called %d times in TickBroadcastEdges" % tick.count("MusicAssets.ClearRoot();"))
+    clear = _norm(mask_code(cs_block(src["MusicAssets.cs"], "internal static void ClearRoot()")))
+    for t in CLEAR_TERMS:
+        if t not in clear:
+            out.append("ClearRoot does not set %s" % t)
+    drop = _norm(mask_code(cs_block(src["MusicEngine.cs"], "private static void DropPendingAlbumLoads()")))
+    for t in ("if(e.Req==null||e.Clip!=null||e.Failed||e.GetContentInvoked)continue;", "req.Abort();",
+              "req.Dispose();", "Clips.Remove(e.Key);"):
+        if t not in drop:
+            out.append("DropPendingAlbumLoads lacks %s" % t)
+    return out
+
+
+# -- R4. the probe --------------------------------------------------------------
+
+def r4_problems(src: dict) -> list:
+    out = []
+    probe = src["MusicStreamProbe.cs"]
+    start = _norm(mask_code(cs_block(probe, "private static void Start(string raw, float now)")))
+    head = "{if(!MusicEngine.BroadcastPredicate()){"
+    if not start.startswith(head):
+        out.append("Start does not refuse first off the broadcast condition")
+    else:
+        blk = _block_after(start, len(head) - 1)
+        if blk is None or not start[blk[0]:blk[1]].endswith("return;}"):
+            out.append("Start's refusal does not return")
+    tick = _norm(mask_code(cs_block(probe, "internal static void Tick()")))
+    g = tick.find("if(!MusicEngine.BroadcastPredicate()){")
+    pumps = [tick.find("PumpRequest(now)"), tick.find("PumpPlayback(now)")]
+    if g < 0 or any(p < 0 or p < g for p in pumps):
+        out.append("Tick pumps a run without the broadcast condition")
+    else:
+        blk = _block_after(tick, g)
+        if blk is None or "Stop(" not in tick[blk[0]:blk[1]] or not tick[blk[0]:blk[1]].endswith("return;}"):
+            out.append("Tick does not end the run when the condition falls")
+    return out
+
+
+# -- R5. the test script --------------------------------------------------------
+
+SINGLE_ALBUM_VERBS = {"album", "preview", "fail", "reset"}
+
+
+def r5_problems(src: dict) -> list:
+    out = []
+    eng = src["MusicEngine.cs"]
+    kept = strip_comments_only(eng)
+    m = re.search(r"TsAlbumVerbs\s*=\s*new\s+HashSet<string>\([^)]*\)\s*\{([^}]*)\}", kept)
+    verbs = set(re.findall(r'"([\w-]+)"', m.group(1))) if m else set()
+    begin = strip_comments_only(cs_block(eng, "private static void TsBegin()"))
+    multi = set()
+    for g in re.finditer(r'((?:case\s+"[\w-]+"\s*:\s*)+)return\s*;', begin):
+        multi |= set(re.findall(r'"([\w-]+)"', g.group(1)))
+    if "openall" not in multi:
+        out.append("TsBegin lists no multi-tick openall step")
+    for v in sorted((multi | SINGLE_ALBUM_VERBS) - verbs):
+        out.append("%s is not an album verb" % v)
+    names = _norm(mask_code(cs_block(eng, "private static bool TsStepNamesAlbumFiles(string step)")))
+    if "if(TsAlbumVerbs.Contains(name))return true;" not in names:
+        out.append("TsStepNamesAlbumFiles does not read TsAlbumVerbs")
+    tick = _norm(mask_code(cs_block(eng, "internal static void TickTestScript()")))
+    adm = tick.find("if(_tsAlbumScript&&!BroadcastPredicate()){")
+    if adm < 0 or adm > tick.find("TsBegin();"):
+        out.append("TickTestScript admits an album script off the condition")
+    run = tick.find("if(_tsAlbumScript&&!BroadcastPredicate()){TsStopForPredicate();return;}")
+    if run < 0 or run > tick.find("TsRun();"):
+        out.append("TickTestScript runs an album step off the condition")
+    tb = _norm(mask_code(cs_block(eng, "private static void TsBegin()")))
+    g = tb.find("if(TsStepNamesAlbumFiles(step)&&!BroadcastPredicate()){TsStopForPredicate();return;}")
+    if g < 0 or g > tb.find("switch("):
+        out.append("TsBegin starts an album step off the condition")
+    ecl = _norm(mask_code(cs_block(eng, "private static void EnsureClipLoading(string key, string path, bool selfTest = false)")))
+    if not ecl.startswith("{if(!BroadcastPredicate())return;"):
+        out.append("EnsureClipLoading does not return first off the condition")
+    return out
+
+
+# -- R6. one definition ---------------------------------------------------------
+
+PREDICATE = ("{try{return BroadcastMode.IsBroadcastIdentity&&Plugin.BroadcastCustomMusic!=null"
+             "&&Plugin.BroadcastCustomMusic.Value;}catch{return false;}}")
+
+
+def r6_problems(src: dict) -> list:
+    out = []
+    for name in sorted(src):
+        masked = mask_code(src[name])
+        if "BroadcastCustomMusic" not in masked:
+            continue
+        members = _members(masked)
+        for m in re.finditer(r"\bBroadcastCustomMusic\b", masked):
+            h = _holder(members, m.start())
+            if name == "MusicEngine.cs" and h == "BroadcastPredicate":
+                continue
+            if name == "Plugin.cs":
+                ls = masked.rfind("\n", 0, m.start()) + 1
+                line = _norm(masked[ls:masked.find("\n", m.start())])
+                if h is None and line.startswith("internal static ConfigEntry<bool>BroadcastCustomMusic;"):
+                    continue
+                if re.match(r"\s*=\s*Config\s*\.\s*Bind\s*\(", masked[m.end():m.end() + 40]):
+                    continue
+            out.append("%s.%s names BroadcastCustomMusic" % (name, h))
+    pred = _norm(mask_code(cs_block(src["MusicEngine.cs"], "internal static bool BroadcastPredicate()")))
+    if pred != PREDICATE:
+        out.append("BroadcastPredicate is not the broadcast identity AND BroadcastCustomMusic: %s" % pred)
+    return out
+
+
+# -- R7. the engine's playback starts -------------------------------------------
+
+def r7_problems(src: dict) -> list:
+    out = []
+    eng = src["MusicEngine.cs"]
+    rrc = _norm(mask_code(cs_block(eng, "private static AudioClip ResolveReadyClip(TrackRef t)")))
+    g, use = rrc.find("if(!BroadcastPredicate())return null;"), rrc.find("Clips.TryGetValue(")
+    if g < 0 or use < 0 or g > use:
+        out.append("ResolveReadyClip hands out an album clip off the condition")
+    ew = _norm(mask_code(cs_block(eng, "private static void EnterWaiting(string why)")))
+    g = ew.find("if(!IsVanillaSku(s.current.Value.Sku)&&!BroadcastPredicate())return;")
+    if g < 0 or g > ew.find(".Play();"):
+        out.append("EnterWaiting starts an album current off the condition")
+    spo = _norm(mask_code(cs_block(eng, "private static void StartPreviewOwnership(TrackRef t)")))
+    if not spo.startswith("{if(!BroadcastPredicate())return;"):
+        out.append("StartPreviewOwnership does not return first off the condition")
+    tp = _norm(mask_code(cs_block(eng, "internal static void TogglePreview(string albumSku, int trackIdx)")))
+    g = tp.find("if(!BroadcastPredicate()){")
+    if g < 0 or g > tp.find("Clips.TryGetValue("):
+        out.append("TogglePreview admits an album preview off the condition")
+    tick = _norm(mask_code(cs_block(eng, "private static void TickPlayback(float rt)")))
+    g = tick.find("if(!BroadcastPredicate()){StopPreviewAndRestoreInternal(")
+    if g < 0 or g > tick.find("p.clip=e.Clip;"):
+        out.append("the tick starts a preview off the condition")
+    return out
+
+
+def _all(src):
+    return {"R1": r1_problems(src), "R2": r2_problems(src), "R3": r3_problems(src),
+            "R4": r4_problems(src), "R5": r5_problems(src), "R6": r6_problems(src),
+            "R7": r7_problems(src)}
+
+
+# -- the rules on the tree ------------------------------------------------------
+
+def test_r1_the_root_is_handed_out_only_under_the_condition():
+    assert r1_problems(_sources()) == []
+
+
+def test_r2_every_reader_takes_the_root_from_the_accessor():
+    assert r2_problems(_sources()) == []
+
+
+def test_r3_the_fall_clears_the_root_and_ends_pending_loads():
+    assert r3_problems(_sources()) == []
+
+
+def test_r4_the_probe_starts_and_runs_only_under_the_condition():
+    assert r4_problems(_sources()) == []
+
+
+def test_r5_album_script_steps_start_only_under_the_condition():
+    assert r5_problems(_sources()) == []
+
+
+def test_r6_the_condition_is_stated_once():
+    assert r6_problems(_sources()) == []
+
+
+def test_r7_the_engine_starts_album_playback_only_under_the_condition():
+    assert r7_problems(_sources()) == []
+
+
+# -- mutants: each red for its stated reason alone ------------------------------
+
+def _plant(name, old, new, src=None):
+    src = dict(src or _sources())
+    text = src[name]
+    nl = "\r\n" if "\r\n" in text else "\n"
+    old, new = old.replace("\n", nl), new.replace("\n", nl)
+    assert text.count(old) == 1, (name, old)
+    src[name] = text.replace(old, new, 1)
+    return src
+
+
+def _only(src, rule, expected):
+    got = _all(src)
+    assert got[rule] == expected, got[rule]
+    assert all(v == [] for k, v in got.items() if k != rule), got
+
+
+def test_mutant_1_the_accessor_without_the_condition_is_red():
+    src = _plant("MusicAssets.cs",
+                 "private static string Root() => MusicEngine.BroadcastPredicate() ? _musicRoot : null;",
+                 "private static string Root() => _musicRoot;")
+    _only(src, "R1", ["Root() is not the root under the broadcast condition: "
+                      "['private static string Root()=>_musicRoot;']"])
+
+
+def test_mutant_2_a_reader_naming_the_root_directly_is_red():
+    src = _plant("MusicAssets.cs", "if (Root() == null) return false;\n            var s = St(t);",
+                 "if (_musicRoot == null) return false;\n            var s = St(t);")
+    _only(src, "R2", ["_musicRoot is named in TierReady", "TierReady does not return first when Root() is null"])
+
+
+def test_mutant_3_the_fall_without_the_clear_is_red():
+    src = _plant("MusicEngine.cs", "try { MusicAssets.ClearRoot(); } catch { }\n", "")
+    _only(src, "R3", ["the fall does not clear the root", "ClearRoot is called 0 times in TickBroadcastEdges"])
+
+
+def test_mutant_4_the_probe_start_without_the_condition_is_red():
+    src = _plant("MusicStreamProbe.cs",
+                 "            if (!MusicEngine.BroadcastPredicate())\n            {\n"
+                 "                MusicEngine.SafeLog(BepInEx.Logging.LogLevel.Info, \"[MUSIC-PROBE] refused: the stream probe plays album files,"
+                 " which are read only on the broadcast seat with BroadcastCustomMusic on\");\n"
+                 "                return;\n            }\n", "")
+    _only(src, "R4", ["Start does not refuse first off the broadcast condition"])
+
+
+def test_mutant_5_openall_without_the_condition_is_red():
+    src = _plant("MusicEngine.cs", '"s6", "s6neg", "openall",', '"s6", "s6neg",')
+    _only(src, "R5", ["openall is not an album verb"])
+
+
+def test_mutant_6_a_second_statement_of_the_condition_is_red():
+    src = _plant("MusicEntitlements.cs",
+                 "if (MusicEngine.BroadcastPredicate() && MusicCatalog.Get(albumSku) != null)",
+                 "if (BroadcastMode.IsBroadcastIdentity && Plugin.BroadcastCustomMusic != null"
+                 " && Plugin.BroadcastCustomMusic.Value && MusicCatalog.Get(albumSku) != null)")
+    _only(src, "R6", ["MusicEntitlements.cs.Owns names BroadcastCustomMusic",
+                      "MusicEntitlements.cs.Owns names BroadcastCustomMusic"])
+
+
+def test_mutant_7_a_resident_album_clip_handed_out_off_the_condition_is_red():
+    src = _plant("MusicEngine.cs", "            if (!BroadcastPredicate()) return null;\n"
+                 "            return Clips.TryGetValue(t.ToString(), out var e) ? e.Clip : null;",
+                 "            return Clips.TryGetValue(t.ToString(), out var e) ? e.Clip : null;")
+    _only(src, "R7", ["ResolveReadyClip hands out an album clip off the condition"])
+
+
+def test_control_the_tree_as_it_stands_is_green():
+    assert _all(_sources()) == {"R1": [], "R2": [], "R3": [], "R4": [], "R5": [], "R6": [], "R7": []}

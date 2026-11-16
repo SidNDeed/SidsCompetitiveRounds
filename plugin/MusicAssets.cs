@@ -33,8 +33,10 @@ namespace CompetitiveRounds
     /// A tier is usable only when its marker and its exact file set match the
     /// compiled manifest (ValidateTierTree). A missing or invalid tier is
     /// simply absent: the engine keeps the game's own soundtrack, and nothing
-    /// is requested from anywhere. On every seat but the broadcast with
-    /// BroadcastCustomMusic on, the folder is never resolved and never read.
+    /// is requested from anywhere. The folder is reached only through Root(),
+    /// which answers null unless the broadcast condition (the broadcast
+    /// identity with BroadcastCustomMusic on) holds at that moment; it is
+    /// resolved on the condition's rising edge and forgotten on its fall.
     /// Nothing under it is written, moved or deleted by the client.
     ///
     /// Threading: Initialize/TierReady/PathFor are MAIN-THREAD only (TierReady
@@ -100,10 +102,26 @@ namespace CompetitiveRounds
         private static TierRuntime St(MusicTier t) => t == MusicTier.Previews ? _previews : _full;
 
         private static bool _initialized;
-        private static string _musicRoot;   // <dllDir>/music; null = unavailable this session
+        private static string _musicRoot;   // <dllDir>/music; null = not resolved (named only here, in Root, Initialize and ClearRoot)
+
+        /// <summary>THE way to the album folder: the resolved root while the
+        /// broadcast condition (MusicEngine.BroadcastPredicate, its only
+        /// statement) holds NOW, else null. Every member that reads under the
+        /// root takes it from here, so no reader reaches the disk off the
+        /// condition, whatever the caller. Cost: one BroadcastPredicate call
+        /// (a latched bool, a null check and a config field read on the
+        /// broadcast seat) and a field read; no allocation.</summary>
+        private static string Root() => MusicEngine.BroadcastPredicate() ? _musicRoot : null;
 
         private static string TierDirName(MusicTier t) => t == MusicTier.Previews ? "previews" : "full";
-        private static string TierDir(MusicTier t) => Path.Combine(_musicRoot, ASSET_REVISION, TierDirName(t));
+
+        /// <summary>The tier's folder under the root, or null off the
+        /// broadcast condition.</summary>
+        private static string TierDir(MusicTier t)
+        {
+            string root = Root();
+            return root == null ? null : Path.Combine(root, ASSET_REVISION, TierDirName(t));
+        }
 
         // ── Startup ──
 
@@ -112,8 +130,9 @@ namespace CompetitiveRounds
         /// BroadcastCustomMusic on). Resolves the cache folder beside the DLL
         /// (standalone BepInEx and Thunderstore profiles place the plugin dir
         /// differently — never a hardcoded game path). Touches no file. Until
-        /// it runs the root is null, and TierReady/PathFor return false/null
-        /// without reading the disk.</summary>
+        /// it runs the root is null; and off the predicate Root() answers null
+        /// even after it ran, so TierReady/PathFor return false/null without
+        /// reading the disk.</summary>
         internal static void Initialize()
         {
             if (_initialized) return;
@@ -130,6 +149,19 @@ namespace CompetitiveRounds
             }
         }
 
+        /// <summary>Called ONLY from MusicEngine.TickBroadcastEdges on the
+        /// predicate's falling edge: forgets the root and every readiness
+        /// answer cached from it, so the state after the fall is the state of
+        /// a seat where the predicate never held, and the next rising edge
+        /// resolves the folder again. Touches no file.</summary>
+        internal static void ClearRoot()
+        {
+            _musicRoot = null;
+            _initialized = false;
+            _previews.ReadyCache = false; _previews.ReadyCacheValid = false; _previews.ReadyCheckedAt = 0f;
+            _full.ReadyCache = false; _full.ReadyCacheValid = false; _full.ReadyCheckedAt = 0f;
+        }
+
         // ── Readiness / lookup ──
 
         /// <summary>Cheap readiness check (marker content + per-file sizes).
@@ -137,11 +169,11 @@ namespace CompetitiveRounds
         /// the disk. Main-thread only.</summary>
         internal static bool TierReady(MusicTier t)
         {
-            if (_musicRoot == null) return false;
+            if (Root() == null) return false;
             var s = St(t);
             float now = Time.realtimeSinceStartup;
             if (s.ReadyCacheValid && now - s.ReadyCheckedAt < READY_TTL_SECONDS) return s.ReadyCache;
-            bool ok = ValidateTierTree(TierDir(t), t);
+            bool ok = ValidateTierTree(t);
             s.ReadyCache = ok;
             s.ReadyCheckedAt = now;
             s.ReadyCacheValid = true;
@@ -152,13 +184,14 @@ namespace CompetitiveRounds
         /// null when the name is unknown or its tier is not valid on disk.</summary>
         internal static string PathFor(string fileName)
         {
-            if (string.IsNullOrEmpty(fileName) || _musicRoot == null) return null;
+            if (string.IsNullOrEmpty(fileName) || Root() == null) return null;
             for (int i = 0; i < Manifest.Length; i++)
             {
                 var e = Manifest[i];
                 if (!string.Equals(e.Name, fileName, StringComparison.Ordinal)) continue;
                 if (!TierReady(e.Tier)) return null;
-                return Path.Combine(TierDir(e.Tier), fileName);
+                string dir = TierDir(e.Tier);
+                return dir == null ? null : Path.Combine(dir, fileName);
             }
             return null;
         }
@@ -171,11 +204,12 @@ namespace CompetitiveRounds
         /// directory's ACTUAL entries must be exactly those files + the marker
         /// (extras, subdirectories, and reparse points reject). A marker from
         /// a different manifest generation therefore never validates. No
-        /// hashing here. Safe from any thread — pure IO.</summary>
-        private static bool ValidateTierTree(string dir, MusicTier t)
+        /// hashing here. Main thread (Root() reads the broadcast predicate).</summary>
+        private static bool ValidateTierTree(MusicTier t)
         {
             try
             {
+                string dir = TierDir(t);
                 if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
                 string markerPath = Path.Combine(dir, MARKER_FILE);
                 if (!File.Exists(markerPath)) return false;
@@ -212,6 +246,7 @@ namespace CompetitiveRounds
         /// closed).</summary>
         private static bool TreeEntriesExact(string dir, MusicTier t)
         {
+            if (Root() == null) return false;
             var allowed = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < Manifest.Length; i++)
                 if (Manifest[i].Tier == t) allowed.Add(Manifest[i].Name);

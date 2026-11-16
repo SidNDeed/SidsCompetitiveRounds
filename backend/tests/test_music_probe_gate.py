@@ -25,6 +25,11 @@ measurement that cannot reach its subject, and a measurement that cannot fail.
 
 Everything the earlier rounds put on the probe survives, and is checked here,
 because widening the seat is exactly when those refusals start to matter.
+
+Since the albums were withdrawn (lane MUSIC-2B), album files are read only
+under the broadcast condition, and every probe run plays one: a run starts
+only while MusicEngine.BroadcastPredicate() holds and ends when it falls. The
+key above stays the opt-in; that bound is test_music_broadcast_bound.py (R4).
 """
 
 import re

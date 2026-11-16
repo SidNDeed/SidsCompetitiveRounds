@@ -1149,7 +1149,7 @@ namespace CompetitiveRounds
             );
             MusicProbeEnabled = Config.Bind(
                 "Music", "StreamProbe", false,
-                "Diagnostic, off by default. Measures STREAMED music playback on this machine and writes [MUSIC-PROBE] lines to the BepInEx log; it plays on its own private audio source and never touches your music settings. Only useful if you have been asked for a measurement. Refused inside an online room. Set this to true and RESTART — the file is only read at startup while the probe is off. Once it is on, both keys are re-read from disk every 2 seconds, so turning this back to false ends a run in progress."
+                "Diagnostic, off by default. Measures STREAMED music playback on this machine and writes [MUSIC-PROBE] lines to the BepInEx log; it plays on its own private audio source and never touches your music settings. Only useful if you have been asked for a measurement. Refused inside an online room, and on any seat but the broadcast seat with BroadcastCustomMusic on (the only seat that reads album files). Set this to true and RESTART — the file is only read at startup while the probe is off. Once it is on, both keys are re-read from disk every 2 seconds, so turning this back to false ends a run in progress."
             );
             MusicProbeRun = Config.Bind(
                 "Music", "StreamProbeRun", "",
@@ -1157,7 +1157,7 @@ namespace CompetitiveRounds
             );
             MusicTestScript = Config.Bind(
                 "Music", "TestScript", "",
-                "A ';'-separated music-engine exercise (Sept 7 design v2 section 2.5), run once per distinct value (including the value present at startup) and logged as [MUSIC-SELFTEST] lines. Named steps s1..s6, s4neg, s6neg and openall, plus album:<sku>, play:<sku>/<idx>, preview:<sku>/<idx>, fail:<sku>/<idx>, seek:len-<n>, loop:on|off, shuffle:on|off, select:<sku>:<i,j,..>|all, stall, unstall, wait:<sec>, stop, reset. Broadcast seat only, except a script of nothing but openall (the design v3 D12 gate), which runs on any seat; clear it when done."
+                "A ';'-separated music-engine exercise (Sept 7 design v2 section 2.5), run once per distinct value (including the value present at startup) and logged as [MUSIC-SELFTEST] lines. Named steps s1..s6, s4neg, s6neg and openall, plus album:<sku>, play:<sku>/<idx>, preview:<sku>/<idx>, fail:<sku>/<idx>, seek:len-<n>, loop:on|off, shuffle:on|off, select:<sku>:<i,j,..>|all, stall, unstall, wait:<sec>, stop, reset. Broadcast seat only; a script with a step that names album files (every named step, album, play and select of an album, preview, fail, reset) runs only while BroadcastCustomMusic is on; clear it when done."
             );
             MusicShuffle = Config.Bind(
                 "Music", "MusicShuffle", false,
