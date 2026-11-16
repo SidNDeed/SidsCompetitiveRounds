@@ -9445,6 +9445,28 @@ namespace CompetitiveRounds
         {
             get { var s = banStay; return s != null && !s.Ended ? s.Id : 0; }
         }
+        /// <summary>When the stay on now began (Time.realtimeSinceStartup), or
+        /// +infinity when no stay is on (the opponent check acts only on an
+        /// answer requested in its stay, A3).</summary>
+        internal static double BanStayBeganAtNow
+        {
+            get { var s = banStay; return s != null && !s.Ended ? s.BeganAt : double.PositiveInfinity; }
+        }
+        /// <summary>Whether `steamId` is among the room's others now, each read
+        /// as the tick reads them (RoomActors.SteamIdOf); false when the list
+        /// cannot be read.</summary>
+        internal static bool BanIdInRoomNow(string steamId)
+        {
+            try
+            {
+                var others = PhotonNetwork.PlayerListOthers;
+                if (others == null || !BanRules.IsSteamId(steamId)) return false;
+                foreach (var actor in others)
+                    if (string.Equals(RoomActors.SteamIdOf(actor), steamId, StringComparison.Ordinal)) return true;
+            }
+            catch { }
+            return false;
+        }
         private static float lastBanSweepAt = -999f;
         private const float BanSweepEverySeconds = 2f;
         /// <summary>The tick's spacing while the stay holds a deferred actor,

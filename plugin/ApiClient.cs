@@ -9620,9 +9620,12 @@ namespace CompetitiveRounds
 
             // The request is the shared one (ModCheckAsk, the ban lane's A5):
             // the room sweep or the admin length step may be asking about the
-            // same id. What follows is the shipped check, with its leave and
-            // its notice bound to the stay that asked (A4).
+            // same id. What follows is the shipped check; its leave and its
+            // notice run only on BanRules.OpponentCheckActs's terms (A4, A3):
+            // a fresh answer requested in the stay that was on at the ask,
+            // landing in that stay, for an opponent still in the room.
             long askStay = GameStateWatcher.BanStaySeqNow;
+            double askBegan = GameStateWatcher.BanStayBeganAtNow;
             ModCheckAsk(steamId, answer =>
                 {
                     bool success = answer.Ok;
@@ -9637,7 +9640,7 @@ namespace CompetitiveRounds
                             // series spins up around a ban-aborted match.
                             if (data.banned)
                             {
-                                if (BanRules.OpponentCheckActs(askStay, GameStateWatcher.BanStaySeqNow))
+                                if (BanRules.OpponentCheckActs(askStay, askBegan, GameStateWatcher.BanStaySeqNow, answer, GameStateWatcher.BanIdInRoomNow(steamId), Time.realtimeSinceStartup))
                                 {
                                     Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
                                     CompetitiveUI.ShowNotification(
@@ -9646,7 +9649,7 @@ namespace CompetitiveRounds
                                     try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }
                                     catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] LeaveRoom failed: {ex.Message}"); }
                                 }
-                                else Plugin.Log.LogInfo($"[BAN] Opponent {steamId} is mod-banned; the stay that asked is not on - no leave");
+                                else Plugin.Log.LogInfo($"[BAN] Opponent {steamId} is mod-banned; not a fresh answer of the stay that asked, or the opponent has left - no leave");
                                 callback(false);
                                 return;
                             }

@@ -995,13 +995,20 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The opponent check's leave and notice (A4, BAN-R19) run
-        /// only when the stay on at the landing is the stay that was on at
-        /// the ask, by the stay's sequence number; an ask made with no stay
-        /// on (0) never leaves. What the check hands its caller does not
-        /// depend on this.</summary>
-        internal static bool OpponentCheckActs(long stayAtAsk, long stayAtLanding)
+        /// on the sweep's terms for a leave, its free moment aside: the stay
+        /// on at the landing is the stay that was on at the ask, by the
+        /// stay's sequence number (an ask made with no stay on, 0, never
+        /// leaves); the answer was requested at or after that stay's begin
+        /// (`stayBeganAt`), so a shared request sent in an earlier stay, which
+        /// the check joined, moves nothing (A3); it is Fresh at the landing;
+        /// and the opponent is still among the room's others. The caller has
+        /// read that the answer says banned. What the check hands its caller
+        /// does not depend on this.</summary>
+        internal static bool OpponentCheckActs(long stayAtAsk, double stayBeganAt, long stayAtLanding,
+                                               ModCheckAnswer a, bool opponentInRoom, double now)
         {
-            return stayAtAsk != 0 && stayAtAsk == stayAtLanding;
+            return stayAtAsk != 0 && stayAtAsk == stayAtLanding && a != null
+                && a.RequestedAt >= stayBeganAt && Fresh(a, now) && opponentInRoom;
         }
 
         /// <summary>The room sweep's state for one stay in one room (A2): its
