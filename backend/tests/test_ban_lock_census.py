@@ -129,8 +129,6 @@ ALLOWED = {
         "GitHub: the community cosmetics archive, never this server",
     ("EmojiSprites.cs", "DownloadOnce"):
         "GitHub: the emoji atlas, never this server",
-    ("MusicAssets.cs", "DownloadWithCap"):
-        "GitHub: the music asset files, never this server",
     ("MusicEngine.cs", "EnsureClipLoading"):
         "file://: a local audio file already on disk",
     ("MusicStreamProbe.cs", "BeginOpen"):

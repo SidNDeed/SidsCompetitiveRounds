@@ -63,7 +63,9 @@ using-directive ends and the stall detector's stream-snapshot field;
 1146 with the ban lane's BanRules.cs using-directive end and its three
 mail case labels, on that lane's tree; 1145 at the client fold tree,
 which holds both: `keybind_surfaces.py attach` there prints
-unresolved=1149, the four fix-4 ends and these 1145).
+unresolved=1149, the four fix-4 ends and these 1145; 1144 after the music
+download path went, which took MusicAssets.cs's unnamed file-scope field
+end with it: attach prints unresolved=1148).
 """
 from __future__ import annotations
 
@@ -1511,7 +1513,6 @@ FIX5_ENDS = [
     ('field-MailUI.cs', 'field:MailUI.cs:?', 'CombatEvidenceCore.cs:Summary'),
     ('field-MailUI.cs-inboxItems', 'field:MailUI.cs:inboxItems', 'CombatEvidenceCore.cs:Summary'),
     ('field-MailUI.cs-sentItems', 'field:MailUI.cs:sentItems', 'CombatEvidenceCore.cs:Summary'),
-    ('field-MusicAssets.cs', 'field:MusicAssets.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-MusicAssets.cs-Manifest', 'field:MusicAssets.cs:Manifest', 'MusicAssets.cs:BuildManifest'),
     ('field-MusicEngine.cs', 'field:MusicEngine.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-MusicLevels.cs', 'field:MusicLevels.cs:?', 'DamageNumberRules.cs:Text#1'),
@@ -1927,7 +1928,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1145
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1144
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

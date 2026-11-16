@@ -6,13 +6,12 @@ was refunded in full. The album engine, the entitlement set and the asset
 code stay in the plugin, dormant; what this file pins is that nothing reaches
 them any more:
 
-1. No construction of an album asset fetch is reachable from a UI entry
-   point. The one request the asset code builds (MusicAssets.DownloadWithCap)
-   is reached only through MusicAssets.EnsureTier, which returns before any
-   work while the music root is unset; the root is set only by
-   MusicAssets.Initialize, and nothing calls Initialize. Outside the dormant
-   music files, no source calls an asset, preview, rating or entitlement
-   entry point at all.
+1. Outside the dormant music files, no source calls a preview, rating or
+   entitlement entry point, and only the engine resolves the local album
+   folder (MusicAssets.Initialize). The download path itself is gone (lane
+   MUSIC-2B): test_music_no_network_path.py pins that no music request can be
+   built, that the folder is resolved only on the broadcast predicate's
+   rising edge, and that nothing under it is written, moved or deleted.
 2. The Shop's category list holds no music entry, the eleven other
    categories keep their order, and a music row a server still lists is
    dropped rather than bucketed.
@@ -29,7 +28,7 @@ import shutil
 import subprocess
 import tempfile
 
-from _cs_structure import code_of, cs_block, mask_code
+from _cs_structure import code_of, mask_code
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -50,20 +49,19 @@ def _plugin_sources():
     return out
 
 
-# -- 1. the asset fetch ---------------------------------------------------------
+# -- 1. the album entry points --------------------------------------------------
 
 # The files that keep the dormant album code. Calls between them are the
 # album system's own wiring and stay; nothing else may enter it.
 DORMANT = {"MusicAssets.cs", "MusicEngine.cs", "MusicEntitlements.cs",
            "MusicRatings.cs", "MusicStreamProbe.cs"}
 
-# The calls that start an album request or hand the client an album: the
-# asset tiers, the manual retry, the shop preview, the ownership grant, and
-# the rating reads and writes.
+# The calls that hand the client an album or start an album request: the
+# shop preview, the ownership grant, and the rating reads and writes. (The
+# asset tiers' EnsureTier and RetryFailedTier no longer exist: lane MUSIC-2B
+# removed the download path; test_music_no_network_path.py pins that no music
+# request can be built at all.)
 ENTRY_CALLS = (
-    "MusicAssets.Initialize",
-    "MusicAssets.EnsureTier",
-    "MusicAssets.RetryFailedTier",
     "MusicEngine.TogglePreview",
     "MusicEntitlements.ApplyShopSnapshot",
     "MusicRatings.FetchIfStale",
@@ -73,67 +71,11 @@ ENTRY_CALLS = (
     "ApiClient.PostMusicRating",
 )
 
-# Each hop of the one request the asset code builds, callee -> its only caller.
-FETCH_CHAIN = (("DownloadWithCap", "InstallWorkerCore"),
-               ("InstallWorkerCore", "InstallWorker"),
-               ("InstallWorker", "RunTierInstall"),
-               ("RunTierInstall", "EnsureTier"))
-NET_CONSTRUCTORS = ("WebRequest.Create", "new WebClient", "UnityWebRequest", "HttpClient")
-
-_DECL = re.compile(r"(?:private|internal|public)\s+static\s+[\w<>\[\],.\s]+?\s+(\w+)\s*\(")
-
-
-def _members(masked):
-    """(name, start, end) for every static method body in masked source."""
-    out = []
-    for m in _DECL.finditer(masked):
-        brace = masked.find("{", m.end())
-        arrow = masked.find("=>", m.end())
-        semi = masked.find(";", m.end())
-        if brace == -1 or (arrow != -1 and arrow < brace) or (semi != -1 and semi < brace):
-            continue   # expression-bodied or abstract: no block of its own
-        depth = 0
-        for i in range(brace, len(masked)):
-            if masked[i] == "{":
-                depth += 1
-            elif masked[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    out.append((m.group(1), m.start(), i + 1))
-                    break
-    return out
-
-
-def _callers(masked, members, name):
-    """The methods whose bodies call `name` (its own declaration and any
-    recursion fall inside its own span and are not counted)."""
-    found = set()
-    for m in re.finditer(r"\b%s\s*\(" % re.escape(name), masked):
-        holders = [n for n, s, e in members if s <= m.start() < e]
-        if not holders:
-            found.add("<outside every method>")
-        found.update(n for n in holders if n != name)
-    return found
-
-
-def _guard_returns_first(ensure):
-    """True when EnsureTier's block opens with `if (_musicRoot == null) { ...
-    return; }` ahead of the request launch (brace-balanced, so the warning's
-    interpolation holes cannot end the block early)."""
-    at = ensure.find("if (_musicRoot == null)")
-    launch = ensure.find("RunTierInstall(")
-    if at == -1 or launch == -1 or at > launch:
-        return False
-    brace = ensure.find("{", at)
-    depth = 0
-    for i in range(brace, len(ensure)):
-        if ensure[i] == "{":
-            depth += 1
-        elif ensure[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return ensure[brace + 1:i].rstrip().endswith("return;") and i < launch
-    return False
+# MusicAssets.Initialize resolves the local album folder. Only the engine may
+# call it (test_music_no_network_path.py pins the one call to the broadcast
+# predicate's rising edge).
+INIT_CALL = "MusicAssets.Initialize"
+INIT_HOME = "MusicEngine.cs"
 
 
 def fetch_problems(sources):
@@ -143,53 +85,19 @@ def fetch_problems(sources):
     # (a) Outside the dormant files, nothing calls an album entry point.
     for name, code in masked.items():
         for call in ENTRY_CALLS:
-            if name in DORMANT and call != "MusicAssets.Initialize":
+            if name in DORMANT:
                 continue
             if re.search(r"\b%s\s*\(" % re.escape(call), code):
                 problems.append("%s calls %s" % (name, call))
-
-    assets = masked.get("MusicAssets.cs")
-    if assets is None:
-        return problems + ["MusicAssets.cs is missing"]
-    members = _members(assets)
-    names = {n for n, _, _ in members}
-
-    # (b) The one request: built once, in DownloadWithCap.
-    for ctor in NET_CONSTRUCTORS:
-        for m in re.finditer(re.escape(ctor), assets):
-            holder = [n for n, s, e in members if s <= m.start() < e]
-            if ctor != "WebRequest.Create" or holder != ["DownloadWithCap"]:
-                problems.append("MusicAssets.cs builds a request (%s) in %s" % (ctor, holder or "no method"))
-    if len(re.findall(r"WebRequest\.Create", assets)) != 1:
-        problems.append("MusicAssets.cs no longer builds exactly one request")
-
-    # (c) It is reached only through EnsureTier.
-    for callee, caller in FETCH_CHAIN:
-        if callee not in names:
-            problems.append("MusicAssets.cs has no %s" % callee)
-            continue
-        got = _callers(assets, members, callee)
-        if got != {caller}:
-            problems.append("%s is called from %s, not only from %s" % (callee, sorted(got), caller))
-
-    # (d) EnsureTier returns before any work while the music root is unset.
-    try:
-        ensure = mask_code(cs_block(sources["MusicAssets.cs"], "internal static void EnsureTier(MusicTier t, string reason)"))
-    except AssertionError as ex:
-        return problems + ["EnsureTier: %s" % ex]
-    if not _guard_returns_first(ensure):
-        problems.append("EnsureTier no longer returns before the request while the music root is unset")
-
-    # (e) Only Initialize sets the root, and nothing calls Initialize ((a) above,
-    #     which applies to every file for that one call).
-    for m in re.finditer(r"\b_musicRoot\s*=(?!=)", assets):
-        holder = [n for n, s, e in members if s <= m.start() < e]
-        if holder != ["Initialize"]:
-            problems.append("_musicRoot is written in %s" % (holder or "a field initialiser"))
+        # (b) Only the engine resolves the local album folder.
+        if name != INIT_HOME and re.search(r"\b%s\s*\(" % re.escape(INIT_CALL), code):
+            problems.append("%s calls %s" % (name, INIT_CALL))
+    if "MusicAssets.cs" not in masked:
+        problems.append("MusicAssets.cs is missing")
     return problems
 
 
-def test_no_album_fetch_is_reachable_from_a_ui_entry_point():
+def test_no_album_entry_point_is_called_outside_the_album_code():
     assert fetch_problems(_plugin_sources()) == []
 
 
@@ -199,22 +107,18 @@ def test_a_planted_fetch_entry_fails_the_check():
     anchor = "private static void RefreshMusicTab()\n        {"
     assert native.count(anchor) == 1
     cases = {
-        # the bootstrap call this lane removed, back in the plugin's init
+        # the folder resolved at start-up again
         "init": ("Plugin.cs", src["Plugin.cs"].replace(
             "private void DoInitialize()\n        {",
             "private void DoInitialize()\n        {\n            MusicAssets.Initialize();", 1)),
-        # a UI site asking for the previews tier
+        # a UI site starting an album preview
         "ui": ("NativeUI.cs", native.replace(
-            anchor, anchor + "\n            MusicAssets.EnsureTier(MusicTier.Previews, \"shop\");", 1)),
+            anchor, anchor + "\n            MusicEngine.TogglePreview(\"x\", 0);", 1)),
         # the shop snapshot granting albums again
         "grant": ("ApiClient.cs", src["ApiClient.cs"] + "\nclass P { static void G() { MusicEntitlements.ApplyShopSnapshot(null, 0, null); } }\n"),
-        # a second request built outside DownloadWithCap
-        "ctor": ("MusicAssets.cs", src["MusicAssets.cs"].replace(
-            "internal static string TierStatusLine()\n        {",
-            "internal static string TierStatusLine()\n        {\n            var q = System.Net.WebRequest.Create(RELEASE_BASE);", 1)),
-        # the guard taken out of EnsureTier
-        "guard": ("MusicAssets.cs", src["MusicAssets.cs"].replace(
-            "if (_musicRoot == null)\n            {", "if (false)\n            {", 1)),
+        # a rating read from a UI site
+        "rating": ("NativeUI.cs", native.replace(
+            anchor, anchor + "\n            MusicRatings.FetchIfStale();", 1)),
     }
     for label, (name, text) in cases.items():
         assert text != src[name], ("the plant did not land", label)
