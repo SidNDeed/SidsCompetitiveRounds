@@ -43,6 +43,10 @@ R8. NO READ IN FLIGHT ONCE IT IS LET GO (review round music2b-r2, G1). Every
     probe's CloseObjects, which every end of a run passes, is the bound for the
     probe; RootFailed, through which every rooted request passes, for the
     engine. The rule counts the places: a new one outside the table is red.
+R9. AN EDGE LEAVES NO PENDING PREVIEW (review round music2b-r2, G2).
+    RepairAfterBroadcastEdge ends a pending preview as it ends a live one, on
+    both edges, and StopPreviewAndRestoreInternal steps the generation and
+    clears the pending intent before it returns with no preview live.
 
 Each rule has a planted mutant that must be red for its stated reason alone,
 and the tree as it stands is the control. Counts are taken inside a member's
@@ -440,10 +444,33 @@ def r8_problems(src: dict) -> list:
     return out
 
 
+# -- R9. an edge leaves no pending preview --------------------------------------
+
+EDGE_PREVIEW = ("if(s.previewTrack.HasValue||s.previewPending.HasValue)StopPreviewAndRestoreInternal(rising?:);"
+                "else s.previewGen++;")
+
+
+def r9_problems(src: dict) -> list:
+    out = []
+    eng = src["MusicEngine.cs"]
+    rep = _norm(mask_code(cs_block(eng, "private static void RepairAfterBroadcastEdge(bool rising)")))
+    at = rep.find(EDGE_PREVIEW)
+    if rep.count(EDGE_PREVIEW) != 1 or at > rep.find("EnsureQueueCurrent();"):
+        out.append("RepairAfterBroadcastEdge leaves a pending preview standing at an edge")
+    spr = _norm(mask_code(cs_block(eng, "private static void StopPreviewAndRestoreInternal(string why)")))
+    early = spr.find("if(!s.previewTrack.HasValue)return;")
+    gen = spr.find("s.previewGen++;")
+    clr = spr.find("if(s.previewPending.HasValue){s.previewPending=null;")
+    if min(early, gen, clr) < 0 or gen > early or clr > early:
+        out.append("StopPreviewAndRestoreInternal does not step the generation and clear a pending preview"
+                   " before it returns with none live")
+    return out
+
+
 def _all(src):
     return {"R1": r1_problems(src), "R2": r2_problems(src), "R3": r3_problems(src),
             "R4": r4_problems(src), "R5": r5_problems(src), "R6": r6_problems(src),
-            "R7": r7_problems(src), "R8": r8_problems(src)}
+            "R7": r7_problems(src), "R8": r8_problems(src), "R9": r9_problems(src)}
 
 
 # -- the rules on the tree ------------------------------------------------------
@@ -478,6 +505,10 @@ def test_r7_the_engine_starts_album_playback_only_under_the_condition():
 
 def test_r8_no_album_read_stays_in_flight_once_it_is_let_go():
     assert r8_problems(_sources()) == []
+
+
+def test_r9_an_edge_leaves_no_pending_preview():
+    assert r9_problems(_sources()) == []
 
 
 # -- mutants: each red for its stated reason alone ------------------------------
@@ -580,5 +611,12 @@ def test_mutant_8e_a_new_engine_place_letting_a_request_go_is_red():
     _only(src, "R8", ["MusicEngine.ClearTombstone: a request leaves its entry outside the site table"])
 
 
+def test_mutant_9_the_edge_ending_a_live_preview_alone_is_red():
+    src = _plant("MusicEngine.cs", "if (s.previewTrack.HasValue || s.previewPending.HasValue) StopPreviewAndRestoreInternal(",
+                 "if (s.previewTrack.HasValue) StopPreviewAndRestoreInternal(")
+    _only(src, "R9", ["RepairAfterBroadcastEdge leaves a pending preview standing at an edge"])
+
+
 def test_control_the_tree_as_it_stands_is_green():
-    assert _all(_sources()) == {"R1": [], "R2": [], "R3": [], "R4": [], "R5": [], "R6": [], "R7": [], "R8": []}
+    assert _all(_sources()) == {"R1": [], "R2": [], "R3": [], "R4": [], "R5": [], "R6": [], "R7": [], "R8": [],
+                                "R9": []}

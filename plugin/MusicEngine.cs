@@ -2196,8 +2196,13 @@ namespace CompetitiveRounds
             // e.g. a broadcast-only track surviving into the post-broadcast
             // queue. Restoration submits intent through Reconcile, which
             // re-validates against the post-edge universe, so ending the
-            // preview here is sufficient to fence the snapshot.
-            if (s.previewTrack.HasValue) StopPreviewAndRestoreInternal(rising ? "broadcast-rising" : "broadcast-falling");
+            // preview here is sufficient to fence the snapshot. A PENDING
+            // preview ends the same way on both edges: StopPreviewAndRestoreInternal
+            // clears the pending intent and returns before the restore when
+            // none is live, so after this line previewPending is null and no
+            // completion that arrives later can start it. The generation
+            // steps on every edge, in every case.
+            if (s.previewTrack.HasValue || s.previewPending.HasValue) StopPreviewAndRestoreInternal(rising ? "broadcast-rising" : "broadcast-falling");
             else s.previewGen++;
             EnsureQueueCurrent();
             if (!s.current.HasValue) return;
