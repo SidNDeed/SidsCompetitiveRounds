@@ -1753,16 +1753,17 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # defer 5, kind 5, recorded 5, refusal 5, chunk key 4, cr_tgid 4, draft 4,
 # fragment 4, offer 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
 # retryafter 3, length 2, ruled 2, late 1, lengthtext 1.
-BAN_SUITE_FLOOR = 288
+# 299 since the one-year cap (client fold 2): cap 11 added.
+BAN_SUITE_FLOOR = 299
 
 
 @pytest.mark.parametrize("name", [
-    # the formatter's boundaries: 0, 59 s, 1 h, 1 day, permanent
+    # the formatter's boundaries: 0, 59 s, 1 h, 1 day, no end time
     "format: 0 s reads 0m",
     "format: 59 s reads 59s",
     "format: 1 h reads 1h 0m",
     "format: 1 day reads 1d 0h 0m",
-    "format: no end time reads Permanent",
+    "format: no end time reads end not reported (every ban ends)",
     # the countdown is the answer less the real time held
     "countdown: 60.5 s held takes 60 s off",
     "countdown: a clock behind the answer takes nothing off",
@@ -1867,9 +1868,17 @@ BAN_SUITE_FLOOR = 288
     "sweep (A2): an ended stay plans nothing, though its banned answer is fresh",
     # the length step offers what the server can record (C1) and shows what it did (C2)
     "offer (C1): an answer with ban_seconds_left offers every length",
-    "offer (C1): an answer without the key offers Permanent only, and says why",
-    "recorded (C2): the live server's answer (no end time) reads Permanent",
+    "offer (C1): an answer without the key offers the longest length only, and says why",
+    "recorded (C2): an answer without an end time reads end not reported",
     "recorded (C2): seconds_left is the length recorded",
+    # the one-year cap (Sid's rule of 16 Nov): no permanent entry, the longest is a year,
+    # custom days 1-365 with a refusal naming the maximum, one constant
+    "cap: the length list holds no entry over 365 days and none without a length",
+    "cap: the longest choice is 1 year",
+    "cap: custom days at 0, 1, 365 and 366",
+    "cap: a length over the maximum is never sent",
+    "cap: the custom refusal names the maximum",
+    "cap: one constant holds the maximum, and the bounds and the longest choice read it",
     # the appeal draft (D1)
     "draft (D1): an edit made while the send was in flight is kept",
 ])
