@@ -25,7 +25,7 @@ import uuid
 from uuid import UUID
 
 import json as _json
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
@@ -33,7 +33,7 @@ from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from pydantic import field_validator   # its own line: an import line is part of every fingerprint that reaches a name it binds
 from database import RELEASE_POOL_OVERFLOW, RELEASE_POOL_SIZE, get_db, get_release_db
 from database import get_asm_db
 from flag_evidence import fetch_flag_context_rows, flag_payload
@@ -48,6 +48,8 @@ from glicko2 import calculate_new_rating
 import steamid64 as _sid64   # the SteamID64 rule, standard library only: the name cleanup, the bug-log scrubber and the Steam sweep read it
 import log_redaction as _logred   # the credential rule, standard library only: every receive path and read-back door of client log text applies it
 from models import AdminUser, AdminAction, Bet, BoosterGrant, BugReport, BugReportEvent, CardOffer, FlaggedMatch, GlickoRating, GoldTransaction, Match, MatchCard, Player, PlayerBan, PlayerItem, RankedSeries, RankRoleColor, RatingHistory, RankedQueue, QueueBlock, PlayerBlock, LinkCode, PlayerAchievement, ShopItem, GlickoRating2v2, TeamQueue, TeamSeries, TeamMatch, TeamMatchCard, TeamMatchTelemetry, TournamentMatch
+from models import player_ban_active_sql
+from models import BAN_MAX_DAYS, BAN_MAX_HOURS, BAN_MAX_MINUTES, ban_cap_sql
 from schemas import (
     AchievementUnlockRequest,
     AchievementListResponse,
@@ -989,6 +991,27 @@ def _presence_online_ids() -> list[str]:
     return list(_presence_seen.keys())
 
 
+async def _presence_online_ids_shown(db: AsyncSession) -> list[str]:
+    """The online ids a presence ANSWER may hold: _presence_online_ids less
+    every account under an active ban (the one definition,
+    models.player_ban_active_sql). Every "N online" count and the online list
+    of /presence/online read this, so a banned account is in no online list
+    and no online count, and is back by the ordinary rules the moment its ban
+    ends or is lifted. The map itself keeps the id: a banned client still
+    pings, and the lifecycle sweeps' liveness evidence (_presence_is_online)
+    is not a presence answer. One read of player_bans per call; nothing is
+    written to the database and no ban state is kept between calls, so the
+    answer is always the database's current word."""
+    ids = _presence_online_ids()
+    if not ids:
+        return ids
+    banned = set((await db.execute(text(
+        "SELECT pb.steam_id FROM player_bans pb"
+        " WHERE pb.steam_id = ANY(CAST(:ids AS text[])) AND " + player_ban_active_sql("pb")
+    ), {"ids": ids})).scalars().all())
+    return [sid for sid in ids if sid not in banned]
+
+
 # ── In-match evidence (July 30 lifecycle sweep) ────────────────────────────
 # The failure behind two destroyed games: the server only learns a game happened
 # when the REPORT lands, which is at game END, so every lifecycle timer is blind
@@ -1223,12 +1246,19 @@ def _persistable_exit_cause(cause: str | None) -> str:
 # most the 90 s freshness gate late, after which a stalled standby shows no
 # dots at all rather than stale ones. Nothing shorter is available to a
 # replica read; the bound is what the CHANGELOG states.
+# An actively banned account carries no online marker (Sid, 13 Nov: a banned
+# account shows online nowhere): the last term is the one ban definition
+# (models.player_ban_active_sql), read on whichever box answers, so the
+# marker comes back by itself when the ban ends or is lifted. It reads rows
+# only; nothing here writes.
 _ONLINE_MARKER_SQL = (
     "(p.presence_seen_at > NOW() - INTERVAL '3 minutes'"
     " AND p.appear_offline = FALSE"
     " AND (NOT pg_is_in_recovery()"
     " OR COALESCE(pg_last_xact_replay_timestamp(), 'epoch'::timestamptz)"
-    " > NOW() - INTERVAL '90 seconds'))"
+    " > NOW() - INTERVAL '90 seconds')"
+    " AND NOT EXISTS (SELECT 1 FROM player_bans pbo"
+    " WHERE pbo.steam_id = p.steam_id AND " + player_ban_active_sql("pbo") + "))"
 )
 
 
@@ -2264,6 +2294,11 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
         exactly like Python;
       - `+` concatenation requires every operand to be str; f-string
         placeholders str() their value exactly like Python;
+      - a call is refused, except a call with one or two positional str
+        literals and no keyword through a name `ban_def_names` (below)
+        admits for the site's function: it takes the text
+        models.player_ban_active_sql returns for those literals, and is
+        refused when the definition raises ValueError for them;
       - a conditional expression expands ONLY when its test is statically
         known (literal, or a name resolving to exactly one constant), and
         then only its live arm is inventoried. RUNTIME-conditional SQL is
@@ -2304,9 +2339,12 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
 
     Returns {"statements": [{module, func, line, sql, roots, class, keyword}],
              "dynamic":    [{module, func, line}],
-             "root_counts": {root_fn: n statements reachable}}.
+             "root_counts": {root_fn: n statements reachable},
+             "ban_def_refused": [{module, func, name, why}]}.
     `class` and `keyword` are _janitor_statement_class(sql): the check the
-    self-test applies to that statement.
+    self-test applies to that statement. `ban_def_refused` lists each name
+    for the one ban definition that `ban_def_names` refused, module-wide
+    (func None) or in a reached function that names it, with the reasons.
     """
     import ast as _ast
 
@@ -2517,40 +2555,33 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
                    if d["for_n"] >= 1 and not d["assigns"] and not d["blocked"]}
         return consts, loop_ok, disabled[0], set(info)
 
-    def _module_consts(tree):
-        """Module-level names a site may read as constants: bound EXACTLY
-        ONCE in the whole module, by an unconditional top-level single-target
-        assignment, and never otherwise bound, declared global/nonlocal,
-        stored-through, deleted or handed to a non-whitelisted method
-        anywhere in the module; a mutable literal (dict/list/set) further
-        needs every load in the module to be a whitelisted read-only
-        receiver — the census _analyze_bindings takes of a function, taken
-        of the module. A `match` statement blocks every name it mentions
-        (its binding forms are not modelled). Recorded with a NEGATIVE
-        lineno and the root scope/context: a module binding exists before
-        any function body the janitor runs, whatever the textual order (a
-        constant defined below its reader is still the value it reads),
-        and before any other module constant that reads it (a module that
-        read one before binding it would never have loaded). Values stay
-        AST nodes and resolve through the same evaluator, so an f-string
-        over other module constants expands, while an env-derived value
-        (`int(os.environ.get(...))`) refuses exactly as before — the
-        evaluator never invents a value the runtime would not use.
-        Motivation (r10): every `text(_X_SQL)` site and the lock-key
-        constant _publish_pair_sitting interpolates were `dynamic` for want
-        of this — synthetic self-test failures on real, static SQL."""
+    def _module_census(tree):
+        """The module-wide binding census that decides both the module
+        constants (_module_consts) and the names a site may call as the one
+        ban definition (`ban_def_names`): one walk, one set of rules. Per
+        name, `assigns` counts the module-level single-target assignments
+        and `blocked` lists the reason of every other binding or use that
+        disqualifies the name; an import is listed as "import", so a caller
+        can allow exactly the one binding it expects. `opaque` names a
+        construct that may rebind ANY module name and so disqualifies every
+        name. `top` holds the values of the top-level single-target
+        assignments; `loads` and `safe_loads` are the load census a mutable
+        constant needs."""
         info: dict = {}
         loads: dict = {}
         safe_loads: set = set()
         top: dict = {}
 
         def _d(name):
-            return info.setdefault(name, {"assigns": 0, "blocked": False})
+            return info.setdefault(name, {"assigns": 0, "blocked": []})
 
-        def _block_leaves(t):
+        def _block(name, why):
+            _d(name)["blocked"].append(why)
+
+        def _block_leaves(t, why):
             for leaf in _ast.walk(t):
                 if isinstance(leaf, _ast.Name):
-                    _d(leaf.id)["blocked"] = True
+                    _block(leaf.id, why)
 
         # Constructs that can rebind a module name without a Name store (c3
         # D, c5 E, c6 E): the census either blocks the exact name (a constant
@@ -2669,14 +2700,14 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
             name holds, and the load census."""
             if isinstance(node, (_ast.Global, _ast.Nonlocal)):
                 for n in node.names:
-                    _d(n)["blocked"] = True
+                    _block(n, "global or nonlocal declaration")
             elif isinstance(node, (_ast.Import, _ast.ImportFrom)):
                 for a in node.names:
                     if a.name == "*":
                         opaque[0] = "import *"   # may rebind ANY module name (c3 D)
-                    _d(a.asname or a.name.split(".")[0])["blocked"] = True
+                    _block(a.asname or a.name.split(".")[0], "import")
             elif isinstance(node, _ast.NamedExpr):
-                _block_leaves(node.target)   # a walrus binds the ENCLOSING scope (a default, a comprehension)
+                _block_leaves(node.target, "walrus")   # a walrus binds the ENCLOSING scope (a default, a comprehension)
             elif isinstance(node, (_ast.Return, _ast.Yield, _ast.YieldFrom)) and _contains(node.value):
                 opaque[0] = "namespace escape"   # handed to a caller the census cannot follow (c6 E)
             elif hasattr(_ast, "Match") and isinstance(node, _ast.Match) and _contains(node.subject):
@@ -2688,15 +2719,22 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
                 # anything else (a variable key, an item of the namespace,
                 # a derived name) the module.
                 if _direct(node.value) and _const_str(node.slice):
-                    _d(node.slice.value)["blocked"] = True
+                    _block(node.slice.value, "namespace store by literal key")
                 else:
                     opaque[0] = "namespace store"
             elif isinstance(node, _ast.Attribute) and isinstance(node.ctx, (_ast.Store, _ast.Del)) \
                     and _through(node.value):
                 if _direct(node.value):
-                    _d(node.attr)["blocked"] = True   # sys.modules[__name__].Q = ... / m.Q = ... (c5 E)
+                    _block(node.attr, "namespace attribute store")   # sys.modules[__name__].Q = ... / m.Q = ... (c5 E)
                 else:
                     opaque[0] = "namespace store"
+            elif isinstance(node, _ast.Attribute) and isinstance(node.ctx, (_ast.Store, _ast.Del)) \
+                    and isinstance(node.value, _ast.Name) and node.value.id in imported:
+                # <x>.Q = ... through a name an import binds (a module, maybe
+                # this one): blocks Q, as setattr(<x>, "Q", ...) below does,
+                # and blocks the receiver like any store through a name.
+                _block(node.attr, "attribute store on an imported name")
+                _block(node.value.id, "store through the name")
             elif isinstance(node, _ast.Call) and isinstance(node.func, _ast.Attribute) \
                     and _through(node.func.value) and not _direct(node):
                 opaque[0] = "namespace method"   # globals().update(...) et al.
@@ -2708,7 +2746,7 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
                         or (isinstance(tgt, _ast.Name) and tgt.id in imported):
                     # setattr(sys.modules[__name__], ...) / setattr(<module>, ...)
                     if _const_str(attr):
-                        _d(attr.value)["blocked"] = True
+                        _block(attr.value, "setattr by a literal name")
                     else:
                         opaque[0] = "setattr"
             elif isinstance(node, _ast.Call) and not _direct(node) and (
@@ -2720,11 +2758,11 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
                 if node.func.attr in _READONLY_METHODS:
                     safe_loads.add(id(node.func.value))
                 else:
-                    _d(node.func.value.id)["blocked"] = True
+                    _block(node.func.value.id, "method call")
             elif isinstance(node, (_ast.Attribute, _ast.Subscript)) \
                     and isinstance(node.ctx, (_ast.Store, _ast.Del)) \
                     and isinstance(node.value, _ast.Name):
-                _d(node.value.id)["blocked"] = True
+                _block(node.value.id, "store through the name")
             if isinstance(node, _ast.Name) and isinstance(node.ctx, _ast.Load):
                 loads.setdefault(node.id, []).append(node)
                 if node.id in DYNAMIC or node.id == "__builtins__":
@@ -2740,38 +2778,38 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
             is the only way back to the module."""
             if isinstance(node, _SCOPES):
                 if not isinstance(node, _ast.Lambda):
-                    _d(node.name)["blocked"] = True
+                    _block(node.name, "def")
             elif isinstance(node, _ast.ClassDef):
-                _d(node.name)["blocked"] = True
+                _block(node.name, "class")
             elif hasattr(_ast, "Match") and isinstance(node, _ast.Match):
-                _block_leaves(node)
+                _block_leaves(node, "match")
                 for leaf in _ast.walk(node):   # capture patterns bind by NAME STRING (c3 D)
                     if isinstance(leaf, (_ast.MatchAs, _ast.MatchStar)) and leaf.name:
-                        _d(leaf.name)["blocked"] = True
+                        _block(leaf.name, "match capture")
                     elif isinstance(leaf, _ast.MatchMapping) and leaf.rest:
-                        _d(leaf.rest)["blocked"] = True
+                        _block(leaf.rest, "match capture")
             elif _TYPE_ALIAS is not None and isinstance(node, _TYPE_ALIAS):
                 if isinstance(node.name, _ast.Name):
-                    _d(node.name.id)["blocked"] = True
+                    _block(node.name.id, "type alias")
             elif isinstance(node, _ast.ExceptHandler) and node.name:
-                _d(node.name)["blocked"] = True
+                _block(node.name, "except alias")
             elif isinstance(node, _ast.Assign):
                 if len(node.targets) == 1 and isinstance(node.targets[0], _ast.Name):
                     _d(node.targets[0].id)["assigns"] += 1
                 else:
                     for tgt in node.targets:
-                        _block_leaves(tgt)
+                        _block_leaves(tgt, "assignment target")
             elif isinstance(node, (_ast.AugAssign, _ast.AnnAssign)):
-                _block_leaves(node.target)
+                _block_leaves(node.target, "augmented or annotated assignment")
             elif isinstance(node, (_ast.For, _ast.AsyncFor)):
-                _block_leaves(node.target)
+                _block_leaves(node.target, "for target")
             elif isinstance(node, _ast.withitem) and node.optional_vars:
-                _block_leaves(node.optional_vars)
+                _block_leaves(node.optional_vars, "with alias")
             elif isinstance(node, _ast.Delete):
                 for tgt in node.targets:
-                    _block_leaves(tgt)
+                    _block_leaves(tgt, "del")
             elif isinstance(node, _ast.comprehension):
-                _block_leaves(node.target)
+                _block_leaves(node.target, "comprehension target")
 
         # An explicit stack, not recursion: a long elif chain nests one If
         # per branch and a module this size has chains deeper than is safe.
@@ -2784,22 +2822,105 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
             inner = local or isinstance(node, _SCOPES) or isinstance(node, _ast.ClassDef)
             for child in _ast.iter_child_nodes(node):
                 stack.append((child, inner))
-        if opaque[0]:
+        return {"info": info, "opaque": opaque[0], "top": top,
+                "loads": loads, "safe_loads": safe_loads}
+
+    def _module_consts(census):
+        """Module-level names a site may read as constants: bound EXACTLY
+        ONCE in the whole module, by an unconditional top-level single-target
+        assignment, and never otherwise bound, declared global/nonlocal,
+        stored-through, deleted or handed to a non-whitelisted method
+        anywhere in the module; a mutable literal (dict/list/set) further
+        needs every load in the module to be a whitelisted read-only
+        receiver — the census _analyze_bindings takes of a function, taken
+        of the module (_module_census). A `match` statement blocks every
+        name it mentions (its binding forms are not modelled). Recorded
+        with a NEGATIVE lineno and the root scope/context: a module binding
+        exists before
+        any function body the janitor runs, whatever the textual order (a
+        constant defined below its reader is still the value it reads),
+        and before any other module constant that reads it (a module that
+        read one before binding it would never have loaded). Values stay
+        AST nodes and resolve through the same evaluator, so an f-string
+        over other module constants expands, while an env-derived value
+        (`int(os.environ.get(...))`) refuses exactly as before — the
+        evaluator never invents a value the runtime would not use.
+        Motivation (r10): every `text(_X_SQL)` site and the lock-key
+        constant _publish_pair_sitting interpolates were `dynamic` for want
+        of this — synthetic self-test failures on real, static SQL."""
+        if census["opaque"]:
             return {}
         consts = {}
-        for n, values in top.items():
-            d = info.get(n, {"assigns": 0, "blocked": False})
+        for n, values in census["top"].items():
+            d = census["info"].get(n, {"assigns": 0, "blocked": []})
             if len(values) != 1 or d["assigns"] != 1 or d["blocked"]:
                 continue
             value = values[0]
             if isinstance(value, (_ast.Dict, _ast.List, _ast.Set)) and any(
-                    id(x) not in safe_loads for x in loads.get(n, [])):
+                    id(x) not in census["safe_loads"] for x in census["loads"].get(n, [])):
                 continue   # escapes somewhere in the module — may be mutated
             consts[n] = ((), (), value, -1)
         return consts
 
-    mod_consts = {m: _module_consts(tree) for m, tree in trees.items()}
+    mod_census = {m: _module_census(tree) for m, tree in trees.items()}
+    mod_consts = {m: _module_consts(c) for m, c in mod_census.items()}
+
+    # The one ban definition (models.player_ban_active_sql, migration 417).
+    # A candidate is a name a top-level, non-relative
+    # `from models import player_ban_active_sql [as X]` binds. It is decided
+    # by the SAME census as a module constant (_module_census): admitted when
+    # that census is not opaque and lists for the name no assignment and no
+    # block but one "import" (its own). So everything that blocks a constant
+    # refuses it: another import of the name (any scope); at module level a
+    # def, class, except alias, match capture or any name in a `match`, type
+    # alias, a store of any kind (assignment, tuple or starred leaf, any
+    # name in a non-name target, augmented, annotated, for or comprehension
+    # target, with alias, del); in any scope a walrus, a global/nonlocal
+    # declaration, a non-whitelisted method call on the name, an attribute
+    # or item store through it; a literal-key item store into a namespace
+    # (globals(), locals(), vars(), a name bound to one, sys.modules[...],
+    # import_module(...), a __dict__/__globals__/frame globals); an
+    # attribute store naming it on such a namespace or on a name an import
+    # binds; a setattr naming it by a literal on either, or on any item or
+    # call. The opaque forms refuse every candidate of the module: `import
+    # *`; an item store into a namespace whose key is not a literal, or any
+    # store into something reached through one; a setattr of a non-literal
+    # name where a literal one would block; a method call on a namespace or
+    # on something reached through one; a namespace passed to a call,
+    # returned, yielded, matched on or stored into an object; a load of
+    # exec, eval, __import__ or __builtins__, or an imported name's exec,
+    # eval or __import__. Per function, the name is dropped where a constant
+    # is: when that function's census (_analyze_bindings) lists it in
+    # `bound`, or refuses expansion (a class or `match` in the subtree). Not
+    # looked at: a store into this module made from ANOTHER module or from
+    # code outside `sources` (an importer, a monkeypatch), and an attribute
+    # store or setattr on a module object reached any other way than the
+    # above (bound to a second name by assignment, passed as an argument,
+    # kept in a container). `ban_def_refused` records each refusal with the
+    # census's reasons.
+    ban_def_names: dict = {}     # module -> names a site may call as the definition
+    ban_def_refused: dict = {}   # (module, function or None, name) -> reasons
+    for m, tree in trees.items():
+        ban_def_names[m] = set()
+        census = mod_census[m]
+        for node in tree.body:
+            if isinstance(node, _ast.ImportFrom) and node.module == "models" \
+                    and not node.level:
+                for a in node.names:
+                    if a.name != "player_ban_active_sql":
+                        continue
+                    name = a.asname or a.name
+                    why = list(census["info"][name]["blocked"])
+                    why.remove("import")   # its own import: the one binding admitted
+                    why += ["assignment"] * census["info"][name]["assigns"]
+                    if census["opaque"]:
+                        why.insert(0, "opaque: " + census["opaque"])
+                    if why:
+                        ban_def_refused[(m, None, name)] = ", ".join(why)
+                    else:
+                        ban_def_names[m].add(name)
     _module_view = [None]   # the module whose constants a module-constant recursion resolves against (c5 E)
+    _ban_def_view = [frozenset()]   # the names the site's function may call as the one ban definition
 
     def _string_variants(node, env, consts, site_scope, site_cond, site_line,
                          depth=0):
@@ -2890,6 +3011,16 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
                     return None
                 outs = [o + p for o in outs for p in part]
             return outs
+        if isinstance(node, _ast.Call):
+            f = node.func
+            if isinstance(f, _ast.Name) and f.id in _ban_def_view[0] \
+                    and 1 <= len(node.args) <= 2 and not node.keywords \
+                    and all(isinstance(a, _ast.Constant) and isinstance(a.value, str)
+                            for a in node.args):
+                try:
+                    return [player_ban_active_sql(*[a.value for a in node.args])]
+                except ValueError:   # an argument the definition refuses
+                    return None
         return None
 
     def _const_loop_rows(node, consts, loop_ok, site_scope, site_cond):
@@ -2965,6 +3096,18 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
         found, dyn = [], []
         _module_view[0] = mod_consts[mod]
         consts, loop_ok, expansion_disabled, bound_here = _analyze_bindings(fn_node)
+        # The one ban definition is shadowed here exactly where a module
+        # constant is: a name this subtree binds, blocks or loops over, and
+        # every name when expansion is refused (a class or `match` in it).
+        view = set()
+        for n in ban_def_names[mod]:
+            if not expansion_disabled and n not in bound_here:
+                view.add(n)
+            elif any(isinstance(x, _ast.Name) and x.id == n for x in _ast.walk(fn_node)):
+                ban_def_refused[(mod, fn_node.name, n)] = (
+                    "class or match in the function" if expansion_disabled
+                    else "bound in the function")
+        _ban_def_view[0] = frozenset(view)
         if expansion_disabled:
             consts, loop_ok = {}, set()
         else:
@@ -3197,6 +3340,10 @@ def _janitor_sql_from_sources(sources: dict, roots) -> dict:
         "orm_locks": sorted(orm_locks.values(),
                             key=lambda s: (s["module"], s["line"])),
         "root_counts": root_counts,
+        "ban_def_refused": [
+            {"module": m, "func": f, "name": n, "why": w}
+            for (m, f, n), w in sorted(ban_def_refused.items(),
+                                       key=lambda kv: (kv[0][0], kv[0][1] or "", kv[0][2]))],
     }
 
 
@@ -3985,6 +4132,10 @@ async def lifespan(app: FastAPI):
         # Read-only (SELECT COUNT per table, each begin_nested-wrapped), so it
         # runs on both roles.
         await _run_service_policy_audit(force=True)
+        # The evidence report's display population, built once after start
+        # through the report's own path: both roles create it, a database in
+        # recovery skips it (admin_evidence.warm_display_population).
+        tasks.append(asyncio.create_task(_admin_evidence.warm_display_population()))
         yield
     finally:
         for background_task in tasks:
@@ -4760,7 +4911,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:55084 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:56490 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -4826,7 +4977,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:54885 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:56291 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -4896,7 +5047,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:54216 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:55622 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -5223,6 +5374,19 @@ async def queue_cleanup_loop():
             await _pc_trade_janitor_step()
         except Exception as e:
             print(f"[QUEUE-CLEANUP] player cards trading error: {e}")
+        # QDIG-1: file the held reports that say the same as the recorded
+        # game. The duty runs the pass in its own sessions and its own time
+        # box and raises nothing, so it never costs the tick the duties
+        # after it.
+        await _qdig_janitor_step()
+        # The evidence refusal census (migration 414): a plain call, never
+        # awaited. _evc_flush_kick starts the census's write as a task of its
+        # own when none is running, so this path does no census I/O and no
+        # census flush can hold up the steps after it.
+        try:
+            _evc_flush_kick()
+        except Exception as e:
+            _janitor_print(f"[EVIDENCE-CENSUS] kick error: {type(e).__name__}: {e}")
         # Player Cards (WP-D): re-derive, at the earned-pack odds in force,
         # the grants a failed savepoint lost, and void the unopened packs of
         # invalidated series (its own session, every PC_RECONCILE_EVERY_S).
@@ -5616,12 +5780,19 @@ async def queue_cleanup_loop():
                      ORDER BY random()
                      LIMIT 10
                      FOR UPDATE SKIP LOCKED"""))).mappings().all()
+                # Migration 416's change: a pruned member's pending invites for
+                # the lobby end with them (sender_left), an abandoned lobby's
+                # rest end with it (lobby_closed), and the invitees' revisions
+                # move as the transaction's last statement.
+                _inv_ended = []
                 for ol in open_lobbies:
-                    await db.execute(text("""
+                    _pruned = list((await db.execute(text("""
                         DELETE FROM ffa_queue
                          WHERE series_id = :lid AND status = 'lobby'
-                           AND last_polled < NOW() - INTERVAL '75 seconds'"""),
-                        {"lid": ol["id"]})
+                           AND last_polled < NOW() - INTERVAL '75 seconds'
+                        RETURNING player_id"""),
+                        {"lid": ol["id"]})).scalars().all())
+                    _inv_ended += await _invite_end_departed(db, "ffa", ol["id"], _pruned)
                     live = (await db.execute(text("""
                         SELECT player_id, joined_at FROM ffa_queue
                          WHERE series_id = :lid AND status = 'lobby'
@@ -5638,6 +5809,7 @@ async def queue_cleanup_loop():
                         # start, so its held wagers come back (migration 207).
                         if _killed is not None:
                             await _refund_lobby_bets(db, "ffa", ol["id"], "lobby_abandoned")
+                            _inv_ended += await _invite_end_lobby(db, "ffa", ol["id"], "lobby_closed")
                     elif ol["host_player_id"] not in {m["player_id"] for m in live}:
                         await db.execute(text(
                             "UPDATE ffa_lobbies SET host_player_id=:h WHERE id=:lid"
@@ -5700,6 +5872,7 @@ async def queue_cleanup_loop():
                 # FFA lives ONLY in ffa_queue_poll ('expired') — a janitor
                 # DELETE would race the poll into the client's auto-rejoin
                 # not_in_queue path and defeat the cap. See the ovt note.
+                await _invite_bump(db, _inv_ended)
                 await db.commit()
         except Exception as e:
             print(f"[QUEUE-CLEANUP] ffa sweep error: {e}")
@@ -5740,12 +5913,16 @@ async def queue_cleanup_loop():
                          ORDER BY random()
                          LIMIT 10
                          FOR UPDATE SKIP LOCKED"""))).mappings().all()
+                    # Migration 416's change: as the FFA arm above.
+                    _inv_ended = []
                     for ol in open_lobbies:
-                        await db.execute(text(f"""
+                        _pruned = list((await db.execute(text(f"""
                             DELETE FROM {_qt}
                              WHERE series_id = :lid AND status = 'lobby'
-                               AND last_polled < NOW() - INTERVAL '75 seconds'"""),
-                            {"lid": ol["id"]})
+                               AND last_polled < NOW() - INTERVAL '75 seconds'
+                            RETURNING player_id"""),
+                            {"lid": ol["id"]})).scalars().all())
+                        _inv_ended += await _invite_end_departed(db, _mode, ol["id"], _pruned)
                         live = (await db.execute(text(f"""
                             SELECT player_id FROM {_qt}
                              WHERE series_id = :lid AND status = 'lobby'
@@ -5763,12 +5940,15 @@ async def queue_cleanup_loop():
                             # wagers (migration 207). No-op for 'ovt'.
                             if _killed is not None:
                                 await _refund_lobby_bets(db, _mode, ol["id"], "lobby_abandoned")
+                                _inv_ended += await _invite_end_lobby(
+                                    db, _mode, ol["id"], "lobby_closed")
                         elif ol["host_player_id"] not in set(live):
                             await db.execute(text(
                                 f"UPDATE {_lt} SET host_player_id=:h WHERE id=:lid"
                             ), {"h": live[0], "lid": ol["id"]})
                             print(f"[{_tag}-LOBBY] host pruned — promoted earliest "
                                   f"member (lobby {ol['id']})")
+                    await _invite_bump(db, _inv_ended)
                     await db.commit()
             except Exception as e:
                 print(f"[QUEUE-CLEANUP] {_tag} lobby sweep error: {e}")
@@ -5948,13 +6128,43 @@ async def queue_cleanup_loop():
             if time.monotonic() >= _MAIL_RETENTION_STATE["next"]:
                 _MAIL_RETENTION_STATE["next"] = time.monotonic() + 3600
                 async with async_session() as db:
-                    _expired, _purged, _hits = await _mail_retention_sweep(db)
+                    _expired, _purged, _hits, _receipts = await _mail_retention_sweep(db)
                     await db.commit()
-                    if _expired or _purged or _hits:
+                    if _expired or _purged or _hits or _receipts:
                         print(f"[MAIL-RETENTION] expired {_expired} read envelope(s), "
-                              f"purged {_purged} message(s), pruned {_hits} censor-hit row(s)")
+                              f"purged {_purged} message(s), pruned {_hits} censor-hit row(s), "
+                              f"deleted {_receipts} send receipt(s)")
         except Exception as e:
             print(f"[MAIL-RETENTION] sweep error: {e}")
+        # ── Case-row scrub finish (mail spam case lock lane, route B) ────
+        # Own try/except (#228). Every pass: _mail_case_scrub_pass finishes
+        # the moderation_cases rows delete_player_data's last statement
+        # skipped, in short transactions of its own, and waits for no other
+        # transaction's row (SKIP LOCKED).
+        try:
+            _mail_case_scrub_log(await _mail_case_scrub_pass(async_session))
+        except Exception as e:
+            print(f"[MAIL-CASE-SCRUB] sweep error: {e}")
+        # ── Lobby invites (migration 416) ───────────────────────────────
+        # Own try/except (#228). Every pass: the sweep ends each pending
+        # invite it does not keep and bumps its invitee's revision, then
+        # retention deletes rows INVITE_KEEP_DAYS past their expiry. Two
+        # transactions, so a retention failure never undoes the sweep. The
+        # statements live in _invite_sweep and _invite_retention_sweep so the
+        # boot-time EXPLAIN self-test reaches them through these calls.
+        try:
+            async with async_session() as db:
+                _ended = await _invite_sweep(db)
+                await db.commit()
+            if _ended:
+                print(f"[INVITES] ended {_ended} invite(s)")
+            async with async_session() as db:
+                _gone = await _invite_retention_sweep(db)
+                await db.commit()
+            if _gone:
+                print(f"[INVITES] deleted {_gone} invite row(s) past retention")
+        except Exception as e:
+            print(f"[INVITES] sweep error: {e}")
         # ── FFA readmission (V3 P4.1 lapse, P3 journal windows) ─────────
         # Own try/except (#228). Both arms find candidates with a plain read
         # and act per lobby in one transaction each; a lobby with no hold and
@@ -6995,6 +7205,38 @@ async def version_gate(request: Request, call_next):
 
 
 @app.middleware("http")
+async def evidence_census_gate(request: Request, call_next):
+    """The evidence refusal census's ONE counting place (migration 414): a
+    POST on one of the four evidence intake paths whose FINAL answer is
+    400..599 is noted here, once, in the in-memory tally (_evc_settle, a
+    plain function): under the field the route left on request.state when it
+    left one, else the gate_* field of that status. An error raised through
+    it is noted as 500 (with the route's field when one was left) and raised
+    on unchanged. Every other request passes untouched. Nothing here awaits
+    anything but call_next, prints, or takes a connection; the tally is
+    written by a task the janitor starts (_evc_flush_kick), which neither a
+    request nor the janitor waits on.
+
+    Registered just before replica_write_gate, so every layer that can answer
+    such a POST on the primary is inside it: version_gate (426),
+    maintenance_gate (503), rate_limit_gate (413, 429), the route and the
+    framework's exception handlers. Outside it are replica_write_gate, whose
+    503 is decided only on a read replica, where the database refuses every
+    write and so no count could be made, and evidence_key_gate, which answers
+    only under /api/v1/internal/evidence-report/."""
+    kind = _EVC_PATH_KINDS.get(request.url.path) if request.method == "POST" else None
+    try:
+        response = await call_next(request)
+    except Exception:
+        if kind is not None:
+            _evc_settle(request, kind, 500)
+        raise
+    if kind is not None:
+        _evc_settle(request, kind, response.status_code)
+    return response
+
+
+@app.middleware("http")
 async def replica_write_gate(request: Request, call_next):
     """On a read replica, refuse anything that is not a read.
 
@@ -7701,11 +7943,99 @@ _REHEARSAL_FOUR_BUILD = 1
 # release train and read by nothing else (#306). Absent on any build
 # before it.
 _MUSIC_DELIST_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the server-fix-1114 batch (a repeated 1v1 report answers
+# "already recorded", seat evidence keeps a raw own_open, refused evidence
+# records are counted), reported on /health as `server_fix_1114_build`. It
+# names build identity only. The batch adds no route, and what it changes is
+# seen by no phase of the train, so without it the train could not tell a box
+# on the new build from a stale one (learnings 780, 794).
+# A code constant, equal on both boxes by construction, probed by the
+# release train and read by nothing else (#306). Absent on any build
+# before it.
+_SERVER_FIX_1114_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the lobby invites batch (migrations 415 and 416, the send
+# receipts and the invite tables, and the five invite routes), reported on
+# /health as `ask6_invites_build`, so a phase of the train can tell a box on
+# the new build from a stale one by one key (learnings 780, 794).
+# A code constant, equal on both boxes by construction, probed by the
+# release train and read by nothing else (#306). Absent on any build
+# before it.
+_ASK6_INVITES_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the batch in which a ban can carry an end time (player_bans.
+# expires_at, migration 417; models.player_ban_active_sql is the one
+# definition every ban reader uses), reported on /health as
+# `ban_expiry_build`. It names build identity only. What the batch changes
+# (which bans are active, the online lists, the admin answers) is seen by no
+# phase of the train, so without it the train could not tell a box on the
+# new build from a stale one (learnings 780, 794).
+# A code constant, equal on both boxes by construction, probed by the
+# release train and read by nothing else (#306). Absent on any build
+# before it.
+_BAN_EXPIRY_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the batch in which every ban has an end at most
+# models.BAN_MAX_HOURS after its start (the cap ruling of 16 Nov 2026;
+# migration 418 holds the bound in the table and is applied AFTER this
+# build), reported on /health as `ban_cap_build`. It names build identity
+# only; the train cannot see what the batch changes (the end every ban
+# writer stores), so without it a box on the new build could not be told
+# from a stale one (learnings 780, 794, 1186). A code constant, equal on
+# both boxes by construction, probed by the release train and read by
+# nothing else (#306). Absent on any build before it.
+_BAN_CAP_BUILD = 1
 # Its sibling, the /health `session_report` word, asks
 # the DATABASE whether it has every table and column the report route's
 # statements name, and the app whether that route is bound. Its statements are
 # DERIVED from the report's own constants, so it is defined after
 # get_set_report.
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the casual-streak lane (the /players/{steam_id} answer carries
+# current_casual_streak, the signed current value of the same full-history
+# walk that gives best_casual_streak), reported on /health as
+# `casual_streak_build`. It names build identity only. The lane adds no
+# route, and a stale box answers the stats read with the key left out and
+# no error, so without it the train could not tell a box on the new build
+# from a stale one (learnings 780, 794). A code constant, equal on both
+# boxes by construction, probed by the release train and read by nothing
+# else (#306). Absent on any build before it.
+_CASUAL_STREAK_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of QDIG-1 (held game reports in plain words: the classification,
+# the janitor's 'filed' status, the digest feed's added keys, the posted
+# route, migration 419's digest_posted_at and digest_reminded_at), reported
+# on /health as `qdig_build`. It names build identity only. A code constant,
+# equal on both boxes by construction, probed by the release train and read
+# by nothing else (#306). Absent on any build before it. Its sibling
+# `quarantine_needs_decision` is a measured value (_qdig_needs_decision_word).
+_QDIG_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the batch in which the evidence report's population cache has a
+# fixed byte allowance (admin_evidence POP_CACHE_MAX_MB) and the display
+# population is built once after start, reported on /health as
+# `aer_popgate_build`. It names build identity only; the batch adds no
+# route (learnings 780, 794). A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Absent on any build before it.
+_AER_POPGATE_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the mail spam case lock lane, reported on /health as
+# `mail_spam_case_lock_build`. 2 = its route B: a mail send keeps its order,
+# delete_player_data writes moderation_cases only in its last statement,
+# which skips a row another transaction holds (_DELETE_CASE_SCRUB_SQL), and
+# the janitor finishes a skipped row (_mail_case_scrub_pass); the retention
+# sweep waits for no row lock (mscl-r2, the comment above
+# _mail_retention_sweep); the open item MDPL (two deletions against each
+# other on mail rows that are not case rows) is not in it. Value 1 (a send's
+# lock on its spam case row) was never deployed. It names build
+# identity only. The lane adds no route and no key to any answer, so without
+# it the train could not tell a box on the new build from a stale one
+# (learnings 780, 794). A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Absent on any build before it.
+_MAIL_SPAM_CASE_LOCK_BUILD = 2
 
 
 def _title_ladders_health_word() -> int:
@@ -7779,6 +8109,16 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               region_pick_build=_REGION_PICK_BUILD,
                               rehearsal_four_build=_REHEARSAL_FOUR_BUILD,
                               music_delist_build=_MUSIC_DELIST_BUILD,
+                              server_fix_1114_build=_SERVER_FIX_1114_BUILD,
+                              ask6_invites_build=_ASK6_INVITES_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              qdig_build=_QDIG_BUILD,
+                              quarantine_needs_decision=_qdig_needs_decision_word(),
+                              ban_cap_build=_BAN_CAP_BUILD,
+                              aer_popgate_build=_AER_POPGATE_BUILD,
+                              admin_evidence_population=_admin_evidence.population_health_word(),
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
                               review_rules=_review_rules.health_word(),
@@ -7842,6 +8182,16 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               region_pick_build=_REGION_PICK_BUILD,
                               rehearsal_four_build=_REHEARSAL_FOUR_BUILD,
                               music_delist_build=_MUSIC_DELIST_BUILD,
+                              server_fix_1114_build=_SERVER_FIX_1114_BUILD,
+                              ask6_invites_build=_ASK6_INVITES_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              qdig_build=_QDIG_BUILD,
+                              quarantine_needs_decision=_qdig_needs_decision_word(),
+                              ban_cap_build=_BAN_CAP_BUILD,
+                              aer_popgate_build=_AER_POPGATE_BUILD,
+                              admin_evidence_population=_admin_evidence.population_health_word(),
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
                               review_rules=_review_rules.health_word(),
@@ -9162,6 +9512,462 @@ def _sev_refusal(r):
     return JSONResponse(status_code=r.status, content={"detail": r.field})
 
 
+# -- the evidence refusal census (migration 414, evidence_refusal_daily) --------
+#
+# Every FINAL answer of status 400..599 to a POST on one of the four evidence
+# intake paths is noted once against one counter: (UTC day, kind, status,
+# field, mod version). A note for a NEW key beyond the tally's bound is
+# dropped and counted as dropped instead; what reaches the table, and what can
+# be lost on the way, is in the docstrings of _evc_flush_kick (the janitor's
+# side) and _evc_flush_janitor_step (the write). ONE place
+# counts: evidence_census_gate, after call_next, with the final status. A route that refuses does not count; it leaves the refused
+# field (one validated word) on request.state (_evc_leave), and the gate
+# counts under that field, else under the fixed gate_* field of the status.
+# Counts only: no player, steam id, room or game key, address or body part is
+# kept. Every column is bounded by the server: kind from _EVC_KINDS, status
+# 400..599, field from the server's own vocabulary (else `unlisted`), version
+# from a closed release range (else `other`). A 401 is counted under
+# seat_session / `other` whatever it sent.
+#
+# Between "decided" and "delivered" the census does no database work, takes no
+# connection, awaits nothing and prints nothing: the gate adds one to a number
+# in a bounded in-memory tally (_evc_note, at most EVC_TALLY_MAX_KEYS keys).
+# queue_cleanup_loop (primary only) calls _evc_flush_kick about once a minute,
+# a plain function: when no flush is running it starts _evc_flush_janitor_step
+# as a task of its own, and that task writes the tally's deltas in one
+# transaction. Neither the request path nor the janitor's waits on it.
+#
+# A fifth evidence kind: one line in _EVC_KINDS (its word, its module, its
+# route's path, and the modules it parses with, whose literals are fields).
+_EVC_KINDS = {"seat": (_sev, "/api/v1/matches/seat-evidence", (_sev.rm,)),
+              "card": (_cev, "/api/v1/matches/card-evidence", (_cev.cm, _sev)),
+              "combat": (_cbev, "/api/v1/matches/combat-evidence", (_cbev.cm, _sev)),
+              "clock": (_ice, "/api/v1/matches/identity-clock-evidence",
+                        (_ice.icm, _ice.rm, _sev))}
+_EVC_PATH_KINDS = {path: kind for kind, (_m, path, _x) in _EVC_KINDS.items()}
+_EVC_STATUS_MIN, _EVC_STATUS_MAX = 400, 599
+# The closed field set of an answer decided outside the route's own census.
+_EVC_GATE_FIELDS = {413: "gate_size", 426: "gate_version", 429: "gate_rate"}
+_EVC_GATE_OTHER = "gate_other"
+# The tally's bound: a note for a NEW key beyond it is dropped (and counted in
+# _EVC_DROPPED); an existing key still counts.
+EVC_TALLY_MAX_KEYS = 512
+_EVC_FIELD_RE = _re.compile(r"[a-z][a-z0-9_.]{0,47}")
+_EVC_VERSION_RE = _re.compile(r"(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)")
+# The flush's ONE statement for the whole batch: one row per key from typed
+# arrays (the batch's keys are distinct, so ON CONFLICT never meets one row
+# twice), each key's delta added to its row; last_at never moves back.
+_EVC_FLUSH_SQL = """
+    INSERT INTO evidence_refusal_daily (day, kind, status, field, mod_version, n, last_at)
+    SELECT u.day, u.kind, u.status, u.field, u.mod_version, u.n, u.last_at
+      FROM unnest(CAST(:day AS date[]), CAST(:k AS text[]), CAST(:s AS smallint[]),
+                  CAST(:f AS text[]), CAST(:v AS text[]), CAST(:d AS bigint[]),
+                  CAST(:t AS timestamptz[]))
+           AS u(day, kind, status, field, mod_version, n, last_at)
+    ON CONFLICT (day, kind, status, field, mod_version) DO UPDATE
+       SET n = evidence_refusal_daily.n + EXCLUDED.n,
+           last_at = GREATEST(evidence_refusal_daily.last_at, EXCLUDED.last_at)
+"""
+# The house schema probe (one catalog statement, run in a savepoint).
+_EVC_TABLE_PROBE_SQL = "SELECT to_regclass('evidence_refusal_daily') IS NOT NULL AS present"
+
+
+def _evc_source_strings(mod) -> set:
+    import ast as _ast
+    try:
+        with open(mod.__file__, encoding="utf-8") as f:
+            tree = _ast.parse(f.read())
+    except Exception as ex:   # the census then files this module's fields as `unlisted`
+        print(f"[EVIDENCE-CENSUS] vocabulary of {mod} unread: {ex}")
+        return set()
+    return {n.value for n in _ast.walk(tree)
+            if isinstance(n, _ast.Constant) and isinstance(n.value, str)}
+
+
+def _evc_vocabulary() -> frozenset:
+    """The field names the server itself can put in a refusal: every string
+    literal of the evidence modules (and the modules each kind names in
+    _EVC_KINDS as the ones it parses with), the composed rule names, and the
+    routes' fixed answers. A closed set fixed at import: nothing a client
+    sends can extend it."""
+    mods = []
+    for m, _path, parsers in _EVC_KINDS.values():
+        mods.append(m)
+        mods.extend(parsers)
+    words = set()
+    for m in {id(m): m for m in mods}.values():
+        words |= _evc_source_strings(m)
+    words |= {"hit_sent.reset_%s_%s" % (s, w) for s in _sev.RESET_NAMES for w in ("since", "last")}
+    words |= {"ldir." + p for p in _ice.IC_LDIR_PARTS}
+    words |= {"seat_session", "not_ready", "signature", "internal", "rate_limited",
+              "seat_evidence_off", "card_evidence_off", "combat_evidence_off",
+              "identity_clock_evidence_off", _EVC_GATE_OTHER}
+    words |= set(_EVC_GATE_FIELDS.values())
+    return frozenset(w for w in words if _EVC_FIELD_RE.fullmatch(w))
+
+
+_EVC_FIELDS = _evc_vocabulary()
+
+
+def _evc_version(request) -> str:
+    """The X-Mod-Version header when it is a plain release version inside the
+    server's accepted range (MIN_MOD_VERSION_EFFECTIVE .. LATEST_MOD_VERSION),
+    else `other`."""
+    v = (request.headers.get("X-Mod-Version") or "") if request is not None else ""
+    if not _EVC_VERSION_RE.fullmatch(v):
+        return "other"
+    parsed = tuple(int(x) for x in v.split("."))
+    lo = _parse_pure_dotted_version(MIN_MOD_VERSION_EFFECTIVE)
+    hi = _parse_pure_dotted_version(LATEST_MOD_VERSION)
+    if lo is None or hi is None or not (lo <= parsed <= hi):
+        return "other"
+    return v
+
+
+def _evc_field(field) -> str:
+    return field if isinstance(field, str) and field in _EVC_FIELDS else "unlisted"
+
+
+def _evc_key(status, field, request) -> tuple[str, str]:
+    """(field, version) as counted. A 401 carries no verified session, so
+    nothing it sent may vary its row: fixed field, version `other`."""
+    if status == 401:
+        return "seat_session", "other"
+    return _evc_field(field), _evc_version(request)
+
+
+# The flush transaction's settings. What bounds what (lesson 1072): a lock
+# wait is bounded by lock_timeout, and a statement (its lock waits included)
+# by statement_timeout; the COMMIT is bounded by neither, because the server
+# stops the statement timer before it commits, so a deferred trigger's or a
+# synchronous standby's wait at COMMIT is unbounded there.
+# evidence_refusal_daily has no deferred trigger, and synchronous_commit =
+# local makes this COMMIT wait for the primary's own WAL flush only, never for
+# a standby's confirmation, whatever synchronous_standby_names says (it is
+# empty on the primary today): a count is not worth that wait. None of this
+# is on a request's path or the janitor's: the flush runs as a task of its
+# own, which nothing awaits (_evc_flush_kick). The three settings
+# are one statement (set_config with is_local true, the same as SET LOCAL):
+# one round trip.
+_EVC_SETTINGS_SQL = ("SELECT set_config('lock_timeout', '2s', true), "
+                     "set_config('statement_timeout', '10s', true), "
+                     "set_config('synchronous_commit', 'local', true)")
+# The tally: (UTC day of the note, kind, status, field, version) -> [count,
+# time of the last note]. Module state of this process; what that costs, and
+# why it is accepted, is in _evc_flush_janitor_step's docstring ("Known and
+# accepted") and in _evc_flush_kick's (a flush that never ends).
+_EVC_TALLY: dict = {}
+_EVC_DROPPED = [0]
+# The table found once is cached for the process (414 is additive).
+_EVC_TABLE_FOUND = False
+
+
+def _evc_answer_field(answer) -> str:
+    """The field an evidence route's refusal answer names (_sev_refusal's
+    shapes and the routes' fixed answers)."""
+    try:
+        body = _json.loads(answer.body)
+    except Exception:
+        return "unlisted"
+    if not isinstance(body, dict):
+        return "unlisted"
+    if body.get("error") == "rate_limited":
+        return body.get("field")
+    return body.get("detail") or body.get("status") or body.get("error")
+
+
+def _evc_leave(request, answer=None, field=None):
+    """What a refusing evidence route does for the census, and all it does:
+    leave the refused field (one validated word: `field`, else the one its
+    answer names) on request.state for evidence_census_gate, and return the
+    answer unchanged. A plain function; it cannot change the answer."""
+    try:
+        request.state.evc_field = _evc_field(field if field is not None
+                                             else _evc_answer_field(answer))
+    except Exception:
+        pass
+    return answer
+
+
+def _evc_note(kind, status, field, version) -> None:
+    """Add one to the tally's key for this answer. A plain function: no I/O,
+    no await, nothing it meets can reach the request. A NEW key beyond
+    EVC_TALLY_MAX_KEYS is dropped and counted in _EVC_DROPPED."""
+    try:
+        now = datetime.now(timezone.utc)
+        key = (now.date(), kind, status, field, version)
+        cell = _EVC_TALLY.get(key)
+        if cell is None:
+            if len(_EVC_TALLY) >= EVC_TALLY_MAX_KEYS:
+                _EVC_DROPPED[0] += 1
+                return
+            _EVC_TALLY[key] = [1, now]
+        else:
+            cell[0] += 1
+            cell[1] = now
+    except Exception:
+        pass
+
+
+def _evc_settle(request, kind, status) -> None:
+    """The gate's count of one final answer: inside 400..599, under the field
+    the route left (request.state.evc_field), else the gate_* field of the
+    status. A plain function, guarded whole."""
+    try:
+        if kind not in _EVC_KINDS or not (_EVC_STATUS_MIN <= status <= _EVC_STATUS_MAX):
+            return
+        left = getattr(request.state, "evc_field", None)
+        field = left if left is not None else _EVC_GATE_FIELDS.get(status, _EVC_GATE_OTHER)
+        field, version = _evc_key(status, field, request)
+        _evc_note(kind, status, field, version)
+    except Exception:
+        pass
+
+
+def _evc_reason(ex) -> str:
+    """A failure as printed: its type and, when the database gave one, its
+    SQLSTATE (55P03 lock_timeout, 57014 statement_timeout, ...)."""
+    seen, e = set(), ex
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        state = getattr(e, "sqlstate", None) or getattr(e, "pgcode", None)
+        if isinstance(state, str) and state:
+            return f"{type(ex).__name__} {state}"
+        e = getattr(e, "orig", None) or e.__cause__
+    return type(ex).__name__
+
+
+def _evc_take() -> tuple:
+    """The tally's content and the cap's dropped number, taken and reset with
+    no await in between."""
+    batch = dict(_EVC_TALLY)
+    _EVC_TALLY.clear()
+    dropped = _EVC_DROPPED[0]
+    _EVC_DROPPED[0] = 0
+    return batch, dropped
+
+
+def _evc_size(batch) -> tuple:
+    """(keys, increments) of a batch, for a failure's line; never raises."""
+    try:
+        return len(batch), sum(cell[0] for cell in batch.values())
+    except Exception:
+        return -1, -1
+
+
+def _evc_merge_back(batch) -> int:
+    """Add a batch whose write did not reach its commit back into the tally,
+    within the cap; returns the increments that did not fit (counted as
+    dropped)."""
+    lost = 0
+    for key, (n, last) in batch.items():
+        cell = _EVC_TALLY.get(key)
+        if cell is None:
+            if len(_EVC_TALLY) >= EVC_TALLY_MAX_KEYS:
+                lost += n
+                continue
+            _EVC_TALLY[key] = [n, last]
+        else:
+            cell[0] += n
+            if last > cell[1]:
+                cell[1] = last
+    _EVC_DROPPED[0] += lost
+    return lost
+
+
+async def _evc_table(db) -> str:
+    """'found' (cached once found), 'missing', or 'unknown' (the probe did
+    not complete). The probe runs in a savepoint (#235). Only 'found' is
+    remembered: while the table is missing every flush probes again, so a
+    table created after boot is written from the next flush, no restart
+    needed. If a found table later goes away, each flush (at most one per
+    janitor pass, about a minute) fails at the flush statement before its
+    commit, merges the batch back within the bound and prints one 'flush
+    failed before its commit ... 42P01' line."""
+    global _EVC_TABLE_FOUND
+    if _EVC_TABLE_FOUND:
+        return "found"
+    try:
+        async with db.begin_nested():
+            present = (await db.execute(text(_EVC_TABLE_PROBE_SQL))).scalar()
+    except Exception as e:
+        _janitor_print(f"[EVIDENCE-CENSUS] table probe did not complete: {_evc_reason(e)}")
+        return "unknown"
+    if present is True:
+        _EVC_TABLE_FOUND = True
+        return "found"
+    return "missing"
+
+
+async def _evc_flush_janitor_step() -> None:
+    """The census's write: the tally's deltas to evidence_refusal_daily, on a
+    session of its own, in one transaction. It runs only as the task that
+    _evc_flush_kick starts, at most one at a time: nothing awaits it, nothing
+    in this module cancels it, and no second one starts while it runs. (The
+    name is the one migration 414's header gives the writer; it is no longer
+    an awaited step of the loop.)
+
+    - An empty tally (and no dropped number) executes nothing.
+    - The table absent (new code, old schema): the flush skips by the schema
+      probe and keeps the tally.
+    - The transaction first sets lock_timeout, statement_timeout and
+      synchronous_commit = local; then the probe; then the tally is taken and
+      emptied with no await in between, and ONE statement applies every
+      key's delta (n = n + d; last_at never moves back).
+    - What bounds what inside the task (lesson 1072; see the comment at
+      _EVC_SETTINGS_SQL): the write is ONE statement, so after the take the
+      task's database time is one lock wait (lock_timeout), that statement
+      (statement_timeout, its lock wait included) and the COMMIT (bounded by
+      neither). Before the take: taking a connection is not bounded by the
+      pool's timeout alone, which bounds only the wait for a free slot; a
+      checkout also waits for the pre-ping's reply, a recycled connection's
+      replacement and a new connection's opening. The settings statement
+      runs before its own values apply, and reads no table and takes no
+      lock; the probe (until the table is found) is bounded by
+      statement_timeout. The session's close is bounded by nothing here.
+      These are waits of this task only: the janitor's path and the request
+      path never wait on it (_evc_flush_kick says what a flush that never
+      ends costs). A failure of the settings statement (raised out of the
+      task; the next kick collects and prints it) or of the probe (printed;
+      the flush returns) comes before the take, so the tally stays whole.
+    - A failure BEFORE the commit is attempted: the batch is merged back by
+      addition (within the cap). A failure OF the commit call (its outcome
+      unknown): the batch is dropped, never merged back, and one line says
+      how many increments were dropped, so the table never over-counts.
+    - It prints only through _janitor_print; the number the cap dropped is in
+      its line and is reset.
+
+    Known and accepted: a count reaches the table with the first flush that
+    starts after its note and succeeds, about a minute after its answer
+    while flushes end within a pass (a flush that fails before its commit
+    carries it to a later flush, merged back within the bound; a flush whose
+    commit call fails drops it); counts not yet flushed are lost when the
+    process ends (normally up to about a minute of them, at a deploy; while
+    a flush is stalled, every count since it took its batch, see
+    _evc_flush_kick).
+    The api runs one worker (Dockerfile); with more, each would flush its own
+    deltas correctly, because each delta is added, never assigned. The loop
+    runs on the primary only, so on the standby, whose evidence POSTs never
+    pass replica_write_gate, nothing is noted and nothing is written."""
+    if not _EVC_TALLY and not _EVC_DROPPED[0]:
+        return
+    from database import async_session
+    async with async_session() as db:
+        await db.execute(text(_EVC_SETTINGS_SQL))
+        if await _evc_table(db) != "found":
+            return
+        batch, dropped, committing = {}, 0, False
+        try:
+            batch, dropped = _evc_take()
+            keys = list(batch)
+            increments = sum(batch[k][0] for k in keys)
+            if keys:
+                await db.execute(text(_EVC_FLUSH_SQL), {
+                    "day": [k[0] for k in keys], "k": [k[1] for k in keys],
+                    "s": [k[2] for k in keys], "f": [k[3] for k in keys],
+                    "v": [k[4] for k in keys], "d": [batch[k][0] for k in keys],
+                    "t": [batch[k][1] for k in keys]})
+                committing = True
+                await db.commit()
+        except BaseException as e:
+            n_keys, n_inc = _evc_size(batch)
+            if committing:
+                _janitor_print(f"[EVIDENCE-CENSUS] flush commit failed: {n_inc} increment(s) "
+                               f"in {n_keys} key(s) dropped, not merged back; {dropped} dropped "
+                               f"by the cap: {_evc_reason(e)}")
+            else:
+                lost = _evc_merge_back(batch)
+                _janitor_print(f"[EVIDENCE-CENSUS] flush failed before its commit: {n_inc} "
+                               f"increment(s) merged back ({lost} beyond the cap, counted as "
+                               f"dropped); {dropped} dropped by the cap: {_evc_reason(e)}")
+            if not isinstance(e, Exception):
+                raise
+            return
+    _janitor_print(f"[EVIDENCE-CENSUS] flushed {increments} increment(s) in {len(keys)} key(s); "
+                   f"{dropped} dropped by the cap")
+
+
+# The census flush's one slot: the task writing now (None when none is), the
+# monotonic reading when it started, and how many kicks have found it still
+# running.
+_EVC_FLIGHT = {"task": None, "since": 0.0, "passes": 0}
+# One in-flight line per this many kicks that find a flush still running
+# (about every five minutes of a stall).
+EVC_FLIGHT_LINE_EVERY = 5
+
+
+def _evc_collect(task) -> None:
+    """A finished flush's outcome, retrieved (so it is never left
+    unretrieved) and printed when it is not a plain return: a cancellation,
+    or an exception by its type and SQLSTATE."""
+    if task.cancelled():
+        _janitor_print("[EVIDENCE-CENSUS] the last flush was cancelled")
+        return
+    e = task.exception()
+    if e is not None:
+        _janitor_print(f"[EVIDENCE-CENSUS] the last flush raised: {_evc_reason(e)}")
+
+
+def _evc_flush_kick() -> None:
+    """The census's step in queue_cleanup_loop (primary only, about once a
+    minute): a plain function, no await and no I/O. It keeps one slot,
+    _EVC_FLIGHT.
+
+    - A flush still running: nothing is started (single flight); every
+      EVC_FLIGHT_LINE_EVERY-th kick that finds it running prints one line:
+      the monotonic reading it has been in flight since, for how long, and
+      the tally's keys and dropped number now.
+    - A flush that has ended: the slot is freed and its outcome collected
+      (_evc_collect: an exception retrieved and printed, a cancellation
+      printed).
+    - No flush running and something to write: one task is created for
+      _evc_flush_janitor_step and kept in the slot.
+
+    What bounds what:
+    - The janitor's path holds no census I/O: no checkout, no settings
+      statement, no probe, no commit, no session close. What the loop spends
+      here is a few reads of the slot and the tally, at most one printed
+      line and at most one create_task.
+    - The census holds at most one connection at any time. One task owns one
+      session from its open to its close; nothing in this module cancels the
+      task, so it ends only after its session's close has returned, and the
+      slot is freed only when the task has ended; no second task starts
+      while one runs. The count of flushes and the connection end together
+      (lesson 1192, rule 1).
+    - A flush that never ends stops the census only: notes go on into the
+      tally, which fills to EVC_TALLY_MAX_KEYS keys; a note for a new key
+      beyond it is counted in _EVC_DROPPED; the in-flight line keeps saying
+      so until the process ends. Every other step of the loop still runs
+      every pass; what the held flush keeps from them is the one pooled
+      connection it holds.
+
+    At shutdown nothing here waits on the task: lifespan cancels and gathers
+    its own tasks, the loop's among them, and this one is not among them.
+    The event loop's own end (asyncio.run) cancels a task still pending, as
+    it does every other, wherever it stands. What is lost then is what is
+    already accepted: the counts not yet flushed (normally up to about a
+    minute of them; while a flush is stalled, every count since it took its
+    batch)."""
+    task = _EVC_FLIGHT["task"]
+    if task is not None:
+        if not task.done():
+            _EVC_FLIGHT["passes"] += 1
+            if _EVC_FLIGHT["passes"] % EVC_FLIGHT_LINE_EVERY == 0:
+                since = _EVC_FLIGHT["since"]
+                _janitor_print(f"[EVIDENCE-CENSUS] a flush is in flight since monotonic {since:.1f} "
+                               f"({time.monotonic() - since:.0f} s, {_EVC_FLIGHT['passes']} pass(es) "
+                               f"found it running); the tally holds {len(_EVC_TALLY)} key(s), "
+                               f"{_EVC_DROPPED[0]} dropped by the cap")
+            return
+        _EVC_FLIGHT["task"] = None
+        _evc_collect(task)
+    if not _EVC_TALLY and not _EVC_DROPPED[0]:
+        return
+    _EVC_FLIGHT["task"] = asyncio.create_task(_evc_flush_janitor_step())
+    _EVC_FLIGHT["since"] = time.monotonic()
+    _EVC_FLIGHT["passes"] = 0
+
+
 async def _sev_claimed_seat(request) -> tuple[str, object]:
     """The body, read once, and the seat it names (empty when it names none):
     the session check needs the claimed seat before anything else happens."""
@@ -9179,30 +9985,40 @@ async def submit_seat_evidence(request: Request, db: AsyncSession = Depends(get_
 
     The FIRST decision is the session: 401 unless the request carries a
     verified session for the seat the body names (_strict_steam_session_ok),
-    before any other route work; that check only reads. After it, this route
-    writes the seat_evidence table and nothing else: it never creates a player
-    row, never touches a match, a series, a rating, gold or flagged_matches.
-    Evaluation runs later, in review_worker_loop."""
+    before any other route work; that check only reads. A stored record is
+    written to the seat_evidence table; an answer that does not store it
+    (any refusal, the 401 included) raises one counter in
+    evidence_refusal_daily through evidence_census_gate, which holds no record
+    content. Nothing else is written: it never creates a player row, never
+    touches a match, a series, a rating, gold or flagged_matches. Evaluation
+    runs later, in review_worker_loop."""
     seat, body = await _sev_claimed_seat(request)
     if not seat or not await _strict_steam_session_ok(request, seat, db):
-        return JSONResponse(status_code=401, content={"detail": "seat_session"})
+        return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
     try:
         if await _sev.setting(db, "seat_evidence_accept", "0") != "1":
-            return JSONResponse(status_code=503, content={"error": "seat_evidence_off"})
+            return _evc_leave(request, JSONResponse(status_code=503, content={"error": "seat_evidence_off"}))
         env = _sev.parse_envelope(body)
         if not _sev.verify_sig(MATCH_HMAC_SECRET, env):
-            return JSONResponse(status_code=403, content={"detail": "signature"})
+            return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "signature"}))
         rec = _sev.parse_record(env)
         rows = (await db.execute(
             select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"], env["other"]]))
         )).all()
         by_steam = {r.steam_id: r.id for r in rows}
         if env["seat"] not in by_steam or env["other"] not in by_steam:
-            return JSONResponse(status_code=409, content={"status": "not_ready"})
+            return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
         return await _sev.store_record(db, env, rec, by_steam[env["seat"]], by_steam[env["other"]],
                                        _sev_header_version(request))
     except _sev.EvidenceRefused as r:
-        return _sev_refusal(r)
+        return _evc_leave(request, _sev_refusal(r))
+    except HTTPException:
+        # its own status, noted by evidence_census_gate under that status's gate field
+        raise
+    except Exception:
+        # an unexpected error: the field `internal` left for the gate's 500
+        _evc_leave(request, field="internal")
+        raise
 
 
 @app.post("/api/v1/client/compat-outcome", tags=["Matches"])
@@ -9263,29 +10079,39 @@ async def submit_card_evidence(request: Request, db: AsyncSession = Depends(get_
     the request carries a verified session for the seat the body names; then
     the accept switch (503 card_evidence_off), the envelope (400/413/422), the
     signature over the card string (403), the record (422), both accounts
-    (409 not_ready). After that it writes the card_evidence table and nothing
-    else: never a player row, a match, a series, a rating, gold, match_cards
-    or flagged_matches. Evaluation runs later, in review_worker_loop."""
+    (409 not_ready). After that it writes the card_evidence table. Every
+    answer that does not store the record (each refusal above, 409 conflict,
+    429, and a 500) raises one counter in evidence_refusal_daily through
+    evidence_census_gate, which holds no record content. Nothing else: never a
+    player row, a match, a series, a rating, gold, match_cards or
+    flagged_matches. Evaluation runs later, in review_worker_loop."""
     seat, body = await _sev_claimed_seat(request)
     if not seat or not await _strict_steam_session_ok(request, seat, db):
-        return JSONResponse(status_code=401, content={"detail": "seat_session"})
+        return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
     try:
         if await _cev.setting(db, "card_evidence_accept", "0") != "1":
-            return JSONResponse(status_code=503, content={"error": "card_evidence_off"})
+            return _evc_leave(request, JSONResponse(status_code=503, content={"error": "card_evidence_off"}))
         env = _cev.parse_envelope(body)
         if not _cev.verify_sig(MATCH_HMAC_SECRET, env):
-            return JSONResponse(status_code=403, content={"detail": "signature"})
+            return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "signature"}))
         rec = _cev.parse_record(env)
         rows = (await db.execute(
             select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"], env["other"]]))
         )).all()
         by_steam = {r.steam_id: r.id for r in rows}
         if env["seat"] not in by_steam or env["other"] not in by_steam:
-            return JSONResponse(status_code=409, content={"status": "not_ready"})
+            return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
         return await _cev.store_record(db, env, rec, by_steam[env["seat"]], by_steam[env["other"]],
                                        _sev_header_version(request))
     except _sev.EvidenceRefused as r:
-        return _sev_refusal(r)
+        return _evc_leave(request, _sev_refusal(r))
+    except HTTPException:
+        # its own status, noted by evidence_census_gate under that status's gate field
+        raise
+    except Exception:
+        # an unexpected error: the field `internal` left for the gate's 500
+        _evc_leave(request, field="internal")
+        raise
 
 
 @app.get("/api/v1/admin/card-evidence", tags=["Admin"])
@@ -9346,30 +10172,40 @@ async def submit_combat_evidence(request: Request, db: AsyncSession = Depends(ge
     The session rule and signing are the seat evidence route's: the FIRST
     decision is the session (401 unless the request carries a verified
     session for the seat the body names), before any other route work.
-    After it, this route writes the combat_evidence table and nothing else,
-    storing the record before anything is derived: it never
-    creates a player row, never touches a match, a series, a rating, gold
-    or flagged_matches. Every derivation runs later, in review_worker_loop."""
+    After it, this route writes the combat_evidence table, storing the record
+    before anything is derived; an answer that does not store the record (any
+    refusal, the 401 included) raises one counter in evidence_refusal_daily
+    through evidence_census_gate, which holds no record content. Nothing else: it
+    never creates a player row, never touches a match, a series, a rating,
+    gold or flagged_matches. Every derivation runs later, in
+    review_worker_loop."""
     seat, body = await _sev_claimed_seat(request)
     if not seat or not await _strict_steam_session_ok(request, seat, db):
-        return JSONResponse(status_code=401, content={"detail": "seat_session"})
+        return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
     try:
         if await _cbev.setting(db, "combat_evidence_accept", "0") != "1":
-            return JSONResponse(status_code=503, content={"error": "combat_evidence_off"})
+            return _evc_leave(request, JSONResponse(status_code=503, content={"error": "combat_evidence_off"}))
         env = _cbev.parse_envelope(body)
         if not _cbev.verify_sig(MATCH_HMAC_SECRET, env):
-            return JSONResponse(status_code=403, content={"detail": "signature"})
+            return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "signature"}))
         rec = _cbev.parse_record(env)
         rows = (await db.execute(
             select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"], env["other"]]))
         )).all()
         by_steam = {r.steam_id: r.id for r in rows}
         if env["seat"] not in by_steam or env["other"] not in by_steam:
-            return JSONResponse(status_code=409, content={"status": "not_ready"})
+            return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
         return await _cbev.store_record(db, env, rec, by_steam[env["seat"]], by_steam[env["other"]],
                                        _sev_header_version(request))
     except _cbev.EvidenceRefused as r:
-        return _sev_refusal(r)
+        return _evc_leave(request, _sev_refusal(r))
+    except HTTPException:
+        # its own status, noted by evidence_census_gate under that status's gate field
+        raise
+    except Exception:
+        # an unexpected error: the field `internal` left for the gate's 500
+        _evc_leave(request, field="internal")
+        raise
 
 
 @app.get("/api/v1/admin/combat-evidence", tags=["Admin"])
@@ -9434,17 +10270,20 @@ async def submit_identity_clock_evidence(request: Request, db: AsyncSession = De
     the rate limiter keys on is classified in memory against the offline
     range list already loaded, and only the class word and the list's
     revision id are kept. The address itself is not written, logged or sent
-    anywhere. This route writes the identity_clock_evidence table and nothing
-    else; evaluation runs later in review_worker_loop."""
+    anywhere. This route writes the identity_clock_evidence table for a stored
+    record; an answer that does not store it (any refusal, the 401 included)
+    raises one counter in evidence_refusal_daily through evidence_census_gate,
+    which holds no record content and no address. Nothing else is written;
+    evaluation runs later in review_worker_loop."""
     seat, body = await _sev_claimed_seat(request)
     if not seat or not await _strict_steam_session_ok(request, seat, db):
-        return JSONResponse(status_code=401, content={"detail": "seat_session"})
+        return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
     try:
         if await _ice.ice_setting(db, "identity_clock_evidence_accept", "0") != "1":
-            return JSONResponse(status_code=503, content={"error": "identity_clock_evidence_off"})
+            return _evc_leave(request, JSONResponse(status_code=503, content={"error": "identity_clock_evidence_off"}))
         env = _ice.ice_parse_envelope(body)
         if not _ice.ice_verify_sig(MATCH_HMAC_SECRET, env):
-            return JSONResponse(status_code=403, content={"detail": "signature"})
+            return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "signature"}))
         rec = _ice.ice_parse_record(env)
         clock = _ice.ice_parse_clock(request.headers.get(_ice.CLOCK_HEADER), rec)
         conn_class, conn_word = _conn_ranges.classify_address(_rl_client_address(request))
@@ -9453,12 +10292,19 @@ async def submit_identity_clock_evidence(request: Request, db: AsyncSession = De
         )).all()
         by_steam = {r.steam_id: r.id for r in rows}
         if env["seat"] not in by_steam or env["other"] not in by_steam:
-            return JSONResponse(status_code=409, content={"status": "not_ready"})
+            return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
         return await _ice.ice_store_record(db, env, rec, by_steam[env["seat"]],
                                            by_steam[env["other"]], _sev_header_version(request),
                                            clock, conn_class, conn_word)
     except _sev.EvidenceRefused as r:
-        return _sev_refusal(r)
+        return _evc_leave(request, _sev_refusal(r))
+    except HTTPException:
+        # its own status, noted by evidence_census_gate under that status's gate field
+        raise
+    except Exception:
+        # an unexpected error: the field `internal` left for the gate's 500
+        _evc_leave(request, field="internal")
+        raise
 
 
 @app.get("/api/v1/admin/identity-clock-evidence", tags=["Admin"])
@@ -9503,6 +10349,109 @@ async def admin_register_game_file_digest(
         return await _ice.ice_register_game_file(db, file_id, game_version, sha256)
     except _sev.EvidenceRefused as r:
         return _sev_refusal(r)
+
+
+# -- a repeated 1v1 report (submit_match) --------------------------------------
+#
+# The game key of a 1v1 match row is (photon_room_id, player1_id, player2_id),
+# enforced by the unique constraint below. A report whose key is already
+# recorded is the client's outbox redelivering a game the server holds, and it
+# is answered as recorded, never as a failure: a 5xx is retried for hours.
+# The decision is made by the violated constraint's NAME, so a unique violation
+# on any other constraint stays a failure.
+_MATCH_DUP_CONSTRAINT = "unique_match"
+
+
+def _violated_unique(exc) -> str | None:
+    """The constraint named by the unique violation (SQLSTATE 23505) this
+    error carries, else None. SQLAlchemy wraps the driver's error (`.orig`,
+    whose `__cause__` is asyncpg's own exception carrying `constraint_name`),
+    so the chain is walked rather than one level read."""
+    seen = set()
+    e = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        state = getattr(e, "sqlstate", None) or getattr(e, "pgcode", None)
+        name = getattr(e, "constraint_name", None)
+        if state == "23505" and isinstance(name, str) and name:
+            return name
+        e = getattr(e, "orig", None) or e.__cause__
+    return None
+
+
+async def _flush_new_match(db, match) -> bool:
+    """Add the match row and flush it: the INSERT runs here. True when it
+    inserted. False when it met _MATCH_DUP_CONSTRAINT (this game is already
+    recorded): the transaction is then rolled back whole, so nothing of the
+    request is kept and its locks are released. Any other error propagates."""
+    db.add(match)
+    try:
+        await db.flush()
+    except IntegrityError as ie:
+        if _violated_unique(ie) != _MATCH_DUP_CONSTRAINT:
+            raise
+        await db.rollback()
+        return False
+    return True
+
+
+async def _commit_new_match(db) -> bool:
+    """Commit the report's transaction. True when committed; False when the
+    commit met _MATCH_DUP_CONSTRAINT (a deferred check), rolled back whole.
+    Any other error propagates."""
+    try:
+        await db.commit()
+    except IntegrityError as ie:
+        if _violated_unique(ie) != _MATCH_DUP_CONSTRAINT:
+            raise
+        await db.rollback()
+        return False
+    return True
+
+
+async def _duplicate_match_response(db, room, p1_id, p2_id, reporter_id):
+    """The answer to a report whose game key is already recorded: 200,
+    series_status "duplicate", zero gains, the EXISTING match's id. Called
+    after the rollback, so it takes plain values (every ORM object of the
+    request is expired) and reads everything it answers with afresh. Every
+    field that describes the match (its id, its winner, its series score)
+    comes from the STORED row; the repeat's values only find it, so a repeat
+    whose rounds differ is answered with the recorded result. It reads only:
+    no lock, no write. If the row the violation named is gone again (a delete
+    in between), the report is not recorded and the answer is a 503, which
+    the client retries."""
+    existing = (await db.execute(text(
+        "SELECT m.id, m.series_id, w.steam_id AS winner_steam FROM matches m "
+        "LEFT JOIN players w ON w.id = m.winner_id "
+        "WHERE m.photon_room_id = :r AND m.player1_id = :a AND m.player2_id = :b"),
+        {"r": room, "a": p1_id, "b": p2_id})).first()
+    if existing is None:
+        await db.rollback()
+        print(f"[MATCH] duplicate key met but no recorded row found (room={room}); "
+              f"answering 503 so the client retries")
+        raise HTTPException(status_code=503, detail="duplicate_unresolved")
+    total_xp = (await db.execute(text("SELECT total_xp FROM players WHERE id = :p"),
+                                 {"p": reporter_id})).scalar_one_or_none() or 0
+    score = ""
+    if existing.series_id is not None:
+        s = (await db.execute(text(
+            "SELECT player1_id, p1_series_wins, p2_series_wins FROM ranked_series WHERE id = :s"),
+            {"s": existing.series_id})).first()
+        if s is not None:
+            score = (f"{s.p1_series_wins}-{s.p2_series_wins}" if s.player1_id == reporter_id
+                     else f"{s.p2_series_wins}-{s.p1_series_wins}")
+    await db.rollback()
+    print(f"[MATCH] repeated report answered as already recorded: room={room} "
+          f"match={existing.id}")
+    return MatchResponse(
+        match_id=existing.id,
+        winner_steam_id=existing.winner_steam,
+        message="already recorded (duplicate)",
+        xp_gained=0, xp_bonuses=[], total_xp=total_xp,
+        level=level_from_xp(total_xp)[0],
+        series_status="duplicate", series_score=score,
+        gold_gained=0, gold_bonuses=[],
+    )
 
 
 @app.post("/api/v1/matches", response_model=MatchResponse, tags=["Matches"])
@@ -9952,8 +10901,13 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         session_uuid=report.session_uuid,
         **_match_net_seat_values(report, reporter_is_p1),
     )
-    db.add(match)
-    await db.flush()  # Get match.id
+    # Plain values for the duplicate answer, taken BEFORE anything can roll
+    # back (a rollback expires every ORM object of this request).
+    _dup_key = (report.photon_room_id, p1.id, p2.id, reporter.id)
+    # The INSERT runs at this flush, so this is where a repeated report meets
+    # unique_match; it is answered as recorded with nothing kept.
+    if not await _flush_new_match(db, match):  # also gets match.id
+        return await _duplicate_match_response(db, *_dup_key)
 
     # Record card picks for player 1
     for card in report.player1.cards:
@@ -10039,7 +10993,8 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     except Exception as _fx:
         print(f"[ANTICHEAT] fps/lag flag check error: {_fx}")
     if ac["invalidate"]:
-        await db.commit()
+        if not await _commit_new_match(db):
+            return await _duplicate_match_response(db, *_dup_key)
         return MatchResponse(
             match_id=match.id,
             winner_steam_id=winner.steam_id,
@@ -10783,31 +11738,15 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         await _ladder_add_late_gold(
             db, match.id, _ladder_mark_streak, _ladder_achievement_mark(db), "streak")
 
-    try:
-        await db.commit()
-    except IntegrityError:
-        # F2: an exact-duplicate match (same room + same two players) hits the
-        # unique constraint and is rejected ATOMICALLY — the whole transaction
-        # rolls back, so there's no double Elo/gold. Return the existing match
-        # idempotently instead of surfacing a 500. (A determined key-holder who
-        # mutates the room_id suffix to dodge the constraint is the residual
-        # shared-secret limitation noted in the audit; tracked as follow-up.)
-        await db.rollback()
-        existing = (await db.execute(
-            select(Match).where(
-                Match.photon_room_id == report.photon_room_id,
-                Match.player1_id == p1.id, Match.player2_id == p2.id,
-            ).order_by(Match.created_at.desc()).limit(1)
-        )).scalar_one_or_none()
-        return MatchResponse(
-            match_id=existing.id if existing else match.id,
-            winner_steam_id=winner.steam_id,
-            message="already recorded (duplicate)",
-            xp_gained=0, xp_bonuses=[], total_xp=reporter_total_xp or 0,
-            level=reporter_level,
-            series_status="duplicate", series_score=series_score,
-            gold_gained=0, gold_bonuses=[],
-        )
+    # F2: an exact-duplicate match (same room + same two players) meets
+    # unique_match. With the constraint as created (not deferrable) that
+    # happens at the insert's flush above, which answers it; this arm answers
+    # the same violation if it is ever met at commit. Either way the whole
+    # transaction rolls back (no double Elo/gold) and the existing match is
+    # answered idempotently (series_status="duplicate") instead of a 500. Any
+    # other integrity error is not a duplicate and propagates.
+    if not await _commit_new_match(db):
+        return await _duplicate_match_response(db, *_dup_key)
 
     # Committed. NOW the sighting is real evidence: a game that is on disk, in a
     # room this server sent two players to. The duplicate branch above returns
@@ -11233,7 +12172,9 @@ async def _h2h_profile_block(db, target_id) -> H2HProfileBlock | None:
     presence heartbeat. Gold and Discord identity are NOT in the response.
     Title and tier strings come from the canonical utilities the boards use
     (_display_title_sync with the podium maps, _rank_info), never a
-    re-derivation (A-L)."""
+    re-derivation (A-L). is_banned (B3) says whether the player is under an
+    active ban (models.player_ban_active_sql); the marker in is_online
+    already reads false for one (B1), and last_seen_s is unchanged."""
     row = (await db.execute(text(f"""
         SELECT p.steam_id, p.display_name, p.total_xp,
                si.name AS title, si.preview_color AS title_color, si.sku AS title_sku,
@@ -11242,7 +12183,9 @@ async def _h2h_profile_block(db, target_id) -> H2HProfileBlock | None:
                CASE WHEN p.appear_offline THEN NULL
                     ELSE CAST(GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW()
                          - GREATEST(p.last_seen, COALESCE(p.presence_seen_at, p.last_seen)))))) AS BIGINT)
-               END AS last_seen_s
+               END AS last_seen_s,
+               EXISTS (SELECT 1 FROM player_bans pbh
+                        WHERE pbh.steam_id = p.steam_id AND {player_ban_active_sql('pbh')}) AS is_banned
           FROM players p
           LEFT JOIN glicko_ratings gr ON gr.player_id = p.id
           LEFT JOIN shop_items si ON si.id = p.active_title_id
@@ -11272,6 +12215,7 @@ async def _h2h_profile_block(db, target_id) -> H2HProfileBlock | None:
         level=level_from_xp(int(row["total_xp"] or 0))[0],
         is_online=None if row["is_online"] is None else bool(row["is_online"]),
         last_seen_s=None if row["last_seen_s"] is None else int(row["last_seen_s"]),
+        is_banned=bool(row["is_banned"]),
     )
 
 
@@ -11744,7 +12688,11 @@ async def get_player_stats(
     player_level, xp_into_level, xp_needed_for_next = level_from_xp(player_total_xp)
 
     # Compute best win streaks (July 20 item 5: game AND series units, both
-    # with best + signed current, invalidated rows excluded).
+    # with best + signed current, invalidated rows excluded). Each walk's
+    # ORDER BY is complete (end time, created_at, id): rows with equal end
+    # times otherwise come back in no fixed order. The match walks order by
+    # the match history's three columns, each reversed, so the rows both
+    # select are walked in exactly the reverse of the history's order.
     def _walk_streak(rows, pid):
         """(best_win_streak, signed_current_streak) over chronological winner ids."""
         best, run = 0, 0
@@ -11768,7 +12716,7 @@ async def get_player_stats(
         WHERE rs.status = 'completed'
           AND rs.invalidated_at IS NULL
           AND (rs.player1_id = :pid OR rs.player2_id = :pid)
-        ORDER BY rs.completed_at ASC
+        ORDER BY rs.completed_at ASC, rs.created_at ASC, rs.id ASC
     """), {"pid": player.id})).mappings().all()
     best_ranked_streak, current_ranked_series_streak = _walk_streak(ranked_streak_rows, player.id)
 
@@ -11782,7 +12730,7 @@ async def get_player_stats(
           AND m.is_ranked = true
           AND m.invalidated_at IS NULL
           AND (m.photon_room_id IS NULL OR LEFT(m.photon_room_id, 5) != 'team_')
-        ORDER BY m.ended_at ASC
+        ORDER BY m.ended_at ASC, m.created_at ASC, m.id ASC
     """), {"pid": player.id})).mappings().all()
     best_ranked_game_streak, current_ranked_game_streak = _walk_streak(ranked_game_rows, player.id)
 
@@ -11793,9 +12741,9 @@ async def get_player_stats(
         WHERE (m.player1_id = :pid OR m.player2_id = :pid)
           AND m.is_ranked = false
           AND m.invalidated_at IS NULL
-        ORDER BY m.ended_at ASC
+        ORDER BY m.ended_at ASC, m.created_at ASC, m.id ASC
     """), {"pid": player.id})).mappings().all()
-    best_casual_streak, _ = _walk_streak(casual_streak_rows, player.id)
+    best_casual_streak, current_casual_streak = _walk_streak(casual_streak_rows, player.id)
 
     # Active cosmetic lookups (title + trail + map color)
     active_title_name: str | None = None
@@ -12771,6 +13719,7 @@ async def get_player_stats(
         xp_for_next_level=xp_needed_for_next,
         best_ranked_streak=best_ranked_streak,
         best_casual_streak=best_casual_streak,
+        current_casual_streak=current_casual_streak,
         best_ranked_game_streak=best_ranked_game_streak,
         current_ranked_game_streak=current_ranked_game_streak,
         best_ranked_series_streak=best_ranked_streak,
@@ -15767,19 +16716,30 @@ async def check_player_registered(steam_id: str, db: AsyncSession = Depends(get_
     result = await db.execute(select(Player).where(Player.steam_id == steam_id))
     player = result.scalar_one_or_none()
 
+    # B3/B5 (server half): ban_expires_at (UTC ISO 8601 with Z, null = not
+    # banned, or a ban row written before migration 418 gave every ban an
+    # end) and ban_seconds_left (an integer, null in the same two cases)
+    # come AFTER ban_reason; every key before them
+    # keeps its value and its place. The 1.41.0 client reads this answer with
+    # JsonUtility.FromJson<ModCheckResponse>, which ignores keys its class
+    # does not declare, wherever they stand.
     if not player:
-        return {"registered": False, "ranked": False, "banned": False, "ban_reason": ""}
+        return {"registered": False, "ranked": False, "banned": False, "ban_reason": "",
+                "ban_expires_at": None, "ban_seconds_left": None}
 
     # Item 4: surface mod-wide ban status here so the OTHER player's client (which
     # already calls /mod/check on its opponent at room handshake) can notify +
     # leave when it's matched against a banned cheater.
-    ban_reason = await _is_banned(db, steam_id)
+    ban = await _active_ban_details(db, steam_id)
     return {
         "registered": True,
         "ranked": player.ranked_enabled,
         "display_name": player.display_name,
-        "banned": ban_reason is not None,
-        "ban_reason": ban_reason or "",
+        "banned": ban is not None,
+        "ban_reason": (ban["reason"] or "") if ban is not None else "",
+        "ban_expires_at": _ban_end_iso(ban["expires_at"]) if ban is not None else None,
+        "ban_seconds_left": (int(ban["seconds_left"])
+                             if ban is not None and ban["seconds_left"] is not None else None),
     }
 
 
@@ -17625,7 +18585,7 @@ _RANKED_CANDIDATE_SQL = """
       -- banned row matchable when the scan itself refuses it.
       AND NOT EXISTS (SELECT 1 FROM player_bans pb
                        WHERE pb.steam_id = ranked_queue.steam_id
-                         AND pb.unbanned_at IS NULL)
+                         AND """ + player_ban_active_sql("pb") + """)
       -- A1 r2 (a review MEDIUM). Discovery must not SELECT a seat the
       -- gate under the locks is going to refuse. The gate stays the
       -- authority -- this read is unlocked by design -- but a filter that
@@ -17691,7 +18651,7 @@ _OVT_CANDIDATE_SQL = """
        AND last_polled > clock_timestamp() - INTERVAL '10 seconds'
        AND NOT EXISTS (SELECT 1 FROM player_bans pb
                         WHERE pb.steam_id = ovt_queue.steam_id
-                          AND pb.unbanned_at IS NULL)
+                          AND """ + player_ban_active_sql("pb") + """)
        AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))
        -- Stage 2 (V3 S3): no row with a live hold.
        AND NOT """ + _S2_LIVE_HOLD_SQL.format(col="ovt_queue.player_id") + """
@@ -17717,7 +18677,7 @@ _FFA_CANDIDATE_SQL = """
        AND last_polled > clock_timestamp() - INTERVAL '10 seconds'
        AND NOT EXISTS (SELECT 1 FROM player_bans pb
                         WHERE pb.steam_id = ffa_queue.steam_id
-                          AND pb.unbanned_at IS NULL)
+                          AND """ + player_ban_active_sql("pb") + """)
        AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))
        -- see _OVT_CANDIDATE_SQL: excluded at discovery so one committed seat
        -- cannot wedge the gather, re-checked at the gate for the window
@@ -17775,7 +18735,7 @@ _TEAM_CANDIDATE_SQL_TMPL = """
               )
               AND NOT EXISTS (SELECT 1 FROM player_bans pb
                                WHERE pb.steam_id = tq.steam_id
-                                 AND pb.unbanned_at IS NULL)
+                                 AND """ + player_ban_active_sql("pb") + """)
               AND NOT (tq.steam_id = ANY(CAST(:service_ids AS text[])))
               -- Stage 2 (V3 S3): no candidate with a live hold.
               AND NOT """ + _S2_TQ_LIVE_HOLD_SQL + """
@@ -17809,7 +18769,7 @@ _TEAM_RESUME_CONSENT_SQL = """
                    AND last_polled > clock_timestamp() - INTERVAL '10 seconds'
                    AND NOT EXISTS (SELECT 1 FROM player_bans pb
                                     WHERE pb.steam_id = team_queue.steam_id
-                                      AND pb.unbanned_at IS NULL)
+                                      AND """ + player_ban_active_sql("pb") + """)
                    -- revalidation aims the predicate at the discovered rows
                    AND (CAST(:only AS uuid[]) IS NULL
                         OR player_id = ANY(CAST(:only AS uuid[])))
@@ -19582,7 +20542,9 @@ async def queue_count(steam_id: str | None = Query(None), db: AsyncSession = Dep
         text("SELECT COUNT(*) FROM ranked_queue")
     )
     total = result2.scalar() or 0
-    return {"searching": searching, "total": total, "online": _presence_online_count()}
+    # The online figure leaves out actively banned accounts (B1).
+    online = len(await _presence_online_ids_shown(db))
+    return {"searching": searching, "total": total, "online": online}
 
 
 @app.get("/api/v1/presence/ping", tags=["Queue"])
@@ -19832,10 +20794,26 @@ async def presence_ping(request: Request,
         except Exception:
             pass
         print(f"[PRESENCE] last_seen stamp failed for {steam_id}: {ex}")
+    # The online figure leaves out actively banned accounts (B1). The ping is
+    # every client's heartbeat and is answered 200 whatever the database does
+    # (the stamps above swallow their own failure), as the released build
+    # answers it: when the ban read fails, the figure is the presence map's
+    # plain count, NOT ban-filtered for that one answer, and the failure is
+    # logged. No ban state is kept between pings; the next ping whose read
+    # succeeds is filtered again.
+    try:
+        online = len(await _presence_online_ids_shown(db))
+    except Exception as ex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        print(f"[PRESENCE] online count ban read failed: {ex}")
+        online = _presence_online_count()
     # Aug 7 item 1: alerts revision piggybacks on the cheapest always-on poll
     # — clients refetch /alerts/active only when it moves. Flat-scalar
     # addition, ignored by old parsers (#73).
-    return {"online": _presence_online_count(), "alerts_rev": _alerts_rev}
+    return {"online": online, "alerts_rev": _alerts_rev}
 
 
 @app.get("/api/v1/presence/online", tags=["Queue"])
@@ -19848,8 +20826,14 @@ async def presence_online(db: AsyncSession = Depends(get_db)):
     excluded from BOTH lists (the anonymous count still includes them).
     Entries carry the player's displayed title (dynamic rank/podium titles
     resolved live, same as the leaderboard). Key order is load-bearing for
-    the mod's manual parser: display_name first, minutes_ago last."""
-    online_ids = _presence_online_ids()
+    the mod's manual parser: display_name first, minutes_ago last.
+
+    An actively banned account (models.player_ban_active_sql) is in neither
+    list and not in online_count (B1): the online ids come from
+    _presence_online_ids_shown, and the recent list's statement carries the
+    definition. It shows again by these same rules once the ban ends or is
+    lifted. Reads only, so the standby answers it the same way."""
+    online_ids = await _presence_online_ids_shown(db)
     online_count = len(online_ids)
 
     online_rows = []
@@ -19885,6 +20869,8 @@ async def presence_online(db: AsyncSession = Depends(get_db)):
           AND p.appear_offline = FALSE
           AND NOT (p.steam_id = ANY(:sids))
           AND NOT (p.steam_id = ANY(CAST(:service_ids AS text[])))
+          AND NOT EXISTS (SELECT 1 FROM player_bans pb
+                           WHERE pb.steam_id = p.steam_id AND """ + player_ban_active_sql("pb") + """)
         ORDER BY p.last_seen DESC
         LIMIT 15
     """), {"sids": online_ids or [""],
@@ -22379,12 +23365,13 @@ async def get_ranked_streak(db: AsyncSession, steam_id: str) -> int:
     # No LIMIT: the loop below breaks at the first series the player didn't win,
     # so it only walks the actual streak. A prior LIMIT 20 capped every displayed
     # streak at 20 (bug #17). winner_id-only rows make a full scan cheap.
+    # The ORDER BY is complete (completed_at, created_at, id) so equal completion times sort one way.
     streak_rows = (await db.execute(text("""
         SELECT rs.winner_id
         FROM ranked_series rs
         WHERE rs.status = 'completed'
           AND (rs.player1_id = :pid OR rs.player2_id = :pid)
-        ORDER BY rs.completed_at DESC
+        ORDER BY rs.completed_at DESC, rs.created_at DESC, rs.id DESC
     """), {"pid": p.id})).mappings().all()
     if not streak_rows:
         return 0
@@ -29057,13 +30044,23 @@ _PC_POOL_STEAM_ID_SQL = "(CASE WHEN p.steam_id ~ '^[0-9]{17}$' THEN CAST(p.steam
 #   1  every registered, non-banned player (Sept 10-13)
 #   2  only players who have run the mod (mod_seen_at set) and are not banned
 #   3  rule 2 AND the id is a public individual SteamID64 (the Sept 15 merge)
+#   4  rule 3 with "not banned" under the one active-ban definition (timed bans, migration 417)
 #
 # Rule 3 is the INTERSECTION of two decisions taken a day apart, not a choice
 # between them: "only players who have run the mod" (product owner,
 # 2026-09-13) and "no Steam ID, no card" (Sid, 2026-09-15). Both restrict who
 # may be a subject, so admitting a member either one refuses would break the
 # later decision; a union was considered and is wrong for that reason.
-_PC_POOL_RULE = 3
+#
+# Rule 4 keeps rule 3's three restrictions and changes what "not banned"
+# means: the ban clause is models.player_ban_active_sql, so a ban is active
+# while it is not lifted and its end, if it has one, is ahead of the
+# database's clock. Under rule 3 any unlifted ban row excluded the account;
+# under rule 4 a ban whose end has passed does not. A snapshot recorded at
+# rule 3 is retaken (reason 'rule') by the janitor's snapshot step, which the
+# primary also runs once on its boot path; like the daily snapshot, that
+# re-freezes every member at current values.
+_PC_POOL_RULE = 4
 
 # Pool membership: ONE word for every reader that decides who is in the pool
 # now -- the snapshot's pool CTE, the open's live re-check, the public pool
@@ -29072,11 +30069,15 @@ _PC_POOL_RULE = 3
 # of the summary and of /card. `mod_seen_at` is the set-once "has ever run the
 # mod" stamp (bug #78). The ban clause is _PC_NOT_BANNED_SQL's text, written
 # out because that fragment is defined further down, with the handout; a test
-# pins the two spellings together.
+# pins the two spellings together. The tail after the id clause is bracketed
+# for the reason the snapshot select's tail is (see the note above
+# _PC_SNAPSHOT_SELECT_SQL): written flat, the ban call's two extra `+` terms
+# push _PC_POOL_STEAM_ID_SQL two levels deeper and the janitor inventory's
+# folder stops resolving _pc_take_snapshot.
 _PC_POOL_MEMBER_SQL = """(p.deleted_at IS NULL
-           AND """ + _PC_POOL_STEAM_ID_SQL + """
+           AND """ + _PC_POOL_STEAM_ID_SQL + ("""
            AND p.mod_seen_at IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL))"""
+           AND NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND """ + player_ban_active_sql("b") + """))""")
 
 # board_rank (c3 F): eligibility is the LIVE leaderboard's own count — every
 # completed series, an invalidated one included, plus legacy matches — with
@@ -29592,7 +30593,7 @@ _PC_TRADE_PARTY_SQL = """
     SELECT p.id, p.steam_id,
            (p.deleted_at IS NULL) AS live,
            (p.mod_seen_at IS NOT NULL) AS has_mod,
-           NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL) AS not_banned,
+           NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND """ + player_ban_active_sql("b") + """) AS not_banned,
            p.pc_trades_open AS switch_on,
            p.pc_trades_generation AS generation,
            p.pc_collection_public AS binder_public,
@@ -29621,7 +30622,7 @@ _PC_TRADE_PARTY_SQL = """
 # ELSE t.pair_lo END); a read translates them to its viewer's side.
 _PC_TRADE_DEAD_CODES = ("print_gone", "not_owned", "subject_unavailable", "trading_closed",
                         "counterparty_closed", "not_eligible", "counterparty_unavailable")
-_PC_TRADE_DEAD_SQL = """(t.status = 'proposed' AND (EXISTS (SELECT 1 FROM unnest(t.a_prints || t.b_prints) AS n(print_id)
+_PC_TRADE_DEAD_SQL = f"""(t.status = 'proposed' AND (EXISTS (SELECT 1 FROM unnest(t.a_prints || t.b_prints) AS n(print_id)
                     WHERE NOT EXISTS (SELECT 1 FROM pc_prints pr
                                        WHERE pr.id = n.print_id AND pr.discarded_at IS NULL))
       OR EXISTS (SELECT 1 FROM pc_prints pr
@@ -29631,18 +30632,18 @@ _PC_TRADE_DEAD_SQL = """(t.status = 'proposed' AND (EXISTS (SELECT 1 FROM unnest
                       JOIN pc_cards c ON c.id = pr.card_id
                       JOIN players s ON s.id = c.subject_player_id
                     WHERE pr.id = ANY(t.a_prints || t.b_prints)
-                      AND EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = s.steam_id AND b.unbanned_at IS NULL))
+                      AND EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = s.steam_id AND {player_ban_active_sql('b')}))
       OR EXISTS (SELECT 1 FROM players p WHERE p.id = t.proposer
                     AND (NOT p.pc_trades_open OR p.pc_trades_generation <> t.proposer_generation))
       OR EXISTS (SELECT 1 FROM players p WHERE p.id = (CASE WHEN t.proposer = t.pair_lo THEN t.pair_hi ELSE t.pair_lo END)
                     AND (NOT p.pc_trades_open OR p.pc_trades_generation <> t.counterparty_generation))
       OR EXISTS (SELECT 1 FROM players p WHERE p.id = t.proposer
                     AND (p.deleted_at IS NOT NULL
-                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL)))
+                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND {player_ban_active_sql('b')})))
       OR EXISTS (SELECT 1 FROM players p WHERE p.id = (CASE WHEN t.proposer = t.pair_lo THEN t.pair_hi ELSE t.pair_lo END)
                     AND (p.deleted_at IS NOT NULL
-                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL)))))"""
-_PC_TRADE_VOID_REASON_SQL = """(CASE WHEN EXISTS (SELECT 1 FROM unnest(t.a_prints || t.b_prints) AS n(print_id)
+                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND {player_ban_active_sql('b')})))))"""
+_PC_TRADE_VOID_REASON_SQL = f"""(CASE WHEN EXISTS (SELECT 1 FROM unnest(t.a_prints || t.b_prints) AS n(print_id)
                     WHERE NOT EXISTS (SELECT 1 FROM pc_prints pr
                                        WHERE pr.id = n.print_id AND pr.discarded_at IS NULL)) THEN 'print_gone'
       WHEN EXISTS (SELECT 1 FROM pc_prints pr
@@ -29652,17 +30653,17 @@ _PC_TRADE_VOID_REASON_SQL = """(CASE WHEN EXISTS (SELECT 1 FROM unnest(t.a_print
                       JOIN pc_cards c ON c.id = pr.card_id
                       JOIN players s ON s.id = c.subject_player_id
                     WHERE pr.id = ANY(t.a_prints || t.b_prints)
-                      AND EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = s.steam_id AND b.unbanned_at IS NULL)) THEN 'subject_unavailable'
+                      AND EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = s.steam_id AND {player_ban_active_sql('b')})) THEN 'subject_unavailable'
       WHEN EXISTS (SELECT 1 FROM players p WHERE p.id = t.proposer
                     AND (NOT p.pc_trades_open OR p.pc_trades_generation <> t.proposer_generation)) THEN 'trading_closed'
       WHEN EXISTS (SELECT 1 FROM players p WHERE p.id = (CASE WHEN t.proposer = t.pair_lo THEN t.pair_hi ELSE t.pair_lo END)
                     AND (NOT p.pc_trades_open OR p.pc_trades_generation <> t.counterparty_generation)) THEN 'counterparty_closed'
       WHEN EXISTS (SELECT 1 FROM players p WHERE p.id = t.proposer
                     AND (p.deleted_at IS NOT NULL
-                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL))) THEN 'not_eligible'
+                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND {player_ban_active_sql('b')}))) THEN 'not_eligible'
       WHEN EXISTS (SELECT 1 FROM players p WHERE p.id = (CASE WHEN t.proposer = t.pair_lo THEN t.pair_hi ELSE t.pair_lo END)
                     AND (p.deleted_at IS NOT NULL
-                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL))) THEN 'counterparty_unavailable' END)"""
+                         OR EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND {player_ban_active_sql('b')}))) THEN 'counterparty_unavailable' END)"""
 
 # A stored (proposer-side) void code as the RECEIVER reads it.
 _PC_TRADE_REASON_FOR_RECEIVER = {
@@ -29779,7 +30780,7 @@ async def _pc_trade_lock_prints(db: AsyncSession, print_ids) -> dict:
         row = (await db.execute(text("""
             SELECT pr.id, pr.owner_player_id, pr.discarded_at, s.steam_id AS subject_steam_id,
                    EXISTS (SELECT 1 FROM player_bans b
-                            WHERE b.steam_id = s.steam_id AND b.unbanned_at IS NULL) AS subject_banned
+                            WHERE b.steam_id = s.steam_id AND """ + player_ban_active_sql("b") + """) AS subject_banned
               FROM pc_prints pr
               JOIN pc_cards c ON c.id = pr.card_id
               JOIN players s ON s.id = c.subject_player_id
@@ -29858,7 +30859,7 @@ def _pc_portrait_resolve_cols(alias: str) -> str:
                ({alias}.deleted_at IS NOT NULL) AS subject_deleted,
                {alias}.pc_game_portrait_hash AS portrait_hash,
                {alias}.pc_steam_portrait_hash AS steam_portrait_hash,
-               EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = {alias}.steam_id AND b.unbanned_at IS NULL) AS subject_banned
+               EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = {alias}.steam_id AND {player_ban_active_sql('b')}) AS subject_banned
 """
 
 
@@ -30224,11 +31225,60 @@ async def _pc_take_snapshot(db: AsyncSession, *, reason: str) -> dict:
     return {"snapshot_id": int(snap_id), "members": len(rows)}
 
 
+# 'ban_ended' (migration 417): an account that was under an active ban at the
+# latest snapshot's taken_at and is under no active ban now. Both halves are
+# the ONE definition (models.player_ban_active_sql): its instant form at the
+# snapshot's taken_at and its plain form now; there is no second spelling of
+# "active" here. `b2` is the account's other rows: an end while another ban of
+# the same account is active makes nothing due.
+_PC_SNAPSHOT_BAN_ENDED_SQL = f"""
+    SELECT EXISTS (
+        SELECT 1 FROM player_bans b
+         WHERE {player_ban_active_sql('b', 'CAST(:last_at AS timestamptz)')}
+           AND NOT {player_ban_active_sql('b')}
+           AND NOT EXISTS (SELECT 1 FROM player_bans b2
+                            WHERE b2.steam_id = b.steam_id AND {player_ban_active_sql('b2')})
+    ) AS ban_ended
+"""
+
+
 async def _pc_snapshot_due(db: AsyncSession):
     """'first' when no snapshot exists, 'rule' when the latest one was taken
     under an older pool rule than _PC_POOL_RULE, 'daily' when the last one
-    predates today's 00:05 UTC and that time has passed, else None -- from the
-    DB clock and the durable MAX(taken_at) / latest rule, so it is restart-safe.
+    predates today's 00:05 UTC and that time has passed, 'ban_ended' when an
+    account under an active ban at the latest snapshot's taken_at is under
+    none now, else None -- from the DB clock and the durable MAX(taken_at) /
+    latest rule / ban rows, so it is restart-safe. When two hold, the first
+    in that order is the reason printed.
+
+    'ban_ended' (migration 417, _PC_SNAPSHOT_BAN_ENDED_SQL): a ban ends at
+    the EARLIER of its lift and its expiry, both read through the one
+    definition. Closing an already-expired row at a re-ban (_apply_ban_core)
+    is not an end: that close writes unbanned_at = expires_at, the end the
+    row had already reached. A ban that began after the latest snapshot and
+    has ended already makes nothing due (that account was a member all
+    along; the readers free it at once), and nothing is due while the
+    account is under another active ban. Once the snapshot is taken the same
+    end is no longer due (it lies before the new taken_at); a failed
+    snapshot is retried on the next pass like the other reasons. A failed
+    ban read is logged and answers None, inside a savepoint so the step's
+    transaction survives: it frees nobody early, and the daily snapshot
+    still frees the account. Between a ban's end and the next janitor pass
+    (about 60 s) the account still answers 404 not_in_pool; and a ban_ended
+    snapshot re-freezes EVERY member at current values, exactly as the daily
+    one does. So other players' cards move only to their own current
+    standing, earlier than 00:05, never because of a banned account. Each
+    such snapshot also counts against snapshot_keep (14 snapshots, not days:
+    player_cards.py PC_ECONOMY), so it shortens how far back the retained
+    snapshots reach: a preview pinned to a snapshot retention has deleted
+    answers 404 not_in_pool on the face route and 404 on the motion route
+    (_pc_preview_read finds no member row), nothing is debited, and a pack
+    open is not affected (it reads the latest snapshot id). The halves
+    compare timestamps, not what the snapshot's own read saw: a lift whose
+    transaction began before the snapshot's and committed after its member
+    read is read as ended before that snapshot, so this reason misses it and
+    the daily snapshot frees that account; a ban or a lift committed inside
+    the same window can make one snapshot due that changes no membership.
 
     'rule' is what carries a membership change into the pool at the DEPLOY
     rather than at the next 00:05 UTC: it fires at the first janitor pass after
@@ -30248,9 +31298,17 @@ async def _pc_snapshot_due(db: AsyncSession):
         return "first"
     if int(due["last_rule"] or 0) < int(_PC_POOL_RULE):
         return "rule"
-    if db_now < today_at or last_at >= today_at:
+    if not (db_now < today_at or last_at >= today_at):
+        return "daily"
+    try:
+        async with db.begin_nested():
+            ended = (await db.execute(text(_PC_SNAPSHOT_BAN_ENDED_SQL),
+                                      {"last_at": last_at})).scalar_one_or_none()
+    except Exception as ex:
+        print(f"[PC-SNAPSHOT] ban_ended read failed ({type(ex).__name__}) -- "
+              "nothing is due for it on this pass; the daily snapshot still frees the account")
         return None
-    return "daily"
+    return "ban_ended" if ended else None
 
 
 # The Discord channel the edition notice posts to: the gambler chat, the
@@ -30407,7 +31465,9 @@ async def _pc_snapshot_janitor_step() -> None:
     none exists (first boot after the migration), when the latest one was
     taken under an older pool rule than this build carries (`_pc_snapshot_due`'s
     'rule' -- the members scan that term used to be is gone since the
-    2026-09-15 merge), or once per UTC day at or after 00:05 UTC. Also run once
+    2026-09-15 merge), once per UTC day at or after 00:05 UTC, or when an
+    account under an active ban at the latest snapshot is under none now
+    (`_pc_snapshot_due`'s 'ban_ended', migration 417). Also run once
     on the primary's boot path (`_pc_snapshot_boot_retake`), which is why it
     carries no caller state. An advisory try-lock keeps two api processes from
     taking the same day's snapshot twice, and the due state is re-read under
@@ -32758,7 +33818,7 @@ async def _pc_trade_janitor_step() -> None:
 # open's live check reads); the handout applies the same word to the puller and
 # the subject, so a pull of a player banned since the open is never posted
 # (2026-09-13, r5 M3). One fragment, formatted with the row alias.
-_PC_NOT_BANNED_SQL = "NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = {a}.steam_id AND b.unbanned_at IS NULL)"
+_PC_NOT_BANNED_SQL = "NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = {a}.steam_id AND " + player_ban_active_sql("b") + ")"
 
 # One word for "this pull may be announced", read at three moments (r6 H1/M2):
 # the handout's skip (negated: the event is resolved without a post), the
@@ -33821,7 +34881,7 @@ _PC_STEAM_ELIGIBLE_SQL = f"""
     AND {_sid64.individual_id_sql("p.steam_id")}
     AND p.mod_seen_at IS NOT NULL
     AND (p.pc_game_portrait_locked_until IS NULL OR p.pc_game_portrait_locked_until < now())
-    AND NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND {player_ban_active_sql('b')})
 """
 
 
@@ -34834,7 +35894,7 @@ async def pc_portrait_upload(
                EXTRACT(EPOCH FROM (p.pc_game_portrait_locked_until - now())) AS lock_left,
                p.pc_game_portrait_locked_until,
                p.active_player_color_id, p.active_player_effect_id,
-               EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL) AS banned,
+               EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND """ + player_ban_active_sql("b") + """) AS banned,
                (SELECT si.sku FROM shop_items si
                  WHERE si.id = p.active_dance_id AND si.kind = 'dance') AS dance_sku
           FROM players p WHERE p.id = CAST(:pid AS uuid) AND p.deleted_at IS NULL
@@ -34936,7 +35996,7 @@ _PC_MOTION_ROW_SQL = """
     SELECT p.pc_game_portrait_hash, p.pc_game_portrait_descriptor,
            EXTRACT(EPOCH FROM (p.pc_game_portrait_locked_until - now())) AS lock_left,
            p.pc_game_portrait_locked_until,
-           EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND b.unbanned_at IS NULL) AS banned,
+           EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND """ + player_ban_active_sql("b") + """) AS banned,
            p.active_dance_id, di.sku AS dance_sku, di.kind AS dance_kind, di.catalog_ready AS dance_ready,
            EXISTS (SELECT 1 FROM player_items pi
                     WHERE pi.player_id = p.id AND pi.item_id = p.active_dance_id) AS dance_bought,
@@ -44949,6 +46009,11 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # account was sitting in. Without this the lobby keeps pointing at the
     # anonymized account as host and nothing else ever repairs it (the series
     # UPDATEs above cannot — a lobby id matches no series row).
+    # Migration 416's change: the deleted account's pending invites for each
+    # open lobby it sat in end with its seat (sender_left), a disband ends the
+    # rest (lobby_closed), and the invitees' revisions move just before the
+    # commit below. Each lobby row is locked above.
+    _inv_ended = []
     for _lmode, _qt, _lt, _lids in (("team", "team_queue", "team_lobbies", _team_lob),
                                     ("ovt", "ovt_queue", "ovt_lobbies", _ovt_lob)):
         for _lid in _lids:
@@ -44957,6 +46022,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
                 " FOR UPDATE SKIP LOCKED"), {"lid": _lid})).mappings().first()
             if _ol is None:
                 continue
+            _inv_ended += await _invite_end_departed(db, _lmode, _lid, [pid])
             _live = (await db.execute(text(f"""
                 SELECT player_id FROM {_qt}
                  WHERE series_id = :lid AND status = 'lobby' AND player_id <> :pid
@@ -44973,6 +46039,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
                 # No-op for 'ovt'. A promotion (the elif) dissolves nothing.
                 if _killed is not None:
                     await _refund_lobby_bets(db, _lmode, _lid, "lobby_disbanded")
+                    _inv_ended += await _invite_end_lobby(db, _lmode, _lid, "lobby_closed")
             elif _ol["host_player_id"] == pid:
                 await db.execute(text(
                     f"UPDATE {_lt} SET host_player_id=:h WHERE id=:lid"
@@ -44991,6 +46058,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
             "SELECT id, host_player_id FROM ffa_lobbies WHERE id=:lid AND status='open'"
             " FOR UPDATE SKIP LOCKED"), {"lid": _lid})).mappings().first()
         if _ol is not None:
+            _inv_ended += await _invite_end_departed(db, "ffa", _lid, [pid])
             _live = (await db.execute(text("""
                 SELECT player_id FROM ffa_queue
                  WHERE series_id = :lid AND status = 'lobby' AND player_id <> :pid
@@ -45006,6 +46074,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
                 # wagers (migration 207). A promotion dissolves nothing.
                 if _killed is not None:
                     await _refund_lobby_bets(db, "ffa", _lid, "lobby_disbanded")
+                    _inv_ended += await _invite_end_lobby(db, "ffa", _lid, "lobby_closed")
             elif _ol["host_player_id"] == pid:
                 await db.execute(text(
                     "UPDATE ffa_lobbies SET host_player_id=:h WHERE id=:lid"
@@ -45069,15 +46138,19 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # ANONYMISED, so mail_blocks' ON DELETE CASCADE never fires (#437) — every
     # mail table is handled by name. The inbox and addressee envelopes go
     # (this player's property); both directions of their mail blocks go; their
-    # reports keep the evidence snapshot but lose the reporter_id; a bulk grant
+    # reports keep the evidence snapshot but lose the reporter_id (in this
+    # handler's last statement, _DELETE_CASE_SCRUB_SQL); a bulk grant
     # is live authority and dies with the account; the censor-hit ledger is
     # personal. Messages they SENT stay — the recipients' property, now
     # pointing at the anonymised row.
     await db.execute(text("DELETE FROM mail_recipients WHERE recipient_id = :pid"), {"pid": pid})
     await db.execute(text("DELETE FROM mail_blocks WHERE blocker_id = :pid OR blocked_id = :pid"), {"pid": pid})
-    await db.execute(text("UPDATE moderation_cases SET reporter_id = NULL WHERE reporter_id = :pid"), {"pid": pid})
     await db.execute(text("DELETE FROM mail_bulk_grants WHERE steam_id = :sid"), {"sid": steam_id})
     await db.execute(text("DELETE FROM mail_censor_hits WHERE sender_id = :pid"), {"pid": pid})
+    # Send receipts (migration 415): this player's record of what they sent
+    # under which key, with a digest of each request. The account sends
+    # nothing again, so no repeat can need one.
+    await db.execute(text("DELETE FROM mail_send_receipts WHERE sender_id = :pid"), {"pid": pid})
 
     # i18n surfaces (Codex wave-2 round-10 find 2): the portal token and
     # translate grants are LIVE AUTHORITY and must die with the account, and
@@ -45099,10 +46172,8 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # Sept 6 item b (review r1): the two raw-identity columns the mail tables
     # carry for an ACTING account — the moderator who resolved a case and the
     # admin who granted a bulk cap — take the same tombstone as the i18n
-    # granted_by column above.
-    await db.execute(text(
-        "UPDATE moderation_cases SET resolved_by = :tomb WHERE resolved_by = :sid"),
-        {"sid": steam_id, "tomb": _tomb})
+    # granted_by column above: the bulk grant's here, the moderator's in this
+    # handler's last statement (_DELETE_CASE_SCRUB_SQL).
     await db.execute(text(
         "UPDATE mail_bulk_grants SET granted_by = :tomb WHERE granted_by = :sid"),
         {"sid": steam_id, "tomb": _tomb})
@@ -45212,10 +46283,16 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     player.deleted_at = datetime.now(timezone.utc)
 
     # Record hash so a later match report from the same Steam ID can't
-    # spoof a fresh account.
+    # spoof a fresh account. deleted_at is the database clock read HERE, after
+    # this transaction's identity lock (pg_advisory_xact_lock above), and not
+    # the column's default NOW(), which is the transaction's start: the
+    # resolver half of the case-scrub pass (_CASE_SCRUB_RESOLVER_SQL) compares
+    # it with resolved_at, and only a stamp read after the lock is ordered
+    # after every action that wrote this raw id (mscl-r2).
     if MATCH_HMAC_SECRET:
         await db.execute(
-            text("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES (:h) ON CONFLICT DO NOTHING"),
+            text("INSERT INTO deleted_steam_ids (steam_id_hash, deleted_at)"
+                 " VALUES (:h, clock_timestamp()) ON CONFLICT DO NOTHING"),
             {"h": _hash_steam_id(steam_id)},
         )
 
@@ -45227,12 +46304,21 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # rewrite (its envelope is caught here) or blocks on the row, re-reads it
     # after this commits and finds deleted_at set. The inbox revision row
     # (migration 300) is personal state and goes with the envelopes; it is
-    # removed here rather than in the early sweep so the row-lock order
-    # (players, then mail_inbox_rev) matches the fan-out's and neither side
-    # can wait on the other.
+    # removed at this handler's end rather than in the early sweep, so the
+    # row-lock order (players, then mail_inbox_rev) matches the fan-out's and
+    # no cycle of waits between the two can form over these two tables' rows.
+    # (A send that crosses a spam threshold takes one more lock after them,
+    # its sender's case row for the day. This deletion never waits for a case
+    # row: it writes moderation_cases only in its last statement, which skips
+    # a row another transaction holds, _DELETE_CASE_SCRUB_SQL. Two deletions
+    # can still wait for each other on mail rows that are not case rows: the
+    # open item MDPL.) Migration 416's change moved it from
+    # here to the end: there it is locked in the same ascending pass as the
+    # invite bump's rows (_invite_bump's `drop`), the one order every writer of
+    # mail_inbox_rev takes. The only lock taken after it is that last
+    # statement's, which never waits for another transaction's row.
     await db.flush()
     await db.execute(text("DELETE FROM mail_recipients WHERE recipient_id = :pid"), {"pid": pid})
-    await db.execute(text("DELETE FROM mail_inbox_rev WHERE recipient_id = :pid"), {"pid": pid})
     # Item 5 (migration 330). A relay DM row is a COPY of the mail held
     # outside the envelope tables: the addressee's raw Steam ID, the body
     # text, the sender's display name as it read when the mail was sent, and
@@ -45252,6 +46338,15 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     #     itself in-game; only the notification is dropped.
     await db.execute(text(_ERASE_RELAY_DMS_TO_SQL), {"sid": steam_id})
     await db.execute(text(_ERASE_RELAY_DMS_FROM_SQL), {"sid": steam_id, "pid": pid})
+    await _invite_bump(db, _inv_ended, drop=pid)
+    await db.execute(text("DELETE FROM mail_inbox_rev WHERE recipient_id = :pid"), {"pid": pid})
+    # The LAST statement before the commit, and this handler's only write to
+    # a moderation_cases row: it never waits for another transaction's row
+    # (_DELETE_CASE_SCRUB_SQL says why). A row it skips keeps its old values
+    # until the janitor's _mail_case_scrub_pass finishes it. Two deletions can
+    # still wait for each other on mail rows that are not case rows (the open
+    # item MDPL); the retention sweep waits for no row lock and is not in it.
+    await db.execute(text(_DELETE_CASE_SCRUB_SQL), {"pid": pid, "sid": steam_id, "tomb": _tomb})
 
     await db.commit()
     print(f"[PRIVACY] Anonymized steam_id={steam_id} (placeholder={player.steam_id})")
@@ -47989,14 +49084,50 @@ async def _require_admin(db: AsyncSession, admin_steam_id: str, action: str, tar
 
 
 async def _is_banned(db: AsyncSession, steam_id: str):
+    """The reason of the account's ACTIVE ban (models.player_ban_active_sql:
+    not lifted, and its end time, if any, ahead of the database's clock), or
+    None. A timed ban that has ended reads None here with no write anywhere,
+    so every gate built on this helper lets the account through again."""
     if not steam_id:
         return None
     r = await db.execute(text(
-        "SELECT reason FROM player_bans WHERE steam_id = :sid AND unbanned_at IS NULL "
+        "SELECT reason FROM player_bans WHERE steam_id = :sid AND "
+        + player_ban_active_sql("player_bans") + " "
         "ORDER BY banned_at DESC LIMIT 1"
     ), {"sid": steam_id})
     row = r.first()
     return row[0] if row else None
+
+
+# What a ban answer says about its end: expires_at as UTC ISO 8601 with a
+# trailing Z, and seconds_left, the whole seconds until it by the database's
+# clock. Both read from one row; both are null only for a row written before
+# migration 418 gave every ban an end.
+_BAN_END_COLS_SQL = (
+    "{a}.expires_at, CASE WHEN {a}.expires_at IS NULL THEN NULL"
+    " ELSE CAST(GREATEST(0, CEIL(EXTRACT(EPOCH FROM ({a}.expires_at - NOW())))) AS BIGINT)"
+    " END AS seconds_left")
+
+
+def _ban_end_iso(value) -> str | None:
+    """A ban's end time as UTC ISO 8601 with a trailing Z, or None."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+async def _active_ban_details(db: AsyncSession, steam_id: str):
+    """The account's ACTIVE ban as a mapping (id, reason, expires_at,
+    seconds_left), or None. The same definition as _is_banned."""
+    if not steam_id:
+        return None
+    return (await db.execute(text(
+        "SELECT pb.id, pb.reason, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+        "FROM player_bans pb WHERE pb.steam_id = :sid AND " + player_ban_active_sql("pb") + " "
+        "ORDER BY pb.banned_at DESC LIMIT 1"
+    ), {"sid": steam_id})).mappings().first()
 
 
 async def _check_ban_or_raise(db: AsyncSession, steam_id: str) -> None:
@@ -48095,22 +49226,30 @@ async def admin_list_bans(
     The new `total` key is a NUMBER, which matters: the client's
     ParseBannedUsers splits the body on the literal `"id":"` and would treat
     any new quoted-string key named `id` as another ban row. Numeric siblings
-    are invisible to it."""
+    are invisible to it.
+
+    Active means the one definition (models.player_ban_active_sql): a timed
+    ban that has ended is no longer listed. Each row gains `expires_at` (UTC
+    ISO 8601 with Z) and `seconds_left` (an integer), both null only for a
+    row written before migration 418 gave every ban an end, AFTER banned_at, its last key in 1.41.0: the client cuts each
+    row from one `"id":"` to the next and reads its six keys with
+    ExtractJsonString, so two trailing keys with other names cannot be read
+    in place of any of them."""
     await _require_admin(db, admin_steam_id, "list_bans", "", hmac_signature)
-    where = "pb.unbanned_at IS NULL"
+    search_sql = ""
     params: dict = {}
     if search:
         # Case-insensitive on display_name OR steam_id. Bound parameter, never
         # interpolated (#188); ILIKE wildcards in user input are escaped so a
         # '%' typed in the box searches for a literal '%'.
-        where += (" AND (p.display_name ILIKE :q ESCAPE '\\'"
-                  "      OR pb.steam_id   ILIKE :q ESCAPE '\\')")
+        search_sql = (" AND (p.display_name ILIKE :q ESCAPE '\\'"
+                      "      OR pb.steam_id   ILIKE :q ESCAPE '\\')")
         _esc = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         params["q"] = f"%{_esc}%"
     total = (await db.execute(text(
         "SELECT COUNT(*) FROM player_bans pb "
         "LEFT JOIN players p ON p.steam_id = pb.steam_id "
-        f"WHERE {where}"
+        "WHERE " + player_ban_active_sql("pb") + search_sql
     ), params)).scalar() or 0
     page_sql = ""
     if limit is not None:
@@ -48118,10 +49257,10 @@ async def admin_list_bans(
         params = {**params, "limit": limit, "offset": offset}
     rows = (await db.execute(text(
         "SELECT pb.id, pb.steam_id, pb.reason, pb.banned_by_steam_id, pb.banned_at, "
-        "       pb.unbanned_at, p.display_name "
+        "       pb.unbanned_at, p.display_name, " + _BAN_END_COLS_SQL.format(a="pb") + " "
         "FROM player_bans pb "
         "LEFT JOIN players p ON p.steam_id = pb.steam_id "
-        f"WHERE {where} "
+        "WHERE " + player_ban_active_sql("pb") + search_sql + " "
         # id as a stable tiebreak so paging can't repeat or skip a row when
         # several bans share a banned_at instant.
         "ORDER BY pb.banned_at DESC, pb.id DESC"
@@ -48135,6 +49274,8 @@ async def admin_list_bans(
             "reason": r["reason"],
             "banned_by_steam_id": r["banned_by_steam_id"],
             "banned_at": r["banned_at"].isoformat() if r["banned_at"] else None,
+            "expires_at": _ban_end_iso(r["expires_at"]),
+            "seconds_left": None if r["seconds_left"] is None else int(r["seconds_left"]),
         } for r in rows
     ], "total": int(total), "limit": limit, "offset": offset}
 
@@ -48204,13 +49345,106 @@ async def _ban_rate_gate_or_raise(db: AsyncSession, admin_steam_id: str, target_
                                    "blocked for now - flagged to #scr-admin.")
 
 
+# unbanned_by_steam_id of a timed ban the ban writer closed because it had
+# ended (migration 417): the system closed it, not an admin. The column is
+# TEXT with no foreign key (028), so the marker needs no admin_users row.
+BAN_CLOSED_BY_EXPIRY = "system:expired"
+# A ban length, in minutes: one minute to the maximum, models.BAN_MAX_MINUTES
+# (BAN_MAX_HOURS, 365 days of 24 hours, after the ban's start).
+BAN_DURATION_MAX_MINUTES = BAN_MAX_MINUTES
+
+
+def _ban_end_sql(duration_minutes, start: str) -> str:
+    """The SQL value of a ban's end: `start` plus the length in minutes (bound
+    as :ban_minutes), or `start` plus the maximum (models.ban_cap_sql) when no
+    length is given. Never NULL. The ONE helper every api writer of
+    player_bans.expires_at takes its value from (test_ban_cap_pg.py counts
+    the writers and their calls of it). `start` is SQL this module builds (a
+    column or a clock read), never request text. Built in code, so no bind
+    exists only to be null-tested (learning #448)."""
+    if duration_minutes is None:
+        return ban_cap_sql(start)
+    return f"({start} + make_interval(mins => CAST(:ban_minutes AS integer)))"
+
+
+def _ban_past_maximum_detail(latest_end) -> str:
+    """The refusal of a length change whose end would pass the ban's latest
+    possible end (its start plus the maximum), naming that end."""
+    return (f"ban_length_past_maximum: a ban lasts at most {BAN_MAX_DAYS} days "
+            f"({BAN_MAX_HOURS} hours) from its start; the latest end this ban can "
+            f"have is {_ban_end_iso(latest_end)}")
+
+
+async def _ban_set_length_core(db: AsyncSession, *, admin_steam_id: str, target_steam_id: str,
+                               active, duration_minutes) -> dict:
+    """A length change on an ACTIVE ban (B4): the active row's end becomes
+    NOW() plus the length, or, with no length (null), the ban's start plus
+    the maximum (the latest end it can have). An end later than the ban's
+    start plus the maximum is refused (422, naming that latest end) and
+    nothing is written: the UPDATE's own predicate holds the bound, so the
+    row is never offered a value migration 418's CHECK would refuse. Called
+    by _apply_ban_core under the target's identity lock, before any of a new
+    ban's side effects (no session, portal, queue or card write: the ban
+    they belong to is already in force), so it writes exactly this UPDATE
+    and one admin_actions row holding the old and the new end. The reason
+    and the row count do not change. Does NOT commit."""
+    params = {"id": active["id"]}
+    if duration_minutes is not None:
+        params["ban_minutes"] = int(duration_minutes)
+        _new_end = _ban_end_sql(duration_minutes, "NOW()")
+    else:
+        _new_end = _ban_end_sql(None, "pb.banned_at")
+    row = (await db.execute(text(
+        "UPDATE player_bans pb SET expires_at = " + _new_end + " "
+        "WHERE pb.id = :id AND " + player_ban_active_sql("pb") + " "
+        "AND " + _new_end + " <= " + ban_cap_sql("pb.banned_at") + " "
+        "RETURNING " + _BAN_END_COLS_SQL.format(a="pb")
+    ), params)).mappings().first()
+    if row is None:
+        # The bound refused the end, or the row stopped being active, which
+        # is unreachable under the identity lock every writer of this key's
+        # rows takes; the second is refused rather than reported as a change.
+        cap = (await db.execute(text(
+            "SELECT " + ban_cap_sql("pb.banned_at") + " AS latest_end, "
+            + player_ban_active_sql("pb") + " AS active "
+            "FROM player_bans pb WHERE pb.id = :id"
+        ), {"id": active["id"]})).mappings().first()
+        if cap is not None and cap["active"]:
+            raise HTTPException(status_code=422, detail=_ban_past_maximum_detail(cap["latest_end"]))
+        raise HTTPException(status_code=409, detail="ban_changed_concurrently")
+    old_end, new_end = _ban_end_iso(active["expires_at"]), _ban_end_iso(row["expires_at"])
+    db.add(AdminAction(
+        admin_steam_id=admin_steam_id, action="ban_length", target_steam_id=target_steam_id,
+        details={"ban_id": str(active["id"]), "old_expires_at": old_end,
+                 "new_expires_at": new_end, "duration_minutes": duration_minutes},
+    ))
+    return {"status": "length_changed", "steam_id": target_steam_id, "reason": active["reason"],
+            "expires_at": new_end,
+            "seconds_left": None if row["seconds_left"] is None else int(row["seconds_left"])}
+
+
 async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam_id: str,
-                          reason: str) -> dict:
+                          reason: str, duration_minutes: int | None = None,
+                          length_sent: bool = False) -> dict:
     """The ban WRITE core, extracted verbatim from admin_ban (Sept 6 item b,
     B-2): identity lock, session and portal revocation, queue-row revocation,
-    the already_banned check, the PlayerBan + AdminAction rows. Does NOT
+    the already_banned check, the player_bans + AdminAction rows. Does NOT
     commit — admin_ban commits right after; the moderation-case act path
-    commits together with its case row. Returns the route's response dict."""
+    commits together with its case row. Returns the route's response dict.
+
+    B4 (migration 417): `length_sent` says the request carried
+    duration_minutes (null included, which means the maximum). Then, for a
+    target already under an ACTIVE ban, the core changes that ban's end and
+    returns (_ban_set_length_core) before any side effect below. Otherwise
+    it runs as before; a new ban's row carries banned_at = one clock read
+    taken at the insert, after the identity lock, and expires_at = that
+    start plus the length, or plus the maximum (models.BAN_MAX_HOURS) when
+    no length was given -- every ban ends (the cap ruling of 16 Nov 2026,
+    migration 418). An ENDED open row of the same key is closed first, in
+    this transaction and under this lock, as the system
+    (BAN_CLOSED_BY_EXPIRY): migration 417's unique index holds one open row
+    per key, so the earlier ban stays in the log, closed, and no two rows of
+    one key are ever both active."""
     # Identity lock FIRST, before any purge (round-13 find 6: with the lock
     # taken after the session purge, a steam_auth finalization holding the
     # lock could insert a fresh session AFTER our purge but BEFORE our ban
@@ -48218,12 +49452,21 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     # behind, and therefore see, this whole transaction).
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"),
                      {"sid": target_steam_id})
+    if length_sent:
+        _active = await _active_ban_details(db, target_steam_id)
+        if _active is not None:
+            return await _ban_set_length_core(
+                db, admin_steam_id=admin_steam_id, target_steam_id=target_steam_id,
+                active=_active, duration_minutes=duration_minutes)
     # Revoke live Steam sessions (audit lower-pri item): without this a banned
     # player's existing verified session kept authenticating session-gated
     # endpoints until its 24h expiry. Ban checks at usage sites still apply;
     # this closes the token half. Runs BEFORE the already_banned early return
     # (Codex review find) so re-banning also re-purges — the recovery lever
     # for any session that survived (migration 152 cleans pre-batch bans).
+    # The lever is a re-ban that carries NO length: a request that carries
+    # duration_minutes for an account under an active ban is a length change
+    # and has returned above, before this purge and every one below.
     await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"),
                      {"sid": target_steam_id})
     # Portal tokens are live authority too (round-10 find 2): a banned
@@ -48242,7 +49485,28 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     _bpid = (await db.execute(text(
         "SELECT id FROM players WHERE steam_id = :sid"
     ), {"sid": target_steam_id})).scalar()
+    _ban_inv_ended = []
     if _bpid is not None:
+        # Migration 416's change: an open-lobby seat the ban removes ends the
+        # invites it sent for that lobby, under the lobby row's lock. Each such
+        # lobby row is locked BEFORE the queue rows below, so the ban keeps
+        # the canonical lobby -> queue-row order, and in the order account
+        # deletion takes them (FFA, then 2v2, then 1v2). The banned player's
+        # own joins wait on the identity lock above, so the seat cannot move
+        # to another lobby meanwhile; a seat that left in between leaves the
+        # end below with nothing to end.
+        _ban_lobbies = []
+        for _lmode, _lqt, _llt in (("ffa", "ffa_queue", "ffa_lobbies"),
+                                   ("team", "team_queue", "team_lobbies"),
+                                   ("ovt", "ovt_queue", "ovt_lobbies")):
+            _blid = (await db.execute(text(
+                f"SELECT series_id FROM {_lqt} WHERE player_id = :pid AND status = 'lobby'"
+            ), {"pid": _bpid})).scalar()
+            if _blid is not None:
+                await db.execute(text(
+                    f"SELECT 1 FROM {_llt} WHERE id = :lid FOR NO KEY UPDATE"
+                ), {"lid": _blid})
+                _ban_lobbies.append((_lmode, _blid))
         # ALL-status row delete (round-18 find 1). Round 15's pair-DISSOLUTION
         # branch was racy because it did partner WRITES from a status-filtered
         # snapshot; a bare unconditional DELETE of the banned player's own
@@ -48251,8 +49515,9 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
         # from entry through commit, so this DELETE either waits behind a
         # formation that commits first (room pre-dates the ban — legal) or
         # commits first, leaving the formation's member read empty (no room —
-        # the invariant). Lock order stays acyclic: ban = identity -> queue
-        # rows; formation = queue rows only, never identity. Innocent
+        # the invariant). Lock order stays acyclic: ban = identity -> (the
+        # open lobby rows above, migration 416's change) -> queue rows;
+        # formation = queue rows only, never identity. Innocent
         # partners self-heal via their polls' missing-opponent handling; live
         # groups keep reporting against their FROZEN rosters (member_ids /
         # series slots), which never referenced queue rows.
@@ -48260,6 +49525,8 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
             await db.execute(text(
                 f"DELETE FROM {_qt} WHERE player_id = :pid"
             ), {"pid": _bpid})
+        for _lmode, _blid in _ban_lobbies:
+            _ban_inv_ended += await _invite_end_departed(db, _lmode, _blid, [_bpid])
         # The candidate scans additionally exclude active bans (round-16) and
         # the issuance branches re-check all members (round-17) — those stay
         # as defense-in-depth around this serialization.
@@ -48293,25 +49560,88 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     await db.execute(text(
         "DELETE FROM pc_delivery_leases WHERE subject_id IN "
         "(SELECT id FROM players WHERE steam_id = :sid)"), {"sid": target_steam_id})
+    # Migration 416's change: the invitees' revisions for the invites ended
+    # above, after the drain. On a new ban the core makes three writes after
+    # it, and none can wait on another transaction of the application:
+    # migration 417's close of this key's ended ban row here, the ban row's
+    # INSERT right after it, and the admin action row, which goes out when
+    # the session next flushes (at the caller's commit at the latest). Every
+    # writer of a key's player_bans
+    # rows holds that key's identity lock, which this core takes first (the
+    # close and the insert here, _ban_set_length_core inside this core,
+    # admin_unban through its sorted identity locks). The ban row's foreign
+    # key reads the admin's admin_users row, which the application never
+    # writes or locks; the admin action row has no foreign key (migration 192
+    # dropped it) and no unique key but its random id. _moderation_case_act
+    # then writes its case row, which it locked before this core, and its own
+    # admin action row; neither can wait either.
+    await _invite_bump(db, _ban_inv_ended)
     existing = await _is_banned(db, target_steam_id)
     if existing is not None:   # round-15 find 3: "" is an ACTIVE ban too
-        return {"status": "already_banned", "reason": existing}
+        # The answer gains the active ban's end (B4), after its two keys.
+        _end = await _active_ban_details(db, target_steam_id)
+        return {"status": "already_banned", "reason": existing,
+                "expires_at": _ban_end_iso(_end["expires_at"]) if _end else None,
+                "seconds_left": (int(_end["seconds_left"])
+                                 if _end and _end["seconds_left"] is not None else None)}
     # Normalize a blank reason at the boundary (find 3): the row's existence
     # is the ban; the reason is display-only and must never be empty.
     # Normalize AND truncate ONCE (round-17 find 4): every sink — ban row,
     # audit details, response — carries this exact value.
     _ban_reason = ((reason or "").strip() or "violation")[:256]
-    db.add(PlayerBan(steam_id=target_steam_id, reason=_ban_reason, banned_by_steam_id=admin_steam_id))
+    # An ENDED timed ban of this key is closed by the system before the new
+    # row (migration 417's index holds one open row per key): its unbanned_at
+    # is the end it reached, so the log keeps when it stopped applying.
+    _closed = [str(x) for x in (await db.execute(text(
+        "UPDATE player_bans SET unbanned_by_steam_id = :closer, unbanned_at = expires_at "
+        "WHERE steam_id = :sid AND unbanned_at IS NULL "
+        "AND expires_at IS NOT NULL AND expires_at <= NOW() RETURNING id"
+    ), {"closer": BAN_CLOSED_BY_EXPIRY, "sid": target_steam_id})).scalars().all()]
+    # The new row, by SQL rather than the ORM class (the cap ruling,
+    # migration 418): its start and its end come from ONE read of the
+    # database's clock, taken here, after the identity lock (clock_timestamp(),
+    # not NOW(), which is this transaction's start and would date a ban that
+    # waited on the lock before what committed during the wait). The ORM's
+    # banned_at default was the api process's clock, so start plus the
+    # maximum could pass the table's bound by the skew between the two
+    # clocks. Every column is named, with the value the ORM class wrote:
+    # id a fresh uuid4 (the ORM default; the table's default is
+    # gen_random_uuid()), unbanned_at and unbanned_by_steam_id NULL.
+    _ban_params = {"id": str(uuid.uuid4()), "sid": target_steam_id, "reason": _ban_reason,
+                   "adm": admin_steam_id}
+    if duration_minutes is not None:
+        _ban_params["ban_minutes"] = int(duration_minutes)
+    _ban_row = (await db.execute(text(
+        "WITH c AS (SELECT clock_timestamp() AS t) "
+        "INSERT INTO player_bans (id, steam_id, reason, banned_by_steam_id, banned_at, "
+        "unbanned_at, unbanned_by_steam_id, expires_at) "
+        "SELECT CAST(:id AS uuid), CAST(:sid AS text), CAST(:reason AS text), CAST(:adm AS text), "
+        "c.t, NULL, NULL, " + _ban_end_sql(duration_minutes, "c.t") + " FROM c "
+        "RETURNING id, banned_at, expires_at"
+    ), _ban_params)).mappings().one()
+    _ban_end = _ban_row["expires_at"]
+    _details = {"reason": _ban_reason}
+    if length_sent:
+        _details["duration_minutes"] = duration_minutes
+        _details["expires_at"] = _ban_end_iso(_ban_end)
+    if _closed:
+        _details["closed_ended_ban_ids"] = _closed
     db.add(AdminAction(
         admin_steam_id=admin_steam_id, action="ban", target_steam_id=target_steam_id,
         # The NORMALIZED reason (round-16 find 6): audit and ban row must
         # agree — raw whitespace here showed a different "reason" to audit
         # consumers than the ban itself carried.
-        details={"reason": _ban_reason},
+        details=_details,
     ))
     # The bot's poll_new_bans loop picks this up from /internal/recent-bans and
     # posts it to #scr-admin (item 4).
-    return {"status": "banned", "steam_id": target_steam_id, "reason": _ban_reason}
+    # The start and the end come from one clock read, so at the start the
+    # end is exactly the length ahead: seconds_left is the length in seconds.
+    _ban_len_s = (int(duration_minutes) * 60 if duration_minutes is not None
+                  else BAN_MAX_HOURS * 3600)
+    return {"status": "banned", "steam_id": target_steam_id, "reason": _ban_reason,
+            "expires_at": _ban_end_iso(_ban_end),
+            "seconds_left": _ban_len_s}
 
 
 class _AdminBanReq(BaseModel):
@@ -48319,10 +49649,46 @@ class _AdminBanReq(BaseModel):
     target_steam_id: str
     reason: str = "violation"
     hmac_signature: str | None = None
+    # B4: the ban's length in minutes, 1 to BAN_DURATION_MAX_MINUTES
+    # (models.BAN_MAX_MINUTES, 365 days); absent or null = the maximum.
+    # StrictInt, so a string, a float or a boolean is a 422 naming the field,
+    # never coerced; a length over the maximum is a 422 whose message names
+    # the maximum in days (_ban_minutes_within_maximum). Not in the
+    # signature's canonical string, which stays admin:{admin}:ban:{target}.
+    # Whether it was SENT (null included) is model_fields_set, which tells a
+    # length change on an active ban apart from a repeat of the 1.41.0
+    # request.
+    duration_minutes: StrictInt | None = Field(default=None, ge=1)
+
+    @field_validator("duration_minutes")
+    @classmethod
+    def _ban_minutes_within_maximum(cls, v):
+        if v is not None and v > BAN_DURATION_MAX_MINUTES:
+            raise ValueError(f"duration_minutes is at most {BAN_DURATION_MAX_MINUTES} "
+                             f"({BAN_MAX_DAYS} days); a ban lasts at most {BAN_MAX_DAYS} days")
+        return v
 
 
 @app.post("/api/v1/admin/ban", tags=["Admin"])
 async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: AsyncSession = Depends(get_db)):
+    """Ban an account (admin HMAC over admin:{admin}:ban:{target}).
+
+    Every ban ends, at most 365 days (models.BAN_MAX_HOURS) after its start.
+    Without duration_minutes (every 1.41.0 request): a target with no active
+    ban is banned until its start plus the maximum ("banned"); a target
+    already under an active ban gets the repeat cleanup (sessions, portal
+    sessions, queue rows, card withdrawal) and "already_banned" with the
+    active ban's reason, nothing else written. With the field (1 minute to
+    the maximum, or null for the maximum; a longer length is a 422 naming
+    the maximum in days): a target with no active ban is banned with
+    expires_at = its start plus the length; a target under an active ban has
+    that ban's end set (NOW() plus the length, or its start plus the maximum
+    for null; an end past its start plus the maximum is a 422 naming the
+    latest end it can have), its reason kept, no side effect of a new ban
+    repeated, one admin_actions "ban_length" row holding the old and the new
+    end, and answers "length_changed". Every answer ends with expires_at
+    (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
+    for a ban row written before migration 418, which gives it an end."""
     _mod_target_or_422(req.target_steam_id, "target_steam_id")   # before the signature, the reads, the locks and the gate (r13)
     await _require_admin(db, req.admin_steam_id, "ban", req.target_steam_id, req.hmac_signature)
     # ONE lock order on every ban path (Sept 6 item b, review r2): the
@@ -48345,7 +49711,9 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     target_w = _mail_identity_to_write(rows, req.target_steam_id)
     await _ban_rate_gate_or_raise(db, req.admin_steam_id, req.target_steam_id, target_w=target_w)
     result = await _apply_ban_core(db, admin_steam_id=req.admin_steam_id,
-                                   target_steam_id=req.target_steam_id, reason=req.reason)
+                                   target_steam_id=req.target_steam_id, reason=req.reason,
+                                   duration_minutes=req.duration_minutes,
+                                   length_sent="duration_minutes" in req.model_fields_set)
     await db.commit()
     return result
 
@@ -48358,7 +49726,10 @@ async def get_recent_bans(
     db: AsyncSession = Depends(get_db),
 ):
     """Bot-only feed for the #scr-admin poller: newly-added active bans,
-    chronological. Mirrors /internal/recent-flags."""
+    chronological. Mirrors /internal/recent-flags. Active is the one
+    definition (models.player_ban_active_sql); each row gains `expires_at`
+    (UTC ISO 8601 with Z) as its last key, never null: a row written before
+    migration 418 answers the end 418 gives it, its start plus the maximum."""
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected or x_internal_key != expected:
         raise HTTPException(status_code=403, detail="Invalid internal key")
@@ -48370,9 +49741,13 @@ async def get_recent_bans(
         cutoff = row[0] if row else None
     q = (
         "SELECT pb.id::text AS id, pb.steam_id, pb.reason, pb.banned_by_steam_id, "
-        "       pb.banned_at, p.display_name "
+        # A row written before migration 418 has no end yet; the notice
+        # names the end 418 gives it (its start plus the maximum), so every
+        # notice carries one.
+        "       pb.banned_at, p.display_name, "
+        "       COALESCE(pb.expires_at, " + ban_cap_sql("pb.banned_at") + ") AS expires_at "
         "FROM player_bans pb LEFT JOIN players p ON p.steam_id = pb.steam_id "
-        "WHERE pb.unbanned_at IS NULL "
+        "WHERE " + player_ban_active_sql("pb") + " "
         + ("AND pb.banned_at > :cutoff " if cutoff else "")
         + "ORDER BY pb.banned_at ASC LIMIT :limit"
     )
@@ -48383,7 +49758,8 @@ async def get_recent_bans(
     return {"bans": [
         {"id": r["id"], "steam_id": r["steam_id"], "reason": r["reason"],
          "banned_by_steam_id": r["banned_by_steam_id"], "display_name": r["display_name"],
-         "banned_at": r["banned_at"].isoformat() if r["banned_at"] else None}
+         "banned_at": r["banned_at"].isoformat() if r["banned_at"] else None,
+         "expires_at": _ban_end_iso(r["expires_at"])}
         for r in rows
     ]}
 
@@ -48420,9 +49796,13 @@ async def admin_unban(req: _AdminUnbanReq, _slot=Depends(_pc_writer_slot), db: A
     _mail_actor_live_or_raise(rows, req.admin_steam_id)
     admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
     target_w = _mail_identity_to_write(rows, req.target_steam_id)
+    # Only an ACTIVE ban is released (the one definition): for a timed ban
+    # that has ended the UPDATE releases nothing, and the route answers what
+    # it answers for an account with no ban (rows 0). The ended row stays
+    # open until the next ban of this key closes it as the system.
     res = await db.execute(text(
         "UPDATE player_bans SET unbanned_at = NOW(), unbanned_by_steam_id = :admin "
-        "WHERE steam_id = :sid AND unbanned_at IS NULL"
+        "WHERE steam_id = :sid AND " + player_ban_active_sql("player_bans")
     ), {"admin": admin_w, "sid": req.target_steam_id})
     _mod_release_or_422(req.target_steam_id, res.rowcount)   # outside the domain and nothing released: 422, nothing written
     db.add(AdminAction(
@@ -49257,6 +50637,12 @@ async def team_queue_leave(request: Request, steam_id: str = Query(...),
             text("DELETE FROM team_queue WHERE player_id = :pid"),
             {"pid": player.id},
         )
+        # Migration 416's change: an open-lobby member leaving through the
+        # queue leave ends the invites they sent for that lobby (the group
+        # lock above holds the lobby row).
+        if r["status"] == "lobby" and r["series_id"] is not None:
+            await _invite_bump(db, await _invite_end_departed(
+                db, "team", r["series_id"], [player.id]))
         await db.commit()
     return {"status": "left"}
 
@@ -53606,6 +54992,12 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
     await db.execute(text(
         "DELETE FROM ovt_queue WHERE player_id = :pid"
     ), {"pid": me["player_id"]})
+    # Migration 416's change: an open-lobby member leaving through the queue
+    # leave ends the invites they sent for that lobby (the group lock above
+    # holds the lobby row).
+    if me["status"] == "lobby" and me["series_id"] is not None:
+        await _invite_bump(db, await _invite_end_departed(
+            db, "ovt", me["series_id"], [me["player_id"]]))
     await db.commit()
     return {"status": "ok", "lock_dissolved": dissolved}
 
@@ -55212,7 +56604,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # above is `FOR NO KEY UPDATE` with NO `SKIP LOCKED`: it WAITS. The 1v2
     # horizon janitor takes the same mode on the same row WITH `SKIP LOCKED`
     # — its locking read is
-    # PIN main.py:4865 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
+    # PIN main.py:5016 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
     # and the clause is the line under it. So the two can
     # never both decide this row: either the janitor meets this report's lock
     # and DECLINES the row for that tick, or it commits its void first and
@@ -56814,7 +58206,10 @@ async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: str | None,
     nothing.
 
     THE VARIANT SCAN READS THE SAME SET THE QUOTA COUNTS -- this group's
-    PENDING NULL-room rows -- and never more of them than the quota admits.
+    PENDING NULL-room rows, and since QDIG-1 its FILED ones (a row the
+    janitor filed is still held, not reviewed by an admin: it keeps counting
+    against the quota and a redelivery of it is still recognised) -- and
+    never more of them than the quota admits.
     Round 5's note claimed a bound the statement did not have: it read every
     NULL-room row the group had ever produced, reviewed and discarded history
     included, under the advisory lock the caller holds, so a long-lived lobby's
@@ -56849,7 +58244,7 @@ async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: str | None,
         for prior in (await db.execute(text(
             "SELECT payload FROM match_report_quarantine"
             " WHERE mode = :m AND group_id = :g AND photon_room_id IS NULL"
-            "   AND status = 'pending'"
+            "   AND status IN ('pending', 'filed')"
             " ORDER BY created_at, id"
             " LIMIT 50"
         ), {"m": mode, "g": group_id})).scalars().all():
@@ -56965,7 +58360,7 @@ async def _quarantine_report(db: AsyncSession, *, mode: str, reason: str, status
         if group_id is not None:
             _pending = (await db.execute(text("""
                 SELECT COUNT(*) FROM match_report_quarantine
-                 WHERE mode = :m AND group_id = :g AND status = 'pending'
+                 WHERE mode = :m AND group_id = :g AND status IN ('pending', 'filed')
             """), {"m": mode, "g": group_id})).scalar() or 0
             if int(_pending) >= 50:
                 if not _window_owned:
@@ -57780,8 +59175,50 @@ class _LobbyJoinReq(_LobbyCreateReq):
     lobby_id: str
 
 
+class _LobbyEntry:
+    """A lobby create's or join's work before its commit: `answer` is the
+    route's reply, `lobby_id` the lobby's id, `player_id` the caller's, and
+    `note` the line logged after the commit (None for a recovery rejoin,
+    which has never logged one). `bump` holds the mail rows of the invites
+    the work ended (a join's pruning ends the pruned members' invites,
+    migration 416's change); the route bumps them (_invite_bump) as the
+    transaction's last statement, before its commit."""
+    __slots__ = ("answer", "lobby_id", "player_id", "note", "bump")
+
+    def __init__(self, answer: dict, lobby_id, player_id, note: str | None, bump=()):
+        self.answer = answer
+        self.lobby_id = lobby_id
+        self.player_id = player_id
+        self.note = note
+        self.bump = list(bump)
+
+
+async def _lobby_entry_after_commit(db: AsyncSession, entry: _LobbyEntry, cfg: dict) -> dict:
+    """What a lobby create or join does once its transaction has committed,
+    in the order the routes have always used: the log line, then the
+    eviction of the caller's searches in the other queues. `cfg` names the
+    mode's queue and label (_lobby_cfg's, or _FFA_LOBBY_QUEUE_CFG). A lobby
+    member is committed to this mode; the eviction is post-commit, in its
+    own transactions, SKIP LOCKED. Returns the route's answer."""
+    if entry.note:
+        print(entry.note)
+    await _evict_other_queue_searching(db, [entry.player_id], cfg["queue"],
+                                       f"an open {cfg['label']} lobby")
+    return entry.answer
+
+
 async def _lobby_create_impl(mode: str, req: _LobbyCreateReq, request: Request,
                              db: AsyncSession) -> dict:
+    entry = await _lobby_create_core(mode, req, request, db)
+    await db.commit()
+    return await _lobby_entry_after_commit(db, entry, _lobby_cfg(mode))
+
+
+async def _lobby_create_core(mode: str, req: _LobbyCreateReq, request: Request,
+                             db: AsyncSession) -> _LobbyEntry:
+    """Everything a create does before its commit, in the same order, so a
+    route can add its own rows to the same transaction. The caller commits,
+    then hands the result to _lobby_entry_after_commit."""
     cfg = _lobby_cfg(mode)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
@@ -57809,19 +59246,30 @@ async def _lobby_create_impl(mode: str, req: _LobbyCreateReq, request: Request,
     """), {"lid": lobby_id, "host": player.id, "pw": _pw})
     await _lobby_enroll_caller(db, mode, player, req, lobby_id,
                                mod_version=_request_mod_version(request))
-    await db.commit()
-    print(f"[{cfg['label']}-LOBBY] {req.steam_id} opened lobby {lobby_id}"
-          f"{' (private)' if _pw else ''}")
-    # A lobby member is committed to this mode — clear their searches
-    # elsewhere. Post-commit, own transaction, SKIP LOCKED.
-    await _evict_other_queue_searching(db, [player.id], cfg["queue"],
-                                       f"an open {cfg['label']} lobby")
-    return {"status": "ok", "lobby_id": str(lobby_id), "has_password": bool(_pw),
-            "max_players": cfg["players"]}
+    return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id), "has_password": bool(_pw),
+                        "max_players": cfg["players"]}, lobby_id, player.id,
+                       f"[{cfg['label']}-LOBBY] {req.steam_id} opened lobby {lobby_id}"
+                       f"{' (private)' if _pw else ''}")
 
 
 async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
                            db: AsyncSession) -> dict:
+    entry = await _lobby_join_core(mode, req, request, db)
+    await _invite_bump(db, entry.bump)
+    await db.commit()
+    return await _lobby_entry_after_commit(db, entry, _lobby_cfg(mode))
+
+
+async def _lobby_join_core(mode: str, req: _LobbyJoinReq, request: Request,
+                           db: AsyncSession, invite=None) -> _LobbyEntry:
+    """Everything a join does before its commit, in the same order, so a
+    route can add its own rows to the same transaction. The caller commits,
+    then hands the result to _lobby_entry_after_commit.
+
+    `invite` (an accept, migration 416's change) takes the password's place
+    for this one player: its row is locked right after the lobby row and
+    before the pruning, and re-checked after it (_InviteJoinHook). Every
+    other gate is the join's own, in the join's order."""
     cfg = _lobby_cfg(mode)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
@@ -57847,6 +59295,8 @@ async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
         f"SELECT id, status, password_hash, kicked_steam_ids, friendly_fire, same_cards"
         f"  FROM {cfg['lobbies']} WHERE id = :lid FOR UPDATE"
     ), {"lid": lobby_id})).mappings().first()
+    if invite is not None:
+        await invite.lock(db)
     if lrow is None or lrow["status"] != "open":
         raise HTTPException(404, "That lobby is no longer open")
     # Aug 8 (Sid): a kicked player may not rejoin THIS lobby. Checked before
@@ -57857,8 +59307,10 @@ async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
         raise HTTPException(403, "kicked_from_lobby")
     # Password AFTER the open-check (so a wrong password and a dead lobby stay
     # distinguishable) and BEFORE any membership mutation (so a failed guess
-    # can never leave a partial enrollment behind).
-    _lobby_password_check(lrow["password_hash"], req.password)
+    # can never leave a partial enrollment behind). An accept's invite stands
+    # in for it.
+    if invite is None:
+        _lobby_password_check(lrow["password_hash"], req.password)
     # A1 r2 (review MEDIUM :45600, swept from the one site it names to all
     # four). A seat pruned here is out of the lobby, but its lobby lease
     # outlives the row and keeps that player cross-mode blocked for the rest
@@ -57875,7 +59327,12 @@ async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
            AND NOT ({LOBBY_MEMBER_FRESH_SQL})
         RETURNING player_id
     """), {"lid": lobby_id})).all()]
+    _ended_invites = []
     if _pruned_seats:
+        # D7 (migration 416's change): a pruned seat's pending invites for
+        # this lobby end with it, from the DELETE's own RETURNING set (the one
+        # set that is exact, as above), before its leases go.
+        _ended_invites = await _invite_end_departed(db, mode, lobby_id, _pruned_seats)
         # Fenced to this mode+lobby: a lease the seat has SINCE taken
         # elsewhere is not this lobby's to destroy.
         await db.execute(text(
@@ -57885,19 +59342,19 @@ async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
     live = await _lobby_live_members(db, mode, lobby_id)
     await _assert_no_service_subject(
         db, affected_player_ids=[m["player_id"] for m in live] + [player.id])
+    if invite is not None:
+        invite.recheck(live)
     if any(m["player_id"] == player.id for m in live):
         # Idempotent rejoin — short-circuit so the capacity check can't 409
         # our own existing seat.
         await _lobby_enroll_caller(db, mode, player, req, lobby_id,
                                    mod_version=_request_mod_version(request))
-        await db.commit()
-        # Eviction runs on this path too: if the FIRST enrollment's
-        # best-effort eviction failed, the recovery rejoin is the only later
-        # actor that can repair the cross-queue ghost.
-        await _evict_other_queue_searching(db, [player.id], cfg["queue"],
-                                           f"an open {cfg['label']} lobby")
-        return {"status": "ok", "lobby_id": str(lobby_id),
-                "player_count": len(live), "max_players": cfg["players"]}
+        # Eviction runs on this path too, after the caller's commit: if the
+        # FIRST enrollment's best-effort eviction failed, the recovery rejoin
+        # is the only later actor that can repair the cross-queue ghost.
+        return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id),
+                            "player_count": len(live), "max_players": cfg["players"]},
+                           lobby_id, player.id, None, _ended_invites)
     if len(live) >= cfg["players"]:
         raise HTTPException(409, "That lobby is full")
     # Room rules (migration 306): a lobby whose CURRENT settings are
@@ -57910,13 +59367,11 @@ async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
         raise HTTPException(409, "rules_unsupported")
     await _lobby_enroll_caller(db, mode, player, req, lobby_id,
                                mod_version=_request_mod_version(request))
-    await db.commit()
-    print(f"[{cfg['label']}-LOBBY] {req.steam_id} joined lobby {lobby_id} "
-          f"({len(live) + 1}/{cfg['players']})")
-    await _evict_other_queue_searching(db, [player.id], cfg["queue"],
-                                       f"an open {cfg['label']} lobby")
-    return {"status": "ok", "lobby_id": str(lobby_id),
-            "player_count": len(live) + 1, "max_players": cfg["players"]}
+    return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id),
+                        "player_count": len(live) + 1, "max_players": cfg["players"]},
+                       lobby_id, player.id,
+                       f"[{cfg['label']}-LOBBY] {req.steam_id} joined lobby {lobby_id} "
+                       f"({len(live) + 1}/{cfg['players']})", _ended_invites)
 
 
 async def _lobby_state_impl(mode: str, steam_id: str, request: Request,
@@ -57982,6 +59437,9 @@ async def _lobby_state_impl(mode: str, steam_id: str, request: Request,
             "DELETE FROM queue_leases WHERE player_id = :pid"
             "   AND mode = :mode AND group_id = :lid"),
             {"pid": me["player_id"], "mode": mode, "lid": lobby_id})
+        # Migration 416's change: a member who leaves an open lobby ends the
+        # invites they sent for it (the lobby row is locked above).
+        await _invite_bump(db, await _invite_end_departed(db, mode, lobby_id, [me["player_id"]]))
         await db.commit()
         print(f"[LEASE] open {mode} lobby seat expired for {steam_id} (lobby {lobby_id})")
         return {"status": "not_in_lobby"}
@@ -57996,6 +59454,10 @@ async def _lobby_state_impl(mode: str, steam_id: str, request: Request,
         "seen": max(0, int(seen_settings_version or 0)), "cur": _cur_ver})
     live = await _lobby_live_members(db, mode, lobby_id)
     host_id = _lobby_effective_host(lrow["host_player_id"], live)
+    # Migration 416's change: the lobby's invites, for a member whose client
+    # is at or above the invite floor (an older client is never sent them).
+    invites = (await _invite_lobby_list(db, mode, lobby_id, me["player_id"], host_id)
+               if _invite_ok_for(request) else None)
     now_utc = datetime.now(timezone.utc)
     await db.commit()
     _rules = _rules_from_lobby_row(lrow)
@@ -58042,6 +59504,7 @@ async def _lobby_state_impl(mode: str, steam_id: str, request: Request,
             "wait_seconds": int((now_utc - m["joined_at"]).total_seconds()) if m["joined_at"] else 0,
             **_member_flags(m),
         } for m in live],
+        **({"invites": invites} if invites is not None else {}),
     }
 
 
@@ -58163,6 +59626,10 @@ async def _lobby_leave_impl(mode: str, steam_id: str, expected_lobby_id: str | N
     await db.execute(text(
         "DELETE FROM queue_leases WHERE player_id = :pid AND group_id = CAST(:lid AS uuid)"
     ), {"pid": me["player_id"], "lid": str(lobby_id)})
+    # Migration 416's change: the leaver's pending invites for this lobby end
+    # with them (sender_left), and a disband ends the rest (lobby_closed);
+    # the invitees' revisions move as the transaction's last statement.
+    _inv_ended = await _invite_end_departed(db, mode, lobby_id, [me["player_id"]])
     remaining = (await db.execute(text(f"""
         SELECT player_id FROM {cfg['queue']}
          WHERE series_id = :lid AND status = 'lobby' AND {LOBBY_MEMBER_FRESH_SQL}
@@ -58182,6 +59649,7 @@ async def _lobby_leave_impl(mode: str, steam_id: str, expected_lobby_id: str | N
         # lobby that is about to start. No-op for 'ovt' (no bet table).
         if _killed is not None:
             await _refund_lobby_bets(db, mode, lobby_id, "lobby_disbanded")
+            _inv_ended += await _invite_end_lobby(db, mode, lobby_id, "lobby_closed")
     else:
         # Promote only when the LEAVER was the stored host (a read never
         # persists the derived host — see _lobby_effective_host).
@@ -58192,6 +59660,7 @@ async def _lobby_leave_impl(mode: str, steam_id: str, expected_lobby_id: str | N
             await db.execute(text(
                 f"UPDATE {cfg['lobbies']} SET host_player_id=:h WHERE id=:lid"
             ), {"h": remaining[0], "lid": lobby_id})
+    await _invite_bump(db, _inv_ended)
     await db.commit()
     print(f"[{cfg['label']}-LOBBY] {steam_id} left lobby {lobby_id}"
           f"{' (disbanded)' if disbanded else f' ({len(remaining)} left)'}")
@@ -58650,6 +60119,12 @@ async def _lobby_kick_impl(mode: str, req: _LobbyKickReq, request: Request,
     await db.execute(text(
         "DELETE FROM queue_leases WHERE player_id = :pid AND mode = :m AND group_id = :lid"),
         {"pid": target["player_id"], "m": mode, "lid": lobby_id})
+    # Migration 416's change: the kicked member's pending invites for this
+    # lobby end (sender_left), and so do the lobby's pending invites to them
+    # (invitee_kicked); the invitees' revisions move as the last statement.
+    _inv_ended = await _invite_end_departed(db, mode, lobby_id, [target["player_id"]])
+    _inv_ended += await _invite_end_kicked(db, mode, lobby_id, [target["player_id"]])
+    await _invite_bump(db, _inv_ended)
     await db.commit()
     print(f"[{cfg['label']}-LOBBY] host {req.steam_id} kicked {req.target_steam_id} "
           f"from lobby {lobby_id}")
@@ -58786,9 +60261,16 @@ async def _lobby_start_common(db: AsyncSession, mode: str, steam_id: str, reques
     # the fix: that would drop the group lock this function still needs for
     # the checks below and for the caller's Start. Instead, commit only on the
     # way out through a raise, where the lock is being released anyway.
+    #
+    # Migration 416's change: a refusal that commits the evictions also ends
+    # the invites the removed seats sent (stale and banned alike) and bumps
+    # their invitees' revisions as its last statement. A start that goes
+    # through ends every pending invite of the lobby at its caller instead.
     async def _fail(exc: HTTPException):
         if _banned:
             try:
+                await _invite_bump(db, await _invite_end_departed(
+                    db, mode, lobby_id, _pruned_seats + _banned))
                 await db.commit()
             except Exception as _cex:
                 print(f"[{cfg['label']}-LOBBY] ban-eviction commit failed: {_cex}")
@@ -59101,6 +60583,14 @@ async def team_lobby_start(req: _LobbyStartReq, request: Request,
         await db.rollback()
         raise HTTPException(status_code=409, detail=
                             "A lobby member entered another live match")
+    # Migration 416's change: the start ends the lobby's pending invites
+    # (lobby_started) and bumps their invitees' revisions, the last write
+    # before the relock stamp below, which stays last (r4 H1). One
+    # recorded exception to the bump-last rule (the design note, section
+    # 13): the stamp updates the team_series row this start already holds
+    # (the adopt's UPDATE above), so it waits on no lock while the revision
+    # rows are held.
+    await _invite_bump(db, await _invite_end_lobby(db, "team", lobby_id, "lobby_started"))
     if _pick_outcome == "picked":
         # r4 finding (H1 placement): the relock stamp must be the LAST write
         # before commit so the 10-minute DC fence measures externally-visible
@@ -59237,6 +60727,9 @@ async def ovt_lobby_start(req: _LobbyStartReq, request: Request,
         await db.rollback()
         raise HTTPException(status_code=409, detail=
                             "A lobby member entered another live match")
+    # Migration 416's change: the start ends the lobby's pending invites
+    # (lobby_started) and bumps their invitees' revisions, as its last write.
+    await _invite_bump(db, await _invite_end_lobby(db, "ovt", lobby_id, "lobby_started"))
     await db.commit()
     print(f"[1v2-LOBBY] host {req.steam_id} started lobby {lobby_id} "
           f"series {series_id} room {room} solo={solo['steam_id']}")
@@ -59543,9 +61036,22 @@ async def _ffa_lobby_enroll_caller(db: AsyncSession, player, req, lobby_id) -> N
                 detail="You're in a live match in another mode - finish it first")
 
 
+# FFA's queue and label in _lobby_cfg's shape, for _lobby_entry_after_commit.
+_FFA_LOBBY_QUEUE_CFG = {"queue": "ffa_queue", "label": "FFA"}
+
+
 @app.post("/api/v1/ffa/lobby/create", tags=["FFA Queue"])
 async def ffa_lobby_create(req: _FfaLobbyCreateReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Open a host lobby. The caller becomes host and its only member."""
+    entry = await _ffa_lobby_create_core(req, request, db)
+    await db.commit()
+    return await _lobby_entry_after_commit(db, entry, _FFA_LOBBY_QUEUE_CFG)
+
+
+async def _ffa_lobby_create_core(req: _FfaLobbyCreateReq, request: Request,
+                                 db: AsyncSession) -> _LobbyEntry:
+    """Everything an FFA create does before its commit, in the same order,
+    as _lobby_create_core is for the other modes."""
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     _presence_touch(req.steam_id)
@@ -59569,17 +61075,28 @@ async def ffa_lobby_create(req: _FfaLobbyCreateReq, request: Request, db: AsyncS
         VALUES (:lid, 'open', 0, '{}', :host, NOW(), :pw)
     """), {"lid": lobby_id, "host": player.id, "pw": _pw})
     await _ffa_lobby_enroll_caller(db, player, req, lobby_id)
-    await db.commit()
-    print(f"[FFA-LOBBY] {req.steam_id} opened lobby {lobby_id}")
-    # A lobby member is committed to FFA — clear their searches elsewhere
-    # (design review find 3; post-commit, own transactions, SKIP LOCKED).
-    await _evict_other_queue_searching(db, [player.id], "ffa_queue", "an open FFA lobby")
-    return {"status": "ok", "lobby_id": str(lobby_id)}
+    return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id)}, lobby_id, player.id,
+                       f"[FFA-LOBBY] {req.steam_id} opened lobby {lobby_id}")
 
 
 @app.post("/api/v1/ffa/lobby/join", tags=["FFA Queue"])
 async def ffa_lobby_join(req: _FfaLobbyJoinReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Join an open host lobby from the browser."""
+    entry = await _ffa_lobby_join_core(req, request, db)
+    await _invite_bump(db, entry.bump)
+    await db.commit()
+    answer = await _lobby_entry_after_commit(db, entry, _FFA_LOBBY_QUEUE_CFG)
+    # Config echo (Codex client round-2 find 13): without it the client's
+    # mirrors show defaults (or the PREVIOUS lobby's values) until the first
+    # membership poll lands.
+    return {**answer, **(await _ffa_lobby_config_echo(db, entry.lobby_id))}
+
+
+async def _ffa_lobby_join_core(req: _FfaLobbyJoinReq, request: Request,
+                               db: AsyncSession, invite=None) -> _LobbyEntry:
+    """Everything an FFA join does before its commit, in the same order, as
+    _lobby_join_core is for the other modes, `invite` included. The route
+    adds the config echo after its commit."""
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     _presence_touch(req.steam_id)
@@ -59601,6 +61118,8 @@ async def ffa_lobby_join(req: _FfaLobbyJoinReq, request: Request, db: AsyncSessi
     lrow = (await db.execute(text(
         "SELECT id, status, password_hash, kicked_steam_ids FROM ffa_lobbies WHERE id = :lid FOR UPDATE"
     ), {"lid": lobby_id})).mappings().first()
+    if invite is not None:
+        await invite.lock(db)
     if lrow is None or lrow["status"] != "open":
         raise HTTPException(404, "That lobby is no longer open")
     # Aug 8 (Sid): kicked players may not rejoin — before the password so the
@@ -59610,8 +61129,9 @@ async def ffa_lobby_join(req: _FfaLobbyJoinReq, request: Request, db: AsyncSessi
     # Aug 6 item 9. Checked under the lobby lock and BEFORE any membership
     # mutation, so a wrong password cannot leave a partial enrollment behind.
     # Deliberately AFTER the open-check so a wrong password and a dead lobby
-    # stay distinguishable to the client.
-    _lobby_password_check(lrow["password_hash"], req.password)
+    # stay distinguishable to the client. An accept's invite stands in for it.
+    if invite is None:
+        _lobby_password_check(lrow["password_hash"], req.password)
     # A1 r2 (review MEDIUM :45600, swept from the one site it names to all
     # four). A seat pruned here is out of the lobby, but its lobby lease
     # outlives the row and keeps that player cross-mode blocked for the rest
@@ -59628,7 +61148,10 @@ async def ffa_lobby_join(req: _FfaLobbyJoinReq, request: Request, db: AsyncSessi
            AND NOT ({FFA_LOBBY_MEMBER_FRESH_SQL})
         RETURNING player_id
     """), {"lid": lobby_id})).all()]
+    _ended_invites = []
     if _pruned_seats:
+        # D7 (migration 416's change): as _lobby_join_core's pruning.
+        _ended_invites = await _invite_end_departed(db, "ffa", lobby_id, _pruned_seats)
         # Fenced to this mode+lobby: a lease the seat has SINCE taken
         # elsewhere is not this lobby's to destroy.
         await db.execute(text(
@@ -59638,28 +61161,24 @@ async def ffa_lobby_join(req: _FfaLobbyJoinReq, request: Request, db: AsyncSessi
     live = await _ffa_live_lobby_members(db, lobby_id)
     await _assert_no_service_subject(
         db, affected_player_ids=[m["player_id"] for m in live] + [player.id])
+    if invite is not None:
+        invite.recheck(live)
     if any(m["player_id"] == player.id for m in live):
         # Idempotent same-lobby rejoin handled in the enroll helper too, but
         # short-circuit so the capacity check below can't 409 our own row.
         await _ffa_lobby_enroll_caller(db, player, req, lobby_id)
-        await db.commit()
-        # Eviction runs on the idempotent path too (impl review find 10): if
-        # the FIRST enrollment's best-effort eviction failed, the recovery
-        # rejoin is the only later actor that can repair the cross-queue ghost.
-        await _evict_other_queue_searching(db, [player.id], "ffa_queue", "an open FFA lobby")
-        return {"status": "ok", "lobby_id": str(lobby_id),
-                **(await _ffa_lobby_config_echo(db, lobby_id))}
+        # Eviction runs on the idempotent path too, after the caller's commit
+        # (impl review find 10): if the FIRST enrollment's best-effort
+        # eviction failed, the recovery rejoin is the only later actor that
+        # can repair the cross-queue ghost.
+        return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id)}, lobby_id, player.id, None,
+                           _ended_invites)
     if len(live) >= FFA_MAX_PLAYERS:
         raise HTTPException(409, "That lobby is full")
     await _ffa_lobby_enroll_caller(db, player, req, lobby_id)
-    await db.commit()
-    print(f"[FFA-LOBBY] {req.steam_id} joined lobby {lobby_id} ({len(live)+1} members)")
-    await _evict_other_queue_searching(db, [player.id], "ffa_queue", "an open FFA lobby")
-    # Config echo (Codex client round-2 find 13): without it the client's
-    # mirrors show defaults (or the PREVIOUS lobby's values) until the first
-    # membership poll lands.
-    return {"status": "ok", "lobby_id": str(lobby_id),
-            **(await _ffa_lobby_config_echo(db, lobby_id))}
+    return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id)}, lobby_id, player.id,
+                       f"[FFA-LOBBY] {req.steam_id} joined lobby {lobby_id} ({len(live)+1} members)",
+                       _ended_invites)
 
 
 async def _ffa_lobby_config_echo(db: AsyncSession, lobby_id) -> dict:
@@ -60290,6 +61809,11 @@ async def ffa_lobby_start(req: _FfaLobbyStartReq, request: Request, db: AsyncSes
     # lock (I2 writer 1).
     room, region, ordered, _locked_ranked = await _ffa_lock_roster(
         db, lobby_id, live, offered_pid=me["player_id"])
+    # Migration 416's change: the start ends the lobby's pending invites
+    # (lobby_started) and bumps their invitees' revisions, as its last write.
+    # Every refusal above rolls back, the prunes with it, so no refusal owes
+    # an invite end.
+    await _invite_bump(db, await _invite_end_lobby(db, "ffa", lobby_id, "lobby_started"))
     await db.commit()
     print(f"[FFA-LOBBY] host {req.steam_id} started lobby {lobby_id} room {room} n={len(ordered)}")
     try:
@@ -60430,6 +61954,10 @@ async def ffa_lobby_kick(req: _LobbyKickReq, request: Request,
     await db.execute(text(
         "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ffa' AND group_id = :lid"),
         {"pid": target["player_id"], "lid": lobby_id})
+    # Migration 416's change: as the 2v2 and 1v2 kick (_lobby_kick_impl).
+    _inv_ended = await _invite_end_departed(db, "ffa", lobby_id, [target["player_id"]])
+    _inv_ended += await _invite_end_kicked(db, "ffa", lobby_id, [target["player_id"]])
+    await _invite_bump(db, _inv_ended)
     await db.commit()
     print(f"[FFA-LOBBY] host {req.steam_id} kicked {req.target_steam_id} from lobby {lobby_id}")
     return {"status": "kicked"}
@@ -60573,6 +62101,10 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
     if me["status"] == "lobby" and lobby_id is not None:
         await db.execute(text("DELETE FROM ffa_queue WHERE player_id = :pid"),
                          {"pid": me["player_id"]})
+        # Migration 416's change: the leaver's pending invites for this lobby
+        # end with them (sender_left), and a disband ends the rest
+        # (lobby_closed); the invitees' revisions move as the last statement.
+        _inv_ended = await _invite_end_departed(db, "ffa", lobby_id, [me["player_id"]])
         lrow = (await db.execute(text(
             "SELECT status, host_player_id FROM ffa_lobbies WHERE id = :lid"
         ), {"lid": lobby_id})).mappings().first()
@@ -60595,11 +62127,13 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
                         await _refund_lobby_bets(db, "ffa", lobby_id, "lobby_disbanded")
                     except Exception as _re:
                         print(f"[FFA-LOBBY] lobby-bet refund deferred to janitor: {_re}")
+                    _inv_ended += await _invite_end_lobby(db, "ffa", lobby_id, "lobby_closed")
             elif lrow["host_player_id"] == me["player_id"]:
                 await db.execute(text(
                     "UPDATE ffa_lobbies SET host_player_id=:h WHERE id=:lid"
                 ), {"h": live[0]["player_id"], "lid": lobby_id})
                 print(f"[FFA-LOBBY] host left lobby {lobby_id} — promoted earliest member")
+        await _invite_bump(db, _inv_ended)
         await db.commit()
         return {"status": "ok"}
     if me["status"] == "ready_join" and lobby_id is not None:
@@ -64865,10 +66399,12 @@ async def ffa_queue_list(db: AsyncSession = Depends(get_db)):
 
 @app.get("/api/v1/ffa/queue/poll/{steam_id}", tags=["FFA Queue"])
 async def ffa_queue_poll(steam_id: str, request: Request, db: AsyncSession = Depends(get_db)):
-    """Poll the FFA queue (_ffa_queue_poll_inner), then attach the assembly
-    notice after the poll's own COMMIT, whatever its status (the
-    connect-failure design, sec3.4)."""
+    """Poll the FFA queue (_ffa_queue_poll_inner), then attach, after the
+    poll's own COMMIT, an open lobby's invites (migration 416's change; see
+    _ffa_attach_invites) and the assembly notice, whatever the poll's status
+    (the connect-failure design, sec3.4)."""
     out = await _ffa_queue_poll_inner(steam_id, request, db)
+    out = await _ffa_attach_invites(db, request, steam_id, out)
     return await _ffa_attach_asm_notice(db, steam_id, out)
 
 
@@ -71617,6 +73153,7 @@ async def get_player_team_stats(steam_id: str, db: AsyncSession = Depends(get_db
     # Series streak — walk completed series newest first, count consecutive same-result.
     # No LIMIT: the loop breaks at the first opposite result, so it only walks the actual
     # streak. A prior LIMIT 50 silently capped the 2v2 streak at 50 (same class as #17).
+    # The ORDER BY is complete (completed_at, created_at, id) so equal completion times sort one way.
     streak_q = await db.execute(
         text("""
             SELECT s.winner_team,
@@ -71624,7 +73161,7 @@ async def get_player_team_stats(steam_id: str, db: AsyncSession = Depends(get_db
             FROM team_series s
             WHERE s.status = 'completed'
               AND :pid IN (s.t1a_id, s.t1b_id, s.t2a_id, s.t2b_id)
-            ORDER BY s.completed_at DESC
+            ORDER BY s.completed_at DESC, s.created_at DESC, s.id DESC
         """),
         {"pid": player.id},
     )
@@ -72260,28 +73797,55 @@ class _AdminQuarantineReq(BaseModel):
     note: str | None = None
 
 
-async def _quarantine_later_rated_count(db, mode: str, player_ids, since) -> int:
-    """How many results have been RATED for these participants since the
-    quarantined report was captured — in the rating system the report itself
-    would touch (Codex batch find 11: the check was FFA-only, so a 2v2
-    quarantine row could read 'safe to accept' while later 2v2 results made an
-    in-order apply impossible). FFA and 2v2 glicko are separate ladders, so
-    each mode checks only its own tables."""
+async def _quarantine_later_rated(db, mode: str, player_ids, since) -> tuple:
+    """(results, players): how many results have been RATED for these
+    participants since the quarantined report was captured — in the rating
+    system the report itself would touch (Codex batch find 11: the check was
+    FFA-only, so a 2v2 quarantine row could read 'safe to accept' while later
+    2v2 results made an in-order apply impossible) — and how many of the
+    participants those results hold. FFA and 2v2 glicko are separate ladders,
+    so each mode checks only its own tables. `results` is the number the
+    accept gate has always read; `players` is the number the admin is told."""
     pids = list(player_ids or [])
     if not pids:
-        return 0
+        return 0, 0
     if mode == "team":
-        return (await db.execute(text("""
-            SELECT COUNT(*) FROM team_matches tm
+        row = (await db.execute(text("""
+            SELECT COUNT(*) AS n,
+                   (SELECT COUNT(DISTINCT s.pid) FROM (
+                        SELECT unnest(ARRAY[t2.t1a_id, t2.t1b_id, t2.t2a_id, t2.t2b_id]) AS pid
+                          FROM team_matches t2 WHERE t2.created_at > :since) s
+                     WHERE s.pid = ANY(:pids)) AS players
+              FROM team_matches tm
              WHERE tm.created_at > :since
                AND (tm.t1a_id = ANY(:pids) OR tm.t1b_id = ANY(:pids)
                     OR tm.t2a_id = ANY(:pids) OR tm.t2b_id = ANY(:pids))
-        """), {"pids": pids, "since": since})).scalar() or 0
-    return (await db.execute(text("""
-        SELECT COUNT(*) FROM ffa_match_players f
-          JOIN ffa_matches m ON m.id = f.match_id
-         WHERE f.player_id = ANY(:pids) AND m.ended_at > :since
-    """), {"pids": pids, "since": since})).scalar() or 0
+        """), {"pids": pids, "since": since})).mappings().first()
+    else:
+        row = (await db.execute(text("""
+            SELECT COUNT(*) AS n, COUNT(DISTINCT f.player_id) AS players
+              FROM ffa_match_players f
+              JOIN ffa_matches m ON m.id = f.match_id
+             WHERE f.player_id = ANY(:pids) AND m.ended_at > :since
+        """), {"pids": pids, "since": since})).mappings().first()
+    return int((row or {}).get("n") or 0), int((row or {}).get("players") or 0)
+
+
+async def _quarantine_later_rated_count(db, mode: str, player_ids, since) -> int:
+    """The accept gate's count (_quarantine_later_rated's first number), for
+    the accept route and the triage view's c1."""
+    return (await _quarantine_later_rated(db, mode, player_ids, since))[0]
+
+
+def _quarantine_accept_verdict(results: int, players: int) -> tuple:
+    """(can_accept, the blocked reason in words) from _quarantine_later_rated.
+    The ONE computation the Admin list and the digest feed both call, so the
+    two can never say different things about one row."""
+    if not results:
+        return True, ""
+    who = max(int(players or 0), 1)
+    return False, (f"{who} player{'s have' if who != 1 else ' has'} played rated games since; "
+                   "adding this game now would need a full replay")
 
 
 # ── Routes: match-report quarantine (July 30 lifecycle sweep) ──────────────
@@ -72305,58 +73869,75 @@ async def admin_list_quarantine(
     reason, so Accept is offered only when nothing has moved since.
     """
     await _require_admin(db, admin_steam_id, "quarantine", "list", hmac_signature)
+    # QDIG-1: the stored body is selected through its size (the same CASE as
+    # every statement of the lane that selects it: above QDIG_BODY_MAX_BYTES
+    # it never reaches Python, and the 50 rows hand Python at most
+    # QDIG_DECODE_BUDGET_BYTES of body text in all, newest first), and read
+    # once by _qdig_read_body.
     rows = (await db.execute(text("""
-        SELECT q.id, q.mode, q.reason, q.http_status, q.group_id, q.photon_room_id,
-               q.player_ids, q.payload, q.status, q.created_at,
-               (SELECT COALESCE(ARRAY_AGG(p.display_name ORDER BY p.display_name), '{}'::text[])
-                  FROM players p WHERE p.id = ANY(q.player_ids)) AS names
-          FROM match_report_quarantine q
-         WHERE q.status = 'pending'
-         ORDER BY q.created_at DESC
-         LIMIT 50
-    """))).mappings().all()
+        SELECT s.id, s.mode, s.reason, s.http_status, s.group_id, s.photon_room_id,
+               s.player_ids, s.status, s.created_at, s.names,
+               CASE WHEN s.sz <= CAST(:body_max AS bigint) AND s.run <= CAST(:budget AS bigint)
+                    THEN s.body END AS payload,
+               s.sz > CAST(:body_max AS bigint) AS payload_oversize,
+               (s.sz <= CAST(:body_max AS bigint) AND s.run > CAST(:budget AS bigint)) AS payload_unread
+          FROM (SELECT q.id, q.mode, q.reason, q.http_status, q.group_id, q.photon_room_id,
+                       q.player_ids, q.status, q.created_at,
+                       q.payload::text AS body, octet_length(q.payload::text) AS sz,
+                       SUM(CASE WHEN octet_length(q.payload::text) <= CAST(:body_max AS bigint)
+                                THEN octet_length(q.payload::text) ELSE 0 END)
+                           OVER (ORDER BY q.created_at DESC, q.id DESC ROWS UNBOUNDED PRECEDING) AS run,
+                       (SELECT COALESCE(ARRAY_AGG(p.display_name ORDER BY p.display_name), '{}'::text[])
+                          FROM players p WHERE p.id = ANY(q.player_ids)) AS names
+                  FROM match_report_quarantine q
+                 WHERE q.status = 'pending'
+                 ORDER BY q.created_at DESC, q.id DESC
+                 LIMIT 50) s
+         ORDER BY s.created_at DESC, s.id DESC
+    """), {"body_max": QDIG_BODY_MAX_BYTES, "budget": QDIG_DECODE_BUDGET_BYTES})).mappings().all()
+    # QDIG-1: the facts the plain reason and the score read, in one batch
+    # (_qdig_load). A failure leaves the facts empty: every row then reads as
+    # NEEDS A DECISION with the body's own names, which is the safe direction.
+    pairs = _qdig_read_rows(rows)
+    try:
+        async with db.begin_nested():
+            facts = await _qdig_load(db, pairs)
+    except Exception as ex:
+        print(f"[QDIG] admin list facts not read: {type(ex).__name__}")
+        facts = _qdig_empty_facts()
     out = []
-    for r in rows:
-        # Has anything rated these players since? Any later FFA result for a
-        # participant means an accept would land out of order.
-        blocked = None
+    for r, body in pairs:
+        # Has anything rated these players since? Any later result for a
+        # participant means an accept would land out of order. The verdict
+        # and its words are _quarantine_accept_verdict, which D1 also calls.
+        # A failed check answers one fixed sentence, never the exception's
+        # text (which can carry a statement and runs past 140 characters).
         try:
             async with db.begin_nested():
-                later = await _quarantine_later_rated_count(
+                later = await _quarantine_later_rated(
                     db, r["mode"], r["player_ids"], r["created_at"])
-            if later:
-                blocked = (f"{later} later rated game(s) for these players — accepting now "
-                           "would apply rating out of order; needs an ordered replay")
+            can_accept, blocked = _quarantine_accept_verdict(*later)
         except Exception as ex:
-            blocked = f"eligibility check failed: {ex}"
-        # Compose the human-readable result from the stored payload. Without
-        # this the admin panel renders "score unavailable" on every row - and the
-        # score is the single fact an admin needs to judge what they are about to
-        # re-apply to the participants' ratings. The payload is the verbatim
-        # report, so this is derived, never trusted as authority.
-        score = ""
+            print(f"[QDIG] admin list eligibility for {r['id']} not checked: {type(ex).__name__}")
+            can_accept, blocked = False, QDIG_ELIGIBILITY_FAILED
+        # The human-readable result and reason, derived from the stored body
+        # (the verbatim report, never trusted as authority): the score with
+        # numbers, winner first, within the 64 characters the shipped client
+        # prints, and the reason as a plain sentence ending in its code.
+        # Names stay PLAIN TEXT here, unescaped: the client draws these
+        # strings as text (NativeUI), never as markdown; a test pins it.
+        v = _qdig_classify(r, body, facts)
         try:
-            pl = r["payload"] if isinstance(r["payload"], dict) else _json.loads(r["payload"])
-            if r["mode"] == "team":
-                def _tn(k):
-                    return str((pl.get(k) or {}).get("display_name") or "?")[:12]
-                score = (f"{_tn('t1a')} + {_tn('t1b')} {int(pl.get('t1_rounds_won') or 0)}"
-                         f" | {_tn('t2a')} + {_tn('t2b')} {int(pl.get('t2_rounds_won') or 0)}")
-            else:
-                entries = sorted(
-                    [(str(x.get("display_name") or "?")[:14], int(x.get("rounds_won") or 0))
-                     for x in (pl.get("players") or [])],
-                    key=lambda t: -t[1])
-                score = " | ".join(f"{n} {v}" for n, v in entries[:10])
+            score = _qdig_score(r, v, facts)
         except Exception:
             score = ""
         out.append({
-            "id": str(r["id"]), "mode": r["mode"], "reason": r["reason"],
+            "id": str(r["id"]), "mode": r["mode"], "reason": _qdig_admin_reason(r, v, facts),
             "score": score,
             "http_status": int(r["http_status"]), "created_at": r["created_at"].isoformat(),
             "player_names": list(r["names"] or []),
             "room": r["photon_room_id"], "status": r["status"],
-            "can_accept": blocked is None,
+            "can_accept": bool(can_accept),
             "accept_blocked_reason": blocked or "",
         })
     return {"reports": out}
@@ -73487,8 +75068,23 @@ async def internal_quarantine_digest(
     page. Every later request of the pass sends back hw and the last
     (created_at, id). A page holds pending rows with created_at <= hw ordered
     by (created_at, id), 500 at most, each as (id, mode, group, family,
-    created_at): no payload, no names. The pass ends on a short page. Nothing
-    is stored: the durable unposted state is the row's own status."""
+    created_at). The pass ends on a short page. Nothing is stored.
+
+    QDIG-1 (`qdig` = QDIG_FEED_FORM at the top): each row also carries the
+    keys of _qdig_feed_keys -- its class, the plain reason, the players'
+    DISPLAY NAMES and numbers, the reporter's name, the recorded game's short
+    code, the accept verdict in words, an opaque game key and `posted`; never
+    a Steam id, a player uuid or a room name. Names are PLAIN text: the bot
+    escapes every string it posts. `reason_head` is the reason without the
+    per-player differences (which `differences` carries apart); `malformed`
+    names the reader's word when the stored body could not be read (no
+    players and no numbers then). `class` is None where the detail read did
+    not fit the read budget or the page's body budget. The first page's
+    totals add needs_decision_games, needs_decision_oldest, reminder_due and
+    needs_decision_complete (false: the count is a floor). Which rows
+    the bot has posted, and when it last reminded, are the rows' own
+    digest_posted_at and digest_reminded_at (migration 419), written by the
+    posted route."""
     _require_internal_key(x_internal_key)
     later = (hw, after_at, after_id)
     if any(p is not None for p in later) and any(p is None for p in later):
@@ -73512,13 +75108,41 @@ async def internal_quarantine_digest(
         out["rows"] = await h.read(_TRIAGE_SQL_D1_PAGE, {
             "hw": out["hw"], "has_cursor": not first,
             "c_at": after_at, "c_id": str(after_id) if after_id else None, "lim": _TRIAGE_D1_PAGE})
+        # QDIG-1: what a person needs to judge each row, read in this same
+        # transaction, every statement admitted by the handle's deadline. The
+        # detail is optional: a page whose detail reads the deadline stopped
+        # answers 200 with `class` None on the rows it could not describe,
+        # and the bot describes them on a later pass. The accept gate's count
+        # runs in its own savepoint, as V2's c1 does, unposted rows first.
+        qd = out["qdig"] = {"detail": [], "facts": None, "gates": {}, "budget_spent": False}
+        try:
+            ids = [str(q["id"]) for q in out["rows"]]
+            if ids:
+                qd["detail"] = _qdig_read_rows(await h.read(_QDIG_SQL_D1_DETAIL, {
+                    "ids": ids, "body_max": QDIG_BODY_MAX_BYTES, "budget": QDIG_DECODE_BUDGET_BYTES}))
+            qd["facts"] = await _qdig_load(h._db, qd["detail"], deadline_check=h._admit)
+            for d, _b in sorted(qd["detail"], key=lambda db_: (db_[0]["digest_posted_at"] is not None,
+                                                                 db_[0]["created_at"], str(db_[0]["id"]))):
+                try:
+                    qd["gates"][str(d["id"])] = await h.run(
+                        _quarantine_later_rated, d["mode"], d["player_ids"], d["created_at"],
+                        savepoint=True)
+                except _TriageReadBudgetSpent:
+                    raise
+                except Exception as ex:
+                    if (_triage_ended_early(ex) or "").startswith(("08", "25")):
+                        raise
+                    print(f"[QDIG] later-rated count for {d['id']} not computed: {type(ex).__name__}")
+        except _TriageReadBudgetSpent:
+            qd["budget_spent"] = True
         return out
 
     async def build(r):
-        resp = {"hw": _triage_iso(r["hw"]), "page_size": _TRIAGE_D1_PAGE,
+        resp = {"hw": _triage_iso(r["hw"]), "page_size": _TRIAGE_D1_PAGE, "qdig": QDIG_FEED_FORM,
                 "rows": [{"id": str(q["id"]), "mode": q["mode"], "group": _triage_str(q["group_id"]),
                           "family": _triage_family(q["mode"], q["reason"], q["room_held"]),
                           "created_at": _triage_iso(q["created_at"])} for q in r["rows"]]}
+        needs = _qdig_feed_rows(resp["rows"], r["qdig"])
         t = r["totals"]
         if t is not None:
             by_mode = {row["mode"]: int(row["n"]) for row in t["by_mode"]}
@@ -73532,9 +75156,1039 @@ async def internal_quarantine_digest(
                     "id": str(oldest["id"]), "mode": oldest["mode"],
                     "group": _triage_str(oldest["group_id"]),
                     "created_at": _triage_iso(oldest["created_at"])}}
+            resp["totals"].update(_qdig_totals(needs, r["hw"], r["qdig"]["facts"] is not None,
+                                               resp["rows"], resp["totals"]["pending"]))
         return resp
 
     return await _triage_read_txn(db, read, build)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# QDIG-1: held game reports an admin can understand (16 Nov 2026)
+#
+# A pending held report is either NEEDS A DECISION or FOR THE RECORD, and
+# _qdig_classify is the one place that decides it. The janitor pass, the
+# digest feed (D1 above), the Admin list and /health all call it; a census
+# test pins that no second copy of the rule exists.
+#
+# FOR THE RECORD is narrow by construction, so that a mistake costs an admin
+# one question and never a held game: an FFA report refused as
+# ffa_game_contradiction whose room a recorded game holds, with the same
+# roster, winner, rounds, points, raw left_early and raw absent for every
+# player, the arm's own comparison (_ffa_report_contradiction, kills not
+# compared) agreeing, no two players sharing (rounds, points) in a lobby
+# whose kills break ties (only there could kills move a placement), and each
+# player's kill counts at most QDIG_KILLS_TOLERANCE apart and on the same
+# side of every paid kill threshold (QDIG_KILLS_THRESHOLDS, the
+# ffa_kills_50/ffa_kills_100 grants). Everything else, every 2v2 and 1v2 row
+# included, NEEDS A DECISION.
+#
+# A FOR THE RECORD row is set to status 'filed' by _qdig_janitor_pass, with a
+# machine-written review_note and reviewed_by NULL; the stored report body
+# stays. Nothing here changes the submit path or what Accept and Discard do.
+# ═══════════════════════════════════════════════════════════════════════════
+
+QDIG_NEEDS_DECISION = "needs_decision"
+QDIG_FOR_THE_RECORD = "for_the_record"
+QDIG_FILED = "filed"
+QDIG_FEED_FORM = 1                  # D1's top-level `qdig`: the rows carry the QDIG-1 keys
+QDIG_KILLS_TOLERANCE = 2            # largest kill-count gap a FOR THE RECORD row may hold
+QDIG_KILLS_THRESHOLDS = (50, 100)   # the settlement's paid kill achievements: strictly more than
+QDIG_POSTED_MAX_IDS = 200           # ids per call of the posted route
+QDIG_REMINDER_EVERY_S = 86400       # the reminder, while something needs a decision
+QDIG_COUNT_EVERY_S = 300            # the /health census, at most this often
+QDIG_PASS_TIMEOUT_S = 20.0          # the janitor pass's own time box
+_QDIG_ADMIN_REASON_MAX = 140
+_QDIG_ADMIN_SCORE_MAX = 64
+_QDIG_NAME_MAX = 32
+# The stored body's bounds, applied IN SQL before anything is decoded: a body
+# whose text is longer than QDIG_BODY_MAX_BYTES is never sent to Python (the
+# row reads MALFORMED, reason word "oversize"); and one statement hands
+# Python at most QDIG_DECODE_BUDGET_BYTES of body text in all (a running sum
+# in the statement; a row past it reads "unread" and is described by a later
+# call). The live rows of 16 Nov are 19.8 to 25.8 kB of text, six players at
+# most (about 4.3 kB a player), so an honest ten-player report is near 43 kB,
+# a sixth of the row bound. The capture stores model_dump() of a report the
+# schema validated (players at most 10; per player at most 200 card picks
+# and 1024 card offers) under the request middleware's 16 MB body cap
+# (_RL_MAX_BODY): the schema allows bodies of about a megabyte, and nothing
+# at capture bounds a body to this figure. A larger body reads "oversize":
+# it NEEDS A DECISION and is never filed.
+QDIG_BODY_MAX_BYTES = 262144
+QDIG_DECODE_BUDGET_BYTES = 8388608
+# The Admin list's accept_blocked_reason when the later-rated check failed:
+# one fixed sentence, never an exception's text.
+QDIG_ELIGIBILITY_FAILED = "The server could not check whether these players have played since; try again later."
+QDIG_CENSUS_MAX_ROWS = 200          # pending rows the /health census reads; more reads as -1
+QDIG_JANITOR_PAGE = 20              # candidates per janitor pass
+QDIG_TEAM_POINTS_MAX = 10000        # the 2v2 and 1v2 schemas bound points below only
+# The reader's verdicts other than a readable body. "unread" is not a
+# verdict on the body: the statement's budget stopped before it.
+QDIG_MALFORMED_WORDS = ("oversize", "unreadable", "not_object", "players", "roster_size", "player_shape",
+                        "field_type", "field_range", "account_id", "duplicate_player", "slots", "winner",
+                        "reporter", "marks", "room", "sides", "schema", "leave_figure")
+QDIG_UNREAD = "unread"
+
+# Process-local state of the janitor pass (primary only). needs_decision is
+# /health's quarantine_needs_decision: -1 until a census has run on this
+# process, which is also what the standby answers (it runs no janitor).
+_qdig_state = {"needs_decision": -1, "count_at": None, "after": None}
+
+_QDIG_SQL_MATCHES = """
+    SELECT m.id, m.photon_room_id, m.lobby_id, m.winner_id, m.invalidated_at
+      FROM ffa_matches m
+     WHERE m.photon_room_id = ANY(CAST(:rooms AS varchar[]))
+"""
+_QDIG_SQL_VECTORS = """
+    SELECT fmp.match_id, fmp.player_id, p.steam_id, fmp.rounds_won, fmp.points_total,
+           fmp.kills, fmp.left_early, fmp.absent, fmp.exclusion_reasons
+      FROM ffa_match_players fmp
+      JOIN players p ON p.id = fmp.player_id
+     WHERE fmp.match_id = ANY(CAST(:ids AS uuid[]))
+"""
+_QDIG_SQL_LOBBIES = """
+    SELECT id, is_ranked, kills_tiebreak, readmit_v1, player_count
+      FROM ffa_lobbies
+     WHERE id = ANY(CAST(:ids AS uuid[]))
+"""
+_QDIG_SQL_NAMES = """
+    SELECT steam_id, display_name, deleted_at
+      FROM players
+     WHERE steam_id = ANY(CAST(:sids AS varchar[]))
+"""
+# Every statement of this lane that selects the stored body selects it
+# through its size as text: NULL with payload_oversize above
+# QDIG_BODY_MAX_BYTES, NULL with payload_unread past the statement's running
+# budget QDIG_DECODE_BUDGET_BYTES (unposted rows first here, so a row not
+# yet listed is described before one already listed). Callers bind
+# body_max and budget from those constants.
+_QDIG_SQL_D1_DETAIL = """
+    SELECT s.id, s.mode, s.reason, s.group_id, s.photon_room_id, s.player_ids, s.created_at,
+           s.digest_posted_at, s.digest_reminded_at,
+           CASE WHEN s.sz <= CAST(:body_max AS bigint) AND s.run <= CAST(:budget AS bigint)
+                THEN s.body END AS payload,
+           s.sz > CAST(:body_max AS bigint) AS payload_oversize,
+           (s.sz <= CAST(:body_max AS bigint) AND s.run > CAST(:budget AS bigint)) AS payload_unread
+      FROM (SELECT q.id, q.mode, q.reason, q.group_id, q.photon_room_id, q.player_ids, q.created_at,
+                   q.digest_posted_at, q.digest_reminded_at,
+                   q.payload::text AS body, octet_length(q.payload::text) AS sz,
+                   SUM(CASE WHEN octet_length(q.payload::text) <= CAST(:body_max AS bigint)
+                            THEN octet_length(q.payload::text) ELSE 0 END)
+                       OVER (ORDER BY q.digest_posted_at IS NOT NULL, q.created_at, q.id
+                             ROWS UNBOUNDED PRECEDING) AS run
+              FROM match_report_quarantine q
+             WHERE q.id = ANY(CAST(:ids AS uuid[]))) s
+"""
+# The janitor's candidates: a keyset page of at most 20 ids after the
+# process-local cursor, which wraps to the start when a page comes back
+# short, so a row judged NEEDS A DECISION never hides the rows behind it.
+_QDIG_SQL_JANITOR_CANDIDATES = """
+    SELECT id, created_at
+      FROM match_report_quarantine
+     WHERE status = 'pending' AND mode = 'ffa' AND reason = 'ffa_game_contradiction'
+       AND reviewed_at IS NULL AND reviewed_by IS NULL
+       AND (NOT CAST(:has_cursor AS boolean)
+            OR (created_at, id) > (CAST(:c_at AS timestamptz), CAST(:c_id AS uuid)))
+     ORDER BY created_at ASC, id ASC
+     LIMIT 20
+"""
+# (LIMIT 20 is QDIG_JANITOR_PAGE, written as a literal for the janitor's
+# boot self-test; a test pins the two equal.)
+# The row lock, with the predicate re-read under it. FOR UPDATE because the
+# accept route takes FOR UPDATE on the same row (admin_accept_quarantine) and
+# the discard route's UPDATE takes FOR NO KEY UPDATE; this lock conflicts
+# with both, and SKIP LOCKED leaves a row an admin is acting on to the next
+# pass instead of waiting behind it.
+_QDIG_SQL_JANITOR_LOCK = """
+    SELECT id, mode, reason, group_id, photon_room_id, created_at,
+           CASE WHEN octet_length(payload::text) <= CAST(:body_max AS bigint)
+                THEN payload::text END AS payload,
+           octet_length(payload::text) > CAST(:body_max AS bigint) AS payload_oversize
+      FROM match_report_quarantine
+     WHERE id = CAST(:id AS uuid) AND status = 'pending' AND mode = 'ffa'
+       AND reason = 'ffa_game_contradiction'
+       AND reviewed_at IS NULL AND reviewed_by IS NULL
+     FOR UPDATE SKIP LOCKED
+"""
+_QDIG_SQL_JANITOR_FILE = """
+    UPDATE match_report_quarantine
+       SET status = 'filed', reviewed_at = NOW(), reviewed_by = NULL,
+           review_note = CAST(:note AS text)
+     WHERE id = CAST(:id AS uuid) AND status = 'pending'
+       AND reviewed_at IS NULL AND reviewed_by IS NULL
+"""
+# /health's census: pending rows oldest first, QDIG_CENSUS_MAX_ROWS + 1 of
+# them (201, a literal for the boot self-test; pinned by a test), so a
+# census that sees more than QDIG_CENSUS_MAX_ROWS knows it is incomplete.
+_QDIG_SQL_PENDING = """
+    SELECT s.id, s.mode, s.reason, s.group_id, s.photon_room_id, s.created_at,
+           CASE WHEN s.sz <= CAST(:body_max AS bigint) AND s.run <= CAST(:budget AS bigint)
+                THEN s.body END AS payload,
+           s.sz > CAST(:body_max AS bigint) AS payload_oversize,
+           (s.sz <= CAST(:body_max AS bigint) AND s.run > CAST(:budget AS bigint)) AS payload_unread
+      FROM (SELECT q.id, q.mode, q.reason, q.group_id, q.photon_room_id, q.created_at,
+                   q.payload::text AS body, octet_length(q.payload::text) AS sz,
+                   SUM(CASE WHEN octet_length(q.payload::text) <= CAST(:body_max AS bigint)
+                            THEN octet_length(q.payload::text) ELSE 0 END)
+                       OVER (ORDER BY q.created_at, q.id ROWS UNBOUNDED PRECEDING) AS run
+              FROM match_report_quarantine q
+             WHERE q.status = 'pending'
+             ORDER BY q.created_at ASC, q.id ASC
+             LIMIT 201) s
+     ORDER BY s.created_at ASC, s.id ASC
+"""
+_QDIG_SQL_POSTED_NEW = """
+    UPDATE match_report_quarantine
+       SET digest_posted_at = NOW()
+     WHERE id = ANY(CAST(:ids AS uuid[])) AND status = 'pending' AND digest_posted_at IS NULL
+    RETURNING id
+"""
+# A reminder acknowledgement inside its interval keeps the stamp it finds
+# (86400 s is QDIG_REMINDER_EVERY_S, pinned by a test), so a repeated
+# acknowledgement never moves the next reminder.
+_QDIG_SQL_POSTED_REMINDER = """
+    UPDATE match_report_quarantine
+       SET digest_reminded_at = NOW()
+     WHERE id = ANY(CAST(:ids AS uuid[])) AND status = 'pending'
+       AND (digest_reminded_at IS NULL OR digest_reminded_at <= NOW() - INTERVAL '86400 seconds')
+    RETURNING id
+"""
+
+
+def _qdig_empty_facts() -> dict:
+    return {"matches": {}, "vectors": {}, "lobbies": {}, "names": {}}
+
+
+def _qdig_bounds(model, field) -> tuple:
+    """(ge, le) of a schema field, read from the model the submit path
+    validates with (None where the schema sets no bound)."""
+    lo = hi = None
+    for m in model.model_fields[field].metadata:
+        if getattr(m, "ge", None) is not None:
+            lo = m.ge
+        if getattr(m, "le", None) is not None:
+            hi = m.le
+    return lo, hi
+
+
+# The settlement's own ranges (FfaPlayerEntry, TeamMatchReport,
+# OvtMatchReport) and its roster sizes (FFA_MIN_PLAYERS..FFA_MAX_PLAYERS),
+# pinned against their sources by a test.
+_QDIG_FFA_INT_FIELDS = {f: _qdig_bounds(FfaPlayerEntry, f)
+                        for f in ("slot", "rounds_won", "points_total", "kills")}
+_QDIG_LEAVE_FIGURE_RANGE = _qdig_bounds(FfaPlayerEntry, "game_points_at_leave")
+_QDIG_SIDE_SHAPES = {
+    "2v2": {"key": "t1a", "seats": (("t1a", "t1b"), ("t2a", "t2b")),
+            "rounds": ("t1_rounds_won", "t2_rounds_won"), "points": ("t1_points_total", "t2_points_total"),
+            "winner": "winner_team", "model": TeamMatchReport},
+    "1v2": {"key": "solo", "seats": (("solo",), ("duo_a", "duo_b")),
+            "rounds": ("solo_rounds_won", "duo_rounds_won"), "points": ("solo_points_total", "duo_points_total"),
+            "winner": "winner_side", "model": OvtMatchReport},
+}
+
+
+class _QdigMalformed(Exception):
+    def __init__(self, why: str):
+        super().__init__(why)
+        self.why = why
+
+
+def _qdig_col_room(row) -> str | None:
+    """The keyed room column (written by the capture from the validated
+    report), or None."""
+    room = row.get("photon_room_id")
+    return room[:64] if isinstance(room, str) and room else None
+
+
+def _qdig_body_value(row, why=None, **known) -> dict:
+    out = {"ok": why is None, "why": why, "shape": None, "room": _qdig_col_room(row), "reporter": None,
+           "winner": None, "players": [], "sides": None, "started_at": None, "is_ranked": None,
+           "report": None}
+    out.update(known)
+    return out
+
+
+def _qdig_int(x, lo, hi) -> bool:
+    """An int that is an int (not a bool, a str or a float), in [lo, hi]."""
+    return type(x) is int and (lo is None or x >= lo) and (hi is None or x <= hi)
+
+
+def _qdig_account(x) -> bool:
+    return type(x) is str and len(x) == 17 and x.isascii() and x.isdigit()
+
+
+def _qdig_need(cond, why):
+    if not cond:
+        raise _QdigMalformed(why)
+
+
+def _qdig_strict_model(model, pl):
+    """The settlement's own model over the WHOLE body, in pydantic's strict
+    form for JSON input: no field of any level reaches code after the reader
+    converted from another JSON type (a numeric string, a float, true/false
+    where an int is wanted, and the like are refused), so a field this
+    reader does not check by hand is still checked by type, and a field the
+    model gains later is too. The body is the decoded JSON object; it is
+    validated as JSON text so a time is read from its string form, as the
+    capture stored it. Any refusal is the word "schema"."""
+    try:
+        return model.model_validate_json(_json.dumps(pl), strict=True)
+    except Exception:
+        raise _QdigMalformed("schema")
+
+
+def _qdig_common(pl, players_ids: set) -> dict:
+    """The fields every shape shares: reporter, room, started_at, is_ranked."""
+    rep = pl.get("reported_by_steam_id")
+    _qdig_need(_qdig_account(rep), "reporter")
+    room = pl.get("photon_room_id")
+    _qdig_need(room is None or (type(room) is str and 0 < len(room) <= 64), "room")
+    started = pl.get("started_at")
+    when = None
+    if started is not None:
+        _qdig_need(type(started) is str and len(started) <= 64, "field_type")
+        try:
+            when = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        except ValueError:
+            raise _QdigMalformed("field_type")
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+    ranked = pl.get("is_ranked")
+    _qdig_need(ranked is None or type(ranked) is bool, "field_type")
+    return {"reporter": rep, "body_room": room, "started_at": when, "is_ranked": ranked}
+
+
+def _qdig_read_ffa(pl, row) -> dict:
+    players = pl.get("players")
+    _qdig_need(type(players) is list, "players")
+    _qdig_need(FFA_MIN_PLAYERS <= len(players) <= FFA_MAX_PLAYERS, "roster_size")
+    out = []
+    for p in players:
+        _qdig_need(type(p) is dict, "player_shape")
+        _qdig_need(_qdig_account(p.get("steam_id")), "account_id")
+        name = p.get("display_name")
+        _qdig_need(type(name) is str and len(name) <= 64, "field_type")
+        for f, (lo, hi) in _QDIG_FFA_INT_FIELDS.items():
+            _qdig_need(type(p.get(f)) is int, "field_type")
+            _qdig_need(_qdig_int(p.get(f), lo, hi), "field_range")
+        _qdig_need(type(p.get("left_early")) is bool and type(p.get("absent")) is bool, "marks")
+        # The leave figure feeds the early-leave grace decision that
+        # _ffa_report_contradiction compares: absent or null on a present
+        # seat and on an absent ghost; REQUIRED on a seat that left during
+        # this game (the submit path's 422, _ffa_missing_leave_figure); an
+        # int in the schema's range wherever it is given.
+        gpal = p.get("game_points_at_leave")
+        if gpal is not None:
+            _qdig_need(type(gpal) is int, "field_type")
+            _qdig_need(_qdig_int(gpal, *_QDIG_LEAVE_FIGURE_RANGE), "field_range")
+        _qdig_need(gpal is not None or not p["left_early"] or p["absent"], "leave_figure")
+        out.append({"steam_id": p["steam_id"], "name": name, "slot": p["slot"], "rounds": p["rounds_won"],
+                    "points": p["points_total"], "kills": p["kills"], "left_early": p["left_early"],
+                    "absent": p["absent"]})
+    ids = {p["steam_id"] for p in out}
+    _qdig_need(len(ids) == len(out), "duplicate_player")
+    # The settlement's slot rule: slot i is the i-th seat of the frozen
+    # roster, so the slots are exactly 0..n-1 (submit_ffa_match, "Slot
+    # mismatch").
+    _qdig_need(sorted(p["slot"] for p in out) == list(range(len(out))), "slots")
+    winner = pl.get("winner_steam_id")
+    _qdig_need(type(winner) is str and winner in ids, "winner")
+    common = _qdig_common(pl, ids)
+    report = _qdig_strict_model(FfaMatchReport, pl)
+    out.sort(key=lambda p: p["slot"])
+    return _qdig_body_value(row, shape="ffa", room=_qdig_col_room(row) or common["body_room"],
+                            reporter=common["reporter"], winner=winner, players=out,
+                            started_at=common["started_at"], is_ranked=common["is_ranked"], report=report)
+
+
+def _qdig_read_sides(pl, row) -> dict:
+    shape = next((k for k, s in _QDIG_SIDE_SHAPES.items() if s["key"] in pl), None)
+    _qdig_need(shape is not None, "sides")
+    spec = _QDIG_SIDE_SHAPES[shape]
+    sides, seen = [], set()
+    w = pl.get(spec["winner"])
+    _qdig_need(type(w) is int and w in (1, 2), "winner")
+    for n, seats in enumerate(spec["seats"]):
+        steams, names = [], []
+        for k in seats:
+            e = pl.get(k)
+            _qdig_need(type(e) is dict, "player_shape")
+            _qdig_need(_qdig_account(e.get("steam_id")), "account_id")
+            _qdig_need(e["steam_id"] not in seen, "duplicate_player")
+            seen.add(e["steam_id"])
+            nm = e.get("display_name")
+            _qdig_need(type(nm) is str and len(nm) <= 64, "field_type")
+            steams.append(e["steam_id"])
+            names.append(nm)
+        r, pts = pl.get(spec["rounds"][n]), pl.get(spec["points"][n])
+        _qdig_need(type(r) is int and type(pts) is int, "field_type")
+        _qdig_need(_qdig_int(r, *_qdig_bounds(spec["model"], spec["rounds"][n])), "field_range")
+        lo, hi = _qdig_bounds(spec["model"], spec["points"][n])
+        _qdig_need(_qdig_int(pts, lo, hi if hi is not None else QDIG_TEAM_POINTS_MAX), "field_range")
+        sides.append({"steams": steams, "names": names, "rounds": r, "points": pts, "won": w == n + 1})
+    common = _qdig_common(pl, seen)
+    _qdig_need(common["reporter"] in seen, "reporter")
+    _qdig_strict_model(spec["model"], pl)
+    return _qdig_body_value(row, shape=shape, room=_qdig_col_room(row) or common["body_room"],
+                            reporter=common["reporter"], sides=sides, started_at=common["started_at"],
+                            is_ranked=common["is_ranked"])
+
+
+def _qdig_read_body(row) -> dict:
+    """THE reader of a held row's stored body: the ONLY code of this lane
+    that touches row["payload"]. It reads the body once, into either a
+    validated value ({"ok": True, "shape": "ffa"|"2v2"|"1v2", "room",
+    "reporter", "winner", "players" (FFA, slot order), "sides" (2v2/1v2),
+    "started_at", "is_ranked", "report" (FFA: the validated model)}) or a
+    verdict ({"ok": False, "why": <a word of QDIG_MALFORMED_WORDS, or
+    QDIG_UNREAD>} with no number taken from the body). Strict: a JSON
+    object; FFA players a list of FFA_MIN_PLAYERS..FFA_MAX_PLAYERS objects,
+    every int an int in the schema's range, every account id 17 digits,
+    players unique, slots exactly 0..n-1, the winner one of the players,
+    both marks present and boolean; a 2v2 or 1v2 body its seats, sides,
+    winner and reporter alike. It cannot raise. The body arrives as text
+    of at most QDIG_BODY_MAX_BYTES (the statement's CASE), or NULL with
+    payload_oversize or payload_unread.
+
+    It validates the fields the classification, the texts and the census
+    USE (presence, type, range), and then the WHOLE body against the
+    settlement's own model in its strict form for JSON input
+    (_qdig_strict_model: FfaMatchReport, TeamMatchReport or OvtMatchReport),
+    so no field of the model reaches later code converted from another JSON
+    type; a key it
+    does not know, at either level, is ignored and never makes a row
+    MALFORMED, so a newer client's extra keys change nothing. The size
+    bound holds for the whole body. The slot rule is checked here because
+    the lobby-closed captures (submit_ffa_match's `lobby_<status>` and
+    `score_shape_mismatch` refusals) keep a report BEFORE the settlement's
+    own slot check runs."""
+    try:
+        if row.get("payload_oversize"):
+            return _qdig_body_value(row, "oversize")
+        if row.get("payload_unread"):
+            return _qdig_body_value(row, QDIG_UNREAD)
+        raw = row.get("payload")
+        if isinstance(raw, (bytes, bytearray)):
+            if len(raw) > QDIG_BODY_MAX_BYTES:
+                return _qdig_body_value(row, "oversize")
+            raw = bytes(raw).decode("utf-8")
+        if isinstance(raw, str):
+            if len(raw) > QDIG_BODY_MAX_BYTES or len(raw.encode("utf-8")) > QDIG_BODY_MAX_BYTES:
+                return _qdig_body_value(row, "oversize")
+            pl = _json.loads(raw)
+        elif type(raw) is dict:
+            pl = raw          # an already decoded body (the pure tests' rows)
+        else:
+            return _qdig_body_value(row, "unreadable")
+        if type(pl) is not dict:
+            return _qdig_body_value(row, "not_object")
+        if row.get("mode") == "ffa":
+            return _qdig_read_ffa(pl, row)
+        if row.get("mode") == "team":
+            return _qdig_read_sides(pl, row)
+        return _qdig_body_value(row, "sides")
+    except _QdigMalformed as ex:
+        return _qdig_body_value(row, ex.why)
+    except Exception:
+        try:
+            return _qdig_body_value(row, "unreadable")
+        except Exception:
+            return {"ok": False, "why": "unreadable", "shape": None, "room": None, "reporter": None,
+                    "winner": None, "players": [], "sides": None, "started_at": None, "is_ranked": None,
+                    "report": None}
+
+
+def _qdig_read_rows(rows) -> list:
+    """[(row as a dict, its body value)], each body read once."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        out.append((r, _qdig_read_body(r)))
+    return out
+
+
+def _qdig_steams(body) -> set:
+    """Every account the body names (its validated value; none when it is
+    not readable)."""
+    out = set()
+    if body["ok"]:
+        out.add(body["reporter"])
+        if body["winner"]:
+            out.add(body["winner"])
+        out.update(p["steam_id"] for p in body["players"])
+        for s in body["sides"] or []:
+            out.update(s["steams"])
+    out.discard(None)
+    return out
+
+
+async def _qdig_load(db, pairs, deadline_check=None) -> dict:
+    """The facts _qdig_classify and the texts read, for a set of held rows,
+    in a constant number of statements: the recorded games that hold their
+    rooms, those games' per-player rows, the lobbies (the rows' own and the
+    recorded games'), and the display names of everyone the bodies name.
+    `deadline_check` is called before each statement (the triage handle's deadline);
+    the janitor and the Admin list pass none. Each statement is a module
+    constant, so the janitor's boot self-test EXPLAINs every one of them."""
+    facts = _qdig_empty_facts()
+    rooms, lobby_ids, sids = set(), set(), set()
+    for r, body in pairs:
+        if r.get("mode") == "ffa":
+            if body["room"]:
+                rooms.add(body["room"])
+            if r.get("group_id") is not None:
+                lobby_ids.add(str(r["group_id"]))
+        sids |= _qdig_steams(body)
+    if rooms:
+        if deadline_check is not None:
+            deadline_check()
+        for m in (await db.execute(text(_QDIG_SQL_MATCHES),
+                                   {"rooms": sorted(rooms)})).mappings().all():
+            facts["matches"][m["photon_room_id"]] = dict(m)
+            if m["lobby_id"] is not None:
+                lobby_ids.add(str(m["lobby_id"]))
+    if facts["matches"]:
+        if deadline_check is not None:
+            deadline_check()
+        for v in (await db.execute(text(_QDIG_SQL_VECTORS),
+                                   {"ids": sorted(str(m["id"]) for m in facts["matches"].values())})
+                  ).mappings().all():
+            facts["vectors"].setdefault(str(v["match_id"]), []).append(dict(v))
+    if lobby_ids:
+        if deadline_check is not None:
+            deadline_check()
+        for lb in (await db.execute(text(_QDIG_SQL_LOBBIES),
+                                    {"ids": sorted(lobby_ids)})).mappings().all():
+            facts["lobbies"][str(lb["id"])] = dict(lb)
+    if sids:
+        if deadline_check is not None:
+            deadline_check()
+        for p in (await db.execute(text(_QDIG_SQL_NAMES),
+                                   {"sids": sorted(sids)})).mappings().all():
+            facts["names"][p["steam_id"]] = dict(p)
+    return facts
+
+
+def _qdig_code(match_id) -> str:
+    """A recorded game's code: the first 12 hexadecimal characters of its
+    id, the value /evidence game code: and GET /api/v1/matches/code take."""
+    return str(match_id).replace("-", "").lower()[:12]
+
+
+
+def _qdig_classify(row, body, facts) -> dict:
+    """THE classification of one pending held row (see the block comment):
+    {"class", "room", "match", "recorded_game", "voided", "differences",
+     "blockers", "report", "body", "malformed", "unread"}. `body` is the
+    row's _qdig_read_body value, read once by the caller. `differences`
+    lists every way the held account differs from the recorded one, as
+    {"steam_id", "field", "held", "recorded"}; `blockers` names, in plain
+    words, why a contradiction row is not FOR THE RECORD. A body that is
+    not readable (MALFORMED) NEEDS A DECISION; one the statement's budget
+    left unread is `unread` and described by a later call. Pure: facts come
+    from _qdig_load."""
+    v = {"class": QDIG_NEEDS_DECISION, "room": body["room"], "match": None, "recorded_game": None,
+         "voided": False, "differences": [], "blockers": [], "report": None, "body": body,
+         "malformed": None, "unread": False}
+    if body["why"] == QDIG_UNREAD:
+        v["unread"] = True
+        return v
+    if not body["ok"]:
+        v["malformed"] = body["why"]
+        v["blockers"].append("the stored report cannot be read")
+        return v
+    if row.get("mode") != "ffa" or body["shape"] != "ffa":
+        return v
+    room = body["room"]
+    report = body["report"]
+    v["report"] = report
+    match = facts["matches"].get(room) if room else None
+    if match is None:
+        return v
+    v["match"] = match
+    v["recorded_game"] = _qdig_code(match["id"])
+    v["voided"] = match.get("invalidated_at") is not None
+    vec = facts["vectors"].get(str(match["id"])) or []
+    lobby = facts["lobbies"].get(str(match.get("lobby_id"))) or {}
+    rec = {x["steam_id"]: x for x in vec}
+    rec_winner = next((x["steam_id"] for x in vec
+                       if str(x["player_id"]) == str(match.get("winner_id"))), None)
+    diffs, blockers = v["differences"], v["blockers"]
+    if report.winner_steam_id != rec_winner:
+        diffs.append({"steam_id": None, "field": "winner",
+                      "held": report.winner_steam_id, "recorded": rec_winner})
+    held_sids = [p.steam_id for p in report.players]
+    if set(held_sids) != set(rec):
+        diffs.append({"steam_id": None, "field": "roster", "held": len(held_sids),
+                      "recorded": len(rec)})
+    for p in report.players:
+        r = rec.get(p.steam_id)
+        if r is None:
+            continue
+        for field, held, recorded in (
+                ("rounds_won", int(p.rounds_won), int(r["rounds_won"] or 0)),
+                ("points_total", int(p.points_total), int(r["points_total"] or 0)),
+                ("kills", int(p.kills or 0), int(r["kills"] or 0)),
+                ("left_early", bool(p.left_early), bool(r["left_early"])),
+                ("absent", bool(p.absent), bool(r["absent"]))):
+            if held != recorded:
+                diffs.append({"steam_id": p.steam_id, "field": field, "held": held,
+                              "recorded": recorded})
+    if row.get("reason") != "ffa_game_contradiction":
+        return v
+    if any(d["field"] != "kills" for d in diffs):
+        blockers.append("the result differs, not only kills")
+        return v
+    # The arm's own comparison, kills not compared: roster, winner, rounds,
+    # points and the server's own did-not-play decision (fmp.absent holds
+    # the decision, ghosts, graces and assembly reasons included).
+    prior_vec = {x["steam_id"]: (int(x["rounds_won"] or 0), int(x["points_total"] or 0),
+                                 int(x["kills"] or 0), bool(x["left_early"]), bool(x["absent"]))
+                 for x in vec}
+    stored = {x["steam_id"]: x.get("exclusion_reasons") for x in vec}
+    eff = ({s for s, t in prior_vec.items() if t[4]} if lobby.get("readmit_v1") else None)
+    if _ffa_report_contradiction(rec_winner, prior_vec, report, False, eff,
+                                 stored_reasons=stored) is not None:
+        blockers.append("the server's own comparison finds a difference besides kills")
+        return v
+    # Placements: with rounds and points equal for every player, kills can
+    # move a placement only where they break a tie, which a lobby does only
+    # when its kills_tiebreak flag is set (submit_ffa_match's _place_key).
+    if lobby.get("kills_tiebreak"):
+        seen = {}
+        for p in report.players:
+            seen.setdefault((int(p.rounds_won), int(p.points_total)), []).append(p.steam_id)
+        if any(len(s) > 1 for s in seen.values()):
+            blockers.append("two players share rounds and points where kills break ties")
+            return v
+    for d in diffs:
+        held, recorded = int(d["held"]), int(d["recorded"])
+        if abs(held - recorded) > QDIG_KILLS_TOLERANCE:
+            blockers.append(f"a kill count differs by more than {QDIG_KILLS_TOLERANCE}")
+            return v
+        if any((held > t) != (recorded > t) for t in QDIG_KILLS_THRESHOLDS):
+            blockers.append("a kill count crosses a paid kill achievement")
+            return v
+    v["class"] = QDIG_FOR_THE_RECORD
+    return v
+
+
+# ── the words ──────────────────────────────────────────────────────────────
+
+def _qdig_clean(value, limit: int = _QDIG_NAME_MAX) -> str:
+    s = " ".join("".join(ch if ch.isprintable() else " " for ch in str(value or "")).split())
+    return s[:limit]
+
+
+def _qdig_name(facts, steam_id, fallback=None) -> str:
+    """A display name, never a Steam id: the account's current name, else
+    the name the body carried, else 'unknown player'."""
+    p = facts["names"].get(str(steam_id or ""))
+    if p is not None and p.get("deleted_at") is not None:
+        return "deleted player"
+    name = _qdig_clean((p or {}).get("display_name")) or _qdig_clean(fallback)
+    return name or "unknown player"
+
+
+_QDIG_FIELD_WORDS = {"rounds_won": "rounds", "points_total": "points", "kills": "kills",
+                     "left_early": "left-early marks", "absent": "absent marks"}
+_QDIG_FIELD_ORDER = ("winner", "roster", "rounds_won", "points_total", "left_early", "absent", "kills")
+
+
+def _qdig_diff_words(v, facts) -> str:
+    """Every difference in plain words with both numbers, held first:
+    'kills differ for 2 players (Bravo 19 against 18, Charlie 23 against 24)'."""
+    names = {p["steam_id"]: p["name"] for p in v["body"]["players"]}
+    parts = []
+    for field in _QDIG_FIELD_ORDER:
+        ds = [d for d in v["differences"] if d["field"] == field]
+        if not ds:
+            continue
+        if field == "winner":
+            d = ds[0]
+            parts.append(f"the winner differs ({_qdig_name(facts, d['held'], names.get(d['held']))} "
+                         f"against {_qdig_name(facts, d['recorded'], names.get(d['recorded']))})")
+        elif field == "roster":
+            parts.append(f"the player lists differ ({ds[0]['held']} players against {ds[0]['recorded']})")
+        else:
+            def val(x):
+                return ("yes" if x else "no") if isinstance(x, bool) else str(x)
+            items = ", ".join(f"{_qdig_name(facts, d['steam_id'], names.get(d['steam_id']))} "
+                              f"{val(d['held'])} against {val(d['recorded'])}" for d in ds)
+            parts.append(f"{_QDIG_FIELD_WORDS[field]} differ for {len(ds)} "
+                         f"player{'s' if len(ds) != 1 else ''} ({items})")
+    return "; ".join(parts)
+
+
+def _qdig_filed_note(v, facts) -> str:
+    """The review_note the janitor writes on a row it files."""
+    words = _qdig_diff_words(v, facts) or "same numbers"
+    voided = "; that game was later voided" if v["voided"] else ""
+    return (f"auto-filed: same result as the recorded game {v['recorded_game']}{voided}; "
+            f"{words} (held report against recorded game)")
+
+
+_QDIG_REASON_WORDS = {
+    "ffa_room_other_lobby": "Its room was already recorded under a different lobby.",
+    "score_shape_mismatch": "Its scores cannot be a finished game of this lobby, so it was not recorded.",
+    "ffa_lobby_no_roster": "The lobby had no player list on record, so the report could not be checked.",
+    "lobby_game_limit": ("The lobby had already played its last allowed game when this report arrived, "
+                         "so the game was never recorded."),
+    "v1_canonical_downgrade": ("It was sent in an old signature form from a lobby that needs the new one, "
+                               "so it was not recorded."),
+    "ffa_game_number_mismatch": ("It names a game number this lobby was not expecting, "
+                                 "so it was not recorded."),
+}
+
+
+QDIG_UNREAD_SENTENCE = ("The stored report was not read in this listing (too much report data at once); "
+                        "it is read again on a later one.")
+
+
+def _qdig_reason_sentence(row, v, facts, differences: bool = True) -> str:
+    """Why the row was held, in one plain sentence (ASCII apart from names).
+    Names stand in it as plain text: the Admin list draws it as text, and
+    the bot escapes the whole sentence once, at render (_qdig_md there).
+    differences=False leaves the per-player differences out (the feed's
+    reason_head: the bot lists them itself, bounded)."""
+    reason = str(row.get("reason") or "")
+    if v["unread"]:
+        return QDIG_UNREAD_SENTENCE
+    if v["malformed"]:
+        return (f"The stored report cannot be read ({v['malformed']}), so this game needs a decision "
+                "by hand.")
+    if row.get("mode") != "ffa":
+        status = reason[len("series_"):] if reason.startswith("series_") else reason
+        return (f"The series was already {_qdig_clean(status, 24) or 'closed'} when this report arrived, "
+                "so the game was never recorded.")
+    code = v["recorded_game"]
+    if reason == "ffa_game_contradiction":
+        if code is None:
+            return ("It disagrees with a game this lobby already recorded from another report, "
+                    "so it was not recorded.")
+        words = _qdig_diff_words(v, facts) if differences else ""
+        voided = " (that game was later voided)" if v["voided"] else ""
+        if not differences:
+            if v["class"] == QDIG_FOR_THE_RECORD:
+                return f"Same result as the recorded game {code}{voided}."
+            return f"Another seat's report of the recorded game {code}{voided} that disagrees with it."
+        if v["class"] == QDIG_FOR_THE_RECORD:
+            return f"Same result as the recorded game {code}{voided}; {words or 'same numbers'}."
+        return (f"Another seat's report of the recorded game {code}{voided} that disagrees with it: "
+                f"{words or 'the accounts differ'}.")
+    if reason == "ffa_replay_roster_mismatch":
+        return (f"Its room was already recorded{' as game ' + code if code else ''} "
+                "with a different set of players.")
+    if reason in _QDIG_REASON_WORDS:
+        return _QDIG_REASON_WORDS[reason]
+    if reason.startswith("lobby_"):
+        status = reason[len("lobby_"):]
+        if status in ("completed", "closed"):
+            return "The lobby had already been closed when this report arrived, so the game was never recorded."
+        return (f"The lobby was already {_qdig_clean(status, 24)} when this report arrived, "
+                "so the game was never recorded.")
+    return "It was held for review."
+
+
+def _qdig_admin_reason(row, v, facts) -> str:
+    """The Admin list's `reason`: the plain sentence, the reason code in
+    brackets at its end, at most 140 characters."""
+    tail = f" [{_qdig_clean(row.get('reason'), 64)}]"
+    sentence = _qdig_reason_sentence(row, v, facts)
+    room = _QDIG_ADMIN_REASON_MAX - len(tail)
+    if len(sentence) > room:
+        sentence = sentence[:room - 3].rstrip() + "..."
+    return sentence + tail
+
+
+def _qdig_ffa_players(v, facts) -> list:
+    """The held players in slot order, as the feed and the texts show them
+    (none when the body is not readable)."""
+    return [{"steam_id": p["steam_id"], "name": _qdig_name(facts, p["steam_id"], p["name"]),
+             "rounds": p["rounds"], "points": p["points"], "kills": p["kills"],
+             "left_early": p["left_early"], "absent": p["absent"]} for p in v["body"]["players"]]
+
+
+def _qdig_score(row, v, facts) -> str:
+    """The Admin list's `score`, at most 64 characters: FFA winner first,
+    then by rounds and points, 'Name 5r 11p' each, as many players as fit
+    and then '+N'; a 2v2 or 1v2 body as its two sides; empty when the body
+    is not readable (no number is taken from it). Names are plain text:
+    the client draws the string as text."""
+    body = v["body"]
+    sides = body["sides"]
+    if sides is not None:
+        def nm(s):
+            return " + ".join(_qdig_name(facts, sid, n)[:12] for sid, n in zip(s["steams"], s["names"]))
+        return f"{nm(sides[0])} {sides[0]['rounds']} | {nm(sides[1])} {sides[1]['rounds']}"[:_QDIG_ADMIN_SCORE_MAX]
+    players = _qdig_ffa_players(v, facts)
+    winner = body["winner"]
+    players.sort(key=lambda p: (p["steam_id"] != winner, -p["rounds"], -p["points"]))
+    parts = [f"{p['name'][:10]} {p['rounds']}r {p['points']}p" for p in players]
+    best = ""
+    for i in range(len(parts)):
+        rest = len(parts) - i - 1
+        full = " | ".join(parts[:i + 1]) + (f" | +{rest}" if rest else "")
+        if len(full) > _QDIG_ADMIN_SCORE_MAX:
+            break
+        best = full
+    return best or (f"+{len(parts)}" if parts else "")
+
+
+def _qdig_played_at(row, body):
+    """When the game was played: the body's started_at, else the held stamp."""
+    return body["started_at"] or row.get("created_at")
+
+
+def _qdig_game_key(row, v) -> str:
+    """Rows that hold the same room are one game. An opaque key, never the
+    room name (a room name is a join credential)."""
+    room = v["room"]
+    if not room:
+        return "row:" + str(row.get("id"))
+    return hashlib.sha256(f"{row.get('mode')}|{room}".encode()).hexdigest()[:16]
+
+
+def _qdig_feed_keys(row, v, facts, gate) -> dict:
+    """The additive keys of one D1 row. Display names only, as plain text
+    (the bot escapes every string it posts, once). A body that is not
+    readable gives no players and no numbers."""
+    body = v["body"]
+    sides = body["sides"]
+    lobby = facts["lobbies"].get(str(row.get("group_id"))) or {}
+    ranked = lobby.get("is_ranked") if row.get("mode") == "ffa" else None
+    if ranked is None:
+        ranked = body["is_ranked"]
+    if sides is not None:
+        players = []
+        for n, s in enumerate(sides, start=1):
+            for sid, nm in zip(s["steams"], s["names"]):
+                players.append({"name": _qdig_name(facts, sid, nm), "side": n, "rounds": s["rounds"],
+                                "points": s["points"], "kills": None, "left_early": False, "absent": False})
+        win = next((s for s in sides if s["won"]), None)
+        winner_name = (" + ".join(_qdig_name(facts, sid, nm) for sid, nm in zip(win["steams"], win["names"]))
+                       if win else None)
+        side_view = [{"players": [_qdig_name(facts, sid, nm) for sid, nm in zip(s["steams"], s["names"])],
+                      "rounds": s["rounds"], "points": s["points"], "winner": s["won"]} for s in sides]
+    else:
+        players = [{k: p[k] for k in ("name", "rounds", "points", "kills", "left_early", "absent")}
+                   for p in _qdig_ffa_players(v, facts)]
+        names = {p["steam_id"]: p["name"] for p in body["players"]}
+        w = body["winner"]
+        winner_name = _qdig_name(facts, w, names.get(w)) if w else None
+        side_view = None
+    rep = body["reporter"]
+    rep_name = _qdig_name(facts, rep, None) if rep else None
+    if gate is None:
+        can_accept, blocked = None, "not computed within the read budget"
+    else:
+        can_accept, blocked = _quarantine_accept_verdict(*gate)
+    report_names = {p["steam_id"]: p["name"] for p in body["players"]}
+    played = _qdig_played_at(row, body)
+    return {
+        "class": v["class"], "detail": True, "malformed": v["malformed"],
+        "reason_text": _qdig_reason_sentence(row, v, facts),
+        "reason_head": _qdig_reason_sentence(row, v, facts, differences=False),
+        "ranked": ranked,
+        "played_at": _triage_iso(played) if hasattr(played, "isoformat") else None,
+        "game_key": _qdig_game_key(row, v),
+        "game_number": _ffa_named_game_number(v["room"]) if row.get("mode") == "ffa" else None,
+        "player_count": len(players),
+        "players": players, "sides": side_view,
+        "winner_name": winner_name, "reporter_name": rep_name,
+        "recorded_game": v["recorded_game"], "recorded_game_voided": v["voided"],
+        "differences": [{"player": (_qdig_name(facts, d["steam_id"], report_names.get(d["steam_id"]))
+                                    if d["steam_id"] else None),
+                         "field": d["field"],
+                         "held": (_qdig_name(facts, d["held"], report_names.get(d["held"]))
+                                  if d["field"] == "winner" else d["held"]),
+                         "recorded": (_qdig_name(facts, d["recorded"], report_names.get(d["recorded"]))
+                                      if d["field"] == "winner" else d["recorded"])}
+                        for d in v["differences"]],
+        "can_accept": can_accept, "accept_blocked_reason": blocked,
+        "posted": row.get("digest_posted_at") is not None,
+    }
+
+
+def _qdig_feed_rows(rows: list, qd: dict) -> list:
+    """Adds the QDIG-1 keys to D1's rows in place; returns the NEEDS A
+    DECISION rows as (detail row, verdict) for the totals."""
+    facts = qd.get("facts")
+    det = {str(d["id"]): (d, b) for d, b in qd.get("detail") or []}
+    needs = []
+    for row in rows:
+        d, body = det.get(row["id"], (None, None))
+        if d is None or facts is None:
+            row.update({"class": None, "detail": False})
+            continue
+        v = _qdig_classify(d, body, facts)
+        if v["unread"]:
+            # The statement's decode budget stopped before this body: the
+            # row is described by a later call (unposted rows are read first).
+            row.update({"class": None, "detail": False})
+            continue
+        row.update(_qdig_feed_keys(d, v, facts, qd["gates"].get(row["id"])))
+        if v["class"] == QDIG_NEEDS_DECISION:
+            needs.append((d, v, row))
+    return needs
+
+
+def _qdig_totals(needs: list, hw, complete: bool, rows: list | None = None, pending: int | None = None) -> dict:
+    """D1's first-page totals for the bot's reminder: how many games need a
+    decision, the oldest played, whether that count covers every pending
+    row (needs_decision_complete: the first page holds every pending row
+    and every row of it was described; otherwise the count is a floor and
+    the bot says so -- it also counts over all pages itself), and whether
+    the reminder is due -- true only when such rows exist, each has been
+    posted or reminded, and 24 hours have passed since the newest of their
+    two stamps."""
+    if not complete:
+        return {"needs_decision_games": None, "needs_decision_oldest": None, "reminder_due": False,
+                "needs_decision_complete": False}
+    games = {fr["game_key"] for _, _, fr in needs}
+    played = [fr["played_at"] for _, _, fr in needs if fr.get("played_at")]
+    stamps = [max(t for t in (d.get("digest_posted_at"), d.get("digest_reminded_at")) if t is not None)
+              for d, _, _ in needs
+              if d.get("digest_posted_at") is not None or d.get("digest_reminded_at") is not None]
+    due = (bool(needs) and len(stamps) == len(needs) and hw is not None
+           and (hw - max(stamps)).total_seconds() >= QDIG_REMINDER_EVERY_S)
+    whole = (rows is not None and pending is not None and len(rows) >= pending
+             and all(r.get("class") is not None for r in rows))
+    return {"needs_decision_games": len(games), "needs_decision_oldest": min(played) if played else None,
+            "reminder_due": due, "needs_decision_complete": whole}
+
+
+def _qdig_needs_games(pairs: list, facts) -> int | None:
+    """How many pending GAMES need a decision (rows holding one room are one
+    game), by _qdig_classify; None when a body was left unread (the census
+    then did not finish)."""
+    keys = set()
+    for r, body in pairs:
+        v = _qdig_classify(r, body, facts)
+        if v["unread"]:
+            return None
+        if v["class"] == QDIG_NEEDS_DECISION:
+            keys.add(_qdig_game_key(r, v))
+    return len(keys)
+
+
+async def _qdig_janitor_pass() -> int:
+    """File the FOR THE RECORD rows: a keyset page of at most 20 candidates,
+    each in its own transaction -- the row locked (FOR UPDATE SKIP LOCKED,
+    the predicate re-read under the lock), its facts read after the lock,
+    _qdig_classify, and the UPDATE to 'filed' re-checking that no admin has
+    reviewed it. Then, AFTER the filing step and only when it is due (at
+    most every QDIG_COUNT_EVERY_S, whatever was filed), the census /health
+    reports. Every transaction carries a 3 s statement timeout; the caller
+    time-boxes the whole pass (_qdig_janitor_step). Bodies decoded per
+    pass: at most QDIG_JANITOR_PAGE x QDIG_BODY_MAX_BYTES (5 MiB) in the
+    filing step, plus QDIG_DECODE_BUDGET_BYTES in a census. Returns how
+    many rows it filed."""
+    from database import async_session
+    filed = 0
+    async with async_session() as db:
+        await db.execute(text("SET LOCAL statement_timeout = '3s'"))
+        cur = _qdig_state["after"]
+        cands = (await db.execute(text(_QDIG_SQL_JANITOR_CANDIDATES), {
+            "has_cursor": cur is not None, "c_at": cur[0] if cur else None,
+            "c_id": cur[1] if cur else None})).mappings().all()
+        await db.commit()
+        _qdig_state["after"] = ((cands[-1]["created_at"], str(cands[-1]["id"]))
+                                if len(cands) >= QDIG_JANITOR_PAGE else None)
+        for c in cands:
+            try:
+                await db.execute(text("SET LOCAL statement_timeout = '3s'"))
+                row = (await db.execute(text(_QDIG_SQL_JANITOR_LOCK),
+                                        {"id": str(c["id"]), "body_max": QDIG_BODY_MAX_BYTES})).mappings().first()
+                if row is None:
+                    await db.rollback()
+                    continue
+                ((row, body),) = _qdig_read_rows([row])
+                facts = await _qdig_load(db, [(row, body)])
+                v = _qdig_classify(row, body, facts)
+                if v["class"] == QDIG_FOR_THE_RECORD:
+                    res = await db.execute(text(_QDIG_SQL_JANITOR_FILE),
+                                           {"id": str(c["id"]), "note": _qdig_filed_note(v, facts)})
+                    filed += int(res.rowcount or 0)
+                await db.commit()
+            except Exception as ex:
+                print(f"[QDIG] row {c['id']} not judged: {type(ex).__name__}: {ex}")
+                try:
+                    await db.rollback()
+                except Exception:
+                    pass
+        now = time.monotonic()
+        if _qdig_state["count_at"] is None or now - _qdig_state["count_at"] >= QDIG_COUNT_EVERY_S:
+            # The census is stamped as tried before it runs: a census that
+            # fails is not retried before its interval either.
+            _qdig_state["count_at"] = now
+            _qdig_state["needs_decision"] = -1
+            await db.execute(text("SET LOCAL statement_timeout = '3s'"))
+            rows = (await db.execute(text(_QDIG_SQL_PENDING), {
+                "body_max": QDIG_BODY_MAX_BYTES, "budget": QDIG_DECODE_BUDGET_BYTES})).mappings().all()
+            if len(rows) > QDIG_CENSUS_MAX_ROWS:
+                await db.commit()
+                return filed     # more pending rows than the census reads: -1
+            pairs = _qdig_read_rows(rows)
+            facts = await _qdig_load(db, pairs)
+            await db.commit()
+            n = _qdig_needs_games(pairs, facts)
+            _qdig_state["needs_decision"] = -1 if n is None else n
+    return filed
+
+
+async def _qdig_janitor_step() -> None:
+    """The janitor loop's QDIG-1 duty: the pass in its own time box. It
+    never raises (a timeout, a database error or anything else is printed),
+    so the duties after it in the loop always run; a timed-out pass is
+    cancelled, which closes its session."""
+    try:
+        filed = await asyncio.wait_for(_qdig_janitor_pass(), timeout=QDIG_PASS_TIMEOUT_S)
+        if filed:
+            print(f"[QDIG] filed {filed} held report(s) with the recorded game's result")
+    except asyncio.CancelledError:
+        raise                # the loop itself is being stopped
+    except Exception as e:
+        print(f"[QDIG] janitor pass error: {type(e).__name__}: {e}")
+
+
+def _qdig_needs_decision_word() -> int:
+    """/health `quarantine_needs_decision`: the last census of this process;
+    -1 before the first, when the last did not finish (an error, a body
+    left unread, more than QDIG_CENSUS_MAX_ROWS pending rows), and always
+    on the standby, which runs no janitor."""
+    return int(_qdig_state["needs_decision"])
+
+
+@app.post("/api/v1/internal/quarantine/digest/posted", tags=["Internal"])
+async def internal_quarantine_digest_posted(
+    payload: dict = Body(...),
+    x_internal_key: str | None = Header(None, alias="X-Internal-Key"),
+    db: AsyncSession = Depends(get_db),
+):
+    """The bot records that Discord accepted a message carrying these rows.
+    Requires the internal key. `kind` "new" stamps digest_posted_at on
+    pending rows that have none (a row is listed once); "reminder" stamps
+    digest_reminded_at on pending rows. At most QDIG_POSTED_MAX_IDS ids, each
+    a uuid; a repeat changes nothing it already changed. Answers how many
+    rows it stamped and how many it left (not pending, or already posted)."""
+    _require_internal_key(x_internal_key)
+    kind = payload.get("kind", "new") if isinstance(payload, dict) else None
+    ids = payload.get("ids") if isinstance(payload, dict) else None
+    if kind not in ("new", "reminder"):
+        raise HTTPException(422, "kind must be 'new' or 'reminder'")
+    if not isinstance(ids, list) or not ids or len(ids) > QDIG_POSTED_MAX_IDS:
+        raise HTTPException(422, f"ids must be a list of 1 to {QDIG_POSTED_MAX_IDS} report ids")
+    try:
+        uids = sorted({str(UUID(str(i))) for i in ids})
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(422, "every id must be a report id")
+    if kind == "new":
+        marked = (await db.execute(text(_QDIG_SQL_POSTED_NEW), {"ids": uids})).scalars().all()
+    else:
+        marked = (await db.execute(text(_QDIG_SQL_POSTED_REMINDER), {"ids": uids})).scalars().all()
+    await db.commit()
+    return {"kind": kind, "marked": len(marked), "ignored": len(uids) - len(marked)}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -77857,6 +80511,7 @@ _MAIL_FANOUT_SQL = (
     "INSERT INTO mail_recipients (message_id, recipient_id, kind, delivery)"
     " SELECT CAST(:mid AS uuid), p.id, a.kind,"
     "        CASE"
+    "          WHEN a.forced THEN 'suppressed'"
     "          WHEN EXISTS (SELECT 1 FROM mail_blocks b"
     "                        WHERE b.blocker_id = p.id AND b.blocked_id = CAST(:sid AS uuid))"
     "            THEN 'suppressed'"
@@ -77877,7 +80532,8 @@ _MAIL_FANOUT_SQL = (
     "               ) THEN 'suppressed'"
     "          ELSE 'delivered'"
     "        END"
-    "   FROM unnest(CAST(:rids AS uuid[]), CAST(:kinds AS text[])) AS a(id, kind)"
+    "   FROM unnest(CAST(:rids AS uuid[]), CAST(:kinds AS text[]), CAST(:forced AS boolean[]))"
+    "        AS a(id, kind, forced)"
     "   JOIN players p ON p.id = a.id AND p.deleted_at IS NULL"
     "    FOR KEY SHARE OF p"
 )
@@ -77889,6 +80545,16 @@ _MAIL_FANOUT_SQL = (
 # mid-deletion is caught there, while a send arriving after the rewrite
 # blocks, re-reads the row and finds deleted_at set. No per-recipient
 # advisory lock is needed for this (a broadcast has hundreds of recipients).
+#
+# `forced` (migration 415's change): one flag per addressee, true only for an
+# addressee of a reply all whose copy of the original was suppressed. A
+# reply all addresses every addressee of the original whatever its delivery,
+# so the replier's answer, the recipient cap and the replier's Sent list read
+# no other player's delivery; a forced addressee's copy is written
+# suppressed, so a player whose copy of the original was suppressed is sent
+# no reply in that thread either (B-9). Every other addressee, and every
+# addressee of a first message, passes false and is judged by the rules
+# above exactly as before.
 
 # The system_broadcast fan-out (B-12): set-wise, preferences and blocks
 # bypassed, accounts that ran the mod inside the window only — never every
@@ -77936,16 +80602,36 @@ _MAIL_REV_BUMP_SQL = (
 # Addressees of a page of messages, bounded per message by a window rank so
 # an admin's 1000-recipient message cannot blow up a Sent page; 'to' sorts
 # before 'cc'. Delivery is NOT selected: the sender never learns it (B-7).
-_MAIL_ADDRESSEES_SQL = (
-    "WITH a AS ("
+# The addressees of the messages in a CTE named `src` (with its id and
+# kind), ranked To before Cc, then by name, for a statement that ends with
+# `LEFT JOIN a ON a.message_id = src.id AND a.rn <= CAST(:cap AS integer)`
+# (_mail_group_addressees reads its rows). A message and its addressees come
+# from ONE statement, so from one snapshot (migration 415's change): the
+# janitor's purge removes a message and its envelopes together, and a second
+# statement could find the envelopes gone after the first had listed the
+# message. A broadcast's envelope is the whole community, so it has none
+# here.
+_MAIL_ADDRESSEES_CTE = (
+    " a AS ("
     "  SELECT r.message_id, r.kind, p.steam_id, p.display_name,"
     "         ROW_NUMBER() OVER (PARTITION BY r.message_id"
     "                            ORDER BY r.kind DESC, p.display_name, p.steam_id) AS rn"
     "    FROM mail_recipients r JOIN players p ON p.id = r.recipient_id"
-    "   WHERE r.message_id = ANY(CAST(:mids AS uuid[])))"
-    " SELECT message_id, kind, steam_id, display_name FROM a"
-    "  WHERE rn <= CAST(:cap AS integer) ORDER BY message_id, rn"
+    "   WHERE r.message_id IN (SELECT id FROM src WHERE kind <> 'system_broadcast'))"
 )
+
+# The retention clock of the sender's own views, read INSIDE the statement
+# that applies it (migration 415's change); the statement continues with its
+# next CTE and CROSS JOINs `t`. A MATERIALIZED CTE reads clock_timestamp()
+# once, after the statement's snapshot was taken and after every lock the
+# transaction waited for, where NOW() is the transaction's start. The janitor
+# purges a message its sender has not deleted only once the janitor's own
+# clock is past the message's retention, and a purge this snapshot can see
+# committed before the snapshot was taken, so that clock was earlier than
+# this one. A message this clock admits therefore cannot have been purged in
+# this snapshot, and one that was purged is past this clock and refused too:
+# the answer is the same whether or not the purge has run.
+_MAIL_CLOCK_CTE = "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS now_),"
 
 
 class _MailSendReq(BaseModel):
@@ -78024,6 +80710,23 @@ def _mail_parse_uuid(value, field: str) -> UUID:
         raise HTTPException(status_code=400, detail=f"{field}_invalid")
 
 
+def _mail_parse_key(value) -> UUID:
+    """A send's, a reply's or a broadcast's idempotency key. Refused 400
+    idempotency_key_invalid when it is no UUID, or when it is a RESERVED key:
+    version digit (the 13th hex digit) 0. The janitor's sweep moves a kept
+    message off its key into that space (_MAIL_RECEIPT_SWEEP_SQL), and
+    migration 415's trigger moves a superseded receipt into it, so no request
+    names either, whatever it computes. Refused before the sender lock and
+    before any mail table is read. No shipped caller sends one: the client
+    mints uuid4 keys, the Discord route derives uuid5 (reply_idempotency_key).
+    The broadcast has no caller in this repository; RFC 9562 lists version
+    0 as unused, and the nil UUID, its one form with that digit, is refused."""
+    key = _mail_parse_uuid(value, "idempotency_key")
+    if key.hex[12] == "0":
+        raise HTTPException(status_code=400, detail="idempotency_key_invalid")
+    return key
+
+
 def _mail_normalise(s: str) -> str:
     """B-L1 first step: CRLF -> LF, and NOTHING else. A lone CR is left in
     place so the control scan refuses it (review r1: turning CR into LF or
@@ -78089,9 +80792,18 @@ def _mail_norm_body(body: str) -> str:
     STRASSE and Stra\u00dfe agree) and EVERY run of Unicode whitespace collapsed
     to one space (str.split with no separator is the whole Unicode class,
     NBSP and NEL included), trimmed. Computed on the Python side ONLY \u2014
-    _mail_spam_check reads the sender's day of bodies and compares here, so
-    there is one normaliser and nothing in SQL to drift from it."""
+    _mail_body_key digests this form for each direct send's receipt and the
+    spam check compares those digests, so there is one normaliser and
+    nothing in SQL to drift from it."""
     return " ".join((body or "").casefold().split())
+
+
+def _mail_body_key(body: str) -> bytes:
+    """The same-body key as stored (migration 415's change): SHA-256 of
+    _mail_norm_body's form of the body, UTF-8. The api writes it on each
+    direct send's receipt, and _mail_spam_check counts the sender's receipts
+    that carry the new body's key."""
+    return hashlib.sha256(_mail_norm_body(body).encode("utf-8")).digest()
 
 
 def _mail_settings_payload(me: dict) -> dict:
@@ -78219,15 +80931,22 @@ def _mail_canonical_steam_ids(sender_steam_id: str, to, cc) -> list:
     return list(out.items())
 
 
-def _mail_canonical_ids(self_id, pairs) -> list:
-    """B-L2 on resolved player ids [(id, kind)] — the reply path's input."""
+def _mail_canonical_ids(self_id, entries) -> list:
+    """B-L2 on resolved player ids — the reply path's input. Each entry is
+    (id, kind, forced); the result is [(id, kind, forced)] in To-then-Cc
+    order, self dropped, each id once. `forced` marks an addressee whose
+    copy of the original was suppressed (see _MAIL_FANOUT_SQL); an id that
+    occurs more than once is forced if any of its entries is."""
+    forced: dict = {}
+    for pid, _kind, f in entries:
+        forced[pid] = forced.get(pid, False) or bool(f)
     out: dict = {}
     for want in ("to", "cc"):
-        for pid, kind in pairs:
+        for pid, kind, _f in entries:
             if kind != want or pid == self_id or pid in out:
                 continue
             out[pid] = kind
-    return list(out.items())
+    return [(pid, kind, forced[pid]) for pid, kind in out.items()]
 
 
 async def _mail_caller(request: Request, db: AsyncSession) -> dict:
@@ -78398,33 +81117,207 @@ async def _log_admin_action_strict(db: AsyncSession, *, admin_steam_id: str, act
         "t": (target_steam_id or None), "d": _json.dumps(details or {})})
 
 
-async def _mail_prior_send(db: AsyncSession, sender_id, key: UUID):
+# Send receipts (migration 415). Every committed mail send, reply and
+# broadcast has one row in mail_send_receipts, keyed (sender_id,
+# idempotency_key): the message id the send answered with, its kind, a
+# broadcast's recipient count and the request's digest. (When the previous
+# build sends a key again after the key's first message was purged, the
+# first send's row stays under a reserved key, _mail_parse_key, and the key's
+# row is the newer message's: migration 415's trigger.) A repeated key is
+# answered from the receipt ALONE. The message row is no source for that
+# answer: the janitor purges a row only once no delivered copy keeps it, which
+# depends on the recipients' delivery, while the receipt lives at least until
+# MAIL_RETENTION_DAYS after the send whatever happened to the message
+# (_MAIL_RECEIPT_SWEEP_SQL).
+_MAIL_PRIOR_SEND_SQL = (
+    "SELECT message_id, kind, recipients, request_fp, message_fp FROM mail_send_receipts"
+    " WHERE sender_id = :sid AND idempotency_key = :key"
+)
+
+# The api's own write of a receipt, in the sending transaction: for a direct
+# message right after its fan-out, with the number of envelopes it wrote and
+# the body's same-body key (_mail_body_key), both of which the spam check
+# counts; for a broadcast after its recipient count. Migration
+# 415's trigger on mail_messages has normally written the row already, with
+# no digest, when the message row was inserted -- the trigger is there for
+# every OTHER writer of mail_messages, such as the previous api build while
+# a deploy is in progress -- so this is an upsert that completes that row.
+# Its WHERE keeps it to the receipt of THIS message: a receipt of the same
+# key for another message is left as it is, RETURNING gives no row, and the
+# send fails before it commits (_mail_write_receipt). message_fp is written
+# only when the row is new (no trigger ran); the trigger's row already holds
+# the same digest of the same stored text.
+_MAIL_RECEIPT_SQL = (
+    "INSERT INTO mail_send_receipts"
+    "   (sender_id, idempotency_key, kind, request_fp, message_fp, message_id, recipients,"
+    "    body_key)"
+    " VALUES (CAST(:sid AS uuid), CAST(:key AS uuid), CAST(:kind AS text), CAST(:fp AS bytea),"
+    "         CAST(:mfp AS bytea), CAST(:mid AS uuid), CAST(:n AS integer), CAST(:bk AS bytea))"
+    " ON CONFLICT (sender_id, idempotency_key) DO UPDATE"
+    "   SET request_fp = EXCLUDED.request_fp, recipients = EXCLUDED.recipients,"
+    "       body_key = EXCLUDED.body_key"
+    "   WHERE mail_send_receipts.message_id = EXCLUDED.message_id"
+    " RETURNING 1"
+)
+
+# The janitor's receipt arm: a receipt is due MAIL_RETENTION_DAYS after the
+# send whatever the message's delivery or purge state, and a run deletes, in
+# bounded batches, the due receipts it can hold (below).
+# The same statement moves every message a deleted receipt answered for
+# that is still kept (an unread delivered copy keeps a row past retention)
+# off its key: a key with no receipt is sent as a new message, and 297's
+# UNIQUE (sender_id, idempotency_key), which migration 415 keeps for the
+# previous build, would refuse that insert while the old row still held the
+# key. The message's new key is a reserved one DRAWN AT RANDOM
+# (gen_random_uuid(), 122 random bits) with its version digit then set to 0.
+# This build refuses a reserved key on every route before it reads a mail
+# table (_mail_parse_key); the previous build accepts any key, so a request
+# it serves can store a reserved one, but a drawn key is derived from
+# nothing a sender knows and no route returns a key, so no stored key and no
+# request names it in advance. A draw that met a key already stored (about
+# 2^-122 per stored key of that sender) fails the statement, the janitor's
+# transaction rolls back, and the next run draws again. Migration 415's
+# trigger does not fire on the change (UPDATE OF recipient_count only). One
+# row per deleted receipt is returned.
+#
+# It waits for no other transaction's row lock (mscl-r2; the retention sweep's
+# comment above _mail_retention_sweep says why that matters). `cand` takes the
+# old receipts it can lock (FOR UPDATE: it deletes them) and skips the rest;
+# `held` takes, FOR UPDATE and SKIP LOCKED, the messages that still carry a
+# candidate's key (FOR UPDATE because the key it rewrites is in that unique
+# index, so its UPDATE takes that mode); `gone` deletes a candidate only when
+# no message carrying its key is one `held` could not take, so a receipt and
+# its message's key always go together; `retired` then writes only messages
+# `held` holds. A receipt or a message held elsewhere waits for a later run.
+_MAIL_RECEIPT_SWEEP_SQL = (
+    "WITH cand AS ("
+    "  SELECT sender_id, idempotency_key FROM mail_send_receipts"
+    "   WHERE created_at < NOW() - make_interval(days => CAST(:days AS integer))"
+    "   LIMIT 2000"
+    "   FOR UPDATE SKIP LOCKED),"
+    " held AS ("
+    "  SELECT x.id FROM mail_messages x JOIN cand c"
+    "    ON x.sender_id = c.sender_id AND x.idempotency_key = c.idempotency_key"
+    "   FOR UPDATE OF x SKIP LOCKED),"
+    " gone AS ("
+    "  DELETE FROM mail_send_receipts"
+    "   WHERE (sender_id, idempotency_key) IN (SELECT sender_id, idempotency_key FROM cand)"
+    "     AND NOT EXISTS (SELECT 1 FROM mail_messages x"
+    "                      WHERE x.sender_id = mail_send_receipts.sender_id"
+    "                        AND x.idempotency_key = mail_send_receipts.idempotency_key"
+    "                        AND x.id NOT IN (SELECT id FROM held))"
+    "  RETURNING sender_id, idempotency_key),"
+    " retired AS ("
+    "  UPDATE mail_messages m"
+    "     SET idempotency_key = CAST(overlay(replace(CAST(gen_random_uuid() AS text), '-', '')"
+    "                                PLACING '0' FROM 13 FOR 1) AS uuid)"
+    "    FROM gone g"
+    "   WHERE m.sender_id = g.sender_id AND m.idempotency_key = g.idempotency_key"
+    "  RETURNING 1)"
+    " SELECT 1 FROM gone"
+)
+
+
+def _mail_request_fp(route: str, **fields) -> bytes:
+    """The digest a receipt stores of the request that committed it, and
+    that every repeat of the key is compared with (_mail_prior_send).
+    SHA-256 over the route and the request's own fields as received, before
+    any trimming or canonicalising, as sorted ASCII JSON; the key is not in
+    it.
+
+    The fields are what the request asked to be written: a send's to, cc,
+    subject and body; a reply's body and `all`; a broadcast's subject and
+    body. A reply's target message is NOT a field. The Discord reply route
+    sends one key per Discord message or slash invocation, and a second
+    pick of a thread from its listing reuses that key so that it replays
+    the first reply rather than sending a second one (discord_bot.py, the
+    slash reply's source id; mail_discord.py reads the replayed reply's own
+    parent after the core returns). The in-game client mints a new key
+    whenever the reply's target, `all`, recipients, subject or body change
+    (MailUI.FingerprintOf), so neither caller sends one key with two
+    different bodies."""
+    doc = _json.dumps({"route": route, **fields}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(doc.encode("ascii")).digest()
+
+
+def _mail_message_fp(route: str, subject: str, body: str) -> bytes:
+    """The digest of a message's text as its row stores it, on every send
+    receipt (migration 415's message_fp, whose trigger and backfill compute
+    it in SQL from the row): SHA-256 over the route ('send', 'reply' or
+    'broadcast'), the subject (empty for a reply, whose subject is derived
+    from its parent's, not asked for) and the body, UTF-8, each pair
+    separated by one zero byte (text holds no zero byte). It is what a
+    repeated key is compared on when its receipt has no request digest."""
+    parts = (route, "" if route == "reply" else subject, body)
+    return hashlib.sha256(b"\x00".join(p.encode("utf-8") for p in parts)).digest()
+
+
+def _mail_request_message_fp(route: str, *, subject: str, body: str) -> bytes | None:
+    """_mail_message_fp of the text a request would store: the subject and
+    body through the same canonicalising the send applies before it writes
+    the row (_mail_text_or_raise; a reply's subject is not read). None when
+    that refuses the text: it cannot equal any text a row stores."""
+    try:
+        s = "" if route == "reply" else _mail_text_or_raise(subject, field="subject", subject=True)
+        b = _mail_text_or_raise(body, field="body", subject=False)
+    except HTTPException:
+        return None
+    return _mail_message_fp(route, s, b)
+
+
+async def _mail_prior_send(db: AsyncSession, sender_id, key: UUID, request_fp: bytes,
+                           message_fp: bytes | None):
     """A repeated idempotency_key returns the ORIGINAL message id with the
     same 200 body (B-11). Checked first thing under the lock, before every
     gate, so a retry of an accepted send is never told 'muted' or
-    'rate_limited' for a message that already went out."""
-    prior = (await db.execute(text(
-        "SELECT id, kind, recipient_count FROM mail_messages"
-        " WHERE sender_id = :sid AND idempotency_key = :key"
-    ), {"sid": sender_id, "key": key})).mappings().first()
+    'rate_limited' for a message that already went out.
+
+    The answer is read from the key's receipt alone, never from the message
+    row or its envelopes, so it is the same whatever the message's delivery
+    and whether the janitor has purged it. A receipt that stores a request
+    digest answers only the request it was written for: the same key with
+    another digest is refused, 409 idempotency_key_reused, and nothing is
+    written. A receipt without one (backfilled by migration 415, or written
+    by its trigger for a writer without this change) is compared on
+    message_fp, the digest of the text its message stored: `message_fp` is
+    that digest of this request's text (_mail_request_message_fp, None when
+    the text could not be stored at all), and a difference is refused 409
+    the same way."""
+    prior = (await db.execute(text(_MAIL_PRIOR_SEND_SQL),
+                              {"sid": sender_id, "key": key})).mappings().first()
     if prior is None:
         return None
-    out = {"id": str(prior["id"]), "accepted": True}
+    stored = prior["request_fp"]
+    if stored is not None and bytes(stored) != request_fp:
+        raise HTTPException(status_code=409, detail="idempotency_key_reused")
+    if stored is None and (message_fp is None or bytes(prior["message_fp"]) != message_fp):
+        raise HTTPException(status_code=409, detail="idempotency_key_reused")
+    out = {"id": str(prior["message_id"]), "accepted": True}
     if prior["kind"] == "system_broadcast":
-        # A broadcast's answer carries its recipient count: the count
-        # PERSISTED on the row in the sending transaction (migration 300,
-        # review r2), replayed verbatim — a recipient who deleted their
-        # account between the commit and the retry cannot change it. A row
-        # without one (written before the column existed) falls back to
-        # counting the envelopes it still has.
-        n = prior.get("recipient_count")
-        if n is None:
-            n = (await db.execute(text(
-                "SELECT COUNT(*) FROM mail_recipients"
-                " WHERE message_id = CAST(:mid AS uuid) AND delivery = 'delivered'"
-            ), {"mid": prior["id"]})).scalar() or 0
-        out["recipients"] = int(n)
+        # The count stored in the sending transaction, replayed verbatim: a
+        # recipient who deleted their account between the commit and the
+        # retry cannot change it.
+        out["recipients"] = int(prior["recipients"] or 0)
     return out
+
+
+async def _mail_write_receipt(db: AsyncSession, *, sender_id, key: UUID, kind: str,
+                              request_fp: bytes, message_fp: bytes, message_id,
+                              recipients: int | None = None,
+                              body_key: bytes | None = None) -> None:
+    """The api's write of a send's receipt, in the sending transaction.
+    `message_fp` is _mail_message_fp of the text the message row stores;
+    `recipients` is the number of envelopes the send wrote; `body_key` is
+    _mail_body_key of a direct message's stored body (None on a broadcast,
+    which no spam count reads)."""
+    done = (await db.execute(text(_MAIL_RECEIPT_SQL), {
+        "sid": sender_id, "key": key, "kind": kind, "fp": request_fp, "mfp": message_fp,
+        "mid": message_id, "n": recipients, "bk": body_key})).first()
+    if done is None:
+        # A receipt of this key for ANOTHER message. Unreachable while the
+        # replay check runs under the sender lock (it would have answered
+        # from that receipt); failing here rolls the whole send back.
+        raise HTTPException(status_code=500, detail="mail_receipt_conflict")
 
 
 async def _mail_sender_gates(db: AsyncSession, sender: dict) -> None:
@@ -78462,9 +81355,45 @@ async def _mail_recipient_cap(db: AsyncSession, sender: dict) -> int:
     return MAIL_RECIPIENT_CAP
 
 
+# Migration 416's change: the sender's invites in the send rate's two
+# windows, in the receipts statement's shape (_mail_rate_or_raise adds the
+# counts and takes the earlier oldest entry of each window).
+_INVITE_RATE_SQL = (
+    "SELECT COUNT(*) FILTER (WHERE created_at > NOW() - make_interval(mins => 1)) AS invites_minute,"
+    "       COUNT(*) AS invites_day,"
+    "       CEIL(EXTRACT(EPOCH FROM ("
+    "            MIN(created_at) FILTER (WHERE created_at > NOW() - make_interval(mins => 1))"
+    "            + make_interval(mins => 1) - NOW()))) AS invites_minute_wait,"
+    "       CEIL(EXTRACT(EPOCH FROM (MIN(created_at) + make_interval(days => 1) - NOW())))"
+    "         AS invites_day_wait"
+    "  FROM lobby_invites"
+    " WHERE sender_player_id = :sid"
+    "   AND created_at > NOW() - make_interval(days => 1)"
+)
+
+
 async def _mail_rate_or_raise(db: AsyncSession, sender_id) -> None:
-    """10 per minute and 100 per day, counted on the sender's own message
-    rows under the sender lock (B-11). Broadcasts do not count."""
+    """10 per minute and 100 per day, counted on the sender's own send
+    receipts under the sender lock (B-11). Broadcasts do not count.
+
+    Receipts, not message rows (migration 415's change): a receipt stays at
+    least MAIL_RETENTION_DAYS after the send whatever happens to the
+    message, so every send counts for its whole window whatever its
+    delivery. That holds
+    when a later message takes the send's key, too: the first send's receipt
+    stays, under a reserved key, with its own kind and time (migration 415's
+    trigger), so each committed send is one receipt. A row's
+    life depends on delivery (the janitor purges a deleted message only once
+    no delivered copy keeps it), so the window neither counts rows nor
+    relies on how long the janitor keeps them.
+
+    Invites count too (migration 416's change), from the sender's
+    lobby_invites rows (_INVITE_RATE_SQL): an invite writes no send
+    receipt, and its row lives INVITE_KEEP_DAYS past its expiry whatever its
+    delivery, so the day's count is the same for a delivered and a
+    suppressed invite. Both statements read the transaction's NOW(), so the
+    counts add, and each window's oldest entry is the earlier of the two
+    statements' oldest."""
     # Retry-After is the time until the OLDEST send inside the exhausted
     # window leaves it (review r1) — computed in SQL against the same NOW()
     # the counts use, so a limiter that says "retry in N seconds" is telling
@@ -78476,20 +81405,25 @@ async def _mail_rate_or_raise(db: AsyncSession, sender_id) -> None:
         "            MIN(created_at) FILTER (WHERE created_at > NOW() - make_interval(mins => 1))"
         "            + make_interval(mins => 1) - NOW()))) AS minute_wait,"
         "       CEIL(EXTRACT(EPOCH FROM (MIN(created_at) + make_interval(days => 1) - NOW()))) AS day_wait"
-        "  FROM mail_messages"
+        "  FROM mail_send_receipts"
         " WHERE sender_id = :sid AND kind = 'direct'"
         "   AND created_at > NOW() - make_interval(days => 1)"
     ), {"sid": sender_id})).mappings().first()
-    per_minute = int((rate or {}).get("per_minute") or 0)
-    per_day = int((rate or {}).get("per_day") or 0)
+    inv = (await db.execute(text(_INVITE_RATE_SQL), {"sid": sender_id})).mappings().first() or {}
+    per_minute = int((rate or {}).get("per_minute") or 0) + int(inv.get("invites_minute") or 0)
+    per_day = int((rate or {}).get("per_day") or 0) + int(inv.get("invites_day") or 0)
+
+    def _earliest(a, b):
+        got = [int(v) for v in (a, b) if v is not None]
+        return min(got) if got else None
     # Every exhausted window contributes its wait and the LONGEST one is
     # advertised (review r2): with both windows closed, the minute's wait
     # alone would invite a retry the day window then refuses again.
     waits = []
     if per_minute >= MAIL_RATE_PER_MINUTE:
-        waits.append(int((rate or {}).get("minute_wait") or 60))
+        waits.append(_earliest((rate or {}).get("minute_wait"), inv.get("invites_minute_wait")) or 60)
     if per_day >= MAIL_RATE_PER_DAY:
-        waits.append(int((rate or {}).get("day_wait") or 86400))
+        waits.append(_earliest((rate or {}).get("day_wait"), inv.get("invites_day_wait")) or 86400)
     if waits:
         retry = max(1, max(waits))
         raise HTTPException(status_code=429,
@@ -78595,32 +81529,38 @@ async def _mail_censor_or_raise(db: AsyncSession, sender: dict, *fields: str) ->
 
 
 async def _mail_spam_check(db: AsyncSession, sender: dict, message_id, subject: str, body: str) -> None:
-    """B-14, evaluated inside the send transaction after the fan-out, so the
-    message just written counts. The same-body key is computed on ONE side
-    only (review r1): the sender's day of bodies is read (bounded by the
-    100/day window) and compared in Python with _mail_norm_body — casefold and
-    the whole Unicode whitespace class, which SQL's lower()/regexp cannot
-    reproduce. 'bulk' counts MESSAGES that each reached more than
-    MAIL_SPAM_BULK_RECIPIENTS distinct recipients."""
-    key = _mail_norm_body(body)
-    bodies = (await db.execute(text(
-        "SELECT body FROM mail_messages"
-        " WHERE sender_id = :sid AND kind = 'direct'"
-        "   AND created_at > NOW() - make_interval(days => 1)"
-    ), {"sid": sender["id"]})).scalars().all()
-    same_body = sum(1 for b in bodies if _mail_norm_body(b) == key)
+    """B-14, evaluated inside the send transaction after the fan-out and the
+    send's receipt, so the message just written counts. Every count reads
+    the sender's send receipts (migration 415's change), never mail_messages:
+    a message row's life depends on its copies' delivery (the janitor purges
+    a deleted message once no delivered copy keeps it) and a receipt's does
+    not, so each count is the same whatever the copies' delivery. The
+    same-body key is computed on ONE side only (review r1): _mail_body_key
+    digests _mail_norm_body's form in Python (casefold and the whole Unicode
+    whitespace class, which SQL's lower()/regexp cannot reproduce), the api
+    stores it on each direct send's receipt, and the count compares
+    digests. 'bulk' counts MESSAGES whose receipt records more than
+    MAIL_SPAM_BULK_RECIPIENTS envelopes. A receipt that migration 415's
+    backfill or trigger wrote (a send the previous build made) carries no
+    body key and no envelope count of a direct message, so it is in neither
+    count, whatever its message's delivery: the previous build's janitor may
+    already have purged such a message by its delivery, so no count could
+    include those sends the same way in every state."""
     row = (await db.execute(text(
         "SELECT"
-        "  (SELECT COUNT(*) FROM ("
-        "     SELECT m.id FROM mail_messages m"
-        "       JOIN mail_recipients r ON r.message_id = m.id"
-        "      WHERE m.sender_id = :sid AND m.kind = 'direct'"
-        "        AND m.created_at > NOW() - make_interval(hours => 1)"
-        "      GROUP BY m.id"
-        "     HAVING COUNT(DISTINCT r.recipient_id) > CAST(:bulk_n AS integer)) x) AS bulk_hour,"
+        "  (SELECT COUNT(*) FROM mail_send_receipts"
+        "    WHERE sender_id = :sid AND kind = 'direct'"
+        "      AND body_key = CAST(:bk AS bytea)"
+        "      AND created_at > NOW() - make_interval(days => 1)) AS same_body,"
+        "  (SELECT COUNT(*) FROM mail_send_receipts"
+        "    WHERE sender_id = :sid AND kind = 'direct'"
+        "      AND recipients > CAST(:bulk_n AS integer)"
+        "      AND created_at > NOW() - make_interval(hours => 1)) AS bulk_hour,"
         "  (SELECT COUNT(*) FROM mail_censor_hits"
         "    WHERE sender_id = :sid AND created_at > NOW() - make_interval(days => 1)) AS censor_hits"
-    ), {"sid": sender["id"], "bulk_n": MAIL_SPAM_BULK_RECIPIENTS})).mappings().first()
+    ), {"sid": sender["id"], "bk": _mail_body_key(body),
+        "bulk_n": MAIL_SPAM_BULK_RECIPIENTS})).mappings().first()
+    same_body = int((row or {}).get("same_body") or 0)
     bulk_hour = int((row or {}).get("bulk_hour") or 0)
     censor_hits = int((row or {}).get("censor_hits") or 0)
     if (same_body >= MAIL_SPAM_SAME_BODY or bulk_hour >= MAIL_SPAM_BULK_MESSAGES
@@ -78629,17 +81569,44 @@ async def _mail_spam_check(db: AsyncSession, sender: dict, message_id, subject: 
                               same_body=same_body, bulk_hour=bulk_hour, censor_hits=censor_hits)
 
 
+async def _mail_write_message(db: AsyncSession, sender_id, *, kind: str, thread_id, in_reply_to,
+                              subject: str, body: str, idempotency_key, via: str,
+                              addressees: list):
+    """The message row and its ONE fan-out INSERT ... SELECT, which decides
+    each addressee's delivery. Writes only: the caller holds the locks and
+    writes whatever else the transaction needs before its own commit.
+    `addressees` is as for _mail_finish_send. Returns the new message's id
+    and the fan-out's result, whose rowcount is the number of envelopes
+    written."""
+    mid = uuid.uuid4()
+    await db.execute(text(
+        "INSERT INTO mail_messages"
+        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via)"
+        " VALUES (:id, :sid, :kind, :tid, :irt, :subj, :body, :key, :via)"
+    ), {"id": mid, "sid": sender_id, "kind": kind, "tid": thread_id or mid, "irt": in_reply_to,
+        "subj": subject, "body": body, "key": idempotency_key,
+        "via": via if via in ("game", "discord") else "game"})
+    fanned = await db.execute(text(_MAIL_FANOUT_SQL), {
+        "mid": mid, "sid": sender_id,
+        "rids": [a[0] for a in addressees], "kinds": [a[1] for a in addressees],
+        "forced": [bool(a[2]) for a in addressees]})
+    return mid, fanned
+
+
 async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, body: str,
                             addressees: list, thread_id, in_reply_to, idempotency_key: UUID,
-                            cap: int | None = None, via: str = "game") -> dict:
+                            request_fp: bytes, cap: int | None = None, via: str = "game") -> dict:
     """Second half of the send transaction, shared by POST /mail and
     /mail/{id}/reply: plain-text rules (judged on the RAW text, then
     trimmed), censor, cap, rate window, the message row, the ONE fan-out
-    INSERT ... SELECT, the inbox-revision bump, the spam evaluation, the
-    commit. The caller holds the identity and sender locks and has already
-    answered a repeated idempotency_key. `addressees` = [(player_id,
-    'to'|'cc')], canonical; `cap` is the caller's already-read grant when it
-    checked the list before resolving ids (one grant read per send)."""
+    INSERT ... SELECT, the send receipt (with the number of envelopes the
+    fan-out wrote), the inbox-revision bump, the spam evaluation, the
+    commit. The caller holds the identity and
+    sender locks and has already answered a repeated idempotency_key.
+    `addressees` = [(player_id, 'to'|'cc', forced)], canonical;
+    `request_fp` is the request's digest (_mail_request_fp), stored on the
+    receipt; `cap` is the caller's already-read grant when it checked the
+    list before resolving ids (one grant read per send)."""
     subject = _mail_text_or_raise(subject, field="subject", subject=True)
     body = _mail_text_or_raise(body, field="body", subject=False)
     await _mail_censor_or_raise(db, sender, subject, body)
@@ -78650,17 +81617,16 @@ async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, bod
     if len(addressees) > cap:
         raise HTTPException(status_code=400, detail="too_many_recipients")
     await _mail_rate_or_raise(db, sender["id"])
-    mid = uuid.uuid4()
-    await db.execute(text(
-        "INSERT INTO mail_messages"
-        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via)"
-        " VALUES (:id, :sid, 'direct', :tid, :irt, :subj, :body, :key, :via)"
-    ), {"id": mid, "sid": sender["id"], "tid": thread_id or mid, "irt": in_reply_to,
-        "subj": subject, "body": body, "key": idempotency_key,
-        "via": via if via in ("game", "discord") else "game"})
-    await db.execute(text(_MAIL_FANOUT_SQL), {
-        "mid": mid, "sid": sender["id"],
-        "rids": [a[0] for a in addressees], "kinds": [a[1] for a in addressees]})
+    mid, fanned = await _mail_write_message(
+        db, sender["id"], kind="direct", thread_id=thread_id, in_reply_to=in_reply_to,
+        subject=subject, body=body, idempotency_key=idempotency_key, via=via,
+        addressees=addressees)
+    await _mail_write_receipt(db, sender_id=sender["id"], key=idempotency_key, kind="direct",
+                              request_fp=request_fp,
+                              message_fp=_mail_message_fp("send" if thread_id is None else "reply",
+                                                          subject, body),
+                              message_id=mid, recipients=int(fanned.rowcount),
+                              body_key=_mail_body_key(body))
     await db.execute(text(_MAIL_REV_BUMP_SQL), {"mid": mid})
     await _mail_spam_check(db, sender, mid, subject, body)
     # Item 5: queue the Discord relay LAST, inside this same transaction and
@@ -78697,17 +81663,21 @@ async def _mail_sender_colors(db: AsyncSession, rows) -> dict:
     return out
 
 
-async def _mail_addressees(db: AsyncSession, message_ids: list) -> dict:
-    """{message_id: [{steam_id, name, kind}]} bounded per message."""
-    if not message_ids:
-        return {}
-    rows = (await db.execute(text(_MAIL_ADDRESSEES_SQL),
-                             {"mids": list(message_ids), "cap": MAIL_ADDRESSEES_MAX})).mappings().all()
+def _mail_group_addressees(rows) -> list:
+    """The rows of ONE statement that LEFT JOINs a message CTE `src` to
+    _MAIL_ADDRESSEES_CTE, in that statement's order: one dict per message, in
+    first-seen order, with the message's own columns and `addressees`, a list
+    of {steam_id, name, kind} in rank order (bounded by MAIL_ADDRESSEES_MAX)."""
     out: dict = {}
     for r in rows:
-        out.setdefault(r["message_id"], []).append(
-            {"steam_id": r["steam_id"], "name": r["display_name"], "kind": r["kind"]})
-    return out
+        m = out.get(r["id"])
+        if m is None:
+            m = out[r["id"]] = {k: r[k] for k in r.keys() if not k.startswith("addr_")}
+            m["addressees"] = []
+        if r["addr_steam_id"] is not None:
+            m["addressees"].append(
+                {"steam_id": r["addr_steam_id"], "name": r["addr_name"], "kind": r["addr_kind"]})
+    return list(out.values())
 
 
 @app.post("/api/v1/mail", tags=["Mail"])
@@ -78717,13 +81687,16 @@ async def mail_send(req: _MailSendReq, request: Request, db: AsyncSession = Depe
     (B-7). Unknown or deleted recipients are an addressing error (400); the
     cap is counted after canonicalisation."""
     me = await _mail_caller(request, db)
-    key = _mail_parse_uuid(req.idempotency_key, "idempotency_key")
+    key = _mail_parse_key(req.idempotency_key)
+    fp = _mail_request_fp("send", to=[str(x) for x in req.to], cc=[str(x) for x in req.cc],
+                          subject=req.subject, body=req.body)
+    mfp = _mail_request_message_fp("send", subject=req.subject, body=req.body)
     # Lock order everywhere in this block: identity (delete-account's lock)
     # -> per-sender mail lock -> ban-rate. The identity re-read under the
     # lock is what makes the sender row this transaction writes a LIVE one.
     await _mail_lock_identities(db, me["steam_id"], handles={me["steam_id"]: me["id"]})
     await _mail_lock_sender(db, me["id"])
-    prior = await _mail_prior_send(db, me["id"], key)
+    prior = await _mail_prior_send(db, me["id"], key, fp, mfp)
     if prior is not None:
         return prior
     await _mail_sender_gates(db, me)
@@ -78743,10 +81716,11 @@ async def mail_send(req: _MailSendReq, request: Request, db: AsyncSession = Depe
     by_sid = {r["steam_id"]: r["id"] for r in rows}
     if any(s not in by_sid for s, _k in wanted):
         raise HTTPException(status_code=400, detail="recipient_unknown")
-    addressees = [(by_sid[s], k) for s, k in wanted]
+    addressees = [(by_sid[s], k, False) for s, k in wanted]
     return await _mail_finish_send(
         db, me, subject=req.subject, body=req.body,
-        addressees=addressees, thread_id=None, in_reply_to=None, idempotency_key=key, cap=cap)
+        addressees=addressees, thread_id=None, in_reply_to=None, idempotency_key=key,
+        request_fp=fp, cap=cap)
 
 
 @app.post("/api/v1/mail/{message_id}/reply", tags=["Mail"])
@@ -78762,13 +81736,18 @@ async def mail_reply(message_id: str, req: _MailReplyReq, request: Request,
         idempotency_key=req.idempotency_key, via="game")
 
 
-async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str,
+async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None = None,
                            body: str, reply_all: bool, idempotency_key: str,
-                           via: str = "game") -> dict:
+                           via: str = "game", resolve_target=None) -> dict:
     """B-9: recipients are derived SERVER-side from the original's envelope
-    — the original sender, plus every DELIVERED addressee minus self when
-    reply_all (never a suppressed one); reply_all on a system_broadcast is
-    refused. thread_id/in_reply_to are set here; the subject is the
+    — the original sender, plus every addressee of the original minus self
+    when reply_all, delivered or suppressed alike: the replier's answer,
+    recipient cap and Sent list read no other player's delivery, and an
+    addressee whose copy of the original was suppressed is passed `forced`,
+    so their copy of the reply is suppressed too (they are never sent a
+    reply in a thread they were not delivered). reply_all on a
+    system_broadcast is refused. thread_id/in_reply_to are set here; the
+    subject is the
     original's prefixed "Re: " once. The reply then goes through the same
     gates, rules, cap, rate window and fan-out (recipients' preferences and
     blocks apply to replies exactly as to first messages).
@@ -78776,42 +81755,77 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str,
     `me` is the ONLY thing a caller supplies about identity, and it is the
     only thing that differs between the in-game route (Steam session) and
     the Discord route (players.discord_id, resolved server-side, #545).
-    Everything below this line runs identically for both."""
-    mid = _mail_parse_uuid(message_id, "message_id")
-    key = _mail_parse_uuid(idempotency_key, "idempotency_key")
+    Everything below this line runs identically for both.
+
+    The message replied to comes as `message_id` (the in-game route's path
+    parameter) or from `resolve_target`, an async callable returning its id
+    (the Discord route's relay-code lookup, which may refuse 404). Exactly
+    one is given. The callable runs under the locks AFTER the repeated-key
+    check (migration 415's change): a repeated key is answered from its
+    receipt before anything about the target is read, on both routes, so a
+    retry's answer does not depend on the target's state since the send."""
+    if (message_id is None) == (resolve_target is None):
+        raise TypeError("_mail_reply_core takes exactly one of message_id and resolve_target")
+    mid = None if message_id is None else _mail_parse_uuid(message_id, "message_id")
+    key = _mail_parse_key(idempotency_key)
+    fp = _mail_request_fp("reply", body=body, all=bool(reply_all))
+    mfp = _mail_request_message_fp("reply", subject="", body=body)
     await _mail_lock_identities(db, me["steam_id"], handles={me["steam_id"]: me["id"]})
     await _mail_lock_sender(db, me["id"])
-    prior = await _mail_prior_send(db, me["id"], key)
+    prior = await _mail_prior_send(db, me["id"], key, fp, mfp)
     if prior is not None:
         return prior
+    if mid is None:
+        mid = _mail_parse_uuid(await resolve_target(), "message_id")
     await _mail_sender_gates(db, me)
-    orig = (await db.execute(text(
-        "SELECT m.id, m.sender_id, m.kind, m.thread_id, m.subject"
-        "  FROM mail_messages m"
-        " WHERE m.id = :mid"
-        "   AND ((m.sender_id = :me AND m.deleted_by_sender_at IS NULL)"
-        "        OR EXISTS (SELECT 1 FROM mail_recipients r"
-        "                    WHERE r.message_id = m.id AND r.recipient_id = :me"
-        "                      AND r.delivery = 'delivered' AND r.deleted_at IS NULL))"
-    ), {"mid": mid, "me": me["id"]})).mappings().first()
-    if orig is None:
+    # The original, who may answer it, and (for a reply all) every envelope
+    # of it in ONE statement, with the retention clock read inside it
+    # (_MAIL_CLOCK_CTE): the janitor's purge removes a message and its
+    # envelopes together, so the reply-all list is the envelope set of the
+    # very row this statement admitted, and a row past the replier's clock is
+    # refused whether or not the purge has taken it yet. A row admitted
+    # through the caller's own live delivered copy is one the purge cannot
+    # take while that copy is live. A broadcast's envelopes are never read.
+    # An invite's sender holds no handle on its mail row (migration 416's
+    # change): the sender branch leaves kind 'invite' out, so a reply or a
+    # reply all to it answers its sender as for an absent id.
+    rows = (await db.execute(text(
+        _MAIL_CLOCK_CTE +
+        " o AS MATERIALIZED ("
+        "  SELECT m.id, m.sender_id, m.kind, m.thread_id, m.subject"
+        "    FROM mail_messages m CROSS JOIN t"
+        "   WHERE m.id = :mid"
+        "     AND ((m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "           AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer)))"
+        "          OR EXISTS (SELECT 1 FROM mail_recipients r"
+        "                      WHERE r.message_id = m.id AND r.recipient_id = :me"
+        "                        AND r.delivery = 'delivered' AND r.deleted_at IS NULL)))"
+        " SELECT o.id, o.sender_id, o.kind, o.thread_id, o.subject,"
+        "        e.recipient_id AS env_recipient_id, e.kind AS env_kind, e.delivery AS env_delivery"
+        "   FROM o LEFT JOIN mail_recipients e"
+        "     ON e.message_id = o.id AND CAST(:reply_all AS boolean) AND o.kind <> 'system_broadcast'"
+    ), {"mid": mid, "me": me["id"], "ret_days": MAIL_RETENTION_DAYS,
+        "reply_all": bool(reply_all)})).mappings().all()
+    if not rows:
         raise HTTPException(status_code=404, detail="not_found")
-    if reply_all and orig["kind"] == "system_broadcast":
+    orig = rows[0]
+    # An invite has one recipient, so its invitee's reply all is refused as
+    # a broadcast's is; a plain reply to it is unchanged.
+    if reply_all and orig["kind"] in ("system_broadcast", "invite"):
         raise HTTPException(status_code=400, detail="reply_all_refused")
-    pairs = [(orig["sender_id"], "to")]
+    pairs = [(orig["sender_id"], "to", False)]
     if reply_all:
-        rows = (await db.execute(text(
-            "SELECT recipient_id, kind FROM mail_recipients"
-            " WHERE message_id = :mid AND delivery = 'delivered'"
-        ), {"mid": mid})).mappings().all()
-        pairs.extend((r["recipient_id"], r["kind"]) for r in rows)
+        # Every addressee of the original, whatever its delivery; one whose
+        # copy was suppressed is forced suppressed on the reply.
+        pairs.extend((r["env_recipient_id"], r["env_kind"], r["env_delivery"] != "delivered")
+                     for r in rows if r["env_recipient_id"] is not None)
     addressees = _mail_canonical_ids(me["id"], pairs)
     subj = orig["subject"] or ""
     subject = subj if subj.startswith("Re: ") else ("Re: " + subj)[:MAIL_SUBJECT_MAX]
     return await _mail_finish_send(
         db, me, subject=subject, body=body, addressees=addressees,
         thread_id=orig["thread_id"], in_reply_to=orig["id"], idempotency_key=key,
-        via=via)
+        request_fp=fp, via=via)
 
 
 # Item 5 wiring. It lives HERE, immediately after the core it binds, rather
@@ -78822,6 +81836,7 @@ mail_discord.bind(
     reply_core=_mail_reply_core,
     discord_safe=_mail_discord_safe,
     internal_key=lambda: os.getenv("API_SECRET_KEY", ""),
+    retention_days=MAIL_RETENTION_DAYS,
 )
 assert mail_discord.bound_ok(), "mail_discord is not fully bound"
 
@@ -78831,9 +81846,12 @@ async def mail_inbox(request: Request, cursor: str = Query(""),
                      limit: int = Query(MAIL_PAGE_DEFAULT, ge=1, le=MAIL_PAGE_MAX),
                      db: AsyncSession = Depends(get_db)):
     """Newest first, keyset-paged on (created_at, id). Delivered, undeleted
-    envelopes only — a suppressed copy is never listed (B-7)."""
+    envelopes only — a suppressed copy is never listed (B-7). An invite's
+    row (migration 416) carries its `invite` object, and is left out for a
+    caller whose client is below the invite floor."""
     me = await _mail_caller(request, db)
     c_at, c_id = _mail_cursor_decode(cursor)
+    inv_ok = _invite_ok_for(request)
     rows = (await db.execute(text(
         "SELECT m.id, m.thread_id, m.subject, m.created_at, m.kind, r.read_at,"
         "       s.steam_id AS sender_steam_id, s.display_name AS sender_name,"
@@ -78845,19 +81863,23 @@ async def mail_inbox(request: Request, cursor: str = Query(""),
         "  LEFT JOIN glicko_ratings gr ON gr.player_id = s.id"
         "  LEFT JOIN shop_items si ON si.id = s.active_title_id"
         " WHERE r.recipient_id = :me AND r.delivery = 'delivered' AND r.deleted_at IS NULL"
+        "   AND (CAST(:inv_ok AS boolean) OR m.kind <> 'invite')"
         "   AND (CAST(:c_at AS timestamptz) IS NULL"
         "        OR (m.created_at, m.id) < (CAST(:c_at AS timestamptz), CAST(:c_id AS uuid)))"
         " ORDER BY m.created_at DESC, m.id DESC"
         " LIMIT CAST(:lim AS integer)"
-    ), {"me": me["id"], "c_at": c_at, "c_id": c_id, "lim": limit + 1})).mappings().all()
+    ), {"me": me["id"], "inv_ok": inv_ok, "c_at": c_at, "c_id": c_id,
+        "lim": limit + 1})).mappings().all()
     page, next_cursor = _mail_page(rows, limit)
     colors = await _mail_sender_colors(db, page)
+    invites = await _invite_objects_for_messages(db, me["id"], page) if inv_ok else {}
     return {"messages": [{
         "id": str(r["id"]), "thread_id": str(r["thread_id"]), "kind": r["kind"],
         "sender": {"steam_id": r["sender_steam_id"], "name": r["sender_name"],
                    "title_color": colors.get(r["sender_pid"], "")},
         "subject": r["subject"], "created_at": _mail_iso(r["created_at"]),
         "read_at": _mail_iso(r["read_at"]),
+        **({"invite": invites[r["id"]]} if r["id"] in invites else {}),
     } for r in page], "next_cursor": next_cursor}
 
 
@@ -78867,24 +81889,38 @@ async def mail_sent(request: Request, cursor: str = Query(""),
                     db: AsyncSession = Depends(get_db)):
     """The sender's view: addressees WITHOUT delivery state (B-7). A
     broadcast's envelope is the whole community, so its addressee list is
-    empty and `kind` says why."""
+    empty and `kind` says why. A message is listed until its sender deletes
+    it or until MAIL_RETENTION_DAYS after it was sent, whichever is first,
+    whatever its delivery: the janitor's purge depends on the recipients'
+    delivery, so the list never relies on it. The page and its addressees
+    come from one statement with the clock read inside it (_MAIL_CLOCK_CTE,
+    _MAIL_ADDRESSEES_CTE). An invite's mail row is never listed: its sender
+    holds no handle on it (migration 416's change)."""
     me = await _mail_caller(request, db)
     c_at, c_id = _mail_cursor_decode(cursor)
     rows = (await db.execute(text(
-        "SELECT m.id, m.thread_id, m.subject, m.created_at, m.kind"
-        "  FROM mail_messages m"
-        " WHERE m.sender_id = :me AND m.deleted_by_sender_at IS NULL"
-        "   AND (CAST(:c_at AS timestamptz) IS NULL"
-        "        OR (m.created_at, m.id) < (CAST(:c_at AS timestamptz), CAST(:c_id AS uuid)))"
-        " ORDER BY m.created_at DESC, m.id DESC"
-        " LIMIT CAST(:lim AS integer)"
-    ), {"me": me["id"], "c_at": c_at, "c_id": c_id, "lim": limit + 1})).mappings().all()
-    page, next_cursor = _mail_page(rows, limit)
-    addr = await _mail_addressees(db, [r["id"] for r in page if r["kind"] != "system_broadcast"])
+        _MAIL_CLOCK_CTE +
+        " src AS MATERIALIZED ("
+        "  SELECT m.id, m.thread_id, m.subject, m.created_at, m.kind"
+        "    FROM mail_messages m CROSS JOIN t"
+        "   WHERE m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "     AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer))"
+        "     AND (CAST(:c_at AS timestamptz) IS NULL"
+        "          OR (m.created_at, m.id) < (CAST(:c_at AS timestamptz), CAST(:c_id AS uuid)))"
+        "   ORDER BY m.created_at DESC, m.id DESC"
+        "   LIMIT CAST(:lim AS integer)),"
+        + _MAIL_ADDRESSEES_CTE +
+        " SELECT src.id, src.thread_id, src.subject, src.created_at, src.kind,"
+        "        a.kind AS addr_kind, a.steam_id AS addr_steam_id, a.display_name AS addr_name"
+        "   FROM src LEFT JOIN a ON a.message_id = src.id AND a.rn <= CAST(:cap AS integer)"
+        "  ORDER BY src.created_at DESC, src.id DESC, a.rn"
+    ), {"me": me["id"], "c_at": c_at, "c_id": c_id, "lim": limit + 1,
+        "ret_days": MAIL_RETENTION_DAYS, "cap": MAIL_ADDRESSEES_MAX})).mappings().all()
+    page, next_cursor = _mail_page(_mail_group_addressees(rows), limit)
     return {"messages": [{
         "id": str(r["id"]), "thread_id": str(r["thread_id"]), "kind": r["kind"],
         "subject": r["subject"], "created_at": _mail_iso(r["created_at"]),
-        "addressees": addr.get(r["id"], []),
+        "addressees": r["addressees"],
     } for r in page], "next_cursor": next_cursor}
 
 
@@ -78895,16 +81931,23 @@ async def mail_status(request: Request, db: AsyncSession = Depends(get_db)):
     envelope in the sending transaction, so it moves exactly when new mail
     arrives and in commit order — never on a read or a delete, and never
     backwards (the client toasts on a change, never on the count); "" until
-    the first delivery. Carries mail_from so the Settings pane can render
-    the current preference without a second call."""
+    the first delivery. Since migration 416 it also moves on every change of
+    an invite's state and when the invitee deletes an invite's copy (never
+    for a suppressed copy), so a client refetches what an answer elsewhere
+    changed. Carries mail_from so the Settings pane can render the current
+    preference without a second call. A caller below the invite floor is
+    counted no invite row."""
     me = await _mail_caller(request, db)
     row = (await db.execute(text(
         "SELECT"
-        "  (SELECT COUNT(*) FROM mail_recipients"
+        "  (SELECT COUNT(*) FROM mail_recipients r"
         "    WHERE recipient_id = :me AND delivery = 'delivered'"
-        "      AND read_at IS NULL AND deleted_at IS NULL) AS unread,"
+        "      AND read_at IS NULL AND deleted_at IS NULL"
+        "      AND (CAST(:inv_ok AS boolean) OR NOT EXISTS ("
+        "           SELECT 1 FROM mail_messages m"
+        "            WHERE m.id = r.message_id AND m.kind = 'invite'))) AS unread,"
         "  (SELECT rev FROM mail_inbox_rev WHERE recipient_id = :me) AS revision"
-    ), {"me": me["id"]})).mappings().first()
+    ), {"me": me["id"], "inv_ok": _invite_ok_for(request)})).mappings().first()
     rev = int((row or {}).get("revision") or 0)
     out = {"unread": int((row or {}).get("unread") or 0),
            "revision": str(rev) if rev > 0 else ""}
@@ -79025,33 +82068,55 @@ async def mail_settings_put(req: _MailSettingsReq, request: Request,
 
 @app.get("/api/v1/mail/{message_id}", tags=["Mail"])
 async def mail_detail(message_id: str, request: Request, db: AsyncSession = Depends(get_db)):
-    """Full message for its sender (until they delete it) or a delivered,
+    """Full message for its sender (until they delete it, or until
+    MAIL_RETENTION_DAYS after it was sent, as in Sent) or a delivered,
     undeleted recipient. to/cc carry names only — delivery is NOT exposed.
-    Marks nothing read (the client posts /read explicitly)."""
+    Marks nothing read (the client posts /read explicitly). Migration 416's
+    change: an invite's sender holds no handle on its mail row (the sender
+    branch leaves kind 'invite' out), the invitee's copy carries its
+    `invite` object, and a caller below the invite floor is shown no invite
+    row."""
     me = await _mail_caller(request, db)
     mid = _mail_parse_uuid(message_id, "message_id")
-    row = (await db.execute(text(
-        "SELECT m.id, m.thread_id, m.in_reply_to, m.kind, m.subject, m.body, m.created_at, m.via,"
-        "       m.sender_id, s.steam_id AS sender_steam_id, s.display_name AS sender_name,"
-        "       CAST(s.id AS text) AS sender_pid, COALESCE(gr.rating, 1500) AS rating,"
-        "       si.name AS title, si.preview_color AS title_color, si.sku AS title_sku,"
-        "       r.read_at"
-        "  FROM mail_messages m"
-        "  JOIN players s ON s.id = m.sender_id"
-        "  LEFT JOIN glicko_ratings gr ON gr.player_id = s.id"
-        "  LEFT JOIN shop_items si ON si.id = s.active_title_id"
-        "  LEFT JOIN mail_recipients r ON r.message_id = m.id AND r.recipient_id = :me"
-        "                             AND r.delivery = 'delivered' AND r.deleted_at IS NULL"
-        " WHERE m.id = :mid"
-        "   AND (r.recipient_id IS NOT NULL"
-        "        OR (m.sender_id = :me AND m.deleted_by_sender_at IS NULL))"
-    ), {"mid": mid, "me": me["id"]})).mappings().first()
-    if row is None:
+    inv_ok = _invite_ok_for(request)
+    # The message, who may read it and its addressees in ONE statement, with
+    # the clock read inside it (_MAIL_CLOCK_CTE, _MAIL_ADDRESSEES_CTE).
+    rows = (await db.execute(text(
+        _MAIL_CLOCK_CTE +
+        " src AS MATERIALIZED ("
+        "  SELECT m.id, m.thread_id, m.in_reply_to, m.kind, m.subject, m.body, m.created_at, m.via,"
+        "         m.sender_id, s.steam_id AS sender_steam_id, s.display_name AS sender_name,"
+        "         CAST(s.id AS text) AS sender_pid, COALESCE(gr.rating, 1500) AS rating,"
+        "         si.name AS title, si.preview_color AS title_color, si.sku AS title_sku,"
+        "         r.read_at"
+        "    FROM mail_messages m CROSS JOIN t"
+        "    JOIN players s ON s.id = m.sender_id"
+        "    LEFT JOIN glicko_ratings gr ON gr.player_id = s.id"
+        "    LEFT JOIN shop_items si ON si.id = s.active_title_id"
+        "    LEFT JOIN mail_recipients r ON r.message_id = m.id AND r.recipient_id = :me"
+        "                               AND r.delivery = 'delivered' AND r.deleted_at IS NULL"
+        "   WHERE m.id = :mid"
+        "     AND (CAST(:inv_ok AS boolean) OR m.kind <> 'invite')"
+        "     AND (r.recipient_id IS NOT NULL"
+        "          OR (m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "              AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer))))),"
+        + _MAIL_ADDRESSEES_CTE +
+        " SELECT src.*, a.kind AS addr_kind, a.steam_id AS addr_steam_id, a.display_name AS addr_name"
+        "   FROM src LEFT JOIN a ON a.message_id = src.id AND a.rn <= CAST(:cap AS integer)"
+        "  ORDER BY a.rn"
+    ), {"mid": mid, "me": me["id"], "ret_days": MAIL_RETENTION_DAYS, "inv_ok": inv_ok,
+        "cap": MAIL_ADDRESSEES_MAX})).mappings().all()
+    if not rows:
         raise HTTPException(status_code=404, detail="not_found")
+    row = _mail_group_addressees(rows)[0]
     colors = await _mail_sender_colors(db, [row])
-    addr = [] if row["kind"] == "system_broadcast" else (await _mail_addressees(db, [row["id"]])).get(row["id"], [])
+    addr = row["addressees"]
+    invites = await _invite_objects_for_messages(db, me["id"], [row]) if inv_ok else {}
     return {
         "id": str(row["id"]), "thread_id": str(row["thread_id"]),
+        # The parent's id also after the janitor has purged the parent: no
+        # foreign key covers the column since migration 415, so the sender
+        # of a reply reads the same value whatever the parent's delivery.
         "in_reply_to": str(row["in_reply_to"]) if row["in_reply_to"] else None,
         "kind": row["kind"],
         "sender": {"steam_id": row["sender_steam_id"], "name": row["sender_name"],
@@ -79065,6 +82130,7 @@ async def mail_detail(message_id: str, request: Request, db: AsyncSession = Depe
         "created_at": _mail_iso(row["created_at"]), "read_at": _mail_iso(row["read_at"]),
         "to": [{"steam_id": a["steam_id"], "name": a["name"]} for a in addr if a["kind"] == "to"],
         "cc": [{"steam_id": a["steam_id"], "name": a["name"]} for a in addr if a["kind"] == "cc"],
+        **({"invite": invites[row["id"]]} if row["id"] in invites else {}),
     }
 
 
@@ -79089,7 +82155,13 @@ async def mail_delete(message_id: str, request: Request, db: AsyncSession = Depe
     """Soft, per party: a recipient's envelope gets deleted_at, the sender's
     message gets deleted_by_sender_at. Other parties keep their copies; the
     janitor purges the row once every party has let go (or after
-    MAIL_RETENTION_DAYS once it is read everywhere)."""
+    MAIL_RETENTION_DAYS once it is read everywhere).
+
+    Answers {"status": "deleted", "id"} for every well-formed id, whether
+    or not the caller holds a live copy of it; a malformed id is 400.
+    Whether a message row still exists depends on its recipients' delivery
+    (the janitor purges a message only once no delivered copy keeps it), so
+    the answer does not depend on whether either update matched."""
     me = await _mail_caller(request, db)
     mid = _mail_parse_uuid(message_id, "message_id")
     as_recipient = (await db.execute(text(
@@ -79097,13 +82169,13 @@ async def mail_delete(message_id: str, request: Request, db: AsyncSession = Depe
         " WHERE message_id = :mid AND recipient_id = :me AND delivery = 'delivered'"
         " RETURNING 1"
     ), {"mid": mid, "me": me["id"]})).first()
+    # Migration 416's change: an invite's sender holds no handle on its mail
+    # row, so the sender's update leaves kind 'invite' out.
     as_sender = (await db.execute(text(
         "UPDATE mail_messages SET deleted_by_sender_at = COALESCE(deleted_by_sender_at, NOW())"
-        " WHERE id = :mid AND sender_id = :me"
+        " WHERE id = :mid AND sender_id = :me AND kind <> 'invite'"
         " RETURNING 1"
     ), {"mid": mid, "me": me["id"]})).first()
-    if as_recipient is None and as_sender is None:
-        raise HTTPException(status_code=404, detail="not_found")
     if as_recipient is not None:
         # A relay DM that has NOT gone out yet is a copy of a mail this
         # player has just deleted, held outside the envelope tables where
@@ -79120,8 +82192,24 @@ async def mail_delete(message_id: str, request: Request, db: AsyncSession = Depe
         # Deleting it made that last case answer "this code names nothing".
         await db.execute(text(_MAIL_CANCEL_PENDING_DM_SQL),
                          {"mid": mid, "sid": me["steam_id"]})
+        # Migration 416's change: deleting a copy of an invite takes it off
+        # the invitee's pending list, so their revision moves and their
+        # other clients refetch. One row, the transaction's last statement.
+        await db.execute(text(_INVITE_DELETE_BUMP_SQL), {"mid": mid, "me": me["id"]})
     await db.commit()
     return {"status": "deleted", "id": str(mid)}
+
+
+# The deleting invitee's own revision, when the copy deleted is an invite's.
+_INVITE_DELETE_BUMP_SQL = (
+    "INSERT INTO mail_inbox_rev (recipient_id, rev)"
+    " SELECT r.recipient_id, 1"
+    "   FROM mail_recipients r JOIN mail_messages m ON m.id = r.message_id"
+    "  WHERE r.message_id = :mid AND r.recipient_id = :me AND r.delivery = 'delivered'"
+    "    AND m.kind = 'invite'"
+    " ON CONFLICT (recipient_id) DO UPDATE"
+    "   SET rev = mail_inbox_rev.rev + 1, updated_at = NOW()"
+)
 
 
 @app.post("/api/v1/mail/{message_id}/report", tags=["Mail"])
@@ -79429,7 +82517,9 @@ async def admin_mail_broadcast(req: _AdminMailBroadcastReq, db: AsyncSession = D
     rules and censor as player mail; no rate window and no spam evaluation
     (exempt by design); idempotent on (sender, idempotency_key) like every
     send. The sender row is the admin's own player row."""
-    key = _mail_parse_uuid(req.idempotency_key, "idempotency_key")
+    key = _mail_parse_key(req.idempotency_key)
+    fp = _mail_request_fp("broadcast", subject=req.subject, body=req.body)
+    mfp = _mail_request_message_fp("broadcast", subject=req.subject, body=req.body)
     await _require_admin(db, req.admin_steam_id, "mail_broadcast", str(key), req.hmac_signature)
     if req.actor_steam_id and req.actor_steam_id != req.admin_steam_id:
         raise HTTPException(status_code=400, detail="actor_mismatch")
@@ -79454,7 +82544,7 @@ async def admin_mail_broadcast(req: _AdminMailBroadcastReq, db: AsyncSession = D
     # answer even if the sender has been muted, banned or censored since:
     # the message exists, and telling its sender otherwise is false.
     await _mail_lock_sender(db, sender["id"])
-    prior = await _mail_prior_send(db, sender["id"], key)
+    prior = await _mail_prior_send(db, sender["id"], key, fp, mfp)
     if prior is not None:
         return prior
     # The same sender gates as every other send (review r1): an account that
@@ -79476,11 +82566,15 @@ async def admin_mail_broadcast(req: _AdminMailBroadcastReq, db: AsyncSession = D
     delivered = (await db.execute(text(_MAIL_BROADCAST_FANOUT_SQL), {
         "mid": mid, "sid": sender["id"], "days": MAIL_BROADCAST_SEEN_DAYS})).fetchall()
     n = len(delivered)
-    # The answer's recipient count is persisted on the row in this same
-    # transaction (migration 300) and replayed verbatim by _mail_prior_send.
+    # The answer's recipient count is persisted on the row (migration 300)
+    # and on the send's receipt (migration 415) in this same transaction;
+    # _mail_prior_send replays the receipt's verbatim.
     await db.execute(text(
         "UPDATE mail_messages SET recipient_count = CAST(:n AS integer) WHERE id = :mid"
     ), {"n": n, "mid": mid})
+    await _mail_write_receipt(db, sender_id=sender["id"], key=key, kind="system_broadcast",
+                              request_fp=fp, message_fp=_mail_message_fp("broadcast", subject, body),
+                              message_id=mid, recipients=n)
     await db.execute(text(_MAIL_REV_BUMP_SQL), {"mid": mid})
     await _log_admin_action_strict(
         db, admin_steam_id=_mail_identity_to_write(rows, req.admin_steam_id), action="mail_broadcast",
@@ -79562,18 +82656,1145 @@ async def admin_mail_bulk_grant_revoke(
     return {"status": "ok", "steam_id": sid, "revoked": gone is not None}
 
 
-async def _mail_retention_sweep(db: AsyncSession) -> tuple[int, int, int]:
+# ── Lobby invites (migration 416) ───────────────────────────────────────────
+#
+# An invite is one lobby_invites row: this player asks that player to join
+# this lobby. Two ways in, one row shape: an invite to a lobby the sender is
+# a live member of, and a challenge, which opens a lobby for the sender with
+# the mode's own create core and invites the named player to it in the same
+# transaction. The invitee gets one mail row of kind 'invite', written by
+# mail's own fan-out, so a block or mail_from suppresses it exactly as it
+# suppresses mail. Accepting is the mode's own join core with the invite in
+# place of the lobby's password for that one player (_InviteJoinHook).
+#
+# No answer here, no mail row and no Discord relay carries a room name or a
+# lobby password (lesson 463), and no answer to a sender depends on the
+# invitee's delivery or presence.
+#
+# Lock order on every invite path: the caller's identity; the per-sender
+# mail lock (sends only); the lobby row; invite rows (the request's own
+# first); queue rows; leases; and last, inbox revisions, bumped once per
+# transaction by _invite_bump in one statement, in ascending recipient order.
+#
+# Keyed requests (send, accept, decline, cancel) read the caller's
+# invite_receipts row for the key under the caller's identity lock, before
+# any route, path or state check: the same fingerprint gets the repeat
+# answer, built from the rows as they are now; another gets 409
+# idempotency_key_reused; a refusal writes no receipt, so its retry runs
+# again.
+
+INVITE_LIFETIME_MINUTES = 10
+# The client version that ships invites, PROVISIONAL: it is the release that
+# carries the client half, set when that release is numbered. A send to an
+# invitee whose last version (players.mod_version) is below it is refused,
+# and the inbox leaves invite rows out for a caller below it. An absent or
+# unparsable version is below it (_mod_version_at_least).
+INVITE_FLOOR_VERSION = "1.42.0"
+INVITE_ENDED_SHOWN_SECONDS = 120   # an ended invite stays in its lobby's list this long
+INVITE_KEEP_DAYS = 7               # a row, and by the cascade its receipts, goes this long after expires_at
+INVITE_PAGE_MAX = 50
+INVITE_LIST_MAX = 64               # rows in one lobby's invite list
+INVITE_SWEEP_BATCH = 500
+_INVITE_LOBBY_TABLES = {"team": "team_lobbies", "ovt": "ovt_lobbies", "ffa": "ffa_lobbies"}
+_INVITE_MODE_NAMES = {"team": "2v2", "ovt": "1v2", "ffa": "FFA"}
+# A lobby row's statuses past 'open' (sql/154, sql/193): 'active' and
+# 'completed' follow a start, 'canceled' a closure. A missing row is closed.
+_INVITE_STARTED_STATUSES = ("active", "completed")
+
+
+class _InviteSendReq(BaseModel):
+    invitee_steam_id: str = ""
+    mode: str = ""
+    # The lobby to invite into. Omitted or blank is a challenge: a lobby is
+    # opened for the sender with the fields below as its create request.
+    lobby_id: str | None = None
+    display_name: str = "Player"
+    region: str | None = None
+    preferred_team: int | None = None
+    preferred_side: int | None = None
+    solo_extra_pick: bool = False
+    caps: str = Field("", max_length=64)
+    idempotency_key: str = ""
+
+
+class _InviteAcceptReq(BaseModel):
+    # The join request's own fields for the invitee's seat; the lobby comes
+    # from the invite, and the invite takes the password's place.
+    display_name: str = "Player"
+    region: str | None = None
+    preferred_team: int | None = None
+    preferred_side: int | None = None
+    solo_extra_pick: bool = False
+    caps: str = Field("", max_length=64)
+    idempotency_key: str = ""
+
+
+class _InviteAnswerReq(BaseModel):
+    idempotency_key: str = ""
+
+
+def _invite_request_fp(route: str, invite_id: str | None, caller_id, req: BaseModel) -> bytes:
+    """The digest an invite receipt stores of the request that committed it:
+    SHA-256 over the route, the path's invite id (None for a send), the
+    caller's player id and the body as the request model validated it --
+    every field the model declares, defaults included, the key left out --
+    as sorted ASCII JSON with no spaces. No field is picked by hand, so a
+    field a model gains later is compared too."""
+    doc = _json.dumps({"route": route, "invite_id": invite_id, "caller": str(caller_id),
+                       "body": req.model_dump(mode="json", exclude={"idempotency_key"})},
+                      sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(doc.encode("ascii")).digest()
+
+
+def _invite_path_id(value) -> tuple:
+    """(the path's invite id, or None when it is no UUID; the text the
+    fingerprint names: the canonical form when it parses, else the text as
+    given, which no committed request can have named)."""
+    raw = str(value or "").strip()
+    try:
+        iid = UUID(raw)
+    except Exception:
+        return None, raw
+    return iid, str(iid)
+
+
+def _invite_mail_key() -> UUID:
+    """An invite's mail row key: random, with the version digit (the 13th
+    hex digit) set to 0, the reserved space no mail request can name
+    (_mail_parse_key). Mail's replay and uniqueness never meet an invite's
+    row, whatever key a client sends."""
+    h = uuid.uuid4().hex
+    return UUID(h[:12] + "0" + h[13:])
+
+
+def _invite_state_now(row) -> str:
+    """A row's state as every read gives it: a pending row past its
+    expires_at is expired, whether or not the sweep has marked it."""
+    return "expired" if row["state"] == "pending" and row["past"] else row["state"]
+
+
+def _invite_refuse_ended(row, *, void_as_answered: bool) -> None:
+    """An answer to an invite that is no longer pending. An accept answers a
+    void invite invite_void; a decline or a cancel answers it as answered,
+    with its final state."""
+    state = _invite_state_now(row)
+    if state == "pending":
+        return
+    if state == "expired":
+        raise HTTPException(status_code=410, detail="invite_expired")
+    if state == "void" and not void_as_answered:
+        raise HTTPException(status_code=409,
+                            detail={"error": "invite_void", "end_reason": row["end_reason"]})
+    raise HTTPException(status_code=409, detail={"error": "invite_answered", "state": state})
+
+
+def _invite_capacity(mode: str) -> int:
+    return FFA_MAX_PLAYERS if mode == "ffa" else _lobby_cfg(mode)["players"]
+
+
+def _invite_queue_cfg(mode: str) -> dict:
+    return _FFA_LOBBY_QUEUE_CFG if mode == "ffa" else _lobby_cfg(mode)
+
+
+async def _invite_live_members(db: AsyncSession, mode: str, lobby_id):
+    """The lobby's live members by the join's own rule, in its order."""
+    if mode == "ffa":
+        return await _ffa_live_lobby_members(db, lobby_id)
+    return await _lobby_live_members(db, mode, lobby_id)
+
+
+def _invite_effective_host(mode: str, host_player_id, live):
+    if mode == "ffa":
+        return _ffa_effective_host(host_player_id, live)
+    return _lobby_effective_host(host_player_id, live)
+
+
+async def _invite_identity_lock(db: AsyncSession, steam_id: str) -> None:
+    """The caller's identity lock alone (the advisory lock the join's gate
+    takes first), for a decline or a cancel: it orders one player's
+    requests, without the gate's ban and deletion refusals."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"), {"sid": steam_id})
+
+
+async def _invite_lock_lobby(db: AsyncSession, mode: str, lobby_id):
+    return (await db.execute(text(
+        f"SELECT id, status, host_player_id, kicked_steam_ids FROM {_INVITE_LOBBY_TABLES[mode]}"
+        f" WHERE id = :lid FOR UPDATE"
+    ), {"lid": lobby_id})).mappings().first()
+
+
+async def _invite_prior(db: AsyncSession, caller_id, key: UUID, request_fp: bytes):
+    """The caller's receipt for this key, read under the caller's identity
+    lock before any route, path or state check: the same fingerprint means
+    the request already committed and gets its repeat answer; another means
+    the key was used on another request, 409 idempotency_key_reused, and
+    nothing is written."""
+    row = (await db.execute(text(
+        "SELECT route, invite_id, request_fp FROM invite_receipts"
+        " WHERE caller_player_id = :pid AND idempotency_key = :key"
+    ), {"pid": caller_id, "key": key})).mappings().first()
+    if row is None:
+        return None
+    if bytes(row["request_fp"]) != request_fp:
+        raise HTTPException(status_code=409, detail="idempotency_key_reused")
+    return row
+
+
+async def _invite_write_receipt(db: AsyncSession, caller_id, key: UUID, route: str, invite_id,
+                                request_fp: bytes) -> None:
+    await db.execute(text(
+        "INSERT INTO invite_receipts (caller_player_id, idempotency_key, route, invite_id, request_fp)"
+        " VALUES (:pid, :key, :route, :iid, :fp)"
+    ), {"pid": caller_id, "key": key, "route": route, "iid": invite_id, "fp": request_fp})
+
+
+# Every change of an invite's state bumps its invitee's inbox revision through a delivered copy
+# only, so a suppressed invite bumps nothing. A transaction runs this ONCE; a send's
+# envelope is also bumped by migration 300's trigger, on that invitee's row alone (all a send
+# owes). It UPDATEs the invitees' existing revision rows and never inserts one: every delivered
+# copy got its row from migration 300's trigger when it was written, and the one statement that
+# removes a row is delete_player_data's (the table's ON DELETE CASCADE from players is reached
+# only by a DELETE of a players row, which no route runs). So no deleted account is written a row
+# again. It takes no players lock -- players rows are held FOR UPDATE by more than the deletion
+# (mail_discord's relay-off gates, tournaments' link read), and a skip or a wait there would drop
+# or stall a live invitee's bump. The rows are locked in ascending recipient order in one
+# statement (the CTE), the order of every writer of this table (mail's sends and migration 300's
+# trigger insert in that order; the deletion takes its own row in the same ascending pass as its
+# bump, _INVITE_REV_DROP_LOCK_SQL), so waits on these rows alone never form a cycle. A lock taken
+# after a bump can still close one: _apply_ban_core says why its own cannot. Mail's send takes its
+# sender's spam case row after its bump, and delete_player_data, which waits for these rows, never
+# waits for a case row: it writes moderation_cases only in its last statement, which skips a row
+# another transaction holds (_DELETE_CASE_SCRUB_SQL). A row the deletion holds is waited for and,
+# once it commits, gone. Two deletions can still wait for each other on mail rows that are not
+# case rows (the open item MDPL); the retention sweep waits for no row lock and is not in it.
+_INVITE_REV_BUMP_SQL = (
+    "WITH t AS (SELECT v.recipient_id FROM mail_inbox_rev v"
+    "            WHERE v.recipient_id IN (SELECT r.recipient_id FROM mail_recipients r"
+    "                   WHERE r.message_id = ANY(CAST(:mids AS uuid[])) AND r.delivery = 'delivered')"
+    "            ORDER BY v.recipient_id FOR NO KEY UPDATE)"
+    " UPDATE mail_inbox_rev v SET rev = v.rev + 1, updated_at = NOW()"
+    "   FROM t WHERE v.recipient_id = t.recipient_id"
+)
+
+# An account deletion's end: the revision rows its bump moves and the account's own row, locked
+# in one ascending pass, before the bump and before the account's row is deleted. A deletion that
+# took its own row first and its invitees' rows after would lock out of the shared order.
+_INVITE_REV_DROP_LOCK_SQL = (
+    "SELECT v.recipient_id FROM mail_inbox_rev v"
+    " WHERE v.recipient_id = CAST(:pid AS uuid)"
+    "    OR v.recipient_id IN (SELECT r.recipient_id FROM mail_recipients r"
+    "         WHERE r.message_id = ANY(CAST(:mids AS uuid[])) AND r.delivery = 'delivered')"
+    " ORDER BY v.recipient_id FOR NO KEY UPDATE"
+)
+
+
+async def _invite_bump(db: AsyncSession, mids, drop=None) -> None:
+    """The invitees' revision bump. `drop` is the player whose account
+    delete_player_data is removing: its revision row is locked in the same
+    ascending pass, and the caller deletes it next, as its last write."""
+    ids = sorted({m for m in (mids or []) if m is not None}, key=str)
+    if drop is not None:
+        await db.execute(text(_INVITE_REV_DROP_LOCK_SQL), {"mids": ids, "pid": drop})
+    if ids:
+        await db.execute(text(_INVITE_REV_BUMP_SQL), {"mids": ids})
+
+
+# A departure (D7): the pending invites a member who leaves an open lobby
+# sent for it end with them. Each row gets its true end: one past its
+# expires_at is 'expired' (what every read already calls it), any other
+# 'void' with sender_left. Called under the lobby row's lock, in the
+# departure's own transaction; the caller bumps the returned mail rows
+# (_invite_bump) after the statements that returned them.
+#
+# The three ending statements decide expiry at ONE clock reading, taken by
+# the statement itself after the lobby lock its caller holds: c is
+# MATERIALIZED (and clock_timestamp() is volatile, so it is read once), and
+# state, end_reason and ended_at all come from it. NOW() is the
+# transaction's start, before any lock wait; and two clock_timestamp()
+# calls could disagree, giving a 'void' row no end_reason, which
+# ck_lobby_invites_void_reason refuses. A row whose lock is held by a
+# decline (the one invite writer that takes no lobby lock) is decided at
+# the reading taken before that wait; the row ends here either way.
+_INVITE_END_DEPARTED_SQL = (
+    "WITH c AS MATERIALIZED (SELECT clock_timestamp() AS at)"
+    " UPDATE lobby_invites"
+    "   SET state = CASE WHEN expires_at <= c.at THEN 'expired' ELSE 'void' END,"
+    "       end_reason = CASE WHEN expires_at <= c.at THEN NULL ELSE 'sender_left' END,"
+    "       ended_at = c.at"
+    "  FROM c"
+    " WHERE mode = :mode AND lobby_id = :lid AND state = 'pending'"
+    "   AND sender_player_id = ANY(CAST(:pids AS uuid[]))"
+    " RETURNING mail_message_id"
+)
+
+# Every pending invite of one lobby, at its start (lobby_started) or when a
+# path closes it (lobby_closed): under the lobby row's lock, in that
+# transaction.
+_INVITE_END_LOBBY_SQL = (
+    "WITH c AS MATERIALIZED (SELECT clock_timestamp() AS at)"
+    " UPDATE lobby_invites"
+    "   SET state = CASE WHEN expires_at <= c.at THEN 'expired' ELSE 'void' END,"
+    "       end_reason = CASE WHEN expires_at <= c.at THEN NULL ELSE CAST(:why AS text) END,"
+    "       ended_at = c.at"
+    "  FROM c"
+    " WHERE mode = :mode AND lobby_id = :lid AND state = 'pending'"
+    " RETURNING mail_message_id"
+)
+
+# A kick also ends the pending invites TO the kicked player for that lobby:
+# its accept would be refused kicked_from_lobby.
+_INVITE_END_KICKED_SQL = (
+    "WITH c AS MATERIALIZED (SELECT clock_timestamp() AS at)"
+    " UPDATE lobby_invites"
+    "   SET state = CASE WHEN expires_at <= c.at THEN 'expired' ELSE 'void' END,"
+    "       end_reason = CASE WHEN expires_at <= c.at THEN NULL ELSE 'invitee_kicked' END,"
+    "       ended_at = c.at"
+    "  FROM c"
+    " WHERE mode = :mode AND lobby_id = :lid AND state = 'pending'"
+    "   AND invitee_player_id = ANY(CAST(:pids AS uuid[]))"
+    " RETURNING mail_message_id"
+)
+
+
+async def _invite_end_departed(db: AsyncSession, mode: str, lobby_id, player_ids) -> list:
+    ids = [p for p in (player_ids or []) if p is not None]
+    if not ids:
+        return []
+    return list((await db.execute(text(_INVITE_END_DEPARTED_SQL),
+                                  {"mode": mode, "lid": lobby_id, "pids": ids})).scalars().all())
+
+
+async def _invite_end_lobby(db: AsyncSession, mode: str, lobby_id, why: str) -> list:
+    return list((await db.execute(text(_INVITE_END_LOBBY_SQL),
+                                  {"why": why, "mode": mode, "lid": lobby_id})).scalars().all())
+
+
+async def _invite_end_kicked(db: AsyncSession, mode: str, lobby_id, player_ids) -> list:
+    ids = [p for p in (player_ids or []) if p is not None]
+    if not ids:
+        return []
+    return list((await db.execute(text(_INVITE_END_KICKED_SQL),
+                                  {"mode": mode, "lid": lobby_id, "pids": ids})).scalars().all())
+
+
+def _invite_mail_text(mode: str, kind: str) -> tuple:
+    """The invite's mail row: server text, one per mode and kind, holding
+    nothing a player typed and nothing that joins a room. The client renders
+    the invite from its own fields; this is what the mail row keeps once the
+    invite row is gone, and what a Discord relay carries."""
+    name = _INVITE_MODE_NAMES[mode]
+    if kind == "challenge":
+        return (f"Challenge: {name}",
+                f"You are challenged to a {name} lobby. Open SCR in game to accept or decline.")
+    return (f"Lobby invite: {name}",
+            f"You are invited to a {name} lobby. Open SCR in game to accept or decline.")
+
+
+async def _invite_invitee_or_raise(db: AsyncSession, me: dict, steam_id) -> dict:
+    """The invitee: a live player who is not the caller, whose last client
+    version is at or above the invite floor."""
+    sid = str(steam_id or "").strip()
+    if not sid or sid == me["steam_id"]:
+        raise HTTPException(status_code=400, detail="recipients_empty")
+    row = (await db.execute(text(
+        "SELECT id, steam_id, mod_version FROM players WHERE steam_id = :sid AND deleted_at IS NULL"
+    ), {"sid": sid})).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=400, detail="recipient_unknown")
+    if not _mod_version_at_least(row["mod_version"], INVITE_FLOOR_VERSION):
+        raise HTTPException(status_code=409, detail="invitee_needs_update")
+    return dict(row)
+
+
+async def _invite_lobby_gates(db: AsyncSession, mode: str, lobby_id, me: dict,
+                              invitee: dict) -> list:
+    """An invite to an existing lobby, under the lobby row's lock: the lobby
+    is open; the caller is a live member; there is a free seat; a pending
+    invite to this invitee past its expires_at is ended, so the unique
+    pending index admits the new one; the lobby is under its pending cap
+    (twice its capacity, counting unexpired rows); the invitee is neither
+    kicked from it nor a member nor already invited. Returns the mail rows
+    of the invite it ended."""
+    lrow = (await db.execute(text(
+        f"SELECT id, status, kicked_steam_ids FROM {_INVITE_LOBBY_TABLES[mode]}"
+        f" WHERE id = :lid FOR UPDATE"
+    ), {"lid": lobby_id})).mappings().first()
+    if lrow is None or lrow["status"] != "open":
+        raise HTTPException(status_code=409, detail="lobby_closed")
+    live = await _invite_live_members(db, mode, lobby_id)
+    live_ids = {m["player_id"] for m in live}
+    if me["id"] not in live_ids:
+        raise HTTPException(status_code=403, detail="not_in_lobby")
+    cap = _invite_capacity(mode)
+    if len(live) >= cap:
+        raise HTTPException(status_code=409, detail="lobby_full")
+    # One clock reading decides expiry for both statements below: a row past
+    # it is ended here and a row before it is counted there, so no pending
+    # row is neither (the unique pending index would then refuse the new
+    # invite). The reading comes after the lobby lock, the live-member read
+    # and the ending's table lock, which the LOCK TABLE takes here (the
+    # UPDATE would otherwise take it as it starts, after the reading); no
+    # other statement runs between the reading and the two that use it. The
+    # ending's row locks are still taken inside the UPDATE, after the
+    # reading. NOW() is the transaction's start, before all of these waits.
+    await db.execute(text("LOCK TABLE lobby_invites IN ROW EXCLUSIVE MODE"))
+    at = (await db.execute(text("SELECT clock_timestamp()"))).scalar()
+    ended = list((await db.execute(text(
+        "UPDATE lobby_invites SET state = 'expired', ended_at = CAST(:at AS timestamptz)"
+        " WHERE mode = :mode AND lobby_id = :lid AND invitee_player_id = :inv"
+        "   AND state = 'pending' AND expires_at <= CAST(:at AS timestamptz)"
+        " RETURNING mail_message_id"
+    ), {"mode": mode, "lid": lobby_id, "inv": invitee["id"], "at": at})).scalars().all())
+    pending = (await db.execute(text(
+        "SELECT id, invitee_player_id FROM lobby_invites"
+        " WHERE mode = :mode AND lobby_id = :lid AND state = 'pending'"
+        "   AND expires_at > CAST(:at AS timestamptz)"
+    ), {"mode": mode, "lid": lobby_id, "at": at})).mappings().all()
+    if len(pending) >= 2 * cap:
+        raise HTTPException(status_code=409, detail="invites_full")
+    if invitee["steam_id"] in [s for s in (lrow["kicked_steam_ids"] or "").split(",") if s]:
+        raise HTTPException(status_code=403, detail="kicked_from_lobby")
+    if invitee["id"] in live_ids:
+        raise HTTPException(status_code=409, detail="already_in_lobby")
+    dup = next((p for p in pending if p["invitee_player_id"] == invitee["id"]), None)
+    if dup is not None:
+        raise HTTPException(status_code=409,
+                            detail={"error": "already_invited", "invite_id": str(dup["id"])})
+    return ended
+
+
+async def _invite_challenge_core(mode: str, req: _InviteSendReq, me: dict, request: Request,
+                                 db: AsyncSession) -> _LobbyEntry:
+    """A challenge's lobby: the mode's own create core, with the caller as
+    its creator and the request's preferences, opened as Create Lobby opens
+    one (listed, no password)."""
+    if mode == "ffa":
+        return await _ffa_lobby_create_core(_FfaLobbyCreateReq(
+            steam_id=me["steam_id"], display_name=req.display_name, region=req.region,
+            password=None, caps=req.caps), request, db)
+    return await _lobby_create_core(mode, _LobbyCreateReq(
+        steam_id=me["steam_id"], display_name=req.display_name, region=req.region, password=None,
+        preferred_team=req.preferred_team, preferred_side=req.preferred_side,
+        solo_extra_pick=req.solo_extra_pick, caps=req.caps), request, db)
+
+
+async def _invite_create_answer(db: AsyncSession, mode: str, lobby_id) -> dict:
+    """A create's answer for the lobby as it is now (a challenge's repeat)."""
+    if mode == "ffa":
+        return {"status": "ok", "lobby_id": str(lobby_id)}
+    cfg = _lobby_cfg(mode)
+    pw = (await db.execute(text(
+        f"SELECT password_hash FROM {cfg['lobbies']} WHERE id = :lid"
+    ), {"lid": lobby_id})).scalar()
+    return {"status": "ok", "lobby_id": str(lobby_id), "has_password": bool(pw),
+            "max_players": cfg["players"]}
+
+
+async def _invite_send_repeat(db: AsyncSession, me: dict, invite_id) -> dict:
+    """A send's repeat: the invite row as it is now (the receipt lives
+    exactly as long as the row, so the row is there), and for a challenge
+    the create's fields while the sender is still a live member of its
+    lobby, so a client never adopts a lobby it has left. Writes nothing."""
+    # Expiry is compared with the clock when this statement runs, not with
+    # NOW(), which is when the transaction began: the identity and sender
+    # locks above can wait.
+    row = (await db.execute(text(
+        "SELECT id, mode, lobby_id, kind, state, expires_at, (expires_at <= clock_timestamp()) AS past"
+        "  FROM lobby_invites WHERE id = :iid"
+    ), {"iid": invite_id})).mappings().first()
+    out = {"invite_id": str(row["id"]), "state": _invite_state_now(row),
+           "expires_at": _mail_iso(row["expires_at"])}
+    if row["kind"] == "challenge":
+        live = await _invite_live_members(db, row["mode"], row["lobby_id"])
+        if any(m["player_id"] == me["id"] for m in live):
+            out.update(await _invite_create_answer(db, row["mode"], row["lobby_id"]))
+    return out
+
+
+@app.post("/api/v1/invites", tags=["Invites"])
+async def invite_send(req: _InviteSendReq, request: Request, db: AsyncSession = Depends(get_db)):
+    """Invite a player to the caller's lobby (lobby_id given), or challenge
+    them (lobby_id omitted: the mode's create core opens a lobby for the
+    caller in this transaction). Mail's send steps in mail's order -- the
+    caller, the key, the identity and per-sender locks, the receipt in place
+    of mail's replay, the sender gates, the rate limits -- then the invite's
+    own checks, the invite row, its receipt, the mail rows, the relay, the
+    revision bump and one commit. Mail's spam check does not run and no mail
+    receipt is written: the text is the server's. Answers {invite_id, state,
+    expires_at}, and for a challenge the create's answer too."""
+    me = await _mail_caller(request, db)
+    key = _mail_parse_key(req.idempotency_key)
+    fp = _invite_request_fp("send", None, me["id"], req)
+    await _mail_lock_identities(db, me["steam_id"], handles={me["steam_id"]: me["id"]})
+    await _mail_lock_sender(db, me["id"])
+    prior = await _invite_prior(db, me["id"], key, fp)
+    if prior is not None:
+        return await _invite_send_repeat(db, me, prior["invite_id"])
+    await _mail_sender_gates(db, me)
+    await _mail_rate_or_raise(db, me["id"])
+    mode = (req.mode or "").strip().lower()
+    if mode not in _INVITE_LOBBY_TABLES:
+        raise HTTPException(status_code=400, detail="mode_invalid")
+    invitee = await _invite_invitee_or_raise(db, me, req.invitee_steam_id)
+    ended: list = []
+    entry = None
+    raw_lid = (req.lobby_id or "").strip()
+    if raw_lid:
+        try:
+            lobby_id = UUID(raw_lid)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="lobby_id_invalid")
+        ended = await _invite_lobby_gates(db, mode, lobby_id, me, invitee)
+        kind = "invite"
+    else:
+        entry = await _invite_challenge_core(mode, req, me, request, db)
+        lobby_id = entry.lobby_id
+        kind = "challenge"
+    row = (await db.execute(text(
+        "INSERT INTO lobby_invites (mode, lobby_id, sender_player_id, invitee_player_id, kind,"
+        "                           state, expires_at)"
+        " VALUES (:mode, :lid, :sid, :inv, :kind, 'pending',"
+        "         NOW() + make_interval(mins => CAST(:life AS integer)))"
+        " RETURNING id, expires_at"
+    ), {"mode": mode, "lid": lobby_id, "sid": me["id"], "inv": invitee["id"], "kind": kind,
+        "life": INVITE_LIFETIME_MINUTES})).mappings().first()
+    iid = row["id"]
+    await _invite_write_receipt(db, me["id"], key, "send", iid, fp)
+    subject, body = _invite_mail_text(mode, kind)
+    mid, _fanned = await _mail_write_message(
+        db, me["id"], kind="invite", thread_id=None, in_reply_to=None, subject=subject,
+        body=body, idempotency_key=_invite_mail_key(), via="game",
+        addressees=[(invitee["id"], "to", False)])
+    await db.execute(text(
+        "UPDATE lobby_invites SET mail_message_id = :mid WHERE id = :iid"
+    ), {"mid": mid, "iid": iid})
+    # D13: relayed as other mail is, to an invitee who keeps the relay on;
+    # the helper relays only a delivered copy, so a suppressed invite is
+    # never relayed.
+    await mail_discord.queue_mail_relay(
+        db, mail_id=mid, sender_name=me.get("display_name") or "",
+        sender_steam_id=me.get("steam_id") or "", subject=subject, body=body)
+    await _invite_bump(db, [mid] + ended)
+    await db.commit()
+    out = {"invite_id": str(iid), "state": "pending", "expires_at": _mail_iso(row["expires_at"])}
+    if entry is not None:
+        out.update(await _lobby_entry_after_commit(db, entry, _invite_queue_cfg(mode)))
+    return out
+
+
+# The invitee's own row of an invite, only while they hold a delivered,
+# undeleted copy of it: an unknown id, another player's invite and one whose
+# copy is gone all read nothing, so all answer invite_not_found alike.
+#
+# Every expiry DECISION about an invite (here, the accept's join hook, the
+# ending after a refused accept, decline, cancel) is read against
+# clock_timestamp(), in a statement that runs after every lock the decision
+# depends on is held. NOW() is the transaction's start, which comes before
+# any lock wait; and an expression in a locking statement is evaluated
+# before that statement's own row lock is granted. So a decision under a
+# row lock takes the lock in one statement and reads in the next.
+_INVITE_INVITEE_ROW_SQL = (
+    "SELECT i.id, i.mode, i.lobby_id, i.sender_player_id, i.kind, i.state, i.end_reason,"
+    "       i.mail_message_id, i.expires_at, (i.expires_at <= clock_timestamp()) AS past"
+    "  FROM lobby_invites i"
+    " WHERE i.id = :iid AND i.invitee_player_id = :me"
+    "   AND EXISTS (SELECT 1 FROM mail_recipients r"
+    "                WHERE r.message_id = i.mail_message_id AND r.recipient_id = :me"
+    "                  AND r.delivery = 'delivered' AND r.deleted_at IS NULL)"
+)
+
+
+class _InviteJoinHook:
+    """An accept's invite inside the mode's join core, in place of the
+    password for this one player. lock() runs right after the core's lobby
+    row lock and before its pruning, so an accept and a departure are
+    ordered by the lobby lock; recheck() runs after the pruning, on the
+    live members the core read: the invite is still pending and unexpired,
+    and its sender is a live member (D7)."""
+    __slots__ = ("invite_id", "sender_id", "row")
+
+    def __init__(self, invite_id, sender_id):
+        self.invite_id = invite_id
+        self.sender_id = sender_id
+        self.row = None
+
+    async def lock(self, db: AsyncSession) -> None:
+        # The row lock, then the read: expiry is decided after both the
+        # lobby lock and this row's lock are held (see _INVITE_INVITEE_ROW_SQL).
+        await db.execute(text(
+            "SELECT id FROM lobby_invites WHERE id = :iid FOR NO KEY UPDATE"
+        ), {"iid": self.invite_id})
+        self.row = (await db.execute(text(
+            "SELECT state, end_reason, (expires_at <= clock_timestamp()) AS past"
+            "  FROM lobby_invites WHERE id = :iid"
+        ), {"iid": self.invite_id})).mappings().first()
+
+    def recheck(self, live) -> None:
+        if self.row is None:
+            raise HTTPException(status_code=404, detail="invite_not_found")
+        _invite_refuse_ended(self.row, void_as_answered=False)
+        if self.sender_id not in {m["player_id"] for m in live}:
+            raise HTTPException(status_code=409,
+                                detail={"error": "invite_void", "end_reason": "sender_left"})
+
+
+async def _invite_join_core(mode: str, req: _InviteAcceptReq, me: dict, lobby_id,
+                            request: Request, db: AsyncSession,
+                            hook: _InviteJoinHook) -> _LobbyEntry:
+    if mode == "ffa":
+        return await _ffa_lobby_join_core(_FfaLobbyJoinReq(
+            steam_id=me["steam_id"], display_name=req.display_name, region=req.region,
+            lobby_id=str(lobby_id), password=None, caps=req.caps), request, db, invite=hook)
+    return await _lobby_join_core(mode, _LobbyJoinReq(
+        steam_id=me["steam_id"], display_name=req.display_name, region=req.region,
+        lobby_id=str(lobby_id), password=None, preferred_team=req.preferred_team,
+        preferred_side=req.preferred_side, solo_extra_pick=req.solo_extra_pick,
+        caps=req.caps), request, db, invite=hook)
+
+
+def _invite_join_ending(exc: HTTPException) -> str | None:
+    """Which join refusals end the invite they answer: a lobby no longer
+    open, a kick, and the sender's seat gone. Every other refusal (a full
+    lobby, room rules, another mode's live match) leaves it pending."""
+    if exc.status_code == 404 and exc.detail == "That lobby is no longer open":
+        return "lobby_closed"
+    if exc.status_code == 403 and exc.detail == "kicked_from_lobby":
+        return "invitee_kicked"
+    if isinstance(exc.detail, dict) and exc.detail.get("error") == "invite_void":
+        return "sender_left"
+    return None
+
+
+async def _invite_end_after_refusal(db: AsyncSession, invite_id, why: str, invitee_steam_id: str) -> None:
+    """An accept the join refused in a way that ends the invite, written in
+    a second, short transaction after the rollback restored everything the
+    join wrote, its pruning included. Under the lobby lock the invite row is
+    re-read and changed only while it is still pending and unexpired: a
+    lobby no longer open ends it lobby_started or lobby_closed by the
+    lobby's status; a kick ends it invitee_kicked; a sender who is not a
+    live member by the join's own rule -- never the restored row's mere
+    existence -- ends it sender_left."""
+    head = (await db.execute(text(
+        "SELECT mode, lobby_id FROM lobby_invites WHERE id = :iid"
+    ), {"iid": invite_id})).mappings().first()
+    if head is None:
+        await db.rollback()
+        return
+    lrow = await _invite_lock_lobby(db, head["mode"], head["lobby_id"])
+    # The row lock, then the read, as the accept's hook does.
+    await db.execute(text(
+        "SELECT id FROM lobby_invites WHERE id = :iid FOR NO KEY UPDATE"
+    ), {"iid": invite_id})
+    row = (await db.execute(text(
+        "SELECT state, sender_player_id, mail_message_id, (expires_at <= clock_timestamp()) AS past"
+        "  FROM lobby_invites WHERE id = :iid"
+    ), {"iid": invite_id})).mappings().first()
+    reason = None
+    if row is not None and row["state"] == "pending" and not row["past"]:
+        if lrow is None or lrow["status"] != "open":
+            reason = ("lobby_started" if lrow is not None
+                      and lrow["status"] in _INVITE_STARTED_STATUSES else "lobby_closed")
+        elif why == "invitee_kicked":
+            if invitee_steam_id in [s for s in (lrow["kicked_steam_ids"] or "").split(",") if s]:
+                reason = "invitee_kicked"
+        elif why == "sender_left":
+            live = await _invite_live_members(db, head["mode"], head["lobby_id"])
+            if row["sender_player_id"] not in {m["player_id"] for m in live}:
+                reason = "sender_left"
+    if reason is None:
+        await db.rollback()
+        return
+    await db.execute(text(
+        "UPDATE lobby_invites SET state = 'void', end_reason = :why, ended_at = NOW()"
+        " WHERE id = :iid AND state = 'pending'"
+    ), {"why": reason, "iid": invite_id})
+    await _invite_bump(db, [row["mail_message_id"]])
+    await db.commit()
+
+
+async def _invite_accept_repeat(db: AsyncSession, me: dict, invite_id) -> dict:
+    """An accept's repeat: the join's answer built from the lobby as it is
+    now, as the join's member branch builds it, while the caller is a live
+    member; invite_answered with state accepted once not. No join gate runs
+    and nothing is written."""
+    row = (await db.execute(text(
+        "SELECT mode, lobby_id FROM lobby_invites WHERE id = :iid"
+    ), {"iid": invite_id})).mappings().first()
+    live = await _invite_live_members(db, row["mode"], row["lobby_id"])
+    if not any(m["player_id"] == me["id"] for m in live):
+        raise HTTPException(status_code=409, detail={"error": "invite_answered", "state": "accepted"})
+    if row["mode"] == "ffa":
+        return {"status": "ok", "lobby_id": str(row["lobby_id"]),
+                **(await _ffa_lobby_config_echo(db, row["lobby_id"]))}
+    return {"status": "ok", "lobby_id": str(row["lobby_id"]), "player_count": len(live),
+            "max_players": _lobby_cfg(row["mode"])["players"]}
+
+
+@app.post("/api/v1/invites/{invite_id}/accept", tags=["Invites"])
+async def invite_accept(invite_id: str, req: _InviteAcceptReq, request: Request,
+                        db: AsyncSession = Depends(get_db)):
+    """The invitee joins the invite's lobby: the session and the key; the
+    join's identity gate; the receipt; the caller's delivered, undeleted
+    copy; an invite no longer pending, or past its expires_at, answered
+    before any join gate; then the mode's join core with this invite in
+    place of the password, every other gate the join's own in the join's
+    order. The invite is marked accepted and its receipt written before the
+    one commit. A refusal that ends the invite is written after the
+    rollback and returned unchanged; any other leaves it pending."""
+    me = await _mail_caller(request, db)
+    key = _mail_parse_key(req.idempotency_key)
+    iid, iid_text = _invite_path_id(invite_id)
+    fp = _invite_request_fp("accept", iid_text, me["id"], req)
+    await _enrollment_identity_gate(db, me["steam_id"])
+    prior = await _invite_prior(db, me["id"], key, fp)
+    if prior is not None:
+        return await _invite_accept_repeat(db, me, prior["invite_id"])
+    if iid is None:
+        raise HTTPException(status_code=400, detail="invite_id_invalid")
+    row = (await db.execute(text(_INVITE_INVITEE_ROW_SQL),
+                            {"iid": iid, "me": me["id"]})).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="invite_not_found")
+    _invite_refuse_ended(row, void_as_answered=False)
+    mode = row["mode"]
+    hook = _InviteJoinHook(iid, row["sender_player_id"])
+    try:
+        entry = await _invite_join_core(mode, req, me, row["lobby_id"], request, db, hook)
+    except HTTPException as exc:
+        why = _invite_join_ending(exc)
+        if why is not None:
+            try:
+                await db.rollback()
+                await _invite_end_after_refusal(db, iid, why, me["steam_id"])
+            except Exception as end_exc:
+                print(f"[INVITES] ending invite {iid} after a refused accept failed: {end_exc}")
+        raise
+    await db.execute(text(
+        "UPDATE lobby_invites SET state = 'accepted', ended_at = NOW()"
+        " WHERE id = :iid AND state = 'pending'"
+    ), {"iid": iid})
+    await _invite_write_receipt(db, me["id"], key, "accept", iid, fp)
+    await _invite_bump(db, [row["mail_message_id"]] + list(entry.bump))
+    await db.commit()
+    answer = await _lobby_entry_after_commit(db, entry, _invite_queue_cfg(mode))
+    if mode == "ffa":
+        answer = {**answer, **(await _ffa_lobby_config_echo(db, entry.lobby_id))}
+    return answer
+
+
+@app.post("/api/v1/invites/{invite_id}/decline", tags=["Invites"])
+async def invite_decline(invite_id: str, req: _InviteAnswerReq, request: Request,
+                         db: AsyncSession = Depends(get_db)):
+    """The invitee declines: the identity lock alone, the receipt, the
+    invite row locked by its id through the caller's live copy, pending and
+    unexpired; no lobby row and no queue or lease lock."""
+    me = await _mail_caller(request, db)
+    key = _mail_parse_key(req.idempotency_key)
+    iid, iid_text = _invite_path_id(invite_id)
+    fp = _invite_request_fp("decline", iid_text, me["id"], req)
+    await _invite_identity_lock(db, me["steam_id"])
+    if await _invite_prior(db, me["id"], key, fp) is not None:
+        return {"state": "declined"}
+    if iid is None:
+        raise HTTPException(status_code=400, detail="invite_id_invalid")
+    # The row lock through the caller's live copy, then the read that
+    # decides (_INVITE_INVITEE_ROW_SQL): the lock's own row is discarded.
+    await db.execute(text(_INVITE_INVITEE_ROW_SQL + " FOR NO KEY UPDATE OF i"),
+                     {"iid": iid, "me": me["id"]})
+    row = (await db.execute(text(_INVITE_INVITEE_ROW_SQL),
+                            {"iid": iid, "me": me["id"]})).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="invite_not_found")
+    _invite_refuse_ended(row, void_as_answered=True)
+    await db.execute(text(
+        "UPDATE lobby_invites SET state = 'declined', ended_at = NOW() WHERE id = :iid"
+    ), {"iid": iid})
+    await _invite_write_receipt(db, me["id"], key, "decline", iid, fp)
+    await _invite_bump(db, [row["mail_message_id"]])
+    await db.commit()
+    return {"state": "declined"}
+
+
+@app.post("/api/v1/invites/{invite_id}/cancel", tags=["Invites"])
+async def invite_cancel(invite_id: str, req: _InviteAnswerReq, request: Request,
+                        db: AsyncSession = Depends(get_db)):
+    """The invite's sender, or the lobby's host, withdraws a pending invite:
+    the identity lock alone, the receipt, the invite row read for its lobby,
+    the lobby row locked, then the invite row. A caller who is neither is
+    answered as for an unknown id."""
+    me = await _mail_caller(request, db)
+    key = _mail_parse_key(req.idempotency_key)
+    iid, iid_text = _invite_path_id(invite_id)
+    fp = _invite_request_fp("cancel", iid_text, me["id"], req)
+    await _invite_identity_lock(db, me["steam_id"])
+    if await _invite_prior(db, me["id"], key, fp) is not None:
+        return {"state": "cancelled"}
+    if iid is None:
+        raise HTTPException(status_code=400, detail="invite_id_invalid")
+    head = (await db.execute(text(
+        "SELECT mode, lobby_id FROM lobby_invites WHERE id = :iid"
+    ), {"iid": iid})).mappings().first()
+    if head is None:
+        raise HTTPException(status_code=404, detail="invite_not_found")
+    lrow = await _invite_lock_lobby(db, head["mode"], head["lobby_id"])
+    # The row lock, then the read, as the accept's hook does.
+    await db.execute(text(
+        "SELECT id FROM lobby_invites WHERE id = :iid FOR NO KEY UPDATE"
+    ), {"iid": iid})
+    row = (await db.execute(text(
+        "SELECT id, sender_player_id, state, end_reason, mail_message_id,"
+        "       (expires_at <= clock_timestamp()) AS past"
+        "  FROM lobby_invites WHERE id = :iid"
+    ), {"iid": iid})).mappings().first()
+    live = await _invite_live_members(db, head["mode"], head["lobby_id"])
+    host = _invite_effective_host(head["mode"], lrow["host_player_id"] if lrow else None, live)
+    if row is None or me["id"] not in (row["sender_player_id"], host):
+        raise HTTPException(status_code=404, detail="invite_not_found")
+    _invite_refuse_ended(row, void_as_answered=True)
+    await db.execute(text(
+        "UPDATE lobby_invites SET state = 'cancelled', ended_at = NOW() WHERE id = :iid"
+    ), {"iid": iid})
+    await _invite_write_receipt(db, me["id"], key, "cancel", iid, fp)
+    await _invite_bump(db, [row["mail_message_id"]])
+    await db.commit()
+    return {"state": "cancelled"}
+
+
+# An invite row as its invitee sees it, with its sender's name. Expiry is
+# compared with the clock when the statement runs: t.at, one clock_timestamp()
+# reading shared by `past`, `seconds_left` and a caller's own predicate on
+# t.at. Not NOW(), which is when the transaction began.
+_INVITE_VIEW_SELECT = (
+    "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at)"
+    " SELECT i.id, i.kind, i.mode, i.lobby_id, i.state, i.end_reason, i.created_at,"
+    "       i.expires_at, i.mail_message_id, (i.expires_at <= t.at) AS past,"
+    "       CAST(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (i.expires_at - t.at)))) AS integer)"
+    "         AS seconds_left,"
+    "       s.steam_id AS sender_steam_id, s.display_name AS sender_name"
+    "  FROM lobby_invites i JOIN players s ON s.id = i.sender_player_id CROSS JOIN t"
+)
+
+
+async def _invite_lobby_view(db: AsyncSession, mode: str, lobby_id) -> dict:
+    """Seats taken and total and the lobby's settings as they are now, from
+    the lobby row and its live members; never a password, never a room."""
+    live = await _invite_live_members(db, mode, lobby_id)
+    if mode == "ffa":
+        lrow = (await db.execute(text(
+            "SELECT host_player_id FROM ffa_lobbies WHERE id = :lid"
+        ), {"lid": lobby_id})).mappings().first()
+        settings = await _ffa_lobby_config_echo(db, lobby_id)
+    else:
+        lrow = (await db.execute(text(
+            f"SELECT host_player_id, friendly_fire, same_cards"
+            f"  FROM {_INVITE_LOBBY_TABLES[mode]} WHERE id = :lid"
+        ), {"lid": lobby_id})).mappings().first()
+        rules = _rules_from_lobby_row(lrow) if lrow is not None else {"ff": False, "sc": False}
+        settings = {"friendly_fire": bool(rules["ff"]), "same_cards": bool(rules["sc"])}
+    host_id = _invite_effective_host(mode, lrow["host_player_id"] if lrow else None, live)
+    host = next((m for m in live if m["player_id"] == host_id), None)
+    return {"players": len(live), "max_players": _invite_capacity(mode),
+            "region": (host["region"] if host else None) or "", "settings": settings}
+
+
+async def _invite_object(db: AsyncSession, row) -> dict:
+    """The invite as its invitee's list, inbox and reader show it. The
+    sender's name, the one player-written field, comes last (#156)."""
+    state = _invite_state_now(row)
+    view = await _invite_lobby_view(db, row["mode"], row["lobby_id"])
+    return {
+        "invite_id": str(row["id"]), "kind": row["kind"], "mode": row["mode"],
+        "lobby_id": str(row["lobby_id"]), "state": state,
+        "end_reason": row["end_reason"] if state == "void" else None,
+        "seconds_left": int(row["seconds_left"] or 0) if state == "pending" else 0,
+        "expires_at": _mail_iso(row["expires_at"]),
+        "players": view["players"], "max_players": view["max_players"],
+        "region": view["region"], **view["settings"],
+        "sender_steam_id": row["sender_steam_id"],
+        "sender_name": row["sender_name"] or "?",
+    }
+
+
+async def _invite_objects_for_messages(db: AsyncSession, me_id, rows) -> dict:
+    """{mail message id: invite object} for the caller's invite rows among a
+    page of mail rows, read through the invite's invitee only. An invite row
+    already gone (INVITE_KEEP_DAYS after its expiry) has none: the mail row
+    then shows only the text written at send."""
+    mids = [r["id"] for r in rows if r["kind"] == "invite"]
+    if not mids:
+        return {}
+    inv = (await db.execute(text(
+        _INVITE_VIEW_SELECT +
+        " WHERE i.mail_message_id = ANY(CAST(:mids AS uuid[])) AND i.invitee_player_id = :me"
+    ), {"mids": mids, "me": me_id})).mappings().all()
+    return {r["mail_message_id"]: await _invite_object(db, r) for r in inv}
+
+
+def _invite_ok_for(request: Request) -> bool:
+    """Whether the calling client is at or above the invite floor; a caller
+    below it is never shown an invite row."""
+    return _mod_version_at_least(_request_mod_version(request), INVITE_FLOOR_VERSION)
+
+
+@app.get("/api/v1/invites/pending", tags=["Invites"])
+async def invite_pending(request: Request, cursor: str = Query(""),
+                         limit: int = Query(INVITE_PAGE_MAX, ge=1, le=INVITE_PAGE_MAX),
+                         db: AsyncSession = Depends(get_db)):
+    """The caller's own invites that are pending, unexpired and held through
+    a delivered, undeleted copy: newest first, keyset-paged. A client below
+    the invite floor is shown no invite row (the floor gates every invite
+    surface, as the inbox and the unread count leave such rows out): it is
+    answered an empty page."""
+    me = await _mail_caller(request, db)
+    if not _invite_ok_for(request):
+        return {"invites": [], "next_cursor": None}
+    c_at, c_id = _mail_cursor_decode(cursor)
+    rows = (await db.execute(text(
+        _INVITE_VIEW_SELECT +
+        " WHERE i.invitee_player_id = :me AND i.state = 'pending' AND i.expires_at > t.at"
+        "   AND EXISTS (SELECT 1 FROM mail_recipients r"
+        "                WHERE r.message_id = i.mail_message_id AND r.recipient_id = :me"
+        "                  AND r.delivery = 'delivered' AND r.deleted_at IS NULL)"
+        "   AND (CAST(:c_at AS timestamptz) IS NULL"
+        "        OR (i.created_at, i.id) < (CAST(:c_at AS timestamptz), CAST(:c_id AS uuid)))"
+        " ORDER BY i.created_at DESC, i.id DESC"
+        " LIMIT CAST(:lim AS integer)"
+    ), {"me": me["id"], "c_at": c_at, "c_id": c_id, "lim": limit + 1})).mappings().all()
+    page, next_cursor = _mail_page(rows, limit)
+    return {"invites": [await _invite_object(db, r) for r in page], "next_cursor": next_cursor}
+
+
+# One lobby's invites for its members: pending, or ended within
+# INVITE_ENDED_SHOWN_SECONDS (so a decline is seen), from the invite rows
+# alone, never from mail delivery. A row's end is its ended_at, or its
+# expires_at when that came first (a pending row past it is expired).
+# Expiry and the display horizon are compared with the clock when the
+# statement runs (t.at, one reading), not with NOW(), which is when the
+# transaction began: the lobby state's own locks come between the two.
+_INVITE_LOBBY_LIST_SQL = (
+    "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at)"
+    " SELECT i.id, i.state, i.end_reason, i.sender_player_id, (i.expires_at <= t.at) AS past,"
+    "       CAST(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (i.expires_at - t.at)))) AS integer)"
+    "         AS seconds_left,"
+    "       p.steam_id AS invitee_steam_id, p.display_name AS invitee_name"
+    "  FROM lobby_invites i JOIN players p ON p.id = i.invitee_player_id CROSS JOIN t"
+    " WHERE i.mode = :mode AND i.lobby_id = :lid"
+    "   AND LEAST(COALESCE(i.ended_at, i.expires_at), i.expires_at)"
+    "       > t.at - make_interval(secs => CAST(:shown AS double precision))"
+    " ORDER BY i.created_at, i.id"
+    " LIMIT CAST(:cap AS integer)"
+)
+
+
+async def _invite_lobby_list(db: AsyncSession, mode: str, lobby_id, me_id, host_id) -> list:
+    """The lobby state's `invites`, for members only. can_cancel is true for
+    a pending invite's sender and for the lobby's host."""
+    rows = (await db.execute(text(_INVITE_LOBBY_LIST_SQL), {
+        "mode": mode, "lid": lobby_id, "shown": INVITE_ENDED_SHOWN_SECONDS,
+        "cap": INVITE_LIST_MAX})).mappings().all()
+    out = []
+    for r in rows:
+        state = _invite_state_now(r)
+        out.append({
+            "invite_id": str(r["id"]), "state": state,
+            "end_reason": r["end_reason"] if state == "void" else None,
+            "seconds_left": int(r["seconds_left"] or 0) if state == "pending" else 0,
+            "can_cancel": state == "pending" and me_id in (r["sender_player_id"], host_id),
+            "invitee_steam_id": r["invitee_steam_id"],
+            "invitee_name": r["invitee_name"] or "?",
+        })
+    return out
+
+
+async def _ffa_attach_invites(db: AsyncSession, request: Request, steam_id: str, out):
+    """An open FFA lobby's `invites` on its member's poll answer, as the 2v2
+    and 1v2 lobby state carries them, for a client at or above the invite
+    floor. ffa_queue_poll calls it after the inner poll's own COMMIT, beside
+    the assembly notice: _ffa_queue_poll_inner is an a1 site, and its body
+    stays as main has it. The host is the member the answer marks is_host.
+    It writes nothing, and a failure only loses the list for this poll."""
+    if not isinstance(out, dict) or out.get("status") != "lobby" or not _invite_ok_for(request):
+        return out
+    host_sid = next((m["steam_id"] for m in out.get("members") or () if m.get("is_host")), None)
+    try:
+        ids = {r[0]: r[1] for r in (await db.execute(text(
+            "SELECT steam_id, id FROM players WHERE steam_id IN (:me, :host)"),
+            {"me": steam_id, "host": host_sid or steam_id})).all()}
+        if steam_id not in ids:
+            return out
+        invites = await _invite_lobby_list(db, "ffa", UUID(out["lobby_id"]), ids[steam_id],
+                                           ids.get(host_sid))
+    except Exception as ex:
+        await _asm_rollback(db)
+        print(f"[INVITE] ffa lobby list read failed: {type(ex).__name__}")
+        return out
+    out["invites"] = invites
+    return out
+
+
+# The janitor's invite arm (queue_cleanup_loop, every 60 s). It names what
+# it KEEPS (lesson 252): a pending row that is unexpired, whose lobby is
+# open, and whose sender is a live member by the join's own rule (a fresh
+# 'lobby' row in that lobby, LOBBY_MEMBER_FRESH_SQL and
+# FFA_LOBBY_MEMBER_FRESH_SQL alike). Every other pending row ends: past its
+# expires_at, expired; else void, lobby_started or lobby_closed by its
+# lobby's status, or sender_left. FOR NO KEY UPDATE SKIP LOCKED, so it never
+# waits on an accept in flight and leaves a row an accept holds alone.
+# Expiry is compared with the clock when the statement runs (t.at, one
+# reading, which also stamps ended_at), not with NOW(), which is when the
+# transaction began: a wait for a table lock can come between the two.
+_INVITE_SWEEP_SQL = (
+    "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at),"
+    " c AS ("
+    "  SELECT i.id, t.at,"
+    "         CASE WHEN i.expires_at <= t.at THEN 'expired' ELSE 'void' END AS new_state,"
+    "         CASE WHEN i.expires_at <= t.at THEN NULL"
+    "              WHEN COALESCE(tl.status, ol.status, fl.status, '') IN ('active', 'completed')"
+    "                THEN 'lobby_started'"
+    "              WHEN COALESCE(tl.status, ol.status, fl.status, '') <> 'open' THEN 'lobby_closed'"
+    "              ELSE 'sender_left' END AS new_reason"
+    "    FROM t CROSS JOIN lobby_invites i"
+    "    LEFT JOIN team_lobbies tl ON i.mode = 'team' AND tl.id = i.lobby_id"
+    "    LEFT JOIN ovt_lobbies ol ON i.mode = 'ovt' AND ol.id = i.lobby_id"
+    "    LEFT JOIN ffa_lobbies fl ON i.mode = 'ffa' AND fl.id = i.lobby_id"
+    "   WHERE i.state = 'pending'"
+    "     AND NOT (i.expires_at > t.at"
+    "              AND COALESCE(tl.status, ol.status, fl.status, '') = 'open'"
+    "              AND CASE i.mode"
+    "                    WHEN 'team' THEN EXISTS (SELECT 1 FROM team_queue q"
+    "                      WHERE q.player_id = i.sender_player_id AND q.series_id = i.lobby_id"
+    "                        AND q.status = 'lobby'"
+    "                        AND q.last_polled > clock_timestamp() - INTERVAL '75 seconds')"
+    "                    WHEN 'ovt' THEN EXISTS (SELECT 1 FROM ovt_queue q"
+    "                      WHERE q.player_id = i.sender_player_id AND q.series_id = i.lobby_id"
+    "                        AND q.status = 'lobby'"
+    "                        AND q.last_polled > clock_timestamp() - INTERVAL '75 seconds')"
+    "                    WHEN 'ffa' THEN EXISTS (SELECT 1 FROM ffa_queue q"
+    "                      WHERE q.player_id = i.sender_player_id AND q.series_id = i.lobby_id"
+    "                        AND q.status = 'lobby'"
+    "                        AND q.last_polled > clock_timestamp() - INTERVAL '75 seconds')"
+    "                    ELSE FALSE END)"
+    "   ORDER BY i.expires_at, i.id"
+    "   LIMIT CAST(:lim AS integer)"
+    "   FOR NO KEY UPDATE OF i SKIP LOCKED)"
+    " UPDATE lobby_invites i"
+    "    SET state = c.new_state, end_reason = c.new_reason, ended_at = c.at"
+    "   FROM c WHERE i.id = c.id"
+    " RETURNING i.mail_message_id"
+)
+
+# Retention: a row, whatever its state, goes INVITE_KEEP_DAYS after its
+# expires_at, which is fixed at send, so no row's life depends on delivery
+# or on how the invite ended; its receipts go with it (ON DELETE CASCADE).
+# The cutoff is read from the clock when the statement runs, once (an
+# uncorrelated subquery), not from NOW(), which is when the transaction began.
+_INVITE_RETENTION_SQL = (
+    "DELETE FROM lobby_invites"
+    " WHERE id IN (SELECT id FROM lobby_invites"
+    "               WHERE expires_at < (SELECT clock_timestamp())"
+    "                                  - make_interval(days => CAST(:days AS integer))"
+    "               ORDER BY expires_at LIMIT 2000)"
+    " RETURNING 1"
+)
+
+
+async def _invite_sweep(db: AsyncSession) -> int:
+    """Ends every pending invite the sweep does not keep, then bumps the
+    invitees' revisions as the transaction's last statement. Returns the
+    number ended. The caller commits."""
+    mids = list((await db.execute(text(_INVITE_SWEEP_SQL),
+                                  {"lim": INVITE_SWEEP_BATCH})).scalars().all())
+    await _invite_bump(db, mids)
+    return len(mids)
+
+
+async def _invite_retention_sweep(db: AsyncSession) -> int:
+    """Deletes invite rows INVITE_KEEP_DAYS after their expires_at. The
+    caller commits."""
+    return len((await db.execute(text(_INVITE_RETENTION_SQL),
+                                 {"days": INVITE_KEEP_DAYS})).fetchall())
+
+
+# ── The retention sweep waits for no ROW lock (mscl-r2) ─────────────────────
+#
+# A pass removes every due row it can HOLD and leaves the rest to a later
+# pass. Every row it writes it first takes with SKIP LOCKED, in the weakest
+# mode that still conflicts with its own write, and it then writes only rows
+# it holds, so no statement of it waits for another transaction's row lock:
+#   (a) read envelopes it expires: FOR NO KEY UPDATE (deleted_at is in no
+#       unique index);
+#   (b) messages it purges: FOR UPDATE (it deletes them). While it holds a
+#       message no new row can name it: a foreign-key check takes KEY SHARE
+#       on the message, which FOR UPDATE refuses;
+#   (c) the rows the purge's foreign keys then write, of the messages it
+#       holds: mail_recipients FOR UPDATE (the CASCADE deletes them);
+#       moderation_cases, pending_dms and lobby_invites FOR NO KEY UPDATE
+#       (SET NULL writes a column that is in no unique index). A second read
+#       takes every such row, held or not, and a message with one it does
+#       not hold is left to a later pass;
+#   (d) the DELETE names only the messages whose rows it holds, and checks
+#       the purge predicate again in a statement of its own, after the locks;
+#   (e) censor hits it prunes: FOR UPDATE (it deletes them);
+#   (f) send receipts and the messages whose key goes with them: both FOR
+#       UPDATE, in _MAIL_RECEIPT_SWEEP_SQL (the key is in a unique index).
+# The other kinds of wait, one fact each:
+#   - advisory locks: no statement here takes one, and no trigger of the
+#     written tables' own fires on a write of the sweep: those triggers are
+#     trg_mail_inbox_rev_bump (mail_recipients, AFTER INSERT only) and
+#     trg_mail_send_receipt (mail_messages, AFTER INSERT OR UPDATE OF
+#     recipient_count only), and the sweep inserts nothing and never sets
+#     recipient_count. The foreign keys' actions are the database's own
+#     triggers, and they write only the rows (c) holds. The send's per-sender
+#     mail lock (hashtext('mail:' ...)) is never taken here;
+#   - unique indexes: a uniqueness check waits only for another transaction
+#     whose uncommitted row holds the same key. A DELETE inserts no key. An
+#     UPDATE that is not HOT inserts every index's key again, its unchanged
+#     ones too, and the only other row an unchanged key is in is the row's
+#     own old version, which this transaction is replacing: another
+#     transaction's row with that key fails, or waits at, its own check
+#     against this one. The one changed key here is (f)'s retired key, in
+#     297's UNIQUE (sender_id, idempotency_key): a value drawn at random in
+#     the statement (122 bits, its version digit set to 0). This build
+#     refuses a reserved key from a sender (_mail_parse_key) and no route
+#     returns a drawn one, so no other transaction is inserting it. The
+#     expiry and the SET NULL actions write no column a unique index names
+#     in its columns, its predicate or its expressions (pinned, with the
+#     triggers, the foreign keys and no exclusion constraint or rule, in
+#     test_mail_case_scrub_pg.py);
+#   - table locks: every write here takes ROW EXCLUSIVE and queues behind a
+#     migration's stronger lock like any other write; that wait is outside
+#     this claim.
+# So the sweep is a member of no lock circle, since every member of one waits
+# for another member, and the sweep waits for no row lock, no advisory lock
+# and no other transaction's key: not the class of mscl-r2's first finding
+# (the purge holding a relay row through one message's SET NULL and waiting
+# for a case row through another's), and not the circles with the deletion
+# that ORDER-V2 section 11 named.
+async def _mail_retention_sweep(db: AsyncSession) -> tuple[int, int, int, int]:
     """The janitor's mail arm (called hourly from queue_cleanup_loop, so
     every statement here is in the boot-time EXPLAIN inventory). Policy:
     read mail older than MAIL_RETENTION_DAYS leaves the inbox (its envelope
     is soft-expired, which keeps the sender's addressee list intact until
-    the message itself goes); a message is purged once NO delivered envelope
-    is still live AND (the sender deleted it OR it is older than
-    MAIL_RETENTION_DAYS). Unread mail is therefore kept: a live unread
-    envelope blocks the purge. Bounded batches; the cascade removes the
-    envelopes, in_reply_to and moderation_cases.message_id go NULL and the
-    case keeps its snapshot. The censor-hit ledger is pruned after
-    MAIL_CENSOR_HITS_KEEP_DAYS."""
+    the message itself goes); a message is due for the purge once NO
+    delivered envelope is still live AND (the sender deleted it OR it is
+    older than MAIL_RETENTION_DAYS). Unread mail is therefore kept: a live
+    unread envelope blocks the purge. What a sender is answered never reads
+    whether the purge has run: the spam check counts send receipts, and the
+    sender's own views read their rows with the clock inside the statement
+    (_MAIL_CLOCK_CTE). A pass handles what is due in bounded batches, and
+    only the rows it can hold: a row another transaction holds waits for a
+    later pass (the comment above), so no pass is promised to clear all that
+    is due. The cascade removes the envelopes, moderation_cases.message_id goes NULL and
+    the case keeps its snapshot. A reply's in_reply_to keeps the purged
+    parent's id: migration 415 dropped the foreign key that set it NULL, so a
+    reply's sender reads the same in_reply_to whatever the parent's delivery
+    kept or released. The censor-hit ledger is pruned after
+    MAIL_CENSOR_HITS_KEEP_DAYS. Send receipts (migration 415) are due
+    MAIL_RETENTION_DAYS after the send whatever the message's delivery or
+    purge: a repeated key is answered from its receipt at least until then,
+    and the key of a message still kept is retired with it
+    (_MAIL_RECEIPT_SWEEP_SQL)."""
+    # (a)
     expired = (await db.execute(text(
         "UPDATE mail_recipients SET deleted_at = NOW()"
         " WHERE (message_id, recipient_id) IN ("
@@ -79581,27 +83802,289 @@ async def _mail_retention_sweep(db: AsyncSession) -> tuple[int, int, int]:
         "     FROM mail_recipients r JOIN mail_messages m ON m.id = r.message_id"
         "    WHERE r.read_at IS NOT NULL AND r.deleted_at IS NULL"
         "      AND m.created_at < NOW() - make_interval(days => CAST(:days AS integer))"
-        "    LIMIT 2000)"
+        "    LIMIT 2000"
+        "    FOR NO KEY UPDATE OF r SKIP LOCKED)"
         " RETURNING 1"
     ), {"days": MAIL_RETENTION_DAYS})).fetchall()
-    purged = (await db.execute(text(
-        "DELETE FROM mail_messages"
-        " WHERE id IN ("
-        "   SELECT m.id FROM mail_messages m"
-        "    WHERE NOT EXISTS (SELECT 1 FROM mail_recipients r"
-        "                       WHERE r.message_id = m.id AND r.delivery = 'delivered'"
-        "                         AND r.deleted_at IS NULL)"
-        "      AND (m.deleted_by_sender_at IS NOT NULL"
-        "           OR m.created_at < NOW() - make_interval(days => CAST(:days AS integer)))"
-        "    LIMIT 500)"
-        " RETURNING 1"
-    ), {"days": MAIL_RETENTION_DAYS})).fetchall()
+    # (b) to (d)
+    purged = await _mail_purge_due(db)
+    # (e)
     hits = (await db.execute(text(
         "DELETE FROM mail_censor_hits"
-        " WHERE created_at < NOW() - make_interval(days => CAST(:days AS integer))"
+        " WHERE id IN (SELECT id FROM mail_censor_hits"
+        "               WHERE created_at < NOW() - make_interval(days => CAST(:days AS integer))"
+        "               FOR UPDATE SKIP LOCKED)"
         " RETURNING 1"
     ), {"days": MAIL_CENSOR_HITS_KEEP_DAYS})).fetchall()
-    return len(expired), len(purged), len(hits)
+    # (f)
+    receipts = (await db.execute(text(_MAIL_RECEIPT_SWEEP_SQL),
+                                 {"days": MAIL_RETENTION_DAYS})).fetchall()
+    return len(expired), len(purged), len(hits), len(receipts)
+
+
+async def _mail_purge_due(db: AsyncSession) -> list:
+    """The retention sweep's purge, steps (b) to (d) of the comment above
+    _mail_retention_sweep, each a statement of its own in the caller's
+    transaction: the messages due that it can hold; the rows the DELETE's
+    foreign keys write for them, those it can hold, then all of them read
+    again; the DELETE of the messages whose rows it holds, with the purge's
+    predicate checked again. One row per message removed. A message it
+    cannot hold, or one with a row it cannot hold, stays for a later pass."""
+    # (b) the messages due, those it can hold
+    held = [r["id"] for r in (await db.execute(text(
+        "SELECT m.id FROM mail_messages m"
+        " WHERE NOT EXISTS (SELECT 1 FROM mail_recipients r"
+        "                    WHERE r.message_id = m.id AND r.delivery = 'delivered'"
+        "                      AND r.deleted_at IS NULL)"
+        "   AND (m.deleted_by_sender_at IS NOT NULL"
+        "        OR m.created_at < NOW() - make_interval(days => CAST(:days AS integer)))"
+        " LIMIT 500"
+        " FOR UPDATE OF m SKIP LOCKED"
+    ), {"days": MAIL_RETENTION_DAYS})).mappings().all()]
+    if not held:
+        return []
+    # (c) every row the DELETE's foreign keys write, those it can hold...
+    took = list((await db.execute(text(
+        "SELECT message_id AS mid FROM mail_recipients"
+        " WHERE message_id = ANY(CAST(:ids AS uuid[]))"
+        " FOR UPDATE SKIP LOCKED"), {"ids": held})).mappings().all())
+    took += (await db.execute(text(
+        "SELECT message_id AS mid FROM moderation_cases"
+        " WHERE message_id = ANY(CAST(:ids AS uuid[]))"
+        " FOR NO KEY UPDATE SKIP LOCKED"), {"ids": held})).mappings().all()
+    took += (await db.execute(text(
+        "SELECT mail_id AS mid FROM pending_dms"
+        " WHERE mail_id = ANY(CAST(:ids AS uuid[]))"
+        " FOR NO KEY UPDATE SKIP LOCKED"), {"ids": held})).mappings().all()
+    took += (await db.execute(text(
+        "SELECT mail_message_id AS mid FROM lobby_invites"
+        " WHERE mail_message_id = ANY(CAST(:ids AS uuid[]))"
+        " FOR NO KEY UPDATE SKIP LOCKED"), {"ids": held})).mappings().all()
+    # ...and all of them, held or not, read after those locks: while it holds
+    # a message no new row can name it, so a row this read does not find
+    # cannot appear before the commit
+    left: dict = {}
+    for r in (await db.execute(text(
+            "SELECT message_id AS mid FROM mail_recipients WHERE message_id = ANY(CAST(:ids AS uuid[]))"
+            " UNION ALL SELECT message_id FROM moderation_cases"
+            "  WHERE message_id = ANY(CAST(:ids AS uuid[]))"
+            " UNION ALL SELECT mail_id FROM pending_dms WHERE mail_id = ANY(CAST(:ids AS uuid[]))"
+            " UNION ALL SELECT mail_message_id FROM lobby_invites"
+            "  WHERE mail_message_id = ANY(CAST(:ids AS uuid[]))"), {"ids": held})).mappings().all():
+        left[str(r["mid"])] = left.get(str(r["mid"]), 0) + 1
+    for r in took:
+        left[str(r["mid"])] = left.get(str(r["mid"]), 0) - 1
+    # (d) a message goes only when it holds every one of its rows
+    whole = [i for i in held if left.get(str(i), 0) == 0]
+    if not whole:
+        return []
+    return list((await db.execute(text(
+        "DELETE FROM mail_messages m"
+        " WHERE m.id = ANY(CAST(:ids AS uuid[]))"
+        "   AND NOT EXISTS (SELECT 1 FROM mail_recipients r"
+        "                    WHERE r.message_id = m.id AND r.delivery = 'delivered'"
+        "                      AND r.deleted_at IS NULL)"
+        "   AND (m.deleted_by_sender_at IS NOT NULL"
+        "        OR m.created_at < NOW() - make_interval(days => CAST(:days AS integer)))"
+        " RETURNING 1"
+    ), {"ids": whole, "days": MAIL_RETENTION_DAYS})).fetchall())
+
+
+# ── Case-row scrubs that never wait (mail spam case lock lane, route B) ─────
+#
+# delete_player_data's LAST statement before its commit, and its only write
+# to a moderation_cases row. It rewrites the two columns that name the deleted
+# account -- reporter_id (its players.id, on a case it reported) goes NULL,
+# resolved_by (its raw Steam ID, on a case it acted on as a moderator) takes
+# the deletion's tombstone -- on every such row it can lock now, and skips a
+# row another transaction holds. As a statement it never waits for another
+# transaction, a migration's table lock aside:
+#   - row locks: the inner SELECT locks only rows no other transaction holds,
+#     in the mode the UPDATE takes (neither column is in a unique index, so
+#     FOR NO KEY UPDATE), and the UPDATE writes only the rows it locked;
+#   - foreign keys: reporter_id changes only to NULL, which needs no check,
+#     and no other key column changes. PostgreSQL re-checks an unchanged key
+#     only on a row this transaction wrote earlier (ri_triggers.c,
+#     RI_FKey_fk_upd_check_required), and the deletion writes no case row
+#     before this statement: no earlier statement of it names the table, and
+#     none deletes a mail_messages row, whose ON DELETE SET NULL would write
+#     one;
+#   - triggers: the table has none of its own, only its foreign keys';
+#   - unique indexes: no indexed column changes. An update that cannot stay on
+#     its page re-inserts the row's unchanged keys, and the only other version
+#     holding them is the row's own old one, which this transaction replaces;
+#   - the table lock: ROW EXCLUSIVE, which only a migration's locks (SHARE and
+#     stronger) conflict with.
+# So the deletion never holds a case row while it waits for anything. A row
+# skipped here keeps its old values until _mail_case_scrub_pass finishes it on
+# a later janitor pass; until then an admin's case list
+# (admin_moderation_cases) can show them.
+#
+# This statement alone does not close the circles through a case row. Route
+# B's first argument checked pairs, and mscl-r2 found a circle of three it
+# missed: the deletion holding an open lobby, a moderator's ban holding its
+# case row and waiting for that lobby, and the retention purge holding a relay
+# row of the deletion's through one message's SET NULL while it waited for the
+# case row through another's. What closes them is a rule per EDGE. A circle
+# through case row C has an edge "X waits for C, held by Y", and it closes only
+# if Y waits for something after taking C and something waits for X. So for
+# every such edge one of these holds:
+#   - Y waits for nothing once it holds C: this statement, the janitor's
+#     finish, the notified stamp (its commit is next), and the retention sweep,
+#     which waits for no row lock at all (the comment above
+#     _mail_retention_sweep);
+#   - X holds nothing while it waits for C: the notified stamp;
+#   - X and Y both take, before C, a lock that orders them: a send and a
+#     moderator's action on one case, in any pair, take its subject's
+#     identity lock; two reports of one message take the reporter's.
+# Each edge is settled by its own two transactions, so the rule holds for
+# circles of any length (ORDER-V3 has the table). The deletion and another
+# deletion can still wait for each other on mail rows that are not case rows
+# (envelopes, relay rows, censor hits, send receipts), taken in different
+# orders; that open class is the item MDPL. The retention sweep is no longer
+# in it.
+_DELETE_CASE_SCRUB_SQL = (
+    "UPDATE moderation_cases"
+    "   SET reporter_id = CASE WHEN reporter_id = CAST(:pid AS uuid) THEN NULL"
+    "                          ELSE reporter_id END,"
+    "       resolved_by = CASE WHEN resolved_by = CAST(:sid AS varchar)"
+    "                          THEN CAST(:tomb AS varchar) ELSE resolved_by END"
+    " WHERE id IN (SELECT id FROM moderation_cases"
+    "               WHERE reporter_id = CAST(:pid AS uuid)"
+    "                  OR resolved_by = CAST(:sid AS varchar)"
+    "               FOR NO KEY UPDATE SKIP LOCKED)"
+)
+
+# The janitor's finish of what _DELETE_CASE_SCRUB_SQL skipped
+# (_mail_case_scrub_pass, every pass of queue_cleanup_loop). By predicate --
+# never by a list of row ids or a cursor that a skipped row could fall behind
+# (#615) -- and with SKIP LOCKED, so it never waits for a case row either: a
+# row still held is found again on a later pass. Each half runs in a
+# transaction of its own, so a pass writes a case row at most once per
+# transaction: a second write would re-check the row's foreign keys and could
+# wait (see above). Its UPDATEs change no key column but reporter_id, and
+# that only to NULL.
+#
+# Reporter half: a reporter_id whose players row has deleted_at set goes NULL.
+_CASE_SCRUB_REPORTER_SQL = (
+    "UPDATE moderation_cases SET reporter_id = NULL"
+    " WHERE id IN (SELECT c.id FROM moderation_cases c"
+    "                JOIN players p ON p.id = c.reporter_id"
+    "               WHERE p.deleted_at IS NOT NULL"
+    "               FOR NO KEY UPDATE OF c SKIP LOCKED)"
+    " RETURNING 1"
+)
+# Resolver half. resolved_by holds a raw Steam ID, so a deleted one is found
+# through the deletion ledger (deleted_steam_ids, the hash _hash_steam_id
+# gives; the deletion writes it, and runs at all, only with MATCH_HMAC_SECRET
+# set). The ids a pass checks: each distinct 17-digit value; a tombstone never
+# matches.
+_CASE_SCRUB_RESOLVER_IDS_SQL = (
+    "SELECT DISTINCT resolved_by FROM moderation_cases"
+    " WHERE resolved_by ~ '^[0-9]{17}$'"
+)
+_CASE_SCRUB_LEDGER_SQL = (
+    "SELECT steam_id_hash, deleted_at FROM deleted_steam_ids"
+    " WHERE steam_id_hash = ANY(CAST(:hashes AS text[]))"
+)
+# One deleted resolver's rows, those resolved before the deletion. The two
+# stamps are both the database server's clock: resolved_at is NOW() of the
+# moderator's action (_moderation_case_act), the start of that transaction;
+# deleted_at is clock_timestamp() read by delete_player_data's ledger insert,
+# AFTER its identity lock. (It was the column's default NOW(), the deleting
+# transaction's start, until mscl-r2 found that nothing bounds how long a
+# deletion can stand before that lock: no lock_timeout, statement_timeout or
+# idle_in_transaction_session_timeout applies to it.) The action and the
+# deletion take the same identity lock (_mail_lock_identities;
+# delete_player_data's pg_advisory_xact_lock), so an action that wrote a row
+# the deletion then skipped committed before the deletion took that lock: its
+# resolved_at is at most its commit, at most the deletion's lock, at most
+# deleted_at, however long the deletion stood before the lock. The one-hour
+# margin covers only a step of the server's clock between the two reads. It
+# cannot reach a row it should leave: once a deletion commits, no action
+# writes that raw id again (_mail_lock_identities refuses an id the ledger
+# records, and _mail_actor_live_or_raise a row with deleted_at set).
+_CASE_SCRUB_RESOLVER_SQL = (
+    "UPDATE moderation_cases SET resolved_by = CAST(:tomb AS varchar)"
+    " WHERE id IN (SELECT id FROM moderation_cases"
+    "               WHERE resolved_by = CAST(:sid AS varchar)"
+    "                 AND resolved_at <= CAST(:deleted_at AS timestamptz)"
+    "                                    + make_interval(hours => 1)"
+    "               FOR NO KEY UPDATE SKIP LOCKED)"
+    " RETURNING 1"
+)
+_CASE_SCRUB_STATE = {"next": 0.0}
+
+
+async def _mail_case_scrub_reporters(db: AsyncSession) -> int:
+    """The reporter half of a case-scrub pass (_CASE_SCRUB_REPORTER_SQL), in
+    the caller's transaction. Returns the rows it finished."""
+    return len((await db.execute(text(_CASE_SCRUB_REPORTER_SQL))).fetchall())
+
+
+async def _mail_case_scrub_resolvers(db: AsyncSession) -> dict:
+    """The resolver half of a case-scrub pass, in the caller's transaction.
+    Without MATCH_HMAC_SECRET it finishes nothing -- no ledger hash can be
+    computed -- and says so in its result: armed False."""
+    out = {"armed": bool(MATCH_HMAC_SECRET), "checked": 0, "deleted": 0, "resolvers": 0}
+    if not MATCH_HMAC_SECRET:
+        return out
+    ids = [r[0] for r in (await db.execute(text(_CASE_SCRUB_RESOLVER_IDS_SQL))).fetchall()]
+    out["checked"] = len(ids)
+    if not ids:
+        return out
+    by_hash = {_hash_steam_id(sid): sid for sid in ids}
+    rows = (await db.execute(text(_CASE_SCRUB_LEDGER_SQL), {"hashes": list(by_hash)})).fetchall()
+    out["deleted"] = len(rows)
+    for h, deleted_at in rows:
+        sid = by_hash.get(str(h).strip())
+        if sid is None:
+            continue
+        # A finished row takes a new tombstone, not the player's own (which is kept nowhere to reuse).
+        tomb = f"deleted_{uuid.uuid4().hex[:8]}"
+        out["resolvers"] += len((await db.execute(
+            text(_CASE_SCRUB_RESOLVER_SQL),
+            {"sid": sid, "tomb": tomb, "deleted_at": deleted_at})).fetchall())
+    return out
+
+
+async def _mail_case_scrub_pass(session_factory) -> dict:
+    """One pass of the case-row finish (the comment above _CASE_SCRUB_REPORTER_SQL
+    says how): the reporter half, then the resolver half, each in a
+    transaction of its own that commits at once. Called from
+    queue_cleanup_loop every pass, so its statements are in the boot-time
+    EXPLAIN inventory. Returns the counts _mail_case_scrub_log prints."""
+    async with session_factory() as db:
+        reporters = await _mail_case_scrub_reporters(db)
+        await db.commit()
+    async with session_factory() as db:
+        out = await _mail_case_scrub_resolvers(db)
+        await db.commit()
+    out["reporters"] = reporters
+    return out
+
+
+def _mail_case_scrub_log(res: dict, now: float | None = None) -> None:
+    """The case-scrub pass's log (learnings 438, 443: a line that shows it
+    runs, not silence). A pass that finished a row prints its counts; so does
+    the first pass after boot and then one pass an hour, finished rows or not.
+    Without MATCH_HMAC_SECRET the line says the resolver half finishes
+    nothing."""
+    now = time.monotonic() if now is None else now
+    done = int(res.get("reporters", 0)) + int(res.get("resolvers", 0))
+    hourly = now >= _CASE_SCRUB_STATE["next"]
+    if not (done or hourly):
+        return
+    if hourly:
+        _CASE_SCRUB_STATE["next"] = now + 3600
+    if not res.get("armed"):
+        print(f"[MAIL-CASE-SCRUB] MATCH_HMAC_SECRET is not set: the resolver half finishes "
+              f"nothing; reporter row(s) finished {int(res.get('reporters', 0))}")
+    else:
+        print(f"[MAIL-CASE-SCRUB] armed: {int(res.get('checked', 0))} resolver id(s) checked, "
+              f"{int(res.get('deleted', 0))} on the deletion ledger; finished "
+              f"{int(res.get('resolvers', 0))} resolver row(s) and "
+              f"{int(res.get('reporters', 0))} reporter row(s)")
 
 
 # -- Verified reads: operator keys, the read-gate stage, census, probe ---------

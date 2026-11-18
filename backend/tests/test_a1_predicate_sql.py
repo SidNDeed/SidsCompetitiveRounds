@@ -123,7 +123,8 @@ CREATE TABLE ranked_queue (
 
 CREATE TABLE player_bans (
     steam_id TEXT NOT NULL,
-    unbanned_at TIMESTAMPTZ
+    unbanned_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ
 );
 
 CREATE TABLE player_blocks (
@@ -267,7 +268,7 @@ def test_ffa_proximity_floor_uses_complete_queue_stamps():
             async with sm() as db:
                 await db.execute(text(
                     "UPDATE ffa_queue SET mod_version = :version"),
-                    {"version": main.MIN_MOD_VERSION})
+                    {"version": main.FFA_PROXIMITY_VICTIM_MIN_VERSION})
                 await db.commit()
                 vals = (await db.execute(text(
                     "SELECT mod_version FROM ffa_queue"

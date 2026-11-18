@@ -372,6 +372,10 @@ class PlayerStatsResponse(BaseModel):
     xp_for_next_level: int = 0
     best_ranked_streak: int = 0
     best_casual_streak: int = 0
+    # Bug report 463: the current casual streak from the same full-history
+    # walk as best_casual_streak, SIGNED like current_ranked_game_streak
+    # (negative = loss streak).
+    current_casual_streak: int = 0
     # July 20 item 5: labeled game/series ranked streaks. best_ranked_streak
     # keeps its historical per-SERIES value (old clients + Compare graph bind
     # to it); current_* are SIGNED (negative = loss streak).
@@ -556,7 +560,10 @@ class H2HProfileBlock(BaseModel):
     Field matrix (A-5): display_name, title (+colour), tier (+colour), the
     1v1 rating and RD, and level are ALWAYS present — each is already public
     on the boards. is_online and last_seen_s are NULL when the player has
-    appear_offline set. Gold and Discord identity are not carried at all."""
+    appear_offline set. Gold and Discord identity are not carried at all.
+    is_banned is true while the player is under an active ban (the one
+    definition, models.player_ban_active_sql); it is the block's last key,
+    so the 1.41.0 card (which reads this block by key name) is unaffected."""
     display_name: str | None = None
     title: str | None = None
     title_color: str | None = None
@@ -567,6 +574,7 @@ class H2HProfileBlock(BaseModel):
     level: int = 0
     is_online: bool | None = None
     last_seen_s: int | None = None
+    is_banned: bool = False
 
 
 class H2HWinLoss(BaseModel):
@@ -837,9 +845,12 @@ class HealthResponse(BaseModel):
     # v2 §9), which is why the release train asserts it per role.
     pc_steam_sweep: str | None = None
     # pc_pool_rule: the card pool's membership rule this build carries
-    # (main._PC_POOL_RULE; 3 = players who have run the mod AND whose id is a
-    # public individual SteamID64 — the 2026-09-15 merge's intersection of two
-    # decisions, 2 having been the mod-runner half alone). A code constant, so
+    # (main._PC_POOL_RULE; 4 = players who have run the mod AND whose id is a
+    # public individual SteamID64 AND who are under no active ban by the one
+    # definition, models.player_ban_active_sql, so a ban whose end has passed
+    # no longer excludes them (timed bans, migration 417). 3 was the
+    # 2026-09-15 merge's intersection of two decisions with any unlifted ban
+    # excluding, and 2 was the mod-runner half alone). A code constant, so
     # the release train can tell the new build from the old one on a batch that
     # adds no route, and equal on both boxes by construction.
     pc_pool_rule: int | None = None
@@ -1253,6 +1264,95 @@ class HealthResponse(BaseModel):
     # one (learnings 780, 794). Probed by the release train and read by
     # nothing else (#306). No default, as above. Absent on any build before it.
     music_delist_build: int
+    # server_fix_1114_build: release-train verification plumbing, not a design
+    # mechanism (main._SERVER_FIX_1114_BUILD; 1 = this build carries the
+    # server-fix-1114 batch). It names build identity only. A code constant,
+    # equal on both roles by construction, so the train can read it through
+    # the edge; the batch adds no route, and this is the key that tells a
+    # stale box from a refreshed one (learnings 780, 794). Probed by the
+    # release train and read by nothing else (#306). No default, as above.
+    # Absent on any build before it.
+    server_fix_1114_build: int
+    # ask6_invites_build: release-train verification plumbing, not a design
+    # mechanism (main._ASK6_INVITES_BUILD; 1 = this build carries the lobby
+    # invites batch: migrations 415 and 416 and the five invite routes). A
+    # code constant, equal on both roles by construction, so the train can
+    # read it through the edge (learnings 780, 794). Probed by the release
+    # train and read by nothing else (#306). No default, as above. Absent on
+    # any build before it.
+    ask6_invites_build: int
+    # casual_streak_build: release-train verification plumbing, not a design
+    # mechanism (main._CASUAL_STREAK_BUILD; 1 = this build's player-stats
+    # answer carries current_casual_streak). It names build identity only. A
+    # code constant, equal on both roles by construction, so the train can
+    # read it through the edge; the lane adds no route, and this is the key
+    # that tells a stale box from a refreshed one (learnings 780, 794). Probed
+    # by the release train and read by nothing else (#306). No default, as
+    # above. Absent on any build before it.
+    casual_streak_build: int
+    # ban_expiry_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_EXPIRY_BUILD; 1 = this build reads a ban's end
+    # time, player_bans.expires_at of migration 417). It names build identity
+    # only. A code constant, equal on both roles by construction, so the
+    # train can read it through the edge; what the batch changes is seen by
+    # no phase of the train, and this is the key that tells a stale box from
+    # a refreshed one (learnings 780, 794). Probed by the release train and
+    # read by nothing else (#306). No default, as above. Absent on any build
+    # before it.
+    ban_expiry_build: int
+    # qdig_build: release-train verification plumbing, not a design mechanism
+    # (main._QDIG_BUILD; 1 = this build classifies held game reports, files
+    # the ones with the recorded game's result and gives the digest feed its
+    # plain-words keys). It names build identity only, equal on both roles
+    # by construction. Probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    qdig_build: int
+    # quarantine_needs_decision: how many pending held GAMES need an admin's
+    # decision, by the last census of this process's janitor pass
+    # (main._qdig_needs_decision_word); -1 on a box that does not compute it
+    # (the standby, and the primary before its first census). A measured
+    # value, not a marker.
+    quarantine_needs_decision: int
+    # ban_cap_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_CAP_BUILD; 1 = this build writes an end on every
+    # ban, at most models.BAN_MAX_HOURS after its start). It names build
+    # identity only. A code constant, equal on both roles by construction,
+    # so the train can read it through the edge; what the batch changes is
+    # seen by no phase of the train, and this is the key that tells a stale
+    # box from a refreshed one (learnings 780, 794, 1186). Probed by the
+    # release train and read by nothing else (#306). No default, as above.
+    # Absent on any build before it.
+    ban_cap_build: int
+    # aer_popgate_build: release-train verification plumbing, not a design
+    # mechanism (main._AER_POPGATE_BUILD; 1 = this build's evidence report
+    # cache has a fixed byte allowance and builds the display population
+    # once after start). It names build identity only, equal on both roles
+    # by construction; probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    aer_popgate_build: int
+    # admin_evidence_population: the outcome of this process's most recent
+    # build attempt of the evidence report's display population, or of a
+    # start-up build that failed before it reached an attempt
+    # (admin_evidence.population_health_word): "pending" (neither yet),
+    # "ready", or "unavailable:<budget|duplicate|deadline|error>". In
+    # memory, so both arms answer it; a standby answers "pending" for the
+    # life of its process. No default, as above. Absent on any build before
+    # it.
+    admin_evidence_population: str
+    # mail_spam_case_lock_build: release-train verification plumbing, not a
+    # design mechanism (main._MAIL_SPAM_CASE_LOCK_BUILD; 2 = in this build
+    # delete_player_data writes moderation_cases only in its last statement,
+    # which skips a row another transaction holds, and the janitor finishes a
+    # skipped row; a mail send keeps its order; the retention sweep waits for
+    # no row lock; the open item MDPL, two deletions against each other on
+    # mail rows that are not case rows, is not in it). It names build
+    # identity only. A code
+    # constant, equal on both roles by construction, so the train can read it
+    # through the edge; the lane adds no route and no key to any answer, and
+    # this is the key that tells a stale box from a refreshed one (learnings
+    # 780, 794). Probed by the release train and read by nothing else (#306).
+    # No default, as above. Absent on any build before it.
+    mail_spam_case_lock_build: int
     # build_manifest: the SHA-256 of the build-manifest.json this image's build
     # wrote (build_manifest.py: the build context's digest and the identity of
     # every installed wheel and .deb), "absent" when the process was not
