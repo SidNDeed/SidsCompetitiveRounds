@@ -2289,6 +2289,7 @@ d26d4dc8b8266aa8	N	rule:N1	Player not found — they need to have used the mod o
 4116a2bca218b61d	N	rule:N1	Player totals
 315b1f52cdff2bd5	N	rule:N1	Player {0}
 392feef07c53c9a7	N	rev:08ca69060e8c585a a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace) and, since ask 15, the Admin tab's Players group caption (AdminMenuRules.GroupCaptions, drawn by NativeUI.BuildAdminGroupRows through CreateText); names no key	Players
+4f0b6d1166b9781a	N	rule:N1	Plum-violet haze over a blood-dark sky, indigo at the edges, the walls glowing rust, red embers rising.
 971b5de3da8d8c6c	O	rule:O	Podium
 fd2f5c58c6a2ab9b	N	rev:e881a2ca37b61f14 a dance's shop description: 'locks your controls' means the dancer cannot move; names no key	Point to the sky, point to the floor, sway those hips. Dancing locks your controls for the duration.
 220529258a903733	N	rule:N1	Points lost
@@ -2354,6 +2355,7 @@ c2b38aef82ff3278	N	rule:N1	Published cosmetic source must be a transparent 512x5
 acb0a780d2622033	N	rule:N1	Pup
 1bd8f1b24f475d07	N	rule:N1	Pure aggression
 58574a4f8f3a1703	N	rule:N1	Pure greyscale — minimum visual distraction.
+cd2eecac07f0e387	N	rule:N1	Purgatory
 b9dff734194f8410	N	rule:N1	Purple Cursor
 e1b4569dbbad3384	N	rule:N1	Purple Name
 ac2f7ec50caa3e17	N	rule:N1	Purple-black shadow trail. Feels wrong in the best way.

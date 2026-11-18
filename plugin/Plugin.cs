@@ -11100,6 +11100,7 @@ namespace CompetitiveRounds
                 {
                     Color secondary = CustomMapColors.GetSecondaryColor(sku);
                     string baseArt = CustomMapColors.GetBaseArt(sku);
+                    bool keepBase = CustomMapColors.KeepsBaseArtColors(sku);   // ask 4: Purgatory
                     var ah = ArtHandler.instance;
                     if (ah != null && ah.arts != null)
                     {
@@ -11182,6 +11183,20 @@ namespace CompetitiveRounds
                             // Premium sparkle skins: the atmosphere particles ARE the visible
                             // glitter (the wall border systems are thin edge strips), so they
                             // get the full-brightness two-color glint instead of the dim haze.
+                            // Ask 4 (Nov 2026): a KeepBaseArtColors skin shows the base art
+                            // at its OWN colours (Purgatory = Underworld's load-order state,
+                            // held), so its wall and backdrop slabs are handed back to
+                            // vanilla here instead of being two-toned. The restore matters:
+                            // these systems are shared across arts and keep the previous
+                            // skin's tint until something repaints them. The art-disable
+                            // pass above, and the canvas, lighting and embers below, still
+                            // run for this skin.
+                            if (keepBase)
+                            {
+                                RestoreVanillaArtParts();
+                                Plugin.Log.LogInfo($"[MAPCOLOR] sku={sku}: base art '{baseArt}' kept at its own colours (no slab tint)");
+                                continue;
+                            }
                             Color? atmoSparkle = CustomMapColors.GetSparkleColor(sku);
                             for (int i = 0; i < partsArr.Length; i++)
                             {
@@ -11847,8 +11862,21 @@ namespace CompetitiveRounds
                     bool light = Plugin.MapLightingEnabled == null || Plugin.MapLightingEnabled.Value;
                     if (!light)
                     {
-                        PaintFlatBackdrop();
-                        _flatBackdropActive = true;
+                        // Ask 4: a KeepBaseArtColors skin shows the art's OWN sky with
+                        // lighting off as well (its reference frame predates the slate
+                        // pass), so undo any slate and leave the sky vanilla instead of
+                        // painting it (Codex ASK4-R1 M3).
+                        var keepSku = MapColorState.CurrentSku;
+                        if (!string.IsNullOrEmpty(keepSku) && CustomMapColors.KeepsBaseArtColors(keepSku))
+                        {
+                            RestoreVanillaSky();
+                            _flatBackdropActive = false;
+                        }
+                        else
+                        {
+                            PaintFlatBackdrop();
+                            _flatBackdropActive = true;
+                        }
                     }
                     else if (_flatBackdropActive)
                     {
@@ -12196,6 +12224,9 @@ namespace CompetitiveRounds
                 var ah = ArtHandler.instance;
                 var bgGO = ah != null ? ah.m_background : null;
                 if (bgGO == null) return 0;
+                // Ask 4 (Nov 2026): a KeepBaseArtColors skin keeps the vanilla sky as well;
+                // undo any earlier skin's tint on these shared systems and stop here.
+                if (CustomMapColors.KeepsBaseArtColors(sku)) { RestoreVanillaSky(); return 0; }
                 Color? bgN = CustomMapColors.GetBackgroundColor(sku) ?? CustomMapColors.GetMapBlockColor(sku);
                 if (!bgN.HasValue) return 0;
                 Color bg = SaturateColor(bgN.Value, 1.15f);
@@ -12415,7 +12446,11 @@ namespace CompetitiveRounds
 
         private static System.Collections.IEnumerator DelayedBackdrop(int hostId)
         {
-            while (Time.time < _tintNotBefore) yield return null;
+            // Also re-check the transition state at wake, as DelayedApplyTints does
+            // (Codex ASK4-R1 HIGH): the deadline is pushed only by NextArt CALLS, and a
+            // Move can begin up to ~0.1 s before its NextArt, so a deadline expiring in
+            // that window used to reach ApplyBackdropNow's particle writes mid-move.
+            while (Time.time < _tintNotBefore || InMapTransition()) yield return null;
             // A newer host claimed the slot while we slept — it owns the apply.
             if (_backdropPassHostId != hostId) yield break;
             _backdropPassPending = false;
@@ -12435,7 +12470,10 @@ namespace CompetitiveRounds
 
         private static System.Collections.IEnumerator DelayedRestoreVanillaSky(int gen, string why)
         {
-            while (Time.time < _tintNotBefore) yield return null;
+            // Same wake-time transition check as DelayedApplyTints and DelayedBackdrop
+            // (Codex ASK4-R1 HIGH): RestoreVanillaSky and RestoreVanillaArtParts write
+            // particles and must not land inside a Move.
+            while (Time.time < _tintNotBefore || InMapTransition()) yield return null;
             if (gen != _pendingTintGen) yield break;          // a skin claimed the slot
             var live = MapColorState.CurrentSku;
             if (!string.IsNullOrEmpty(live) && CustomMapColors.IsCustomSku(live)) yield break;

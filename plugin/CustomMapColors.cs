@@ -73,6 +73,16 @@ namespace CompetitiveRounds
             public Color? EffectColor;    // particle colour (start)
             public Color? EffectColor2;   // optional second colour (random-between)
             public Action<ColorGrading> Configure;
+            // Ask 4 (Nov 2026): the deferred tint pass hands the base art's parts and
+            // the sky back to the art's OWN colours instead of two-toning them; the
+            // canvas, lighting and ambient effect still apply. MapBlockColor and
+            // SecondaryColor then feed the shop swatch only.
+            public bool KeepBaseArtColors;
+            // Ask 4: the primary BuildOrGetClone derives the clone's colorFilter lean
+            // from, when it is not MapBlockColor (null = MapBlockColor, every other
+            // skin). Lets a skin carry swatch colours of its own while grading exactly
+            // like another skin (Codex ASK4-R1 M1).
+            public Color? GradingColor;
         }
 
         /// <summary>Ambient effect kinds MapSkinEffects knows how to build.</summary>
@@ -507,6 +517,43 @@ namespace CompetitiveRounds
                         cg.colorFilter.Override(new Color(0.40f, 0.32f, 0.32f));
                     }
                 }},
+                // Purgatory (ask 4, Nov 2026) — Underworld's load-order state, kept on
+                // purpose: for the first seconds after an art switch the deferred tint
+                // pass has not run yet, so the Soviet base art shows its OWN colours
+                // (plum-violet haze, indigo edges, rust wall glow) over Underworld's
+                // painted canvas, grading, lighting and embers. This skin is that frame,
+                // held: same base art, canvas colour, grading and effect as Underworld,
+                // and KeepBaseArtColors makes the deferred pass restore the art instead
+                // of recolouring it. The two swatch colours are measured from the
+                // captured screenshots (whole-frame #4C1648, wall glow #B55D2A); they
+                // feed the swatch only, and GradingColor carries Underworld's primary so
+                // BuildOrGetClone derives the SAME colorFilter lean and saturation rule
+                // for both skins (Codex ASK4-R1 M1).
+                // Reference phase (Codex ASK4-R1 M2, wording ASK4-R2 LOW): the window
+                // with Underworld's ember emitter already alive when the map loads,
+                // which is any map that follows an Underworld map (MapSkinEffects.Apply
+                // keeps a same-skin emitter across maps) and what both captured
+                // screenshots show (embers rising). Underworld's own window has no
+                // emitter yet on a session's first map and on the first Underworld map
+                // after vanilla or another skin (the restore clears it) until the
+                // deferred Apply lands; Purgatory keeps Effect = Embers on purpose, and
+                // with Animated Cosmetics off neither skin has them.
+                { "mapcolor_purgatory", new Preset {
+                    BaseArt = "Soviet",
+                    KeepBaseArtColors = true,
+                    MapBlockColor = new Color(0.30f, 0.09f, 0.28f),
+                    SecondaryColor = new Color(0.71f, 0.36f, 0.16f),
+                    GradingColor = new Color(0.36f, 0.30f, 0.30f),   // Underworld's MapBlockColor
+                    Effect = SkinEffect.Embers,
+                    EffectColor = new Color(1.00f, 0.30f, 0.10f),
+                    EffectColor2 = new Color(1.00f, 0.62f, 0.20f),
+                    Configure = cg => {
+                        cg.saturation.Override(-6f);
+                        cg.temperature.Override(18f);
+                        cg.postExposure.Override(-0.68f);
+                        cg.colorFilter.Override(new Color(0.40f, 0.32f, 0.32f));
+                    }
+                }},
                 // Night City — black navy sky, dark steel walls with amber window
                 // glow, city lights twinkling in the backdrop.
                 { "mapcolor_night_city", new Preset {
@@ -598,6 +645,12 @@ namespace CompetitiveRounds
         /// re-deriving it from colour values, which is how this got wrong twice.</summary>
         public static bool IsNeutralSku(string sku) => sku != null && NEUTRAL_SKUS.Contains(sku);
 
+        /// <summary>True for a skin that shows its base art at the art's own colours
+        /// (ask 4, Nov 2026): the deferred pass restores the art parts and the sky
+        /// instead of tinting them; the canvas, lighting and effect still apply.</summary>
+        public static bool KeepsBaseArtColors(string sku)
+            => sku != null && _presets.TryGetValue(sku, out var p) && p.KeepBaseArtColors;
+
         /// <summary>True for skins that ARE a vanilla ROUNDS art (Sky, Poison, Gold,
         /// ...) rather than a custom-designed palette — the preset's display name
         /// matching its own BaseArt is the self-maintaining rule. Non-preset skus
@@ -644,6 +697,14 @@ namespace CompetitiveRounds
         public static Color? GetMapBlockColor(string sku)
         {
             if (sku != null && _presets.TryGetValue(sku, out var p)) return p.MapBlockColor;
+            return null;
+        }
+
+        /// <summary>The primary the grading clone leans its colorFilter toward: a preset's
+        /// GradingColor when set, else null (the caller falls back to MapBlockColor).</summary>
+        private static Color? GetGradingColor(string sku)
+        {
+            if (sku != null && _presets.TryGetValue(sku, out var p)) return p.GradingColor;
             return null;
         }
 
@@ -718,6 +779,7 @@ namespace CompetitiveRounds
                 { "mapcolor_moonlit",     new Color(0.02f, 0.02f, 0.05f) }, // pitch black, faint blue
                 { "mapcolor_eclipse",     new Color(0.01f, 0.01f, 0.015f) }, // true black
                 { "mapcolor_underworld",  new Color(0.16f, 0.03f, 0.03f) }, // deep blood red
+                { "mapcolor_purgatory",   new Color(0.16f, 0.03f, 0.03f) }, // Underworld's canvas and lighting, kept (ask 4)
                 { "mapcolor_night_city",  new Color(0.02f, 0.02f, 0.06f) }, // black navy
                 { "mapcolor_night_park",  new Color(0.10f, 0.06f, 0.03f) }, // dark brown night
                 { "mapcolor_rainy_day",   new Color(0.07f, 0.08f, 0.09f) }, // overcast slate, darker
@@ -879,7 +941,7 @@ namespace CompetitiveRounds
                     // carries the designed BACKGROUND (set in Plugin.cs,
                     // ApplyCameraBackground), and the filter stays NEAR-NEUTRAL with a
                     // mild primary lean so walls/geometry keep their own colors.
-                    Color prim = GetMapBlockColor(sku) ?? new Color(0.5f, 0.5f, 0.5f);
+                    Color prim = GetGradingColor(sku) ?? GetMapBlockColor(sku) ?? new Color(0.5f, 0.5f, 0.5f);
                     Color litPrim = new Color(
                         Mathf.Clamp01(0.35f + prim.r * 0.75f),
                         Mathf.Clamp01(0.35f + prim.g * 0.75f),
