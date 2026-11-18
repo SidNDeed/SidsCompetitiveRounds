@@ -34,6 +34,11 @@ With QDIG-1 merged on that stack, the tree reads 382 and 0: QDIG-1's janitor
 pass adds eleven statements (_qdig_janitor_pass 7, _qdig_load 4), every one a
 module constant or literal, and no other function's count moves, as
 main._janitor_sql_from_sources measures this tree and the stack's.
+
+At the client fold 2 tip the tree reads 383 and 0: ask 9 (migration 403)
+adds one statement, _settle_ovt_report's INSERT INTO ovt_match_telemetry, a
+literal; every other statement of main's 382 stands, as
+main._janitor_sql_from_sources measures main 07087fe3 and the fold's tree.
 """
 import asyncio
 import os
@@ -49,7 +54,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
 import main  # noqa: E402
 import models  # noqa: E402
 
-STATEMENTS, DYNAMIC = 382, 0   # 371 before QDIG-1 (see the module docstring)
+STATEMENTS, DYNAMIC = 383, 0   # 382 on main, 371 before QDIG-1 (see the module docstring)
 ROOT = (("main", "root"),)
 DEF = re.compile(r"\((\w+)\.unbanned_at IS NULL AND \(\1\.expires_at IS NULL OR \1\.expires_at > NOW\(\)\)\)")
 # the sites that were dynamic on 88a0a2bf, and the alias each one's definition call names

@@ -24337,7 +24337,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var why = UIFactory.CreateText("ABR", col.transform, "", 12f, new Color(0.75f, 0.75f, 0.75f), UIFactory.AlignTopLeft, sizeDelta: new Vector2(0, 16));
             UIFactory.SetWordWrap(why, true);
             UIFactory.SetTextAutoHeight(why, 20);
-            UIFactory.CreateButton($"ABL{idx}", row.transform, "Length", 11f, C_WHITE, new Color(0.35f, 0.30f, 0.15f, 0.9f), () => { }, sizeDelta: new Vector2(70, 24));
+            UIFactory.CreateButton($"ABL{idx}", row.transform, "Length", 11f, C_WHITE, AdminVerdictColour("Length", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Length")), 24));   // the admin menu's rule (ask 15): Length is no verdict, so it takes the launcher tone
             UIFactory.CreateButton($"ABU{idx}", row.transform, "Unban", 11f, C_WHITE, AdminVerdictColour("Unban", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Unban")), 24));
             row.SetActive(false);
             return row;

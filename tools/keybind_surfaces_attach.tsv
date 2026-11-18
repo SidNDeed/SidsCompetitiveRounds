@@ -17530,6 +17530,7 @@ hop	I18n.cs:Tr	70c1aeb4179b3307	SessionReportModel.cs:KindLabel	dispatch[case "r
 hop	I18n.cs:Tr	70cf664102e80711	InfoViz.cs:BuildWhenCounts	ref[Header(#2)]>InfoViz.cs:BuildWhenCounts
 hop	I18n.cs:Tr	713f4f0c10504263	TabStatsOverlay.cs:EnsureLocaleStrings	entry[[13]]>TabStatsOverlay.cs:EnsureLocaleStrings
 hop	I18n.cs:Tr	7159aeae7aea2a5d	NativeUI.cs:OnChatMessage	ref[AppendSystemChatLine(#0)]>NativeUI.cs:OnChatMessage
+hop	I18n.cs:Tr	71730bfce8a59537	NativeUI.cs:BuildAdminBanRow	ref[UIFactory.CreateButton(#7)/new Vector2(#0)/AdminMenuRules.VerdictWidth(#0)]>NativeUI.cs:BuildAdminBanRow
 hop	I18n.cs:Tr	717b7b81cf576d09	ApiClient.cs:SetRules	ref[CompetitiveUI.ShowNotification(#0)]>ApiClient.cs:SetRules
 hop	I18n.cs:Tr	71a8f8df2b24e48e	NativeUI.Keybinds.cs:KeybindKeyName	dispatch[case "Pad6"]{Pad6}>NativeUI.Keybinds.cs:KeybindKeyName
 hop	I18n.cs:Tr	720d0eb97845357c	NativeUI.cs:BuildCompareBarChart	dispatch[case "Ranked Uniqueness %"]{Ranked Uniqueness %}>NativeUI.cs:BuildCompareBarChart
@@ -18004,7 +18005,6 @@ hop	I18n.cs:Tr	c5a8e823a86c29e2	NativeUI.cs:CreateText	ref>NativeUI.cs:CreateTex
 hop	I18n.cs:Tr	c5fac31fca910161	MailUI.cs:DrawReportModal	entry[[0]]>MailUI.cs:DrawReportModal
 hop	I18n.cs:Tr	c61b3eaacb647e82	PlayerReportUI.cs:DrawLog	ref[GUI.Label(#1)]>PlayerReportUI.cs:DrawLog
 hop	I18n.cs:Tr	c61ffc3c8b51bb78	TitleLaddersUI.cs:ProgressText	ref>TitleLaddersUI.cs:ProgressText
-hop	I18n.cs:Tr	c631d38a3bc9bcad	NativeUI.cs:BuildAdminBanRow	ref[UIFactory.CreateButton(#7)/new Vector2(#0)/AdminMenuRules.VerdictWidth(#0)]>NativeUI.cs:BuildAdminBanRow
 hop	I18n.cs:Tr	c65b28dc1a0c9a77	PostSessionReport.cs:Compose2v2	ref>PostSessionReport.cs:Compose2v2
 hop	I18n.cs:Tr	c68d93fb9d92e876	SettingsDescriptors.g.cs:ReasonTr	dispatch[case "SPerfH"]{SPerfH}>SettingsDescriptors.g.cs:ReasonTr
 hop	I18n.cs:Tr	c6b1ed14d1b8362a	InfoLibrary.cs:CardsFace	ref>InfoLibrary.cs:CardsFace
@@ -29023,6 +29023,7 @@ hop	NativeUI.cs:CreateButton	b955aa8b3a85a313	PlayerCardsUI.cs:PickerSection	ref
 hop	NativeUI.cs:CreateButton	b97033a02bb74981	NativeUI.cs:RefreshOvtRecent	ref>NativeUI.cs:RefreshOvtRecent
 hop	NativeUI.cs:CreateButton	b9beef006a842d36	NativeUI.cs:CreateFfaBrowserRow	ref>NativeUI.cs:CreateFfaBrowserRow
 hop	NativeUI.cs:CreateButton	c42be07ab84dbd53	NativeUI.cs:BuildShopTab	ref>NativeUI.cs:BuildShopTab
+hop	NativeUI.cs:CreateButton	cda428ba31413e14	NativeUI.cs:BuildAdminBanRow	ref>NativeUI.cs:BuildAdminBanRow
 hop	NativeUI.cs:CreateButton	d27270c537445ecc	NativeUI.cs:BuildAdminSeriesRow	ref>NativeUI.cs:BuildAdminSeriesRow
 hop	NativeUI.cs:CreateButton	d7605da6f18ce583	NativeUI.cs:AddCustomBetButton	ref>NativeUI.cs:AddCustomBetButton
 hop	NativeUI.cs:CreateButton	dfbacb034dc5146e	NativeUI.SettingsDrive.cs:DrvSyntheticButton	ref>NativeUI.SettingsDrive.cs:DrvSyntheticButton
@@ -29032,7 +29033,6 @@ hop	NativeUI.cs:CreateButton	e64d5acc54432204	NativeUI.Keybinds.cs:SettingsKeybi
 hop	NativeUI.cs:CreateButton	ecdf9f233ecead40	NativeUI.cs:CreateMusicAlbumHdr	ref>NativeUI.cs:CreateMusicAlbumHdr
 hop	NativeUI.cs:CreateButton	ee1c30f27ee60433	TitleLaddersUI.cs:BuildTierRow	ref>TitleLaddersUI.cs:BuildTierRow
 hop	NativeUI.cs:CreateButton	ef01c93f1e75e255	PlayerCardsUI.cs:AddOfferButton	ref>PlayerCardsUI.cs:AddOfferButton
-hop	NativeUI.cs:CreateButton	f58b724155fcde80	NativeUI.cs:BuildAdminBanRow	ref>NativeUI.cs:BuildAdminBanRow
 hop	NativeUI.cs:CreateButton	f833fa976b54e983	NativeUI.cs:BuildAdminTab	ref>NativeUI.cs:BuildAdminTab
 hop	NativeUI.cs:CreateButton	fbb1b8a4c2e992e7	NativeUI.cs:BuildPage	ref>NativeUI.cs:BuildPage
 hop	NativeUI.cs:CreateCardRow	d79589c7922634bb	NativeUI.cs:BuildCardStatsTab	ref[cardRows.Add(#0)]>NativeUI.cs:BuildCardStatsTab
@@ -71594,7 +71594,7 @@ member	NativeUI.cs:BanPickerLabel	849496ab65af21db
 member	NativeUI.cs:BannedRowTimeLeft	7bf94fd550d79eb6
 member	NativeUI.cs:BetDate	4cbb18e20e5fcd77
 member	NativeUI.cs:BuildAchievementsTab	770b60df9be833ca
-member	NativeUI.cs:BuildAdminBanRow	694a3b5e6ebd9731
+member	NativeUI.cs:BuildAdminBanRow	144e511d179727a2
 member	NativeUI.cs:BuildAdminFlagRow	8cf6495ed80d16e0
 member	NativeUI.cs:BuildAdminGroupRows	f9e9ca6cb8776855
 member	NativeUI.cs:BuildAdminQuarantineRow	53e0381910d475d6
@@ -74371,12 +74371,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	8865c8b321736e00	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	cb1cfa4f28387a5a	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	a79ccb8995146cfd	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	878e5a0915000884	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	6283	60558	ff082d2fbe1fe2ca	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	6283	60558	ff082d2fbe1fe2ca	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	6283	60558	ff082d2fbe1fe2ca	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	6283	60558	ff082d2fbe1fe2ca	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	6283	60558	ff082d2fbe1fe2ca	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	6283	60558	ff082d2fbe1fe2ca	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	f2d45c5bb16104fa	attached	GameStateWatcher.cs:PollMatchState

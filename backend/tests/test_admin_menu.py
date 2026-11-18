@@ -485,7 +485,8 @@ def _h4(src):
             c = _fold(strip_comments_only(args[1]))
             assert c.startswith(("AdminToneColour(", "AdminVerdictColour(")), (sig[:40], c)
     fill = _body(nu, S_FILL)
-    shown = [a for a in _calls(fill, "setBtn") if len(a) == 5 and a[1].strip() == "true"]
+    # Client fold 2: setBtn takes six arguments since the settings-row lane (ask item 10) added the operation key.
+    shown = [a for a in _calls(fill, "setBtn") if len(a) == 6 and a[1].strip() == "true"]
     assert len(shown) == 4, "series verdicts shown: %d" % len(shown)
     for a in shown:
         assert _fold(a[3]).startswith("AdminVerdictColour("), a[3]
@@ -627,9 +628,12 @@ def test_h9_the_banned_count_header_is_translated():
 def _h10(src):
     nu = src[NU]
     fill = _body(nu, S_FILL)
-    for label, call in (("Win T1", 'ConfirmResolveTeam(e, "complete", 1)'), ("Win T2", 'ConfirmResolveTeam(e, "complete", 2)'),
-                        ("Void Series", 'ConfirmResolveTeam(e, "void", 0)'), ("Reverse", "ConfirmReverseSeries(e)")):
-        want = 'true, I18n.Tr("%s"), AdminVerdictColour("%s", true), () => %s);' % (label, label, call)
+    # Client fold 2: each button also names its operation (the settings-row lane's AdminOpKey, ask item 10).
+    for label, op, call in (("Win T1", '"complete", 1', 'ConfirmResolveTeam(e, "complete", 1)'),
+                            ("Win T2", '"complete", 2', 'ConfirmResolveTeam(e, "complete", 2)'),
+                            ("Void Series", '"void", 0', 'ConfirmResolveTeam(e, "void", 0)'),
+                            ("Reverse", '"reverse", 0', "ConfirmReverseSeries(e)")):
+        want = 'true, I18n.Tr("%s"), AdminVerdictColour("%s", true), AdminOpKey(e.series_id, %s), () => %s);' % (label, label, op, call)
         assert want in fill, want
     row = _body(nu, S_ROW)
     assert 'AdminMenuRules.SharedVerdictWidth(new[] { I18n.Tr("Win T1"), I18n.Tr("Win T2"), I18n.Tr("Void Series"), I18n.Tr("Reverse") })' in row
