@@ -816,8 +816,6 @@ VOLATILE_SITES = (
      "colour only: TickPodiumSparkle's colour tags on the leaderboard podium name; the characters stay hashed and the row's binding carries the player; witnesses h2p, h2px"),
     ("NativeUI.cs", "RefreshTeamTab", "RowDigest.VolatileTint((row.txtName as Component)?.gameObject);",
      "colour only: TickPodiumSparkle's colour tags on the team podium name; the characters stay hashed and the row's binding carries the entry; witnesses h2p, h2px"),
-    ("NativeUI.cs", "CreateMusicTrackRow", "RowDigest.Volatile((t.txtAgg as Component)?.gameObject);",
-     "the public rating aggregate arrives late and no callback reads it; the star's operand (ownPainted) is in the track row's binding (albumSku|trackIdx|menuOnly|own); witness h2m"),
     ("NativeUI.cs", "CreateTeamLiveRow", "RowDigest.Volatile((r.txt as Component)?.gameObject);",
      "the live line's names and watching count; Watch reads only r.gameId, carried by the row's binding (LiveRowKey + gameId); witness h2w"),
     ("PlayerCardsUI.cs", "CreateTile", "RowDigest.Volatile(t.btnDupes);",
@@ -4561,7 +4559,6 @@ PAINTED_OPERANDS = {
     ("NativeUI.cs", "BuildTeamTab", "teamSeatedPainted"): ("root", "teamLobbyPrefBtn", "teamLobbyCreateBtn"),
     ("NativeUI.cs", "BuildTeamTab", "teamFfPainted"): ("self", "teamLobbyFfBtn", "RenderHostLobbySection:ffBtn:ff"),
     ("NativeUI.cs", "BuildTeamTab", "teamScPainted"): ("self", "teamLobbyScBtn", "RenderHostLobbySection:scBtn:sc"),
-    ("NativeUI.cs", "CreateMusicTrackRow", "ownPainted"): ("root", "t.starBtns[si]", "t.starBtns[si]"),
     ("NativeUI.cs", "JoinHostLobbyRow", "prefTeamBound"): ("identity", "prefTeamBound=teamPrefPainted|prefSideBound=ovtSidePainted|prefExtraBound=ovtExtraPainted",
                                                            "RenderHostLobbySection:PoolBinding.Bind(row.root"),
     ("NativeUI.cs", "BuildTournamentsTab", "TFencedTournament"): ("fence", "TFencedTournament", None),
@@ -5381,7 +5378,7 @@ def test_census_that_skips_a_site_is_red():
 # cannot read. Each must be red: a non-N row the target gate refuses, or a
 # REJECT.
 _ART_BIND = ('PoolBinding.Bind(row.root, row.sku + "|" + row.name + "|" + row.price + "|" + row.stock + "|" + '
-             'row.catalogReady + "|" + row.isMusic);')
+             'row.catalogReady);')
 _BLK_BIND = 'PoolBinding.Bind(row.root, row.steamId + "|" + row.name);'
 _SES_CB = '()=>{if(idx<ovtRecentSessionKeys.Count)OpenSessionReport("series",ovtRecentSessionKeys[idx]);}'
 _SES_ALIAS_CB = '()=>{if(idx<recentKeys.Count)OpenSessionReport("series",recentKeys[idx]);}'
@@ -5687,7 +5684,7 @@ G19_NEGATIVES = (
                     "                            ApiClient.ArtistSetName(MatchTracker.LocalSteamId, r.sku, v,"),
      "r.sku (outer ArtistRow)"),
     ("n4-release-reads-the-store",
-     lambda t: _sub(t, N, "int own = t.ownPainted;", "int own = MusicRatings.GetOwn(t.albumSku, t.trackIdx);"),
+     lambda t: _sub(t, N, "MusicEngine.PlayTrack(t.albumSku, t.trackIdx);", "MusicEngine.PlayTrack(t.albumSku, MusicRatings.GetOwn(t.albumSku, t.trackIdx));"),
      "MusicRatings.GetOwn()"),
     ("n5-var-capture",
      lambda t: _sub(t, MU, "MailClient.Summary s = items[i];", "var s = items[i];"),
@@ -5706,8 +5703,8 @@ G19_NEGATIVES = (
      "ApiClient.OvtLobbyCreate()"),
     ("n9-row-property-read",
      lambda t: _subs(t, [
-         (N, "            public int ownPainted;", "            public int OwnShown { get { return ownPainted; } }\n            public int ownPainted;"),
-         (N, "int own = t.ownPainted;", "int own = t.OwnShown;")]),
+         (N, "            public string albumSku; public int trackIdx; public bool menuOnly;", "            public int OwnShown { get { return trackIdx; } }\n            public string albumSku; public int trackIdx; public bool menuOnly;"),
+         (N, "MusicEngine.PlayTrack(t.albumSku, t.trackIdx);", "MusicEngine.PlayTrack(t.albumSku, t.OwnShown);")]),
      "t.OwnShown (a row member that is not a field)"),
     ("n10-painted-static-written-in-an-iterator",
      lambda t: _sub(t, N, "        private static System.Collections.IEnumerator ScrollLbToSelectedCo(string sid)\n        {\n",
@@ -5725,24 +5722,23 @@ G19_NEGATIVES = (
     # SETTINGS-R7 H3 (a): a guard whose body holds an operation is not
     # notice-only; its fetched condition is refused.
     ("n11-operation-bearing-guard",
-     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
-                    "                            if (MusicRatings.GetOwn(t.albumSku, t.trackIdx) == starN) { MusicRatings.Rate(t.albumSku, t.trackIdx, 0); return; }\n"
-                    "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"),
+     lambda t: _sub(t, N, "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n",
+                    "                        if (MusicRatings.GetOwn(t.albumSku, t.trackIdx) == 0) { MusicRatings.Rate(t.albumSku, t.trackIdx, 0); return; }\n"
+                    "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n"),
      "MusicRatings.GetOwn()"),
     # SETTINGS-R7 H3 (b): a row property reached through a callback-local alias.
     ("n12-row-property-through-a-local-alias",
      lambda t: _subs(t, [
-         (N, "            public int ownPainted;", "            public int OwnFetched { get { return MusicRatings.GetOwn(albumSku, trackIdx); } }\n            public int ownPainted;"),
-         (N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
-          "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"
-          "                            var localRow = t;\n                            own = localRow.OwnFetched;\n")]),
+         (N, "            public string albumSku; public int trackIdx; public bool menuOnly;", "            public int OwnFetched { get { return MusicRatings.GetOwn(albumSku, trackIdx); } }\n            public string albumSku; public int trackIdx; public bool menuOnly;"),
+         (N, "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n",
+          "                        var localRow = t;\n"
+          "                        MusicEngine.PlayTrack(t.albumSku, localRow.OwnFetched);\n")]),
      "t.OwnFetched (a row member that is not a field)"),
     # SETTINGS-R7 H4 (b): a response-derived Plugin getter is no longer admitted
     # by a whole-class K-LOCAL entry.
     ("n13-plugin-pending-getter",
-     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
-                    "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"
-                    "                            own = Plugin.PendingFfaSlot;\n"),
+     lambda t: _sub(t, N, "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n",
+                    "                        MusicEngine.PlayTrack(t.albumSku, Plugin.PendingFfaSlot);\n"),
      "Plugin.PendingFfaSlot"),
 )
 
@@ -5751,13 +5747,13 @@ G19_NEGATIVES = (
 # and an alias of a row FIELD is still admitted.
 G19_POSITIVES = (
     ("p1-notice-only-guard",
-     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
-                    "                            if (MusicRatings.GetOwn(t.albumSku, t.trackIdx) < 0) { CompetitiveUI.ShowNotification(I18n.Tr(\"x\"), C_WARN, 3f); dirty = true; return; }\n"
-                    "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n")),
+     lambda t: _sub(t, N, "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n",
+                    "                        if (MusicRatings.GetOwn(t.albumSku, t.trackIdx) < 0) { CompetitiveUI.ShowNotification(I18n.Tr(\"x\"), C_WARN, 3f); dirty = true; return; }\n"
+                    "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n")),
     ("p2-alias-of-a-field",
-     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
-                    "                            var localRow = t;\n"
-                    "                            int own = localRow.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n")),
+     lambda t: _sub(t, N, "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n",
+                    "                        var localRow = t;\n"
+                    "                        MusicEngine.PlayTrack(t.albumSku, localRow.trackIdx);\n")),
 )
 
 
@@ -6207,8 +6203,8 @@ def test_k1_trees_differing_in_one_file_are_never_one_entry():
     b = {k: (v[:1] + v[1:]) if len(v) > 1 else v for k, v in a.items()}
     assert any(b[k] is not a[k] for k in a)
     assert tree_of(b) is tree_of(a)
-    c = _sub(TEXTS, N, "            public int ownPainted;",
-             "            public int ownPainted;\n            enum K1ProbeEnum { A }\n"
+    c = _sub(TEXTS, N, "            public string albumSku; public int trackIdx; public bool menuOnly;",
+             "            public string albumSku; public int trackIdx; public bool menuOnly;\n            enum K1ProbeEnum { A }\n"
              "            static void K1ProbeWriter() { k1ProbeStatic = 1; }")
     ta, tc = tree_of(a), tree_of(c)
     assert ta is not tc
@@ -6275,9 +6271,8 @@ PAINTED_KIND_NEGATIVES = (
      lambda t: _sub(t, N, "int tPref=row.prefTeamBound,", "int tPref=teamPrefPainted,"),
      "NativeUI.cs JoinHostLobbyRow: the callback reads the painted static teamPrefPainted, not its row copy prefTeamBound"),
     ("k2-stale-row-no-read",
-     lambda t: _sub(t, N, "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n",
-                    "                            int own = 0;\n"),
-     "NativeUI.cs CreateMusicTrackRow: PAINTED_OPERANDS row for ownPainted matches no read (stale)"),
+     lambda t: _sub(t, N, "                    if (teamSeatedPainted)\n", "                    if (true)\n"),
+     "NativeUI.cs BuildTeamTab: PAINTED_OPERANDS row for teamSeatedPainted matches no read (stale)"),
 )
 
 
@@ -6333,7 +6328,7 @@ def test_k6_notice_arguments_are_pure():
     assert used == set(G19_NOTICE_PURE), ("entries no release body uses", sorted(set(G19_NOTICE_PURE) - used))
 
 
-_K6_AT = "                            int own = t.ownPainted;   // SETTINGS-R6 G19 F2: what the stars showed\n"
+_K6_AT = "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n"
 
 G19_NOTICE_NEGATIVES = (
     ("k6-api-call-as-a-notice-argument",
