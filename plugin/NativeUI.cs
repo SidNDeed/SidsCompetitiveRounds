@@ -24369,7 +24369,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 // A server that sends no end time cannot change one either.
                 lengthBtn.gameObject.SetActive(e.seconds_left_known);
-                WireButton(lengthBtn.gameObject, () => StartBanLengthChange(e));
+                // SETTINGS-R5 H1: bound to the operation (the player, the name
+                // shown and the reason the new length keeps), as Unban is.
+                WireButton(lengthBtn.gameObject, "banlength|" + e.steam_id + "|" + e.display_name + "|" + e.reason, () => StartBanLengthChange(e));
             }
             var unbanBtn = row.transform.Find("ABU" + row.name.Substring(2));
             // Aug 7 item 4: unbanning used to fire on the raw click. Every

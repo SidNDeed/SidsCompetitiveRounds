@@ -294,7 +294,11 @@ def _p5(src):
     assert "AddComponent<ClickHandler>" not in code and "onClick.AddListener" not in code, \
         "a picker button is wired outside UIFactory.CreateButton"
     cb = _body(src[NU], CREATE_BUTTON)
-    assert cb.count("ClickGuard.Claim(go)") >= 2, "UIFactory.CreateButton no longer guards its click"
+    # Since the settings-row gesture (ask item 10) the Button's listener resolves
+    # through the ClickHandler, so the factory's one guarded callback is the
+    # handler's onClick: both the pointer and a Submit reach the click through it.
+    assert "ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};" in cb, "UIFactory.CreateButton no longer guards its click"
+    assert "ClickHandler.ButtonListener(go)" in cb, "UIFactory.CreateButton's listener does not go through the guarded handler"
 
 
 def test_p5_the_row_click_is_guarded():
@@ -306,8 +310,8 @@ def test_p5_the_row_click_is_guarded():
 def test_p5_the_factory_button_is_guarded():
     _check(_p5,
            lambda s: _replace_within(s, NU, CREATE_BUTTON,
-                                     "var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();});",
-                                     "var guarded=new UnityEngine.Events.UnityAction(()=>{onClick();});"),
+                                     "ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};",
+                                     "ch.onClick=()=>{onClick();};"),
            _control_comment(PP, ONCLICK, within=ROW_BUTTON))
 
 

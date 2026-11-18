@@ -5353,14 +5353,15 @@ def test_census_resolves_everything_on_this_tree():
     res = pooled(tree)
     kinds = collections.Counter(r[2] for r in res["rows"])
     assert rrej == [] and res["rej"] == []
-    assert len(regs) == 7 and res["sites"] == res["tokens"]
+    # 8 at the client fold 2 tip: + the avatar preset menu row's OnClick (ask item 5, AvatarPresetPicker.cs).
+    assert len(regs) == 8 and res["sites"] == res["tokens"]
     assert kinds["R"] == 0 and kinds["B"] > 0
     binds = sum(len(re.findall(r"\bPoolBinding\s*\.\s*Bind\s*\(", c))
                 for n, c in tree.code.items() if n != "NativeUI.SettingsDrive.cs")
     assert binds == BIND_SITES, binds
 
 
-BIND_SITES = 46   # SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
+BIND_SITES = 44   # Client fold 2: - the two custom-album bindings (a custom album's header and track rows in the Music tab), with the albums main withdrew (46 at the settings lane's tip). SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
 
 
 def test_census_that_skips_a_site_is_red():

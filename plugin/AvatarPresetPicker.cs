@@ -372,12 +372,12 @@ namespace CompetitiveRounds
             UIFactory.SetTextRaw(modded, "<b>" + I18n.TrF("Modded avatar: <color=#88CCFF>{0}</color>", AvatarDefaults.PresetLabel(setting.Modded)) + "</b>");
             UIFactory.CreateButton("ClearModded", choices.transform, "Clear", 18f, Color.white,
                 setting.Modded >= 0 ? ButtonColor : DeadColor,
-                setting.Modded >= 0 ? new UnityEngine.Events.UnityAction(() => Apply(PickerAction.ClearModded, -1)) : null, new Vector2(96f, 40f));
+                setting.Modded >= 0 ? (UnityEngine.Events.UnityAction)(() => Apply(PickerAction.ClearModded, -1)) : null, new Vector2(96f, 40f));
             var vanilla = UIFactory.CreateText("VanillaReadout", choices.transform, "", 20f, Color.white, UIFactory.AlignMidLeft, new Vector2(340f, 44f));
             UIFactory.SetTextRaw(vanilla, "<b>" + I18n.TrF("Vanilla avatar: <color=#88CCFF>{0}</color>", AvatarDefaults.PresetLabel(setting.Vanilla)) + "</b>");
             UIFactory.CreateButton("ClearVanilla", choices.transform, "Clear", 18f, Color.white,
                 setting.Vanilla >= 0 ? ButtonColor : DeadColor,
-                setting.Vanilla >= 0 ? new UnityEngine.Events.UnityAction(() => Apply(PickerAction.ClearVanilla, -1)) : null, new Vector2(96f, 40f));
+                setting.Vanilla >= 0 ? (UnityEngine.Events.UnityAction)(() => Apply(PickerAction.ClearVanilla, -1)) : null, new Vector2(96f, 40f));
 
             // The legend: item 19's own ring words, in its colours.
             var legend = UIFactory.CreateText("Legend", rootPanel.transform, "", 17f, new Color(0.85f, 0.85f, 0.88f, 1f), UIFactory.AlignTopLeft, new Vector2(1536f, 76f));
@@ -452,14 +452,21 @@ namespace CompetitiveRounds
             UIFactory.AddLE(buttons, minW: TileFace + 100f, minH: 44f, prefW: TileFace + 100f, prefH: 44f);
             UIFactory.AddHLG(buttons, spacing: 10, forceExpandW: false, forceExpandH: true);
             var t = tile;
+            // The tile is built once per paint and never written after (AvatarPickerRules.Tile), so
+            // each button's action and slot are taken here and the callbacks capture only those two
+            // values: the settings-row census (ask item 10) reads a callback that captures the tile
+            // object as a pooled read of every field of that name in the plugin.
+            var moddedAct = AvatarPickerRules.ModdedClick(t);
+            var vanillaAct = AvatarPickerRules.VanillaClick(t);
+            int tSlot = t.Slot;
             UIFactory.CreateButton("Modded", buttons.transform, "Modded", 18f,
                 t.ModdedEnabled ? Color.white : DeadText,
                 t.ModdedEnabled ? (t.IsModded ? Gold * 0.6f : ButtonColor) : DeadColor,
-                t.ModdedEnabled ? new UnityEngine.Events.UnityAction(() => Apply(AvatarPickerRules.ModdedClick(t), t.Slot)) : null, new Vector2(132f, 40f));
+                t.ModdedEnabled ? (UnityEngine.Events.UnityAction)(() => Apply(moddedAct, tSlot)) : null, new Vector2(132f, 40f));
             UIFactory.CreateButton("Vanilla", buttons.transform, "Vanilla", 18f,
                 t.VanillaEnabled ? Color.white : DeadText,
                 t.VanillaEnabled ? (t.IsVanilla ? Blue * 0.6f : ButtonColor) : DeadColor,
-                t.VanillaEnabled ? new UnityEngine.Events.UnityAction(() => Apply(AvatarPickerRules.VanillaClick(t), t.Slot)) : null, new Vector2(132f, 40f));
+                t.VanillaEnabled ? (UnityEngine.Events.UnityAction)(() => Apply(vanillaAct, tSlot)) : null, new Vector2(132f, 40f));
         }
 
         private static void AlignChildrenCenter(GameObject vlgOwner)

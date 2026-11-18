@@ -1276,8 +1276,8 @@ hop	AvatarDefaults.cs:VanillaOptionIds	dd28c924a0f56428	AvatarDefaults.cs:Vanill
 hop	AvatarDefaults.cs:VanillaOptionNames	7af6c917a2e8a4bc	NativeUI.cs:BuildSettingsTab	delegate[SettingsDropdown(#6)/&]>NativeUI.cs:BuildSettingsTab
 hop	AvatarPickerRules.cs:Tile	0ae012aa30ea18f5	AvatarPresetPicker.cs:Rebuild	ref>AvatarPresetPicker.cs:Rebuild
 hop	AvatarPresetPicker.cs:AddPart	f2b67bc84be1c2ae	AvatarPresetPicker.cs:Compose	ref>AvatarPresetPicker.cs:Compose
-hop	AvatarPresetPicker.cs:Apply	8274b1165ed3349a	AvatarPresetPicker.cs:BuildTile	delegate[UIFactory.CreateButton(#6)/new UnityEngine.Events.UnityAction(#0=>)]>AvatarPresetPicker.cs:BuildTile
-hop	AvatarPresetPicker.cs:Apply	e34f8a055d6011b1	AvatarPresetPicker.cs:Rebuild	delegate[UIFactory.CreateButton(#6)/new UnityEngine.Events.UnityAction(#0=>)]>AvatarPresetPicker.cs:Rebuild
+hop	AvatarPresetPicker.cs:Apply	86a844a9d9bfe2e4	AvatarPresetPicker.cs:BuildTile	delegate[UIFactory.CreateButton(#6)]>AvatarPresetPicker.cs:BuildTile
+hop	AvatarPresetPicker.cs:Apply	af06d6b11e582635	AvatarPresetPicker.cs:Rebuild	delegate[UIFactory.CreateButton(#6)]>AvatarPresetPicker.cs:Rebuild
 hop	AvatarPresetPicker.cs:BuildTile	622a61a83719c396	AvatarPresetPicker.cs:Rebuild	ref>AvatarPresetPicker.cs:Rebuild
 hop	AvatarPresetPicker.cs:CalibrateK	fee64957568fb17c	AvatarPresetPicker.cs:Rebuild	ref>AvatarPresetPicker.cs:Rebuild
 hop	AvatarPresetPicker.cs:ClearContent	0870a6944f7813fd	AvatarPresetPicker.cs:Close	ref>AvatarPresetPicker.cs:Close
@@ -28952,7 +28952,6 @@ hop	NativeUI.cs:CreateBracketCellRow	cbf44ac55b83c6b7	NativeUI.cs:CreateBracketC
 hop	NativeUI.cs:CreateButton	021376c75fe99a11	NativeUI.cs:BuildCardStatsTab	ref>NativeUI.cs:BuildCardStatsTab
 hop	NativeUI.cs:CreateButton	026e836f75c592ca	NativeUI.cs:ApplySpectateLiveRow	ref>NativeUI.cs:ApplySpectateLiveRow
 hop	NativeUI.cs:CreateButton	06122514408dea3e	NativeUI.cs:CreateMusicTrackRow	ref>NativeUI.cs:CreateMusicTrackRow
-hop	NativeUI.cs:CreateButton	0df0b9c0dbd0bf4c	AvatarPresetPicker.cs:BuildTile	ref>AvatarPresetPicker.cs:BuildTile
 hop	NativeUI.cs:CreateButton	1052cff6afaf73aa	NativeUI.cs:BuildPage	ref[AddFooterBtnIcon(#0)]>NativeUI.cs:BuildPage
 hop	NativeUI.cs:CreateButton	17843bee8cd5017e	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
 hop	NativeUI.cs:CreateButton	1a0efd9c75257b42	MailUI.cs:Btn	ref>MailUI.cs:Btn
@@ -28986,7 +28985,6 @@ hop	NativeUI.cs:CreateButton	634e24da2eddd476	NativeUI.cs:CreateLobbyMemberRow	r
 hop	NativeUI.cs:CreateButton	651a74c185da8ec5	NativeUI.cs:SortHeaderBtn	ref>NativeUI.cs:SortHeaderBtn
 hop	NativeUI.cs:CreateButton	659238cf9f8ac0ec	NativeUI.cs:CreateCardRow	ref>NativeUI.cs:CreateCardRow
 hop	NativeUI.cs:CreateButton	6bb5323e66f63d43	NativeUI.cs:DrawCompareAxisControls	ref>NativeUI.cs:DrawCompareAxisControls
-hop	NativeUI.cs:CreateButton	6d916bfb6cc4b441	AvatarPresetPicker.cs:Rebuild	ref>AvatarPresetPicker.cs:Rebuild
 hop	NativeUI.cs:CreateButton	6e24a0e429f86577	NativeUI.cs:BuildAchievementsTab	ref>NativeUI.cs:BuildAchievementsTab
 hop	NativeUI.cs:CreateButton	6f1cdd1b61b35e02	NativeUI.cs:RebuildPickerList	ref>NativeUI.cs:RebuildPickerList
 hop	NativeUI.cs:CreateButton	700dad9e16ba3b54	NativeUI.cs:CreateTeamHistRow	ref>NativeUI.cs:CreateTeamHistRow
@@ -28998,6 +28996,7 @@ hop	NativeUI.cs:CreateButton	85a735c3fce578d3	NativeUI.cs:ShowTournamentBetsPopu
 hop	NativeUI.cs:CreateButton	8da43a6efc9544be	NativeUI.cs:BuildOneVTwoTab	ref>NativeUI.cs:BuildOneVTwoTab
 hop	NativeUI.cs:CreateButton	8db1726919027ccf	NativeUI.cs:BuildCompareRecordsPanel	ref>NativeUI.cs:BuildCompareRecordsPanel
 hop	NativeUI.cs:CreateButton	8ef66c099d343db2	NativeUI.cs:BuildRankedRow	ref>NativeUI.cs:BuildRankedRow
+hop	NativeUI.cs:CreateButton	9070cf2d29572abf	AvatarPresetPicker.cs:Rebuild	ref>AvatarPresetPicker.cs:Rebuild
 hop	NativeUI.cs:CreateButton	9373ba3325e40079	NativeUI.cs:BuildTeamTab	ref>NativeUI.cs:BuildTeamTab
 hop	NativeUI.cs:CreateButton	94227edae0a2e731	PlayerCardsUI.cs:CreateTile	ref>PlayerCardsUI.cs:CreateTile
 hop	NativeUI.cs:CreateButton	966c79786d1cabf8	NativeUI.cs:CreateTeamLiveRow	ref>NativeUI.cs:CreateTeamLiveRow
@@ -29012,6 +29011,7 @@ hop	NativeUI.cs:CreateButton	a7ee2f7c2a024154	NativeUI.cs:BuildFormGraph	ref>Nat
 hop	NativeUI.cs:CreateButton	abbc916a95a6582d	PlayerCardsUI.cs:BuildInto	ref[ViewButton(#1)]>PlayerCardsUI.cs:BuildInto
 hop	NativeUI.cs:CreateButton	ace31bdc919f3f3f	PlayerCardsUI.cs:BuildTradesView	ref>PlayerCardsUI.cs:BuildTradesView
 hop	NativeUI.cs:CreateButton	aeca429552cbebf5	NativeUI.cs:ShowRecentTournamentsPopup	ref>NativeUI.cs:ShowRecentTournamentsPopup
+hop	NativeUI.cs:CreateButton	af77c3e6ec510710	AvatarPresetPicker.cs:BuildTile	ref>AvatarPresetPicker.cs:BuildTile
 hop	NativeUI.cs:CreateButton	b0b456515ae4a5af	NativeUI.cs:BuildLeaderboardTab	ref>NativeUI.cs:BuildLeaderboardTab
 hop	NativeUI.cs:CreateButton	b0cd28babc78781e	NativeUI.cs:BuildCompareTab	ref>NativeUI.cs:BuildCompareTab
 hop	NativeUI.cs:CreateButton	b0de91e5a6f07e4b	NativeUI.Settings.cs:SettingsDestructive	ref>NativeUI.Settings.cs:SettingsDestructive
@@ -30274,7 +30274,7 @@ hop	NativeUI.cs:StandingTail	d72d9ad3eec9e3fd	NativeUI.cs:ModeLine1v1	ref>Native
 hop	NativeUI.cs:StandingTail	fe45a56aa0339c00	NativeUI.cs:OvtStandingTail	ref>NativeUI.cs:OvtStandingTail
 hop	NativeUI.cs:StartAdminBanFlow	d79dd8135ce73ae5	NativeUI.cs:BuildAdminTab	delegate[AdminLauncher(#2=>)]>NativeUI.cs:BuildAdminTab
 hop	NativeUI.cs:StartAdminReverseFlow	8a77caef32fb2c14	NativeUI.cs:BuildAdminTab	delegate[UIFactory.CreateButton(#6=>)]>NativeUI.cs:BuildAdminTab
-hop	NativeUI.cs:StartBanLengthChange	47d00c63515e660a	NativeUI.cs:FillAdminBanRow	delegate[WireButton(#1=>)]>NativeUI.cs:FillAdminBanRow
+hop	NativeUI.cs:StartBanLengthChange	3f9f6db206153551	NativeUI.cs:FillAdminBanRow	delegate[WireButton(#2=>)]>NativeUI.cs:FillAdminBanRow
 hop	NativeUI.cs:StartChatLockdownFlow	8febb58db904b334	NativeUI.cs:BuildAdminTab	delegate[AdminLauncher(#2=>)]>NativeUI.cs:BuildAdminTab
 hop	NativeUI.cs:StartChatMuteFlow	9f6d17c005cadd40	NativeUI.cs:BuildAdminTab	delegate[AdminLauncher(#2=>)]>NativeUI.cs:BuildAdminTab
 hop	NativeUI.cs:StartCosmeticPlacementAdjustment	265d564d1030c9f7	NativeUI.cs:BuildArtistTab	delegate[UIFactory.CreateButton(#6)/&]>NativeUI.cs:BuildArtistTab
@@ -30359,8 +30359,8 @@ hop	NativeUI.cs:WaterFillGrants	172c172ccf45649b	NativeUI.cs:FitLabelPair	ref>Na
 hop	NativeUI.cs:WaterFillGrants	38ee02fe4063fc28	NativeUI.cs:FitNameList	ref>NativeUI.cs:FitNameList
 hop	NativeUI.cs:WeightSelfTest	61ea3c4912c11e9b	NativeUI.cs:EnsureWeightSelfTest	ref>NativeUI.cs:EnsureWeightSelfTest
 hop	NativeUI.cs:WireButton	07e862197ae0a1b9	NativeUI.cs:FillAdminSeriesRow	ref>NativeUI.cs:FillAdminSeriesRow
-hop	NativeUI.cs:WireButton	0b54503f456020e5	NativeUI.cs:FillAdminBanRow	ref>NativeUI.cs:FillAdminBanRow
 hop	NativeUI.cs:WireButton	0b7366d40b37e279	NativeUI.cs:FillAdminFlagRow	ref>NativeUI.cs:FillAdminFlagRow
+hop	NativeUI.cs:WireButton	afef5595b638cc73	NativeUI.cs:FillAdminBanRow	ref>NativeUI.cs:FillAdminBanRow
 hop	NativeUI.cs:WriteModeLine	5b3a8000dc474dae	NativeUI.cs:RefreshModeRatingPane	ref>NativeUI.cs:RefreshModeRatingPane
 hop	NativeUI.cs:WriteModeLine	a4b9b79306f3b536	NativeUI.cs:RefreshMyStats	ref>NativeUI.cs:RefreshMyStats
 hop	NativeUI.cs:WriteTeamHistScrollY	7c8f60aef576fbd9	NativeUI.cs:RestoreTeamHistScroll	ref>NativeUI.cs:RestoreTeamHistScroll
@@ -61689,8 +61689,8 @@ cycle	AvatarDefaults.cs:SwitchedMessage	2e0ad6d458881e8c	AvatarDefaults.cs:Evalu
 cycle	AvatarDefaults.cs:UnusableMessage	27a198431b45e25a	AvatarDefaults.cs:Evaluate
 cycle	AvatarPickerRules.cs:Tile	0ae012aa30ea18f5	AvatarPresetPicker.cs:Rebuild
 cycle	AvatarPresetPicker.cs:AddPart	f2b67bc84be1c2ae	AvatarPresetPicker.cs:Compose
-cycle	AvatarPresetPicker.cs:Apply	8274b1165ed3349a	AvatarPresetPicker.cs:BuildTile
-cycle	AvatarPresetPicker.cs:Apply	e34f8a055d6011b1	AvatarPresetPicker.cs:Rebuild
+cycle	AvatarPresetPicker.cs:Apply	86a844a9d9bfe2e4	AvatarPresetPicker.cs:BuildTile
+cycle	AvatarPresetPicker.cs:Apply	af06d6b11e582635	AvatarPresetPicker.cs:Rebuild
 cycle	AvatarPresetPicker.cs:BuildTile	622a61a83719c396	AvatarPresetPicker.cs:Rebuild
 cycle	AvatarPresetPicker.cs:CalibrateK	fee64957568fb17c	AvatarPresetPicker.cs:Rebuild
 cycle	AvatarPresetPicker.cs:ClearContent	0870a6944f7813fd	AvatarPresetPicker.cs:Close
@@ -64962,9 +64962,9 @@ cycle	NativeUI.cs:CloseUtilityPopup	b4f6c90361aa9f90	NativeUI.cs:TeardownOverlay
 cycle	NativeUI.cs:ContainsScreenPoint	460ca9abd659eedb	NativeUI.cs:IsInsideAncestorMasks
 cycle	NativeUI.cs:ContainsScreenPoint	861d4f12d9707852	NativeUI.cs:OwnsPoint
 cycle	NativeUI.cs:ContainsScreenPoint	8b86bf9c2818f040	NativeUI.cs:Eligible
-cycle	NativeUI.cs:CreateButton	0df0b9c0dbd0bf4c	AvatarPresetPicker.cs:BuildTile
 cycle	NativeUI.cs:CreateButton	253d63a634894907	NativeUI.cs:MaybeShowLanguagePrompt
-cycle	NativeUI.cs:CreateButton	6d916bfb6cc4b441	AvatarPresetPicker.cs:Rebuild
+cycle	NativeUI.cs:CreateButton	9070cf2d29572abf	AvatarPresetPicker.cs:Rebuild
+cycle	NativeUI.cs:CreateButton	af77c3e6ec510710	AvatarPresetPicker.cs:BuildTile
 cycle	NativeUI.cs:CreateText	11f1d686974848f1	NativeUI.cs:MaybeShowLanguagePrompt
 cycle	NativeUI.cs:CreateText	82b7ab5136cf2479	NativeUI.cs:CreateButton
 cycle	NativeUI.cs:CreateText	84232a2ec5d24c7b	AvatarPresetPicker.cs:BuildTile
@@ -68757,7 +68757,7 @@ member	AvatarDefaults.cs:VanillaOptionNames	0e8bf4371769c860
 member	AvatarPickerRules.cs:Tile	304fc2feca5631bb
 member	AvatarPresetPicker.cs:AddPart	0316e860ff179cfa
 member	AvatarPresetPicker.cs:Apply	2f83caec2747b5f6
-member	AvatarPresetPicker.cs:BuildTile	f937d5b391bfd0a7
+member	AvatarPresetPicker.cs:BuildTile	33ca9d88067a2eb3
 member	AvatarPresetPicker.cs:CalibrateK	8141614c590951da
 member	AvatarPresetPicker.cs:ClearContent	30f2a4575fc9f1f1
 member	AvatarPresetPicker.cs:Close	2986f3884726c975
@@ -68768,7 +68768,7 @@ member	AvatarPresetPicker.cs:OnClick	581a5da048ee3128
 member	AvatarPresetPicker.cs:Open	8c4b1468fc0f1d4f
 member	AvatarPresetPicker.cs:Panel	5c10dca35b732016
 member	AvatarPresetPicker.cs:PlaceRow	02b837988d1e3f8e
-member	AvatarPresetPicker.cs:Rebuild	fdfa80852f72c778
+member	AvatarPresetPicker.cs:Rebuild	51b0354b446e4cd5
 member	AvatarPresetPicker.cs:RowLabel	c7c8840d37762b7f
 member	AvatarPresetPicker.cs:Start	c91c778516108825
 member	AvatarPresetPicker.cs:Toggle	7ccde4e222d44336
@@ -71753,7 +71753,7 @@ member	NativeUI.cs:FfaSafeRich	30e8b7b5f8a56f98
 member	NativeUI.cs:FfaSettingsSummary#1	05eed01b15e8031b
 member	NativeUI.cs:FfaSettingsSummary#2	cafdf61532c08961
 member	NativeUI.cs:FfaSettingsSummaryBits	ed8458f5c7be8717
-member	NativeUI.cs:FillAdminBanRow	66638ca353a99085
+member	NativeUI.cs:FillAdminBanRow	2dde276fc60d9628
 member	NativeUI.cs:FillAdminFlagRow	4135e309d9537634
 member	NativeUI.cs:FillAdminQuarantineRow	6d0be9ea2015da8c
 member	NativeUI.cs:FillAdminSeriesRow	88fbf2383b8b6da7
@@ -74371,12 +74371,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	8865c8b321736e00	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	cb1cfa4f28387a5a	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	a79ccb8995146cfd	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	878e5a0915000884	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	6283	60558	68b00a60288e1722	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	6283	60558	68b00a60288e1722	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	6283	60558	68b00a60288e1722	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	6283	60558	68b00a60288e1722	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	6283	60558	68b00a60288e1722	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	6283	60558	68b00a60288e1722	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	6283	60558	706645edf17fab83	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	f2d45c5bb16104fa	attached	GameStateWatcher.cs:PollMatchState
