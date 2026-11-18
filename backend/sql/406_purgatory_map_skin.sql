@@ -16,7 +16,7 @@
 -- tier. rotation_pool is deliberately omitted (NULL): list_shop_items hides
 -- any row with a pool. catalog_ready keeps its TRUE default (non-face kinds
 -- need no bundled art). preview_color is the whole-frame colour measured on
--- the captured screenshots (ai-collab/asks/assets-2026-11-04/).
+-- screenshots of the map captured in game.
 --
 -- min_client_version (397): a client without the preset has no renderer for
 -- the sku (CustomMapColors.IsCustomSku false) and would buy a skin it shows
