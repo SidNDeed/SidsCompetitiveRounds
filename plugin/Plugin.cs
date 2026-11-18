@@ -7259,7 +7259,36 @@ namespace CompetitiveRounds
         private static string ColorHex(Color c) =>
             $"#{(int)(c.r * 255):X2}{(int)(c.g * 255):X2}{(int)(c.b * 255):X2}";
 
-        public static IEnumerator RetintAfterChildrenSpawn(GameObject visualizer, int pickerTeamID, int pickerID, int pickerActor = -1)
+        // Ask 3 (S2): the pick body on screen, so that a colour property
+        // change landing while the popup is up repaints it. One body exists at
+        // a time: vanilla destroys currentSkin on every Show. R1 (H2): the
+        // binding decides which body a paint may touch. A Show resets it at
+        // once, a Hide invalidates it, and its generation keeps a superseded
+        // coroutine or a late callback off a replaced or hidden body.
+        internal static readonly PickBodyBinding Binding = new PickBodyBinding();
+        private static GameObject _shownBody;
+        private static int _shownTeam, _shownPickerID;
+        private static Color? _paintedCustom;
+
+        /// <summary>Ask 3 R1 (H2): a Show replaces the body. Called first in the
+        /// Show postfix, before any return and before the coroutine starts;
+        /// returns the Show's generation.</summary>
+        internal static int BeginShow()
+        {
+            _shownBody = null;
+            _paintedCustom = null;
+            return Binding.BeginShow();
+        }
+
+        /// <summary>Ask 3 R1 (H2): a Hide closes the popup, so nothing stays bound.</summary>
+        internal static void OnHidden()
+        {
+            Binding.Hide();
+            _shownBody = null;
+            _paintedCustom = null;
+        }
+
+        public static IEnumerator RetintAfterChildrenSpawn(GameObject visualizer, int pickerTeamID, int pickerID, int pickerActor, int binding)
         {
             // NO position mutation here — ever. The clone lives under
             // CardChoiceVisuals' root, which vanilla scales to 33x when shown
@@ -7280,6 +7309,88 @@ namespace CompetitiveRounds
             }
             if (visualizer == null) yield break;
 
+            // Ask 3 (S2): this body is the one on screen until the next Show.
+            // R1 (H2): unless a later Show or a Hide superseded this Show during
+            // the wait; then this body is not on screen, and nothing is painted.
+            if (!Binding.TryBind(binding, pickerActor)) yield break;
+            _shownBody = visualizer;
+            _shownTeam = pickerTeamID;
+            _shownPickerID = pickerID;
+            _paintedCustom = null;
+            Paint(visualizer, pickerTeamID, pickerID, pickerActor, "show");
+            Binding.FirstPaintFinished(binding);
+
+            // v1.30 (#58 "no body, cosmetics still show"): the picker's body IS the
+            // clone's root particle system (learning #96 — vanilla Play()s exactly
+            // one PS at Show-time, before children spawn). If it isn't emitting by
+            // now, kick it — and ALWAYS log its state so the next report tells us
+            // which layer failed instead of guessing. Never Pause/Stop/Clear (#96/#108).
+            try
+            {
+                var bodyPs = visualizer.GetComponent<ParticleSystem>() ?? visualizer.GetComponentInChildren<ParticleSystem>(true);
+                if (bodyPs != null)
+                {
+                    bool wasPlaying = bodyPs.isPlaying;
+                    if (!wasPlaying) bodyPs.Play(true);
+                    Plugin.Log.LogInfo($"[CARDPICK-BODY] pickerID={pickerID} ps={bodyPs.gameObject.name} wasPlaying={wasPlaying} count={bodyPs.particleCount} activeInHierarchy={bodyPs.gameObject.activeInHierarchy} worldPos={bodyPs.transform.position}");
+                }
+                else
+                {
+                    Plugin.Log.LogWarning($"[CARDPICK-BODY] pickerID={pickerID} NO ParticleSystem found on visualizer — body cannot render");
+                }
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[CARDPICK-BODY] check failed: {ex.Message}"); }
+
+        }
+
+        /// <summary>Ask 3 (S2): a player's properties changed. When the change
+        /// carries their colour and their body is the pick body on screen,
+        /// repaint it from the property, as the in-match bodies already do
+        /// (PlayerColorCosmetic.OnPlayerPropertiesChanged calls this). The local
+        /// picker's own republish counts: the pick body shows what the room shows.</summary>
+        internal static void OnPickerPropertiesChanged(int actor, bool colourKeyChanged)
+        {
+            bool alive = _shownBody != null;
+            if (!Binding.ShouldRepaint(alive, actor, colourKeyChanged)) return;
+            Paint(_shownBody, _shownTeam, _shownPickerID, Binding.BoundActor, "property");
+        }
+
+        // Ask 3 R1 (M2): the live particles of a tinted body system, recoloured
+        // in place as MapPhysicalColorPatch.RetintLiveParticles does (#108). Each
+        // particle keeps its alpha, position and lifetime; only the ones whose
+        // colour looks wrong change. Nothing is paused, stopped or cleared (#96).
+        // The caller never runs it inside the MapTransition window (#45/#85).
+        private static ParticleSystem.Particle[] _liveBuf;
+        private static int RecolourLiveParticles(ParticleSystem ps, Color desired, Func<Color, bool> looksWrong)
+        {
+            try
+            {
+                int live = ps.particleCount;
+                if (live <= 0) return 0;
+                if (_liveBuf == null || _liveBuf.Length < live)
+                    _liveBuf = new ParticleSystem.Particle[Mathf.Max(live, 256)];
+                int n = ps.GetParticles(_liveBuf);
+                byte r = (byte)Mathf.Clamp(Mathf.RoundToInt(desired.r * 255f), 0, 255);
+                byte g = (byte)Mathf.Clamp(Mathf.RoundToInt(desired.g * 255f), 0, 255);
+                byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(desired.b * 255f), 0, 255);
+                int changed = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    Color32 cur = _liveBuf[i].startColor;
+                    if (!looksWrong(cur)) continue;
+                    _liveBuf[i].startColor = new Color32(r, g, b, cur.a);
+                    changed++;
+                }
+                if (changed > 0) ps.SetParticles(_liveBuf, n);
+                return changed;
+            }
+            catch { return 0; }
+        }
+
+        /// <summary>Paint the pick body from the picker's colour property (or
+        /// the team colour), at Show and again on a colour property change.</summary>
+        private static void Paint(GameObject visualizer, int pickerTeamID, int pickerID, int pickerActor, string why)
+        {
             TryResolveTeamColors();
             Color desired = (pickerTeamID == 1) ? teamColor1 : teamColor0;
             Color wrongTeam = (pickerTeamID == 1) ? teamColor0 : teamColor1;
@@ -7317,12 +7428,17 @@ namespace CompetitiveRounds
             }
             catch { }
 
-            int sprites = 0, particles = 0, skinFields = 0;
+            int sprites = 0, particles = 0, skinFields = 0, liveParticles = 0;
             try
             {
+                // Ask 3 (S2): a repaint also replaces the custom colour this
+                // body's last paint applied, so one custom colour can follow
+                // another and an emptied property restores the team colour.
+                Color? before = _paintedCustom;
                 Func<Color, bool> looksWrong = c =>
-                    hasCustom ? (IsCloseHue(c, teamColor0) || IsCloseHue(c, teamColor1))
-                              : IsCloseHue(c, wrongTeam);
+                    (hasCustom ? (IsCloseHue(c, teamColor0) || IsCloseHue(c, teamColor1))
+                               : IsCloseHue(c, wrongTeam))
+                    || (before.HasValue && IsCloseHue(c, before.Value));
 
                 // 1) Replace SpriteRenderer colors that look like the WRONG team's hue.
                 var sprs = visualizer.GetComponentsInChildren<SpriteRenderer>(true);
@@ -7349,6 +7465,14 @@ namespace CompetitiveRounds
                         sc.color = new Color(desired.r, desired.g, desired.b, current.a);
                         main.startColor = sc;
                         particles++;
+                        // Ask 3 R1 (M2): startColor covers the particles emitted from
+                        // now on, so the live ones are recoloured in place (#108),
+                        // each keeping its alpha and lifetime, and no mixture of the
+                        // old colour and the new one lingers. Never inside the
+                        // MapTransition window (#45/#85); there the start colour alone
+                        // applies, and the old particles run out.
+                        if (!MapPhysicalColorPatch.InMapTransition())
+                            liveParticles += RecolourLiveParticles(ps, desired, looksWrong);
                     }
                 }
 
@@ -7384,29 +7508,10 @@ namespace CompetitiveRounds
             // resolution, filter miss) indistinguishable from "retint never
             // ran" — the #83/#286 prove-the-surface-is-reached rule. One line
             // per pick, alongside the existing [CARDPICK-DIAG]/[CARDPICK-BODY].
-            Plugin.Log.LogInfo($"[CARDPICK-TINT] pickerID={pickerID} team={pickerTeamID} custom={hasCustom} retinted: sprites={sprites} particles={particles} skinFields={skinFields}");
-
-            // v1.30 (#58 "no body, cosmetics still show"): the picker's body IS the
-            // clone's root particle system (learning #96 — vanilla Play()s exactly
-            // one PS at Show-time, before children spawn). If it isn't emitting by
-            // now, kick it — and ALWAYS log its state so the next report tells us
-            // which layer failed instead of guessing. Never Pause/Stop/Clear (#96/#108).
-            try
-            {
-                var bodyPs = visualizer.GetComponent<ParticleSystem>() ?? visualizer.GetComponentInChildren<ParticleSystem>(true);
-                if (bodyPs != null)
-                {
-                    bool wasPlaying = bodyPs.isPlaying;
-                    if (!wasPlaying) bodyPs.Play(true);
-                    Plugin.Log.LogInfo($"[CARDPICK-BODY] pickerID={pickerID} ps={bodyPs.gameObject.name} wasPlaying={wasPlaying} count={bodyPs.particleCount} activeInHierarchy={bodyPs.gameObject.activeInHierarchy} worldPos={bodyPs.transform.position}");
-                }
-                else
-                {
-                    Plugin.Log.LogWarning($"[CARDPICK-BODY] pickerID={pickerID} NO ParticleSystem found on visualizer — body cannot render");
-                }
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[CARDPICK-BODY] check failed: {ex.Message}"); }
-
+            string lead = why == "show" ? "" : "repaint after a colour change ";
+            string live = why == "show" ? "" : $" live={liveParticles}";
+            Plugin.Log.LogInfo($"[CARDPICK-TINT] {lead}pickerID={pickerID} team={pickerTeamID} custom={hasCustom} retinted: sprites={sprites} particles={particles} skinFields={skinFields}{live}");
+            _paintedCustom = hasCustom ? desired : (Color?)null;
         }
 
         // RGB distance — works for any hue without needing to convert to HSV.
@@ -7464,6 +7569,9 @@ namespace CompetitiveRounds
         static void Postfix(CardChoiceVisuals __instance, int pickerID)
         {
             LastShownPickerIndex = pickerID;
+            // Ask 3 R1 (H2): this Show replaces the pick body, so the tinter's
+            // binding resets before any return below.
+            int tintBinding = CardPickBodyTinter.BeginShow();
             // Item 19 fix pass 3 (H3): set once this Show reached the carrier
             // ledger as a REMOTE picker's popup; every other Show (the local
             // picker, offline, or any early return or fault below) ends the
@@ -7554,7 +7662,7 @@ namespace CompetitiveRounds
                         if (Plugin.Instance != null && skin != null)
                         {
                             Plugin.Instance.StartCoroutine(
-                                CardPickBodyTinter.RetintAfterChildrenSpawn(skin, picker.TeamID, pickerID, pv.Owner.ActorNumber));
+                                CardPickBodyTinter.RetintAfterChildrenSpawn(skin, picker.TeamID, pickerID, pv.Owner.ActorNumber, tintBinding));
                         }
                     }
                     Plugin.Log.LogInfo($"[CARDPICK-DIAG] pickerID={pickerID} actor={pv.Owner.ActorNumber} pid={picker.PlayerID} team={picker.TeamID} isLocal={picker.IsLocal} currentSkin: {skinDesc}");
@@ -7585,6 +7693,10 @@ namespace CompetitiveRounds
         {
             try { PopupCarriers.Ended(); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[POPUP] Hide postfix error: {ex.Message}"); }
+            // Ask 3 R1 (H2): a hidden popup shows no pick body, so the tinter's
+            // binding ends here and no later colour change paints the hidden one.
+            try { CardPickBodyTinter.OnHidden(); }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[CARDPICK-TINT] Hide reset failed: {ex.Message}"); }
         }
     }
 
