@@ -1309,7 +1309,8 @@ namespace CompetitiveRounds
         private static bool drvBroadcastLifted;
         private static bool DrvLiftBroadcastMusic(string tag)
         {
-            if (!(BroadcastMode.IsBroadcastIdentity && Plugin.BroadcastCustomMusic != null && Plugin.BroadcastCustomMusic.Value)) return false;
+            // The condition is the one MusicEngine.BroadcastPredicate states (the music lane's R6).
+            if (!MusicEngine.BroadcastPredicate()) return false;
             Plugin.BroadcastCustomMusic.Value = false;
             drvBroadcastLifted = true;
             DrvNote(tag + " BroadcastCustomMusic lifted for this scenario (the broadcast seat's custom album owns the music selection); it is put back at the end");

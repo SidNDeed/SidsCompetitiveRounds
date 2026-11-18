@@ -298,6 +298,14 @@ def r6_problems(src: dict) -> list:
             h = _holder(members, m.start())
             if name == "MusicEngine.cs" and h == "BroadcastPredicate":
                 continue
+            # Client fold 2: the settings-row drive (ask item 10) lifts the option for a
+            # scenario and puts it back (a write and its read-back). It takes the
+            # condition from BroadcastPredicate; a line here that restates the
+            # identity is still a second statement of the condition.
+            if name == "NativeUI.SettingsDrive.cs" and h in ("DrvLiftBroadcastMusic", "DrvRestoreBroadcastMusic"):
+                ls = masked.rfind("\n", 0, m.start()) + 1
+                if "IsBroadcastIdentity" not in masked[ls:masked.find("\n", m.start())]:
+                    continue
             if name == "Plugin.cs":
                 ls = masked.rfind("\n", 0, m.start()) + 1
                 line = _norm(masked[ls:masked.find("\n", m.start())])
@@ -577,6 +585,15 @@ def test_mutant_2_a_reader_naming_the_root_directly_is_red():
     src = _plant("MusicAssets.cs", "if (Root() == null) return false;\n            var s = St(t);",
                  "if (_musicRoot == null) return false;\n            var s = St(t);")
     _only(src, "R2", ["_musicRoot is named in TierReady", "TierReady does not return first when Root() is null"])
+
+
+def test_mutant_2b_the_drive_restating_the_condition_is_red():
+    """Control of the client fold's admission of the settings drive: its lift
+    restating the identity instead of asking BroadcastPredicate is red."""
+    src = _plant("NativeUI.SettingsDrive.cs", "if (!MusicEngine.BroadcastPredicate()) return false;",
+                 "if (!(BroadcastMode.IsBroadcastIdentity && Plugin.BroadcastCustomMusic != null"
+                 " && Plugin.BroadcastCustomMusic.Value)) return false;")
+    _only(src, "R6", ["NativeUI.SettingsDrive.cs.DrvLiftBroadcastMusic names BroadcastCustomMusic"] * 2)
 
 
 def test_mutant_3_the_fall_without_the_clear_is_red():
