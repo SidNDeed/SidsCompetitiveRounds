@@ -4127,6 +4127,20 @@ namespace CompetitiveRounds
             ["Has modded items"] = "Tiene objetos con mod",
             ["Modded"] = "Con mod",
             ["Vanilla"] = "Vanilla",
+            // Ask 15: the admin menu's pages, captions, relabels and series verdicts.
+            ["Actions"] = "Acciones",
+            ["Queues"] = "Colas",
+            ["Chat"] = "Chat",
+            ["Server"] = "Servidor",
+            ["Unmute Player..."] = "Quitar silencio a jugador...",
+            ["Admin Roster..."] = "Lista de administradores...",
+            ["Find and Unban..."] = "Buscar y desbanear...",
+            ["Full Log..."] = "Registro completo...",
+            ["Banned Players ({0})"] = "Baneados ({0})",
+            ["Win T1"] = "Gana E1",
+            ["Win T2"] = "Gana E2",
+            ["Void Series"] = "Anular serie",
+            ["Reverse"] = "Revertir",
         };
 
         private static readonly Dictionary<string, string> RU = new Dictionary<string, string>
@@ -8216,6 +8230,20 @@ namespace CompetitiveRounds
             ["Has modded items"] = "Есть модовые предметы",
             ["Modded"] = "Модовый",
             ["Vanilla"] = "Ванильный",
+            // Ask 15: the admin menu's pages, captions, relabels and series verdicts.
+            ["Actions"] = "Действия",
+            ["Queues"] = "Очереди",
+            ["Chat"] = "Чат",
+            ["Server"] = "Сервер",
+            ["Unmute Player..."] = "Снять мут с игрока...",
+            ["Admin Roster..."] = "Список админов...",
+            ["Find and Unban..."] = "Найти и разбанить...",
+            ["Full Log..."] = "Полный лог...",
+            ["Banned Players ({0})"] = "Забаненные ({0})",
+            ["Win T1"] = "Победа К1",
+            ["Win T2"] = "Победа К2",
+            ["Void Series"] = "Аннулировать",
+            ["Reverse"] = "Отменить",
         };
 
         private static readonly Dictionary<string, string> UK = new Dictionary<string, string>
@@ -12232,6 +12260,20 @@ namespace CompetitiveRounds
             ["Has modded items"] = "Є модові предмети",
             ["Modded"] = "Модовий",
             ["Vanilla"] = "Ванільний",
+            // Ask 15: the admin menu's pages, captions, relabels and series verdicts.
+            ["Actions"] = "Дії",
+            ["Queues"] = "Черги",
+            ["Chat"] = "Чат",
+            ["Server"] = "Сервер",
+            ["Unmute Player..."] = "Зняти мют з гравця...",
+            ["Admin Roster..."] = "Список адмінів...",
+            ["Find and Unban..."] = "Знайти й розбанити...",
+            ["Full Log..."] = "Повний лог...",
+            ["Banned Players ({0})"] = "Забанені ({0})",
+            ["Win T1"] = "Перемога К1",
+            ["Win T2"] = "Перемога К2",
+            ["Void Series"] = "Анулювати",
+            ["Reverse"] = "Відкотити",
         };
 
         private static readonly Dictionary<string, string> SV = new Dictionary<string, string>
@@ -16248,6 +16290,20 @@ namespace CompetitiveRounds
             ["Has modded items"] = "Har moddade föremål",
             ["Modded"] = "Moddad",
             ["Vanilla"] = "Vanilla",
+            // Ask 15: the admin menu's pages, captions, relabels and series verdicts.
+            ["Actions"] = "Åtgärder",
+            ["Queues"] = "Köer",
+            ["Chat"] = "Chatt",
+            ["Server"] = "Server",
+            ["Unmute Player..."] = "Avtysta spelare...",
+            ["Admin Roster..."] = "Adminlista...",
+            ["Find and Unban..."] = "Sök och avbanna...",
+            ["Full Log..."] = "Fullständig logg...",
+            ["Banned Players ({0})"] = "Bannade spelare ({0})",
+            ["Win T1"] = "Vinst L1",
+            ["Win T2"] = "Vinst L2",
+            ["Void Series"] = "Annullera serie",
+            ["Reverse"] = "Ångra",
         };
     }
 }
