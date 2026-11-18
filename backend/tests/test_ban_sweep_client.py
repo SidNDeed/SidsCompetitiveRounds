@@ -758,8 +758,8 @@ SWEEP_NOTICES = (
     "A player in this room is banned from the mod - leaving.",
 )
 LENGTH_LINES = (
-    'I18n.Tr("This server does not record ban lengths yet - only Permanent is offered.")',
-    'I18n.Tr("Ban lengths could not be checked - only Permanent is offered.")',
+    'I18n.TrF("This server does not record ban lengths yet - only the longest length, {0} days, is offered.", BanMaxDays)',
+    'I18n.TrF("Ban lengths could not be checked - only the longest length, {0} days, is offered.", BanMaxDays)',
     'I18n.TrF("Ban length recorded by the server: {0}", length)',
     'I18n.TrF("Ban recorded by the server: {0}", length)',
 )

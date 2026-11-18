@@ -8559,12 +8559,12 @@ namespace CompetitiveRounds
             return list;
         }
 
-        /// <summary>POST /api/v1/admin/ban. The ban lane (B4, B7): a timed ban
-        /// sends duration_minutes; a new permanent ban sends nothing (absent
-        /// is permanent). `lengthChange` is the Banned Users tab's Length
-        /// button: the request always carries the field (minutes, or null for
-        /// permanent), which on an active ban changes its end and nothing
-        /// else. The signed string does not change.</summary>
+        /// <summary>POST /api/v1/admin/ban. The ban lane (B4, B7), one-year rule:
+        /// BanRules.DurationFragment says what is sent (a new ban's minutes, or
+        /// nothing for the server's one year). `lengthChange` is the Banned
+        /// Users tab's Length button: the field always goes (minutes, or null
+        /// for the ban's start plus the maximum), which on an active ban
+        /// changes its end and nothing else. The signed string does not change.</summary>
         public static void AdminBan(string adminSteamId, string targetSteamId, string reason, Action<bool, string> callback = null,
                                     int durationMinutes = 0, bool lengthChange = false)
         {

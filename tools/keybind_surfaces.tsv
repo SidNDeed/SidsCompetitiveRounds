@@ -496,6 +496,7 @@ e831ea71c5159050	N	rule:N1	<size=80%><color=#7CFF7C>(you)</color></size>
 7a7005c30bcb5cd0	N	rule:N1	A NON-MODDED PLAYER SEES
 c790d4c7e5ac933c	N	rule:N1	A SERIES IS FIRST TO 2
 ba1d0e86c4762d03	N	rule:N1	A Shiny trinket for those who feel lucky
+17d81edb2b4dbbaf	N	rule:N1	A ban lasts at most {0} days. Type a whole number of days from 1 to {0}.
 d3f4a33a4b78aef3	N	rule:N1	A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you.
 fd888eb0fa8590e4	N	rule:N1	A banned player is in this room. You will leave when this game is over.
 28329a6c2291ab34	N	rev:562041c9a3736663 a mouse-cursor cosmetic; names the pointer, not a binding	A bold red mouse cursor.
@@ -718,14 +719,13 @@ bfa1bfbf6c1cd85f	N	rule:N1	Ban
 b5f65d80008ad5bc	N	rule:N1	Ban Steam ID...
 d8bb8f01ecddcbb6	N	rule:N1	Ban a player
 9f319b6beb08df2f	N	rule:N1	Ban length recorded by the server: {0}
-967a8dab7cb87e1c	N	rule:N1	Ban lengths could not be checked - only Permanent is offered.
+992419fa99e0e99a	N	rule:N1	Ban lengths could not be checked - only the longest length, {0} days, is offered.
 0240faea1113bb07	N	rule:N1	Ban recorded by the server: {0}
 eb7f64cd8b72a17b	N	rule:N1	Ban {0}
 c8cd83f62e9d6c90	N	rule:N1	Banned
 82dc4c9ba2d0d389	N	rule:N1	Banned Players
 0a7c863a8a6acb17	N	rule:N1	Banned Players ({0})
 3333d3ba83f57f13	N	rule:N1	Banned from the mod's online features
-0e45b4394413c96e	N	rule:N1	Banned from the mod's online features - permanent
 874c89e485b935e6	N	rule:N1	Banned from the mod's online features - {0} left
 2b1074ee9054cc37	N	rule:N1	Banned players - type to search
 3f16022a617b9c28	N	rule:N1	Be right back
@@ -2108,7 +2108,7 @@ db2c45d557936743	N	rule:N1	Not started
 182fb22139d51c8a	N	rule:N1	Now Playing: {0} - {1}
 22ad4e1e5ad8f9cc	N	rule:N1	Now spectating.
 8114ab3a57601ffc	N	rule:N1	Nuclear glasses
-e096da0b07306cee	N	rule:N1	Number of days (1-3650)
+0d3a5b096d177ff2	N	rule:N1	Number of days (1-{0})
 7a967cbeea59c2f0	K	rule:K	Numlock
 ad50489054ddaae0	N	rule:N1	OFF
 311b3d10cac9612a	N	rule:N1	ONE CONDITIONAL HIT
@@ -2269,7 +2269,6 @@ cbdb204cfdf33767	N	rule:N1	Per-letter violet → hot pink gradient.
 32efb45b331be9c8	N	rule:N1	Perfect balance. One light, one dark.
 63c904559993935c	N	rule:N1	Performance
 baae5e74ea779b7a	N	rule:N1	Performance master switch — flips ALL the patches below at once.
-af0fa7cd4eb8ae17	N	rule:N1	Permanent
 c65996e876d952c7	N	rule:N1	Pestilence
 023f16c08cac4b78	N	rule:N1	Phantom
 3e978fbf8aad93b7	N	rule:N1	Phoenix
@@ -3163,7 +3162,6 @@ b21bd14ee4c5c4af	N	rule:N1	Third-Place Match
 04d45c0b9eb0bed3	N	rule:N1	This account was deleted - there is no pack to recover
 7b7e7647c4513701	O	rule:O	This album requires a newer mod version
 9a8fa1b99f5627a9	N	rule:N1	This artist has restricted you from buying their items
-e6efa679cdeadb80	N	rule:N1	This ban is permanent.
 eed2a5ec4901e253	N	rule:N1	This cosmetic has not shipped in the mod yet and cannot be gifted
 4ff7d5fcbf5b0a58	N	rule:N1	This cosmetic has not shipped in the mod yet; stock stays closed until it does
 ab0cb0ac1b37ac2e	N	rule:N1	This cosmetic has not shipped yet; adjust its existing submission instead
@@ -3180,7 +3178,7 @@ e1b42ad8989065e6	N	rule:N1	This lobby uses settings your mod version can't play 
 27694ce8fa62968a	N	rule:N1	This release only ships a zip — opening the releases page to update manually
 50227628c89ba9e0	N	rule:N1	This report is not available
 9f97bda8874100ce	N	rule:N1	This rung has no shop row on the server, so it cannot be worn.
-aef354d94c6d213d	N	rule:N1	This server does not record ban lengths yet - only Permanent is offered.
+560117b7ec177b25	N	rule:N1	This server does not record ban lengths yet - only the longest length, {0} days, is offered.
 526a09199b53f93b	N	rule:N1	Thorn Crown
 87ddac4d6d5fa465	N	rule:N1	Those cards cannot be sent in a trade - choose them again
 cb7c351d80fb7f2e	N	rule:N1	Three orbiting spheres of raw energy. ANIMATED.
@@ -3286,7 +3284,6 @@ fc31465be9e079df	N	rule:N1	Two glowing green feelers. Take me to your leader.
 9c58c47f379b8af7	N	rev:95f9ac391228671d rules prose: its input words are actions (press block, hold jump), the mod's own buttons and tabs, possession (hold a rung) or articles, numerals and variables; it names no rebindable key	Two teams of two play a best-of-3 series.\n\n<color=#FFD94D><b>HOW TO PLAY</b></color>\n\n- Random q
 1379a85c7654f115	N	rule:N1	Tycoon
 de6c0edd74bd1146	N	rev:e8b7d027057c8ff3 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace); names no key	Type !link CODE in Discord
-9eab7314f93eb425	N	rule:N1	Type a whole number of days from 1 to 3650.
 6f038cc9011f8772	N	rev:bd3f434205634b9d a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace); names no key	Typing channel
 be2aacc29e7b8ad4	P	rule:P	Typing: {0}  ({1} to change)
 7a9e4183785b6990	N	rule:N1	UNC
@@ -4157,6 +4154,7 @@ f1fbdca78de26085	N	rule:N1	earn gold by playing
 f237708222f0d873	N	rule:N1	eliminated TP R{0}
 5c423ae5079ae44d	N	rule:N1	eliminated WB R{0}
 b896146b87f9453d	N	rule:N1	enabled?
+2b1d2c7a73cf4c00	N	rule:N1	end not reported
 31fe23de06e7a9e0	N	rule:N1	epic
 95a3328110c7692a	N	rule:N1	events and streamed state
 a360cd1a4517c555	N	rule:N1	every 5 levels: 100g, then 500g past level 50

@@ -442,6 +442,7 @@
   "A NON-MODDED PLAYER SEES",
   "A SERIES IS FIRST TO 2",
   "A Shiny trinket for those who feel lucky",
+  "A ban lasts at most {0} days. Type a whole number of days from 1 to {0}.",
   "A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you.",
   "A banned player is in this room. You will leave when this game is over.",
   "A bold red mouse cursor.",
@@ -659,14 +660,13 @@
   "Ban Steam ID...",
   "Ban a player",
   "Ban length recorded by the server: {0}",
-  "Ban lengths could not be checked - only Permanent is offered.",
+  "Ban lengths could not be checked - only the longest length, {0} days, is offered.",
   "Ban recorded by the server: {0}",
   "Ban {0}",
   "Banned",
   "Banned Players",
   "Banned Players ({0})",
   "Banned from the mod's online features",
-  "Banned from the mod's online features - permanent",
   "Banned from the mod's online features - {0} left",
   "Banned players - type to search",
   "Be right back",
@@ -1997,7 +1997,7 @@
   "Now Playing: {0} - {1}",
   "Now spectating.",
   "Nuclear glasses",
-  "Number of days (1-3650)",
+  "Number of days (1-{0})",
   "Numlock",
   "OFF",
   "ONE CONDITIONAL HIT",
@@ -2153,7 +2153,6 @@
   "Perfect balance. One light, one dark.",
   "Performance",
   "Performance master switch — flips ALL the patches below at once.",
-  "Permanent",
   "Pestilence",
   "Phantom",
   "Phoenix",
@@ -3009,7 +3008,6 @@
   "This account isn't registered as an artist.",
   "This account was deleted - there is no pack to recover",
   "This artist has restricted you from buying their items",
-  "This ban is permanent.",
   "This cosmetic has not shipped in the mod yet and cannot be gifted",
   "This cosmetic has not shipped in the mod yet; stock stays closed until it does",
   "This cosmetic has not shipped yet; adjust its existing submission instead",
@@ -3026,7 +3024,7 @@
   "This release only ships a zip — opening the releases page to update manually",
   "This report is not available",
   "This rung has no shop row on the server, so it cannot be worn.",
-  "This server does not record ban lengths yet - only Permanent is offered.",
+  "This server does not record ban lengths yet - only the longest length, {0} days, is offered.",
   "Thorn Crown",
   "Those cards cannot be sent in a trade - choose them again",
   "Three orbiting spheres of raw energy. ANIMATED.",
@@ -3129,7 +3127,6 @@
   "Two teams of two play a best-of-3 series.\n\n<color=#FFD94D><b>HOW TO PLAY</b></color>\n\n- Random queue uses an Elo band that widens as you wait.\n  The server auto-balances the teams.\n- Custom lobbies have no Elo band.\n  Joining the lobby is consent to play.\n- All 4 players have 120 seconds to ready up.\n  If time expires, auto-queue players go back to\n  searching; a custom lobby is simply released.\n- Designed but not live yet: after an auto-queue game\n  with a point margin of 3 or more, the weakest winner\n  will trade places with the strongest loser. Until\n  that ships, teams stay locked all series.\n\n<color=#FFD94D><b>SCORING</b></color>\n\n- The first team to win 2 games wins the series.\n- 2v2 uses its own Glicko rating.\n  It does not change your 1v1 rating.\n- Rating updates after the completed series.\n- W-L and WR count completed series, not individual games.\n\n<color=#FFD94D><b>REWARDS</b></color>\n\n- Each game gives 600 base XP.\n  A game win gets x1.5, for 900 base XP.\n- A series win gives 50 base Gold.\n  A series loss gives 25 base Gold.\n- The opposing team's rating tier can multiply base rewards.\n- Game XP converts to Gold at 100 XP = 1 Gold.\n\n<color=#FFD94D><b>LEADERBOARD COLUMNS</b></color>\n\n<color=#7FD4FF>Rank</color> - Position in the currently selected sort.\n<color=#7FD4FF>Player</color> - The player's display name.\n<color=#7FD4FF>Rating</color> - The player's separate 2v2 Glicko rating.\n<color=#7FD4FF>W-L</color> - Completed series won and lost.\n<color=#7FD4FF>WR</color> - Series wins divided by completed series.\n<color=#7FD4FF>Avg Mate Elo</color> - Average rating of past teammates.\n  A teammate uses 2v2 rating after 5 completed series.\n  Before that, their 1v1 rating is used, or 1500 if absent.\n<color=#7FD4FF>Gold</color> - Lifetime Gold earned from 2v2 only.\n<color=#7FD4FF>XP</color> - Lifetime XP earned from 2v2 only.\n  Gold and XP do not affect your rating-based rank.\n\n<color=#FFD94D><b>GOTCHAS</b></color>\n\n- Leaving mid-game is recorded.",
   "Tycoon",
   "Type !link CODE in Discord",
-  "Type a whole number of days from 1 to 3650.",
   "Typing channel",
   "Typing: {0}  ({1} to change)",
   "UNC",
@@ -3511,6 +3508,7 @@
   "eliminated TP R{0}",
   "eliminated WB R{0}",
   "enabled?",
+  "end not reported",
   "epic",
   "events and streamed state",
   "every 5 levels: 100g, then 500g past level 50",
@@ -6084,6 +6082,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "A ban lasts at most {0} days. Type a whole number of days from 1 to {0}.": {
+   "surface": "BanRules",
+   "location": "CustomDaysRefusal",
+   "kind": "TrF"
+  },
   "A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you.": {
    "surface": "GameStateWatcher",
    "location": "TickBanSweep",
@@ -7169,10 +7172,10 @@
    "location": "RecordedLengthLine",
    "kind": "TrF"
   },
-  "Ban lengths could not be checked - only Permanent is offered.": {
+  "Ban lengths could not be checked - only the longest length, {0} days, is offered.": {
    "surface": "BanRules",
    "location": "LengthOfferFor",
-   "kind": "Tr"
+   "kind": "TrF"
   },
   "Ban recorded by the server: {0}": {
    "surface": "BanRules",
@@ -7202,11 +7205,6 @@
   "Banned from the mod's online features": {
    "surface": "BanUI",
    "location": "BandTitle, DrawPage",
-   "kind": "Tr"
-  },
-  "Banned from the mod's online features - permanent": {
-   "surface": "BanUI",
-   "location": "BandTitle",
    "kind": "Tr"
   },
   "Banned from the mod's online features - {0} left": {
@@ -13859,10 +13857,10 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
-  "Number of days (1-3650)": {
-   "surface": "NativeUI",
-   "location": "PickBanLength",
-   "kind": "Tr"
+  "Number of days (1-{0})": {
+   "surface": "BanRules",
+   "location": "CustomDaysPrompt",
+   "kind": "TrF"
   },
   "Numlock": {
    "surface": "NativeUI.Keybinds",
@@ -14637,11 +14635,6 @@
   "Performance master switch — flips ALL the patches below at once.": {
    "surface": "NativeUI",
    "location": "BuildSettingsTab",
-   "kind": "Tr"
-  },
-  "Permanent": {
-   "surface": "BanRules",
-   "location": "TimeLeftText",
    "kind": "Tr"
   },
   "Pestilence": {
@@ -18919,11 +18912,6 @@
    "location": "TrRefusalDetail",
    "kind": "Tr"
   },
-  "This ban is permanent.": {
-   "surface": "BanUI",
-   "location": "DrawPage",
-   "kind": "Tr"
-  },
   "This cosmetic has not shipped in the mod yet and cannot be gifted": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -19004,10 +18992,10 @@
    "location": "OnWearClicked",
    "kind": "Tr"
   },
-  "This server does not record ban lengths yet - only Permanent is offered.": {
+  "This server does not record ban lengths yet - only the longest length, {0} days, is offered.": {
    "surface": "BanRules",
    "location": "LengthOfferFor",
-   "kind": "Tr"
+   "kind": "TrF"
   },
   "Thorn Crown": {
    "surface": "shop catalog",
@@ -19518,11 +19506,6 @@
    "surface": "NativeUI",
    "location": "BuildHomeTab",
    "kind": "CreateText"
-  },
-  "Type a whole number of days from 1 to 3650.": {
-   "surface": "NativeUI",
-   "location": "PickBanLength",
-   "kind": "ShowNotification"
   },
   "Typing channel": {
    "surface": "NativeUI",
@@ -21427,6 +21410,11 @@
   "enabled?": {
    "surface": "InfoViz",
    "location": "BuildWhenCounts",
+   "kind": "Tr"
+  },
+  "end not reported": {
+   "surface": "BanRules",
+   "location": "TimeLeftText",
    "kind": "Tr"
   },
   "epic": {

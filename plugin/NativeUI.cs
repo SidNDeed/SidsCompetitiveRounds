@@ -24484,10 +24484,10 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// <summary>The ban lane (B4, B7; BAN-R16): the length step, shared
         /// by a new ban and the Length button. The target's /mod/check is
         /// asked first, through the shared request (ApiClient.ModCheckAsk),
-        /// and the step offers BanRules.LengthOfferFor's choices: the timed
-        /// lengths only when that answer carries ban_seconds_left, otherwise
-        /// Permanent alone and one line that says why. `onPicked` gets
-        /// minutes, 0 for permanent; a cancel at any step never calls it.</summary>
+        /// and the step offers BanRules.LengthOfferFor's choices: every length
+        /// up to one year when that answer carries ban_seconds_left, otherwise
+        /// the longest alone and one line that says why. `onPicked` gets
+        /// minutes, 1 to BanRules.DurationMinutesMax; a cancel never calls it.</summary>
         private static void PickBanLength(string who, string targetSteamId, Action<int> onPicked)
         {
             ApiClient.ModCheckAsk(targetSteamId, answer =>
@@ -24502,12 +24502,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         if (string.IsNullOrEmpty(id)) return;   // cancelled
                         if (id == BanRules.CustomLengthId)
                         {
-                            CompetitiveUI.OpenArtistInput(I18n.TrF("How long for {0}?", who), I18n.Tr("Number of days (1-3650)"), "", raw =>
+                            CompetitiveUI.OpenArtistInput(I18n.TrF("How long for {0}?", who), BanRules.CustomDaysPrompt(), "", raw =>
                             {
                                 int m;
                                 if (!BanRules.CustomDaysToMinutes(raw, out m))
                                 {
-                                    CompetitiveUI.ShowNotification("Type a whole number of days from 1 to 3650.", new Color(1f, 0.6f, 0.4f), 5f);
+                                    CompetitiveUI.ShowNotification(BanRules.CustomDaysRefusal(), new Color(1f, 0.6f, 0.4f), 5f);
                                     return;
                                 }
                                 onPicked(m);
@@ -24522,8 +24522,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             });
         }
 
-        /// <summary>The Length button: a new end time for an active ban,
-        /// counted from now, with a confirm. The reason does not change.</summary>
+        /// <summary>The Length button: a new end for an active ban, with a
+        /// confirm (BanRules.LengthChangeText). The reason does not change.</summary>
         private static void StartBanLengthChange(ApiClient.BannedUserEntry e)
         {
             var sid = MatchTracker.LocalSteamId;
@@ -24537,7 +24537,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 CompetitiveUI.OpenConfirm(
                     $"Change the length of this ban?\n\n{who}\n{target}\n\n"
                     + (now.Length > 0 ? $"Now: {now}\n" : "")
-                    + $"New length: {BanRules.LengthText(minutes)}, counted from now.\n\nThe reason stays as it is.",
+                    + BanRules.LengthChangeText(minutes) + "\n\nThe reason stays as it is.",
                     () => ApiClient.AdminBan(sid, target, reason, (ok, resp) =>
                     {
                         Plugin.Log.LogInfo($"[ADMIN] ban length {(ok ? "OK" : "FAIL")}");
@@ -24551,14 +24551,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             });
         }
 
-        /// <summary>A banned row's time left, in English like the rest of
-        /// the Admin bodies: "3d 4h 0m left", "Permanent", or "" when the
-        /// server sends no end time.</summary>
+        /// <summary>A banned row's time left, in English like the Admin bodies:
+        /// "3d 4h 0m left"; "end not reported" for the key with no value (every
+        /// ban ends: never "permanent"); "" when the server sends no end key.</summary>
         private static string BannedRowTimeLeft(ApiClient.BannedUserEntry e)
         {
             if (e == null || !e.seconds_left_known) return "";
             long? left = BanRules.SecondsLeftNow(e.seconds_left, e.fetched_at, Time.realtimeSinceStartup);
-            return left.HasValue ? BanRules.TimeLeftText(left, translate: false) + " left" : "Permanent";
+            return left.HasValue ? BanRules.TimeLeftText(left, translate: false) + " left" : BanRules.TimeLeftText(null, translate: false);
         }
 
         /* Same treatment for the reverse-by-UUID path, which was unconfirmed for

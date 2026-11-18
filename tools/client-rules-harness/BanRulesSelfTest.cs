@@ -46,6 +46,7 @@ namespace CompetitiveRounds
             Ruled(r);
             Notice(r);
             Lengths(r);
+            LengthCap(r);
             Appeal(r);
             return r;
         }
@@ -61,10 +62,10 @@ namespace CompetitiveRounds
             Eq(r, "format: 1 day less a second reads 23h 59m", TimeLeftText(86399), "23h 59m");
             Eq(r, "format: 1 day reads 1d 0h 0m", TimeLeftText(86400), "1d 0h 0m");
             Eq(r, "format: 1d 1h 1m 1s reads 1d 1h 1m", TimeLeftText(90061), "1d 1h 1m");
-            Eq(r, "format: no end time reads Permanent", TimeLeftText(null), "Permanent");
+            Eq(r, "format: no end time reads end not reported (every ban ends)", TimeLeftText(null), "end not reported");
             Eq(r, "format: below zero reads 0m", TimeLeftText(-5), "0m");
             Eq(r, "format: the English form for the admin rows", TimeLeftText(90061, false), "1d 1h 1m");
-            Eq(r, "format: the English Permanent", TimeLeftText(null, false), "Permanent");
+            Eq(r, "format: the English for no end time", TimeLeftText(null, false), "end not reported");
         }
 
         // ── the countdown: never the PC's clock ─────────────────────────────
@@ -332,7 +333,7 @@ namespace CompetitiveRounds
             Eq(r, "end (B4): a timed answer then one without the key reads not known, never Permanent",
                ShowEnd(k.Answered, k.End) + " " + Show(k.SecondsLeftAt(70)), "Unknown null");
             k.BanMeAnswer(true, "{\"banned\":true,\"ban_seconds_left\":null}", 80);
-            Eq(r, "end: the key null is Permanent", ShowEnd(k.Answered, k.End).ToString(), "Permanent");
+            Eq(r, "end: the key null reads not known (every ban ends)", ShowEnd(k.Answered, k.End).ToString(), "Unknown");
             k.BanMeAnswer(true, "{\"banned\":true,\"ban_seconds_left\":500}", 90);
             Eq(r, "end: the key back with a value is timed again", ShowEnd(k.Answered, k.End) + " " + Show(k.SecondsLeftAt(90)), "Timed 500");
             var f = InFallback();
@@ -1102,48 +1103,115 @@ namespace CompetitiveRounds
         {
             var sb = new StringBuilder();
             for (int i = 0; i < LengthIds.Length; i++) sb.Append(LengthIdMinutes(LengthIds[i])).Append(i + 1 < LengthIds.Length ? "," : "");
-            Eq(r, "length: the seven choices in minutes (custom asks)", sb.ToString(), "1440,4320,10080,20160,43200,0,-1");
+            Eq(r, "length: the seven choices in minutes (custom asks)", sb.ToString(), "1440,4320,10080,20160,43200,525600,-1");
             Eq(r, "length: the labels match the ids one to one", (LengthLabels.Length == LengthIds.Length).ToString(), "True");
             int m;
             Eq(r, "custom: 7 days", CustomDaysToMinutes("7", out m) + " " + m, "True 10080");
-            Eq(r, "custom: 3650 days is the server's ten years", CustomDaysToMinutes(" 3650 ", out m) + " " + m, "True 5256000");
+            Eq(r, "custom: 365 days is the server's one year", CustomDaysToMinutes(" 365 ", out m) + " " + m, "True 525600");
             Eq(r, "custom: 0 is refused", CustomDaysToMinutes("0", out m).ToString(), "False");
             Eq(r, "custom: 3651 is refused", CustomDaysToMinutes("3651", out m).ToString(), "False");
             Eq(r, "custom: 1.5 is refused", CustomDaysToMinutes("1.5", out m).ToString(), "False");
             Eq(r, "custom: -1 is refused", CustomDaysToMinutes("-1", out m).ToString(), "False");
             Eq(r, "custom: empty is refused", CustomDaysToMinutes("", out m).ToString(), "False");
             Eq(r, "fragment: a new timed ban sends its minutes", DurationFragment(1440, false), ",\"duration_minutes\":1440");
-            Eq(r, "fragment: a new permanent ban sends nothing", DurationFragment(0, false), "");
-            Eq(r, "fragment: a length change to permanent sends null", DurationFragment(0, true), ",\"duration_minutes\":null");
+            Eq(r, "fragment: a new ban without a length sends nothing (the server's one year)", DurationFragment(0, false), "");
+            Eq(r, "fragment: a length change without a length sends null (the ban's start plus a year)", DurationFragment(0, true), ",\"duration_minutes\":null");
             Eq(r, "fragment: a length change sends its minutes", DurationFragment(10080, true), ",\"duration_minutes\":10080");
             Eq(r, "lengthtext: the confirm names the choice", LengthText(10080) + "|" + LengthText(0) + "|" + LengthText(100 * 1440) + "|" + LengthText(1440),
-               "1 week|Permanent|100 days|1 day");
+               "1 week|1 year (365 days)|100 days|1 day");
 
             // C1 (BAN-R16): timed lengths only for a server that records them.
             var full = LengthOfferFor(ModCheckAnswer.Of(OtherId, true, "{\"registered\":true,\"banned\":false,\"ban_seconds_left\":null}", 0, 1));
             Eq(r, "offer (C1): an answer with ban_seconds_left offers every length", string.Join(",", full.Ids) + " note=" + (full.Note ?? "null"),
                string.Join(",", LengthIds) + " note=null");
             var perm = LengthOfferFor(ModCheckAnswer.Of(OtherId, true, "{\"registered\":true,\"ranked\":true,\"display_name\":\"x\",\"banned\":false}", 0, 1));
-            Eq(r, "offer (C1): an answer without the key offers Permanent only, and says why",
+            Eq(r, "offer (C1): an answer without the key offers the longest length only, and says why",
                string.Join(",", perm.Labels) + "|" + string.Join(",", perm.Ids) + "|" + perm.Note,
-               "Permanent|0|This server does not record ban lengths yet - only Permanent is offered.");
+               "1 year (365 days)|525600|This server does not record ban lengths yet - only the longest length, 365 days, is offered.");
             var none = LengthOfferFor(ModCheckAnswer.Of(OtherId, false, "HTTP 503: {}", 0, 1));
-            Eq(r, "offer (C1): no answer offers Permanent only, and says why",
-               string.Join(",", none.Ids) + "|" + none.Note, "0|Ban lengths could not be checked - only Permanent is offered.");
-            Eq(r, "offer (C1): an unreadable answer or none at all offers Permanent only",
-               string.Join(",", LengthOfferFor(ModCheckAnswer.Of(OtherId, true, "<html>", 0, 1)).Ids) + " " + string.Join(",", LengthOfferFor(null).Ids), "0 0");
+            Eq(r, "offer (C1): no answer offers the longest length only, and says why",
+               string.Join(",", none.Ids) + "|" + none.Note, "525600|Ban lengths could not be checked - only the longest length, 365 days, is offered.");
+            Eq(r, "offer (C1): an unreadable answer or none at all offers the longest length only",
+               string.Join(",", LengthOfferFor(ModCheckAnswer.Of(OtherId, true, "<html>", 0, 1)).Ids) + " " + string.Join(",", LengthOfferFor(null).Ids), "525600 525600");
 
             // C2 (BAN-R16): what the server recorded, from its answer.
-            Eq(r, "recorded (C2): the live server's answer (no end time) reads Permanent",
-               RecordedLengthLine("{\"status\":\"banned\",\"steam_id\":\"" + OtherId + "\",\"reason\":\"r\"}", false), "Ban recorded by the server: Permanent");
+            Eq(r, "recorded (C2): an answer without an end time reads end not reported",
+               RecordedLengthLine("{\"status\":\"banned\",\"steam_id\":\"" + OtherId + "\",\"reason\":\"r\"}", false), "Ban recorded by the server: end not reported");
             Eq(r, "recorded (C2): seconds_left is the length recorded",
                RecordedLengthLine("{\"status\":\"banned\",\"expires_at\":\"2026-11-16T00:00:00Z\",\"seconds_left\":86400}", false), "Ban recorded by the server: 1d 0h 0m");
             Eq(r, "recorded (C2): an end time without the seconds is shown as the server wrote it",
                RecordedLengthLine("{\"status\":\"updated\",\"expires_at\":\"2026-11-16T00:00:00Z\"}", true), "Ban length recorded by the server: 2026-11-16T00:00:00Z");
-            Eq(r, "recorded (C2): a length change the server made permanent",
-               RecordedLengthLine("{\"status\":\"updated\",\"expires_at\":null,\"seconds_left\":null}", true), "Ban length recorded by the server: Permanent");
+            Eq(r, "recorded (C2): a length change answered with a null end reads end not reported",
+               RecordedLengthLine("{\"status\":\"updated\",\"expires_at\":null,\"seconds_left\":null}", true), "Ban length recorded by the server: end not reported");
             Eq(r, "recorded (C2): an answer that is not one object reads as no end time",
-               RecordedLengthLine("ok", false) + "|" + RecordedLengthLine(null, true), "Ban recorded by the server: Permanent|Ban length recorded by the server: Permanent");
+               RecordedLengthLine("ok", false) + "|" + RecordedLengthLine(null, true), "Ban recorded by the server: end not reported|Ban length recorded by the server: end not reported");
+        }
+
+        // ── the one-year rule (Sid, 16 Nov 2026): every ban ends ───────────
+        // The literals here are the rule's own numbers (365 days, 525600
+        // minutes), not BanRules' constant, so a constant moved away from the
+        // rule is red rather than followed.
+        private const int RuleMaxDays = 365;
+        private const int RuleMaxMinutes = RuleMaxDays * 1440;
+
+        /// <summary>The census of a length list: every id but "custom" is a
+        /// whole number of minutes from 1 to the rule's maximum. Returns the
+        /// ids that are not, comma-joined; empty when the list holds.</summary>
+        private static string CapCensus(string[] ids)
+        {
+            var bad = new List<string>();
+            foreach (var id in ids ?? new string[0])
+            {
+                if (id == CustomLengthId) continue;
+                int m;
+                if (!int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out m)
+                    || m < 1 || m > RuleMaxMinutes)
+                    bad.Add(id ?? "(null)");
+            }
+            return string.Join(",", bad);
+        }
+
+        private static void LengthCap(SelfTestResult r)
+        {
+            Eq(r, "cap: the length list holds no entry over 365 days and none without a length",
+               "[" + CapCensus(LengthIds) + "]", "[]");
+            var planted = new List<string>(LengthIds) { "0" };
+            Eq(r, "cap (control): a planted permanent entry fails the census", "[" + CapCensus(planted.ToArray()) + "]", "[0]");
+            var over = new List<string>(LengthIds) { (RuleMaxMinutes + 1440).ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            Eq(r, "cap (control): a planted 366-day entry fails the census", "[" + CapCensus(over.ToArray()) + "]", "[527040]");
+            Eq(r, "cap: the longest choice is 1 year", LengthLabels[LengthLabels.Length - 2] + "=" + LengthIds[LengthIds.Length - 2],
+               "1 year (365 days)=525600");
+            int m0, m1, m365, m366;
+            bool b0 = CustomDaysToMinutes("0", out m0), b1 = CustomDaysToMinutes("1", out m1);
+            bool b365 = CustomDaysToMinutes("365", out m365), b366 = CustomDaysToMinutes("366", out m366);
+            Eq(r, "cap: custom days at 0, 1, 365 and 366",
+               b0 + "|" + b1 + " " + m1 + "|" + b365 + " " + m365 + "|" + b366, "False|True 1440|True 525600|False");
+            Eq(r, "cap: no length or the longest sends what the server reads as one year (new: minutes or absent; change: null = start plus a year)",
+               DurationFragment(0, false) + "|" + DurationFragment(525600, false) + "|" + DurationFragment(0, true) + "|" + DurationFragment(525600, true),
+               "|,\"duration_minutes\":525600|,\"duration_minutes\":null|,\"duration_minutes\":null");
+            var change = typeof(BanRules).GetMethod("LengthChangeText",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            string said2 = change == null ? "(no line)"
+                : (string)change.Invoke(null, new object[] { 525600 }) + "|" + (string)change.Invoke(null, new object[] { 10080 });
+            Eq(r, "cap: the Length confirm states the longest as the ban's start plus a year", said2,
+               "New end: 365 days after the ban's start (the longest a ban lasts).|New length: 1 week, counted from now.");
+            Eq(r, "cap: a length over the maximum is never sent",
+               DurationFragment(RuleMaxMinutes + 1, false), ",\"duration_minutes\":525600");
+            var refusal = typeof(BanRules).GetMethod("CustomDaysRefusal",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            string said = refusal == null ? "(no refusal)" : (string)refusal.Invoke(null, null);
+            Eq(r, "cap: the custom refusal names the maximum", said,
+               "A ban lasts at most 365 days. Type a whole number of days from 1 to 365.");
+            Eq(r, "cap: no length reads as the year the server applies", LengthText(0), "1 year (365 days)");
+            var maxDays = typeof(BanRules).GetField("BanMaxDays",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            string tied = maxDays == null ? "(no constant)"
+                : (int)maxDays.GetValue(null) + "|" + ((int)maxDays.GetValue(null) * 1440).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                  + "|" + CustomDaysMax + "|" + DurationMinutesMax;
+            Eq(r, "cap: one constant holds the maximum, and the bounds and the longest choice read it", tied
+               + "|" + (LengthIds[LengthIds.Length - 2] == ((int)(maxDays == null ? 0 : maxDays.GetValue(null)) * 1440).ToString(System.Globalization.CultureInfo.InvariantCulture))
+               + "|" + LengthLabels[LengthLabels.Length - 2].Contains("(" + (maxDays == null ? "?" : maxDays.GetValue(null).ToString()) + " days)"),
+               "365|525600|365|525600|True|True");
         }
 
         // ── the appeal thread and its refusals ──────────────────────────────

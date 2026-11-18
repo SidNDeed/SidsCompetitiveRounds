@@ -118,8 +118,6 @@ namespace CompetitiveRounds
         {
             switch (BanRules.ShowEnd(BanState.Answered, BanState.End))
             {
-                case BanRules.EndShown.Permanent:
-                    return I18n.Tr("Banned from the mod's online features - permanent");
                 case BanRules.EndShown.Timed:
                     return I18n.TrF("Banned from the mod's online features - {0} left", BanRules.TimeLeftText(BanState.SecondsLeftNow()));
                 default:
@@ -360,7 +358,6 @@ namespace CompetitiveRounds
             {
                 case BanRules.EndShown.Asking: timeLine = I18n.Tr("Asking the server how long the ban lasts..."); break;
                 case BanRules.EndShown.Unknown: timeLine = I18n.Tr("The server did not say when the ban ends."); break;
-                case BanRules.EndShown.Permanent: timeLine = I18n.Tr("This ban is permanent."); break;
                 default: timeLine = I18n.TrF("Time left: {0}", BanRules.TimeLeftText(BanState.SecondsLeftNow())); break;
             }
             GUI.Label(new Rect(x, cy, w, 22), timeLine, _pBold);

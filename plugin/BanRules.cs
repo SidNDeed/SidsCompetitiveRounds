@@ -44,10 +44,16 @@ namespace CompetitiveRounds
         internal const double SweepCacheSeconds = 300.0;
         internal const int AppealSubjectMax = 120;
         internal const int AppealBodyMax = 2000;
+        /// <summary>The longest ban, in days (the one-year rule of 16 Nov
+        /// 2026; the server's models.BAN_MAX_DAYS): every ban ends at most
+        /// this long after its start. Every length bound below reads it.</summary>
+        internal const int BanMaxDays = 365;
         internal const int CustomDaysMin = 1;
-        internal const int CustomDaysMax = 3650;
-        /// <summary>The server's own bound on duration_minutes (ten years).</summary>
-        internal const int DurationMinutesMax = 5256000;
+        internal const int CustomDaysMax = BanMaxDays;
+        /// <summary>The server's own bound on duration_minutes
+        /// (models.BAN_MAX_MINUTES), and the length a ban gets when none is
+        /// chosen.</summary>
+        internal const int DurationMinutesMax = BanMaxDays * 1440;
 
         // ── the answers ─────────────────────────────────────────────────────
 
@@ -60,8 +66,8 @@ namespace CompetitiveRounds
             internal bool BannedKeyPresent;
             internal string Reason;
             internal string BannedAt;
-            internal string ExpiresAt;     // null: permanent, or a server without the key
-            internal long? SecondsLeft;    // null: permanent, or a server without the key
+            internal string ExpiresAt;     // null: not known (no key, or no end the server holds)
+            internal long? SecondsLeft;    // null: not known (no key, or no end the server holds)
             internal bool EndKeyPresent;   // ban_seconds_left is in the answer (null or a number)
             internal string AppealRev;
             internal string Token;         // the ban session (POST /auth/steam/banned only)
@@ -219,7 +225,7 @@ namespace CompetitiveRounds
 
         /// <summary>Seconds left now: the answer's ban_seconds_left less the
         /// real time held since it arrived (both on the same monotonic clock,
-        /// never the PC's wall clock). Null stays null (permanent). Never
+        /// never the PC's wall clock). Null stays null (not known). Never
         /// below zero.</summary>
         internal static long? SecondsLeftNow(long? atAnswer, double answerAt, double now)
         {
@@ -230,15 +236,16 @@ namespace CompetitiveRounds
             return left < 0 ? 0 : left;
         }
 
-        /// <summary>The time left as the player reads it: "Permanent" for no
-        /// end time; under a minute in seconds; then minutes, hours and
+        /// <summary>The time left as the player reads it: "end not reported"
+        /// for no end time (every ban ends, so a missing end is the server not
+        /// saying, never a permanent ban); under a minute in seconds; then minutes, hours and
         /// minutes, or days, hours and minutes (each unit rounded down, so a
         /// fresh one-day ban reads "23h 59m" a second after it starts).
         /// `translate` false gives the English (the admin screens' bodies are
         /// English).</summary>
         internal static string TimeLeftText(long? seconds, bool translate = true)
         {
-            if (!seconds.HasValue) return translate ? I18n.Tr("Permanent") : "Permanent";
+            if (!seconds.HasValue) return translate ? I18n.Tr("end not reported") : "end not reported";
             long s = seconds.Value < 0 ? 0 : seconds.Value;
             long d = s / 86400, h = (s % 86400) / 3600, m = (s % 3600) / 60;
             if (s > 0 && s < 60)
@@ -371,9 +378,9 @@ namespace CompetitiveRounds
 
         /// <summary>What is known of the ban's end, from ONE answer (B4): the
         /// key ban_seconds_left present means known, with its value (null
-        /// there: permanent); absent means not known. Each answer replaces
-        /// the whole view, so a timed answer followed by one without the key
-        /// reads "not known", never "permanent".</summary>
+        /// there: no end the server holds); absent means not known. Each
+        /// answer replaces the whole view, so a timed answer followed by one
+        /// without the key reads "not known".</summary>
         internal struct EndView
         {
             internal bool Known;
@@ -387,15 +394,19 @@ namespace CompetitiveRounds
             }
         }
 
-        internal enum EndShown { Asking, Unknown, Permanent, Timed }
+        internal enum EndShown { Asking, Unknown, Timed }
 
         /// <summary>What the band and the ban page say about the end: asking
-        /// (no answer yet), not known, permanent, or the time left.</summary>
+        /// (no answer yet), not known, or the time left. Every ban ends (the
+        /// one-year rule), so the key with null - a ban row the server holds
+        /// no end for, which only a row written before migration 418 was, and
+        /// that migration gave every such row an end - reads not known, never
+        /// permanent.</summary>
         internal static EndShown ShowEnd(bool answered, EndView v)
         {
             if (!answered) return EndShown.Asking;
-            if (!v.Known) return EndShown.Unknown;
-            return v.SecondsLeft.HasValue ? EndShown.Timed : EndShown.Permanent;
+            if (!v.Known || !v.SecondsLeft.HasValue) return EndShown.Unknown;
+            return EndShown.Timed;
         }
 
         /// <summary>The lock: its state and every decision it makes. BanState
@@ -1146,8 +1157,8 @@ namespace CompetitiveRounds
 
         /// <summary>When a leave deferred on `a` (a banned answer of the
         /// stay) stops being deferred (C1): the answer's landing plus its
-        /// ban_seconds_left; an answer without a number there (a permanent
-        /// ban, or a server that does not send the key) defers for as long
+        /// ban_seconds_left; an answer without a number there (no end the
+        /// server holds, or a server that does not send the key) defers for as long
         /// as the stay lasts.</summary>
         internal static double DeferralEnd(ModCheckAnswer a)
         {
@@ -1231,18 +1242,23 @@ namespace CompetitiveRounds
 
         // ── the admin length step ───────────────────────────────────────────
 
-        /// <summary>BAN-R14's choices, in order. The ids are minutes as the
-        /// server reads duration_minutes; "0" is permanent and "custom" asks
-        /// for a number of days. Labels are English: the admin screens'
-        /// bodies are, and the picker translates its own chrome only.</summary>
+        /// <summary>BAN-R14's choices, in order, under the one-year rule: no
+        /// permanent entry, the longest is BanMaxDays. The ids are minutes as
+        /// the server reads duration_minutes; "custom" asks for a number of
+        /// days. Labels are English: the admin screens' bodies are, and the
+        /// picker translates its own chrome only.</summary>
+        /// The longest choice, as literals (a static field's initializer is
+        /// kept free of calls); the harness holds both to BanMaxDays.
+        internal const string LongestLabel = "1 year (365 days)";
+        internal const string LongestId = "525600";
         internal static readonly string[] LengthLabels =
-            { "1 day", "3 days", "1 week", "2 weeks", "1 month (30 days)", "Permanent", "Custom number of days" };
+            { "1 day", "3 days", "1 week", "2 weeks", "1 month (30 days)", LongestLabel, "Custom number of days" };
         internal static readonly string[] LengthIds =
-            { "1440", "4320", "10080", "20160", "43200", "0", "custom" };
+            { "1440", "4320", "10080", "20160", "43200", LongestId, "custom" };
         internal const string CustomLengthId = "custom";
 
-        /// <summary>A picked id as minutes: 0 for permanent, -1 for "custom"
-        /// or anything this list does not hold.</summary>
+        /// <summary>A picked id as minutes; -1 for "custom" or anything this
+        /// list does not hold.</summary>
         internal static int LengthIdMinutes(string id)
         {
             if (string.IsNullOrEmpty(id) || id == CustomLengthId) return -1;
@@ -1252,8 +1268,10 @@ namespace CompetitiveRounds
             return -1;
         }
 
-        /// <summary>The custom field: a whole number of days from 1 to 3650,
-        /// surrounding spaces allowed; minutes out, or false.</summary>
+        /// <summary>The custom field: a whole number of days from
+        /// CustomDaysMin to CustomDaysMax (BanMaxDays), surrounding spaces
+        /// allowed; minutes out, or false (the menu then shows
+        /// CustomDaysRefusal).</summary>
         internal static bool CustomDaysToMinutes(string raw, out int minutes)
         {
             minutes = 0;
@@ -1266,10 +1284,32 @@ namespace CompetitiveRounds
             return true;
         }
 
-        /// <summary>The length as the confirm states it (English).</summary>
+        /// <summary>The custom field's prompt, naming the bounds.</summary>
+        internal static string CustomDaysPrompt()
+        {
+            return I18n.TrF("Number of days (1-{0})", CustomDaysMax);
+        }
+
+        /// <summary>The refusal of a custom length outside the bounds; it
+        /// names the maximum.</summary>
+        internal static string CustomDaysRefusal()
+        {
+            return I18n.TrF("A ban lasts at most {0} days. Type a whole number of days from 1 to {0}.", BanMaxDays);
+        }
+
+        /// <summary>The minutes a request carries: none chosen (0 or less) is
+        /// the server's own default, the maximum; more than the maximum is
+        /// the maximum.</summary>
+        internal static int CappedMinutes(int minutes)
+        {
+            return minutes <= 0 || minutes > DurationMinutesMax ? DurationMinutesMax : minutes;
+        }
+
+        /// <summary>The length as the confirm states it (English): the minutes
+        /// the request carries (CappedMinutes).</summary>
         internal static string LengthText(int minutes)
         {
-            if (minutes <= 0) return "Permanent";
+            minutes = CappedMinutes(minutes);
             for (int i = 0; i < LengthIds.Length; i++)
                 if (LengthIds[i] == minutes.ToString(CultureInfo.InvariantCulture)) return LengthLabels[i];
             if (minutes % 1440 == 0)
@@ -1281,18 +1321,34 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The request fragment that carries a length, appended after
-        /// the reason member of POST /admin/ban. A NEW ban sends it only when
-        /// timed (absent is permanent). A length CHANGE on an active ban always
-        /// sends it: minutes, or an explicit null for permanent (the server
-        /// tells null from absent). The signed string never includes it.</summary>
+        /// the reason member of POST /admin/ban; the signed string never
+        /// includes it. Every value here is one the server reads as at most
+        /// one year (BanMaxDays):
+        /// - a NEW ban: the chosen minutes, never more than the maximum; none
+        ///   chosen is absent, which the server reads as its one year (and, on
+        ///   a target already banned, as the repeat it always was, not a
+        ///   length change);
+        /// - a length CHANGE: a shorter length is its minutes, counted from
+        ///   now; the longest choice (or none) is null, which the server reads
+        ///   as the ban's start plus the maximum - the latest end the rule
+        ///   allows, where now plus a year would lie past it and be refused.</summary>
         internal static string DurationFragment(int minutes, bool change)
         {
-            if (minutes > 0)
-            {
-                int m = minutes > DurationMinutesMax ? DurationMinutesMax : minutes;
-                return ",\"duration_minutes\":" + m.ToString(CultureInfo.InvariantCulture);
-            }
-            return change ? ",\"duration_minutes\":null" : "";
+            if (change && (minutes <= 0 || minutes >= DurationMinutesMax))
+                return ",\"duration_minutes\":null";
+            if (minutes <= 0) return "";
+            return ",\"duration_minutes\":" + CappedMinutes(minutes).ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The Length button's confirm line for the new end
+        /// (English): the longest choice is the ban's start plus a year, a
+        /// shorter one counts from now.</summary>
+        internal static string LengthChangeText(int minutes)
+        {
+            if (minutes <= 0 || minutes >= DurationMinutesMax)
+                return "New end: " + BanMaxDays.ToString(CultureInfo.InvariantCulture)
+                       + " days after the ban's start (the longest a ban lasts).";
+            return "New length: " + LengthText(minutes) + ", counted from now.";
         }
 
         /// <summary>The length step's offer (BAN-R16, C1).</summary>
@@ -1300,15 +1356,17 @@ namespace CompetitiveRounds
         {
             internal string[] Labels;
             internal string[] Ids;
-            /// <summary>The one line that says why only Permanent is offered;
-            /// null when the whole list is.</summary>
+            /// <summary>The one line that says why only the longest length is
+            /// offered; null when the whole list is.</summary>
             internal string Note;
         }
 
         /// <summary>The timed lengths only when the target's /mod/check
         /// answer carries ban_seconds_left (ParseModCheck's EndKeyPresent: the
-        /// server records ban lengths); otherwise Permanent alone, with the
-        /// line that says why (a server without the key, or no answer).</summary>
+        /// server records ban lengths); otherwise the longest length alone
+        /// (what such a server applies when it reads none is not this
+        /// client's to choose; the one year is what the rule allows), with
+        /// the line that says why (a server without the key, or no answer).</summary>
         internal static LengthOffer LengthOfferFor(ModCheckAnswer a)
         {
             bool parsed = a != null && a.Ok && a.Info.Parsed;
@@ -1316,18 +1374,18 @@ namespace CompetitiveRounds
                 return new LengthOffer { Labels = LengthLabels, Ids = LengthIds, Note = null };
             return new LengthOffer
             {
-                Labels = new[] { "Permanent" },
-                Ids = new[] { "0" },
+                Labels = new[] { LongestLabel },
+                Ids = new[] { LongestId },
                 Note = parsed
-                    ? I18n.Tr("This server does not record ban lengths yet - only Permanent is offered.")
-                    : I18n.Tr("Ban lengths could not be checked - only Permanent is offered."),
+                    ? I18n.TrF("This server does not record ban lengths yet - only the longest length, {0} days, is offered.", BanMaxDays)
+                    : I18n.TrF("Ban lengths could not be checked - only the longest length, {0} days, is offered.", BanMaxDays),
             };
         }
 
         /// <summary>What the server recorded, read from the answer of POST
         /// /admin/ban (BAN-R16, C2), never what was asked: an end time in the
         /// answer (seconds_left, else expires_at) is that length; neither is
-        /// Permanent. A body that is not one object reads as no end time.</summary>
+        /// "end not reported". A body that is not one object reads as no end time.</summary>
         internal static string RecordedLengthLine(string body, bool lengthChange)
         {
             Dictionary<string, string> m;
@@ -1346,7 +1404,7 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The seconds_left member of one admin list row's chunk (an
-        /// integer, or null / absent for permanent). The chunk is the row's
+        /// integer, or null / absent when the server sends no end). The chunk is the row's
         /// text as ApiClient's row splitter cut it, not a whole object, so
         /// this reads the member by its quoted key: an escaped quote in a
         /// reason cannot form `"seconds_left":`.</summary>
