@@ -907,7 +907,7 @@ namespace CompetitiveRounds
             );
             ScreenShakeStrength = Config.Bind(
                 "UI", "ScreenShakeStrength",
-                "Full",
+                "Off",
                 "Camera screen shake on hits/deaths/shots. Full = vanilla. Reduced = softer. Off = none. "
                 + "Local only — opponents still see theirs. Valid values: Full, Reduced, Off."
             );
@@ -943,15 +943,17 @@ namespace CompetitiveRounds
             );
             ChromaticAberrationEnabled = Config.Bind(
                 "UI", "ChromaticAberrationEnabled",
-                true,
+                false,
                 "The RGB color-fringing distortion that pulses on shots/hits/deaths. Turn OFF for crisp edges and a tiny FPS gain (local only)."
             );
-            // Default MUST be "Full": a Config.Bind default is written to disk on
-            // first launch and never revisited (learning #190), so this is the one
-            // shot at what every existing install gets. Full = today's rendering.
+            // Config.Bind uses this default only when the cfg holds no
+            // BloomStrength entry - a fresh install, a cfg from before the key
+            // existed, or the key removed by hand - and writes it then
+            // (learning #190); a value already stored is kept as it is.
+            // Reduced since ask item 10 (7 Nov 2026); Full is the vanilla rendering.
             BloomStrength = Config.Bind(
                 "UI", "BloomStrength",
-                "Full",
+                "Reduced",
                 "Strength of the post-processing GLOW (bloom) — the soft halo around bright cosmetics, map art and effects. "
                 + "Full = vanilla. Reduced = smaller, dimmer halo. Off = no halo at all. Local only, and it never hides "
                 + "anything: the cosmetic/map itself still renders exactly the same, only the halo around it changes. "

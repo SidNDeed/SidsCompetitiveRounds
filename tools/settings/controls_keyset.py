@@ -13,7 +13,7 @@ instrument carries that job for the Controls sub-tab:
   for-loop of SettingsKeybind calls whose bounds are evaluated over
   KeybindRules' own constants. Any other statement that builds UI is FATAL.
 * It RECOGNISES the row parts by suffix: SettingsKeybind -> SettingsNewRow ->
-  SettingsDecorateRow build `key`, `key_q`, `key_l`, `key_c` and, in the
+  SettingsDecorateRow build `key`, `key_l`, `key_c` and, in the
   cell, `key_b`, `key_x`, `key_r`. A part with a suffix outside that list,
   or a name expression it cannot reduce, is FATAL - never a guess, never a
   row. Parts are checked under the parent they belong to.
@@ -52,7 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 BASELINE = os.path.join(HERE, "controls_keyset.json")
 
-ROW_PARTS = ("_q", "_l", "_c")          # SettingsNewRow / SettingsDecorateRow, under the row
+ROW_PARTS = ("_l", "_c")                # SettingsNewRow / SettingsDecorateRow, under the row
 CELL_PARTS = ("_b", "_x", "_r")         # SettingsKeybind, under the row's _c cell
 RECOGNISED = ROW_PARTS + CELL_PARTS
 CHROME_ANCESTORS = ("SetDetail", "SetDetFoot")   # the help pane and its footer (verified under SetDetail)

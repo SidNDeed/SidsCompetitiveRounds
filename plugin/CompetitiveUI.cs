@@ -532,7 +532,7 @@ namespace CompetitiveRounds
             // clicks on the bug-report form were also hitting F5 buttons underneath).
             // TWO independent input paths must be blocked: the uGUI EventSystem
             // (SetClickBlocker's raycast-absorbing Image) AND the mod's own
-            // ClickHandler poller, which hit-tests Input.GetMouseButtonDown itself
+            // ClickHandler poller, which hit-tests the mouse button itself
             // and ignores the uGUI blocker (bug #75 — artist price/stock modal).
             // Consent modal has its OWN dedicated blocker (EnsureConsentBlocker),
             // which is why it is not in the click-blocker half.
@@ -548,7 +548,7 @@ namespace CompetitiveRounds
             // The raw-poll half additionally covers the modals that DO raise
             // their own uGUI backdrop (info popup, picker, language prompt,
             // consent) — a backdrop stops EventSystem clicks but not a
-            // ClickHandler polling Input.GetMouseButtonDown itself (#141/#200).
+            // ClickHandler polling the mouse button itself (#141/#200).
             // Adding them to anyModal instead would double-blocker them.
             // Item 17: a keybind capture owns clicks on BOTH paths, but never joins
             // KeyboardInputOwnedByModal - the capture poll reads that gate first.

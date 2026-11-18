@@ -20406,7 +20406,12 @@ namespace CompetitiveRounds
             }));
         }
 
-        public static void FfaJoinLobby(string lobbyId, string password = null)
+        // SETTINGS-R7 H4: `recovery` is decided by the CALLER when it calls (the
+        // background same-lobby rejoin passes true; a join the player starts -
+        // a browser row's Join, a password re-prompt - passes false), never read
+        // here from the lobby poll's OpenFfaLobbyId, which an answer can rewrite
+        // between the player's press and the call.
+        public static void FfaJoinLobby(string lobbyId, string password = null, bool recovery = false)
         {
             if (SpectatorBlocksQueue()) return;
             NoteQueueRequestInFlight();   // r3: WATCH is blocked for the whole join round-trip   // design §3.1
@@ -20417,7 +20422,7 @@ namespace CompetitiveRounds
                 return;
             }
             if (!FfaLobbyActionPreflight(out string sid)) return;
-            bool wasRecovery = OpenFfaLobbyId == lobbyId;
+            bool wasRecovery = recovery;
             if (!wasRecovery) _ffaLeaveIntent = false;
             _ffaLastLobbyPassword = password;
             int gen = ++ffaGen;
@@ -21162,7 +21167,7 @@ namespace CompetitiveRounds
                         Plugin.Log.LogWarning("[FFA-LOBBY] membership row vanished server-side — attempting same-lobby rejoin");
                         // Re-send the remembered password: a private lobby's
                         // recovery rejoin 403s without it (v1.37).
-                        FfaJoinLobby(OpenFfaLobbyId, _ffaLastLobbyPassword);
+                        FfaJoinLobby(OpenFfaLobbyId, _ffaLastLobbyPassword, recovery: true);
                     }
                 }
                 NativeUI.MarkDirty();

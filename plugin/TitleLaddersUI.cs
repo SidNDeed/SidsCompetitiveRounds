@@ -101,6 +101,8 @@ namespace CompetitiveRounds
             public bool enabled;   // the button's PAINTED state: the row yields to it only while enabled
             public string line;    // the entry's CURRENT binding - every callback reads this, never a captured line (#265)
             public string sig;     // the last decision logged for this entry, so the log fires on change only
+            public string sku;     // SETTINGS-R4 H1: the SKU the painted button buys (null: nothing to buy)
+            public int price;      // and the price painted beside it
         }
 
         /// <summary>One tier row of the dropdown.</summary>
@@ -239,7 +241,7 @@ namespace CompetitiveRounds
             // 100 wide where the Shop's Buy is 80: this label can also read
             // Upgrade or Maxed, and the longest translations need the room.
             e.btn = UIFactory.CreateButton($"tlb{idx}", e.root.transform, I18n.Tr("Buy"), 14f, C_WHITE, C_BUY,
-                () => OnActionClicked(e.line), sizeDelta: new Vector2(100, 28));
+                () => OnActionClicked(e.line, e.sku, e.price), sizeDelta: new Vector2(100, 28));
             UIFactory.AddLE(e.btn, prefW: 100, prefH: 28, flexW: 0, flexH: 0);
             e.btnTxt = UIFactory.GetButtonText(e.btn);
             UIFactory.FitOneLine(e.btnTxt);
@@ -467,11 +469,21 @@ namespace CompetitiveRounds
             return null;
         }
 
+        /// <summary>SETTINGS-R4 H1: an entry's binding key - the line, the SKU
+        /// its button buys, the price shown and the enabled state. The settings
+        /// drive's witness g17 binds through this same function.</summary>
+        internal static string EntryKey(string line, string sku, int price, bool enabled)
+        {
+            return line + "|" + sku + "|" + price + "|" + enabled;
+        }
+
         /// <summary>The Buy / Upgrade button on an entry. It re-decides from
-        /// the answers in hand at CLICK time and buys only the rung that
-        /// decision names. ClickGuard is already applied inside CreateButton,
-        /// so nothing here re-claims it (#158).</summary>
-        private static void OnActionClicked(string lineId)
+        /// the answers in hand at CLICK time and buys only when that decision
+        /// still names the SKU and price the button was painted with (the
+        /// bound target, SETTINGS-R4 H1); a changed decision buys nothing and
+        /// says the price changed. ClickGuard is already applied inside
+        /// CreateButton, so nothing here re-claims it (#158).</summary>
+        private static void OnActionClicked(string lineId, string boundSku, int boundPrice)
         {
             var ln = FindLine(Board, lineId);
             if (ln == null) return;
@@ -484,9 +496,14 @@ namespace CompetitiveRounds
                 if (why != null) SetMsg(why, C_WARN);
                 return;
             }
+            if (d.TargetSku != boundSku || d.Price != boundPrice)
+            {
+                SetMsgRaw(I18n.Tr("<color=#FF8888>The price changed - check the new price and buy again.</color>"));
+                return;
+            }
             ApiClient.TitleLadderRung r = null;
             for (int i = 0; i < ln.rungs.Count; i++)
-                if (ln.rungs[i] != null && ln.rungs[i].sku == d.TargetSku) { r = ln.rungs[i]; break; }
+                if (ln.rungs[i] != null && ln.rungs[i].sku == boundSku) { r = ln.rungs[i]; break; }
             if (r == null) return;
             if (devBoard != null)
             {
@@ -747,7 +764,7 @@ namespace CompetitiveRounds
                         continue;
                     }
                     var ln = b.lines[li];
-                    e.line = ln.line;
+                    e.line = ln.line;   // SETTINGS-R4 H1: bound by PaintEntry below (line, sku, price, enabled)
                     e.root.SetActive(true);
                     e.root.transform.SetSiblingIndex(sibling++);
                     PaintEntry(e, ln);
@@ -813,6 +830,13 @@ namespace CompetitiveRounds
 
             PaintAction(e.btn, e.btnTxt, d);
             e.enabled = d.Enabled;
+            // SETTINGS-R4 H1: the complete target the button shows - the line,
+            // the SKU the decision names, its price and whether it is enabled.
+            // A press held across a repaint that changes any of them does
+            // nothing; the callback buys this SKU or nothing.
+            e.sku = d.Enabled ? d.TargetSku : null;
+            e.price = d.Price;
+            PoolBinding.Bind(e.root, EntryKey(e.line, e.sku, e.price, e.enabled));
 
             string sig = $"held={d.Held} next={d.NextTier} label={d.Label} enabled={d.Enabled} reason={d.Reason} price={d.Price}";
             if (sig != e.sig)
@@ -897,6 +921,7 @@ namespace CompetitiveRounds
                 states.Add(st.ToString());
                 row.rung = r;
                 row.owned = rr.Owned;
+                PoolBinding.Bind(row.root, (r != null ? r.sku : null) + "|" + row.owned);   // SETTINGS-R4 H1: the rung and its owned state
                 row.root.SetActive(true);
                 shown++;
                 PaintTierRow(row, r, rr, st, listing, ln.unit);

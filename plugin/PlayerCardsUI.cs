@@ -73,6 +73,11 @@ namespace CompetitiveRounds
             public object txtName, txtTitle, txtL1, txtL2, txtL3, txtL4, txtMark, txtSign, btnDiscardTxt, btnDupesTxt, faceMark;
             public ApiClient.PcPrint print;   // the row's CURRENT binding — callbacks read this, never a captured print (#265)
             public int dupes;
+            // SETTINGS-R5 H1: the exact other prints of this face the binder
+            // painted with this tile - what its Dupes button discards. Written
+            // only by FillTile, beside the binding that names it; never
+            // re-derived from the collection at the click.
+            public string[] dupeIds = NoIds;
             // item 18: true for the pull strip's five tiles, whose Discard
             // button shards that one card (PcQuickShardRules); false for the
             // binder's, which keep their own Discard. Set once in CreateTile.
@@ -130,6 +135,8 @@ namespace CompetitiveRounds
         private static GameObject[] binderRows;
         private static int binderPage;
         private static string armedPrintId; private static bool armedDupes; private static float armedAt;
+        private static string armedOpKey;   // SETTINGS-R5 H1: the armed tile's whole operation (DupesKey)
+        private static readonly string[] NoIds = new string[0];
         private static bool discardInFlight; private static readonly List<string> discardQueue = new List<string>();
         // The run latch's give-up (the settings card latch's rule, carried
         // item ii): discardSentAt is when the run's CURRENT step began - a
@@ -934,6 +941,7 @@ namespace CompetitiveRounds
             // Created BEFORE the stamp so the stamp stays on top.
             t.topBack = CreatePanelCentred(name + "_tcb", t.face.transform, C_BADGE_DARK);
             t.topArt = CreatePanelCentred(name + "_tca", t.face.transform, Color.white);
+            RowDigest.Volatile(t.topBack); RowDigest.Volatile(t.topArt);   // SETTINGS-R6 G21-volatile: arrives asynchronously; the print is the tile's binding
             // The DISCARDED stamp: a centred label over the picture, shown for
             // a discarded print whose face is showing.
             t.faceMark = UIFactory.CreateText(name + "_fm", t.face.transform, "", 14f, C_WARN, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TILE_W - 24, 40));
@@ -991,6 +999,7 @@ namespace CompetitiveRounds
                 t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard);
                 t.btnDupes = UIFactory.CreateButton(name + "_dd", t.actions.transform, "", 11f, C_WHITE, C_DANGER, () => OnDiscardClick(tile, true), sizeDelta: new Vector2(84, 20));
                 t.btnDupesTxt = UIFactory.GetButtonText(t.btnDupes);
+                RowDigest.Volatile(t.btnDupes);   // SETTINGS-R7 H2: the copy count and Dupes' shown state; Dupes' own binding (DupesKey) carries count and ids
                 // Masking, never Truncate, on the two labels: the tile's own
                 // text lines opted out above and the buttons had not (c4/c5).
                 foreach (var o in new[] { t.btnDiscardTxt, t.btnDupesTxt })
@@ -1049,8 +1058,9 @@ namespace CompetitiveRounds
                 bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
                 var bdClick = bd.AddComponent<ClickHandler>();
                 bdClick.bypassModalBlock = true;
-                // Not on the frame that opened it: the tile's handler and this
-                // one both poll the same mouse-down (OnTileClick).
+                // Not on the frame that opened it: a press and release inside
+                // one frame reach this handler too if the tile's handler made
+                // it earlier in that frame (OnTileClick).
                 bdClick.onClick = () => { if (Time.frameCount != cardPopupFrame && ClickGuard.Claim(bd)) HideCardPopup(); };
                 var img = UIFactory.CreatePanel("Face", cardPopupGO.transform, C_CARD);
                 var irt = img.GetComponent<RectTransform>();
@@ -1102,10 +1112,11 @@ namespace CompetitiveRounds
         }
 
         /// <summary>Click-to-view (2026-09-13). The frame check is the same-frame
-        /// guard: ClickHandler polls the mouse-down, so the backdrop a click
-        /// creates would see the same press in its own Update, and the press
-        /// that closes the popup reaches the tile beneath in the frame the
-        /// modal block lifts.</summary>
+        /// guard for a press and release that land inside ONE frame (a quick
+        /// click at a low frame rate): the backdrop a click creates, or the
+        /// tile beneath a popup that closes in that frame, could otherwise take
+        /// the same gesture in its own Update. A gesture spanning frames cannot
+        /// reach either: ClickHandler records only a press it saw.</summary>
         private static void OnTileClick(Tile t)
         {
             if (t == null || t.print == null || Time.frameCount == cardPopupFrame) return;
@@ -1204,10 +1215,36 @@ namespace CompetitiveRounds
             MaybeAddTextOfferButton(p);   // card trading (V8 6.1): the text view offers the card too
         }
 
-        private static void FillTile(Tile t, ApiClient.PcPrint p, int dupes)
+        /// <summary>SETTINGS-R5 H1: a binder tile's whole operation - the
+        /// print it shows, its copy count and the exact other prints its
+        /// Dupes button discards. The settings drive's witness g21 binds
+        /// through this same function.</summary>
+        internal static string DupesKey(string printId, int dupes, string[] dupeIds)
+        {
+            return printId + "|" + dupes + "|" + string.Join(",", dupeIds ?? NoIds);
+        }
+
+        /// <summary>SETTINGS-R5 H1: what a confirmed Discard or Dupes sends -
+        /// the one print, or exactly the bound other prints of its face;
+        /// nothing here reads the collection.</summary>
+        internal static List<string> DiscardQueueFor(string printId, string[] dupeIds, bool dupes)
+        {
+            var q = new List<string>();
+            if (!dupes) { if (printId != null) q.Add(printId); }
+            else foreach (var o in dupeIds ?? NoIds) if (o != null && o != printId) q.Add(o);
+            return q;
+        }
+
+        private static void FillTile(Tile t, ApiClient.PcPrint p, int dupes, string[] dupeIds)
         {
             if (t == null || t.root == null) return;
-            t.print = p; t.dupes = dupes;
+            // SETTINGS-R2 H2: a release acts only on the card pressed; R4 H1: and
+            // the copy count; R5 H1: and the exact prints its Dupes discards.
+            t.print = p; t.dupes = dupes; t.dupeIds = dupeIds ?? NoIds;
+            // SETTINGS-R6 H4: the tile (its face, text and single Discard) is the
+            // one print; Dupes alone is bound to the set it discards.
+            PoolBinding.Bind(t.root, p != null ? p.print_id : null);
+            if (t.btnDupes != null) PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             t.root.SetActive(true);
@@ -1303,16 +1340,27 @@ namespace CompetitiveRounds
         {
             if (t.face == null) return;
             PlayerCardFaces.SetFace(t.face, spr);
-            t.face.SetActive(true);
-            if (t.textBlock != null) t.textBlock.SetActive(false);
-            PlaceTopCard(t);
+            ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
+            // SETTINGS-R3 M2: a press on the text resolves on the face; R6: the
+            // carried baseline is read after the whole swap, placement included
+            ClickHandler.CarryPress(t.textBlock, t.face, () =>
+            {
+                t.face.SetActive(true);
+                if (t.textBlock != null) t.textBlock.SetActive(false);
+                PlaceTopCard(t);
+            });
         }
 
         private static void ShowTileText(Tile t)
         {
-            if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
-            if (t.textBlock != null) t.textBlock.SetActive(true);
-            PlaceTopCard(t);
+            ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
+            // SETTINGS-R3 M2: a press on the face resolves on the text; R6: as ShowTileFace
+            ClickHandler.CarryPress(t.face, t.textBlock, () =>
+            {
+                if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
+                if (t.textBlock != null) t.textBlock.SetActive(true);
+                PlaceTopCard(t);
+            });
         }
 
         // ── the Top card overlay (Sept 14 batch, C3; regeometried for 9a) ────
@@ -1486,6 +1534,7 @@ namespace CompetitiveRounds
             if (face == null) return null;
             var go = CreatePanelCentred("DcMo", face.transform, Color.white);
             go.transform.SetAsFirstSibling();
+            RowDigest.Volatile(go);   // SETTINGS-R6 G21-volatile: animates every tick; the print is the tile's binding (witness d9)
             return go;
         }
 
@@ -1747,7 +1796,7 @@ namespace CompetitiveRounds
                 {
                     var u = me.unopened[i];
                     var row = packRows[n++];
-                    row.pack = u;
+                    row.pack = u; PoolBinding.Bind(row.root, u.pack_id);
                     row.root.SetActive(true);
                     UIFactory.SetTextRaw(row.txt, PackLabel(u));
                     UIFactory.SetImageColor(row.btnOpen, canAct ? C_BUY : C_BTN);
@@ -1771,14 +1820,14 @@ namespace CompetitiveRounds
                 UIFactory.SetImageColor(btnHistOlder, olderExists && !historyInFlight ? C_BTN : C_PANEL);
                 UIFactory.SetImageColor(btnHistNewer, historyIndex > 0 ? C_BTN : C_PANEL);
                 for (int i = 0; i < revealTiles.Length; i++)
-                    FillTile(revealTiles[i], i < shown.prints.Count ? shown.prints[i] : null, 0);
+                    FillTile(revealTiles[i], i < shown.prints.Count ? shown.prints[i] : null, 0, NoIds);
                 RefreshShardPackButton(shown);
             }
             else if (historyInFlight)
             {
                 UIFactory.SetTextRaw(txtLastHdr, I18n.Tr("Loading your packs..."));
                 UIFactory.SetTextRaw(txtHistPos, "");
-                for (int i = 0; i < revealTiles.Length; i++) FillTile(revealTiles[i], null, 0);
+                for (int i = 0; i < revealTiles.Length; i++) FillTile(revealTiles[i], null, 0, NoIds);
                 RefreshShardPackButton(null);
             }
             else RefreshShardPackButton(null);
@@ -2224,6 +2273,8 @@ namespace CompetitiveRounds
 
         private static readonly List<ApiClient.PcPrint> sorted = new List<ApiClient.PcPrint>();
         private static readonly Dictionary<string, int> faceCounts = new Dictionary<string, int>();
+        // SETTINGS-R5 H1: the print ids of each face in this paint (what a tile's Dupes binds)
+        private static readonly Dictionary<string, List<string>> faceIds = new Dictionary<string, List<string>>();
 
         /// <summary>What this session knows about the subjects' standings.
         /// Three values, because "no answer has been read yet" and "an answer
@@ -2339,12 +2390,17 @@ namespace CompetitiveRounds
                     // Keep: the fetch has not answered yet; try again next paint.
                 }
             }
-            sorted.Clear(); faceCounts.Clear();
+            sorted.Clear(); faceCounts.Clear(); faceIds.Clear();
             if (col != null)
             {
                 sorted.AddRange(col.prints);
                 sorted.Sort(CompareForBinder);
-                foreach (var p in sorted) { string k = FaceKey(p); int n; faceCounts.TryGetValue(k, out n); faceCounts[k] = n + 1; }
+                foreach (var p in sorted)
+                {
+                    string k = FaceKey(p); int n; faceCounts.TryGetValue(k, out n); faceCounts[k] = n + 1;
+                    List<string> ids; if (!faceIds.TryGetValue(k, out ids)) faceIds[k] = ids = new List<string>();
+                    if (p.print_id != null) ids.Add(p.print_id);
+                }
                 // Board row 25: a picked card that left the collection (a
                 // refetch, a discard, another device) is no longer picked.
                 if (selectedIds.Count > 0)
@@ -2376,8 +2432,18 @@ namespace CompetitiveRounds
                 int idx = start + i;
                 var p = idx < total ? sorted[idx] : null;
                 int d = 0;
-                if (p != null) faceCounts.TryGetValue(FaceKey(p), out d);
-                FillTile(binderTiles[i], p, d);
+                string[] others = NoIds;
+                if (p != null)
+                {
+                    faceCounts.TryGetValue(FaceKey(p), out d);
+                    List<string> ids;
+                    if (faceIds.TryGetValue(FaceKey(p), out ids))
+                    {
+                        var o = new List<string>(ids); o.Remove(p.print_id); o.Sort(StringComparer.Ordinal);
+                        others = o.ToArray();
+                    }
+                }
+                FillTile(binderTiles[i], p, d, others);
             }
             for (int r = 0; r < BINDER_ROWS; r++)
                 if (binderRows[r] != null) binderRows[r].SetActive(start + r * TILES_PER_ROW < total);
@@ -2724,9 +2790,12 @@ namespace CompetitiveRounds
             var p = t?.print; var id = LocalId();
             if (p == null || id == null || discardInFlight || shardInFlight) return;
             if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
-            if (armedPrintId != p.print_id || armedDupes != dupes || Now - armedAt > 6f)
+            // SETTINGS-R5 H1: the arm records the tile's whole operation; a
+            // second click on a tile now standing for other prints arms again.
+            string opKey = dupes ? DupesKey(p.print_id, t.dupes, t.dupeIds) : "1|" + p.print_id;   // SETTINGS-R6 H4: a single Discard arms on its one print
+            if (armedPrintId != p.print_id || armedDupes != dupes || armedOpKey != opKey || Now - armedAt > 6f)
             {
-                armedPrintId = p.print_id; armedDupes = dupes; armedAt = Now;
+                armedPrintId = p.print_id; armedDupes = dupes; armedOpKey = opKey; armedAt = Now;
                 string ask = dupes ? I18n.Tr("Click Dupes again to discard every other copy of that card") : I18n.Tr("Click Discard again to discard that card for shards");
                 // Board row 25 (b): the last copy of a card is the player's
                 // call, so the first click says so and the second still
@@ -2735,17 +2804,12 @@ namespace CompetitiveRounds
                 Say(ask);
                 return;
             }
-            armedPrintId = null;
+            armedPrintId = null; armedOpKey = null;
             discardQueue.Clear();
-            if (!dupes) discardQueue.Add(p.print_id);
-            else
-            {
-                string key = FaceKey(p);
-                var col = ApiClient.CachedPcCollection;
-                if (col != null)
-                    foreach (var o in col.prints)
-                        if (o.print_id != p.print_id && FaceKey(o) == key) discardQueue.Add(o.print_id);
-            }
+            // SETTINGS-R5 H1: exactly the prints the tile was bound to (the one
+            // print, or its painted other copies) - never the collection as it
+            // stands at the click, which a refetch may have changed since.
+            discardQueue.AddRange(DiscardQueueFor(p.print_id, t.dupeIds, dupes));
             if (discardQueue.Count == 0) return;
             discardDone = 0; discardShards = 0; discardWaited = 0f; discardRetriedIds.Clear(); discardInFlight = true;
             int serial = ++discardSerial;
@@ -4118,7 +4182,7 @@ namespace CompetitiveRounds
         private static void FillMiniTile(Tile t, ApiClient.PcPrint p, bool picked)
         {
             if (t == null || t.root == null) return;
-            t.print = p; t.dupes = 0;
+            t.print = p; t.dupes = 0; PoolBinding.Bind(t.root, p != null ? p.print_id : null);
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             if (!t.root.activeSelf) t.root.SetActive(true);
@@ -4244,7 +4308,7 @@ namespace CompetitiveRounds
 
         private static void FillTradeRow(TradeRow r, ApiClient.PcTrade t, bool incoming, ApiClient.PcTradeFull full)
         {
-            r.trade = t;
+            r.trade = t; PoolBinding.Bind(r.root, t != null ? t.trade_id : null);
             if (!r.root.activeSelf) r.root.SetActive(true);
             string name = TradeName(t);
             if (name.Length == 0) name = I18n.Tr("Unnamed player");

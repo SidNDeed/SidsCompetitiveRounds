@@ -65,7 +65,21 @@ mail case labels, on that lane's tree; 1145 at the client fold tree,
 which holds both: `keybind_surfaces.py attach` there prints
 unresolved=1149, the four fix-4 ends and these 1145; 1144 after the music
 download path went, which took MusicAssets.cs's unnamed file-scope field
-end with it: attach prints unresolved=1148).
+end with it: attach prints unresolved=1148;
+on the settings-rows lane's own tree (before the music delist):
+1147 at the settings-rows tree, with the five DriveScenario g6-g10
+drive-scenario ends of ask item 10's settings-row gesture lane;
+1149 with its two Submit-path witnesses g11 and g12;
+1154 with the SETTINGS-R3 witnesses g13, g13b, g14, g15 and g16;
+1163 with the SETTINGS-R4 witnesses g17-g20b and ClickHandler.OnEnable,
+the release-frame enable of R4 M1;
+1167 with the SETTINGS-R5 witnesses g21, g21b (Binder Dupes) and g22,
+g22b (the admin series button's operation);
+1193 with the SETTINGS-R6 witnesses d0-d9, d8b, h4a-h4d and dneg (the display
+digest) and sf1-sf10 (the ten same-frame families);
+1195 with sfx1 and sfx2 (the W41h fixture controls), and 1228 at that
+lane's tip; 1232 at the client fold 2 tree, which holds main's ends and
+the settings lane's together: attach there prints unresolved=1236).
 """
 from __future__ import annotations
 
@@ -1007,6 +1021,30 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SShake', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SShake]', 'NativeUI.cs:PaintScreenShake'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SShowDc', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SShowDc]', 'NativeUI.cs:PaintShowDiscord'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-STrail', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[STrail]', 'NativeUI.cs:PaintTrails'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g10', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g10]', 'NativeUI.SettingsDrive.cs:DriveG10'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g11', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g11]', 'NativeUI.SettingsDrive.cs:DriveG11'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g12', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g12]', 'NativeUI.SettingsDrive.cs:DriveG12'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g13', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g13]', 'NativeUI.SettingsDrive.cs:DriveG13'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g13b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g13b]', 'NativeUI.SettingsDrive.cs:DriveG13b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g14', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g14]', 'NativeUI.SettingsDrive.cs:DriveG14'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g15', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g15]', 'NativeUI.SettingsDrive.cs:DriveG15'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g16', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g16]', 'NativeUI.SettingsDrive.cs:DriveG16'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g17', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g17]', 'NativeUI.SettingsDrive.cs:DriveG17'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g17b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g17b]', 'NativeUI.SettingsDrive.cs:DriveG17b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g18', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g18]', 'NativeUI.SettingsDrive.cs:DriveG18'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g18b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g18b]', 'NativeUI.SettingsDrive.cs:DriveG18b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g19', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g19]', 'NativeUI.SettingsDrive.cs:DriveG19'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g19b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g19b]', 'NativeUI.SettingsDrive.cs:DriveG19b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g20', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g20]', 'NativeUI.SettingsDrive.cs:DriveG20'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g20b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g20b]', 'NativeUI.SettingsDrive.cs:DriveG20b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g21', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g21]', 'NativeUI.SettingsDrive.cs:DriveG21'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g21b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g21b]', 'NativeUI.SettingsDrive.cs:DriveG21b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g22', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g22]', 'NativeUI.SettingsDrive.cs:DriveG22'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g22b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g22b]', 'NativeUI.SettingsDrive.cs:DriveG22b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g6', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g6]', 'NativeUI.SettingsDrive.cs:DriveG6'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g7', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g7]', 'NativeUI.SettingsDrive.cs:DriveG7'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g8', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g8]', 'NativeUI.SettingsDrive.cs:DriveG8'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-g9', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[g9]', 'NativeUI.SettingsDrive.cs:DriveG9'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l11', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l11]', 'NativeUI.SettingsDrive.cs:DriveL11'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l2', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l2]', 'NativeUI.SettingsDrive.cs:DriveL2'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l3', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l3]', 'NativeUI.SettingsDrive.cs:DriveL3'),
@@ -1913,6 +1951,7 @@ FIX5_ENDS = [
     ('unity-MusicEngine.cs-MusicEngineHost.OnDestroy', 'unity:MusicEngine.cs:MusicEngineHost.OnDestroy', 'MusicEngine.cs:OnDestroy'),
     ('unity-MusicEngine.cs-MusicEngineHost.Update', 'unity:MusicEngine.cs:MusicEngineHost.Update', 'MusicEngine.cs:Update'),
     ('unity-NativeUI.cs-ClickHandler.Update', 'unity:NativeUI.cs:ClickHandler.Update', 'NativeUI.cs:Update'),
+    ('unity-NativeUI.cs-ClickHandler.OnEnable', 'unity:NativeUI.cs:ClickHandler.OnEnable', 'NativeUI.cs:OnEnable'),
     ('unity-NativeUI.cs-FfaRecentGraphDrawer.OnGUI-1', 'unity:NativeUI.cs:FfaRecentGraphDrawer.OnGUI#1', 'NativeUI.cs:OnGUI#1'),
     ('unity-NativeUI.cs-OneVTwoHoverDrawer.OnGUI-2', 'unity:NativeUI.cs:OneVTwoHoverDrawer.OnGUI#2', 'NativeUI.cs:OnGUI#2'),
     ('unity-Plugin.cs-CompetitiveRoundsBehaviour.OnDestroy', 'unity:Plugin.cs:CompetitiveRoundsBehaviour.OnDestroy', 'Plugin.cs:OnDestroy'),
@@ -1923,6 +1962,67 @@ FIX5_ENDS = [
     ('unity-TeamColorIdentity.cs-TeamColorNametagTint.Update', 'unity:TeamColorIdentity.cs:TeamColorNametagTint.Update', 'TeamColorIdentity.cs:Update'),
     ('unity-VanillaFixes.cs-PlayerNicknameLabelRefresher.OnEnable', 'unity:VanillaFixes.cs:PlayerNicknameLabelRefresher.OnEnable', 'VanillaFixes.cs:OnEnable'),
     ('unity-VanillaFixes.cs-PlayerNicknameRepairDriver.Update', 'unity:VanillaFixes.cs:PlayerNicknameRepairDriver.Update', 'VanillaFixes.cs:Update'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d0', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d0]', 'NativeUI.SettingsDrive.cs:DriveD0'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d1', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d1]', 'NativeUI.SettingsDrive.cs:DriveD1'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d2', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d2]', 'NativeUI.SettingsDrive.cs:DriveD2'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d3', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d3]', 'NativeUI.SettingsDrive.cs:DriveD3'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d4', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d4]', 'NativeUI.SettingsDrive.cs:DriveD4'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d5', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d5]', 'NativeUI.SettingsDrive.cs:DriveD5'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d6', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d6]', 'NativeUI.SettingsDrive.cs:DriveD6'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d7', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d7]', 'NativeUI.SettingsDrive.cs:DriveD7'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d8', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d8]', 'NativeUI.SettingsDrive.cs:DriveD8'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d8b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d8b]', 'NativeUI.SettingsDrive.cs:DriveD8b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d9', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d9]', 'NativeUI.SettingsDrive.cs:DriveD9'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h4a', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4a]', 'NativeUI.SettingsDrive.cs:DriveH4a'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h4b', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4b]', 'NativeUI.SettingsDrive.cs:DriveH4b'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h4c', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4c]', 'NativeUI.SettingsDrive.cs:DriveH4c'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h4d', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h4d]', 'NativeUI.SettingsDrive.cs:DriveH4d'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h1p', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h1p]', 'NativeUI.SettingsDrive.cs:DriveH1p'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h1pu', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h1pu]', 'NativeUI.SettingsDrive.cs:DriveH1pu'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h1s', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h1s]', 'NativeUI.SettingsDrive.cs:DriveH1s'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h1su', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h1su]', 'NativeUI.SettingsDrive.cs:DriveH1su'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2da', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2da]', 'NativeUI.SettingsDrive.cs:DriveH2da'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2db', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2db]', 'NativeUI.SettingsDrive.cs:DriveH2db'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2dd', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2dd]', 'NativeUI.SettingsDrive.cs:DriveH2dd'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2m]', 'NativeUI.SettingsDrive.cs:DriveH2m'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2p', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2p]', 'NativeUI.SettingsDrive.cs:DriveH2p'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2px', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2px]', 'NativeUI.SettingsDrive.cs:DriveH2px'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2s', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2s]', 'NativeUI.SettingsDrive.cs:DriveH2s'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2sx', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2sx]', 'NativeUI.SettingsDrive.cs:DriveH2sx'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-h2w', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[h2w]', 'NativeUI.SettingsDrive.cs:DriveH2w'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf10m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf10m]', 'NativeUI.SettingsDrive.cs:DriveSf10m'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf10r', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf10r]', 'NativeUI.SettingsDrive.cs:DriveSf10r'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf1m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf1m]', 'NativeUI.SettingsDrive.cs:DriveSf1m'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf1r', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf1r]', 'NativeUI.SettingsDrive.cs:DriveSf1r'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf2m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf2m]', 'NativeUI.SettingsDrive.cs:DriveSf2m'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf2r', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf2r]', 'NativeUI.SettingsDrive.cs:DriveSf2r'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf3m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf3m]', 'NativeUI.SettingsDrive.cs:DriveSf3m'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf3r', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf3r]', 'NativeUI.SettingsDrive.cs:DriveSf3r'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf9m', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf9m]', 'NativeUI.SettingsDrive.cs:DriveSf9m'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf1i', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf1i]', 'NativeUI.SettingsDrive.cs:DriveSf1i'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf2i', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf2i]', 'NativeUI.SettingsDrive.cs:DriveSf2i'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf3i', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf3i]', 'NativeUI.SettingsDrive.cs:DriveSf3i'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-dneg', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[dneg]', 'NativeUI.SettingsDrive.cs:DriveDneg'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf1', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf1]', 'NativeUI.SettingsDrive.cs:DriveSf1'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf2', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf2]', 'NativeUI.SettingsDrive.cs:DriveSf2'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf3', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf3]', 'NativeUI.SettingsDrive.cs:DriveSf3'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf4', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf4]', 'NativeUI.SettingsDrive.cs:DriveSf4'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf5', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf5]', 'NativeUI.SettingsDrive.cs:DriveSf5'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf6', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf6]', 'NativeUI.SettingsDrive.cs:DriveSf6'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf7', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf7]', 'NativeUI.SettingsDrive.cs:DriveSf7'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf8', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf8]', 'NativeUI.SettingsDrive.cs:DriveSf8'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf9', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf9]', 'NativeUI.SettingsDrive.cs:DriveSf9'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sf10', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sf10]', 'NativeUI.SettingsDrive.cs:DriveSf10'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sfx1', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sfx1]', 'NativeUI.SettingsDrive.cs:DriveSfx1'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-sfx2', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[sfx2]', 'NativeUI.SettingsDrive.cs:DriveSfx2'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8n', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8n]', 'NativeUI.SettingsDrive.cs:DriveK8n'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8nx', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8nx]', 'NativeUI.SettingsDrive.cs:DriveK8nx'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8p', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8p]', 'NativeUI.SettingsDrive.cs:DriveK8p'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8px', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8px]', 'NativeUI.SettingsDrive.cs:DriveK8px'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8s', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8s]', 'NativeUI.SettingsDrive.cs:DriveK8s'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8sx', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8sx]', 'NativeUI.SettingsDrive.cs:DriveK8sx'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8t', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8t]', 'NativeUI.SettingsDrive.cs:DriveK8t'),
+    ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-k8tx', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[k8tx]', 'NativeUI.SettingsDrive.cs:DriveK8tx'),
 ]
 PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[%s]"
 
@@ -1930,7 +2030,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1144
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1232
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

@@ -622,6 +622,8 @@
   "Automatic pick: {0}",
   "Avatar auto-switch: <color=#88CCFF>OFF</color>",
   "Avatar auto-switch: <color=#88CCFF>ON</color>",
+  "Avatar auto-switch: <color=#88FF88>ON</color>",
+  "Avatar auto-switch: <color=#FF9966>OFF</color>",
   "Avatar defaults",
   "Avatar presets",
   "Avatar swap",
@@ -1986,6 +1988,7 @@
   "Obsidian",
   "Ocean Gradient",
   "Odds are set when the lobby starts. Refunded if the exact person/team you bet on is not in the game.",
+  "Off stops the screen shake and touches no other hit effect",
   "Offer in a trade",
   "Older >",
   "Olive",
@@ -2375,7 +2378,6 @@
   "Red mouth",
   "Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default",
   "Redrawn from Spirit's diagram: Conditional damage never Refreshes twice in a row.",
-  "Reduced keeps the hit feedback without the camera motion",
   "Reef Shark",
   "Refresh",
   "Refresh?",
@@ -6916,14 +6918,24 @@
    "kind": "TrF"
   },
   "Avatar auto-switch: <color=#88CCFF>OFF</color>": {
-   "surface": "AvatarPresetPicker, NativeUI",
-   "location": "PaintAvatarAuto, Rebuild",
-   "kind": "CreateButton, SetText"
+   "surface": "AvatarPresetPicker",
+   "location": "Rebuild",
+   "kind": "CreateButton"
   },
   "Avatar auto-switch: <color=#88CCFF>ON</color>": {
-   "surface": "AvatarPresetPicker, NativeUI",
-   "location": "PaintAvatarAuto, Rebuild",
-   "kind": "CreateButton, SetText"
+   "surface": "AvatarPresetPicker",
+   "location": "Rebuild",
+   "kind": "CreateButton"
+  },
+  "Avatar auto-switch: <color=#88FF88>ON</color>": {
+   "surface": "NativeUI",
+   "location": "PaintAvatarAuto",
+   "kind": "SetText"
+  },
+  "Avatar auto-switch: <color=#FF9966>OFF</color>": {
+   "surface": "NativeUI",
+   "location": "PaintAvatarAuto",
+   "kind": "SetText"
   },
   "Avatar defaults": {
    "surface": "AvatarDefaults",
@@ -13745,6 +13757,11 @@
    "location": "LobbyBetDisclaimer",
    "kind": "Tr"
   },
+  "Off stops the screen shake and touches no other hit effect": {
+   "surface": "SettingsDescriptors.g",
+   "location": "ReasonTr",
+   "kind": "Tr"
+  },
   "Offer in a trade": {
    "surface": "PlayerCardsUI",
    "location": "AddOfferButton",
@@ -15690,11 +15707,6 @@
    "location": "BuildRefreshGate",
    "kind": "Tr"
   },
-  "Reduced keeps the hit feedback without the camera motion": {
-   "surface": "SettingsDescriptors.g",
-   "location": "ReasonTr",
-   "kind": "Tr"
-  },
   "Reef Shark": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -16682,8 +16694,8 @@
   },
   "Set Active": {
    "surface": "NativeUI, TitleLaddersUI",
-   "location": "ApplyShopRow, BuildTierRow, PaintTierRow",
-   "kind": "SetText, Tr"
+   "location": "ApplyShopRow, BuildTierRow, CreateShopRow +1",
+   "kind": "CreateButton, SetText, Tr"
   },
   "Set RefreshValid to false": {
    "surface": "InfoViz",

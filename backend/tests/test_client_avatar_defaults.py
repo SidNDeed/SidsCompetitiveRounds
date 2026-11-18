@@ -1429,8 +1429,8 @@ def test_s35_the_production_evaluator_holds(prodprobe, pid):
 # this lane) plus the reused "Preset {0}" carry es/ru/uk/sv drafts -----------
 
 ITEM19_LITERALS = [
-    "Avatar auto-switch: <color=#88CCFF>ON</color>",
-    "Avatar auto-switch: <color=#88CCFF>OFF</color>",
+    "Avatar auto-switch: <color=#88FF88>ON</color>",
+    "Avatar auto-switch: <color=#FF9966>OFF</color>",
     "Modded avatar: <color=#88CCFF>{0}</color>",
     "Vanilla avatar: <color=#88CCFF>{0}</color>",
     "Modded avatar",

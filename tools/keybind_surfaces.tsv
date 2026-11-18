@@ -680,6 +680,8 @@ eeee9b76ec5d1cfa	N	rule:N1	Aurora
 0ef31b05fb51c0f4	N	rule:N1	Automatic pick: {0}
 4b223773afab914d	N	rule:N1	Avatar auto-switch: <color=#88CCFF>OFF</color>
 bea9ed715393b1ce	N	rule:N1	Avatar auto-switch: <color=#88CCFF>ON</color>
+bf6775780a4133b6	N	rule:N1	Avatar auto-switch: <color=#88FF88>ON</color>
+7963fb1ae7f8e08f	N	rule:N1	Avatar auto-switch: <color=#FF9966>OFF</color>
 d6c1ae4f4abe4b83	N	rule:N1	Avatar defaults
 35415ff54b940b9b	N	rule:N1	Avatar presets
 5055532922ff4f34	N	rule:N1	Avatar swap
@@ -2097,6 +2099,7 @@ dcf9125b0badf4d4	N	rule:N1	OOB bullet despawn
 24c869802c3e242e	N	rule:N1	Obsidian
 7e4c3a7dbaa079df	N	rule:N1	Ocean Gradient
 169b553fcca1b1d0	N	rule:N1	Odds are set when the lobby starts. Refunded if the exact person/team you bet on is not in the game.
+c8b0f064566dc335	N	rule:N1	Off stops the screen shake and touches no other hit effect
 37ca1c9a97619051	N	rule:N1	Offer in a trade
 48f932335abd4b7a	N	rule:N1	Older >
 8f62f4336f1907e6	N	rule:N1	Olive
@@ -2499,7 +2502,7 @@ e51c55255be9007d	N	rule:N1	Records
 00d06d25c7a22bc5	N	rule:N1	Red mouth
 272e33806900fb11	N	rule:N1	Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default
 17cf3ff04e9a66a2	N	rule:N1	Redrawn from Spirit's diagram: Conditional damage never Refreshes twice in a row.
-653b3acdfbacbb68	N	rule:N1	Reduced keeps the hit feedback without the camera motion
+653b3acdfbacbb68	O	rule:O	Reduced keeps the hit feedback without the camera motion
 c3302e6912c3f125	N	rule:N1	Reef Shark
 56e3badc4e6c5cc9	N	rule:N1	Refresh
 036f463fe254002c	N	rule:N1	Refresh?
