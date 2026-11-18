@@ -4121,6 +4121,12 @@ namespace CompetitiveRounds
             ["Ban lengths could not be checked - only Permanent is offered."] = "No se pudo comprobar la duración de los baneos - solo se ofrece Permanente.",
             ["Ban recorded by the server: {0}"] = "Baneo registrado por el servidor: {0}",
             ["This server does not record ban lengths yet - only Permanent is offered."] = "Este servidor aún no registra la duración de los baneos - solo se ofrece Permanente.",
+            ["AVATAR PRESETS"] = "PRESETS DE AVATAR",
+            ["Avatar presets"] = "Presets de avatar",
+            ["Empty"] = "Vacío",
+            ["Has modded items"] = "Tiene objetos con mod",
+            ["Modded"] = "Con mod",
+            ["Vanilla"] = "Vanilla",
         };
 
         private static readonly Dictionary<string, string> RU = new Dictionary<string, string>
@@ -8204,6 +8210,12 @@ namespace CompetitiveRounds
             ["Ban lengths could not be checked - only Permanent is offered."] = "Не удалось проверить длительность бана - доступно только «Навсегда».",
             ["Ban recorded by the server: {0}"] = "Бан записан сервером: {0}",
             ["This server does not record ban lengths yet - only Permanent is offered."] = "Этот сервер пока не записывает длительность бана - доступно только «Навсегда».",
+            ["AVATAR PRESETS"] = "ПРЕСЕТЫ АВАТАРА",
+            ["Avatar presets"] = "Пресеты аватара",
+            ["Empty"] = "Пусто",
+            ["Has modded items"] = "Есть модовые предметы",
+            ["Modded"] = "Модовый",
+            ["Vanilla"] = "Ванильный",
         };
 
         private static readonly Dictionary<string, string> UK = new Dictionary<string, string>
@@ -12214,6 +12226,12 @@ namespace CompetitiveRounds
             ["Ban lengths could not be checked - only Permanent is offered."] = "Не вдалося перевірити тривалість бану - доступно лише «Назавжди».",
             ["Ban recorded by the server: {0}"] = "Бан записано сервером: {0}",
             ["This server does not record ban lengths yet - only Permanent is offered."] = "Цей сервер поки не записує тривалість бану - доступно лише «Назавжди».",
+            ["AVATAR PRESETS"] = "ПРЕСЕТИ АВАТАРА",
+            ["Avatar presets"] = "Пресети аватара",
+            ["Empty"] = "Порожньо",
+            ["Has modded items"] = "Є модові предмети",
+            ["Modded"] = "Модовий",
+            ["Vanilla"] = "Ванільний",
         };
 
         private static readonly Dictionary<string, string> SV = new Dictionary<string, string>
@@ -16224,6 +16242,12 @@ namespace CompetitiveRounds
             ["Ban lengths could not be checked - only Permanent is offered."] = "Avstängningslängder kunde inte kontrolleras - bara Permanent erbjuds.",
             ["Ban recorded by the server: {0}"] = "Avstängning registrerad av servern: {0}",
             ["This server does not record ban lengths yet - only Permanent is offered."] = "Den här servern registrerar inte avstängningslängder än - bara Permanent erbjuds.",
+            ["AVATAR PRESETS"] = "AVATARFÖRINSTÄLLNINGAR",
+            ["Avatar presets"] = "Avatarförinställningar",
+            ["Empty"] = "Tom",
+            ["Has modded items"] = "Har moddade föremål",
+            ["Modded"] = "Moddad",
+            ["Vanilla"] = "Vanilla",
         };
     }
 }

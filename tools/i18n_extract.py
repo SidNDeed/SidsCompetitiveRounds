@@ -177,6 +177,10 @@ FILES = [
     # file the client rules harness executes). A ban reason is an admin's
     # text and never reaches a Tr site.
     "BanRules.cs", "BanState.cs", "BanUI.cs",
+    # Ask 5 (avatar presets chosen in the main menu): the row label, the
+    # picker title, the tile buttons and hints, through CreateText,
+    # CreateButton and SetText, and its I18n.Tr/TrF sites.
+    "AvatarPresetPicker.cs",
 ]
 
 # call(...) sites and which ARGUMENT POSITIONS carry display text (wave-2

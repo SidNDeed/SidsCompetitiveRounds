@@ -1904,6 +1904,8 @@ FIX5_ENDS = [
     ('reflection-CombatEvidenceCore.cs-TargetBounce', 'reflection:CombatEvidenceCore.cs:TargetBounce', 'CombatEvidenceCore.cs:TargetBounce'),
     ('reflection-Plugin.cs-OnJoinedRoom', 'reflection:Plugin.cs:OnJoinedRoom', 'Plugin.cs:OnJoinedRoom'),
     ('reflection-Plugin.cs-OnPlayerEnteredRoom', 'reflection:Plugin.cs:OnPlayerEnteredRoom', 'Plugin.cs:OnPlayerEnteredRoom'),
+    ('unity-AvatarPresetPicker.cs-AvatarPickerEscape.Update', 'unity:AvatarPresetPicker.cs:AvatarPickerEscape.Update', 'AvatarPresetPicker.cs:Update'),
+    ('unity-AvatarPresetPicker.cs-AvatarPresetsMenuButton.LateUpdate', 'unity:AvatarPresetPicker.cs:AvatarPresetsMenuButton.LateUpdate', 'AvatarPresetPicker.cs:LateUpdate'),
     ('unity-DamageNumbers.cs-DamageNumberDriver.Update', 'unity:DamageNumbers.cs:DamageNumberDriver.Update', 'DamageNumbers.cs:Update'),
     ('unity-HealBarOverlay.cs-HealBarOverlay.LateUpdate', 'unity:HealBarOverlay.cs:HealBarOverlay.LateUpdate', 'HealBarOverlay.cs:LateUpdate'),
     ('unity-HealBarOverlay.cs-HealBarOverlay.OnEnable', 'unity:HealBarOverlay.cs:HealBarOverlay.OnEnable', 'HealBarOverlay.cs:OnEnable'),
