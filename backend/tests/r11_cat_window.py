@@ -157,16 +157,23 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # onto the counts above at the client fold: _connect 1161 -> 1165, record
 # 440 -> 441, run 391 -> 392, test_zz 31 -> 32; every other count is
 # unchanged.
+# Re-frozen for ask 14 (migration 407 and its rollback file): that lane's
+# table counted one numbered file and one rollback file at the same costs,
+# neither with a d2_seed prerequisite (_connect 1129 -> 1133, record
+# 431 -> 432, run 382 -> 383, test_zz 24 -> 25, on its own base). Taken
+# onto the counts above at the client fold: _connect 1165 -> 1169, record
+# 441 -> 442, run 392 -> 393, test_zz 32 -> 33; every other count is
+# unchanged.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1165, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1169, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 441,
-    "_build.<locals>.run": 392, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 442,
+    "_build.<locals>.run": 393, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 32}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 33}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

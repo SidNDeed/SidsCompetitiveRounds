@@ -210,6 +210,8 @@
     <Compile Include="AdminMenuRulesSelfTest.cs" />
     <Compile Include="../../plugin/CosmeticCarrierLedger.cs" />
     <Compile Include="CosmeticCarrierLedgerSelfTest.cs" />
+    <Compile Include="../../plugin/PlayerReportRules.cs" />
+    <Compile Include="PlayerReportRulesSelfTest.cs" />
   </ItemGroup>
 
 </Project>

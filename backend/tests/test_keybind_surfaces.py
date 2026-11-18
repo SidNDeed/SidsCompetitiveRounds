@@ -79,7 +79,11 @@ g22b (the admin series button's operation);
 digest) and sf1-sf10 (the ten same-frame families);
 1195 with sfx1 and sfx2 (the W41h fixture controls), and 1228 at that
 lane's tip; 1232 at the client fold 2 tree, which holds main's ends and
-the settings lane's together: attach there prints unresolved=1236).
+the settings lane's together: attach there prints unresolved=1236;
+1148 with ask 14's player report form: PlayerReportRules.StatusText's three
+case labels and three file-scope field ends, on that lane's own tree;
+1238 at the client fold 2 tip, which holds all of them: attach there
+prints unresolved=1242).
 """
 from __future__ import annotations
 
@@ -1325,6 +1329,9 @@ FIX5_ENDS = [
     ('dispatch-PlayerCardsUI.cs-RecentLine-executed', 'dispatch:PlayerCardsUI.cs:RecentLine[executed]', 'I18n.cs:Tr'),
     ('dispatch-PlayerCardsUI.cs-RecentLine-expired', 'dispatch:PlayerCardsUI.cs:RecentLine[expired]', 'I18n.cs:Tr'),
     ('dispatch-PlayerCardsUI.cs-RecentLine-reversed', 'dispatch:PlayerCardsUI.cs:RecentLine[reversed]', 'PlayerCardsUI.cs:ReasonText'),
+    ('dispatch-PlayerReportRules.cs-StatusText-actioned', 'dispatch:PlayerReportRules.cs:StatusText[actioned]', 'I18n.cs:Tr'),
+    ('dispatch-PlayerReportRules.cs-StatusText-dismissed', 'dispatch:PlayerReportRules.cs:StatusText[dismissed]', 'I18n.cs:Tr'),
+    ('dispatch-PlayerReportRules.cs-StatusText-open', 'dispatch:PlayerReportRules.cs:StatusText[open]', 'I18n.cs:Tr'),
     ('dispatch-ProfileCard.cs-ModeName-casual_1v1', 'dispatch:ProfileCard.cs:ModeName[casual_1v1]', 'I18n.cs:Tr'),
     ('dispatch-ProfileCard.cs-ModeName-ffa', 'dispatch:ProfileCard.cs:ModeName[ffa]', 'I18n.cs:Tr'),
     ('dispatch-ProfileCard.cs-ModeName-ovt', 'dispatch:ProfileCard.cs:ModeName[ovt]', 'I18n.cs:Tr'),
@@ -1574,6 +1581,9 @@ FIX5_ENDS = [
     ('field-PlayerCardsUI.cs-ShardUuid', 'field:PlayerCardsUI.cs:ShardUuid', 'DamageNumberRules.cs:Text#1'),
     ('field-PlayerCardsUI.cs-binderSort', 'field:PlayerCardsUI.cs:binderSort', 'IdentityClockCore.cs:Name'),
     ('field-PlayerCardsUI.cs-view', 'field:PlayerCardsUI.cs:view', 'IdentityClockCore.cs:Open#1'),
+    ('field-PlayerReportRules.cs', 'field:PlayerReportRules.cs:?', 'DamageNumberRules.cs:Text#1'),
+    ('field-PlayerReportUI.cs', 'field:PlayerReportUI.cs:?', 'FfaNumberingRules.cs:Report'),
+    ('field-PlayerReportUI.cs-_reports', 'field:PlayerReportUI.cs:_reports', 'FfaNumberingRules.cs:Report'),
     ('field-PortraitGrade.cs', 'field:PortraitGrade.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-PortraitRender.cs', 'field:PortraitRender.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-PortraitRenderDance.cs', 'field:PortraitRenderDance.cs:?', 'DamageNumberRules.cs:Text#1'),
@@ -2030,7 +2040,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1232
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1238
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
