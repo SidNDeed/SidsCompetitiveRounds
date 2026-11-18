@@ -1752,7 +1752,14 @@ def test_the_helper_closure_stays_affordable():
     # router and EVIDENCE_ROOT), and +2 the route does run, the admin_evidence
     # health word and its route tuple (the four report endpoints held as
     # values, not walked). Inside 596, so the bound stays.
-    assert code_worst <= 596, f"worst code closure {code_worst} of {total}"
+    # Client fold 2 (2026-11-18), eight client lanes and main 07087fe3: 597
+    # measured at GET /api/v1/health of 5771 indexed bindings over 440 routes,
+    # against 593 of 5644 over 435 on main. +4, all ask 9's session report
+    # helpers the route's walk reaches by name where it reached main's report
+    # helpers (_REPORT_OVT_TELE_SQL, _report_1v1_kills, _report_death_events,
+    # _report_sides); nothing main reached is missing. The bound moves to 627,
+    # ~5% over the measurement, for that reason and no other.
+    assert code_worst <= 627, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
