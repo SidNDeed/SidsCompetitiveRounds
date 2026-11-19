@@ -333,12 +333,15 @@ def test_the_lever_opens_and_closes_and_clicks_nothing():
 # ── L4: the button ───────────────────────────────────────────────────────
 
 def test_the_button_decides_at_click_time_and_buys_only_what_the_decision_names():
+    # The button carries the SKU and price it was painted with; the click buys
+    # only when the fresh decision still names both (settings rows R4 H1).
     body = code_of(_plugin("TitleLaddersUI.cs"),
-                   "private static void OnActionClicked(string lineId)")
+                   "private static void OnActionClicked(string lineId, string boundSku, int boundPrice)")
     order = [body.index(s) for s in (
         "DecideFor(",
         "if (!d.Enabled || string.IsNullOrEmpty(d.TargetSku))",
-        "ln.rungs[i].sku == d.TargetSku",
+        "if (d.TargetSku != boundSku || d.Price != boundPrice)",
+        "ln.rungs[i].sku == boundSku",
         "if (devBoard != null)",
         "ApiClient.PurchaseItem(")]
     assert order == sorted(order), order
@@ -372,7 +375,7 @@ def test_the_entry_row_yields_only_to_an_enabled_button():
     build = code_of(_plugin("TitleLaddersUI.cs"), "private static Entry BuildEntry(Transform parent, int idx)")
     assert "if (e.enabled && NativeUI.PointerOverActive(e.btn)) return;" in build
     assert "ToggleDropdown(e.line);" in build
-    assert "OnActionClicked(e.line)" in build
+    assert "OnActionClicked(e.line, e.sku, e.price)" in build
 
 
 def test_a_local_board_never_buys_or_wears():

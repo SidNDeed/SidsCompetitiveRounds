@@ -16,6 +16,8 @@ CardDrawEvidence.cs	CardDrawEvidence	PlayerById	GetPlayerWithID	R	the card-draw 
 CardDrawEvidence.cs	CardDrawEvidence	Rounds	players	R	the card-draw evidence record: a raw fact of the pick phase written into the record the server judges; it decides no count, send gate, damage, pick or result (each body's rounds won, recorded as seen)	
 CombatEvidence.cs	CombatEvidence	BeginGame	OtherActiveFighters	V	the opponent the record is about is the one other fighter of OtherActiveFighters(), the kept view	
 CombatEvidence.cs	CombatEvidence	ResolvePlayers	GetPlayerWithActorID	R	the combat evidence record: a raw fact written into the record the server judges; it decides no count, damage, block, hit or result (the bodies of this seat's actor and the opponent's actor, resolved once for the window)	
+CombatLedger.cs	CombatLedger	Sample	players	R	ask 9 combat ledger: one kills-timeline seat per present body, recorded as seen for the session report; it decides no count, send gate, damage, pick or result	
+CombatTelemetry.cs	CombatTelemetry	SoleOpponentOf	players	N	ask 9 kill credit: runs only when OneVsOneRoom() holds (no FFA, no OVT, no cr_ff team room), so never in a gated room; any other room returns -1 before the list is read	
 CompetitiveUI.cs	CompetitiveUI	DrawDanceWheel	players	N	UI	
 CompetitiveUI.cs	CompetitiveUI	FfaMatchPointName	players	N	HUD label	
 CompetitiveUI.cs	CompetitiveUI	MutedPlayersLine	PlayerList	N	chat UI	
@@ -348,12 +350,16 @@ SessionReportModel.cs	SessionReportModel	FinalScore	RoomPlayers	N	the session re
 SessionReportModel.cs	SessionReportModel	FinishRace	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportModel.cs	SessionReportModel	MakeBars	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportModel.cs	SessionReportModel	RatingCell	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
-SessionReportModel.cs	SessionReportModel	ScoreLine	RoomPlayers	N	the session report model's own player list (SessionReportModel.cs:98, 461), not the room's	
-SessionReportModel.cs	SessionReportModel	TeamScoreLabel	RoomPlayers	N	the session report model's own player list (SessionReportModel.cs:98, 461), not the room's	
+SessionReportModel.cs	SessionReportModel	RatingDelta	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportModel.cs	SessionReportModel	SideId	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportModel.cs	SessionReportModel	SideNameIn	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportModel.cs	SessionReportModel	SumOf	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
 SessionReportRules.cs	SessionReportRules	Derive	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportRules.cs	SessionReportRules	Parse	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportView.cs	SessionReportView	DrawBars	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportView.cs	SessionReportView	DrawProgressPage	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
+SessionReportView.cs	SessionReportView	DrawToggles	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportView.cs	SessionReportView	SyncToggles	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
 SpectatorPatches.cs	Spectator_NoMapAuthority_CallInBare_Patch	Prefix	MasterFenced	F	a fenced master sends no call-in (item 13, row 48)	
 SpectatorPatches.cs	Spectator_NoMapAuthority_CallIn_Patch	Prefix	MasterFenced	F	a fenced master sends no call-in (item 13, row 48)	
 SpectatorPatches.cs	Spectator_NoMapAuthority_Load_Patch	Prefix	MasterFenced	F	a fenced master sends no map load (item 13, row 48)	
