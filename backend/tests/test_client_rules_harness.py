@@ -1583,7 +1583,7 @@ def test_each_avatar_claim_has_its_mutation_and_its_control(harness_run, cid):
 # AvatarPickerRules.cs decides a tile's label, ring and live buttons, what a
 # click does and where a composed face part sits; AvatarPickerRulesSelfTest.cs
 # executes it. Every case prints its measurement, so a wrong ring or rect is
-# red by its value (design ai-collab/seat-b/ASK5-DESIGN.md section 2.5).
+# red by its value (ask 5: each picker rule is judged by the value it prints).
 _PICKER_CASES = [
     "tile: the eight labels count presets from one",
     "tile: an absent or never-authored slot is empty, wears no ring and has no live button",
@@ -2271,3 +2271,74 @@ def test_the_body_carries_the_fields_the_server_reads_and_no_other(harness_run):
     assert read and read[-1] == "log_text" and not [k for k in read if "reporter" in k], read
     got = dict(part.split("=", 1) for part in _got(_named_case(harness_run, "the body names no reporter", "playerreport")).split(" "))
     assert got == {"keys": ",".join(read[:-1]), "with_log": ",".join(read), "names_a_reporter": "False"}, (got, read)
+
+
+# -- the built mod DLL's bytes (suite dllscan) --------------------------------
+#
+# BuiltDllScanSelfTest.cs proves its scanner on planted byte arrays, then scans
+# the DLL at the build's output path: the standalone variant marker in UTF-16LE
+# at any offset, no other variant's marker, no path text (the Windows home
+# prefix, and the tree root and home folder read at run time). Where nothing
+# was built the last line is a SKIP, never a PASS.
+_DLLSCAN_PLANTED = [
+    "planted: the marker in UTF-16LE at an odd offset is found there and the bytes are clean",
+    "planted: the marker in UTF-16LE at an even offset is found there and the bytes are clean",
+    "planted control: the marker in UTF-8 only is not the marker, the scan refuses",
+    "planted control: clean bytes with no marker are refused",
+    "planted: the Thunderstore marker beside the standalone one is refused, UTF-16LE at an odd offset",
+    "planted: the Windows home prefix in UTF-8 is refused",
+    "planted: the Windows home prefix in UTF-16LE at an odd offset is refused, in either spelling and any case",
+    "planted: the tree root read at run time is refused in UTF-8 and in UTF-16LE",
+    "planted: the home folder read at run time is refused in UTF-8 and in UTF-16LE",
+]
+_DLLSCAN_BUILT = "built DLL: the standalone marker in UTF-16LE, no other variant's marker, no path text"
+
+
+def _dllscan_built_line(proc):
+    hits = [l for l in proc.stdout.splitlines()
+            if l.startswith("[dllscan] ") and (" | case=" + _DLLSCAN_BUILT + " |") in l]
+    assert len(hits) == 1, "expected one built-DLL line, found %d" % len(hits)
+    return hits[0]
+
+
+def test_the_dll_scan_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "dllscan" in suites, "the BuiltDllScan suite did not report"
+    run, fail, verdict = suites["dllscan"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[dllscan\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, (
+        "the suite declared run=%d but printed %d case lines" % (run, printed))
+    built = _dllscan_built_line(harness_run)
+    scanned = 0 if built.startswith("[dllscan] SKIP") else 1
+    assert run == len(_DLLSCAN_PLANTED) + scanned, (
+        "the suite has %d cases, this pin names %d" % (run, len(_DLLSCAN_PLANTED) + scanned))
+
+
+@pytest.mark.parametrize("name", _DLLSCAN_PLANTED)
+def test_each_planted_dll_scan_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "dllscan")
+    assert line.startswith("[dllscan] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
+def test_the_built_dll_line_names_the_hash_it_scanned_or_why_it_scanned_nothing(harness_run):
+    line = _dllscan_built_line(harness_run)
+    if line.startswith("[dllscan] SKIP"):
+        assert line.endswith("got=no file at plugin/bin/Release/netstandard2.1/CompetitiveRounds.dll") or (
+            "got=no tree root" in line), line
+        return
+    assert line.startswith("[dllscan] PASS"), line
+    assert re.search(r"\| got=sha256 [0-9a-f]{64} bytes \d+ file ", line), line
+    assert "marker utf16le at " in line and "; hits none;" in line, line
+
+
+def test_the_dll_scan_is_compiled_into_the_harness_and_never_ships():
+    included = re.findall(r'<Compile Include="([^"]+)"', HARNESS.read_text(encoding="utf-8"))
+    assert "BuiltDllScanSelfTest.cs" in included, included
+    plugin_proj = (REPO / "plugin" / "CompetitiveRounds.csproj").read_text(encoding="utf-8")
+    assert "BuiltDllScan" not in plugin_proj
+    assert not (REPO / "plugin" / "BuiltDllScanSelfTest.cs").exists()
+    main = MAIN_CS.read_text(encoding="utf-8")
+    assert 'RunSuite("dllscan"' in main and "BuiltDllScan.SelfTest()" in main

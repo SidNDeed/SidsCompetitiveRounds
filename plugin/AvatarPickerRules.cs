@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace CompetitiveRounds
 {
-    /// <summary>Ask 5 (2026-11-08, design ai-collab/seat-b/ASK5-DESIGN.md): the
+    /// <summary>Ask 5 (2026-11-08): the
     /// pure rules of the avatar-preset picker, executed by the client rules
     /// harness as suite "avatarpicker". The picker shows the eight character-
     /// creator face slots labelled 1-8 and lets the player nominate item 19's

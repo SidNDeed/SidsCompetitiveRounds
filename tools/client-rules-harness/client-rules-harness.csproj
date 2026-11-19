@@ -212,6 +212,7 @@
     <Compile Include="CosmeticCarrierLedgerSelfTest.cs" />
     <Compile Include="../../plugin/PlayerReportRules.cs" />
     <Compile Include="PlayerReportRulesSelfTest.cs" />
+    <Compile Include="BuiltDllScanSelfTest.cs" />
   </ItemGroup>
 
 </Project>

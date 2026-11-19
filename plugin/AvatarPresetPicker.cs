@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CompetitiveRounds
 {
-    /// <summary>Ask 5 (2026-11-08, design ai-collab/seat-b/ASK5-DESIGN.md): the
+    /// <summary>Ask 5 (2026-11-08): the
     /// "AVATAR PRESETS" row on the game's main menu and the picker it opens.
     /// The picker shows the eight character-creator face slots labelled 1-8,
     /// each face composed from the game's own CharacterItem sprites the way

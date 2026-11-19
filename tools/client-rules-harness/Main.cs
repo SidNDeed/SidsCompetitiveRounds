@@ -288,6 +288,17 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // The built mod DLL's bytes: the standalone variant marker in UTF-16LE,
+            // no other variant's marker and no path text; the scanner is proven on
+            // planted bytes first, and the case prints the hash of the file it read.
+            if (!RunSuite("dllscan", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = BuiltDllScan.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             string verdict = suites > 0 && totalRun > 0 && totalFail == 0 ? "PASS" : "FAIL";
             Console.WriteLine("client-rules-harness suites=" + suites
                               + " run=" + totalRun + " fail=" + totalFail
