@@ -529,18 +529,72 @@ def _h5b(src):
     assert "widths[i] = AdminMenuRules.LauncherWidth(I18n.Tr(ls[i].Label));" in rows
     assert "AdminMenuRules.PackRows(widths, AdminMenuRules.RowSpacing, AdminMenuRules.ContentWidth)" in rows
     region = "".join(_body(nu, sig) for sig in BUTTON_SPANS + (LSIZE,))
-    for m in re.finditer(r"\bSharedVerdictWidth\(([^;]*?)\);", region):
-        inner = m.group(1)
-        assert re.match(r'^new\[\] \{ I18n\.Tr\("[^"]+"\)(, I18n\.Tr\("[^"]+"\))* \}$', inner), inner
-    for m in re.finditer(r"(?<!Shared)\bVerdictWidth\(([^)]*\))\)", region):
-        assert m.group(1).startswith('I18n.Tr("'), m.group(0)
-    for m in re.finditer(r"\bLauncherWidth\(([^)]*\))\)", region):
-        assert m.group(1).startswith("I18n.Tr("), m.group(0)
+    # Client fold fix 1 (M6): each call's whole argument, read by balanced parentheses (a literal's
+    # own parentheses and quotes do not end it), and the sites pinned both ways: a site added,
+    # removed or measured on anything but its translated label reds here.
+    shared = _call_args(region, "SharedVerdictWidth")
+    for inner in shared:
+        assert re.fullmatch(r'new\[\] \{ I18n\.Tr\("[^"]+"\)(, I18n\.Tr\("[^"]+"\))* \}', inner), inner
+    assert len(shared) == H5B_SHARED_SITES, shared
+    verdict = _call_args(region, "VerdictWidth")
+    for inner in verdict:
+        assert re.fullmatch(r'I18n\.Tr\("[^"]+"\)', inner), "VerdictWidth(%s) measures no translated label" % inner
+    assert sorted(verdict) == sorted(H5B_VERDICT_SITES), verdict
+    launcher = _call_args(region, "LauncherWidth")
+    for inner in launcher:
+        assert re.fullmatch(r"I18n\.Tr\([^()]+\)", inner), "LauncherWidth(%s) measures no translated label" % inner
+    assert launcher == list(H5B_LAUNCHER_SITES), launcher
+
+
+H5B_SHARED_SITES = 2   # the flag row's Accept/Discard and the series row's four verdicts
+H5B_VERDICT_SITES = ('I18n.Tr("Details")', 'I18n.Tr("Length")', 'I18n.Tr("Unban")')
+H5B_LAUNCHER_SITES = ("I18n.Tr(label)",)
+
+
+def _call_args(text, name):
+    """The whole argument of every call of `name` (not of a longer name ending in it), read to its
+    balanced closing parenthesis; a string literal's characters never open or close one."""
+    out = []
+    for m in re.finditer(r"(?<![\w])" + name + r"\(", text):
+        i, depth, quote = m.end(), 1, None
+        while i < len(text):
+            c = text[i]
+            if quote:
+                if c == "\\":
+                    i += 1
+                elif c == quote:
+                    quote = None
+            elif c in "\"'":
+                quote = c
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        assert depth == 0, "unbalanced call of %s at %d" % (name, m.start())
+        out.append(text[m.end():i])
+    return out
 
 
 def test_h5b_every_width_is_measured_on_the_translated_label():
     _check(_h5b,
            lambda s: _replace_within(s, NU, GROUPROWS, "LauncherWidth(I18n.Tr(ls[i].Label))", "LauncherWidth(ls[i].Label)"),
+           _control_comment(NU, GROUPROWS))
+
+
+def test_h5b_a_verdict_width_measured_on_a_literal_reds():
+    _check(_h5b,
+           lambda s: _replace(s, NU, 'AdminMenuRules.VerdictWidth(I18n.Tr("Unban"))', 'AdminMenuRules.VerdictWidth("Unban")'),
+           _control_comment(NU, GROUPROWS))
+
+
+def test_h5b_a_verdict_width_site_added_reds():
+    _check(_h5b,
+           lambda s: _replace(s, NU, 'sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Details")), 26)',
+                              'sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Details")) '
+                              '+ AdminMenuRules.VerdictWidth(I18n.Tr("Details")), 26)'),
            _control_comment(NU, GROUPROWS))
 
 
