@@ -411,7 +411,14 @@ namespace CompetitiveRounds
             // Sept 8 r1b L2: the language chooser is a backdrop modal too (Home has the
             // ranked-hint callout + caret as page IMGUI).
             || NativeUI.LangPromptOpen;
-        internal static bool PageImguiHidden => PopupCoversPage || NativeUI.PickerOpen;
+        // Client fold fix 1 (M4): the player report form and the admins' report
+        // viewer are IMGUI surfaces over the F5 page with no uGUI backdrop. They
+        // are drawn before the page block, so while either is open the page's
+        // fields would still take clicks outside the report's box and keys once
+        // focused; PlayerReportUI.AnyOpen hides the page block like a popup does.
+        // The report's own children (the list picker, the log preview) are not
+        // page IMGUI and are drawn after the block, as before.
+        internal static bool PageImguiHidden => PopupCoversPage || NativeUI.PickerOpen || PlayerReportUI.AnyOpen;
 
         /// <summary>Called from OnGUI. FPS + notifications + match status. The server-down
         /// banner moved to the F5 menu (NativeUI.RefreshServerBanner) — it was constantly
@@ -474,6 +481,7 @@ namespace CompetitiveRounds
             // form opens and which therefore have to draw on top of it.
             PlayerReportUI.Draw();
             PlayerReportUI.DrawAdmin();
+            PlayerReportUI.UseUpPointerBehind();   // M4: the report screens' IMGUI backdrop
             DrawLogViewerModal();
             DrawBlockDebug();  // debug-only; toggle via BlockDebugEnabled below
             DrawInputOverlay();
@@ -515,7 +523,8 @@ namespace CompetitiveRounds
             }
             // The picker's own search field, alone: the picker is one of the surfaces
             // the block hides under (its field and the page's must not share focus).
-            if (NativeUI.PickerOpen && !PopupCoversPage)
+            // M4: a report screen over the picker hides its field as well.
+            if (NativeUI.PickerOpen && !PopupCoversPage && !PlayerReportUI.AnyOpen)
                 DrawPickerSearch();   // Aug 6 item 2 — searchable metric/card dropdown
             // The shop's trail preview lives on a uGUI canvas ABOVE the popups'
             // (30001 vs 30000) and follows the cursor: end it the frame a popup
@@ -1700,12 +1709,14 @@ namespace CompetitiveRounds
         // not an alert; the rule is still there when the popup closes.
         //
         // The flag is NOT PageImguiHidden, which is the gate the page-level
-        // IMGUI block uses: that one means "a uGUI popup covers the F5 PAGE",
-        // so it is FALSE for the backdrop-less IMGUI modals (bug report, log
-        // viewer, confirms, admin prompt, session report - they live in
-        // BackdroplessModalOpen) and FALSE for a plainly open F5 menu, which
-        // are most of what this strip was painting over. AnyModalOwnsInput is
-        // the superset: it contains every term of PageImguiHidden (via
+        // IMGUI block uses: that one means "a uGUI popup, the metric picker or a
+        // player report screen covers the F5 PAGE", so it is FALSE for the other
+        // backdrop-less IMGUI modals (bug report, log viewer, confirms, admin
+        // prompt, session report - they live in BackdroplessModalOpen) and FALSE
+        // for a plainly open F5 menu, which are most of what this strip was
+        // painting over. AnyModalOwnsInput is the superset: it contains every
+        // term of PageImguiHidden (the report screens via BackdroplessModalOpen,
+        // the rest via
         // OtherModalOwnsInput) plus those modals. NativeUI.IsOpen adds the menu
         // itself, and it is live at OnGUI time - SpectatorHud.DrawBlackout
         // already chooses the bar over the cover by reading it there.
@@ -2101,7 +2112,7 @@ namespace CompetitiveRounds
             compareSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 9, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 9, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetCompareSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2190,7 +2201,7 @@ namespace CompetitiveRounds
             lbSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 1, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 1, SessionReportView.Active) || PageImguiHidden) return;   // M4: never under a popup or a report screen, whoever calls it
                 Rect r = NativeUI.GetLbSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2225,7 +2236,7 @@ namespace CompetitiveRounds
             cardStatsSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 2, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 2, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetCardStatsSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2262,7 +2273,7 @@ namespace CompetitiveRounds
             infoSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 15, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 15, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetInfoSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2302,7 +2313,7 @@ namespace CompetitiveRounds
             histSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 0, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 0, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetHistorySearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)

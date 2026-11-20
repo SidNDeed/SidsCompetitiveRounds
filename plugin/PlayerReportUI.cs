@@ -40,6 +40,47 @@ namespace CompetitiveRounds
 
         internal static bool AnyOpen { get { return _open || _adminOpen; } }
 
+        // ---- over the page (client fold fix 1, M4) -----------------------------------
+        //
+        // Both screens are IMGUI with no uGUI backdrop, drawn by CompetitiveUI
+        // before the page's own IMGUI. While either is open the page block is
+        // hidden (CompetitiveUI.PageImguiHidden reads AnyOpen); on top of that a
+        // page field that held the keyboard keeps nothing (its focus is cleared
+        // on the first frame drawn after an opening), and every pointer event the
+        // screens' own controls left unused ends here, so nothing IMGUI drawn
+        // after them takes it - except the list picker and the log preview the
+        // form opens, which draw after it and own the mouse while they are up.
+        // Never the EventSystem, never the main menu's raycaster.
+        private static bool _clearFocus;
+
+        private static void ClearPageFocus()
+        {
+            if (!_clearFocus) return;
+            _clearFocus = false;
+            GUIUtility.keyboardControl = 0;
+        }
+
+        /// <summary>Called by CompetitiveUI.DrawUI right after Draw and DrawAdmin:
+        /// the screens' IMGUI backdrop. A mouse or wheel event that is still
+        /// unused is used up here.</summary>
+        internal static void UseUpPointerBehind()
+        {
+            if (!AnyOpen) return;
+            if (CompetitiveUI.ArtistPromptOpen || CompetitiveUI.LogViewerOpen) return;
+            var ev = Event.current;
+            if (ev == null) return;
+            switch (ev.type)
+            {
+                case EventType.MouseDown:
+                case EventType.MouseUp:
+                case EventType.MouseDrag:
+                case EventType.ScrollWheel:
+                case EventType.ContextClick:
+                    ev.Use();
+                    break;
+            }
+        }
+
         private static string SessionKeyNow()
         {
             return MarkOf(ApiClient.SessionTokenToStamp());
@@ -63,6 +104,7 @@ namespace CompetitiveRounds
         internal static void Open()
         {
             _open = true;
+            _clearFocus = true;
             if (!_sending)
             {
                 _game = null; _other = null; _reason = ""; _details = ""; _status = "";
@@ -214,6 +256,7 @@ namespace CompetitiveRounds
             if (!_open) return;
             if (!NativeUI.IsOpen) { _open = false; return; }
             EnsureStyles();
+            ClearPageFocus();
 
             // A picker or the log preview is up: it owns Escape and the mouse.
             bool covered = CompetitiveUI.ArtistPromptOpen || CompetitiveUI.LogViewerOpen;
@@ -524,6 +567,7 @@ namespace CompetitiveRounds
         internal static void OpenAdmin()
         {
             _adminOpen = true;
+            _clearFocus = true;
             _selectedId = null; _confirm = ""; _note = ""; _adminStatus = "";
             _logFor = null; _logLines = null;
             LoadAdmin();
@@ -664,6 +708,7 @@ namespace CompetitiveRounds
             if (!_adminOpen) return;
             if (!NativeUI.IsOpen) { _adminOpen = false; return; }
             EnsureStyles();
+            ClearPageFocus();
 
             var ev = Event.current;
             if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
