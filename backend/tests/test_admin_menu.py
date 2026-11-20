@@ -20,6 +20,7 @@ commit), widths and colours reach the buttons only through the rule, the scope
 set is the table's, the labels are the design's, and the fenced tab-framework
 lines are untouched.
 """
+import ast
 import hashlib
 import io
 import json
@@ -532,15 +533,15 @@ def _h5b(src):
     # Client fold fix 1 (M6): each call's whole argument, read by balanced parentheses (a literal's
     # own parentheses and quotes do not end it), and the sites pinned both ways: a site added,
     # removed or measured on anything but its translated label reds here.
-    shared = _call_args(region, "SharedVerdictWidth")
+    shared = _whole_args_of(region, "SharedVerdictWidth")
     for inner in shared:
         assert re.fullmatch(r'new\[\] \{ I18n\.Tr\("[^"]+"\)(, I18n\.Tr\("[^"]+"\))* \}', inner), inner
     assert len(shared) == H5B_SHARED_SITES, shared
-    verdict = _call_args(region, "VerdictWidth")
+    verdict = _whole_args_of(region, "VerdictWidth")
     for inner in verdict:
         assert re.fullmatch(r'I18n\.Tr\("[^"]+"\)', inner), "VerdictWidth(%s) measures no translated label" % inner
     assert sorted(verdict) == sorted(H5B_VERDICT_SITES), verdict
-    launcher = _call_args(region, "LauncherWidth")
+    launcher = _whole_args_of(region, "LauncherWidth")
     for inner in launcher:
         assert re.fullmatch(r"I18n\.Tr\([^()]+\)", inner), "LauncherWidth(%s) measures no translated label" % inner
     assert launcher == list(H5B_LAUNCHER_SITES), launcher
@@ -551,9 +552,10 @@ H5B_VERDICT_SITES = ('I18n.Tr("Details")', 'I18n.Tr("Length")', 'I18n.Tr("Unban"
 H5B_LAUNCHER_SITES = ("I18n.Tr(label)",)
 
 
-def _call_args(text, name):
+def _whole_args_of(text, name):
     """The whole argument of every call of `name` (not of a longer name ending in it), read to its
-    balanced closing parenthesis; a string literal's characters never open or close one."""
+    balanced closing parenthesis; a string literal's characters never open or close one. Its own name:
+    a second module-level `_call_args` would take the place of the one above for every caller."""
     out = []
     for m in re.finditer(r"(?<![\w])" + name + r"\(", text):
         i, depth, quote = m.end(), 1, None
@@ -991,6 +993,24 @@ CLAIMS = [k for k in sorted(globals()) if re.match(r"^_(h\d+b?|i\d+)$", k)]
 
 
 def test_every_claim_has_its_test():
-    tests = [k for k in globals() if k.startswith("test_") and k != "test_every_claim_has_its_test"]
+    tests = [k for k in globals() if k.startswith("test_") and k not in SELF_TESTS]
     assert len(CLAIMS) == 24, CLAIMS
-    assert len(tests) == len(CLAIMS), (len(tests), len(CLAIMS))
+    # Each test belongs to the claim its name begins with (test_h5b_... to _h5b); every claim has
+    # its tests, and the count per claim is pinned: one each, _h5b three (its two mutant tests).
+    owner = {t: "_" + t.split("_")[1] for t in tests}
+    assert set(owner.values()) <= set(CLAIMS), sorted(t for t, c in owner.items() if c not in CLAIMS)
+    per = {c: sum(1 for o in owner.values() if o == c) for c in CLAIMS}
+    assert per == {c: TESTS_PER_CLAIM.get(c, 1) for c in CLAIMS}, per
+
+
+SELF_TESTS = ("test_every_claim_has_its_test", "test_no_module_name_is_defined_twice")
+TESTS_PER_CLAIM = {"_h5b": 3}
+
+
+def test_no_module_name_is_defined_twice():
+    # A second module-level def of a helper's name takes its place for every caller in the file.
+    with open(__file__, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    names = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    assert not twice, twice
