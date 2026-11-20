@@ -1034,3 +1034,57 @@ def test_b22_the_row_label_is_the_whole_key():
     _check(_p22,
            lambda s: _replace(s, PP, 'return I18n.Tr("AVATAR PRESETS");', 'return I18n.Tr("AVATAR " + "PRESETS");'),
            _control_comment(PP, ROW_LABEL, within=ROW_BUTTON))
+
+
+# -- client fold fix 1 (M2): the picker's own buttons act while it holds the modal block --------
+
+OWN = "private static GameObject Own(GameObject button)"
+MINE = "private static bool Mine()"
+ACT_UNDER = "public static bool ActUnderModalBlock(GameObject go)"
+CLICK_GATE = "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return"
+
+
+def _m2(src):
+    """Every button the picker builds is passed through Own, which sets the
+    handler's bypassModalBlock; every action it builds asks Mine() first, so it
+    runs only while no other input owner has the screen; no handler's callback
+    is replaced after it is built; the picker sets bypassModalBlock nowhere else; and
+    ClickHandler's two gates (the press and the Submit) still refuse every
+    handler without it, and every handler at all under a backdrop-less modal."""
+    pp = _code(src[PP])
+    built = pp.count("UIFactory.CreateButton(")
+    owned = pp.count("Own(UIFactory.CreateButton(")
+    assert built == owned == 6, "picker buttons: %d built, %d through Own (want 6 and 6)" % (built, owned)
+    own = _body(src[PP], OWN)
+    assert "UIFactory.ActUnderModalBlock(button);" in own, "Own does not let its button act under the picker's block"
+    flag = _body(src[NU], ACT_UNDER)
+    assert "ch.bypassModalBlock=true;" in flag and "onClick" not in flag, "ActUnderModalBlock does more or less than the flag"
+    assert "return !CompetitiveUI.InputOwnedBesidesAvatarPicker;" in _body(src[PP], MINE), \
+        "Mine() does not yield to the other input owners"
+    acts = re.findall(r"\(\) => \{ if \(Mine\(\)\) [^{}]*; \}", pp)
+    assert len(acts) == 6, "picker actions asking Mine() first: %d (want 6)" % len(acts)
+    assert re.search(r"\.\s*onClick\s*=(?!=)", pp) is None, "the picker replaces a handler's callback"
+    assert pp.count("bypassModalBlock") == 0 and pp.count("ActUnderModalBlock(") == 1, \
+        "the picker sets bypassModalBlock outside Own"
+    assert _code(src[NU]).count(CLICK_GATE) == 2, "ClickHandler's press and Submit gates changed"
+
+
+def test_m2_the_picker_buttons_act_under_its_own_block():
+    _check(_m2,
+           lambda s: _replace(s, PP, "            UIFactory.ActUnderModalBlock(button);\n", ""),
+           _control_comment(PP, OWN))
+
+
+def test_m2_the_picker_buttons_still_yield_to_every_other_owner():
+    _check(_m2,
+           lambda s: _replace(s, PP, "() => { if (Mine()) Close(); }", "() => Close()"),
+           _control_comment(PP, OWN))
+
+
+def test_m2_every_picker_button_goes_through_own():
+    _check(_m2,
+           lambda s: _replace(s, PP, 'Own(UIFactory.CreateButton("Back", header.transform, "Back", 22f, Color.white, '
+                                     'ButtonColor, () => { if (Mine()) Close(); }, new Vector2(140f, 44f)));',
+                              'UIFactory.CreateButton("Back", header.transform, "Back", 22f, Color.white, '
+                              'ButtonColor, () => { if (Mine()) Close(); }, new Vector2(140f, 44f));'),
+           _control_comment(PP, OWN))
