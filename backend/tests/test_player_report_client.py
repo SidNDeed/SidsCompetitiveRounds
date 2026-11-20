@@ -1444,7 +1444,7 @@ def _m3(src):
     ui = src[UI]
     code = _code(ui)
     busy = set(re.findall(r"\b(_\w+)\s*=\s*true;", code)) - {"_open", "_adminOpen", "_withLog", "_adminClosed",
-                                                                "_countAsked", "_statusGood", "_waiting"}
+                                                                "_countAsked", "_statusGood", "_waiting", "_clearFocus"}
     assert busy == {f for f, *_r in M3_REQUESTS}, "the file's busy flags: %s" % sorted(busy)
     for flag, tracker, fn, call, answer in M3_REQUESTS:
         body = _flat_m3(_body(ui, fn))
@@ -1498,3 +1498,67 @@ def test_m3_a_host_still_alive_holds_its_request():
            lambda s: _replace(s, UI, "if (!_waiting || _host != null) return false;",
                               "if (!_waiting) return false;"),
            _control_comment(UI, RELEASE))
+
+
+# -- client fold fix 1 (M4): the report screens over a page's own IMGUI ------------------------
+
+DRAW_UI = "public static void DrawUI()"
+CLEAR_FOCUS = "private static void ClearPageFocus()"
+USE_UP = "internal static void UseUpPointerBehind()"
+PAGE_SEARCHES = ("private static void DrawLeaderboardSearch()", "private static void DrawCompareSearch()",
+                 "private static void DrawCardStatsSearch()", "private static void DrawHistorySearch()",
+                 "private static void DrawInfoSearch()")
+OPEN_ADMIN = "internal static void OpenAdmin()"
+
+
+def _m4(src):
+    cu, ui = src[CU], src[UI]
+    flat_cu = _flat_m3(_code(cu))
+    assert "internalstaticboolPageImguiHidden=>PopupCoversPage||NativeUI.PickerOpen||PlayerReportUI.AnyOpen;" in flat_cu, \
+        "the page gate does not hide the page under a report screen"
+    draw = _flat_m3(_body(cu, DRAW_UI))
+    assert "PlayerReportUI.Draw();PlayerReportUI.DrawAdmin();PlayerReportUI.UseUpPointerBehind();" in draw, \
+        "the report screens' backdrop does not run right after them"
+    assert "if(NativeUI.PickerOpen&&!PopupCoversPage&&!PlayerReportUI.AnyOpen)DrawPickerSearch();" in draw, \
+        "the metric picker's field is drawn under a report screen"
+    for sig in PAGE_SEARCHES:
+        assert "SessionReportView.Active)||PageImguiHidden)return;" in _flat_m3(_body(cu, sig)), \
+            "%s is not gated by PageImguiHidden" % sig
+    for sig in (OPEN, OPEN_ADMIN):
+        assert "_clearFocus=true;" in _flat_m3(_body(ui, sig)), "%s does not ask for the focus to be cleared" % sig
+    for sig in (DRAW, DRAW_ADMIN):
+        assert "EnsureStyles();ClearPageFocus();" in _flat_m3(_body(ui, sig)), "%s does not clear the focus" % sig
+    assert "GUIUtility.keyboardControl=0;" in _flat_m3(_body(ui, CLEAR_FOCUS))
+    use = _flat_m3(_body(ui, USE_UP))
+    assert "if(CompetitiveUI.ArtistPromptOpen||CompetitiveUI.LogViewerOpen)return;" in use, \
+        "the backdrop takes the events of the form's own picker or log preview"
+    for kind in ("MouseDown", "MouseUp", "MouseDrag", "ScrollWheel", "ContextClick"):
+        assert "caseEventType.%s:" % kind in use, kind
+    assert "ev.Use();" in use, "the backdrop uses nothing up"
+    for banned in ("EventSystem", "GraphicRaycaster"):
+        assert banned not in _code(ui), "the report screens touch the %s" % banned
+
+
+def test_m4_the_page_block_stands_down_under_a_report_screen():
+    _check(_m4,
+           lambda s: _replace(s, CU, " || NativeUI.PickerOpen || PlayerReportUI.AnyOpen;", " || NativeUI.PickerOpen;"),
+           _control_comment(UI, USE_UP))
+
+
+def test_m4_the_leaderboard_search_is_gated_whoever_calls_it():
+    _check(_m4,
+           lambda s: _replace(s, CU, "NativeUI.CurrentTab == 1, SessionReportView.Active) || PageImguiHidden) return;",
+                              "NativeUI.CurrentTab == 1, SessionReportView.Active)) return;"),
+           _control_comment(UI, USE_UP))
+
+
+def test_m4_the_backdrop_uses_up_the_pointer():
+    _check(_m4,
+           lambda s: _replace(s, UI, "                    ev.Use();\n                    break;\n", "                    break;\n"),
+           _control_comment(UI, USE_UP))
+
+
+def test_m4_an_opening_clears_the_page_focus():
+    _check(_m4,
+           lambda s: _replace(s, UI, "            _open = true;\n            _clearFocus = true;\n", "            _open = true;\n"),
+           _control_comment(UI, USE_UP))
