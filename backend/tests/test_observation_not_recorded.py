@@ -388,3 +388,118 @@ def test_each_report_route_logs_through_the_rule_once():
     every = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Name) and n.func.id == "_log_not_recorded"]
     assert len(every) == 3, len(every)
+    # The call's statement stands after the route's session check and after its
+    # signature refusal (the If that raises 403), so a refused request writes no line.
+    for route in ("submit_team_match", "submit_ovt_match", "submit_ffa_match"):
+        body = fns[route].body
+
+        def first(pred, body=body):
+            return next(i for i, st in enumerate(body) if any(pred(n) for n in ast.walk(st)))
+
+        log_at = first(lambda n: isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                       and n.func.id == "_log_not_recorded")
+        session_at = first(lambda n: isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                           and n.func.id == "_check_steam_session")
+        sig_at = next(i for i, st in enumerate(body)
+                      if isinstance(st, ast.If) and "HTTPException(403" in ast.unparse(st))
+        assert session_at < sig_at < log_at, (route, session_at, sig_at, log_at)
+
+
+# ── the line only for a report the route has taken as authentic; the helper is total ──
+
+from fastapi import HTTPException  # noqa: E402
+
+_ROUTES = {"2v2": ("submit_team_match", "_verify_team_hmac", "_settle_team_report"),
+           "1v2": ("submit_ovt_match", "_verify_ovt_hmac", "_settle_ovt_report"),
+           "FFA": ("submit_ffa_match", "_verify_ffa_hmac", None)}
+_REFUSED_OBS = {"2v2": ("t1a_telemetry", "t1a_telemetry.kills"),
+                "1v2": ("solo_telemetry", "solo_telemetry.kills"),
+                "FFA": (None, "players[1].telemetry.kills")}
+
+
+class _Reached(Exception):
+    """The FFA route went past its checks and its log call into its settle body."""
+
+
+def _route_body(kind):
+    body = _base(kind)
+    field, _name = _REFUSED_OBS[kind]
+    if kind == "FFA":
+        body["lobby_id"] = "00000000-0000-4000-8000-0000000000f1"
+        body["players"][1]["telemetry"] = {"kills": 2001}
+    else:
+        body[field] = {"kills": 2001}
+    body["hmac_signature"] = "0" * 64
+    return body
+
+
+def _drive(monkeypatch, kind, *, session_ok=True, sig_ok=True):
+    """Calls the route function itself with the checks around it stubbed: the
+    session check passes or answers 401; the signature is the route's own
+    verifier over a wrong signature (403) or a stub that accepts; what follows
+    the checks is a stub that answers. Returns (outcome, REPORT-OBS lines)."""
+    route, verify, settle = _ROUTES[kind]
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "obs-route-key")
+
+    async def session(*_a, **_k):
+        if not session_ok:
+            raise HTTPException(401, "Steam session required")
+
+    async def nothing(*_a, **_k):
+        return None
+
+    async def settled(_db, report, **_k):
+        return {"settled": kind}
+
+    async def reached(*_a, **_k):
+        raise _Reached()
+
+    monkeypatch.setattr(main, "_check_steam_session", session)
+    monkeypatch.setattr(main, "_ffa_settle_due_windows_for_report", nothing)
+    monkeypatch.setattr(main, "_report_window_receive", nothing)
+    monkeypatch.setattr(main, "_assert_no_service_subject", reached)
+    if settle:
+        monkeypatch.setattr(main, settle, settled)
+    if sig_ok:
+        monkeypatch.setattr(main, verify, lambda _r: "v2")
+    body = _route_body(kind)
+    report = REPORTS[kind].model_validate(body)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            outcome = ("answer", asyncio.run(getattr(main, route)(report, _Req(body), db=None)))
+        except HTTPException as ex:
+            outcome = ("refused", ex.status_code, ex.detail)
+        except _Reached:
+            outcome = ("settling",)
+    return outcome, [ln for ln in buf.getvalue().splitlines() if ln.startswith("[REPORT-OBS]")]
+
+
+@pytest.mark.parametrize("refusal", ["no_session", "bad_signature"])
+@pytest.mark.parametrize("kind", sorted(_ROUTES))
+def test_a_refused_request_writes_no_line_and_keeps_its_refusal(monkeypatch, kind, refusal):
+    outcome, lines = _drive(monkeypatch, kind, session_ok=refusal != "no_session",
+                            sig_ok=False)
+    want = 401 if refusal == "no_session" else 403
+    assert outcome[:2] == ("refused", want), outcome
+    assert lines == [], lines
+
+
+@pytest.mark.parametrize("kind", sorted(_ROUTES))
+def test_an_accepted_report_writes_exactly_one_line(monkeypatch, kind):
+    outcome, lines = _drive(monkeypatch, kind)
+    assert outcome == (("settling",) if kind == "FFA" else ("answer", {"settled": kind})), outcome
+    assert lines == [f"[REPORT-OBS] {kind} report: taken as not recorded: {_REFUSED_OBS[kind][1]}"], lines
+
+
+@pytest.mark.parametrize("kind", sorted(_ROUTES))
+def test_the_helper_is_total_a_failing_name_walk_changes_no_answer(monkeypatch, kind):
+    as_is, _lines = _drive(monkeypatch, kind)
+
+    def walk_fails(*_a, **_k):
+        raise RuntimeError("name walk failed")
+
+    monkeypatch.setattr(main, "_schema_not_recorded_fields", walk_fails)
+    failing, lines = _drive(monkeypatch, kind)
+    assert failing == as_is, (failing, as_is)
+    assert lines == [], lines
