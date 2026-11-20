@@ -382,6 +382,7 @@ namespace CompetitiveRounds
         internal static void Pump()
         {
             if (_countAsked && !NativeUI.IsOpen) _countAsked = false;     // the next opening of the menu may ask again
+            ReleaseLostRequests();
             PumpAdminLog();
             int workerId;
             Bundle r = _job.TakeFinished(out workerId);
@@ -407,7 +408,55 @@ namespace CompetitiveRounds
                 Finish(413, "body_too_large", false);
                 return;
             }
+            _sendOnHost.Begin();
             ApiClient.SubmitPlayerReportBody(r.Body, r.Probe, Finish);
+        }
+
+        // ---- requests whose coroutine host is destroyed (client fold fix 1, M3) ----
+        //
+        // Each request's answer is a callback run by a coroutine on Plugin's
+        // behaviour, and Unity stops a coroutine without running anything more
+        // when that behaviour is destroyed, which a scene change does (#508).
+        // The busy flags of this file - _sending with _pending (the form's
+        // Send), _adminLoading (the list), _closing (a verdict) and _logLoading
+        // (a stored log's read) - were cleared only in those callbacks, so one
+        // lost answer held its button for the rest of the run. Each request now
+        // records the behaviour it started on; once Unity reports that behaviour
+        // destroyed and no answer came, the next tick clears the request's flag.
+        // The clean-up sends nothing: a press after it is a new press.
+        private sealed class OnHost
+        {
+            private MonoBehaviour _host;
+            private bool _waiting;
+
+            internal void Begin() { _host = Plugin.Instance; _waiting = true; }
+            internal void End() { _waiting = false; _host = null; }
+
+            /// <summary>True once, for a request still waiting on a behaviour
+            /// Unity reports destroyed (UnityEngine.Object's == null).</summary>
+            internal bool Lost()
+            {
+                if (!_waiting || _host != null) return false;
+                _waiting = false;
+                return true;
+            }
+        }
+
+        private static readonly OnHost _sendOnHost = new OnHost(), _adminLoadOnHost = new OnHost(),
+                                       _closeOnHost = new OnHost(), _logOnHost = new OnHost();
+
+        /// <summary>MAIN THREAD, from Pump: each request whose host is gone ends
+        /// as a request with no answer, and its flag is cleared.</summary>
+        private static void ReleaseLostRequests()
+        {
+            if (_sendOnHost.Lost())
+            {
+                Plugin.Log.LogInfo("[PLAYER-REPORT] the report's request was stopped with its host; Send is free again");
+                Finish(0, "", false);
+            }
+            if (_adminLoadOnHost.Lost()) _adminLoading = false;
+            if (_closeOnHost.Lost()) { _closing = false; _confirm = ""; }
+            if (_logOnHost.Lost()) { _logLoading = false; _logFor = null; }
         }
 
         /// <summary>The answer to a press (or the reason there was none): into
@@ -418,6 +467,7 @@ namespace CompetitiveRounds
         /// no sign-in.</summary>
         private static void Finish(int status, string code, bool logStored, string carried = null)
         {
+            _sendOnHost.End();
             Pending p = _pending;
             _pending = null;
             _sending = false;
@@ -499,8 +549,10 @@ namespace CompetitiveRounds
             _adminLoading = true;
             int mine = ++_adminLoad;
             int ticket = ++_badgeAsked;
+            _adminLoadOnHost.Begin();
             ApiClient.FetchPlayerReports(MatchTracker.LocalSteamId, _adminFilter, 100, (status, code, reports, openTotal) =>
             {
+                _adminLoadOnHost.End();
                 _adminLoading = false;
                 AdminAnswered(status, code);
                 if (status != 200 || mine != _adminLoad) return;
@@ -541,8 +593,10 @@ namespace CompetitiveRounds
         {
             if (_adminClosed || _closing || r == null) return;
             _closing = true;
+            _closeOnHost.Begin();
             ApiClient.ClosePlayerReport(MatchTracker.LocalSteamId, r.Id, verdict, (_note ?? "").Trim(), (status, code) =>
             {
+                _closeOnHost.End();
                 _closing = false;
                 _confirm = "";
                 AdminAnswered(status, code);
@@ -558,8 +612,10 @@ namespace CompetitiveRounds
             if (_adminClosed || _logLoading || r == null || !r.HasLog) return;
             string id = r.Id;
             _logFor = id; _logLines = null; _logLoading = true;
+            _logOnHost.Begin();
             ApiClient.FetchPlayerReportLog(MatchTracker.LocalSteamId, id, (status, code, text) =>
             {
+                _logOnHost.End();
                 AdminAnswered(status, code);
                 bool started = status == 200 && _logFor == id
                     && _logJob.Start("SCR-PlayerReportLog",
