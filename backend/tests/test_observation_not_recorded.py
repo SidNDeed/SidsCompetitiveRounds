@@ -1,0 +1,390 @@
+"""An advisory observation never stops a result (client fold fix 1, H1).
+
+Every report kind that carries a telemetry blob (the 2v2 report's four seat
+blobs, the 1v2 report's three, the FFA entry's inline telemetry) takes a value
+that fails its own field's declaration (wrong type, outside its bound, over its
+length, not finite) in any field of a blob, a blob that is not an object, and
+the 2v2 and 1v2 reports' point_timeline and point_times, as "not recorded"
+(None) and validates the report exactly as one without that field. Every
+signed or required field keeps its declaration and its 422.
+
+The cases are generated from the models' own field lists, so a blob field or a
+seat blob added later without schemas.NotRecordedWhenInvalid turns the census
+red, and its bad-value cases with it. The route half (the game recorded, the
+column NULL) runs on PostgreSQL in test_title_ladder_hooks_live.py (2v2, FFA)
+and test_ovt_abandoned_horizon.py (1v2).
+"""
+import ast
+import asyncio
+import contextlib
+import hashlib
+import hmac
+import inspect
+import io
+import json
+import math
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel, ValidationError
+
+import main
+import schemas
+
+BLOB = schemas.TeamPlayerTelemetry
+POINT_FIELDS = ("point_timeline", "point_times")
+REPORTS = {"2v2": schemas.TeamMatchReport, "1v2": schemas.OvtMatchReport,
+           "FFA": schemas.FfaMatchReport}
+MAIN_PY = Path(main.__file__)
+
+S = ["7656119000000%04d" % i for i in range(1, 5)]
+
+
+def _pd(steam):
+    return {"steam_id": steam, "display_name": "obs" + steam[-2:]}
+
+
+def _base(kind):
+    """A minimal valid body of each report kind."""
+    if kind == "2v2":
+        return {"series_id": "s-obs", "t1a": _pd(S[0]), "t1b": _pd(S[1]), "t2a": _pd(S[2]),
+                "t2b": _pd(S[3]), "t1_rounds_won": 5, "t2_rounds_won": 2, "winner_team": 1,
+                "photon_room_id": "team_obs_000001_r1", "reported_by_steam_id": S[0]}
+    if kind == "1v2":
+        return {"series_id": "s-obs", "solo": _pd(S[0]), "duo_a": _pd(S[1]),
+                "duo_b": _pd(S[2]), "solo_rounds_won": 4, "duo_rounds_won": 2,
+                "winner_side": 1, "photon_room_id": "ovt_obs_000001_r1",
+                "reported_by_steam_id": S[0]}
+    return {"lobby_id": "l-obs", "winner_steam_id": S[0], "reported_by_steam_id": S[0],
+            "photon_room_id": "ffa_obs_r1",
+            "players": [{"steam_id": s, "slot": i, "rounds_won": 3 - i, "points_total": 6 - 2 * i}
+                        for i, s in enumerate(S[:3])]}
+
+
+def _names_blob(annotation):
+    """True when `annotation` names the blob model anywhere."""
+    return annotation is BLOB or any(_names_blob(a) for a in getattr(annotation, "__args__", ()))
+
+
+def _blob_fields(model):
+    """The fields of `model` whose type names the blob model."""
+    return [n for n, i in model.model_fields.items() if _names_blob(i.annotation)]
+
+
+def _slots():
+    """(kind, path) of every blob a report kind carries: a top-level seat
+    field, or players[i].telemetry for the FFA entry."""
+    out = []
+    for kind, model in REPORTS.items():
+        for name in _blob_fields(model):
+            out.append((kind, (name,)))
+    for name in _blob_fields(schemas.FfaPlayerEntry):
+        out.extend([("FFA", ("players", 0, name)), ("FFA", ("players", 2, name))])
+    return out
+
+
+def _put(body, path, value):
+    at = body
+    for step in path[:-1]:
+        at = at[step]
+    at[path[-1]] = value
+
+
+def _get(obj, path):
+    for step in path:
+        obj = obj[step] if isinstance(step, int) else getattr(obj, step)
+    return obj
+
+
+def _decl(info):
+    """(python type, ge, le, max_length) from the field's own declaration."""
+    ge = le = ml = None
+    for m in info.metadata:
+        ge = getattr(m, "ge", ge)
+        le = getattr(m, "le", le)
+        ml = getattr(m, "max_length", ml)
+    base = [a for a in (info.annotation.__args__ if hasattr(info.annotation, "__args__")
+                        else (info.annotation,)) if a is not type(None)]
+    return base[0], ge, le, ml
+
+
+def _bad_values(info):
+    """(label, value) of every kind of bad value the field's declaration
+    refuses: wrong type, below, above, overlong, not finite."""
+    typ, ge, le, ml = _decl(info)
+    out = []
+    if typ in (int, float):
+        out += [("wrong_type", "not-a-number"), ("wrong_type_list", [1])]
+        if ge is not None:
+            out.append(("below", ge - 1))
+        if le is not None:
+            out.append(("above", le + 1))
+        out += [("not_finite_nan", float("nan")), ("not_finite_inf", float("inf"))]
+    elif typ is str:
+        out += [("wrong_type", 5), ("wrong_type_object", {"a": 1})]
+        if ml is not None:
+            out.append(("overlong", "1" * (ml + 1)))
+    else:
+        raise AssertionError(f"no bad values for {typ}")
+    return out
+
+
+def _at_bound_values(info):
+    typ, ge, le, ml = _decl(info)
+    if typ is int:
+        return [v for v in (ge, le) if v is not None] or [0]
+    if typ is float:
+        return [float(v) for v in (ge, le) if v is not None] or [0.0]
+    return ["1" * ml] if ml is not None else ["x"]
+
+
+BLOB_CASES = [(kind, path, field, label, value)
+              for kind, path in _slots()
+              for field, info in BLOB.model_fields.items()
+              for label, value in _bad_values(info)]
+POINT_CASES = [(kind, field, label, value)
+               for kind in ("2v2", "1v2")
+               for field in POINT_FIELDS
+               for label, value in _bad_values(REPORTS[kind].model_fields[field])]
+
+
+def _id(case):
+    kind, path, field, label = case[:4]
+    return "-".join([kind, ".".join(map(str, path)), field, label])
+
+
+# ── the rule, per kind, slot, field and bad value ─────────────────────────────
+
+def _dotted(path):
+    """("players", 2, "telemetry") -> "players[2].telemetry"."""
+    out = ""
+    for step in path:
+        out += f"[{step}]" if isinstance(step, int) else (f".{step}" if out else step)
+    return out
+
+
+@pytest.mark.parametrize("case", BLOB_CASES, ids=[_id(c) for c in BLOB_CASES])
+def test_a_bad_blob_value_is_not_recorded_and_the_report_validates(case):
+    kind, path, field, _label, value = case
+    other = "fps_timeline" if field != "fps_timeline" else "ping_timeline"
+    body = _base(kind)
+    _put(body, path, {field: value, other: "60,61"})
+    report = REPORTS[kind].model_validate(body)
+    blob = _get(report, path)
+    assert blob is not None, "the blob was dropped for one bad field"
+    assert getattr(blob, field) is None
+    assert getattr(blob, other) == "60,61", "a valid sibling field was lost"
+    names = schemas.not_recorded_fields(report, body)
+    assert names == [_dotted(path) + "." + field], names
+
+
+@pytest.mark.parametrize("kind,path", _slots(), ids=["%s-%s" % (k, ".".join(map(str, p)))
+                                                       for k, p in _slots()])
+@pytest.mark.parametrize("value", ["blob", 5, [1, 2], True], ids=["str", "int", "list", "bool"])
+def test_a_blob_that_is_not_an_object_is_not_recorded(kind, path, value):
+    body = _base(kind)
+    _put(body, path, value)
+    report = REPORTS[kind].model_validate(body)
+    assert _get(report, path) is None
+    assert schemas.not_recorded_fields(report, body) == [_dotted(path)]
+
+
+def test_a_valid_report_names_nothing():
+    for kind, path in _slots():
+        body = _base(kind)
+        _put(body, path, {"kills": 2000, "death_times": "1" * 512, "active_seconds": 0})
+        assert schemas.not_recorded_fields(REPORTS[kind].model_validate(body), body) == []
+
+
+@pytest.mark.parametrize("case", POINT_CASES, ids=["%s-%s-%s" % c[:3] for c in POINT_CASES])
+def test_a_bad_point_field_is_not_recorded_and_the_report_validates(case):
+    kind, field, _label, value = case
+    body = _base(kind)
+    body[field] = value
+    other = "point_times" if field == "point_timeline" else "point_timeline"
+    body[other] = "1:0"
+    report = REPORTS[kind].model_validate(body)
+    assert getattr(report, field) is None and getattr(report, other) == "1:0"
+    assert schemas.not_recorded_fields(report, body) == [field]
+
+
+@pytest.mark.parametrize("kind,path", _slots(), ids=["%s-%s" % (k, ".".join(map(str, p)))
+                                                       for k, p in _slots()])
+def test_a_value_at_its_bound_is_kept_as_today(kind, path):
+    for field, info in BLOB.model_fields.items():
+        for value in _at_bound_values(info):
+            body = _base(kind)
+            _put(body, path, {field: value})
+            blob = _get(REPORTS[kind].model_validate(body), path)
+            assert getattr(blob, field) == value, (field, value)
+    for kind2 in ("2v2", "1v2"):
+        for field in POINT_FIELDS:
+            body = _base(kind2)
+            body[field] = "1" * 512
+            assert getattr(REPORTS[kind2].model_validate(body), field) == "1" * 512
+
+
+def test_a_value_the_field_coerces_today_is_kept_as_today():
+    body = _base("2v2")
+    body["t1a_telemetry"] = {"kills": "7", "active_seconds": 3, "ping_avg": 20.0}
+    blob = schemas.TeamMatchReport.model_validate(body).t1a_telemetry
+    assert (blob.kills, blob.active_seconds, blob.ping_avg) == (7, 3.0, 20)
+
+
+def test_the_strict_json_reader_keeps_its_types_and_drops_only_the_observation():
+    """main._qdig_strict_model validates a stored body as JSON in strict mode:
+    a time stays readable from its string form beside the rule's wrap."""
+    body = _base("2v2")
+    body["started_at"] = "2026-11-20T00:00:00Z"
+    body["t1a_telemetry"] = {"kills": 2001, "deaths": 3}
+    body["point_times"] = "1" * 513
+    rep = schemas.TeamMatchReport.model_validate_json(json.dumps(body), strict=True)
+    assert rep.started_at is not None and rep.point_times is None
+    assert (rep.t1a_telemetry.kills, rep.t1a_telemetry.deaths) == (None, 3)
+    body["t1_rounds_won"] = "5"
+    with pytest.raises(ValidationError):
+        schemas.TeamMatchReport.model_validate_json(json.dumps(body), strict=True)
+
+
+# ── controls: every signed or required field keeps its 422 ───────────────────
+
+CONTROLS = [
+    ("2v2", ("t1_rounds_won",), 11), ("2v2", ("winner_team",), 3),
+    ("2v2", ("reported_by_steam_id",), "9" * 21), ("2v2", ("t1a", "steam_id"), "9" * 21),
+    ("2v2", ("series_id",), None), ("2v2", ("photon_room_id",), "r" * 65),
+    ("1v2", ("solo_rounds_won",), -1), ("1v2", ("winner_side",), 0),
+    ("1v2", ("reported_by_steam_id",), None), ("1v2", ("duo_b", "steam_id"), 5),
+    ("FFA", ("players", 0, "kills"), 2001), ("FFA", ("players", 1, "rounds_won"), 21),
+    ("FFA", ("players", 2, "steam_id"), "9" * 21), ("FFA", ("winner_steam_id",), None),
+    ("FFA", ("players",), []),
+]
+
+
+@pytest.mark.parametrize("kind,path,value", CONTROLS,
+                         ids=["%s-%s" % (k, ".".join(map(str, p))) for k, p, _v in CONTROLS])
+@pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside_a_bad_observation"])
+def test_a_signed_or_required_field_out_of_its_bound_is_still_refused(kind, path, value, beside):
+    """The signed or required field answers 422 and the refusal names that
+    field alone; beside a bad observation in the kind's first blob, which the
+    rule takes as not recorded, too. (The "alone" half is the control: green
+    with or without the rule.)"""
+    body = _base(kind)
+    if beside:
+        first = next(p for k, p in _slots() if k == kind)
+        _put(body, first, {"kills": 9999})
+    if value is None:
+        at = body
+        for step in path[:-1]:
+            at = at[step]
+        del at[path[-1]]
+    else:
+        _put(body, path, value)
+    with pytest.raises(ValidationError) as exc:
+        REPORTS[kind].model_validate(body)
+    locs = [e["loc"] for e in exc.value.errors()]
+    assert locs and all(loc[:len(path)] == path for loc in locs), locs
+
+
+def test_the_signature_reads_the_same_canonical_with_a_bad_observation(monkeypatch):
+    """The 2v2 canonical: a report whose observation was taken as not
+    recorded verifies under its signature; a changed signed field does not."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "obs-test-key")
+    body = _base("2v2")
+    msg = (f"{S[0]}:{S[1]}:{S[2]}:{S[3]}:5:2:true:{S[0]}:team_obs_000001_r1:1:s-obs")
+    body["hmac_signature"] = hmac.new(b"obs-test-key", msg.encode(), hashlib.sha256).hexdigest()
+    body["t2b_telemetry"] = {"kills": -5, "death_times": "9" * 600}
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert main._verify_team_hmac(schemas.TeamMatchReport.model_validate(body))
+        body["t2_rounds_won"] = 3
+        assert not main._verify_team_hmac(schemas.TeamMatchReport.model_validate(body))
+
+
+# ── the census, from the models' own field lists ──────────────────────────────
+
+def _schema_models():
+    return [c for _n, c in inspect.getmembers(schemas, inspect.isclass)
+            if issubclass(c, BaseModel) and c.__module__ == schemas.__name__]
+
+
+def test_census_every_blob_field_carries_the_rule():
+    missing = [n for n, i in BLOB.model_fields.items() if not schemas.carries_not_recorded_rule(i)]
+    assert not missing, missing
+    assert len(BLOB.model_fields) >= 17, sorted(BLOB.model_fields)
+
+
+def test_census_every_blob_and_point_field_carries_the_rule_and_nothing_else_does():
+    want = {
+        "TeamPlayerTelemetry": set(BLOB.model_fields),
+        "TeamMatchReport": {"t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry",
+                            *POINT_FIELDS},
+        "OvtMatchReport": {"solo_telemetry", "duo_a_telemetry", "duo_b_telemetry", *POINT_FIELDS},
+        "FfaPlayerEntry": {"telemetry"},
+    }
+    got, blob_typed = {}, {}
+    for model in _schema_models():
+        ruled = {n for n, i in model.model_fields.items() if schemas.carries_not_recorded_rule(i)}
+        if ruled:
+            got[model.__name__] = ruled
+        if model is not BLOB and _blob_fields(model):
+            blob_typed[model.__name__] = set(_blob_fields(model))
+    assert got == want, got
+    for name, fields in blob_typed.items():
+        assert fields <= got.get(name, set()), (name, fields)
+    assert {k for k, _p in _slots()} == set(REPORTS), _slots()
+
+
+# ── R4: one log line per request, kind and names, never a value ──────────────
+
+class _Req:
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+def _log(kind, report, request):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        asyncio.run(main._log_not_recorded(kind, report, request))
+    return buf.getvalue().splitlines()
+
+
+def test_the_api_logs_one_line_naming_the_kind_and_the_fields_never_a_value():
+    body = _base("FFA")
+    body["players"][1]["telemetry"] = {"kills": 123456, "death_times": "x" * 777, "ping_avg": 9}
+    report = schemas.FfaMatchReport.model_validate(body)
+    lines = _log("FFA", report, _Req(body))
+    assert lines == ["[REPORT-OBS] FFA report: taken as not recorded: "
+                     "players[1].telemetry.kills, players[1].telemetry.death_times"], lines
+    assert "123456" not in lines[0] and "xxx" not in lines[0]
+    body = _base("2v2")
+    body.update(t1b_telemetry="oops", point_timeline=7)
+    lines = _log("2v2", schemas.TeamMatchReport.model_validate(body), _Req(body))
+    assert lines == ["[REPORT-OBS] 2v2 report: taken as not recorded: "
+                     "t1b_telemetry, point_timeline"], lines
+
+
+def test_no_line_without_a_drop_or_without_a_request():
+    body = _base("1v2")
+    body["solo_telemetry"] = {"kills": 2000}
+    report = schemas.OvtMatchReport.model_validate(body)
+    assert _log("1v2", report, _Req(body)) == []
+    body["solo_telemetry"] = {"kills": 2001}
+    report = schemas.OvtMatchReport.model_validate(body)
+    assert _log("1v2", report, None) == []
+    assert len(_log("1v2", report, _Req(body))) == 1
+
+
+def test_each_report_route_logs_through_the_rule_once():
+    tree = ast.parse(MAIN_PY.read_text(encoding="utf-8"))
+    fns = {n.name: n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)}
+    for route, kind in (("submit_team_match", "2v2"), ("submit_ovt_match", "1v2"),
+                        ("submit_ffa_match", "FFA")):
+        calls = [n for n in ast.walk(fns[route]) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name) and n.func.id == "_log_not_recorded"]
+        assert [ast.unparse(c) for c in calls] == [
+            f"_log_not_recorded('{kind}', report, request)"], (route, calls)
+    every = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Name) and n.func.id == "_log_not_recorded"]
+    assert len(every) == 3, len(every)

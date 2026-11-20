@@ -2337,3 +2337,83 @@ def test_m6_the_rating_pass_and_its_gold_supplement_ride_the_reports_one_commit(
     assert "Series Glicko update error" not in src
     assert "_ladder_commit_with_late_gold" not in src
     assert "_ladder_achievement_restore(db, _ladder_late_mark)" not in src
+
+
+# -- client fold fix 1, H1: an advisory observation never stops a result ------
+
+class _BodyRequest(_FakeRequest):
+    """_FakeRequest plus the decoded body, as Request.json() returns it once
+    FastAPI has parsed it: what main._log_not_recorded reads."""
+
+    def __init__(self, body):
+        super().__init__()
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+@pytest.mark.parametrize("mode", ["2v2", "FFA"])
+def test_pg_a_bad_observation_is_not_recorded_and_the_game_is_recorded(opened, hook_calls, mode):
+    """H1 (client fold fix 1), through the real handler on the production
+    schema: a report whose signed and required fields are valid while an
+    observation carries a value outside its field's bound, a blob is no
+    object, or a point field is overlong, is recorded as a report without
+    them: the game row stands, each such column is NULL, every valid sibling
+    is kept, the completion hook ran once, and the api logged one line naming
+    the kind and the fields."""
+    _require_live_pg()
+
+    async def _go():
+        async with _case() as (schema, sm):
+            ids = await _seed(sm)
+            if mode == "2v2":
+                sid = await _team_series(sm, ids, "team_lhOBS")
+                body = _report_2v2(sid, "team_lhOBS_000001_r1").model_dump(mode="json")
+                body["t1b_telemetry"] = {"kills": 2001, "deaths": 3, "fps_timeline": "60,61"}
+                body["t2a_telemetry"] = "not-an-object"
+                body.update(point_timeline="1:0,2:0", point_times="9" * 513)
+                report = schemas.TeamMatchReport.model_validate(body)
+                fn, want = main.submit_team_match, "t1b_telemetry.kills, t2a_telemetry, point_times"
+            else:
+                lid = await _ffa_lobby(sm, ids)
+                body = _report_ffa(lid, "ffa_lhOBS_r1", _ffa_game(), P1).model_dump(mode="json")
+                body["players"][1]["telemetry"] = {"deaths": 2001, "death_times": "12.5,40",
+                                                   "ping_avg": 40}
+                body["players"][2]["telemetry"] = [1, 2]
+                report = schemas.FfaMatchReport.model_validate(body)
+                fn, want = main.submit_ffa_match, "players[1].telemetry.deaths, players[2].telemetry"
+            async with sm() as db:
+                answer, exc, lines = await _call(fn, report, _BodyRequest(body), db)
+            assert exc is None and answer is not None, (answer, exc, lines)
+            obs = [ln for ln in lines if ln.startswith("[REPORT-OBS]")]
+            assert obs == [f"[REPORT-OBS] {mode} report: taken as not recorded: {want}"], obs
+            assert len(hook_calls) == 1 and hook_calls[0][1] == str(answer.match_id), hook_calls
+            conn = await harness.connect_bound(DSN, schema)
+            try:
+                if mode == "2v2":
+                    row = await conn.fetchrow(
+                        "SELECT point_timeline, point_times FROM team_matches WHERE id = $1",
+                        answer.match_id)
+                    assert (row["point_timeline"], row["point_times"]) == ("1:0,2:0", None), row
+                    tel = {r["steam_id"]: r for r in await conn.fetch(
+                        "SELECT p.steam_id, t.kills, t.deaths, t.fps_timeline "
+                        "  FROM team_match_telemetry t JOIN players p ON p.id = t.player_id "
+                        " WHERE t.match_id = $1", answer.match_id)}
+                    assert set(tel) == {P2}, sorted(tel)
+                    assert (tel[P2]["kills"], tel[P2]["deaths"], tel[P2]["fps_timeline"]) == (
+                        None, 3, "60,61"), dict(tel[P2])
+                else:
+                    rows = {r["steam_id"]: r for r in await conn.fetch(
+                        "SELECT p.steam_id, f.deaths, f.death_times, f.ping_avg, f.placement "
+                        "  FROM ffa_match_players f JOIN players p ON p.id = f.player_id "
+                        " WHERE f.match_id = $1", answer.match_id)}
+                    assert set(rows) == {P1, P2, P3, P4}, sorted(rows)
+                    assert (rows[P2]["deaths"], rows[P2]["death_times"], rows[P2]["ping_avg"]) == (
+                        None, "12.5,40", 40), dict(rows[P2])
+                    assert (rows[P3]["deaths"], rows[P3]["death_times"], rows[P3]["ping_avg"]) == (
+                        None, None, None), dict(rows[P3])
+                    assert rows[P1]["placement"] == 1, dict(rows[P1])
+            finally:
+                await conn.close()
+    _run(_go())

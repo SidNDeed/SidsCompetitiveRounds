@@ -3176,23 +3176,102 @@ def test_the_combat_ledger_credits_kills_the_way_the_server_derives_1v1_kills():
     assert "[HarmonyFinalizer]" in tele
 
 
+def _decl_bounds(model, field):
+    """(ge, le, max_length) as `field` of `model` declares them."""
+    ge = le = ml = None
+    for m in model.model_fields[field].metadata:
+        ge = getattr(m, "ge", ge)
+        le = getattr(m, "le", le)
+        ml = getattr(m, "max_length", ml)
+    return ge, le, ml
+
+
+def _num(v):
+    return str(int(v)) if float(v).is_integer() else repr(v)
+
+
+def _emissions(body):
+    """{json key: [the source line of each emission]} of a StringBuilder
+    writer, read as text."""
+    out = {}
+    for line in body.splitlines():
+        for key in re.findall(r'\\"([a-z_0-9]+)\\":', line):
+            out.setdefault(key, []).append(line)
+    return out
+
+
+def _bounded(line, key, ge, le, ml, clamp_default):
+    """True when the emission `line` of `key` cannot carry a value outside
+    (ge, le, ml): an explicit null, a Math.Min/Math.Max pair on exactly the
+    declared bounds, ClampTimeline to the declared length, or the shared
+    ActiveSecondsJson."""
+    if f'\\"{key}\\":null' in line:
+        return True
+    if ml is not None:
+        m = re.search(r"ClampTimeline\([^,()]+(?:,\s*(\d+))?\)", line)
+        return bool(m) and int(m.group(1) or clamp_default) == ml
+    if "ActiveSecondsJson(" in line:
+        return key == "active_seconds"
+    lo, hi = _num(ge), _num(le)
+    return (f"Math.Min({hi}, Math.Max({lo}, " in line) or (f"Math.Max({lo}, Math.Min({hi}, " in line)
+
+
 def test_the_telemetry_counters_are_clamped_to_the_schemas_upper_bounds():
-    """Round 1 F2: the 2v2/1v2 blob writer and the FFA inline blob clamp every
-    counter to TeamPlayerTelemetry's upper bound, so one wild peer counter
-    cannot reject the whole report."""
+    """Round 1 F2, client fold fix 1 (H1 R5, M7): every key the 2v2/1v2 seat
+    blob writer, the FFA entry's inline blob and their shared AppendCombatFacts
+    emit, and both point fields of the 2v2 and 1v2 reports, is bounded to its
+    field's declaration in schemas.py (read here, never restated): a counter
+    by Math.Min/Math.Max on its ge and le, a CSV by ClampTimeline to its
+    max_length, active_seconds by ActiveSecondsJson (its bound, and null when
+    not finite). The writers bound the reporter's own counters and each peer's
+    relayed room property alike, so no value the reporter sends can be one the
+    server takes as not recorded."""
     import schemas
-    bounds = {"bullets_fired": 1000000, "bullets_hit": 1000000, "blocks_activated": 1000000,
-              "blocks_successful": 1000000, "keys_pressed": 10000000, "active_seconds": 86400}
-    for field, bound in bounds.items():
-        meta = schemas.TeamPlayerTelemetry.model_fields[field].metadata
-        assert any(getattr(m, "le", None) == bound for m in meta), (field, meta)
-    api = (PLUGIN / "ApiClient.cs").read_text(encoding="utf-8")
-    assert api.count("Math.Min(1000000, Math.Max(0, t.bulletsFired))") == 2
-    assert api.count("Math.Min(1000000, Math.Max(0, t.bulletsHit))") == 2
-    assert api.count("Math.Min(1000000, Math.Max(0, t.blocksActivated))") == 2
-    assert api.count("Math.Min(1000000, Math.Max(0, t.blocksSuccessful))") == 2
-    assert api.count("Math.Min(10000000, Math.Max(0, t.keysPressed))") == 2
-    assert api.count("Math.Min(86400f, Math.Max(0f, t.activeSeconds))") == 2
+    api_path = PLUGIN / "ApiClient.cs"
+    api = api_path.read_text(encoding="utf-8")
+    clamp_sig = re.search(r"private static string ClampTimeline\(string t, int max = (\d+)\)", api)
+    assert clamp_sig, "ClampTimeline's default length is no longer declared"
+    clamp_default = int(clamp_sig.group(1))
+    blob = _cs_body(api_path, "private static void AppendTeamTelemetry(StringBuilder sb, string slot, TeamTelemetry t)")
+    facts = _cs_body(api_path, "private static void AppendCombatFacts(StringBuilder sb, TeamTelemetry t)")
+    ffa = _cs_body(api_path, "public static void ReportFfaMatch(")
+    tele_open = ffa.index('\\"telemetry\\":{') + len('\\"telemetry\\":{')
+    ffa_blob = ffa[tele_open:ffa.index("AppendEndStats(sb, p.endStats);")]
+    seconds = _cs_body(api_path, "private static string ActiveSecondsJson(float seconds)")
+    tel = schemas.TeamPlayerTelemetry
+    ge, le, _ml = _decl_bounds(tel, "active_seconds")
+    assert f"Math.Min({_num(le)}f, Math.Max({_num(ge)}f, seconds))" in seconds, seconds
+    assert 'if (float.IsNaN(seconds) || float.IsInfinity(seconds)) return "null";' in seconds, seconds
+    # The shared writer: called once in each blob, where the FFA blob is open.
+    assert blob.count("AppendCombatFacts(sb, t);") == 1
+    assert ffa_blob.count("AppendCombatFacts(sb, t);") == 1
+    checked = set()
+    for name, body, whole in (("seat blob", blob, True), ("FFA inline blob", ffa_blob, False),
+                              ("AppendCombatFacts", facts, False)):
+        emitted = _emissions(body)
+        if whole:
+            assert set(emitted) | set(_emissions(facts)) == set(tel.model_fields), name
+        for key, lines in emitted.items():
+            assert key in tel.model_fields, (name, key)
+            ge, le, ml = _decl_bounds(tel, key)
+            bad = [ln.strip() for ln in lines if not _bounded(ln, key, ge, le, ml, clamp_default)]
+            assert not bad, (name, key, (ge, le, ml), bad)
+            assert any(f'\\"{key}\\":null' not in ln for ln in lines), (name, key, "never sends a value")
+            checked.add(key)
+    assert checked == set(tel.model_fields), sorted(set(tel.model_fields) - checked)
+    assert {"damage_dealt", "kills", "deaths", "kill_timeline", "death_times"} <= set(_emissions(facts))
+    # The point pair: one writer, bounded to both report models' declaration,
+    # and the only place the 2v2 and 1v2 reports write it.
+    points = _cs_body(api_path, "private static void AppendPointEvents(StringBuilder sb, string pointTimeline, string pointTimes)")
+    for key, lines in _emissions(points).items():
+        for model in (schemas.TeamMatchReport, schemas.OvtMatchReport):
+            g, l_, ml = _decl_bounds(model, key)
+            assert all(_bounded(ln, key, g, l_, ml, clamp_default) for ln in lines), (model.__name__, key, lines)
+    assert set(_emissions(points)) == {"point_timeline", "point_times"}
+    for sig in ("public static void ReportTeamMatch(", "public static void ReportOvtMatch("):
+        body = _cs_body(api_path, sig)
+        assert body.count("AppendPointEvents(sb, pointTimeline, pointTimes);") == 1, sig
+        assert not ({"point_timeline", "point_times"} & set(_emissions(body))), sig
     dealt = _cs_body(PLUGIN / "CombatTelemetry.cs",
                      "private static void AfterDealtDamage(CharacterStatModifiers __instance, Vector2 damage,")
     assert dealt.index("if (damagedPlayer.TeamID == dealer.TeamID) return;") \

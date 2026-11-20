@@ -3336,3 +3336,79 @@ def test_submit_ovt_match_delegates_to_settle_ovt_report():
                 if isinstance(n, ast.Constant) and isinstance(n.value, str)]
     for needle in ("FOR NO KEY UPDATE", "INSERT INTO ovt_matches"):
         assert not any(needle in literal for literal in literals), needle
+
+
+class _BodyRequest:
+    """The decoded body, as Request.json() returns it once FastAPI parsed
+    it: all main._log_not_recorded reads off a request (the session check is
+    replaced by _sink_patch)."""
+
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+@live
+def test_a_1v2_report_with_a_bad_observation_is_recorded_without_it(monkeypatch):
+    """H1 (client fold fix 1), through the REAL handler with the REAL
+    signature check: a signed 1v2 report whose seat blobs carry a value
+    outside its field's bound, a non-finite float or a blob that is no
+    object, and whose point_timeline is overlong, is recorded as a report
+    without them: the game row stands, each such column is NULL, every valid
+    sibling is kept, and the api logged one line naming the kind and the
+    fields. The seat telemetry table is migration 403's own CREATE TABLE."""
+    import contextlib
+    import io
+    import schemas
+    _sink_patch(monkeypatch)
+    sql_403 = (REPO_ROOT / "backend" / "sql" / "403_report_mode_parity.sql").read_text(encoding="utf-8")
+    m = re.search(r"^CREATE TABLE IF NOT EXISTS ovt_match_telemetry \(.*?^\);", sql_403, re.M | re.S)
+    assert m, "403 no longer creates ovt_match_telemetry"
+    create = re.sub(r"--[^\n]*", "", m.group(0)[:-1]).strip()
+    schema = "DROP TABLE IF EXISTS ovt_match_telemetry;\n" + _sink_schema() + "\n" + create + ";"
+    solo, duo_a, duo_b = SIDS
+
+    async def go():
+        engine = _engine()
+        try:
+            await _reset(engine, schema)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with engine.begin() as conn:
+                sid = await _sink_series(conn, (solo, duo_a, duo_b))
+            room = _game_room(401)
+            body = _sink_report(sid, room, solo, duo_a, duo_b).model_dump(mode="json")
+            body["solo_telemetry"] = {"active_seconds": float("inf"), "ping_avg": 50}
+            body["duo_a_telemetry"] = {"kills": -1, "deaths": 2, "fps_timeline": "30,31"}
+            body["duo_b_telemetry"] = 7
+            body.update(point_timeline="9" * 513, point_times="30,90")
+            report = schemas.OvtMatchReport.model_validate(body)
+            buf = io.StringIO()
+            async with Session() as db:
+                with contextlib.redirect_stdout(buf):
+                    answer = await main.submit_ovt_match(report, _BodyRequest(body), db)
+            obs = [ln for ln in buf.getvalue().splitlines() if ln.startswith("[REPORT-OBS]")]
+            assert obs == ["[REPORT-OBS] 1v2 report: taken as not recorded: "
+                           "solo_telemetry.active_seconds, duo_a_telemetry.kills, "
+                           "duo_b_telemetry, point_timeline"], obs
+            async with engine.connect() as conn:
+                row = (await conn.execute(text(
+                    "SELECT id, point_timeline, point_times FROM ovt_matches"
+                    " WHERE photon_room_id = :r"), {"r": room})).one()
+                assert str(row.id) == str(answer.match_id), (row, answer)
+                assert (row.point_timeline, row.point_times) == (None, "30,90"), row
+                tel = {r.steam_id: r for r in (await conn.execute(text(
+                    "SELECT p.steam_id, t.kills, t.deaths, t.fps_timeline, t.active_seconds,"
+                    "       t.ping_avg"
+                    "  FROM ovt_match_telemetry t JOIN players p ON p.id = t.player_id"
+                    " WHERE t.match_id = :m"), {"m": row.id})).all()}
+            assert set(tel) == {solo, duo_a}, sorted(tel)
+            assert (tel[solo].active_seconds, tel[solo].ping_avg) == (None, 50), tel[solo]
+            assert (tel[duo_a].kills, tel[duo_a].deaths, tel[duo_a].fps_timeline) == (
+                None, 2, "30,31"), tel[duo_a]
+        finally:
+            async with engine.begin() as conn:
+                await conn.execute(text("DROP TABLE IF EXISTS ovt_match_telemetry"))
+            await engine.dispose()
+    _run(go())
