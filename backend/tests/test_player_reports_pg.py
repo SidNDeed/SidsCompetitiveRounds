@@ -1311,6 +1311,86 @@ def test_c1_the_migration_writes_the_switch_on_runs_twice_rolls_back_and_runs_ag
     _private_case(body, "plrmig")
 
 
+# Client fold fix 1 (M1): what each file holds while it runs, read before its COMMIT.
+_LIMITS = (("lock_timeout", "5s"), ("idle_in_transaction_session_timeout", "5s"),
+           ("statement_timeout", "25s"), ("synchronous_commit", "local"))
+_MODE_ORDER = ("AccessShareLock", "RowShareLock", "RowExclusiveLock", "ShareUpdateExclusiveLock", "ShareLock",
+               "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock")
+
+
+async def _held_before_commit(conn, script):
+    """Runs the file up to its COMMIT, reads the session's limits and the
+    table locks it holds in the test's own schema, and rolls it back."""
+    body = script.rstrip()
+    assert body.endswith("COMMIT;"), body[-40:]
+    await conn.execute(body[:-len("COMMIT;")])
+    try:
+        limits = []
+        for k, _v in _LIMITS:
+            limits.append((k, await conn.fetchval("SELECT current_setting($1)", k)))
+        limits = tuple(limits)
+        rows = await conn.fetch(
+            "SELECT c.relname, l.mode FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+            "WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.granted "
+            "AND c.relkind IN ('r', 'p') "
+            "AND c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = current_schema())")
+    finally:
+        await conn.execute("ROLLBACK")
+    locks = {}
+    for r in rows:
+        locks.setdefault(r["relname"], set()).add(r["mode"])
+    return limits, locks
+
+
+def _stated_locks(script):
+    """The header's LOCKS bullets: `-- - <table>[ and <table>]: <MODE WORDS>`,
+    as {table: mode words}."""
+    header = script.split("\nBEGIN", 1)[0]
+    out = {}
+    for names, words in re.findall(r"^-- - ([a-z_]+(?: and [a-z_]+)*): ([A-Z][A-Z ]*[A-Z])", header, re.MULTILINE):
+        for name in names.split(" and "):
+            out[name] = words
+    return out
+
+
+def _words(mode):
+    return re.sub(r"(?<!^)([A-Z])", r" \1", mode[:-len("Lock")]).upper()
+
+
+def test_m1_each_run_of_the_migration_and_its_rollback_holds_the_limits_and_the_locks_its_header_states():
+    up, down = _migration_files()
+    both = {"player_reports", "player_report_logs"}
+    stated_up, stated_down = _stated_locks(up), _stated_locks(down)
+
+    def existing(locks):
+        return {t: m for t, m in locks.items() if t not in both}
+
+    def strongest(modes):
+        return max(modes, key=_MODE_ORDER.index)
+
+    async def body(conn):
+        await conn.execute(down)                     # the build replayed the DDL: start without the tables
+        seen = {}
+        for name, script in (("up first", up), ("up again", up), ("down first", down), ("down again", down)):
+            limits, locks = await _held_before_commit(conn, script)
+            assert limits == _LIMITS, (name, limits)
+            seen[name] = existing(locks)
+            await conn.execute(script)               # the real run, so the next one is a second run
+        # The first forward run locks exactly the existing tables its header names, at the mode it names.
+        assert set(seen["up first"]) == set(stated_up), (seen["up first"], stated_up)
+        for table, modes in seen["up first"].items():
+            assert _words(strongest(modes)) == stated_up[table], (table, modes, stated_up[table])
+        # The first rollback: every existing table it locks is named at its strongest mode.
+        assert set(seen["down first"]) == set(stated_down) - both, (seen["down first"], stated_down)
+        for table, modes in seen["down first"].items():
+            assert _words(strongest(modes)) == stated_down[table], (table, modes, stated_down[table])
+        # A second run of either locks no players row or table: only the settings row's table.
+        assert seen["up again"] == {"runtime_settings": {"RowExclusiveLock"}}, seen["up again"]
+        assert seen["down again"] == {"runtime_settings": {"RowExclusiveLock"}}, seen["down again"]
+        await conn.execute(up)
+    _private_case(body, "plrlock")
+
+
 # -- condition C5: what each branch of the games statement reads through ---------------------
 
 PLAN_ROWS = {"players": 4000, "matches": 60000, "team_matches": 20000, "ovt_matches": 6000, "ffa_matches": 12000}
