@@ -56274,10 +56274,10 @@ async def _log_not_recorded(kind: str, report, request) -> None:
     report kind and the fields, never a value. The names come from comparing
     the validated report with the request's decoded body (FastAPI parsed it
     already; Request.json() returns that copy). A call with no request (the
-    FFA journal settlement) or no readable body logs nothing. Each route
-    calls it after its session and signature checks, so a request the route
-    refuses writes no line. Total: the body read, the name walk and the print
-    all stand inside one guard, so nothing here can fail a request."""
+    FFA journal settlement) or no readable body logs nothing. Its one caller
+    is _report_obs_after_answer, below. Total: the body read, the name walk
+    and the print all stand inside one guard, so nothing here can fail a
+    request."""
     try:
         reader = getattr(request, "json", None)
         if reader is None:
@@ -56290,7 +56290,57 @@ async def _log_not_recorded(kind: str, report, request) -> None:
         return
 
 
+import functools as _obs_functools  # noqa: E402
+import inspect as _obs_inspect  # noqa: E402
+
+
+def _report_obs_after_answer(kind: str):
+    """The decorator each report route that takes an observation blob carries,
+    directly under its @app.post. The REPORT-OBS line is written after the
+    route function has RETURNED its answer, and only then: a request that
+    ends in an exception, raised by the route or by anything it calls, writes
+    no line, and neither does a returned answer whose status_code is 400 or
+    above. So the line is written for a settled answer, a duplicate answer and
+    an accepted-window (202) answer, at most once per call. functools.wraps
+    keeps the signature FastAPI reads (inspect.signature follows __wrapped__);
+    report and request are taken by name or by position. What FastAPI
+    registers is this wrapper; _keep_route_body, above @app.post, leaves the
+    module name bound to the route function itself. The line is written by
+    the total helper inside its own guard, so it never changes the answer."""
+    def wrap(route):
+        signature = _obs_inspect.signature(route)
+
+        @_obs_functools.wraps(route)
+        async def answered(*args, **kwargs):
+            answer = await route(*args, **kwargs)
+            try:
+                status = getattr(answer, "status_code", None)
+                if not (isinstance(status, int) and status >= 400):
+                    given = signature.bind_partial(*args, **kwargs).arguments
+                    await _log_not_recorded(kind, given.get("report"), given.get("request"))
+            except Exception:  # noqa: BLE001 -- a log line, never a refusal
+                pass
+            return answer
+
+        answered.report_obs_kind = kind
+        return answered
+    return wrap
+
+
+def _keep_route_body(endpoint):
+    """Stands ABOVE @app.post on each route that carries
+    _report_obs_after_answer: FastAPI has registered the wrapper, and the
+    module name stays bound to the route function itself (its __wrapped__).
+    So every reader of the route's own compiled code (the /health markers
+    derived from co_names and co_consts) reads the body, and a direct caller
+    (the FFA journal settlement, which passes no request) calls the body and
+    writes no REPORT-OBS line, as before the wrapper."""
+    return getattr(endpoint, "__wrapped__", endpoint)
+
+
+@_keep_route_body
 @app.post("/api/v1/ovt/matches", response_model=OvtMatchResponse, tags=["1v2 Matches"])
+@_report_obs_after_answer("1v2")
 async def submit_ovt_match(report: OvtMatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """Record one 1v2 game. Advances the series (first to 2), applies gold+XP
     (NO rating at launch), stores the full replay surface. Concurrency-safe:
@@ -56301,7 +56351,6 @@ async def submit_ovt_match(report: OvtMatchReport, request: Request, db: AsyncSe
     await _check_steam_session(request, report.reported_by_steam_id, db)
     if not _verify_ovt_hmac(report):
         raise HTTPException(403, "Invalid 1v2 match signature")
-    await _log_not_recorded("1v2", report, request)
     _windowed = await _report_window_receive(db, "ovt", report)
     if _windowed is not None:
         return _windowed
@@ -68392,7 +68441,9 @@ def _ffa_missing_leave_figure(report) -> list[str]:
             and getattr(p, "game_points_at_leave", None) is None]
 
 
+@_keep_route_body
 @app.post("/api/v1/ffa/matches", response_model=FfaMatchResponse, tags=["FFA Matches"])
+@_report_obs_after_answer("FFA")
 async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """Record one FFA game and apply pairwise Glicko + XP/gold inline (an FFA
     match is a complete rated unit). Placements are computed SERVER-side from
@@ -68426,7 +68477,6 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     canonical_form = _verify_ffa_hmac(report)
     if not canonical_form:
         raise HTTPException(403, "Invalid FFA match signature")
-    await _log_not_recorded("FFA", report, request)
     # Two INDEPENDENT facts derived from the verified form:
     #   kills_in_canonical — the kills values are covered by the signature
     #     (v2 form). Three things read it: the absent-refutation guard, the
@@ -72050,7 +72100,9 @@ async def player_ovt_history(steam_id: str, limit: int = Query(10, ge=1, le=30),
     return {"games": games}
 
 
+@_keep_route_body
 @app.post("/api/v1/team/matches", response_model=TeamMatchResponse, tags=["Team Matches"])
+@_report_obs_after_answer("2v2")
 async def submit_team_match(report: TeamMatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """Submitted by the lowest-Steam-ID participant after a 2v2 game ends.
     HMAC verifies the canonical 11-field message. On series completion, applies
@@ -72061,7 +72113,6 @@ async def submit_team_match(report: TeamMatchReport, request: Request, db: Async
     await _check_steam_session(request, report.reported_by_steam_id, db)
     if not _verify_team_hmac(report):
         raise HTTPException(403, "Invalid team match signature")
-    await _log_not_recorded("2v2", report, request)
     _windowed = await _report_window_receive(db, "team", report)
     if _windowed is not None:
         return _windowed
