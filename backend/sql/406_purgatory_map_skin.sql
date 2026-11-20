@@ -30,6 +30,10 @@
 -- by design: there is no catalog guard because the conflict target is the
 -- row itself.
 --
+-- LOCKS: shop_items, ROW EXCLUSIVE for the INSERT, held until COMMIT, which
+-- follows at once; it conflicts with no reader and no writer of another row.
+-- No other existing table is locked. The four limits are 403's.
+--
 -- The shop_item_release_provenance table (397 section 2) records what a
 -- RELEASE migration publishes for bundled faces (placement revision,
 -- description before and after); a colour skin has no placement and no prior

@@ -16,12 +16,26 @@
 -- tables answers 500 on the five player-report routes and fails every account
 -- deletion once the tables are gone.
 --
--- Each DROP takes ACCESS EXCLUSIVE on its table for the drop itself, which is
--- short; `lock_timeout` bounds how long the file waits to start it, and a
--- timeout rolls the whole file back with nothing dropped.
+-- LOCKS, each held until COMMIT, which follows the last statement at once
+-- (milliseconds on an idle box):
+-- - player_report_logs and player_reports: ACCESS EXCLUSIVE, for their drop.
+-- - players: ACCESS EXCLUSIVE, taken by DROP TABLE player_reports to remove the
+--   triggers of its three foreign keys (reporter_id, reported_id, closed_by)
+--   from players. Every read and every write of players waits until COMMIT.
+-- - runtime_settings: ROW EXCLUSIVE for the one DELETE.
+-- On a second run both tables are absent, nothing is dropped and players is
+-- not locked.
+-- The limits are 403's: lock_timeout bounds the wait to take a lock (a timeout
+-- rolls the whole file back with nothing dropped); idle_in_transaction_session_
+-- timeout ends a session left open inside the transaction; statement_timeout
+-- bounds each statement; synchronous_commit = local keeps the COMMIT from
+-- waiting on the standby (391 and 401 explain each).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+SET LOCAL idle_in_transaction_session_timeout = '5s';
+SET LOCAL statement_timeout = '25s';
+SET LOCAL synchronous_commit = local;
 
 DROP TABLE IF EXISTS player_report_logs;
 DROP TABLE IF EXISTS player_reports;

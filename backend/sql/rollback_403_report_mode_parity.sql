@@ -17,7 +17,14 @@
 --
 -- Guarded on the catalog (unlike the forward file, whose statements are
 -- literal so the test suite's migration replays can read them; see its SHAPE
--- note), so a rerun after success issues nothing and takes no lock. The lock bounds are the forward file's:
+-- note), so a rerun after success issues nothing and takes no lock.
+--
+-- LOCKS on a first run, each ACCESS EXCLUSIVE and held until COMMIT, which
+-- follows at once (milliseconds on an idle box): ovt_match_telemetry for its
+-- drop, ovt_matches and players for the removal of its two foreign keys'
+-- triggers, and team_match_telemetry, team_matches, ovt_matches and
+-- ffa_match_players for their DROP COLUMNs. Every read and write of those
+-- tables waits until COMMIT. The lock bounds are the forward file's:
 -- lock_timeout for the wait, statement_timeout per statement,
 -- idle_in_transaction_session_timeout for a stopped runner,
 -- synchronous_commit = local for the COMMIT (391 explains each).

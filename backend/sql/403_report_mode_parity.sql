@@ -48,7 +48,10 @@
 -- only (no table rewrite), but each ALTER takes ACCESS EXCLUSIVE on its table
 -- and holds it until COMMIT, so the four tables' writers (the submit routes)
 -- and readers (the report, the profile aggregates) wait through the rest of
--- the file. The DDL itself is milliseconds; lock_timeout bounds only how long
+-- the file. On a first run the CREATE TABLE's two foreign keys also take
+-- SHARE ROW EXCLUSIVE on players (and on ovt_matches, which its ALTERs hold
+-- ACCESS EXCLUSIVE anyway) until COMMIT: reads of players go on, every write
+-- to players waits. The DDL itself is milliseconds; lock_timeout bounds only how long
 -- the file waits to START each statement behind a report in flight, and on
 -- expiry the whole file rolls back with nothing changed and is re-applied.
 -- idle_in_transaction_session_timeout bounds a runner that stops before

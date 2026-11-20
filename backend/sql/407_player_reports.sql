@@ -60,12 +60,30 @@
 --
 -- Re-runnable: every CREATE is IF NOT EXISTS and the settings row is written
 -- ON CONFLICT DO NOTHING, so a second run changes nothing, and an operator's
--- own value for the key is kept. Nothing existing is altered and no existing
--- table is locked: both tables are new.
+-- own value for the key is kept. Nothing existing is altered.
+--
+-- LOCKS on existing tables, each held until COMMIT, which follows the last
+-- statement at once (milliseconds on an idle box):
+-- - players: SHARE ROW EXCLUSIVE, taken by the three foreign keys of
+--   player_reports' CREATE TABLE (reporter_id, reported_id, closed_by) to add
+--   their triggers. Reads of players go on; every write to players (a login,
+--   a rating or gold change, a new account) waits until COMMIT.
+-- - runtime_settings: ROW EXCLUSIVE for the one INSERT, which conflicts with
+--   no other writer of other keys.
+-- On a second run the CREATE TABLE IF NOT EXISTS finds the table and adds no
+-- key, so players is not locked again.
+-- The limits are 403's: lock_timeout bounds the wait to take a lock (a timeout
+-- rolls the whole file back with nothing created); idle_in_transaction_session_
+-- timeout ends a session left open inside the transaction; statement_timeout
+-- bounds each statement; synchronous_commit = local keeps the COMMIT from
+-- waiting on the standby (391 and 401 explain each).
 -- Rollback: rollback_407_player_reports.sql.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+SET LOCAL idle_in_transaction_session_timeout = '5s';
+SET LOCAL statement_timeout = '25s';
+SET LOCAL synchronous_commit = local;
 
 CREATE TABLE IF NOT EXISTS player_reports (
     id             UUID         PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -9,6 +9,11 @@
 -- Lock first, then judge, inside one transaction (#340, #1072): the ownership
 -- check and the delete see the same rows.
 --
+-- LOCKS, held until COMMIT, which follows at once: shop_items, ROW SHARE
+-- (the FOR UPDATE of the one row) and ROW EXCLUSIVE (its DELETE), with that
+-- row's own lock; player_items, ACCESS SHARE for the ownership count. Neither
+-- conflicts with a reader or a writer of another row. The four limits are 403's.
+--
 -- DEPLOY ORDER: THIS FILE FIRST and alone; the api needs no change either way.
 
 BEGIN;
