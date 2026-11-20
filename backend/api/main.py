@@ -56274,17 +56274,20 @@ async def _log_not_recorded(kind: str, report, request) -> None:
     report kind and the fields, never a value. The names come from comparing
     the validated report with the request's decoded body (FastAPI parsed it
     already; Request.json() returns that copy). A call with no request (the
-    FFA journal settlement) or no readable body logs nothing."""
-    reader = getattr(request, "json", None)
-    if reader is None:
-        return
+    FFA journal settlement) or no readable body logs nothing. Each route
+    calls it after its session and signature checks, so a request the route
+    refuses writes no line. Total: the body read, the name walk and the print
+    all stand inside one guard, so nothing here can fail a request."""
     try:
+        reader = getattr(request, "json", None)
+        if reader is None:
+            return
         sent = await reader()
+        names = _schema_not_recorded_fields(report, sent)
+        if names:
+            print(f"[REPORT-OBS] {kind} report: taken as not recorded: {', '.join(names)}")
     except Exception:  # noqa: BLE001 -- a log line, never a refusal
         return
-    names = _schema_not_recorded_fields(report, sent)
-    if names:
-        print(f"[REPORT-OBS] {kind} report: taken as not recorded: {', '.join(names)}")
 
 
 @app.post("/api/v1/ovt/matches", response_model=OvtMatchResponse, tags=["1v2 Matches"])
@@ -56295,10 +56298,10 @@ async def submit_ovt_match(report: OvtMatchReport, request: Request, db: AsyncSe
     In a flagged room (Stage 2 V3 S5) the report is classed and journaled
     through match_report_window and settles by class; elsewhere it settles at
     once through _settle_ovt_report, as today."""
-    await _log_not_recorded("1v2", report, request)
     await _check_steam_session(request, report.reported_by_steam_id, db)
     if not _verify_ovt_hmac(report):
         raise HTTPException(403, "Invalid 1v2 match signature")
+    await _log_not_recorded("1v2", report, request)
     _windowed = await _report_window_receive(db, "ovt", report)
     if _windowed is not None:
         return _windowed
@@ -68416,7 +68419,6 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
               f"(reporter {report.reported_by_steam_id})")
         raise HTTPException(422, "game_points_at_leave is required on every left_early entry "
                                  "that is not absent; missing for " + ", ".join(_missing_figure))
-    await _log_not_recorded("FFA", report, request)
     _rdm_journal = _RDM_JOURNAL_MODE.get()
     if _rdm_journal is None:
         await _check_steam_session(request, report.reported_by_steam_id, db)
@@ -68424,6 +68426,7 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     canonical_form = _verify_ffa_hmac(report)
     if not canonical_form:
         raise HTTPException(403, "Invalid FFA match signature")
+    await _log_not_recorded("FFA", report, request)
     # Two INDEPENDENT facts derived from the verified form:
     #   kills_in_canonical — the kills values are covered by the signature
     #     (v2 form). Three things read it: the absent-refutation guard, the
@@ -72055,10 +72058,10 @@ async def submit_team_match(report: TeamMatchReport, request: Request, db: Async
     In a flagged room (Stage 2 V3 S5) the report is classed and journaled
     through match_report_window and settles by class; elsewhere it settles at
     once through _settle_team_report, as today."""
-    await _log_not_recorded("2v2", report, request)
     await _check_steam_session(request, report.reported_by_steam_id, db)
     if not _verify_team_hmac(report):
         raise HTTPException(403, "Invalid team match signature")
+    await _log_not_recorded("2v2", report, request)
     _windowed = await _report_window_receive(db, "team", report)
     if _windowed is not None:
         return _windowed
