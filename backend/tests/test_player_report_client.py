@@ -550,9 +550,10 @@ def _r5(src):
         (refuse, post, len(pump))
     assert _sites(src, "PlayerReportUI.Pump()") == {PL: 1}, _sites(src, "PlayerReportUI.Pump()")
     assert "try { PlayerReportUI.Pump(); } catch { }" in _code(src[PL])
-    # An answer, or none, ends the press before anything else happens.
-    assert _lines(_body(ui, FINISH))[1:5] == ["Pending p = _pending;", "_pending = null;", "_sending = false;",
-                                              "if (p == null) return;"], _lines(_body(ui, FINISH))[1:5]
+    # An answer, or none, ends the press before anything else happens (client fold fix 1, M3: the
+    # request's host tracking ends first).
+    assert _lines(_body(ui, FINISH))[1:6] == ["_sendOnHost.End();", "Pending p = _pending;", "_pending = null;",
+                                              "_sending = false;", "if (p == null) return;"], _lines(_body(ui, FINISH))[1:6]
     # The transport sends a body once: one coroutine, no loop around it.
     submit = _body(src[AC], SUBMIT)
     assert submit.count("StartCoroutine(") == 1 and submit.count("PostRequestRaw(") == 1, submit[:200]
@@ -601,7 +602,8 @@ def test_r6_the_body_is_the_rules_and_names_no_reporter():
 # formats, thread names, one log line and the tick box's mark.
 NOT_WORDS = {
     UI: {"#88FF88", "#FFCC66", "<color=#AAAAAA>", "<color=#FFCC66>", "<color=#FFE580>", "HH:mm", "X",
-         "SCR-PlayerReportBundle", "SCR-PlayerReportLog", "[PLAYER-REPORT] the report could not be built (", "no body"},
+         "SCR-PlayerReportBundle", "SCR-PlayerReportLog", "[PLAYER-REPORT] the report could not be built (", "no body",
+         "[PLAYER-REPORT] the report's request was stopped with its host; Send is free again"},
     RL: {"HTTP ", "yyyy-MM-dd'T'HH:mm:ss'Z'"},
 }
 
@@ -1417,3 +1419,82 @@ def test_r25_the_badge_shows_the_newest_reads_count():
     _check(_r25,
            lambda s: _replace(s, UI, BADGE_SETS[1], "if (status == 200) NativeUI.SetPlayerReportBadge(openTotal);"),
            _control_comment(UI, COUNT))
+
+
+# -- client fold fix 1 (M3): a busy flag clears when its request's coroutine host is destroyed ----
+
+RELEASE = "private static void ReleaseLostRequests()"
+LOST = "internal bool Lost()"
+ON_HOST = "private sealed class OnHost"
+# Each busy flag of the file, the request that holds it, where the request starts and where its answer lands.
+M3_REQUESTS = (
+    # (flag, tracker, function, the call that starts the request, the callback's first statement or the answer's function)
+    ("_sending", "_sendOnHost", PUMP, "ApiClient.SubmitPlayerReportBody(", FINISH),
+    ("_adminLoading", "_adminLoadOnHost", LOAD_ADMIN, "ApiClient.FetchPlayerReports(", None),
+    ("_closing", "_closeOnHost", CLOSE_REPORT, "ApiClient.ClosePlayerReport(", None),
+    ("_logLoading", "_logOnHost", VIEW_LOG, "ApiClient.FetchPlayerReportLog(", None),
+)
+
+
+def _flat_m3(text):
+    return re.sub(r"\s+", "", text)
+
+
+def _m3(src):
+    ui = src[UI]
+    code = _code(ui)
+    busy = set(re.findall(r"\b(_\w+)\s*=\s*true;", code)) - {"_open", "_adminOpen", "_withLog", "_adminClosed",
+                                                                "_countAsked", "_statusGood", "_waiting"}
+    assert busy == {f for f, *_r in M3_REQUESTS}, "the file's busy flags: %s" % sorted(busy)
+    for flag, tracker, fn, call, answer in M3_REQUESTS:
+        body = _flat_m3(_body(ui, fn))
+        begin = body.find(tracker + ".Begin();")
+        assert begin >= 0 and body.find(_flat_m3(call)) == begin + len(tracker + ".Begin();"), \
+            "%s: %s.Begin() does not stand right before %s" % (fn, tracker, call)
+        if answer is not None:
+            assert _flat_m3(_body(ui, answer)).startswith("{" + tracker + ".End();"), "%s does not end %s first" % (answer, tracker)
+        else:
+            assert re.search(r"=>\{" + re.escape(tracker) + r"\.End\(\);", body), "%s's callback does not end %s first" % (fn, tracker)
+        assert _flat_m3(code).count(tracker + ".Begin();") == 1 and _flat_m3(code).count(tracker + ".End();") == 1, tracker
+    release = _flat_m3(_body(ui, RELEASE))
+    for want in ("if(_sendOnHost.Lost())", "Finish(0,\"\",false);", "if(_adminLoadOnHost.Lost())_adminLoading=false;",
+                 "if(_closeOnHost.Lost()){_closing=false;", "if(_logOnHost.Lost()){_logLoading=false;"):
+        assert want in release, "the clean-up lost %s" % want
+    # The clean-up sends nothing: no request, and no function that makes one.
+    for sends in ("ApiClient.", "Send(", "LoadAdmin(", "CloseReport(", "ViewLog(", "RefreshOpenCount("):
+        assert sends not in release, "the clean-up reaches %s" % sends
+    assert _flat_m3(_body(ui, PUMP)).find("ReleaseLostRequests();") >= 0, "Pump does not run the clean-up"
+    assert "if(!_waiting||_host!=null)returnfalse;" in _flat_m3(_body(ui, LOST, within=ON_HOST)), \
+        "Lost does not wait for Unity to report the host destroyed"
+
+
+def test_m3_a_lost_send_frees_the_form():
+    _check(_m3,
+           lambda s: _replace(s, UI, "            _sendOnHost.Begin();\n", ""),
+           _control_comment(UI, RELEASE))
+
+
+def test_m3_a_lost_verdict_frees_the_close_buttons():
+    _check(_m3,
+           lambda s: _replace(s, UI, "            if (_closeOnHost.Lost()) { _closing = false; _confirm = \"\"; }\n", ""),
+           _control_comment(UI, RELEASE))
+
+
+def test_m3_the_clean_up_sends_nothing():
+    _check(_m3,
+           lambda s: _replace(s, UI, "            if (_adminLoadOnHost.Lost()) _adminLoading = false;\n",
+                              "            if (_adminLoadOnHost.Lost()) { _adminLoading = false; LoadAdmin(); }\n"),
+           _control_comment(UI, RELEASE))
+
+
+def test_m3_the_clean_up_runs_on_the_tick():
+    _check(_m3,
+           lambda s: _replace(s, UI, "            ReleaseLostRequests();\n", ""),
+           _control_comment(UI, RELEASE))
+
+
+def test_m3_a_host_still_alive_holds_its_request():
+    _check(_m3,
+           lambda s: _replace(s, UI, "if (!_waiting || _host != null) return false;",
+                              "if (!_waiting) return false;"),
+           _control_comment(UI, RELEASE))
