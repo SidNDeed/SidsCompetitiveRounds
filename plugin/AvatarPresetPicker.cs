@@ -358,26 +358,26 @@ namespace CompetitiveRounds
             UIFactory.AddHLG(header, spacing: 18, forceExpandW: false, forceExpandH: true);
             UIFactory.CreateText("Title", header.transform, "Avatar presets", 34f, Color.white, UIFactory.AlignMidLeft, new Vector2(420f, 48f));
             bool auto = setting.Auto;
-            UIFactory.CreateButton("AutoToggle", header.transform,
+            Own(UIFactory.CreateButton("AutoToggle", header.transform,
                 auto ? "Avatar auto-switch: <color=#88CCFF>ON</color>" : "Avatar auto-switch: <color=#88CCFF>OFF</color>",
-                20f, Color.white, ButtonColor, () => ToggleAuto(), new Vector2(360f, 44f));
+                20f, Color.white, ButtonColor, () => { if (Mine()) ToggleAuto(); }, new Vector2(360f, 44f)));
             var spacer = UIFactory.CreatePanel("Spacer", header.transform, new Color(0f, 0f, 0f, 0f));
             UIFactory.AddLE(spacer, flexW: 1f);
-            UIFactory.CreateButton("Back", header.transform, "Back", 22f, Color.white, ButtonColor, () => Close(), new Vector2(140f, 44f));
+            Own(UIFactory.CreateButton("Back", header.transform, "Back", 22f, Color.white, ButtonColor, () => { if (Mine()) Close(); }, new Vector2(140f, 44f)));
 
             // Header row 2: the two choices with their Clear buttons.
             var choices = Panel("Choices", rootPanel.transform, new Color(0f, 0f, 0f, 0f), 0f, 44f);
             UIFactory.AddHLG(choices, spacing: 18, forceExpandW: false, forceExpandH: true);
             var modded = UIFactory.CreateText("ModdedReadout", choices.transform, "", 20f, Color.white, UIFactory.AlignMidLeft, new Vector2(340f, 44f));
             UIFactory.SetTextRaw(modded, "<b>" + I18n.TrF("Modded avatar: <color=#88CCFF>{0}</color>", AvatarDefaults.PresetLabel(setting.Modded)) + "</b>");
-            UIFactory.CreateButton("ClearModded", choices.transform, "Clear", 18f, Color.white,
+            Own(UIFactory.CreateButton("ClearModded", choices.transform, "Clear", 18f, Color.white,
                 setting.Modded >= 0 ? ButtonColor : DeadColor,
-                setting.Modded >= 0 ? (UnityEngine.Events.UnityAction)(() => Apply(PickerAction.ClearModded, -1)) : null, new Vector2(96f, 40f));
+                setting.Modded >= 0 ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(PickerAction.ClearModded, -1); }) : null, new Vector2(96f, 40f)));
             var vanilla = UIFactory.CreateText("VanillaReadout", choices.transform, "", 20f, Color.white, UIFactory.AlignMidLeft, new Vector2(340f, 44f));
             UIFactory.SetTextRaw(vanilla, "<b>" + I18n.TrF("Vanilla avatar: <color=#88CCFF>{0}</color>", AvatarDefaults.PresetLabel(setting.Vanilla)) + "</b>");
-            UIFactory.CreateButton("ClearVanilla", choices.transform, "Clear", 18f, Color.white,
+            Own(UIFactory.CreateButton("ClearVanilla", choices.transform, "Clear", 18f, Color.white,
                 setting.Vanilla >= 0 ? ButtonColor : DeadColor,
-                setting.Vanilla >= 0 ? (UnityEngine.Events.UnityAction)(() => Apply(PickerAction.ClearVanilla, -1)) : null, new Vector2(96f, 40f));
+                setting.Vanilla >= 0 ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(PickerAction.ClearVanilla, -1); }) : null, new Vector2(96f, 40f)));
 
             // The legend: item 19's own ring words, in its colours.
             var legend = UIFactory.CreateText("Legend", rootPanel.transform, "", 17f, new Color(0.85f, 0.85f, 0.88f, 1f), UIFactory.AlignTopLeft, new Vector2(1536f, 76f));
@@ -459,15 +459,36 @@ namespace CompetitiveRounds
             var moddedAct = AvatarPickerRules.ModdedClick(t);
             var vanillaAct = AvatarPickerRules.VanillaClick(t);
             int tSlot = t.Slot;
-            UIFactory.CreateButton("Modded", buttons.transform, "Modded", 18f,
+            Own(UIFactory.CreateButton("Modded", buttons.transform, "Modded", 18f,
                 t.ModdedEnabled ? Color.white : DeadText,
                 t.ModdedEnabled ? (t.IsModded ? Gold * 0.6f : ButtonColor) : DeadColor,
-                t.ModdedEnabled ? (UnityEngine.Events.UnityAction)(() => Apply(moddedAct, tSlot)) : null, new Vector2(132f, 40f));
-            UIFactory.CreateButton("Vanilla", buttons.transform, "Vanilla", 18f,
+                t.ModdedEnabled ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(moddedAct, tSlot); }) : null, new Vector2(132f, 40f)));
+            Own(UIFactory.CreateButton("Vanilla", buttons.transform, "Vanilla", 18f,
                 t.VanillaEnabled ? Color.white : DeadText,
                 t.VanillaEnabled ? (t.IsVanilla ? Blue * 0.6f : ButtonColor) : DeadColor,
-                t.VanillaEnabled ? (UnityEngine.Events.UnityAction)(() => Apply(vanillaAct, tSlot)) : null, new Vector2(132f, 40f));
+                t.VanillaEnabled ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(vanillaAct, tSlot); }) : null, new Vector2(132f, 40f)));
         }
+
+        /// <summary>Client fold fix 1 (M2): the picker's own buttons act while the
+        /// picker holds the modal block. Since 227813a2 (ask 5, Codex r1) the open
+        /// picker is a term of CompetitiveUI.OtherModalOwnsInput, so it sets the
+        /// click handlers' ModalBlockInput, which every handler without
+        /// bypassModalBlock obeys - its own buttons among them. Own sets
+        /// bypassModalBlock on each picker button's handler (UIFactory.
+        /// ActUnderModalBlock, that one flag), and each action, as it is built,
+        /// first asks Mine(): it runs only while no other input owner has the
+        /// screen (InputOwnedBesidesAvatarPicker, the picker's own yield rule), so
+        /// under any other owner it does nothing, and under a backdrop-less modal
+        /// BypassSuspended still blocks the handler. No handler's callback is
+        /// replaced after it is built. A dead choice has no action to run.</summary>
+        private static GameObject Own(GameObject button)
+        {
+            UIFactory.ActUnderModalBlock(button);
+            return button;
+        }
+
+        /// <summary>True while the picker is the one input owner (M2).</summary>
+        private static bool Mine() { return !CompetitiveUI.InputOwnedBesidesAvatarPicker; }
 
         private static void AlignChildrenCenter(GameObject vlgOwner)
         {

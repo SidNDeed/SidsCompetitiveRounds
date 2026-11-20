@@ -989,6 +989,11 @@ namespace CompetitiveRounds
             var ch=go.AddComponent<ClickHandler>();ch.yieldToChildControls=yieldToChildControls;ch.onClick=()=>{if(ClickGuard.Claim(gk))onClick();};
             if(pBtnOnClick!=null&&mOnClickAdd!=null)mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{ClickHandler.ButtonListener(gk)});
         }
+        /// <summary>Client fold fix 1 (M2): the click handler CreateButton put on go acts
+        /// while ClickHandler.ModalBlockInput is set (bypassModalBlock), still not under
+        /// a backdrop-less modal (BypassSuspended). Sets that one flag; the handler's
+        /// callback is not touched. False when go carries no handler.</summary>
+        public static bool ActUnderModalBlock(GameObject go){var ch=go!=null?go.GetComponent<ClickHandler>():null;if(ch==null)return false;ch.bypassModalBlock=true;return true;}
         public static Component CreateFillBar(string name,Transform parent,Color bgColor,Color fillColor,float height=8f){var bgGO=new GameObject(name+"_BG");bgGO.transform.SetParent(parent,false);bgGO.AddComponent<RectTransform>();AddLE(bgGO,prefH:height,flexH:0);bgGO.AddComponent(tImage);pImgColor?.SetValue(bgGO.GetComponent(tImage),bgColor);var fGO=new GameObject(name+"_Fill");fGO.transform.SetParent(bgGO.transform,false);var fRT=fGO.AddComponent<RectTransform>();fRT.anchorMin=Vector2.zero;fRT.anchorMax=new Vector2(0f,1f);fRT.offsetMin=Vector2.zero;fRT.offsetMax=Vector2.zero;fGO.AddComponent(tImage);pImgColor?.SetValue(fGO.GetComponent(tImage),fillColor);return fRT;}
         public static void SetFill(Component f,float a){if(f==null)return;var rt=f as RectTransform;if(rt!=null)rt.anchorMax=new Vector2(Mathf.Clamp01(a),1f);}
         public static void SetText(object t,string s){if(t==null)return;
