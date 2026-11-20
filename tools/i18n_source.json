@@ -5673,8 +5673,8 @@
    "kind": "TrF"
   },
   "<color=#FF9988>Hit</color> {0}%": {
-   "surface": "NativeUI",
-   "location": "BuildFfaRecentRowText",
+   "surface": "NativeUI, PostSessionReport",
+   "location": "BuildFfaRecentRowText, TeleCellText",
    "kind": "TrF"
   },
   "<color=#FF9BE0>coming soon!</color>": {
@@ -7489,7 +7489,7 @@
   },
   "Block {0}%": {
    "surface": "NativeUI, PostSessionReport",
-   "location": "BuildFfaRecentRowText, FillRow, SideStats",
+   "location": "BuildFfaRecentRowText, FillRow, SideStats +1",
    "kind": "TrF"
   },
   "Block {0}? Their mail will no longer reach you. You can unblock them in Settings.": {
