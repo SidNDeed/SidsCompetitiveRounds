@@ -634,7 +634,8 @@ def _p17(src):
     t = _body(src[PP], TOGGLE_AUTO)
     assert t.find(GATE_AUTO) != -1 and t.find(GATE_AUTO) < t.find("AvatarDefaults.SetAuto("), \
         "the auto toggle reaches SetAuto before the live gate"
-    assert "() => ToggleAuto()" in _body(src[PP], REBUILD), "the auto-switch button does not go through ToggleAuto"
+    assert "() => { if (Mine()) ToggleAuto(); }" in _body(src[PP], REBUILD), \
+        "the auto-switch button does not go through ToggleAuto behind Mine()"
     gb = _body(src[PP], GATE)
     for term in (GATE_LIVE, "Plugin.AvatarHomeSlot", GATE_CALL):
         assert term in gb, "the gate no longer reads %s" % term
@@ -661,6 +662,12 @@ def test_p17_the_auto_toggle_passes_the_live_gate():
     _check(_p17,
            lambda s: _replace(s, PP, "            " + GATE_AUTO + "\n", ""),
            _control_comment(PP, TOGGLE_AUTO))
+
+
+def test_p17_the_auto_switch_button_reaches_toggleauto_only_behind_mine():
+    _check(_p17,
+           lambda s: _replace(s, PP, "() => { if (Mine()) ToggleAuto(); }", "() => ToggleAuto()"),
+           _control_comment(PP, REBUILD))
 
 
 def test_p17_the_gate_rule_refuses_a_held_home_face():
