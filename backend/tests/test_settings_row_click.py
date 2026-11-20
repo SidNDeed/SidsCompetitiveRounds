@@ -590,10 +590,11 @@ def check(texts):
     if g11 is None or "ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row))" not in g11 \
             or g12 is None or "ClickHandler.DriveButtonFrame(true, () => DrvUgui(r.Row))" not in g12 \
             or "ClickHandler.DriveGesture(o.Row.transform, away, inside," not in g12 \
-            or "ranO = DrvUgui(o.Row);" not in g12 or "if (ranO && ranR && a1 == a0 && b1 == b0)" not in g12 \
+            or "ranO = DrvUgui(o.Row);" not in g12 or "if (ranO && ranR && a1 == a0 && b1 == b0 && n.Are(0, 0))" not in g12 \
             or g13 is None or "SetButtonInteractable(row, false);" not in g13 \
             or "() => SetButtonInteractable(row, true)," not in g13 \
-            or "ClickHandler.DriveButtonFrame(true, () => DrvUgui(row))" not in g13 or "if (ran && v1 == v0)" not in g13:
+            or "ClickHandler.DriveButtonFrame(true, () => DrvUgui(row))" not in g13 \
+            or "if (ran && v1 == v0 && n.Are(0, 0))" not in g13:
         bad("G14-witness", "witnesses G11, G12 and G13 do not drive a Submit alone (once), a no-history release "
                            "inside plus a Submit beside it (nothing), and a press made while disabled (nothing)")
     for name in sorted(masked):
@@ -688,6 +689,17 @@ def check(texts):
     for t in ("ch.onClick = () => { hits++; real(); };", "finally { if (ch != null) ch.onClick = real; }"):
         if dsf.count(t) != 1 or rct.count(t) != 1:
             bad("G13-drive", "DrvRealControl does not restore the control's real onClick in a finally")
+            break
+    # client fold fix 1 (M8): DrvCounts.Watch's counting swap chains each handler's real
+    # callback, inside Watch only; Stop puts every one back
+    wcb = span_at(dsf, r"internal static DrvCounts Watch\(")
+    wct = dsf[wcb[0]:wcb[1]] if wcb else ""
+    scb = span_at(dsf, r"internal void Stop\(\)")
+    sct = dsf[scb[0]:scb[1]] if scb else ""
+    for t, part in (("ch.onClick = () => { c.Calls++; if (real != null) real(); };", wct),
+                    ("foreach (var kv in _swapped) if (kv.Key != null) kv.Key.onClick = kv.Value;", sct)):
+        if dsf.count(t) != 1 or part.count(t) != 1:
+            bad("G13-drive", "DrvCounts does not chain and restore the handlers' real onClick")
             break
     # G22-putback (SETTINGS-R6 L2) the drive's final read of BroadcastCustomMusic
     # is an assert the run fails on, printed as a line the log keeps
@@ -1564,7 +1576,8 @@ def _strip_span(code, a, b):
 # a drive seam like the drive writers above, not a production registration,
 # so neither the census nor the independent token count enumerates it.
 _DRIVE_COUNTERS = {("NativeUI.SettingsDrive.cs", "DrvSameFrame"),
-                   ("NativeUI.SettingsDrive.cs", "DrvRealControl")}   # W41l K8: the same swap on a real control, G13-drive
+                   ("NativeUI.SettingsDrive.cs", "DrvRealControl"),   # W41l K8: the same swap on a real control, G13-drive
+                   ("NativeUI.SettingsDrive.cs", "Watch")}   # client fold fix 1 (M8): DrvCounts.Watch, the G witnesses' counter, G13-drive
 
 
 def _drive_counter(n, encl):
@@ -6639,3 +6652,92 @@ def test_l1_real_control_negative_is_named(case):
     assert mutated != TEXTS, cid
     probs = real_control_problems(mutated)
     assert any(want in p for p in probs), (cid, probs)
+
+
+# -- client fold fix 1 (M8): the G witnesses count, beside the final value -------------------------
+
+SD = "NativeUI.SettingsDrive.cs"
+M8_CASES = {"G6": (1, 1), "G10": (1, 1), "G11": (1, 1), "G7": (0, 0), "G12": (0, 0), "G13": (0, 0)}
+
+
+def _m8_method(text, name):
+    """The summary and the body of DriveGn, the body read by braces (these bodies hold no brace in a literal)."""
+    sig = "private static IEnumerator Drive%s()" % name
+    at = text.find(sig)
+    if at < 0 or text.count(sig) != 1:
+        return None, None
+    doc = text[text.rfind("/// <summary>", 0, at):at]
+    i = text.index("{", at)
+    depth, j = 0, i
+    while j < len(text):
+        depth += {"{": 1, "}": -1}.get(text[j], 0)
+        if depth == 0:
+            break
+        j += 1
+    return doc, text[i:j + 1]
+
+
+def m8_problems(texts):
+    out = []
+    sd = texts.get(SD, "")
+    cls = sd[sd.find("private sealed class DrvCounts"):]
+    for want in ("ch.onClick = () => { c.Calls++; if (real != null) real(); };", "c.Writes++;",
+                 "Plugin.ConfigFileForLevers.SettingChanged += c._onWrite;",
+                 "Plugin.ConfigFileForLevers.SettingChanged -= _onWrite;",
+                 "foreach (var kv in _swapped) if (kv.Key != null) kv.Key.onClick = kv.Value;",
+                 "return Calls == calls && Writes == writes;"):
+        if "private sealed class DrvCounts" not in sd or want not in cls:
+            out.append("DrvCounts lacks %r" % want)
+    for name, (calls, writes) in sorted(M8_CASES.items()):
+        doc, body = _m8_method(sd, name)
+        if body is None:
+            out.append("%s: no single DriveG method" % name)
+            continue
+        watch, drive = body.find("var n = DrvCounts.Watch("), body.find("ClickHandler.Drive")
+        stop, ok = body.find("finally { n.Stop(); }"), body.find("DrvOk(")
+        are = "n.Are(%d, %d)) DrvOk(" % (calls, writes)
+        if body.count("var n = DrvCounts.Watch(") != 1 or body.count("finally { n.Stop(); }") != 1:
+            out.append("%s: not one watch stopped in a finally" % name)
+        elif not (0 <= watch < drive < stop < ok):
+            out.append("%s: the watch does not span the gesture, or stops after the verdict" % name)
+        if body.count(are) != 1 or body.count("DrvOk(") != 1:
+            out.append("%s: the verdict does not assert %d callback call(s) and %d config write(s)" % (name, calls, writes))
+        if calls and not ("callback once" in doc and "config once" in doc):
+            out.append("%s: the summary claims one activation without naming the counts that prove it" % name)
+        if "toggles exactly once" in doc or "toggles it exactly once" in doc:
+            out.append("%s: the summary keeps the unproved 'exactly once'" % name)
+    return out
+
+
+M8_MUTANTS = (
+    ("g6-final-value-only", lambda t: _sub(t, SD, "n.Are(1, 1)) DrvOk(\"G6", ") DrvOk(\"G6"),
+     "G6: the verdict does not assert"),
+    ("g12-final-value-only", lambda t: _sub(t, SD, "n.Are(0, 0)) DrvOk(\"G12", ") DrvOk(\"G12"),
+     "G12: the verdict does not assert"),
+    ("writes-not-counted", lambda t: _sub(t, SD, "                    c.Writes++;\n", ""),
+     "DrvCounts lacks 'c.Writes++;'"),
+    ("calls-not-counted", lambda t: _sub(t, SD, "{ c.Calls++; if (real != null) real(); }", "{ if (real != null) real(); }"),
+     "DrvCounts lacks"),
+    ("g11-watch-after-the-press", lambda t: _sub(t, SD,
+     "            var n = DrvCounts.Watch(r);\n            bool ran;\n            try\n            {\n"
+     "                ran = ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row));\n",
+     "            bool ran;\n            ran = ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row));\n"
+     "            var n = DrvCounts.Watch(r);\n            try\n            {\n"),
+     "G11: the watch does not span the gesture"),
+)
+
+
+def test_m8_each_g_witness_asserts_its_counts_beside_the_value():
+    assert m8_problems(TEXTS) == []
+
+
+@pytest.mark.parametrize("case", M8_MUTANTS, ids=[c[0] for c in M8_MUTANTS])
+def test_m8_a_witness_on_its_final_value_alone_reds(case):
+    cid, mutate, want = case
+    probs = m8_problems(mutate(TEXTS))
+    assert any(p.startswith(want) for p in probs), (cid, probs)
+
+
+def test_m8_control_a_comment_changes_nothing():
+    t = _sub(TEXTS, SD, "        private sealed class DrvCounts\n", "        // control\n        private sealed class DrvCounts\n")
+    assert m8_problems(t) == []
