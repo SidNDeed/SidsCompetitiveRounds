@@ -116,6 +116,8 @@ from schemas import (
 # added to the shared block above re-fingerprints every route that reaches any
 # schema name (45 handlers to re-review for an import line). Kept apart, the
 # only route whose fingerprint moves is the one that reaches these: h2h_summary.
+# The observation rule's name walk, in its own statement for the same reason.
+from schemas import not_recorded_fields as _schema_not_recorded_fields
 from schemas import (
     H2HProfileBlock,
     H2HModesBlock,
@@ -56266,6 +56268,25 @@ async def _report_window_janitor() -> dict:
 
 
 
+async def _log_not_recorded(kind: str, report, request) -> None:
+    """ONE log line for a report request whose advisory observations had any
+    value taken as not recorded (schemas.NotRecordedWhenInvalid), naming the
+    report kind and the fields, never a value. The names come from comparing
+    the validated report with the request's decoded body (FastAPI parsed it
+    already; Request.json() returns that copy). A call with no request (the
+    FFA journal settlement) or no readable body logs nothing."""
+    reader = getattr(request, "json", None)
+    if reader is None:
+        return
+    try:
+        sent = await reader()
+    except Exception:  # noqa: BLE001 -- a log line, never a refusal
+        return
+    names = _schema_not_recorded_fields(report, sent)
+    if names:
+        print(f"[REPORT-OBS] {kind} report: taken as not recorded: {', '.join(names)}")
+
+
 @app.post("/api/v1/ovt/matches", response_model=OvtMatchResponse, tags=["1v2 Matches"])
 async def submit_ovt_match(report: OvtMatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """Record one 1v2 game. Advances the series (first to 2), applies gold+XP
@@ -56274,6 +56295,7 @@ async def submit_ovt_match(report: OvtMatchReport, request: Request, db: AsyncSe
     In a flagged room (Stage 2 V3 S5) the report is classed and journaled
     through match_report_window and settles by class; elsewhere it settles at
     once through _settle_ovt_report, as today."""
+    await _log_not_recorded("1v2", report, request)
     await _check_steam_session(request, report.reported_by_steam_id, db)
     if not _verify_ovt_hmac(report):
         raise HTTPException(403, "Invalid 1v2 match signature")
@@ -68394,6 +68416,7 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
               f"(reporter {report.reported_by_steam_id})")
         raise HTTPException(422, "game_points_at_leave is required on every left_early entry "
                                  "that is not absent; missing for " + ", ".join(_missing_figure))
+    await _log_not_recorded("FFA", report, request)
     _rdm_journal = _RDM_JOURNAL_MODE.get()
     if _rdm_journal is None:
         await _check_steam_session(request, report.reported_by_steam_id, db)
@@ -72032,6 +72055,7 @@ async def submit_team_match(report: TeamMatchReport, request: Request, db: Async
     In a flagged room (Stage 2 V3 S5) the report is classed and journaled
     through match_report_window and settles by class; elsewhere it settles at
     once through _settle_team_report, as today."""
+    await _log_not_recorded("2v2", report, request)
     await _check_steam_session(request, report.reported_by_steam_id, db)
     if not _verify_team_hmac(report):
         raise HTTPException(403, "Invalid team match signature")

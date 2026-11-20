@@ -18296,6 +18296,17 @@ namespace CompetitiveRounds
                 sb.Append($"\"death_times\":\"{Escape(ClampTimeline(t.deathTimes, 512))}\",");
         }
 
+        /// <summary>A seat blob's active_seconds as its JSON value: within
+        /// TeamPlayerTelemetry's bound (0 to 86,400 s), one decimal, and null
+        /// ("not recorded", #257) when the float is not finite, which no bound
+        /// can clamp and which is no JSON number. Shared by the 2v2/1v2 blob
+        /// writer and the FFA entry's inline blob.</summary>
+        private static string ActiveSecondsJson(float seconds)
+        {
+            if (float.IsNaN(seconds) || float.IsInfinity(seconds)) return "null";
+            return Math.Min(86400f, Math.Max(0f, seconds)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         /// <summary>Ask 9 stage B: the 2v2 and 1v2 reports' point events, the
         /// 1v1 report's two CSVs (512-char columns). Nothing when unrecorded.</summary>
         private static void AppendPointEvents(StringBuilder sb, string pointTimeline, string pointTimes)
@@ -18333,7 +18344,7 @@ namespace CompetitiveRounds
             sb.Append($"\"blocks_successful\":{Math.Min(1000000, Math.Max(0, t.blocksSuccessful))},");
             sb.Append($"\"keys_pressed\":{Math.Min(10000000, Math.Max(0, t.keysPressed))},");
             AppendCombatFacts(sb, t);   // ask 9 stage B
-            sb.Append($"\"active_seconds\":{Math.Min(86400f, Math.Max(0f, t.activeSeconds)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)}");
+            sb.Append($"\"active_seconds\":{ActiveSecondsJson(t.activeSeconds)}");
             sb.Append("},");
         }
 
@@ -24536,7 +24547,7 @@ namespace CompetitiveRounds
                     sb.Append($"\"blocks_successful\":{Math.Min(1000000, Math.Max(0, t.blocksSuccessful))},");
                     sb.Append($"\"keys_pressed\":{Math.Min(10000000, Math.Max(0, t.keysPressed))},");
                     AppendCombatFacts(sb, t);   // ask 9 stage B: deaths and death marks (the ledger fills only those for FFA)
-                    sb.Append($"\"active_seconds\":{Math.Min(86400f, Math.Max(0f, t.activeSeconds)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)}");
+                    sb.Append($"\"active_seconds\":{ActiveSecondsJson(t.activeSeconds)}");
                     sb.Append("}");
                 }
                 // Aug 12 item 1 — end-of-game build. Last field of the entry so
