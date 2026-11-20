@@ -1117,6 +1117,15 @@ namespace CompetitiveRounds
             Eq(r, "fragment: a new ban without a length sends nothing (the server's one year)", DurationFragment(0, false), "");
             Eq(r, "fragment: a length change without a length sends null (the ban's start plus a year)", DurationFragment(0, true), ",\"duration_minutes\":null");
             Eq(r, "fragment: a length change sends its minutes", DurationFragment(10080, true), ",\"duration_minutes\":10080");
+            // Client fold fix 1 (M5): a NEW ban with the longest choice sends no length, as a new ban
+            // without one does, so on a target already banned the server reads the repeat ban, never a
+            // length change counted from now; one minute short of the year is still sent.
+            Eq(r, "fragment: a new ban with the longest choice sends nothing (the server's one year)",
+               DurationFragment(525600, false), "");
+            Eq(r, "fragment: a new ban one minute short of the year sends its minutes",
+               DurationFragment(525599, false), ",\"duration_minutes\":525599");
+            Eq(r, "fragment: a length change with the longest choice sends null (the ban's start plus a year)",
+               DurationFragment(525600, true), ",\"duration_minutes\":null");
             Eq(r, "lengthtext: the confirm names the choice", LengthText(10080) + "|" + LengthText(0) + "|" + LengthText(100 * 1440) + "|" + LengthText(1440),
                "1 week|1 year (365 days)|100 days|1 day");
 
@@ -1186,9 +1195,9 @@ namespace CompetitiveRounds
             bool b365 = CustomDaysToMinutes("365", out m365), b366 = CustomDaysToMinutes("366", out m366);
             Eq(r, "cap: custom days at 0, 1, 365 and 366",
                b0 + "|" + b1 + " " + m1 + "|" + b365 + " " + m365 + "|" + b366, "False|True 1440|True 525600|False");
-            Eq(r, "cap: no length or the longest sends what the server reads as one year (new: minutes or absent; change: null = start plus a year)",
+            Eq(r, "cap: no length or the longest sends what the server reads as one year (new: absent; change: null = start plus a year)",
                DurationFragment(0, false) + "|" + DurationFragment(525600, false) + "|" + DurationFragment(0, true) + "|" + DurationFragment(525600, true),
-               "|,\"duration_minutes\":525600|,\"duration_minutes\":null|,\"duration_minutes\":null");
+               "||,\"duration_minutes\":null|,\"duration_minutes\":null");
             var change = typeof(BanRules).GetMethod("LengthChangeText",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
             string said2 = change == null ? "(no line)"
@@ -1196,7 +1205,8 @@ namespace CompetitiveRounds
             Eq(r, "cap: the Length confirm states the longest as the ban's start plus a year", said2,
                "New end: 365 days after the ban's start (the longest a ban lasts).|New length: 1 week, counted from now.");
             Eq(r, "cap: a length over the maximum is never sent",
-               DurationFragment(RuleMaxMinutes + 1, false), ",\"duration_minutes\":525600");
+               DurationFragment(RuleMaxMinutes + 1, false) + "|" + DurationFragment(RuleMaxMinutes + 1, true),
+               "|,\"duration_minutes\":null");
             var refusal = typeof(BanRules).GetMethod("CustomDaysRefusal",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
             string said = refusal == null ? "(no refusal)" : (string)refusal.Invoke(null, null);

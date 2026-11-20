@@ -1324,19 +1324,19 @@ namespace CompetitiveRounds
         /// the reason member of POST /admin/ban; the signed string never
         /// includes it. Every value here is one the server reads as at most
         /// one year (BanMaxDays):
-        /// - a NEW ban: the chosen minutes, never more than the maximum; none
-        ///   chosen is absent, which the server reads as its one year (and, on
-        ///   a target already banned, as the repeat it always was, not a
-        ///   length change);
+        /// - a NEW ban: a shorter length is its minutes; the longest choice
+        ///   (or more) and none chosen are both absent, which the server
+        ///   reads as its one year from the ban's start (and, on a target
+        ///   already banned, as the repeat it always was, never a length
+        ///   change, which a length sent would be);
         /// - a length CHANGE: a shorter length is its minutes, counted from
         ///   now; the longest choice (or none) is null, which the server reads
         ///   as the ban's start plus the maximum - the latest end the rule
         ///   allows, where now plus a year would lie past it and be refused.</summary>
         internal static string DurationFragment(int minutes, bool change)
         {
-            if (change && (minutes <= 0 || minutes >= DurationMinutesMax))
-                return ",\"duration_minutes\":null";
-            if (minutes <= 0) return "";
+            if (minutes <= 0 || minutes >= DurationMinutesMax)
+                return change ? ",\"duration_minutes\":null" : "";
             return ",\"duration_minutes\":" + CappedMinutes(minutes).ToString(CultureInfo.InvariantCulture);
         }
 
