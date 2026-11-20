@@ -376,38 +376,147 @@ def test_no_line_without_a_drop_or_without_a_request():
     assert len(_log("1v2", report, _Req(body))) == 1
 
 
-def test_each_report_route_logs_through_the_rule_once():
-    tree = ast.parse(MAIN_PY.read_text(encoding="utf-8"))
-    fns = {n.name: n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)}
-    for route, kind in (("submit_team_match", "2v2"), ("submit_ovt_match", "1v2"),
-                        ("submit_ffa_match", "FFA")):
-        calls = [n for n in ast.walk(fns[route]) if isinstance(n, ast.Call)
-                 and isinstance(n.func, ast.Name) and n.func.id == "_log_not_recorded"]
-        assert [ast.unparse(c) for c in calls] == [
-            f"_log_not_recorded('{kind}', report, request)"], (route, calls)
-    every = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-             and isinstance(n.func, ast.Name) and n.func.id == "_log_not_recorded"]
-    assert len(every) == 3, len(every)
-    # The call's statement stands after the route's session check and after its
-    # signature refusal (the If that raises 403), so a refused request writes no line.
-    for route in ("submit_team_match", "submit_ovt_match", "submit_ffa_match"):
-        body = fns[route].body
-
-        def first(pred, body=body):
-            return next(i for i, st in enumerate(body) if any(pred(n) for n in ast.walk(st)))
-
-        log_at = first(lambda n: isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                       and n.func.id == "_log_not_recorded")
-        session_at = first(lambda n: isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                           and n.func.id == "_check_steam_session")
-        sig_at = next(i for i, st in enumerate(body)
-                      if isinstance(st, ast.If) and "HTTPException(403" in ast.unparse(st))
-        assert session_at < sig_at < log_at, (route, session_at, sig_at, log_at)
+def _own_nodes(fn):
+    """The nodes of `fn`'s own body, not those of a function nested in it."""
+    todo = list(fn.body)
+    while todo:
+        n = todo.pop()
+        yield n
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            todo.extend(ast.iter_child_nodes(n))
 
 
-# ── the line only for a report the route has taken as authentic; the helper is total ──
+def _obs_calls(tree):
+    """(innermost enclosing function, call) of every call of _log_not_recorded."""
+    return [(fn.name, n) for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+            for n in _own_nodes(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+            and n.func.id == "_log_not_recorded"]
+
+
+def _carries_rule(annotation, seen=None):
+    """True when `annotation` is, or holds, a schemas model with a field under
+    schemas.NotRecordedWhenInvalid (a blob field, a seat blob, a point field)."""
+    seen = set() if seen is None else seen
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        if annotation in seen:
+            return False
+        seen.add(annotation)
+        return any(schemas.carries_not_recorded_rule(i) or _carries_rule(i.annotation, seen)
+                   for i in annotation.model_fields.values())
+    return any(_carries_rule(a, seen) for a in getattr(annotation, "__args__", ()))
+
+
+def _report_obs_routes(app):
+    """{path: endpoint} of every POST route whose parameters take a model that carries the rule."""
+    from fastapi.routing import APIRoute
+    out = {}
+    for r in app.routes:
+        if isinstance(r, APIRoute) and "POST" in r.methods and any(
+                _carries_rule(p.annotation) for p in inspect.signature(r.endpoint).parameters.values()):
+            out[r.path] = r.endpoint
+    return out
+
+
+def _construction_problems(app, tree):
+    out = []
+    routes = _report_obs_routes(app)
+    want = {"/api/v1/team/matches": "2v2", "/api/v1/ovt/matches": "1v2", "/api/v1/ffa/matches": "FFA"}
+    if set(routes) != set(want):
+        out.append("report routes taking a blob: %s" % sorted(routes))
+    for path, endpoint in sorted(routes.items()):
+        kind = getattr(endpoint, "report_obs_kind", None)
+        if kind is None or (path in want and kind != want[path]):
+            out.append("%s is served without _report_obs_after_answer(%r)" % (path, want.get(path)))
+    calls = _obs_calls(tree)
+    if [(f, ast.unparse(c)) for f, c in calls] != [
+            ("answered", "_log_not_recorded(kind, given.get('report'), given.get('request'))")]:
+        out.append("_log_not_recorded is called outside the decorator's answered: %s"
+                   % [(f, ast.unparse(c)) for f, c in calls])
+    deco = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_report_obs_after_answer"), None)
+    answered = next((n for n in ast.walk(deco) if isinstance(n, ast.AsyncFunctionDef)), None) if deco else None
+    if answered is None:
+        out.append("no _report_obs_after_answer")
+    else:
+        first = answered.body[0]
+        if not (isinstance(first, ast.Assign) and ast.unparse(first) == "answer = await route(*args, **kwargs)"):
+            out.append("answered does not await the route before anything else")
+        guard = answered.body[1] if len(answered.body) > 1 else None
+        if not isinstance(guard, ast.Try) or [ast.unparse(h.type) for h in guard.handlers] != ["Exception"] \
+                or any(isinstance(h, ast.Try) for h in ast.walk(first)):
+            out.append("the line is not written inside one guard after the answer")
+    return out
+
+
+def test_the_line_is_written_only_after_the_route_has_answered_by_construction():
+    assert _construction_problems(main.app, ast.parse(MAIN_PY.read_text(encoding="utf-8"))) == []
+
+
+def _mutated_tree(old, new):
+    text = MAIN_PY.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    return ast.parse(text.replace(old, new))
+
+
+def test_the_construction_test_reds_on_a_call_back_inside_a_route_body():
+    tree = _mutated_tree('        raise HTTPException(403, "Invalid team match signature")\n',
+                         '        raise HTTPException(403, "Invalid team match signature")\n'
+                         '    await _log_not_recorded("2v2", report, request)\n')
+    assert any("outside the decorator" in p for p in _construction_problems(main.app, tree))
+
+
+def test_the_construction_test_reds_on_a_line_written_before_the_route_runs():
+    tree = _mutated_tree("            answer = await route(*args, **kwargs)\n",
+                         "            await _log_not_recorded(kind, args[0] if args else None, None)\n"
+                         "            answer = await route(*args, **kwargs)\n")
+    assert any("before anything else" in p or "outside the decorator" in p
+               for p in _construction_problems(main.app, tree))
+
+
+def test_the_construction_test_reds_on_a_route_taking_a_blob_without_the_decorator(monkeypatch):
+    from fastapi import FastAPI
+    app = FastAPI()
+    for r in main.app.routes:
+        app.router.routes.append(r)
+
+    @app.post("/api/v1/obs-probe")
+    async def probe(report: schemas.TeamMatchReport):  # noqa: ARG001
+        return {}
+
+    @app.post("/api/v1/obs-probe-carried")
+    @main._report_obs_after_answer("2v2")
+    async def probe_carried(report: schemas.TeamMatchReport):  # noqa: ARG001
+        return {}
+
+    probs = _construction_problems(app, ast.parse(MAIN_PY.read_text(encoding="utf-8")))
+    assert any(p.startswith("/api/v1/obs-probe is served without") for p in probs), probs
+    # control: the same route under the decorator is named by the census and not refused
+    assert {"/api/v1/obs-probe", "/api/v1/obs-probe-carried"} <= set(_report_obs_routes(app))
+    assert not any(p.startswith("/api/v1/obs-probe-carried is served without") for p in probs), probs
+
+
+_PATHS = {"2v2": "/api/v1/team/matches", "1v2": "/api/v1/ovt/matches", "FFA": "/api/v1/ffa/matches"}
+
+
+def _endpoint(kind):
+    """What FastAPI calls for the route: the registered endpoint."""
+    return _report_obs_routes(main.app)[_PATHS[kind]]
+
+
+def test_the_decorator_keeps_the_signature_fastapi_reads():
+    for name, kind in (("submit_team_match", "2v2"), ("submit_ovt_match", "1v2"), ("submit_ffa_match", "FFA")):
+        fn = _endpoint(kind)
+        assert fn.report_obs_kind == kind
+        assert list(inspect.signature(fn).parameters) == ["report", "request", "db"], name
+        assert inspect.iscoroutinefunction(fn), name
+        # the module name stays the route body (_keep_route_body): readers of its compiled code
+        # and direct callers see the body
+        assert getattr(main, name) is fn.__wrapped__ and not hasattr(getattr(main, name), "report_obs_kind"), name
+
+
+# ── the line only for a request the route answered without refusing (R2-M2) ──
 
 from fastapi import HTTPException  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
 
 _ROUTES = {"2v2": ("submit_team_match", "_verify_team_hmac", "_settle_team_report"),
            "1v2": ("submit_ovt_match", "_verify_ovt_hmac", "_settle_ovt_report"),
@@ -415,29 +524,74 @@ _ROUTES = {"2v2": ("submit_team_match", "_verify_team_hmac", "_settle_team_repor
 _REFUSED_OBS = {"2v2": ("t1a_telemetry", "t1a_telemetry.kills"),
                 "1v2": ("solo_telemetry", "solo_telemetry.kills"),
                 "FFA": (None, "players[1].telemetry.kills")}
+SERIES = "00000000-0000-4000-8000-0000000000a1"
+LOBBY = "00000000-0000-4000-8000-0000000000f1"
 
 
-class _Reached(Exception):
-    """The FFA route went past its checks and its log call into its settle body."""
+class _Rows:
+    def __init__(self, rows=(), mapping=None):
+        self._rows, self._mapping = list(rows), mapping
+
+    def all(self):
+        return self._rows
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self._mapping
 
 
-def _route_body(kind):
+class _Db:
+    """A session stand-in: each execute answers the next queued result."""
+
+    def __init__(self, *results):
+        self.results, self.info = list(results), {}
+
+    async def execute(self, *_a, **_k):
+        return self.results.pop(0) if self.results else _Rows()
+
+
+class _NoDeadline:
+    def __init__(self, _db):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_a):
+        return False
+
+
+class _PRow:
+    def __init__(self, steam):
+        self.steam_id, self.id = steam, "id-" + steam
+
+
+def _route_body(kind, stage):
     body = _base(kind)
     field, _name = _REFUSED_OBS[kind]
     if kind == "FFA":
-        body["lobby_id"] = "00000000-0000-4000-8000-0000000000f1"
+        body["lobby_id"] = "not-a-uuid" if stage == "refused_400" else LOBBY
         body["players"][1]["telemetry"] = {"kills": 2001}
     else:
         body[field] = {"kills": 2001}
+        if stage != "refused_in_settle":
+            body["series_id"] = SERIES
     body["hmac_signature"] = "0" * 64
     return body
 
 
-def _drive(monkeypatch, kind, *, session_ok=True, sig_ok=True):
-    """Calls the route function itself with the checks around it stubbed: the
-    session check passes or answers 401; the signature is the route's own
-    verifier over a wrong signature (403) or a stub that accepts; what follows
-    the checks is a stub that answers. Returns (outcome, REPORT-OBS lines)."""
+def _drive(monkeypatch, kind, stage="settled", *, session_ok=True, sig_ok=True, window_status=202):
+    """Calls the route as FastAPI does (by name, through its decorator) with
+    the checks before `stage` stubbed to pass. Stages: settled (the settle body
+    answers), window (the window receive answers 202), duplicate (2v2/1v2: the
+    settle body answers its duplicate answer; FFA: the replay echo answers),
+    refused_in_settle (2v2/1v2: the real settle body's first refusal, 400),
+    refused_in_window (2v2/1v2: the real window receive's 404), refused_400,
+    refused_404, refused_403_later (FFA: the real 400 lobby_id parse, the real
+    404 players lookup, the real 403 after the lobby lock). Returns
+    (outcome, REPORT-OBS lines)."""
     route, verify, settle = _ROUTES[kind]
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "obs-route-key")
 
@@ -448,58 +602,141 @@ def _drive(monkeypatch, kind, *, session_ok=True, sig_ok=True):
     async def nothing(*_a, **_k):
         return None
 
-    async def settled(_db, report, **_k):
-        return {"settled": kind}
-
-    async def reached(*_a, **_k):
-        raise _Reached()
+    async def answer(value):
+        return value
 
     monkeypatch.setattr(main, "_check_steam_session", session)
     monkeypatch.setattr(main, "_ffa_settle_due_windows_for_report", nothing)
-    monkeypatch.setattr(main, "_report_window_receive", nothing)
-    monkeypatch.setattr(main, "_assert_no_service_subject", reached)
-    if settle:
-        monkeypatch.setattr(main, settle, settled)
     if sig_ok:
         monkeypatch.setattr(main, verify, lambda _r: "v2")
-    body = _route_body(kind)
+    db = _Db()
+    if kind != "FFA":
+        if stage in ("settled", "duplicate"):
+            reply = {"settled": kind} if stage == "settled" else {"settled": kind, "message": "Already recorded"}
+            monkeypatch.setattr(main, "_report_window_receive", lambda *_a, **_k: answer(None))
+            monkeypatch.setattr(main, settle, lambda *_a, **_k: answer(reply))
+        elif stage == "window":
+            monkeypatch.setattr(main, "_report_window_receive",
+                                lambda *_a, **_k: answer(JSONResponse(status_code=window_status, content={"status": "journaled"})))
+        elif stage == "refused_in_window":
+            room = _base(kind)["photon_room_id"].rsplit("_", 2)[0]
+            series = {"hold_v2": True, "hold_room": room, "photon_room_id": room,
+                      "t1a_id": 1, "t1b_id": 2, "t2a_id": 3, "t2b_id": 4, "solo_id": 1, "duo_a_id": 2, "duo_b_id": 3}
+            db = _Db(_Rows(mapping=series))
+            monkeypatch.setattr(main._match_hold, "database_deadline", _NoDeadline)
+            monkeypatch.setattr(main._match_hold, "_guard_identities", lambda *_a, **_k: answer({}))
+        # refused_in_settle: the real window receive (None for a series id that does not parse)
+        # and the real settle body, whose first statement refuses it with 400.
+    else:
+        players = [_PRow(s) for s in S[:3]]
+        lobby = {"member_ids": ["m1", "m2", "m3"], "status": "active"}
+
+        async def no_subject(_db, **kw):
+            if stage == "refused_403_later" and "affected_player_ids" in kw:
+                raise HTTPException(403, "service account in the lobby")
+
+        monkeypatch.setattr(main, "_assert_no_service_subject", no_subject)
+        if stage == "refused_404":
+            db = _Db(_Rows([]))
+        elif stage in ("refused_403_later", "duplicate"):
+            db = _Db(_Rows(players), _Rows(players))
+            monkeypatch.setattr(main, "_ffa_lock_lobby_slot", lambda *_a, **_k: answer((lobby, 1)))
+            monkeypatch.setattr(main, "_ffa_replay_echo", lambda *_a, **_k: answer({"replay": True}))
+    body = _route_body(kind, stage)
     report = REPORTS[kind].model_validate(body)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         try:
-            outcome = ("answer", asyncio.run(getattr(main, route)(report, _Req(body), db=None)))
+            got = asyncio.run(_endpoint(kind)(report=report, request=_Req(body), db=db))
+            outcome = ("answer", getattr(got, "status_code", got))
         except HTTPException as ex:
             outcome = ("refused", ex.status_code, ex.detail)
-        except _Reached:
-            outcome = ("settling",)
     return outcome, [ln for ln in buf.getvalue().splitlines() if ln.startswith("[REPORT-OBS]")]
+
+
+def _one(kind):
+    return [f"[REPORT-OBS] {kind} report: taken as not recorded: {_REFUSED_OBS[kind][1]}"]
 
 
 @pytest.mark.parametrize("refusal", ["no_session", "bad_signature"])
 @pytest.mark.parametrize("kind", sorted(_ROUTES))
 def test_a_refused_request_writes_no_line_and_keeps_its_refusal(monkeypatch, kind, refusal):
-    outcome, lines = _drive(monkeypatch, kind, session_ok=refusal != "no_session",
-                            sig_ok=False)
+    outcome, lines = _drive(monkeypatch, kind, session_ok=refusal != "no_session", sig_ok=False)
     want = 401 if refusal == "no_session" else 403
     assert outcome[:2] == ("refused", want), outcome
     assert lines == [], lines
 
 
+_LATER = [("2v2", "refused_in_settle", 400, "Invalid series_id format"),
+          ("2v2", "refused_in_window", 404, "One or more players not registered"),
+          ("1v2", "refused_in_settle", 400, "Invalid series_id format"),
+          ("1v2", "refused_in_window", 404, "One or more players not registered"),
+          ("FFA", "refused_400", 400, "Invalid lobby_id format"),
+          ("FFA", "refused_404", 404, "One or more players not registered"),
+          ("FFA", "refused_403_later", 403, "service account in the lobby")]
+
+
+@pytest.mark.parametrize("kind,stage,status,detail", _LATER, ids=["%s-%s" % c[:2] for c in _LATER])
+def test_a_later_refusal_writes_no_line_and_keeps_its_refusal(monkeypatch, kind, stage, status, detail):
+    outcome, lines = _drive(monkeypatch, kind, stage)
+    assert outcome[:2] == ("refused", status) and detail in str(outcome[2]), outcome
+    assert lines == [], lines
+
+
+@pytest.mark.parametrize("kind", ["2v2", "1v2"])
+def test_a_settled_answer_writes_exactly_one_line(monkeypatch, kind):
+    outcome, lines = _drive(monkeypatch, kind, "settled")
+    assert outcome == ("answer", {"settled": kind}), outcome
+    assert lines == _one(kind), lines
+
+
+@pytest.mark.parametrize("kind", ["2v2", "1v2"])
+def test_an_accepted_window_answer_writes_exactly_one_line(monkeypatch, kind):
+    outcome, lines = _drive(monkeypatch, kind, "window")
+    assert outcome == ("answer", 202), outcome
+    assert lines == _one(kind), lines
+
+
 @pytest.mark.parametrize("kind", sorted(_ROUTES))
-def test_an_accepted_report_writes_exactly_one_line(monkeypatch, kind):
-    outcome, lines = _drive(monkeypatch, kind)
-    assert outcome == (("settling",) if kind == "FFA" else ("answer", {"settled": kind})), outcome
-    assert lines == [f"[REPORT-OBS] {kind} report: taken as not recorded: {_REFUSED_OBS[kind][1]}"], lines
+def test_a_duplicate_answer_writes_exactly_one_line(monkeypatch, kind):
+    """A duplicate answer is an answer the route returned without refusing:
+    it writes the line once, like a settled one."""
+    outcome, lines = _drive(monkeypatch, kind, "duplicate")
+    assert outcome[0] == "answer", outcome
+    assert lines == _one(kind), lines
+
+
+def test_a_returned_answer_of_status_400_or_above_writes_no_line(monkeypatch):
+    """None of the three routes returns one today (each refusal is raised; the
+    window receive returns 202 or the settle body's answer); the rule holds for
+    one added later."""
+    for status, want in ((399, 1), (400, 0), (503, 0)):
+        outcome, lines = _drive(monkeypatch, "2v2", "window", window_status=status)
+        assert outcome == ("answer", status) and len(lines) == want, (status, outcome, lines)
+
+
+def test_a_direct_call_with_no_request_writes_no_line(monkeypatch):
+    """The FFA journal settlement calls the route by position with request None."""
+    route, verify, _settle = _ROUTES["FFA"]
+    _drive(monkeypatch, "FFA", "duplicate")    # installs the stubs
+    body = _route_body("FFA", "duplicate")
+    report = REPORTS["FFA"].model_validate(body)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        got = asyncio.run(main.submit_ffa_match(report, None, _Db(_Rows([_PRow(s) for s in S[:3]]),
+                                                                  _Rows([_PRow(s) for s in S[:3]]))))
+    assert got == {"replay": True}
+    assert "[REPORT-OBS]" not in buf.getvalue()
 
 
 @pytest.mark.parametrize("kind", sorted(_ROUTES))
 def test_the_helper_is_total_a_failing_name_walk_changes_no_answer(monkeypatch, kind):
-    as_is, _lines = _drive(monkeypatch, kind)
+    as_is, _lines = _drive(monkeypatch, kind, "duplicate")
 
     def walk_fails(*_a, **_k):
         raise RuntimeError("name walk failed")
 
     monkeypatch.setattr(main, "_schema_not_recorded_fields", walk_fails)
-    failing, lines = _drive(monkeypatch, kind)
+    failing, lines = _drive(monkeypatch, kind, "duplicate")
     assert failing == as_is, (failing, as_is)
     assert lines == [], lines
