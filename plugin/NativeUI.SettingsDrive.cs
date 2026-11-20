@@ -3548,6 +3548,59 @@ namespace CompetitiveRounds
             DrvNote(tag + " put back: " + key + " reads " + DrvValue(DrvRec(key)) + " (was " + v0 + ")");
         }
 
+        /// <summary>The counts a G witness asserts beside the final value
+        /// (client fold fix 1, M8): how many times the click callback of a
+        /// watched row's handlers (the row's and its switch track's) ran, and how
+        /// many config entry values changed, while it watched. A final value
+        /// alone cannot tell one activation from three; the two counts can. The
+        /// counting swap chains each handler's real callback and Stop, run in
+        /// each witness's finally before its put-back, puts it back; the
+        /// put-back's own write is not counted.</summary>
+        private sealed class DrvCounts
+        {
+            internal int Calls, Writes;
+            private readonly List<string> _keys = new List<string>();
+            private readonly List<KeyValuePair<ClickHandler, System.Action>> _swapped
+                = new List<KeyValuePair<ClickHandler, System.Action>>();
+            private EventHandler<BepInEx.Configuration.SettingChangedEventArgs> _onWrite;
+
+            internal static DrvCounts Watch(params SettingsRowRec[] rows)
+            {
+                var c = new DrvCounts();
+                foreach (var r in rows)
+                    foreach (var go in new[] { r != null ? r.Row : null, r != null ? r.Track : null })
+                    {
+                        var ch = go != null ? go.GetComponent<ClickHandler>() : null;
+                        if (ch == null) continue;
+                        System.Action real = ch.onClick;
+                        c._swapped.Add(new KeyValuePair<ClickHandler, System.Action>(ch, real));
+                        ch.onClick = () => { c.Calls++; if (real != null) real(); };
+                    }
+                c._onWrite = (s, e) =>
+                {
+                    c.Writes++;
+                    try { c._keys.Add(e.ChangedSetting.Definition.Key); } catch { c._keys.Add("?"); }
+                };
+                if (Plugin.ConfigFileForLevers != null) Plugin.ConfigFileForLevers.SettingChanged += c._onWrite;
+                return c;
+            }
+
+            internal void Stop()
+            {
+                foreach (var kv in _swapped) if (kv.Key != null) kv.Key.onClick = kv.Value;
+                _swapped.Clear();
+                if (_onWrite != null && Plugin.ConfigFileForLevers != null) Plugin.ConfigFileForLevers.SettingChanged -= _onWrite;
+                _onWrite = null;
+            }
+
+            internal bool Are(int calls, int writes) { return Calls == calls && Writes == writes; }
+
+            internal string Say()
+            {
+                return Calls + " callback call(s), " + Writes + " config write(s)" + (_keys.Count > 0 ? " (" + string.Join(", ", _keys.ToArray()) + ")" : "");
+            }
+        }
+
         /// <summary>Another row of the same tab, focused, so a witness can
         /// see the gesture move the focus.</summary>
         private static SettingsRowRec DrvFocusOther(SettingsRowRec r)
@@ -3558,10 +3611,12 @@ namespace CompetitiveRounds
         }
 
         /// <summary>G6: a slow press on a Switch row's label (press, 300 ms,
-        /// release at the same point) toggles exactly once, on the release.
-        /// The label is a raycast text with no handler of its own, so uGUI
-        /// clicks the row's Button. Fails on a press-time poller: the value
-        /// moves while held, and the Button 300 ms later toggles it back.</summary>
+        /// release at the same point) is unchanged while held and, by the
+        /// release, has run the row's click callback once and written the config once,
+        /// with the value moved. The label is a raycast text with no handler of
+        /// its own, so uGUI clicks the row's Button. Fails on a press-time
+        /// poller (the value moves while held) and on any second activation
+        /// (two callback calls, two writes), whatever the final value reads.</summary>
         private static IEnumerator DriveG6()
         {
             DrvParkPointer();
@@ -3571,11 +3626,16 @@ namespace CompetitiveRounds
             if (r == null || r.Row == null || lab == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G6 the SChromAb row, its label or its row handler is missing"); yield break; }
             string v0 = DrvValue(r), held = null;
             Vector3 p = DrvAt(r, lab, 0.5f, 0.5f);
-            yield return ClickHandler.DriveGesture(r.Row.transform, p, p, 0.3f, () => held = DrvValue(r), () => DrvUgui(r.Row));
-            yield return 0.3f;
+            var n = DrvCounts.Watch(r);
+            try
+            {
+                yield return ClickHandler.DriveGesture(r.Row.transform, p, p, 0.3f, () => held = DrvValue(r), () => DrvUgui(r.Row));
+                yield return 0.3f;
+            }
+            finally { n.Stop(); }
             string v1 = DrvValue(DrvRec("SChromAb"));
-            if (held == v0 && v1 != null && v1 != v0) DrvOk("G6 slow press on SChromAb's label: unchanged while held (" + v0 + "), toggled once on the release (" + v1 + ")");
-            else DrvBad("G6 slow press on SChromAb's label: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + "; want unchanged while held, toggled once");
+            if (held == v0 && v1 != null && v1 != v0 && n.Are(1, 1)) DrvOk("G6 slow press on SChromAb's label: unchanged while held (" + v0 + "), toggled once on the release (" + v1 + "): " + n.Say());
+            else DrvBad("G6 slow press on SChromAb's label: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + ", " + n.Say() + "; want unchanged while held, then 1 callback call and 1 config write");
             yield return DrvPutBack("SChromAb", v0, "G6");
         }
 
@@ -3598,12 +3658,17 @@ namespace CompetitiveRounds
             Vector3 p = DrvAt(r, lab, 0.3f, 0.5f);
             Vector3 q = p + new Vector3(20f, 0f, 0f);
             DrvNote("G7 drag threshold " + DrvNum(ClickHandler.DragThreshold()) + " px; release 20 px from the press");
-            yield return ClickHandler.DriveGesture(r.Row.transform, p, q, 0.1f, () => held = DrvValue(r), () => DrvUgui(r.Row), uguiFirst: true);
-            yield return 0.3f;
+            var n = DrvCounts.Watch(r);
+            try
+            {
+                yield return ClickHandler.DriveGesture(r.Row.transform, p, q, 0.1f, () => held = DrvValue(r), () => DrvUgui(r.Row), uguiFirst: true);
+                yield return 0.3f;
+            }
+            finally { n.Stop(); }
             string v1 = DrvValue(DrvRec("SChromAb"));
             bool focusStayed = other != null && SettingsFocusedRec() != null && SettingsFocusedRec().Key == other.Key;
-            if (held == v0 && v1 == v0 && focusStayed) DrvOk("G7 press on SChromAb's label, release 20 px away: nothing toggled (" + v0 + "), the focus stayed on " + other.Key);
-            else DrvBad("G7 press, release 20 px away: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + ", focus " + (SettingsFocusedRec() != null ? SettingsFocusedRec().Key : "nothing") + "; want no change");
+            if (held == v0 && v1 == v0 && focusStayed && n.Are(0, 0)) DrvOk("G7 press on SChromAb's label, release 20 px away: nothing toggled (" + v0 + ", " + n.Say() + "), the focus stayed on " + other.Key);
+            else DrvBad("G7 press, release 20 px away: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + ", " + n.Say() + ", focus " + (SettingsFocusedRec() != null ? SettingsFocusedRec().Key : "nothing") + "; want no change, 0 callback calls, 0 config writes");
             yield return DrvPutBack("SChromAb", v0, "G7");
         }
 
@@ -3677,10 +3742,12 @@ namespace CompetitiveRounds
             yield return DrvPutBack(key, v0, "G9");
         }
 
-        /// <summary>G10: a slow press on a Switch's knob toggles exactly once:
-        /// the track owns it (the knob is its child), the row yields, and the
-        /// track's two sources dedupe on its key. Fails when the row also
-        /// acts (toggled twice) or on a press-time poller.</summary>
+        /// <summary>G10: a slow press on a Switch's knob is unchanged while held
+        /// and, by the release, has run a click callback once (the row's and the
+        /// track's counted together) and written the config once: the track
+        /// owns it (the knob is its child), the row yields, and
+        /// the track's two sources dedupe on its key. Fails when the row also
+        /// acts (two callback calls, two writes) or on a press-time poller.</summary>
         private static IEnumerator DriveG10()
         {
             DrvParkPointer();
@@ -3690,11 +3757,16 @@ namespace CompetitiveRounds
             string v0 = DrvValue(r), held = null;
             Vector3 p = DrvAt(r, r.Knob, 0.5f, 0.5f);
             var track = r.Track;
-            yield return ClickHandler.DriveGesture(r.Row.transform, p, p, 0.3f, () => held = DrvValue(r), () => DrvUgui(track));
-            yield return 0.3f;
+            var n = DrvCounts.Watch(r);
+            try
+            {
+                yield return ClickHandler.DriveGesture(r.Row.transform, p, p, 0.3f, () => held = DrvValue(r), () => DrvUgui(track));
+                yield return 0.3f;
+            }
+            finally { n.Stop(); }
             string v1 = DrvValue(DrvRec("SChromAb"));
-            if (held == v0 && v1 != null && v1 != v0) DrvOk("G10 slow press on SChromAb's knob: unchanged while held (" + v0 + "), toggled once (" + v1 + ")");
-            else DrvBad("G10 slow press on SChromAb's knob: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + "; want unchanged while held, toggled once");
+            if (held == v0 && v1 != null && v1 != v0 && n.Are(1, 1)) DrvOk("G10 slow press on SChromAb's knob: unchanged while held (" + v0 + "), toggled once (" + v1 + "): " + n.Say());
+            else DrvBad("G10 slow press on SChromAb's knob: " + v0 + " -> held " + (held ?? "?") + " -> released " + (v1 ?? "?") + ", " + n.Say() + "; want unchanged while held, then 1 callback call and 1 config write");
             yield return DrvPutBack("SChromAb", v0, "G10");
         }
 
@@ -3709,8 +3781,9 @@ namespace CompetitiveRounds
         /// <summary>G11 (SETTINGS-R2, the Submit path): a Submit on a Switch
         /// row's Button - its real onClick with no left release this frame,
         /// as keyboard or gamepad Submit on the selected Button sends it -
-        /// toggles it exactly once. Fails on a listener that ignores Submit
-        /// (unchanged) and on one that activates twice (back to the start).</summary>
+        /// runs its click callback once and writes the config once, the value moved.
+        /// Fails on a listener that ignores Submit (no call, unchanged) and on
+        /// one that activates twice (two calls, two writes).</summary>
         private static IEnumerator DriveG11()
         {
             DrvParkPointer();
@@ -3718,11 +3791,17 @@ namespace CompetitiveRounds
             var r = DrvRec("SChromAb");
             if (r == null || r.Row == null || r.Row.GetComponent<ClickHandler>() == null) { DrvBad("G11 the SChromAb row or its row handler is missing"); yield break; }
             string v0 = DrvValue(r);
-            bool ran = ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row));
-            yield return 0.3f;
+            var n = DrvCounts.Watch(r);
+            bool ran;
+            try
+            {
+                ran = ClickHandler.DriveButtonFrame(false, () => DrvUgui(r.Row));
+                yield return 0.3f;
+            }
+            finally { n.Stop(); }
             string v1 = DrvValue(DrvRec("SChromAb"));
-            if (ran && v1 != null && v1 != v0) DrvOk("G11 a Submit on SChromAb's row Button: toggled once (" + v0 + " -> " + v1 + ")");
-            else DrvBad("G11 a Submit on SChromAb's row Button: " + v0 + " -> " + (v1 ?? "?") + " (listener ran " + ran + "); want toggled once");
+            if (ran && v1 != null && v1 != v0 && n.Are(1, 1)) DrvOk("G11 a Submit on SChromAb's row Button: toggled once (" + v0 + " -> " + v1 + "): " + n.Say());
+            else DrvBad("G11 a Submit on SChromAb's row Button: " + v0 + " -> " + (v1 ?? "?") + " (listener ran " + ran + "), " + n.Say() + "; want 1 callback call and 1 config write");
             yield return DrvPutBack("SChromAb", v0, "G11");
         }
 
@@ -3748,12 +3827,17 @@ namespace CompetitiveRounds
             Vector3 inside = DrvAt(o, o.Row, 0.15f, 0.5f);                 // the bystander's label end
             Vector3 away = inside + new Vector3(0f, 4000f, 0f);            // its press: off every row
             bool ranO = false, ranR = false;
-            yield return ClickHandler.DriveGesture(o.Row.transform, away, inside, 0f, null,
-                () => { ranO = DrvUgui(o.Row); ranR = ClickHandler.DriveButtonFrame(true, () => DrvUgui(r.Row)); }, uguiFirst: true);
-            yield return 0.3f;
+            var n = DrvCounts.Watch(r, o);
+            try
+            {
+                yield return ClickHandler.DriveGesture(o.Row.transform, away, inside, 0f, null,
+                    () => { ranO = DrvUgui(o.Row); ranR = ClickHandler.DriveButtonFrame(true, () => DrvUgui(r.Row)); }, uguiFirst: true);
+                yield return 0.3f;
+            }
+            finally { n.Stop(); }
             string a1 = DrvValue(DrvRec("SChromAb")), b1 = DrvValue(DrvRec(o.Key));
-            if (ranO && ranR && a1 == a0 && b1 == b0) DrvOk("G12 no activation: " + o.Key + " released inside with no press history, its Button listener invoked: unchanged (" + b0 + "); a Submit on SChromAb beside that left release: unchanged (" + a0 + ")");
-            else DrvBad("G12 want no activation with both listeners invoked: " + o.Key + " " + b0 + " -> " + (b1 ?? "?") + " (listener " + ranO + "), SChromAb " + a0 + " -> " + (a1 ?? "?") + " (listener " + ranR + ")");
+            if (ranO && ranR && a1 == a0 && b1 == b0 && n.Are(0, 0)) DrvOk("G12 no activation: " + o.Key + " released inside with no press history, its Button listener invoked: unchanged (" + b0 + "); a Submit on SChromAb beside that left release: unchanged (" + a0 + "); " + n.Say());
+            else DrvBad("G12 want no activation with both listeners invoked: " + o.Key + " " + b0 + " -> " + (b1 ?? "?") + " (listener " + ranO + "), SChromAb " + a0 + " -> " + (a1 ?? "?") + " (listener " + ranR + "), " + n.Say() + "; want 0 callback calls and 0 config writes");
             yield return DrvPutBack("SChromAb", a0, "G12");
             yield return DrvPutBack(o.Key, b0, "G12");
         }
@@ -3782,14 +3866,19 @@ namespace CompetitiveRounds
             {
                 SetButtonInteractable(row, false);
                 bool ran = false;
-                yield return ClickHandler.DriveGesture(row.transform, p, p + new Vector3(dx, 0f, 0f), 0.3f,
-                    () => SetButtonInteractable(row, true),
-                    () => ran = ClickHandler.DriveButtonFrame(true, () => DrvUgui(row)), uguiFirst: true);
-                SetButtonInteractable(row, true);
-                yield return 0.3f;
+                var n = DrvCounts.Watch(r);
+                try
+                {
+                    yield return ClickHandler.DriveGesture(row.transform, p, p + new Vector3(dx, 0f, 0f), 0.3f,
+                        () => SetButtonInteractable(row, true),
+                        () => ran = ClickHandler.DriveButtonFrame(true, () => DrvUgui(row)), uguiFirst: true);
+                    SetButtonInteractable(row, true);
+                    yield return 0.3f;
+                }
+                finally { n.Stop(); }
                 string v1 = DrvValue(DrvRec("SChromAb"));
-                if (ran && v1 == v0) DrvOk("G13 no activation: SChromAb pressed while disabled, enabled while held, released " + DrvNum(dx) + " px away with its listener invoked: unchanged (" + v0 + ")");
-                else DrvBad("G13 want no activation: SChromAb " + v0 + " -> " + (v1 ?? "?") + " after a release " + DrvNum(dx) + " px away (listener " + ran + ")");
+                if (ran && v1 == v0 && n.Are(0, 0)) DrvOk("G13 no activation: SChromAb pressed while disabled, enabled while held, released " + DrvNum(dx) + " px away with its listener invoked: unchanged (" + v0 + "), " + n.Say());
+                else DrvBad("G13 want no activation: SChromAb " + v0 + " -> " + (v1 ?? "?") + " after a release " + DrvNum(dx) + " px away (listener " + ran + "), " + n.Say() + "; want 0 callback calls and 0 config writes");
                 if (v1 != v0) yield return DrvPutBack("SChromAb", v0, "G13");
             }
         }
