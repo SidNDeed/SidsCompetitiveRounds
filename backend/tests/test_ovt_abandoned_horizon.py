@@ -3338,6 +3338,16 @@ def test_submit_ovt_match_delegates_to_settle_ovt_report():
         assert not any(needle in literal for literal in literals), needle
 
 
+def _served(path):
+    """The endpoint FastAPI registered for POST `path`: the route under
+    main._report_obs_after_answer, which writes the REPORT-OBS line after the
+    route answered (the module name stays the route body, which writes none)."""
+    hits = [r.endpoint for r in main.app.routes
+            if getattr(r, "path", None) == path and "POST" in (getattr(r, "methods", None) or ())]
+    assert len(hits) == 1, (path, len(hits))
+    return hits[0]
+
+
 class _BodyRequest:
     """The decoded body, as Request.json() returns it once FastAPI parsed
     it: all main._log_not_recorded reads off a request (the session check is
@@ -3387,7 +3397,7 @@ def test_a_1v2_report_with_a_bad_observation_is_recorded_without_it(monkeypatch)
             buf = io.StringIO()
             async with Session() as db:
                 with contextlib.redirect_stdout(buf):
-                    answer = await main.submit_ovt_match(report, _BodyRequest(body), db)
+                    answer = await _served("/api/v1/ovt/matches")(report, _BodyRequest(body), db)
             obs = [ln for ln in buf.getvalue().splitlines() if ln.startswith("[REPORT-OBS]")]
             assert obs == ["[REPORT-OBS] 1v2 report: taken as not recorded: "
                            "solo_telemetry.active_seconds, duo_a_telemetry.kills, "

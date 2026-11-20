@@ -2341,6 +2341,16 @@ def test_m6_the_rating_pass_and_its_gold_supplement_ride_the_reports_one_commit(
 
 # -- client fold fix 1, H1: an advisory observation never stops a result ------
 
+def _served(path):
+    """The endpoint FastAPI registered for POST `path`: the route under
+    main._report_obs_after_answer, which writes the REPORT-OBS line after the
+    route answered (the module name stays the route body, which writes none)."""
+    hits = [r.endpoint for r in main.app.routes
+            if getattr(r, "path", None) == path and "POST" in (getattr(r, "methods", None) or ())]
+    assert len(hits) == 1, (path, len(hits))
+    return hits[0]
+
+
 class _BodyRequest(_FakeRequest):
     """_FakeRequest plus the decoded body, as Request.json() returns it once
     FastAPI has parsed it: what main._log_not_recorded reads."""
@@ -2374,7 +2384,7 @@ def test_pg_a_bad_observation_is_not_recorded_and_the_game_is_recorded(opened, h
                 body["t2a_telemetry"] = "not-an-object"
                 body.update(point_timeline="1:0,2:0", point_times="9" * 513)
                 report = schemas.TeamMatchReport.model_validate(body)
-                fn, want = main.submit_team_match, "t1b_telemetry.kills, t2a_telemetry, point_times"
+                fn, want = _served("/api/v1/team/matches"), "t1b_telemetry.kills, t2a_telemetry, point_times"
             else:
                 lid = await _ffa_lobby(sm, ids)
                 body = _report_ffa(lid, "ffa_lhOBS_r1", _ffa_game(), P1).model_dump(mode="json")
@@ -2382,7 +2392,7 @@ def test_pg_a_bad_observation_is_not_recorded_and_the_game_is_recorded(opened, h
                                                    "ping_avg": 40}
                 body["players"][2]["telemetry"] = [1, 2]
                 report = schemas.FfaMatchReport.model_validate(body)
-                fn, want = main.submit_ffa_match, "players[1].telemetry.deaths, players[2].telemetry"
+                fn, want = _served("/api/v1/ffa/matches"), "players[1].telemetry.deaths, players[2].telemetry"
             async with sm() as db:
                 answer, exc, lines = await _call(fn, report, _BodyRequest(body), db)
             assert exc is None and answer is not None, (answer, exc, lines)
