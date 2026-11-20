@@ -1877,6 +1877,11 @@ BAN_SUITE_FLOOR = 299
     "cap: the longest choice is 1 year",
     "cap: custom days at 0, 1, 365 and 366",
     "cap: a length over the maximum is never sent",
+    "cap: no length or the longest sends what the server reads as one year (new: absent; change: null = start plus a year)",
+    # client fold fix 1 (M5): a new ban with the longest choice sends no length
+    "fragment: a new ban with the longest choice sends nothing (the server's one year)",
+    "fragment: a new ban one minute short of the year sends its minutes",
+    "fragment: a length change with the longest choice sends null (the ban's start plus a year)",
     "cap: the custom refusal names the maximum",
     "cap: one constant holds the maximum, and the bounds and the longest choice read it",
     # the appeal draft (D1)

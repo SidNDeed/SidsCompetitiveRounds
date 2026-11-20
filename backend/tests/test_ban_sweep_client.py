@@ -809,3 +809,39 @@ def test_appeal_draft_is_cleared_only_while_it_holds_what_was_sent():
                   "if (false) if (BanRules.DraftStillSent(subject, body, _subject, _body)) {")
     assert _draft_problems(never) == [
         "the draft's clear: if (BanRules.DraftStillSent(subject, body, _subject, _body)) runs under ['ok', 'false'], want ['ok']"]
+
+
+# -- client fold fix 1 (M5): what a ban request carries for its length -------------------------
+
+FRAGMENT = "internal static string DurationFragment(int minutes, bool change)"
+# The fragment's whole body, flat: the longest choice (or more) and none chosen send nothing on a
+# new ban and null on a length change; a shorter length is its minutes. Its behaviour is the
+# harness's (suite `ban`, the "fragment:" and "cap:" cases); this holds the text those cases ran on.
+FRAGMENT_BODY = ('{if(minutes<=0||minutes>=DurationMinutesMax)returnchange?",\\"duration_minutes\\":null":"";'
+                 'return",\\"duration_minutes\\":"+CappedMinutes(minutes).ToString(CultureInfo.InvariantCulture);}')
+
+
+def _length_problems(rules: str, ui: str) -> list:
+    out = []
+    body = _flat(code_of(rules, FRAGMENT))
+    if not body.endswith(FRAGMENT_BODY):
+        out.append("DurationFragment's body is not the M5 rule: " + body[-260:])
+    flat_ui = _flat(code_of(ui))
+    new = flat_ui.count("ApiClient.AdminBan(sid,targetSteamId,reason,")
+    change = flat_ui.count("},minutes,lengthChange:true));")
+    plain = flat_ui.count("},minutes));")
+    if (new, change, plain) != (1, 1, 1):
+        out.append("AdminBan sites: new %d, length change %d, plain minutes %d; want 1, 1, 1" % (new, change, plain))
+    return out
+
+
+def test_m5_a_new_ban_with_the_longest_choice_sends_no_length():
+    rules, ui = _src("BanRules.cs"), _src("NativeUI.cs")
+    assert _length_problems(rules, ui) == []
+    # The fold's form (4020477d): a new ban with the longest choice sent its minutes.
+    old = _swap(rules, "            if (minutes <= 0 || minutes >= DurationMinutesMax)\n"
+                       "                return change ? \",\\\"duration_minutes\\\":null\" : \"\";\n",
+                "            if (change && (minutes <= 0 || minutes >= DurationMinutesMax))\n"
+                "                return \",\\\"duration_minutes\\\":null\";\n"
+                "            if (minutes <= 0) return \"\";\n")
+    assert _length_problems(old, ui)[0].startswith("DurationFragment's body is not the M5 rule")
