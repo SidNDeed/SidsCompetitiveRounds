@@ -73713,17 +73713,22 @@ async def team_all_series_paged(
                 tele_by_match.setdefault(str(t["match_id"]), {})[sid_for] = {
                     "fps_timeline": t["fps_timeline"],
                     "ping_timeline": t["ping_timeline"],
-                    "ping_avg": t["ping_avg"] or 0,
+                    # Client fold fix 1 (R2-M1): a counter not recorded (NULL,
+                    # schemas.NotRecordedWhenInvalid) is served as null, never
+                    # as a measured 0. Both clients' ExtractJsonInt read a JSON
+                    # null as 0 (the released one shows that 0 until the next
+                    # client); the fold client reads these five as nullable.
+                    "ping_avg": t["ping_avg"],
                     "hit_timeline": t["hit_timeline"],
                     "block_timeline": t["block_timeline"],
                     # Aug-7b item 3 — NULL passes straight through (no `or ""`):
                     # a row with no timeline must register no hover graph at all
                     # rather than an empty one.
                     "damage_dealt_timeline": t["damage_dealt_timeline"],
-                    "bullets_fired": t["bullets_fired"] or 0,
-                    "bullets_hit": t["bullets_hit"] or 0,
-                    "blocks_activated": t["blocks_activated"] or 0,
-                    "blocks_successful": t["blocks_successful"] or 0,
+                    "bullets_fired": t["bullets_fired"],
+                    "bullets_hit": t["bullets_hit"],
+                    "blocks_activated": t["blocks_activated"],
+                    "blocks_successful": t["blocks_successful"],
                 }
         for m in m_rows:
             # Review [5]: key FPS by the MATCH row's own slot ids (mid-series

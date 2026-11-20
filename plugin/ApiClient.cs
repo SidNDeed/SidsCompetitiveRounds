@@ -18582,7 +18582,12 @@ namespace CompetitiveRounds
             // every game recorded before migration 201 — forward-only, and a row
             // without it must register NO hover target rather than a flat zero.
             public string damage_dealt_timeline;
+            // Client fold fix 1 (R2-M1): each counter is RECORD_NONE when the
+            // server served null (not recorded); a ratio is shown only when both
+            // of its operands were recorded.
             public int ping_avg, bullets_fired, bullets_hit, blocks_activated, blocks_successful;
+            public bool HitRecorded() { return bullets_fired >= 0 && bullets_hit >= 0; }
+            public bool BlockRecorded() { return blocks_activated >= 0 && blocks_successful >= 0; }
         }
 
         [Serializable]
@@ -18803,11 +18808,12 @@ namespace CompetitiveRounds
                                 hit_timeline = ExtractJsonString(ob, "hit_timeline"),
                                 block_timeline = ExtractJsonString(ob, "block_timeline"),
                                 damage_dealt_timeline = ExtractJsonString(ob, "damage_dealt_timeline"),
-                                ping_avg = ExtractJsonInt(ob, "ping_avg"),
-                                bullets_fired = ExtractJsonInt(ob, "bullets_fired"),
-                                bullets_hit = ExtractJsonInt(ob, "bullets_hit"),
-                                blocks_activated = ExtractJsonInt(ob, "blocks_activated"),
-                                blocks_successful = ExtractJsonInt(ob, "blocks_successful"),
+                                // Client fold fix 1 (R2-M1): null = RECORD_NONE, not recorded.
+                                ping_avg = ExtractNullableInt(ob, "ping_avg"),
+                                bullets_fired = ExtractNullableInt(ob, "bullets_fired"),
+                                bullets_hit = ExtractNullableInt(ob, "bullets_hit"),
+                                blocks_activated = ExtractNullableInt(ob, "blocks_activated"),
+                                blocks_successful = ExtractNullableInt(ob, "blocks_successful"),
                             };
                             tc = oE + 1;
                         }
@@ -23695,11 +23701,12 @@ namespace CompetitiveRounds
                                         points_total = ExtractJsonInt(pObj, "points_total"),
                                         kills = ExtractJsonInt(pObj, "kills"),
                                         fps_avg = ExtractJsonInt(pObj, "fps_avg"),
-                                        ping_avg = ExtractJsonInt(pObj, "ping_avg"),
-                                        bullets_fired = ExtractJsonInt(pObj, "bullets_fired"),
-                                        bullets_hit = ExtractJsonInt(pObj, "bullets_hit"),
-                                        blocks_activated = ExtractJsonInt(pObj, "blocks_activated"),
-                                        blocks_successful = ExtractJsonInt(pObj, "blocks_successful"),
+                                        // Client fold fix 1 (R2-M1): null = RECORD_NONE, not recorded.
+                                        ping_avg = ExtractNullableInt(pObj, "ping_avg"),
+                                        bullets_fired = ExtractNullableInt(pObj, "bullets_fired"),
+                                        bullets_hit = ExtractNullableInt(pObj, "bullets_hit"),
+                                        blocks_activated = ExtractNullableInt(pObj, "blocks_activated"),
+                                        blocks_successful = ExtractNullableInt(pObj, "blocks_successful"),
                                         fps_timeline = ExtractJsonString(pObj, "fps_timeline"),
                                         ping_timeline = ExtractJsonString(pObj, "ping_timeline"),
                                         hit_timeline = ExtractJsonString(pObj, "hit_timeline"),

@@ -4873,9 +4873,9 @@ namespace CompetitiveRounds
                      * therefore stays a second key alongside the whole-wrapped one
                      * the 1v1 history row uses. Wrapping the WHOLE string to merge
                      * them would tint the number too — a silent restyle. */
-                    if(player.bullets_fired>0)
+                    if(player.bullets_fired>0&&player.bullets_hit>=0)   // client fold fix 1 (R2-M1): both operands recorded
                         hitTxt=I18n.TrF("<color=#FF9988>Hit</color> {0}%",(100f*player.bullets_hit/player.bullets_fired).ToString("F0",inv));
-                    if(player.blocks_activated>0)
+                    if(player.blocks_activated>0&&player.blocks_successful>=0)
                         /* Colour hoisted out of the literal so the key is the plain "Block {0}%",
                          * matching the sibling call sites that already use it. The tag
                          * used to close after the word, leaving the percentage
@@ -16986,7 +16986,9 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     float bp = tele.blocks_activated > 0 ? 100f * tele.blocks_successful / tele.blocks_activated : 0f;
                     string fpsPart = favg > 0 ? favg + "fps " : "";
                     string pingPart = tele.ping_avg > 0 ? tele.ping_avg + "ms " : "";
-                    s = $"<color={hex}>{nm}</color> <color=#8FA3B8>{fpsPart}{pingPart}Hit {hp:F0}% Blk {bp:F0}%</color>";
+                    // Client fold fix 1 (R2-M1): a ratio only when both of its operands were recorded.
+                    string ratios = ((tele.HitRecorded() ? $"Hit {hp:F0}% " : "") + (tele.BlockRecorded() ? $"Blk {bp:F0}%" : "")).TrimEnd();
+                    s = $"<color={hex}>{nm}</color> <color=#8FA3B8>{(fpsPart + pingPart + ratios).TrimEnd()}</color>";
                 }
                 else if (favg > 0)
                 {
