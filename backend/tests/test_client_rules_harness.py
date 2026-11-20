@@ -1871,7 +1871,7 @@ BAN_SUITE_FLOOR = 299
     "offer (C1): an answer without the key offers the longest length only, and says why",
     "recorded (C2): an answer without an end time reads end not reported",
     "recorded (C2): seconds_left is the length recorded",
-    # the one-year cap (Sid's rule of 16 Nov): no permanent entry, the longest is a year,
+    # the one-year cap (the rule of 16 Nov): no permanent entry, the longest is a year,
     # custom days 1-365 with a refusal naming the maximum, one constant
     "cap: the length list holds no entry over 365 days and none without a length",
     "cap: the longest choice is 1 year",

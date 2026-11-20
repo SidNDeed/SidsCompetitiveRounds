@@ -1147,7 +1147,7 @@ namespace CompetitiveRounds
                RecordedLengthLine("ok", false) + "|" + RecordedLengthLine(null, true), "Ban recorded by the server: end not reported|Ban length recorded by the server: end not reported");
         }
 
-        // ── the one-year rule (Sid, 16 Nov 2026): every ban ends ───────────
+        // ── the one-year rule (16 Nov 2026): every ban ends ───────────
         // The literals here are the rule's own numbers (365 days, 525600
         // minutes), not BanRules' constant, so a constant moved away from the
         // rule is red rather than followed.

@@ -11,7 +11,7 @@
 -- mapcolor_purgatory (plugin/CustomMapColors.cs, KeepBaseArtColors) renders
 -- that frame on purpose; this row sells it.
 --
--- Pricing follows precedent and is SID'S BALANCE KNOB (#331): a skin that
+-- Pricing follows precedent and is a balance knob (#331): a skin that
 -- carries an ambient particle effect (embers) is 150g rare, migration 246's
 -- tier. rotation_pool is deliberately omitted (NULL): list_shop_items hides
 -- any row with a pool. catalog_ready keeps its TRUE default (non-face kinds

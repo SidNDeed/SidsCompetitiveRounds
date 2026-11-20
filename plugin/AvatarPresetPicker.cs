@@ -28,7 +28,7 @@ namespace CompetitiveRounds
     {
         // ---- D1: the page and the anchor ----------------------------------------
         /// <summary>The anchor is the mod's own main-menu row (its clone name,
-        /// set by MainMenuInjector); the new row sits right after it. Sid's
+        /// set by MainMenuInjector); the new row sits right after it. The
         /// ONLINE-page alternative is this constant and FindAnchorRow().</summary>
         internal const string AnchorRowName = "CompetitiveRoundsButton";
         internal const string RowName = "AvatarPresetsButton";
