@@ -3345,6 +3345,15 @@ G19_SITE_ACCEPT = {
         "the delete's response bookkeeping (as above)",
     ('MailUI.cs', 'DeleteCurrent', 'summary.IsUnread'):
         "the delete's response bookkeeping (as above)",
+    # Client fold fix 1 (M2, 6aebf933): each avatar picker button's action is
+    # `if (Mine()) <its operation>;`, a guard whose body holds the operation,
+    # so it is reviewed here by name, as the R7 H3 guards above are.
+    ('AvatarPresetPicker.cs', 'Rebuild', 'Mine'):
+        "the picker's yield rule (!CompetitiveUI.InputOwnedBesidesAvatarPicker: the menu, a modal or popup, "
+        "the quick chat or the dance wheel holds the screen): false only stops the press; the operation and "
+        "its arguments are the ones the button was built with either way",
+    ('AvatarPresetPicker.cs', 'BuildTile', 'Mine'):
+        "the picker's yield rule (as above); the tile's action and slot are captured when the tile is built",
 }
 G19_ROWS_EXTRA = {'SettingsRowRec': "one record per settings row, built once with the row; its fields are that row's own controls"}
 G19_RECORDS = G19_RECORDS | set(['MailClient.Block', 'MailClient.Person', 'MailClient.Summary'])
