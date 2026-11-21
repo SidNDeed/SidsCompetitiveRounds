@@ -449,8 +449,10 @@ def _r3(src):
     ui = src[UI]
     assert "internal static bool AnyOpen { get { return _open || _adminOpen; } }" in _code(ui)
     folded = _fold(cu)
+    # Client fold fix 1 (M4, 4fc5cc60): the report screens' backdrop runs right after them,
+    # before the log preview the form opens.
     assert ("DrawBugReportAdminViewer(); PlayerReportUI.Draw(); PlayerReportUI.DrawAdmin(); "
-            "DrawLogViewerModal();") in folded
+            "PlayerReportUI.UseUpPointerBehind(); DrawLogViewerModal();") in folded
     assert folded.count("DrawLogViewerModal();") == 1 and folded.count("DrawArtistPicker();") == 1
     form, picker = folded.find("PlayerReportUI.DrawAdmin();"), folded.find("DrawArtistPicker();")
     assert 0 <= form < picker, "the list picker has to draw after the form: %r" % ((form, picker),)
