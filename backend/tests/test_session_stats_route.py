@@ -1141,7 +1141,7 @@ def test_t12_the_never_carried_list_is_absent_from_the_broadcast_body(ok_session
     answer through, red. Control green (the token stands in what was planted)."""
     r = _Planted()
     monkeypatch.setattr(main, "_pstats_reader", r)
-    body = _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1")
+    body = _bc(viewer=sr.CALLER, match=sr.M1, stats="1")
     assert {s for _, s, _, _ in r.builds} == {sr.PID_A, sr.PID_B}
     assert "NEVER_WHY_" + sr.PID_B in json.dumps(_never_tokens(sr.PID_B))
     _check_never_carried(body)
@@ -1152,13 +1152,13 @@ def test_t12_the_never_carried_list_is_absent_from_the_broadcast_body(ok_session
                       {"seat": sr.PID_A, "other": sr.PID_B, "rec": rec_a, "purged": False}]
                 for mid in match_ids}
     monkeypatch.setattr(main, "_pstats_reader", lambda: (load, main._cpe.player_block_aim))
-    real_body = _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1")
+    real_body = _bc(viewer=sr.CALLER, match=sr.M1, stats="1")
     _check_real_parts(real_body, sr.CALLER, _VALS)
     _check_never_carried(real_body)
     monkeypatch.setattr(main, "_pstats_reader", _Planted())
     monkeypatch.setattr(main._session_stats, "pstats_game_part", _pass_through(session_stats.pstats_game_part))
     with pytest.raises(AssertionError, match="T12: a never-carried entry is in the broadcast body"):
-        _check_never_carried(_bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))
+        _check_never_carried(_bc(viewer=sr.CALLER, match=sr.M1, stats="1"))
 
 
 def test_t12_the_census_covers_the_broadcast_path():
@@ -1243,11 +1243,16 @@ def test_t12_the_fit_holds_the_broadcast_body(ok_sessions, monkeypatch):
     """T12, the envelope: the broadcast body with every part at its largest
     keeps the games the broadcast body without the word keeps and stays in
     the bound; under a bound just above the body without the word the parts
-    that do not fit say "omit" (the route's own answer), newest first, and
-    no game is dropped (A5's checks)."""
+    that do not fit say "omit" (the route's own answer) and no game is
+    dropped (A5's checks; one ranked game: the fixture's sitting of M1 is
+    the casual one)."""
     monkeypatch.setattr(main, "_pstats_reader", Reader(answer=_max_answer()))
-    plain = _bc(viewer=sr.CALLER, sitting=sr.M1)
-    assert set(_same_games_bound_and_greedy(plain, _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))) == {"ok"}
-    monkeypatch.setattr(main, "_REPORT_MAX_BYTES", sr._wire_bytes(plain) + 10000)
-    states = _same_games_bound_and_greedy(plain, _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))
-    assert states[-1] == "ok" and "omit" in states, states
+    plain = _bc(viewer=sr.CALLER, match=sr.M1)
+    assert _same_games_bound_and_greedy(plain, _bc(viewer=sr.CALLER, match=sr.M1, stats="1")) == ["ok"]
+    monkeypatch.setattr(main, "_REPORT_MAX_BYTES", sr._wire_bytes(plain) + 200)
+    tight = _bc(viewer=sr.CALLER, match=sr.M1, stats="1")
+    assert [g["match_id"] for g in tight["games"]] == [g["match_id"] for g in plain["games"]], \
+        "T10: asking changed the games kept"
+    assert _strip(tight) == json.loads(json.dumps(plain, default=str)), "T10: asking changed a game object"
+    assert sr._wire_bytes(tight) <= main._REPORT_MAX_BYTES
+    assert [p["state"] for g in tight["games"] for p in g["pstats"]] == ["omit", "omit"]
