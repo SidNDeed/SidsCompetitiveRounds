@@ -193,10 +193,13 @@ SELECTORS = (
 
 # -- A1: without the word, today's body -------------------------------------------
 
-def test_a1_without_stats_every_answer_form_is_todays_body(ok_sessions, reader, monkeypatch):
-    """A1: for every answer form the body without `stats` is the one the
-    route returned before this lane (its return was `_report_fit({...})`):
-    the same envelope, byte for byte, no part key, and the reader never ran."""
+def test_a1_without_the_word_the_route_returns_its_own_plain_fit_and_never_asks_the_reader(ok_sessions, reader,
+                                                                                          monkeypatch):
+    """A1, within this tree (RULING-16 F-C): for every answer form the body
+    without `stats` equals, byte for byte, the body of the same route with
+    its tail swapped for `_report_fit` alone; it holds no part key, and the
+    reader never ran. Against the base commit's own bodies:
+    test_a1_without_the_word_every_answer_form_is_the_base_commits_own_body."""
     ours = {}
     for who, sel in SELECTORS:
         env = sr._call(sr.FakeDb(), who, **sel)
@@ -1430,3 +1433,54 @@ def test_fe_a_record_lacking_a_key_the_reader_indexes_costs_only_its_players_par
     body = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
     lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith(_UNREAD_MARK)]
     _check_old_record(body, whole, plain, lines)
+
+
+# -- RULING-16 F-G: one middle on both sides --------------------------------------------
+
+_MIDDLE_VECTORS = Path(__file__).resolve().parents[2] / "tools" / "client-rules-harness" / "middle-vectors.txt"
+
+
+def _middle_vectors():
+    out = []
+    for line in _MIDDLE_VECTORS.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        name, values, mid = (c.strip() for c in line.split("|"))
+        out.append((name, [int(t) for t in values.split()], None if mid == "none" else int(mid)))
+    return out
+
+
+def test_fg_the_servers_middle_gives_each_shared_vectors_value():
+    """C9: the vector file the client harness reads too ("middle F-G"):
+    odd and even lengths, ties, one element, empty; the server's middle
+    gives each vector's value."""
+    vecs = _middle_vectors()
+    assert {"odd", "even", "ties-even", "ties-odd", "one", "empty"} <= {n for n, _, _ in vecs}
+    for name, values, mid in vecs:
+        assert session_stats.pstats_lower_middle(values) == mid, "F-G: the server's middle differs: " + name
+
+
+# -- RULING-16 F-C: today's body against the base commit's own ---------------------------
+
+_BASE_BODIES = Path(__file__).resolve().parent / "report_base_bodies.json"
+_LANE_BASE = "5921072537b7008850cf3e94dd3fe238a30150b4"
+
+
+def _check_base_bodies(got, kept):
+    assert [n for n, _ in got] == kept["head"]["forms"] == [b["form"] for b in kept["bodies"]], \
+        "F-C: the answer forms are not the kept file's"
+    for (name, body), want in zip(got, kept["bodies"]):
+        assert body == want["body"].encode("utf-8"), "F-C: the body differs from the base commit's own: " + name
+
+
+def test_a1_without_the_word_every_answer_form_is_the_base_commits_own_body():
+    """A1 (C8): report_base_bodies.json was made once by the lane's base
+    commit's own route over the planted input (session_report_base_gen.py);
+    over the same planted input, built from this tree, the route's answer
+    without the word is those bytes for every form."""
+    import session_report_base_gen as gen
+    kept = json.loads(_BASE_BODIES.read_text(encoding="utf-8"))
+    assert kept["head"]["base_commit"] == _LANE_BASE and kept["head"]["generator"] == gen.GENERATOR
+    world = gen.planted_world(Path(__file__).resolve().parents[2])
+    assert gen.input_digest(world) == kept["head"]["input_sha256"], "F-C: the planted input is not the base's"
+    _check_base_bodies(gen.answer_bodies(world), kept)
