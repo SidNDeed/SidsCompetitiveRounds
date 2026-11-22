@@ -83031,7 +83031,7 @@ async def get_set_report(request: Request, steam_id: str = "",
     chosen = [(name, val) for name, val in
               (("series", series), ("match", match), ("session", session),
                ("sitting", sitting), ("lobby", lobby)) if val]
-    if len(chosen) != 1 or stats not in (None, "1"):
+    if len(chosen) != 1:
         raise HTTPException(status_code=400, detail="bad_request")
     selector, raw = chosen[0]
     key = _report_parse_uuid(raw)
@@ -87177,12 +87177,13 @@ async def read_gate_probe(request: Request):
 # GET /api/v1/report?stats=1: the CALLER's own measured numbers of each game,
 # one flat `pstats` key per game (backend/api/session_stats.py holds the
 # shape, the state words and the attach walk). Appended at the end so the
-# rest of this module keeps its line numbers; the route changes three lines
-# in place (the `stats` parameter, the selector check that refuses any other
-# value with the same 400, and its return, which comes here).
-#   - Without `stats`, or when the broadcast account names a viewer (the
-#     part is for the caller's own eyes), the answer is _report_fit of the
-#     same envelope and nothing else: today's body byte for byte.
+# rest of this module keeps its line numbers; the route changes two lines
+# in place (the `stats` parameter and its return, which comes here).
+#   - Without `stats=1` (the word absent or any other value of it, so a later
+#     form of the word on this server gets the plain report, RULING-4), or
+#     when the broadcast account names a viewer (the part is for the caller's
+#     own eyes), the answer is _report_fit of the same envelope and nothing
+#     else: today's body byte for byte.
 #   - Asking never costs a game: the envelope is fitted WITHOUT the part
 #     first, so the kept games are exactly those of the body without it; the
 #     parts are attached afterwards, newest game first, while the body stays
@@ -87206,10 +87207,10 @@ def _pstats_reader():
 
 async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, envelope):
     """The route's return: the envelope fitted as before, and the caller's
-    `pstats` part attached after the fit when `stats` was asked (the block
+    `pstats` part attached after the fit when `stats=1` was asked (the block
     comment above)."""
     envelope = _report_fit(envelope)
-    if stats is None or viewer is not None:
+    if stats != "1" or viewer is not None:
         return envelope
     by_id = {str(g["id"]): g for g in games}
     kept = [str(g["match_id"]) for g in envelope["games"]]

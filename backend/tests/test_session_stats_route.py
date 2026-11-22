@@ -150,22 +150,15 @@ async def _aw(value):
 
 
 def test_a1_the_refusals_are_unchanged_by_the_word(ok_sessions, reader, monkeypatch):
-    """A1: 400 / 403 / 404 answer the same with stats=1 as without it; a
-    `stats` of any other value is the selector's 400, decided before any
-    statement runs."""
+    """A1: 400 / 403 / 404 answer the same with stats=1, or with any other
+    value of the word, as without it."""
     for who, sel, code in ((sr.CALLER, {}, 400), (sr.CALLER, {"match": "not-a-uuid"}, 400),
                            (sr.OTHER, {"series": sr.SERIES}, 404),
                            (sr.CALLER, {"series": sr.SERIES, "viewer": sr.OPP}, 403)):
-        for extra in ({}, {"stats": "1"}):
+        for extra in ({}, {"stats": "1"}, {"stats": "2"}):
             with pytest.raises(HTTPException) as ei:
                 sr._call(sr.FakeDb(), who, **sel, **extra)
             assert ei.value.status_code == code, (sel, extra)
-    for bad in ("0", "true", "", "11", "1 "):
-        db = sr.FakeDb()
-        with pytest.raises(HTTPException) as ei:
-            sr._call(db, sr.CALLER, series=sr.SERIES, stats=bad)
-        assert (ei.value.status_code, ei.value.detail) == (400, "bad_request"), bad
-        assert db.statements == [], "the word is decided before any statement"
 
     async def _no(request, steam_id, db):
         return False
@@ -174,6 +167,21 @@ def test_a1_the_refusals_are_unchanged_by_the_word(ok_sessions, reader, monkeypa
         sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
     assert ei.value.status_code == 401
     assert reader.loads == []
+
+
+def test_a1_any_other_value_of_the_word_is_the_plain_report(ok_sessions, reader):
+    """RULING-4 (successor of the former 400 case): only stats=1 asks for
+    the part; any other value is read as if the word were absent, so the
+    answer EQUALS the answer without it, byte for byte, and the reader is
+    never asked. Control: stats=1 over the same world carries the part."""
+    plain = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES)
+    for other in ("0", "true", "", "11", "1 ", "2", "yes"):
+        got = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats=other)
+        assert sr._wire_bytes(got) == sr._wire_bytes(plain), other
+        assert json.dumps(got, default=str) == json.dumps(plain, default=str), other
+        assert not _has_part(got), other
+    assert reader.loads == [] and reader.builds == []
+    assert _has_part(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1"))
 
 
 def test_a1_mutant_the_part_without_the_word_reds(ok_sessions, reader, monkeypatch):
@@ -517,12 +525,15 @@ def test_a5_census_control_the_check_sees_a_forbidden_import():
     assert "verdict" in _code_words(ast.parse("x = 'verdict'"))
 
 
-def test_the_tail_is_appended_and_the_route_changes_three_lines():
-    """T9: the route's only in-place changes are its parameter line, its
-    selector check and its return; the new code is the file's tail."""
+def test_the_tail_is_appended_and_the_route_changes_two_lines():
+    """T9: the route's only in-place changes are its parameter line and its
+    return; its selector check is the base's line again (RULING-4: no 400
+    for another value of the word); the new code is the file's tail."""
     src = (API / "main.py").read_text(encoding="utf-8")
     assert "viewer: str | None = None, stats: str | None = None," in src
-    assert 'if len(chosen) != 1 or stats not in (None, "1"):' in src
+    assert "    if len(chosen) != 1:\n" in src.replace("\r\n", "\n")
+    assert "stats not in" not in src[:src.index(_TAIL_MARK)]
+    assert 'if stats != "1" or viewer is not None:' in src[src.index(_TAIL_MARK):]
     assert "return await _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, {" in src
     assert src.index("async def get_set_report(") < src.index(_TAIL_MARK)
     assert src.rstrip().endswith("wire_bytes=_report_wire_bytes)")
