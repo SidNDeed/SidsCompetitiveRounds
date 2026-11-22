@@ -401,6 +401,98 @@ def test_the_pass_without_a_secret_or_on_a_standby_says_unable_and_reads_nothing
     assert main._qscrub_health() == (-1, -1, "standby")
 
 
+class _LedgerDb:
+    """A session double for _qscrub_ledger_hits: it counts statements and
+    fails every one when `fail` is set."""
+
+    def __init__(self, fail):
+        self.fail, self.statements = fail, 0
+
+    def begin_nested(self):
+        db = self
+
+        class _Sp:
+            async def __aenter__(self):
+                return db
+
+            async def __aexit__(self, *exc):
+                return False
+        return _Sp()
+
+    async def execute(self, *_a, **_k):
+        self.statements += 1
+        if self.fail:
+            raise RuntimeError("ledger table unreadable")
+
+        class _Res:
+            def scalars(self):
+                return self
+
+            def all(self):
+                return []
+
+            def scalar(self):
+                return False
+        return _Res()
+
+
+def test_a_ledger_probe_with_no_id_runs_its_statement_and_reads_unreadable_as_none(monkeypatch):
+    """[6]: with no id left (every participant rewritten) the gate's and the
+    verdict's probe still runs the ledger statement, so a ledger that cannot
+    be read answers None ("ledger") and a readable one the empty set; without
+    the probe no statement runs."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "x")
+    for fail, want in ((True, None), (False, set())):
+        db = _LedgerDb(fail)
+        assert asyncio.run(main._qscrub_ledger_hits(db, [], None, True)) == want, fail
+        assert db.statements == 1, fail
+        db = _LedgerDb(fail)
+        assert asyncio.run(main._qscrub_ledger_hits(db, [])) == set(), fail
+        assert db.statements == 0, fail
+
+
+def _main_tree():
+    import ast
+    with open(main.__file__, encoding="utf-8") as f:
+        return ast.parse(f.read())
+
+
+def test_every_writer_of_review_note_is_under_the_gate_decides_in_its_statement_or_writes_server_text():
+    """Method C's census: every statement of main.py that sets review_note of
+    the held table, by its owner (a module constant or the function holding
+    it). Accept's and Credit's run only after _qscrub_action_gate (the shared
+    identity keys, then the ledger; a row with a record or a hit is refused
+    "account"); Discard's decides with a CASE on the stored record inside its
+    UPDATE; the janitor's filing and the walk write text the server built. A
+    writer outside this table is refused."""
+    import ast
+    import re
+    tree = _main_tree()
+    pat = re.compile(r"update\s+match_report_quarantine\b.*?\bset\b.*?\breview_note\s*=", re.I | re.S)
+    found = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            owner = node.targets[0].id
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            owner = node.name
+        else:
+            continue
+        for c in ast.walk(node):
+            if isinstance(c, ast.Constant) and isinstance(c.value, str) and pat.search(c.value):
+                found[owner] = " ".join(c.value.split())
+    assert sorted(found) == ["_QAPPLY_SQL_ACCEPTED", "_QAPPLY_SQL_CREDITED", "_QDIG_SQL_JANITOR_FILE",
+                             "_QSCRUB_SQL_WRITE", "admin_discard_quarantine"], sorted(found)
+    assert ("review_note=CASE WHEN scrub_record IS NULL THEN CAST(:note AS text) ELSE CAST(:gone AS text) END"
+            in found["admin_discard_quarantine"]), found["admin_discard_quarantine"]
+    assert "RETURNING player_ids, mode, scrub_record IS NOT NULL AS note_gone" in found["admin_discard_quarantine"]
+    held = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_qapply_held")
+    assert "_qscrub_action_gate" in {c.func.id for c in ast.walk(held)
+                                     if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+    for t in ("note_gone", "note_not_kept"):
+        s = main._QAPPLY_TEXTS[t]
+        assert 1 <= len(s) <= 180 and "_" not in s, t
+
+
 # -- the bot's freshness bound -------------------------------------------------------------------------
 
 def test_the_bot_posts_nothing_from_a_read_older_than_its_bound():

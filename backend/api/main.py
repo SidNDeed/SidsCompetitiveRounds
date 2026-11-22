@@ -76772,11 +76772,11 @@ async def admin_discard_quarantine(qid: str, req: _AdminQuarantineReq,
         raise HTTPException(ex.status_code, _QAPPLY_TEXTS["admin"])
     done = (await db.execute(text("""
         UPDATE match_report_quarantine
-           SET status='discarded', reviewed_at=NOW(), review_note=:note,
+           SET status='discarded', reviewed_at=NOW(), review_note=CASE WHEN scrub_record IS NULL THEN CAST(:note AS text) ELSE CAST(:gone AS text) END,
                reviewed_by=(SELECT id FROM players WHERE steam_id=:sid)
          WHERE id=CAST(:qid AS UUID) AND status='pending'
-         RETURNING player_ids, mode
-    """), {"qid": str(qid_uuid), "sid": req.admin_steam_id, "note": note})).mappings().first()
+         RETURNING player_ids, mode, scrub_record IS NOT NULL AS note_gone
+    """), {"qid": str(qid_uuid), "sid": req.admin_steam_id, "note": note, "gone": _QAPPLY_TEXTS["note_gone"]})).mappings().first()
     if done is None:
         # Nothing changed: refused before any record or commit.
         if (await db.execute(text(_QAPPLY_SQL_EXISTS), {"qid": str(qid_uuid)})).scalar():
@@ -76784,10 +76784,10 @@ async def admin_discard_quarantine(qid: str, req: _AdminQuarantineReq,
         raise HTTPException(404, _QAPPLY_TEXTS["not_found"])
     await _modlog_write(db, actor=req.admin_steam_id, action="quarantine_discard",
                         affected=await _modlog_steam_ids(db, done["player_ids"] or ()),
-                        reason=note or None,
+                        reason=_QAPPLY_TEXTS["note_gone"] if done["note_gone"] else (note or None),
                         details={"quarantine_id": str(qid_uuid), "mode": done["mode"]})
     await db.commit()
-    return {"status": "discarded"}
+    return {"status": "discarded", "note": _QAPPLY_TEXTS["note_not_kept"]} if done["note_gone"] else {"status": "discarded"}
 
 
 @app.post("/api/v1/admin/quarantine/{qid}/accept", tags=["Admin"])
@@ -77414,13 +77414,13 @@ def _triage_report(payload_text):
         return None
 
 
-def _triage_kills_form(report) -> tuple[str, bool]:
+def _triage_kills_form(report, shown=None) -> tuple[str, bool]:
     """The capture's own kills form, as the arm derives it: the canonical form
     _verify_ffa_hmac verifies, and kills count as signed only under v2.
-    Triage passes the body it shows: a body rewritten for a deleted
-    participant (item 43) no longer verifies under the signing secret and
-    reads "unverified"."""
-    form = _verify_ffa_hmac(report)
+    `shown`: the row as triage shows it. When its view has a deleted
+    participant (item 43: a recorded rewrite, a ledger hit or an unread
+    ledger) the word is "unverified", with or without the signing secret."""
+    form = None if (shown or {}).get("_qscrub_deleted") else _verify_ffa_hmac(report)
     return (form or "unverified"), form == "v2"
 
 
@@ -77778,7 +77778,7 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
         rep = _triage_report(shown[q["id"]]["payload"]) if mode == "ffa" else None
         reports[q["id"]] = rep
         if rep is not None:
-            forms[q["id"]] = _triage_kills_form(rep)
+            forms[q["id"]] = _triage_kills_form(rep, shown[q["id"]])
             ids_of[q["id"]] = {p.steam_id: steam[p.steam_id] for p in rep.players if p.steam_id in steam}
 
     row_view = []
@@ -87426,6 +87426,13 @@ QSCRUB_TEXT_GONE = "[removed: named a deleted user]"      # fits the shortest (c
 QSCRUB_ROOM_HIDDEN = "[room hidden: it names a deleted account]"
 QSCRUB_RECORD_V = 1
 QSCRUB_DELETED_WORD = "deleted player"              # _qdig_name's word
+# Discard's two fixed sentences, beside the others (qapply_texts.tsv). On a
+# row with a scrub record, the CASE inside Discard's UPDATE stores note_gone
+# in place of the request's note, and the answer carries note_not_kept.
+_QAPPLY_TEXTS.update({
+    "note_gone": "The admin's note was not kept, because this report named an account that was deleted.",
+    "note_not_kept": "Discarded. The note was not kept, because this report named an account that was deleted.",
+})
 _QSCRUB_TEAM_SEATS = ("t1a", "t1b", "t2a", "t2b")
 _QSCRUB_REF_FIELDS = {"ffa": ("winner_steam_id", "reported_by_steam_id"), "team": ("reported_by_steam_id",)}
 _QSCRUB_REF_BASE = 90                                # a ref's placeholder number: 90 + its position
@@ -87797,7 +87804,7 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
             "new": bool(new or ref_new) or (room_hidden and not rec["room_hidden"])}
 
 
-async def _qscrub_ledger_hits(db, ids, admit=None):
+async def _qscrub_ledger_hits(db, ids, admit=None, probe=False):
     """Which of these ids the deletion ledger records: one statement, no
     lock, inside a savepoint. None when the ledger cannot be read: the read
     failed, or MATCH_HMAC_SECRET is unset while the ledger holds any row (no
@@ -87806,9 +87813,12 @@ async def _qscrub_ledger_hits(db, ids, admit=None):
     server's unverified mode, in which delete_player_data refuses every
     deletion). The caller treats None as every participant deleted.
     `admit` (the triage handle's deadline) is called before the statement
-    and may raise."""
+    and may raise. With no id the answer is the empty set without a
+    statement, unless `probe`: then the statement runs all the same, so a
+    row whose every participant is rewritten learns whether the ledger can
+    be read (the gate's and the verdict's order, "ledger" before "account")."""
     ids = {str(i) for i in ids if i}
-    if not ids:
+    if not ids and not probe:
         return set()
     by_hash = {_hash_steam_id(s): s for s in ids}
     if admit is not None:
@@ -87889,7 +87899,7 @@ async def _qscrub_view_rows(db, rows, extra_ids=(), admit=None) -> tuple:
     opens = await _qscrub_open_ids_by_sql(db, unread, admit)
     for o in opens.values():
         ids |= o
-    hits = await _qscrub_ledger_hits(db, ids, admit)
+    hits = await _qscrub_ledger_hits(db, ids, admit, bool(rows))
     return [_qscrub_view_row(r, hits, opens.get(str(r.get("id")))) for r in rows], hits
 
 
@@ -87947,40 +87957,40 @@ async def _qscrub_take_keys(db, ids, try_form: bool = False) -> bool:
 
 async def _qscrub_action_gate(db, row) -> None:
     """Accept's and Credit's first body-dependent step (_qapply_held), after
-    the row-level refusals: the remaining participant ids' identity keys,
-    shared, held to the commit; the ledger read under them; a row with a
-    deleted participant is refused with the "account" sentence before any
-    refusal that reads the body (signature, ban, a malformed field), so its
-    words are the same before and after the pass rewrites it. A ledger read
-    that fails is refused with its own sentence ("ledger", 503: retryable,
-    nothing written), never read as "no deleted participant"."""
+    the row-level refusals, in ONE order whether or not the row was
+    rewritten: the remaining participant ids' identity keys, shared, held to
+    the commit; the ledger read under them (made even when no id remains);
+    a ledger that cannot be read is refused with its own sentence
+    ("ledger", 503: retryable, nothing written); THEN a row whose record
+    lists a slot or a ref, or whose remaining ids the ledger records, is
+    refused with the "account" sentence. Both come before any refusal that
+    reads the body (signature, ban, a malformed field), so the words are
+    the same before and after the pass rewrites the row."""
     rec = _qscrub_record(row.get("scrub_record"))
-    if rec["slots"] or rec["refs"]:
-        raise _QapplyRefused(409, _QAPPLY_TEXTS["account"], {})
     ids = (await _qscrub_open_ids_by_sql(db, [str(row["id"])])).get(str(row["id"]), set())
     await _qscrub_take_keys(db, ids)
-    hits = await _qscrub_ledger_hits(db, ids)
+    hits = await _qscrub_ledger_hits(db, ids, None, True)
     if hits is None:
         raise _QapplyRefused(503, _QAPPLY_TEXTS["ledger"], {})
-    if hits:
+    if rec["slots"] or rec["refs"] or hits:
         raise _QapplyRefused(409, _QAPPLY_TEXTS["account"], {})
 
 
 async def _qscrub_verdict_gone(db, row):
     """The verdict's read form of the gate (no key): the _QAPPLY_TEXTS key
-    to answer, or None; the gate's own order and words ("account" for a
-    recorded slot or a ledger hit, "ledger" when the ledger cannot be read).
-    A viewed row carries the answer of its view's read."""
+    to answer, or None, in the gate's own order: "ledger" when the ledger
+    cannot be read, then "account" for a recorded slot or ref or a ledger
+    hit. A viewed row carries the answer of its view's read."""
     rec = _qscrub_record(row.get("scrub_record"))
-    if rec["slots"] or rec["refs"]:
-        return "account"
     if "_qscrub_hits_read" in row:
         if not row["_qscrub_hits_read"]:
             return "ledger"
-        return "account" if row["_qscrub_deleted"] else None
+        return "account" if (rec["slots"] or rec["refs"] or row["_qscrub_deleted"]) else None
     ids = (await _qscrub_open_ids_by_sql(db, [str(row["id"])])).get(str(row["id"]), set())
-    hits = await _qscrub_ledger_hits(db, ids)
-    return "ledger" if hits is None else ("account" if hits else None)
+    hits = await _qscrub_ledger_hits(db, ids, None, True)
+    if hits is None:
+        return "ledger"
+    return "account" if (rec["slots"] or rec["refs"] or hits) else None
 
 
 async def _qscrub_capture_refused(db, mode, body_text, window_owned: bool):
@@ -88013,8 +88023,11 @@ async def _qscrub_capture_refused(db, mode, body_text, window_owned: bool):
 # _QSCRUB_BATCH, each batch its own transaction (its ids read, then locked
 # FOR NO KEY UPDATE SKIP LOCKED, the ledger read for their open ids, each row
 # that changes rewritten by _qscrub_form in one UPDATE of payload,
-# review_note and scrub_record), for at most _QSCRUB_BUDGET_S per pass; the
-# cursor is kept for the next pass. The deletions owed when the walk began
+# review_note and scrub_record). The first batch of a pass always runs; no
+# further batch starts once _QSCRUB_BUDGET_S has passed since the pass began,
+# and a batch under way finishes (its statements have no deadline of their
+# own). The cursor is kept for the next pass. When the probe finds nothing
+# owed, the saved walk is cleared, whatever this process remembers. The deletions owed when the walk began
 # are stamped only when the walk reached the end having skipped no locked
 # row and met no error; otherwise the next walk starts again. A capture holds
 # the identity keys of every id it names until it commits and reads the
@@ -88052,9 +88065,13 @@ async def _quarantine_scrub_pass() -> dict:
             out["owed"] = n_owed
             _QSCRUB_HEALTH.update(owed=n_owed, unable="",
                                   oldest_s=-1 if probe["oldest_s"] is None else int(float(probe["oldest_s"])))
+            if n_owed == 0:
+                # Nothing owed by the probe's word, whatever this process
+                # remembers (another process may have finished the walk and
+                # stamped it): the saved walk is cleared and no body is read.
+                w.update(cursor=None, owed=None, clean=True, rows=0, entries=0)
+                return out
             if w["owed"] is None:
-                if n_owed == 0:
-                    return out
                 w.update(cursor=None, clean=True, rows=0, entries=0,
                          owed=list((await db.execute(text(_QSCRUB_SQL_OWED_HASHES))).scalars().all()))
                 await db.commit()
@@ -88177,7 +88194,7 @@ async def _qscrub_triage_ledger(h, rows, out, key) -> None:
     for rr in refs:
         open_ids |= _qscrub_open_ids_of_parts(rr, by_row.get(str(rr["id"]), []))
     out[key + "_open"] = open_ids
-    out[key] = await h.run(_qscrub_ledger_hits, open_ids)
+    out[key] = await h.run(_qscrub_ledger_hits, open_ids, None, True)
 
 
 def _qscrub_triage_hits(r, key):

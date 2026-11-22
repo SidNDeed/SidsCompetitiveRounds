@@ -2241,11 +2241,12 @@ def test_the_helper_closure_stays_affordable():
     # Item 43 (claude/delete-held-reports-1122, 2026-11-22): 435 measured at
     # GET /api/v1/ovt/queue/poll/{steam_id}, which this lane does not touch
     # (435 on the seam tree c5a5fb42 too). The population stays 438 and the
-    # rank position 394; two routes below the rank pass it by the item 43
-    # names they execute (the view rows, the ledger reads, the rewrite form):
-    # GET /api/v1/admin/quarantine 417 -> 458 (36 names) and GET
-    # /api/v1/internal/quarantine/digest 428 -> 467 (35), so the rank moves
-    # from POST /api/v1/pc/trades/cancel (423) to the next route. The bound
+    # rank position 394; one route below the rank passes it by the item 43
+    # names it executes (the view rows, the ledger reads, the rewrite form):
+    # GET /api/v1/admin/quarantine 417 -> 458 (36 names). GET
+    # /api/v1/internal/quarantine/digest was above the old rank already and
+    # grows 428 -> 467 (35). So the rank moves from POST
+    # /api/v1/pc/trades/cancel (423) to the next route. The bound
     # moves to 435, the measured value, for that reason and no other.
     assert all_p90 <= 435, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'

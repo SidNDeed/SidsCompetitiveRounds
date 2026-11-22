@@ -32,6 +32,8 @@ no_lobby	The lobby of this report no longer exists, so it cannot be applied or c
 no_number	This report names no game number, so it cannot be applied or credited.
 not_found	This held report was not found.
 note	The note holds characters that cannot be stored; remove them and try again.
+note_gone	The admin's note was not kept, because this report named an account that was deleted.
+note_not_kept	Discarded. The note was not kept, because this report named an account that was deleted.
 other_lobby	This game's room is recorded under another lobby; discard this report.
 rating	{n} of its players have a rating that changed outside a recorded game, so this game cannot be applied now. Credit can pay its XP and gold.
 readmit	This lobby used seat readmission; its held reports cannot be applied or credited yet.

@@ -1318,7 +1318,8 @@ class HealthResponse(BaseModel):
     # still owed a walk of the held reports (deleted_steam_ids rows whose
     # held_rewritten_at is NULL) by this process's last probe; oldest_s the
     # age in seconds of the oldest of them; both -1 before a probe, on the
-    # standby and while the pass cannot work. unable: why the pass cannot
+    # standby and without the signing secret, while a failed pass keeps the
+    # last probe's two values (unable then says so). unable: why the pass cannot
     # work ("no signing secret", "standby", "pass failed", "not run"), or ""
     # when it ran. Measured values, not markers.
     held_report_rewrite_owed: int

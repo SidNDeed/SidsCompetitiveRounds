@@ -476,7 +476,7 @@ def test_pg_m5_verdict_accept_and_credit_read_the_same_words_before_and_after_an
         assert words[0] == words[1], words
         assert words[0] == (T["account"], 409, T["account"], 409, T["account"]), words
         d = await act(env, "discard", qid)
-        assert d.status == 200 and d.body == {"status": "discarded"}, d
+        assert d.status == 200 and d.body == {"status": "discarded", "note": T["note_not_kept"]}, d
     run_env(monkeypatch, body)
 
 
@@ -538,11 +538,11 @@ def test_pg_m5_the_admin_list_reads_the_ledger_after_its_identity_reads(monkeypa
         real = main._qscrub_ledger_hits
         fire = {"on": False, "done": False}
 
-        async def hooked(db, ids, admit=None):
+        async def hooked(db, ids, admit=None, probe=False):
             if fire["on"] and not fire["done"]:
                 fire["done"] = True
                 await delete(env, gone)
-            return await real(db, ids, admit)
+            return await real(db, ids, admit, probe)
         monkeypatch.setattr(main, "_qscrub_ledger_hits", hooked)
         # the list's player_names are the accounts' current names: the account carries the token as its name
         await env.conn.execute("UPDATE players SET display_name = $2 WHERE steam_id = $1", gone, tok)
@@ -691,7 +691,9 @@ def test_pg_m7_a_failed_batch_leaves_the_deletion_owed_and_the_arm_does_not_rais
         good = main._QSCRUB_SQL_WRITE
         monkeypatch.setattr(main, "_QSCRUB_SQL_WRITE", "UPDATE dhr_no_such_table SET x = 1")
         await arm(env)                                    # never raises
-        assert main._qscrub_health()[2] == "pass failed"
+        h = main._qscrub_health()
+        # a failed pass keeps the last probe's owed and oldest (its own probe, before the batch failed)
+        assert h[2] == "pass failed" and h[0] == 1 and h[1] >= 0, h
         assert await stamped(env, gone) is None and gone in (await snap(env, qid))[1]
         assert main._QSCRUB_WALK["clean"] is False
         monkeypatch.setattr(main, "_QSCRUB_SQL_WRITE", good)
@@ -776,4 +778,187 @@ def test_pg_m2_the_slot_statements_agree_with_the_python_numbering(monkeypatch):
             want = main._qscrub_open_ids(mode, b, None if rec is None else json.dumps(rec))
             assert by_sql.get(q, set()) == want, (mode, b, rec, by_sql.get(q), want)
         assert by_sql[ids[0]] == {"a1", "a2", "r9"} and by_sql[ids[2]] == {"b1"} and by_sql[ids[3]] == {"c1"}
+    run_env(monkeypatch, body)
+
+
+# -- After round d43-r2, section 3 of ORDER-R2-FIX ------------------------------------------------
+
+async def _words(env, kind, qid):
+    if kind == "verdict":
+        return await verdict(env, qid)
+    a = await act(env, kind, qid)
+    return (a.status, a.body)
+
+
+@pytest.mark.parametrize("kind", ["accept", "credit", "verdict"])
+def test_pg_r2_6_the_ledger_word_comes_before_the_account_word_before_and_after_the_rewrite(kind, monkeypatch):
+    """[6]: one order of refusals in both states. With the ledger readable
+    Accept, Credit and the verdict answer "account" before and after the
+    walk rewrote the row; with it unreadable they answer "ledger" before
+    and after. The pair in each state is equal."""
+    async def body(env):
+        lob, qid = await held(env)
+        await delete(env, lob.sids[1])
+        good = main._QSCRUB_SQL_LEDGER
+        words = {}
+        for when in ("before", "after"):
+            if when == "after":
+                monkeypatch.setattr(main, "_QSCRUB_SQL_LEDGER", good)
+                assert (await scrub(env))["walk_rows"] == 1
+                assert json.loads((await snap(env, qid))[3])["slots"] == [2], "the row is rewritten"
+            monkeypatch.setattr(main, "_QSCRUB_SQL_LEDGER", good)
+            words[(when, "readable")] = await _words(env, kind, qid)
+            monkeypatch.setattr(main, "_QSCRUB_SQL_LEDGER", BAD_LEDGER)
+            words[(when, "unreadable")] = await _words(env, kind, qid)
+        account = T["account"] if kind == "verdict" else (409, T["account"])
+        ledger = T["ledger"] if kind == "verdict" else (503, T["ledger"])
+        assert words[("before", "readable")] == words[("after", "readable")] == account, words
+        assert words[("before", "unreadable")] == words[("after", "unreadable")] == ledger, words
+    run_env(monkeypatch, body)
+
+
+def test_pg_r2_7_a_probe_of_nothing_owed_clears_another_walkers_saved_walk_and_reads_no_body(monkeypatch):
+    """[7]: two walkers, each with its own saved walk. Walker A finishes and
+    stamps; walker B kept a cursor and the owed list from its own earlier
+    pass. B's next pass probes zero owed, clears its saved walk and reads no
+    held row."""
+    async def body(env):
+        lob, qid = await held(env)
+        gone = lob.sids[1]
+        await delete(env, gone)
+        walker_b = {"cursor": "00000000-0000-0000-0000-000000000000", "clean": True, "rows": 0, "entries": 0,
+                    "owed": [main._hash_steam_id(gone)]}
+        walker_a = {"cursor": None, "owed": None, "clean": True, "rows": 0, "entries": 0}
+        monkeypatch.setattr(main, "_QSCRUB_WALK", walker_a)
+        res_a = await scrub(env)
+        assert res_a["walk_done"] and res_a["closed"] == 1, res_a
+        assert await stamped(env, gone) is not None
+        monkeypatch.setattr(main, "_QSCRUB_WALK", walker_b)
+        monkeypatch.setattr(main, "_QSCRUB_SQL_PAGE", "SELECT 1/0 AS id")
+        monkeypatch.setattr(main, "_QSCRUB_SQL_ROWS", "SELECT 1/0 AS id")
+        res_b = await scrub(env)
+        assert res_b["owed"] == 0 and res_b["batches"] == 0, res_b
+        assert walker_b["cursor"] is None and walker_b["owed"] is None, walker_b
+    run_env(monkeypatch, body)
+
+
+def test_pg_r2_10_triage_shows_unverified_for_a_row_with_a_deleted_participant_with_and_without_the_secret(
+        monkeypatch):
+    """[10]: the kills form triage shows for a row whose view has a deleted
+    participant is "unverified", before and after the walk, with the signing
+    secret and without it. The control: the same row before the deletion,
+    without the secret and with an empty ledger, is not shown "unverified"."""
+    async def body(env):
+        lob, qid = await held(env)
+
+        async def form():
+            target = "triage:ffa:%s" % lob.lid
+
+            async def go():
+                async with env.sm() as db:
+                    return await main.admin_quarantine_triage_group(
+                        "ffa", uuid.UUID(str(lob.lid)), admin_steam_id=ADMIN,
+                        hmac_signature=asig("quarantine", target), db=db)
+            a = await env._call(go)
+            assert a.status == 200, a
+            caps = [c for c in a.body["captures"] if str(c.get("id")) == qid]
+            assert len(caps) == 1, a.body["captures"]
+            return caps[0]["account"]["kills_form"]
+        monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+        assert await form() != "unverified", "control: no deletion, no secret, empty ledger"
+        monkeypatch.setattr(main, "MATCH_HMAC_SECRET", MSECRET)
+        await delete(env, lob.sids[1])
+        seen = []
+        for when in ("before", "after"):
+            if when == "after":
+                assert (await scrub(env))["walk_rows"] == 1
+            for secret in (MSECRET, ""):
+                monkeypatch.setattr(main, "MATCH_HMAC_SECRET", secret)
+                seen.append((when, bool(secret), await form()))
+            monkeypatch.setattr(main, "MATCH_HMAC_SECRET", MSECRET)
+        assert [w for _a, _b, w in seen] == ["unverified"] * 4, seen
+    run_env(monkeypatch, body)
+
+
+# -- After round d43-r2, method C: Discard's own statement decides whether the note is stored ------
+
+async def discard_with(env, qid, note):
+    req = main._AdminQuarantineReq(admin_steam_id=ADMIN, hmac_signature=asig("quarantine_action", qid), note=note)
+
+    async def go():
+        async with env.sm() as db:
+            return await main.admin_discard_quarantine(qid, req, db)
+    return await env._call(go)
+
+
+def test_pg_r2_c_discard_of_a_rewritten_row_stores_the_fixed_sentence_and_answers_that_the_note_was_not_kept(
+        monkeypatch):
+    """Discard after the walk rewrote the row, with a note holding the
+    deleted participant's id and carried name: the stored note is the fixed
+    sentence, the answer says the note was not kept, and the row's whole
+    text holds neither. The control: Discard of a row without a scrub record
+    stores the request's note and answers the plain status."""
+    async def body(env):
+        lob_c, q_c = await held(env, plant=None)
+        a = await discard_with(env, q_c, "control note")
+        assert (a.status, a.body) == (200, {"status": "discarded"}), a
+        assert (await snap(env, q_c))[2] == "control note"
+        lob, qid = await held(env)
+        gone, tok = lob.sids[1], token(lob, 1)
+        await delete(env, gone)
+        assert (await scrub(env))["walk_rows"] >= 1
+        a = await discard_with(env, qid, "about %s %s" % (gone, tok))
+        assert (a.status, a.body) == (200, {"status": "discarded", "note": T["note_not_kept"]}), a
+        assert (await snap(env, qid))[2] == T["note_gone"]
+        row = await whole(env, qid)
+        assert gone not in row and tok.casefold() not in row.casefold(), row[-300:]
+    run_env(monkeypatch, body)
+
+
+def test_pg_r2_c_a_discard_waiting_on_the_walks_uncommitted_rewrite_reads_its_record_in_the_same_statement(
+        monkeypatch):
+    """The walk's UPDATE of the row (its record) is open on another
+    connection when Discard arrives with an identifying note: Discard waits
+    for the row, and once the rewrite commits its own UPDATE takes the
+    rewritten case (the fixed sentence), because the decision stands inside
+    the statement and not in a read made before it."""
+    async def body(env):
+        lob, qid = await held(env)
+        gone, tok = lob.sids[1], token(lob, 1)
+        await delete(env, gone)
+        tr = env.conn.transaction()
+        await tr.start()
+        await env.conn.execute("UPDATE match_report_quarantine SET scrub_record = $2::jsonb WHERE id = $1",
+                               uuid.UUID(qid), json.dumps({"v": 1, "slots": [2], "refs": [], "at": "t",
+                                                           "room_hidden": False}))
+        task = asyncio.ensure_future(discard_with(env, qid, "about %s %s" % (gone, tok)))
+        await asyncio.sleep(0.6)
+        waited = not task.done()
+        await tr.commit()
+        a = await asyncio.wait_for(task, 10)
+        assert waited, "Discard did not wait for the row"
+        assert a.body.get("note") == T["note_not_kept"], a
+        assert (await snap(env, qid))[2] == T["note_gone"]
+    run_env(monkeypatch, body)
+
+
+def test_pg_r2_c_a_note_discarded_before_the_walk_is_hidden_by_the_outputs_and_replaced_by_the_walk(monkeypatch):
+    """The declared limit: Discard between the deletion and the walk stores
+    the request's note (the row has no record yet). The walk then replaces
+    that note, so after it the row's whole text holds neither the id nor the
+    carried name, and Discard's answer before the walk was the plain one."""
+    async def body(env):
+        lob, qid = await held(env)
+        gone, tok = lob.sids[1], token(lob, 1)
+        await delete(env, gone)
+        a = await discard_with(env, qid, "about %s %s" % (gone, tok))
+        assert (a.status, a.body) == (200, {"status": "discarded"}), a
+        assert gone in (await snap(env, qid))[2], "before the walk the request's note is stored"
+        assert_hidden(await outputs(env, lob), [gone, tok], "before the walk: ")
+        assert (await scrub(env))["walk_rows"] >= 1
+        assert_hidden(await outputs(env, lob), [gone, tok], "after the walk: ")
+        note = (await snap(env, qid))[2]
+        assert note == main.QSCRUB_TEXT_GONE, note
+        row = await whole(env, qid)
+        assert gone not in row and tok.casefold() not in row.casefold(), row[-300:]
     run_env(monkeypatch, body)

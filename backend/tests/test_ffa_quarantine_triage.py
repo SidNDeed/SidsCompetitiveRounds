@@ -2406,7 +2406,8 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
                                   "review_note = CAST(:note AS text)",
         "_QDIG_SQL_POSTED_NEW": "digest_posted_at = NOW()",
         "_QDIG_SQL_POSTED_REMINDER": "digest_reminded_at = NOW()",
-        # Item 43: the walk's rewrite of a deleted participant's text, never a status or a review column.
+        # Item 43: the walk's rewrite of a deleted participant's text; it writes review_note and leaves
+        # status and the review columns reviewed_at and reviewed_by.
         "_QSCRUB_SQL_WRITE": "payload = CAST(:pl AS jsonb), review_note = CAST(:note AS text), "
                              "scrub_record = CAST(:rec AS jsonb)"}
     assert " ".join(consts["_QSCRUB_SQL_WRITE"].split()).rsplit(" WHERE ", 1)[1] == "id = CAST(:id AS uuid)"
