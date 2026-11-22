@@ -158,7 +158,15 @@ async def delete(env, sid):
 
 
 async def scrub(env):
-    return await main._quarantine_scrub_pass(env.sm)
+    """One pass, on the lane database: the pass opens its own session
+    through database.async_session, as the janitor's loop does."""
+    import database
+    saved = database.async_session
+    database.async_session = env.sm
+    try:
+        return await main._quarantine_scrub_pass()
+    finally:
+        database.async_session = saved
 
 
 async def outputs(env, lob):

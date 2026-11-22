@@ -6139,26 +6139,15 @@ async def queue_cleanup_loop():
                               f"deleted {_receipts} send receipt(s)")
         except Exception as e:
             print(f"[MAIL-RETENTION] sweep error: {e}")
-        # ── Case-row scrub finish (mail spam case lock lane, route B) ────
-        # Own try/except (#228). Every pass: _mail_case_scrub_pass finishes
-        # the moderation_cases rows delete_player_data's last statement
-        # skipped, in short transactions of its own, and waits for no other
-        # transaction's row (SKIP LOCKED).
+        # ── Held-report rewrite (item 43; its bound: the block at the end) and
+        # case-row scrub finish (route B: delete_player_data's skipped cases);
+        # own try each (#228), every pass, short transactions, SKIP LOCKED.
+        try: _quarantine_scrub_log(await _quarantine_scrub_pass())
+        except Exception as e: print(f"[QUARANTINE-SCRUB] sweep error: {type(e).__name__}")
         try:
             _mail_case_scrub_log(await _mail_case_scrub_pass(async_session))
         except Exception as e:
             print(f"[MAIL-CASE-SCRUB] sweep error: {e}")
-        # ── Held reports of a deleted account (item 43) ─────────────────
-        # Own try/except (#228). Every pass: _quarantine_scrub_pass rewrites
-        # each held report body that names an id the deletion ledger
-        # records, in one short transaction of its own that waits for no
-        # row (SKIP LOCKED). The block comment above QSCRUB_DELETED_NAME
-        # states the bound: one pass of this loop after the tombstone's
-        # commit, for a row no other transaction holds at that pass.
-        try:
-            _quarantine_scrub_log(await _quarantine_scrub_pass(async_session))
-        except Exception as e:
-            print(f"[QUARANTINE-SCRUB] sweep error: {type(e).__name__}")
         # ── Lobby invites (migration 416) ───────────────────────────────
         # Own try/except (#228). Every pass: the sweep ends each pending
         # invite it does not keep and bumps its invitee's revision, then
@@ -70235,26 +70224,13 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     if _rdm_journal is None and _qapply is None:
         await _check_steam_session(request, report.reported_by_steam_id, db)
         await _ffa_settle_due_windows_for_report(db, report.lobby_id)
-    # Item 43: under the replay a held body the deletion rewrite marked is
-    # read through _qscrub_signature (QSCRUB_FORM: its signature covered the
-    # id the rewrite removed) and is refused at the registration step below.
     canonical_form = _verify_ffa_hmac(report) if _qapply is None else _qscrub_signature(report)
     if not canonical_form:
         raise HTTPException(403, "Invalid FFA match signature")
     # Bans part 2a (S4, BAN-R5): on both paths (a request, and a journaled
     # payload settled with none), a report whose reporter or any listed player
     # is actively banned is refused before anything is written.
-    _ban_ids, _ban_actor = [p.steam_id for p in report.players], report.reported_by_steam_id
-    if _qapply is not None:
-        # Item 43: the replay asks the ban gate nothing about an id that
-        # names no account any more (a marker, or an id the deletion ledger
-        # records): such a report is refused at the registration step below,
-        # so its words are the same before and after the rewrite removes the
-        # id, and no identity key of a deleted account is taken here.
-        _gone = await _qscrub_gone_ids(db, [*_ban_ids, _ban_actor])
-        _ban_ids = [s for s in _ban_ids if s not in _gone]
-        if _ban_actor in _gone:
-            _ban_actor = None
+    _ban_ids, _ban_actor = await _qscrub_ban_gate_args(db, report, _qapply is not None)
     await _ban_lock_and_gate(db, _ban_ids, request, actor=_ban_actor)
     # Two INDEPENDENT facts derived from the verified form:
     #   kills_in_canonical — the kills values are covered by the signature
@@ -76383,9 +76359,6 @@ async def _qapply_verdict(db, row, body) -> dict:
         return no("lobby_state")
     # The verifications Credit makes, in their read form: the signature, the
     # service accounts, then _ffa_report_verify on the live accounts.
-    # A body the held-report rewrite marked is read through
-    # _qscrub_signature and its markers stay out of the account map, so it
-    # is refused at the account step with the words it had before (item 43).
     canonical = _qscrub_signature(report)
     if not canonical:
         return no("unsigned")
@@ -76396,8 +76369,7 @@ async def _qapply_verdict(db, row, body) -> dict:
         return no("service" if ex.status_code == 403 else "retry")
     prows = (await db.execute(text(_QAPPLY_SQL_LIVE_PLAYERS), {"sids": steams})).all()
     word = _ffa_report_verify(report, canonical_form=canonical, lobby=lobby,
-                              id_by_steam={r.steam_id: r.id for r in prows
-                                           if not _qscrub_is_marker(r.steam_id)})
+                              id_by_steam={r.steam_id: r.id for r in prows if not _qscrub_is_marker(r.steam_id)})
     if word is not None:
         return no(_QAPPLY_CHECK_TEXT[word])
     gate = await _qapply_gate(db, lobby=lobby, lobby_uuid=row["group_id"], game=expected,
@@ -76490,7 +76462,6 @@ async def _qapply_credit(db, row, report, *, actor: str, note: str) -> dict:
     order of _qapply_gate's comment; writes deltas only (#326); commits
     nothing (the route commits)."""
     qid = str(row["id"])
-    # Item 43: a marked body goes on to the account step (_qscrub_signature).
     canonical = _qscrub_signature(report)
     if not canonical:
         raise _QapplyRefused(409, _QAPPLY_TEXTS["unsigned"], {})
@@ -77409,8 +77380,7 @@ def _triage_report(payload_text):
 
 def _triage_kills_form(report) -> tuple[str, bool]:
     """The capture's own kills form, as the arm derives it: the canonical form
-    _verify_ffa_hmac verifies, and kills count as signed only under v2. A body
-    the deletion rewrite marked reads QSCRUB_FORM (_qscrub_signature)."""
+    _verify_ffa_hmac verifies, and kills count as signed only under v2."""
     form = _qscrub_signature(report)
     return (form or "unverified"), form == "v2"
 
@@ -77640,16 +77610,9 @@ async def admin_quarantine_triage_group(
         out = {"pending": pending, "group": grp[0] if grp else None,
                "n_rows": None, "rows": [], "vectors": [], "rows_complete": False,
                "keyed": [], "keyed_read": False, "reviewed": [], "reviewed_complete": False,
-               "steam": [], "steam_read": False, "c1": {}, "budget_spent": False,
-               "gone": [], "gone_read": False}
+               "steam": [], "steam_read": False, "c1": {}, "budget_spent": False}
         try:
-            # Item 43, first of the optional reads: which ids of the pending
-            # bodies the deletion ledger records. The view shows each body as
-            # the janitor's rewrite leaves it (_qscrub_view); when this read
-            # did not fit the budget it shows every entry rewritten.
-            if pending:
-                out["gone"] = await h.run(_qscrub_ledger_ids_of_rows, [str(q["id"]) for q in pending])
-            out["gone_read"] = True
+            await _qscrub_triage_read(h, pending, out)
             if mode == "ffa":
                 out["n_rows"] = int((await h.read(_TRIAGE_SQL_V2_ROW_COUNT, {"g": gid}))[0]["n"])
                 cur = None
@@ -77666,8 +77629,7 @@ async def admin_quarantine_triage_group(
                         out["rows_complete"] = True
                         break
                     cur = (page[-1]["game_number"], page[-1]["id"])
-            rooms = sorted({q["room"] for q in pending
-                            if q["photon_room_id"] is None and q["room"] is not None})
+            rooms = sorted({q["room"] for q in pending if q["photon_room_id"] is None and q["room"] is not None})
             if rooms:
                 for k in await h.read(_TRIAGE_SQL_V2_KEYED_TWINS, {"m": mode, "rooms": rooms}):
                     out["keyed"].append(k)
@@ -77769,13 +77731,7 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
                              "completed_at": _triage_iso(grp["completed_at"]),
                              "invalidated_at": _triage_iso(grp["invalidated_at"])}
 
-    steam = r["steam"]
-    # Item 43: every body, and every review note shown beside one, as the
-    # held-report rewrite leaves it: a ledger id is its marker and the name
-    # its entry carried the deleted-user text, before and after the janitor
-    # rewrote the stored body alike. Unread ledger: every entry rewritten.
-    gone, every = set(r.get("gone") or ()), not r.get("gone_read")
-    shown = {q["id"]: _qscrub_view(q["payload"], gone, every) for q in pending}
+    steam, shown = r["steam"], _qscrub_shown(r, pending)
     reports, forms, ids_of = {}, {}, {}
     for q in pending:
         rep = _triage_report(shown[q["id"]]) if mode == "ffa" else None
@@ -77905,12 +77861,9 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
             if not r["reviewed_complete"]:
                 pt4["recapture_of"] = "re-capture status not determined"
             else:
-                rv = _triage_recapture(shown[q["id"]], q["room"],
-                                       [{**x, "payload": _qscrub_view(x["payload"], gone, every)}
-                                        for x in r["reviewed"]])
+                rv = _triage_recapture(shown[q["id"]], q["room"], _qscrub_reviewed_view(r))
                 pt4["recapture_of"] = None if rv is None else {
-                    "id": str(rv["id"]), "status": rv["status"],
-                    "review_note": _qscrub_note(rv["review_note"], q["payload"], gone, every),
+                    "id": str(rv["id"]), "status": rv["status"], "review_note": _qscrub_triage_note(rv, q, r),
                     "reviewed_at": _triage_iso(rv["reviewed_at"])}
         cap["pt4"] = pt4
         # PT5: age, and the two counts, shown beside PT3's verdict
@@ -77936,9 +77889,8 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
 
     view = {"mode": mode, "group_id": gid, "pt2": pt2, "captures": captures,
             "reads": {"budget_spent": bool(r["budget_spent"]), "keyed_twins_read": bool(r["keyed_read"]),
-                      "deletion_ledger_read": bool(r.get("gone_read")),
                       "reviewed_read_complete": bool(r["reviewed_complete"]),
-                      "steam_map_read": bool(r["steam_read"])}}
+                      "steam_map_read": bool(r["steam_read"]), "deletion_ledger_read": bool(r.get("gone_read"))}}
     if pending:
         view["oldest_age_s"] = round(float(pending[0]["age_s"]), 3)
     if mode == "ffa":
@@ -78252,9 +78204,6 @@ _QDIG_SQL_POSTED_REMINDER = """
 
 
 def _qdig_empty_facts() -> dict:
-    # purged: the ids of the bodies the deletion ledger records (item 43),
-    # None until _qdig_load has read the ledger; _qdig_name then shows no
-    # name the body carried.
     return {"matches": {}, "vectors": {}, "lobbies": {}, "names": {}, "purged": None}
 
 
@@ -78565,15 +78514,7 @@ async def _qdig_load(db, pairs, deadline_check=None) -> dict:
         for p in (await db.execute(text(_QDIG_SQL_NAMES),
                                    {"sids": sorted(sids)})).mappings().all():
             facts["names"][p["steam_id"]] = dict(p)
-        # Item 43: which of those ids the deletion ledger records, so that
-        # _qdig_name shows the deleted-player text for them from the
-        # tombstone's commit on, before the janitor rewrites the body.
-        if deadline_check is not None:
-            deadline_check()
-        facts["purged"] = await _qscrub_ledger_ids(db, sids)
-    else:
-        facts["purged"] = set()
-    return facts
+    return await _qscrub_facts_purged(db, facts, sids, deadline_check)
 
 
 def _qdig_code(match_id) -> str:
@@ -78688,22 +78629,12 @@ def _qdig_clean(value, limit: int = _QDIG_NAME_MAX) -> str:
 
 
 def _qdig_name(facts, steam_id, fallback=None) -> str:
-    """A display name, never a Steam id: 'deleted player' for an id the
-    deletion ledger records (facts["purged"]) or a rewrite's marker, and for
-    an account whose row is deleted; else the account's current name, else
-    the name the body carried -- but only once the ledger has been read
-    (facts["purged"] not None), since an id with no players row may be a
-    deleted account's -- else 'unknown player'."""
-    sid = str(steam_id or "")
-    purged = facts.get("purged", ())
-    if _qscrub_is_marker(sid) or (purged is not None and sid in purged):
+    """A display name, never a Steam id: 'deleted player' (a ledger id or a
+    marker too, item 43), else the current name, else the carried name, else 'unknown player'."""
+    p = facts["names"].get(str(steam_id or ""))
+    if _qscrub_name_gone(facts, steam_id) or (p is not None and p.get("deleted_at") is not None):
         return "deleted player"
-    p = facts["names"].get(sid)
-    if p is not None and p.get("deleted_at") is not None:
-        return "deleted player"
-    name = _qdig_clean((p or {}).get("display_name"))
-    if not name and purged is not None:
-        name = _qdig_clean(fallback)
+    name = _qdig_clean((p or {}).get("display_name")) or _qscrub_carried(facts, fallback)
     return name or "unknown player"
 
 
@@ -87065,6 +86996,183 @@ def _mail_case_scrub_log(res: dict, now: float | None = None) -> None:
               f"{int(res.get('reporters', 0))} reporter row(s)")
 
 
+# -- Verified reads: operator keys, the read-gate stage, census, probe ---------
+#
+# Board row 33, item b. The gate itself, its route classes and its census live
+# in read_gate.py; these are its control routes. Every one carries the admin
+# signature (_require_admin) except the probe, which is the gate's canary. The
+# four admin paths and the census read are in _VERSION_GATE_BYPASS (their
+# caller is the seat's admin script, which has no mod version); the rate
+# limiter's own bypass list gains nothing. The POSTs land on the primary (the
+# standby's replica_write_gate refuses them); the census read answers on
+# either box from that process's memory.
+
+class _OperatorKeyIssueReq(BaseModel):
+    admin_steam_id: str
+    hmac_signature: str | None = None
+    operator_name: str = Field(..., max_length=64)
+    contact: str = Field(..., min_length=1, max_length=200)
+
+
+class _OperatorKeyRevokeReq(BaseModel):
+    admin_steam_id: str
+    hmac_signature: str | None = None
+    id: int
+
+
+class _ReadGateModeReq(BaseModel):
+    admin_steam_id: str
+    hmac_signature: str | None = None
+    mode: str = Field(..., max_length=16)
+
+
+@app.post("/api/v1/admin/operators/keys", tags=["Admin"])
+async def admin_operator_key_issue(req: _OperatorKeyIssueReq, db: AsyncSession = Depends(get_db)):
+    """Issue an operator key into the operator's free slot (1 or 2). The key is
+    answered ONCE; only its sha256 is stored. The operator name is
+    canonicalised (read_gate.canonical_operator_name) before the signature
+    check, the advisory lock, the insert and the audit row, so `SCRMOD` and
+    `scrmod` are one operator. With both slots live: 409 two_live_keys, and
+    the partial unique index refuses a racing third insert the same way."""
+    try:
+        name = read_gate.canonical_operator_name(req.operator_name)
+    except ValueError as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    await _require_admin(db, req.admin_steam_id, "operator_key_issue", name, req.hmac_signature)
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": "opkey:" + name})
+    live = {int(r[0]) for r in (await db.execute(text(
+        "SELECT slot FROM api_operator_keys WHERE operator_name = :n AND revoked_at IS NULL"
+    ), {"n": name})).all()}
+    free = [s for s in (1, 2) if s not in live]
+    if not free:
+        raise HTTPException(status_code=409, detail="two_live_keys")
+    key, key_hash, hint = read_gate.new_operator_key()
+    try:
+        async with db.begin_nested():
+            new_id = (await db.execute(text(
+                "INSERT INTO api_operator_keys"
+                " (operator_name, contact, slot, key_hash, key_hint, created_by)"
+                " VALUES (:n, :c, :s, :h, :hint, :by) RETURNING id"
+            ), {"n": name, "c": req.contact.strip(), "s": free[0], "h": key_hash,
+                "hint": hint, "by": req.admin_steam_id[:20]})).scalar()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="two_live_keys")
+    await _modlog_write(db, actor=req.admin_steam_id, action="operator_key_issue",
+                            details={"operator": name, "slot": free[0], "id": int(new_id),
+                                     "hint": hint})
+    await db.commit()
+    return {"id": int(new_id), "operator_name": name, "slot": free[0],
+            "key": key, "key_hint": hint}
+
+
+@app.post("/api/v1/admin/operators/keys/revoke", tags=["Admin"])
+async def admin_operator_key_revoke(req: _OperatorKeyRevokeReq, db: AsyncSession = Depends(get_db)):
+    """Revoke one live operator key by id. This box stops accepting it at
+    once; the other box within the 60 s positive-cache bound after the change
+    reaches its database."""
+    await _require_admin(db, req.admin_steam_id, "operator_key_revoke", str(req.id),
+                         req.hmac_signature)
+    row = (await db.execute(text(
+        "UPDATE api_operator_keys SET revoked_at = now(), revoked_by = :by"
+        " WHERE id = :id AND revoked_at IS NULL RETURNING operator_name, slot"
+    ), {"id": req.id, "by": req.admin_steam_id[:20]})).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="no_live_key")
+    await _modlog_write(db, actor=req.admin_steam_id, action="operator_key_revoke",
+                            details={"operator": row[0], "slot": int(row[1]), "id": req.id})
+    await db.commit()
+    read_gate.forget_operator_key_id(req.id)
+    return {"id": req.id, "operator_name": row[0], "slot": int(row[1]), "revoked": True}
+
+
+@app.get("/api/v1/admin/operators", tags=["Admin"])
+async def admin_operator_list(
+    admin_steam_id: str = Query(...),
+    hmac_signature: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Every operator key row, live and revoked, newest first. Never the hash."""
+    await _require_admin(db, admin_steam_id, "operator_key_list", "", hmac_signature)
+    rows = (await db.execute(text(
+        "SELECT id, operator_name, contact, slot, key_hint, created_at, created_by,"
+        "       revoked_at, revoked_by"
+        "  FROM api_operator_keys ORDER BY id DESC"
+    ))).mappings().all()
+    return {"operators": [{
+        "id": int(r["id"]), "operator_name": r["operator_name"], "contact": r["contact"],
+        "slot": int(r["slot"]), "key_hint": r["key_hint"],
+        "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+        "created_by": r["created_by"],
+        "revoked_at": r["revoked_at"].isoformat() if r["revoked_at"] else None,
+        "revoked_by": r["revoked_by"],
+    } for r in rows]}
+
+
+def _read_gate_enforce_blocker() -> str | None:
+    """Why `enforce` may not be set yet, or None. Checked by the mode route
+    before it writes anything."""
+    floor = read_gate.READ_GATE_CLIENT_MIN
+    if floor is None:
+        return "client_floor_unnamed"
+    if _parse_version(MIN_MOD_VERSION_EFFECTIVE) < _parse_version(floor):
+        return "client_floor_below_read_gate"
+    if not read_gate.SOCKET_READ_GATE_BUILT:
+        return "socket_read_gate_absent"
+    return None
+
+
+@app.post("/api/v1/admin/read-gate/mode", tags=["Admin"])
+async def admin_read_gate_mode(req: _ReadGateModeReq, db: AsyncSession = Depends(get_db)):
+    """Set the verified-reads stage (off | log | enforce) for both boxes: one
+    runtime_settings row, read by each box through a 15 s TTL cache, no deploy
+    and no restart. Rollback is this route with `log`. `enforce` is refused
+    with 409 while the client floor is unnamed or below it, or while the chat
+    socket's read gate is not built; a refusal leaves the row unchanged."""
+    mode = (req.mode or "").strip().lower()
+    if mode not in read_gate.MODES:
+        raise HTTPException(status_code=422, detail="mode must be off, log or enforce")
+    await _require_admin(db, req.admin_steam_id, "read_gate_mode", mode, req.hmac_signature)
+    if mode == "enforce":
+        blocker = _read_gate_enforce_blocker()
+        if blocker is not None:
+            raise HTTPException(status_code=409, detail=blocker)
+    await db.execute(text(
+        "INSERT INTO runtime_settings (key, value) VALUES ('read_gate_mode', :v)"
+        " ON CONFLICT (key) DO UPDATE SET value = :v, updated_at = NOW()"
+    ), {"v": mode})
+    await _modlog_write(db, actor=req.admin_steam_id, action="read_gate_mode",
+                            details={"mode": mode})
+    await db.commit()
+    read_gate.mode_cache_set(mode)
+    return {"mode": mode, "node": "standby" if IS_REPLICA else "primary"}
+
+
+@app.get("/api/v1/admin/read-census", tags=["Admin"])
+async def admin_read_census(
+    admin_steam_id: str = Query(...),
+    hmac_signature: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """This process's read census since it started (read_gate.census_snapshot):
+    node, boot_id, since, mode, counts by (route, method, class, key id,
+    version header present, refused), distinct sources per (class, hour) and
+    agents per unverified class. Readable on either box."""
+    await _require_admin(db, admin_steam_id, "read_census", "", hmac_signature)
+    return read_gate.census_snapshot(await read_gate.current_mode())
+
+
+@app.get(read_gate.PROBE_PATH, tags=["System"])
+async def read_gate_probe(request: Request):
+    """The read gate's canary. Class PROBE: the gate requires one valid
+    credential (internal key, session or operator key) in EVERY stage, counts
+    it, and this answers who it decided the caller was, and nothing else."""
+    cred = getattr(request.state, "read_gate_credential", None) or ("", "")
+    return JSONResponse(
+        {"node": "standby" if IS_REPLICA else "primary", "boot_id": read_gate.BOOT_ID,
+         "mode": read_gate.mode_word(), "credential_class": cred[0], "key_id": cred[1]},
+        headers={"Cache-Control": read_gate.NO_STORE})
+
+
 # -- Held match reports of a deleted account (item 43) -------------------------
 #
 # match_report_quarantine.payload keeps the whole report body as the game sent
@@ -87413,22 +87521,21 @@ def _qscrub_note(note, payload_text, gone, every: bool = False):
     return _qscrub_fix_text(note, _qscrub_plan(body, gone, every))
 
 
-_QSCRUB_STATE = {"next": 0.0}
-
-
-async def _quarantine_scrub_pass(session_factory) -> dict:
+async def _quarantine_scrub_pass() -> dict:
     """One pass of the held-report rewrite (the block comment above
     QSCRUB_DELETED_NAME). One transaction: read the ids the bodies hold (no
     lock), ask the ledger which of them it records, lock the bodies that
     hold one (SKIP LOCKED), rewrite each (_qscrub_rewrite) and commit. It
     holds no lock but those rows' and takes none after them, and it never
     waits for a row; a row another transaction holds is found again on a
-    later pass, by predicate. Called from queue_cleanup_loop every pass, so
-    its statements are in the boot-time EXPLAIN inventory."""
+    later pass, by predicate. It opens its own session, so no lock a caller
+    holds is held across its row locks. Called from queue_cleanup_loop every
+    pass, so its statements are in the boot-time EXPLAIN inventory."""
     out = {"armed": bool(MATCH_HMAC_SECRET), "checked": 0, "deleted": 0, "rows": 0, "entries": 0}
     if not MATCH_HMAC_SECRET:
         return out
-    async with session_factory() as db:
+    from database import async_session   # as queue_cleanup_loop imports it
+    async with async_session() as db:
         found = [s for s in (await db.execute(text(_QSCRUB_SQL_IDS))).scalars().all()
                  if s and not _qscrub_is_marker(s)]
         out["checked"] = len(found)
@@ -87455,178 +87562,109 @@ def _quarantine_scrub_log(res: dict) -> None:
               f"{int(res.get('entries', 0))} participant entr(ies) of a deleted account")
 
 
-# -- Verified reads: operator keys, the read-gate stage, census, probe ---------
+# -- Item 43's call sites in the code above -----------------------------------
 #
-# Board row 33, item b. The gate itself, its route classes and its census live
-# in read_gate.py; these are its control routes. Every one carries the admin
-# signature (_require_admin) except the probe, which is the gate's canary. The
-# four admin paths and the census read are in _VERSION_GATE_BYPASS (their
-# caller is the seat's admin script, which has no mod version); the rate
-# limiter's own bypass list gains nothing. The POSTs land on the primary (the
-# standby's replica_write_gate refuses them); the census read answers on
-# either box from that process's memory.
-
-class _OperatorKeyIssueReq(BaseModel):
-    admin_steam_id: str
-    hmac_signature: str | None = None
-    operator_name: str = Field(..., max_length=64)
-    contact: str = Field(..., min_length=1, max_length=200)
-
-
-class _OperatorKeyRevokeReq(BaseModel):
-    admin_steam_id: str
-    hmac_signature: str | None = None
-    id: int
-
-
-class _ReadGateModeReq(BaseModel):
-    admin_steam_id: str
-    hmac_signature: str | None = None
-    mode: str = Field(..., max_length=16)
+# Each edit item 43 made in place keeps its region's line count, so the
+# helpers those sites call stand here:
+#   * queue_cleanup_loop calls _quarantine_scrub_pass every pass, in its own
+#     try (#228), beside the case-row scrub finish. THE BOUND: a stored body
+#     that names an id the deletion ledger records is rewritten by the first
+#     pass of that loop that starts after the tombstone's commit and finds the
+#     row held by no other transaction -- one pass period (the loop's 60 s
+#     sleep plus the run time of its arms) when no held-report action holds
+#     the row at that pass. Every output already hides the id and the name
+#     from the commit on (the block above).
+#   * submit_ffa_match, under the Accept replay only, reads the signature
+#     through _qscrub_signature, refuses a report in QSCRUB_FORM at its
+#     registration step, and asks the ban gate nothing about an id that names
+#     no account any more (_qscrub_ban_gate_args).
+#   * _qapply_verdict, _qapply_credit and _triage_kills_form read the
+#     signature through _qscrub_signature; the first two keep markers out of
+#     their account maps.
+#   * admin_quarantine_triage_group reads the ledger first among its optional
+#     reads (_qscrub_triage_read); _triage_group_view shows each body and each
+#     review note through _qscrub_shown, _qscrub_reviewed_view and
+#     _qscrub_triage_note.
+#   * _qdig_empty_facts starts facts["purged"] at None, _qdig_load ends in
+#     _qscrub_facts_purged, and _qdig_name asks _qscrub_name_gone and
+#     _qscrub_carried.
 
 
-@app.post("/api/v1/admin/operators/keys", tags=["Admin"])
-async def admin_operator_key_issue(req: _OperatorKeyIssueReq, db: AsyncSession = Depends(get_db)):
-    """Issue an operator key into the operator's free slot (1 or 2). The key is
-    answered ONCE; only its sha256 is stored. The operator name is
-    canonicalised (read_gate.canonical_operator_name) before the signature
-    check, the advisory lock, the insert and the audit row, so `SCRMOD` and
-    `scrmod` are one operator. With both slots live: 409 two_live_keys, and
-    the partial unique index refuses a racing third insert the same way."""
-    try:
-        name = read_gate.canonical_operator_name(req.operator_name)
-    except ValueError as ex:
-        raise HTTPException(status_code=422, detail=str(ex))
-    await _require_admin(db, req.admin_steam_id, "operator_key_issue", name, req.hmac_signature)
-    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": "opkey:" + name})
-    live = {int(r[0]) for r in (await db.execute(text(
-        "SELECT slot FROM api_operator_keys WHERE operator_name = :n AND revoked_at IS NULL"
-    ), {"n": name})).all()}
-    free = [s for s in (1, 2) if s not in live]
-    if not free:
-        raise HTTPException(status_code=409, detail="two_live_keys")
-    key, key_hash, hint = read_gate.new_operator_key()
-    try:
-        async with db.begin_nested():
-            new_id = (await db.execute(text(
-                "INSERT INTO api_operator_keys"
-                " (operator_name, contact, slot, key_hash, key_hint, created_by)"
-                " VALUES (:n, :c, :s, :h, :hint, :by) RETURNING id"
-            ), {"n": name, "c": req.contact.strip(), "s": free[0], "h": key_hash,
-                "hint": hint, "by": req.admin_steam_id[:20]})).scalar()
-    except IntegrityError:
-        raise HTTPException(status_code=409, detail="two_live_keys")
-    await _modlog_write(db, actor=req.admin_steam_id, action="operator_key_issue",
-                            details={"operator": name, "slot": free[0], "id": int(new_id),
-                                     "hint": hint})
-    await db.commit()
-    return {"id": int(new_id), "operator_name": name, "slot": free[0],
-            "key": key, "key_hint": hint}
+async def _qscrub_ban_gate_args(db, report, replay: bool) -> tuple:
+    """The ids and the actor submit_ffa_match hands its ban gate. Under the
+    Accept replay an id that names no account any more (a marker, or an id
+    the deletion ledger records) is left out: such a report is refused at the
+    registration step, so its words are the same before and after the
+    rewrite removes the id, and no identity key of a deleted account is
+    taken for it. Outside the replay: every participant and the reporter, as
+    before item 43."""
+    ids, actor = [p.steam_id for p in report.players], report.reported_by_steam_id
+    if not replay:
+        return ids, actor
+    gone = await _qscrub_gone_ids(db, [*ids, actor])
+    return [s for s in ids if s not in gone], (None if actor in gone else actor)
 
 
-@app.post("/api/v1/admin/operators/keys/revoke", tags=["Admin"])
-async def admin_operator_key_revoke(req: _OperatorKeyRevokeReq, db: AsyncSession = Depends(get_db)):
-    """Revoke one live operator key by id. This box stops accepting it at
-    once; the other box within the 60 s positive-cache bound after the change
-    reaches its database."""
-    await _require_admin(db, req.admin_steam_id, "operator_key_revoke", str(req.id),
-                         req.hmac_signature)
-    row = (await db.execute(text(
-        "UPDATE api_operator_keys SET revoked_at = now(), revoked_by = :by"
-        " WHERE id = :id AND revoked_at IS NULL RETURNING operator_name, slot"
-    ), {"id": req.id, "by": req.admin_steam_id[:20]})).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail="no_live_key")
-    await _modlog_write(db, actor=req.admin_steam_id, action="operator_key_revoke",
-                            details={"operator": row[0], "slot": int(row[1]), "id": req.id})
-    await db.commit()
-    read_gate.forget_operator_key_id(req.id)
-    return {"id": req.id, "operator_name": row[0], "slot": int(row[1]), "revoked": True}
+async def _qscrub_triage_read(h, pending, out) -> None:
+    """The triage read's ledger read, the first of its optional reads: which
+    ids of the pending bodies the deletion ledger records. When the budget
+    stops it, gone_read stays unset and the view shows every entry
+    rewritten."""
+    if pending:
+        out["gone"] = await h.run(_qscrub_ledger_ids_of_rows, [str(q["id"]) for q in pending])
+    out["gone_read"] = True
 
 
-@app.get("/api/v1/admin/operators", tags=["Admin"])
-async def admin_operator_list(
-    admin_steam_id: str = Query(...),
-    hmac_signature: str | None = Query(None),
-    db: AsyncSession = Depends(get_db),
-):
-    """Every operator key row, live and revoked, newest first. Never the hash."""
-    await _require_admin(db, admin_steam_id, "operator_key_list", "", hmac_signature)
-    rows = (await db.execute(text(
-        "SELECT id, operator_name, contact, slot, key_hint, created_at, created_by,"
-        "       revoked_at, revoked_by"
-        "  FROM api_operator_keys ORDER BY id DESC"
-    ))).mappings().all()
-    return {"operators": [{
-        "id": int(r["id"]), "operator_name": r["operator_name"], "contact": r["contact"],
-        "slot": int(r["slot"]), "key_hint": r["key_hint"],
-        "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-        "created_by": r["created_by"],
-        "revoked_at": r["revoked_at"].isoformat() if r["revoked_at"] else None,
-        "revoked_by": r["revoked_by"],
-    } for r in rows]}
+def _qscrub_triage_gone(r) -> tuple:
+    """(the ledger's ids of the pending bodies, whether to rewrite every entry)."""
+    return set(r.get("gone") or ()), not r.get("gone_read")
 
 
-def _read_gate_enforce_blocker() -> str | None:
-    """Why `enforce` may not be set yet, or None. Checked by the mode route
-    before it writes anything."""
-    floor = read_gate.READ_GATE_CLIENT_MIN
-    if floor is None:
-        return "client_floor_unnamed"
-    if _parse_version(MIN_MOD_VERSION_EFFECTIVE) < _parse_version(floor):
-        return "client_floor_below_read_gate"
-    if not read_gate.SOCKET_READ_GATE_BUILT:
-        return "socket_read_gate_absent"
-    return None
+def _qscrub_shown(r, pending) -> dict:
+    """Each pending body as the triage view shows it: as the held-report
+    rewrite leaves it, before and after the janitor rewrote the stored body
+    alike (with the ledger unread, every entry rewritten)."""
+    gone, every = _qscrub_triage_gone(r)
+    return {q["id"]: _qscrub_view(q["payload"], gone, every) for q in pending}
 
 
-@app.post("/api/v1/admin/read-gate/mode", tags=["Admin"])
-async def admin_read_gate_mode(req: _ReadGateModeReq, db: AsyncSession = Depends(get_db)):
-    """Set the verified-reads stage (off | log | enforce) for both boxes: one
-    runtime_settings row, read by each box through a 15 s TTL cache, no deploy
-    and no restart. Rollback is this route with `log`. `enforce` is refused
-    with 409 while the client floor is unnamed or below it, or while the chat
-    socket's read gate is not built; a refusal leaves the row unchanged."""
-    mode = (req.mode or "").strip().lower()
-    if mode not in read_gate.MODES:
-        raise HTTPException(status_code=422, detail="mode must be off, log or enforce")
-    await _require_admin(db, req.admin_steam_id, "read_gate_mode", mode, req.hmac_signature)
-    if mode == "enforce":
-        blocker = _read_gate_enforce_blocker()
-        if blocker is not None:
-            raise HTTPException(status_code=409, detail=blocker)
-    await db.execute(text(
-        "INSERT INTO runtime_settings (key, value) VALUES ('read_gate_mode', :v)"
-        " ON CONFLICT (key) DO UPDATE SET value = :v, updated_at = NOW()"
-    ), {"v": mode})
-    await _modlog_write(db, actor=req.admin_steam_id, action="read_gate_mode",
-                            details={"mode": mode})
-    await db.commit()
-    read_gate.mode_cache_set(mode)
-    return {"mode": mode, "node": "standby" if IS_REPLICA else "primary"}
+def _qscrub_reviewed_view(r) -> list:
+    """The reviewed rows the recapture compares, each body shown as above."""
+    gone, every = _qscrub_triage_gone(r)
+    return [{**x, "payload": _qscrub_view(x["payload"], gone, every)} for x in r["reviewed"]]
 
 
-@app.get("/api/v1/admin/read-census", tags=["Admin"])
-async def admin_read_census(
-    admin_steam_id: str = Query(...),
-    hmac_signature: str | None = Query(None),
-    db: AsyncSession = Depends(get_db),
-):
-    """This process's read census since it started (read_gate.census_snapshot):
-    node, boot_id, since, mode, counts by (route, method, class, key id,
-    version header present, refused), distinct sources per (class, hour) and
-    agents per unverified class. Readable on either box."""
-    await _require_admin(db, admin_steam_id, "read_census", "", hmac_signature)
-    return read_gate.census_snapshot(await read_gate.current_mode())
+def _qscrub_triage_note(rv, q, r):
+    """A recaptured row's review note as the triage view shows it: the ids and
+    the carried names of the pending body's rewritten entries replaced."""
+    gone, every = _qscrub_triage_gone(r)
+    return _qscrub_note(rv["review_note"], q["payload"], gone, every)
 
 
-@app.get(read_gate.PROBE_PATH, tags=["System"])
-async def read_gate_probe(request: Request):
-    """The read gate's canary. Class PROBE: the gate requires one valid
-    credential (internal key, session or operator key) in EVERY stage, counts
-    it, and this answers who it decided the caller was, and nothing else."""
-    cred = getattr(request.state, "read_gate_credential", None) or ("", "")
-    return JSONResponse(
-        {"node": "standby" if IS_REPLICA else "primary", "boot_id": read_gate.BOOT_ID,
-         "mode": read_gate.mode_word(), "credential_class": cred[0], "key_id": cred[1]},
-        headers={"Cache-Control": read_gate.NO_STORE})
+async def _qscrub_facts_purged(db, facts, sids, deadline_check=None) -> dict:
+    """_qdig_load's last read: which ids of the bodies the deletion ledger
+    records (facts["purged"]), so that _qdig_name shows the deleted-player
+    text for them from the tombstone's commit on, before the janitor
+    rewrites the body."""
+    if sids:
+        if deadline_check is not None:
+            deadline_check()
+        facts["purged"] = await _qscrub_ledger_ids(db, sids)
+    else:
+        facts["purged"] = set()
+    return facts
+
+
+def _qscrub_name_gone(facts, steam_id) -> bool:
+    """Whether _qdig_name shows 'deleted player' for this id: a marker, or an
+    id the ledger records (facts["purged"])."""
+    sid = str(steam_id or "")
+    purged = facts.get("purged", ())
+    return _qscrub_is_marker(sid) or (purged is not None and sid in purged)
+
+
+def _qscrub_carried(facts, fallback) -> str:
+    """The name the body carried, for _qdig_name, only once the ledger has
+    been read (facts["purged"] not None): an id with no players row may be a
+    deleted account's."""
+    return _qdig_clean(fallback) if facts.get("purged", ()) is not None else ""
