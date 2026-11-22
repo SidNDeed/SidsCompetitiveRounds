@@ -291,6 +291,20 @@ _M426_TABLE = re.search(
     open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sql", "426_ffa_game_claims.sql"),
          encoding="utf-8").read(), re.S).group(0)
 SCHEMA += ";\nDROP TABLE IF EXISTS ffa_game_claims CASCADE;\n" + _M426_TABLE[:-1]
+# The deletion ledger (018's table) and migration 428's two columns and its
+# index (item 43: the held rows' scrub record, which the triage read, the
+# digest and the Admin list select, and the ledger they read), each read
+# from its own file.
+_SQL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sql")
+_M018_TABLE = re.search(r"CREATE TABLE IF NOT EXISTS deleted_steam_ids \(.*?\n\);",
+                        open(os.path.join(_SQL_DIR, "018_deleted_steam_ids.sql"), encoding="utf-8").read(),
+                        re.S).group(0)
+_M428_DDL = re.findall(r"^(?:ALTER TABLE|CREATE INDEX) .*?;",
+                       open(os.path.join(_SQL_DIR, "428_held_report_scrub_record.sql"), encoding="utf-8").read(),
+                       re.S | re.M)
+assert len(_M428_DDL) == 3, _M428_DDL
+SCHEMA += (";\nDROP TABLE IF EXISTS deleted_steam_ids CASCADE;\n" + _M018_TABLE + "\n"
+           + "\n".join(_M428_DDL)[:-1])
 
 WATCHED = ("match_report_quarantine", "ffa_matches", "ffa_match_players", "ffa_lobbies", "team_series")
 TEN = WATCHED[:4] + ("players", "glicko_ratings_ffa", "rating_history", "gold_transactions",

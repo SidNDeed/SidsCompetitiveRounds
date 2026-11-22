@@ -75,13 +75,17 @@ adds nine (382 -> 391) and the ban sweep four (382 -> 386), and no function
 is counted by both, so 382 + 9 + 4 = 395, as main._janitor_sql_from_sources
 measures the merged tree.
 
-With item 43 (the held reports of a deleted account) the tree reads 399 and
-0: the janitor's new pass adds three statements (_quarantine_scrub_pass:
-the ids of the bodies, the rows that hold a ledger id, the rewrite) and one
-ledger read is reached through three callers (_qscrub_ledger_ids, from the
-pass, from _qdig_load through _qscrub_facts_purged and from the report
-body's replay through _qscrub_gone_ids), every one a module constant, and no other function's
-count moves, as main._janitor_sql_inventory measures this tree and main's.
+With item 43 (the held reports of a deleted account) the tree reads 408 and
+0: thirteen new statements, every one a module constant. The walk
+(_quarantine_scrub_pass) adds six: the owed probe, the owed hashes, the
+walk's own try lock, the page of ids, the batch's row lock and the stamp;
+_qscrub_rewrite_row the rewrite (1); _qscrub_ledger_hits the ledger read
+and, without the signing secret, the ledger's any-row read (2); _qscrub_open_ids_by_sql the two slot reads (2); _qscrub_take_keys the
+identity key in its shared and its try-shared form (2). The filing step and
+the census reach them through _qscrub_read_rows and _qscrub_take_keys; the
+statements of _qdig_janitor_pass that gained scrub_record are changed
+statements, not new ones, and no other function's count moves, as
+main._janitor_sql_inventory measures this tree.
 """
 import asyncio
 import os
@@ -97,7 +101,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
 import main  # noqa: E402
 import models  # noqa: E402
 
-STATEMENTS, DYNAMIC = 399, 0   # 395 before item 43, 391 QAPPLY-1 alone, 386 the ban sweep alone, 382 before both, 371 before QDIG-1 (see the module docstring)
+STATEMENTS, DYNAMIC = 408, 0   # 395 before item 43, 391 QAPPLY-1 alone, 386 the ban sweep alone, 382 before both, 371 before QDIG-1 (see the module docstring)
 ROOT = (("main", "root"),)
 DEF = re.compile(r"\((\w+)\.unbanned_at IS NULL AND \(\1\.expires_at IS NULL OR \1\.expires_at > NOW\(\)\)\)")
 # the sites that were dynamic on 88a0a2bf, and the alias each one's definition call names

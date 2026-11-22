@@ -1729,11 +1729,17 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # gate only under the held-report replay; no janitor sets that, so only
     # an admin's Accept takes this lock. It waits on a settle or a rating
     # write of the same player, never on a janitor row. Before it: 43/31/40/28.
+    # Item 43 adds one decline at one site and no waiter: the held-report
+    # walk's batch row lock (_QSCRUB_SQL_ROWS, FOR NO KEY UPDATE SKIP LOCKED,
+    # in _quarantine_scrub_pass); its identity keys and its walk lock are
+    # advisory locks, which this census does not list (the try forms never
+    # wait). Before it: 43/32/40/29.
     assert [r["func"] for r in census["declines"]].count("_qdig_janitor_pass") == 1, census["declines"]
+    assert [r["func"] for r in census["declines"]].count("_quarantine_scrub_pass") == 1, census["declines"]
     assert [r["func"] for r in census["waits"]].count("_qapply_gate") == 1, census["waits"]
-    assert len(census["declines"]) == 43, census["declines"]
+    assert len(census["declines"]) == 44, census["declines"]
     assert len(census["waits"]) == 32, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 40, census["decline_sites"]
+    assert len(census["decline_sites"]) == 41, census["decline_sites"]
     assert len(census["wait_sites"]) == 29, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 

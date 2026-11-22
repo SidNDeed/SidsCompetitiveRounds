@@ -241,7 +241,7 @@
           ],
           "main",
           "admin_list_quarantine",
-          "ef26395e0c70557e2694fb2a69b4712ec68abe81"
+          "730813077ff927f3ee9fd9bb27e75c9526328743"
         ],
         [
           "/api/v1/admin/quarantine/triage",
@@ -259,7 +259,7 @@
           ],
           "main",
           "admin_quarantine_triage_group",
-          "05ba6bb04d907c6bed7599b77f2f14b7b2128d25"
+          "dd06c377a4291a625d564808eba5fd78942fe36a"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/accept",
@@ -268,7 +268,7 @@
           ],
           "main",
           "admin_accept_quarantine",
-          "8c3713296a95a0880e9a5850ef29120486b12557"
+          "37c405ed42e46d856efb04e2012d35b4c3164905"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/credit",
@@ -277,7 +277,7 @@
           ],
           "main",
           "admin_credit_quarantine",
-          "13b992ae895b48a2e806c2d7210bfb356e28b5f5"
+          "57995526caab4a5d70c5d771553ab15d738fe473"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/discard",
@@ -286,7 +286,7 @@
           ],
           "main",
           "admin_discard_quarantine",
-          "546042ee77d4620dba4317952d7e1f300afb69cc"
+          "9b9e6023660714dfaebf629c47c82cdc0ba27221"
         ],
         [
           "/api/v1/admin/recent-series",
@@ -529,7 +529,7 @@
           ],
           "main",
           "submit_ffa_match",
-          "dfa731306adaa6ee2133555d5a8a1949ad671278"
+          "8c82edbc9faf2ed04dac5a0b230e311abdb2a59a"
         ],
         [
           "/api/v1/h2h/{steam_id}/{opponent_steam_id}",
@@ -592,7 +592,7 @@
           ],
           "main",
           "internal_quarantine_digest",
-          "559a4f68adcd4644026805b52fc03f3f6e9a9bc5"
+          "d30f69e776ce88601ef0fbf99f53e197915fbd04"
         ],
         [
           "/api/v1/internal/recent-flags",
@@ -664,7 +664,7 @@
           ],
           "main",
           "submit_ovt_match",
-          "3a295d35db4931efc02107aa1859ba613426bd56"
+          "411873e3dc59331f061acc4bb785c90f2cd562c7"
         ],
         [
           "/api/v1/ovt/series/active",
@@ -1195,7 +1195,7 @@
           ],
           "main",
           "submit_team_match",
-          "2d7272bb9336ecc71b76f980d916b5ce810f8666"
+          "217b936782129e251d0c51c3a893065f09860abf"
         ],
         [
           "/api/v1/team/players/{steam_id}/team-matches",
@@ -1876,7 +1876,7 @@
           ],
           "main",
           "health_check",
-          "daf988c8b86be6175db8ffb869c8c42b01a644e0"
+          "1518590a7ee0d9a80139083413d2fa057da295c6"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3878,7 +3878,7 @@
           ],
           "match_hold",
           "match_hold_entered",
-          "659e7eb8b03e33b1f909dba2c07c3afe26aa42bb"
+          "694c66cbe607ae95cbc3c40f058434b001d9a014"
         ],
         [
           "/api/v1/match/hold/{hold_id}/state",
@@ -4121,7 +4121,7 @@
       [
         "main",
         "lifespan",
-        "3c2b09f53762b63c9f368ce302da2f953c7effe1"
+        "c9b42afec1570117399c6bf0d1cc6e029b66327f"
       ]
     ]
   },

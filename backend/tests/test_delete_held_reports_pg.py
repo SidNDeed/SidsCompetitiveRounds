@@ -1,12 +1,14 @@
 """Item 43 (DELETE-HELD-REPORTS-1) on live PostgreSQL: after an account is
-deleted, no admin output of a held match report shows its Steam id or the
-name the report carried, and the janitor's pass (main._quarantine_scrub_pass)
-rewrites the stored body within one pass, keyed on the deletion ledger alone.
+deleted, no output of a held match report shows its Steam id or the name the
+report carried, Accept and Credit refuse it with one sentence before and
+after the rewrite, and the janitor's walk (main._quarantine_scrub_pass)
+rewrites the stored row and stamps the deletion only after a whole walk.
 
 The cases run in cf_pg's pooled case schemas through cf_asm.Env, with
-MATCH_HMAC_SECRET set (the deletion route and the ledger need it), so every
-report here is signed. A held row is made by the report route itself: a
-signed report of a lobby that was closed is captured (lobby_completed).
+MATCH_HMAC_SECRET set (the deletion route needs it), so every report here
+is signed. A held row is made by the report route itself: a signed report
+of a lobby that was closed is captured (lobby_completed). The filing case
+is in test_delete_held_reports_filing_pg.py (test_qdig_pg's harness).
 
 QAPPLY_TEST_PG_DSN or CF_TEST_PG_DSN names the database; with neither every
 case FAILS by name; DHR_TEST_PG_OPTOUT=1 waives them deliberately.
@@ -20,6 +22,7 @@ import hmac
 import json
 import os
 import sys
+import time
 import uuid
 
 import pytest
@@ -44,6 +47,9 @@ ADMIN_SECRET = "dhr-admin-key-for-tests"
 MSECRET = "dhr-match-secret-for-tests"
 IKEY = "dhr-internal-key-for-tests"
 T = main._QAPPLY_TEXTS
+BAD_LEDGER = "SELECT steam_id_hash FROM dhr_no_such_ledger WHERE steam_id_hash = ANY(CAST(:hashes AS text[]))"
+KEY_X = "SELECT pg_advisory_xact_lock(hashtext(CAST($1 AS text)))"
+KEY_S = "SELECT pg_advisory_xact_lock_shared(hashtext(CAST($1 AS text)))"
 
 
 def _require_live_pg():
@@ -64,6 +70,9 @@ def run_env(monkeypatch, body):
             try:
                 monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", ADMIN_SECRET)
                 monkeypatch.setattr(main, "MATCH_HMAC_SECRET", MSECRET)
+                monkeypatch.setattr(main, "_QSCRUB_WALK", {"cursor": None, "owed": None, "clean": True,
+                                                           "rows": 0, "entries": 0})
+                monkeypatch.setattr(main, "_QSCRUB_HEALTH", {"owed": -1, "oldest_s": -1, "unable": "not run"})
                 monkeypatch.delenv("STEAM_WEB_API_KEY", raising=False)
                 monkeypatch.setenv("API_SECRET_KEY", IKEY)
                 await env.conn.execute("INSERT INTO admin_users (steam_id) VALUES ($1)"
@@ -97,7 +106,6 @@ async def signed(env, lob, g, results, *, plant=None):
         both = "%s %s" % (tok, sid)
         p = rep.players[plant]
         p.kill_timeline = p.damage_dealt_timeline = both
-        p.end_stats = tok
         p.cards = [schemas.CardPick(card_name=tok, pick_order=1, round_number=1)]
         p.card_offers = [schemas.CardOfferEntry(card_name=tok, round_number=1)]
         p.telemetry = schemas.TeamPlayerTelemetry(fps_timeline=both, ping_timeline=both, hit_timeline=both,
@@ -106,7 +114,7 @@ async def signed(env, lob, g, results, *, plant=None):
         rep.game_version = both[:32]
     rep.hmac_signature = hmac.new(MSECRET.encode(), main._ffa_hmac_canonical(rep, True).encode(),
                                   hashlib.sha256).hexdigest()
-    return await env.submit(rep)
+    return await env.submit(rep), rep
 
 
 def results_with_winner(lob, w):
@@ -116,15 +124,15 @@ def results_with_winner(lob, w):
     return {lob.sids[(w + k) % n]: nums[k] for k in range(n)}
 
 
-async def held(env, *, w=1, plant=1, unexpected=True):
+async def held(env, *, w=1, plant=1, unexpected=True, keep_rep=False):
     """A lobby of four with game 1 recorded, closed, and game 2 held. The
     winner (also the reporter) is entry w; entry `plant` carries its id and
     token everywhere, plus one unexpected nested and one unexpected top place."""
     lob = await env.lobby(4, gated=False, ranked=True)
-    a = await signed(env, lob, 1, results_with_winner(lob, w))
+    a, _r = await signed(env, lob, 1, results_with_winner(lob, w))
     assert a.status == 200, ("fixture: game 1 recorded", a)
     await env.conn.execute("UPDATE ffa_lobbies SET status = 'completed' WHERE id = $1", lob.lid)
-    a = await signed(env, lob, 2, results_with_winner(lob, w), plant=plant)
+    a, rep = await signed(env, lob, 2, results_with_winner(lob, w), plant=plant)
     assert a.status != 200, ("fixture: game 2 held", a)
     qid = await env.conn.fetchval(
         "SELECT id FROM match_report_quarantine WHERE group_id = $1 AND status = 'pending'", lob.lid)
@@ -136,14 +144,23 @@ async def held(env, *, w=1, plant=1, unexpected=True):
             "'x_unexpected', jsonb_build_object('deep', jsonb_build_array($2::text, $3::text))),"
             " ARRAY['players', $4::text, 'x_note'], jsonb_build_object('nested', $2::text))"
             " WHERE id = $1", qid, tok, sid, str(plant))
+    if keep_rep:
+        return lob, str(qid), rep
     return lob, str(qid)
 
 
 async def snap(env, qid):
+    """(the row's other columns, payload, review_note, scrub_record) as text."""
     r = await env.conn.fetchrow(
-        "SELECT (to_jsonb(q) - 'payload')::text AS rest, q.payload::text AS body"
+        "SELECT (to_jsonb(q) - 'payload' - 'review_note' - 'scrub_record')::text AS rest, q.payload::text AS body,"
+        " q.review_note AS note, q.scrub_record::text AS rec"
         "  FROM match_report_quarantine q WHERE q.id = $1", uuid.UUID(qid))
-    return r["rest"], r["body"]
+    return r["rest"], r["body"], r["note"], r["rec"]
+
+
+async def whole(env, qid):
+    return await env.conn.fetchval("SELECT to_jsonb(q)::text FROM match_report_quarantine q WHERE id = $1",
+                                   uuid.UUID(qid))
 
 
 async def delete(env, sid):
@@ -157,21 +174,46 @@ async def delete(env, sid):
     assert await env.conn.fetchval("SELECT COUNT(*) FROM deleted_steam_ids") >= 1
 
 
-async def scrub(env):
-    """One pass, on the lane database: the pass opens its own session
-    through database.async_session, as the janitor's loop does."""
+async def stamped(env, sid):
+    return await env.conn.fetchval("SELECT held_rewritten_at FROM deleted_steam_ids WHERE steam_id_hash = $1",
+                                   main._hash_steam_id(sid))
+
+
+async def _with_session(env, fn):
     import database
     saved = database.async_session
     database.async_session = env.sm
     try:
-        return await main._quarantine_scrub_pass()
+        return await fn()
     finally:
         database.async_session = saved
 
 
-async def outputs(env, lob):
-    """The digest feed, the triage view of the lobby and the Admin list, as
-    one JSON text."""
+async def scrub(env):
+    """One pass, on the lane database: the pass opens its own session
+    through database.async_session, as the janitor's loop does."""
+    return await _with_session(env, main._quarantine_scrub_pass)
+
+
+async def arm(env):
+    return await _with_session(env, main._quarantine_scrub_arm)
+
+
+async def act(env, kind, qid):
+    word = {"accept": "quarantine_action", "credit": "quarantine_credit", "discard": "quarantine_action"}[kind]
+    req = main._AdminQuarantineReq(admin_steam_id=ADMIN, hmac_signature=asig(word, qid))
+    fn = {"accept": main.admin_accept_quarantine, "credit": main.admin_credit_quarantine,
+          "discard": main.admin_discard_quarantine}[kind]
+
+    async def go():
+        async with env.sm() as db:
+            return await fn(qid, req, db)
+    return await env._call(go)
+
+
+async def outputs(env, lob, qid=None):
+    """The digest feed, the triage view of the lobby, the Admin list and
+    (with qid) Credit's and Accept's answers, each as one JSON text."""
     async def d1():
         async with env.sm() as db:
             return await main.internal_quarantine_digest(hw=None, after_at=None, after_id=None,
@@ -192,115 +234,178 @@ async def outputs(env, lob):
         a = await env._call(fn)
         assert a.status == 200, (name, a)
         out[name] = json.dumps(a.body, default=str)
+    if qid is not None:
+        for kind in ("credit", "accept"):
+            a = await act(env, kind, qid)
+            out[kind] = json.dumps([a.status, a.body], default=str)
     return out
 
 
-async def act(env, kind, qid):
-    word = {"accept": "quarantine_action", "credit": "quarantine_credit", "discard": "quarantine_action"}[kind]
-    req = main._AdminQuarantineReq(admin_steam_id=ADMIN, hmac_signature=asig(word, qid))
-    fn = {"accept": main.admin_accept_quarantine, "credit": main.admin_credit_quarantine,
-          "discard": main.admin_discard_quarantine}[kind]
-
-    async def go():
-        async with env.sm() as db:
-            return await fn(qid, req, db)
-    return await env._call(go)
+def assert_hidden(out, secrets, where=""):
+    """No output's whole text holds any of `secrets`, case-folded."""
+    for name, txt in out.items():
+        low = txt.casefold()
+        for s in secrets:
+            assert s.casefold() not in low, ("%s%s shows a deleted participant's text" % (where, name), s)
 
 
-async def verdict(env, qid):
+async def listed(env, qid):
     async def go():
         async with env.sm() as db:
             return await main.admin_list_quarantine(admin_steam_id=ADMIN, hmac_signature=asig("quarantine", "list"),
                                                     db=db)
     a = await env._call(go)
-    return {r["id"]: r for r in a.body["reports"]}[qid]["accept_blocked_reason"]
+    assert a.status == 200, a
+    return {r["id"]: r for r in a.body["reports"]}[qid]
 
 
-# -- R3.1 the property, and R3.2 the outputs before the pass -----------------------------------------
+async def verdict(env, qid):
+    return (await listed(env, qid))["accept_blocked_reason"]
 
-def test_r1_r2_outputs_hide_at_once_and_one_pass_removes_the_id_and_name(monkeypatch):
+
+async def raw_conn():
+    return await cf_pg._asyncpg.connect(cf_pg.DSN or _DSN)
+
+
+async def capture(env, lob, pl):
+    async with env.sm() as db:
+        return await main._quarantine_report(
+            db, mode="ffa", reason="lobby_completed", status_code=409, payload=pl,
+            group_id=uuid.UUID(str(lob.lid)), photon_room_id=pl["photon_room_id"])
+
+
+# -- M3: every output, before and after the rewrite ---------------------------------------------
+
+def test_pg_m3_outputs_hide_the_deleted_participant_before_and_after_and_read_the_same(monkeypatch):
     async def body(env):
         lob, qid = await held(env)
         gone_sid, gone_tok = lob.sids[1], token(lob, 1)
-        rest0, body0 = await snap(env, qid)
-        assert gone_sid in body0 and gone_tok in body0
-        # before the deletion the triage view shows the id (the R1 mutants' premise)
-        assert gone_sid in (await outputs(env, lob))["triage"]
+        await env.conn.execute("UPDATE match_report_quarantine SET review_note = $2 WHERE id = $1",
+                               uuid.UUID(qid), "checked with %s" % gone_tok)
+        rest0, body0, _n0, rec0 = await snap(env, qid)
+        assert gone_sid in body0 and gone_tok in body0 and rec0 is None
+        pre = await outputs(env, lob)
+        assert gone_sid in pre["triage"] and gone_tok in pre["triage"], "premise: the triage view shows them"
         await delete(env, gone_sid)
-        # tombstone committed, payload untouched: no output shows either
-        rest1, body1 = await snap(env, qid)
-        assert body1 == body0
-        for name, txt in (await outputs(env, lob)).items():
-            assert gone_sid not in txt, ("%s shows the deleted account's id" % name)
-            assert gone_tok not in txt, ("%s shows the name the report carried" % name)
+        rest1, body1, note1, _r = await snap(env, qid)
+        assert body1 == body0 and gone_tok in note1, "the deletion writes no held row"
+        before = await outputs(env, lob, qid)
+        assert_hidden(before, [gone_sid, gone_tok], "before the pass: ")
         res = await scrub(env)
-        assert res["rows"] == 1 and res["entries"] == 1, res
-        rest2, body2 = await snap(env, qid)
-        assert gone_sid not in body2, "the stored body still holds the deleted account's id"
-        assert gone_tok not in body2, "the stored body still holds the name the report carried"
+        assert res["walk_done"] and res["closed"] == 1 and res["walk_rows"] == 1 and res["walk_entries"] == 1, res
+        rest2, body2, note2, rec2 = await snap(env, qid)
+        assert gone_sid.casefold() not in body2.casefold() and gone_tok.casefold() not in body2.casefold()
+        assert note2 == main.QSCRUB_TEXT_GONE
+        rec = json.loads(rec2)
+        assert rec["v"] == 1 and rec["slots"] == [2] and rec["refs"] == [] and rec["room_hidden"] is False, rec
         for k in (0, 2, 3):
             assert lob.sids[k] in body2 and token(lob, k) in body2, k
-        assert rest2 == rest1 == rest0, "a column other than payload changed"
+        assert rest2 == rest1 == rest0, "a column other than payload, review_note and scrub_record changed"
         b0, b2 = json.loads(body0), json.loads(body2)
         for k in range(4):
             for f in ("rounds_won", "points_total", "kills", "slot"):
                 assert b0["players"][k][f] == b2["players"][k][f]
-        for name, txt in (await outputs(env, lob)).items():
-            assert gone_sid not in txt and gone_tok not in txt, name
-        # a second pass finds nothing
-        assert (await scrub(env))["rows"] == 0
+        assert b0["photon_room_id"] == b2["photon_room_id"] and b0["lobby_id"] == b2["lobby_id"]
+        after = await outputs(env, lob, qid)
+        assert_hidden(after, [gone_sid, gone_tok], "after the pass: ")
+        assert after == before, "an output reads differently before and after the rewrite"
+        assert await stamped(env, gone_sid) is not None
+        again = await scrub(env)
+        assert again["owed"] == 0 and again["batches"] == 0, again
     run_env(monkeypatch, body)
 
 
-# -- R3.3 the control of the key ------------------------------------------------------------------
+@pytest.mark.parametrize("where", ["column", "body", "both"])
+def test_pg_m3_the_room_in_the_column_the_body_or_both_is_hidden_in_every_output(where, monkeypatch):
+    async def body(env):
+        lob, qid = await held(env)
+        gone_sid, gone_tok = lob.sids[1], token(lob, 1)
+        room = "rm_%s_x" % gone_tok
+        if where in ("column", "both"):
+            await env.conn.execute("UPDATE match_report_quarantine SET photon_room_id = $2 WHERE id = $1",
+                                   uuid.UUID(qid), room)
+        if where in ("body", "both"):
+            await env.conn.execute("UPDATE match_report_quarantine SET payload = jsonb_set(payload,"
+                                   " '{photon_room_id}', to_jsonb($2::text)) WHERE id = $1", uuid.UUID(qid), room)
+        rest0, body0, _n, _r = await snap(env, qid)
+        await delete(env, gone_sid)
+        before = await outputs(env, lob, qid)
+        assert_hidden(before, [gone_sid, gone_tok, room], "before the pass: ")
+        assert main.QSCRUB_ROOM_HIDDEN in before["triage"], "the triage view shows the hidden-room text"
+        await scrub(env)
+        rest2, body2, _n2, rec2 = await snap(env, qid)
+        assert json.loads(rec2)["room_hidden"] is True
+        assert rest2 == rest0, "the room column is not rewritten (M4)"
+        assert json.loads(body2)["photon_room_id"] == json.loads(body0)["photon_room_id"], "nor the body's room"
+        after = await outputs(env, lob, qid)
+        assert_hidden(after, [gone_sid, gone_tok, room], "after the pass: ")
+        assert after == before
+    run_env(monkeypatch, body)
 
-def test_r3_a_live_account_and_an_absent_untombstoned_id_stay_byte_identical(monkeypatch):
+
+def _unreadable(monkeypatch, cause):
+    if cause == "failed read":
+        monkeypatch.setattr(main, "_QSCRUB_SQL_LEDGER", BAD_LEDGER)
+    else:
+        monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+
+
+@pytest.mark.parametrize("cause", ["failed read", "no secret"])
+def test_pg_m3_an_unreadable_ledger_shows_every_participant_deleted_and_stamps_nothing(cause, monkeypatch):
+    async def body(env):
+        lob, qid = await held(env)
+        await delete(env, lob.sids[1])
+        _unreadable(monkeypatch, cause)
+        out = await outputs(env, lob)
+        assert_hidden(out, [s for k in range(4) for s in (lob.sids[k], token(lob, k))], "ledger unread: ")
+        assert '"deletion_ledger_read": false' in out["triage"], out["triage"][-400:]
+        if cause == "failed read":
+            with pytest.raises(RuntimeError):
+                await scrub(env)
+        else:
+            assert (await scrub(env))["unable"] == "no signing secret"
+        assert await stamped(env, lob.sids[1]) is None, "an unread ledger stamps nothing"
+    run_env(monkeypatch, body)
+
+
+def test_pg_m6_no_secret_and_an_empty_ledger_reads_as_empty(monkeypatch):
+    """The control of the no-secret case: with no ledger row at all, nothing
+    is hidden and Accept is not refused for the ledger."""
+    async def body(env):
+        lob, qid = await held(env)
+        monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+        out = await outputs(env, lob)
+        assert lob.sids[1] in out["triage"] and token(lob, 1) in out["triage"]
+        assert (await listed(env, qid))["accept_blocked_reason"] not in (T["ledger"], T["account"])
+    run_env(monkeypatch, body)
+
+
+def test_pg_m3_d3_a_live_account_and_an_absent_untombstoned_id_stay_byte_identical(monkeypatch):
     async def body(env):
         lob_live, q_live = await held(env)
         lob_gone, q_gone = await held(env)
         absent = str(cf_asm.STEAM_BASE + 943_943)         # no players row, no tombstone
-        _r, b = await snap(env, q_gone)
-        q_absent = await env.conn.fetchval(
-            "INSERT INTO match_report_quarantine (mode, reason, http_status, payload)"
-            " VALUES ('ffa', 'lobby_completed', 409, $1::jsonb) RETURNING id",
-            b.replace(lob_gone.sids[1], absent))
-        q_absent = str(q_absent)
+        _r, b, _n, _c = await snap(env, q_gone)
+        q_absent = str(await env.conn.fetchval(
+            "INSERT INTO match_report_quarantine (mode, reason, http_status, payload, review_note)"
+            " VALUES ('ffa', 'lobby_completed', 409, $1::jsonb, $2) RETURNING id",
+            b.replace(lob_gone.sids[1], absent), "about %s" % absent))
         assert await env.conn.fetchval("SELECT COUNT(*) FROM players WHERE steam_id = $1", absent) == 0
-        before = {q: await snap(env, q) for q in (q_live, q_absent)}
+        before = {q: await whole(env, q) for q in (q_live, q_absent)}
         await delete(env, lob_gone.sids[1])
         res = await scrub(env)
-        assert res["rows"] == 1, res
+        assert res["walk_rows"] == 1, res
         for q in (q_live, q_absent):
-            assert await snap(env, q) == before[q], ("rewritten without a tombstone", q)
+            assert await whole(env, q) == before[q], ("rewritten without a tombstone", q)
         assert lob_gone.sids[1] not in (await snap(env, q_gone))[1]
     run_env(monkeypatch, body)
 
 
-# -- R3.4 a locked row ----------------------------------------------------------------------------
-
-def test_r4_a_row_another_transaction_holds_is_skipped_and_rewritten_by_the_next_pass(monkeypatch):
-    async def body(env):
-        lob, qid = await held(env)
-        await delete(env, lob.sids[1])
-        tr = env.conn.transaction()
-        await tr.start()
-        try:
-            await env.conn.execute("SELECT 1 FROM match_report_quarantine WHERE id = $1 FOR UPDATE",
-                                   uuid.UUID(qid))
-            res = await asyncio.wait_for(scrub(env), 30)
-            assert res["rows"] == 0 and res["deleted"] == 1, res
-        finally:
-            await tr.rollback()
-        assert lob.sids[1] in (await snap(env, qid))[1]
-        assert (await scrub(env))["rows"] == 1
-        assert lob.sids[1] not in (await snap(env, qid))[1]
-    run_env(monkeypatch, body)
-
-
-# -- R3.5 the words before and after a rewrite, and Discard after it ------------------------------
+# -- M5: the deleted refusal first, and the order of the keys -------------------------------------
 
 @pytest.mark.parametrize("banned", [False, True])
-def test_r5_verdict_and_refusals_read_the_same_words_before_and_after_and_discard_works(banned, monkeypatch):
+def test_pg_m5_verdict_accept_and_credit_read_the_same_words_before_and_after_and_discard_works(banned,
+                                                                                               monkeypatch):
     async def body(env):
         lob, qid = await held(env)
         gone = lob.sids[1]
@@ -315,24 +420,306 @@ def test_r5_verdict_and_refusals_read_the_same_words_before_and_after_and_discar
             acc, cre = await act(env, "accept", qid), await act(env, "credit", qid)
             words.append((v, acc.status, acc.body, cre.status, cre.body))
             if len(words) == 1:
-                assert (await scrub(env))["rows"] == 1
+                assert (await scrub(env))["walk_rows"] == 1
         assert words[0] == words[1], words
-        assert words[0][0] == T["account"] and words[0][2] == T["account"] and words[0][4] == T["account"], words
+        assert words[0] == (T["account"], 409, T["account"], 409, T["account"]), words
         d = await act(env, "discard", qid)
         assert d.status == 200 and d.body == {"status": "discarded"}, d
     run_env(monkeypatch, body)
 
 
-# -- R3 marker distinct per entry --------------------------------------------------------------------
-
-def test_r6_two_deleted_participants_of_one_report_get_distinct_markers(monkeypatch):
+@pytest.mark.parametrize("kind", ["accept", "credit", "verdict"])
+def test_pg_p3_the_gate_under_an_unreadable_ledger_refuses_with_its_own_word(kind, monkeypatch):
     async def body(env):
-        lob, qid = await held(env, unexpected=False)
+        lob, qid = await held(env, plant=None)
+        before = await whole(env, qid)
+        good = main._QSCRUB_SQL_LEDGER
+        monkeypatch.setattr(main, "_QSCRUB_SQL_LEDGER", BAD_LEDGER)
+        await env.conn.execute("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES ($1)",
+                               main._hash_steam_id(str(cf_asm.STEAM_BASE + 943_944)))   # someone else's
+        # (the ledger holds a row of an account outside this report)
+        if kind == "verdict":
+            assert await verdict(env, qid) == T["ledger"]
+        else:
+            a = await act(env, kind, qid)
+            assert (a.status, a.body) == (503, T["ledger"]), a
+        assert await whole(env, qid) == before, "nothing written"
+        monkeypatch.setattr(main, "_QSCRUB_SQL_LEDGER", good)       # the control: readable, not refused for it
+        if kind == "verdict":
+            assert await verdict(env, qid) not in (T["ledger"], T["account"])
+        else:
+            a = await act(env, kind, qid)
+            assert a.body not in (T["ledger"], T["account"]), a
+    run_env(monkeypatch, body)
+
+
+@pytest.mark.parametrize("kind", ["accept", "credit"])
+def test_pg_m5_accept_and_credit_wait_at_the_gate_for_a_deletion_holding_the_key(kind, monkeypatch):
+    """A deletion holds the identity key (its transaction on another
+    connection) when Accept or Credit reaches the gate: the action waits,
+    and once the deletion commits its ledger row it refuses "account"."""
+    async def body(env):
+        lob, qid = await held(env, plant=None)
+        gone = lob.sids[2]
+        tr = env.conn.transaction()
+        await tr.start()
+        await env.conn.execute(KEY_X, gone)
+        task = asyncio.ensure_future(act(env, kind, qid))
+        await asyncio.sleep(0.6)
+        waited = not task.done()
+        await env.conn.execute("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES ($1)",
+                               main._hash_steam_id(gone))
+        await tr.commit()
+        a = await asyncio.wait_for(task, 10)
+        assert waited, "the action did not wait for the held key"
+        assert (a.status, a.body) == (409, T["account"]), a
+    run_env(monkeypatch, body)
+
+
+def test_pg_m5_the_admin_list_reads_the_ledger_after_its_identity_reads(monkeypatch):
+    """A deletion that commits after the list read the players' names and
+    before its ledger read: the list shows neither the id nor the name, and
+    its verdict is "account". The control without the deletion shows them."""
+    async def body(env):
+        lob, qid = await held(env)
+        gone, tok = lob.sids[1], token(lob, 1)
+        real = main._qscrub_ledger_hits
+        fire = {"on": False, "done": False}
+
+        async def hooked(db, ids, admit=None):
+            if fire["on"] and not fire["done"]:
+                fire["done"] = True
+                await delete(env, gone)
+            return await real(db, ids, admit)
+        monkeypatch.setattr(main, "_qscrub_ledger_hits", hooked)
+        ctl = await outputs(env, lob)
+        assert tok in ctl["list"], "control: before the deletion the list shows the name"
+        fire["on"] = True
+        out = await outputs(env, lob)
+        assert fire["done"], "the hook ran"
+        assert_hidden({"list": out["list"]}, [gone, tok])
+        assert (await listed(env, qid))["accept_blocked_reason"] == T["account"]
+    run_env(monkeypatch, body)
+
+
+def test_pg_p2_a_window_owner_a_queued_deletion_and_accept_all_end_within_the_bound(monkeypatch):
+    """Point 2's three connections: a window owner holds a shared identity
+    key (its ban gate's), a deletion waits for that key in the exclusive
+    form, and Accept reaches the gate on a held row naming the same id and
+    queues behind the deletion. Accept holds only its held row, which the
+    window owner never waits for, so all three end, without an error,
+    within 6 s."""
+    async def body(env):
+        lob, qid = await held(env, plant=None)
+        sid = lob.sids[3]
+        owner = await raw_conn()
+        try:
+            otr = owner.transaction()
+            await otr.start()
+            await owner.execute(KEY_S, sid)
+            t0 = time.monotonic()
+            dtr = env.conn.transaction()
+            await dtr.start()
+
+            async def deletion():
+                await env.conn.execute(KEY_X, sid)
+                await env.conn.execute("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES ($1)",
+                                       main._hash_steam_id(sid))
+                await dtr.commit()
+                return time.monotonic() - t0
+            dtask = asyncio.ensure_future(deletion())
+            await asyncio.sleep(0.3)
+            atask = asyncio.ensure_future(act(env, "accept", qid))
+            await asyncio.sleep(0.4)
+            both_wait = not dtask.done() and not atask.done()
+            await otr.commit()
+            d_at = await asyncio.wait_for(dtask, 6)
+            a = await asyncio.wait_for(atask, 6)
+            total = time.monotonic() - t0
+        finally:
+            await owner.close()
+        assert both_wait, "the deletion and Accept both waited"
+        assert (a.status, a.body) == (409, T["account"]), a
+        assert d_at < 6 and total < 6, (d_at, total)
+    run_env(monkeypatch, body)
+
+
+def test_pg_m5_a_capture_with_a_busy_identity_key_keeps_nothing_and_does_not_wait(monkeypatch):
+    async def body(env):
+        lob, qid, rep = await held(env, plant=None, keep_rep=True)
+        n0 = await env.conn.fetchval("SELECT COUNT(*) FROM match_report_quarantine")
+        pl = json.loads(rep.model_dump_json())
+        pl["photon_room_id"] = pl["photon_room_id"] + "_b"
+        tr = env.conn.transaction()
+        await tr.start()
+        await env.conn.execute(KEY_X, lob.sids[0])
+        try:
+            t0 = time.monotonic()
+            got = await asyncio.wait_for(capture(env, lob, pl), 5)
+            waited = time.monotonic() - t0
+        finally:
+            await tr.rollback()
+        assert got == "failed" and waited < 2, (got, waited)
+        assert await env.conn.fetchval("SELECT COUNT(*) FROM match_report_quarantine") == n0
+        assert await capture(env, lob, pl) == "recorded", "control: with the key free it captures"
+    run_env(monkeypatch, body)
+
+
+# -- M7: the walk ---------------------------------------------------------------------------------
+
+def test_pg_m7_stamp_is_final_capture_after_deletion_refused(monkeypatch):
+    """After the walk stamped a deletion, no held row can name it: a capture
+    of a report naming the deleted id keeps nothing ("deleted"), whether it
+    is a redelivery through the route or a new body; the control (a body
+    naming only live accounts) is captured."""
+    async def body(env):
+        lob, qid, rep = await held(env, plant=None, keep_rep=True)
+        gone = lob.sids[2]
+        await delete(env, gone)
+        res = await scrub(env)
+        assert res["closed"] == 1 and await stamped(env, gone) is not None, res
+        n0 = await env.conn.fetchval("SELECT COUNT(*) FROM match_report_quarantine")
+        a = await env.submit(rep)
+        assert a.status != 200, a
+        pl = json.loads(rep.model_dump_json())
+        pl["photon_room_id"] = pl["photon_room_id"] + "_c"
+        assert await capture(env, lob, pl) == "deleted"
+        assert await env.conn.fetchval("SELECT COUNT(*) FROM match_report_quarantine") == n0
+        assert (await scrub(env))["owed"] == 0
+        live_pl = dict(pl, players=[p for p in pl["players"] if p["steam_id"] != gone],
+                       photon_room_id=pl["photon_room_id"] + "_d")
+        assert await capture(env, lob, live_pl) == "recorded", "control: a body naming live accounts only"
+    run_env(monkeypatch, body)
+
+
+def test_pg_m7_no_owed_deletion_reads_no_body(monkeypatch):
+    async def body(env):
+        lob, qid = await held(env)
+        monkeypatch.setattr(main, "_QSCRUB_SQL_PAGE", "SELECT 1/0 AS id")
+        monkeypatch.setattr(main, "_QSCRUB_SQL_ROWS", "SELECT 1/0 AS id")
+        res = await scrub(env)
+        assert res["owed"] == 0 and res["batches"] == 0, res
+        assert main._qscrub_health() == (0, -1, "")
         await delete(env, lob.sids[1])
-        await delete(env, lob.sids[2])
-        assert (await scrub(env))["entries"] == 2
-        ent = json.loads((await snap(env, qid))[1])["players"]
-        m1, m2 = ent[1]["steam_id"], ent[2]["steam_id"]
-        assert main._qscrub_is_marker(m1) and main._qscrub_is_marker(m2) and m1 != m2, (m1, m2)
-        assert ent[1]["display_name"] == ent[2]["display_name"] == main.QSCRUB_DELETED_NAME
+        with pytest.raises(Exception):
+            await scrub(env)                     # the control: with a deletion owed the walk reads
+        assert main._qscrub_health()[0] == 1 and main._qscrub_health()[1] >= 0
+    run_env(monkeypatch, body)
+
+
+def test_pg_m7_a_skipped_row_leaves_the_deletion_owed_and_the_next_walk_closes_it(monkeypatch):
+    async def body(env):
+        lob, qid = await held(env)
+        gone = lob.sids[1]
+        await delete(env, gone)
+        tr = env.conn.transaction()
+        await tr.start()
+        try:
+            await env.conn.execute("SELECT 1 FROM match_report_quarantine WHERE id = $1 FOR UPDATE",
+                                   uuid.UUID(qid))
+            res = await asyncio.wait_for(scrub(env), 30)
+        finally:
+            await tr.rollback()
+        assert res["skipped"] == 1 and res["walk_done"] and res["closed"] == 0 and res["clean"] is False, res
+        assert await stamped(env, gone) is None
+        assert gone in (await snap(env, qid))[1]
+        res2 = await scrub(env)
+        assert res2["closed"] == 1 and res2["walk_rows"] == 1, res2
+        assert gone not in (await snap(env, qid))[1] and await stamped(env, gone) is not None
+    run_env(monkeypatch, body)
+
+
+def test_pg_m7_a_failed_batch_leaves_the_deletion_owed_and_the_arm_does_not_raise(monkeypatch, capsys):
+    async def body(env):
+        lob, qid = await held(env)
+        gone = lob.sids[1]
+        await delete(env, gone)
+        good = main._QSCRUB_SQL_WRITE
+        monkeypatch.setattr(main, "_QSCRUB_SQL_WRITE", "UPDATE dhr_no_such_table SET x = 1")
+        await arm(env)                                    # never raises
+        assert main._qscrub_health()[2] == "pass failed"
+        assert await stamped(env, gone) is None and gone in (await snap(env, qid))[1]
+        assert main._QSCRUB_WALK["clean"] is False
+        monkeypatch.setattr(main, "_QSCRUB_SQL_WRITE", good)
+        res = {}
+        for _ in range(3):
+            res = await scrub(env)
+            if res.get("walk_done") and res.get("closed"):
+                break
+        assert await stamped(env, gone) is not None, res
+        assert gone not in (await snap(env, qid))[1]
+    run_env(monkeypatch, body)
+    assert "[QUARANTINE-SCRUB] sweep error" in capsys.readouterr().out
+
+
+def test_pg_m7_batches_and_a_spent_budget_keep_the_cursor_and_stamp_once_at_the_end(monkeypatch):
+    async def body(env):
+        made = [await held(env, plant=None) for _ in range(3)]
+        for lob, _q in made:
+            await delete(env, lob.sids[3])
+        monkeypatch.setattr(main, "_QSCRUB_SQL_PAGE", main._QSCRUB_SQL_PAGE.replace("LIMIT 100", "LIMIT 1"))
+        monkeypatch.setattr(main, "_QSCRUB_BUDGET_S", 0.0)
+        n = await env.conn.fetchval("SELECT COUNT(*) FROM match_report_quarantine")
+        results = [await scrub(env) for _ in range(n)]
+        assert all(r["batches"] == 1 and not r["walk_done"] for r in results), results
+        for lob, _q in made:
+            assert await stamped(env, lob.sids[3]) is None, "stamped before the walk's end"
+        last = await scrub(env)
+        assert last["walk_done"] and last["closed"] == 3 and last["walk_rows"] == 3, last
+        for lob, q in made:
+            assert lob.sids[3] not in (await snap(env, q))[1]
+    run_env(monkeypatch, body)
+
+
+def test_pg_p5_a_second_walker_stands_back_while_another_holds_a_batch(monkeypatch):
+    async def body(env):
+        lob, qid = await held(env)
+        gone = lob.sids[1]
+        await delete(env, gone)
+        other = await raw_conn()
+        try:
+            tr = other.transaction()
+            await tr.start()
+            assert await other.fetchval("SELECT pg_try_advisory_xact_lock(hashtext('held_report_walk'))")
+            res = await scrub(env)
+            await tr.rollback()
+        finally:
+            await other.close()
+        assert res.get("stood_back") and res["batches"] == 0 and res["skipped"] == 0, res
+        assert main._QSCRUB_WALK["clean"] is True, "standing back keeps the walk clean"
+        assert gone in (await snap(env, qid))[1]
+        res2 = await scrub(env)
+        assert res2["walk_done"] and res2["closed"] == 1, res2
+    run_env(monkeypatch, body)
+
+
+def test_pg_m2_the_slot_statements_agree_with_the_python_numbering(monkeypatch):
+    bodies = [
+        ("ffa", {"players": [{"steam_id": "a1"}, 7, {"steam_id": 5}, {"name": "x"}, {"steam_id": "a2"}],
+                 "winner_steam_id": "a2", "reported_by_steam_id": "r9"}, None),
+        ("ffa", {"players": {"steam_id": "a1"}, "winner_steam_id": 4}, None),
+        ("ffa", {"players": [{"steam_id": "b1"}, {"steam_id": "b2"}], "reported_by_steam_id": "b2"},
+         {"v": 1, "slots": [2], "refs": [], "room_hidden": False}),
+        ("ffa", {"players": [{"steam_id": "c1"}], "winner_steam_id": "w0"},
+         {"v": 1, "slots": [], "refs": ["winner_steam_id"], "room_hidden": False}),
+        ("team", {"t1a": {"steam_id": "t1"}, "t1b": {"steam_id": 3}, "t2a": "x", "t2b": {"steam_id": "t4"},
+                  "reported_by_steam_id": "t4"}, None),
+        ("team", {"t1a": {"steam_id": "u1"}, "t2b": {"steam_id": "u4"}, "reported_by_steam_id": "rr"},
+         {"v": 1, "slots": [1], "refs": [], "room_hidden": False}),
+        ("ffa", [1, 2], None),
+    ]
+
+    async def body(env):
+        ids = []
+        for mode, b, rec in bodies:
+            ids.append(str(await env.conn.fetchval(
+                "INSERT INTO match_report_quarantine (mode, reason, http_status, payload, scrub_record)"
+                " VALUES ($1, 'lobby_completed', 409, $2::jsonb, $3::jsonb) RETURNING id",
+                mode, json.dumps(b), None if rec is None else json.dumps(rec))))
+        async with env.sm() as db:
+            by_sql = await main._qscrub_open_ids_by_sql(db, ids)
+        for q, (mode, b, rec) in zip(ids, bodies):
+            want = main._qscrub_open_ids(mode, b, None if rec is None else json.dumps(rec))
+            assert by_sql.get(q, set()) == want, (mode, b, rec, by_sql.get(q), want)
+        assert by_sql[ids[0]] == {"a1", "a2", "r9"} and by_sql[ids[2]] == {"b1"} and by_sql[ids[3]] == {"c1"}
     run_env(monkeypatch, body)

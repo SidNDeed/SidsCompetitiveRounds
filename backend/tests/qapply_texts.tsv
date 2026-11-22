@@ -24,6 +24,7 @@ insert_failed	The server could not record this game; nothing was applied. Try ag
 insert_race	Another account of this game was recorded at the same moment; nothing was applied. Refresh the list.
 later	{n} of its players played a later game, so this game cannot be applied now. Credit can pay its XP and gold.
 leave_figure	The report lacks a leaver's score at the time they left, so it cannot be applied or credited.
+ledger	The record of deleted accounts could not be read, so this report cannot be applied or credited now; nothing was changed.
 limit	The lobby already holds its maximum number of games, so this game cannot be applied or credited.
 lobby_open	This lobby is still open; Accept and Credit work on this report once the lobby has closed.
 lobby_state	This lobby's state does not allow the game to be applied or credited.

@@ -1313,6 +1313,17 @@ class HealthResponse(BaseModel):
     # (the standby, and the primary before its first census). A measured
     # value, not a marker.
     quarantine_needs_decision: int
+    # held_report_rewrite_owed / _oldest_s / _unable: the held-report walk of
+    # item 43 (main._qscrub_health). owed: how many account deletions are
+    # still owed a walk of the held reports (deleted_steam_ids rows whose
+    # held_rewritten_at is NULL) by this process's last probe; oldest_s the
+    # age in seconds of the oldest of them; both -1 before a probe, on the
+    # standby and while the pass cannot work. unable: why the pass cannot
+    # work ("no signing secret", "standby", "pass failed", "not run"), or ""
+    # when it ran. Measured values, not markers.
+    held_report_rewrite_owed: int
+    held_report_rewrite_oldest_s: int
+    held_report_rewrite_unable: str
     # ban_cap_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_CAP_BUILD; 1 = this build writes an end on every
     # ban, at most models.BAN_MAX_HOURS after its start). It names build
