@@ -23,6 +23,14 @@ import test_session_report as sr
 
 API = Path(__file__).resolve().parents[1] / "api"
 RANKED = (sr.M1, sr.M2, sr.M3)          # the ranked 1v1 series SERIES of A and B
+SEED_A, SEED_B = 4111, 7337
+
+
+def _seeded(seed):
+    """The numbers of _answer(seed) that carry the seed (hits, drawn, on,
+    the first press, aim n and bin 0, the reaction values, the reload)."""
+    return {seed + 100, seed + 90, seed + 1, -(seed * 10), seed + 7, seed, seed + 300, seed + 500,
+            seed + 1600}
 
 
 # -- the planted reader ----------------------------------------------------------
@@ -65,9 +73,10 @@ class Reader:
     past retention."""
 
     def __init__(self, *, seeds=None, own=None, purged=(), answer=None):
-        # seeds chosen so no number of one seat's answer is a substring of
-        # the other's (A: 111 101 -110..-112 311 511 1611; B: 137 127 -370 337 1637)
-        self.seeds = seeds or {sr.PID_A: 11, sr.PID_B: 37}
+        # seeds chosen so every seeded number of one seat's answer is a value
+        # no other number of the world takes (_seeded above; the plain body
+        # holds none of them, a test's precondition)
+        self.seeds = seeds or {sr.PID_A: SEED_A, sr.PID_B: SEED_B}
         self.own = set(self.seeds) if own is None else set(own)
         self.purged = set(purged)
         self.answer = answer
@@ -130,17 +139,47 @@ def _check_viewer_gets_todays_body(plain, asked):
     assert asked == plain, "T11: the named viewer's body differs from today's"
 
 
-def _check_own_numbers(env, asker, mine, theirs):
-    """A2 (planted builder): the body is the asker's, holds the asker's
-    seeded numbers and none of the other player's."""
-    assert env["pstats_of"] == asker, "A2: the part names another owner"
-    for g in env["games"]:
-        p = g["pstats"]
-        blob = json.dumps(p)
-        for their in (theirs + 100, theirs + 90, -(theirs * 10), theirs + 300, theirs + 1600):
-            assert str(their) not in blob, f"A2: the other player's number {their} is in the body"
-        assert p["state"] == "ok" and p["hits"] == mine + 100, "A2: the part does not hold the asker's count"
-        assert p["off"][0] == -(mine * 10) and p["aim"]["h"][0] == mine, "A2: the part does not hold the asker's numbers"
+def _values(obj):
+    """Every scalar value of a JSON tree (numbers and strings, keys aside)."""
+    if isinstance(obj, dict):
+        for v in obj.values():
+            yield from _values(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _values(v)
+    elif not isinstance(obj, bool) and obj is not None:
+        yield obj
+
+
+def _outside(env):
+    """Every scalar value of the body outside the `pstats` lists."""
+    out = json.loads(json.dumps(env, default=str))
+    for g in out["games"]:
+        g.pop("pstats", None)
+    return set(_values(out))
+
+
+def _check_parts(env, asker, other, seeds):
+    """FORM B, A2 (planted builder): every game's list holds one part per
+    participant, the asker's first, each named by its body id only; each
+    player's seeded numbers stand in that player's own part and in NO other
+    value of the body (every number and string of the rest compared)."""
+    assert env["pstats_v"] == 2 and "pstats_of" not in env, "FORM B: the part's form word"
+    names = {p["id"] for p in env["players"]}
+    for gi, g in enumerate(env["games"]):
+        parts = g["pstats"]
+        assert [p["of"] for p in parts] == [asker, other], "T7: the asker's part is not first"
+        assert {p["of"] for p in parts} <= names, "T7: a part names a player the body does not"
+        for pi, (who, seed) in enumerate(((asker, seeds[asker]), (other, seeds[other]))):
+            p = parts[pi]
+            mine = set(_values(p))
+            assert p["state"] == "ok" and _seeded(seed) <= mine, \
+                f"A2: {who}'s part does not hold {who}'s planted values"
+            for qi, q in enumerate(parts):
+                if qi != pi:
+                    assert not (_seeded(seed) & set(_values(q))), \
+                        f"A2: {who}'s planted values are in the other player's part"
+            assert not (_seeded(seed) & _outside(env)), f"A2: {who}'s planted values stand outside {who}'s part"
 
 
 SELECTORS = (
@@ -185,10 +224,13 @@ def test_a1_the_refusals_are_unchanged_by_the_word(ok_sessions, reader, monkeypa
     for who, sel, code in ((sr.CALLER, {}, 400), (sr.CALLER, {"match": "not-a-uuid"}, 400),
                            (sr.OTHER, {"series": sr.SERIES}, 404),
                            (sr.CALLER, {"series": sr.SERIES, "viewer": sr.OPP}, 403)):
+        seen = []
         for extra in ({}, {"stats": "1"}, {"stats": "2"}):
             with pytest.raises(HTTPException) as ei:
                 sr._call(sr.FakeDb(), who, **sel, **extra)
             assert ei.value.status_code == code, (sel, extra)
+            seen.append(json.dumps([ei.value.status_code, ei.value.detail, ei.value.headers]))
+        assert len(set(seen)) == 1, ("T7: a non-participant's answer moved with the word", sel)
 
     async def _no(request, steam_id, db):
         return False
@@ -231,19 +273,60 @@ def test_a1_mutant_the_part_without_the_word_reds(ok_sessions, reader, monkeypat
 
 # -- A2 / T11: the part is the caller's ---------------------------------------------
 
-def test_a2_each_player_gets_only_their_own_numbers(ok_sessions, reader):
-    """A2: A and B each ask for the same series. Each body carries its own
-    numbers (`pstats_of` is the asker) and none of the other's; the builder
-    ran for the asker's players.id only."""
+_SEEDS = {sr.CALLER: SEED_A, sr.OPP: SEED_B}
+
+
+def test_a2_each_player_sees_both_parts_each_from_its_own_record(ok_sessions, reader):
+    """FORM B, A2: A and B each ask for the same series. Each body holds one
+    part per participant, the asker's first; each player's planted values
+    stand in that player's part and in no other value of the body; the
+    builder ran once per participant and game, for that player's players.id,
+    with source="self". Precondition: the plain body holds no planted value."""
+    plain = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES)
+    assert not ((_seeded(SEED_A) | _seeded(SEED_B)) & set(_values(plain))), "the seeds are not distinct"
     a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
     builds_a = list(reader.builds)
     b = sr._call(sr.FakeDb(), sr.OPP, series=sr.SERIES, stats="1")
-    assert a["pstats_v"] == 1
-    assert {s for _, s, _, _ in builds_a} == {sr.PID_A}
-    assert {s for _, s, _, _ in reader.builds[len(builds_a):]} == {sr.PID_B}
-    _check_own_numbers(a, sr.CALLER, 11, 37)
-    _check_own_numbers(b, sr.OPP, 37, 11)
+    assert sorted((m, s) for m, s, _, _ in builds_a) == sorted((m, p) for m in RANKED
+                                                                for p in (sr.PID_A, sr.PID_B))
+    assert len(reader.builds) == 2 * len(builds_a) == 12
+    _check_parts(a, sr.CALLER, sr.OPP, _SEEDS)
+    _check_parts(b, sr.OPP, sr.CALLER, _SEEDS)
+    # both participants see the same two columns, each in its own place
+    for ga, gb in zip(a["games"], b["games"]):
+        assert ga["pstats"] == list(reversed(gb["pstats"]))
     assert sorted(reader.loads[0]) == sorted(RANKED)
+
+
+def _swap_numbers(real):
+    """Mutant: each part keeps its name but carries the other part's numbers."""
+    def parts(**kw):
+        out = real(**kw)
+        if len(out) == 2:
+            a, b = out
+            out = [dict(b, of=a["of"]), dict(a, of=b["of"])]
+        return out
+    return parts
+
+
+def _swap_order(real):
+    """Mutant: the other player's part first."""
+    return lambda **kw: list(reversed(real(**kw)))
+
+
+@pytest.mark.parametrize("mutant, reason", [
+    (_swap_numbers, "A2: " + sr.CALLER + "'s part does not hold " + sr.CALLER + "'s planted values"),
+    (_swap_order, "T7: the asker's part is not first"),
+])
+def test_a2_mutant_the_two_parts_swapped_reds(ok_sessions, reader, monkeypatch, mutant, reason):
+    """A7, FORM B: a tail that swaps the two parts (the numbers under the
+    other name, or the other player's part first) reds A2's check for that
+    reason. Control: the same check on the real route, green."""
+    _check_parts(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1"), sr.CALLER, sr.OPP, _SEEDS)
+    monkeypatch.setattr(main._session_stats, "pstats_game_parts", mutant(session_stats.pstats_game_parts))
+    a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    with pytest.raises(AssertionError, match=re.escape(reason)):
+        _check_parts(a, sr.CALLER, sr.OPP, _SEEDS)
 
 
 def test_a2_a_named_viewer_gets_todays_body_even_when_asking(ok_sessions, reader):
@@ -270,21 +353,6 @@ def test_a2_mutant_the_part_for_a_named_viewer_reds(ok_sessions, reader, monkeyp
     asked = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER, stats="1")
     with pytest.raises(AssertionError, match="T11: the part was built for a named viewer"):
         _check_viewer_gets_todays_body(plain, asked)
-
-
-def test_a2_mutant_the_part_for_the_other_seat_reds(ok_sessions, reader, monkeypatch):
-    """A7 mutant 2: the part built for the opponent's players.id puts the
-    opponent's seeded numbers in the caller's body, and A2's check reds on
-    them. Control: the same check on the real route, green."""
-    _check_own_numbers(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1"), sr.CALLER, 11, 37)
-    real = main._report_pstats_fit
-
-    async def other_seat(db, stats, viewer, reader_, cpid, mode, games, env):
-        return await real(db, stats, viewer, reader_, sr.PID_B, mode, games, env)
-    monkeypatch.setattr(main, "_report_pstats_fit", other_seat)
-    a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
-    with pytest.raises(AssertionError, match="A2: the other player's number 137 is in the body"):
-        _check_own_numbers(a, sr.CALLER, 11, 37)
 
 
 # -- A2 with the REAL builder: only the loader's rows are planted ---------------------
@@ -334,56 +402,175 @@ def test_a5_no_room_text_in_any_byte_of_the_answer_with_and_without_the_word(ok_
     for extra in ({}, {"stats": "1"}):
         body = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, **extra)
         assert _has_part(body) == bool(extra)
+        if extra:   # FORM B: both parts were built over the planted rows
+            assert [[p["state"] for p in g["pstats"]] for g in body["games"]] == [["ok", "ok"]] * 3
         wire = json.dumps(body, separators=(",", ":"), ensure_ascii=False, default=str)
         assert sr.ROOM_SECRET not in wire and sr.ROOM_SECRET not in json.dumps(body, default=str), extra
         assert sr._no_room_leak(body), extra
 
 
-def _check_caller_part(env, mine, theirs):
-    """A2 with the real builder: each game's part holds the caller's values
-    and none of the other seat's."""
+def _check_real_parts(env, asker, vals):
+    """FORM B, A2 with the real builder: each game's list holds the asker's
+    part first, then the other's; each part holds exactly its own seat's
+    values (from that seat's own record) and none of the other seat's."""
     assert env["games"], "no game"
     for g in env["games"]:
-        p = g["pstats"]
-        assert p["state"] == "ok", p
-        rx = (p["rx"] or {}).get("on") or []
-        assert not (set(p["off"]) & set(theirs["off"]) or p["hits"] == theirs["hits"]
-                    or set(rx) & set(theirs["rx"])), \
-            "A2 real builder: the other seat's numbers are in the caller's part"
-        assert (p["off"], p["hits"], rx) == (mine["off"], mine["hits"], mine["rx"]), \
-            "A2 real builder: the caller's part does not hold the caller's numbers"
+        assert g["pstats"][0]["of"] == asker, "T7: the asker's part is not first"
+        for p in g["pstats"]:
+            who, other = p["of"], next(o for o in vals if o != p["of"])
+            assert p["state"] == "ok", p
+            rx = (p["rx"] or {}).get("on") or []
+            theirs = vals[other]
+            assert not (set(p["off"]) & set(theirs["off"]) or p["hits"] == theirs["hits"]
+                        or set(rx) & set(theirs["rx"])), \
+                "A2 real builder: the other seat's numbers are in a player's part"
+            mine = vals[who]
+            assert (p["off"], p["hits"], rx) == (mine["off"], mine["hits"], mine["rx"]), \
+                "A2 real builder: a player's part does not hold that player's own record's numbers"
 
 
-def test_a2_the_real_builder_gives_each_caller_their_own_seat(ok_sessions, monkeypatch):
-    """A2 through the route's part-building path with the REAL builder
-    (main._cpe.player_block_aim) over both seats' records of each game; only
-    the loader's rows are planted. Each asker's body holds that seat's values
-    and none of the other's (the control of the mutant below)."""
+_VALS = {sr.CALLER: _A_VALS, sr.OPP: _B_VALS}
+
+
+def test_a2_the_real_builder_gives_each_part_its_own_seat(ok_sessions, monkeypatch):
+    """FORM B, A2 through the route's part-building path with the REAL
+    builder (main._cpe.player_block_aim) over both seats' records of each
+    game; only the loader's rows are planted. Each part holds its own seat's
+    values (the control of the two mutants below)."""
     monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(main._cpe.player_block_aim))
     a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
     b = sr._call(sr.FakeDb(), sr.OPP, series=sr.SERIES, stats="1")
     assert len(a["games"]) == len(RANKED) == len(b["games"])
-    _check_caller_part(a, _A_VALS, _B_VALS)
-    _check_caller_part(b, _B_VALS, _A_VALS)
-    assert [g["pstats"]["act"] for g in a["games"]] == [[1, 1]] * 3
-    assert [g["pstats"]["act"] for g in b["games"]] == [[1, 0]] * 3
+    _check_real_parts(a, sr.CALLER, _VALS)
+    _check_real_parts(b, sr.OPP, _VALS)
+    assert [[p["act"] for p in g["pstats"]] for g in a["games"]] == [[[1, 1], [1, 0]]] * 3
+    assert [[p["act"] for p in g["pstats"]] for g in b["games"]] == [[[1, 0], [1, 1]]] * 3
 
 
-def test_a2_mutant_the_real_builder_asked_for_the_other_seat_reds(ok_sessions, monkeypatch):
-    """A7 mutant 7: the real builder called with the other seat as subject
-    puts the other seat's values in the caller's part, and the check reds for
-    that reason. Control: the same check with the real builder, green."""
-    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(main._cpe.player_block_aim))
-    _check_caller_part(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1"), _A_VALS, _B_VALS)
-    real = main._cpe.player_block_aim
+def _other_seat(real):
     swap = {sr.PID_A: sr.PID_B, sr.PID_B: sr.PID_A}
+    return lambda records, subject, **kw: real(records, swap[str(subject)], **kw)
 
-    def other_seat(records, subject, **kw):
-        return real(records, swap[str(subject)], **kw)
-    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(other_seat))
+
+def _measured_by_the_other(real, only):
+    """Mutant: the part of `only` built from what the OTHER player's game
+    measured about them (source="meas")."""
+    def build(records, subject, **kw):
+        if str(subject) == only:
+            kw["source"] = "meas"
+        return real(records, subject, **kw)
+    return build
+
+
+@pytest.mark.parametrize("mutant, reason", [
+    (_other_seat, "A2 real builder: the other seat's numbers are in a player's part"),
+    (lambda real: _measured_by_the_other(real, sr.PID_A),
+     "A2 real builder: a player's part does not hold that player's own record's numbers"),
+    (lambda real: _measured_by_the_other(real, sr.PID_B),
+     "A2 real builder: a player's part does not hold that player's own record's numbers"),
+], ids=["builder-asked-for-the-other-seat", "asker-part-from-the-other-game", "other-part-from-the-other-game"])
+def test_a2_mutant_a_part_from_another_record_reds(ok_sessions, monkeypatch, mutant, reason):
+    """A7, FORM B: the real builder asked for the other seat, or either
+    part built from the other game's measurement of that player
+    (source="meas"), reds the check for that reason. Control: the same
+    check with the real builder, green."""
+    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(main._cpe.player_block_aim))
+    _check_real_parts(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1"), sr.CALLER, _VALS)
+    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(mutant(main._cpe.player_block_aim)))
     a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
-    with pytest.raises(AssertionError, match="A2 real builder: the other seat's numbers are in the caller's part"):
-        _check_caller_part(a, _A_VALS, _B_VALS)
+    with pytest.raises(AssertionError, match=re.escape(reason)):
+        _check_real_parts(a, sr.CALLER, _VALS)
+
+
+# -- FORM B: the never-carried list, planted in both records --------------------------
+# DESIGN.md section 2's list: no `why`, `excess`, verdict, finding, rule id,
+# revision word, `b5_h`, `b5_o`, `b5_r`, push, chain, velocity, death or
+# bullet-path section reaches either part.
+
+_NEVER = ("why", "excess", "verdict", "finding", "rule", "rev", "b5_h", "b5_o", "b5_r",
+          "push", "chain", "vel", "death", "path", "no_shot")
+
+
+def _never_tokens(who):
+    return {k: "NEVER_%s_%s" % (k.upper(), who) for k in _NEVER}
+
+
+def test_formb_the_never_carried_list_reaches_neither_part(ok_sessions, monkeypatch):
+    """FORM B: a token for every entry of the never-carried list planted in
+    BOTH players' builder answers and in BOTH records the real builder
+    reads; no token is in any byte of the answer, and both parts are built
+    (control: the token stands in what was planted)."""
+    class Planted(Reader):
+        def build(self, records, subject, *, only_met, source):
+            out = dict(super().build(records, subject, only_met=only_met, source=source))
+            out.update(_never_tokens(subject))
+            return out
+    r = Planted()
+    monkeypatch.setattr(main, "_pstats_reader", r)
+    body = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    wire = json.dumps(body, default=str)
+    assert {s for _, s, _, _ in r.builds} == {sr.PID_A, sr.PID_B}
+    assert all(p["state"] == "ok" for g in body["games"] for p in g["pstats"])
+    for who in (sr.PID_A, sr.PID_B):
+        assert "NEVER_" not in wire and "NEVER_WHY_" + who in json.dumps(_never_tokens(who))
+    rec_a, rec_b = dict(_REC_A, **_never_tokens("A")), dict(_REC_B, **_never_tokens("B"))
+
+    async def load(db, match_ids):
+        return {mid: [{"seat": sr.PID_B, "other": sr.PID_A, "rec": rec_b, "purged": False},
+                      {"seat": sr.PID_A, "other": sr.PID_B, "rec": rec_a, "purged": False}]
+                for mid in match_ids}
+    monkeypatch.setattr(main, "_pstats_reader", lambda: (load, main._cpe.player_block_aim))
+    body = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    _check_real_parts(body, sr.CALLER, _VALS)
+    assert "NEVER_" not in json.dumps(body, default=str)
+
+
+# -- FORM B: a player the body shows as a deleted account ---------------------------------
+
+_DELETED_ID = "deleted_0a1b2c3d"
+
+
+def _world_with_b_deleted():
+    """The world with B's account deleted the way the account deletion
+    writes it (main.py: steam_id becomes the placeholder, the name the
+    deleted-user label); B's rows in the games stay."""
+    players = [dict(p, steam_id=_DELETED_ID, display_name="[Deleted User]")
+               if str(p["id"]) == sr.PID_B else p for p in sr.PLAYERS]
+    return sr.FakeDb(players=players)
+
+
+def _check_deleted_left_out(body, reader_):
+    """The deleted player's part names them as the body does and carries no
+    number; no planted value of their record reaches any byte; the builder
+    was never called for them; the asker's part is whole."""
+    assert _DELETED_ID in {p["id"] for p in body["players"]}, "the body shows the deleted account"
+    for g in body["games"]:
+        assert g["pstats"][1] == {"of": _DELETED_ID, "state": "gone"}, \
+            "FORM B: the deleted player's part is not left out"
+        assert g["pstats"][0]["state"] == "ok", "T5: the asker's part was blanked with the other's"
+    assert not (_seeded(SEED_B) & set(_values(body))), "FORM B: a value of the deleted player's record is in the body"
+    assert sr.PID_B not in {s for _, s, _, _ in reader_.builds}, "FORM B: the builder ran for the deleted player"
+
+
+def test_formb_a_deleted_players_part_is_left_out(ok_sessions, reader):
+    """RULING-7: a record is planted for the deleted player (B, seed
+    SEED_B); the answer holds no value of it, B's part is the T5 state with
+    no number, and A's part stands whole."""
+    body = sr._call(_world_with_b_deleted(), sr.CALLER, series=sr.SERIES, stats="1")
+    _check_deleted_left_out(body, reader)
+    assert sr.PID_B in reader.own and reader.loads, "B's record was planted and loaded"
+
+
+def test_formb_mutant_the_deleted_check_dropped_reds(ok_sessions, reader, monkeypatch):
+    """A7, FORM B: a module whose live-account check passes every id puts the
+    deleted player's planted values in the answer; the check reds for that
+    reason. Control: the real module, green."""
+    _check_deleted_left_out(sr._call(_world_with_b_deleted(), sr.CALLER, series=sr.SERIES, stats="1"), reader)
+    monkeypatch.setattr(main._session_stats, "pstats_live_id", lambda body_id: True)
+    reader.builds.clear()
+    body = sr._call(_world_with_b_deleted(), sr.CALLER, series=sr.SERIES, stats="1")
+    with pytest.raises(AssertionError, match="FORM B: the deleted player's part is not left out"):
+        _check_deleted_left_out(body, reader)
 
 
 # -- A3: the five T2 cases, through the reshaping -------------------------------------
@@ -477,7 +664,7 @@ def test_a4_each_state_is_decided_in_order():
     assert call(build=lambda r, s: dict(_answer(1), record="later-word")) == {"state": "none"}
     assert call(build=lambda r, s: _empty("purged")) == {"state": "gone"}, "no count the reader did not give"
     gone = dict(_empty("purged"), contacts={"total": 12})
-    assert call(build=lambda r, s: gone) == {"state": "gone", "hits": 12}
+    assert call(build=lambda r, s: gone) == {"state": "gone"}, "FORM B: a part past retention carries no number"
     cut = call(build=lambda r, s: _answer(1, cut=True))
     assert cut["state"] == "ok" and cut["cut"] == 1 and cut["off"]
     seen = []
@@ -486,23 +673,58 @@ def test_a4_each_state_is_decided_in_order():
 
 
 def test_a4_the_route_says_mode_for_casual_games_and_never_asks_the_reader(ok_sessions, reader):
+    """T5 per player: every participant's part of a game of another mode is
+    "mode", named, with no number; the reader is never asked."""
     env = sr._call(sr.FakeDb(), sr.CALLER, session=sr.SESSION, stats="1")
-    assert [g["pstats"] for g in env["games"]] == [{"state": "mode"}] * len(env["games"])
+    ids = [sr.CALLER] + [p["id"] for p in env["players"] if p["id"] != sr.CALLER]
+    assert [g["pstats"] for g in env["games"]] == [[{"of": i, "state": "mode"} for i in ids]] * len(env["games"])
     team = sr._call(sr.FakeDb(), sr.CALLER, match=sr.TM1, stats="1")
-    assert team["games"][0]["pstats"] == {"state": "mode"}
+    assert len(team["players"]) >= 2 and team["games"][0]["pstats"][0] == {"of": sr.CALLER, "state": "mode"}
+    assert {p["state"] for p in team["games"][0]["pstats"]} == {"mode"}
+    assert [p["of"] for p in team["games"][0]["pstats"]][1:] == [p["id"] for p in team["players"] if p["id"] != sr.CALLER]
     assert reader.loads == [] and reader.builds == [], "the reader is imported only for a ranked 1v1 game"
 
 
-def test_a4_the_route_says_none_and_gone(ok_sessions, monkeypatch):
-    r = Reader(own=[sr.PID_B], purged=())
-    monkeypatch.setattr(main, "_pstats_reader", r)
-    env = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
-    assert [g["pstats"]["state"] for g in env["games"]] == ["none"] * 3
-    r2 = Reader(purged=(sr.M2,))
-    monkeypatch.setattr(main, "_pstats_reader", r2)
+def test_a4_the_route_says_none_and_gone_per_player(ok_sessions, monkeypatch):
+    """T5 per player: one player's missing record never blanks the other's
+    part (absent for A, then for B; past retention in one game)."""
+    for own, ok_who, none_who in (([sr.PID_B], sr.OPP, sr.CALLER), ([sr.PID_A], sr.CALLER, sr.OPP)):
+        monkeypatch.setattr(main, "_pstats_reader", Reader(own=own))
+        env = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+        for g in env["games"]:
+            by = {p["of"]: p for p in g["pstats"]}
+            assert by[none_who] == {"of": none_who, "state": "none"}
+            assert by[ok_who]["state"] == "ok" and by[ok_who]["off"], "T5: one player's absence blanked the other's"
+    monkeypatch.setattr(main, "_pstats_reader", Reader(purged=(sr.M2,)))
     env = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
     by = {g["match_id"]: g["pstats"] for g in env["games"]}
-    assert by[sr.M2] == {"state": "gone"} and by[sr.M1]["state"] == "ok"
+    assert by[sr.M2] == [{"of": sr.CALLER, "state": "gone"}, {"of": sr.OPP, "state": "gone"}]
+    assert [p["state"] for p in by[sr.M1]] == ["ok", "ok"]
+
+
+def test_formb_parts_unit_order_deleted_and_seatless():
+    """pstats_game_parts: the order given; mode before everything; a body id
+    that is not a live account's is "gone" and never asks the builder; an
+    id with no row in the game is "none"; the others are built from their
+    own players.id."""
+    asked = []
+
+    def build(records, subject):
+        asked.append(subject)
+        return _answer(1)
+    common = dict(records=[], pid_of={"76561198000000001": "pa", "76561198000000002": "pb",
+                                      "76561198000000003": "pc"}, seats={"pa", "pb"}, build=build)
+    order = ["76561198000000001", "deleted_ab12", "76561198000000003", "76561198000000002"]
+    parts = session_stats.pstats_game_parts(order=order, recorded_mode=True, **common)
+    assert [p["of"] for p in parts] == order
+    assert [p["state"] for p in parts] == ["ok", "gone", "none", "ok"]
+    assert parts[1] == {"of": "deleted_ab12", "state": "gone"} and parts[2] == {"of": order[2], "state": "none"}
+    assert asked == ["pa", "pb"]
+    assert session_stats.pstats_game_parts(order=order, recorded_mode=False, **common) == \
+        [{"of": i, "state": "mode"} for i in order]
+    assert [session_stats.pstats_live_id(x) for x in ("76561198000000001", "deleted_ab12", "7656119800000000",
+                                                       "765611980000000011", "7656119800000000x", "")] == \
+        [True, False, False, False, False, False]
 
 
 # -- A5: asking never costs a game; the bound holds --------------------------------------
@@ -528,7 +750,6 @@ def _max_answer():
 def _strip(env):
     out = json.loads(json.dumps(env, default=str))
     out.pop("pstats_v", None)
-    out.pop("pstats_of", None)
     for g in out["games"]:
         g.pop("pstats", None)
     return out
@@ -544,12 +765,14 @@ def _same_games_bound_and_greedy(plain, asked):
     assert _strip(asked) == json.loads(json.dumps(plain, default=str)), "T10: asking changed a game object"
     size = sr._wire_bytes(asked)
     assert size <= main._REPORT_MAX_BYTES, size
-    states = [g["pstats"]["state"] for g in asked["games"]]
+    per_game = [{p["state"] for p in g["pstats"]} for g in asked["games"]]
+    assert all(len(s) == 1 for s in per_game), "FORM B: a game's parts fit or are left out together"
+    states = [s.pop() for s in per_game]
     assert set(states) <= {"ok", "omit"}
     assert states == sorted(states, key=lambda s: s == "ok"), "omit only on the oldest games"
     if "omit" in states:
-        ok_part = next(g["pstats"] for g in asked["games"] if g["pstats"]["state"] == "ok")
-        grow = sr._wire_bytes(ok_part) - sr._wire_bytes(session_stats.PSTATS_OMIT)
+        ok_parts = next(g["pstats"] for g in asked["games"] if g["pstats"][0]["state"] == "ok")
+        grow = sr._wire_bytes(ok_parts) - sr._wire_bytes(session_stats.pstats_omit_form(ok_parts))
         assert size + grow > main._REPORT_MAX_BYTES, "a part that fitted was left out"
     return states
 
@@ -568,7 +791,8 @@ def test_a5_the_largest_case_keeps_the_same_games_within_the_bound(ok_sessions, 
     assert states[-1] == "ok", "the newest game has its part"
     if prefix is None:
         assert len(states) == 24
-    ok = [g["pstats"] for g in asked["games"] if g["pstats"]["state"] == "ok"]
+    ok = [p for g in asked["games"] for p in g["pstats"] if p["state"] == "ok"]
+    assert ok and len(ok) % 2 == 0, "FORM B: two parts per game with its parts"
     assert all(len(p["off"]) == 64 and len(p["rx"]["on"]) == 48 and len(p["rl"]) == 160 for p in ok)
 
 
@@ -583,7 +807,7 @@ def _tight(monkeypatch, world, room):
 def test_a5_under_a_tight_bound_the_parts_that_do_not_fit_say_omit(ok_sessions, monkeypatch):
     monkeypatch.setattr(main, "_pstats_reader", Reader(answer=_max_answer()))
     world = _ranked_worst()
-    plain = _tight(monkeypatch, world, 5000)
+    plain = _tight(monkeypatch, world, 10000)
     asked = sr._call(world, sr.CALLER, session=sr.BIG_SESSION, stats="1")
     states = _same_games_bound_and_greedy(plain, asked)
     assert states.count("ok") == 1 and states[-1] == "ok" and states.count("omit") == 23, states
@@ -595,12 +819,13 @@ def test_a5_mutant_the_part_attached_before_the_fit_costs_games(ok_sessions, mon
     Control: the same check on the real route under the same bound, green."""
     monkeypatch.setattr(main, "_pstats_reader", Reader(answer=_max_answer()))
     world = _ranked_worst()
-    plain = _tight(monkeypatch, world, 5000)
+    plain = _tight(monkeypatch, world, 10000)
     _same_games_bound_and_greedy(plain, sr._call(world, sr.CALLER, session=sr.BIG_SESSION, stats="1"))
 
     async def before(db, stats, viewer, reader_, cpid, mode, games, env):
-        parts = {str(g["id"]): session_stats.pstats_game_part(
-            recorded_mode=True, records=[{"seat": cpid, "purged": False}], subject=cpid,
+        ids = [p["id"] for p in env["players"]]
+        parts = {str(g["id"]): session_stats.pstats_game_parts(
+            order=ids, recorded_mode=True, records=[], pid_of={i: i for i in ids}, seats=set(ids),
             build=lambda r, s: _max_answer()) for g in games}
         for g in env["games"]:
             g["pstats"] = parts[g["match_id"]]
@@ -616,19 +841,22 @@ def test_a5_attach_is_exact_and_gives_up_cleanly():
     """The running size in attach() equals the measured one; when not even
     the omit form fits the envelope goes back without the part."""
     env = {"v": 1, "games": [{"match_id": "a"}, {"match_id": "b"}], "games_omitted": 0}
-    parts = {"a": {"state": "ok", "off": [1, 2, 3]}, "b": {"state": "mode"}}
-    out = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, "7", max_bytes=10 ** 6,
+    parts = {"a": [{"of": "x", "state": "ok", "off": [1, 2, 3]}, {"of": "y", "state": "ok", "off": [4]}],
+             "b": [{"of": "x", "state": "mode"}, {"of": "y", "state": "mode"}]}
+    out = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, max_bytes=10 ** 6,
                                wire_bytes=sr._wire_bytes)
+    assert out["pstats_v"] == 2 and "pstats_of" not in out
     assert out["games"][0]["pstats"] == parts["a"] and out["games"][1]["pstats"] == parts["b"]
     full = sr._wire_bytes(out)
-    tight = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, "7", max_bytes=full - 1,
+    tight = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, max_bytes=full - 1,
                                  wire_bytes=sr._wire_bytes)
-    assert tight["games"][1]["pstats"] == {"state": "mode"} and tight["games"][0]["pstats"] == {"state": "omit"}
+    assert tight["games"][1]["pstats"] == parts["b"]
+    assert tight["games"][0]["pstats"] == [{"of": "x", "state": "omit"}, {"of": "y", "state": "omit"}]
     assert sr._wire_bytes(tight) <= full - 1
-    exact = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, "7", max_bytes=full,
+    exact = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, max_bytes=full,
                                  wire_bytes=sr._wire_bytes)
     assert exact == out
-    none = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, "7", max_bytes=10,
+    none = session_stats.attach_pstats(json.loads(json.dumps(env)), parts, max_bytes=10,
                                 wire_bytes=sr._wire_bytes)
     assert none == env
 

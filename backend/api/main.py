@@ -87174,9 +87174,15 @@ async def read_gate_probe(request: Request):
 
 
 # -- The Session report's "Your play" part (SESSION-STATS-1) ----------------
-# GET /api/v1/report?stats=1: the CALLER's own measured numbers of each game,
-# one flat `pstats` key per game (backend/api/session_stats.py holds the
-# shape, the state words and the attach walk). Appended at the end so the
+# GET /api/v1/report?stats=1 (FORM B, RULING-7): each game carries a LIST
+# `pstats`, one part per participant, the asker's own first, each named by
+# its player's `id` in the body's `players` list and by nothing more
+# (backend/api/session_stats.py holds the shape, the state words and the
+# attach walk). Each player's numbers come from THAT player's own record,
+# through the builder called once per participant with source="self". A
+# player the body shows as a deleted account (_report_roster copies the
+# placeholder id the account deletion writes) gets a part with no number,
+# and the builder is never called for them. Appended at the end so the
 # rest of this module keeps its line numbers; the route changes two lines
 # in place (the `stats` parameter and its return, which comes here).
 #   - Without `stats=1` (the word absent or any other value of it, so a later
@@ -87190,9 +87196,11 @@ async def read_gate_probe(request: Request):
 #     within _REPORT_MAX_BYTES, and a game whose part did not fit says "omit".
 #   - The one reader is combat_player_events (REPORT-LEAD-1): its loader
 #     selects the records of the kept ranked 1v1 games by the exact attach
-#     key, and its builder answers for the caller's players.id with
+#     key, and its builder answers for each participant's players.id with
 #     only_met=True (a press that met no shot is in no key and no count) and
-#     source="self" (the caller's own record only). It is asked only for a
+#     source="self" (that player's own record only). The players.id of each
+#     body id comes from _report_roster over the recorded games' rows (the
+#     roster statement the route already runs). It is asked only for a
 #     ranked 1v1 game, through _pstats_reader, the tests' seam. Its statement
 #     is named to the /health probe as _REPORT_COMBAT_RECORDS_SQL (bound on the
 #     _REPORT_CARD_STATEMENTS line, before the probe derives its set; the
@@ -87206,27 +87214,34 @@ def _pstats_reader():
 
 
 async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, envelope):
-    """The route's return: the envelope fitted as before, and the caller's
-    `pstats` part attached after the fit when `stats=1` was asked (the block
-    comment above)."""
+    """The route's return: the envelope fitted as before, and one `pstats`
+    part per participant attached after the fit when `stats=1` was asked
+    (the block comment above)."""
     envelope = _report_fit(envelope)
     if stats != "1" or viewer is not None:
         return envelope
+    body_ids = [str(p["id"]) for p in envelope.get("players") or ()]
+    order = [str(reader)] + [i for i in body_ids if i != str(reader)]
     by_id = {str(g["id"]): g for g in games}
     kept = [str(g["match_id"]) for g in envelope["games"]]
+    seats = {mid: {str(s["pid"]) for s in (by_id.get(mid) or {}).get("slots") or ()
+                   if s.get("pid") is not None} for mid in kept}
     recorded = [mid for mid in kept
                 if mode == "1v1" and (by_id.get(mid) or {}).get("is_ranked")]
-    records, build = {}, None
+    records, build, pid_of = {}, None, {}
     if recorded:
+        roster = await _report_roster(db, sorted(set().union(*(seats[mid] for mid in recorded))))
+        pid_of = {str(r["id"]): str(r["pid"]) for r in roster if str(r["id"]) in body_ids}
+        pid_of[str(reader)] = str(cpid)     # the asker: the players.id the route resolved
         load, builder = _pstats_reader()
         records = {str(k): v for k, v in ((await load(db, recorded)) or {}).items()}
 
         def build(recs, subject):
             return builder(recs, subject, only_met=True, source="self")
     ranked = set(recorded)
-    parts = {mid: _session_stats.pstats_game_part(recorded_mode=mid in ranked,
-                                           records=records.get(mid) or [],
-                                           subject=cpid, build=build)
+    parts = {mid: _session_stats.pstats_game_parts(order=order, recorded_mode=mid in ranked,
+                                            records=records.get(mid) or [], pid_of=pid_of,
+                                            seats=seats[mid], build=build)
              for mid in kept}
-    return _session_stats.attach_pstats(envelope, parts, reader, max_bytes=_REPORT_MAX_BYTES,
+    return _session_stats.attach_pstats(envelope, parts, max_bytes=_REPORT_MAX_BYTES,
                                  wire_bytes=_report_wire_bytes)
