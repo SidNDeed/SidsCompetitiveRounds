@@ -16,6 +16,7 @@ import itertools
 import json
 import os
 import sys
+import time
 import types
 import typing
 
@@ -505,3 +506,104 @@ def test_the_bot_posts_nothing_from_a_read_older_than_its_bound():
         totals = {"pending": len(rows), "at_quota": [], "reminder_due": False}
         tb.run(ns["_qdig_iteration"](rows, totals, True, read_at=clock.t - age))
         assert len(tb.texts(channel)) == posts, (age, tb.texts(channel))
+
+
+# -- After round d43-r2, method E: the freshness bound holds through the send ---------------------------
+
+class _SlowChannel:
+    """A channel whose send waits (real time) longer than the bound leaves."""
+
+    def __init__(self, wait_s):
+        self.wait_s, self.accepted, self.attempts = wait_s, [], 0
+
+    async def send(self, content, **kw):
+        self.attempts += 1
+        await asyncio.sleep(self.wait_s)
+        self.accepted.append((0, content))
+
+
+class _LateChannel:
+    """A channel whose send returns at once but moves the bot's clock past
+    the bound (the send came back after it); its message records a delete."""
+
+    def __init__(self, clock, by_s):
+        self.clock, self.by_s, self.accepted, self.deleted = clock, by_s, [], []
+
+    async def send(self, content, **kw):
+        self.clock.advance(self.by_s)
+        self.accepted.append((self.clock.t, content))
+        ch = self
+
+        class _Msg:
+            async def delete(self):
+                ch.deleted.append(content)
+        return _Msg()
+
+
+def _bot_with(channel_of):
+    import test_qdig_bot as tb
+    import test_quarantine_digest_bot as qb
+    clock = qb.Clock(1000.0)
+    channel = channel_of(clock)
+    ns, channel, clock = tb.new_bot(tb.FakeFeed(tb.live_feed()), channel=channel, clock=clock)
+    return tb, ns, channel, clock
+
+
+def test_a_round_send_that_waits_past_the_bound_is_not_sent_not_marked_and_the_next_poll_posts_it():
+    tb, ns, channel, clock = _bot_with(lambda c: _SlowChannel(3.0))
+    rows = tb.live_feed()
+    totals = {"pending": len(rows), "at_quota": [], "reminder_due": False}
+    t0 = time.monotonic()
+    tb.run(ns["_qdig_iteration"](rows, totals, True, read_at=clock.t - (ns["QDIG_POST_FRESH_S"] - 0.3)))
+    assert time.monotonic() - t0 < 2.5, "the send was waited for past the bound"
+    assert channel.accepted == [] and ns["_qdigest"]["announced"] == set(), ns["_qdigest"]["announced"]
+    assert "[QDIGEST] post not sent: the feed read passed its bound" in ns["_out"], ns["_out"]
+    channel.wait_s = 0.0                        # the next poll's read: the same rows are posted
+    ns["_qdigest"]["round_at"] = None
+    tb.run(ns["_qdig_iteration"](rows, totals, True, read_at=clock.t))
+    assert channel.accepted and ns["_qdigest"]["announced"], channel.accepted
+
+
+def test_a_reminder_send_that_waits_past_the_bound_is_not_sent_and_not_marked():
+    tb, ns, channel, clock = _bot_with(lambda c: _SlowChannel(3.0))
+    rows = [dict(r, posted=True) for r in tb.live_feed()]
+    totals = {"pending": len(rows), "at_quota": [], "reminder_due": True}
+    marks = []
+
+    async def mark(kind, ids):
+        marks.append(kind)
+        return True
+    ns["_qdig_mark"] = mark
+    tb.run(ns["_qdig_iteration"](rows, totals, True, read_at=clock.t - (ns["QDIG_POST_FRESH_S"] - 0.3)))
+    assert channel.attempts == 1 and channel.accepted == [] and marks == [], (channel.attempts, marks)
+    channel.wait_s = 0.0                        # the control: within the bound the reminder is sent and marked
+    tb.run(ns["_qdig_iteration"](rows, totals, True, read_at=clock.t))
+    assert len(channel.accepted) == 1 and marks == ["reminder"], (channel.accepted, marks)
+
+
+def test_a_send_that_returns_after_the_bound_is_deleted_at_once_and_not_marked():
+    tb, ns, channel, clock = _bot_with(lambda c: _LateChannel(c, 5.0))
+    rows = tb.live_feed()
+    totals = {"pending": len(rows), "at_quota": [], "reminder_due": False}
+    tb.run(ns["_qdig_iteration"](rows, totals, True, read_at=clock.t - (ns["QDIG_POST_FRESH_S"] - 1.0)))
+    assert len(channel.accepted) == 1 and channel.deleted == [channel.accepted[0][1]], channel.deleted
+    assert ns["_qdigest"]["announced"] == set()
+    assert "[QDIGEST] late post deleted: it returned after the feed read's bound" in ns["_out"], ns["_out"]
+
+
+def test_every_send_of_the_qdig_functions_goes_through_the_bounded_helper():
+    """The census of method E: in the bot's QDIG-1 functions (named _qdig_*),
+    the only call of a send is the one inside _qdig_send_fresh, and nothing
+    calls the unbounded _qdigest_send."""
+    import ast
+    import test_quarantine_digest_bot as qb
+    sends = []
+    for node in qb.TREE.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("_qdig_"):
+            for c in ast.walk(node):
+                if isinstance(c, ast.Call):
+                    f = c.func
+                    name = f.attr if isinstance(f, ast.Attribute) else (f.id if isinstance(f, ast.Name) else "")
+                    if name in ("send", "edit", "_qdigest_send"):
+                        sends.append((node.name, name))
+    assert sends == [("_qdig_send_fresh", "send")], sends
