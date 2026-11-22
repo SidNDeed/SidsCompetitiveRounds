@@ -75,6 +75,20 @@ namespace CompetitiveRounds
                   none.Games == 0 && none.Hits == null && none.X.Count == 0 && none.Mid == null,
                   none.Games + " hits=" + (none.Hits.HasValue ? none.Hits.Value.ToString() : "null"));
 
+            // R22's mutants for the client's bar (RULING-4 point 2). Two claims, each run
+            // on the real ComposeBar (green), on its own mutant (red, for its own reason)
+            // and on the other claim's mutant (green: each mutant is red for one reason).
+            string gA, gB;
+            bool realA = AxisIsFixed(ComposeBar, out gA), realB = NoneDropped(ComposeBar, out gB);
+            Check(r, "bar R22 (control): the real bar holds the fixed axis and counts every press beyond it",
+                  realA && realB, gA + " | " + gB);
+            bool mA = AxisIsFixed(MutantRangeFromData, out gA), mAb = NoneDropped(MutantRangeFromData, out gB);
+            Check(r, "bar R22 mutant (a): a range read from the report's data reds the fixed-axis claim",
+                  !mA && mAb, (mA ? "STAYED GREEN " : "red as required ") + gA + " | count claim " + (mAb ? "green" : "RED") + " " + gB);
+            bool mB = NoneDropped(MutantDropBeyond, out gB), mBa = AxisIsFixed(MutantDropBeyond, out gA);
+            Check(r, "bar R22 mutant (b): a value beyond the range dropped without its count reds the count claim",
+                  !mB && mBa, (mB ? "STAYED GREEN " : "red as required ") + gB + " | axis claim " + (mBa ? "green" : "RED") + " " + gA);
+
             // Middles and bins.
             Check(r, "middle: lower middle of an even list, an observed value", LowerMiddle(new List<int> { 4, 1, 3, 2 }) == 2
                   && LowerMiddle(new List<int>()) == null, "" + LowerMiddle(new List<int> { 4, 1, 3, 2 }));
@@ -119,5 +133,88 @@ namespace CompetitiveRounds
         }
 
         private static bool Near(float a, float b) => Math.Abs(a - b) < 1e-4f;
+
+        // ---- R22: the two claims and their mutants (harness-only) ----------------
+
+        private static PlayStats PsOff(params int[] off)
+        {
+            var sb = new StringBuilder(@"{""state"":""ok"",""hits"":" + off.Length + @",""drawn"":" + off.Length
+                                       + @",""on"":0,""off"":[");
+            for (int i = 0; i < off.Length; i++) sb.Append(i == 0 ? "" : ",").Append(off[i].ToString(CultureInfo.InvariantCulture));
+            sb.Append(@"],""act"":[");
+            for (int i = 0; i < off.Length; i++) sb.Append(i == 0 ? "0" : ",0");
+            sb.Append("]}");
+            return ParsePlayStats(sb.ToString());
+        }
+
+        /// <summary>Claim (a): a press's place depends on its ms alone. The same
+        /// -150 ms press sits at (-150 + 800) / 1200 over a narrow set and over a
+        /// wide one, and 0 sits at 800 / 1200.</summary>
+        private static bool AxisIsFixed(Func<IList<PlayStats>, TimingBar> compose, out string got)
+        {
+            var narrow = compose(new List<PlayStats> { PsOff(-150, 30) });
+            var wide = compose(new List<PlayStats> { PsOff(-150, -790, 390) });
+            float want = (-150f + 800f) / 1200f;
+            got = "narrow=" + (narrow.X.Count > 0 ? narrow.X[0].ToString("F4", CultureInfo.InvariantCulture) : "none")
+                  + " wide=" + (wide.X.Count > 0 ? wide.X[0].ToString("F4", CultureInfo.InvariantCulture) : "none")
+                  + " want=" + want.ToString("F4", CultureInfo.InvariantCulture);
+            return narrow.X.Count == 2 && wide.X.Count == 3 && Near(narrow.X[0], want) && Near(wide.X[0], want)
+                   && Near(narrow.Zero, 800f / 1200f);
+        }
+
+        /// <summary>Claim (b): no press is dropped: every one is a line or is
+        /// counted beyond an end (on the real bar: -1200 left, -150 and 30 lines,
+        /// 700 and 2000 right). Where the ends are is claim (a)'s business.</summary>
+        private static bool NoneDropped(Func<IList<PlayStats>, TimingBar> compose, out string got)
+        {
+            var b = compose(new List<PlayStats> { PsOff(-1200, -150, 30, 700, 2000) });
+            got = "lines=" + b.X.Count + " left=" + b.Left + " right=" + b.Right + " of 5";
+            return b.X.Count + b.Left + b.Right == 5 && b.X.Count == b.Act.Count;
+        }
+
+        /// <summary>Mutant (a): ComposeBar with its axis ends read from the drawn
+        /// values (the lowest and highest offset) instead of BAR_LO_MS/BAR_HI_MS.</summary>
+        private static TimingBar MutantRangeFromData(IList<PlayStats> games)
+        {
+            var b = new TimingBar();
+            int lo = int.MaxValue, hi = int.MinValue;
+            foreach (var p in games)
+                if (p != null && p.HasBar)
+                    foreach (int v in p.Off) { if (v < lo) lo = v; if (v > hi) hi = v; }
+            foreach (var p in games)
+            {
+                if (p == null || !p.HasBar) continue;
+                b.Games++;
+                for (int i = 0; i < p.Off.Count; i++)
+                {
+                    int v = p.Off[i];
+                    if (v < lo) { b.Left++; continue; }
+                    if (v > hi) { b.Right++; continue; }
+                    b.X.Add(hi == lo ? 0f : (v - lo) / (float)(hi - lo));
+                    b.Act.Add(i < p.Act.Count && p.Act[i]);
+                }
+            }
+            return b;
+        }
+
+        /// <summary>Mutant (b): ComposeBar that skips a press beyond either end
+        /// without counting it.</summary>
+        private static TimingBar MutantDropBeyond(IList<PlayStats> games)
+        {
+            var b = new TimingBar();
+            foreach (var p in games)
+            {
+                if (p == null || !p.HasBar) continue;
+                b.Games++;
+                for (int i = 0; i < p.Off.Count; i++)
+                {
+                    int v = p.Off[i];
+                    if (v < BAR_LO_MS || v > BAR_HI_MS) continue;
+                    b.X.Add((v - BAR_LO_MS) / (float)(BAR_HI_MS - BAR_LO_MS));
+                    b.Act.Add(i < p.Act.Count && p.Act[i]);
+                }
+            }
+            return b;
+        }
     }
 }
