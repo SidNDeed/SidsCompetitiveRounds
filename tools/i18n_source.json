@@ -550,7 +550,7 @@
   "Aged metallic bronze with a warm gleam.",
   "Aged wine — deep red with a brown undertone.",
   "Aim back on the other player",
-  "Aim spread of your volleys",
+  "Aim spread of the volleys",
   "Albums have unlimited stock",
   "Alert category",
   "Alert is live.",
@@ -713,7 +713,7 @@
   "Block rate - {0}",
   "Block sender",
   "Block timing per game",
-  "Block timing: your presses that met a shot",
+  "Block timing: presses that met a shot",
   "Block {0}%",
   "Block {0}? Their mail will no longer reach you. You can unblock them in Settings.",
   "Blocked senders ({0})",
@@ -2611,7 +2611,7 @@
   "Shortest game",
   "Shots",
   "Shots per magazine",
-  "Shots that reached you",
+  "Shots that reached the player",
   "Show Discord on leaderboard: <color=#888>link Discord first</color>",
   "Show Discord on leaderboard: <color=#88FF88>ON</color>",
   "Show Discord on leaderboard: <color=#FF9966>OFF</color>",
@@ -2987,7 +2987,7 @@
   "Tier {0}",
   "Time in lead",
   "Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot",
-  "Time to your first volley",
+  "Time to the first volley",
   "Time's up - {0} picked automatically.",
   "Timeline",
   "Times Offered",
@@ -3519,7 +3519,7 @@
   "mod",
   "mod-issued",
   "mod-issued: queue / 2v2 / tournament / ranked FFA = ranked",
-  "ms against the shot reaching you",
+  "ms against the shot reaching the player",
   "music album",
   "must be exactly 512x512 (got {0}x{1})",
   "mutual forfeit",
@@ -3807,7 +3807,7 @@
   "{0} series",
   "{0} series played",
   "{0} shards",
-  "{0} shots reached you",
+  "{0} shots reached the player",
   "{0} submissions already awaiting review — wait for those first",
   "{0} tiers - click to see them all",
   "{0} total",
@@ -6577,7 +6577,7 @@
    "location": "BuildSide",
    "kind": "Tr"
   },
-  "Aim spread of your volleys": {
+  "Aim spread of the volleys": {
    "surface": "SessionReportModel",
    "location": "BuildSide",
    "kind": "Tr"
@@ -7392,7 +7392,7 @@
    "location": "BuildMine",
    "kind": "Tr"
   },
-  "Block timing: your presses that met a shot": {
+  "Block timing: presses that met a shot": {
    "surface": "SessionReportModel",
    "location": "BuildMine",
    "kind": "Tr"
@@ -16882,7 +16882,7 @@
    "location": "BuildSide",
    "kind": "Tr"
   },
-  "Shots that reached you": {
+  "Shots that reached the player": {
    "surface": "SessionReportModel",
    "location": "BuildMine",
    "kind": "Tr"
@@ -18762,7 +18762,7 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
-  "Time to your first volley": {
+  "Time to the first volley": {
    "surface": "SessionReportModel",
    "location": "BuildSide",
    "kind": "Tr"
@@ -21422,7 +21422,7 @@
    "location": "BuildWhenCounts",
    "kind": "Tr"
   },
-  "ms against the shot reaching you": {
+  "ms against the shot reaching the player": {
    "surface": "SessionReportModel",
    "location": "BuildMine",
    "kind": "Tr"
@@ -22862,7 +22862,7 @@
    "location": "Refresh",
    "kind": "TrF"
   },
-  "{0} shots reached you": {
+  "{0} shots reached the player": {
    "surface": "SessionReportModel",
    "location": "BuildLane",
    "kind": "TrF"
