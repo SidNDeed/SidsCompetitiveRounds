@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
+import combat_evidence_fixtures as cfx
+import combat_measures as cm
 import main
 import session_stats
 import test_session_report as sr
@@ -113,6 +115,34 @@ def _has_part(env):
     return "pstats" in blob
 
 
+# -- the bar's checks, each shared by its test (green) and its mutant (red) --------
+# A7: a mutant test runs the SAME check its bar item's test runs and expects it
+# to go red with that check's own message; the bar item's test is its control.
+
+def _check_no_part(env, what):
+    """A1: a body asked without the word carries no part."""
+    assert not _has_part(env), f"A1: a body asked without the word holds the part ({what})"
+
+
+def _check_viewer_gets_todays_body(plain, asked):
+    """T11: the named-viewer form gets today's body, with no part."""
+    assert not _has_part(asked), "T11: the part was built for a named viewer"
+    assert asked == plain, "T11: the named viewer's body differs from today's"
+
+
+def _check_own_numbers(env, asker, mine, theirs):
+    """A2 (planted builder): the body is the asker's, holds the asker's
+    seeded numbers and none of the other player's."""
+    assert env["pstats_of"] == asker, "A2: the part names another owner"
+    for g in env["games"]:
+        p = g["pstats"]
+        blob = json.dumps(p)
+        for their in (theirs + 100, theirs + 90, -(theirs * 10), theirs + 300, theirs + 1600):
+            assert str(their) not in blob, f"A2: the other player's number {their} is in the body"
+        assert p["state"] == "ok" and p["hits"] == mine + 100, "A2: the part does not hold the asker's count"
+        assert p["off"][0] == -(mine * 10) and p["aim"]["h"][0] == mine, "A2: the part does not hold the asker's numbers"
+
+
 SELECTORS = (
     (sr.CALLER, {"series": sr.SERIES}), (sr.CALLER, {"match": sr.M1}),
     (sr.CALLER, {"session": sr.SESSION}), (sr.CALLER, {"sitting": sr.M1}),
@@ -131,7 +161,7 @@ def test_a1_without_stats_every_answer_form_is_todays_body(ok_sessions, reader, 
     ours = {}
     for who, sel in SELECTORS:
         env = sr._call(sr.FakeDb(), who, **sel)
-        assert not _has_part(env), sel
+        _check_no_part(env, sel)
         ours[(who, json.dumps(sel))] = sr._wire_bytes(env), json.dumps(env, default=str, sort_keys=False)
     ours_viewer = json.dumps(sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER), default=str)
     assert reader.loads == [] and reader.builds == []
@@ -186,13 +216,17 @@ def test_a1_any_other_value_of_the_word_is_the_plain_report(ok_sessions, reader)
 
 def test_a1_mutant_the_part_without_the_word_reds(ok_sessions, reader, monkeypatch):
     """A7 mutant 3: a route that attaches the part whatever the word is
-    caught by A1's check (the part key in a body asked without it)."""
+    caught by A1's check (the part key in a body asked without it). Control:
+    the same check on the real route, green."""
+    _check_no_part(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES), "control")
     real = main._report_pstats_fit
 
     async def always(db, stats, viewer, reader_, cpid, mode, games, env):
         return await real(db, "1", viewer, reader_, cpid, mode, games, env)
     monkeypatch.setattr(main, "_report_pstats_fit", always)
-    assert _has_part(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES))
+    env = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES)
+    with pytest.raises(AssertionError, match="A1: a body asked without the word holds the part"):
+        _check_no_part(env, "mutant")
 
 
 # -- A2 / T11: the part is the caller's ---------------------------------------------
@@ -204,17 +238,11 @@ def test_a2_each_player_gets_only_their_own_numbers(ok_sessions, reader):
     a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
     builds_a = list(reader.builds)
     b = sr._call(sr.FakeDb(), sr.OPP, series=sr.SERIES, stats="1")
-    assert a["pstats_v"] == 1 and a["pstats_of"] == sr.CALLER and b["pstats_of"] == sr.OPP
+    assert a["pstats_v"] == 1
     assert {s for _, s, _, _ in builds_a} == {sr.PID_A}
     assert {s for _, s, _, _ in reader.builds[len(builds_a):]} == {sr.PID_B}
-    for env, mine, theirs in ((a, 11, 37), (b, 37, 11)):
-        for g in env["games"]:
-            p = g["pstats"]
-            assert p["state"] == "ok" and p["hits"] == mine + 100
-            assert p["off"][0] == -(mine * 10) and p["aim"]["h"][0] == mine
-            blob = json.dumps(p)
-            for their in (theirs + 100, theirs + 90, -(theirs * 10), theirs + 300, theirs + 1600):
-                assert str(their) not in blob, (mine, their)
+    _check_own_numbers(a, sr.CALLER, 11, 37)
+    _check_own_numbers(b, sr.OPP, 37, 11)
     assert sorted(reader.loads[0]) == sorted(RANKED)
 
 
@@ -223,32 +251,40 @@ def test_a2_a_named_viewer_gets_todays_body_even_when_asking(ok_sessions, reader
     with stats=1, and the reader is never asked."""
     plain = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER)
     asked = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER, stats="1")
-    assert asked == plain and not _has_part(asked)
+    _check_viewer_gets_todays_body(plain, asked)
     assert reader.loads == [] and reader.builds == []
 
 
 def test_a2_mutant_the_part_for_a_named_viewer_reds(ok_sessions, reader, monkeypatch):
     """A7 mutant 5: a tail that ignores the named viewer builds the part for
-    the viewer's numbers on the broadcast account's request; T11's check sees it."""
+    the viewer's numbers on the broadcast account's request; T11's check
+    reds on it. Control: the same check on the real route, green."""
+    plain = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER)
+    _check_viewer_gets_todays_body(
+        plain, sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER, stats="1"))
     real = main._report_pstats_fit
 
     async def for_viewer(db, stats, viewer, reader_, cpid, mode, games, env):
         return await real(db, stats, None, reader_, cpid, mode, games, env)
     monkeypatch.setattr(main, "_report_pstats_fit", for_viewer)
     asked = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER, stats="1")
-    assert _has_part(asked)
+    with pytest.raises(AssertionError, match="T11: the part was built for a named viewer"):
+        _check_viewer_gets_todays_body(plain, asked)
 
 
 def test_a2_mutant_the_part_for_the_other_seat_reds(ok_sessions, reader, monkeypatch):
-    """A7 mutant 2: the part built for the opponent's players.id shows the
-    opponent's seed in the caller's body, which A2's check rejects."""
+    """A7 mutant 2: the part built for the opponent's players.id puts the
+    opponent's seeded numbers in the caller's body, and A2's check reds on
+    them. Control: the same check on the real route, green."""
+    _check_own_numbers(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1"), sr.CALLER, 11, 37)
     real = main._report_pstats_fit
 
     async def other_seat(db, stats, viewer, reader_, cpid, mode, games, env):
         return await real(db, stats, viewer, reader_, sr.PID_B, mode, games, env)
     monkeypatch.setattr(main, "_report_pstats_fit", other_seat)
     a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
-    assert a["games"][0]["pstats"]["hits"] == 37 + 100
+    with pytest.raises(AssertionError, match="A2: the other player's number 137 is in the body"):
+        _check_own_numbers(a, sr.CALLER, 11, 37)
 
 
 # -- A3: the five T2 cases, through the reshaping -------------------------------------
@@ -300,17 +336,44 @@ def test_a3_reaction_cycles_and_reloads_are_reshaped_flat():
 
 # -- A4: the state words ----------------------------------------------------------------
 
-def test_a4_each_state_is_decided_in_order():
-    """T5: mode, then the reader's record word (absent: none, purged: gone,
-    present: ok); a cut record keeps its bar; an unknown word is none."""
+def _check_state_order(part_fn):
+    """T5's order check over a pstats_game_part (the real one, or a mutant)."""
     def call(**kw):
         base = dict(recorded_mode=True, records=[{"seat": "me", "purged": False}], subject="me",
                     build=lambda r, s: _answer(1))
         base.update(kw)
-        return session_stats.pstats_game_part(**base)
-    assert call(recorded_mode=False) == {"state": "mode"}
+        return part_fn(**base)
+    assert call(recorded_mode=False) == {"state": "mode"}, "T5: a game of another mode is not mode"
     assert call(recorded_mode=False, build=lambda r, s: _empty("purged")) == {"state": "mode"}, \
-        "mode is decided before gone (A7 mutant 6)"
+        "T5: mode is decided before gone"
+    return call
+
+
+def _mutant_gone_before_mode():
+    """A7 mutant 6: session_stats with its mode test moved after the purged
+    test (gone decided before mode), built from the module's own source."""
+    import inspect
+    src = inspect.getsource(session_stats)
+    mode = '    if not recorded_mode:\n        return {"state": "mode"}\n'
+    anchor = '    if word != "present":\n'
+    assert src.count(mode) == 1 and src.count(anchor) == 1
+    ns = {}
+    exec(compile(src.replace(mode, "").replace(anchor, mode + anchor), "session_stats_mutant6", "exec"), ns)
+    return ns["pstats_game_part"]
+
+
+def test_a4_mutant_gone_before_mode_reds():
+    """A7 mutant 6: deciding gone before mode reds T5's order check, for that
+    reason; control: the same check on the real module, green."""
+    _check_state_order(session_stats.pstats_game_part)
+    with pytest.raises(AssertionError, match="T5: mode is decided before gone"):
+        _check_state_order(_mutant_gone_before_mode())
+
+
+def test_a4_each_state_is_decided_in_order():
+    """T5: mode, then the reader's record word (absent: none, purged: gone,
+    present: ok); a cut record keeps its bar; an unknown word is none."""
+    call = _check_state_order(session_stats.pstats_game_part)
     assert call(build=lambda r, s: _empty("absent")) == {"state": "none"}
     assert call(build=lambda r, s: dict(_answer(1), record="later-word")) == {"state": "none"}
     assert call(build=lambda r, s: _empty("purged")) == {"state": "gone"}, "no count the reader did not give"
@@ -377,8 +440,9 @@ def _same_games_bound_and_greedy(plain, asked):
     without `stats`; the bound held as the route measures it; "omit" only on
     games older than every game with its part, and only when the next part
     would not have fitted."""
-    assert _strip(asked) == json.loads(json.dumps(plain, default=str))
-    assert [g["match_id"] for g in asked["games"]] == [g["match_id"] for g in plain["games"]]
+    assert [g["match_id"] for g in asked["games"]] == [g["match_id"] for g in plain["games"]], \
+        "T10: asking changed the games kept"
+    assert _strip(asked) == json.loads(json.dumps(plain, default=str)), "T10: asking changed a game object"
     size = sr._wire_bytes(asked)
     assert size <= main._REPORT_MAX_BYTES, size
     states = [g["pstats"]["state"] for g in asked["games"]]
@@ -428,10 +492,12 @@ def test_a5_under_a_tight_bound_the_parts_that_do_not_fit_say_omit(ok_sessions, 
 
 def test_a5_mutant_the_part_attached_before_the_fit_costs_games(ok_sessions, monkeypatch):
     """A7 mutant 4 (T10): attach first, fit after, and the fit drops games the
-    body without the part keeps; A5's equality reds."""
+    body without the part keeps; A5's own check reds on the games kept.
+    Control: the same check on the real route under the same bound, green."""
     monkeypatch.setattr(main, "_pstats_reader", Reader(answer=_max_answer()))
     world = _ranked_worst()
     plain = _tight(monkeypatch, world, 5000)
+    _same_games_bound_and_greedy(plain, sr._call(world, sr.CALLER, session=sr.BIG_SESSION, stats="1"))
 
     async def before(db, stats, viewer, reader_, cpid, mode, games, env):
         parts = {str(g["id"]): session_stats.pstats_game_part(
@@ -443,6 +509,8 @@ def test_a5_mutant_the_part_attached_before_the_fit_costs_games(ok_sessions, mon
     monkeypatch.setattr(main, "_report_pstats_fit", before)
     asked = sr._call(world, sr.CALLER, session=sr.BIG_SESSION, stats="1")
     assert len(asked["games"]) < len(plain["games"])
+    with pytest.raises(AssertionError, match="T10: asking changed the games kept"):
+        _same_games_bound_and_greedy(plain, asked)
 
 
 def test_a5_attach_is_exact_and_gives_up_cleanly():
@@ -508,21 +576,38 @@ def test_a5_census_the_part_reads_no_rules_module_and_no_verdict_adapter():
     joined the combat_evidence import line, RULING-3); neither names a rule,
     a verdict, a family or the admin report in its code."""
     mod = ast.parse((API / "session_stats.py").read_text(encoding="utf-8"))
-    assert _imports(mod) == set(), "no import line: it moves no other route's fingerprint"
     tail = ast.parse(_tail())
-    assert _imports(tail) == {"session_stats"}
+    _check_census(mod, tail)
     assert main._cpe.__name__ == "combat_player_events"
     assert main._pstats_reader() == (main._cpe.combat_records_for_matches, main._cpe.player_block_aim)
+
+
+def _check_census(mod, tail):
+    """T8's census over the module's tree and the route tail's tree."""
+    assert _imports(mod) == set(), "T8: session_stats has an import line"
+    assert _imports(tail) == {"session_stats"}, "T8: the route's tail imports more than session_stats"
     for tree in (mod, tail):
         text = _code_words(tree)
         for word in _PRIVATE:
-            assert word not in text, word
+            assert word not in text, "T8: a private word in the code: " + word
 
 
-def test_a5_census_control_the_check_sees_a_forbidden_import():
-    tree = ast.parse("import review_rules\nfrom admin_evidence_verdict import x\n")
-    assert _imports(tree) == {"review_rules", "admin_evidence_verdict"}
-    assert "verdict" in _code_words(ast.parse("x = 'verdict'"))
+@pytest.mark.parametrize("which, src, reason", [
+    ("mod", "import review_rules\n", "T8: session_stats has an import line"),
+    ("tail", "import session_stats\nfrom admin_evidence_verdict import x\n",
+     "T8: the route's tail imports more than session_stats"),
+    ("mod", "x = 'verdict'\n", "T8: a private word in the code: verdict"),
+])
+def test_a5_census_mutants_red_the_census_check(which, src, reason):
+    """A7: three planted mutants of the census's input (a rules import in the
+    module, a verdict adapter import in the tail, a private word in the
+    code), each red in the census's own check for its own reason; control:
+    the planted clean pair, green (the real pair is the census test above)."""
+    clean_mod, clean_tail = ast.parse("x = 1\n"), ast.parse("import session_stats\n")
+    _check_census(clean_mod, clean_tail)
+    mod, tail = (ast.parse(src), clean_tail) if which == "mod" else (clean_mod, ast.parse(src))
+    with pytest.raises(AssertionError, match=re.escape(reason)):
+        _check_census(mod, tail)
 
 
 def test_the_tail_is_appended_and_the_route_changes_two_lines():
