@@ -1864,7 +1864,22 @@ def test_the_helper_closure_stays_affordable():
     # route reads in both arms; no other code binding of that closure is new.
     # The bound moves to 600, the measured value, for that reason and no
     # other.
-    assert code_worst <= 600, f"worst code closure {code_worst} of {total}"
+    # SESSION-STATS-1 (claude/session-stats-1122, 2026-11-22), its last
+    # re-pin at the lane's final tip: 660 measured at GET /api/v1/health, of
+    # 5888 indexed bindings (600 at the base 5921072, of 5843, the same walk
+    # over that tree's backend): +60 by name, all reached through the health
+    # probe's statement, which reaches main.get_set_report and so the "Your
+    # play" part's tail: combat_player_events 23 (the one reader's whole
+    # module), session_stats 15 (the part's whole module), main 3
+    # (_REPORT_COMBAT_RECORDS_SQL, _pstats_reader, _report_pstats_fit),
+    # combat_measures 16 (rebuild_cycle, stat_at, wrap, contacts, A1_SETS,
+    # END, FL, GUN, HDR, KEYS, REGEN, SEATS, SHOT, WHY, _ambiguous, _marker),
+    # and 3 by the name rule alone (admin_evidence.SOURCES,
+    # review_measures.SEATS, seat_evidence.SEATS: names the reader shares;
+    # nothing imports those modules). No binding of the base's closure
+    # leaves. The bound moves to 660, the measured value, for that reason
+    # and no other.
+    assert code_worst <= 660, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2374,7 +2389,17 @@ def test_the_helper_closure_stays_affordable():
     # leaves. The bound moves to 897, the measurement times 1.05 rounded up,
     # for that reason and no other. The median (236 against 245) and p90
     # (398 against 425) bounds stay.
-    assert all_worst <= 897, f"worst closure {all_worst} of {total}"
+    # SESSION-STATS-1 (claude/session-stats-1122, 2026-11-22), its last
+    # re-pin at the lane's final tip: 930 measured at GET /api/v1/health, of
+    # 5888 indexed bindings (864 at the base 5921072, of 5843, the same walk
+    # over that tree's backend): +66 by name, the 60 code bindings of the
+    # code tier above and 6 import lines: main's _cpe and _session_stats,
+    # combat_player_events' cm, and the cm import line the reader's name
+    # leads to in card_evidence, combat_evidence and review_rules. No
+    # binding of the base's closure leaves. The bound moves to 930, the
+    # measured value, for that reason and no other. The median (242 against
+    # 245) and p90 (423 against 425) bounds stay.
+    assert all_worst <= 930, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

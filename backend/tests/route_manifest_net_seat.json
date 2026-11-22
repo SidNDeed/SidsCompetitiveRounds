@@ -1876,7 +1876,7 @@
           ],
           "main",
           "health_check",
-          "269c4ad0bd76001f7ded6816446947f42a3a304b"
+          "12f0fe0f8ad5185c0c504614dd6dd3bd74f88d0f"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3197,7 +3197,7 @@
           ],
           "main",
           "get_set_report",
-          "a41f446183cb5d4ed75e5b05680281ba25b00f36"
+          "f87422bde81ad7e1dbc8a12cf73dc9dfd32cca57"
         ],
         [
           "/api/v1/admin/pc/portrait/clear",
