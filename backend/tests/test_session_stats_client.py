@@ -38,6 +38,15 @@ def test_the_f5_view_and_the_broadcast_playback_ask_for_the_part():
     assert ('ApiClient.FetchSessionReport("sitting", anchor, viewer, true, (ok, body) => OnReportFetched(gen, ok, body));'
             in post)
     assert post.count("ApiClient.FetchSessionReport(") == 1
+    # RULING-16 F-B: the whole list of askers, over every client file.
+    askers = []
+    for path in sorted(PLUGIN.glob("*.cs")):
+        text = strip_comments_only(path.read_text(encoding="utf-8"))
+        for call in re.findall(r"ApiClient\.FetchSessionReport\(([^;]*)\);", text):
+            if re.match(r"[^,]+,[^,]+,[^,]+,\s*true\s*,", call):
+                askers.append(path.name)
+    assert askers == ["PostSessionReport.cs", "SessionReportView.cs"], \
+        "F-B: a caller other than the F5 view and the broadcast playback asks for the part: %r" % askers
 
 
 def test_the_page_sits_after_progress_and_before_the_builds():

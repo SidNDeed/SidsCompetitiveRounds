@@ -14775,10 +14775,10 @@ namespace CompetitiveRounds
         public static void FetchSessionReport(string selector, string key, string viewer, Action<bool, string> callback)
             => FetchSessionReport(selector, key, viewer, false, callback);
 
-        /// <summary>SESSION-STATS-1: `stats` adds the request word `stats=1`, which
-        /// asks the route for the players' play stats (`pstats_v` and each game's
-        /// `pstats` list, one part per player). Only the F5 view asks; without it the route
-        /// answers exactly the body it answered before the part existed.</summary>
+        /// <summary>SESSION-STATS-1: with `stats` true the request carries the word
+        /// `stats=1`; with it false the request carries no such word. The callers
+        /// that pass true are listed by the test
+        /// test_the_f5_view_and_the_broadcast_playback_ask_for_the_part.</summary>
         public static void FetchSessionReport(string selector, string key, string viewer, bool stats, Action<bool, string> callback)
         {
             if (callback == null) return;
