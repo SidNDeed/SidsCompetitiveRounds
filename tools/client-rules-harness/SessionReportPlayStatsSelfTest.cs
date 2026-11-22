@@ -171,6 +171,48 @@ namespace CompetitiveRounds
             var stz = MinePageStarts(2, 0, 11);
             Check(r, "pages (control): a short set is one page; no room on the first moves every row on",
                   string.Join(",", st0) == "0" && string.Join(",", stz) == "0,0", string.Join(",", st0) + " | " + string.Join(",", stz));
+
+            // T12 client part: RULING-11 (ii), RULING-12 (a), RULING-11 (iii), RULING-10/11 (the stream).
+            Check(r, "aim (ii): the record's mrad reads as degrees with one decimal",
+                  AimDegrees(0) == "0.0" && AimDegrees(5) == "0.3" && AimDegrees(10) == "0.6" && AimDegrees(20) == "1.1"
+                  && AimDegrees(2000) == "114.6",
+                  AimDegrees(0) + " " + AimDegrees(5) + " " + AimDegrees(10) + " " + AimDegrees(20) + " " + AimDegrees(2000));
+            var mAct = PressMarkSegments(100f, 56f, true);
+            var mNot = PressMarkSegments(100f, 56f, false);
+            var kAct = PressMarkSegments(0f, 18f, true);
+            var kNot = PressMarkSegments(0f, 18f, false);
+            bool laneShape = mAct.Count == 1 && Near(mAct[0][0], 103f) && Near(mAct[0][1], 50f)
+                             && mNot.Count == 2 && Near(mNot[0][0], 103f) && mNot[0][0] + mNot[0][1] < 128f
+                             && mNot[1][0] > 128f && Near(mNot[1][0] + mNot[1][1], 153f);
+            bool keyShape = kAct.Count == 1 && kNot.Count == 2 && kNot[0][0] + kNot[0][1] < 9f && kNot[1][0] > 9f
+                            && Near(kNot[0][1], kNot[1][1]) && Near(mNot[0][1], mNot[1][1]);
+            Check(r, "mark (a): one shape per state, the lane's and the key's: active one full line, not active the same line broken in its middle",
+                  laneShape && keyShape,
+                  "lane act=" + mAct.Count + " not=" + mNot.Count + " key act=" + kAct.Count + " not=" + kNot.Count);
+            Func<string, float> mono = s => s.Length * 10f;
+            var two = HeadRows("Aim back on the other player", mono, 150f, 2);
+            var cutHead = HeadRows("Abcdefghijklmnopqrst", mono, 80f, 2);
+            var one = HeadRows("Reload time", mono, 150f, 2);
+            bool inside = true;
+            foreach (var row in two) inside &= mono(row) <= 150f;
+            foreach (var row in cutHead) inside &= mono(row) <= 80f;
+            Check(r, "head (iii): a tile's head wraps by words into two rows, none wider than the tile",
+                  two.Count == 2 && two[0] == "Aim back on the" && two[1] == "other player" && inside,
+                  string.Join(" | ", two.ToArray()));
+            Check(r, "head (iii): a word wider than a row is split and a third row ends the second with dots, never past the edge",
+                  cutHead.Count == 2 && cutHead[0] == "Abcdefgh" && cutHead[1].EndsWith("...") && inside,
+                  string.Join(" | ", cutHead.ToArray()));
+            Check(r, "head (iii) (control): a short head is one row, unchanged",
+                  one.Count == 1 && one[0] == "Reload time", string.Join(" | ", one.ToArray()));
+            int withPart = BroadcastMinePages(e), noPart = BroadcastMinePages(plain), firstForm = BroadcastMinePages(formA);
+            Check(r, "stream: the set page is one page when the body carries the part, none without it",
+                  withPart == 1 && noPart == 0 && firstForm == 0, withPart + "/" + noPart + "/" + firstForm);
+            float dMine = BroadcastDwellOf(6, 6, 1, 12f), dBefore = BroadcastDwellOf(5, 6, 1, 12f), dAfter = BroadcastDwellOf(7, 6, 1, 12f);
+            float dNone = BroadcastDwellOf(6, 6, 0, 12f), dDefault = BroadcastDwellOf(6, 6, 1, 0f);
+            Check(r, "stream: the set page stays twice the standard page time, every other page once",
+                  BROADCAST_MINE_PAGE_TIMES == 2f && dMine == 24f && dBefore == 12f && dAfter == 12f && dNone == 12f
+                  && dDefault == 2f * BROADCAST_PAGE_SECONDS,
+                  dMine + "/" + dBefore + "/" + dAfter + "/" + dNone + "/" + dDefault);
         }
 
         private static bool Near(float a, float b) => Math.Abs(a - b) < 1e-4f;

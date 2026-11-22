@@ -541,7 +541,7 @@ namespace CompetitiveRounds
             var lanes = env.PStatsV == PS_WIRE_V ? PlayLanes(env.Games) : new List<string>();
             if (lanes.Count == 0)
             {
-                y.Missing = I18n.Tr("Your play stats are not in this report");
+                y.Missing = I18n.Tr("Play stats are not in this report");
                 return y;
             }
             y.Note = I18n.Tr("Measured values of how each player played. This page decides nothing.");
@@ -556,9 +556,10 @@ namespace CompetitiveRounds
             y.SetLabels[0] = I18n.Tr("Shots that reached the player");
             y.SetLabels[1] = I18n.Tr("Met an active block");
             y.SetLabels[2] = I18n.Tr("Middle press");
-            y.AimLo = "0";
-            y.AimHi = AimEdge(PS_AIM_BINS - 1) + "+";
-            y.AimAxis = I18n.Tr("aim error, mrad");
+            // RULING-11 (ii): the record's mrad, written in degrees with one decimal.
+            y.AimLo = AimDeg(0);
+            y.AimHi = AimDeg(PS_AIM_BINS - 1) + "+";
+            y.AimAxis = I18n.Tr("aim error, degrees");
 
             // One column per player, each from that player's own parts only (T5
             // per player: one player's missing number never blanks the other's).
@@ -611,8 +612,8 @@ namespace CompetitiveRounds
             {
                 s.AimH = aim;
                 string range = bin + 1 < PS_AIM_BINS
-                    ? I18n.TrF("{0}-{1} mrad", AimEdge(bin), AimEdge(bin + 1))
-                    : I18n.TrF("{0}+ mrad", AimEdge(bin));
+                    ? I18n.TrF("{0}-{1}°", AimDeg(bin), AimDeg(bin + 1))
+                    : I18n.TrF("{0}+°", AimDeg(bin));
                 s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of the volleys"), Value = range,
                                        Sub = I18n.TrF("the middle aim error, {0} volleys", aimN) });
             }
@@ -666,10 +667,12 @@ namespace CompetitiveRounds
             return lane;
         }
 
-        private static string AimEdge(int i)
+        /// <summary>Edge `i` of the record's aim bins (mrad, the model's unit) as
+        /// the page writes it: degrees, one decimal (RULING-11 (ii)).</summary>
+        private static string AimDeg(int i)
         {
             var e = CombatEvidenceCore.AIM_EDGES;
-            return i >= 0 && i < e.Length ? e[i].ToString(INV) : "?";
+            return i >= 0 && i < e.Length ? AimDegrees(e[i]) : "?";
         }
 
         /// <summary>"140 ms before", "30 ms after", "on the contact"; "-" for none.</summary>
@@ -727,7 +730,7 @@ namespace CompetitiveRounds
             int? mid = LowerMiddle(xs);
             if (!mid.HasValue) return new Tile { Label = label, Value = "-", Sub = any ? I18n.Tr("not seen in these games") : NotMeasured(parts) };
             return new Tile { Label = label, Value = I18n.TrF("{0} ms", mid.Value),
-                              Sub = I18n.TrF("middle time after you saw them again, {0} times", xs.Count) };
+                              Sub = I18n.TrF("middle time after sight came back, {0} times", xs.Count) };
         }
 
         /// <summary>The four Totals pages (board row 30d). Every number comes

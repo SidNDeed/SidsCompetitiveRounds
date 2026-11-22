@@ -28,21 +28,24 @@ def _cs_body(path, signature):
     return strip_comments_only(path.read_text(encoding="utf-8")[open_brace:end])
 
 
-def test_only_the_f5_view_asks_for_the_part():
-    """T6/T7: the F5 view sends `stats=1`; the broadcast seat's request is the
-    one it made before the part existed (it gets today's body)."""
+def test_the_f5_view_and_the_broadcast_playback_ask_for_the_part():
+    """T6/T7 and T12 (RULING-10): the F5 view sends `stats=1`; the broadcast
+    playback asks with the stats too (the server gives the broadcast seat both
+    parts of the named viewer's body, T12 server part)."""
     opened = _cs_body(VIEW, "public static void Open(string selector, string key)")
     assert "ApiClient.FetchSessionReport(selector, key, null, true, (ok, body) => OnFetched(g, ok, body));" in opened
     post = strip_comments_only(POST.read_text(encoding="utf-8"))
-    assert 'ApiClient.FetchSessionReport("sitting", anchor, viewer, (ok, body) => OnReportFetched(gen, ok, body));' in post
-    assert ", true, (ok" not in post
+    assert ('ApiClient.FetchSessionReport("sitting", anchor, viewer, true, (ok, body) => OnReportFetched(gen, ok, body));'
+            in post)
+    assert post.count("ApiClient.FetchSessionReport(") == 1
 
 
 def test_the_page_sits_after_progress_and_before_the_builds():
     """A6: the six fixed pages keep their indices; the "Your play" pages come
-    next; the builds follow them. The broadcast playback draws none of them."""
-    page = _cs_body(VIEW, "private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine)")
-    assert page.index("DrawMine(body, m, pg - fixedN)") < page.index("pg -= mine")
+    next; the builds follow them. The broadcast playback draws the set page
+    alone, in the same place (T12, RULING-11)."""
+    page = _cs_body(VIEW, "private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine, bool rows)")
+    assert page.index("DrawMine(body, m, pg - fixedN, rows)") < page.index("pg -= mine")
     for call in ("case 0:", "case 1:", "case 2: DrawSetPage(body, m)", "case 3: DrawPlayersPage(body, m)",
                  "case 4: DrawPerGamePage(body, m)", "case 5: DrawProgressPage(body, m)",
                  "default: DrawBuilds(body, m, pg - SessionReportModel.FIXED_PAGES)"):
@@ -51,8 +54,10 @@ def test_the_page_sits_after_progress_and_before_the_builds():
     assert ("private static int PageCount() => SessionReportModel.FIXED_PAGES + Mathf.Max(1, minePages)"
             " + Mathf.Max(1, buildPages);") in whole
     b = _cs_body(VIEW, "internal static int DrawBroadcast(SessionReportModel.Model m, int pg)")
-    assert "DrawPage(body, m, pg, 0);" in b and "PageLine(m, pg, pages, 0)" in b
+    assert "DrawPage(body, m, pg, mine, false);" in b and "PageLine(m, pg, pages, mine)" in b
     assert "minePages" not in b and "MeasureMinePages" not in b
+    f5 = _cs_body(VIEW, "public static void Draw()")
+    assert "DrawPage(body, model, page, Mathf.Max(1, minePages), true);" in f5
     assert "FIXED_PAGES = 6" in strip_comments_only(MODEL.read_text(encoding="utf-8"))
 
 
@@ -68,7 +73,7 @@ def test_a_missing_part_or_game_is_said_never_drawn_as_zero():
     bar draws its absence line; the set bar reads only games with a bar."""
     build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
     assert "var lanes = env.PStatsV == PS_WIRE_V ? PlayLanes(env.Games) : new List<string>();" in build
-    assert "if (lanes.Count == 0)" in build and 'I18n.Tr("Your play stats are not in this report")' in build
+    assert "if (lanes.Count == 0)" in build and 'I18n.Tr("Play stats are not in this report")' in build
     side = _cs_body(MODEL, "private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)")
     assert "ComposeBar(parts)" in side and "if (set.Games == 0) s.SetAbsent = SetAbsence(parts);" in side
     absent = _cs_body(MODEL, "private static string AbsenceLine(PlayStats p)")
@@ -78,7 +83,7 @@ def test_a_missing_part_or_game_is_said_never_drawn_as_zero():
     assert 'I18n.Tr("Some presses were not recorded")' in side
     lane = _cs_body(MODEL, "private static MineLane BuildLane(PlayStats p)")
     assert "if (p == null || !p.HasBar)" in lane and "lane.Absent = AbsenceLine(p);" in lane
-    draw = _cs_body(VIEW, "private static void DrawMine(Rect body, SessionReportModel.Model m, int sub)")
+    draw = _cs_body(VIEW, "private static void DrawMine(Rect body, SessionReportModel.Model m, int sub, bool rows)")
     assert "y.Missing != null" in draw
     row = _cs_body(VIEW, "private static void DrawMineRow(Rect r, SessionReportModel.MineRow row, SessionReportModel.Mine y)")
     assert "if (lane.Bar != null) DrawTimingBar(" in row and "lane.Absent" in row
@@ -124,7 +129,8 @@ def test_formb_each_column_reads_only_its_own_players_parts():
 def test_the_client_part_holds_the_private_line():
     """T8 (client files): nothing of the page names a rule, a verdict, a family
     or the admin report's adapter; the page reads only the part's own keys."""
-    for path in (RULES, VIEW, MODEL):
+    # T12: the broadcast path (PostSessionReport's fetch, model and DrawBroadcast) too.
+    for path in (RULES, VIEW, MODEL, POST):
         text = strip_comments_only(path.read_text(encoding="utf-8")).lower()
         for word in ("verdict", "review_rules", "reviewrules", "rule_id", "family", "admin_evidence"):
             assert word not in text, f"{path.name}: {word}"
@@ -150,3 +156,187 @@ def test_the_block_bar_range_is_fixed_at_minus_800_to_plus_400_ms():
     model = strip_comments_only(MODEL.read_text(encoding="utf-8"))
     assert 'I18n.TrF("< {0} earlier, beyond the bar", n)' in model
     assert 'I18n.TrF("{0} later, beyond the bar >", n)' in model
+
+
+# -- T12 client part (RULING-10, RULING-11, RULING-12, QUESTION-6 (B)) ---------
+
+RULES_CORE = PLUGIN / "SessionReportRules.cs"
+AXIS_NUMBERS = "#8FA3B8"   # the colour the page writes its axis numbers in
+
+
+def _hex(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _view_colour(name):
+    """A colour constant of the view as 8-bit RGB (`new Color(64f / 255f, ...)`)."""
+    whole = strip_comments_only(VIEW.read_text(encoding="utf-8"))
+    m = re.search(r"static readonly Color " + name + r" = new Color\(([^)]*)\);", whole)
+    assert m, name
+    out = []
+    for term in m.group(1).split(",")[:3]:
+        num, _, den = term.replace("f", "").strip().partition("/")
+        out.append(round(float(num) / (float(den) if den else 1.0) * 255))
+    return tuple(out)
+
+
+def _player_colours():
+    """Every colour the report gives a player whose part can draw a mark: the
+    client's palette (SessionReportModel.PALETTE) and the route's
+    (_REPORT_PALETTE, assigned by roster place). They are the same eight. A
+    body names its own player colours only in the FFA lobby form, and that
+    mode records no evidence, so none of its parts draws a mark."""
+    model = strip_comments_only(MODEL.read_text(encoding="utf-8"))
+    m = re.search(r"PALETTE =\s*\{([^}]*)\}", model)
+    assert m
+    client = [_hex(h) for h in re.findall(r'"(#[0-9A-Fa-f]{6})"', m.group(1))]
+    main = (REPO / "backend" / "api" / "main.py").read_text(encoding="utf-8")
+    s = re.search(r"_REPORT_PALETTE = \(([^)]*)\)", main)
+    assert s
+    server = [_hex(h) for h in re.findall(r'"(#[0-9A-Fa-f]{6})"', s.group(1))]
+    assert len(client) == 8 and sorted(client) == sorted(server)
+    return client
+
+
+def _too_close_to_a_player(c, players, margin=40.0):
+    """The player colours a state colour equals or sits within `margin` of
+    (straight distance in 8-bit RGB): a near twin reads as the player's mark."""
+    return [p for p in players if sum((a - b) ** 2 for a, b in zip(c, p)) ** 0.5 < margin]
+
+
+def test_t12_neither_state_colour_is_a_player_colour():
+    """RULING-11 (i): the not-active mark is a neutral light grey, brighter
+    than the axis numbers; active stays cyan; neither equals, or sits near, any
+    colour the report can give a player. MUTANTS, each red here for its own
+    reason: the mock-up's cyan (102,217,230) IS the sixth palette colour
+    #66D9E6, and the first build's amber (1, 0.70, 0.28) is one step from the
+    seventh, #FFB347."""
+    players = _player_colours()
+    active, not_active = _view_colour("BAR_ACTIVE"), _view_colour("BAR_NOT_ACTIVE")
+    assert not _too_close_to_a_player(active, players), active
+    assert not _too_close_to_a_player(not_active, players), not_active
+    assert _too_close_to_a_player((102, 217, 230), players) == [_hex("#66D9E6")], "mutant: the mock-up's cyan"
+    assert _too_close_to_a_player((255, 178, 71), players) == [_hex("#FFB347")], "mutant: the first amber"
+    assert not_active == (205, 211, 219)
+    assert max(not_active) - min(not_active) <= 16, "a neutral grey"
+
+    def lum(c):
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    assert lum(not_active) > lum(_hex(AXIS_NUMBERS)), "at least the axis numbers' contrast on the dark track"
+    assert active[2] >= active[1] > active[0] + 100, "cyan"
+    assert "BAR_MISS" not in strip_comments_only(VIEW.read_text(encoding="utf-8"))
+
+
+def test_t12_a_state_key_mark_is_drawn_by_the_lane_marks_call():
+    """RULING-12 (a): one shape and one colour per state. The lane's marks and
+    the key's marks are drawn by the same call (DrawPressMark, whose shape is
+    SessionReportRules.PressMarkSegments, executed by the harness: "mark (a)");
+    the two state colours are read there and nowhere else."""
+    mark = _cs_body(VIEW, "private static void DrawPressMark(float x, float y, float h, bool active)")
+    assert "Color c = active ? BAR_ACTIVE : BAR_NOT_ACTIVE;" in mark
+    assert "SessionReportRules.PressMarkSegments(y, h, active)" in mark
+    bar = _cs_body(VIEW, "private static void DrawTimingBar(Rect t, SessionReportRules.TimingBar b, "
+                         "string left, string right, string zero, bool big)")
+    assert "DrawPressMark(t.x + t.width * b.X[i] - 1.5f, t.y, t.height, i < b.Act.Count && b.Act[i]);" in bar
+    key = _cs_body(VIEW, "private static void DrawMineSet(Rect r, SessionReportModel.Mine y)")
+    assert "DrawPressMark(tx, ky, 18f, true);" in key and "DrawPressMark(kx, ky, 18f, false);" in key
+    assert key.index("DrawPressMark(tx, ky, 18f, true);") < key.index("y.KeyActive")
+    assert key.index("DrawPressMark(kx, ky, 18f, false);") < key.index("y.KeyMiss")
+    whole = strip_comments_only(VIEW.read_text(encoding="utf-8"))
+    for name in ("BAR_ACTIVE", "BAR_NOT_ACTIVE"):
+        assert len(re.findall(r"\b" + name + r"\b", whole)) == 2, name   # its declaration and DrawPressMark
+
+
+def test_t12_the_bar_head_and_the_count_column_never_read_as_one_count():
+    """RULING-12 (b): the bar's head says which presses it shows ("presses
+    that met a shot"); the count column beside it names ALL shots that reached
+    the player and shows the record's whole total (Hits), never the bar's own
+    count (Drawn), which it names apart when the two differ."""
+    build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
+    assert 'y.BarTitle = I18n.Tr("Block timing: presses that met a shot");' in build
+    assert 'y.SetLabels[0] = I18n.Tr("Shots that reached the player");' in build
+    side = _cs_body(MODEL, "private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)")
+    assert 's.SetValues[0] = set.Hits.HasValue ? set.Hits.Value.ToString(INV) : "-";' in side
+    assert ('s.SetSubs[0] = set.Hits.HasValue && set.Hits.Value != set.Drawn ? I18n.TrF("({0} drawn)", set.Drawn) : "";'
+            in side)
+    lane = _cs_body(MODEL, "private static MineLane BuildLane(PlayStats p)")
+    assert 'string hits = p.Hits.HasValue ? p.Hits.Value.ToString(INV) : "-";' in lane
+    assert 'I18n.TrF("{0} shots reached the player", hits)' in lane
+    compose = _cs_body(RULES, "internal static TimingBar ComposeBar(IList<PlayStats> games)")
+    assert "if (p.Hits.HasValue) hits += p.Hits.Value; else hitsKnown = false;" in compose
+    assert "b.Drawn += p.Drawn;" in compose
+    view = _cs_body(VIEW, "private static void DrawMineSet(Rect r, SessionReportModel.Mine y)")
+    assert view.index("y.BarTitle") < view.index("y.SetLabels[k]")
+    assert "s.SetValues[k]" in view and "s.SetSubs[k]" in view
+
+
+def test_t12_the_aim_spread_reads_in_degrees_and_the_model_keeps_mrad():
+    """RULING-11 (ii): the value and the histogram's axis are written in
+    degrees with one decimal (SessionReportRules.AimDegrees, executed by the
+    harness: "aim (ii)"); the record's edges and the histogram stay mrad."""
+    side = _cs_body(MODEL, "private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)")
+    assert 'I18n.TrF("{0}-{1}°", AimDeg(bin), AimDeg(bin + 1))' in side
+    assert 'I18n.TrF("{0}+°", AimDeg(bin))' in side
+    build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
+    assert 'y.AimAxis = I18n.Tr("aim error, degrees");' in build
+    assert "y.AimLo = AimDeg(0);" in build and 'y.AimHi = AimDeg(PS_AIM_BINS - 1) + "+";' in build
+    deg = _cs_body(MODEL, "private static string AimDeg(int i)")
+    assert "CombatEvidenceCore.AIM_EDGES" in deg and "AimDegrees(e[i])" in deg
+    model = strip_comments_only(MODEL.read_text(encoding="utf-8"))
+    lits = re.findall(r'I18n\.TrF?\("((?:[^"\\]|\\.)*)"', model)
+    assert not [s for s in lits if "mrad" in s]
+    rules = strip_comments_only(RULES.read_text(encoding="utf-8")).replace("\r\n", "\n")
+    assert ('internal static string AimDegrees(long mrad)\n'
+            '            => (mrad * 180.0 / (Math.PI * 1000.0)).ToString("F1", CultureInfo.InvariantCulture);') in rules
+    core = strip_comments_only((PLUGIN / "CombatEvidenceCore.cs").read_text(encoding="utf-8"))
+    assert ("internal static readonly long[] AIM_EDGES = "
+            "{ 0, 5, 10, 20, 35, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 2000 };") in core
+
+
+def test_t12_a_tile_head_wraps_inside_its_tile():
+    """RULING-11 (iii): the head is laid by SessionReportRules.HeadRows (the
+    harness's "head (iii)" cases) in at most two rows of the tile's inner
+    width, measured with the style that draws it; the values sit under the two
+    rows. test_session_stats_heads_drawn.py draws every locale's longest head."""
+    tiles = _cs_body(VIEW, "private static void DrawMineTiles(Rect r, SessionReportModel.Mine y)")
+    assert "var head = TileHeadRows(y.Sides[0].Tiles[i].Label, t.width - 20f);" in tiles
+    assert "new Rect(t.x + 10f, t.y + 4f + k * TILE_HEAD_ROW_H, t.width - 20f, TILE_HEAD_ROW_H)" in tiles
+    assert "float top = t.y + 8f + 2f * TILE_HEAD_ROW_H;" in tiles and "float vy = top + s * 50f;" in tiles
+    rows = _cs_body(VIEW, "private static List<string> TileHeadRows(string head, float w)")
+    assert 'SessionReportRules.HeadRows(head ?? "", s => stSmall.CalcSize(new GUIContent(s)).x, w, 2)' in rows
+    assert "const float TILE_HEAD_ROW_H = 20f;" in strip_comments_only(VIEW.read_text(encoding="utf-8"))
+
+
+def test_t12_the_stream_shows_the_set_page_alone_for_twice_the_page_time():
+    """RULING-10 and RULING-11: the stream keeps the report's own page order
+    (the set page after Progress), shows the set page alone (no game rows),
+    whenever the body carries the part, and keeps it on screen twice the
+    standard page time: one constant beside the standard one."""
+    core = strip_comments_only(RULES_CORE.read_text(encoding="utf-8"))
+    assert core.count("internal const float BROADCAST_MINE_PAGE_TIMES = 2f;") == 1
+    beside = core.index("internal const float BROADCAST_MINE_PAGE_TIMES") - core.index("internal const float BROADCAST_PAGE_SECONDS")
+    assert 0 < beside < 800, beside
+    dwell = _cs_body(RULES_CORE, "internal static float BroadcastDwellOf(int page, int firstMine, int minePages, float configured)")
+    assert "float d = BroadcastPageDwell(configured);" in dwell and "d * BROADCAST_MINE_PAGE_TIMES" in dwell
+    rules = strip_comments_only(RULES.read_text(encoding="utf-8")).replace("\r\n", "\n")
+    assert ("internal static int BroadcastMinePages(Envelope env)\n"
+            "            => env != null && env.PStatsV == PS_WIRE_V && PlayLanes(env.Games).Count > 0 ? 1 : 0;") in rules
+    mine = _cs_body(VIEW, "private static void DrawMine(Rect body, SessionReportModel.Model m, int sub, bool rows)")
+    assert mine.index("DrawMineTiles(") < mine.index("if (!rows) return;") < mine.index("mineStarts[sub]")
+    b = _cs_body(VIEW, "internal static int DrawBroadcast(SessionReportModel.Model m, int pg)")
+    assert "int mine = SessionReportRules.BroadcastMinePages(m.Env);" in b
+    assert "int pages = SessionReportModel.FIXED_PAGES + mine + Mathf.Max(1, buildPages);" in b
+    tick = _cs_body(POST, "public static void Tick(bool directorIdleNoTicket)")
+    assert ("_pageRemaining = SessionReportRules.BroadcastDwellOf(_pageIdx, SessionReportModel.FIXED_PAGES, "
+            "_srMinePages, PageSecondsConfigured());") in tick
+
+
+def test_t12_question_6_the_two_lines_are_neutral_and_the_title_stays():
+    """QUESTION-6 = (B) (RULING-10C): the two lines speak to no reader; the
+    page's title "Your play" stays."""
+    model = strip_comments_only(MODEL.read_text(encoding="utf-8"))
+    assert 'y.Missing = I18n.Tr("Play stats are not in this report");' in model
+    assert 'I18n.TrF("middle time after sight came back, {0} times", xs.Count)' in model
+    assert "Your play stats are not in this report" not in model and "after you saw them again" not in model
+    assert 'var y = new Mine { Title = I18n.Tr("Your play") };' in model

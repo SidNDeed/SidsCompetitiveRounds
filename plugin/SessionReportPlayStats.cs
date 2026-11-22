@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace CompetitiveRounds
 {
@@ -358,5 +359,81 @@ namespace CompetitiveRounds
             }
             return h;
         }
+
+        // -- T12 client part (RULING-10, -11, -12): what the stream and the F5 view
+        //    draw the same way. Pure; the harness executes each one. -------------
+
+        /// <summary>RULING-11 (ii): an aim error in mrad (the record's unit, which
+        /// the model keeps: the edges and the histogram stay mrad) as the page
+        /// writes it: degrees with one decimal, invariant digits.</summary>
+        internal static string AimDegrees(long mrad)
+            => (mrad * 180.0 / (Math.PI * 1000.0)).ToString("F1", CultureInfo.InvariantCulture);
+
+        /// <summary>RULING-12 (a): THE shape of a press mark in a box of height
+        /// `h` whose top is `y`, as (top, height) segments: a block active at the
+        /// contact is one full line; a block not active is the same line broken
+        /// in its middle, so the form reads without its colour (RULING-11 (i)).
+        /// The lane's marks and the key's marks are both drawn from this one
+        /// function (the view's DrawPressMark), so the key cannot drift from the
+        /// lane.</summary>
+        internal static List<float[]> PressMarkSegments(float y, float h, bool active)
+        {
+            float inset = Math.Min(3f, h * 0.1f);
+            var segs = new List<float[]>();
+            if (active)
+            {
+                segs.Add(new[] { y + inset, h - 2f * inset });
+                return segs;
+            }
+            float mid = y + h / 2f, gap = h * 0.22f;
+            segs.Add(new[] { y + inset, mid - gap - y - inset });
+            segs.Add(new[] { mid + gap, y + h - inset - mid - gap });
+            return segs;
+        }
+
+        /// <summary>RULING-11 (iii): a tile's head laid in rows no wider than
+        /// `maxW` as `width` measures them (the view passes its own style's
+        /// measure). Greedy by words, which uses the fewest rows any split at the
+        /// spaces can; a word wider than a row is split by characters. At most
+        /// `maxRows` rows: what does not fit ends the last row with "...", so no
+        /// row crosses the tile's edge.</summary>
+        internal static List<string> HeadRows(string head, Func<string, float> width, float maxW, int maxRows)
+        {
+            var rows = new List<string>();
+            if (string.IsNullOrEmpty(head) || maxRows < 1) return rows;
+            var all = new List<string>();
+            string cur = "";
+            foreach (string w0 in head.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string w = w0;
+                string trial = cur.Length == 0 ? w : cur + " " + w;
+                if (width(trial) <= maxW) { cur = trial; continue; }
+                if (cur.Length > 0) { all.Add(cur); cur = ""; }
+                while (w.Length > 1 && width(w) > maxW)
+                {
+                    int k = w.Length - 1;
+                    while (k > 1 && width(w.Substring(0, k)) > maxW) k--;
+                    all.Add(w.Substring(0, k));
+                    w = w.Substring(k);
+                }
+                cur = w;
+            }
+            if (cur.Length > 0) all.Add(cur);
+            if (all.Count <= maxRows) return all;
+            rows.AddRange(all.GetRange(0, maxRows - 1));
+            string last = string.Join(" ", all.GetRange(maxRows - 1, all.Count - maxRows + 1).ToArray());
+            while (last.Length > 0 && width(last + "...") > maxW) last = last.Substring(0, last.Length - 1);
+            rows.Add(last.TrimEnd() + "...");
+            return rows;
+        }
+
+        /// <summary>RULING-10 and RULING-11: the "Your play" pages of the
+        /// broadcaster's playback. The stream shows the SET page alone (the bar
+        /// and the tiles; the per-game rows stay F5's continuation pages), in the
+        /// report's own page order (after Progress), whenever the body carries
+        /// the part, exactly when the F5 model builds the page from it; a body
+        /// without the part adds no page.</summary>
+        internal static int BroadcastMinePages(Envelope env)
+            => env != null && env.PStatsV == PS_WIRE_V && PlayLanes(env.Games).Count > 0 ? 1 : 0;
     }
 }

@@ -1816,7 +1816,7 @@ def test_the_totals_pages_draw_one_element_per_data_type():
     players' rate tables, the per-game comparisons as bars, the progress
     table - each page draws the element its data type calls for."""
     view = PLUGIN / "SessionReportView.cs"
-    page = _cs_body(view, "private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine)")
+    page = _cs_body(view, "private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine, bool rows)")
     for call in ("case 2: DrawSetPage(body, m)", "case 3: DrawPlayersPage(body, m)",
                  "case 4: DrawPerGamePage(body, m)", "case 5: DrawProgressPage(body, m)"):
         assert call in page, call
@@ -2562,7 +2562,8 @@ def test_the_broadcaster_asks_for_the_watched_sets_report():
                  "FfaSessionMatches(e, f, lo, hi)", "m.opponent_steam_id, idB", "!pl.absent"):
         assert same in anchor, same
     begin = _cs_body(POST, "private static void BeginReportFetch(Entry e, string anchor, string viewer, float now)")
-    assert ('ApiClient.FetchSessionReport("sitting", anchor, viewer, (ok, body) => OnReportFetched(gen, ok, body));'
+    # SESSION-STATS-1, T12 (RULING-10): the broadcast playback asks with the stats.
+    assert ('ApiClient.FetchSessionReport("sitting", anchor, viewer, true, (ok, body) => OnReportFetched(gen, ok, body));'
             in begin)
     assert "_phase = PHASE_REPORT_FETCH;" in begin
 
@@ -2577,9 +2578,11 @@ def test_the_report_plays_through_the_f5_model_and_view():
     assert draw.index("NativeUI.IsOpen") < draw.index("DrawBroadcast"), "F5 open still hides the report"
     view = PLUGIN / "SessionReportView.cs"
     b = _cs_body(view, "internal static int DrawBroadcast(SessionReportModel.Model m, int pg)")
-    # SESSION-STATS-1: the broadcast playback draws no "Your play" page (0 of them).
-    for same in ("DrawHeader(content, m);", "MeasureBuildPages(body, m);", "DrawPage(body, m, pg, 0);",
-                 "PageLine(m, pg, pages, 0)", "SessionReportModel.FIXED_PAGES + Mathf.Max(1, buildPages)"):
+    # SESSION-STATS-1, T12: the broadcast playback draws the "Your play" set page
+    # alone when the body carries the part (RULING-10/11).
+    for same in ("DrawHeader(content, m);", "MeasureBuildPages(body, m);", "DrawPage(body, m, pg, mine, false);",
+                 "PageLine(m, pg, pages, mine)", "int mine = SessionReportRules.BroadcastMinePages(m.Env);",
+                 "SessionReportModel.FIXED_PAGES + mine + Mathf.Max(1, buildPages)"):
         assert same in b, same
     for input_ in ("GUI.Button", ".Use()", "HandleKey", "Close()", "NativeUI.IsOpen"):
         assert input_ not in b, "the broadcast draw takes no input: " + input_
@@ -2591,11 +2594,17 @@ def test_every_page_once_one_dwell_each_then_on():
     tick = _cs_body(POST, "public static void Tick(bool directorIdleNoTicket)")
     assert "SessionReportRules.BroadcastNextPage(_pageIdx, _srPageCount)" in tick
     assert "if (next < 0) { Consume(); return; }" in tick
-    assert "SessionReportRules.BroadcastPageDwell(PageSecondsConfigured())" in tick
+    # SESSION-STATS-1, RULING-11: the dwell of each page comes from one rule
+    # (BroadcastDwellOf: the standard dwell, twice on the "Your play" set page).
+    dwell = ("SessionReportRules.BroadcastDwellOf(_pageIdx, SessionReportModel.FIXED_PAGES, _srMinePages, "
+             "PageSecondsConfigured())")
+    assert dwell in tick
+    assert "BroadcastPageDwell(" not in tick
     assert "if (_phase == PHASE_REPORT_FETCH) { TickReportFetch(now); return; }" in tick
     play = _cs_body(POST, "private static void PlaySessionReport(SessionReportModel.Model model)")
-    assert "_pageRemaining = SessionReportRules.BroadcastPageDwell(PageSecondsConfigured());" in play
-    assert "_srPageCount = SessionReportModel.FIXED_PAGES + 1;" in play
+    assert "_pageRemaining = " + dwell + ";" in play
+    assert "_srMinePages = SessionReportRules.BroadcastMinePages(model.Env);" in play
+    assert "_srPageCount = SessionReportModel.FIXED_PAGES + _srMinePages + 1;" in play
     draw = _cs_body(POST, "public static void Draw()")
     assert "if (measured > 0) _srPageCount = measured;" in draw
     cfg = _cs_body(POST, "private static float PageSecondsConfigured()")

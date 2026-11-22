@@ -1699,6 +1699,14 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     "pstats B mutant: a lane read by place, not by name, reds the own-parts claim (control green)",
     "pages: 24 game rows over the first page and two more",
     "pages (control): a short set is one page; no room on the first moves every row on",
+    # T12 client part (RULING-10, RULING-11, RULING-12)
+    "aim (ii): the record's mrad reads as degrees with one decimal",
+    "mark (a): one shape per state, the lane's and the key's: active one full line, not active the same line broken in its middle",
+    "head (iii): a tile's head wraps by words into two rows, none wider than the tile",
+    "head (iii): a word wider than a row is split and a third row ends the second with dots, never past the edge",
+    "head (iii) (control): a short head is one row, unchanged",
+    "stream: the set page is one page when the body carries the part, none without it",
+    "stream: the set page stays twice the standard page time, every other page once",
 ])
 def test_the_your_play_page_rules_each_have_a_case(harness_run, name):
     """SESSION-STATS-1: the part's parse, the timing bar's places and counts,

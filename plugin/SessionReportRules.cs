@@ -1019,6 +1019,21 @@ namespace CompetitiveRounds
             return Math.Min(BROADCAST_PAGE_MAX_SECONDS, Math.Max(BROADCAST_PAGE_MIN_SECONDS, configured));
         }
 
+        /// <summary>SESSION-STATS-1, RULING-11: the "Your play" page stays on the
+        /// stream this many times the standard page dwell (the loop repeats, so
+        /// its time matters more than its place). One number changes it.</summary>
+        internal const float BROADCAST_MINE_PAGE_TIMES = 2f;
+
+        /// <summary>The dwell of page `page` of the broadcaster's walk: the
+        /// standard dwell (BroadcastPageDwell of the configured seconds), times
+        /// BROADCAST_MINE_PAGE_TIMES on the "Your play" pages, which stand from
+        /// `firstMine` for `minePages` pages (0 when the body has no part).</summary>
+        internal static float BroadcastDwellOf(int page, int firstMine, int minePages, float configured)
+        {
+            float d = BroadcastPageDwell(configured);
+            return minePages > 0 && page >= firstMine && page < firstMine + minePages ? d * BROADCAST_MINE_PAGE_TIMES : d;
+        }
+
         /// <summary>The page after `page` in the broadcaster's walk, or -1 once
         /// every page has been shown. `pages` is the count the view measured at
         /// this screen size (the fixed pages plus the builds pages); a count

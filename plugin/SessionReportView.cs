@@ -62,7 +62,8 @@ namespace CompetitiveRounds
         private static int buildPages = 1;
         /// <summary>SESSION-STATS-1: the "Your play" pages of the F5 view (after
         /// Progress, before the builds), measured like the builds; 1 until a pass
-        /// has run. The broadcast playback shows none (it does not ask for the part).</summary>
+        /// has run. The broadcast playback measures none: it shows the set page
+        /// alone (DrawBroadcast, SessionReportRules.BroadcastMinePages).</summary>
         private static int minePages = 1;
 
         private static int PageCount() => SessionReportModel.FIXED_PAGES + Mathf.Max(1, minePages) + Mathf.Max(1, buildPages);
@@ -233,7 +234,7 @@ namespace CompetitiveRounds
                 page = Mathf.Clamp(page, 0, PageCount() - 1);
                 if (loading) GUI.Label(body, I18n.Tr("Loading..."), stCenter);
                 else if (model == null) GUI.Label(body, ErrorMessage(errorText), stCenter);
-                else DrawPage(body, model, page, Mathf.Max(1, minePages));
+                else DrawPage(body, model, page, Mathf.Max(1, minePages), true);
 
                 DrawFooter(new Rect(content.x, content.yMax - 42f, content.width, 42f));
 
@@ -326,7 +327,7 @@ namespace CompetitiveRounds
         /// <summary>The page line: page k of n and the page's title; a builds
         /// page names the games it holds, from the same page breaks the draw
         /// path measured. `mine` is the number of "Your play" pages between
-        /// Progress and the builds (0 on the broadcast playback).</summary>
+        /// Progress and the builds (the stream: 1 with the part, else 0).</summary>
         private static string PageLine(SessionReportModel.Model m, int pg, int pages, int mine)
         {
             int fixedN = SessionReportModel.FIXED_PAGES;
@@ -372,9 +373,11 @@ namespace CompetitiveRounds
         /// a seat nobody sits at needs: no buttons, no keys, no input taken
         /// (it is called on Repaint only), no F5 requirement (the engine hides
         /// while F5 is open instead) and a footer that is the page line alone.
-        /// Returns the page count at this screen size - the fixed pages plus
-        /// the builds pages measured for this body - which the engine's page
-        /// walk reads.</summary>
+        /// Returns the page count at this screen size - the fixed pages, the
+        /// "Your play" set page when the body carries the part (RULING-10/11:
+        /// in the report's own order, the set page alone, no game rows), and the
+        /// builds pages measured for this body - which the engine's page walk
+        /// reads.</summary>
         internal static int DrawBroadcast(SessionReportModel.Model m, int pg)
         {
             if (m == null) return 0;
@@ -384,21 +387,23 @@ namespace CompetitiveRounds
             DrawHeader(content, m);
             var body = BodyRect(content);
             MeasureBuildPages(body, m);
-            int pages = SessionReportModel.FIXED_PAGES + Mathf.Max(1, buildPages);
+            int mine = SessionReportRules.BroadcastMinePages(m.Env);
+            int pages = SessionReportModel.FIXED_PAGES + mine + Mathf.Max(1, buildPages);
             pg = Mathf.Clamp(pg, 0, pages - 1);
-            DrawPage(body, m, pg, 0);
+            DrawPage(body, m, pg, mine, false);
             var foot = new Rect(content.x, content.yMax - 42f, content.width, 42f);
             Fill(foot, PANEL);
-            GUI.Label(new Rect(foot.x + 16f, foot.y + 6f, foot.width - 32f, 30f), PageLine(m, pg, pages, 0), stBody);
+            GUI.Label(new Rect(foot.x + 16f, foot.y + 6f, foot.width - 32f, 30f), PageLine(m, pg, pages, mine), stBody);
             return pages;
         }
 
-        /// <summary>Page `pg`: the six fixed pages, then `mine` "Your play" pages
-        /// (0 on the broadcast playback), then the builds.</summary>
-        private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine)
+        /// <summary>Page `pg`: the six fixed pages, then `mine` "Your play" pages,
+        /// then the builds. `rows`: the "Your play" pages carry the game rows
+        /// (F5); the stream draws the set page alone (RULING-11).</summary>
+        private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine, bool rows)
         {
             int fixedN = SessionReportModel.FIXED_PAGES;
-            if (pg >= fixedN && pg < fixedN + mine) { DrawMine(body, m, pg - fixedN); return; }
+            if (pg >= fixedN && pg < fixedN + mine) { DrawMine(body, m, pg - fixedN, rows); return; }
             if (pg >= fixedN) pg -= mine;
             const float gap = 10f;
             switch (pg)
@@ -731,8 +736,15 @@ namespace CompetitiveRounds
         // FORM B: two lanes per bar (one per player), two values per tile.
         private const float MINE_SET_H = 300f, MINE_TILES_H = 230f, MINE_GAP = 10f, MINE_ROWS_HEAD = 30f, MINE_ROW_H = 120f;
         private static readonly Color BAR_TRACK = new Color(0.12f, 0.13f, 0.17f, 1f);
-        private static readonly Color BAR_ACTIVE = new Color(0.40f, 0.85f, 0.90f, 1f);
-        private static readonly Color BAR_MISS = new Color(1f, 0.70f, 0.28f, 1f);
+        // RULING-11 (i): a state's colour is never a player's colour. Active is
+        // cyan; not active is a neutral light grey, brighter than the axis
+        // numbers (#8FA3B8); the mark's form (full or broken) carries the state.
+        // Both are held apart from every colour the report gives a player
+        // (SessionReportModel.PALETTE) by test_session_stats_client.py.
+        private static readonly Color BAR_ACTIVE = new Color(64f / 255f, 224f / 255f, 255f / 255f, 1f);
+        private static readonly Color BAR_NOT_ACTIVE = new Color(205f / 255f, 211f / 255f, 219f / 255f, 1f);
+        private const float TILE_HEAD_ROW_H = 20f;
+        private static readonly Dictionary<string, List<string>> tileHeadRows = new Dictionary<string, List<string>>();
         private static readonly Color BAR_EDGE = new Color(0.86f, 0.52f, 0.95f, 1f);
         private static readonly Color CUT_TEXT = new Color(0.90f, 0.78f, 0.40f, 1f);
         private static readonly List<int> mineStarts = new List<int> { 0 };
@@ -755,8 +767,9 @@ namespace CompetitiveRounds
         }
 
         /// <summary>"Your play" page `sub` (0 = the first): the set bar and the
-        /// tiles on the first, then the game rows that page holds.</summary>
-        private static void DrawMine(Rect body, SessionReportModel.Model m, int sub)
+        /// tiles on the first, then the game rows that page holds. Without
+        /// `rows` (the stream, RULING-11) the set page is drawn alone.</summary>
+        private static void DrawMine(Rect body, SessionReportModel.Model m, int sub, bool rows)
         {
             var y = m.Mine;
             if (y == null || y.Missing != null)
@@ -774,6 +787,7 @@ namespace CompetitiveRounds
                 DrawMineTiles(new Rect(body.x, body.y + MINE_SET_H + MINE_GAP, body.width, MINE_TILES_H), y);
                 top = body.y + MINE_SET_H + MINE_TILES_H + 2f * MINE_GAP;
             }
+            if (!rows) return;
             int first = mineStarts[sub], end = sub + 1 < mineStarts.Count ? mineStarts[sub + 1] : y.Rows.Count;
             var panel = new Rect(body.x, top, body.width, body.yMax - top);
             if (panel.height < MINE_ROWS_HEAD) return;
@@ -829,12 +843,13 @@ namespace CompetitiveRounds
             DrawBarTicks(last);
             GUI.Label(new Rect(last.x, last.yMax + 22f, last.width * 0.5f, 18f), "<color=#8FA3B8>" + y.Before + "</color>", stTiny);
             GUI.Label(new Rect(last.x + last.width * 0.5f, last.yMax + 20f, last.width * 0.5f, 18f), "<color=#8FA3B8>" + y.After + "</color>", stSmallR);
+            // RULING-12 (a): the key's mark of each state is drawn by the same
+            // call as the lane's mark of that state.
             float ky = r.yMax - 24f;
-            Fill(new Rect(tx, ky + 2f, 3f, 14f), BAR_ACTIVE);
+            DrawPressMark(tx, ky, 18f, true);
             GUI.Label(new Rect(tx + 10f, ky, 280f, 18f), "<color=#8FA3B8>" + y.KeyActive + "</color>", stTiny);
             float kx = tx + 300f;
-            Fill(new Rect(kx, ky + 2f, 3f, 4f), BAR_MISS);
-            Fill(new Rect(kx, ky + 12f, 3f, 4f), BAR_MISS);
+            DrawPressMark(kx, ky, 18f, false);
             GUI.Label(new Rect(kx + 10f, ky, 320f, 18f), "<color=#8FA3B8>" + y.KeyMiss + "</color>", stTiny);
             float nx = tx + tw + 40f, ny = r.y + 54f, colW = numW / n;
             for (int k = 0; k < 3; k++)
@@ -866,10 +881,11 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The bar: a dark track, a grid every 200 ms, one thin line per
-        /// press that met a shot (full and bright when the block was active at the
-        /// contact; amber and broken in its middle when it was not, so the form
-        /// reads by shape as well as colour), a bright 0 mark, and the presses
-        /// beyond each end counted there. No zone is shaded.</summary>
+        /// press that met a shot (DrawPressMark: full and cyan when the block was
+        /// active at the contact; neutral grey and broken in its middle when it
+        /// was not, so the form reads by shape as well as colour), a bright 0
+        /// mark, and the presses beyond each end counted there. No zone is
+        /// shaded.</summary>
         private static void DrawTimingBar(Rect t, SessionReportRules.TimingBar b, string left, string right, string zero, bool big)
         {
             Fill(t, BAR_TRACK);
@@ -882,17 +898,9 @@ namespace CompetitiveRounds
                     GUI.Label(new Rect(x - 30f, t.yMax + 2f, 60f, 18f),
                         "<color=#8FA3B8>" + (ms > 0 ? "+" : "") + ms.ToString(INV) + "</color>", stTinyC);
             }
-            float gap = t.height * 0.22f, mid = t.y + t.height / 2f;
+            float mid = t.y + t.height / 2f;
             for (int i = 0; i < b.X.Count; i++)
-            {
-                float x = t.x + t.width * b.X[i] - 1.5f;
-                if (i < b.Act.Count && b.Act[i]) Fill(new Rect(x, t.y + 3f, 3f, t.height - 6f), BAR_ACTIVE);
-                else
-                {
-                    Fill(new Rect(x, t.y + 3f, 3f, mid - gap - t.y - 3f), BAR_MISS);
-                    Fill(new Rect(x, mid + gap, 3f, t.yMax - 3f - mid - gap), BAR_MISS);
-                }
-            }
+                DrawPressMark(t.x + t.width * b.X[i] - 1.5f, t.y, t.height, i < b.Act.Count && b.Act[i]);
             float zx = t.x + t.width * b.Zero;
             Fill(new Rect(zx - 2f, t.y - 6f, 4f, t.height + 8f), Color.white);
             if (big && !string.IsNullOrEmpty(zero))
@@ -904,6 +912,31 @@ namespace CompetitiveRounds
             if (b.Right > 0) DrawEdgeMark(t, false);
             if (left.Length > 0) GUI.Label(new Rect(t.x + 8f, mid - 9f, 260f, 18f), "<color=#8FA3B8>" + left + "</color>", stTiny);
             if (right.Length > 0) GUI.Label(new Rect(t.xMax - 268f, mid - 9f, 260f, 18f), "<color=#8FA3B8>" + right + "</color>", stSmallR);
+        }
+
+        /// <summary>RULING-12 (a): THE one mark of a press in a box of height `h`
+        /// at `y`, for the lanes and the key alike: one shape and one colour per
+        /// state (SessionReportRules.PressMarkSegments gives the shape). The two
+        /// state colours are read here and nowhere else.</summary>
+        private static void DrawPressMark(float x, float y, float h, bool active)
+        {
+            Color c = active ? BAR_ACTIVE : BAR_NOT_ACTIVE;
+            foreach (var s in SessionReportRules.PressMarkSegments(y, h, active))
+                Fill(new Rect(x, s[0], 3f, s[1]), c);
+        }
+
+        /// <summary>RULING-11 (iii): a tile's head in at most two rows inside
+        /// `w` (measured with the head's own style, cached per head and width:
+        /// the model's strings are fixed, #162).</summary>
+        private static List<string> TileHeadRows(string head, float w)
+        {
+            string key = w.ToString("F0", INV) + "\n" + head;
+            List<string> rows;
+            if (tileHeadRows.TryGetValue(key, out rows)) return rows;
+            if (tileHeadRows.Count > 64) tileHeadRows.Clear();
+            rows = SessionReportRules.HeadRows(head ?? "", s => stSmall.CalcSize(new GUIContent(s)).x, w, 2);
+            tileHeadRows[key] = rows;
+            return rows;
         }
 
         /// <summary>The mark of the presses beyond one end of the bar: three
@@ -930,20 +963,25 @@ namespace CompetitiveRounds
             {
                 var t = new Rect(r.x + i * (tw + MINE_GAP), r.y, tw, r.height);
                 Fill(t, PANEL);
-                GUI.Label(new Rect(t.x + 10f, t.y + 4f, t.width - 20f, 20f), "<color=#8FA3B8>" + y.Sides[0].Tiles[i].Label + "</color>", stSmall);
+                // RULING-11 (iii): the head wraps inside its tile, two rows at most.
+                var head = TileHeadRows(y.Sides[0].Tiles[i].Label, t.width - 20f);
+                for (int k = 0; k < head.Count; k++)
+                    GUI.Label(new Rect(t.x + 10f, t.y + 4f + k * TILE_HEAD_ROW_H, t.width - 20f, TILE_HEAD_ROW_H),
+                              "<color=#8FA3B8>" + head[k] + "</color>", stSmall);
+                float top = t.y + 8f + 2f * TILE_HEAD_ROW_H;
                 // one value per player, each marked with the player's colour
                 for (int s = 0; s < sides; s++)
                 {
                     if (i >= y.Sides[s].Tiles.Count) continue;
                     var tile = y.Sides[s].Tiles[i];
-                    float vy = t.y + 28f + s * 50f;
+                    float vy = top + s * 50f;
                     Fill(new Rect(t.x + 4f, vy + 4f, 3f, 24f), y.Sides[s].Tint);
                     GUI.Label(new Rect(t.x + 12f, vy, t.width - 22f, 30f), tile.Value, stHeader);
                     GUI.Label(new Rect(t.x + 12f, vy + 28f, t.width - 22f, 20f), "<color=#8FA3B8>" + tile.Sub + "</color>", stTiny);
                 }
                 if (i != 0) continue;
                 // the aim tile: one histogram per player, side by side, each in its colour
-                var area = new Rect(t.x + 10f, t.y + 32f + sides * 50f, t.width - 20f, t.height - 56f - sides * 50f);
+                var area = new Rect(t.x + 10f, top + 4f + sides * 50f, t.width - 20f, t.yMax - top - 28f - sides * 50f);
                 if (area.height < 12f) continue;
                 float hw = (area.width - 8f * (sides - 1)) / Mathf.Max(1, sides);
                 bool any = false;
