@@ -229,7 +229,7 @@ def test_form_rewrites_every_planted_leaf_of_the_deleted_participant_and_nothing
         k = _owner_index(mode, path)
         if k is not None and k != gone:
             assert a_leaves[path] == v, ("another participant's leaf changed", path)
-    marker = "%017d" % (gone + 1)
+    marker = main._qscrub_slot_marker(gone + 1)
     if mode == "ffa":
         assert after["players"][gone]["steam_id"] == marker
         assert after["players"][gone]["display_name"] == main.QSCRUB_DELETED_NAME
@@ -244,7 +244,7 @@ def test_form_is_idempotent_and_output_equals_before_and_after(mode):
     src, _p, _u = plant(mode, 1)
     note = "about %s" % TOKENS[1]
     f1 = main._qscrub_form(mode, src, note, [ROOM], None, {IDS[1]})
-    rec1 = json.dumps({"v": 1, "slots": f1["slots"], "refs": f1["refs"], "room_hidden": f1["room_hidden"]})
+    rec1 = main._qscrub_record_text(f1)
     f2 = main._qscrub_form(mode, f1["body"], f1["note"], [ROOM], rec1, {IDS[1]})
     assert (f2["body"], f2["note"], f2["changed"], f2["new"]) == (f1["body"], f1["note"], False, False)
     assert f2["gone"] == f1["gone"] and f2["deleted"] is True
@@ -257,14 +257,15 @@ def test_form_is_idempotent_and_output_equals_before_and_after(mode):
     assert g["deleted"] is False and g["gone"] == set() and g["body"] == f1["body"]
     # the every mode (an unread ledger) twice: the second application adds nothing
     e1 = main._qscrub_form(mode, src, note, [ROOM], None, None)
-    erec = json.dumps({"v": 1, "slots": e1["slots"], "refs": e1["refs"], "room_hidden": e1["room_hidden"]})
+    erec = main._qscrub_record_text(e1)
     e2 = main._qscrub_form(mode, e1["body"], e1["note"], [ROOM], erec, None)
     assert (e2["body"], e2["new"], e2["changed"]) == (e1["body"], False, False)
 
 
-def test_a_marker_shaped_live_id_is_judged_by_the_ledger_alone():
-    """A live account whose id has the placeholder's shape: with no record
-    it is an ordinary id, rewritten only when the ledger names it."""
+def test_a_live_id_of_the_old_placeholder_shape_is_judged_by_the_ledger_alone():
+    """A live account whose id has the shape round 1's placeholders had (17
+    digits, zero-padded): with no record it is an ordinary id, rewritten
+    only when the ledger names it."""
     shaped = "%017d" % 99
     body = json.dumps({"players": [{"steam_id": IDS[0], "display_name": TOKENS[0]},
                                    {"steam_id": IDS[1], "display_name": TOKENS[1]}],
@@ -273,7 +274,7 @@ def test_a_marker_shaped_live_id_is_judged_by_the_ledger_alone():
     assert kept["deleted"] is False and kept["refs"] == [] and kept["body"] == body
     gone = main._qscrub_form("ffa", body, None, [ROOM], None, {shaped})
     assert gone["refs"] == ["winner_steam_id"] and gone["deleted"] is True
-    assert json.loads(gone["body"])["winner_steam_id"] == "%017d" % (main._QSCRUB_REF_BASE + 1)
+    assert json.loads(gone["body"])["winner_steam_id"] == main._qscrub_ref_marker(1)
     assert main._qscrub_open_ids("ffa", json.loads(body), None) == {IDS[0], IDS[1], shaped}
     # the same shaped id as a participant's entry: deleted only by the ledger, and the winner field follows it
     seated = json.dumps({"players": [{"steam_id": IDS[0], "display_name": TOKENS[0]},
@@ -340,10 +341,11 @@ def test_the_view_row_hides_the_body_room_and_keeps_a_decoded_body_decoded():
 
 
 def test_the_digest_names_a_row_deleted_value_deleted_and_no_other_rows_value():
-    facts = {"names": {}, "gone": frozenset({"%017d" % 2})}
-    assert main._qdig_name(facts, "%017d" % 2, "anything") == "deleted player"
+    m2 = main._qscrub_slot_marker(2)
+    facts = {"names": {}, "gone": frozenset({m2})}
+    assert main._qdig_name(facts, m2, "anything") == "deleted player"
     other = main._qscrub_row_facts({"names": {}}, {"_qscrub_gone": frozenset()})
-    assert main._qdig_name(other, "%017d" % 2, "Kept Name") == "Kept Name"
+    assert main._qdig_name(other, m2, "Kept Name") == "Kept Name"
 
 
 def test_the_admin_list_names_mask_by_steam_id_and_all_when_unread():
@@ -607,3 +609,205 @@ def test_every_send_of_the_qdig_functions_goes_through_the_bounded_helper():
                     if name in ("send", "edit", "_qdigest_send"):
                         sends.append((node.name, name))
     assert sends == [("_qdig_send_fresh", "send")], sends
+
+
+# -- method A: the outputs read in one snapshot ---------------------------------------------------------
+
+# The admin-facing outputs of the held bodies (SWEEP.md's list: the Admin list, the triage summary and group
+# view, the digest feed), and the routes that read a held body under the row lock to act on it. Written here
+# by hand, never derived from the code the census reads.
+HELD_OUTPUT_ROUTES = {"admin_list_quarantine", "admin_quarantine_triage", "admin_quarantine_triage_group",
+                      "internal_quarantine_digest"}
+HELD_ACTION_ROUTES = {"admin_accept_quarantine", "admin_credit_quarantine"}
+
+
+def _held_body_texts():
+    """The names of main's module-level strings that select a held body (the table and its payload)."""
+    import re
+    pat = re.compile(r"\bmatch_report_quarantine\b", re.I)
+    return {k for k, v in vars(main).items()
+            if isinstance(v, str) and pat.search(v) and re.search(r"\bpayload\b", v)}
+
+
+def test_every_route_that_reads_a_held_body_is_an_output_that_begins_with_the_snapshot_helper():
+    """Method A's census. A route of main.py reads a held body when it, or a module function it calls,
+    names a module string or holds a literal that selects the held table's payload. That set is exactly
+    the four outputs and the two actions written above; a route outside them is refused. Each output's own
+    body issues no statement of its own: the only use of its session is the call of _triage_read_txn, the
+    one repeatable-read, read-only snapshot, and that call is what it returns."""
+    import ast
+    import re
+    tree = _main_tree()
+    texts = _held_body_texts()
+    funcs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def own_reads(fn):
+        for c in ast.walk(fn):
+            if isinstance(c, ast.Name) and c.id in texts:
+                return True
+            if (isinstance(c, ast.Constant) and isinstance(c.value, str)
+                    and re.search(r"\bmatch_report_quarantine\b", c.value) and re.search(r"\bpayload\b", c.value)):
+                return True
+        return False
+
+    def reads(fn):
+        if own_reads(fn):
+            return True
+        called = {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+        return any(own_reads(funcs[n]) for n in called if n in funcs)
+
+    routes = {n.name: n for n in funcs.values()
+              if any(isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                     and isinstance(d.func.value, ast.Name) and d.func.value.id == "app" for d in n.decorator_list)}
+    found = {name for name, fn in routes.items() if reads(fn)}
+    assert found == HELD_OUTPUT_ROUTES | HELD_ACTION_ROUTES, sorted(found ^ (HELD_OUTPUT_ROUTES | HELD_ACTION_ROUTES))
+    for name in sorted(HELD_OUTPUT_ROUTES):
+        fn = routes[name]
+        uses = []
+
+        def visit(node, top):
+            for ch in ast.iter_child_nodes(node):
+                if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    continue                       # the read and build closures run inside the helper
+                if isinstance(ch, ast.Name) and ch.id == "db":
+                    uses.append(ch)
+                visit(ch, top)
+        for st in fn.body:
+            visit(st, st)
+        helper = [c for c in ast.walk(fn.body[-1]) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                  and c.func.id == "_triage_read_txn"]
+        assert isinstance(fn.body[-1], ast.Return) and len(helper) == 1, (name, "does not return the helper's call")
+        assert len(uses) == 1 and uses[0] is helper[0].args[0], (name, "uses its session outside the helper",
+                                                                  [u.lineno for u in uses])
+
+
+# -- method B: markers outside the id grammar, ownership in the record ---------------------------------
+
+def _old_marker(k):
+    """The shape of round 1's placeholder for entry k (17 digits, zero-padded), built, never written out."""
+    return str(k).rjust(17, "0")
+
+
+def _walk_steps(mode, src, note, steps):
+    """The stored (body, note, record text) after the walk rewrote the row once per element of `steps`
+    (each the set of ids the ledger records by then), feeding each stored body and record to the next."""
+    body, rec = src, None
+    for hits in steps:
+        f = main._qscrub_form(mode, body, note, [ROOM], rec, hits)
+        if f["new"] or f["changed"]:
+            body, note, rec = f["body"], f["note"], main._qscrub_record_text(f)
+    return body, note, rec
+
+
+def _ffa_body(ids, names, winner, reporter):
+    return json.dumps({"players": [{"steam_id": s, "display_name": n, "kill_timeline": "%s %s" % (n, s)}
+                                   for s, n in zip(ids, names)],
+                       "winner_steam_id": winner, "reported_by_steam_id": reporter,
+                       "timeline": " ".join(names)})
+
+
+def test_every_marker_is_longer_than_every_id_field_of_the_report_models_admits():
+    """(m4), from the models: every field of FfaMatchReport and TeamMatchReport (and their nested models)
+    that the census classes (a) has a max_length, the longest is the bound main names, and each marker for
+    the entry and reference numbers a body can hold is longer, so the models refuse a marker as an id."""
+    longest = 0
+    for mode, model in MODELS.items():
+        for path, _t, mx in model_leaves(model):
+            if main._qscrub_path_class(mode, _concrete(path)) == "a":
+                assert mx is not None, ("an id field without a bound", mode, path)
+                longest = max(longest, mx)
+    assert longest == main.QSCRUB_MARKER_ABOVE, longest
+    for k in range(1, 11):
+        assert len(main._qscrub_slot_marker(k)) > longest and len(main._qscrub_ref_marker(k)) > longest
+    assert schemas.FfaPlayerEntry(steam_id=IDS[0]).steam_id == IDS[0], "control: an ordinary id is admitted"
+    for marker in (main._qscrub_slot_marker(1), main._qscrub_ref_marker(1)):
+        with pytest.raises(Exception):
+            schemas.FfaPlayerEntry(steam_id=marker)
+
+
+@pytest.mark.parametrize("k_gone", [0, 1])
+def test_a_deleted_id_equal_to_an_old_placeholder_leaves_no_leaf_equal_to_it(k_gone):
+    """(m1): the deleted participant's id is round 1's placeholder of its own entry (k_gone 0) or of
+    another entry (k_gone 1); after the rewrite no leaf of the stored body equals that id or holds the
+    participant's name, and the other participants' ids and names stay."""
+    ids = [IDS[0], IDS[1], IDS[2]]
+    ids[k_gone] = _old_marker(1)        # entry 1's old placeholder: its own (k_gone 0), another's (k_gone 1)
+    names = TOKENS[:3]
+    src = _ffa_body(ids, names, ids[k_gone], ids[2])
+    body, _n, rec = _walk_steps("ffa", src, None, [{ids[k_gone]}])
+    leaves = [v for _p, v in leaf_items(json.loads(body))]
+    assert ids[k_gone] not in leaves and not any(type(v) is str and names[k_gone] in v for v in leaves), leaves
+    assert json.loads(rec)["slots"] == [k_gone + 1] and json.loads(rec)["owned"] == {"winner_steam_id": k_gone + 1}
+    for k in range(3):
+        if k != k_gone:
+            assert ids[k] in leaves and names[k] in leaves, k
+
+
+def test_ownership_of_a_reference_is_read_from_the_record_not_from_the_stored_value():
+    """(m2): a record that lists the winner field as owned by entry 1 makes the winner entry 1's marker and
+    keeps it out of the ledger's question, whatever value the stored field holds; a stored field holding a
+    marker's text that the record does not list is an ordinary value, asked about and kept."""
+    live = IDS[2]
+    m1 = main._qscrub_slot_marker(1)
+    stored = json.dumps({"players": [{"steam_id": m1, "display_name": main.QSCRUB_DELETED_NAME},
+                                     {"steam_id": IDS[1], "display_name": TOKENS[1]},
+                                     {"steam_id": live, "display_name": TOKENS[2]}],
+                         "winner_steam_id": live, "reported_by_steam_id": m1})
+    owned = json.dumps({"v": 1, "slots": [1], "refs": [], "owned": {"winner_steam_id": 1,
+                                                                    "reported_by_steam_id": 1}, "room_hidden": False})
+    assert main._qscrub_open_ids("ffa", json.loads(stored), owned) == {IDS[1], live}
+    f = main._qscrub_form("ffa", stored, None, [ROOM], owned, set())
+    assert json.loads(f["body"])["winner_steam_id"] == m1, "the owned field follows its entry"
+    unowned = json.dumps({"v": 1, "slots": [1], "refs": [], "owned": {"winner_steam_id": 1}, "room_hidden": False})
+    assert main._qscrub_open_ids("ffa", json.loads(stored), unowned) == {IDS[1], live, m1}, \
+        "a stored marker text the record does not own is asked about like any value"
+    g = main._qscrub_form("ffa", stored, None, [ROOM], unowned, set())
+    assert json.loads(g["body"])["reported_by_steam_id"] == m1 and g["owned"] == {"winner_steam_id": 1}
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_two_deletions_one_after_the_other_in_either_order_or_together_store_the_same_bytes(mode):
+    """(m3): participants 0 and 1 deleted one after the other, in either order, and both in one walk,
+    end in the same stored body, note and record text, byte for byte. Participant 0's id is round 1's
+    placeholder of entry 2 and the winner and reporter name participant 0 (FFA) or 1 (team)."""
+    a, b = _old_marker(2), IDS[1]
+    if mode == "ffa":
+        src = _ffa_body([a, b, IDS[2], IDS[3]], TOKENS, a, b)
+    else:
+        doc = {s: {"steam_id": x, "display_name": n} for s, x, n in zip(SEATS, [a, b, IDS[2], IDS[3]], TOKENS)}
+        doc.update(reported_by_steam_id=b, game_version="%s v1" % TOKENS[0])
+        src = json.dumps(doc)
+    note = "about %s and %s" % (TOKENS[0], TOKENS[1])
+    together = _walk_steps(mode, src, note, [{a, b}])
+    first_a = _walk_steps(mode, src, note, [{a}, {a, b}])
+    first_b = _walk_steps(mode, src, note, [{b}, {a, b}])
+    assert first_a == together and first_b == together, (together, first_a, first_b)
+    rec = json.loads(together[2])
+    assert rec["slots"] == [1, 2] and "at" not in rec, rec
+    for x in (a, b) + tuple(TOKENS[:2]):
+        assert x not in together[0] and x not in together[1], x
+
+
+def test_the_readers_parse_a_shown_body_through_its_deleted_set_and_refuse_a_marker_without_it():
+    """Method B's readers: a valid FFA body, shown with participant 1 deleted, is read by the digest's and
+    the Admin list's reader (_qdig_read_body) and by triage's (_triage_report) with the marker in place of
+    the id; the same shown body without its deleted set is refused (the marker is no account id)."""
+    rep = schemas.FfaMatchReport(
+        lobby_id="11111111-2222-4333-8444-555555555555", winner_steam_id=IDS[1], reported_by_steam_id=IDS[1],
+        players=[schemas.FfaPlayerEntry(steam_id=IDS[k], display_name=TOKENS[k], slot=k, rounds_won=4 - k,
+                                        points_total=10 - k) for k in range(4)])
+    row = {"id": "r1", "mode": "ffa", "reason": "lobby_completed", "group_id": None, "photon_room_id": None,
+           "payload": rep.model_dump_json(), "review_note": None, "scrub_record": None}
+    assert main._qdig_read_body(dict(row))["ok"], "control: the body as captured is read"
+    view = main._qscrub_view_row(row, {IDS[1]})
+    marker = main._qscrub_slot_marker(2)
+    assert marker in view["_qscrub_gone"]
+    b = main._qdig_read_body(view)
+    assert b["ok"] and b["winner"] == marker and b["reporter"] == marker, b.get("why")
+    assert [p["steam_id"] for p in b["players"]] == [IDS[0], marker, IDS[2], IDS[3]]
+    assert b["report"].players[1].steam_id == marker and b["report"].winner_steam_id == marker
+    t = main._triage_report(view["payload"], view)
+    assert t is not None and t.players[1].steam_id == marker
+    bare = dict(view, _qscrub_gone=frozenset())
+    assert main._qdig_read_body(bare)["why"] == "account_id"
+    assert main._triage_report(view["payload"]) is None

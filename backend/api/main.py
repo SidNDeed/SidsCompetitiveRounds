@@ -76657,24 +76657,22 @@ async def admin_list_quarantine(
     hmac_signature: str = Query(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Pending rejected reports, newest first.
-
-    `can_accept`, `accept_blocked_reason` and `can_credit` are computed
-    SERVER-side from the read form of the held-report gate (_qapply_verdict:
-    no row lock, so the verdict is advisory; Accept and Credit decide again
-    under their locks). The client only renders them; the released client
-    ignores `can_credit`.
-    """
-    try:
-        await _require_admin(db, admin_steam_id, "quarantine", "list", hmac_signature)
-    except HTTPException as ex:
-        raise HTTPException(ex.status_code, _QAPPLY_TEXTS["admin"])
-    # QDIG-1: the stored body is selected through its size (the same CASE as
-    # every statement of the lane that selects it: above QDIG_BODY_MAX_BYTES
-    # it never reaches Python, and the 50 rows hand Python at most
-    # QDIG_DECODE_BUDGET_BYTES of body text in all, newest first), and read
-    # once by _qdig_read_body.
-    rows = (await db.execute(text("""
+    """Pending rejected reports, newest first. Every field of the answer comes from ONE repeatable-read
+    snapshot, the read-only transaction _triage_read_txn opens for triage and the digest (item 43, method A):
+    the admin check, the rows, the ledger read, the facts and every row's verdict are its statements, and the
+    answer is built after its COMMIT from the values it copied. `can_accept`, `accept_blocked_reason` and
+    `can_credit` are computed SERVER-side from the read form of the held-report gate (_qapply_verdict: no row
+    lock, so the verdict is advisory; Accept and Credit decide again under their locks). The client only renders
+    them; the released client ignores `can_credit`. A verdict that failed, or that the read deadline did not let
+    start, reads QDIG_ELIGIBILITY_FAILED."""
+    async def read(h):
+        try:
+            await h.run(_require_admin, admin_steam_id, "quarantine", "list", hmac_signature)
+        except HTTPException as ex:
+            raise HTTPException(ex.status_code, _QAPPLY_TEXTS["admin"])
+        # QDIG-1: the stored body is selected through its size (the lane's one CASE: above QDIG_BODY_MAX_BYTES it never reaches
+        # Python, and the 50 rows hand Python at most QDIG_DECODE_BUDGET_BYTES of body text, newest first), read once by _qdig_read_body.
+        rows = await h.read("""
         SELECT s.id, s.mode, s.reason, s.http_status, s.group_id, s.photon_room_id,
                s.player_ids, s.status, s.created_at, s.names, s.name_sids, s.scrub_record,
                CASE WHEN s.sz <= CAST(:body_max AS bigint) AND s.run <= CAST(:budget AS bigint)
@@ -76696,59 +76694,61 @@ async def admin_list_quarantine(
                  ORDER BY q.created_at DESC, q.id DESC
                  LIMIT 50) s
          ORDER BY s.created_at DESC, s.id DESC
-    """), {"body_max": QDIG_BODY_MAX_BYTES, "budget": QDIG_DECODE_BUDGET_BYTES})).mappings().all()
-    # QDIG-1: the facts the plain reason and the score read, in one batch
-    # (_qdig_load). A failure leaves the facts empty: every row then reads as
-    # NEEDS A DECISION with the names of the body as shown (item 43: the view
-    # body, where a deleted participant's name is already replaced, and any
-    # value the row's deleted set holds reads 'deleted player'), which is the
-    # safe direction. Item 43: one ledger read AFTER the statement above (every identity this
-    # route shows was read by it), covering the bodies' open ids and the
-    # player_names' accounts; every row is shown as _qscrub_view_row makes it.
-    view, hits = await _qscrub_view_rows(db, rows, extra_ids=[s for r in rows for s in (r["name_sids"] or [])])
-    pairs = _qdig_read_rows(view)
-    try:
-        async with db.begin_nested():
-            facts = await _qdig_load(db, pairs)
-    except Exception as ex:
-        print(f"[QDIG] admin list facts not read: {type(ex).__name__}")
-        facts = _qdig_empty_facts()
-    out, all_facts = [], facts
-    for r, body in pairs:
-        facts = _qscrub_row_facts(all_facts, r)
-        # QAPPLY-1: the verdict is _qapply_verdict's, which D1 also calls. A
-        # failed check answers one fixed sentence, never the exception's
-        # text (which can carry a statement and runs past 140 characters).
+    """, {"body_max": QDIG_BODY_MAX_BYTES, "budget": QDIG_DECODE_BUDGET_BYTES})
+        # Item 43: the ledger read in this snapshot (the open ids, player_names' accounts), each row as _qscrub_view_row makes it.
+        view, hits = await _qscrub_view_rows(h._db, rows, admit=h._admit,
+                                             extra_ids=[s for r in rows for s in (r["name_sids"] or [])])
+        pairs = _qdig_read_rows(view)
+        # QDIG-1: the facts the reason and the score read, in one batch (_qdig_load). A failure, or the deadline, leaves them empty: every
+        # row then reads NEEDS A DECISION with the view body's names (a value of its deleted set: 'deleted player'), the safe direction.
         try:
-            async with db.begin_nested():
-                verdict = await _qapply_verdict(db, r, body)
-            can_accept, blocked = verdict["can_accept"], verdict["accept_blocked_reason"]
-            can_credit = verdict["can_credit"]
+            async with h._db.begin_nested():
+                facts = await _qdig_load(h._db, pairs, deadline_check=h._admit)
         except Exception as ex:
-            print(f"[QDIG] admin list eligibility for {r['id']} not checked: {type(ex).__name__}")
-            can_accept, blocked, can_credit = False, QDIG_ELIGIBILITY_FAILED, False
-        # The human-readable result and reason, derived from the stored body
-        # (the verbatim report, never trusted as authority): the score with
-        # numbers, winner first, within the 64 characters the shipped client
-        # prints, and the reason as a plain sentence ending in its code.
-        # Names stay PLAIN TEXT here, unescaped: the client draws these
-        # strings as text (NativeUI), never as markdown; a test pins it.
-        v = _qdig_classify(r, body, facts)
-        try:
-            score = _qdig_score(r, v, facts)
-        except Exception:
-            score = ""
-        out.append({
-            "id": str(r["id"]), "mode": r["mode"], "reason": _qdig_admin_reason(r, v, facts),
-            "score": score,
-            "http_status": int(r["http_status"]), "created_at": r["created_at"].isoformat(),
-            "player_names": _qscrub_names_out(r, r["names"], r["name_sids"], hits),
-            "room": _qscrub_room_out(r, r["photon_room_id"]), "status": r["status"],
-            "can_accept": bool(can_accept),
-            "accept_blocked_reason": blocked or "",
-            "can_credit": bool(can_credit),
-        })
-    return {"reports": out}
+            print(f"[QDIG] admin list facts not read: {type(ex).__name__}")
+            facts = _qdig_empty_facts()
+        # QAPPLY-1: the verdict is _qapply_verdict's, which D1 also calls, each in its own savepoint. A failed check
+        # answers one fixed sentence, never the exception's text (which can carry a statement and runs past 140 chars).
+        verdicts = {}
+        for r, body in pairs:
+            try:
+                h._admit()   # the handle's deadline, then the savepoint: what h.run(..., savepoint=True) does
+                async with h._db.begin_nested():
+                    verdicts[str(r["id"])] = await _qapply_verdict(h._db, r, body)
+            except Exception as ex:
+                print(f"[QDIG] admin list eligibility for {r['id']} not checked: {type(ex).__name__}")
+        return {"pairs": pairs, "hits": hits, "facts": facts, "verdicts": verdicts}
+
+    async def build(got):
+        out = []
+        for r, body in got["pairs"]:
+            facts = _qscrub_row_facts(got["facts"], r)
+            verdict = got["verdicts"].get(str(r["id"])) or {
+                "can_accept": False, "accept_blocked_reason": QDIG_ELIGIBILITY_FAILED, "can_credit": False}
+            # The human-readable result and reason, derived from the stored body
+            # (the verbatim report, never trusted as authority): the score with
+            # numbers, winner first, within the 64 characters the shipped client
+            # prints, and the reason as a plain sentence ending in its code.
+            # Names stay PLAIN TEXT here, unescaped: the client draws these
+            # strings as text (NativeUI), never as markdown; a test pins it.
+            v = _qdig_classify(r, body, facts)
+            try:
+                score = _qdig_score(r, v, facts)
+            except Exception:
+                score = ""
+            out.append({
+                "id": str(r["id"]), "mode": r["mode"], "reason": _qdig_admin_reason(r, v, facts),
+                "score": score,
+                "http_status": int(r["http_status"]), "created_at": r["created_at"].isoformat(),
+                "player_names": _qscrub_names_out(r, r["names"], r["name_sids"], got["hits"]),
+                "room": _qscrub_room_out(r, r["photon_room_id"]), "status": r["status"],
+                "can_accept": bool(verdict["can_accept"]),
+                "accept_blocked_reason": verdict["accept_blocked_reason"] or "",
+                "can_credit": bool(verdict["can_credit"]),
+            })
+        return {"reports": out}
+
+    return await _triage_read_txn(db, read, build)
 
 
 @app.post("/api/v1/admin/quarantine/{qid}/discard", tags=["Admin"])
@@ -77405,11 +77405,11 @@ def _triage_pt1(r, t) -> dict:
     }
 
 
-def _triage_report(payload_text):
+def _triage_report(payload_text, shown=None):
     """The capture's payload as the report model, or None when it does not
-    validate (it is then shown, never compared)."""
+    validate (it is then shown, never compared). Item 43: a shown row's markers through its record."""
     try:
-        return FfaMatchReport.model_validate(_json.loads(payload_text))
+        return _qscrub_model_of(FfaMatchReport, _json.loads(payload_text), dict(shown or {}, mode="ffa"), lambda m, p: m.model_validate(p))
     except Exception:
         return None
 
@@ -77775,7 +77775,7 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
     steam, shown = r["steam"], _qscrub_shown(r, pending)
     reports, forms, ids_of = {}, {}, {}
     for q in pending:
-        rep = _triage_report(shown[q["id"]]["payload"]) if mode == "ffa" else None
+        rep = _triage_report(shown[q["id"]]["payload"], shown[q["id"]]) if mode == "ffa" else None
         reports[q["id"]] = rep
         if rep is not None:
             forms[q["id"]] = _triage_kills_form(rep, shown[q["id"]])
@@ -78303,8 +78303,8 @@ def _qdig_int(x, lo, hi) -> bool:
     return type(x) is int and (lo is None or x >= lo) and (hi is None or x <= hi)
 
 
-def _qdig_account(x) -> bool:
-    return type(x) is str and len(x) == 17 and x.isascii() and x.isdigit()
+def _qdig_account(x, row=None) -> bool:   # item 43: or a marker of the deleted set the row's record gives
+    return (type(x) is str and len(x) == 17 and x.isascii() and x.isdigit()) or (row is not None and x in row.get("_qscrub_gone", ()))
 
 
 def _qdig_need(cond, why):
@@ -78330,7 +78330,7 @@ def _qdig_strict_model(model, pl):
 def _qdig_common(pl, players_ids: set) -> dict:
     """The fields every shape shares: reporter, room, started_at, is_ranked."""
     rep = pl.get("reported_by_steam_id")
-    _qdig_need(_qdig_account(rep), "reporter")
+    _qdig_need(_qdig_account(rep) or rep in players_ids, "reporter")   # item 43: players_ids holds the row's markers
     room = pl.get("photon_room_id")
     _qdig_need(room is None or (type(room) is str and 0 < len(room) <= 64), "room")
     started = pl.get("started_at")
@@ -78355,7 +78355,7 @@ def _qdig_read_ffa(pl, row) -> dict:
     out = []
     for p in players:
         _qdig_need(type(p) is dict, "player_shape")
-        _qdig_need(_qdig_account(p.get("steam_id")), "account_id")
+        _qdig_need(_qdig_account(p.get("steam_id"), row), "account_id")
         name = p.get("display_name")
         _qdig_need(type(name) is str and len(name) <= 64, "field_type")
         for f, (lo, hi) in _QDIG_FFA_INT_FIELDS.items():
@@ -78383,8 +78383,8 @@ def _qdig_read_ffa(pl, row) -> dict:
     _qdig_need(sorted(p["slot"] for p in out) == list(range(len(out))), "slots")
     winner = pl.get("winner_steam_id")
     _qdig_need(type(winner) is str and winner in ids, "winner")
-    common = _qdig_common(pl, ids)
-    report = _qdig_strict_model(FfaMatchReport, pl)
+    common = _qdig_common(pl, ids | set(row.get("_qscrub_gone", ())))
+    report = _qscrub_model_of(FfaMatchReport, pl, row, _qdig_strict_model)
     out.sort(key=lambda p: p["slot"])
     return _qdig_body_value(row, shape="ffa", room=_qdig_col_room(row) or common["body_room"],
                             reporter=common["reporter"], winner=winner, players=out,
@@ -78403,7 +78403,7 @@ def _qdig_read_sides(pl, row) -> dict:
         for k in seats:
             e = pl.get(k)
             _qdig_need(type(e) is dict, "player_shape")
-            _qdig_need(_qdig_account(e.get("steam_id")), "account_id")
+            _qdig_need(_qdig_account(e.get("steam_id"), row), "account_id")
             _qdig_need(e["steam_id"] not in seen, "duplicate_player")
             seen.add(e["steam_id"])
             nm = e.get("display_name")
@@ -78416,9 +78416,9 @@ def _qdig_read_sides(pl, row) -> dict:
         lo, hi = _qdig_bounds(spec["model"], spec["points"][n])
         _qdig_need(_qdig_int(pts, lo, hi if hi is not None else QDIG_TEAM_POINTS_MAX), "field_range")
         sides.append({"steams": steams, "names": names, "rounds": r, "points": pts, "won": w == n + 1})
-    common = _qdig_common(pl, seen)
+    common = _qdig_common(pl, seen | set(row.get("_qscrub_gone", ())))
     _qdig_need(common["reporter"] in seen, "reporter")
-    _qdig_strict_model(spec["model"], pl)
+    _qscrub_model_of(spec["model"], pl, row, _qdig_strict_model)
     return _qdig_body_value(row, shape=shape, room=_qdig_col_room(row) or common["body_room"],
                             reporter=common["reporter"], sides=sides, started_at=common["started_at"],
                             is_ranked=common["is_ranked"])
@@ -78518,7 +78518,7 @@ async def _qdig_load(db, pairs, deadline_check=None) -> dict:
     rooms, those games' per-player rows, the lobbies (the rows' own and the
     recorded games'), and the display names of everyone the bodies name.
     `deadline_check` is called before each statement (the triage handle's deadline);
-    the janitor and the Admin list pass none. Each statement is a module
+    the janitor passes none, the Admin list its handle's. Each statement is a module
     constant, so the janitor's boot self-test EXPLAINs every one of them."""
     facts = _qdig_empty_facts()
     rooms, lobby_ids, sids = set(), set(), set()
@@ -87383,12 +87383,22 @@ async def _qapply_reporter_refused(db, lobby, lobby_uuid, g, report) -> bool:
 #   THE RECORD (migration 428). scrub_record is written by
 #   _quarantine_scrub_pass alone, in the UPDATE that rewrites the row:
 #   {"v", "slots": the participant entry numbers rewritten, "refs": the
-#   reference fields rewritten that match no entry, "at", "room_hidden"}.
-#   It identifies nobody. A row HAS A DELETED PARTICIPANT exactly when its
-#   record lists a slot or a ref, or when a ledger read finds one of its
-#   remaining participant ids. The shape of a stored id proves nothing: a
-#   stored id the record does not list is an ordinary id, and no reader
-#   recognises a placeholder by its shape.
+#   reference fields rewritten that match no entry, "owned": {each reference
+#   field rewritten with an entry: that entry's number}, "room_hidden"}. It
+#   holds no time, so the same rewrite stores the same bytes. It identifies
+#   nobody. A row HAS A DELETED PARTICIPANT exactly when its record lists a
+#   slot or a ref, or when a ledger read finds one of its remaining
+#   participant ids. Which leaves belong to a rewritten slot is read from the
+#   record; no stored value is compared with a marker to decide it.
+#
+#   THE MARKERS (method B, form 1). A rewritten entry's id leaves hold
+#   _qscrub_slot_marker(k), a ref that matched no entry _qscrub_ref_marker(n):
+#   each longer than QSCRUB_MARKER_ABOVE, the longest id any id field of the
+#   report models admits. The capture keeps only bodies its caller parsed with
+#   those models, so no kept id equals a marker, whatever digits it has, and a
+#   marker is no value the models or the capture take as an account id. The
+#   readers that parse a shown body with the models reach a rewritten slot
+#   through the row's deleted set first (_qdig_account, _qscrub_model_of).
 #
 #   THE FORM. _qscrub_form is the ONE function that gives a row's rewritten
 #   form (body, note, room_hidden, slots, refs) from the row and the ledger's
@@ -87435,7 +87445,6 @@ _QAPPLY_TEXTS.update({
 })
 _QSCRUB_TEAM_SEATS = ("t1a", "t1b", "t2a", "t2b")
 _QSCRUB_REF_FIELDS = {"ffa": ("winner_steam_id", "reported_by_steam_id"), "team": ("reported_by_steam_id",)}
-_QSCRUB_REF_BASE = 90                                # a ref's placeholder number: 90 + its position
 _QSCRUB_SEAT = frozenset(_QSCRUB_TEAM_SEATS)
 _QSCRUB_TELEMETRY_TEXT = frozenset({"fps_timeline", "ping_timeline", "hit_timeline", "block_timeline",
                                     "damage_dealt_timeline"})
@@ -87640,9 +87649,29 @@ def _qscrub_dump(node) -> str:
     return _json.dumps(node, ensure_ascii=False)
 
 
+def _qscrub_slot_marker(k: int) -> str:
+    """The stored value of a rewritten participant entry's id leaves (method B, form 1): longer than any
+    id field of the report models admits (QSCRUB_MARKER_ABOVE characters), so no body the capture keeps
+    holds it as an id, and no value of the models' or the capture's id grammar equals it."""
+    return f"[deleted participant {int(k)}]"
+
+
+def _qscrub_ref_marker(n: int) -> str:
+    """The stored value of a rewritten reference field that matched no entry (its position n)."""
+    return f"[deleted reference {int(n)}]"
+
+
+# The longest id the report models admit (every steam_id, winner_steam_id and reported_by_steam_id field
+# of FfaMatchReport, FfaPlayerEntry, TeamMatchReport and PlayerMatchData: max_length 20). Every marker is
+# longer; test_delete_held_reports.py reads the bound from the models themselves.
+QSCRUB_MARKER_ABOVE = 20
+
+
 def _qscrub_record(value) -> dict:
-    """A row's scrub record as {"slots": set, "refs": set, "room_hidden": bool}
-    (empty when NULL or unreadable: nothing recorded)."""
+    """A row's scrub record as {"slots": set, "refs": set, "owned": {ref field: entry number},
+    "room_hidden": bool} (empty when NULL or unreadable: nothing recorded). `owned` names each
+    reference field rewritten with its entry: which leaves belong to a rewritten slot is read
+    here, never decided by comparing a stored value with a marker."""
     rec = value
     if isinstance(rec, (str, bytes, bytearray)):
         try:
@@ -87650,10 +87679,12 @@ def _qscrub_record(value) -> dict:
         except Exception:
             rec = None
     if type(rec) is not dict:
-        return {"slots": set(), "refs": set(), "room_hidden": False}
+        return {"slots": set(), "refs": set(), "owned": {}, "room_hidden": False}
     slots = {int(s) for s in (rec.get("slots") or []) if type(s) is int}
     refs = {str(f) for f in (rec.get("refs") or []) if type(f) is str}
-    return {"slots": slots, "refs": refs, "room_hidden": bool(rec.get("room_hidden"))}
+    owned = rec.get("owned") if type(rec.get("owned")) is dict else {}
+    owned = {str(f): int(k) for f, k in owned.items() if type(k) is int and int(k) in slots}
+    return {"slots": slots, "refs": refs, "owned": owned, "room_hidden": bool(rec.get("room_hidden"))}
 
 
 def _qscrub_entries(mode, body) -> tuple:
@@ -87685,10 +87716,10 @@ def _qscrub_entries(mode, body) -> tuple:
 
 def _qscrub_open_from(mode, entries_ids, refs, rec) -> set:
     """The participant ids a ledger read must ask about: those of the entries
-    and refs the record does not list (entries_ids: [(k, id)])."""
-    done_vals = {sid for k, sid in entries_ids if k in rec["slots"]}
+    and refs the record does not list (entries_ids: [(k, id)]). A ref the
+    record lists as owned by a rewritten entry is not asked about."""
     out = {sid for k, sid in entries_ids if k not in rec["slots"]}
-    out |= {v for f, v in refs.items() if f not in rec["refs"] and v not in done_vals}
+    out |= {v for f, v in refs.items() if f not in rec["refs"] and f not in rec["owned"]}
     return {s for s in out if s}
 
 
@@ -87733,23 +87764,31 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
     hits = set() if every else {str(h) for h in hits}
     new = {k for k, e in entries if k not in rec["slots"] and (every or e["steam_id"] in hits)}
     slots = rec["slots"] | new
-    marker = {id(e): f"{k:017d}" for k, e in entries}
-    first_mark = {}
+    slot_of = {id(e): k for k, e in entries}
+    first_new = {}
     for k, e in entries:
         if k in new:
-            first_mark.setdefault(e["steam_id"], marker[id(e)])
-    done_vals = {e["steam_id"] for k, e in entries if k in rec["slots"]}
-    entry_vals = {e["steam_id"] for k, e in entries}
+            first_new.setdefault(e["steam_id"], k)
+    # Ownership (m2): a reference field is rewritten with an entry when, at this rewrite, it holds the id
+    # of an entry rewritten now (an id compared with an id); the record keeps it as owned. A field the
+    # record already lists is never judged by its stored value again.
+    owned = dict(rec["owned"])
+    entry_vals = {e["steam_id"] for k, e in entries if k not in rec["slots"]}
     ref_new, ref_mark = set(), {}
     for n, f in enumerate(_QSCRUB_REF_FIELDS.get(mode, ()), start=1):
         v = refs.get(f)
-        if v is None or f in rec["refs"] or v in done_vals:
+        if f in rec["refs"]:
+            ref_mark[f] = _qscrub_ref_marker(n)
+        elif f in owned:
+            ref_mark[f] = _qscrub_slot_marker(owned[f])
+        elif v is None:
             continue
-        if v in first_mark:
-            ref_mark[f] = first_mark[v]
+        elif v in first_new:
+            owned[f] = first_new[v]
+            ref_mark[f] = _qscrub_slot_marker(owned[f])
         elif v not in entry_vals and (every or v in hits):
             ref_new.add(f)
-            ref_mark[f] = f"{_QSCRUB_REF_BASE + n:017d}"
+            ref_mark[f] = _qscrub_ref_marker(n)
     tokens = set()
     for k, e in entries:
         if k in new:
@@ -87760,11 +87799,11 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
                     tokens.add(val)
     tokens |= {refs[f] for f in ref_new}
     toks = sorted({t.casefold() for t in tokens if t and t.strip()})   # an empty or blank name is no token
-    newids = {id(e) for k, e in entries if k in new}
+    rewritten = {id(e) for k, e in entries if k in slots}
 
     def walk(node, path, owner):
         if isinstance(node, dict):
-            own = node if id(node) in marker else owner
+            own = node if id(node) in slot_of else owner
             return {key: walk(v, path + (key,), own) for key, v in node.items()}
         if isinstance(node, list):
             return [walk(v, path + (i,), owner) for i, v in enumerate(node)]
@@ -87772,9 +87811,9 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
         if cls == "a":
             if len(path) == 1:
                 return ref_mark.get(path[0], node)
-            return marker[id(owner)] if owner is not None and id(owner) in newids else node
+            return _qscrub_slot_marker(slot_of[id(owner)]) if owner is not None and id(owner) in rewritten else node
         if cls == "b":
-            return QSCRUB_DELETED_NAME if owner is not None and id(owner) in newids else node
+            return QSCRUB_DELETED_NAME if owner is not None and id(owner) in rewritten else node
         if cls in ("d", "room"):
             return node
         if (cls == "c" or cls is None) and type(node) is str and _qscrub_holds(node, toks):
@@ -87795,13 +87834,14 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
     out_note = QSCRUB_TEXT_GONE if _qscrub_holds(note, toks) else note
     room_hidden = rec["room_hidden"] or any(_qscrub_holds(r, toks) for r in (rooms or ()))
     refs_all = rec["refs"] | ref_new
-    gone = {f"{k:017d}" for k, e in entries if k in slots}
-    gone |= {f"{_QSCRUB_REF_BASE + n:017d}" for n, f in enumerate(_QSCRUB_REF_FIELDS.get(mode, ()), start=1)
+    gone = {_qscrub_slot_marker(k) for k in slots}
+    gone |= {_qscrub_ref_marker(n) for n, f in enumerate(_QSCRUB_REF_FIELDS.get(mode, ()), start=1)
              if f in refs_all}
     return {"body": out_body, "changed": changed_body or out_note != note, "note": out_note,
             "room_hidden": bool(room_hidden), "slots": sorted(slots), "refs": sorted(refs_all),
-            "deleted": bool(slots or refs_all), "gone": gone,
-            "new": bool(new or ref_new) or (room_hidden and not rec["room_hidden"])}
+            "owned": dict(sorted(owned.items())), "deleted": bool(slots or refs_all), "gone": gone,
+            "new": bool(new or ref_new or len(owned) != len(rec["owned"]))
+                   or (room_hidden and not rec["room_hidden"])}
 
 
 async def _qscrub_ledger_hits(db, ids, admit=None, probe=False):
@@ -88130,11 +88170,45 @@ async def _qscrub_rewrite_row(db, r, hits) -> tuple:
     if not f["new"] and not f["changed"]:
         return 0, 0
     before = _qscrub_record(r["scrub_record"])
-    rec = {"v": QSCRUB_RECORD_V, "slots": f["slots"], "refs": f["refs"],
-           "at": datetime.now(timezone.utc).isoformat(), "room_hidden": f["room_hidden"]}
     await db.execute(text(_QSCRUB_SQL_WRITE), {"pl": f["body"], "note": f["note"],
-                                               "rec": _json.dumps(rec), "id": str(r["id"])})
+                                               "rec": _qscrub_record_text(f), "id": str(r["id"])})
     return 1, len(set(f["slots"]) - before["slots"])
+
+
+def _qscrub_record_text(f) -> str:
+    """The record the walk stores for a form f, as one text: the same form gives the same bytes, so two
+    deletions walked one after the other, in either order, or both in one walk, store the same record
+    (it holds no time)."""
+    return _json.dumps({"v": QSCRUB_RECORD_V, "slots": list(f["slots"]), "refs": list(f["refs"]),
+                        "owned": dict(f["owned"]), "room_hidden": bool(f["room_hidden"])}, sort_keys=True)
+
+
+def _qscrub_model_of(model, pl, row, validate):
+    """The report model of a body as an output shows it (method B's readers): a rewritten slot's markers
+    are longer than the models' id fields admit, so the model is validated over a copy in which each (a)
+    leaf holding a value of the row's deleted set (row["_qscrub_gone"], from its record) holds "" instead,
+    and each such leaf of the returned model holds the marker again. With no deleted set: validate as is."""
+    gone = frozenset(row.get("_qscrub_gone") or ())
+    if not gone or type(pl) is not dict:
+        return validate(model, pl)
+    mode, at = row.get("mode"), []
+
+    def strip(node, path):
+        if isinstance(node, dict):
+            return {k: strip(v, path + (k,)) for k, v in node.items()}
+        if isinstance(node, list):
+            return [strip(v, path + (i,)) for i, v in enumerate(node)]
+        if type(node) is str and node in gone and _qscrub_path_class(mode, path) == "a":
+            at.append((path, node))
+            return ""
+        return node
+    m = validate(model, strip(pl, ()))
+    for path, val in at:
+        obj = m
+        for seg in path[:-1]:
+            obj = obj[seg] if type(seg) is int else getattr(obj, seg)
+        setattr(obj, path[-1], val)
+    return m
 
 
 def _quarantine_scrub_log(res: dict) -> None:

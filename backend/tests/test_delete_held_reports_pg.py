@@ -528,31 +528,84 @@ def test_pg_m5_accept_and_credit_wait_at_the_gate_for_a_deletion_holding_the_key
     run_env(monkeypatch, body)
 
 
-def test_pg_m5_the_admin_list_reads_the_ledger_after_its_identity_reads(monkeypatch):
-    """A deletion that commits after the list read the players' names and
-    before its ledger read: the list shows neither the id nor the name, and
-    its verdict is "account". The control without the deletion shows them."""
-    async def body(env):
-        lob, qid = await held(env)
-        gone, tok = lob.sids[1], token(lob, 1)
-        real = main._qscrub_ledger_hits
-        fire = {"on": False, "done": False}
+def test_pg_r2_a_the_admin_list_answers_from_one_snapshot_whatever_statement_a_deletion_follows(monkeypatch):
+    """Method A's holder. The Admin list route is called directly; an engine
+    hook counts the statements of that call's own connection and checks it
+    fires inside the call. Run k commits a deletion on a second connection
+    right after the route's statement k. For every k from 2 to the route's
+    count the answer equals, field for field, the answer taken just before:
+    the deletion is not seen. For k = 1 (the statement that sets the level;
+    PostgreSQL takes the snapshot at the next one) and for a deletion
+    committed before the call, the answer hides the participant. The next
+    answer after every run hides it everywhere. Each run lists one pending
+    row of a new lobby (the earlier rows are set aside), so every run has the
+    same count. The read deadline is widened here only, because the hook's
+    deletion runs inside the route's read."""
+    from sqlalchemy import event
+    from sqlalchemy.util import await_only
 
-        async def hooked(db, ids, admit=None, probe=False):
-            if fire["on"] and not fire["done"]:
-                fire["done"] = True
-                await delete(env, gone)
-            return await real(db, ids, admit, probe)
-        monkeypatch.setattr(main, "_qscrub_ledger_hits", hooked)
-        # the list's player_names are the accounts' current names: the account carries the token as its name
-        await env.conn.execute("UPDATE players SET display_name = $2 WHERE steam_id = $1", gone, tok)
-        ctl = await outputs(env, lob)
-        assert tok in ctl["list"], "control: before the deletion the list shows the name"
-        fire["on"] = True
-        out = await outputs(env, lob)
-        assert fire["done"], "the hook ran"
-        assert_hidden({"list": out["list"]}, [gone, tok])
-        assert (await listed(env, qid))["accept_blocked_reason"] == T["account"]
+    async def body(env):
+        monkeypatch.setattr(main, "_TRIAGE_READ_BUDGET_S", 60.0)
+        st = {"conn": None, "n": 0, "at": None, "fired": None, "in_route": False, "gone": None}
+
+        def hook(conn, cursor, statement, params, context, executemany):
+            if conn is not st["conn"]:
+                return
+            st["n"] += 1
+            if st["at"] == st["n"]:
+                assert st["in_route"], "the hook fired outside the Admin list call"
+                st["fired"] = st["n"]
+                await_only(delete(env, st["gone"]))
+
+        async def call(at):
+            st.update(n=0, at=at, fired=None)
+            async with env.sm() as db:
+                st["conn"] = (await db.connection()).sync_connection
+                st["in_route"] = True
+                try:
+                    a = await env._call(lambda: main.admin_list_quarantine(
+                        admin_steam_id=ADMIN, hmac_signature=asig("quarantine", "list"), db=db))
+                finally:
+                    st["in_route"], st["conn"] = False, None
+            assert a.status == 200, a
+            return a.body, st["n"]
+
+        def hidden(ans, qid, gone, tok, where):
+            assert_hidden({"list": json.dumps(ans, default=str)}, [gone, tok], where)
+            (row,) = [r for r in ans["reports"] if r["id"] == qid]
+            assert row["accept_blocked_reason"] == T["account"], (where, row)
+
+        event.listen(env.engine.sync_engine, "after_cursor_execute", hook)
+        try:
+            k, n0 = 0, None
+            while n0 is None or k <= n0:
+                lob, qid = await held(env)
+                gone, tok = lob.sids[1], token(lob, 1)
+                await env.conn.execute("UPDATE players SET display_name = $2 WHERE steam_id = $1", gone, tok)
+                st["gone"] = gone
+                before, n = await call(None)
+                assert tok in json.dumps(before) and [r["id"] for r in before["reports"]] == [qid], \
+                    "control: before the deletion the list holds this run's row and shows the name"
+                n0 = n if n0 is None else n0
+                assert n == n0 and n0 >= 3, ("every run has the same statement count", n, n0)
+                if k == 0:
+                    await delete(env, gone)
+                    got, _n = await call(None)
+                else:
+                    got, _n = await call(k)
+                    assert st["fired"] == k, ("the deletion followed statement k", k, st["fired"])
+                if k >= 2:
+                    d = _diff_paths(before, got)
+                    assert d == [], ("a deletion after statement %d of %d was seen by the answer" % (k, n0), d[:8])
+                else:
+                    hidden(got, qid, gone, tok, "deletion before the snapshot (k=%d): " % k)
+                after, _n = await call(None)
+                hidden(after, qid, gone, tok, "the next answer (k=%d): " % k)
+                await env.conn.execute("UPDATE match_report_quarantine SET status = 'discarded' WHERE id = $1",
+                                       uuid.UUID(qid))
+                k += 1
+        finally:
+            event.remove(env.engine.sync_engine, "after_cursor_execute", hook)
     run_env(monkeypatch, body)
 
 

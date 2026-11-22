@@ -6,8 +6,9 @@
 --       pass rewrites the row. Written by that pass alone, in the same UPDATE
 --       as the rewritten body and note: {"v": 1, "slots": [the participant
 --       entry numbers rewritten], "refs": [the reference fields rewritten
---       that match no entry], "at": the time, "room_hidden": whether the
---       row's room text is shown}. It identifies nobody. A row has a deleted
+--       that match no entry], "owned": {each reference field rewritten with
+--       an entry: that entry's number}, "room_hidden": whether the row's room
+--       text is hidden}. It holds no time. It identifies nobody. A row has a deleted
 --       participant when this is not NULL or when a ledger read finds one of
 --       its participant ids; the shape of a stored id proves nothing.
 --   deleted_steam_ids.held_rewritten_at   timestamptz, NULL at the deletion;

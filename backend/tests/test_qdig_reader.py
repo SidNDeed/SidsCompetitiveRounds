@@ -397,9 +397,15 @@ def test_census_one_reader_of_the_stored_body():
     assert "_qdig_read_body" in fns
     touching = sorted(name for name, fn in fns.items() if list(_touches_payload(fn)))
     assert touching == ["_qdig_read_body"], touching
+    # Item 43: a consumer reads through _qdig_read_rows itself or through _qscrub_read_rows, which hands it
+    # the rows as the outputs show them and calls _qdig_read_rows.
+    view = [n for n in ast.walk(ast.parse(open(MAIN_SRC, encoding="utf-8").read()))
+            if isinstance(n, ast.AsyncFunctionDef) and n.name == "_qscrub_read_rows"]
+    assert len(view) == 1 and "_qdig_read_rows" in {
+        n.func.id for n in ast.walk(view[0]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     for consumer in ("_qdig_janitor_pass", "admin_list_quarantine", "internal_quarantine_digest"):
         calls = {n.func.id for n in ast.walk(fns[consumer]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-        assert "_qdig_read_rows" in calls, consumer
+        assert calls & {"_qdig_read_rows", "_qscrub_read_rows"}, consumer
 
 
 def test_census_every_lane_statement_selects_the_body_through_its_size():
