@@ -273,6 +273,10 @@ SHORT_WHOLE_LINES = frozenset({
     "{0} of {1}",
     "{0} s",
     "{0} ms",
+    # SESSION-STATS-1 (RULING-11 (ii)): the aim tile's value in degrees, the
+    # whole value cell ("0.6-1.1°", "114.6+°"); a locale may move the sign.
+    "{0}-{1}°",
+    "{0}+°",
 })
 
 

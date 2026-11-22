@@ -2154,6 +2154,7 @@
   "Play Now failed",
   "Play Now sent - starts when your opponent presses it too",
   "Play a tournament through to the end without forfeiting a single match",
+  "Play stats are not in this report",
   "Play your first ranked match here",
   "Player",
   "Player Cards",
@@ -3350,7 +3351,6 @@
   "Your placements:  <color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rdx{2}</color>  <color=#888>(played {3})</color>",
   "Your placements: <color=#888>no completed tournaments yet</color>",
   "Your play",
-  "Your play stats are not in this report",
   "Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's machine, and a pile of cards ride the block event. This page covers all of it.\n\n<color=#FFD94D><b>WHAT PRESSING BLOCK DOES</b></color>\n\nAn off-cooldown block press does three things at once, bullet or no bullet:\n\n- Runs every card effect that rides your block. Shield Charge fires before everything else, then the main chain - Empower charges here, block-heal cards heal here, and block-spawn cards (Frost Slam, Supernova, Teleport) place their effects here.\n- Starts the cooldown.\n- Arms the absorb window: <color=#7FE87F>your shield absorbs for exactly 0.3 seconds after the press</color>.\n\nActivating and absorbing are separate events. The press always happens; absorption only happens if a bullet reaches you inside the window.\n\n<color=#FFD94D><b>WHAT AN ABSORBED BULLET DOES</b></color>\n\n- It deals no damage, no knockback, no slow, and spawns none of its on-hit effects.\n- Its velocity is reversed - it flies straight back the way it came.\n- The shooter loses their immunity to it: <color=#7FE87F>a reflected bullet can hit its own shooter</color>.\n- Your 'on successful block' card effects fire - unless the bullet you blocked was one of your own.\n- A few special bullets are destroyed on block instead of reflected.\n\nThe same window negates almost everything else that can touch you: direct damage, knockback, bullet slow, explosion slow and silence, stun, and poison or burn ticks (see <color=#7FD4FF>Poison & damage over time</color>). A crate or saw that hits your shield is bounced away harder than it would be off your body. Even the arena edge respects it: flying off-screen while blocking costs no damage and launches you back in twice as hard (see <color=#7FD4FF>Movement & shield tech</color>).\n\n<color=#FFD94D><b>COOLDOWN</b></color>\n\n- Base cooldown is 4 seconds. Cards modify it by adding to it or multiplying it.\n- The timer runs on game time, so slow-motion moments stretch it in real time.\n- The recharge is announced: a reload particle and a sound play the moment your shield is ready again.\n- <color=#FF6666>Presses during cooldown do nothing at all</color> - no window, no card effects.\n\n<color=#FFD94D><b>ECHO BLOCKS</b></color>\n\nCards that grant additional blocks turn one press into a burst: the first block schedules the extras in quick succession, and each echo re-runs the full card chain and re-arms the 0.3 second absorb window <color=#7FE87F>without restarting the cooldown</color>. One press buys a longer stretch of near-continuous cover.\n\nTwo wrinkles: card effects can ignore specific block types, and Empower is the one that matters - it charges only from a real press, never from echoes or Shield Charge dashes, and the charge is spent on your next fired shot.\n\n<color=#FFD94D><b>I BLOCKED ON TIME AND STILL GOT HIT</b></color>\n\nThe absorb decision is not made on your machine. Every bullet is simulated separately on every player's PC, and the copy that counts is the shooter's. When their copy of the bullet reaches you, their game checks their copy of YOUR shield - and that copy only turns on once your press has crossed the network, about half your ping plus half theirs after you pressed. A bullet that reached you on their screen inside that gap is ruled unblocked, the damage is sent as a final number, and nothing on your machine can refuse it. Your shield being visibly up on your screen never enters the decision.\n\nThe flip side is symmetric: your bullets are judged on YOUR screen. If your shot connected on your machine, it connects. The full mechanism and the numbers live one article over (see <color=#7FD4FF>Netcode & Photon</color>).\n\n<color=#FFD94D><b>WHAT THE MOD REPAIRS</b></color>\n\nVanilla ROUNDS has a family of bugs where block dies silently between games: the rematch teardown can destroy card objects half-way, leaving dead 'zombie' hooks attached to your block. The next game your shield animates and starts its cooldown but absorbs nothing - or basic blocking works while a card effect like Shield Charge never fires again.\n\nThe mod sweeps those dead hooks out at every game start, on every rematch, and right before every block executes, and one broken card hook no longer cancels the rest of your block. These repairs run everywhere because they only remove provably dead leftovers - restoring the block vanilla meant you to have, never inventing a new rule. <color=#7FE87F>A non-modded player always gets pure vanilla gameplay</color> (see <color=#7FD4FF>Vanilla stays vanilla</color>). The complete repair list lives in <color=#7FD4FF>Bug fixes the mod ships</color>.",
   "Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.",
   "Your view starts at the next round - that is the first moment the score, cards and health can be shown correctly.",
@@ -3365,7 +3365,7 @@
   "absorbs everything",
   "advanced",
   "after a handful of series",
-  "aim error, mrad",
+  "aim error, degrees",
   "also locks when any game is decided",
   "always earns x1.5 pay",
   "an empty slot - no crash, no fallback",
@@ -3514,7 +3514,7 @@
   "middle over {0} magazines",
   "middle over {0} reloads",
   "middle press {0}",
-  "middle time after you saw them again, {0} times",
+  "middle time after sight came back, {0} times",
   "missing frames: have {0} of {1}",
   "mod",
   "mod-issued",
@@ -3821,11 +3821,11 @@
   "{0} wins the game!",
   "{0} years ago",
   "{0}'s binder is private - they can still propose a trade to you",
-  "{0}+ mrad",
+  "{0}+°",
   "{0}-card draw",
   "{0}-player FFA",
   "{0}-player FFA starting in 5 seconds!",
-  "{0}-{1} mrad",
+  "{0}-{1}°",
   "{0}: <color=#888>(not bound)</color>",
   "{0}: <color=#FF9966>OFF</color>",
   "{0}h ago",
@@ -14597,6 +14597,11 @@
    "location": "AchievementDefs",
    "kind": "table"
   },
+  "Play stats are not in this report": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Play your first ranked match here": {
    "surface": "CompetitiveUI",
    "location": "DrawRankedHintCallout",
@@ -20577,11 +20582,6 @@
    "location": "BuildMine",
    "kind": "Tr"
   },
-  "Your play stats are not in this report": {
-   "surface": "SessionReportModel",
-   "location": "BuildMine",
-   "kind": "Tr"
-  },
   "Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's machine, and a pile of cards ride the block event. This page covers all of it.\n\n<color=#FFD94D><b>WHAT PRESSING BLOCK DOES</b></color>\n\nAn off-cooldown block press does three things at once, bullet or no bullet:\n\n- Runs every card effect that rides your block. Shield Charge fires before everything else, then the main chain - Empower charges here, block-heal cards heal here, and block-spawn cards (Frost Slam, Supernova, Teleport) place their effects here.\n- Starts the cooldown.\n- Arms the absorb window: <color=#7FE87F>your shield absorbs for exactly 0.3 seconds after the press</color>.\n\nActivating and absorbing are separate events. The press always happens; absorption only happens if a bullet reaches you inside the window.\n\n<color=#FFD94D><b>WHAT AN ABSORBED BULLET DOES</b></color>\n\n- It deals no damage, no knockback, no slow, and spawns none of its on-hit effects.\n- Its velocity is reversed - it flies straight back the way it came.\n- The shooter loses their immunity to it: <color=#7FE87F>a reflected bullet can hit its own shooter</color>.\n- Your 'on successful block' card effects fire - unless the bullet you blocked was one of your own.\n- A few special bullets are destroyed on block instead of reflected.\n\nThe same window negates almost everything else that can touch you: direct damage, knockback, bullet slow, explosion slow and silence, stun, and poison or burn ticks (see <color=#7FD4FF>Poison & damage over time</color>). A crate or saw that hits your shield is bounced away harder than it would be off your body. Even the arena edge respects it: flying off-screen while blocking costs no damage and launches you back in twice as hard (see <color=#7FD4FF>Movement & shield tech</color>).\n\n<color=#FFD94D><b>COOLDOWN</b></color>\n\n- Base cooldown is 4 seconds. Cards modify it by adding to it or multiplying it.\n- The timer runs on game time, so slow-motion moments stretch it in real time.\n- The recharge is announced: a reload particle and a sound play the moment your shield is ready again.\n- <color=#FF6666>Presses during cooldown do nothing at all</color> - no window, no card effects.\n\n<color=#FFD94D><b>ECHO BLOCKS</b></color>\n\nCards that grant additional blocks turn one press into a burst: the first block schedules the extras in quick succession, and each echo re-runs the full card chain and re-arms the 0.3 second absorb window <color=#7FE87F>without restarting the cooldown</color>. One press buys a longer stretch of near-continuous cover.\n\nTwo wrinkles: card effects can ignore specific block types, and Empower is the one that matters - it charges only from a real press, never from echoes or Shield Charge dashes, and the charge is spent on your next fired shot.\n\n<color=#FFD94D><b>I BLOCKED ON TIME AND STILL GOT HIT</b></color>\n\nThe absorb decision is not made on your machine. Every bullet is simulated separately on every player's PC, and the copy that counts is the shooter's. When their copy of the bullet reaches you, their game checks their copy of YOUR shield - and that copy only turns on once your press has crossed the network, about half your ping plus half theirs after you pressed. A bullet that reached you on their screen inside that gap is ruled unblocked, the damage is sent as a final number, and nothing on your machine can refuse it. Your shield being visibly up on your screen never enters the decision.\n\nThe flip side is symmetric: your bullets are judged on YOUR screen. If your shot connected on your machine, it connects. The full mechanism and the numbers live one article over (see <color=#7FD4FF>Netcode & Photon</color>).\n\n<color=#FFD94D><b>WHAT THE MOD REPAIRS</b></color>\n\nVanilla ROUNDS has a family of bugs where block dies silently between games: the rematch teardown can destroy card objects half-way, leaving dead 'zombie' hooks attached to your block. The next game your shield animates and starts its cooldown but absorbs nothing - or basic blocking works while a card effect like Shield Charge never fires again.\n\nThe mod sweeps those dead hooks out at every game start, on every rematch, and right before every block executes, and one broken card hook no longer cancels the rest of your block. These repairs run everywhere because they only remove provably dead leftovers - restoring the block vanilla meant you to have, never inventing a new rule. <color=#7FE87F>A non-modded player always gets pure vanilla gameplay</color> (see <color=#7FD4FF>Vanilla stays vanilla</color>). The complete repair list lives in <color=#7FD4FF>Bug fixes the mod ships</color>.": {
    "surface": "InfoLibrary",
    "location": "(file scope)",
@@ -20652,7 +20652,7 @@
    "location": "BuildGlickoRd",
    "kind": "Tr"
   },
-  "aim error, mrad": {
+  "aim error, degrees": {
    "surface": "SessionReportModel",
    "location": "BuildMine",
    "kind": "Tr"
@@ -21397,7 +21397,7 @@
    "location": "BuildLane",
    "kind": "TrF"
   },
-  "middle time after you saw them again, {0} times": {
+  "middle time after sight came back, {0} times": {
    "surface": "SessionReportModel",
    "location": "MsTile",
    "kind": "TrF"
@@ -22932,7 +22932,7 @@
    "location": "RefreshCompose",
    "kind": "TrF"
   },
-  "{0}+ mrad": {
+  "{0}+°": {
    "surface": "SessionReportModel",
    "location": "BuildSide",
    "kind": "TrF"
@@ -22952,7 +22952,7 @@
    "location": "ArmFfaLock",
    "kind": "TrF"
   },
-  "{0}-{1} mrad": {
+  "{0}-{1}°": {
    "surface": "SessionReportModel",
    "location": "BuildSide",
    "kind": "TrF"
