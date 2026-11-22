@@ -280,6 +280,21 @@ def test_t12_the_bar_head_and_the_count_column_never_read_as_one_count():
     assert "s.SetValues[k]" in view and "s.SetSubs[k]" in view
 
 
+def test_fa_the_view_draws_the_aim_pictures_from_the_models_one_top_fractions():
+    """RULING-16 F-A: the model computes both players' fractions on one top
+    (SessionReportRules.AimFractions, executed by the harness: "aim F-A");
+    the view only multiplies each fraction by the picture's height."""
+    build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
+    assert "var aimF = AimFractions(y.Sides.ConvertAll(s => s.AimH));" in build \
+        and "y.Sides[si].AimF = aimF[si];" in build, "F-A: the model does not set the one-top fractions"
+    draw = _cs_body(VIEW, "private static void DrawAimHist(Rect r, float[] frac, Color c)")
+    assert "float h = r.height * frac[k];" in draw and draw.count("/") == 1 and "foreach" not in draw, \
+        "F-A: the view scales the aim picture itself"
+    view = strip_comments_only(VIEW.read_text(encoding="utf-8"))
+    assert "y.Sides[s].AimF, y.Sides[s].Tint);" in view and "y.Sides[s].AimH" not in view, \
+        "F-A: the view draws from the raw histogram"
+
+
 def test_t12_the_aim_spread_reads_in_degrees_and_the_model_keeps_mrad():
     """RULING-11 (ii): the value and the histogram's axis are written in
     degrees with one decimal (SessionReportRules.AimDegrees, executed by the

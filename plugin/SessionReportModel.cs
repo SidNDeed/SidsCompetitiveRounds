@@ -211,6 +211,10 @@ namespace CompetitiveRounds
             /// <summary>The player's aim histogram (summed over their shown games);
             /// null when none of their games carries one.</summary>
             public long[] AimH;
+            /// <summary>RULING-16 F-A: the picture's bars as fractions of its
+            /// height, on the one top of all players (AimFractions); null when
+            /// nothing is drawn.</summary>
+            public float[] AimF;
         }
 
         /// <summary>SESSION-STATS-1: the "Your play" page (F5 view only), FORM B:
@@ -565,6 +569,8 @@ namespace CompetitiveRounds
             // per player: one player's missing number never blanks the other's).
             foreach (string id in lanes)
                 y.Sides.Add(BuildSide(m, env, id, PartsOf(env.Games, id)));
+            var aimF = AimFractions(y.Sides.ConvertAll(s => s.AimH));
+            for (int si = 0; si < y.Sides.Count; si++) y.Sides[si].AimF = aimF[si];
 
             // One row per game, in set order, one lane per player.
             for (int gi = 0; gi < env.Games.Count; gi++)

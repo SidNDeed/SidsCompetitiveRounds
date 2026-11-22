@@ -1010,9 +1010,9 @@ namespace CompetitiveRounds
                 bool any = false;
                 for (int s = 0; s < sides; s++)
                 {
-                    if (y.Sides[s].AimH == null) continue;
+                    if (y.Sides[s].AimF == null) continue;
                     any = true;
-                    DrawAimHist(new Rect(area.x + s * (hw + 8f), area.y, hw, area.height), y.Sides[s].AimH, y.Sides[s].Tint);
+                    DrawAimHist(new Rect(area.x + s * (hw + 8f), area.y, hw, area.height), y.Sides[s].AimF, y.Sides[s].Tint);
                 }
                 if (!any) continue;
                 GUI.Label(new Rect(area.x, area.yMax + 2f, 60f, 18f), "<color=#8FA3B8>" + y.AimLo + "</color>", stTiny);
@@ -1021,14 +1021,14 @@ namespace CompetitiveRounds
             }
         }
 
-        private static void DrawAimHist(Rect r, long[] hist, Color c)
+        // RULING-16 F-A: the model gives each bar's fraction of the height (one
+        // top for every player); the view only multiplies by the height.
+        private static void DrawAimHist(Rect r, float[] frac, Color c)
         {
-            long max = 1;
-            foreach (long v in hist) if (v > max) max = v;
-            float bw = r.width / hist.Length;
-            for (int k = 0; k < hist.Length; k++)
+            float bw = r.width / frac.Length;
+            for (int k = 0; k < frac.Length; k++)
             {
-                float h = r.height * hist[k] / max;
+                float h = r.height * frac[k];
                 if (h > 0f) Fill(new Rect(r.x + k * bw + 1f, r.yMax - h, Mathf.Max(1f, bw - 2f), h), c);
             }
         }

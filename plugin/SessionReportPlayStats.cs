@@ -360,6 +360,36 @@ namespace CompetitiveRounds
             return h;
         }
 
+        /// <summary>RULING-16 F-A: the players' aim pictures on ONE axis. Each
+        /// bin's bar is that player's share of their own histogram's total; every
+        /// side is drawn against one top, the largest share of any side drawn.
+        /// Per side: the fraction of the picture's height of each bin, or null
+        /// (nothing drawn) for a side with no histogram or a total of zero.</summary>
+        internal static List<float[]> AimFractions(IList<long[]> sides)
+        {
+            var shares = new List<float[]>();
+            float top = 0f;
+            foreach (var h in sides)
+            {
+                long n = 0;
+                if (h != null) foreach (long v in h) n += Math.Max(0L, v);
+                if (h == null || n <= 0) { shares.Add(null); continue; }
+                var s = new float[h.Length];
+                for (int i = 0; i < h.Length; i++)
+                {
+                    s[i] = Math.Max(0L, h[i]) / (float)n;
+                    if (s[i] > top) top = s[i];
+                }
+                shares.Add(s);
+            }
+            for (int k = 0; k < shares.Count; k++)
+            {
+                if (shares[k] == null) continue;
+                for (int i = 0; i < shares[k].Length; i++) shares[k][i] /= top;
+            }
+            return shares;
+        }
+
         // -- T12 client part (RULING-10, -11, -12): what the stream and the F5 view
         //    draw the same way. Pure; the harness executes each one. -------------
 

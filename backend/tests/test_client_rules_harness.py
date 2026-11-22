@@ -1710,6 +1710,12 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     # QUESTION-8 (B), RULING-14
     "stream scale: at the broadcast's 1920x1080 the set page draws under its own scale, inside the body and the frame",
     "stream scale mutants: a scale the body cannot hold, or the game rows drawn too, is refused; a small window draws at 1",
+    # RULING-16 F-A (one top for both aim pictures) and F-G (the shared middle vectors)
+    "aim F-A: both players' aim pictures stand on one top: the flatter side's tallest bar is lower by the ratio of the two largest shares",
+    "aim F-A mutant: each side drawn against its own top reds the one-top claim (control green)",
+    "aim F-A (control): a side with no histogram, or a total of zero, draws nothing",
+    "middle F-G: the client's middle gives each shared vector's value",
+    "middle F-G mutant: the upper middle reds the shared vectors (control green)",
 ])
 def test_the_your_play_page_rules_each_have_a_case(harness_run, name):
     """SESSION-STATS-1: the part's parse, the timing bar's places and counts,

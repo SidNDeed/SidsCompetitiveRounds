@@ -226,6 +226,127 @@ namespace CompetitiveRounds
             Check(r, "stream scale mutants: a scale the body cannot hold, or the game rows drawn too, is refused; a small window draws at 1",
                   !cutAt2 && !rowsToo && kSmall == 1f,
                   "x2 " + (cutAt2 ? "FITS" : "refused") + " rows " + (rowsToo ? "FIT" : "refused") + " 1280x720 k=" + kSmall.ToString(CultureInfo.InvariantCulture));
+
+            // RULING-16 F-A: one top for both players' aim pictures. Side 1: 8 of 10 in one
+            // bin (largest share 0.8); side 2: 20 volleys spread, largest share 6/20 = 0.3.
+            var peaked = new long[PS_AIM_BINS];
+            peaked[1] = 8; peaked[2] = 2;
+            var flat = new long[PS_AIM_BINS];
+            flat[1] = 4; flat[2] = 6; flat[3] = 6; flat[4] = 4;
+            var pair = new List<long[]> { peaked, flat };
+            string gotReal, gotMut;
+            bool oneTop = OneTopHolds(AimFractions(pair), out gotReal);
+            bool mutTop = OneTopHolds(MutantAimOwnTop(pair), out gotMut);
+            Check(r, "aim F-A: both players' aim pictures stand on one top: the flatter side's tallest bar is lower by the ratio of the two largest shares",
+                  oneTop, gotReal);
+            Check(r, "aim F-A mutant: each side drawn against its own top reds the one-top claim (control green)",
+                  oneTop && !mutTop, "real " + gotReal + " | mutant " + (mutTop ? "STAYED GREEN " : "red as required ") + gotMut);
+            var none = AimFractions(new List<long[]> { null, new long[PS_AIM_BINS], flat });
+            Check(r, "aim F-A (control): a side with no histogram, or a total of zero, draws nothing",
+                  none.Count == 3 && none[0] == null && none[1] == null && none[2] != null && Near(Max(none[2]), 1f),
+                  none.Count + " " + (none[0] == null) + " " + (none[1] == null) + " " + (none[2] == null ? "null" : Max(none[2]).ToString(CultureInfo.InvariantCulture)));
+
+            // RULING-16 F-G: the shared middle vectors, also read by the server's test.
+            string vecPath = MiddleVectorsPath();
+            var vecs = vecPath == null ? new List<string[]>() : MiddleVectors(vecPath);
+            string vecBad = "";
+            foreach (var v in vecs)
+            {
+                int? got = LowerMiddle(VectorValues(v[1]));
+                string g = got.HasValue ? got.Value.ToString(CultureInfo.InvariantCulture) : "none";
+                if (g != v[2]) vecBad += " " + v[0] + "=" + g;
+            }
+            bool mutVec = true;
+            foreach (var v in vecs)
+            {
+                int? got = MutantUpperMiddle(VectorValues(v[1]));
+                string g = got.HasValue ? got.Value.ToString(CultureInfo.InvariantCulture) : "none";
+                mutVec &= g == v[2];
+            }
+            Check(r, "middle F-G: the client's middle gives each shared vector's value",
+                  vecs.Count >= 7 && vecBad.Length == 0,
+                  (vecPath == null ? "no vector file" : vecs.Count + " vectors") + (vecBad.Length == 0 ? "" : " differ:" + vecBad));
+            Check(r, "middle F-G mutant: the upper middle reds the shared vectors (control green)",
+                  vecs.Count >= 7 && vecBad.Length == 0 && !mutVec, mutVec ? "mutant STAYED GREEN" : "mutant red as required");
+        }
+
+        private static float Max(float[] xs)
+        {
+            float m = 0f;
+            foreach (float x in xs) if (x > m) m = x;
+            return m;
+        }
+
+        // F-A's claim over a pair of fractions: side 1's tallest bar is the whole height and
+        // side 2's stands at 0.3 / 0.8 of it (each bar its own share against the one top).
+        private static bool OneTopHolds(List<float[]> f, out string got)
+        {
+            got = f == null || f.Count != 2 || f[0] == null || f[1] == null ? "null"
+                : Max(f[0]).ToString("F3", CultureInfo.InvariantCulture) + "/" + Max(f[1]).ToString("F3", CultureInfo.InvariantCulture);
+            return got != "null" && Near(Max(f[0]), 1f) && Math.Abs(Max(f[1]) - 0.3f / 0.8f) < 1e-4f
+                   && Math.Abs(f[1][1] - 0.2f / 0.8f) < 1e-4f && Math.Abs(f[0][2] - 0.2f / 0.8f) < 1e-4f;
+        }
+
+        // F-A mutant: each side scaled to its own largest bin (the drawing before RULING-16).
+        private static List<float[]> MutantAimOwnTop(IList<long[]> sides)
+        {
+            var outF = new List<float[]>();
+            foreach (var h in sides)
+            {
+                long max = 0;
+                if (h != null) foreach (long v in h) if (v > max) max = v;
+                if (h == null || max <= 0) { outF.Add(null); continue; }
+                var f = new float[h.Length];
+                for (int i = 0; i < h.Length; i++) f[i] = h[i] / (float)max;
+                outF.Add(f);
+            }
+            return outF;
+        }
+
+        // F-G mutant: the upper middle of the sorted list.
+        private static int? MutantUpperMiddle(IList<int> xs)
+        {
+            if (xs == null || xs.Count == 0) return null;
+            var s = new List<int>(xs);
+            s.Sort();
+            return s[s.Count / 2];
+        }
+
+        private static string MiddleVectorsPath()
+        {
+            foreach (string start in new[] { System.IO.Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+            {
+                var d = new System.IO.DirectoryInfo(start);
+                while (d != null)
+                {
+                    string p = System.IO.Path.Combine(d.FullName, "tools", "client-rules-harness", "middle-vectors.txt");
+                    if (System.IO.File.Exists(p)) return p;
+                    d = d.Parent;
+                }
+            }
+            return null;
+        }
+
+        // One vector per line, "name | values | middle"; a line starting with # is a comment.
+        private static List<string[]> MiddleVectors(string path)
+        {
+            var outV = new List<string[]>();
+            foreach (string line in System.IO.File.ReadAllLines(path))
+            {
+                if (line.Trim().Length == 0 || line.TrimStart().StartsWith("#")) continue;
+                var cells = line.Split('|');
+                if (cells.Length != 3) continue;
+                outV.Add(new[] { cells[0].Trim(), cells[1].Trim(), cells[2].Trim() });
+            }
+            return outV;
+        }
+
+        private static List<int> VectorValues(string cell)
+        {
+            var xs = new List<int>();
+            foreach (string t in cell.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                xs.Add(int.Parse(t, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture));
+            return xs;
         }
 
         private static bool Near(float a, float b) => Math.Abs(a - b) < 1e-4f;
