@@ -60,8 +60,12 @@ namespace CompetitiveRounds
         /// <summary>Build pages measured by the last DrawBuilds pass (the body
         /// height decides how many rows fit); 1 until a pass has run.</summary>
         private static int buildPages = 1;
+        /// <summary>SESSION-STATS-1: the "Your play" pages of the F5 view (after
+        /// Progress, before the builds), measured like the builds; 1 until a pass
+        /// has run. The broadcast playback shows none (it does not ask for the part).</summary>
+        private static int minePages = 1;
 
-        private static int PageCount() => SessionReportModel.FIXED_PAGES + Mathf.Max(1, buildPages);
+        private static int PageCount() => SessionReportModel.FIXED_PAGES + Mathf.Max(1, minePages) + Mathf.Max(1, buildPages);
 
         private static bool stylesReady;
         private static GUIStyle stTitle, stHeader, stBody, stSmall, stSmallR, stBtn, stCell, stCellHead, stCenter, stTiny, stChip, stTinyC, stWrap;
@@ -89,9 +93,10 @@ namespace CompetitiveRounds
             model = null;
             page = 0;
             buildPages = 1;
+            minePages = 1;
             try
             {
-                ApiClient.FetchSessionReport(selector, key, (ok, body) => OnFetched(g, ok, body));
+                ApiClient.FetchSessionReport(selector, key, null, true, (ok, body) => OnFetched(g, ok, body));
             }
             catch (Exception ex)
             {
@@ -147,6 +152,7 @@ namespace CompetitiveRounds
             model = null;
             page = 0;
             buildPages = 1;
+            minePages = 1;
         }
 
         // ── drawing ──────────────────────────────────────────────────────────
@@ -217,6 +223,7 @@ namespace CompetitiveRounds
                 // before the builds are ever visited, and a resize can never leave
                 // the current page past the end.
                 if (model != null) MeasureBuildPages(body, model);
+                if (model != null) MeasureMinePages(body, model);
                 if (devPage >= 0 && model != null)
                 {
                     page = Mathf.Clamp(devPage, 0, PageCount() - 1);
@@ -226,7 +233,7 @@ namespace CompetitiveRounds
                 page = Mathf.Clamp(page, 0, PageCount() - 1);
                 if (loading) GUI.Label(body, I18n.Tr("Loading..."), stCenter);
                 else if (model == null) GUI.Label(body, ErrorMessage(errorText), stCenter);
-                else DrawPage(body, model, page);
+                else DrawPage(body, model, page, Mathf.Max(1, minePages));
 
                 DrawFooter(new Rect(content.x, content.yMax - 42f, content.width, 42f));
 
@@ -311,24 +318,30 @@ namespace CompetitiveRounds
             if (GUI.Button(new Rect(r.x + 16f + bw, y, bw, bh), I18n.Tr("Next >"), stBtn))
                 page = Mathf.Min(pages - 1, page + 1);
             GUI.enabled = wasEnabled;
-            string pageLabel = model != null ? PageLine(model, page, pages) : "";
+            string pageLabel = model != null ? PageLine(model, page, pages, Mathf.Max(1, minePages)) : "";
             GUI.Label(new Rect(r.x + 24f + 2f * bw, y, r.width - 48f - 3f * bw, bh), pageLabel, stBody);
             if (GUI.Button(new Rect(r.xMax - bw - 8f, y, bw, bh), I18n.Tr("Close"), stBtn)) Close();
         }
 
         /// <summary>The page line: page k of n and the page's title; a builds
         /// page names the games it holds, from the same page breaks the draw
-        /// path measured.</summary>
-        private static string PageLine(SessionReportModel.Model m, int pg, int pages)
+        /// path measured. `mine` is the number of "Your play" pages between
+        /// Progress and the builds (0 on the broadcast playback).</summary>
+        private static string PageLine(SessionReportModel.Model m, int pg, int pages, int mine)
         {
+            int fixedN = SessionReportModel.FIXED_PAGES;
+            string head = I18n.TrF("Page {0}/{1}", pg + 1, pages) + "  -  ";
+            if (pg >= fixedN && pg < fixedN + mine)
+                return head + (m.Mine != null ? m.Mine.Title : "");
             int first = 0, last = 0;
-            if (pg >= SessionReportModel.FIXED_PAGES && buildStarts.Count > 0)
+            int bpg = pg >= fixedN ? pg - mine : pg;
+            if (bpg >= fixedN && buildStarts.Count > 0)
             {
-                int sub = Mathf.Clamp(pg - SessionReportModel.FIXED_PAGES, 0, buildStarts.Count - 1);
+                int sub = Mathf.Clamp(bpg - fixedN, 0, buildStarts.Count - 1);
                 first = buildStarts[sub];
                 last = (sub + 1 < buildStarts.Count ? buildStarts[sub + 1] : m.Builds.Count) - 1;
             }
-            return I18n.TrF("Page {0}/{1}", pg + 1, pages) + "  -  " + m.PageTitle(pg, first, last);
+            return head + m.PageTitle(bpg, first, last);
         }
 
         private static Rect ContentRect()
@@ -373,15 +386,20 @@ namespace CompetitiveRounds
             MeasureBuildPages(body, m);
             int pages = SessionReportModel.FIXED_PAGES + Mathf.Max(1, buildPages);
             pg = Mathf.Clamp(pg, 0, pages - 1);
-            DrawPage(body, m, pg);
+            DrawPage(body, m, pg, 0);
             var foot = new Rect(content.x, content.yMax - 42f, content.width, 42f);
             Fill(foot, PANEL);
-            GUI.Label(new Rect(foot.x + 16f, foot.y + 6f, foot.width - 32f, 30f), PageLine(m, pg, pages), stBody);
+            GUI.Label(new Rect(foot.x + 16f, foot.y + 6f, foot.width - 32f, 30f), PageLine(m, pg, pages, 0), stBody);
             return pages;
         }
 
-        private static void DrawPage(Rect body, SessionReportModel.Model m, int pg)
+        /// <summary>Page `pg`: the six fixed pages, then `mine` "Your play" pages
+        /// (0 on the broadcast playback), then the builds.</summary>
+        private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine)
         {
+            int fixedN = SessionReportModel.FIXED_PAGES;
+            if (pg >= fixedN && pg < fixedN + mine) { DrawMine(body, m, pg - fixedN); return; }
+            if (pg >= fixedN) pg -= mine;
             const float gap = 10f;
             switch (pg)
             {
@@ -703,6 +721,198 @@ namespace CompetitiveRounds
                     GUI.Label(new Rect(gx, plot.yMax + 2f, groupW - 6f, 18f), b.Labels[gi], stTinyC);
             }
         }
+
+        // -- SESSION-STATS-1: the "Your play" pages -------------------------------------
+
+        // Geometry at 1080p: the set panel, the tiles, the per-game rows. Page 0
+        // holds the set bar, the tiles and as many game rows as fit; the rest of
+        // the rows continue on further pages (SessionReportRules.MinePageStarts,
+        // executed by the client harness), none dropped.
+        private const float MINE_SET_H = 260f, MINE_TILES_H = 196f, MINE_GAP = 10f, MINE_ROWS_HEAD = 30f, MINE_ROW_H = 74f;
+        private static readonly Color BAR_TRACK = new Color(0.12f, 0.13f, 0.17f, 1f);
+        private static readonly Color BAR_ACTIVE = new Color(0.40f, 0.85f, 0.90f, 1f);
+        private static readonly Color BAR_MISS = new Color(1f, 0.70f, 0.28f, 1f);
+        private static readonly Color CUT_TEXT = new Color(0.90f, 0.78f, 0.40f, 1f);
+        private static readonly List<int> mineStarts = new List<int> { 0 };
+        private static SessionReportModel.Model mineModel;
+        private static float mineW = -1f, mineH = -1f;
+
+        /// <summary>Measures the "Your play" pages for the current body (cached
+        /// until the model or the body size changes) and sets minePages.</summary>
+        private static void MeasureMinePages(Rect body, SessionReportModel.Model m)
+        {
+            if (ReferenceEquals(m, mineModel) && body.width == mineW && body.height == mineH) return;
+            mineModel = m; mineW = body.width; mineH = body.height;
+            mineStarts.Clear();
+            int rows = m.Mine != null && m.Mine.Missing == null ? m.Mine.Rows.Count : 0;
+            float firstUse = body.height - MINE_SET_H - MINE_TILES_H - 2f * MINE_GAP - MINE_ROWS_HEAD;
+            int firstFits = Mathf.Max(0, Mathf.FloorToInt(firstUse / MINE_ROW_H));
+            int nextFits = Mathf.Max(1, Mathf.FloorToInt((body.height - MINE_ROWS_HEAD) / MINE_ROW_H));
+            mineStarts.AddRange(SessionReportRules.MinePageStarts(rows, firstFits, nextFits));
+            minePages = Mathf.Max(1, mineStarts.Count);
+        }
+
+        /// <summary>"Your play" page `sub` (0 = the first): the set bar and the
+        /// tiles on the first, then the game rows that page holds.</summary>
+        private static void DrawMine(Rect body, SessionReportModel.Model m, int sub)
+        {
+            var y = m.Mine;
+            if (y == null || y.Missing != null)
+            {
+                Fill(body, PANEL);
+                GUI.Label(body, "<color=#8FA3B8>" + (y != null ? y.Missing : "") + "</color>", stCenter);
+                return;
+            }
+            MeasureMinePages(body, m);
+            sub = Mathf.Clamp(sub, 0, mineStarts.Count - 1);
+            float top = body.y;
+            if (sub == 0)
+            {
+                DrawMineSet(new Rect(body.x, body.y, body.width, MINE_SET_H), y);
+                DrawMineTiles(new Rect(body.x, body.y + MINE_SET_H + MINE_GAP, body.width, MINE_TILES_H), y);
+                top = body.y + MINE_SET_H + MINE_TILES_H + 2f * MINE_GAP;
+            }
+            int first = mineStarts[sub], end = sub + 1 < mineStarts.Count ? mineStarts[sub + 1] : y.Rows.Count;
+            var panel = new Rect(body.x, top, body.width, body.yMax - top);
+            if (panel.height < MINE_ROWS_HEAD) return;
+            Fill(panel, PANEL);
+            GUI.Label(new Rect(panel.x + 8f, panel.y + 2f, panel.width - 16f, 24f), y.RowsTitle, stBody);
+            float ry = panel.y + MINE_ROWS_HEAD;
+            for (int i = first; i < end && i < y.Rows.Count; i++)
+            {
+                if (ry + MINE_ROW_H > panel.yMax + 1f) break;
+                DrawMineRow(new Rect(panel.x + 6f, ry, panel.width - 12f, MINE_ROW_H - 6f), y.Rows[i]);
+                ry += MINE_ROW_H;
+            }
+        }
+
+        /// <summary>The set panel: the wide bar with its 0 mark and words, the
+        /// key, and the three numbers beside it; or the set's absence line.</summary>
+        private static void DrawMineSet(Rect r, SessionReportModel.Mine y)
+        {
+            Fill(r, PANEL);
+            GUI.Label(new Rect(r.x + 8f, r.y + 2f, r.width * 0.6f, 24f), y.BarTitle, stBody);
+            GUI.Label(new Rect(r.x + r.width * 0.5f, r.y + 4f, r.width * 0.5f - 8f, 20f), "<color=#8FA3B8>" + y.Unit + "</color>", stSmallR);
+            if (y.Set == null)
+            {
+                GUI.Label(r, "<color=#8FA3B8>" + (y.SetAbsent ?? "") + "</color>", stCenter);
+                return;
+            }
+            float numW = Mathf.Min(360f, r.width * 0.24f);
+            var track = new Rect(r.x + 60f, r.y + 66f, r.width - 60f - numW - 40f, 110f);
+            DrawTimingBar(track, y.Set, y.SetLeft, y.SetRight, y.Zero, true);
+            GUI.Label(new Rect(track.x, track.yMax + 22f, track.width * 0.5f, 18f), "<color=#8FA3B8>" + y.Before + "</color>", stTiny);
+            GUI.Label(new Rect(track.x + track.width * 0.5f, track.yMax + 20f, track.width * 0.5f, 18f), "<color=#8FA3B8>" + y.After + "</color>", stSmallR);
+            float ky = r.yMax - 26f;
+            Fill(new Rect(track.x, ky + 2f, 3f, 14f), BAR_ACTIVE);
+            GUI.Label(new Rect(track.x + 10f, ky, 280f, 18f), "<color=#8FA3B8>" + y.KeyActive + "</color>", stTiny);
+            float kx = track.x + 300f;
+            Fill(new Rect(kx, ky + 2f, 3f, 4f), BAR_MISS);
+            Fill(new Rect(kx, ky + 12f, 3f, 4f), BAR_MISS);
+            GUI.Label(new Rect(kx + 10f, ky, 320f, 18f), "<color=#8FA3B8>" + y.KeyMiss + "</color>", stTiny);
+            float nx = track.xMax + 40f, ny = r.y + 54f;
+            for (int i = 0; i < 3; i++)
+            {
+                GUI.Label(new Rect(nx, ny, numW, 18f), "<color=#8FA3B8>" + (y.SetLabels[i] ?? "") + "</color>", stSmall);
+                GUI.Label(new Rect(nx, ny + 18f, numW, 30f), y.SetValues[i] ?? "", stHeader);
+                if (!string.IsNullOrEmpty(y.SetSubs[i]))
+                    GUI.Label(new Rect(nx + 120f, ny + 24f, numW - 120f, 18f), "<color=#8FA3B8>" + y.SetSubs[i] + "</color>", stTiny);
+                ny += 56f;
+            }
+            if (y.CutNote.Length > 0)
+                GUI.Label(new Rect(nx, r.yMax - 28f, numW, 18f), Tint(CUT_TEXT, y.CutNote), stTiny);
+        }
+
+        /// <summary>The bar: a dark track, a grid every 200 ms, one thin line per
+        /// press that met a shot (full and bright when the block was active at the
+        /// contact; amber and broken in its middle when it was not, so the form
+        /// reads by shape as well as colour), a bright 0 mark, and the presses
+        /// beyond each end counted there. No zone is shaded.</summary>
+        private static void DrawTimingBar(Rect t, SessionReportRules.TimingBar b, string left, string right, string zero, bool big)
+        {
+            Fill(t, BAR_TRACK);
+            float span = SessionReportRules.BAR_HI_MS - SessionReportRules.BAR_LO_MS;
+            for (int ms = SessionReportRules.BAR_LO_MS; ms <= SessionReportRules.BAR_HI_MS; ms += 200)
+            {
+                float x = t.x + t.width * (ms - SessionReportRules.BAR_LO_MS) / span;
+                Fill(new Rect(x, t.y, 1f, t.height), GRID);
+                if (big)
+                    GUI.Label(new Rect(x - 30f, t.yMax + 2f, 60f, 18f),
+                        "<color=#8FA3B8>" + (ms > 0 ? "+" : "") + ms.ToString(INV) + "</color>", stTinyC);
+            }
+            float gap = t.height * 0.22f, mid = t.y + t.height / 2f;
+            for (int i = 0; i < b.X.Count; i++)
+            {
+                float x = t.x + t.width * b.X[i] - 1.5f;
+                if (i < b.Act.Count && b.Act[i]) Fill(new Rect(x, t.y + 3f, 3f, t.height - 6f), BAR_ACTIVE);
+                else
+                {
+                    Fill(new Rect(x, t.y + 3f, 3f, mid - gap - t.y - 3f), BAR_MISS);
+                    Fill(new Rect(x, mid + gap, 3f, t.yMax - 3f - mid - gap), BAR_MISS);
+                }
+            }
+            float zx = t.x + t.width * b.Zero;
+            Fill(new Rect(zx - 2f, t.y - 6f, 4f, t.height + 8f), Color.white);
+            if (big && !string.IsNullOrEmpty(zero))
+                GUI.Label(new Rect(zx - 120f, t.y - 28f, 240f, 20f), zero, stTinyC);
+            if (left.Length > 0) GUI.Label(new Rect(t.x + 4f, mid - 9f, 160f, 18f), "<color=#8FA3B8>" + left + "</color>", stTiny);
+            if (right.Length > 0) GUI.Label(new Rect(t.xMax - 164f, mid - 9f, 160f, 18f), "<color=#8FA3B8>" + right + "</color>", stSmallR);
+        }
+
+        /// <summary>The tiles: what each counts, its middle, the count behind it;
+        /// the aim tile adds its summed histogram.</summary>
+        private static void DrawMineTiles(Rect r, SessionReportModel.Mine y)
+        {
+            int n = y.Tiles.Count;
+            if (n == 0) return;
+            float tw = (r.width - MINE_GAP * (n - 1)) / n;
+            for (int i = 0; i < n; i++)
+            {
+                var t = new Rect(r.x + i * (tw + MINE_GAP), r.y, tw, r.height);
+                Fill(t, PANEL);
+                var tile = y.Tiles[i];
+                GUI.Label(new Rect(t.x + 10f, t.y + 4f, t.width - 20f, 20f), "<color=#8FA3B8>" + tile.Label + "</color>", stSmall);
+                GUI.Label(new Rect(t.x + 10f, t.y + 26f, t.width - 20f, 32f), tile.Value, stHeader);
+                GUI.Label(new Rect(t.x + 10f, t.y + 62f, t.width - 20f, 36f), "<color=#8FA3B8>" + tile.Sub + "</color>", stTiny);
+                if (i == 0 && y.AimH != null) DrawAimHist(new Rect(t.x + 10f, t.y + 100f, t.width - 20f, t.height - 126f), y);
+            }
+        }
+
+        private static void DrawAimHist(Rect r, SessionReportModel.Mine y)
+        {
+            long max = 1;
+            foreach (long v in y.AimH) if (v > max) max = v;
+            float bw = r.width / y.AimH.Length;
+            for (int k = 0; k < y.AimH.Length; k++)
+            {
+                float h = r.height * y.AimH[k] / max;
+                if (h > 0f) Fill(new Rect(r.x + k * bw + 1f, r.yMax - h, Mathf.Max(1f, bw - 3f), h), STRIP_PLAIN);
+            }
+            GUI.Label(new Rect(r.x, r.yMax + 2f, 60f, 18f), "<color=#8FA3B8>" + y.AimLo + "</color>", stTiny);
+            GUI.Label(new Rect(r.x, r.yMax + 2f, r.width, 18f), "<color=#8FA3B8>" + y.AimAxis + "</color>", stTinyC);
+            GUI.Label(new Rect(r.xMax - 80f, r.yMax + 2f, 80f, 18f), "<color=#8FA3B8>" + y.AimHi + "</color>", stSmallR);
+        }
+
+        /// <summary>One game's row: its header (and the cut note), its bar on the
+        /// set's axis or its absence line, its numbers.</summary>
+        private static void DrawMineRow(Rect r, SessionReportModel.MineRow row)
+        {
+            Fill(r, ROW);
+            float headW = Mathf.Min(300f, r.width * 0.2f), numW = Mathf.Min(360f, r.width * 0.24f);
+            GUI.Label(new Rect(r.x + 10f, r.y + 4f, headW, 20f), row.Header, stSmall);
+            if (row.CutNote.Length > 0)
+                GUI.Label(new Rect(r.x + 10f, r.y + 26f, headW, 18f), Tint(CUT_TEXT, row.CutNote), stTiny);
+            if (row.CutSub.Length > 0)
+                GUI.Label(new Rect(r.x + 10f, r.y + 44f, headW, 18f), "<color=#8FA3B8>" + row.CutSub + "</color>", stTiny);
+            var track = new Rect(r.x + headW + 20f, r.y + 10f, r.width - headW - numW - 60f, r.height - 20f);
+            if (row.Bar != null) DrawTimingBar(track, row.Bar, row.Left, row.Right, "", false);
+            else GUI.Label(track, "<color=#8FA3B8>" + (row.Absent ?? "") + "</color>", stCenter);
+            if (row.Numbers.Length > 0)
+                GUI.Label(new Rect(r.xMax - numW - 10f, r.y + 6f, numW, r.height - 8f), row.Numbers, stTiny);
+        }
+
+        private static string Tint(Color c, string text)
+            => "<color=#" + ColorUtility.ToHtmlStringRGB(c) + ">" + text + "</color>";
 
         // -- builds pages (board row 30c) ------------------------------------------
 

@@ -14773,6 +14773,13 @@ namespace CompetitiveRounds
         /// every other caller with 403 "broadcast_only"; null or empty is the
         /// caller's own report, the request the F5 view makes.</summary>
         public static void FetchSessionReport(string selector, string key, string viewer, Action<bool, string> callback)
+            => FetchSessionReport(selector, key, viewer, false, callback);
+
+        /// <summary>SESSION-STATS-1: `stats` adds the request word `stats=1`, which
+        /// asks the route for the viewer's own play stats (`pstats_v`, `pstats_of`
+        /// and each game's `pstats`). Only the F5 view asks; without it the route
+        /// answers exactly the body it answered before the part existed.</summary>
+        public static void FetchSessionReport(string selector, string key, string viewer, bool stats, Action<bool, string> callback)
         {
             if (callback == null) return;
             string sid = MatchTracker.LocalSteamId;
@@ -14790,6 +14797,7 @@ namespace CompetitiveRounds
             }
             string url = $"{baseUrl}/api/v1/report?steam_id={Uri.EscapeDataString(sid)}&{selector}={parsed.ToString("D")}";
             if (named) url += "&viewer=" + viewer;
+            if (stats) url += "&stats=1";
             Plugin.Instance.StartCoroutine(GetRequest(url, callback, detailedErrors: true, sessionAware: true));
         }
 

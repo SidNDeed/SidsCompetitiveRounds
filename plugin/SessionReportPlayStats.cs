@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+
+namespace CompetitiveRounds
+{
+    /// <summary>SESSION-STATS-1 - the Unity-free half of the Session report's
+    /// "Your play" page: the wire shape of the viewer's own play stats (the
+    /// `pstats` part the route adds to each game when the client asks with
+    /// `stats=1`), its parser, and the pure maths the page draws from (the
+    /// block timing bar's places, the middles, the merge over the shown games).
+    ///
+    /// What the part holds is the VIEWER's own numbers only, measured by the
+    /// viewer's own game: never a verdict, a rule word or a rule's parameter,
+    /// and never the other player's numbers. The server names whose numbers
+    /// they are (`pstats_of`); nothing here asks "who is me".
+    ///
+    /// Parsed with the report's own string-aware Members / Elements; every list
+    /// is a flat array of integers (no nested arrays) and every list is capped
+    /// here at the record limit it comes from, so a body can never make the
+    /// page draw more than the records can hold. No catalogue string lives
+    /// here (the model translates at its own call sites, #464); the harness
+    /// executes this file (tools/client-rules-harness).</summary>
+    internal static partial class SessionReportRules
+    {
+        // -- the part's wire words ------------------------------------------------
+
+        /// <summary>A game with a bar (its record was read; `cut` says whether a
+        /// list of it was cut by the record's limits).</summary>
+        internal const string PS_OK = "ok";
+        /// <summary>The game's mode records no combat evidence (only ranked 1v1 does).</summary>
+        internal const string PS_MODE = "mode";
+        /// <summary>A ranked 1v1 game with no record of the viewer's own game.</summary>
+        internal const string PS_NONE = "none";
+        /// <summary>The record's lists are past their retention: no longer kept.</summary>
+        internal const string PS_GONE = "gone";
+
+        /// <summary>Record limits (backend/api/combat_measures.py COMBAT_WIRE):
+        /// contact rows 64 per record (so at most 64 presses meet a shot),
+        /// reaction rows 48, shot groups 160, 16 aim-error bins.</summary>
+        internal const int PS_OFF_CAP = 64, PS_RX_CAP = 48, PS_CYC_CAP = 160, PS_AIM_BINS = 16;
+
+        /// <summary>The bar's axis, ms against the shot reaching the player: 0 is
+        /// the contact, negative is a press before it. A press outside is
+        /// counted at that end, never drawn at a false place.</summary>
+        internal const int BAR_LO_MS = -800, BAR_HI_MS = 400;
+
+        internal sealed class PlayStats
+        {
+            public string State = "";
+            /// <summary>A list the bar reads was cut by the record's limits:
+            /// "Some presses were not recorded".</summary>
+            public bool Cut;
+            /// <summary>Shots that reached the viewer in the whole game (the
+            /// record's never-trimmed total); null when not stated.</summary>
+            public int? Hits;
+            /// <summary>Contacts the bar is drawn from, and how many of them met
+            /// an active block.</summary>
+            public int Drawn, On;
+            /// <summary>One entry per press that met a shot: its time against the
+            /// contact (ms, negative = before) and whether the block was active
+            /// at the contact. Parallel lists.</summary>
+            public readonly List<int> Off = new List<int>();
+            public readonly List<bool> Act = new List<bool>();
+            public bool HasAim;
+            public int AimN;
+            public readonly long[] AimH = new long[PS_AIM_BINS];
+            /// <summary>False when the record's reaction sampler did not run
+            /// (not measured): the two reaction tiles say so.</summary>
+            public bool HasRx;
+            public readonly List<int> RxOn = new List<int>(), RxFirst = new List<int>();
+            public bool HasCyc;
+            public readonly List<int> CycUnits = new List<int>(), CycMag = new List<int>();
+            public bool HasRl;
+            public readonly List<int> Rl = new List<int>();
+
+            /// <summary>Whether this game draws a bar: its record was read.</summary>
+            public bool HasBar => State == PS_OK;
+        }
+
+        /// <summary>One game's `pstats` object, or null when it is not an object.
+        /// An unknown state word reads as "none" (no bar, a plain absence line).</summary>
+        internal static PlayStats ParsePlayStats(string obj)
+        {
+            if (string.IsNullOrEmpty(obj) || obj.TrimStart().Length == 0 || obj.TrimStart()[0] != '{') return null;
+            var p = new PlayStats();
+            string off = null, act = null;
+            foreach (var kv in Members(obj))
+            {
+                switch (kv.Key)
+                {
+                    case "state": p.State = Str(kv.Value); break;
+                    case "cut": p.Cut = Num(kv.Value, 0f) != 0f; break;
+                    case "hits":
+                    {
+                        float v = Num(kv.Value, float.NaN);
+                        p.Hits = float.IsNaN(v) || v < 0f ? (int?)null : (int)v;
+                        break;
+                    }
+                    case "drawn": p.Drawn = Math.Max(0, (int)Num(kv.Value, 0f)); break;
+                    case "on": p.On = Math.Max(0, (int)Num(kv.Value, 0f)); break;
+                    case "off": off = kv.Value; break;
+                    case "act": act = kv.Value; break;
+                    case "aim":
+                        foreach (var e in Members(kv.Value))
+                        {
+                            if (e.Key == "n") p.AimN = Math.Max(0, (int)Num(e.Value, 0f));
+                            else if (e.Key == "h")
+                            {
+                                var bins = Elements(e.Value);
+                                for (int i = 0; i < bins.Count && i < PS_AIM_BINS; i++)
+                                    p.AimH[i] = Math.Max(0L, (long)Num(bins[i], 0f));
+                                p.HasAim = bins.Count > 0;
+                            }
+                        }
+                        break;
+                    case "rx":
+                        if (kv.Value.TrimStart().StartsWith("{"))
+                        {
+                            p.HasRx = true;
+                            foreach (var e in Members(kv.Value))
+                            {
+                                if (e.Key == "on") IntList(e.Value, p.RxOn, PS_RX_CAP);
+                                else if (e.Key == "first") IntList(e.Value, p.RxFirst, PS_RX_CAP);
+                            }
+                        }
+                        break;
+                    case "cyc":
+                        if (kv.Value.TrimStart().StartsWith("{"))
+                        {
+                            p.HasCyc = true;
+                            foreach (var e in Members(kv.Value))
+                            {
+                                if (e.Key == "units") IntList(e.Value, p.CycUnits, PS_CYC_CAP);
+                                else if (e.Key == "mag") IntList(e.Value, p.CycMag, PS_CYC_CAP);
+                            }
+                            int n = Math.Min(p.CycUnits.Count, p.CycMag.Count);
+                            if (p.CycUnits.Count > n) p.CycUnits.RemoveRange(n, p.CycUnits.Count - n);
+                            if (p.CycMag.Count > n) p.CycMag.RemoveRange(n, p.CycMag.Count - n);
+                        }
+                        break;
+                    case "rl":
+                        if (kv.Value.TrimStart().StartsWith("["))
+                        {
+                            p.HasRl = true;
+                            IntList(kv.Value, p.Rl, PS_CYC_CAP);
+                        }
+                        break;
+                }
+            }
+            if (p.State != PS_OK && p.State != PS_MODE && p.State != PS_GONE) p.State = PS_NONE;
+            if (p.State == PS_OK && off != null)
+            {
+                var o = Elements(off);
+                var a = act != null ? Elements(act) : new List<string>();
+                for (int i = 0; i < o.Count && p.Off.Count < PS_OFF_CAP; i++)
+                {
+                    float v = Num(o[i], float.NaN);
+                    if (float.IsNaN(v)) continue;
+                    p.Off.Add((int)v);
+                    p.Act.Add(i < a.Count && Num(a[i], 0f) != 0f);
+                }
+            }
+            return p;
+        }
+
+        /// <summary>A flat integer array into `into`, at most `cap` values; a
+        /// non-number is skipped.</summary>
+        private static void IntList(string arr, List<int> into, int cap)
+        {
+            foreach (string s in Elements(arr))
+            {
+                if (into.Count >= cap) return;
+                float v = Num(s, float.NaN);
+                if (!float.IsNaN(v)) into.Add((int)v);
+            }
+        }
+
+        // -- the maths the page draws from (pure) -----------------------------------
+
+        /// <summary>The middle of a list: the LOWER middle value of the sorted
+        /// list (an observed value, never an average of two); null for none.
+        /// The server's per-game `mid` follows the same rule.</summary>
+        internal static int? LowerMiddle(IList<int> xs)
+        {
+            if (xs == null || xs.Count == 0) return null;
+            var s = new List<int>(xs);
+            s.Sort();
+            return s[(s.Count - 1) / 2];
+        }
+
+        /// <summary>The bin (0-based) holding the lower-middle sample of a
+        /// histogram; -1 when it holds none.</summary>
+        internal static int MiddleBin(long[] h)
+        {
+            if (h == null) return -1;
+            long n = 0;
+            foreach (long v in h) n += Math.Max(0L, v);
+            if (n <= 0) return -1;
+            long k = (n - 1) / 2, run = 0;
+            for (int i = 0; i < h.Length; i++)
+            {
+                run += Math.Max(0L, h[i]);
+                if (run > k) return i;
+            }
+            return h.Length - 1;
+        }
+
+        /// <summary>One drawn bar: the lines' places (0..1 along the axis), their
+        /// form, the presses beyond each end, and the numbers beside it.</summary>
+        internal sealed class TimingBar
+        {
+            public readonly List<float> X = new List<float>();
+            public readonly List<bool> Act = new List<bool>();
+            public int Left, Right;
+            /// <summary>Shots that reached the player: the sum of the games'
+            /// stated totals, null when a game of the bar states none.</summary>
+            public int? Hits;
+            public int Drawn, On, Games;
+            public int? Mid;
+            public bool Cut;
+            /// <summary>The place of 0 (the contact) along the axis.</summary>
+            public float Zero => (0f - BAR_LO_MS) / (BAR_HI_MS - BAR_LO_MS);
+        }
+
+        /// <summary>The bar over the given games: only games that draw a bar are
+        /// read (an absent or past-retention game is never a bar of zero).</summary>
+        internal static TimingBar ComposeBar(IList<PlayStats> games)
+        {
+            var b = new TimingBar();
+            var all = new List<int>();
+            bool hitsKnown = true;
+            int hits = 0;
+            foreach (var p in games)
+            {
+                if (p == null || !p.HasBar) continue;
+                b.Games++;
+                b.Cut |= p.Cut;
+                b.Drawn += p.Drawn;
+                b.On += p.On;
+                if (p.Hits.HasValue) hits += p.Hits.Value; else hitsKnown = false;
+                for (int i = 0; i < p.Off.Count; i++)
+                {
+                    int v = p.Off[i];
+                    all.Add(v);
+                    if (v < BAR_LO_MS) { b.Left++; continue; }
+                    if (v > BAR_HI_MS) { b.Right++; continue; }
+                    b.X.Add((v - BAR_LO_MS) / (float)(BAR_HI_MS - BAR_LO_MS));
+                    b.Act.Add(i < p.Act.Count && p.Act[i]);
+                }
+            }
+            b.Hits = b.Games > 0 && hitsKnown ? hits : (int?)null;
+            b.Mid = LowerMiddle(all);
+            return b;
+        }
+
+        /// <summary>The "Your play" pages: the first row of every page when the
+        /// first page holds `firstFits` game rows (under the set bar and the
+        /// tiles) and every later page `nextFits`. Page 0 always exists; no row is
+        /// dropped and every row lands on exactly one page.</summary>
+        internal static List<int> MinePageStarts(int rows, int firstFits, int nextFits)
+        {
+            var starts = new List<int> { 0 };
+            int i = Math.Max(0, firstFits), step = Math.Max(1, nextFits);
+            while (i < rows)
+            {
+                starts.Add(i);
+                i += step;
+            }
+            return starts;
+        }
+
+        /// <summary>Every value of one list over the games that carry it.</summary>
+        internal static List<int> Gather(IList<PlayStats> games, Func<PlayStats, List<int>> pick, Func<PlayStats, bool> has)
+        {
+            var all = new List<int>();
+            foreach (var p in games)
+                if (p != null && has(p)) all.AddRange(pick(p));
+            return all;
+        }
+
+        /// <summary>The summed aim histogram over the games that carry one, and
+        /// its sample count (0 when no game carries one).</summary>
+        internal static long[] GatherAim(IList<PlayStats> games, out int n)
+        {
+            var h = new long[PS_AIM_BINS];
+            n = 0;
+            foreach (var p in games)
+            {
+                if (p == null || !p.HasAim) continue;
+                n += p.AimN;
+                for (int i = 0; i < PS_AIM_BINS; i++) h[i] += p.AimH[i];
+            }
+            return h;
+        }
+    }
+}

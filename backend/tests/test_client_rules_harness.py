@@ -1667,3 +1667,41 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     assert line.startswith("[readgate] PASS"), line
     assert " | got=" in line and not line.rstrip().endswith("| got="), (
         "the case printed no measurement: " + line)
+
+
+# -- SESSION-STATS-1: the "Your play" page's rules (SessionReportPlayStats.cs) --
+
+@pytest.mark.parametrize("name", [
+    "pstats: the part's version and owner parse",
+    "pstats: a game's offsets and forms are parallel and in order",
+    "pstats: counts, aim, reaction, cycles and reloads parse",
+    "pstats: a cut game keeps its bar and says it was cut; null lists read as not measured",
+    "pstats: a past-retention game and a mode game draw no bar",
+    "bar: the set merges only the games that draw a bar",
+    "bar: a press beyond the axis is counted at its end, never drawn",
+    "bar: lines sit at their ms on the -800..+400 axis and 0 is the contact",
+    "bar: the middle press is the lower middle of all offsets",
+    "bar (control): no game with a bar is no bar, never a bar of zero",
+    "middle: lower middle of an even list, an observed value",
+    "aim: the summed histogram's middle bin",
+    "bounds: offsets cap at 64 and reaction values at 48",
+    "pstats: an unknown state reads as no record",
+    "pstats (control): a body without the part has version 0 and no game part",
+    "pages: 24 game rows over the first page and two more",
+    "pages (control): a short set is one page; no room on the first moves every row on",
+])
+def test_the_your_play_page_rules_each_have_a_case(harness_run, name):
+    """SESSION-STATS-1: the part's parse, the timing bar's places and counts,
+    the middles, the bounds and the page packing, executed (A3, A4, A6)."""
+    line = _named_case(harness_run, name, "sessionreport")
+    assert line.startswith("[sessionreport] PASS"), line
+
+
+def test_the_your_play_rules_compile_into_the_harness_and_ship_no_fixture():
+    csproj = HARNESS.read_text(encoding="utf-8")
+    included = re.findall(r'<Compile Include="([^"]+)"', csproj)
+    assert any(p.endswith("plugin/SessionReportPlayStats.cs") for p in included)
+    assert "SessionReportPlayStatsSelfTest.cs" in included
+    plugin_proj = (REPO / "plugin" / "CompetitiveRounds.csproj").read_text(encoding="utf-8")
+    assert "SessionReportPlayStatsSelfTest" not in plugin_proj
+    assert not (REPO / "plugin" / "SessionReportPlayStatsSelfTest.cs").exists()

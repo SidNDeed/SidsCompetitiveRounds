@@ -1685,9 +1685,9 @@ def test_a_builds_page_names_the_games_it_holds():
     draw = _cs_body(view, "private static void DrawBuilds(Rect body, SessionReportModel.Model m, int sub)")
     assert "m.BuildsRange(first, end - 1)" in draw
     footer = _cs_body(view, "private static void DrawFooter(Rect r)")
-    assert "PageLine(model, page, pages)" in footer
-    line = _cs_body(view, "private static string PageLine(SessionReportModel.Model m, int pg, int pages)")
-    assert "m.PageTitle(pg, first, last)" in line and "buildStarts[" in line
+    assert "PageLine(model, page, pages, Mathf.Max(1, minePages))" in footer
+    line = _cs_body(view, "private static string PageLine(SessionReportModel.Model m, int pg, int pages, int mine)")
+    assert "m.PageTitle(bpg, first, last)" in line and "buildStarts[" in line
     model = PLUGIN / "SessionReportModel.cs"
     rng = _cs_body(model, "public string BuildsRange(int first, int last)")
     assert 'I18n.TrF("Games {0}-{1} of {2}", first + 1, last + 1, Builds.Count)' in rng
@@ -1740,7 +1740,7 @@ def test_the_totals_pages_draw_one_element_per_data_type():
     players' rate tables, the per-game comparisons as bars, the progress
     table - each page draws the element its data type calls for."""
     view = PLUGIN / "SessionReportView.cs"
-    page = _cs_body(view, "private static void DrawPage(Rect body, SessionReportModel.Model m, int pg)")
+    page = _cs_body(view, "private static void DrawPage(Rect body, SessionReportModel.Model m, int pg, int mine)")
     for call in ("case 2: DrawSetPage(body, m)", "case 3: DrawPlayersPage(body, m)",
                  "case 4: DrawPerGamePage(body, m)", "case 5: DrawProgressPage(body, m)"):
         assert call in page, call
@@ -2501,8 +2501,9 @@ def test_the_report_plays_through_the_f5_model_and_view():
     assert draw.index("NativeUI.IsOpen") < draw.index("DrawBroadcast"), "F5 open still hides the report"
     view = PLUGIN / "SessionReportView.cs"
     b = _cs_body(view, "internal static int DrawBroadcast(SessionReportModel.Model m, int pg)")
-    for same in ("DrawHeader(content, m);", "MeasureBuildPages(body, m);", "DrawPage(body, m, pg);",
-                 "PageLine(m, pg, pages)", "SessionReportModel.FIXED_PAGES + Mathf.Max(1, buildPages)"):
+    # SESSION-STATS-1: the broadcast playback draws no "Your play" page (0 of them).
+    for same in ("DrawHeader(content, m);", "MeasureBuildPages(body, m);", "DrawPage(body, m, pg, 0);",
+                 "PageLine(m, pg, pages, 0)", "SessionReportModel.FIXED_PAGES + Mathf.Max(1, buildPages)"):
         assert same in b, same
     for input_ in ("GUI.Button", ".Use()", "HandleKey", "Close()", "NativeUI.IsOpen"):
         assert input_ not in b, "the broadcast draw takes no input: " + input_
@@ -2580,11 +2581,15 @@ def test_every_door_into_playback_asks_the_stream_now():
 
 def test_the_viewer_rides_only_when_named_and_well_formed():
     api = PLUGIN / "ApiClient.cs"
-    body = _cs_body(api, "public static void FetchSessionReport(string selector, string key, string viewer, Action<bool, string> callback)")
+    # SESSION-STATS-1: the full request moved to the overload that also takes
+    # the `stats` word; the viewer overload forwards with stats off.
+    body = _cs_body(api, "public static void FetchSessionReport(string selector, string key, string viewer, bool stats, Action<bool, string> callback)")
     assert 'if (named) url += "&viewer=" + viewer;' in body
     assert "viewer.Length != 17" in body and "ch < '0' || ch > '9'" in body
+    assert 'if (stats) url += "&stats=1";' in body
     whole = strip_comments_only(api.read_text(encoding="utf-8"))
     assert "=> FetchSessionReport(selector, key, null, callback);" in whole, "the F5 view names no viewer"
+    assert "=> FetchSessionReport(selector, key, viewer, false, callback);" in whole, "the viewer form asks no stats"
 
 
 def test_the_watched_set_lever_replays_a_recorded_set_through_the_pipeline():
