@@ -1781,6 +1781,7 @@
   "Max {0} players",
   "Maxed",
   "Mayhem",
+  "Measured values of how each player played. This page decides nothing.",
   "Megalodon",
   "Menu",
   "Menu music: <color=#88CCFF>Default</color>",
@@ -4073,12 +4074,12 @@
   },
   "({0} drawn)": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "({0} of {1} shots drawn)": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildLane",
    "kind": "TrF"
   },
   "* <color=#C8C8C8>2nd</color> - {0}g / {1} XP / Runner Up role": {
@@ -6573,12 +6574,12 @@
   },
   "Aim back on the other player": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "Tr"
   },
   "Aim spread of your volleys": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "Tr"
   },
   "Albums have unlimited stock": {
@@ -12731,6 +12732,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Measured values of how each player played. This page decides nothing.": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Megalodon": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -15753,7 +15759,7 @@
   },
   "Reload time": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "Tr"
   },
   "Reloader": {
@@ -16873,7 +16879,7 @@
   },
   "Shots per magazine": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "Tr"
   },
   "Shots that reached you": {
@@ -17243,7 +17249,7 @@
   },
   "Some presses were not recorded": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildLane, BuildSide",
    "kind": "Tr"
   },
   "Sorry!": {
@@ -18758,7 +18764,7 @@
   },
   "Time to your first volley": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "Tr"
   },
   "Time's up - {0} picked automatically.": {
@@ -21378,17 +21384,17 @@
   },
   "middle over {0} magazines": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "middle over {0} reloads": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "middle press {0}": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildLane",
    "kind": "TrF"
   },
   "middle time after you saw them again, {0} times": {
@@ -21593,7 +21599,7 @@
   },
   "of the {0} drawn": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "off falls everyone back to orange/blue": {
@@ -22168,7 +22174,7 @@
   },
   "the middle aim error, {0} volleys": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "the mod?": {
@@ -22708,7 +22714,7 @@
   },
   "{0} met an active block": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildLane",
    "kind": "TrF"
   },
   "{0} min ago": {
@@ -22743,7 +22749,7 @@
   },
   "{0} of {1}": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0} of {1} - {2} to go.": {
@@ -22753,7 +22759,7 @@
   },
   "{0} of {1} games drawn": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0} of {1} games timed": {
@@ -22833,7 +22839,7 @@
   },
   "{0} s": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0} searching": {
@@ -22858,7 +22864,7 @@
   },
   "{0} shots reached you": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildLane",
    "kind": "TrF"
   },
   "{0} submissions already awaiting review — wait for those first": {
@@ -22928,7 +22934,7 @@
   },
   "{0}+ mrad": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0}-card draw": {
@@ -22948,7 +22954,7 @@
   },
   "{0}-{1} mrad": {
    "surface": "SessionReportModel",
-   "location": "BuildMine",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0}: <color=#888>(not bound)</color>": {

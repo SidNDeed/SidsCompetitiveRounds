@@ -1787,6 +1787,7 @@ namespace CompetitiveRounds
             "Max {0} players",
             "Maxed",
             "Mayhem",
+            "Measured values of how each player played. This page decides nothing.",
             "Megalodon",
             "Menu",
             "Menu music: <color=#88CCFF>Default</color>",
