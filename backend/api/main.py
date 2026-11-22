@@ -83152,7 +83152,7 @@ async def get_set_report(request: Request, steam_id: str = "",
             g["gold"] = per_game_gold.get(str(g["id"]), {})
     games_json = [_report_game_json(g, sid_of, cards, sample_cap, card_cap) for g in games]
     set_summary = await _report_set_summary(db, kind, eff_selector, eff_key, set_row, games, roster, award)
-    return await _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, {
+    return await _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, _is_broadcast_account(steam_id), {
         "v": 1,
         "kind": kind,
         "players": [{"id": r["id"], "name": r["name"], "color": r["color"], "team": r["team"]}
@@ -87186,10 +87186,17 @@ async def read_gate_probe(request: Request):
 # rest of this module keeps its line numbers; the route changes two lines
 # in place (the `stats` parameter and its return, which comes here).
 #   - Without `stats=1` (the word absent or any other value of it, so a later
-#     form of the word on this server gets the plain report, RULING-4), or
-#     when the broadcast account names a viewer (the part is for the caller's
-#     own eyes), the answer is _report_fit of the same envelope and nothing
-#     else: today's body byte for byte.
+#     form of the word on this server gets the plain report, RULING-4), the
+#     answer is _report_fit of the same envelope and nothing else: today's
+#     body byte for byte.
+#   - T12 (RULING-10): the broadcast seat (the route passes
+#     _is_broadcast_account of the CALLER, the spectate code's own set) that
+#     names a viewer and asks gets the same parts that viewer's own request
+#     gets: the viewer's part first (`reader` is the viewer in that form and
+#     `cpid` the viewer's players.id), then the other player's, by the same
+#     builder, filter and state words. A named viewer from any other caller
+#     gets no part here (the route has already refused that form, 403
+#     "broadcast_only", before any statement runs; this gate holds on its own).
 #   - Asking never costs a game: the envelope is fitted WITHOUT the part
 #     first, so the kept games are exactly those of the body without it; the
 #     parts are attached afterwards, newest game first, while the body stays
@@ -87213,12 +87220,14 @@ def _pstats_reader():
     return _cpe.combat_records_for_matches, _cpe.player_block_aim
 
 
-async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, envelope):
+async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broadcast, envelope):
     """The route's return: the envelope fitted as before, and one `pstats`
-    part per participant attached after the fit when `stats=1` was asked
-    (the block comment above)."""
+    part per participant attached after the fit when `stats=1` was asked,
+    by the caller itself or by the broadcast seat naming a viewer
+    (`broadcast`: the caller is in the spectate code's broadcast set; the
+    block comment above)."""
     envelope = _report_fit(envelope)
-    if stats != "1" or viewer is not None:
+    if stats != "1" or (viewer is not None and not broadcast):
         return envelope
     body_ids = [str(p["id"]) for p in envelope.get("players") or ()]
     order = [str(reader)] + [i for i in body_ids if i != str(reader)]

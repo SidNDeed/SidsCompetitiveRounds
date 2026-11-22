@@ -206,7 +206,7 @@ def test_a1_without_stats_every_answer_form_is_todays_body(ok_sessions, reader, 
     assert reader.loads == [] and reader.builds == []
     # the base's return, over the same worlds
     monkeypatch.setattr(main, "_report_pstats_fit",
-                        lambda db, stats, viewer, reader_, cpid, mode, games, env: _aw(main._report_fit(env)))
+                        lambda db, stats, viewer, reader_, cpid, mode, games, bc, env: _aw(main._report_fit(env)))
     for who, sel in SELECTORS:
         env = sr._call(sr.FakeDb(), who, **sel)
         assert ours[(who, json.dumps(sel))] == (sr._wire_bytes(env), json.dumps(env, default=str)), sel
@@ -263,8 +263,8 @@ def test_a1_mutant_the_part_without_the_word_reds(ok_sessions, reader, monkeypat
     _check_no_part(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES), "control")
     real = main._report_pstats_fit
 
-    async def always(db, stats, viewer, reader_, cpid, mode, games, env):
-        return await real(db, "1", viewer, reader_, cpid, mode, games, env)
+    async def always(db, stats, viewer, reader_, cpid, mode, games, bc, env):
+        return await real(db, "1", viewer, reader_, cpid, mode, games, bc, env)
     monkeypatch.setattr(main, "_report_pstats_fit", always)
     env = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES)
     with pytest.raises(AssertionError, match="A1: a body asked without the word holds the part"):
@@ -329,30 +329,8 @@ def test_a2_mutant_the_two_parts_swapped_reds(ok_sessions, reader, monkeypatch, 
         _check_parts(a, sr.CALLER, sr.OPP, _SEEDS)
 
 
-def test_a2_a_named_viewer_gets_todays_body_even_when_asking(ok_sessions, reader):
-    """T11: the form that names a viewer gets today's body with no part, also
-    with stats=1, and the reader is never asked."""
-    plain = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER)
-    asked = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER, stats="1")
-    _check_viewer_gets_todays_body(plain, asked)
-    assert reader.loads == [] and reader.builds == []
-
-
-def test_a2_mutant_the_part_for_a_named_viewer_reds(ok_sessions, reader, monkeypatch):
-    """A7 mutant 5: a tail that ignores the named viewer builds the part for
-    the viewer's numbers on the broadcast account's request; T11's check
-    reds on it. Control: the same check on the real route, green."""
-    plain = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER)
-    _check_viewer_gets_todays_body(
-        plain, sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER, stats="1"))
-    real = main._report_pstats_fit
-
-    async def for_viewer(db, stats, viewer, reader_, cpid, mode, games, env):
-        return await real(db, stats, None, reader_, cpid, mode, games, env)
-    monkeypatch.setattr(main, "_report_pstats_fit", for_viewer)
-    asked = sr._call(sr.FakeDb(), sr.BROADCAST, sitting=sr.M1, viewer=sr.CALLER, stats="1")
-    with pytest.raises(AssertionError, match="T11: the part was built for a named viewer"):
-        _check_viewer_gets_todays_body(plain, asked)
+#   (T11's two tests of the named-viewer form, and mutant 5, are replaced by
+#   T12's tests at the end of this file: RULING-10.)
 
 
 # -- A2 with the REAL builder: only the loader's rows are planted ---------------------
@@ -822,7 +800,7 @@ def test_a5_mutant_the_part_attached_before_the_fit_costs_games(ok_sessions, mon
     plain = _tight(monkeypatch, world, 10000)
     _same_games_bound_and_greedy(plain, sr._call(world, sr.CALLER, session=sr.BIG_SESSION, stats="1"))
 
-    async def before(db, stats, viewer, reader_, cpid, mode, games, env):
+    async def before(db, stats, viewer, reader_, cpid, mode, games, bc, env):
         ids = [p["id"] for p in env["players"]]
         parts = {str(g["id"]): session_stats.pstats_game_parts(
             order=ids, recorded_mode=True, records=[], pid_of={i: i for i in ids}, seats=set(ids),
@@ -945,8 +923,9 @@ def test_the_tail_is_appended_and_the_route_changes_two_lines():
     assert "viewer: str | None = None, stats: str | None = None," in src
     assert "    if len(chosen) != 1:\n" in src.replace("\r\n", "\n")
     assert "stats not in" not in src[:src.index(_TAIL_MARK)]
-    assert 'if stats != "1" or viewer is not None:' in src[src.index(_TAIL_MARK):]
-    assert "return await _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, {" in src
+    assert 'if stats != "1" or (viewer is not None and not broadcast):' in src[src.index(_TAIL_MARK):]
+    assert ("return await _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, "
+            "_is_broadcast_account(steam_id), {") in src
     assert src.index("async def get_set_report(") < src.index(_TAIL_MARK)
     assert src.rstrip().endswith("wire_bytes=_report_wire_bytes)")
     assert re.search(r"def _report_pstats_fit\(", src[:src.index(_TAIL_MARK)]) is None
@@ -966,3 +945,309 @@ def test_q5_the_readers_statement_is_named_to_the_health_probe():
     assert main._REPORT_COMBAT_RECORDS_SQL in main._SESSION_REPORT_STATEMENTS
     assert "EXISTS (" + main._REPORT_COMBAT_RECORDS_SQL + ")" in main._SESSION_REPORT_PROBE
     assert {"ids", "n"} <= set(main._SESSION_REPORT_BINDS)
+
+
+# -- T12 (RULING-10): the stream shows the page -------------------------------------------
+# The broadcast seat is sr.BROADCAST: the first id of the spectate code's own
+# set, main.SPECTATE_BROADCAST_STEAM_IDS, read by its existing name (no account
+# id is written here); the fixture world's watched grant names it. Every other
+# identity of these tests is an invented one of test_session_report.py.
+
+def _bc(db=None, viewer=None, **sel):
+    """The broadcast seat's request for a set as `viewer` is served it."""
+    return sr._call(db or sr.FakeDb(), sr.BROADCAST, viewer=viewer, **sel)
+
+
+def _check_broadcast_parts(env, viewer, other, own):
+    """T12 (1): the broadcast form carries form B's list for the games of the
+    body, the named viewer's part first, then the other player's; each
+    player's planted values stand in their own part and in no other byte
+    (A2's check); the body equals the viewer's own asked body, byte for byte."""
+    assert _has_part(env), "T12: the broadcast form carries no part"
+    _check_parts(env, viewer, other, _SEEDS)
+    assert json.dumps(env, default=str) == json.dumps(own, default=str), \
+        "T12: the broadcast form differs from the viewer's own body"
+
+
+def _tail_told(broadcast):
+    """The route with its tail told the caller is (True) or is not (False)
+    the broadcast seat, whatever the caller is."""
+    real = main._report_pstats_fit
+
+    async def told(db, stats, viewer, reader_, cpid, mode, games, bc, env):
+        return await real(db, stats, viewer, reader_, cpid, mode, games, broadcast, env)
+    return told
+
+
+def test_t12_the_broadcast_seat_naming_a_viewer_gets_both_parts(ok_sessions, reader):
+    """T12 (1): the broadcast seat names A, then B, over one ranked game; each
+    answer holds both parts, the named viewer's first, each player's planted
+    values in their own part and in no other byte, and equals the viewer's
+    own stats=1 answer byte for byte; over A's sitting likewise. The builder
+    ran for each participant's players.id with only_met=True, source="self"
+    (the Reader asserts both). Without the word the broadcast form is
+    today's body and holds no planted value."""
+    plain = _bc(viewer=sr.CALLER, sitting=sr.M1)
+    assert not _has_part(plain)
+    assert not ((_seeded(SEED_A) | _seeded(SEED_B)) & set(_values(plain))), "the seeds are not distinct"
+    for viewer, other in ((sr.CALLER, sr.OPP), (sr.OPP, sr.CALLER)):
+        got = _bc(viewer=viewer, match=sr.M1, stats="1")
+        _check_broadcast_parts(got, viewer, other, sr._call(sr.FakeDb(), viewer, match=sr.M1, stats="1"))
+        whole = _bc(viewer=viewer, sitting=sr.M1, stats="1")
+        assert json.dumps(whole, default=str) == json.dumps(
+            sr._call(sr.FakeDb(), viewer, sitting=sr.M1, stats="1"), default=str)
+        assert whole["games"] and all(g["pstats"][0]["of"] == viewer for g in whole["games"])
+    assert {s for _, s, _, _ in reader.builds} == {sr.PID_A, sr.PID_B}
+
+
+@pytest.mark.parametrize("mutant, reason", [
+    ("t11-kept-for-the-broadcast-seat", "T12: the broadcast form carries no part"),
+    ("numbers-swapped", "A2: " + sr.CALLER + "'s part does not hold " + sr.CALLER + "'s planted values"),
+    ("other-part-first", "T7: the asker's part is not first"),
+])
+def test_t12_mutants_of_the_broadcast_form_red(ok_sessions, reader, monkeypatch, mutant, reason):
+    """A7, T12 (1): T11's gate kept for the broadcast seat (no part), the two
+    parts' numbers swapped, or the other player's part first, each reds T12's
+    check for that reason. Control: the same check on the real route, green."""
+    own = sr._call(sr.FakeDb(), sr.CALLER, match=sr.M1, stats="1")
+    _check_broadcast_parts(_bc(viewer=sr.CALLER, match=sr.M1, stats="1"), sr.CALLER, sr.OPP, own)
+    if mutant.startswith("t11"):
+        monkeypatch.setattr(main, "_report_pstats_fit", _tail_told(False))
+    else:
+        wrap = _swap_numbers if mutant == "numbers-swapped" else _swap_order
+        monkeypatch.setattr(main._session_stats, "pstats_game_parts", wrap(session_stats.pstats_game_parts))
+    got = _bc(viewer=sr.CALLER, match=sr.M1, stats="1")
+    with pytest.raises(AssertionError, match=re.escape(reason)):
+        _check_broadcast_parts(got, sr.CALLER, sr.OPP, own)
+
+
+# T12 (2): every caller that is not the broadcast seat, naming a viewer: a
+# participant naming the other, the other naming the first, a third player,
+# an identity with no player row.
+_OTHER_CALLERS = ((sr.OPP, sr.CALLER), (sr.CALLER, sr.OPP), (sr.OTHER, sr.CALLER), (sr.NOBODY, sr.CALLER))
+
+
+def _grants_also(who):
+    """The fixture world with the watched grant held by `who` as well, so a
+    refusal of `who` is the caller check's alone."""
+    return sr.FakeDb(watched=[dict(sr.WATCHED[0], grants=list(sr.WATCHED[0]["grants"]) + [who])])
+
+
+def _answer_of(call):
+    """A route answer as bytes: the body, or the refusal's code, detail and headers."""
+    try:
+        return "body", json.dumps(call(), default=str)
+    except HTTPException as e:
+        return "refused", json.dumps([e.status_code, e.detail, e.headers])
+
+
+def _check_other_callers_get_todays_answer(reader_):
+    """T12 (2): a caller that is not the broadcast seat, sending the
+    broadcast form's request (a named viewer and stats=1), gets today's
+    answer byte for byte: the answer without the word, the 403
+    "broadcast_only" decided before any statement; the reader never runs."""
+    for who, viewer in _OTHER_CALLERS:
+        db = _grants_also(who)
+        asked = _answer_of(lambda: sr._call(db, who, sitting=sr.M1, viewer=viewer, stats="1"))
+        plain = _answer_of(lambda: sr._call(_grants_also(who), who, sitting=sr.M1, viewer=viewer))
+        assert asked == plain and asked[0] == "refused" and json.loads(asked[1])[:2] == [403, "broadcast_only"], \
+            "T12: a caller that is not the broadcast seat got the broadcast form"
+        assert db.statements == [], "T12: a refused caller ran a statement"
+    assert reader_.loads == [] and reader_.builds == [], "T12: the reader ran for another caller"
+
+
+def test_t12_any_other_caller_gets_todays_answer(ok_sessions, reader):
+    """T12 (2): every other caller's answer to the broadcast form's request is
+    today's, byte for byte; a viewer who did not play the set is the same 404
+    with the word as without it (a non-participant's answer unchanged)."""
+    _check_other_callers_get_todays_answer(reader)
+    db_of = lambda: sr.FakeDb(watched=[dict(sr.WATCHED[0], roster=sr.OTHER)])
+    seen = {_answer_of(lambda: _bc(db_of(), viewer=sr.OTHER, sitting=sr.M1, **extra))
+            for extra in ({}, {"stats": "1"})}
+    assert len(seen) == 1 and json.loads(next(iter(seen))[1])[0] == 404, seen
+    assert reader.loads == []
+
+
+def test_t12_mutant_the_broadcast_form_widened_to_any_caller_reds(ok_sessions, reader, monkeypatch):
+    """A7, T12 (2): the broadcast check admitting every caller (the spectate
+    set's test widened) gives the others the broadcast form with its parts;
+    T12 (2)'s check reds. Control: the same check on the real route, green."""
+    _check_other_callers_get_todays_answer(reader)
+    monkeypatch.setattr(main, "_is_broadcast_account", lambda sid: bool(sid))
+    with pytest.raises(AssertionError, match="T12: a caller that is not the broadcast seat got the broadcast form"):
+        _check_other_callers_get_todays_answer(reader)
+    assert reader.builds, "the widened form built parts"
+
+
+def _tail_gate_widened():
+    """Mutant: the tail's own gate without its caller term (a named viewer
+    gets the part whoever asks), compiled from the tail's own source over
+    main's names."""
+    import inspect
+    src = inspect.getsource(main._report_pstats_fit)
+    gate = "(viewer is not None and not broadcast)"
+    assert src.count(gate) == 1
+    ns = dict(vars(main))
+    exec(compile(src.replace(gate, "(viewer is not None and not (broadcast or True))"), "t12_gate_mutant", "exec"), ns)
+    return ns["_report_pstats_fit"]
+
+
+def test_t12_the_tails_own_gate_holds_for_any_other_caller(ok_sessions, reader, monkeypatch):
+    """T12 (2), the tail's gate on its own (without the route's refusal in
+    front of it): the broadcast form's request, with the tail told the
+    caller is NOT the broadcast seat, gets today's body with no part (T11 as
+    built). Mutant: the gate without its caller term, red. Control green."""
+    plain = _bc(viewer=sr.CALLER, sitting=sr.M1)
+    widened = _tail_gate_widened()
+    monkeypatch.setattr(main, "_report_pstats_fit", _tail_told(False))
+    _check_viewer_gets_todays_body(plain, _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))
+    assert reader.loads == [] and reader.builds == []
+
+    async def told_false(db, stats, viewer, reader_, cpid, mode, games, bc, env):
+        return await widened(db, stats, viewer, reader_, cpid, mode, games, False, env)
+    monkeypatch.setattr(main, "_report_pstats_fit", told_false)
+    with pytest.raises(AssertionError, match="T11: the part was built for a named viewer"):
+        _check_viewer_gets_todays_body(plain, _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))
+
+
+class _Planted(Reader):
+    """The planted builder with a token for every never-carried entry in
+    each player's answer."""
+    def build(self, records, subject, *, only_met, source):
+        out = dict(super().build(records, subject, only_met=only_met, source=source))
+        out.update(_never_tokens(subject))
+        return out
+
+
+def _check_never_carried(body):
+    assert all(p["state"] == "ok" for g in body["games"] for p in g["pstats"]), "both parts built"
+    assert "NEVER_" not in json.dumps(body, default=str), "T12: a never-carried entry is in the broadcast body"
+
+
+def _pass_through(real):
+    """Mutant: a part that carries the builder's whole answer beside its own keys."""
+    def part(**kw):
+        out = real(**kw)
+        if out.get("state") == "ok":
+            out = dict(kw["build"](kw["records"], kw["subject"]), **out)
+        return out
+    return part
+
+
+def test_t12_the_never_carried_list_is_absent_from_the_broadcast_body(ok_sessions, monkeypatch):
+    """T12 (3): the never-carried tokens planted in both players' builder
+    answers, then in both records the REAL builder reads; no token is in any
+    byte of the broadcast body. Mutant: a part that passes the builder's
+    answer through, red. Control green (the token stands in what was planted)."""
+    r = _Planted()
+    monkeypatch.setattr(main, "_pstats_reader", r)
+    body = _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1")
+    assert {s for _, s, _, _ in r.builds} == {sr.PID_A, sr.PID_B}
+    assert "NEVER_WHY_" + sr.PID_B in json.dumps(_never_tokens(sr.PID_B))
+    _check_never_carried(body)
+    rec_a, rec_b = dict(_REC_A, **_never_tokens("A")), dict(_REC_B, **_never_tokens("B"))
+
+    async def load(db, match_ids):
+        return {mid: [{"seat": sr.PID_B, "other": sr.PID_A, "rec": rec_b, "purged": False},
+                      {"seat": sr.PID_A, "other": sr.PID_B, "rec": rec_a, "purged": False}]
+                for mid in match_ids}
+    monkeypatch.setattr(main, "_pstats_reader", lambda: (load, main._cpe.player_block_aim))
+    real_body = _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1")
+    _check_real_parts(real_body, sr.CALLER, _VALS)
+    _check_never_carried(real_body)
+    monkeypatch.setattr(main, "_pstats_reader", _Planted())
+    monkeypatch.setattr(main._session_stats, "pstats_game_part", _pass_through(session_stats.pstats_game_part))
+    with pytest.raises(AssertionError, match="T12: a never-carried entry is in the broadcast body"):
+        _check_never_carried(_bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))
+
+
+def test_t12_the_census_covers_the_broadcast_path():
+    """T8 on the stream: the broadcast form is built by the same tail the
+    census parses (its gate names `broadcast`), so the census of
+    test_a5_census_the_part_reads_no_rules_module_and_no_verdict_adapter
+    holds for the broadcast path; run here over the same trees."""
+    tail = ast.parse(_tail())
+    assert "not broadcast" in _tail() and " broadcast " in " " + _code_words(tail) + " "
+    _check_census(ast.parse((API / "session_stats.py").read_text(encoding="utf-8")), tail)
+
+
+class _LeftOutReader(Reader):
+    """T12 (4): `case` "absent" (B has no record of the game), "gone" (B's
+    record is past retention), "deleted" (B's record planted, the body shows
+    B as a deleted account). `mutant`: the builder answers for B anyway (the
+    first record, A's, read in place of B's absent one; or B's numbers with
+    the retention word not read)."""
+    def __init__(self, case, mutant=False):
+        super().__init__(own=[sr.PID_A] if case == "absent" else None)
+        self.case, self.mutant = case, mutant
+
+    async def load(self, db, match_ids):
+        out = await super().load(db, match_ids)
+        if self.case == "gone":
+            for rows in out.values():
+                for row in rows:
+                    row["purged"] = row["seat"] == sr.PID_B
+        return out
+
+    def build(self, records, subject, *, only_met, source):
+        got = super().build(records, subject, only_met=only_met, source=source)
+        if self.mutant and subject == sr.PID_B and self.case in ("absent", "gone"):
+            return _answer(SEED_A if self.case == "absent" else SEED_B)
+        return got
+
+
+def _bc_world_b_deleted():
+    """_world_with_b_deleted with the watched grant's roster as the body now
+    shows it (B's placeholder id)."""
+    db = _world_with_b_deleted()
+    db.watched = [dict(sr.WATCHED[0], roster=",".join(sorted((sr.CALLER, _DELETED_ID))))]
+    return db
+
+
+def _check_other_left_out(body, other, word):
+    """T12 (4): on the broadcast form the other player's part is its state
+    word and nothing else, the viewer's part stands whole (T5 per player),
+    and no value of the other player's record is in any byte."""
+    assert body["games"], "no game"
+    for g in body["games"]:
+        assert g["pstats"][1] == {"of": other, "state": word}, \
+            "T12: the other player's part is not left out on the broadcast form"
+        assert g["pstats"][0]["state"] == "ok", "T5: the viewer's part was blanked with the other's"
+    assert not (_seeded(SEED_B) & set(_values(body))), "T12: a value of the other player's record is in the body"
+
+
+_LEFT_OUT = {"absent": "none", "gone": "gone", "deleted": "gone"}
+
+
+@pytest.mark.parametrize("case", sorted(_LEFT_OUT))
+def test_t12_the_other_players_part_is_left_out_on_the_broadcast_form(ok_sessions, monkeypatch, case):
+    """T12 (4): the three cases of RULING-7 on the broadcast form (record
+    absent, no longer kept, a deleted account: the builder never asked for
+    them), each green, and each case's mutant red for that reason (the
+    builder answering for B anyway; the live-account check dropped)."""
+    world = _bc_world_b_deleted if case == "deleted" else sr.FakeDb
+    other = _DELETED_ID if case == "deleted" else sr.OPP
+    r = _LeftOutReader(case)
+    monkeypatch.setattr(main, "_pstats_reader", r)
+    _check_other_left_out(_bc(world(), viewer=sr.CALLER, match=sr.M1, stats="1"), other, _LEFT_OUT[case])
+    if case == "deleted":
+        assert sr.PID_B not in {s for _, s, _, _ in r.builds}, "the builder ran for the deleted player"
+    monkeypatch.setattr(main, "_pstats_reader", _LeftOutReader(case, mutant=True))
+    if case == "deleted":
+        monkeypatch.setattr(main._session_stats, "pstats_live_id", lambda body_id: True)
+    with pytest.raises(AssertionError, match="T12: the other player's part is not left out on the broadcast form"):
+        _check_other_left_out(_bc(world(), viewer=sr.CALLER, match=sr.M1, stats="1"), other, _LEFT_OUT[case])
+
+
+def test_t12_the_fit_holds_the_broadcast_body(ok_sessions, monkeypatch):
+    """T12, the envelope: the broadcast body with every part at its largest
+    keeps the games the broadcast body without the word keeps and stays in
+    the bound; under a bound just above the body without the word the parts
+    that do not fit say "omit" (the route's own answer), newest first, and
+    no game is dropped (A5's checks)."""
+    monkeypatch.setattr(main, "_pstats_reader", Reader(answer=_max_answer()))
+    plain = _bc(viewer=sr.CALLER, sitting=sr.M1)
+    assert set(_same_games_bound_and_greedy(plain, _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))) == {"ok"}
+    monkeypatch.setattr(main, "_REPORT_MAX_BYTES", sr._wire_bytes(plain) + 10000)
+    states = _same_games_bound_and_greedy(plain, _bc(viewer=sr.CALLER, sitting=sr.M1, stats="1"))
+    assert states[-1] == "ok" and "omit" in states, states
