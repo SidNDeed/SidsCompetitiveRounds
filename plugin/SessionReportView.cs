@@ -728,7 +728,8 @@ namespace CompetitiveRounds
         // holds the set bar, the tiles and as many game rows as fit; the rest of
         // the rows continue on further pages (SessionReportRules.MinePageStarts,
         // executed by the client harness), none dropped.
-        private const float MINE_SET_H = 260f, MINE_TILES_H = 196f, MINE_GAP = 10f, MINE_ROWS_HEAD = 30f, MINE_ROW_H = 74f;
+        // FORM B: two lanes per bar (one per player), two values per tile.
+        private const float MINE_SET_H = 300f, MINE_TILES_H = 230f, MINE_GAP = 10f, MINE_ROWS_HEAD = 30f, MINE_ROW_H = 120f;
         private static readonly Color BAR_TRACK = new Color(0.12f, 0.13f, 0.17f, 1f);
         private static readonly Color BAR_ACTIVE = new Color(0.40f, 0.85f, 0.90f, 1f);
         private static readonly Color BAR_MISS = new Color(1f, 0.70f, 0.28f, 1f);
@@ -782,46 +783,86 @@ namespace CompetitiveRounds
             for (int i = first; i < end && i < y.Rows.Count; i++)
             {
                 if (ry + MINE_ROW_H > panel.yMax + 1f) break;
-                DrawMineRow(new Rect(panel.x + 6f, ry, panel.width - 12f, MINE_ROW_H - 6f), y.Rows[i]);
+                DrawMineRow(new Rect(panel.x + 6f, ry, panel.width - 12f, MINE_ROW_H - 6f), y.Rows[i], y);
                 ry += MINE_ROW_H;
             }
         }
 
-        /// <summary>The set panel: the wide bar with its 0 mark and words, the
-        /// key, and the three numbers beside it; or the set's absence line.</summary>
+        /// <summary>The set panel, FORM B: the page's line on what the numbers
+        /// are; one lane per player on the same fixed axis (the player's name
+        /// beside it, the 0 mark and its words over the first lane, the ms ticks
+        /// under the last), or that lane's absence line; the key; and the three
+        /// numbers with one value per player.</summary>
         private static void DrawMineSet(Rect r, SessionReportModel.Mine y)
         {
             Fill(r, PANEL);
             GUI.Label(new Rect(r.x + 8f, r.y + 2f, r.width * 0.6f, 24f), y.BarTitle, stBody);
             GUI.Label(new Rect(r.x + r.width * 0.5f, r.y + 4f, r.width * 0.5f - 8f, 20f), "<color=#8FA3B8>" + y.Unit + "</color>", stSmallR);
-            if (y.Set == null)
+            GUI.Label(new Rect(r.x + 8f, r.y + 26f, r.width - 16f, 18f), "<color=#C9D4E0>" + y.Note + "</color>", stTiny);
+            int n = y.Sides.Count;
+            if (n == 0) return;
+            float nameW = Mathf.Min(220f, r.width * 0.13f), numW = Mathf.Min(440f, r.width * 0.28f);
+            float laneH = n > 1 ? 56f : 96f, laneGap = 30f, top = r.y + 76f;
+            float tx = r.x + nameW + 16f, tw = r.width - nameW - 16f - numW - 40f;
+            Rect last = new Rect(tx, top, tw, laneH);
+            for (int i = 0; i < n; i++)
             {
-                GUI.Label(r, "<color=#8FA3B8>" + (y.SetAbsent ?? "") + "</color>", stCenter);
-                return;
+                var s = y.Sides[i];
+                var track = new Rect(tx, top + i * (laneH + laneGap), tw, laneH);
+                last = track;
+                Fill(new Rect(r.x + 8f, track.y, 3f, laneH), s.Tint);
+                GUI.Label(new Rect(r.x + 16f, track.y + laneH / 2f - 10f, nameW - 8f, 20f), s.Name, stSmall);
+                if (s.Set != null) DrawTimingBar(track, s.Set, s.SetLeft, s.SetRight, "", false);
+                else
+                {
+                    Fill(track, BAR_TRACK);
+                    GUI.Label(track, "<color=#8FA3B8>" + (s.SetAbsent ?? "") + "</color>", stCenter);
+                }
+                string under = s.BarSub + (s.CutNote.Length > 0 ? "   " + Tint(CUT_TEXT, s.CutNote) : "");
+                if (under.Length > 0 && i + 1 < n)
+                    GUI.Label(new Rect(track.x, track.yMax + 4f, track.width, 18f), "<color=#8FA3B8>" + under + "</color>", stTiny);
+                else if (under.Length > 0)
+                    GUI.Label(new Rect(track.x, track.yMax + 40f, track.width, 18f), "<color=#8FA3B8>" + under + "</color>", stSmallR);
             }
-            float numW = Mathf.Min(360f, r.width * 0.24f);
-            var track = new Rect(r.x + 60f, r.y + 66f, r.width - 60f - numW - 40f, 110f);
-            DrawTimingBar(track, y.Set, y.SetLeft, y.SetRight, y.Zero, true);
-            GUI.Label(new Rect(track.x, track.yMax + 22f, track.width * 0.5f, 18f), "<color=#8FA3B8>" + y.Before + "</color>", stTiny);
-            GUI.Label(new Rect(track.x + track.width * 0.5f, track.yMax + 20f, track.width * 0.5f, 18f), "<color=#8FA3B8>" + y.After + "</color>", stSmallR);
-            float ky = r.yMax - 26f;
-            Fill(new Rect(track.x, ky + 2f, 3f, 14f), BAR_ACTIVE);
-            GUI.Label(new Rect(track.x + 10f, ky, 280f, 18f), "<color=#8FA3B8>" + y.KeyActive + "</color>", stTiny);
-            float kx = track.x + 300f;
+            float zx = tx + tw * (0f - SessionReportRules.BAR_LO_MS) / (SessionReportRules.BAR_HI_MS - SessionReportRules.BAR_LO_MS);
+            GUI.Label(new Rect(zx - 120f, top - 26f, 240f, 20f), y.Zero, stTinyC);
+            DrawBarTicks(last);
+            GUI.Label(new Rect(last.x, last.yMax + 22f, last.width * 0.5f, 18f), "<color=#8FA3B8>" + y.Before + "</color>", stTiny);
+            GUI.Label(new Rect(last.x + last.width * 0.5f, last.yMax + 20f, last.width * 0.5f, 18f), "<color=#8FA3B8>" + y.After + "</color>", stSmallR);
+            float ky = r.yMax - 24f;
+            Fill(new Rect(tx, ky + 2f, 3f, 14f), BAR_ACTIVE);
+            GUI.Label(new Rect(tx + 10f, ky, 280f, 18f), "<color=#8FA3B8>" + y.KeyActive + "</color>", stTiny);
+            float kx = tx + 300f;
             Fill(new Rect(kx, ky + 2f, 3f, 4f), BAR_MISS);
             Fill(new Rect(kx, ky + 12f, 3f, 4f), BAR_MISS);
             GUI.Label(new Rect(kx + 10f, ky, 320f, 18f), "<color=#8FA3B8>" + y.KeyMiss + "</color>", stTiny);
-            float nx = track.xMax + 40f, ny = r.y + 54f;
-            for (int i = 0; i < 3; i++)
+            float nx = tx + tw + 40f, ny = r.y + 54f, colW = numW / n;
+            for (int k = 0; k < 3; k++)
             {
-                GUI.Label(new Rect(nx, ny, numW, 18f), "<color=#8FA3B8>" + (y.SetLabels[i] ?? "") + "</color>", stSmall);
-                GUI.Label(new Rect(nx, ny + 18f, numW, 30f), y.SetValues[i] ?? "", stHeader);
-                if (!string.IsNullOrEmpty(y.SetSubs[i]))
-                    GUI.Label(new Rect(nx + 120f, ny + 24f, numW - 120f, 18f), "<color=#8FA3B8>" + y.SetSubs[i] + "</color>", stTiny);
-                ny += 56f;
+                GUI.Label(new Rect(nx, ny, numW, 18f), "<color=#8FA3B8>" + (y.SetLabels[k] ?? "") + "</color>", stSmall);
+                for (int i = 0; i < n; i++)
+                {
+                    var s = y.Sides[i];
+                    float cx = nx + i * colW;
+                    Fill(new Rect(cx, ny + 22f, 3f, 24f), s.Tint);
+                    GUI.Label(new Rect(cx + 8f, ny + 18f, colW - 12f, 30f), s.Set != null ? (s.SetValues[k] ?? "") : "-", stHeader);
+                    if (s.Set != null && !string.IsNullOrEmpty(s.SetSubs[k]))
+                        GUI.Label(new Rect(cx + 8f, ny + 46f, colW - 12f, 18f), "<color=#8FA3B8>" + s.SetSubs[k] + "</color>", stTiny);
+                }
+                ny += 70f;
             }
-            if (y.CutNote.Length > 0)
-                GUI.Label(new Rect(nx, r.yMax - 28f, numW, 18f), Tint(CUT_TEXT, y.CutNote), stTiny);
+        }
+
+        /// <summary>The ms tick labels under a bar of the fixed axis.</summary>
+        private static void DrawBarTicks(Rect t)
+        {
+            float span = SessionReportRules.BAR_HI_MS - SessionReportRules.BAR_LO_MS;
+            for (int ms = SessionReportRules.BAR_LO_MS; ms <= SessionReportRules.BAR_HI_MS; ms += 200)
+            {
+                float x = t.x + t.width * (ms - SessionReportRules.BAR_LO_MS) / span;
+                GUI.Label(new Rect(x - 30f, t.yMax + 2f, 60f, 18f),
+                    "<color=#8FA3B8>" + (ms > 0 ? "+" : "") + ms.ToString(INV) + "</color>", stTinyC);
+            }
         }
 
         /// <summary>The bar: a dark track, a grid every 200 ms, one thin line per
@@ -881,52 +922,79 @@ namespace CompetitiveRounds
         /// the aim tile adds its summed histogram.</summary>
         private static void DrawMineTiles(Rect r, SessionReportModel.Mine y)
         {
-            int n = y.Tiles.Count;
+            int sides = y.Sides.Count;
+            int n = sides > 0 ? y.Sides[0].Tiles.Count : 0;
             if (n == 0) return;
             float tw = (r.width - MINE_GAP * (n - 1)) / n;
             for (int i = 0; i < n; i++)
             {
                 var t = new Rect(r.x + i * (tw + MINE_GAP), r.y, tw, r.height);
                 Fill(t, PANEL);
-                var tile = y.Tiles[i];
-                GUI.Label(new Rect(t.x + 10f, t.y + 4f, t.width - 20f, 20f), "<color=#8FA3B8>" + tile.Label + "</color>", stSmall);
-                GUI.Label(new Rect(t.x + 10f, t.y + 26f, t.width - 20f, 32f), tile.Value, stHeader);
-                GUI.Label(new Rect(t.x + 10f, t.y + 62f, t.width - 20f, 36f), "<color=#8FA3B8>" + tile.Sub + "</color>", stTiny);
-                if (i == 0 && y.AimH != null) DrawAimHist(new Rect(t.x + 10f, t.y + 100f, t.width - 20f, t.height - 126f), y);
+                GUI.Label(new Rect(t.x + 10f, t.y + 4f, t.width - 20f, 20f), "<color=#8FA3B8>" + y.Sides[0].Tiles[i].Label + "</color>", stSmall);
+                // one value per player, each marked with the player's colour
+                for (int s = 0; s < sides; s++)
+                {
+                    if (i >= y.Sides[s].Tiles.Count) continue;
+                    var tile = y.Sides[s].Tiles[i];
+                    float vy = t.y + 28f + s * 50f;
+                    Fill(new Rect(t.x + 4f, vy + 4f, 3f, 24f), y.Sides[s].Tint);
+                    GUI.Label(new Rect(t.x + 12f, vy, t.width - 22f, 30f), tile.Value, stHeader);
+                    GUI.Label(new Rect(t.x + 12f, vy + 28f, t.width - 22f, 20f), "<color=#8FA3B8>" + tile.Sub + "</color>", stTiny);
+                }
+                if (i != 0) continue;
+                // the aim tile: one histogram per player, side by side, each in its colour
+                var area = new Rect(t.x + 10f, t.y + 32f + sides * 50f, t.width - 20f, t.height - 56f - sides * 50f);
+                if (area.height < 12f) continue;
+                float hw = (area.width - 8f * (sides - 1)) / Mathf.Max(1, sides);
+                bool any = false;
+                for (int s = 0; s < sides; s++)
+                {
+                    if (y.Sides[s].AimH == null) continue;
+                    any = true;
+                    DrawAimHist(new Rect(area.x + s * (hw + 8f), area.y, hw, area.height), y.Sides[s].AimH, y.Sides[s].Tint);
+                }
+                if (!any) continue;
+                GUI.Label(new Rect(area.x, area.yMax + 2f, 60f, 18f), "<color=#8FA3B8>" + y.AimLo + "</color>", stTiny);
+                GUI.Label(new Rect(area.x, area.yMax + 2f, area.width, 18f), "<color=#8FA3B8>" + y.AimAxis + "</color>", stTinyC);
+                GUI.Label(new Rect(area.xMax - 80f, area.yMax + 2f, 80f, 18f), "<color=#8FA3B8>" + y.AimHi + "</color>", stSmallR);
             }
         }
 
-        private static void DrawAimHist(Rect r, SessionReportModel.Mine y)
+        private static void DrawAimHist(Rect r, long[] hist, Color c)
         {
             long max = 1;
-            foreach (long v in y.AimH) if (v > max) max = v;
-            float bw = r.width / y.AimH.Length;
-            for (int k = 0; k < y.AimH.Length; k++)
+            foreach (long v in hist) if (v > max) max = v;
+            float bw = r.width / hist.Length;
+            for (int k = 0; k < hist.Length; k++)
             {
-                float h = r.height * y.AimH[k] / max;
-                if (h > 0f) Fill(new Rect(r.x + k * bw + 1f, r.yMax - h, Mathf.Max(1f, bw - 3f), h), STRIP_PLAIN);
+                float h = r.height * hist[k] / max;
+                if (h > 0f) Fill(new Rect(r.x + k * bw + 1f, r.yMax - h, Mathf.Max(1f, bw - 2f), h), c);
             }
-            GUI.Label(new Rect(r.x, r.yMax + 2f, 60f, 18f), "<color=#8FA3B8>" + y.AimLo + "</color>", stTiny);
-            GUI.Label(new Rect(r.x, r.yMax + 2f, r.width, 18f), "<color=#8FA3B8>" + y.AimAxis + "</color>", stTinyC);
-            GUI.Label(new Rect(r.xMax - 80f, r.yMax + 2f, 80f, 18f), "<color=#8FA3B8>" + y.AimHi + "</color>", stSmallR);
         }
 
-        /// <summary>One game's row: its header (and the cut note), its bar on the
-        /// set's axis or its absence line, its numbers.</summary>
-        private static void DrawMineRow(Rect r, SessionReportModel.MineRow row)
+        /// <summary>One game's row, FORM B: its header, then one lane per player
+        /// (marked with the player's colour): the bar on the set's axis or that
+        /// player's absence line, and the lane's numbers and cut note.</summary>
+        private static void DrawMineRow(Rect r, SessionReportModel.MineRow row, SessionReportModel.Mine y)
         {
             Fill(r, ROW);
-            float headW = Mathf.Min(300f, r.width * 0.2f), numW = Mathf.Min(360f, r.width * 0.24f);
+            float headW = Mathf.Min(300f, r.width * 0.2f), numW = Mathf.Min(420f, r.width * 0.27f);
             GUI.Label(new Rect(r.x + 10f, r.y + 4f, headW, 20f), row.Header, stSmall);
-            if (row.CutNote.Length > 0)
-                GUI.Label(new Rect(r.x + 10f, r.y + 26f, headW, 18f), Tint(CUT_TEXT, row.CutNote), stTiny);
-            if (row.CutSub.Length > 0)
-                GUI.Label(new Rect(r.x + 10f, r.y + 44f, headW, 18f), "<color=#8FA3B8>" + row.CutSub + "</color>", stTiny);
-            var track = new Rect(r.x + headW + 20f, r.y + 10f, r.width - headW - numW - 60f, r.height - 20f);
-            if (row.Bar != null) DrawTimingBar(track, row.Bar, row.Left, row.Right, "", false);
-            else GUI.Label(track, "<color=#8FA3B8>" + (row.Absent ?? "") + "</color>", stCenter);
-            if (row.Numbers.Length > 0)
-                GUI.Label(new Rect(r.xMax - numW - 10f, r.y + 6f, numW, r.height - 8f), row.Numbers, stTiny);
+            int n = row.Lanes.Count;
+            if (n == 0) return;
+            float laneH = (r.height - 8f - 4f * (n - 1)) / n;
+            float tx = r.x + headW + 20f, tw = r.width - headW - numW - 60f;
+            for (int j = 0; j < n; j++)
+            {
+                var lane = row.Lanes[j];
+                var track = new Rect(tx, r.y + 4f + j * (laneH + 4f), tw, laneH);
+                if (j < y.Sides.Count) Fill(new Rect(tx - 8f, track.y, 3f, laneH), y.Sides[j].Tint);
+                if (lane.Bar != null) DrawTimingBar(track, lane.Bar, lane.Left, lane.Right, "", false);
+                else GUI.Label(track, "<color=#8FA3B8>" + (lane.Absent ?? "") + "</color>", stCenter);
+                string nums = lane.Numbers + (lane.CutNote.Length > 0 ? "\n" + Tint(CUT_TEXT, lane.CutNote) : "");
+                if (nums.Length > 0)
+                    GUI.Label(new Rect(r.xMax - numW - 10f, track.y, numW, laneH), nums, stTiny);
+            }
         }
 
         private static string Tint(Color c, string text)

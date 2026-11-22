@@ -14776,8 +14776,8 @@ namespace CompetitiveRounds
             => FetchSessionReport(selector, key, viewer, false, callback);
 
         /// <summary>SESSION-STATS-1: `stats` adds the request word `stats=1`, which
-        /// asks the route for the viewer's own play stats (`pstats_v`, `pstats_of`
-        /// and each game's `pstats`). Only the F5 view asks; without it the route
+        /// asks the route for the players' play stats (`pstats_v` and each game's
+        /// `pstats` list, one part per player). Only the F5 view asks; without it the route
         /// answers exactly the body it answered before the part existed.</summary>
         public static void FetchSessionReport(string selector, string key, string viewer, bool stats, Action<bool, string> callback)
         {

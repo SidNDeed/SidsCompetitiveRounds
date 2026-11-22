@@ -82,10 +82,11 @@ namespace CompetitiveRounds
             /// <summary>Board row 30e: the rounds this FFA game was played to
             /// (settings.score_target); 0 when the settings are not known.</summary>
             public int ScoreTarget;
-            /// <summary>SESSION-STATS-1: the viewer's own block timing and play
-            /// stats for this game (`pstats`), null when the body carries none
-            /// (a client that did not ask, or a server before the part).</summary>
-            public PlayStats PStats;
+            /// <summary>SESSION-STATS-1, FORM B: the players' block timing and
+            /// play stats for this game (`pstats`, one part per participant, the
+            /// asker's own first), null when the body carries none (a client
+            /// that did not ask, or a server before the part).</summary>
+            public List<PlayStats> PStats;
         }
 
         internal sealed class RatingEntry { public float? Before, After; public float Delta; }
@@ -108,11 +109,9 @@ namespace CompetitiveRounds
             public bool HasTotals;
             public readonly Dictionary<string, int> GoldTotal = new Dictionary<string, int>();
             public readonly Dictionary<string, int> XpTotal = new Dictionary<string, int>();
-            /// <summary>SESSION-STATS-1: the part's version (`pstats_v`, 0 when the
-            /// body has no part) and whose numbers it carries (`pstats_of`, the
-            /// steam id the server resolved as the viewer).</summary>
+            /// <summary>SESSION-STATS-1: the part's form (`pstats_v`, 0 when the
+            /// body has no part; FORM B is 2).</summary>
             public int PStatsV;
-            public string PStatsOf = "";
         }
 
         // -- parse --------------------------------------------------------------
@@ -152,7 +151,6 @@ namespace CompetitiveRounds
                         break;
                     case "set_summary": ParseSummary(kv.Value, env); break;
                     case "pstats_v": env.PStatsV = Math.Max(0, (int)Num(kv.Value, 0f)); break;
-                    case "pstats_of": env.PStatsOf = Str(kv.Value); break;
                 }
             }
             return env;
@@ -262,7 +260,7 @@ namespace CompetitiveRounds
                             g.Totals[pl.Key] = tot;
                         }
                         break;
-                    case "pstats": g.PStats = ParsePlayStats(kv.Value); break;
+                    case "pstats": g.PStats = ParsePlayParts(kv.Value); break;
                 }
             }
             return string.IsNullOrEmpty(g.MatchId) ? null : g;

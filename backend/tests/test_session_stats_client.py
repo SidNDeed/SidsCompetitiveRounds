@@ -67,17 +67,21 @@ def test_a_missing_part_or_game_is_said_never_drawn_as_zero():
     """T5/A4 (client side): a body without the part says so; a game without a
     bar draws its absence line; the set bar reads only games with a bar."""
     build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
-    assert "if (env.PStatsV < 1)" in build and 'I18n.Tr("Your play stats are not in this report")' in build
-    assert "ComposeBar(parts)" in build and "if (set.Games == 0) y.SetAbsent = SetAbsence(parts);" in build
+    assert "var lanes = env.PStatsV == PS_WIRE_V ? PlayLanes(env.Games) : new List<string>();" in build
+    assert "if (lanes.Count == 0)" in build and 'I18n.Tr("Your play stats are not in this report")' in build
+    side = _cs_body(MODEL, "private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)")
+    assert "ComposeBar(parts)" in side and "if (set.Games == 0) s.SetAbsent = SetAbsence(parts);" in side
     absent = _cs_body(MODEL, "private static string AbsenceLine(PlayStats p)")
     for words in ('I18n.Tr("Not recorded in this mode")', 'I18n.Tr("No longer kept")',
                   'I18n.Tr("Not recorded for this game")', 'I18n.Tr("Not in this report")'):
         assert words in absent, words
-    assert 'I18n.Tr("Some presses were not recorded")' in build
+    assert 'I18n.Tr("Some presses were not recorded")' in side
+    lane = _cs_body(MODEL, "private static MineLane BuildLane(PlayStats p)")
+    assert "if (p == null || !p.HasBar)" in lane and "lane.Absent = AbsenceLine(p);" in lane
     draw = _cs_body(VIEW, "private static void DrawMine(Rect body, SessionReportModel.Model m, int sub)")
     assert "y.Missing != null" in draw
-    row = _cs_body(VIEW, "private static void DrawMineRow(Rect r, SessionReportModel.MineRow row)")
-    assert "if (row.Bar != null) DrawTimingBar(" in row and "row.Absent" in row
+    row = _cs_body(VIEW, "private static void DrawMineRow(Rect r, SessionReportModel.MineRow row, SessionReportModel.Mine y)")
+    assert "if (lane.Bar != null) DrawTimingBar(" in row and "lane.Absent" in row
     compose = _cs_body(RULES, "internal static TimingBar ComposeBar(IList<PlayStats> games)")
     assert "if (p == null || !p.HasBar) continue;" in compose
 
@@ -89,6 +93,8 @@ def test_every_new_player_string_is_in_the_extracted_catalogue():
     strings = set(src["strings"] if isinstance(src, dict) else src)
     build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
     helpers = "".join(_cs_body(MODEL, s) for s in (
+        "private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)",
+        "private static MineLane BuildLane(PlayStats p)",
         "private static string PressWords(int? ms)", "private static string AbsenceLine(PlayStats p)",
         "private static string SetAbsence(List<PlayStats> parts)", "private static string NotMeasured(List<PlayStats> parts)",
         "private static Tile MsTile(string label, List<int> xs, bool any, List<PlayStats> parts)"))
@@ -98,6 +104,21 @@ def test_every_new_player_string_is_in_the_extracted_catalogue():
     assert not missing, missing
     rules = strip_comments_only(RULES.read_text(encoding="utf-8"))
     assert "I18n." not in rules, "the Unity-free rules carry no catalogue string (#464)"
+
+
+def test_formb_each_column_reads_only_its_own_players_parts():
+    """FORM B (RULING-7): one column per player a part names, in the server's
+    order (the asker's own first); each column and each game lane is built
+    from THAT player's part, found by its `of`, never by its place; the page
+    carries its one line on what the numbers are."""
+    build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
+    assert "y.Sides.Add(BuildSide(m, env, id, PartsOf(env.Games, id)));" in build
+    assert "row.Lanes.Add(BuildLane(PartOf(g, id)));" in build
+    assert 'y.Note = I18n.Tr("Measured values of how each player played. This page decides nothing.");' in build
+    part_of = _cs_body(RULES, "internal static PlayStats PartOf(Game g, string of)")
+    assert "if (p.Of == of) return p;" in part_of
+    view = _cs_body(VIEW, "private static void DrawMineSet(Rect r, SessionReportModel.Mine y)")
+    assert "y.Note" in view and "y.Sides[i]" in view
 
 
 def test_the_client_part_holds_the_private_line():

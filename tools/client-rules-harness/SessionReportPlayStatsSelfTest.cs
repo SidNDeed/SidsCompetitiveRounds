@@ -15,26 +15,35 @@ namespace CompetitiveRounds
     /// </summary>
     internal static partial class SessionReportRules
     {
+        // FORM B (RULING-7): each game's `pstats` is a list, one part per player,
+        // the asker's own ("1") first. Player "2"'s numbers (-333, +23, 9 shots)
+        // are distinct from every number of "1"'s parts.
+        private const string PS_B_OK =
+            @"{""of"":""2"",""state"":""ok"",""cut"":0,""hits"":9,""drawn"":9,""on"":4,""off"":[-333,23],""act"":[1,0],""mid"":-333,""rx"":null,""rl"":[1900]}";
         private const string PS_GAME_OK =
-            @"{""match_id"":""g1"",""scores"":{""1"":3,""2"":1},""pstats"":{""state"":""ok"",""cut"":0,""hits"":5,""drawn"":5,""on"":2,""off"":[-150,-90,-1200,30,700],""act"":[1,1,0,0,0],""mid"":-90,""aim"":{""n"":10,""h"":[0,1,2,3,4,0,0,0,0,0,0,0,0,0,0,0]},""rx"":{""on"":[300,200,250],""first"":[500,400]},""cyc"":{""units"":[6,5,4],""mag"":[6,6,6]},""rl"":[1600,1700]}}";
+            @"{""match_id"":""g1"",""scores"":{""1"":3,""2"":1},""pstats"":[{""of"":""1"",""state"":""ok"",""cut"":0,""hits"":5,""drawn"":5,""on"":2,""off"":[-150,-90,-1200,30,700],""act"":[1,1,0,0,0],""mid"":-90,""aim"":{""n"":10,""h"":[0,1,2,3,4,0,0,0,0,0,0,0,0,0,0,0]},""rx"":{""on"":[300,200,250],""first"":[500,400]},""cyc"":{""units"":[6,5,4],""mag"":[6,6,6]},""rl"":[1600,1700]},"
+            + PS_B_OK + "]}";
         private const string PS_GAME_CUT =
-            @"{""match_id"":""g2"",""scores"":{""1"":2,""2"":3},""pstats"":{""state"":""ok"",""cut"":1,""hits"":70,""drawn"":64,""on"":1,""off"":[-60],""act"":[1],""mid"":-60,""rx"":null,""rl"":null}}";
+            @"{""match_id"":""g2"",""scores"":{""1"":2,""2"":3},""pstats"":[{""of"":""1"",""state"":""ok"",""cut"":1,""hits"":70,""drawn"":64,""on"":1,""off"":[-60],""act"":[1],""mid"":-60,""rx"":null,""rl"":null},{""of"":""2"",""state"":""none""}]}";
         private const string PS_GAME_GONE =
-            @"{""match_id"":""g3"",""scores"":{""1"":3,""2"":2},""pstats"":{""state"":""gone"",""hits"":12}}";
+            @"{""match_id"":""g3"",""scores"":{""1"":3,""2"":2},""pstats"":[{""of"":""1"",""state"":""gone""},{""of"":""2"",""state"":""gone""}]}";
         private const string PS_GAME_MODE =
-            @"{""match_id"":""g4"",""scores"":{""1"":3,""2"":0},""pstats"":{""state"":""mode""}}";
+            @"{""match_id"":""g4"",""scores"":{""1"":3,""2"":0},""pstats"":[{""of"":""1"",""state"":""mode""},{""of"":""2"",""state"":""mode""}]}";
 
         private static string PsBody(params string[] games)
-            => @"{""v"":1,""kind"":""ranked"",""pstats_v"":1,""pstats_of"":""1"",""players"":[{""id"":""1"",""name"":""A""},{""id"":""2"",""name"":""B""}],""games"":["
+            => @"{""v"":1,""kind"":""ranked"",""pstats_v"":2,""players"":[{""id"":""1"",""name"":""A""},{""id"":""2"",""name"":""B""}],""games"":["
                + string.Join(",", games) + @"],""truncated"":false,""games_omitted"":0}";
 
         internal static void PlayStatsCases(SelfTestResult r)
         {
             var e = Parse(PsBody(PS_GAME_OK, PS_GAME_CUT, PS_GAME_GONE, PS_GAME_MODE));
             bool four = e != null && e.Games.Count == 4;
-            Check(r, "pstats: the part's version and owner parse", e != null && e.PStatsV == 1 && e.PStatsOf == "1",
-                  e == null ? "null" : e.PStatsV + " " + e.PStatsOf);
-            var ok = four ? e.Games[0].PStats : null;
+            var lanes = four ? PlayLanes(e.Games) : new List<string>();
+            Check(r, "pstats: the part's form word and the players' lanes parse, the asker's first",
+                  e != null && e.PStatsV == PS_WIRE_V && string.Join(",", lanes) == "1,2"
+                  && four && e.Games[0].PStats.Count == 2 && e.Games[0].PStats[1].Of == "2",
+                  e == null ? "null" : e.PStatsV + " lanes=" + string.Join(",", lanes));
+            var ok = four ? PartOf(e.Games[0], "1") : null;
             Check(r, "pstats: a game's offsets and forms are parallel and in order", ok != null && ok.HasBar
                   && string.Join(",", ok.Off) == "-150,-90,-1200,30,700" && ok.Act.Count == 5 && ok.Act[0] && ok.Act[1] && !ok.Act[2],
                   ok == null ? "null" : string.Join(",", ok.Off) + " act=" + ok.Act.Count);
@@ -42,20 +51,19 @@ namespace CompetitiveRounds
                   && ok.On == 2 && ok.HasAim && ok.AimN == 10 && ok.AimH[4] == 4 && ok.HasRx && ok.RxOn.Count == 3
                   && ok.RxFirst.Count == 2 && ok.HasCyc && ok.CycUnits.Count == 3 && ok.HasRl && ok.Rl.Count == 2,
                   ok == null ? "null" : ok.Hits + "/" + ok.Drawn + "/" + ok.On + " aim=" + ok.AimN);
-            var cut = four ? e.Games[1].PStats : null;
+            var cut = four ? PartOf(e.Games[1], "1") : null;
             Check(r, "pstats: a cut game keeps its bar and says it was cut; null lists read as not measured",
                   cut != null && cut.HasBar && cut.Cut && cut.Hits == 70 && cut.Drawn == 64 && !cut.HasRx && !cut.HasRl && !cut.HasAim,
                   cut == null ? "null" : cut.Cut + " rx=" + cut.HasRx + " rl=" + cut.HasRl);
-            var gone = four ? e.Games[2].PStats : null;
-            var mode = four ? e.Games[3].PStats : null;
+            var gone = four ? PartOf(e.Games[2], "1") : null;
+            var mode = four ? PartOf(e.Games[3], "1") : null;
             Check(r, "pstats: a past-retention game and a mode game draw no bar",
-                  gone != null && gone.State == PS_GONE && !gone.HasBar && gone.Hits == 12
+                  gone != null && gone.State == PS_GONE && !gone.HasBar && gone.Hits == null
                   && mode != null && mode.State == PS_MODE && !mode.HasBar && mode.Hits == null,
                   (gone == null ? "null" : gone.State) + " " + (mode == null ? "null" : mode.State));
 
-            // The set bar: only the two games with a bar; the -1200 and +700 presses are counted at the ends.
-            var parts = new List<PlayStats>();
-            if (four) foreach (var g in e.Games) parts.Add(g.PStats);
+            // The set bar of lane "1": only its two games with a bar; the -1200 and +700 presses are counted at the ends.
+            var parts = four ? PartsOf(e.Games, "1") : new List<PlayStats>();
             var bar = ComposeBar(parts);
             Check(r, "bar: the set merges only the games that draw a bar", bar.Games == 2 && bar.Hits == 75 && bar.Drawn == 69
                   && bar.On == 3 && bar.Cut, bar.Games + " hits=" + bar.Hits + " drawn=" + bar.Drawn + " on=" + bar.On);
@@ -119,8 +127,41 @@ namespace CompetitiveRounds
             // A body without the part (a server before it, or the broadcast request).
             var plain = Parse(@"{""v"":1,""kind"":""ranked"",""players"":[],""games"":[{""match_id"":""g1""}]}");
             Check(r, "pstats (control): a body without the part has version 0 and no game part",
-                  plain != null && plain.PStatsV == 0 && plain.PStatsOf == "" && plain.Games.Count == 1 && plain.Games[0].PStats == null,
+                  plain != null && plain.PStatsV == 0 && plain.Games.Count == 1 && plain.Games[0].PStats == null
+                  && PlayLanes(plain.Games).Count == 0,
                   plain == null ? "null" : plain.PStatsV.ToString());
+
+            // FORM B: each lane reads its own player's parts only, found by name.
+            var other = four ? PartsOf(e.Games, "2") : new List<PlayStats>();
+            var ob = ComposeBar(other);
+            Check(r, "pstats B: each lane reads only its own player's parts",
+                  ob.Games == 1 && ob.Hits == 9 && ob.On == 4 && ob.Mid == -333 && ob.X.Count == 2
+                  && !bar.X.Contains((-333f + 800f) / 1200f) && bar.Mid == -90 && Gather(other, p => p.Rl, p => p.HasRl).Count == 1,
+                  "lane2 games=" + ob.Games + " hits=" + ob.Hits + " mid=" + ob.Mid + " | lane1 mid=" + bar.Mid);
+            var noneB = four ? PartOf(e.Games[1], "2") : null;
+            Check(r, "pstats B: one player's missing part never blanks the other's (T5 per player)",
+                  noneB != null && noneB.State == PS_NONE && !noneB.HasBar && cut != null && cut.HasBar
+                  && PartOf(Parse(PsBody(@"{""match_id"":""g9"",""pstats"":[{""of"":""1"",""state"":""mode""}]}")).Games[0], "2") == null,
+                  (noneB == null ? "null" : noneB.State) + " / lane1 " + (cut == null ? "null" : cut.State));
+            var many = new StringBuilder("[");
+            for (int i = 0; i < 12; i++) many.Append(i == 0 ? "" : ",").Append(@"{""of"":""p" + i + @""",""state"":""mode""}");
+            many.Append(@",{""state"":""ok""},{""of"":""p0"",""state"":""ok""}]");
+            var capped = ParsePlayParts(many.ToString());
+            var dup = ParsePlayParts(@"[{""of"":""1"",""state"":""mode""},{""of"":""1"",""state"":""ok"",""off"":[-5]},{""state"":""ok""}]");
+            Check(r, "pstats B: at most 8 parts; an unnamed or repeated part is not read",
+                  capped != null && capped.Count == PS_PARTS_CAP && dup != null && dup.Count == 1 && dup[0].State == PS_MODE,
+                  (capped == null ? "null" : capped.Count.ToString()) + " dup=" + (dup == null ? "null" : dup.Count.ToString()));
+            var formA = Parse(@"{""v"":1,""pstats_v"":1,""players"":[],""games"":[{""match_id"":""g1"",""pstats"":{""state"":""ok"",""off"":[-5]}}]}");
+            Check(r, "pstats B (control): a first-form body (one object per game) reads as no part",
+                  formA != null && formA.Games.Count == 1 && formA.Games[0].PStats == null && PlayLanes(formA.Games).Count == 0,
+                  formA == null ? "null" : (formA.Games[0].PStats == null ? "no part" : "PART READ"));
+
+            // FORM B mutant: a lane read by its place in the list instead of its name.
+            var shuffled = Parse(PsBody(@"{""match_id"":""h1"",""pstats"":[" + PS_B_OK + "]}", PS_GAME_OK));
+            string gReal, gMut;
+            bool real = OwnPartsOnly(shuffled, PartsOf, out gReal), mut = OwnPartsOnly(shuffled, MutantPartsByPlace, out gMut);
+            Check(r, "pstats B mutant: a lane read by place, not by name, reds the own-parts claim (control green)",
+                  real && !mut, "real " + gReal + " | mutant " + (mut ? "STAYED GREEN " : "red as required ") + gMut);
 
             // Pages: every row lands on exactly one page.
             var st = MinePageStarts(24, 5, 11);
@@ -133,6 +174,32 @@ namespace CompetitiveRounds
         }
 
         private static bool Near(float a, float b) => Math.Abs(a - b) < 1e-4f;
+
+        // ---- FORM B: the own-parts claim and its mutant (harness-only) -----------
+
+        /// <summary>The claim: every part a lane is given names that lane's player.</summary>
+        private static bool OwnPartsOnly(Envelope env, Func<IList<Game>, string, List<PlayStats>> partsOf, out string got)
+        {
+            got = "";
+            if (env == null) { got = "null"; return false; }
+            bool ok = true;
+            foreach (string id in PlayLanes(env.Games))
+                foreach (var p in partsOf(env.Games, id))
+                    if (p != null && p.Of != id) { ok = false; got += id + "<-" + p.Of + " "; }
+            if (ok) got = "every lane holds its own player's parts";
+            return ok;
+        }
+
+        /// <summary>Mutant: a lane's parts taken by the lane's place in each
+        /// game's list, not by the part's name.</summary>
+        private static List<PlayStats> MutantPartsByPlace(IList<Game> games, string of)
+        {
+            int idx = PlayLanes(games).IndexOf(of);
+            var list = new List<PlayStats>();
+            foreach (var g in games)
+                list.Add(g != null && g.PStats != null && idx >= 0 && idx < g.PStats.Count ? g.PStats[idx] : null);
+            return list;
+        }
 
         // ---- R22: the two claims and their mutants (harness-only) ----------------
 

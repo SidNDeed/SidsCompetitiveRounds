@@ -4,15 +4,16 @@ using System.Collections.Generic;
 namespace CompetitiveRounds
 {
     /// <summary>SESSION-STATS-1 - the Unity-free half of the Session report's
-    /// "Your play" page: the wire shape of the viewer's own play stats (the
-    /// `pstats` part the route adds to each game when the client asks with
+    /// "Your play" page: the wire shape of the players' play stats (the
+    /// `pstats` list the route adds to each game when the client asks with
     /// `stats=1`), its parser, and the pure maths the page draws from (the
     /// block timing bar's places, the middles, the merge over the shown games).
     ///
-    /// What the part holds is the VIEWER's own numbers only, measured by the
-    /// viewer's own game: never a verdict, a rule word or a rule's parameter,
-    /// and never the other player's numbers. The server names whose numbers
-    /// they are (`pstats_of`); nothing here asks "who is me".
+    /// FORM B (RULING-7): each game carries one part per participant, the
+    /// asker's own first, each named by `of` (the player's id in the body's
+    /// `players`). Each part holds THAT player's numbers, measured by that
+    /// player's own game: never a verdict, a rule word or a rule's parameter.
+    /// The page keeps the parts apart by `of`; nothing here asks "who is me".
     ///
     /// Parsed with the report's own string-aware Members / Elements; every list
     /// is a flat array of integers (no nested arrays) and every list is capped
@@ -42,6 +43,14 @@ namespace CompetitiveRounds
         /// reaction rows 48, shot groups 160, 16 aim-error bins.</summary>
         internal const int PS_OFF_CAP = 64, PS_RX_CAP = 48, PS_CYC_CAP = 160, PS_AIM_BINS = 16;
 
+        /// <summary>The wire form this client reads (`pstats_v`): 2, the list of
+        /// one part per participant (FORM B). Another value reads as no part.</summary>
+        internal const int PS_WIRE_V = 2;
+
+        /// <summary>At most this many parts are read from one game's list (a
+        /// session has two players today; the list form leaves room for more).</summary>
+        internal const int PS_PARTS_CAP = 8;
+
         /// <summary>The bar's axis, ms against the shot reaching the player: 0 is
         /// the contact, negative is a press before it. A press outside is
         /// counted at that end, never drawn at a false place.</summary>
@@ -49,6 +58,8 @@ namespace CompetitiveRounds
 
         internal sealed class PlayStats
         {
+            /// <summary>Whose numbers these are: the player's id in the body.</summary>
+            public string Of = "";
             public string State = "";
             /// <summary>A list the bar reads was cut by the record's limits:
             /// "Some presses were not recorded".</summary>
@@ -91,6 +102,7 @@ namespace CompetitiveRounds
             {
                 switch (kv.Key)
                 {
+                    case "of": p.Of = Str(kv.Value); break;
                     case "state": p.State = Str(kv.Value); break;
                     case "cut": p.Cut = Num(kv.Value, 0f) != 0f; break;
                     case "hits":
@@ -164,6 +176,57 @@ namespace CompetitiveRounds
                 }
             }
             return p;
+        }
+
+        /// <summary>One game's `pstats` list: its part objects in order, at most
+        /// PS_PARTS_CAP; a part with no `of` or an `of` already read is skipped
+        /// (one part per player). Null when the value is not a list.</summary>
+        internal static List<PlayStats> ParsePlayParts(string arr)
+        {
+            if (string.IsNullOrEmpty(arr) || arr.TrimStart().Length == 0 || arr.TrimStart()[0] != '[') return null;
+            var list = new List<PlayStats>();
+            var seen = new HashSet<string>();
+            foreach (string el in Elements(arr))
+            {
+                if (list.Count >= PS_PARTS_CAP) break;
+                var p = ParsePlayStats(el);
+                if (p == null || p.Of.Length == 0 || !seen.Add(p.Of)) continue;
+                list.Add(p);
+            }
+            return list;
+        }
+
+        /// <summary>The page's lanes: every player a part names, in the order the
+        /// games' lists give them (the asker's own first, as the server sends).</summary>
+        internal static List<string> PlayLanes(IList<Game> games)
+        {
+            var ids = new List<string>();
+            foreach (var g in games)
+            {
+                if (g == null || g.PStats == null) continue;
+                foreach (var p in g.PStats)
+                    if (!ids.Contains(p.Of)) ids.Add(p.Of);
+            }
+            return ids;
+        }
+
+        /// <summary>One game's part of player `of`, or null when the game's list
+        /// holds none (the page then says the game was not recorded for them).</summary>
+        internal static PlayStats PartOf(Game g, string of)
+        {
+            if (g == null || g.PStats == null) return null;
+            foreach (var p in g.PStats)
+                if (p.Of == of) return p;
+            return null;
+        }
+
+        /// <summary>Player `of`'s part of every game, in game order (null where a
+        /// game holds none): one lane's input, never another player's part.</summary>
+        internal static List<PlayStats> PartsOf(IList<Game> games, string of)
+        {
+            var list = new List<PlayStats>();
+            foreach (var g in games) list.Add(PartOf(g, of));
+            return list;
         }
 
         /// <summary>A flat integer array into `into`, at most `cap` values; a

@@ -1672,7 +1672,7 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
 # -- SESSION-STATS-1: the "Your play" page's rules (SessionReportPlayStats.cs) --
 
 @pytest.mark.parametrize("name", [
-    "pstats: the part's version and owner parse",
+    "pstats: the part's form word and the players' lanes parse, the asker's first",
     "pstats: a game's offsets and forms are parallel and in order",
     "pstats: counts, aim, reaction, cycles and reloads parse",
     "pstats: a cut game keeps its bar and says it was cut; null lists read as not measured",
@@ -1692,6 +1692,11 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     "pstats: an unknown state reads as no record",
     "pstats: a part that did not fit reads as omit and adds nothing to the set bar (T10)",
     "pstats (control): a body without the part has version 0 and no game part",
+    "pstats B: each lane reads only its own player's parts",
+    "pstats B: one player's missing part never blanks the other's (T5 per player)",
+    "pstats B: at most 8 parts; an unnamed or repeated part is not read",
+    "pstats B (control): a first-form body (one object per game) reads as no part",
+    "pstats B mutant: a lane read by place, not by name, reds the own-parts claim (control green)",
     "pages: 24 game rows over the first page and two more",
     "pages (control): a short set is one page; no room on the first moves every row on",
 ])
