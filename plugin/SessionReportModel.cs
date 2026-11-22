@@ -545,15 +545,15 @@ namespace CompetitiveRounds
                 return y;
             }
             y.Note = I18n.Tr("Measured values of how each player played. This page decides nothing.");
-            y.BarTitle = I18n.Tr("Block timing: your presses that met a shot");
-            y.Unit = I18n.Tr("ms against the shot reaching you");
+            y.BarTitle = I18n.Tr("Block timing: presses that met a shot");
+            y.Unit = I18n.Tr("ms against the shot reaching the player");
             y.Zero = I18n.Tr("the shot arrives");
             y.Before = I18n.Tr("pressed before the shot arrived");
             y.After = I18n.Tr("pressed after");
             y.KeyActive = I18n.Tr("block active when the shot arrived");
             y.KeyMiss = I18n.Tr("block not active when the shot arrived");
             y.RowsTitle = I18n.Tr("Block timing per game");
-            y.SetLabels[0] = I18n.Tr("Shots that reached you");
+            y.SetLabels[0] = I18n.Tr("Shots that reached the player");
             y.SetLabels[1] = I18n.Tr("Met an active block");
             y.SetLabels[2] = I18n.Tr("Middle press");
             y.AimLo = "0";
@@ -613,16 +613,16 @@ namespace CompetitiveRounds
                 string range = bin + 1 < PS_AIM_BINS
                     ? I18n.TrF("{0}-{1} mrad", AimEdge(bin), AimEdge(bin + 1))
                     : I18n.TrF("{0}+ mrad", AimEdge(bin));
-                s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of your volleys"), Value = range,
+                s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of the volleys"), Value = range,
                                        Sub = I18n.TrF("the middle aim error, {0} volleys", aimN) });
             }
-            else s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of your volleys"), Value = "-", Sub = NotMeasured(parts) });
+            else s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of the volleys"), Value = "-", Sub = NotMeasured(parts) });
             bool anyRx = false;
             foreach (var p in parts) anyRx |= p != null && p.HasRx;
             var on = Gather(parts, p => p.RxOn, p => p.HasRx);
             var first = Gather(parts, p => p.RxFirst, p => p.HasRx);
             s.Tiles.Add(MsTile(I18n.Tr("Aim back on the other player"), on, anyRx, parts));
-            s.Tiles.Add(MsTile(I18n.Tr("Time to your first volley"), first, anyRx, parts));
+            s.Tiles.Add(MsTile(I18n.Tr("Time to the first volley"), first, anyRx, parts));
             var units = Gather(parts, p => p.CycUnits, p => p.HasCyc);
             var mags = Gather(parts, p => p.CycMag, p => p.HasCyc);
             int? mu = LowerMiddle(units), mm = LowerMiddle(mags);
@@ -655,7 +655,7 @@ namespace CompetitiveRounds
             lane.Left = Earlier(bar.Left);
             lane.Right = Later(bar.Right);
             string hits = p.Hits.HasValue ? p.Hits.Value.ToString(INV) : "-";
-            lane.Numbers = I18n.TrF("{0} shots reached you", hits) + "   "
+            lane.Numbers = I18n.TrF("{0} shots reached the player", hits) + "   "
                            + I18n.TrF("{0} met an active block", p.On) + "\n"
                            + I18n.TrF("middle press {0}", PressWords(bar.Mid));
             if (p.Cut)
