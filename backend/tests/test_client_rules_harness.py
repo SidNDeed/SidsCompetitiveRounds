@@ -1686,6 +1686,7 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     "aim: the summed histogram's middle bin",
     "bounds: offsets cap at 64 and reaction values at 48",
     "pstats: an unknown state reads as no record",
+    "pstats: a part that did not fit reads as omit and adds nothing to the set bar (T10)",
     "pstats (control): a body without the part has version 0 and no game part",
     "pages: 24 game rows over the first page and two more",
     "pages (control): a short set is one page; no room on the first moves every row on",

@@ -647,6 +647,7 @@ namespace CompetitiveRounds
         {
             if (p != null && p.State == PS_MODE) return I18n.Tr("Not recorded in this mode");
             if (p != null && p.State == PS_GONE) return I18n.Tr("No longer kept");
+            if (p != null && p.State == PS_OMIT) return I18n.Tr("Not in this report");
             return I18n.Tr("Not recorded for this game");
         }
 
@@ -663,6 +664,7 @@ namespace CompetitiveRounds
             }
             if (common == PS_MODE) return I18n.Tr("Not recorded in this mode");
             if (common == PS_GONE) return I18n.Tr("No longer kept");
+            if (common == PS_OMIT) return I18n.Tr("Not in this report");
             return I18n.Tr("Not recorded for these games");
         }
 

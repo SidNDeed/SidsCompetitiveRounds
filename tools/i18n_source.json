@@ -1958,6 +1958,7 @@
   "Not granted",
   "Not great. Not terrible.",
   "Not in queue.",
+  "Not in this report",
   "Not measured in these games",
   "Not now",
   "Not on sale yet",
@@ -13611,6 +13612,11 @@
    "surface": "NativeUI",
    "location": "BuildOneVTwoTab, RefreshOneVTwoTab",
    "kind": "CreateText, Tr"
+  },
+  "Not in this report": {
+   "surface": "SessionReportModel",
+   "location": "AbsenceLine, SetAbsence",
+   "kind": "Tr"
   },
   "Not measured in these games": {
    "surface": "SessionReportModel",

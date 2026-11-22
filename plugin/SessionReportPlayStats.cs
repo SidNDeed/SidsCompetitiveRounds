@@ -33,6 +33,9 @@ namespace CompetitiveRounds
         internal const string PS_NONE = "none";
         /// <summary>The record's lists are past their retention: no longer kept.</summary>
         internal const string PS_GONE = "gone";
+        /// <summary>The game is in the report but its part did not fit under the
+        /// body's bound (RULING-1 T10: asking never costs a game).</summary>
+        internal const string PS_OMIT = "omit";
 
         /// <summary>Record limits (backend/api/combat_measures.py COMBAT_WIRE):
         /// contact rows 64 per record (so at most 64 presses meet a shot),
@@ -147,7 +150,7 @@ namespace CompetitiveRounds
                         break;
                 }
             }
-            if (p.State != PS_OK && p.State != PS_MODE && p.State != PS_GONE) p.State = PS_NONE;
+            if (p.State != PS_OK && p.State != PS_MODE && p.State != PS_GONE && p.State != PS_OMIT) p.State = PS_NONE;
             if (p.State == PS_OK && off != null)
             {
                 var o = Elements(off);

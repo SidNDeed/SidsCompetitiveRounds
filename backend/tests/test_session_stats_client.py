@@ -71,7 +71,7 @@ def test_a_missing_part_or_game_is_said_never_drawn_as_zero():
     assert "ComposeBar(parts)" in build and "if (set.Games == 0) y.SetAbsent = SetAbsence(parts);" in build
     absent = _cs_body(MODEL, "private static string AbsenceLine(PlayStats p)")
     for words in ('I18n.Tr("Not recorded in this mode")', 'I18n.Tr("No longer kept")',
-                  'I18n.Tr("Not recorded for this game")'):
+                  'I18n.Tr("Not recorded for this game")', 'I18n.Tr("Not in this report")'):
         assert words in absent, words
     assert 'I18n.Tr("Some presses were not recorded")' in build
     draw = _cs_body(VIEW, "private static void DrawMine(Rect body, SessionReportModel.Model m, int sub)")

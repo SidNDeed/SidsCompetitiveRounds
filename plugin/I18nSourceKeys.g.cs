@@ -1964,6 +1964,7 @@ namespace CompetitiveRounds
             "Not granted",
             "Not great. Not terrible.",
             "Not in queue.",
+            "Not in this report",
             "Not measured in these games",
             "Not now",
             "Not on sale yet",

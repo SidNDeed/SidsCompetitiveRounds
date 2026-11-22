@@ -93,6 +93,11 @@ namespace CompetitiveRounds
             var odd = ParsePlayStats(@"{""state"":""later-word""}");
             Check(r, "pstats: an unknown state reads as no record", odd != null && odd.State == PS_NONE && !odd.HasBar,
                   odd == null ? "null" : odd.State);
+            var om = ParsePlayStats(@"{""state"":""omit""}");
+            var withOmit = ComposeBar(new List<PlayStats> { ok, om });
+            Check(r, "pstats: a part that did not fit reads as omit and adds nothing to the set bar (T10)",
+                  om != null && om.State == PS_OMIT && !om.HasBar && om.Hits == null && withOmit.Games == 1 && withOmit.Hits == 5,
+                  om == null ? "null" : om.State + " games=" + withOmit.Games);
 
             // A body without the part (a server before it, or the broadcast request).
             var plain = Parse(@"{""v"":1,""kind"":""ranked"",""players"":[],""games"":[{""match_id"":""g1""}]}");
