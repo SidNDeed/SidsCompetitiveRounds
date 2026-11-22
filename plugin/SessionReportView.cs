@@ -732,6 +732,7 @@ namespace CompetitiveRounds
         private static readonly Color BAR_TRACK = new Color(0.12f, 0.13f, 0.17f, 1f);
         private static readonly Color BAR_ACTIVE = new Color(0.40f, 0.85f, 0.90f, 1f);
         private static readonly Color BAR_MISS = new Color(1f, 0.70f, 0.28f, 1f);
+        private static readonly Color BAR_EDGE = new Color(0.86f, 0.52f, 0.95f, 1f);
         private static readonly Color CUT_TEXT = new Color(0.90f, 0.78f, 0.40f, 1f);
         private static readonly List<int> mineStarts = new List<int> { 0 };
         private static SessionReportModel.Model mineModel;
@@ -855,8 +856,25 @@ namespace CompetitiveRounds
             Fill(new Rect(zx - 2f, t.y - 6f, 4f, t.height + 8f), Color.white);
             if (big && !string.IsNullOrEmpty(zero))
                 GUI.Label(new Rect(zx - 120f, t.y - 28f, 240f, 20f), zero, stTinyC);
-            if (left.Length > 0) GUI.Label(new Rect(t.x + 4f, mid - 9f, 160f, 18f), "<color=#8FA3B8>" + left + "</color>", stTiny);
-            if (right.Length > 0) GUI.Label(new Rect(t.xMax - 164f, mid - 9f, 160f, 18f), "<color=#8FA3B8>" + right + "</color>", stSmallR);
+            // R22: a press beyond the range is drawn AT the edge with its own mark
+            // (a wedge-shaped double tick outside the track, never one of the
+            // press lines) and counted in words; none is dropped.
+            if (b.Left > 0) DrawEdgeMark(t, true);
+            if (b.Right > 0) DrawEdgeMark(t, false);
+            if (left.Length > 0) GUI.Label(new Rect(t.x + 8f, mid - 9f, 260f, 18f), "<color=#8FA3B8>" + left + "</color>", stTiny);
+            if (right.Length > 0) GUI.Label(new Rect(t.xMax - 268f, mid - 9f, 260f, 18f), "<color=#8FA3B8>" + right + "</color>", stSmallR);
+        }
+
+        /// <summary>The mark of the presses beyond one end of the bar: three
+        /// stepped ticks just outside the track's edge, in the edge colour.</summary>
+        private static void DrawEdgeMark(Rect t, bool left)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                float h = t.height * (1f - 0.25f * k);
+                float x = left ? t.x - 4f - 3f * k : t.xMax + 1f + 3f * k;
+                Fill(new Rect(x, t.y + (t.height - h) / 2f, 2f, h), BAR_EDGE);
+            }
         }
 
         /// <summary>The tiles: what each counts, its middle, the count behind it;

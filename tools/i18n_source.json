@@ -116,7 +116,7 @@
   "< Newer",
   "< Older",
   "< Prev",
-  "< {0} earlier",
+  "< {0} earlier, beyond the bar",
   "<b>2v2 Leaderboard</b>",
   "<b>2v2 Leaderboard</b>  <color=#888>({0} ranked)</color>",
   "<b>2v2 Leaderboard</b>  <color=#888>— no completed series yet</color>",
@@ -3772,7 +3772,7 @@
   "{0} item(s), {1} cop(ies) out there.",
   "{0} keys/s",
   "{0} kills   {1} dmg",
-  "{0} later >",
+  "{0} later, beyond the bar >",
   "{0} losses",
   "{0} lost {1}",
   "{0} matches ({1}W / {2}L)  WR: {3}%",
@@ -4403,7 +4403,7 @@
    "location": "BuildAchievementsTab, BuildLeaderboardTab, BuildMyStatsTab +1",
    "kind": "CreateButton, Tr"
   },
-  "< {0} earlier": {
+  "< {0} earlier, beyond the bar": {
    "surface": "SessionReportModel",
    "location": "Earlier",
    "kind": "TrF"
@@ -22683,7 +22683,7 @@
    "location": "FfaPlayerLine",
    "kind": "TrF"
   },
-  "{0} later >": {
+  "{0} later, beyond the bar >": {
    "surface": "SessionReportModel",
    "location": "Later",
    "kind": "TrF"

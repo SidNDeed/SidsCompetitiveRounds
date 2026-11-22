@@ -107,3 +107,25 @@ def test_the_client_part_holds_the_private_line():
         text = strip_comments_only(path.read_text(encoding="utf-8")).lower()
         for word in ("verdict", "review_rules", "reviewrules", "rule_id", "family", "admin_evidence"):
             assert word not in text, f"{path.name}: {word}"
+
+
+def test_the_block_bar_range_is_fixed_at_minus_800_to_plus_400_ms():
+    """R22: the block bar's range is ONE fixed pair of constants, -800 ms to
+    +400 ms against the contact (the number BLOCK-BAR-RANGE names and the
+    admin page shares), ticks every 200 ms; no end is read from the drawn
+    values; a press beyond it is drawn at the edge with its own mark and
+    counted in words, never dropped."""
+    rules = strip_comments_only(RULES.read_text(encoding="utf-8"))
+    assert "internal const int BAR_LO_MS = -800, BAR_HI_MS = 400;" in rules
+    assert rules.count("BAR_LO_MS = ") == 1 and rules.count("BAR_HI_MS = ") == 1
+    compose = _cs_body(RULES, "internal static TimingBar ComposeBar(IList<PlayStats> games)")
+    assert "if (v < BAR_LO_MS) { b.Left++; continue; }" in compose
+    assert "if (v > BAR_HI_MS) { b.Right++; continue; }" in compose
+    assert "Max(" not in compose and "Min(" not in compose, "no end from the values"
+    bar = _cs_body(VIEW, "private static void DrawTimingBar(Rect t, SessionReportRules.TimingBar b, "
+                         "string left, string right, string zero, bool big)")
+    assert "for (int ms = SessionReportRules.BAR_LO_MS; ms <= SessionReportRules.BAR_HI_MS; ms += 200)" in bar
+    assert "if (b.Left > 0) DrawEdgeMark(t, true);" in bar and "if (b.Right > 0) DrawEdgeMark(t, false);" in bar
+    model = strip_comments_only(MODEL.read_text(encoding="utf-8"))
+    assert 'I18n.TrF("< {0} earlier, beyond the bar", n)' in model
+    assert 'I18n.TrF("{0} later, beyond the bar >", n)' in model

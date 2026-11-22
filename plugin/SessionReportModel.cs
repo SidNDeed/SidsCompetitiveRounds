@@ -637,9 +637,11 @@ namespace CompetitiveRounds
             return I18n.Tr("on the contact");
         }
 
-        private static string Earlier(int n) => n > 0 ? I18n.TrF("< {0} earlier", n) : "";
+        // R22: a press beyond the fixed range is drawn at the edge with its own
+        // mark and counted in words; none is dropped.
+        private static string Earlier(int n) => n > 0 ? I18n.TrF("< {0} earlier, beyond the bar", n) : "";
 
-        private static string Later(int n) => n > 0 ? I18n.TrF("{0} later >", n) : "";
+        private static string Later(int n) => n > 0 ? I18n.TrF("{0} later, beyond the bar >", n) : "";
 
         /// <summary>A game's T5 line: the mode records nothing, the record is past
         /// retention, or there is no record of the viewer's game.</summary>

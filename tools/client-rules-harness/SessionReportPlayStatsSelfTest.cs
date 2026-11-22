@@ -59,10 +59,13 @@ namespace CompetitiveRounds
             var bar = ComposeBar(parts);
             Check(r, "bar: the set merges only the games that draw a bar", bar.Games == 2 && bar.Hits == 75 && bar.Drawn == 69
                   && bar.On == 3 && bar.Cut, bar.Games + " hits=" + bar.Hits + " drawn=" + bar.Drawn + " on=" + bar.On);
-            Check(r, "bar: a press beyond the axis is counted at its end, never drawn", bar.Left == 1 && bar.Right == 1
+            Check(r, "bar: a press beyond the axis is counted at its end, never a line inside it", bar.Left == 1 && bar.Right == 1
                   && bar.X.Count == 4 && bar.Act.Count == 4, bar.Left + "/" + bar.Right + " lines=" + bar.X.Count);
             bool placed = bar.X.Count == 4 && Near(bar.X[0], (-150f + 800f) / 1200f) && Near(bar.X[2], (30f + 800f) / 1200f)
                           && Near(bar.Zero, 800f / 1200f);
+            Check(r, "bar: the range is fixed at -800 to +400 ms whatever the values (R22)",
+                  BAR_LO_MS == -800 && BAR_HI_MS == 400 && Near(ComposeBar(new List<PlayStats> { cut }).Zero, bar.Zero),
+                  BAR_LO_MS + ".." + BAR_HI_MS);
             Check(r, "bar: lines sit at their ms on the -800..+400 axis and 0 is the contact", placed,
                   bar.X.Count == 0 ? "none" : bar.X[0].ToString(CultureInfo.InvariantCulture));
             Check(r, "bar: the middle press is the lower middle of all offsets", bar.Mid == -90,
