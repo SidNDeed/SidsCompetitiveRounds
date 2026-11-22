@@ -311,12 +311,32 @@ _REC_A = _seat_record([(1000, 300), (3000, 300)], [1050, 3241], 4, [211])
 _REC_B = _seat_record([(5000, 400), (7000, 100)], [5333, 6977], 9, [688])
 
 
-def _real_builder_reader(builder):
+def _real_builder_reader(builder, extra=None):
     async def load(db, match_ids):
-        return {mid: [{"seat": sr.PID_B, "other": sr.PID_A, "rec": _REC_B, "purged": False},
-                      {"seat": sr.PID_A, "other": sr.PID_B, "rec": _REC_A, "purged": False}]
+        return {mid: [dict({"seat": sr.PID_B, "other": sr.PID_A, "rec": _REC_B, "purged": False}, **(extra or {})),
+                      dict({"seat": sr.PID_A, "other": sr.PID_B, "rec": _REC_A, "purged": False}, **(extra or {}))]
                 for mid in match_ids}
     return lambda: (load, builder)
+
+
+def test_a5_no_room_text_in_any_byte_of_the_answer_with_and_without_the_word(ok_sessions, monkeypatch):
+    """RULING-6, the room pin's purpose proved on the answer: the planted
+    room text (sr.ROOM_SECRET) stands in the world's match rows and in every
+    loader row the real builder is handed (as its attach key), and it is in
+    no byte of the route's whole serialized answer, with stats=1 and
+    without it. Control: the world carries the token, and the checker sees
+    it in a body that holds it."""
+    monkeypatch.setattr(main, "_pstats_reader",
+                        _real_builder_reader(main._cpe.player_block_aim, {"attach_key": sr.ROOM_SECRET}))
+    db = sr.FakeDb()
+    assert sr.ROOM_SECRET in json.dumps(db.matches, default=str), "the token is planted in the rows"
+    assert not sr._no_room_leak({"pstats": {"k": sr.ROOM_SECRET}})
+    for extra in ({}, {"stats": "1"}):
+        body = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, **extra)
+        assert _has_part(body) == bool(extra)
+        wire = json.dumps(body, separators=(",", ":"), ensure_ascii=False, default=str)
+        assert sr.ROOM_SECRET not in wire and sr.ROOM_SECRET not in json.dumps(body, default=str), extra
+        assert sr._no_room_leak(body), extra
 
 
 def _check_caller_part(env, mine, theirs):

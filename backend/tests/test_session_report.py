@@ -1148,24 +1148,100 @@ def test_migration_299_shape():
     assert "s.completed_at <= rh.period_end" in body and "interval '10 minutes'" in body
 
 
+_ROOM_WORDS = ("photon_room", "room_id", "room_name", "select *", "select m.*")
+# SESSION-STATS-1 (RULING-6): the one statement read apart is the shared
+# reader's (combat_player_events, REPORT-LEAD-1), known BY IDENTITY: it joins
+# a record to its match by the exact attach key, and that join is the only
+# place the room key may stand in it.
+_READER_ROOM_JOIN = "e.attach_key = m.photon_room_id"
+
+
+def _report_room_sources():
+    sources = [(n, getattr(main, n)) for n in dir(main) if n.startswith("_REPORT_") and n.endswith("_SQL")]
+    for fn in (main.get_set_report, main._report_game_json, main._report_totals, main._report_slot,
+               main._report_load_1v1, main._report_load_team, main._report_load_ovt, main._report_load_ffa,
+               main._report_ffa_scores, main._report_consistent, main._report_roster,
+               # Sept 28 (board row 30a): the lobby sitting and the series/kind dispatch
+               main._report_load_ffa_lobby, main._report_ffa_games, main._report_ffa_slot,
+               main._report_series_set):
+        sources.append((fn.__name__, inspect.getsource(fn)))
+    return sources
+
+
+def _room_pin(sources, reader_sql):
+    """The pin's rule over every (name, text): no room word. The one text
+    that IS `reader_sql` (identity, not name or equality) is read apart: no
+    room word before its first FROM, the room key exactly once in its whole
+    text, and that once is the reader's join condition. Returns how many
+    texts were read apart."""
+    apart = 0
+    for name, src in sources:
+        low = src.lower()
+        if src is reader_sql:
+            apart += 1
+            head = low[:re.search(r"\bfrom\b", low).start()]
+            for bad in ("photon_room", "room_id", "room_name", "*"):
+                assert bad not in head, f"room pin: the reader's SELECT list names {bad}"
+            assert low.count("photon_room") == 1 and low.count("room_id") == 1 and "room_name" not in low, \
+                "room pin: the room key stands more than once in the reader's statement"
+            assert _READER_ROOM_JOIN in src, "room pin: the reader's room key is not its join condition"
+            continue
+        for bad in _ROOM_WORDS:
+            assert bad not in low, f"room pin: {name} names {bad}"
+    return apart
+
+
+def _reader_sql():
+    import combat_player_events
+    assert main._cpe is combat_player_events
+    return combat_player_events.COMBAT_RECORDS_FOR_MATCHES_SQL
+
+
 def test_no_room_column_in_any_report_statement():
     """Static half of the pin: none of the envelope's statements or serialisers
-    name a room column, so the runtime pin above is not the only guard."""
-    sources = [getattr(main, n) for n in dir(main) if n.startswith("_REPORT_") and n.endswith("_SQL")]
-    sources += [inspect.getsource(main.get_set_report), inspect.getsource(main._report_game_json),
-                inspect.getsource(main._report_totals), inspect.getsource(main._report_slot),
-                inspect.getsource(main._report_load_1v1), inspect.getsource(main._report_load_team),
-                inspect.getsource(main._report_load_ovt), inspect.getsource(main._report_load_ffa),
-                inspect.getsource(main._report_ffa_scores), inspect.getsource(main._report_consistent),
-                inspect.getsource(main._report_roster),
-                # Sept 28 (board row 30a): the lobby sitting and the series/kind dispatch
-                inspect.getsource(main._report_load_ffa_lobby), inspect.getsource(main._report_ffa_games),
-                inspect.getsource(main._report_ffa_slot), inspect.getsource(main._report_series_set)]
+    name a room column, so the runtime pin above is not the only guard. The
+    shared reader's statement, bound in main as the very same object, is
+    read apart (RULING-6): its room key is its join condition, once, and its
+    SELECT list names no room column."""
+    sources = _report_room_sources()
     assert len(sources) >= 20
-    for src in sources:
-        low = src.lower()
-        for bad in ("photon_room", "room_id", "room_name", "select *", "select m.*"):
-            assert bad not in low, bad
+    assert main._REPORT_COMBAT_RECORDS_SQL is _reader_sql()
+    assert _room_pin(sources, _reader_sql()) == 1
+
+
+def _mutant_sources(which):
+    real, sql = _report_room_sources(), _reader_sql()
+    if which == "select":
+        mut = sql.replace("SELECT g.match_id,", "SELECT g.match_id, m.photon_room_id,")
+    elif which == "second_use":
+        mut = sql.replace("WHERE g.match_id", "WHERE m.photon_room_id IS NOT NULL AND g.match_id")
+    elif which == "other_statement":
+        return real + [("_REPORT_PLANTED_SQL", "SELECT m.id, m.room_name FROM matches m")], sql
+    else:   # same_name: an equal text bound under the name, but not the reader's object
+        copy = "".join(list(sql))
+        assert copy == sql and copy is not sql
+        return [(n, copy if n == "_REPORT_COMBAT_RECORDS_SQL" else s) for n, s in real], sql
+    assert mut != sql
+    return [(n, mut if s is sql else s) for n, s in real], mut
+
+
+@pytest.mark.parametrize("which, reason", [
+    ("select", "room pin: the reader's SELECT list names photon_room"),
+    ("second_use", "room pin: the room key stands more than once in the reader's statement"),
+    ("other_statement", "room pin: _REPORT_PLANTED_SQL names room_name"),
+    ("same_name", "room pin: _REPORT_COMBAT_RECORDS_SQL names photon_room"),
+])
+def test_room_pin_mutants_red_for_their_own_reason(which, reason):
+    """RULING-6's four mutants, each red in the pin's own check for its own
+    reason: a room column in the reader's SELECT list; a second use of the
+    room key; a room word in another report statement (the base rule still
+    bites); an equal statement that is not the reader's object bound under
+    the same name (the exception does not reach it). Control: the real
+    sources, green."""
+    assert _room_pin(_report_room_sources(), _reader_sql()) == 1
+    sources, sql = _mutant_sources(which)
+    with pytest.raises(AssertionError, match=re.escape(reason)):
+        _room_pin(sources, sql)
 
 
 # ── the byte bound ───────────────────────────────────────────────────────────
