@@ -287,6 +287,85 @@ def test_a2_mutant_the_part_for_the_other_seat_reds(ok_sessions, reader, monkeyp
         _check_own_numbers(a, sr.CALLER, 11, 37)
 
 
+# -- A2 with the REAL builder: only the loader's rows are planted ---------------------
+# Both seats' records of one game, with disjoint values. The route calls
+# main._cpe.player_block_aim (combat_player_events, R17) itself; the other
+# seat's record comes FIRST in the loader's list, so a builder that read the
+# first record instead of the subject's would show it.
+
+def _seat_record(presses, contacts, total, rx_on):
+    r = cfx.empty_record()
+    r["b5_s"] = [cfx.named_row("b5_s", tb=tb, press=0, open=0, len=ln) for tb, ln in presses]
+    r["b5_c"] = [cfx.named_row("b5_c", pid=1, cord=0, tc=tc, since_c=-1, own_since=-2) for tc in contacts]
+    r["b5_tot"] = cfx.named_row("b5_tot", contacts=total)
+    r["caps"] |= cm.CAPS_RX
+    r["rx_s"] = [cfx.named_row("rx_s", onset=10, aim_on=v, first=v + 1, err=3) for v in rx_on]
+    return r
+
+
+# A: -50 (active) and -241 (active), 4 shots reached, reaction 211.
+# B: -333 (active) and +23 (pressed after the contact), 9 shots reached, reaction 688.
+_A_VALS = {"off": [-50, -241], "hits": 4, "rx": [211]}
+_B_VALS = {"off": [-333, 23], "hits": 9, "rx": [688]}
+_REC_A = _seat_record([(1000, 300), (3000, 300)], [1050, 3241], 4, [211])
+_REC_B = _seat_record([(5000, 400), (7000, 100)], [5333, 6977], 9, [688])
+
+
+def _real_builder_reader(builder):
+    async def load(db, match_ids):
+        return {mid: [{"seat": sr.PID_B, "other": sr.PID_A, "rec": _REC_B, "purged": False},
+                      {"seat": sr.PID_A, "other": sr.PID_B, "rec": _REC_A, "purged": False}]
+                for mid in match_ids}
+    return lambda: (load, builder)
+
+
+def _check_caller_part(env, mine, theirs):
+    """A2 with the real builder: each game's part holds the caller's values
+    and none of the other seat's."""
+    assert env["games"], "no game"
+    for g in env["games"]:
+        p = g["pstats"]
+        assert p["state"] == "ok", p
+        rx = (p["rx"] or {}).get("on") or []
+        assert not (set(p["off"]) & set(theirs["off"]) or p["hits"] == theirs["hits"]
+                    or set(rx) & set(theirs["rx"])), \
+            "A2 real builder: the other seat's numbers are in the caller's part"
+        assert (p["off"], p["hits"], rx) == (mine["off"], mine["hits"], mine["rx"]), \
+            "A2 real builder: the caller's part does not hold the caller's numbers"
+
+
+def test_a2_the_real_builder_gives_each_caller_their_own_seat(ok_sessions, monkeypatch):
+    """A2 through the route's part-building path with the REAL builder
+    (main._cpe.player_block_aim) over both seats' records of each game; only
+    the loader's rows are planted. Each asker's body holds that seat's values
+    and none of the other's (the control of the mutant below)."""
+    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(main._cpe.player_block_aim))
+    a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    b = sr._call(sr.FakeDb(), sr.OPP, series=sr.SERIES, stats="1")
+    assert len(a["games"]) == len(RANKED) == len(b["games"])
+    _check_caller_part(a, _A_VALS, _B_VALS)
+    _check_caller_part(b, _B_VALS, _A_VALS)
+    assert [g["pstats"]["act"] for g in a["games"]] == [[1, 1]] * 3
+    assert [g["pstats"]["act"] for g in b["games"]] == [[1, 0]] * 3
+
+
+def test_a2_mutant_the_real_builder_asked_for_the_other_seat_reds(ok_sessions, monkeypatch):
+    """A7 mutant 7: the real builder called with the other seat as subject
+    puts the other seat's values in the caller's part, and the check reds for
+    that reason. Control: the same check with the real builder, green."""
+    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(main._cpe.player_block_aim))
+    _check_caller_part(sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1"), _A_VALS, _B_VALS)
+    real = main._cpe.player_block_aim
+    swap = {sr.PID_A: sr.PID_B, sr.PID_B: sr.PID_A}
+
+    def other_seat(records, subject, **kw):
+        return real(records, swap[str(subject)], **kw)
+    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(other_seat))
+    a = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    with pytest.raises(AssertionError, match="A2 real builder: the other seat's numbers are in the caller's part"):
+        _check_caller_part(a, _A_VALS, _B_VALS)
+
+
 # -- A3: the five T2 cases, through the reshaping -------------------------------------
 
 def _part(answer):
