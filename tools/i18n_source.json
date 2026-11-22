@@ -3779,9 +3779,11 @@
   "{0} met an active block",
   "{0} min ago",
   "{0} months ago",
+  "{0} ms",
   "{0} ms after",
   "{0} ms before",
   "{0} not shown",
+  "{0} of {1}",
   "{0} of {1} - {2} to go.",
   "{0} of {1} games drawn",
   "{0} of {1} games timed",
@@ -3799,6 +3801,7 @@
   "{0} players online now",
   "{0} players ranked",
   "{0} ready! Joining...",
+  "{0} s",
   "{0} searching",
   "{0} series",
   "{0} series played",
@@ -22718,6 +22721,11 @@
    "location": "Ago",
    "kind": "TrF"
   },
+  "{0} ms": {
+   "surface": "SessionReportModel",
+   "location": "MsTile",
+   "kind": "TrF"
+  },
   "{0} ms after": {
    "surface": "SessionReportModel",
    "location": "PressWords",
@@ -22731,6 +22739,11 @@
   "{0} not shown": {
    "surface": "SessionReportModel",
    "location": "BuildTotalsPages",
+   "kind": "TrF"
+  },
+  "{0} of {1}": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
    "kind": "TrF"
   },
   "{0} of {1} - {2} to go.": {
@@ -22816,6 +22829,11 @@
   "{0} ready! Joining...": {
    "surface": "NativeUI",
    "location": "RefreshQueueUI",
+   "kind": "TrF"
+  },
+  "{0} s": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
    "kind": "TrF"
   },
   "{0} searching": {
