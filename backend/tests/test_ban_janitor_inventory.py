@@ -79,8 +79,8 @@ With item 43 (the held reports of a deleted account) the tree reads 399 and
 0: the janitor's new pass adds three statements (_quarantine_scrub_pass:
 the ids of the bodies, the rows that hold a ledger id, the rewrite) and one
 ledger read is reached through three callers (_qscrub_ledger_ids, from the
-pass, from _qdig_load and from the report body's replay through
-_qscrub_gone_ids), every one a module constant, and no other function's
+pass, from _qdig_load through _qscrub_facts_purged and from the report
+body's replay through _qscrub_gone_ids), every one a module constant, and no other function's
 count moves, as main._janitor_sql_inventory measures this tree and main's.
 """
 import asyncio
