@@ -769,7 +769,8 @@ def test_ownership_of_a_reference_is_read_from_the_record_not_from_the_stored_va
 def test_two_deletions_one_after_the_other_in_either_order_or_together_store_the_same_bytes(mode):
     """(m3): participants 0 and 1 deleted one after the other, in either order, and both in one walk,
     end in the same stored body, note and record text, byte for byte. Participant 0's id is round 1's
-    placeholder of entry 2 and the winner and reporter name participant 0 (FFA) or 1 (team)."""
+    placeholder of entry 2; the winner names participant 0 and the reporter participant 1 (FFA), the
+    reporter participant 1 (team)."""
     a, b = _old_marker(2), IDS[1]
     if mode == "ffa":
         src = _ffa_body([a, b, IDS[2], IDS[3]], TOKENS, a, b)

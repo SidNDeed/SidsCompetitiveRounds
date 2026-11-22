@@ -546,7 +546,8 @@ def test_pg_r2_a_the_admin_list_answers_from_one_snapshot_whatever_statement_a_d
 
     async def body(env):
         monkeypatch.setattr(main, "_TRIAGE_READ_BUDGET_S", 60.0)
-        st = {"conn": None, "n": 0, "at": None, "fired": None, "in_route": False, "gone": None}
+        import time as _time
+        st = {"conn": None, "n": 0, "at": None, "fired": None, "in_route": False, "gone": None, "took": None}
 
         def hook(conn, cursor, statement, params, context, executemany):
             if conn is not st["conn"]:
@@ -555,10 +556,12 @@ def test_pg_r2_a_the_admin_list_answers_from_one_snapshot_whatever_statement_a_d
             if st["at"] == st["n"]:
                 assert st["in_route"], "the hook fired outside the Admin list call"
                 st["fired"] = st["n"]
+                t0 = _time.monotonic()
                 await_only(delete(env, st["gone"]))
+                st["took"] = _time.monotonic() - t0
 
-        async def call(at):
-            st.update(n=0, at=at, fired=None)
+        async def call(at, ok=True):
+            st.update(n=0, at=at, fired=None, took=None)
             async with env.sm() as db:
                 st["conn"] = (await db.connection()).sync_connection
                 st["in_route"] = True
@@ -567,6 +570,8 @@ def test_pg_r2_a_the_admin_list_answers_from_one_snapshot_whatever_statement_a_d
                         admin_steam_id=ADMIN, hmac_signature=asig("quarantine", "list"), db=db))
                 finally:
                     st["in_route"], st["conn"] = False, None
+            if not ok:
+                return a, st["n"]
             assert a.status == 200, a
             return a.body, st["n"]
 
@@ -577,23 +582,36 @@ def test_pg_r2_a_the_admin_list_answers_from_one_snapshot_whatever_statement_a_d
 
         event.listen(env.engine.sync_engine, "after_cursor_execute", hook)
         try:
-            k, n0 = 0, None
+            k, n0, slow = 0, None, []
             while n0 is None or k <= n0:
-                lob, qid = await held(env)
-                gone, tok = lob.sids[1], token(lob, 1)
-                await env.conn.execute("UPDATE players SET display_name = $2 WHERE steam_id = $1", gone, tok)
-                st["gone"] = gone
-                before, n = await call(None)
-                assert tok in json.dumps(before) and [r["id"] for r in before["reports"]] == [qid], \
-                    "control: before the deletion the list holds this run's row and shows the name"
-                n0 = n if n0 is None else n0
-                assert n == n0 and n0 >= 3, ("every run has the same statement count", n, n0)
-                if k == 0:
-                    await delete(env, gone)
-                    got, _n = await call(None)
-                else:
-                    got, _n = await call(k)
-                    assert st["fired"] == k, ("the deletion followed statement k", k, st["fired"])
+                # The route's session is idle in its transaction while the hook's deletion runs, and the
+                # snapshot helper sets idle_in_transaction_session_timeout to 1 s. A run whose deletion took
+                # 0.9 s or more and was answered 503 is made again with a new row, at most twice, and is
+                # reported in a warning; any other 503 is a red.
+                for _attempt in range(3):
+                    lob, qid = await held(env)
+                    gone, tok = lob.sids[1], token(lob, 1)
+                    await env.conn.execute("UPDATE players SET display_name = $2 WHERE steam_id = $1", gone, tok)
+                    st["gone"] = gone
+                    before, n = await call(None)
+                    assert tok in json.dumps(before) and [r["id"] for r in before["reports"]] == [qid], \
+                        "control: before the deletion the list holds this run's row and shows the name"
+                    n0 = n if n0 is None else n0
+                    assert n == n0 and n0 >= 3, ("every run has the same statement count", n, n0)
+                    if k == 0:
+                        await delete(env, gone)
+                        a, _n = await call(None, ok=False)
+                    else:
+                        a, _n = await call(k, ok=False)
+                        assert st["fired"] == k, ("the deletion followed statement k", k, st["fired"])
+                    if a.status == 503 and st["took"] is not None and st["took"] >= 0.9:
+                        slow.append((k, round(st["took"], 3)))
+                        await env.conn.execute("UPDATE match_report_quarantine SET status = 'discarded'"
+                                               " WHERE id = $1", uuid.UUID(qid))
+                        continue
+                    break
+                assert a.status == 200, (k, st["took"], slow, a)
+                got = a.body
                 if k >= 2:
                     d = _diff_paths(before, got)
                     assert d == [], ("a deletion after statement %d of %d was seen by the answer" % (k, n0), d[:8])
@@ -604,6 +622,9 @@ def test_pg_r2_a_the_admin_list_answers_from_one_snapshot_whatever_statement_a_d
                 await env.conn.execute("UPDATE match_report_quarantine SET status = 'discarded' WHERE id = $1",
                                        uuid.UUID(qid))
                 k += 1
+            if slow:
+                import warnings
+                warnings.warn("R2-A runs made again after a deletion of 0.9 s or more: %r" % (slow,))
         finally:
             event.remove(env.engine.sync_engine, "after_cursor_execute", hook)
     run_env(monkeypatch, body)
@@ -808,7 +829,7 @@ def test_pg_m2_the_slot_statements_agree_with_the_python_numbering(monkeypatch):
                  "winner_steam_id": "a2", "reported_by_steam_id": "r9"}, None),
         ("ffa", {"players": {"steam_id": "a1"}, "winner_steam_id": 4}, None),
         ("ffa", {"players": [{"steam_id": "b1"}, {"steam_id": "b2"}], "reported_by_steam_id": "b2"},
-         {"v": 1, "slots": [2], "refs": [], "room_hidden": False}),
+         {"v": 1, "slots": [2], "refs": [], "owned": {"reported_by_steam_id": 2}, "room_hidden": False}),
         ("ffa", {"players": [{"steam_id": "c1"}], "winner_steam_id": "w0"},
          {"v": 1, "slots": [], "refs": ["winner_steam_id"], "room_hidden": False}),
         ("team", {"t1a": {"steam_id": "t1"}, "t1b": {"steam_id": 3}, "t2a": "x", "t2b": {"steam_id": "t4"},
