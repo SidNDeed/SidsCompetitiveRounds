@@ -8183,7 +8183,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
                               modlog_build=_MODLOG_BUILD,
-                              qapply_build=_QAPPLY_BUILD,
+                              qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
                               build_manifest=_build_manifest.health_word(),
@@ -8264,7 +8264,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
                               modlog_build=_MODLOG_BUILD,
-                              qapply_build=_QAPPLY_BUILD,
+                              qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
                               build_manifest=_build_manifest.health_word(),
@@ -13743,11 +13743,11 @@ async def get_player_stats(
     lfp_seconds_left = 0
     try:
         _lfp_elapsed = (await db.execute(text(
-            "SELECT EXTRACT(EPOCH FROM (NOW() - MAX(created_at)))::int "
+            "SELECT FLOOR(EXTRACT(EPOCH FROM (NOW() - MAX(created_at))))::int "
             "  FROM lfp_pings WHERE steam_id = :sid"
-        ), {"sid": player.steam_id})).scalar()
+        ), {"sid": player.steam_id})).scalar()  # floored, as _lfp_admit reads it
         if _lfp_elapsed is not None:
-            lfp_seconds_left = max(0, 3600 - int(_lfp_elapsed))
+            lfp_seconds_left = max(0, LFP_COOLDOWN_SECONDS - int(_lfp_elapsed))
     except Exception:
         lfp_seconds_left = 0
 
@@ -46468,12 +46468,12 @@ async def lfp_ping(req: LfpPingRequest, request: Request, db: AsyncSession = Dep
     )).scalar_one_or_none()
     if player is None or player.deleted_at is not None or not player.discord_id:
         return {"status": "not_linked"}
-    if not player.ranked_enabled:
+    if (modes := _lfp_modes(req.modes)) != "casual" and not player.ranked_enabled:
         return {"status": "ranked_disabled"}
-    elapsed = (await db.execute(text(
-        "SELECT EXTRACT(EPOCH FROM (NOW() - MAX(created_at)))::int "
-        "  FROM lfp_pings WHERE steam_id = :sid"
-    ), {"sid": req.steam_id})).scalar()
+    elapsed = await _lfp_admit(db, req.steam_id)
+    # LFP-CASUAL-1: a request whose only mode is casual passes the ranked gate;
+    # _lfp_admit (end of this file) takes the player's admission lock, then reads
+    # the cooldown over the player's rows of every kind.
     if elapsed is not None and int(elapsed) < LFP_COOLDOWN_SECONDS:
         return {"status": "cooldown", "seconds_left": LFP_COOLDOWN_SECONDS - int(elapsed)}
     # Sanitize the message (defense-in-depth on top of the bot's
@@ -46489,13 +46489,13 @@ async def lfp_ping(req: LfpPingRequest, request: Request, db: AsyncSession = Dep
     msg = _re.sub(r"(?i)\b(?:https?://|www\.|discord(?:app)?\.(?:gg|com/invite)/)\S+",
                   "(link removed)", msg)
     msg = _re.sub(r"[\r\n]+", " ", msg).strip()[:200]
-    # Aug 7 item 11: mode multi-select. Canonicalize against a closed allowlist
-    # (split, lowercase, dedupe, FIXED order) — never interpolated into SQL and
-    # never echoed raw (#188 mindset). Empty/garbage falls back to 1v1, which
-    # is also what pre-modes clients get via the Pydantic default.
-    _mode_order = ("1v1", "2v2", "ffa")
-    picked = {m.strip().lower() for m in (req.modes or "").split(",")}
-    modes = ",".join(m for m in _mode_order if m in picked) or "1v1"
+    # Aug 7 item 11: modes was canonicalized by _lfp_modes in the gate above (end
+    # of this file): a closed allowlist (split, lowercase, dedupe, FIXED order),
+    # never interpolated into SQL, never echoed raw (#188 mindset). Empty/garbage
+    # falls back to 1v1, also what pre-modes clients get via the Pydantic default.
+    # LFP-CASUAL-1 adds "casual", stored after the ranked modes. The admission
+    # lock _lfp_admit took is released by this commit, or by the session's
+    # rollback on any other exit.
     await db.execute(text(
         "INSERT INTO lfp_pings (steam_id, message, expires_minutes, expires_at, modes) "
         "VALUES (:sid, :msg, :m, NOW() + make_interval(mins => :m), :modes)"
@@ -46507,12 +46507,12 @@ async def lfp_ping(req: LfpPingRequest, request: Request, db: AsyncSession = Dep
 @app.get("/api/v1/internal/lfp-pings", tags=["Internal"])
 async def internal_lfp_pings(
     x_internal_key: str | None = Header(None, alias="X-Internal-Key"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db), kinds: str = Query("", max_length=64),
 ):
-    """Bot-poll endpoint: pending LFP role pings. Serializes the pk as
-    "ping_id" and precomputes "expires_unix" server-side — the bot reads the
-    exact same keys (learning #152). The expires_at > NOW() filter self-heals
-    stale rows (they still count for the cooldown, which reads created_at)."""
+    """Bot-poll endpoint: pending LFP role pings ("ping_id", "expires_unix"
+    precomputed; the bot reads the exact same keys, learning #152). Stale rows
+    self-heal (expires_at > NOW(); they still count for the cooldown). A row
+    naming casual goes only to a poller declaring it: _lfp_declares_casual."""
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected or x_internal_key != expected:
         raise HTTPException(status_code=403, detail="Invalid internal key")
@@ -46523,8 +46523,8 @@ async def internal_lfp_pings(
           FROM lfp_pings l
           LEFT JOIN players p ON p.steam_id = l.steam_id
          WHERE l.posted_at IS NULL AND NOT l.undeliverable AND l.expires_at > NOW()
-      ORDER BY l.created_at ASC
-         LIMIT 20"""))).mappings().all()
+           AND (CAST(:casual_ok AS boolean) OR NOT ('casual' = ANY(string_to_array(l.modes, ','))))
+      ORDER BY l.created_at ASC LIMIT 20"""), {"casual_ok": _lfp_declares_casual(kinds)})).mappings().all()
     return {
         "pings": [
             {
@@ -50261,8 +50261,8 @@ async def _ban_lock_and_gate(db: AsyncSession, steam_ids, request=None, actor=No
 # Bans part 2a (F1 b): the ONE place that says which records no writer may pay.
 # A series or an unstarted FFA lobby the ban void ended carries one of these
 # reasons (_ban_void_apply); a played FFA lobby it completed carries its close
-# record instead. Series writers read the reason; the held-report actions read
-# both (_ffa_lobby_ended_by_ban, test_seam_r2), also after the ban has run out.
+# record instead. Series writers read the reason; the held-report actions read both (_ffa_lobby_ended_by_ban,
+# test_seam_r2_both_actions_refuse_a_lobby_the_ban_void_ended), also after the ban is lifted.
 BAN_VOID_REASONS = frozenset({"member_banned", "member_banned_played"})
 
 
@@ -75858,16 +75858,16 @@ def _quarantine_accept_verdict(results: int, players: int) -> tuple:
 # readmission lobbies, and write their moderator record through
 # _modlog_write in the same transaction as their effects.
 #
-# THE LOCK ORDER: the held row (FOR UPDATE), the identity keys of the report's reporter and players (shared,
-# one ordered pass by _ban_lock_and_gate, before any row the ban core locks), the lobby (FOR NO KEY UPDATE), the
-# players rows in str(id) order (FOR NO KEY UPDATE), then, under Accept only, their glicko_ratings_ffa rows in
-# that order (FOR UPDATE). What makes it safe is ONE invariant: NO transaction requests a lock on an EXISTING held
-# row (table match_report_quarantine) while it holds an identity key or a lock on a row the ban core locks, except
-# the two actions' own finishing UPDATE of the row they already hold (test_seam_f1's census). The paths: the
-# discard route, the janitor's filing (SKIP LOCKED) and the bot's digest acknowledgement lock or write held rows
-# with no key or other row lock before; the list, triage and digest reads lock none; the ban core locks none; the
-# capture (_quarantine_report) INSERTS new rows under the group's advisory lock (outside a journal window after a
-# rollback; inside one holding identity keys, the settle writer's ban read): ON CONFLICT DO NOTHING or no key.
+# THE LOCK ORDER: the held row (FOR UPDATE), the identity keys of the report's reporter and players (shared, one ordered
+# pass by _ban_lock_and_gate, before any row the ban core locks), the lobby (FOR NO KEY UPDATE), the players rows in str(id)
+# order (FOR NO KEY UPDATE), then, under Accept only, their glicko_ratings_ffa rows in that order (FOR UPDATE). What makes
+# it safe is ONE invariant: NO transaction requests a lock on an EXISTING held row (table match_report_quarantine) while it
+# holds an identity key or a lock on a row the ban core locks, except the two actions' own finishing UPDATE of the row they
+# already hold (test_seam_f1_no_held_row_lock_after_an_identity_key_or_a_ban_core_row_lock). The paths: the discard route,
+# the janitor's filing (SKIP LOCKED) and the bot's digest acknowledgement lock or write held rows with no key or other row
+# lock before; the list, triage and digest reads lock none; the ban core locks none; the capture (_quarantine_report)
+# INSERTS new rows under the group's advisory lock (outside a journal window after a rollback; inside one holding identity
+# keys, the settle writer's ban read): ON CONFLICT DO NOTHING or no key.
 
 # The reason words both actions serve; every other word, a word added later
 # included, is refused and the row stays held.
@@ -87225,6 +87225,88 @@ async def read_gate_probe(request: Request):
          "mode": read_gate.mode_word(), "credential_class": cred[0], "key_id": cred[1]},
         headers={"Cache-Control": read_gate.NO_STORE})
 
+# ── LFP-CASUAL-1: helpers of the looking-for-players routes ──────────────────
+# Appended at the end so main.py stays line-neutral above (its lines are cited
+# by number across the tree). lfp_ping and internal_lfp_pings read these
+# module globals at call time.
+
+# The closed list of mode words a ping may name, in the stored order: the
+# three ranked modes, then "casual". The longest canonical value,
+# "1v1,2v2,ffa,casual", is 18 characters: it fits lfp_pings.modes VARCHAR(20)
+# (migration 202), and a client sends it within the request's 32-character
+# bound on modes.
+LFP_RANKED_MODES = ("1v1", "2v2", "ffa")
+LFP_MODE_ORDER = LFP_RANKED_MODES + ("casual",)
+# Advisory-lock class for "one looking-for-players admission of a player at a
+# time" (review round 1). The two-key form is a key space of its own, so it
+# never meets the single-key identity locks elsewhere in this module, and it
+# adds no row lock on players. Keyed by hashtext(steam_id): requests of one
+# player, of either kind, wait on each other, and so do requests of two
+# players whose hashes collide (their cooldowns stay separate: the read
+# filters the full steam_id). No deadline in this module bounds that wait;
+# see _lfp_admit.
+LFP_ADMISSION_LOCK_CLASS = 461122
+
+
+def _lfp_modes(raw) -> str:
+    """The canonical modes of a request: its comma-separated words, stripped
+    and lowercased, kept when in LFP_MODE_ORDER, deduplicated, in that order;
+    "1v1" when none is. A clock-free, data-free computation."""
+    picked = {m.strip().lower() for m in (raw or "").split(",")}
+    return ",".join(m for m in LFP_MODE_ORDER if m in picked) or "1v1"
+
+
+async def _lfp_admit(db, steam_id):
+    """One admission at a time per player, across both kinds: takes the
+    player's transaction-scoped admission lock, then reads the whole seconds,
+    FLOORED, since the player's newest lfp_pings row of any modes (None with
+    no row). Floored, so an age of 3599.5 s reads 3599 and is still inside the
+    cooldown (a rounded ::int read 3600 and admitted a second row); the stats
+    route reads the same floored age for lfp_seconds_left.
+
+    A second request of the player (or of a player whose hash collides) waits
+    at the lock until the first one's transaction ends, then reads the rows
+    committed by then: after the first one's commit it reads that row and
+    answers cooldown; after a rollback there is no such row and it can queue.
+    After the lock, the route's statements take their ordinary table locks
+    (the read, then the insert). No deadline in this module bounds the wait:
+    it lasts as long as the first request's transaction, two short statements
+    and a commit. Past the client's 20 seconds the client shows its
+    unreachable text; no ping is lost or doubled by the wait."""
+    await db.execute(text(
+        "SELECT pg_advisory_xact_lock(CAST(:cls AS integer), hashtext(CAST(:who AS text)))"
+    ), {"cls": LFP_ADMISSION_LOCK_CLASS, "who": steam_id})
+    return (await db.execute(text(
+        "SELECT FLOOR(EXTRACT(EPOCH FROM (NOW() - MAX(created_at))))::int "
+        "  FROM lfp_pings WHERE steam_id = :sid"
+    ), {"sid": steam_id})).scalar()
+
+
+def _lfp_declares_casual(kinds) -> bool:
+    """Whether a poll of internal_lfp_pings declares the casual kind
+    (kinds=casual; the bot of LFP-CASUAL-1 always sends it). A row whose modes
+    name casual is returned only to a poller that does: a bot that does not
+    declare the casual kind never receives such a row, so it cannot post one
+    as a ranked ping. The filter is in the SQL, so a withheld row takes no
+    place in the LIMIT and holds back no later row; it stays pending until a
+    declaring poller reads it or it expires."""
+    return "casual" in {k.strip().lower() for k in (kinds or "").split(",")}
+
+
+# Release-train verification plumbing, not a design mechanism: the build marker
+# of LFP-CASUAL-1, reported on /health as `lfp_casual_build`. 1 = this build
+# admits a casual-only looking-for-players request of a player with ranked off,
+# keeps one cooldown over both kinds behind the admission lock, and answers
+# rows naming casual only to a poller that declares the casual kind. It names
+# build identity only: a stale box answers the same keys on every GET the train
+# reads, so without it the train could not tell a refreshed box from a stale
+# one (learnings 780, 794, 1186). A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Absent on any build before it. Defined at the end of this lane's own block, so
+# nothing above it in main.py moves; the health route reads it at request time.
+_LFP_CASUAL_BUILD = 1
+# ── end of LFP-CASUAL-1 helpers ──────────────────────────────────────────────
+
 # ── STACK-SEAM-1: helpers of the held-report actions where they meet the ban sweep ──
 # Kept at the end of the module so that no line-keyed catalog of main.py moves;
 # each is called at request time, after the module has loaded.
@@ -87264,7 +87346,7 @@ def _qapply_same_lobby(report, row) -> bool:
 
 
 # STACK-SEAM-1 R1-FIX (F2b): the seat rules' reporter refusals in the list's read form. The statement is
-# _asm_report_rules' own first statement, character for character (test_seam_f2b's static check).
+# _asm_report_rules' own first statement, character for character (test_seam_f2b_the_seat_rules_statement_is_the_routes_own).
 _QAPPLY_SQL_ASM_SEATS = (
     "SELECT p.steam_id, s.slot, s.start_roster, s.late_admitted_at, s.late_game,"
     "       s.late_body_game, s.gone_game, s.lag_games"

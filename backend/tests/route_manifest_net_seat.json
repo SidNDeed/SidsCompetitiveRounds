@@ -844,7 +844,7 @@
           ],
           "main",
           "get_player_stats",
-          "1c4f37c176d81222ede46d956c84d159a9751030"
+          "934942f934a920b0e8efbf58280683270b007124"
         ],
         [
           "/api/v1/players/{steam_id}/active-color",
@@ -1876,7 +1876,7 @@
           ],
           "main",
           "health_check",
-          "1518590a7ee0d9a80139083413d2fa057da295c6"
+          "f1584483bf1bc2fdad9df11d285a494b78ded4ff"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2128,7 +2128,7 @@
           ],
           "main",
           "internal_lfp_pings",
-          "250732ad403025ccac57de90867b09f173fc1a89"
+          "3b070b8a8cb67358297e36f2a90113e2a117bec9"
         ],
         [
           "/api/v1/internal/lfp-pings/ack",
@@ -2236,7 +2236,7 @@
           ],
           "main",
           "lfp_ping",
-          "609a59f6c9fc6f407e2d2253b340a1051d522b8d"
+          "18f0342e0e2b099580d5c02c9ba9d724388e2862"
         ],
         [
           "/api/v1/lobby-bets",

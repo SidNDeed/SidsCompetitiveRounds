@@ -1864,12 +1864,20 @@ def test_the_helper_closure_stays_affordable():
     # route reads in both arms; no other code binding of that closure is new.
     # The bound moves to 600, the measured value, for that reason and no
     # other.
-    # Item 43 (claude/delete-held-reports-1122, 2026-11-22): 602 measured at
-    # GET /api/v1/health: +2 by name, main._qscrub_health and the state it
-    # reads, main._QSCRUB_HEALTH (the held-report walk's three /health
-    # words); no other code binding of that closure is new. The bound moves
-    # to 602, the measured value, for that reason and no other.
-    assert code_worst <= 602, f"worst code closure {code_worst} of {total}"
+    # LFP-CASUAL-1 (2026-11-22), its build marker on top of a755b6a4: 601
+    # measured at GET /api/v1/health (600 at a755b6a4, the same walk over that
+    # tree): +1 by name, main._LFP_CASUAL_BUILD, which the health route reads
+    # in both arms; the two trees' reached sets are otherwise equal by name.
+    # The bound moves to 601, the measured value, for that reason and no
+    # other.
+    # Item 43 (claude/delete-held-reports-1122, 2026-11-22), merged onto the
+    # batch tip 17b3c04c: 603 measured at GET /api/v1/health (601 on that
+    # tip): +2 by name, main._qscrub_health and the state it reads,
+    # main._QSCRUB_HEALTH (the held-report walk's three /health words),
+    # beside the batch's main._LFP_CASUAL_BUILD; no other code binding of
+    # that closure is new. The bound moves to 603, the measured value, for
+    # that reason and no other.
+    assert code_worst <= 603, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
