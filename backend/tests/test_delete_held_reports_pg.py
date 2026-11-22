@@ -249,6 +249,55 @@ def assert_hidden(out, secrets, where=""):
             assert s.casefold() not in low, ("%s%s shows a deleted participant's text" % (where, name), s)
 
 
+def _comparable(out):
+    """The outputs as compared before and after a rewrite, each decoded. The
+    fields that read the clock are dropped: the digest's high-water mark
+    (hw), and triage's ages (oldest_age_s, each capture's pt5.age_s);
+    everything else is compared whole."""
+    o = {k: json.loads(v) for k, v in out.items()}
+    if isinstance(o.get("digest"), dict):
+        o["digest"].pop("hw", None)
+    if isinstance(o.get("triage"), dict):
+        o["triage"].pop("oldest_age_s", None)
+        for cap in o["triage"].get("captures") or ():
+            if isinstance(cap, dict) and isinstance(cap.get("pt5"), dict):
+                cap["pt5"].pop("age_s", None)
+    return o
+
+
+def _diff_paths(a, b, path="$"):
+    if type(a) is not type(b):
+        return ["%s: %r != %r" % (path, a, b)]
+    if isinstance(a, dict):
+        out = ["%s: key %r on one side only" % (path, k) for k in sorted(set(a) ^ set(b), key=str)]
+        for k in sorted(set(a) & set(b), key=str):
+            out += _diff_paths(a[k], b[k], "%s.%s" % (path, k))
+        return out
+    if isinstance(a, list):
+        out = [] if len(a) == len(b) else ["%s: length %d != %d" % (path, len(a), len(b))]
+        for i, (x, y) in enumerate(zip(a, b)):
+            out += _diff_paths(x, y, "%s[%d]" % (path, i))
+        return out
+    return [] if a == b else ["%s: %r != %r" % (path, a, b)]
+
+
+def assert_same(before, after):
+    d = _diff_paths(_comparable(before), _comparable(after))
+    assert d == [], ("an output reads differently before and after the rewrite", d[:12])
+
+
+def without_recorded_games(out):
+    """The outputs less triage's "accounts" section: the recorded games' rows,
+    whose ids are read from the players table, where a deletion anonymises
+    the account; a participant whose ledger state is unknown but whose
+    account stands is shown there as that live account."""
+    o = dict(out)
+    t = json.loads(o["triage"])
+    t.pop("accounts", None)
+    o["triage"] = json.dumps(t, default=str)
+    return o
+
+
 async def listed(env, qid):
     async def go():
         async with env.sm() as db:
@@ -308,7 +357,7 @@ def test_pg_m3_outputs_hide_the_deleted_participant_before_and_after_and_read_th
         assert b0["photon_room_id"] == b2["photon_room_id"] and b0["lobby_id"] == b2["lobby_id"]
         after = await outputs(env, lob, qid)
         assert_hidden(after, [gone_sid, gone_tok], "after the pass: ")
-        assert after == before, "an output reads differently before and after the rewrite"
+        assert_same(before, after)
         assert await stamped(env, gone_sid) is not None
         again = await scrub(env)
         assert again["owed"] == 0 and again["batches"] == 0, again
@@ -339,7 +388,7 @@ def test_pg_m3_the_room_in_the_column_the_body_or_both_is_hidden_in_every_output
         assert json.loads(body2)["photon_room_id"] == json.loads(body0)["photon_room_id"], "nor the body's room"
         after = await outputs(env, lob, qid)
         assert_hidden(after, [gone_sid, gone_tok, room], "after the pass: ")
-        assert after == before
+        assert_same(before, after)
     run_env(monkeypatch, body)
 
 
@@ -357,7 +406,10 @@ def test_pg_m3_an_unreadable_ledger_shows_every_participant_deleted_and_stamps_n
         await delete(env, lob.sids[1])
         _unreadable(monkeypatch, cause)
         out = await outputs(env, lob)
-        assert_hidden(out, [s for k in range(4) for s in (lob.sids[k], token(lob, k))], "ledger unread: ")
+        assert_hidden(without_recorded_games(out), [s for k in range(4) for s in (lob.sids[k], token(lob, k))],
+                      "ledger unread: ")
+        # the deleted account itself is absent from the recorded games' rows too (anonymised there)
+        assert_hidden({"triage": out["triage"]}, [lob.sids[1], token(lob, 1)], "ledger unread, whole triage: ")
         assert '"deletion_ledger_read": false' in out["triage"], out["triage"][-400:]
         if cause == "failed read":
             with pytest.raises(RuntimeError):
@@ -492,6 +544,8 @@ def test_pg_m5_the_admin_list_reads_the_ledger_after_its_identity_reads(monkeypa
                 await delete(env, gone)
             return await real(db, ids, admit)
         monkeypatch.setattr(main, "_qscrub_ledger_hits", hooked)
+        # the list's player_names are the accounts' current names: the account carries the token as its name
+        await env.conn.execute("UPDATE players SET display_name = $2 WHERE steam_id = $1", gone, tok)
         ctl = await outputs(env, lob)
         assert tok in ctl["list"], "control: before the deletion the list shows the name"
         fire["on"] = True
