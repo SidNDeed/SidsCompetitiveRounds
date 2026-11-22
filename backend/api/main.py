@@ -6148,6 +6148,17 @@ async def queue_cleanup_loop():
             _mail_case_scrub_log(await _mail_case_scrub_pass(async_session))
         except Exception as e:
             print(f"[MAIL-CASE-SCRUB] sweep error: {e}")
+        # ── Held reports of a deleted account (item 43) ─────────────────
+        # Own try/except (#228). Every pass: _quarantine_scrub_pass rewrites
+        # each held report body that names an id the deletion ledger
+        # records, in one short transaction of its own that waits for no
+        # row (SKIP LOCKED). The block comment above QSCRUB_DELETED_NAME
+        # states the bound: one pass of this loop after the tombstone's
+        # commit, for a row no other transaction holds at that pass.
+        try:
+            _quarantine_scrub_log(await _quarantine_scrub_pass(async_session))
+        except Exception as e:
+            print(f"[QUARANTINE-SCRUB] sweep error: {type(e).__name__}")
         # ── Lobby invites (migration 416) ───────────────────────────────
         # Own try/except (#228). Every pass: the sweep ends each pending
         # invite it does not keep and bumps its invitee's revision, then
@@ -70224,14 +70235,27 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     if _rdm_journal is None and _qapply is None:
         await _check_steam_session(request, report.reported_by_steam_id, db)
         await _ffa_settle_due_windows_for_report(db, report.lobby_id)
-    canonical_form = _verify_ffa_hmac(report)
+    # Item 43: under the replay a held body the deletion rewrite marked is
+    # read through _qscrub_signature (QSCRUB_FORM: its signature covered the
+    # id the rewrite removed) and is refused at the registration step below.
+    canonical_form = _verify_ffa_hmac(report) if _qapply is None else _qscrub_signature(report)
     if not canonical_form:
         raise HTTPException(403, "Invalid FFA match signature")
     # Bans part 2a (S4, BAN-R5): on both paths (a request, and a journaled
     # payload settled with none), a report whose reporter or any listed player
     # is actively banned is refused before anything is written.
-    await _ban_lock_and_gate(db, [p.steam_id for p in report.players], request,
-                             actor=report.reported_by_steam_id)
+    _ban_ids, _ban_actor = [p.steam_id for p in report.players], report.reported_by_steam_id
+    if _qapply is not None:
+        # Item 43: the replay asks the ban gate nothing about an id that
+        # names no account any more (a marker, or an id the deletion ledger
+        # records): such a report is refused at the registration step below,
+        # so its words are the same before and after the rewrite removes the
+        # id, and no identity key of a deleted account is taken here.
+        _gone = await _qscrub_gone_ids(db, [*_ban_ids, _ban_actor])
+        _ban_ids = [s for s in _ban_ids if s not in _gone]
+        if _ban_actor in _gone:
+            _ban_actor = None
+    await _ban_lock_and_gate(db, _ban_ids, request, actor=_ban_actor)
     # Two INDEPENDENT facts derived from the verified form:
     #   kills_in_canonical — the kills values are covered by the signature
     #     (v2 form). Three things read it: the absent-refutation guard, the
@@ -70286,7 +70310,7 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
         select(Player.id, Player.steam_id).where(Player.steam_id.in_(steams))
     )).all()
     id_by_steam = {r.steam_id: r.id for r in prows}
-    if len(id_by_steam) != len(steams):
+    if len(id_by_steam) != len(steams) or canonical_form == QSCRUB_FORM:
         raise HTTPException(404, "One or more players not registered")
 
     # Lobby row FIRST (the group anchor — serializes concurrent reports).
@@ -76359,7 +76383,10 @@ async def _qapply_verdict(db, row, body) -> dict:
         return no("lobby_state")
     # The verifications Credit makes, in their read form: the signature, the
     # service accounts, then _ffa_report_verify on the live accounts.
-    canonical = _verify_ffa_hmac(report)
+    # A body the held-report rewrite marked is read through
+    # _qscrub_signature and its markers stay out of the account map, so it
+    # is refused at the account step with the words it had before (item 43).
+    canonical = _qscrub_signature(report)
     if not canonical:
         return no("unsigned")
     steams = [p.steam_id for p in report.players]
@@ -76369,7 +76396,8 @@ async def _qapply_verdict(db, row, body) -> dict:
         return no("service" if ex.status_code == 403 else "retry")
     prows = (await db.execute(text(_QAPPLY_SQL_LIVE_PLAYERS), {"sids": steams})).all()
     word = _ffa_report_verify(report, canonical_form=canonical, lobby=lobby,
-                              id_by_steam={r.steam_id: r.id for r in prows})
+                              id_by_steam={r.steam_id: r.id for r in prows
+                                           if not _qscrub_is_marker(r.steam_id)})
     if word is not None:
         return no(_QAPPLY_CHECK_TEXT[word])
     gate = await _qapply_gate(db, lobby=lobby, lobby_uuid=row["group_id"], game=expected,
@@ -76462,7 +76490,8 @@ async def _qapply_credit(db, row, report, *, actor: str, note: str) -> dict:
     order of _qapply_gate's comment; writes deltas only (#326); commits
     nothing (the route commits)."""
     qid = str(row["id"])
-    canonical = _verify_ffa_hmac(report)
+    # Item 43: a marked body goes on to the account step (_qscrub_signature).
+    canonical = _qscrub_signature(report)
     if not canonical:
         raise _QapplyRefused(409, _QAPPLY_TEXTS["unsigned"], {})
     try:
@@ -76504,7 +76533,7 @@ async def _qapply_credit(db, row, report, *, actor: str, note: str) -> dict:
     except HTTPException as ex:
         raise _QapplyRefused(ex.status_code, _QAPPLY_TEXTS["service" if ex.status_code == 403 else "retry"], {})
     prows = (await db.execute(text(_QAPPLY_SQL_LIVE_PLAYERS), {"sids": steams})).all()
-    id_by_steam = {r.steam_id: r.id for r in prows}
+    id_by_steam = {r.steam_id: r.id for r in prows if not _qscrub_is_marker(r.steam_id)}
     # Every verification the body makes of the report, in the body's order,
     # under the lobby lock taken above (_ffa_report_verify; no copy here).
     word = _ffa_report_verify(report, canonical_form=canonical, lobby=lobby, id_by_steam=id_by_steam)
@@ -77380,8 +77409,9 @@ def _triage_report(payload_text):
 
 def _triage_kills_form(report) -> tuple[str, bool]:
     """The capture's own kills form, as the arm derives it: the canonical form
-    _verify_ffa_hmac verifies, and kills count as signed only under v2."""
-    form = _verify_ffa_hmac(report)
+    _verify_ffa_hmac verifies, and kills count as signed only under v2. A body
+    the deletion rewrite marked reads QSCRUB_FORM (_qscrub_signature)."""
+    form = _qscrub_signature(report)
     return (form or "unverified"), form == "v2"
 
 
@@ -77610,8 +77640,16 @@ async def admin_quarantine_triage_group(
         out = {"pending": pending, "group": grp[0] if grp else None,
                "n_rows": None, "rows": [], "vectors": [], "rows_complete": False,
                "keyed": [], "keyed_read": False, "reviewed": [], "reviewed_complete": False,
-               "steam": [], "steam_read": False, "c1": {}, "budget_spent": False}
+               "steam": [], "steam_read": False, "c1": {}, "budget_spent": False,
+               "gone": [], "gone_read": False}
         try:
+            # Item 43, first of the optional reads: which ids of the pending
+            # bodies the deletion ledger records. The view shows each body as
+            # the janitor's rewrite leaves it (_qscrub_view); when this read
+            # did not fit the budget it shows every entry rewritten.
+            if pending:
+                out["gone"] = await h.run(_qscrub_ledger_ids_of_rows, [str(q["id"]) for q in pending])
+            out["gone_read"] = True
             if mode == "ffa":
                 out["n_rows"] = int((await h.read(_TRIAGE_SQL_V2_ROW_COUNT, {"g": gid}))[0]["n"])
                 cur = None
@@ -77732,9 +77770,15 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
                              "invalidated_at": _triage_iso(grp["invalidated_at"])}
 
     steam = r["steam"]
+    # Item 43: every body, and every review note shown beside one, as the
+    # held-report rewrite leaves it: a ledger id is its marker and the name
+    # its entry carried the deleted-user text, before and after the janitor
+    # rewrote the stored body alike. Unread ledger: every entry rewritten.
+    gone, every = set(r.get("gone") or ()), not r.get("gone_read")
+    shown = {q["id"]: _qscrub_view(q["payload"], gone, every) for q in pending}
     reports, forms, ids_of = {}, {}, {}
     for q in pending:
-        rep = _triage_report(q["payload"]) if mode == "ffa" else None
+        rep = _triage_report(shown[q["id"]]) if mode == "ffa" else None
         reports[q["id"]] = rep
         if rep is not None:
             forms[q["id"]] = _triage_kills_form(rep)
@@ -77861,9 +77905,12 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
             if not r["reviewed_complete"]:
                 pt4["recapture_of"] = "re-capture status not determined"
             else:
-                rv = _triage_recapture(q["payload"], q["room"], r["reviewed"])
+                rv = _triage_recapture(shown[q["id"]], q["room"],
+                                       [{**x, "payload": _qscrub_view(x["payload"], gone, every)}
+                                        for x in r["reviewed"]])
                 pt4["recapture_of"] = None if rv is None else {
-                    "id": str(rv["id"]), "status": rv["status"], "review_note": rv["review_note"],
+                    "id": str(rv["id"]), "status": rv["status"],
+                    "review_note": _qscrub_note(rv["review_note"], q["payload"], gone, every),
                     "reviewed_at": _triage_iso(rv["reviewed_at"])}
         cap["pt4"] = pt4
         # PT5: age, and the two counts, shown beside PT3's verdict
@@ -77889,6 +77936,7 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
 
     view = {"mode": mode, "group_id": gid, "pt2": pt2, "captures": captures,
             "reads": {"budget_spent": bool(r["budget_spent"]), "keyed_twins_read": bool(r["keyed_read"]),
+                      "deletion_ledger_read": bool(r.get("gone_read")),
                       "reviewed_read_complete": bool(r["reviewed_complete"]),
                       "steam_map_read": bool(r["steam_read"])}}
     if pending:
@@ -78204,7 +78252,10 @@ _QDIG_SQL_POSTED_REMINDER = """
 
 
 def _qdig_empty_facts() -> dict:
-    return {"matches": {}, "vectors": {}, "lobbies": {}, "names": {}}
+    # purged: the ids of the bodies the deletion ledger records (item 43),
+    # None until _qdig_load has read the ledger; _qdig_name then shows no
+    # name the body carried.
+    return {"matches": {}, "vectors": {}, "lobbies": {}, "names": {}, "purged": None}
 
 
 def _qdig_bounds(model, field) -> tuple:
@@ -78514,6 +78565,14 @@ async def _qdig_load(db, pairs, deadline_check=None) -> dict:
         for p in (await db.execute(text(_QDIG_SQL_NAMES),
                                    {"sids": sorted(sids)})).mappings().all():
             facts["names"][p["steam_id"]] = dict(p)
+        # Item 43: which of those ids the deletion ledger records, so that
+        # _qdig_name shows the deleted-player text for them from the
+        # tombstone's commit on, before the janitor rewrites the body.
+        if deadline_check is not None:
+            deadline_check()
+        facts["purged"] = await _qscrub_ledger_ids(db, sids)
+    else:
+        facts["purged"] = set()
     return facts
 
 
@@ -78629,12 +78688,22 @@ def _qdig_clean(value, limit: int = _QDIG_NAME_MAX) -> str:
 
 
 def _qdig_name(facts, steam_id, fallback=None) -> str:
-    """A display name, never a Steam id: the account's current name, else
-    the name the body carried, else 'unknown player'."""
-    p = facts["names"].get(str(steam_id or ""))
+    """A display name, never a Steam id: 'deleted player' for an id the
+    deletion ledger records (facts["purged"]) or a rewrite's marker, and for
+    an account whose row is deleted; else the account's current name, else
+    the name the body carried -- but only once the ledger has been read
+    (facts["purged"] not None), since an id with no players row may be a
+    deleted account's -- else 'unknown player'."""
+    sid = str(steam_id or "")
+    purged = facts.get("purged", ())
+    if _qscrub_is_marker(sid) or (purged is not None and sid in purged):
+        return "deleted player"
+    p = facts["names"].get(sid)
     if p is not None and p.get("deleted_at") is not None:
         return "deleted player"
-    name = _qdig_clean((p or {}).get("display_name")) or _qdig_clean(fallback)
+    name = _qdig_clean((p or {}).get("display_name"))
+    if not name and purged is not None:
+        name = _qdig_clean(fallback)
     return name or "unknown player"
 
 
@@ -86994,6 +87063,396 @@ def _mail_case_scrub_log(res: dict, now: float | None = None) -> None:
               f"{int(res.get('deleted', 0))} on the deletion ledger; finished "
               f"{int(res.get('resolvers', 0))} resolver row(s) and "
               f"{int(res.get('reporters', 0))} reporter row(s)")
+
+
+# -- Held match reports of a deleted account (item 43) -------------------------
+#
+# match_report_quarantine.payload keeps the whole report body as the game sent
+# it: every participant's Steam id and the name the game carried for them.
+# delete_player_data writes no statement on that table, and must not: the
+# held-report actions lock the held row first and the players' identity keys
+# after it, and the deletion holds its identity key from its first statement,
+# so a write to a held row there would take the two in the other order. So,
+# in the form of the case-scrub pass above:
+#   * OUTPUTS. Every admin-facing output of a held report reads the deletion
+#     ledger (deleted_steam_ids) and shows the deleted-player text in place of
+#     a ledger id and of the name that id's entry carried, from the
+#     tombstone's commit on, whether or not the stored payload has been
+#     rewritten yet: the digest feed, the Admin list and the janitor's filing
+#     note through _qdig_load's `purged` and _qdig_name; the triage view
+#     through _qscrub_view of each payload and review_note.
+#   * STORE. _quarantine_scrub_pass, called on every pass of
+#     queue_cleanup_loop, rewrites each stored payload that names an id the
+#     ledger records (_qscrub_rewrite says exactly what it writes). Keyed on
+#     the ledger and on nothing else: a rewritten report can no longer be
+#     accepted or credited, so an id no tombstone answers for is never
+#     rewritten, whether or not a players row holds it.
+#
+# THE MARKER. A rewritten entry's id becomes its 1-based entry number,
+# zero-padded to seventeen digits (00000000000000001 for the body's first
+# participant entry). Seventeen digits, so every reader that wants an account
+# id still reads the body; one number per entry, so two rewritten entries of
+# one report stay distinct; and below 10**7, so it is never a Steam account id
+# (every one of those is above 7.6e16) and never in the ledger.
+#
+# THE WORDS AFTER A REWRITE. The id was covered by the report's signature, so
+# a rewritten report's signature no longer checks out. The verdict, Credit
+# and Accept read the signature through _qscrub_signature, which answers
+# QSCRUB_FORM for a report that carries a marker, and every one of them
+# keeps markers out of its account map, so such a report goes on to the
+# account step and is refused there with the words it had before the rewrite
+# ("A player of this report no longer has an account ...").
+
+QSCRUB_DELETED_NAME = "[Deleted User]"     # delete_player_data's display_name
+QSCRUB_FORM = "scrubbed"                   # _qscrub_signature's form for a rewritten report
+_QSCRUB_MARKER_RE = _re.compile(r"^0{10}[0-9]{7}$")
+_QSCRUB_ID_RE = _re.compile(r"(?<![0-9])[0-9]{17}(?![0-9])")
+_QSCRUB_NAME_TOKEN_MIN = 3                 # shortest carried name replaced inside a longer string
+
+# The janitor's statements (each a module constant, so the boot self-test
+# EXPLAINs it). Ids: every seventeen-digit run of the stored bodies that is
+# not part of a longer digit run, read with no lock. Rows: the bodies that
+# hold one of the ledger's ids, locked FOR NO KEY UPDATE SKIP LOCKED -- the
+# weakest lock that conflicts with the write below, Accept's and Credit's FOR
+# UPDATE and Discard's UPDATE; a row another transaction holds is left to a
+# later pass, so the pass never waits for a row. The write changes payload
+# alone (no key column, so no foreign key is checked again).
+_QSCRUB_SQL_IDS = """
+    SELECT DISTINCT (regexp_matches(payload::text, '(?<![0-9])([0-9]{17})(?![0-9])', 'g'))[1] AS sid
+      FROM match_report_quarantine
+"""
+_QSCRUB_SQL_IDS_OF_ROWS = """
+    SELECT DISTINCT (regexp_matches(payload::text, '(?<![0-9])([0-9]{17})(?![0-9])', 'g'))[1] AS sid
+      FROM match_report_quarantine
+     WHERE id = ANY(CAST(:ids AS uuid[]))
+"""
+_QSCRUB_SQL_LEDGER = """
+    SELECT steam_id_hash FROM deleted_steam_ids
+     WHERE steam_id_hash = ANY(CAST(:hashes AS text[]))
+"""
+_QSCRUB_SQL_ROWS = """
+    SELECT id, payload::text AS payload
+      FROM match_report_quarantine
+     WHERE payload::text ~ CAST(:pattern AS text)
+     ORDER BY id
+       FOR NO KEY UPDATE SKIP LOCKED
+"""
+_QSCRUB_SQL_WRITE = """
+    UPDATE match_report_quarantine
+       SET payload = CAST(:pl AS jsonb)
+     WHERE id = CAST(:id AS uuid)
+"""
+
+
+def _qscrub_is_marker(value) -> bool:
+    """Whether a value is a rewritten entry's marker (see THE MARKER)."""
+    return type(value) is str and _QSCRUB_MARKER_RE.match(value) is not None
+
+
+def _qscrub_report_scrubbed(report) -> bool:
+    """Whether a report model carries a marker in a participant's id."""
+    try:
+        return any(_qscrub_is_marker(p.steam_id) for p in report.players)
+    except Exception:
+        return False
+
+
+def _qscrub_signature(report):
+    """The signature step of the held-report checks: QSCRUB_FORM for a report
+    a rewrite marked (its signature cannot check out, and it is never
+    verified), else _verify_ffa_hmac's answer. Every caller keeps markers out
+    of its account map, so a report in QSCRUB_FORM is refused at the account
+    step (see THE WORDS AFTER A REWRITE)."""
+    if _qscrub_report_scrubbed(report):
+        return QSCRUB_FORM
+    return _verify_ffa_hmac(report)
+
+
+async def _qscrub_ledger_ids(db, ids) -> set:
+    """Which of these ids the deletion ledger records: one statement, no
+    lock. Markers are never asked. Without MATCH_HMAC_SECRET no ledger hash
+    can be computed and no deletion can have run (delete_player_data refuses
+    with 503), so the answer is empty."""
+    if not MATCH_HMAC_SECRET:
+        return set()
+    by_hash = {_hash_steam_id(s): s for s in {str(i) for i in ids if i} if not _qscrub_is_marker(s)}
+    if not by_hash:
+        return set()
+    rows = (await db.execute(text(_QSCRUB_SQL_LEDGER), {"hashes": sorted(by_hash)})).scalars().all()
+    return {by_hash[h] for h in rows if h in by_hash}
+
+
+async def _qscrub_gone_ids(db, ids) -> set:
+    """The ids of these that name no account any more: markers, and the ids
+    the ledger records."""
+    ids = [str(i) for i in ids if i]
+    return {s for s in ids if _qscrub_is_marker(s)} | await _qscrub_ledger_ids(db, ids)
+
+
+async def _qscrub_ledger_ids_of_rows(db, qids) -> list:
+    """The ledger's ids among the seventeen-digit runs of these held rows'
+    bodies (the triage view's read; the bodies are not parsed here)."""
+    if not qids:
+        return []
+    found = (await db.execute(text(_QSCRUB_SQL_IDS_OF_ROWS), {"ids": list(qids)})).scalars().all()
+    return sorted(await _qscrub_ledger_ids(db, found))
+
+
+class _QscrubNum(str):
+    """A JSON number of a body, kept as the text the body held, so a rewrite
+    writes every number it does not touch back exactly."""
+
+
+def _qscrub_load(payload_text):
+    """The body with every number kept as its text, or None."""
+    try:
+        return _json.loads(payload_text, parse_float=_QscrubNum, parse_int=_QscrubNum)
+    except Exception:
+        return None
+
+
+def _qscrub_dump(node) -> str:
+    if isinstance(node, dict):
+        return "{" + ",".join(_json.dumps(k, ensure_ascii=False) + ":" + _qscrub_dump(v)
+                              for k, v in node.items()) + "}"
+    if isinstance(node, list):
+        return "[" + ",".join(_qscrub_dump(v) for v in node) + "]"
+    if isinstance(node, _QscrubNum):
+        return str.__str__(node)
+    if node is True:
+        return "true"
+    if node is False:
+        return "false"
+    if node is None:
+        return "null"
+    return _json.dumps(node, ensure_ascii=False)
+
+
+def _qscrub_name_key(key) -> bool:
+    """A name field of a participant entry: display_name, name, or a key
+    ending in _name, read on the entry's own keys only."""
+    return type(key) is str and (key in ("display_name", "name") or key.endswith("_name"))
+
+
+def _qscrub_plan(body, gone, every: bool = False) -> dict:
+    """What a rewrite of this body does, decided once:
+      entries   every participant entry (an object whose "steam_id" is a
+                string), in document order;
+      marks     each hit entry's own marker: k for the k-th entry, so two
+                entries of one id still get two markers;
+      hit       the ids of the entries rewritten: those the ledger records
+                (`gone`), or with `every` every entry that is not a marker
+                already;
+      ids       raw id -> marker (a hit id: its first entry's), and for every other
+                seventeen-digit run the rewrite must remove (with `every`:
+                all of them; else the `gone` ids that appear outside an
+                entry), numbered after the entries;
+      exact     the names the hit entries carried, _QSCRUB_NAME_TOKEN_MIN
+                characters and up, as whole strings to replace anywhere but
+                in a kept entry's own id and name fields;
+      tokens    the same names, to replace inside a longer string where
+                neither neighbour is a letter or a digit.
+    A name that a kept entry also carries is the kept player's too and is
+    replaced only in the hit entry's own name fields."""
+    entries = []
+
+    def collect(node):
+        if isinstance(node, dict):
+            if type(node.get("steam_id")) is str:
+                entries.append(node)
+            for v in node.values():
+                collect(v)
+        elif isinstance(node, list):
+            for v in node:
+                collect(v)
+    collect(body)
+    gone = {str(g) for g in (gone or ())}
+    ids, hit, kept_names, marks = {}, set(), set(), {}
+    names = set()
+    for k, e in enumerate(entries, start=1):
+        sid = e["steam_id"]
+        if (sid in gone or (every and not _qscrub_is_marker(sid))):
+            hit.add(id(e))
+            marks[id(e)] = f"{k:017d}"
+            ids.setdefault(sid, marks[id(e)])
+            for key, val in e.items():
+                if _qscrub_name_key(key) and type(val) is str and val and val != QSCRUB_DELETED_NAME:
+                    names.add(val)
+        else:
+            for key, val in e.items():
+                if _qscrub_name_key(key) and type(val) is str:
+                    kept_names.add(val)
+    extra = set()
+
+    def runs(node):
+        if isinstance(node, dict):
+            for key, v in node.items():
+                extra.update(_QSCRUB_ID_RE.findall(key))
+                runs(v)
+        elif isinstance(node, list):
+            for v in node:
+                runs(v)
+        elif type(node) is str or isinstance(node, _QscrubNum):
+            extra.update(_QSCRUB_ID_RE.findall(node))
+    runs(body)
+    n = len(entries)
+    for sid in sorted(extra):
+        if sid in ids or _qscrub_is_marker(sid):
+            continue
+        if every or sid in gone:
+            n += 1
+            ids[sid] = f"{n:017d}"
+    names = {nm for nm in names - kept_names if len(nm) >= _QSCRUB_NAME_TOKEN_MIN}
+    tokens = [_re.compile(r"(?<!\w)" + _re.escape(nm) + r"(?!\w)")
+              for nm in sorted(names, key=lambda s: (-len(s), s))]
+    return {"entries": entries, "hit": hit, "marks": marks, "ids": ids, "exact": names, "tokens": tokens}
+
+
+def _qscrub_fix_ids(s: str, plan) -> str:
+    return _QSCRUB_ID_RE.sub(lambda m: plan["ids"].get(m.group(0), m.group(0)), s)
+
+
+def _qscrub_fix_text(s: str, plan) -> str:
+    """One string outside the kept entries: every hit id becomes its marker,
+    a carried name standing whole becomes the deleted-user text, and a
+    carried name inside a longer string too."""
+    s = _qscrub_fix_ids(s, plan)
+    if s in plan["exact"]:
+        return QSCRUB_DELETED_NAME
+    for rx in plan["tokens"]:
+        s = rx.sub(QSCRUB_DELETED_NAME, s)
+    return s
+
+
+def _qscrub_apply(node, plan):
+    """The body rewritten by `plan`: a hit entry's steam_id and name fields
+    are replaced whole; a kept entry's own steam_id and name fields lose only
+    hit ids; every other string, keys included, loses hit ids and carried
+    names (_qscrub_fix_text)."""
+    if isinstance(node, dict):
+        is_entry = type(node.get("steam_id")) is str
+        hit_entry = is_entry and id(node) in plan["hit"]
+        out = {}
+        for key, v in node.items():
+            nk = _qscrub_fix_text(key, plan)
+            while nk != key and (nk in node or nk in out):
+                nk += "~"
+            if hit_entry and key == "steam_id":
+                nv = plan["marks"][id(node)]
+            elif hit_entry and _qscrub_name_key(key) and type(v) is str:
+                nv = QSCRUB_DELETED_NAME
+            elif is_entry and (key == "steam_id" or _qscrub_name_key(key)) and type(v) is str:
+                nv = _qscrub_fix_ids(v, plan)      # a kept player's own id and name: ids only
+            else:
+                nv = _qscrub_apply(v, plan)
+            out[nk] = nv
+        return out
+    if isinstance(node, list):
+        return [_qscrub_apply(v, plan) for v in node]
+    if isinstance(node, _QscrubNum):
+        for m in _QSCRUB_ID_RE.findall(node):
+            if m in plan["ids"]:
+                return plan["ids"][m]          # a number holding an id becomes its marker, as a string
+        return node
+    if type(node) is str:
+        return _qscrub_fix_text(node, plan)
+    return node
+
+
+def _qscrub_rewrite(payload_text, gone, every: bool = False) -> tuple:
+    """(new body as JSON text, entries rewritten), or (None, 0) when the
+    rewrite changes nothing or the text is not JSON.
+
+    WHAT IS WRITTEN, for each participant entry whose id `gone` holds (with
+    `every`, each entry that is not a marker already): its steam_id becomes
+    its marker (see THE MARKER) and each of its name fields
+    (_qscrub_name_key) the deleted-user text. Anywhere else in the body,
+    keys included: each seventeen-digit run that is such an id becomes the
+    same marker (a JSON number holding one becomes the marker as a string);
+    a `gone` id that appears in no entry gets a marker of its own, numbered
+    after the entries. A name a rewritten entry carried, at least
+    _QSCRUB_NAME_TOKEN_MIN characters long, becomes the deleted-user text
+    where it stands as a whole string and inside a longer string where
+    neither neighbour is a letter or a digit -- anywhere but in a kept
+    entry's own steam_id and name fields (an entry whose id is not
+    rewritten), which lose only such ids; and a name a kept entry also
+    carries is replaced nowhere but in the rewritten entry's own name
+    fields. Every other value is written back as it was, numbers as the text
+    the body held. A value elsewhere that happens to equal a carried name
+    (a card called as the player was) is replaced too."""
+    body = _qscrub_load(payload_text)
+    if body is None:
+        return None, 0
+    plan = _qscrub_plan(body, gone, every)
+    if not plan["ids"] and not plan["hit"]:
+        return None, 0
+    before = _qscrub_dump(body)
+    after = _qscrub_dump(_qscrub_apply(body, plan))
+    if after == before:
+        return None, 0
+    return after, len(plan["hit"])
+
+
+def _qscrub_view(payload_text, gone, every: bool = False):
+    """The body as an admin-facing output shows it: as _qscrub_rewrite
+    would leave it (the stored text when the rewrite changes nothing)."""
+    if payload_text is None:
+        return None
+    out, _n = _qscrub_rewrite(payload_text, gone, every)
+    return payload_text if out is None else out
+
+
+def _qscrub_note(note, payload_text, gone, every: bool = False):
+    """A review note as an admin-facing output shows it: the ids and the
+    carried names of the body's rewritten entries replaced as in the body."""
+    if not note or payload_text is None:
+        return note
+    body = _qscrub_load(payload_text)
+    if body is None:
+        return note if not every else _QSCRUB_ID_RE.sub("0" * 17, note)
+    return _qscrub_fix_text(note, _qscrub_plan(body, gone, every))
+
+
+_QSCRUB_STATE = {"next": 0.0}
+
+
+async def _quarantine_scrub_pass(session_factory) -> dict:
+    """One pass of the held-report rewrite (the block comment above
+    QSCRUB_DELETED_NAME). One transaction: read the ids the bodies hold (no
+    lock), ask the ledger which of them it records, lock the bodies that
+    hold one (SKIP LOCKED), rewrite each (_qscrub_rewrite) and commit. It
+    holds no lock but those rows' and takes none after them, and it never
+    waits for a row; a row another transaction holds is found again on a
+    later pass, by predicate. Called from queue_cleanup_loop every pass, so
+    its statements are in the boot-time EXPLAIN inventory."""
+    out = {"armed": bool(MATCH_HMAC_SECRET), "checked": 0, "deleted": 0, "rows": 0, "entries": 0}
+    if not MATCH_HMAC_SECRET:
+        return out
+    async with session_factory() as db:
+        found = [s for s in (await db.execute(text(_QSCRUB_SQL_IDS))).scalars().all()
+                 if s and not _qscrub_is_marker(s)]
+        out["checked"] = len(found)
+        gone = await _qscrub_ledger_ids(db, found)
+        out["deleted"] = len(gone)
+        if gone:
+            pattern = "(?<![0-9])(" + "|".join(sorted(gone)) + ")(?![0-9])"
+            for row in (await db.execute(text(_QSCRUB_SQL_ROWS), {"pattern": pattern})).mappings().all():
+                new, n = _qscrub_rewrite(row["payload"], gone)
+                if new is None:
+                    continue
+                await db.execute(text(_QSCRUB_SQL_WRITE), {"pl": new, "id": str(row["id"])})
+                out["rows"] += 1
+                out["entries"] += n
+        await db.commit()
+    return out
+
+
+def _quarantine_scrub_log(res: dict) -> None:
+    """The pass's line: printed when it rewrote a body, with the counts and
+    no id or name."""
+    if int(res.get("rows", 0)):
+        print(f"[QUARANTINE-SCRUB] rewrote {int(res.get('rows', 0))} held report(s), "
+              f"{int(res.get('entries', 0))} participant entr(ies) of a deleted account")
 
 
 # -- Verified reads: operator keys, the read-gate stage, census, probe ---------

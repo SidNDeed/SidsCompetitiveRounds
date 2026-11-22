@@ -74,6 +74,14 @@ reads 395 and 0: both lanes counted from the same 382 (QDIG-1), QAPPLY-1
 adds nine (382 -> 391) and the ban sweep four (382 -> 386), and no function
 is counted by both, so 382 + 9 + 4 = 395, as main._janitor_sql_from_sources
 measures the merged tree.
+
+With item 43 (the held reports of a deleted account) the tree reads 399 and
+0: the janitor's new pass adds three statements (_quarantine_scrub_pass:
+the ids of the bodies, the rows that hold a ledger id, the rewrite) and one
+ledger read is reached through three callers (_qscrub_ledger_ids, from the
+pass, from _qdig_load and from the report body's replay through
+_qscrub_gone_ids), every one a module constant, and no other function's
+count moves, as main._janitor_sql_inventory measures this tree and main's.
 """
 import asyncio
 import os
@@ -89,7 +97,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
 import main  # noqa: E402
 import models  # noqa: E402
 
-STATEMENTS, DYNAMIC = 395, 0   # 391 QAPPLY-1 alone, 386 the ban sweep alone, 382 before both, 371 before QDIG-1 (see the module docstring)
+STATEMENTS, DYNAMIC = 399, 0   # 395 before item 43, 391 QAPPLY-1 alone, 386 the ban sweep alone, 382 before both, 371 before QDIG-1 (see the module docstring)
 ROOT = (("main", "root"),)
 DEF = re.compile(r"\((\w+)\.unbanned_at IS NULL AND \(\1\.expires_at IS NULL OR \1\.expires_at > NOW\(\)\)\)")
 # the sites that were dynamic on 88a0a2bf, and the alias each one's definition call names
