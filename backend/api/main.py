@@ -87197,6 +87197,10 @@ async def read_gate_probe(request: Request):
 #     builder, filter and state words. A named viewer from any other caller
 #     gets no part here (the route has already refused that form, 403
 #     "broadcast_only", before any statement runs; this gate holds on its own).
+#   - RULING-16 F-E: a stored record that lacks a key the builder indexes
+#     costs only its player's part of that game: the part is left out of the
+#     list, every other part and the plain body stand, and one line marked
+#     [PSTATS-UNREAD] is printed.
 #   - Asking never costs a game: the envelope is fitted WITHOUT the part
 #     first, so the kept games are exactly those of the body without it; the
 #     parts are attached afterwards, newest game first, while the body stays
@@ -87250,7 +87254,8 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
     ranked = set(recorded)
     parts = {mid: _session_stats.pstats_game_parts(order=order, recorded_mode=mid in ranked,
                                             records=records.get(mid) or [], pid_of=pid_of,
-                                            seats=seats[mid], build=build)
+                                            seats=seats[mid], build=build,
+                                            unread=lambda why, mid=mid: print(f"[PSTATS-UNREAD] match {mid}: {why}"))
              for mid in kept}
     return _session_stats.attach_pstats(envelope, parts, max_bytes=_REPORT_MAX_BYTES,
                                  wire_bytes=_report_wire_bytes)

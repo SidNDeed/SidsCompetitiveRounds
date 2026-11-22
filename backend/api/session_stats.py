@@ -122,7 +122,7 @@ def pstats_live_id(body_id):
     return len(s) == 17 and all(c in "0123456789" for c in s)
 
 
-def pstats_game_parts(*, order, recorded_mode, records, pid_of, seats, build):
+def pstats_game_parts(*, order, recorded_mode, records, pid_of, seats, build, unread=None):
     """One game's `pstats` list: one part per id of `order` (the asker's
     body id first, then the other players' in the body's order), each
     `{"of": <body id>, ...}`. `pid_of` maps a body id to its players.id;
@@ -131,7 +131,10 @@ def pstats_game_parts(*, order, recorded_mode, records, pid_of, seats, build):
     builder bound to only_met=True, source="self"), and it is left out (a
     state word and no number) when the game is of another mode, when the
     body shows the player as a deleted account, when the player has no row
-    in the game, or when the record is absent or past retention."""
+    in the game, or when the record is absent or past retention. A player
+    whose stored record lacks a key the builder indexes gets no part at all
+    (no state word), and `unread` is called once with the error's class
+    name; the game's other parts are built as before (RULING-16 F-E)."""
     out = []
     for body_id in order:
         head = {"of": str(body_id)}
@@ -145,7 +148,12 @@ def pstats_game_parts(*, order, recorded_mode, records, pid_of, seats, build):
         if pid is None or str(pid) not in seats:
             out.append(dict(head, state="none"))
             continue
-        part = pstats_game_part(recorded_mode=True, records=records, subject=str(pid), build=build)
+        try:
+            part = pstats_game_part(recorded_mode=True, records=records, subject=str(pid), build=build)
+        except (LookupError, TypeError, ValueError) as ex:
+            if unread is not None:
+                unread(type(ex).__name__)
+            continue
         out.append(dict(head, **part))
     return out
 

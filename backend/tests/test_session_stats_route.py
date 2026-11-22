@@ -1375,3 +1375,58 @@ def test_ff_a_deleted_account_costs_no_statement_more(ok_sessions):
     gone, body = _statements(_loader_world_b_deleted, sr.CALLER, series=sr.SERIES, stats="1")
     assert all(g["pstats"][1] == {"of": _DELETED_ID, "state": "gone"} for g in body["games"])
     assert gone == live, "F-F: a statement more for a deleted account"
+
+
+# -- RULING-16 F-E: an older stored record never costs the answer -----------------------
+
+# The keys whose absence makes the one reader raise for the players' page (only_met=True,
+# source="self"), found by planting a record without each key, one at a time.
+_INDEXED = ("a1s", "a1sum", "b5_c", "b5_tot", "caps", "omit", "rx_s", "sh_s",
+            "omit.b5_c", "omit.b5_s", "omit.rx_s")
+_UNREAD_MARK = "[PSTATS-UNREAD]"
+
+
+def _without(rec, key):
+    import copy
+    out = copy.deepcopy(rec)
+    top, _, sub = key.partition(".")
+    del (out[top] if sub else out)[sub or top]
+    return out
+
+
+def _reader_with_old_record(match, key):
+    """The real builder over both seats' records; in `match` A's record lacks `key`."""
+    async def load(db, match_ids):
+        return {mid: [{"seat": sr.PID_B, "other": sr.PID_A, "rec": _REC_B, "purged": False},
+                      {"seat": sr.PID_A, "other": sr.PID_B,
+                       "rec": _without(_REC_A, key) if mid == match else _REC_A, "purged": False}]
+                for mid in match_ids}
+    return lambda: (load, main._cpe.player_block_aim)
+
+
+def _check_old_record(body, whole, plain, lines):
+    by = {g["match_id"]: g["pstats"] for g in body["games"]}
+    was = {g["match_id"]: g["pstats"] for g in whole["games"]}
+    assert sr.CALLER not in [p["of"] for p in by[sr.M2]], "F-E: the unread record's player still has a part in its game"
+    assert by[sr.M2] == [was[sr.M2][1]], "F-E: the other player's part of that game is not as it was"
+    assert {m: v for m, v in by.items() if m != sr.M2} == {m: v for m, v in was.items() if m != sr.M2}, \
+        "F-E: another game's parts moved"
+    assert _strip(body) == _strip(plain), "F-E: the plain body moved"
+    assert len(lines) == 1 and sr.M2 in lines[0], "F-E: not one marked log line for the unread record"
+
+
+@pytest.mark.parametrize("key", _INDEXED)
+def test_fe_a_record_lacking_a_key_the_reader_indexes_costs_only_its_players_part(ok_sessions, monkeypatch,
+                                                                                  capsys, key):
+    """C2/C7: A's stored record of M2 lacks one key the reader indexes. The
+    route answers; A has no part in M2 (the client's words for a missing
+    part); B's part of M2, every other game's parts and the plain body are
+    as with whole records; one log line carries the marker."""
+    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(main._cpe.player_block_aim))
+    whole = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    plain = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES)
+    capsys.readouterr()
+    monkeypatch.setattr(main, "_pstats_reader", _reader_with_old_record(sr.M2, key))
+    body = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith(_UNREAD_MARK)]
+    _check_old_record(body, whole, plain, lines)
