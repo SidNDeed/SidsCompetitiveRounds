@@ -2393,7 +2393,7 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
     assert [w for w in _writes_to(upd) if w is not None] == ["admin_discard_quarantine"]
     consts = _module_writer_constants(upd)
     assert sorted(consts) == ["_QAPPLY_SQL_ACCEPTED", "_QAPPLY_SQL_CREDITED", "_QDIG_SQL_JANITOR_FILE",
-                              "_QDIG_SQL_POSTED_NEW", "_QDIG_SQL_POSTED_REMINDER"]
+                              "_QDIG_SQL_POSTED_NEW", "_QDIG_SQL_POSTED_REMINDER", "_QSCRUB_SQL_WRITE"]
     assert _writes_to(upd).count(None) == len(consts)
     sets = {k: " ".join(v.split()).split(" SET ", 1)[1].rsplit(" WHERE ", 1)[0] for k, v in consts.items()}
     review = ("reviewed_at = NOW(), review_note = CAST(:note AS text), reviewed_by = (SELECT id FROM players "
@@ -2404,7 +2404,12 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
         "_QDIG_SQL_JANITOR_FILE": "status = 'filed', reviewed_at = NOW(), reviewed_by = NULL, "
                                   "review_note = CAST(:note AS text)",
         "_QDIG_SQL_POSTED_NEW": "digest_posted_at = NOW()",
-        "_QDIG_SQL_POSTED_REMINDER": "digest_reminded_at = NOW()"}
+        "_QDIG_SQL_POSTED_REMINDER": "digest_reminded_at = NOW()",
+        # Item 43: the walk's rewrite of a deleted participant's text, never a status or a review column.
+        "_QSCRUB_SQL_WRITE": "payload = CAST(:pl AS jsonb), review_note = CAST(:note AS text), "
+                             "scrub_record = CAST(:rec AS jsonb)"}
+    assert " ".join(consts["_QSCRUB_SQL_WRITE"].split()).rsplit(" WHERE ", 1)[1] == "id = CAST(:id AS uuid)"
+    assert _users_of("_QSCRUB_SQL_WRITE") == ["_qscrub_rewrite_row"]
     assert all("status = 'pending'" in " ".join(v.split()) for k, v in consts.items() if k.startswith("_QDIG_"))
     assert all(" ".join(v.split()).rsplit(" WHERE ", 1)[1] == "id = CAST(:qid AS uuid) RETURNING id"
                for k, v in consts.items() if k.startswith("_QAPPLY_"))
