@@ -332,6 +332,70 @@ def test_t12_the_stream_shows_the_set_page_alone_for_twice_the_page_time():
             "_srMinePages, PageSecondsConfigured());") in tick
 
 
+def _view_float(name):
+    m = re.search(r"\b" + name + r" = ([0-9.]+)f", strip_comments_only(VIEW.read_text(encoding="utf-8")))
+    assert m, name
+    return float(m.group(1))
+
+
+def _stream_scale():
+    m = re.search(r"internal const float STREAM_MINE_SCALE = ([0-9.]+)f;",
+                  strip_comments_only(RULES_CORE.read_text(encoding="utf-8")))
+    assert m
+    return float(m.group(1))
+
+
+def _page_inside_the_stream_frame(scale, page_h, screen_w=1920.0, screen_h=1080.0):
+    """The set page as DrawStreamMine draws it at the broadcast's resolution:
+    the body of ContentRect/BodyRect, the page laid in body / scale and drawn
+    through a scale matrix. Its screen rect, and whether that stays inside the
+    frame and inside the body (above the footer)."""
+    side = min(40.0, screen_w * 0.03)
+    cx, cy, cw, ch = side, 22.0, screen_w - 2 * side, screen_h - 44.0
+    bx, by, bw, bh = cx, cy + 90.0, cw, ch - 90.0 - 50.0
+    x0, y0 = (bx / scale) * scale, (by / scale) * scale
+    x1, y1 = x0 + (bw / scale) * scale, y0 + page_h * scale
+    inside = x0 >= 0 and y0 >= 0 and x1 <= screen_w and y1 <= screen_h and y1 <= by + bh
+    return (x0, y0, x1, y1), inside
+
+
+def test_t12_the_stream_draws_its_page_under_a_scale_of_its_own():
+    """QUESTION-8 (B) (RULING-14): the stream draws the "Your play" set page
+    under ONE constant scale so it reads as the taken mock-up does; F5 keeps
+    the view's sizes. The page drawn under the scale stays inside the stream's
+    frame at the broadcast's 1920x1080 (nothing cut at an edge, nothing over
+    the footer). MUTANTS, each red here: a scale of 2 (the page runs past the
+    body's foot), and the game rows drawn on the stream's page too. The
+    runtime guard (StreamPageScale: 1 where the page would not fit) is
+    executed by the harness ("stream scale" cases)."""
+    scale = _stream_scale()
+    assert scale == 1.6
+    core = strip_comments_only(RULES_CORE.read_text(encoding="utf-8"))
+    assert core.count("STREAM_MINE_SCALE = ") == 1
+    assert "StreamPageFits(bx, by, bw, bh, pageH, STREAM_MINE_SCALE, sw, sh) ? STREAM_MINE_SCALE : 1f" in core
+    view = strip_comments_only(VIEW.read_text(encoding="utf-8"))
+    assert "float W = Screen.width, H = Screen.height, side = Mathf.Min(40f, W * 0.03f);" in view
+    assert "return new Rect(side, 22f, W - 2f * side, H - 44f);" in view
+    assert "=> new Rect(content.x, content.y + 90f, content.width, content.height - 90f - 50f);" in view
+    page_h = _view_float("MINE_SET_H") + _view_float("MINE_GAP") + _view_float("MINE_TILES_H")
+    rect, inside = _page_inside_the_stream_frame(scale, page_h)
+    assert inside, rect
+    assert not _page_inside_the_stream_frame(2.0, page_h)[1], "mutant: a scale of 2"
+    rows_too = page_h + _view_float("MINE_ROWS_HEAD") + _view_float("MINE_ROW_H")
+    assert not _page_inside_the_stream_frame(scale, rows_too)[1], "mutant: the game rows on the stream's page"
+    s = _cs_body(VIEW, "private static void DrawStreamMine(Rect body, SessionReportModel.Model m)")
+    assert "float pageH = MINE_SET_H + MINE_GAP + MINE_TILES_H;" in s
+    assert ("SessionReportRules.StreamPageScale(body.x, body.y, body.width, body.height, pageH, "
+            "Screen.width, Screen.height)") in s
+    assert "GUI.matrix = saved * Matrix4x4.Scale(new Vector3(k, k, 1f));" in s
+    assert "DrawMine(new Rect(body.x / k, body.y / k, body.width / k, body.height / k), m, 0, false);" in s
+    assert s.index("finally") < s.index("GUI.matrix = saved;", s.index("finally"))
+    b = _cs_body(VIEW, "internal static int DrawBroadcast(SessionReportModel.Model m, int pg)")
+    assert "if (mine > 0 && pg == SessionReportModel.FIXED_PAGES) DrawStreamMine(body, m);" in b
+    assert view.count("DrawStreamMine(") == 2   # its declaration and DrawBroadcast: F5 never scales
+    assert "DrawStreamMine" not in _cs_body(VIEW, "public static void Draw()")
+
+
 def test_t12_question_6_the_two_lines_are_neutral_and_the_title_stays():
     """QUESTION-6 = (B) (RULING-10C): the two lines speak to no reader; the
     page's title "Your play" stays."""

@@ -390,11 +390,34 @@ namespace CompetitiveRounds
             int mine = SessionReportRules.BroadcastMinePages(m.Env);
             int pages = SessionReportModel.FIXED_PAGES + mine + Mathf.Max(1, buildPages);
             pg = Mathf.Clamp(pg, 0, pages - 1);
-            DrawPage(body, m, pg, mine, false);
+            if (mine > 0 && pg == SessionReportModel.FIXED_PAGES) DrawStreamMine(body, m);
+            else DrawPage(body, m, pg, mine, false);
             var foot = new Rect(content.x, content.yMax - 42f, content.width, 42f);
             Fill(foot, PANEL);
             GUI.Label(new Rect(foot.x + 16f, foot.y + 6f, foot.width - 32f, 30f), PageLine(m, pg, pages, mine), stBody);
             return pages;
+        }
+
+        /// <summary>QUESTION-8 (B) (RULING-14): the stream's "Your play" set page,
+        /// drawn alone under a scale of its own (SessionReportRules.STREAM_MINE_SCALE,
+        /// 1 where the scaled page would not fit). The page is laid in the body
+        /// divided by the scale and drawn through a scale matrix, so it covers
+        /// the body's own width and is never cut at an edge; the header and the
+        /// footer keep their sizes. F5 never calls this.</summary>
+        private static void DrawStreamMine(Rect body, SessionReportModel.Model m)
+        {
+            float pageH = MINE_SET_H + MINE_GAP + MINE_TILES_H;
+            float k = SessionReportRules.StreamPageScale(body.x, body.y, body.width, body.height, pageH, Screen.width, Screen.height);
+            Matrix4x4 saved = GUI.matrix;
+            try
+            {
+                GUI.matrix = saved * Matrix4x4.Scale(new Vector3(k, k, 1f));
+                DrawMine(new Rect(body.x / k, body.y / k, body.width / k, body.height / k), m, 0, false);
+            }
+            finally
+            {
+                GUI.matrix = saved;
+            }
         }
 
         /// <summary>Page `pg`: the six fixed pages, then `mine` "Your play" pages,

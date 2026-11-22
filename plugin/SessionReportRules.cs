@@ -1024,6 +1024,24 @@ namespace CompetitiveRounds
         /// its time matters more than its place). One number changes it.</summary>
         internal const float BROADCAST_MINE_PAGE_TIMES = 2f;
 
+        /// <summary>SESSION-STATS-1, QUESTION-8 (B) (RULING-14): the stream draws
+        /// the "Your play" set page under this scale of its own, so it reads from
+        /// a video as the taken mock-up does; F5 keeps the view's sizes. One
+        /// number changes it.</summary>
+        internal const float STREAM_MINE_SCALE = 1.6f;
+
+        /// <summary>Whether the set page, `pageH` high at scale 1 and laid across
+        /// the body's width, drawn under scale `k` stays inside the body
+        /// (bx, by, bw, bh) and inside the frame (sw x sh): nothing cut at an
+        /// edge and nothing over the footer.</summary>
+        internal static bool StreamPageFits(float bx, float by, float bw, float bh, float pageH, float k, float sw, float sh)
+            => k > 0f && bx >= 0f && by >= 0f && bx + bw <= sw && pageH * k <= bh && by + pageH * k <= sh;
+
+        /// <summary>The scale the stream draws the set page under: STREAM_MINE_SCALE
+        /// where it fits (StreamPageFits), else 1, so a smaller window never cuts it.</summary>
+        internal static float StreamPageScale(float bx, float by, float bw, float bh, float pageH, float sw, float sh)
+            => StreamPageFits(bx, by, bw, bh, pageH, STREAM_MINE_SCALE, sw, sh) ? STREAM_MINE_SCALE : 1f;
+
         /// <summary>The dwell of page `page` of the broadcaster's walk: the
         /// standard dwell (BroadcastPageDwell of the configured seconds), times
         /// BROADCAST_MINE_PAGE_TIMES on the "Your play" pages, which stand from

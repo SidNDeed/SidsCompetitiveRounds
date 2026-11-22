@@ -1707,6 +1707,9 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     "head (iii) (control): a short head is one row, unchanged",
     "stream: the set page is one page when the body carries the part, none without it",
     "stream: the set page stays twice the standard page time, every other page once",
+    # QUESTION-8 (B), RULING-14
+    "stream scale: at the broadcast's 1920x1080 the set page draws under its own scale, inside the body and the frame",
+    "stream scale mutants: a scale the body cannot hold, or the game rows drawn too, is refused; a small window draws at 1",
 ])
 def test_the_your_play_page_rules_each_have_a_case(harness_run, name):
     """SESSION-STATS-1: the part's parse, the timing bar's places and counts,

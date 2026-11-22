@@ -67,12 +67,19 @@ def _view_geometry():
     view = strip_comments_only(VIEW.read_text(encoding="utf-8"))
     size = int(re.search(r"stSmall = Mk\((\d+), TextAnchor\.MiddleLeft, FontStyle\.Bold\);", view).group(1))
     gap = float(re.search(r"MINE_GAP = (\d+)f", view).group(1))
-    side = min(40.0, NARROWEST_SCREEN_W * 0.03)
     assert "float W = Screen.width, H = Screen.height, side = Mathf.Min(40f, W * 0.03f);" in view
-    content_w = NARROWEST_SCREEN_W - 2.0 * side
-    tile_w = (content_w - gap * (TILES - 1)) / TILES
     tiles = _cs_body(VIEW, "private static void DrawMineTiles(Rect r, SessionReportModel.Mine y)")
     assert "TileHeadRows(y.Sides[0].Tiles[i].Label, t.width - 20f)" in tiles
+
+    def tile_width(screen_w, scale):
+        content_w = (screen_w - 2.0 * min(40.0, screen_w * 0.03)) / scale
+        return (content_w - gap * (TILES - 1)) / TILES
+
+    # F5 at the narrowest screen, and the stream's page, laid at 1920 divided by
+    # its own scale (QUESTION-8 (B)): the narrower of the two is the one judged.
+    core = strip_comments_only((PLUGIN / "SessionReportRules.cs").read_text(encoding="utf-8"))
+    scale = float(re.search(r"STREAM_MINE_SCALE = ([0-9.]+)f;", core).group(1))
+    tile_w = min(tile_width(NARROWEST_SCREEN_W, 1.0), tile_width(1920.0, scale))
     return size, tile_w, tile_w - 20.0
 
 

@@ -213,6 +213,19 @@ namespace CompetitiveRounds
                   BROADCAST_MINE_PAGE_TIMES == 2f && dMine == 24f && dBefore == 12f && dAfter == 12f && dNone == 12f
                   && dDefault == 2f * BROADCAST_PAGE_SECONDS,
                   dMine + "/" + dBefore + "/" + dAfter + "/" + dNone + "/" + dDefault);
+
+            // QUESTION-8 (B), RULING-14: the stream's scale. The body at 1920x1080 is the view's
+            // (40, 112, 1840, 896); the set page is 300 + 10 + 230 high at scale 1.
+            float kHd = StreamPageScale(40f, 112f, 1840f, 896f, 540f, 1920f, 1080f);
+            Check(r, "stream scale: at the broadcast's 1920x1080 the set page draws under its own scale, inside the body and the frame",
+                  STREAM_MINE_SCALE == 1.6f && kHd == STREAM_MINE_SCALE && StreamPageFits(40f, 112f, 1840f, 896f, 540f, kHd, 1920f, 1080f),
+                  "k=" + kHd.ToString(CultureInfo.InvariantCulture) + " page=" + (540f * kHd).ToString(CultureInfo.InvariantCulture) + " of 896");
+            bool cutAt2 = StreamPageFits(40f, 112f, 1840f, 896f, 540f, 2f, 1920f, 1080f);
+            bool rowsToo = StreamPageFits(40f, 112f, 1840f, 896f, 540f + 30f + 120f, STREAM_MINE_SCALE, 1920f, 1080f);
+            float kSmall = StreamPageScale(24f, 112f, 1232f, 536f, 540f, 1280f, 720f);
+            Check(r, "stream scale mutants: a scale the body cannot hold, or the game rows drawn too, is refused; a small window draws at 1",
+                  !cutAt2 && !rowsToo && kSmall == 1f,
+                  "x2 " + (cutAt2 ? "FITS" : "refused") + " rows " + (rowsToo ? "FIT" : "refused") + " 1280x720 k=" + kSmall.ToString(CultureInfo.InvariantCulture));
         }
 
         private static bool Near(float a, float b) => Math.Abs(a - b) < 1e-4f;
