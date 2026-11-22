@@ -1256,3 +1256,122 @@ def test_t12_the_fit_holds_the_broadcast_body(ok_sessions, monkeypatch):
     assert _strip(tight) == json.loads(json.dumps(plain, default=str)), "T10: asking changed a game object"
     assert sr._wire_bytes(tight) <= main._REPORT_MAX_BYTES
     assert [p["state"] for g in tight["games"] for p in g["pstats"]] == ["omit", "omit"]
+
+
+# -- RULING-16 F-D: the route asks the reader for presses that met a shot only -----------
+
+def _spying_builder(real, asks):
+    def build(records, subject, **kw):
+        asks.append(kw.get("only_met"))
+        return real(records, subject, **kw)
+    return build
+
+
+def _check_asks_met_presses_only(asks):
+    """C10: every builder call the route made asked for presses that met a shot only."""
+    assert asks, "F-D: the route asked the reader nothing"
+    assert all(a is True for a in asks), "F-D: the route asked the reader for presses that met no shot"
+
+
+def _route_asks(monkeypatch, fit):
+    asks = []
+    monkeypatch.setattr(main, "_pstats_reader", _real_builder_reader(_spying_builder(main._cpe.player_block_aim, asks)))
+    monkeypatch.setattr(main, "_report_pstats_fit", fit)
+    sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    return asks
+
+
+def _fit_asking_no_shot_presses():
+    """DESIGN's mutant 1: the route's tail with only_met=False, built from main's own source."""
+    import inspect
+    src = inspect.getsource(main._report_pstats_fit)
+    assert src.count("only_met=True") == 1
+    ns = {}
+    exec(compile(src.replace("only_met=True", "only_met=False"), "report_pstats_fit_mutant1", "exec"),
+         main.__dict__, ns)
+    return ns["_report_pstats_fit"]
+
+
+def test_fd_the_route_asks_the_reader_for_presses_that_met_a_shot_only(ok_sessions, monkeypatch):
+    """C10 (DESIGN's mutant 1 named): through the route with the real builder,
+    every call asks only_met=True."""
+    _check_asks_met_presses_only(_route_asks(monkeypatch, main._report_pstats_fit))
+
+
+def test_fd_mutant_the_route_asking_for_presses_that_met_no_shot_reds(ok_sessions, monkeypatch):
+    """A7: the route's tail with only_met=False reds the check for that
+    reason. Control: the real tail, green."""
+    _check_asks_met_presses_only(_route_asks(monkeypatch, main._report_pstats_fit))
+    asks = _route_asks(monkeypatch, _fit_asking_no_shot_presses())
+    with pytest.raises(AssertionError, match="F-D: the route asked the reader for presses that met no shot"):
+        _check_asks_met_presses_only(asks)
+
+
+# -- RULING-16 F-F: the cost is counted -------------------------------------------------
+
+def _norm(sql):
+    return " ".join(str(sql).split())
+
+
+class _LoaderDb(sr.FakeDb):
+    """The scripted session, answering the one reader's statement as well, so
+    the real loader runs: both seats' records of every match it asks for."""
+
+    async def execute(self, stmt, params=None):
+        if _norm(stmt) == _norm(main._REPORT_COMBAT_RECORDS_SQL):
+            self.statements.append((_norm(stmt), params))
+            return sr._Res([{"match_id": mid, "seat_player_id": seat, "other_player_id": other, "payload": rec,
+                             "lists_purged_at": None}
+                            for mid in params["ids"]
+                            for seat, other, rec in ((sr.PID_A, sr.PID_B, _REC_A), (sr.PID_B, sr.PID_A, _REC_B))])
+        return await super().execute(stmt, params)
+
+
+def _statements(db_factory, who, **sel):
+    db = db_factory()
+    body = sr._call(db, who, **sel)
+    return [s for s, _ in db.statements], body
+
+
+def test_ff_with_the_word_a_kept_ranked_1v1_set_costs_exactly_two_statements(ok_sessions):
+    """C6: with stats=1 and kept ranked 1v1 games the route issues the plain
+    report's statements, in order, then exactly two: the roster's and the
+    one loader's. The real loader and builder run."""
+    plain, _ = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES)
+    asked, body = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES, stats="1")
+    assert [p["state"] for g in body["games"] for p in g["pstats"]] == ["ok", "ok"] * 3
+    assert asked[:len(plain)] == plain, "F-F: the plain report's statements moved with the word"
+    assert asked[len(plain):] == [_norm(main._REPORT_ROSTER_SQL), _norm(main._REPORT_COMBAT_RECORDS_SQL)], \
+        "F-F: the word did not cost exactly the roster and the loader"
+
+
+def test_ff_without_the_word_or_for_another_mode_no_statement_more(ok_sessions, monkeypatch):
+    """C6: without the word the route issues the statements of its own plain
+    fit (the tail swapped for _report_fit alone); for games of another mode
+    the word adds none."""
+    for sel in ({"series": sr.SERIES}, {"session": sr.SESSION}, {"match": sr.TM1}, {"sitting": sr.FFA1}):
+        without, _ = _statements(_LoaderDb, sr.CALLER, **sel)
+        with monkeypatch.context() as m:
+            m.setattr(main, "_report_pstats_fit",
+                      lambda db, stats, viewer, reader_, cpid, mode, games, bc, env: _aw(main._report_fit(env)))
+            fit_only, _ = _statements(_LoaderDb, sr.CALLER, **sel)
+        assert without == fit_only, ("F-F: a statement more without the word", sel)
+    for sel in ({"session": sr.SESSION}, {"match": sr.TM1}, {"sitting": sr.FFA1}):
+        without, _ = _statements(_LoaderDb, sr.CALLER, **sel)
+        asked, _ = _statements(_LoaderDb, sr.CALLER, stats="1", **sel)
+        assert asked == without, ("F-F: a statement more for a game of another mode", sel)
+
+
+def _loader_world_b_deleted():
+    players = [dict(p, steam_id=_DELETED_ID, display_name="[Deleted User]")
+               if str(p["id"]) == sr.PID_B else p for p in sr.PLAYERS]
+    return _LoaderDb(players=players)
+
+
+def test_ff_a_deleted_account_costs_no_statement_more(ok_sessions):
+    """C6: with the other player shown as a deleted account the word costs the
+    same two statements as with a live one, none more for the deleted account."""
+    live, _ = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES, stats="1")
+    gone, body = _statements(_loader_world_b_deleted, sr.CALLER, series=sr.SERIES, stats="1")
+    assert all(g["pstats"][1] == {"of": _DELETED_ID, "state": "gone"} for g in body["games"])
+    assert gone == live, "F-F: a statement more for a deleted account"
