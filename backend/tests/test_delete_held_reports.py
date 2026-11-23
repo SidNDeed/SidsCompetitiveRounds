@@ -9,19 +9,26 @@ made of letters no player chose. The live checks are in
 test_delete_held_reports_pg.py. Each check's mutant and its red line are in
 the lane's MUTANTS.md.
 """
+import ast
 import asyncio
+import collections
 import datetime
+import functools
+import inspect
 import io
 import itertools
 import json
 import os
+import re
 import sys
+import textwrap
 import time
 import types
 import typing
 
+import annotated_types
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
@@ -80,6 +87,11 @@ def census_paths(mode):
         for p in itertools.product(*segs):
             out[tuple(p)] = cls
     return out
+
+
+KIND_FIELDS = frozenset({"lobby_id", "series_id", "hmac_signature", "game_id_sig", "end_stats", "region", "card_rarity"})   # the seven fields of RULING-43-Q3 2.2
+KIND_SAMPLES = {"uuid": "0e430000-0000-4000-8000-000000000043", "sig": "0123456789abcdef" * 4, "end_stats": "1" + "|-" * 21, "region": "qzxvheld", "rarity": "QzxvHeld"}   # one value inside each grammar, used as a deleted name
+OUT_NAME = "wy"   # a deleted name in no other planted text; the out plant is OUT_NAME + " 1", outside every grammar
 
 
 def _concrete(path):
@@ -812,3 +824,814 @@ def test_the_readers_parse_a_shown_body_through_its_deleted_set_and_refuse_a_mar
     bare = dict(view, _qscrub_gone=frozenset())
     assert main._qdig_read_body(bare)["why"] == "account_id"
     assert main._triage_report(view["payload"]) is None
+
+
+# -- item 43, rule C: the kinds, the date and number leaves, the id rule, the stored markers -----------------
+# (TEXTS-R2-FIX-B.md G1-G21; each row's mutant and its red line are in the lane's records)
+
+GONE_AT = 1       # the deleted participant, unless a row names another
+OTHER_AT = 2      # the participant who stays, in a row that plants in another participant's entry
+
+
+def _get(node, path):
+    for s in path:
+        node = node[s]
+    return node
+
+
+def _put(node, path, v):
+    for s in path[:-1]:
+        node = node[s]
+    node[path[-1]] = v
+
+
+def _label(path):
+    return ".".join(map(str, path))
+
+
+def green(mode, names=None):
+    """A body of `mode` built from its model that the models and the readers take (the green control):
+    participant k carries IDS[k] and names[k] (TOKENS by default), FFA slot k; the reference fields name
+    participant 0; every other string is "x", every whole number 1, every fraction 1.5, the time one ISO text."""
+    names = list(TOKENS if names is None else names)
+
+    def build(model, prefix):
+        return {n: value(f.annotation, prefix + (n,)) for n, f in model.model_fields.items()}
+
+    def value(ann, path):
+        if mode == "ffa" and path == ("players",):
+            return [dict(build(schemas.FfaPlayerEntry, ("players", k)), steam_id=IDS[k], display_name=names[k],
+                         slot=k) for k in range(4)]
+        ann = _unwrap(ann)
+        if typing.get_origin(ann) is typing.Literal:
+            return typing.get_args(ann)[0]
+        if typing.get_origin(ann) is list:
+            return [value(typing.get_args(ann)[0], path + ("*",))]
+        if isinstance(ann, type) and issubclass(ann, BaseModel):
+            return build(ann, path)
+        if ann is bool:
+            return False
+        if ann is int:
+            return 1
+        if ann is float:
+            return 1.5
+        if ann is datetime.datetime:
+            return "2026-11-22T00:00:00+00:00"
+        return "x"
+
+    body = build(MODELS[mode], ())
+    if mode == "team":
+        for k, s in enumerate(SEATS):
+            body[s]["steam_id"], body[s]["display_name"] = IDS[k], names[k]
+    for f in main._QSCRUB_REF_FIELDS[mode]:
+        body[f] = IDS[0]
+    body["photon_room_id"] = ROOM
+    return body
+
+
+def _row(mode, body_text, note=None, record=None, room=None):
+    return {"id": "r1", "mode": mode, "reason": "lobby_completed", "group_id": None, "photon_room_id": room,
+            "payload": body_text, "review_note": note, "scrub_record": record}
+
+
+def reads(mode, f, hits):
+    """The rewritten row (f's body and note, stored with f's record) as the readers parse it: _qdig_read_rows
+    over _qscrub_view_row of the row."""
+    view = main._qscrub_view_row(_row(mode, f["body"], f["note"], main._qscrub_record_text(f)), hits)
+    return main._qdig_read_rows([view])[0][1]
+
+
+def _entry_path(mode, k):
+    return ("players", k) if mode == "ffa" else (SEATS[k],)
+
+
+def _seat_of(mode, pat):
+    """The participant whose seat holds a team leaf pattern, else None."""
+    if mode == "team" and pat[0] in SEATS:
+        return SEATS.index(pat[0])
+    return None
+
+
+def _place(mode, pat, k):
+    """The concrete path of a leaf pattern: a list index 0, an FFA participant's entry at index k."""
+    out = [0 if s == "*" else s for s in pat]
+    if mode == "ffa" and tuple(pat[:2]) == ("players", "*"):
+        out[1] = k
+    return tuple(out)
+
+
+def _in_entry(mode, pat):
+    return (mode == "ffa" and tuple(pat[:2]) == ("players", "*")) or _seat_of(mode, pat) is not None
+
+
+def _marker_of(kind):
+    return main.QSCRUB_TEXT_SHORT if kind in main._QSCRUB_SHORT_KINDS else main.QSCRUB_TEXT_GONE
+
+
+def kind_leaves(mode):
+    """[(path pattern, kind, bound)]: the string leaves of the model whose field is one of KIND_FIELDS."""
+    return [(p, main._qscrub_path_class(mode, _concrete(p)), mx) for p, t, mx in model_leaves(MODELS[mode])
+            if t is str and p[-1] in KIND_FIELDS]
+
+
+def _owners(mode, pat):
+    """[(owner, the deleted participant, the concrete path)]: a participant's leaf once in the deleted
+    participant's entry and once in another participant's; a top-level leaf once."""
+    seat = _seat_of(mode, pat)
+    if seat is not None:
+        return [("gone", seat, _place(mode, pat, seat)), ("other", (seat + 1) % 4, _place(mode, pat, seat))]
+    if _in_entry(mode, pat):
+        return [("gone", GONE_AT, _place(mode, pat, GONE_AT)), ("other", GONE_AT, _place(mode, pat, OTHER_AT))]
+    return [("top", GONE_AT, _place(mode, pat, GONE_AT))]
+
+
+def _id_plant(kind, gone):
+    """The deleted id inside a value: inside the grammar where it admits the digits (a signature), else after
+    a letter, outside it."""
+    sid = IDS[gone]
+    return sid + "0" * (64 - len(sid)) if kind == "sig" else "x" + sid
+
+
+def _kind_rows():
+    rows = []
+    for mode in ("ffa", "team"):
+        for pat, kind, mx in kind_leaves(mode):
+            for owner, gone, place in _owners(mode, pat):
+                last = "refused" if mx is not None and mx < len(IDS[gone]) else "id"
+                for plant in ("in", "out", last):
+                    rows.append((mode, pat, kind, mx, owner, gone, place, plant))
+    return rows
+
+
+def number_leaves(mode):
+    return [p for p, t, _m in model_leaves(MODELS[mode]) if t in (int, float)]
+
+
+def number_takes(mode, pat):
+    """Whether the model takes the deleted id as the number at the leaf (in the green control body)."""
+    body = green(mode)
+    _put(body, _place(mode, pat, 0), int(IDS[GONE_AT]))
+    try:
+        MODELS[mode].model_validate(body)
+        return True
+    except ValidationError:
+        return False
+
+
+G2_ROWS = _kind_rows()
+NAME_ROWS = [(m, p) for m in MODELS for p, _t, _x in model_leaves(MODELS[m])
+             if main._qscrub_path_class(m, _concrete(p)) == "b"]
+DATE_ROWS = [(m, p, form) for m in MODELS for p, t, _x in model_leaves(MODELS[m]) if t is datetime.datetime
+             for form in ("iso", "float")]
+ID_ROWS = [(m, p, form) for m in MODELS for p, _t, _x in model_leaves(MODELS[m])
+           if main._qscrub_path_class(m, _concrete(p)) == "a" for form in ("whole", "longer")]
+NUMBER_ROWS = [(m, p, plant) for m in MODELS for p in number_leaves(m)
+               for plant in (("whole", "longer") if number_takes(m, p) else ("refused",))]
+
+
+def _kind_case(row):
+    """(body, planted value) of a G2 row; the deleted participant's carried name is the plant's own."""
+    mode, pat, kind, mx, owner, gone, place, plant = row
+    names = list(TOKENS)
+    names[gone] = {"in": KIND_SAMPLES[kind], "out": OUT_NAME}.get(plant, TOKENS[gone])
+    body = green(mode, names)
+    value = {"in": KIND_SAMPLES[kind], "out": OUT_NAME + " 1", "id": _id_plant(kind, gone), "refused": IDS[gone]}[plant]
+    _put(body, place, value)
+    return body, value, names
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_every_string_leaf_of_the_held_models_has_a_class_that_agrees_with_its_type(mode):
+    """Taken from the models' types (model_leaves), not from the table: every leaf has a row; a string leaf is a, b, c, room or a kind, and it is a kind exactly when its field is one of KIND_FIELDS; a leaf of any other type is d. Neither body holds a mapping with free keys: the walk rewrites values, never a key."""
+    kinds = set(main._QSCRUB_KIND_GRAMMAR)
+    leaves = model_leaves(MODELS[mode])
+    assert leaves
+    for p, t, _m in leaves:
+        cls = main._qscrub_path_class(mode, _concrete(p))
+        assert cls is not None, ("a model leaf without a row", p)
+        assert t is not dict and typing.get_origin(t) is not dict, ("a mapping with free keys", p, t)
+        if t is str:
+            assert cls in {"a", "b", "c", "room"} | kinds, ("a string leaf outside a, b, c, room and the kinds", p, cls)
+            assert (cls in kinds) == (p[-1] in KIND_FIELDS), ("a kind exactly when its field is a kind field", p, cls)
+        else:
+            assert cls == "d", ("a leaf whose type is not a string is d", p, t, cls)
+
+
+@pytest.mark.parametrize("row", G2_ROWS, ids=["%s-%s-%s-%s" % (r[0], _label(r[1]), r[4], r[7]) for r in G2_ROWS])
+def test_a_kinds_value_inside_its_grammar_stays_and_one_outside_it_or_holding_the_id_is_rewritten(row):
+    """One row per kind leaf of the two models, per owner and per plant. Owner: a leaf of a participant's entry is planted once in the deleted participant's entry and once in another participant's; a top-level leaf once. Plant: in, a value inside the grammar equal to the deleted participant's name, stays; out, the name inside a value outside the grammar, becomes the leaf's marker; id, the deleted id inside the value (inside the grammar where it admits the digits, as for a signature), becomes the leaf's marker; refused, where the leaf's model bound is under the id's length, the id planted in the leaf is refused by the model."""
+    mode, pat, kind, mx, owner, gone, place, plant = row
+    assert set(KIND_SAMPLES) == set(main._QSCRUB_KIND_GRAMMAR)
+    sample = KIND_SAMPLES[kind]
+    assert main._QSCRUB_KIND_GRAMMAR[kind].fullmatch(sample), ("the sample stands outside its grammar", kind)
+    for m in MODELS:
+        for _p, k, bound in kind_leaves(m):
+            assert k != kind or bound is None or len(sample) <= bound, ("the sample does not fit a leaf", kind, _p)
+    body, value, names = _kind_case(row)
+    if plant == "refused":
+        with pytest.raises(ValidationError) as e:
+            MODELS[mode].model_validate(body)
+        assert [tuple(x["loc"]) for x in e.value.errors()] == [place], e.value.errors()
+        _put(body, place, _get(green(mode, names), place))
+        MODELS[mode].model_validate(body)          # the green control: the same body without the plant
+        return
+    f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {IDS[gone]})
+    after = _get(json.loads(f["body"]), place)
+    assert after == (value if plant == "in" else _marker_of(kind)), (plant, after)
+    b = reads(mode, f, {IDS[gone]})
+    assert b["ok"], b.get("why")
+
+
+def test_the_kind_plant_set_is_every_kind_leaf_of_the_models_with_every_owner_and_plant():
+    """The source is model_leaves of FfaMatchReport and TeamMatchReport: the string leaves whose field is in KIND_FIELDS (5 FFA and 12 team, 17 in all: 7 top-level, 10 in a participant's entry, each of those planted under two owners: 27 placings), their display_name leaves (1 FFA, 4 team: G7), their datetime leaves (1 FFA, 1 team: G8) their 8 id paths (3 FFA, 5 team: G9) and their number leaves (19 FFA, 50 team: G10). Rows: 27 in, 27 out, 15 id, 12 refused, 5 another participant's name, 4 datetime (ISO and float form per leaf), 8 whole id, 8 longer id, 14 number whole, 14 number longer, 55 number refused: 189. A new string field without a row turns the census test red; a new kind, name, datetime, id or number leaf turns this count red until it is pinned again with that leaf named here."""
+    want, n = set(), collections.Counter()
+    for mode, model in MODELS.items():
+        for p, t, mx in model_leaves(model):
+            cls = main._qscrub_path_class(mode, _concrete(p))
+            if t is str and p[-1] in KIND_FIELDS:
+                n["kind " + mode] += 1
+                n["kind entry" if _in_entry(mode, p) else "kind top"] += 1
+                for o in (("gone", "other") if _in_entry(mode, p) else ("top",)):
+                    for plant in ("in", "out", "refused" if mx is not None and mx < len(IDS[0]) else "id"):
+                        want.add(("kind", mode, p, o, plant))
+                        n[plant] += 1
+            if t is str and cls == "b":
+                want.add(("name", mode, p))
+                n["name"] += 1
+            if t is datetime.datetime:
+                for form in ("iso", "float"):
+                    want.add(("date", mode, p, form))
+                    n["datetime"] += 1
+            if t is str and cls == "a":
+                for form in ("whole", "longer"):
+                    want.add(("id", mode, p, form))
+                    n["id " + form] += 1
+            if t in (int, float):
+                n["number " + mode] += 1
+                for plant in (("whole", "longer") if number_takes(mode, p) else ("refused",)):
+                    want.add(("number", mode, p, plant))
+                    n["number " + plant] += 1
+    got = ({("kind", r[0], r[1], r[4], r[7]) for r in G2_ROWS} | {("name", m, p) for m, p in NAME_ROWS}
+           | {("date", m, p, x) for m, p, x in DATE_ROWS} | {("id", m, p, x) for m, p, x in ID_ROWS}
+           | {("number", m, p, x) for m, p, x in NUMBER_ROWS})
+    assert got == want, (sorted(got - want, key=str)[:8], sorted(want - got, key=str)[:8])
+    rows = len(G2_ROWS) + len(NAME_ROWS) + len(DATE_ROWS) + len(ID_ROWS) + len(NUMBER_ROWS)
+    assert rows == len(got) == 189, (rows, len(got))
+    assert (n["kind ffa"], n["kind team"], n["kind top"], n["kind entry"]) == (5, 12, 7, 10), n
+    assert (n["in"], n["out"], n["id"], n["refused"]) == (27, 27, 15, 12), n
+    assert (n["name"], n["datetime"], n["id whole"], n["id longer"]) == (5, 4, 8, 8), n
+    assert (n["number ffa"], n["number team"]) == (19, 50), n
+    assert (n["number whole"], n["number longer"], n["number refused"]) == (14, 14, 55), n
+
+
+def test_the_short_marker_fits_the_smallest_bound_and_stands_outside_every_grammar():
+    """The kinds whose model bound is under len(QSCRUB_TEXT_GONE) are exactly _QSCRUB_SHORT_KINDS; QSCRUB_TEXT_SHORT fits the smallest of their bounds and QSCRUB_TEXT_GONE every other rewritable leaf's bound; neither marker stands inside any grammar."""
+    long_len = len(main.QSCRUB_TEXT_GONE)
+    bounds = collections.defaultdict(list)
+    for mode in MODELS:
+        for _p, kind, mx in kind_leaves(mode):
+            bounds[kind].append(mx)
+    short = {k for k, ms in bounds.items() if any(m is not None and m < long_len for m in ms)}
+    assert short == set(main._QSCRUB_SHORT_KINDS), short
+    assert len(main.QSCRUB_TEXT_SHORT) <= min(m for k in short for m in bounds[k] if m is not None)
+    for mode in MODELS:
+        for p, t, mx in model_leaves(MODELS[mode]):
+            cls = main._qscrub_path_class(mode, _concrete(p))
+            if t is str and mx is not None and (cls in ("b", "c") or (cls in main._QSCRUB_KIND_GRAMMAR
+                                                                    and cls not in short)):
+                assert long_len <= mx, ("QSCRUB_TEXT_GONE does not fit a rewritable leaf", mode, p, mx)
+    for kind, g in main._QSCRUB_KIND_GRAMMAR.items():
+        assert g.fullmatch(main.QSCRUB_TEXT_GONE) is None and g.fullmatch(main.QSCRUB_TEXT_SHORT) is None, kind
+
+
+def test_a_rewritten_region_and_rarity_take_the_short_marker_and_the_readers_still_parse_the_body():
+    """A held FFA row whose region and card rarity are rewritten parses in the readers of the Admin list and the digest (_qdig_read_rows) and of triage (_triage_report); the routes themselves run in the PG holders."""
+    names = list(TOKENS)
+    names[GONE_AT] = OUT_NAME
+    body = green("ffa", names)
+    body["region"] = OUT_NAME + " 1"
+    body["players"][OTHER_AT]["cards"][0]["card_rarity"] = OUT_NAME + " 1"
+    f = main._qscrub_form("ffa", json.dumps(body), None, [ROOM], None, {IDS[GONE_AT]})
+    out = json.loads(f["body"])
+    assert out["region"] == main.QSCRUB_TEXT_SHORT
+    assert out["players"][OTHER_AT]["cards"][0]["card_rarity"] == main.QSCRUB_TEXT_SHORT
+    view = main._qscrub_view_row(_row("ffa", f["body"], f["note"], main._qscrub_record_text(f)), {IDS[GONE_AT]})
+    b = main._qdig_read_rows([view])[0][1]
+    assert b["ok"], b.get("why")
+    assert main._triage_report(view["payload"], view) is not None
+    assert not main._END_STATS_RE.match("1|" + IDS[0] + "|-" * 20)
+
+
+def test_a_rewritten_lobby_id_is_not_the_rows_lobby():
+    """A lobby_id that became QSCRUB_TEXT_GONE no longer equals the row's group_id: the lobby test of Credit answers False."""
+    gid = KIND_SAMPLES["uuid"]
+    assert main._qapply_same_lobby(types.SimpleNamespace(lobby_id=gid), {"group_id": gid}) is True   # control
+    report_with_marker = types.SimpleNamespace(lobby_id=main.QSCRUB_TEXT_GONE)
+    assert main._qapply_same_lobby(report_with_marker, {"group_id": gid}) is False
+
+
+def _name_case(mode, pat):
+    seat = _seat_of(mode, pat)
+    k, gone = (OTHER_AT, GONE_AT) if seat is None else (seat, (seat + 1) % 4)
+    place = _place(mode, pat, k)
+    body = green(mode)
+    _put(body, place, "Wy" + IDS[gone] + "Qz")
+    return body, place, k, gone
+
+
+@pytest.mark.parametrize("mode,pat", NAME_ROWS, ids=["%s-%s" % (m, _label(p)) for m, p in NAME_ROWS])
+def test_another_participants_name_holding_the_deleted_id_becomes_the_marker(mode, pat):
+    """A display_name of a participant who stays, holding the deleted id inside, becomes QSCRUB_TEXT_GONE; its id and every other leaf of its entry stay, and the row parses as the readers parse it."""
+    body, place, k, gone = _name_case(mode, pat)
+    f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {IDS[gone]})
+    out = json.loads(f["body"])
+    assert _get(out, place) == main.QSCRUB_TEXT_GONE
+    entry, before = _get(out, _entry_path(mode, k)), _get(body, _entry_path(mode, k))
+    assert entry["steam_id"] == IDS[k]
+    assert {key: v for key, v in entry.items() if key != "display_name"} == \
+        {key: v for key, v in before.items() if key != "display_name"}
+    b = reads(mode, f, {IDS[gone]})
+    assert b["ok"], b.get("why")
+
+
+def _date_text(form, gone):
+    return ("2026-11-22 00:00:00." + IDS[gone] + "+00:00") if form == "iso" else ("1700000000." + IDS[gone])
+
+
+@pytest.mark.parametrize("mode,pat,form", DATE_ROWS, ids=["%s-%s" % (m, x) for m, _p, x in DATE_ROWS])
+def test_a_datetime_leaf_holding_the_deleted_id_becomes_null(mode, pat, form):
+    """started_at is searched for the deleted id like any string leaf, because the model takes the id as a time's fraction: a stored text holding it becomes null, which the model takes, and the row parses as the readers parse it."""
+    body = green(mode)
+    _put(body, _concrete(pat), _date_text(form, GONE_AT))
+    f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {IDS[GONE_AT]})
+    assert _get(json.loads(f["body"]), _concrete(pat)) is None
+    b = reads(mode, f, {IDS[GONE_AT]})
+    assert b["ok"], b.get("why")
+
+
+def _id_case(mode, pat, form):
+    """(body, place, the deleted participant, the entry the plant stands in or None): the deleted participant's
+    own id stands whole in its entry; whole plants it at the path, longer plants "x" + it in another
+    participant's id leaf or in the reference."""
+    seat = _seat_of(mode, pat)
+    if len(pat) == 1:
+        gone, k, place = GONE_AT, None, tuple(pat)
+    elif seat is None:
+        gone, k = GONE_AT, (GONE_AT if form == "whole" else OTHER_AT)
+        place = _place(mode, pat, k)
+    else:
+        k, gone = seat, (seat if form == "whole" else (seat + 1) % 4)
+        place = _place(mode, pat, k)
+    body = green(mode)
+    if form == "longer" and k is not None:      # the references name a participant who stays, whole
+        stay = next(j for j in range(4) if j not in (gone, k))
+        for f in main._QSCRUB_REF_FIELDS[mode]:
+            body[f] = IDS[stay]
+    _put(body, place, IDS[gone] if form == "whole" else "x" + IDS[gone])
+    return body, place, gone, (None if form == "whole" else k)
+
+
+# RULING-43-Q9: each row's expected verdict of the strict readers, the same before the walk and after it, is a
+# literal column, written per row and never computed from the reader.
+G9_EXPECTED = [
+    ("ffa", "players.*.steam_id", "whole", "ok"), ("ffa", "players.*.steam_id", "longer", "ok"),
+    ("ffa", "winner_steam_id", "whole", "ok"), ("ffa", "winner_steam_id", "longer", "winner"),
+    ("ffa", "reported_by_steam_id", "whole", "ok"), ("ffa", "reported_by_steam_id", "longer", "ok"),
+    ("team", "t1a.steam_id", "whole", "ok"), ("team", "t1a.steam_id", "longer", "ok"),
+    ("team", "t1b.steam_id", "whole", "ok"), ("team", "t1b.steam_id", "longer", "ok"),
+    ("team", "t2a.steam_id", "whole", "ok"), ("team", "t2a.steam_id", "longer", "ok"),
+    ("team", "t2b.steam_id", "whole", "ok"), ("team", "t2b.steam_id", "longer", "ok"),
+    ("team", "reported_by_steam_id", "whole", "ok"), ("team", "reported_by_steam_id", "longer", "reporter"),
+]
+_G9_GENERATED = {(m, _label(p), x): (m, p, x) for m, p, x in ID_ROWS}
+G9_ROWS = [_G9_GENERATED[(m, lb, x)] + (want,) for m, lb, x, want in G9_EXPECTED]
+
+
+def _verdict(view):
+    b = main._qdig_read_rows([view])[0][1]
+    return "ok" if b["ok"] else b.get("why")
+
+
+@pytest.mark.parametrize("mode,pat,form,want", G9_ROWS, ids=["%s-%s-%s" % (m, _label(p), x) for m, p, x, _w in G9_ROWS])
+def test_an_id_leaf_that_holds_the_deleted_id_makes_its_entry_or_reference_deleted(mode, pat, form, want):
+    """For each of the 8 id paths: the deleted id as the whole value is rewritten by position; a longer value holding it, in another participant's id leaf (5 entry paths) or in a reference (3 paths), makes that entry a recorded slot or that reference its recorded marker.
+    The strict readers' verdict, taken before the walk and after it, is the same and is the row's expected one: ok, except at [ffa-winner_steam_id-longer] and [team-reported_by_steam_id-longer], where the planted reference names no participant of the body, so _qdig_read_ffa refuses with the word winner and _qdig_read_sides with the word reporter, before the walk and after it; those two rows hold every other clause (the reference stands in the record's references with its recorded marker; the stored text holds the deleted id nowhere)."""
+    assert {(m, lb, x) for m, lb, x, _w in G9_EXPECTED} == set(_G9_GENERATED), "the literal rows are the generated set"
+    body, place, gone, k = _id_case(mode, pat, form)
+    before = _verdict(main._qscrub_view_row(_row(mode, json.dumps(body)), {IDS[gone]}))
+    f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {IDS[gone]})
+    out = json.loads(f["body"])
+    if form == "whole":
+        assert _get(out, place) == main._qscrub_slot_marker(gone + 1)
+    elif k is not None:
+        assert k + 1 in f["slots"], f["slots"]
+        assert _get(out, place) == main._qscrub_slot_marker(k + 1)
+        assert _get(out, _entry_path(mode, k) + ("display_name",)) == main.QSCRUB_DELETED_NAME
+    else:
+        assert place[0] in f["refs"], f["refs"]
+        assert _get(out, place) == main._qscrub_ref_marker(main._QSCRUB_REF_FIELDS[mode].index(place[0]) + 1)
+    assert IDS[gone] not in f["body"], "the stored text still holds the deleted id"
+    after = _verdict(main._qscrub_view_row(_row(mode, f["body"], f["note"], main._qscrub_record_text(f)), {IDS[gone]}))
+    assert before == after == want, (before, after, want)
+
+
+@pytest.mark.parametrize("mode,pat,plant", NUMBER_ROWS, ids=["%s-%s-%s" % (m, _label(p), x) for m, p, x in NUMBER_ROWS])
+def test_a_number_leaf_is_refused_the_deleted_id_by_its_bound_or_becomes_its_least_value(mode, pat, plant):
+    """Every number leaf of the two models, from model_leaves: the deleted id as the number is refused by the leaf's bound at that path, or it is taken; a taken leaf holding the id, whole or inside a longer number, becomes the least value the model takes there (_QSCRUB_NUMBER_FLOOR) and the row parses as the readers parse it."""
+    place, body = _place(mode, pat, 0), green(mode)
+    orig = _get(body, place)
+    if plant == "refused":
+        _put(body, place, int(IDS[GONE_AT]))
+        with pytest.raises(ValidationError) as e:
+            MODELS[mode].model_validate(body)
+        assert [tuple(x["loc"]) for x in e.value.errors()] == [place], e.value.errors()
+        _put(body, place, orig)
+        MODELS[mode].model_validate(body)          # the green control: the unplanted body
+        return
+    _put(body, place, int(IDS[GONE_AT] if plant == "whole" else IDS[GONE_AT] + "7"))
+    f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {IDS[GONE_AT]})
+    assert IDS[GONE_AT] not in f["body"], "the stored text still holds the deleted id"
+    assert _get(json.loads(f["body"]), place) == (1 if pat[-1] in ("pick_order", "round_number") else 0)
+    b = reads(mode, f, {IDS[GONE_AT]})
+    assert b["ok"], b.get("why")
+
+
+def _floor_rows():
+    return [(m, p) for m in MODELS for p in number_leaves(m) if main._qscrub_number_floor(m, _concrete(p)) is not None]
+
+
+def _field_at(model, path):
+    """The model field that holds the leaf of a path pattern."""
+    field = None
+    for s in path:
+        if s == "*":
+            continue
+        field = model.model_fields[s]
+        ann = _unwrap(field.annotation)
+        while typing.get_origin(ann) is list:
+            ann = _unwrap(typing.get_args(ann)[0])
+        model = ann if isinstance(ann, type) and issubclass(ann, BaseModel) else None
+    return field
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
+    """From model_leaves (19 FFA and 50 team number leaf paths): a leaf whose model takes the deleted id as its number has exactly one row of _QSCRUB_NUMBER_FLOOR; a leaf that refuses it has none. A new number field without an upper bound fails here until it has its row."""
+    taken = refused = 0
+    for p in number_leaves(mode):
+        place = _concrete(p)
+        rows = [v for pat, v in main._QSCRUB_NUMBER_FLOOR[mode]
+                if len(pat) == len(place) and all(main._qscrub_seg(a, s) for a, s in zip(pat, place))]
+        if number_takes(mode, p):
+            taken += 1
+            assert len(rows) == 1, ("a number leaf that takes the deleted id needs exactly one floor row", p, rows)
+        else:
+            refused += 1
+            assert rows == [], ("a floor row for a leaf that refuses the deleted id", p)
+    assert (taken, refused) == {"ffa": (3, 16), "team": (11, 39)}[mode], (taken, refused)
+
+
+@pytest.mark.parametrize("mode,pat", _floor_rows(), ids=["%s-%s" % (m, _label(p)) for m, p in _floor_rows()])
+def test_the_model_takes_each_floor_rows_value_at_its_leaves(mode, pat):
+    """For each of the 14 number leaf paths a row of _QSCRUB_NUMBER_FLOOR matches, the body with the row's value at that leaf validates."""
+    assert len(_floor_rows()) == 14
+    body = green(mode)
+    _put(body, _place(mode, pat, 0), main._qscrub_number_floor(mode, _concrete(pat)))
+    MODELS[mode].model_validate(body)
+
+
+@pytest.mark.parametrize("mode,pat", _floor_rows(), ids=["%s-%s" % (m, _label(p)) for m, p in _floor_rows()])
+def test_each_floor_rows_value_is_its_leafs_lower_bound_read_from_the_model(mode, pat):
+    """For the same 14 paths, the row's value equals the lower bound of the model's field as read from its metadata (ge, or gt plus one), not typed a second time."""
+    field = _field_at(MODELS[mode], pat)
+    lows = [m.ge for m in field.metadata if isinstance(m, annotated_types.Ge)]
+    lows += [m.gt + 1 for m in field.metadata if isinstance(m, annotated_types.Gt)]
+    assert len(lows) == 1, ("the field's lower bound is not read from its metadata", mode, pat, field.metadata)
+    assert main._qscrub_number_floor(mode, _concrete(pat)) == lows[0]
+
+
+def _n6b_base(mode):
+    """N6B-MEASURE.txt's body: built from the model, participant k with IDS[k]; B (participant 1) carries a name
+    that holds A's (participant 0's) id; the references name participant 3, who stays."""
+    names = ["Wya", "Wyb" + IDS[0] + "Qz", "Wyc", "Wyd"]
+    body = green(mode, names)
+    for f in main._QSCRUB_REF_FIELDS[mode]:
+        body[f] = IDS[3]
+    return body, names[1]
+
+
+def _n6b_places(mode, base):
+    kinds = set(main._QSCRUB_KIND_GRAMMAR)
+    third = _entry_path(mode, 2) + ("display_name",)
+    places = [("note", None)]
+    places += [("c:" + _label(p), p) for p, _v in leaf_items(base) if main._qscrub_path_class(mode, p) == "c"]
+    places += [("kind:" + _label(p), p) for p, _v in leaf_items(base) if main._qscrub_path_class(mode, p) in kinds]
+    places += [("third:" + _label(third), third), ("room", ("photon_room_id",))]
+    return places
+
+
+ORDERS = {"A-then-B": lambda a, b: [{a}, {a, b}], "B-then-A": lambda a, b: [{b}, {a, b}]}
+N6B_ROWS = [(m, o, label) for m in ("ffa", "team") for o in ORDERS for label, _p in _n6b_places(m, _n6b_base(m)[0])]
+
+
+def _n6b_case(mode, label):
+    base, bname = _n6b_base(mode)
+    path = dict(_n6b_places(mode, base))[label]
+    note = "n"
+    if path is None:
+        note = bname
+    else:
+        _put(base, path, bname)
+    return json.dumps(base), note, bname
+
+
+@pytest.mark.parametrize("mode,order,label", N6B_ROWS, ids=["%s-%s-%s" % r for r in N6B_ROWS])
+def test_a_staying_participants_name_holding_a_deleted_id_is_left_nowhere_but_the_room_after_both_walks(mode, order, label):
+    """B's name holds A's id. B's whole name is planted in turn in the note, each (c) leaf, each kind leaf, a third participant's name leaf and the room's leaf; A and B are deleted in either order. After both walks no stored leaf and no note holds B's name, except the room's stored leaf in the room rows."""
+    assert len(N6B_ROWS) == 194 and sum(r[0] == "ffa" for r in N6B_ROWS) == 104, len(N6B_ROWS)
+    src, note, bname = _n6b_case(mode, label)
+    out_body, out_note, _rec = _walk_steps(mode, src, note, ORDERS[order](IDS[0], IDS[1]))
+    kept = [p for p, v in leaf_items(json.loads(out_body)) if type(v) is str and bname.casefold() in v.casefold()]
+    if type(out_note) is str and bname.casefold() in out_note.casefold():
+        kept.append("note")
+    assert kept == ([("photon_room_id",)] if label == "room" else []), kept
+
+
+def _g12_case(mode):
+    base, _bname = _n6b_base(mode)
+    cpath = next(p for p, _v in leaf_items(base) if main._qscrub_path_class(mode, p) == "c")
+    _put(base, cpath, "see " + main.QSCRUB_TEXT_GONE + " here")
+    return json.dumps(base), "a note: " + main.QSCRUB_TEXT_GONE + " stays?"
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_a_walk_takes_no_token_from_a_stored_marker(mode):
+    """A (c) leaf and the note hold QSCRUB_TEXT_GONE inside a longer text; B's name holds A's id. A then B, B then A and both together store the same bytes and the same record."""
+    src, note = _g12_case(mode)
+    a, b = IDS[0], IDS[1]
+    together = _walk_steps(mode, src, note, [{a, b}])
+    a_then_b = _walk_steps(mode, src, note, ORDERS["A-then-B"](a, b))
+    b_then_a = _walk_steps(mode, src, note, ORDERS["B-then-A"](a, b))
+    assert a_then_b == together and b_then_a == together, (together, a_then_b, b_then_a)
+
+
+LONGER_ROWS = [(m, p) for m, p, x in ID_ROWS if x == "longer"]
+
+
+def _g13_steps(sid, longer):
+    return {"id-first": [{sid}, {sid, longer}], "longer-first": [{longer}, {sid, longer}], "together": [{sid, longer}]}
+
+
+@pytest.mark.parametrize("mode,pat", LONGER_ROWS, ids=["%s-%s" % (m, _label(p)) for m, p in LONGER_ROWS])
+def test_an_entry_or_reference_holding_a_deleted_id_ends_the_same_in_every_order(mode, pat):
+    """One entry holds the deleted id whole, another id leaf (or a reference) holds it inside a longer value: the deleted id first, the longer value first, and both together store the same bytes and the same record."""
+    body, place, gone, k = _id_case(mode, pat, "longer")
+    src, sid = json.dumps(body), IDS[gone]
+    ends = {name: _walk_steps(mode, src, None, steps) for name, steps in _g13_steps(sid, "x" + sid).items()}
+    assert ends["id-first"] == ends["together"] and ends["longer-first"] == ends["together"], ends
+    alone = main._qscrub_form(mode, src, None, [ROOM], None, {sid})
+    if k is not None:
+        assert k + 1 in alone["slots"], alone["slots"]
+    else:
+        assert place[0] in alone["refs"], alone["refs"]
+
+
+def _pass_steps(mode, src, note, room, steps):
+    """The stored (body, note, record) after one walk per element of `steps`, each called as the pass calls the
+    form (_qscrub_rewrite_row: the row's room column and the body's room leaf)."""
+    body, rec = src, None
+    for hits in steps:
+        f = main._qscrub_form(mode, body, note, [room, json.loads(body).get("photon_room_id")], rec, hits)
+        if f["new"] or f["changed"]:
+            body, note, rec = f["body"], f["note"], main._qscrub_record_text(f)
+    return body, note, rec
+
+
+@pytest.mark.parametrize("mode,order", [(m, o) for m in ("ffa", "team") for o in ORDERS])
+def test_a_room_text_naming_a_deleted_participant_stays_stored_and_is_hidden_in_every_view(mode, order):
+    """The measured room row: after both walks the body's photon_room_id and the room column still hold B's name, and the view of the row shows QSCRUB_ROOM_HIDDEN in both."""
+    base, bname = _n6b_base(mode)
+    base["photon_room_id"] = bname
+    hits = ORDERS[order](IDS[0], IDS[1])
+    out_body, out_note, rec = _pass_steps(mode, json.dumps(base), "n", bname, hits)
+    assert json.loads(out_body)["photon_room_id"] == bname, "the body's stored room leaf is not rewritten"
+    set_part = re.search(r"\bSET\b(.*)\bWHERE\b", main._QSCRUB_SQL_WRITE, re.S).group(1)
+    assert set(re.findall(r"(\w+)\s*=", set_part)) == {"payload", "review_note", "scrub_record"}, set_part
+    view = main._qscrub_view_row(_row(mode, out_body, out_note, rec, room=bname), hits[-1])
+    assert json.loads(view["payload"])["photon_room_id"] == main.QSCRUB_ROOM_HIDDEN
+    assert main._qscrub_room_out(view, view["photon_room_id"]) == main.QSCRUB_ROOM_HIDDEN
+
+
+G19_TEXTS = {"QSCRUB_DELETED_NAME": main.QSCRUB_DELETED_NAME, "QSCRUB_TEXT_GONE": main.QSCRUB_TEXT_GONE,
+             "QSCRUB_TEXT_SHORT": main.QSCRUB_TEXT_SHORT, "slot": main._qscrub_slot_marker(1),
+             "ref": main._qscrub_ref_marker(1)}
+G19_WRITTEN = {"name": set(), "id": {"slot"}, "ref": {"slot", "ref"}}   # what the (a) branch writes at the leaf
+G19_PLANTS = {"marker": lambda m: m, "case": lambda m: m.swapcase(), "blank": lambda m: m + " ",
+              "more": lambda m: m + "x"}
+
+
+def _g19_leaf(mode, kind):
+    """(concrete path, model bound) of a kind's leaf: a new entry's name or id (participant 1), or a reference."""
+    if kind == "ref":
+        f = main._QSCRUB_REF_FIELDS[mode][0]
+        return (f,), _max_length(MODELS[mode].model_fields[f])
+    entry = _entry_path(mode, 1)
+    model = schemas.FfaPlayerEntry if mode == "ffa" else _unwrap(MODELS[mode].model_fields[SEATS[1]].annotation)
+    leaf = "display_name" if kind == "name" else "steam_id"
+    return entry + (leaf,), _max_length(model.model_fields[leaf])
+
+
+def _g19_texts(mode, kind):
+    _path, bound = _g19_leaf(mode, kind)
+    return [t for t, v in G19_TEXTS.items() if (bound is not None and len(v) <= bound) or t in G19_WRITTEN[kind]]
+
+
+G19_ROWS = [(m, k, t, p) for m in ("ffa", "team") for k in ("name", "id", "ref") for t in _g19_texts(m, k)
+            for p in G19_PLANTS]
+G19_CANNOT = [(m, k, t) for m in ("ffa", "team") for k in ("name", "id", "ref") for t in G19_TEXTS
+              if t not in _g19_texts(m, k)]
+
+
+def _g19_case(mode, kind, text, plant):
+    """(body text, note, the (c) leaf's path, the longer text): the marker (or its near miss) stands at the
+    kind's leaf; the note and one (c) leaf with room hold a longer text that contains it."""
+    value = G19_PLANTS[plant](G19_TEXTS[text])
+    body = green(mode)
+    path, _bound = _g19_leaf(mode, kind)
+    _put(body, path, value)
+    longer = "seen " + value + " here"
+    cpath = next(_place(mode, p, 0) for p, t, mx in model_leaves(MODELS[mode])
+                 if t is str and main._qscrub_path_class(mode, _concrete(p)) == "c" and (mx is None or mx >= len(longer)))
+    _put(body, cpath, longer)
+    return json.dumps(body), longer, cpath, longer
+
+
+def _a_branch():
+    """The (a) branch of _qscrub_form's walk (its If node) and the function's tree."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(main._qscrub_form)))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and ast.unparse(node.test) == "cls == 'a'":
+            return node, tree
+    raise AssertionError("the (a) branch was not found")
+
+
+G19_ALL = G19_ROWS + [(m, k, t, "cannot") for m, k, t in G19_CANNOT]
+
+
+@pytest.mark.parametrize("mode,kind,text,plant", G19_ALL, ids=["%s-%s-%s-%s" % r for r in G19_ALL])
+def test_a_stored_marker_gives_no_token_and_its_near_miss_does(mode, kind, text, plant):
+    """A marker text stands as the stored value of a new entry's name leaf, a new entry's id leaf or a new reference, in a walk with hits None and the record unread (every entry new, :87763-87765; every unlisted reference new, :87789); the note and one (c) leaf with room hold a longer text that contains the same marker. After the walk both are unchanged letter for letter. Controls: the same plant with the marker in another letter case, with a blank at its end, or with one more character ends with both rewritten."""
+    assert [(m, k) for m, k, _t, p in G19_ROWS if p == "marker"].count(("ffa", "name")) == 5
+    assert len(G19_ROWS) == 96 and len(G19_CANNOT) == 6, (len(G19_ROWS), len(G19_CANNOT))
+    if plant == "cannot":
+        _assert_no_walk_reaches(mode, kind, text)
+        return
+    src, note, cpath, longer = _g19_case(mode, kind, text, plant)
+    f = main._qscrub_form(mode, src, note, [ROOM], None, None)
+    leaf = _get(json.loads(f["body"]), cpath)
+    if plant == "marker":
+        assert (leaf, f["note"]) == (longer, longer), "a stored marker gave a token"
+    else:
+        assert (leaf, f["note"]) == (main.QSCRUB_TEXT_GONE, main.QSCRUB_TEXT_GONE), "a near miss of a marker gave no token"
+
+
+def _assert_no_walk_reaches(mode, kind, text):
+    """G19's six asserted rows: QSCRUB_TEXT_GONE and the reference marker in an entry's id leaf, QSCRUB_TEXT_GONE
+    in a reference: longer than the model's bound, and the (a) branch writes only slot and reference markers
+    (:87811-87814) and the reference marker only at a top-level reference (:87813)."""
+    _path, bound = _g19_leaf(mode, kind)
+    assert kind in ("id", "ref") and len(G19_TEXTS[text]) > bound, (kind, text, bound)
+    branch, tree = _a_branch()
+    calls = {ast.unparse(c.func) for c in ast.walk(branch) if isinstance(c, ast.Call)}
+    assert calls <= {"ref_mark.get", "_qscrub_slot_marker", "len", "id"}, calls
+    marks = {ast.unparse(a.value.func) for a in ast.walk(tree) if isinstance(a, ast.Assign)
+             and any(ast.unparse(t).startswith("ref_mark[") for t in a.targets)}
+    assert marks == {"_qscrub_ref_marker", "_qscrub_slot_marker"}, marks
+    top = [s for s in branch.body if isinstance(s, ast.If) and ast.unparse(s.test) == "len(path) == 1"]
+    assert len(top) == 1 and "ref_mark.get" in ast.unparse(top[0])
+    rest = [ast.unparse(s) for s in branch.body if s is not top[0]]
+    assert not any("ref_mark" in s for s in rest), "the reference marker is written below the top level"
+
+
+def test_the_walks_token_lists_are_made_at_one_line_that_calls_the_exclusion():
+    """The census row over _qscrub_form's own span (inspect.getsource): the token lists toks and id_toks are made at exactly one line; that line calls _qscrub_is_own_text; every _qscrub_holds call of the span reads toks or id_toks, except N6d's two id tests, which read hit_toks (the ledger's hits, never a stored value)."""
+    src = textwrap.dedent(inspect.getsource(main._qscrub_form))
+    made = [ln for ln in src.splitlines() if re.match(r"\s*(?:toks|id_toks)(?:\s*,\s*(?:toks|id_toks))*\s*=[^=]", ln)]
+    assert len(made) == 1, made
+    assert "_qscrub_is_own_text(" in made[0], made[0]
+    args = [ast.unparse(c.args[1]) for c in ast.walk(ast.parse(src)) if isinstance(c, ast.Call)
+            and ast.unparse(c.func) == "_qscrub_holds"]
+    names = [{n.id for n in ast.walk(ast.parse(a)) if isinstance(n, ast.Name)} - {"cls", "node", "_qscrub_kind_keeps"}
+             for a in args]
+    assert all(n and n <= {"toks", "id_toks"} for n in names if n != {"hit_toks"}), args
+    assert sum(n == {"hit_toks"} for n in names) == 2, args
+
+
+G21_VALUES = {"n1": lambda w: w(1), "n9": lambda w: w(9), "n10": lambda w: w(10),
+              "above": lambda w: w(main.QSCRUB_MARKER_ABOVE), "above1": lambda w: w(main.QSCRUB_MARKER_ABOVE + 1),
+              "n17": lambda w: w(10 ** 16 + 43)}
+G21_MISSES = {"lead0": "01", "zero": "0", "minus": "-1", "plus": "+1", "nonascii": "١"}
+G21_WRITERS = {"slot": main._qscrub_slot_marker, "ref": main._qscrub_ref_marker}
+
+
+def _g21_value(writer, label):
+    if label in G21_VALUES:
+        return G21_VALUES[label](writer)
+    head, _one, tail = writer(1).partition("1")
+    return writer(1) + "x" if label == "longer" else head + G21_MISSES[label] + tail
+
+
+G21_ROWS = [(w, v, v in G21_VALUES) for w in G21_WRITERS for v in list(G21_VALUES) + list(G21_MISSES) + ["longer"]]
+
+
+@pytest.mark.parametrize("writer,label,want", G21_ROWS, ids=["%s-%s" % (w, v) for w, v, _x in G21_ROWS])
+def test_a_numbered_text_is_judged_through_its_writer(writer, label, want):
+    """A value is a numbered marker when a whole number n of 1 or more exists for which the writer returns it letter for letter."""
+    assert len(G21_ROWS) == 24
+    w = G21_WRITERS[writer]
+    value = _g21_value(w, label)
+    assert main._qscrub_numbered(value, w) is want, value
+    assert main._qscrub_is_own_text(value) is want, value
+
+
+def _traced(mode, src, note, steps, rooms=None):
+    """[(body, note, body after, note after)] of each walk that changed the row (as _walk_steps feeds them)."""
+    body, rec, out = src, None, []
+    for hits in steps:
+        f = main._qscrub_form(mode, body, note, list(rooms or [ROOM]), rec, hits)
+        if f["new"] or f["changed"]:
+            out.append((body, note, f["body"], f["note"]))
+            body, note, rec = f["body"], f["note"], main._qscrub_record_text(f)
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def _generated_walks():
+    """Every walk of the generated run of G2, G7-G14 and G19, as _traced gives it."""
+    walks = []
+    for row in G2_ROWS:
+        if row[7] != "refused":
+            body, _v, _n = _kind_case(row)
+            walks += _traced(row[0], json.dumps(body), None, [{IDS[row[5]]}])
+    for mode, pat in NAME_ROWS:
+        body, _p, _k, gone = _name_case(mode, pat)
+        walks += _traced(mode, json.dumps(body), None, [{IDS[gone]}])
+    for mode, pat, form in DATE_ROWS:
+        body = green(mode)
+        _put(body, _concrete(pat), _date_text(form, GONE_AT))
+        walks += _traced(mode, json.dumps(body), None, [{IDS[GONE_AT]}])
+    for mode, pat, form in ID_ROWS:
+        body, _p, gone, _k = _id_case(mode, pat, form)
+        walks += _traced(mode, json.dumps(body), None, [{IDS[gone]}])
+        if form == "longer":
+            for steps in _g13_steps(IDS[gone], "x" + IDS[gone]).values():
+                walks += _traced(mode, json.dumps(body), None, steps)
+    for mode, pat, plant in NUMBER_ROWS:
+        if plant != "refused":
+            body = green(mode)
+            _put(body, _place(mode, pat, 0), int(IDS[GONE_AT] if plant == "whole" else IDS[GONE_AT] + "7"))
+            walks += _traced(mode, json.dumps(body), None, [{IDS[GONE_AT]}])
+    for mode, order, label in N6B_ROWS:
+        src, note, _b = _n6b_case(mode, label)
+        walks += _traced(mode, src, note, ORDERS[order](IDS[0], IDS[1]))
+    for mode in ("ffa", "team"):
+        src, note = _g12_case(mode)
+        for steps in ([{IDS[0], IDS[1]}], ORDERS["A-then-B"](IDS[0], IDS[1]), ORDERS["B-then-A"](IDS[0], IDS[1])):
+            walks += _traced(mode, src, note, steps)
+        base, bname = _n6b_base(mode)
+        base["photon_room_id"] = bname
+        for order in ORDERS:
+            walks += _traced(mode, json.dumps(base), "n", ORDERS[order](IDS[0], IDS[1]), [bname, bname])
+    for mode, kind, text, plant in G19_ROWS:
+        src, note, _c, _l = _g19_case(mode, kind, text, plant)
+        walks += _traced(mode, src, note, [None])
+    return tuple(walks)
+
+
+def _written(walks):
+    """Every string a walk wrote: a leaf of a stored body whose value changed, or a changed note."""
+    out = []
+    for body, note, body2, note2 in walks:
+        b1 = dict(leaf_items(json.loads(body)))
+        for path, v in leaf_items(json.loads(body2)):
+            if type(v) is str and b1.get(path) != v:
+                out.append(v)
+        if type(note2) is str and note2 != note:
+            out.append(note2)
+    return out
+
+
+@pytest.mark.parametrize("side", ["a", "b"])
+def test_every_text_a_walk_stores_is_one_of_the_five_and_each_of_the_five_is_stored(side):
+    """The census of the texts the walk writes, over the generated run of G2, G7-G14 and G19: (a) every string leaf of a stored body (json.loads) or a note that a walk changed is a text _qscrub_is_own_text accepts; (b) QSCRUB_DELETED_NAME, QSCRUB_TEXT_GONE, QSCRUB_TEXT_SHORT and each numbered writer (for at least one number) are each stored by some walk of the run."""
+    written = _written(_generated_walks())
+    assert written
+    if side == "a":
+        outside = sorted({v for v in written if not main._qscrub_is_own_text(v)})
+        assert outside == [], ("a walk stored a text outside the five", outside[:5])
+    else:
+        stored = set(written)
+        for t in (main.QSCRUB_DELETED_NAME, main.QSCRUB_TEXT_GONE, main.QSCRUB_TEXT_SHORT):
+            assert t in stored, t
+        for w in (main._qscrub_slot_marker, main._qscrub_ref_marker):
+            assert any(main._qscrub_numbered(v, w) for v in stored), w.__name__

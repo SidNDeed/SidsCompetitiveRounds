@@ -77685,7 +77685,7 @@ async def admin_quarantine_triage_group(
                     break
                 cur = (page[-1]["created_at"], page[-1]["id"])
             out["reviewed_complete"] = True
-            await _qscrub_triage_ledger(h, out["reviewed"], out, "gone_rv")
+            await _qscrub_triage_ledger(h, out["reviewed"], out, "gone_rv", settled=out["vectors"])
             if mode == "ffa" and pending:
                 out["steam"] = await h.read(_TRIAGE_SQL_V2_STEAM_MAP, {"sids": _qscrub_steam_ids(out)})
             out["steam_read"] = True
@@ -77781,11 +77781,11 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
             forms[q["id"]] = _triage_kills_form(rep, shown[q["id"]])
             ids_of[q["id"]] = {p.steam_id: steam[p.steam_id] for p in rep.players if p.steam_id in steam}
 
-    row_view = []
+    row_view, hide_rooms = [], _qscrub_group_rooms_hidden(r, shown, pending)
     for s in rows:
         row_view.append({
             "id": str(s["id"]), "game_number": int(s["game_number"]),
-            "room": s["photon_room_id"], "reported_by": _triage_str(s["reported_by"]),
+            "room": QSCRUB_ROOM_HIDDEN if hide_rooms and s["photon_room_id"] is not None else s["photon_room_id"], "reported_by": _triage_str(s["reported_by"]),
             "winner_id": _triage_str(s["winner_id"]), "game_number_source": s["game_number_source"],
             "invalidated_at": _triage_iso(s["invalidated_at"]),
             "created_at": _triage_iso(s["created_at"]), "ended_at": _triage_iso(s["ended_at"]),
@@ -77799,7 +77799,7 @@ def _triage_group_view(mode: str, gid: str, r: dict) -> dict:
     for q in pending:
         t = _triage_named(q["room"])
         cap = {"id": str(q["id"]), "reason": q["reason"], "family": fam_of(q),
-               "keyed": q["photon_room_id"] is not None, "room": _qscrub_room_out(shown[q["id"]], q["room"]),
+               "keyed": q["photon_room_id"] is not None, "room": QSCRUB_ROOM_HIDDEN if hide_rooms and q["room"] is not None else q["room"],
                "reporter_id": _triage_str(q["reporter_id"]), "reporter_label": _TRIAGE_REPORTER_LABEL,
                "created_at": _triage_iso(q["created_at"]),
                "named_game": t if t is not None else _TRIAGE_UNDEFINED}
@@ -87407,17 +87407,26 @@ async def _qapply_reporter_refused(db, lobby, lobby_uuid, g, report) -> bool:
 #   same before and after the pass rewrote the row
 #   (test_delete_held_reports.py::test_form_is_idempotent_and_output_equals_before_and_after).
 #
-#   THE LEAVES. _QSCRUB_LEAF_CLASS classes every leaf path of the bodies the
-#   capture stores (FfaMatchReport, TeamMatchReport): (a) a participant's id,
-#   (b) a participant's name, (c) free text that can quote a participant,
-#   "room" (the body's room field), (d) everything else. The deleted
-#   participant's own (a) and (b) are replaced whole, by position; a (c) leaf
-#   or the review note holding that participant's id or carried name as a
-#   substring (case-folded, any length) becomes QSCRUB_TEXT_GONE whole; (d),
-#   every key and every other participant's own slots are never changed. A
-#   string leaf at a path the table does not hold is handled as (c)
-#   (test_delete_held_reports.py::test_census_classes_every_model_leaf
-#   refuses a model leaf the table does not class). The room is not rewritten
+#   THE LEAVES. _QSCRUB_LEAF_CLASS classes every leaf path of the bodies the capture stores (FfaMatchReport,
+#   TeamMatchReport): (a) a participant's id, (b) a participant's name, (c) free text that can quote a participant,
+#   "room" (the body's room field), a KIND (_QSCRUB_KIND_GRAMMAR), (d) a leaf of a type that is not a string; a (d)
+#   number becomes its leaf's least value (_QSCRUB_NUMBER_FLOOR) when its stored text holds a deleted id (a number
+#   whose model bound lets it hold one; that value is no report of an order, a round, a duration or a total, and the
+#   row's record says it holds a deleted participant). An entry whose id holds a deleted id, whole or inside a longer
+#   value, is a deleted participant: its own (a) and (b) are replaced whole, by position, and so is a reference that
+#   holds one. A walk takes no token from a stored value equal, letter for letter, to one of the lane's markers: the
+#   texts the walk stores in a body or a note (QSCRUB_DELETED_NAME, QSCRUB_TEXT_GONE, QSCRUB_TEXT_SHORT, a slot's and
+#   a reference's numbered text; _qscrub_is_own_text); a value that differs in case or by a blank is searched for. A
+#   (c) leaf, a leaf the table does not hold, a kind's leaf whose value is outside its grammar, and the review note
+#   become a marker when they hold the deleted participant's id or carried name as a substring (case-folded, any
+#   length); a kind's leaf inside its grammar, and another participant's (b), become a marker when they hold the id.
+#   The marker is QSCRUB_TEXT_GONE, and QSCRUB_TEXT_SHORT in a kind's leaf whose model bound is under that marker's
+#   length. The room is searched for both and hidden in every output by one decision; its stored leaf is not rewritten
+#   (L1). started_at, the one (d) leaf stored as a string, becomes null when it holds the id, and the row loses its
+#   start time. Keys, the other (d) leaves and every other participant's own (a) are never changed
+#   (test_delete_held_reports.py::test_every_string_leaf_of_the_held_models_has_a_class_that_agrees_with_its_type
+#   refuses a model leaf the table does not class).
+#   The room is not rewritten
 #   in storage (Credit reads the game number from it; Accept and the capture's
 #   dedupe read it): an output shows QSCRUB_ROOM_HIDDEN in its place when it
 #   holds a deleted participant's id or name, decided live before the
@@ -87455,19 +87464,16 @@ _QSCRUB_TEAM_TELEMETRY = frozenset({"t1a_telemetry", "t1b_telemetry", "t2a_telem
 
 
 def _qscrub_card_leaves(pre) -> list:
-    return [(pre + ("cards", "*", "card_name"), "c"), (pre + ("cards", "*", "card_rarity"), "d"),
+    return [(pre + ("cards", "*", "card_name"), "c"), (pre + ("cards", "*", "card_rarity"), "rarity"),
             (pre + ("cards", "*", "pick_order"), "d"), (pre + ("cards", "*", "round_number"), "d"),
             (pre + ("cards", "*", "rolled"), "d"),
             (pre + ("card_offers", "*", "card_name"), "c"), (pre + ("card_offers", "*", "round_number"), "d"),
             (pre + ("card_offers", "*", "was_picked"), "d")]
 
 
-# The census: (path pattern, class). A segment is a key, "*" (a list index)
-# or a frozenset of keys. Reasons for the (d) strings: lobby_id and series_id
-# are the group's key, the room's dedupe and the actions compare them with
-# the row's group_id; region and card_rarity are enumerated words;
-# hmac_signature and game_id_sig are signatures; started_at a timestamp;
-# end_stats a numeric pipe string (_END_STATS_RE).
+# The census: (path pattern, class). A segment is a key, "*" (a list index) or a frozenset of keys. A class is "a",
+# "b", "c", "room", a KIND of _QSCRUB_KIND_GRAMMAR (a string with a grammar), or "d": a leaf whose model type is bool,
+# int, float or datetime. No string leaf is "d": no string field of the report models carries a pattern.
 _QSCRUB_LEAF_CLASS = {
     "ffa": [
         (("players", "*", "steam_id"), "a"), (("winner_steam_id",), "a"), (("reported_by_steam_id",), "a"),
@@ -87477,11 +87483,11 @@ _QSCRUB_LEAF_CLASS = {
         (("players", "*", "telemetry", _QSCRUB_TELEMETRY_TEXT), "c"),
         (("players", "*", "telemetry", _QSCRUB_TELEMETRY_NUM), "d"),
         (("photon_room_id",), "room"),
-        (("lobby_id",), "d"), (("region",), "d"), (("match_duration",), "d"), (("started_at",), "d"),
-        (("hmac_signature",), "d"), (("is_ranked",), "d"), (("self_lag",), "d"),
+        (("lobby_id",), "uuid"), (("region",), "region"), (("match_duration",), "d"), (("started_at",), "d"),
+        (("hmac_signature",), "sig"), (("is_ranked",), "d"), (("self_lag",), "d"),
         (("players", "*", frozenset({"slot", "rounds_won", "points_total", "kills", "damage_dealt",
-                                     "left_early", "absent", "game_points_at_leave", "fps",
-                                     "end_stats"})), "d"),
+                                     "left_early", "absent", "game_points_at_leave", "fps"})), "d"),
+        (("players", "*", "end_stats"), "end_stats"),
     ] + _qscrub_card_leaves(("players", "*")),
     "team": [
         ((_QSCRUB_SEAT, "steam_id"), "a"), (("reported_by_steam_id",), "a"),
@@ -87490,14 +87496,47 @@ _QSCRUB_LEAF_CLASS = {
         ((_QSCRUB_TEAM_TELEMETRY, _QSCRUB_TELEMETRY_NUM), "d"),
         (("game_version",), "c"), (("game_id",), "c"),
         (("photon_room_id",), "room"),
-        ((_QSCRUB_SEAT, "end_stats"), "d"),
-        (("series_id",), "d"), (("region",), "d"), (("match_duration",), "d"), (("started_at",), "d"),
-        (("hmac_signature",), "d"), (("is_ranked",), "d"), (("game_id_sig",), "d"),
+        ((_QSCRUB_SEAT, "end_stats"), "end_stats"),
+        (("series_id",), "uuid"), (("region",), "region"), (("match_duration",), "d"), (("started_at",), "d"),
+        (("hmac_signature",), "sig"), (("is_ranked",), "d"), (("game_id_sig",), "sig"),
         ((frozenset({"t1_rounds_won", "t2_rounds_won", "t1_points_total", "t2_points_total",
                      "winner_team"}),), "d"),
         ((_QSCRUB_TEAM_FPS,), "d"),
     ] + _qscrub_card_leaves((_QSCRUB_SEAT,)),
 }
+
+_QSCRUB_NUMBER_FLOOR = {   # the number leaves whose model takes a deleted id (no upper bound): (path pattern, the least value the model takes there)
+    "ffa": [(("match_duration",), 0), (("players", "*", "cards", "*", frozenset({"pick_order", "round_number"})), 1)],
+    "team": [(("match_duration",), 0), ((frozenset({"t1_points_total", "t2_points_total"}),), 0),
+             ((_QSCRUB_SEAT, "cards", "*", frozenset({"pick_order", "round_number"})), 1)],
+}
+
+# THE KINDS (item 43, rule C): each kind's grammar, written once, read from the code that makes the value. A value
+# inside its kind's grammar is data of that kind and is never rewritten for a name; a value outside it is what a
+# client wrote, and the (c) rule holds for it. The deleted id is searched in every one of these leaves, inside its
+# grammar or not.
+#
+# LIMIT: a value inside its kind's grammar is not searched for a carried name, so a region or a rarity equal to a
+# deleted player's name stays, and so does a uuid whose hex text spells one, in its leaf and in the row's group_id. An
+# id leaf (8 paths: FFA players.*.steam_id, winner_steam_id, reported_by_steam_id; team t1a, t1b, t2a and t2b
+# steam_id, reported_by_steam_id) is hit when it holds a deleted id, as its whole value or inside a longer one: its
+# entry or its reference is then rewritten and recorded as every deleted one is, so an entry whose id is a longer
+# value around a deleted id is shown as a deleted participant. The walk's hits are the ledger's records among the
+# row's own id values, so a row in which the deleted account is a participant by no whole id value is not this walk's.
+_QSCRUB_KIND_GRAMMAR = {
+    "uuid": _re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),   # str(uuid.uuid4()): the FFA lobby id and the team series id (TeamSeries.id) the server generates
+    "sig": _re.compile(r"^(?:[0-9a-f]{64})?$"),   # the client's HMAC-SHA256 in two lowercase hex digits per byte (ApiClient.ComputeHmacHex), "" when it fails
+    "end_stats": _END_STATS_RE,   # the client's build line, the server's anchored grammar
+    "region": _REGION_CODE_RE,   # no closed set in the code: lowercase letters within the bound
+    "rarity": _re.compile(r"^[A-Za-z]{1,16}$"),   # no closed set in the code: letters within the bound
+}
+QSCRUB_TEXT_SHORT = "[gone]"   # a rewritten leaf whose model bound is under len(QSCRUB_TEXT_GONE): fits the smallest such bound (8), outside every kind's grammar
+_QSCRUB_SHORT_KINDS = frozenset({"region", "rarity"})   # the kinds whose leaves take QSCRUB_TEXT_SHORT (the test reads the bounds from the models)
+
+
+def _qscrub_kind_keeps(kind, value) -> bool:
+    """Whether a kind's string value stands inside its grammar: such a value is searched for the deleted id only, never for a name."""
+    return type(value) is str and _QSCRUB_KIND_GRAMMAR[kind].fullmatch(value) is not None
 
 # The statements (each a module constant, so the boot self-test EXPLAINs the
 # janitor's). Identity keys: the form every taker of the lattice uses,
@@ -87614,6 +87653,14 @@ def _qscrub_path_class(mode, path):
     return None
 
 
+def _qscrub_number_floor(mode, path):
+    """The least value a number leaf takes (_QSCRUB_NUMBER_FLOOR), or None when the table holds no row for it."""
+    for pat, value in _QSCRUB_NUMBER_FLOOR.get(mode, ()):
+        if len(pat) == len(path) and all(_qscrub_seg(p, s) for p, s in zip(pat, path)):
+            return value
+    return None
+
+
 class _QscrubNum(str):
     """A JSON number of a body, kept as the text the body held, so a rewrite
     writes every number it does not touch back exactly."""
@@ -87659,6 +87706,25 @@ def _qscrub_slot_marker(k: int) -> str:
 def _qscrub_ref_marker(n: int) -> str:
     """The stored value of a rewritten reference field that matched no entry (its position n)."""
     return f"[deleted reference {int(n)}]"
+
+
+_QSCRUB_MARKER_TEXTS = frozenset({QSCRUB_DELETED_NAME, QSCRUB_TEXT_GONE, QSCRUB_TEXT_SHORT})   # the fixed texts the walk stores
+_QSCRUB_NUMBERED_WRITERS = (_qscrub_slot_marker, _qscrub_ref_marker)   # the numbered texts the walk stores, judged through their writers
+
+
+def _qscrub_numbered(value, writer) -> bool:
+    """Whether value is writer(n), letter for letter, for a whole number n of 1 or more: judged through the writer, not a second pattern."""
+    head, one, tail = writer(1).partition("1")
+    if not one or not value.startswith(head) or not value.endswith(tail) or len(value) <= len(head) + len(tail):
+        return False
+    mid = value[len(head):len(value) - len(tail)]
+    return mid.isascii() and mid.isdigit() and int(mid) >= 1 and writer(int(mid)) == value
+
+
+def _qscrub_is_own_text(value) -> bool:
+    """Whether a stored value is, letter for letter, one of the lane's markers: the texts the walk stores in a body or a note (QSCRUB_DELETED_NAME,
+    QSCRUB_TEXT_GONE, QSCRUB_TEXT_SHORT, a slot's and a reference's numbered text). Such a value gives no token; a value that differs in case or by a blank is searched for."""
+    return type(value) is str and (value in _QSCRUB_MARKER_TEXTS or any(_qscrub_numbered(value, w) for w in _QSCRUB_NUMBERED_WRITERS))
 
 
 # The longest id the report models admit (every steam_id, winner_steam_id and reported_by_steam_id field
@@ -87754,6 +87820,8 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
     whether body or note differ, "note", "room_hidden", "slots", "refs",
     "deleted": whether the row has a deleted participant, "gone": the
     values that stand for deleted participants in the returned body}.
+    A kind's leaf inside its grammar, and another participant's name, are
+    searched for the deleted ids only (_qscrub_kind_keeps).
     Pure: no I/O; the same input gives the same output, and applying it to
     its own output with the same or a larger `hits` changes nothing that a
     direct application would not."""
@@ -87762,7 +87830,10 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
     entries, refs = _qscrub_entries(mode, body)
     every = hits is None
     hits = set() if every else {str(h) for h in hits}
-    new = {k for k, e in entries if k not in rec["slots"] and (every or e["steam_id"] in hits)}
+    # An id value is hit when it HOLDS a deleted id, as its whole value or inside a longer one (read as a token is read). Cost: an entry whose id is a
+    # longer value around a deleted id is shown as a deleted participant, although no account of that value was deleted.
+    hit_toks = sorted({h.casefold() for h in hits if h and h.strip()})
+    new = {k for k, e in entries if k not in rec["slots"] and (every or _qscrub_holds(e["steam_id"], hit_toks))}
     slots = rec["slots"] | new
     slot_of = {id(e): k for k, e in entries}
     first_new = {}
@@ -87786,19 +87857,21 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
         elif v in first_new:
             owned[f] = first_new[v]
             ref_mark[f] = _qscrub_slot_marker(owned[f])
-        elif v not in entry_vals and (every or v in hits):
+        elif v not in entry_vals and (every or _qscrub_holds(v, hit_toks)):
             ref_new.add(f)
             ref_mark[f] = _qscrub_ref_marker(n)
-    tokens = set()
+    tokens, id_tokens = set(), set()
     for k, e in entries:
         if k in new:
             tokens.add(e["steam_id"])
+            id_tokens.add(e["steam_id"])
             pre = ("players", 0) if mode == "ffa" else (_QSCRUB_TEAM_SEATS[k - 1],)
             for key, val in e.items():
                 if _qscrub_path_class(mode, pre + (key,)) == "b" and type(val) is str and val:
                     tokens.add(val)
     tokens |= {refs[f] for f in ref_new}
-    toks = sorted({t.casefold() for t in tokens if t and t.strip()})   # an empty or blank name is no token
+    id_tokens |= {refs[f] for f in ref_new}
+    toks, id_toks = (sorted({t.casefold() for t in s if t and t.strip() and not _qscrub_is_own_text(t)}) for s in (tokens, id_tokens))   # an empty or blank value, or a text the walk stores, is no token
     rewritten = {id(e) for k, e in entries if k in slots}
 
     def walk(node, path, owner):
@@ -87813,8 +87886,21 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
                 return ref_mark.get(path[0], node)
             return _qscrub_slot_marker(slot_of[id(owner)]) if owner is not None and id(owner) in rewritten else node
         if cls == "b":
-            return QSCRUB_DELETED_NAME if owner is not None and id(owner) in rewritten else node
+            if owner is not None and id(owner) in rewritten:
+                return QSCRUB_DELETED_NAME
+            return QSCRUB_TEXT_GONE if type(node) is str and _qscrub_holds(node, id_toks) else node
+        if cls == "d" and type(node) is str and _qscrub_holds(node, id_toks):
+            return None   # started_at, the one (d) leaf stored as a string (json.dumps(..., default=str) of a datetime): null parses
+        if cls == "d" and isinstance(node, _QscrubNum) and _qscrub_holds(str.__str__(node), id_toks):
+            # The leaf's least value, written in place of a number that spelled a deleted participant's id. It is no report of a pick's order, of a round,
+            # of a duration or of a total. The row's record says that the row holds a deleted participant.
+            floor = _qscrub_number_floor(mode, path)
+            return node if floor is None else _QscrubNum(str(floor))
         if cls in ("d", "room"):
+            return node
+        if cls in _QSCRUB_KIND_GRAMMAR:
+            if type(node) is str and _qscrub_holds(node, id_toks if _qscrub_kind_keeps(cls, node) else toks):
+                return QSCRUB_TEXT_SHORT if cls in _QSCRUB_SHORT_KINDS else QSCRUB_TEXT_GONE
             return node
         if (cls == "c" or cls is None) and type(node) is str and _qscrub_holds(node, toks):
             return QSCRUB_TEXT_GONE
@@ -88249,12 +88335,16 @@ def _qscrub_health() -> tuple:
 # -- Item 43's triage helpers -------------------------------------------------
 
 
-async def _qscrub_triage_ledger(h, rows, out, key) -> None:
+async def _qscrub_triage_ledger(h, rows, out, key, settled=None) -> None:
     """The triage read's ledger read for these rows (pending, then the
     reviewed rows a recapture compares): their slot statements, then the
     ledger, all inside the view's one snapshot. out[key] holds the hits
     (None: unread, so every entry is shown deleted); a stopped budget
-    leaves out[key] unset, which reads the same."""
+    leaves out[key] unset, which reads the same. With settled (the settled games' vectors), out[key + "_settled"]
+    holds the hits of their participants' ids, read in the same snapshot (item 43 [4])."""
+    if settled is not None:
+        sids = {str(v["steam_id"]) for v in settled if v.get("steam_id")}
+        out[key + "_settled"] = (await h.run(_qscrub_ledger_hits, sids, None, True)) if sids else set()
     if not rows:
         out[key] = set()
         return
@@ -88279,6 +88369,16 @@ def _qscrub_shown(r, pending) -> dict:
     """Each pending row as the triage view shows it (_qscrub_view_row)."""
     hits = _qscrub_triage_hits(r, "gone")
     return {q["id"]: _qscrub_view_row(q, hits) for q in pending}
+
+
+def _qscrub_group_rooms_hidden(r, shown, pending) -> bool:
+    """ONE decision for every room field of a triage group's answer, the settled rows' included: hidden when a held row's room is hidden, or when a settled row's own participants hold a ledger hit."""
+    if any(shown[q["id"]].get("_qscrub_room_hidden") for q in pending):
+        return True
+    if not r["vectors"]:
+        return False
+    hits = _qscrub_triage_hits(r, "gone_rv_settled")
+    return hits is None or bool(hits)
 
 
 def _qscrub_reviewed_view(r) -> list:

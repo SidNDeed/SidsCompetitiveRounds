@@ -1036,3 +1036,232 @@ def test_pg_r2_c_a_note_discarded_before_the_walk_is_hidden_by_the_outputs_and_r
         row = await whole(env, qid)
         assert gone not in row and tok.casefold() not in row.casefold(), row[-300:]
     run_env(monkeypatch, body)
+
+
+# -- Item 43, the second review round's fix (set B): the snapshot's read only statement, the rooms of a -----
+# triage group, the whole outputs, the pending twin of a discarded row
+
+def _sqlstate(exc):
+    """The SQLSTATE of the first link of an exception's chain that carries one (as _triage_ended_early
+    visits them: the link, its .orig, __cause__, __context__)."""
+    todo, seen = [exc], set()
+    while todo:
+        cur = todo.pop(0)
+        if not isinstance(cur, BaseException) or id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        state = getattr(cur, "sqlstate", None)
+        if state:
+            return str(state)
+        todo.extend((getattr(cur, "orig", None), cur.__cause__, cur.__context__))
+    return None
+
+
+def test_pg_r2_a_a_write_through_the_snapshot_handle_is_refused_by_the_database(monkeypatch):
+    """Inside _triage_read_txn, an UPDATE of review_note issued through the read handle is refused by the database with SQLSTATE 25006, and the stored note is unchanged afterwards."""
+    async def body(env):
+        _lob, qid = await held(env)
+        before = (await snap(env, qid))[2]
+
+        async def read(h):
+            return await h.read("UPDATE match_report_quarantine SET review_note = 'q4' WHERE id = CAST(:id AS uuid)"
+                                " RETURNING id", {"id": qid})
+
+        async def build(r):
+            return r
+
+        raised = None
+        async with env.sm() as db:
+            try:
+                await main._triage_read_txn(db, read, build)
+            except Exception as ex:
+                raised = ex
+        assert raised is not None, "the write through the read handle was not refused"
+        assert _sqlstate(raised) == "25006", repr(raised)
+        assert (await snap(env, qid))[2] == before, "the stored note changed"
+    run_env(monkeypatch, body)
+
+
+async def group_answer(env, lob):
+    target = "triage:ffa:%s" % lob.lid
+
+    async def go():
+        async with env.sm() as db:
+            return await main.admin_quarantine_triage_group("ffa", uuid.UUID(str(lob.lid)), admin_steam_id=ADMIN,
+                                                            hmac_signature=asig("quarantine", target), db=db)
+    a = await env._call(go)
+    assert a.status == 200, a
+    return a.body
+
+
+def rooms_of(node):
+    """Every value the answer holds under a key named "room", at any depth."""
+    out = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "room":
+                out.append(v)
+            else:
+                out += rooms_of(v)
+    elif isinstance(node, list):
+        for v in node:
+            out += rooms_of(v)
+    return out
+
+
+async def settled_rooms(env, lob):
+    return {r["photon_room_id"] for r in await env.conn.fetch(
+        "SELECT photon_room_id FROM ffa_matches WHERE lobby_id = $1", lob.lid)}
+
+
+def test_pg_r2_d_one_decision_hides_every_room_field_of_the_group_the_settled_rows_included(monkeypatch):
+    """[4]: the held row's room text names a participant who is then deleted: every room field of the triage
+    group's answer, the settled rows' and the captures' alike, shows QSCRUB_ROOM_HIDDEN, before and after the
+    walk. The control: before the deletion the same answer shows the stored rooms."""
+    async def body(env):
+        lob, qid = await held(env)
+        gone, tok = lob.sids[1], token(lob, 1)
+        room = "rm_%s_x" % tok
+        await env.conn.execute("UPDATE match_report_quarantine SET photon_room_id = $2::text, payload = jsonb_set(payload,"
+                               " '{photon_room_id}', to_jsonb($2::text)) WHERE id = $1", uuid.UUID(qid), room)
+        settled = await settled_rooms(env, lob) - {None}
+        assert settled and room not in settled, settled
+        ctl = rooms_of(await group_answer(env, lob))
+        assert set(ctl) - {None} == settled | {room}, ("control: the stored rooms are shown", ctl)
+        await delete(env, gone)
+        for when in ("before the walk", "after the walk"):
+            if when == "after the walk":
+                assert (await scrub(env))["walk_rows"] >= 1
+            got = [r for r in rooms_of(await group_answer(env, lob)) if r is not None]
+            assert len(got) >= 2 and set(got) == {main.QSCRUB_ROOM_HIDDEN}, (when, got)
+    run_env(monkeypatch, body)
+
+
+def test_pg_r2_d_a_settled_rows_participant_with_a_ledger_hit_hides_the_rooms_whatever_the_held_row_says(monkeypatch):
+    """A settled game of the group, in the held row's room, whose participant the ledger records hides every room field of the triage group's answer, though the held row names no deleted account; with no ledger row for that participant the same answer shows the rooms."""
+    async def body(env):
+        lob, qid = await held(env, plant=None)
+        held_body = (await snap(env, qid))[1]
+        room = json.loads(held_body)["photon_room_id"]
+        # a participant of the settled game only: a players row of its own in one seat of game 1
+        x, x_pid = str(cf_asm.STEAM_BASE + 999_871), uuid.uuid4()
+        await env.conn.execute("INSERT INTO players (id, steam_id, display_name, mod_version) VALUES ($1, $2, 'cf settled only',"
+                               " '1.41.0')", x_pid, x)
+        n = await env.conn.execute(
+            "UPDATE ffa_match_players SET player_id = $3 WHERE match_id = (SELECT id FROM ffa_matches"
+            " WHERE lobby_id = $1 AND game_number = 1) AND player_id = (SELECT id FROM players WHERE steam_id = $2)",
+            lob.lid, lob.sids[3], x_pid)
+        assert n == "UPDATE 1", ("fixture: the settled-only participant seated in game 1", n)
+        assert x not in held_body, "the held row names the settled-only participant"
+        n = await env.conn.execute("UPDATE ffa_matches SET photon_room_id = $2 WHERE lobby_id = $1 AND game_number = 1",
+                                   lob.lid, room)
+        assert n == "UPDATE 1", ("fixture: the settled game seated in the held row's room", n)
+        assert await settled_rooms(env, lob) == {room}
+        ctl = [r for r in rooms_of(await group_answer(env, lob)) if r is not None]
+        assert len(ctl) >= 2 and set(ctl) == {room}, ("control: no ledger row, the rooms are shown", ctl)
+        await env.conn.execute("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES ($1)", main._hash_steam_id(x))
+        got = [r for r in rooms_of(await group_answer(env, lob)) if r is not None]
+        assert len(got) >= 2 and set(got) == {main.QSCRUB_ROOM_HIDDEN}, got
+    run_env(monkeypatch, body)
+
+
+async def _o2_fixture(env):
+    """One deleted participant (entry 1: the winner and reporter) whose id, carried name and room text occur
+    nowhere else, planted in every place this fixture can put them: the held body (every string place), the
+    room column and the body's room, the review note, a settled game of the lobby in the same room, and a
+    pending twin variant (the same row with no room column)."""
+    lob, qid = await held(env)
+    sid, tok = lob.sids[1], token(lob, 1)
+    room = "rm_%s_x" % tok
+    await env.conn.execute(
+        "UPDATE match_report_quarantine SET photon_room_id = $2::text, payload = jsonb_set(payload, '{photon_room_id}',"
+        " to_jsonb($2::text)), review_note = $3 WHERE id = $1", uuid.UUID(qid), room, "checked with %s %s" % (tok, sid))
+    n = await env.conn.execute("UPDATE ffa_matches SET photon_room_id = $2 WHERE lobby_id = $1 AND game_number = 1",
+                               lob.lid, room)
+    assert n == "UPDATE 1", n
+    twin = uuid.uuid4()
+    await env.conn.execute(
+        "INSERT INTO match_report_quarantine SELECT (jsonb_populate_record(NULL::match_report_quarantine,"
+        " to_jsonb(q) || jsonb_build_object('id', $2::text, 'photon_room_id', NULL, 'created_at', now()))).*"
+        "  FROM match_report_quarantine q WHERE q.id = $1", uuid.UUID(qid), str(twin))
+    return lob, qid, [sid, tok, room]
+
+
+async def _o2_answer(env, lob, qid, output):
+    async def digest():
+        async with env.sm() as db:
+            return await main.internal_quarantine_digest(hw=None, after_at=None, after_id=None,
+                                                         x_internal_key=IKEY, db=db)
+
+    async def admin_list():
+        async with env.sm() as db:
+            return await main.admin_list_quarantine(admin_steam_id=ADMIN, hmac_signature=asig("quarantine", "list"),
+                                                    db=db)
+
+    async def triage():
+        async with env.sm() as db:
+            return await main.admin_quarantine_triage(admin_steam_id=ADMIN, hmac_signature=asig("quarantine", "triage"),
+                                                      after_oldest=None, after_mode=None, after_group=None, db=db)
+    if output in ("accept", "credit"):
+        a = await act(env, output, qid)
+        return [a.status, a.body]
+    if output == "verdict":
+        return await verdict(env, qid)
+    if output == "triage_group":
+        return await group_answer(env, lob)
+    if output == "filing_note":
+        # the janitor's answer: its count and the note it files on each row it files
+        q = "SELECT id::text AS id, status, review_note FROM match_report_quarantine ORDER BY created_at, id"
+        before = {r["id"]: r["status"] for r in await env.conn.fetch(q)}
+        filed = await _with_session(env, main._qdig_janitor_pass)
+        notes = [dict(r) for r in await env.conn.fetch(q) if r["status"] == "filed" and before.get(r["id"]) != "filed"]
+        return {"filed": filed, "notes": notes}
+    a = await env._call({"digest": digest, "admin_list": admin_list, "triage": triage}[output])
+    return [a.status, a.body]
+
+
+O2_OUTPUTS = ["digest", "admin_list", "filing_note", "triage", "triage_group", "accept", "credit", "verdict"]
+O2_STATES = ["before_walk", "after_walk", "ledger_unreadable"]
+
+
+@pytest.mark.parametrize("output,state", [(o, s) for o in O2_OUTPUTS for s in O2_STATES],
+                         ids=["%s-%s" % (o, s) for o in O2_OUTPUTS for s in O2_STATES])
+def test_pg_r2_d_no_output_holds_the_deleted_participants_id_name_or_room_anywhere(output, state, monkeypatch):
+    """One deleted participant with an id, a name and a room text that occur nowhere else is planted in every place the fixture can put them (the held body, the columns, a settled game in the same room, the notes, a twin variant); the whole answer, serialized, holds none of the three."""
+    async def body(env):
+        lob, qid, secrets = await _o2_fixture(env)
+        pre = json.dumps(await group_answer(env, lob), sort_keys=True, default=str)
+        assert all(s in pre for s in secrets), "premise: before the deletion the triage answer shows all three"
+        await delete(env, secrets[0])
+        if state == "after_walk":
+            assert (await scrub(env))["walk_rows"] >= 2
+        if state == "ledger_unreadable":
+            _unreadable(monkeypatch, "failed read")
+        text = json.dumps(await _o2_answer(env, lob, qid, output), sort_keys=True, default=str)
+        low = text.casefold()
+        for s in secrets:
+            assert s.casefold() not in low, ("%s (%s) holds a deleted participant's text" % (output, state), s)
+    run_env(monkeypatch, body)
+
+
+def test_pg_r2_c_the_pending_twin_of_a_discarded_rewritten_row_shows_the_fixed_sentence_through_recapture_of(monkeypatch):
+    """Discard of a rewritten row stores note_gone; triage of its pending twin then shows that sentence where it shows the reviewed row's note."""
+    async def body(env):
+        lob, qid = await held(env)
+        gone, tok = lob.sids[1], token(lob, 1)
+        await env.conn.execute("UPDATE match_report_quarantine SET photon_room_id = NULL WHERE id = $1", uuid.UUID(qid))
+        twin = uuid.uuid4()
+        await env.conn.execute(
+            "INSERT INTO match_report_quarantine SELECT (jsonb_populate_record(NULL::match_report_quarantine,"
+            " to_jsonb(q) || jsonb_build_object('id', $2::text, 'created_at', now()))).*"
+            "  FROM match_report_quarantine q WHERE q.id = $1", uuid.UUID(qid), str(twin))
+        await delete(env, gone)
+        assert (await scrub(env))["walk_rows"] >= 2
+        a = await discard_with(env, qid, "about %s %s" % (gone, tok))
+        assert a.status == 200 and a.body.get("note") == T["note_not_kept"], a
+        caps = [c for c in (await group_answer(env, lob))["captures"] if c["id"] == str(twin)]
+        assert len(caps) == 1, "the pending twin is not in the group's answer"
+        rv = caps[0]["pt4"].get("recapture_of")
+        assert isinstance(rv, dict) and rv["id"] == qid, rv
+        assert rv["review_note"] == T["note_gone"], rv
+    run_env(monkeypatch, body)
