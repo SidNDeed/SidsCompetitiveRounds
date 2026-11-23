@@ -90,7 +90,7 @@ CENSUS = {
     ('POST', '/api/v1/admin/operators/keys/revoke'): (NOT, 'config', (('main', 'admin_operator_key_revoke'), )),  # main.admin_operator_key_revoke
     ('POST', '/api/v1/admin/pc/snapshot'): (NOT, 'config', (('main', 'admin_pc_snapshot'), )),  # main.admin_pc_snapshot
     ('GET', '/api/v1/admin/pc/trades'): (NOT, 'read', ()),  # main.admin_pc_trades
-    ('GET', '/api/v1/admin/quarantine'): (NOT, 'read', ()),  # main.admin_list_quarantine
+    ('GET', '/api/v1/admin/quarantine'): (NOT, 'read_upkeep', ()),  # main.admin_list_quarantine
     ('GET', '/api/v1/admin/quarantine/triage'): (NOT, 'read_upkeep', ()),  # main.admin_quarantine_triage
     ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'): (NOT, 'read_upkeep', ()),  # main.admin_quarantine_triage_group
     ('GET', '/api/v1/admin/read-census'): (NOT, 'read', ()),  # main.admin_read_census

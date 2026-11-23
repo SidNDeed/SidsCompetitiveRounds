@@ -772,6 +772,7 @@ CLOSED = {
         "a read that also keeps the server's own state on the way (a cache, a heartbeat, a poll's step, a delivery attempt, a session refresh), changing no moderator state on a player",
         (
             ('GET', '/api/v1/achievements/{key}/earners'),
+            ('GET', '/api/v1/admin/quarantine'),
             ('GET', '/api/v1/admin/quarantine/triage'),
             ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'),
             ('GET', '/api/v1/broadcast/target'),
@@ -865,7 +866,7 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 63, 'read_upkeep': 59, 'service': 27}
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 63, 'read_upkeep': 60, 'service': 27}
 
 
 def closed_failures(census=None):
