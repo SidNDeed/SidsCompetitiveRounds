@@ -241,10 +241,10 @@ namespace CompetitiveRounds
                   oneTop, gotReal);
             Check(r, "aim F-A mutant: each side drawn against its own top reds the one-top claim (control green)",
                   oneTop && !mutTop, "real " + gotReal + " | mutant " + (mutTop ? "STAYED GREEN " : "red as required ") + gotMut);
-            var none = AimFractions(new List<long[]> { null, new long[PS_AIM_BINS], flat });
+            var noAim = AimFractions(new List<long[]> { null, new long[PS_AIM_BINS], flat });
             Check(r, "aim F-A (control): a side with no histogram, or a total of zero, draws nothing",
-                  none.Count == 3 && none[0] == null && none[1] == null && none[2] != null && Near(Max(none[2]), 1f),
-                  none.Count + " " + (none[0] == null) + " " + (none[1] == null) + " " + (none[2] == null ? "null" : Max(none[2]).ToString(CultureInfo.InvariantCulture)));
+                  noAim.Count == 3 && noAim[0] == null && noAim[1] == null && noAim[2] != null && Near(Max(noAim[2]), 1f),
+                  noAim.Count + " " + (noAim[0] == null) + " " + (noAim[1] == null) + " " + (noAim[2] == null ? "null" : Max(noAim[2]).ToString(CultureInfo.InvariantCulture)));
 
             // RULING-16 F-G: the shared middle vectors, also read by the server's test.
             string vecPath = MiddleVectorsPath();
