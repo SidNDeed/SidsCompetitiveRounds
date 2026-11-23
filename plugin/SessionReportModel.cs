@@ -620,8 +620,10 @@ namespace CompetitiveRounds
                 string range = bin + 1 < PS_AIM_BINS
                     ? I18n.TrF("{0}-{1}°", AimDeg(bin), AimDeg(bin + 1))
                     : I18n.TrF("{0}+°", AimDeg(bin));
+                // RULING-17 FIX 5: the volleys the histogram holds, the sum the
+                // picture's shares and the middle bin are taken over.
                 s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of the volleys"), Value = range,
-                                       Sub = I18n.TrF("the middle aim error, {0} volleys", aimN) });
+                                       Sub = I18n.TrF("the middle aim error, {0} volleys", AimTotal(aim)) });
             }
             else s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of the volleys"), Value = "-", Sub = NotMeasured(parts) });
             bool anyRx = false;

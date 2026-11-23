@@ -296,6 +296,19 @@ namespace CompetitiveRounds
                   cycApart, gCyc);
             Check(r, "cyc FIX 2 mutant: the lists cut to a common length red the apart claim (control green)",
                   cycApart && !cycMut, "real " + gCyc + " | mutant " + (cycMut ? "STAYED GREEN " : "red as required ") + gCycMut);
+
+            // RULING-17 FIX 5: a part whose record counted 12 volleys but whose bins hold 9: the number beside the
+            // picture is the 9 the shares are over.
+            var aimPart = ParsePlayStats(@"{""state"":""ok"",""aim"":{""n"":12,""h"":[0,4,5,0,0,0,0,0,0,0,0,0,0,0,0,0]}}");
+            int aimCounted;
+            var aimSum = GatherAim(new List<PlayStats> { aimPart }, out aimCounted);
+            var aimShares = AimFractions(new List<long[]> { aimSum });
+            long aimShown = AimTotal(aimSum);
+            bool sharesOverShown = aimShares[0] != null && Near(aimShares[0][1] * 5f / aimShown, 4f / aimShown)
+                                   && Near(aimShares[0][2], 1f) && AimTotal(null) == 0;
+            Check(r, "aim FIX 5: the number beside the aim picture is its bin sum, the sum the shares are over, not the record's volley count",
+                  aimCounted == 12 && aimShown == 9 && sharesOverShown,
+                  "record count " + aimCounted + " bin sum " + aimShown + " shares " + (sharesOverShown ? "over the bin sum" : "NOT over it"));
         }
 
         /// <summary>`cyc` with three unit counts and one magazine size: both lists whole; `cyc` with the

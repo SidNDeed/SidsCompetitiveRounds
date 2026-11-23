@@ -384,6 +384,16 @@ namespace CompetitiveRounds
             return h;
         }
 
+        /// <summary>RULING-17 FIX 5: the sum a side's aim shares are over, the
+        /// volleys its histogram holds (every bin; the last bin is open-ended);
+        /// 0 for no histogram. The page shows this number beside the picture.</summary>
+        internal static long AimTotal(long[] h)
+        {
+            long n = 0;
+            if (h != null) foreach (long v in h) n += Math.Max(0L, v);
+            return n;
+        }
+
         /// <summary>RULING-16 F-A: the players' aim pictures on ONE axis. Each
         /// bin's bar is that player's share of their own histogram's total; every
         /// side is drawn against one top, the largest share of any side drawn.
@@ -395,8 +405,7 @@ namespace CompetitiveRounds
             float top = 0f;
             foreach (var h in sides)
             {
-                long n = 0;
-                if (h != null) foreach (long v in h) n += Math.Max(0L, v);
+                long n = AimTotal(h);
                 if (h == null || n <= 0) { shares.Add(null); continue; }
                 var s = new float[h.Length];
                 for (int i = 0; i < h.Length; i++)

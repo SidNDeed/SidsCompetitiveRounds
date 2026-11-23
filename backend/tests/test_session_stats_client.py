@@ -208,6 +208,41 @@ def test_fix2_the_parse_keeps_units_and_magazine_sizes_apart():
     assert "RemoveRange" not in parse, "FIX 2: the parse cuts one cycle list to the other's length"
 
 
+_SIDE_SIG = "private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)"
+_AIM_SUB = 'I18n.TrF("the middle aim error, {0} volleys", AimTotal(aim))'
+
+
+def _check_aim_number_is_the_bin_sum(side, rules_text):
+    """FIX 5: the aim tile's number is AimTotal of the summed histogram the
+    picture is drawn from, and AimFractions shares each side over AimTotal."""
+    assert _AIM_SUB in side, "FIX 5: the number beside the aim picture is not the sum its shares are over"
+    fractions = _cs_text_body(rules_text, "internal static List<float[]> AimFractions(IList<long[]> sides)")
+    assert "long n = AimTotal(h);" in fractions
+    total = _cs_text_body(rules_text, "internal static long AimTotal(long[] h)")
+    assert "n += Math.Max(0L, v);" in total
+
+
+def test_fix5_the_aim_tile_shows_the_sum_its_shares_are_over():
+    """RULING-17 FIX 5: the number beside each aim picture is AimTotal (the
+    bins' sum), the sum AimFractions shares the bins over; the tile's string
+    is unchanged."""
+    side = _cs_body(MODEL, _SIDE_SIG)
+    _check_aim_number_is_the_bin_sum(side, RULES.read_text(encoding="utf-8"))
+    assert "s.AimH = aim;" in side
+
+
+def test_fix5_mutant_the_record_count_beside_the_picture_reds():
+    """RULING-17 FIX 5: the tile with the parts' volley count (the number before
+    the fix) reds the check; control: the tree's text."""
+    side = _cs_body(MODEL, _SIDE_SIG)
+    rules = RULES.read_text(encoding="utf-8")
+    _check_aim_number_is_the_bin_sum(side, rules)
+    mutant = side.replace(_AIM_SUB, 'I18n.TrF("the middle aim error, {0} volleys", aimN)')
+    assert mutant != side
+    with pytest.raises(AssertionError, match="FIX 5: the number beside the aim picture is not the sum"):
+        _check_aim_number_is_the_bin_sum(mutant, rules)
+
+
 def test_the_client_part_holds_the_private_line():
     """T8 (client files): nothing of the page names a rule, a verdict, a family
     or the admin report's adapter; the page reads only the part's own keys."""
