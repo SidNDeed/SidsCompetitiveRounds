@@ -1224,10 +1224,25 @@ O2_OUTPUTS = ["digest", "admin_list", "filing_note", "triage", "triage_group", "
 O2_STATES = ["before_walk", "after_walk", "ledger_unreadable"]
 
 
+def _o2_guard_words(output, ans):
+    """The places of an answer where the name function's guard decides the word (RULING-43-FIX-B-ROWS M1 (b) and its
+    ruling -Q): in each digest row the deleted entry's name, the winner's and the reporter's, and in the held row the
+    held half of the winner difference; in each Admin list row the first part of the score, the word as the score
+    cuts it to 10. The recorded half of the winner difference is no such place: its value is the recorded game's own."""
+    if output == "digest":
+        rows = ans[1]["rows"]
+        return ([w for r in rows for w in (r["players"][1]["name"], r["winner_name"], r["reporter_name"])]
+                + [rows[0]["differences"][0]["held"]])
+    return [r["score"].split(" | ")[0][:10] for r in ans[1]["reports"]]
+
+
+O2_GUARD_WORDS = {"digest": ["deleted player"] * 7, "admin_list": ["deleted player"[:10]] * 2}
+
+
 @pytest.mark.parametrize("output,state", [(o, s) for o in O2_OUTPUTS for s in O2_STATES],
                          ids=["%s-%s" % (o, s) for o in O2_OUTPUTS for s in O2_STATES])
 def test_pg_r2_d_no_output_holds_the_deleted_participants_id_name_or_room_anywhere(output, state, monkeypatch):
-    """One deleted participant with an id, a name and a room text that occur nowhere else is planted in every place the fixture can put them (the held body, the columns, a settled game in the same room, the notes, a twin variant); the whole answer, serialized, holds none of the three."""
+    """One deleted participant with an id, a name and a room text that occur nowhere else is planted in every place the fixture can put them (the held body, the columns, a settled game in the same room, the notes, a twin variant); the whole answer, serialized, holds none of the three. Before and after the walk, the digest and the Admin list show the name function's word at each place its guard decides (_o2_guard_words)."""
     async def body(env):
         lob, qid, secrets = await _o2_fixture(env)
         pre = json.dumps(await group_answer(env, lob), sort_keys=True, default=str)
@@ -1237,10 +1252,14 @@ def test_pg_r2_d_no_output_holds_the_deleted_participants_id_name_or_room_anywhe
             assert (await scrub(env))["walk_rows"] >= 2
         if state == "ledger_unreadable":
             _unreadable(monkeypatch, "failed read")
-        text = json.dumps(await _o2_answer(env, lob, qid, output), sort_keys=True, default=str)
+        ans = await _o2_answer(env, lob, qid, output)
+        text = json.dumps(ans, sort_keys=True, default=str)
         low = text.casefold()
         for s in secrets:
             assert s.casefold() not in low, ("%s (%s) holds a deleted participant's text" % (output, state), s)
+        if output in O2_GUARD_WORDS and state != "ledger_unreadable":
+            got = _o2_guard_words(output, ans)
+            assert got == O2_GUARD_WORDS[output], ("%s (%s): a place of the name guard shows another word" % (output, state), got)
     run_env(monkeypatch, body)
 
 
@@ -1264,4 +1283,33 @@ def test_pg_r2_c_the_pending_twin_of_a_discarded_rewritten_row_shows_the_fixed_s
         rv = caps[0]["pt4"].get("recapture_of")
         assert isinstance(rv, dict) and rv["id"] == qid, rv
         assert rv["review_note"] == T["note_gone"], rv
+    run_env(monkeypatch, body)
+
+
+def test_pg_r2_m5_two_deleted_participants_of_one_held_row_each_take_their_own_slots_text(monkeypatch):
+    """RULING-43-FIX-B-ROWS M5 (c): entries 1 and 2 of one held row are deleted (two ledger records). Every output hides both ids and both carried names before the walk and after it, and reads the same; one walk rewrites the row: each entry's id leaf holds its own slot's literal text, the winner and the reporter entry 1's, the record lists both slots; the stored body holds neither id nor name, and a second walk owes nothing and changes nothing."""
+    async def body(env):
+        lob, qid = await held(env)
+        gone, toks = [lob.sids[1], lob.sids[2]], [token(lob, 1), token(lob, 2)]
+        for sid in gone:
+            await delete(env, sid)
+        assert await env.conn.fetchval("SELECT COUNT(*) FROM deleted_steam_ids") == 2
+        before = await outputs(env, lob, qid)
+        assert_hidden(before, gone + toks, "before the pass: ")
+        res = await scrub(env)
+        assert res["walk_done"] and res["closed"] == 2 and res["walk_rows"] == 1 and res["walk_entries"] == 2, res
+        _rest, body2, _note, rec2 = await snap(env, qid)
+        b = json.loads(body2)
+        assert [p["steam_id"] for p in b["players"]] == [lob.sids[0], "[deleted participant 2]",
+                                                         "[deleted participant 3]", lob.sids[3]], b["players"]
+        assert (b["winner_steam_id"], b["reported_by_steam_id"]) == ("[deleted participant 2]",) * 2
+        assert [p["display_name"] for p in b["players"]][1:3] == [main.QSCRUB_DELETED_NAME] * 2
+        rec = json.loads(rec2)
+        assert rec["slots"] == [2, 3] and rec["owned"] == {"winner_steam_id": 2, "reported_by_steam_id": 2}, rec
+        assert not any(s.casefold() in body2.casefold() for s in gone + toks)
+        after = await outputs(env, lob, qid)
+        assert_hidden(after, gone + toks, "after the pass: ")
+        assert_same(before, after)
+        again = await scrub(env)
+        assert again["owed"] == 0 and again["batches"] == 0 and (await snap(env, qid))[1] == body2, again
     run_env(monkeypatch, body)

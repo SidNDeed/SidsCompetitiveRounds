@@ -1366,13 +1366,16 @@ def _g12_case(mode):
 
 @pytest.mark.parametrize("mode", ["ffa", "team"])
 def test_a_walk_takes_no_token_from_a_stored_marker(mode):
-    """A (c) leaf and the note hold QSCRUB_TEXT_GONE inside a longer text; B's name holds A's id. A then B, B then A and both together store the same bytes and the same record."""
+    """A (c) leaf and the note hold QSCRUB_TEXT_GONE inside a longer text; B's name holds A's id. A then B, B then A and both together store the same bytes and the same record. After both walks A's id leaf holds the literal "[deleted participant 1]" and B's "[deleted participant 2]": two entries of one row, two texts (RULING-43-FIX-B-ROWS M5 (c))."""
     src, note = _g12_case(mode)
     a, b = IDS[0], IDS[1]
     together = _walk_steps(mode, src, note, [{a, b}])
     a_then_b = _walk_steps(mode, src, note, ORDERS["A-then-B"](a, b))
     b_then_a = _walk_steps(mode, src, note, ORDERS["B-then-A"](a, b))
     assert a_then_b == together and b_then_a == together, (together, a_then_b, b_then_a)
+    stored = json.loads(together[0])
+    ids = [_get(stored, _entry_path(mode, k) + ("steam_id",)) for k in (0, 1)]
+    assert ids == ["[deleted participant 1]", "[deleted participant 2]"] and ids[0] != ids[1], ids
 
 
 LONGER_ROWS = [(m, p) for m, p, x in ID_ROWS if x == "longer"]
@@ -1480,7 +1483,7 @@ G19_ALL = G19_ROWS + [(m, k, t, "cannot") for m, k, t in G19_CANNOT]
 
 @pytest.mark.parametrize("mode,kind,text,plant", G19_ALL, ids=["%s-%s-%s-%s" % r for r in G19_ALL])
 def test_a_stored_marker_gives_no_token_and_its_near_miss_does(mode, kind, text, plant):
-    """A marker text stands as the stored value of a new entry's name leaf, a new entry's id leaf or a new reference, in a walk with hits None and the record unread (every entry new, :87763-87765; every unlisted reference new, :87789); the note and one (c) leaf with room hold a longer text that contains the same marker. After the walk both are unchanged letter for letter. Controls: the same plant with the marker in another letter case, with a blank at its end, or with one more character ends with both rewritten."""
+    """A marker text stands as the stored value of a new entry's name leaf, a new entry's id leaf or a new reference, in a walk with hits None and the record unread (every entry new: _qscrub_form's `every = hits is None` and its `new = {...}` that reads `every or _qscrub_holds(e["steam_id"], hit_toks)`; every unlisted reference new: the reference loop's `elif v not in entry_vals and (every or _qscrub_holds(v, hit_toks))`); the note and one (c) leaf with room hold a longer text that contains the same marker. After the walk both are unchanged letter for letter. Controls: the same plant with the marker in another letter case, with a blank at its end, or with one more character ends with both rewritten."""
     assert [(m, k) for m, k, _t, p in G19_ROWS if p == "marker"].count(("ffa", "name")) == 5
     assert len(G19_ROWS) == 96 and len(G19_CANNOT) == 6, (len(G19_ROWS), len(G19_CANNOT))
     if plant == "cannot":
@@ -1498,7 +1501,8 @@ def test_a_stored_marker_gives_no_token_and_its_near_miss_does(mode, kind, text,
 def _assert_no_walk_reaches(mode, kind, text):
     """G19's six asserted rows: QSCRUB_TEXT_GONE and the reference marker in an entry's id leaf, QSCRUB_TEXT_GONE
     in a reference: longer than the model's bound, and the (a) branch writes only slot and reference markers
-    (:87811-87814) and the reference marker only at a top-level reference (:87813)."""
+    (_qscrub_form's walk, its `if cls == "a":` branch) and the reference marker only at a top-level reference (that
+    branch's `if len(path) == 1: return ref_mark.get(path[0], node)`)."""
     _path, bound = _g19_leaf(mode, kind)
     assert kind in ("id", "ref") and len(G19_TEXTS[text]) > bound, (kind, text, bound)
     branch, tree = _a_branch()
@@ -1635,3 +1639,13 @@ def test_every_text_a_walk_stores_is_one_of_the_five_and_each_of_the_five_is_sto
             assert t in stored, t
         for w in (main._qscrub_slot_marker, main._qscrub_ref_marker):
             assert any(main._qscrub_numbered(v, w) for v in stored), w.__name__
+
+
+def test_the_two_marker_writers_give_their_literal_texts_and_one_text_per_number():
+    """RULING-43-FIX-B-ROWS M5 (b): the slot and the reference writer pinned once by their literal texts, read
+    nowhere from the writers themselves: slot 1 and 2, reference 1 and 2; and for each writer, ten numbers give ten
+    different texts."""
+    assert [main._qscrub_slot_marker(k) for k in (1, 2)] == ["[deleted participant 1]", "[deleted participant 2]"]
+    assert [main._qscrub_ref_marker(n) for n in (1, 2)] == ["[deleted reference 1]", "[deleted reference 2]"]
+    for writer in (main._qscrub_slot_marker, main._qscrub_ref_marker):
+        assert len({writer(k) for k in range(1, 11)}) == 10, writer.__name__
