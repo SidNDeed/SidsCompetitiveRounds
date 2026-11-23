@@ -76696,7 +76696,7 @@ async def admin_list_quarantine(
          ORDER BY s.created_at DESC, s.id DESC
     """, {"body_max": QDIG_BODY_MAX_BYTES, "budget": QDIG_DECODE_BUDGET_BYTES})
         # Item 43: the ledger read in this snapshot (the open ids, player_names' accounts), each row as _qscrub_view_row makes it.
-        view, hits = await _qscrub_view_rows(h._db, rows, admit=h._admit,
+        view, hits = await _qscrub_view_rows(h._db, rows, admit_read=h._admit,
                                              extra_ids=[s for r in rows for s in (r["name_sids"] or [])])
         pairs = _qdig_read_rows(view)
         # QDIG-1: the facts the reason and the score read, in one batch (_qdig_load). A failure, or the deadline, leaves them empty: every
@@ -87930,7 +87930,7 @@ def _qscrub_form(mode, payload, note, rooms, record, hits) -> dict:
                    or (room_hidden and not rec["room_hidden"])}
 
 
-async def _qscrub_ledger_hits(db, ids, admit=None, probe=False):
+async def _qscrub_ledger_hits(db, ids, admit_read=None, probe=False):
     """Which of these ids the deletion ledger records: one statement, no
     lock, inside a savepoint. None when the ledger cannot be read: the read
     failed, or MATCH_HMAC_SECRET is unset while the ledger holds any row (no
@@ -87938,7 +87938,7 @@ async def _qscrub_ledger_hits(db, ids, admit=None, probe=False):
     secret unset and the ledger empty the answer is the empty set (the
     server's unverified mode, in which delete_player_data refuses every
     deletion). The caller treats None as every participant deleted.
-    `admit` (the triage handle's deadline) is called before the statement
+    `admit_read` (the triage handle's deadline) is called before the statement
     and may raise. With no id the answer is the empty set without a
     statement, unless `probe`: then the statement runs all the same, so a
     row whose every participant is rewritten learns whether the ledger can
@@ -87947,8 +87947,8 @@ async def _qscrub_ledger_hits(db, ids, admit=None, probe=False):
     if not ids and not probe:
         return set()
     by_hash = {_hash_steam_id(s): s for s in ids}
-    if admit is not None:
-        admit()
+    if admit_read is not None:
+        admit_read()
     try:
         async with db.begin_nested():
             if not MATCH_HMAC_SECRET:
@@ -88011,7 +88011,7 @@ def _qscrub_room_out(row, value):
     return QSCRUB_ROOM_HIDDEN if (value is not None and row.get("_qscrub_room_hidden")) else value
 
 
-async def _qscrub_view_rows(db, rows, extra_ids=(), admit=None) -> tuple:
+async def _qscrub_view_rows(db, rows, extra_ids=(), admit_read=None) -> tuple:
     """(rows as every output shows them, the ledger's answer). ONE ledger
     read for every open participant id of the rows and `extra_ids`, made
     AFTER every identity read of the caller (a read-committed caller) or in
@@ -88022,23 +88022,23 @@ async def _qscrub_view_rows(db, rows, extra_ids=(), admit=None) -> tuple:
     for r in rows:
         ids |= _qscrub_open_ids(r.get("mode"), _qscrub_load(r.get("payload")), r.get("scrub_record"))
     unread = [str(r["id"]) for r in rows if r.get("payload") is None and r.get("id") is not None]
-    opens = await _qscrub_open_ids_by_sql(db, unread, admit)
+    opens = await _qscrub_open_ids_by_sql(db, unread, admit_read)
     for o in opens.values():
         ids |= o
-    hits = await _qscrub_ledger_hits(db, ids, admit, bool(rows))
+    hits = await _qscrub_ledger_hits(db, ids, admit_read, bool(rows))
     return [_qscrub_view_row(r, hits, opens.get(str(r.get("id")))) for r in rows], hits
 
 
-async def _qscrub_open_ids_by_sql(db, qids, admit=None) -> dict:
+async def _qscrub_open_ids_by_sql(db, qids, admit_read=None) -> dict:
     """{row id: its open participant ids}, read by the two slot statements
     (whatever the body's size)."""
     if not qids:
         return {}
-    if admit is not None:
-        admit()
+    if admit_read is not None:
+        admit_read()
     refs = (await db.execute(text(_QSCRUB_SQL_SLOT_REFS), {"ids": list(qids)})).mappings().all()
-    if admit is not None:
-        admit()
+    if admit_read is not None:
+        admit_read()
     players = (await db.execute(text(_QSCRUB_SQL_SLOT_PLAYERS), {"ids": list(qids)})).mappings().all()
     by_row = {}
     for p in players:
@@ -88046,9 +88046,9 @@ async def _qscrub_open_ids_by_sql(db, qids, admit=None) -> dict:
     return {str(rr["id"]): _qscrub_open_ids_of_parts(rr, by_row.get(str(rr["id"]), [])) for rr in refs}
 
 
-async def _qscrub_read_rows(db, rows, admit=None) -> list:
+async def _qscrub_read_rows(db, rows, admit_read=None) -> list:
     """_qdig_read_rows over the rows as the outputs show them."""
-    view, _hits = await _qscrub_view_rows(db, rows, admit=admit)
+    view, _hits = await _qscrub_view_rows(db, rows, admit_read=admit_read)
     return _qdig_read_rows(view)
 
 
