@@ -2861,20 +2861,14 @@ def _readmit_definitions(sql):
 
 SCHEMA = SCHEMA + "\n" + _readmit_definitions(READMIT_MIGRATION.read_text(encoding="utf-8"))
 
-# The deletion ledger and the held report's scrub record, which the writer's
-# capture reads before it keeps a report, taken from 018_deleted_steam_ids.sql
-# and 428_held_report_scrub_record.sql ITSELF in the same way as the block
-# above: a definition that does not occur exactly once in its file stops the
-# harness at import. The ledger is dropped first, as the tables above are, so
-# no row of an earlier run is read.
+# The deletion ledger, which the writer's capture reads before it keeps a
+# report, taken from 018_deleted_steam_ids.sql ITSELF in the same way as the
+# block above: the harness stops at import when the definition does not occur
+# exactly once in that file. The ledger is dropped first, as the tables above
+# are, so no row of an earlier run is read.
 LEDGER_MIGRATION = MIGRATION.parent / "018_deleted_steam_ids.sql"
-SCRUB_MIGRATION = MIGRATION.parent / "428_held_report_scrub_record.sql"
 _LEDGER_DEFINITIONS = (
     r"CREATE TABLE IF NOT EXISTS deleted_steam_ids \([^;]*\);",
-)
-_SCRUB_DEFINITIONS = (
-    r"ALTER TABLE match_report_quarantine\s+ADD COLUMN IF NOT EXISTS scrub_record\b[^;]*;",
-    r"ALTER TABLE deleted_steam_ids\s+ADD COLUMN IF NOT EXISTS held_rewritten_at\b[^;]*;",
 )
 
 
@@ -2885,9 +2879,7 @@ def _migration_definitions(sql, patterns):
 
 
 SCHEMA = (SCHEMA + "\nDROP TABLE IF EXISTS deleted_steam_ids;\n"
-          + _migration_definitions(LEDGER_MIGRATION.read_text(encoding="utf-8"), _LEDGER_DEFINITIONS)
-          + "\n"
-          + _migration_definitions(SCRUB_MIGRATION.read_text(encoding="utf-8"), _SCRUB_DEFINITIONS))
+          + _migration_definitions(LEDGER_MIGRATION.read_text(encoding="utf-8"), _LEDGER_DEFINITIONS))
 
 LOBBY = uuid.UUID("0ea879a4-ff42-44c4-9473-4c58f89ef934")
 T0 = datetime(2026, 8, 7, 21, 15, 0, tzinfo=timezone.utc)
