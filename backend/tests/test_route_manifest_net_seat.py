@@ -1879,7 +1879,14 @@ def test_the_helper_closure_stays_affordable():
     # nothing imports those modules). No binding of the base's closure
     # leaves. The bound moves to 660, the measured value, for that reason
     # and no other.
-    assert code_worst <= 660, f"worst code closure {code_worst} of {total}"
+    # SESSION-STATS-1, RULING-17's fix sitting (2026-11-23): 661 measured at
+    # GET /api/v1/health, of 5889 indexed bindings (660 of 5888 at 12080189,
+    # the same walk over that tree's backend): +1 by name,
+    # session_stats._pstats_hits (FIX 4: a total under the contacts its record
+    # kept is not sent), reached through the same part's whole module. No
+    # binding of that closure leaves. The bound moves to 661, the measured
+    # value, for that reason and no other.
+    assert code_worst <= 661, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2399,7 +2406,13 @@ def test_the_helper_closure_stays_affordable():
     # binding of the base's closure leaves. The bound moves to 930, the
     # measured value, for that reason and no other. The median (242 against
     # 245) and p90 (423 against 425) bounds stay.
-    assert all_worst <= 930, f"worst closure {all_worst} of {total}"
+    # SESSION-STATS-1, RULING-17's fix sitting (2026-11-23): 931 measured at
+    # GET /api/v1/health, of 5889 indexed bindings (930 of 5888 at 12080189,
+    # the same walk over that tree's backend): +1 by name,
+    # session_stats._pstats_hits (FIX 4), the code binding counted in the
+    # code tier above; no import line is new and no binding leaves. The bound
+    # moves to 931, the measured value, for that reason and no other.
+    assert all_worst <= 931, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
