@@ -197,8 +197,14 @@ namespace CompetitiveRounds
             return list;
         }
 
-        /// <summary>The page's lanes: every player a part names, in the order the
-        /// games' lists give them (the asker's own first, as the server sends).</summary>
+        /// <summary>The page's lanes: the players of every game that carries a
+        /// part list, whatever became of each player's record (RULING-17 FIX 1).
+        /// First every player a part names, in the order the games' lists give
+        /// them (the asker's own first, as the server sends); then each such
+        /// game's players its `scores` name (the body's player id, the same id
+        /// `of` carries) that no part named, in ordinal order. So the player of
+        /// a record the server could not read keeps a lane and reads that game
+        /// as not recorded.</summary>
         internal static List<string> PlayLanes(IList<Game> games)
         {
             var ids = new List<string>();
@@ -208,7 +214,26 @@ namespace CompetitiveRounds
                 foreach (var p in g.PStats)
                     if (!ids.Contains(p.Of)) ids.Add(p.Of);
             }
+            foreach (var g in games)
+            {
+                if (g == null || g.PStats == null) continue;
+                var rest = new List<string>();
+                foreach (string id in g.Scores.Keys)
+                    if (!string.IsNullOrEmpty(id) && !ids.Contains(id)) rest.Add(id);
+                rest.Sort(StringComparer.Ordinal);
+                ids.AddRange(rest);
+            }
             return ids;
+        }
+
+        /// <summary>RULING-17 FIX 1 (c): THE one decision whether the "Your play"
+        /// page is built from the parts. The lanes when the body carries the
+        /// part's form (FORM B), none otherwise; the F5 model (BuildMine) and the
+        /// stream (BroadcastMinePages) both ask it, so the stream shows the page
+        /// exactly when F5 builds it.</summary>
+        internal static List<string> MineLanes(Envelope env)
+        {
+            return env != null && env.PStatsV == PS_WIRE_V ? PlayLanes(env.Games) : new List<string>();
         }
 
         /// <summary>One game's part of player `of`, or null when the game's list
@@ -461,9 +486,10 @@ namespace CompetitiveRounds
         /// broadcaster's playback. The stream shows the SET page alone (the bar
         /// and the tiles; the per-game rows stay F5's continuation pages), in the
         /// report's own page order (after Progress), whenever the body carries
-        /// the part, exactly when the F5 model builds the page from it; a body
-        /// without the part adds no page.</summary>
+        /// the part, exactly when the F5 model builds the page from it (both
+        /// ask MineLanes, RULING-17 FIX 1); a body without the part adds no
+        /// page.</summary>
         internal static int BroadcastMinePages(Envelope env)
-            => env != null && env.PStatsV == PS_WIRE_V && PlayLanes(env.Games).Count > 0 ? 1 : 0;
+            => MineLanes(env).Count > 0 ? 1 : 0;
     }
 }

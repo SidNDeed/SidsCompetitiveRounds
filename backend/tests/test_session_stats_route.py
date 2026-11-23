@@ -279,6 +279,19 @@ def test_a1_mutant_the_part_without_the_word_reds(ok_sessions, reader, monkeypat
 _SEEDS = {sr.CALLER: SEED_A, sr.OPP: SEED_B}
 
 
+def test_fix1_each_ranked_games_players_are_its_scores_keys_in_the_of_form(ok_sessions, reader):
+    """RULING-17 FIX 1: for each ranked 1v1 game of the body with the word, the
+    names its parts carry (`of`) are exactly the keys of that game's `scores`,
+    so the client can keep a lane for a player whose part did not come."""
+    body = sr._call(sr.FakeDb(), sr.CALLER, series=sr.SERIES, stats="1")
+    ranked = [g for g in body["games"] if g["match_id"] in {str(m) for m in RANKED}]
+    assert len(ranked) == len(RANKED)
+    for g in ranked:
+        assert sorted(p["of"] for p in g["pstats"]) == sorted(g["scores"]), \
+            "FIX 1: a ranked game's scores do not name its two players as `of` does"
+        assert len(g["scores"]) == 2
+
+
 def test_a2_each_player_sees_both_parts_each_from_its_own_record(ok_sessions, reader):
     """FORM B, A2: A and B each ask for the same series. Each body holds one
     part per participant, the asker's first; each player's planted values

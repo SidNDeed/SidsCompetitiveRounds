@@ -268,7 +268,94 @@ namespace CompetitiveRounds
                   (vecPath == null ? "no vector file" : vecs.Count + " vectors") + (vecBad.Length == 0 ? "" : " differ:" + vecBad));
             Check(r, "middle F-G mutant: the upper middle reds the shared vectors (control green)",
                   vecs.Count >= 7 && vecBad.Length == 0 && !mutVec, mutVec ? "mutant STAYED GREEN" : "mutant red as required");
+
+            // RULING-17 FIX 1: the lanes come from the games' players, not from the parts that arrived.
+            string gLnAsk, gLnOther, gLnBoth, gLnMutA, gLnMutB;
+            bool lnAsk = UnreadKeepsLanes(MineLanes, BroadcastMinePages, "asker", out gLnAsk);
+            bool lnOther = UnreadKeepsLanes(MineLanes, BroadcastMinePages, "other", out gLnOther);
+            bool lnBoth = UnreadKeepsLanes(MineLanes, BroadcastMinePages, "both", out gLnBoth);
+            bool lnMutA = UnreadKeepsLanes(MutantLanesFromParts, BroadcastMinePages, "both", out gLnMutA);
+            bool lnMutB = UnreadKeepsLanes(MineLanes, MutantStreamOwnCondition, "both", out gLnMutB);
+            Check(r, "lanes FIX 1: a one-game set with the asker's record unread keeps two lanes; the other lane's numbers are the plain set's; the stream shows the page as F5 builds it",
+                  lnAsk, gLnAsk);
+            Check(r, "lanes FIX 1: a one-game set with the other player's record unread keeps two lanes; the asker's numbers are the plain set's; the stream shows the page as F5 builds it",
+                  lnOther, gLnOther);
+            Check(r, "lanes FIX 1: a one-game set with both records unread keeps two lanes, neither with a part; the stream shows the page as F5 builds it",
+                  lnBoth, gLnBoth);
+            Check(r, "lanes FIX 1 mutant (a): lanes from the parts that arrived red the both-unread set (control green)",
+                  lnBoth && !lnMutA, "real " + gLnBoth + " | mutant " + (lnMutA ? "STAYED GREEN " : "red as required ") + gLnMutA);
+            Check(r, "lanes FIX 1 mutant (b): the stream deciding by its own condition reds the both-unread set (control green)",
+                  lnBoth && !lnMutB, "real " + gLnBoth + " | mutant " + (lnMutB ? "STAYED GREEN " : "red as required ") + gLnMutB);
         }
+
+        // RULING-17 FIX 1: one-game sets of players "1" (the asker) and "2": both records read, or one or both
+        // records unread (the server then sends no part for that player, RULING-16 F-E).
+        private const string PS_A_OK =
+            @"{""of"":""1"",""state"":""ok"",""cut"":0,""hits"":5,""drawn"":5,""on"":2,""off"":[-150,-90],""act"":[1,0],""mid"":-150}";
+
+        private static string OneGameBody(string parts)
+            => PsBody(@"{""match_id"":""u1"",""scores"":{""1"":3,""2"":1},""pstats"":[" + parts + "]}");
+
+        private static string BarText(TimingBar b)
+        {
+            var xs = new List<string>();
+            foreach (float x in b.X) xs.Add(x.ToString("F4", CultureInfo.InvariantCulture));
+            var acts = new List<string>();
+            foreach (bool a in b.Act) acts.Add(a ? "1" : "0");
+            return b.Games + "/" + (b.Hits.HasValue ? b.Hits.Value.ToString(CultureInfo.InvariantCulture) : "null") + "/" + b.Drawn
+                   + "/" + b.On + "/" + (b.Mid.HasValue ? b.Mid.Value.ToString(CultureInfo.InvariantCulture) : "null")
+                   + "/" + string.Join(",", xs.ToArray()) + "/" + string.Join(",", acts.ToArray());
+        }
+
+        /// <summary>`which` record unread ("asker", "other" or "both"): two lanes, "1" and "2"; the unread
+        /// player has no part (the page's words for a missing part); the read player's set bar is the plain
+        /// set's; the stream's page count equals the page F5 builds from the same lanes, and the page stands.</summary>
+        private static bool UnreadKeepsLanes(Func<Envelope, List<string>> lanesOf, Func<Envelope, int> stream,
+                                             string which, out string got)
+        {
+            var plainSet = Parse(OneGameBody(PS_A_OK + "," + PS_B_OK));
+            string arrived = which == "asker" ? PS_B_OK : which == "other" ? PS_A_OK : "";
+            var env = Parse(OneGameBody(arrived));
+            got = which + ": parse failed";
+            if (plainSet == null || env == null || env.Games.Count != 1 || plainSet.Games.Count != 1) return false;
+            var lanes = lanesOf(env);
+            bool ok = lanes.Count == 2 && lanes.Contains("1") && lanes.Contains("2");
+            string same = "";
+            foreach (string id in new[] { "1", "2" })
+            {
+                bool unread = which == "both" || (which == "asker" ? id == "1" : id == "2");
+                var part = PartOf(env.Games[0], id);
+                if (unread) ok &= part == null;
+                else
+                {
+                    string now = BarText(ComposeBar(PartsOf(env.Games, id))), was = BarText(ComposeBar(PartsOf(plainSet.Games, id)));
+                    ok &= part != null && now == was;
+                    same += " lane " + id + (now == was ? " as plain" : " DIFFERS " + now + " vs " + was);
+                }
+            }
+            int f5 = lanes.Count > 0 ? 1 : 0, shown = stream(env);
+            ok &= shown == f5 && f5 == 1;
+            got = which + ": lanes=" + string.Join(",", lanes.ToArray()) + " stream=" + shown + " f5=" + f5 + same;
+            return ok;
+        }
+
+        // RULING-17 FIX 1 mutant (a): the rule before the fix, the lanes from the parts that arrived only.
+        private static List<string> MutantLanesFromParts(Envelope env)
+        {
+            var ids = new List<string>();
+            if (env == null || env.PStatsV != PS_WIRE_V) return ids;
+            foreach (var g in env.Games)
+            {
+                if (g == null || g.PStats == null) continue;
+                foreach (var p in g.PStats)
+                    if (!ids.Contains(p.Of)) ids.Add(p.Of);
+            }
+            return ids;
+        }
+
+        // RULING-17 FIX 1 mutant (b): the stream deciding the page by a condition of its own (the line before the fix).
+        private static int MutantStreamOwnCondition(Envelope env)
+            => env != null && env.PStatsV == PS_WIRE_V && MutantLanesFromParts(env).Count > 0 ? 1 : 0;
 
         private static float Max(float[] xs)
         {

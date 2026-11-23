@@ -1716,6 +1716,12 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     "aim F-A (control): a side with no histogram, or a total of zero, draws nothing",
     "middle F-G: the client's middle gives each shared vector's value",
     "middle F-G mutant: the upper middle reds the shared vectors (control green)",
+    # RULING-17 FIX 1 (the lanes come from the games' players)
+    "lanes FIX 1: a one-game set with the asker's record unread keeps two lanes; the other lane's numbers are the plain set's; the stream shows the page as F5 builds it",
+    "lanes FIX 1: a one-game set with the other player's record unread keeps two lanes; the asker's numbers are the plain set's; the stream shows the page as F5 builds it",
+    "lanes FIX 1: a one-game set with both records unread keeps two lanes, neither with a part; the stream shows the page as F5 builds it",
+    "lanes FIX 1 mutant (a): lanes from the parts that arrived red the both-unread set (control green)",
+    "lanes FIX 1 mutant (b): the stream deciding by its own condition reds the both-unread set (control green)",
 ])
 def test_the_your_play_page_rules_each_have_a_case(harness_run, name):
     """SESSION-STATS-1: the part's parse, the timing bar's places and counts,

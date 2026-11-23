@@ -11,6 +11,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from _cs_structure import method_spans, strip_comments_only
 
 REPO = Path(__file__).resolve().parents[2]
@@ -81,7 +83,7 @@ def test_a_missing_part_or_game_is_said_never_drawn_as_zero():
     """T5/A4 (client side): a body without the part says so; a game without a
     bar draws its absence line; the set bar reads only games with a bar."""
     build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
-    assert "var lanes = env.PStatsV == PS_WIRE_V ? PlayLanes(env.Games) : new List<string>();" in build
+    assert "var lanes = MineLanes(env);" in build
     assert "if (lanes.Count == 0)" in build and 'I18n.Tr("Play stats are not in this report")' in build
     side = _cs_body(MODEL, "private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)")
     assert "ComposeBar(parts)" in side and "if (set.Games == 0) s.SetAbsent = SetAbsence(parts);" in side
@@ -121,8 +123,7 @@ def test_every_new_player_string_is_in_the_extracted_catalogue():
 
 
 def test_formb_each_column_reads_only_its_own_players_parts():
-    """FORM B (RULING-7): one column per player a part names, in the server's
-    order (the asker's own first); each column and each game lane is built
+    """FORM B (RULING-7): one column per lane; each column and each game lane is built
     from THAT player's part, found by its `of`, never by its place; the page
     carries its one line on what the numbers are."""
     build = _cs_body(MODEL, "internal static Mine BuildMine(Model m, Envelope env)")
@@ -133,6 +134,70 @@ def test_formb_each_column_reads_only_its_own_players_parts():
     assert "if (p.Of == of) return p;" in part_of
     view = _cs_body(VIEW, "private static void DrawMineSet(Rect r, SessionReportModel.Mine y)")
     assert "y.Note" in view and "y.Sides[i]" in view
+
+
+_STREAM_PAGES = re.compile(r"internal static int BroadcastMinePages\(Envelope env\)\s*=>\s*([^;]*);")
+
+
+def _check_one_page_decision(rules_text, model_text):
+    """RULING-17 FIX 1 (c): MineLanes is the one function that decides the
+    page; BuildMine and BroadcastMinePages both take it and hold no condition
+    of their own; PlayLanes reads each game's players (its scores) besides
+    the parts that arrived."""
+    lanes = _cs_text_body(rules_text, "internal static List<string> MineLanes(Envelope env)")
+    assert lanes is not None, "FIX 1: no MineLanes"
+    assert "env.PStatsV == PS_WIRE_V" in lanes and "PlayLanes(env.Games)" in lanes
+    build = _cs_text_body(model_text, "internal static Mine BuildMine(Model m, Envelope env)")
+    assert "var lanes = MineLanes(env);" in build, "FIX 1: BuildMine does not take its lanes from MineLanes"
+    assert "PStatsV" not in build and "PlayLanes(" not in build, "FIX 1: BuildMine holds a condition of its own"
+    stream = _STREAM_PAGES.search(strip_comments_only(rules_text))
+    assert stream and stream.group(1).strip() == "MineLanes(env).Count > 0 ? 1 : 0", \
+        "FIX 1: the stream decides the page by a condition of its own"
+    play = _cs_text_body(rules_text, "internal static List<string> PlayLanes(IList<Game> games)")
+    assert "g.Scores.Keys" in play, "FIX 1: the lanes come from the parts that arrived only"
+
+
+def _cs_text_body(text, signature):
+    """The comment-stripped body of `signature` in a C# source text, or None."""
+    i = text.find(signature)
+    if i < 0:
+        return None
+    j = text.index("{", i)
+    depth, k = 0, j
+    while True:
+        c = text[k]
+        depth += c == "{"
+        depth -= c == "}"
+        k += 1
+        if depth == 0:
+            return strip_comments_only(text[j:k])
+
+
+def test_fix1_one_function_decides_the_page_for_f5_and_the_stream():
+    """RULING-17 FIX 1 (c): the F5 model and the stream ask one function
+    whether the page is built, its lanes read each game's scores besides the
+    parts, and no other client file derives lanes."""
+    rules = RULES.read_text(encoding="utf-8")
+    model = MODEL.read_text(encoding="utf-8")
+    _check_one_page_decision(rules, model)
+    for path in sorted(PLUGIN.glob("*.cs")):
+        if path.name == RULES.name:
+            continue
+        text = strip_comments_only(path.read_text(encoding="utf-8"))
+        assert "PlayLanes(" not in text, f"FIX 1: {path.name} derives lanes outside MineLanes"
+
+
+def test_fix1_mutant_the_streams_own_condition_reds():
+    """RULING-17 FIX 1: BroadcastMinePages with the condition of its own it had
+    before the fix reds the one-decision check; control: the tree's text."""
+    rules = RULES.read_text(encoding="utf-8")
+    model = MODEL.read_text(encoding="utf-8")
+    _check_one_page_decision(rules, model)
+    own = "=> env != null && env.PStatsV == PS_WIRE_V && PlayLanes(env.Games).Count > 0 ? 1 : 0;"
+    mutant = _STREAM_PAGES.sub("internal static int BroadcastMinePages(Envelope env)\n            " + own, rules)
+    assert mutant != rules
+    with pytest.raises(AssertionError, match="FIX 1: the stream decides the page by a condition of its own"):
+        _check_one_page_decision(mutant, model)
 
 
 def test_the_client_part_holds_the_private_line():
@@ -334,8 +399,8 @@ def test_t12_a_tile_head_wraps_inside_its_tile():
 
 def test_t12_the_stream_shows_the_set_page_alone_for_twice_the_page_time():
     """RULING-10 and RULING-11: the stream keeps the report's own page order
-    (the set page after Progress), shows the set page alone (no game rows),
-    whenever the body carries the part, and keeps it on screen twice the
+    (the set page after Progress), shows the set page alone (no game rows)
+    when MineLanes gives a lane, and keeps it on screen twice the
     standard page time: one constant beside the standard one."""
     core = strip_comments_only(RULES_CORE.read_text(encoding="utf-8"))
     assert core.count("internal const float BROADCAST_MINE_PAGE_TIMES = 2f;") == 1
@@ -345,7 +410,7 @@ def test_t12_the_stream_shows_the_set_page_alone_for_twice_the_page_time():
     assert "float d = BroadcastPageDwell(configured);" in dwell and "d * BROADCAST_MINE_PAGE_TIMES" in dwell
     rules = strip_comments_only(RULES.read_text(encoding="utf-8")).replace("\r\n", "\n")
     assert ("internal static int BroadcastMinePages(Envelope env)\n"
-            "            => env != null && env.PStatsV == PS_WIRE_V && PlayLanes(env.Games).Count > 0 ? 1 : 0;") in rules
+            "            => MineLanes(env).Count > 0 ? 1 : 0;") in rules
     mine = _cs_body(VIEW, "private static void DrawMine(Rect body, SessionReportModel.Model m, int sub, bool rows)")
     assert mine.index("DrawMineTiles(") < mine.index("if (!rows) return;") < mine.index("mineStarts[sub]")
     b = _cs_body(VIEW, "internal static int DrawBroadcast(SessionReportModel.Model m, int pg)")

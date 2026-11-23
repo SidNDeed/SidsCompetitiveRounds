@@ -542,7 +542,7 @@ namespace CompetitiveRounds
         internal static Mine BuildMine(Model m, Envelope env)
         {
             var y = new Mine { Title = I18n.Tr("Your play") };
-            var lanes = env.PStatsV == PS_WIRE_V ? PlayLanes(env.Games) : new List<string>();
+            var lanes = MineLanes(env);
             if (lanes.Count == 0)
             {
                 y.Missing = I18n.Tr("Play stats are not in this report");
