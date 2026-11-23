@@ -330,6 +330,70 @@ def test_t12_a_state_key_mark_is_drawn_by_the_lane_marks_call():
         assert len(re.findall(r"\b" + name + r"\b", whole)) == 2, name   # its declaration and DrawPressMark
 
 
+_BAR_SIG = ("private static void DrawTimingBar(Rect t, SessionReportRules.TimingBar b, "
+            "string left, string right, string zero, bool big)")
+_PRESS_LOOP = "for (int i = 0; i < b.X.Count; i++)"
+_PRESS_CALL = "DrawPressMark(t.x + t.width * b.X[i] - 1.5f, t.y, t.height, i < b.Act.Count && b.Act[i]);"
+_ZERO_CALL = "DrawZeroMark(t, b.Zero);"
+
+
+def _check_zero_mark_under_the_presses(bar):
+    """FIX 3: in DrawTimingBar's own span the 0 mark is drawn by one call, and
+    it and the edge marks stand before the press loop; after the loop no mark
+    is filled (only the two count labels follow)."""
+    loop = bar.index(_PRESS_LOOP)
+    assert "b.Zero" in bar and bar.index("b.Zero") < loop, "FIX 3: the 0 mark is painted after the press marks"
+    assert bar.count(_ZERO_CALL) == 1 and bar.count("b.Zero") == 1, "FIX 3: the 0 mark is not drawn by one call"
+    assert bar.index("if (b.Left > 0) DrawEdgeMark(t, true);") < loop
+    assert bar.index("if (b.Right > 0) DrawEdgeMark(t, false);") < loop
+    after = bar[loop:].replace(_PRESS_LOOP, "", 1).replace(_PRESS_CALL, "", 1)
+    assert "Fill(" not in after and "Draw" not in after and "b.Zero" not in after, \
+        "FIX 3: a mark is painted over the track after the press marks"
+
+
+def _contrast(a, b):
+    def lin(v):
+        v = v / 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    def lum(c):
+        r, g, bl = (lin(x) for x in c)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_fix3_the_zero_mark_is_painted_under_the_presses_and_each_state_reads_on_it():
+    """RULING-17 FIX 3 (X1): the 0 mark and the edge marks are painted before
+    the press marks; the mark's line through the track is a colour on which
+    both press colours stand at a contrast of 3 or more, and which stands at 3
+    or more on the track; its two white stubs lie outside the track (above
+    and below it), where no press mark is drawn."""
+    bar = _cs_body(VIEW, _BAR_SIG)
+    _check_zero_mark_under_the_presses(bar)
+    line, track = _view_colour("ZERO_MARK_LINE"), _view_colour("BAR_TRACK")
+    for name in ("BAR_ACTIVE", "BAR_NOT_ACTIVE"):
+        assert _contrast(_view_colour(name), line) >= 3.0, name
+    assert _contrast(line, track) >= 3.0
+    mark = _cs_body(VIEW, "private static float DrawZeroMark(Rect t, float zero)")
+    fills = re.findall(r"Fill\(new Rect\(([^;]*)\), ([A-Za-z_.]+)\);", mark)
+    assert sorted(c for _, c in fills) == ["Color.white", "Color.white", "ZERO_MARK_LINE"], fills
+    stubs = [r for r, c in fills if c == "Color.white"]
+    assert any("t.y - 6f, 4f, 6f" in r for r in stubs) and any("t.yMax, 4f, 6f" in r for r in stubs), stubs
+
+
+def test_fix3_mutant_the_zero_mark_after_the_presses_reds():
+    """RULING-17 FIX 3: the bar's body with the 0 mark's call moved after the
+    press loop (the order before the fix) reds the order check; control: the
+    tree's body."""
+    bar = _cs_body(VIEW, _BAR_SIG)
+    _check_zero_mark_under_the_presses(bar)
+    mutant = bar.replace(_ZERO_CALL, "", 1).replace(_PRESS_CALL, _PRESS_CALL + "\n            " + _ZERO_CALL, 1)
+    assert mutant != bar
+    with pytest.raises(AssertionError, match="FIX 3: the 0 mark is painted after the press marks"):
+        _check_zero_mark_under_the_presses(mutant)
+
+
 def test_t12_the_bar_head_and_the_count_column_never_read_as_one_count():
     """RULING-12 (b): the bar's head says which presses it shows ("presses
     that met a shot"); the count column beside it names ALL shots that reached

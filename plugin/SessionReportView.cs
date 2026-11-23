@@ -766,6 +766,10 @@ namespace CompetitiveRounds
         // (SessionReportModel.PALETTE) by test_session_stats_client.py.
         private static readonly Color BAR_ACTIVE = new Color(64f / 255f, 224f / 255f, 255f / 255f, 1f);
         private static readonly Color BAR_NOT_ACTIVE = new Color(205f / 255f, 211f / 255f, 219f / 255f, 1f);
+        // RULING-17 FIX 3: the 0 mark's line through the track: a neutral mid
+        // grey, darker than both press colours and brighter than the track
+        // (each pair at a contrast of 3 or more, held by test_session_stats_client.py).
+        private static readonly Color ZERO_MARK_LINE = new Color(96f / 255f, 108f / 255f, 126f / 255f, 1f);
         private const float TILE_HEAD_ROW_H = 20f;
         private static readonly Dictionary<string, List<string>> tileHeadRows = new Dictionary<string, List<string>>();
         private static readonly Color BAR_EDGE = new Color(0.86f, 0.52f, 0.95f, 1f);
@@ -906,9 +910,9 @@ namespace CompetitiveRounds
         /// <summary>The bar: a dark track, a grid every 200 ms, one thin line per
         /// press that met a shot (DrawPressMark: full and cyan when the block was
         /// active at the contact; neutral grey and broken in its middle when it
-        /// was not, so the form reads by shape as well as colour), a bright 0
-        /// mark, and the presses beyond each end counted there. No zone is
-        /// shaded.</summary>
+        /// was not, so the form reads by shape as well as colour), the 0 mark
+        /// (DrawZeroMark) and the presses beyond each end counted there, both
+        /// marks painted under the press marks. No zone is shaded.</summary>
         private static void DrawTimingBar(Rect t, SessionReportRules.TimingBar b, string left, string right, string zero, bool big)
         {
             Fill(t, BAR_TRACK);
@@ -922,10 +926,9 @@ namespace CompetitiveRounds
                         "<color=#8FA3B8>" + (ms > 0 ? "+" : "") + ms.ToString(INV) + "</color>", stTinyC);
             }
             float mid = t.y + t.height / 2f;
-            for (int i = 0; i < b.X.Count; i++)
-                DrawPressMark(t.x + t.width * b.X[i] - 1.5f, t.y, t.height, i < b.Act.Count && b.Act[i]);
-            float zx = t.x + t.width * b.Zero;
-            Fill(new Rect(zx - 2f, t.y - 6f, 4f, t.height + 8f), Color.white);
+            // RULING-17 FIX 3: every mark is painted BEFORE the press marks, so a
+            // press at the contact (or beside an edge) is never covered.
+            float zx = DrawZeroMark(t, b.Zero);
             if (big && !string.IsNullOrEmpty(zero))
                 GUI.Label(new Rect(zx - 120f, t.y - 28f, 240f, 20f), zero, stTinyC);
             // R22: a press beyond the range is drawn AT the edge with its own mark
@@ -933,8 +936,26 @@ namespace CompetitiveRounds
             // press lines) and counted in words; none is dropped.
             if (b.Left > 0) DrawEdgeMark(t, true);
             if (b.Right > 0) DrawEdgeMark(t, false);
+            for (int i = 0; i < b.X.Count; i++)
+                DrawPressMark(t.x + t.width * b.X[i] - 1.5f, t.y, t.height, i < b.Act.Count && b.Act[i]);
             if (left.Length > 0) GUI.Label(new Rect(t.x + 8f, mid - 9f, 260f, 18f), "<color=#8FA3B8>" + left + "</color>", stTiny);
             if (right.Length > 0) GUI.Label(new Rect(t.xMax - 268f, mid - 9f, 260f, 18f), "<color=#8FA3B8>" + right + "</color>", stSmallR);
+        }
+
+        /// <summary>RULING-17 FIX 3: the 0 mark (the contact) of a track `t` at
+        /// `zero` (0..1 along the axis), painted before the press marks: two
+        /// white stubs just above and just below the track, where no press mark
+        /// is ever drawn, and a 2 px line through the track in ZERO_MARK_LINE,
+        /// a colour on which both press forms read (a press on it covers it;
+        /// the broken form's gap shows the line, darker than the press). The
+        /// mark reads with and without a press on it. Returns its x.</summary>
+        private static float DrawZeroMark(Rect t, float zero)
+        {
+            float zx = t.x + t.width * zero;
+            Fill(new Rect(zx - 2f, t.y - 6f, 4f, 6f), Color.white);
+            Fill(new Rect(zx - 1f, t.y, 2f, t.height), ZERO_MARK_LINE);
+            Fill(new Rect(zx - 2f, t.yMax, 4f, 6f), Color.white);
+            return zx;
         }
 
         /// <summary>RULING-12 (a): THE one mark of a press in a box of height `h`
