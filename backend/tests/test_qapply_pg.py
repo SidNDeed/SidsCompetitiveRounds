@@ -2962,6 +2962,9 @@ _F6_NOT_REACHED = {
                                " replay never makes"),
     "_qapply_unit": ("its try body is the unit's own yield, which issues no statement of its own; its handler"
                      " is the point that ends every action busy once the mark is set"),
+    "_janitor_print": "prints one line; its try body issues no statement",
+    "_qscrub_load": "reads a held body's JSON text; its try body issues no statement",
+    "_qscrub_record": "reads a row's scrub record from JSON text; its try body issues no statement",
 }
 
 
@@ -3060,7 +3063,7 @@ def test_f6_each_swept_handler_that_a_lock_reaches_ends_the_action(monkeypatch):
     route reaches turns this red. The service lookup's handler is reached
     by making its refresh fall due inside the unit (F7's interleaving)."""
     handlers = _f6_handlers()
-    assert len(handlers) == 38 and sum(1 for h in handlers if h[2] == "goes on") == 18, (
+    assert len(handlers) == 42 and sum(1 for h in handlers if h[2] == "goes on") == 20, (
         "the sweep moved: re-pin with its reason", [(f, i, a) for f, i, a, _ in handlers])
     key = 0x5F6A11
 
@@ -3421,6 +3424,8 @@ R10_EXCEPTIONS = {
     "other_lobby": ("the stored state the verdict reads as recorded (_QAPPLY_SQL_RECORDED finds the room under "
                     "any lobby), Credit's sentence for it; Accept's body names the other lobby"),
     "can_accept": "the verdict's shape: can_credit is False wherever can_accept is True (its last return)",
+    "note_gone": "Discard's own sentence, stored as the note of a row with a scrub record; the verdict states Accept's and Credit's answers and none of Discard's",
+    "note_not_kept": "Discard's own sentence, its answer for a row with a scrub record; the verdict states Accept's and Credit's answers and none of Discard's",
 }
 # The verdict's helpers whose returns are keys or sentences of the table.
 R10_TEXT_HELPERS = ("_qapply_held_check", "_qapply_gate_text", "_qapply_number_text",
@@ -3674,6 +3679,20 @@ def test_seam_f2a_every_answer_of_the_routes_is_a_sentence_of_the_table():
     assert bad == [], ("F2a an answer of the routes outside the table", bad)
     assert set(R10_PASS_THROUGH) == {"_QapplyServiceWait"} and \
         R10_PASS_THROUGH["_QapplyServiceWait"][0] == {"service_policy_unavailable"}
+
+
+def test_seam_f2a_the_running_table_is_its_literal():
+    """F2a's readers take the table's keys from its literal in main.py's text: the running table is that literal,
+    whole (RULING-43-FIX-C R3). On a difference the message names the keys only one side holds and the keys whose
+    sentences differ, and no sentence."""
+    _tree_, _funcs, dicts, _keys = _r10_parse()
+    literal, running = ast.literal_eval(dicts["_QAPPLY_TEXTS"]), dict(main._QAPPLY_TEXTS)
+    diff = {"literal only": sorted(set(literal) - set(running)),
+            "running table only": sorted(set(running) - set(literal)),
+            "sentences differ": sorted(k for k in set(literal) & set(running) if literal[k] != running[k])}
+    assert diff == {"literal only": [], "running table only": [], "sentences differ": []}, (
+        "the running table is not its literal", diff)
+    assert len(literal) == len(running) >= 1
 
 
 def _r10_plant(src, old, new):

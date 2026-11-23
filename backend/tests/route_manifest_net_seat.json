@@ -241,7 +241,7 @@
           ],
           "main",
           "admin_list_quarantine",
-          "53aae6ed3d767c9026bfc8815c0f53f81d7a8f78"
+          "e60c64a68d70d8dfe617430642396a36938128c4"
         ],
         [
           "/api/v1/admin/quarantine/triage",
@@ -259,7 +259,7 @@
           ],
           "main",
           "admin_quarantine_triage_group",
-          "833a74dd0111bae6581f07ac4708ea3303a66ee4"
+          "0c424e1f92f5aaa14d57e8d211193a8a0a9dee2e"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/accept",
@@ -268,7 +268,7 @@
           ],
           "main",
           "admin_accept_quarantine",
-          "f481ac34f167c6b30f4791ab3fc4cfce76dd07bc"
+          "ffdc271953e44259100ec17e55b8aab67a3ba739"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/credit",
@@ -277,7 +277,7 @@
           ],
           "main",
           "admin_credit_quarantine",
-          "fe353f1d8c74f2afc10ff8d8c344f794c73473f0"
+          "984a0dd7d05f0fd3d4330e853651c2e537172edc"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/discard",
@@ -286,7 +286,7 @@
           ],
           "main",
           "admin_discard_quarantine",
-          "5ac137f068de3356f029eb5abe8a26b9414324b5"
+          "d80b8a120390c1a3b830c4a3be5cf4a343e71435"
         ],
         [
           "/api/v1/admin/recent-series",
@@ -529,7 +529,7 @@
           ],
           "main",
           "submit_ffa_match",
-          "ac3b8acbcd26f2e61de96884db8193cd3d73a7ba"
+          "9c211200f4d2fa3f1cd0c7c24066f1ed20c75fad"
         ],
         [
           "/api/v1/h2h/{steam_id}/{opponent_steam_id}",
@@ -592,7 +592,7 @@
           ],
           "main",
           "internal_quarantine_digest",
-          "b7529689fbdfb8d9b29cdaa97ef0b6f08a6f3068"
+          "cbc7bbe2f30016637feff9515c0cc84578d34dee"
         ],
         [
           "/api/v1/internal/recent-flags",
@@ -4121,7 +4121,7 @@
       [
         "main",
         "lifespan",
-        "302b02e3f51de8837c859b173705d97964d468a3"
+        "ca317909ffc5c697ea26f632a5dfe595cc65db4f"
       ]
     ]
   },

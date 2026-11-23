@@ -26,7 +26,6 @@ import time
 import types
 import typing
 
-import annotated_types
 import pytest
 from pydantic import BaseModel, ValidationError
 
@@ -1304,8 +1303,8 @@ def test_the_model_takes_each_floor_rows_value_at_its_leaves(mode, pat):
 def test_each_floor_rows_value_is_its_leafs_lower_bound_read_from_the_model(mode, pat):
     """For the same 14 paths, the row's value equals the lower bound of the model's field as read from its metadata (ge, or gt plus one), not typed a second time."""
     field = _field_at(MODELS[mode], pat)
-    lows = [m.ge for m in field.metadata if isinstance(m, annotated_types.Ge)]
-    lows += [m.gt + 1 for m in field.metadata if isinstance(m, annotated_types.Gt)]
+    lows = [m.ge for m in field.metadata if getattr(m, "ge", None) is not None]
+    lows += [m.gt + 1 for m in field.metadata if getattr(m, "gt", None) is not None]
     assert len(lows) == 1, ("the field's lower bound is not read from its metadata", mode, pat, field.metadata)
     assert main._qscrub_number_floor(mode, _concrete(pat)) == lows[0]
 

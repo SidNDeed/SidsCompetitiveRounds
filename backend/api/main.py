@@ -75940,7 +75940,7 @@ _QAPPLY_TEXTS = {
     "claimed": "This game was already applied or credited from another held report; nothing was changed.",
     "sibling_credited": ("Another held report of this lobby was credited as game {g}; credit this one only "
                          "if it is a different game."),
-}
+    "note_gone": "The admin's note was not kept, because this report named an account that was deleted.", "note_not_kept": "Discarded. The note was not kept, because this report named an account that was deleted."}
 
 # Which sentence each word of _ffa_report_verify carries in Credit and in the
 # list's flags.
@@ -87445,13 +87445,13 @@ QSCRUB_TEXT_GONE = "[removed: named a deleted user]"      # fits the shortest (c
 QSCRUB_ROOM_HIDDEN = "[room hidden: it names a deleted account]"
 QSCRUB_RECORD_V = 1
 QSCRUB_DELETED_WORD = "deleted player"              # _qdig_name's word
-# Discard's two fixed sentences, beside the others (qapply_texts.tsv). On a
-# row with a scrub record, the CASE inside Discard's UPDATE stores note_gone
-# in place of the request's note, and the answer carries note_not_kept.
-_QAPPLY_TEXTS.update({
-    "note_gone": "The admin's note was not kept, because this report named an account that was deleted.",
-    "note_not_kept": "Discarded. The note was not kept, because this report named an account that was deleted.",
-})
+# Discard's two fixed sentences, note_gone and note_not_kept, are the last two
+# entries of _QAPPLY_TEXTS (qapply_texts.tsv) and stand on its closing line: a
+# new line there would move every line between that table and this tail, and
+# two frozen tables of the tests cite lines of that stretch
+# (backend/tests/grammar_shapes_a1.py, ro_covered.py). On a row with a scrub
+# record, the CASE inside Discard's UPDATE stores note_gone in place of the
+# request's note, and the answer carries note_not_kept.
 _QSCRUB_TEAM_SEATS = ("t1a", "t1b", "t2a", "t2b")
 _QSCRUB_REF_FIELDS = {"ffa": ("winner_steam_id", "reported_by_steam_id"), "team": ("reported_by_steam_id",)}
 _QSCRUB_SEAT = frozenset(_QSCRUB_TEAM_SEATS)
@@ -88269,11 +88269,26 @@ def _qscrub_record_text(f) -> str:
                         "owned": dict(f["owned"]), "room_hidden": bool(f["room_hidden"])}, sort_keys=True)
 
 
+def _qscrub_with_leaf(obj, path, val):
+    """A copy of a report model (or of a list of them) in which the leaf at `path` holds `val`: a field is
+    read by a subscript of dict(model) and written by model_copy's update, a list entry by its index; no
+    attribute is read or set by a computed name."""
+    if not path:
+        return val
+    seg = path[0]
+    if type(seg) is int:
+        out = list(obj)
+        out[seg] = _qscrub_with_leaf(obj[seg], path[1:], val)
+        return out
+    return obj.model_copy(update={seg: _qscrub_with_leaf(dict(obj)[seg], path[1:], val)})
+
+
 def _qscrub_model_of(model, pl, row, validate):
     """The report model of a body as an output shows it (method B's readers): a rewritten slot's markers
     are longer than the models' id fields admit, so the model is validated over a copy in which each (a)
     leaf holding a value of the row's deleted set (row["_qscrub_gone"], from its record) holds "" instead,
-    and each such leaf of the returned model holds the marker again. With no deleted set: validate as is."""
+    and each such leaf of the returned model (a copy, _qscrub_with_leaf) holds the marker again. With no
+    deleted set: validate as is."""
     gone = frozenset(row.get("_qscrub_gone") or ())
     if not gone or type(pl) is not dict:
         return validate(model, pl)
@@ -88290,10 +88305,7 @@ def _qscrub_model_of(model, pl, row, validate):
         return node
     m = validate(model, strip(pl, ()))
     for path, val in at:
-        obj = m
-        for seg in path[:-1]:
-            obj = obj[seg] if type(seg) is int else getattr(obj, seg)
-        setattr(obj, path[-1], val)
+        m = _qscrub_with_leaf(m, path, val)
     return m
 
 
