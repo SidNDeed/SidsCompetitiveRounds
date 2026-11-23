@@ -18,6 +18,15 @@ record of the game, through the builder called once per participant with
 source="self"; what one game measured about the other player is never
 read here.
 
+What the record's sender states and the page takes as measured (RULING-17
+FIX 4): the omit counts and the reaction bit only take away (`cut`, no
+reaction rows); a press's window length `len` decides whether the press
+counts as matched to a contact and whether it was active at it; `hits` is
+the number shown as the shots that reached the player, and a total under
+the contacts the record kept is not sent. A sender's own false value changes
+only what this page shows of that sender's own play: it moves no result,
+rating, gold or stored row, and the page judges nothing.
+
 State words, decided per part in this order (the client shows the words):
   "mode"  the game is not a ranked 1v1, the only mode that records this;
   "gone"  the body shows the player as a deleted account (pstats_live_id),
@@ -47,6 +56,17 @@ def pstats_lower_middle(values):
 
 def _pstats_int_or_none(v):
     return None if v is None else int(v)
+
+
+def _pstats_hits(contacts):
+    """`hits`, the shots that reached the player: the record's own total as its
+    sender measured it. A total under the count of the contacts the record
+    kept for the same game contradicts the record's own rows and is not sent;
+    the page then shows its absence form (RULING-17 FIX 4)."""
+    total, listed = contacts.get("total"), contacts.get("listed")
+    if total is None or (listed is not None and int(total) < int(listed)):
+        return None
+    return int(total)
 
 
 def _pstats_aim(answer):
@@ -106,7 +126,7 @@ def pstats_game_part(*, recorded_mode, records, subject, build):
     return {
         "state": "ok",
         "cut": 1 if answer.get("cut") else 0,
-        "hits": _pstats_int_or_none(contacts.get("total")),
+        "hits": _pstats_hits(contacts),
         "drawn": _pstats_int_or_none(contacts.get("listed")),
         "on": _pstats_int_or_none(contacts.get("active")),
         "off": off,

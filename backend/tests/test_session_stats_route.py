@@ -697,6 +697,44 @@ def test_fix2_mutant_the_zero_restored_reds(line, old, reason):
         _check_no_zero_measurement(_mutant_zero_restored(line, old))
 
 
+# -- RULING-17 FIX 4: a total under the contacts kept for its game is not shown -----------
+
+def _check_total_not_under_kept(part_fn):
+    """FIX 4 (b): `hits` is the record's total when it is at least the count
+    of the contacts kept for the game; a total under that count, or none, is
+    not sent."""
+    def hits(total, listed):
+        ans = _answer(2)
+        ans["contacts"] = dict(ans["contacts"], total=total, listed=listed)
+        return _part_with(part_fn, ans)["hits"]
+    assert hits(4, 4) == 4 and hits(9, 4) == 9, "FIX 4: a total at or over its kept contacts is not sent"
+    assert hits(None, 4) is None
+    assert hits(3, 4) is None, "FIX 4: a total under its kept contacts is sent"
+
+
+_FIX4_HITS = '        "hits": _pstats_hits(contacts),\n'
+
+
+def test_fix4_a_total_under_the_kept_contacts_is_not_sent():
+    """RULING-17 FIX 4 (b): a planted answer whose total is under its listed
+    contacts gives a part without `hits`; at or over, the total stands."""
+    _check_total_not_under_kept(session_stats.pstats_game_part)
+
+
+def test_fix4_mutant_the_total_sent_as_stated_reds():
+    """RULING-17 FIX 4 (b): the part's `hits` taken from the total as stated
+    (the line before the fix) reds the check; control: the real module."""
+    import inspect
+    _check_total_not_under_kept(session_stats.pstats_game_part)
+    src = inspect.getsource(session_stats)
+    assert src.count(_FIX4_HITS) == 1
+    ns = {}
+    exec(compile(src.replace(_FIX4_HITS, '        "hits": _pstats_int_or_none(contacts.get("total")),\n'),
+                 "session_stats_fix4_mutant", "exec"), ns)
+    with pytest.raises(AssertionError, match="FIX 4: a total under its kept contacts is sent"):
+        _check_total_not_under_kept(ns["pstats_game_part"])
+
+
 # -- A4: the state words ----------------------------------------------------------------
 
 def _check_state_order(part_fn):
