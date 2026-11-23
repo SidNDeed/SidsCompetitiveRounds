@@ -286,6 +286,43 @@ namespace CompetitiveRounds
                   lnBoth && !lnMutA, "real " + gLnBoth + " | mutant " + (lnMutA ? "STAYED GREEN " : "red as required ") + gLnMutA);
             Check(r, "lanes FIX 1 mutant (b): the stream deciding by its own condition reds the both-unread set (control green)",
                   lnBoth && !lnMutB, "real " + gLnBoth + " | mutant " + (lnMutB ? "STAYED GREEN " : "red as required ") + gLnMutB);
+
+            // RULING-17 FIX 2: a cycle list the server left out (nothing measured) reads as none, never as 0;
+            // the two lists stand apart (D7).
+            string gCyc, gCycMut;
+            bool cycApart = CycListsApart(ParsePlayStats, out gCyc);
+            bool cycMut = CycListsApart(MutantParseCycCut, out gCycMut);
+            Check(r, "cyc FIX 2: the units and magazine lists parse apart, neither cut to the other; a list left out reads as no middle, never 0",
+                  cycApart, gCyc);
+            Check(r, "cyc FIX 2 mutant: the lists cut to a common length red the apart claim (control green)",
+                  cycApart && !cycMut, "real " + gCyc + " | mutant " + (cycMut ? "STAYED GREEN " : "red as required ") + gCycMut);
+        }
+
+        /// <summary>`cyc` with three unit counts and one magazine size: both lists whole; `cyc` with the
+        /// units only: no magazine middle (the tile's absence form, never "of 0").</summary>
+        private static bool CycListsApart(Func<string, PlayStats> parse, out string got)
+        {
+            var both = parse(@"{""state"":""ok"",""cyc"":{""units"":[6,5,4],""mag"":[6]}}");
+            var unitsOnly = parse(@"{""state"":""ok"",""cyc"":{""units"":[4]}}");
+            got = "parse failed";
+            if (both == null || unitsOnly == null) return false;
+            int? magMid = LowerMiddle(unitsOnly.CycMag);
+            got = "units=" + string.Join(",", both.CycUnits.ConvertAll(x => x.ToString(CultureInfo.InvariantCulture)).ToArray())
+                  + " mag=" + string.Join(",", both.CycMag.ConvertAll(x => x.ToString(CultureInfo.InvariantCulture)).ToArray())
+                  + " | units only: mag middle " + (magMid.HasValue ? magMid.Value.ToString(CultureInfo.InvariantCulture) : "none");
+            return both.HasCyc && both.CycUnits.Count == 3 && both.CycMag.Count == 1 && LowerMiddle(both.CycUnits) == 5
+                   && unitsOnly.HasCyc && unitsOnly.CycUnits.Count == 1 && unitsOnly.CycMag.Count == 0 && !magMid.HasValue;
+        }
+
+        // RULING-17 FIX 2 mutant: the parse before the fix, both lists cut to their common length.
+        private static PlayStats MutantParseCycCut(string obj)
+        {
+            var p = ParsePlayStats(obj);
+            if (p == null) return null;
+            int n = Math.Min(p.CycUnits.Count, p.CycMag.Count);
+            if (p.CycUnits.Count > n) p.CycUnits.RemoveRange(n, p.CycUnits.Count - n);
+            if (p.CycMag.Count > n) p.CycMag.RemoveRange(n, p.CycMag.Count - n);
+            return p;
         }
 
         // RULING-17 FIX 1: one-game sets of players "1" (the asker) and "2": both records read, or one or both

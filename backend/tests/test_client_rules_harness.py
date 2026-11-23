@@ -1722,6 +1722,9 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     "lanes FIX 1: a one-game set with both records unread keeps two lanes, neither with a part; the stream shows the page as F5 builds it",
     "lanes FIX 1 mutant (a): lanes from the parts that arrived red the both-unread set (control green)",
     "lanes FIX 1 mutant (b): the stream deciding by its own condition reds the both-unread set (control green)",
+    # RULING-17 FIX 2 (a missing measurement is never a zero)
+    "cyc FIX 2: the units and magazine lists parse apart, neither cut to the other; a list left out reads as no middle, never 0",
+    "cyc FIX 2 mutant: the lists cut to a common length red the apart claim (control green)",
 ])
 def test_the_your_play_page_rules_each_have_a_case(harness_run, name):
     """SESSION-STATS-1: the part's parse, the timing bar's places and counts,

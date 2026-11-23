@@ -614,6 +614,89 @@ def test_a3_reaction_cycles_and_reloads_are_reshaped_flat():
             assert all(isinstance(x, int) for x in v), "no nested arrays"
 
 
+# -- RULING-17 FIX 2: a missing measurement is never a zero ------------------------------
+
+def _rec_with_one_shot_group(gun):
+    """A's record with one complete shot group of four volleys at point 0 and
+    `gun` as its gun list (the real builder rebuilds the cycle from them)."""
+    rec = _seat_record([(1000, 300)], [1050], 1, [211])
+    rec["sh_s"] = [cfx.cycle_group(0, 1, 4)]
+    rec["gun_s"] = gun
+    cfx.amend(rec)                      # the reaction bit stands only on an amended record
+    cm.check_record(rec)                # the store's own record check takes it
+    return rec
+
+
+def _real_part(rec, part_fn):
+    recs = [{"seat": "me", "other": "you", "rec": rec, "purged": False}]
+    return part_fn(recorded_mode=True, records=recs, subject="me",
+                   build=lambda r, s: main._cpe.player_block_aim(r, s, only_met=True, source="self"))
+
+
+def _cycle_answer(*cycles):
+    ans = _answer(2)
+    ans["cycles"] = [dict({"vol": 1, "regen": 0, "reload_ms": 1500, "complete": True}, **c) for c in cycles]
+    return ans
+
+
+def _check_no_zero_measurement(part_fn):
+    """FIX 2: a cycle adds to the units list only with a unit count and to the
+    magazine list only with a magazine size; a list with nothing in it is
+    left out, and a part with neither list has no `cyc`."""
+    whole = _real_part(_rec_with_one_shot_group([cfx.gun(pt=0, mag=3)]), part_fn)
+    assert whole["cyc"] == {"units": [4], "mag": [3]}, "FIX 2: the control record's cycle"
+    for gun in ([cfx.gun(pt=5, mag=3)], []):      # no snapshot at or before the group's point; no snapshot at all
+        p = _real_part(_rec_with_one_shot_group(gun), part_fn)
+        assert p["cyc"] == {"units": [4]}, "FIX 2: a cycle without a magazine size became 0"
+        assert p["rl"] == whole["rl"]
+    p = _part_with(part_fn, _cycle_answer({"units": None, "mag": 6}, {"units": 5, "mag": None}))
+    assert p["cyc"] == {"units": [5], "mag": [6]}, "FIX 2: a cycle without a unit count became 0"
+    p = _part_with(part_fn, _cycle_answer({"units": None, "mag": None}))
+    assert p["cyc"] is None, "FIX 2: a cycle with neither measurement sent a list"
+
+
+def _part_with(part_fn, answer):
+    recs = [{"seat": "me", "other": "you", "rec": {}, "purged": False}]
+    return part_fn(recorded_mode=True, records=recs, subject="me", build=lambda r, s: answer)
+
+
+def _mutant_zero_restored(line, old):
+    """FIX 2 mutant: session_stats with one fixed line put back to the zero it
+    gave before the fix, built from the module's own source."""
+    import inspect
+    src = inspect.getsource(session_stats)
+    assert src.count(line) == 1
+    ns = {}
+    exec(compile(src.replace(line, old), "session_stats_fix2_mutant", "exec"), ns)
+    return ns["pstats_game_part"]
+
+
+_FIX2_UNITS = '    units = [int(c["units"]) for c in cyc if c.get("units") is not None]\n'
+_FIX2_MAG = '    mag = [int(c["mag"]) for c in cyc if c.get("mag") is not None]\n'
+
+
+def test_fix2_a_cycle_without_a_measurement_adds_nothing_and_an_empty_list_is_absent():
+    """RULING-17 FIX 2 (C9, C14): with the real builder, a complete shot group
+    whose gun list holds no snapshot at or before it, or no snapshot at all,
+    gives a units list and no magazine list; planted cycles without a unit
+    count, or without either value, add nothing to that list."""
+    _check_no_zero_measurement(session_stats.pstats_game_part)
+
+
+@pytest.mark.parametrize("line, old, reason", [
+    (_FIX2_MAG, '    mag = [int(c.get("mag") or 0) for c in cyc]\n',
+     "FIX 2: a cycle without a magazine size became 0"),
+    (_FIX2_UNITS, '    units = [int(c.get("units") or 0) for c in cyc]\n',
+     "FIX 2: a cycle without a unit count became 0"),
+], ids=["mag", "units"])
+def test_fix2_mutant_the_zero_restored_reds(line, old, reason):
+    """RULING-17 FIX 2: each fixed line put back to its zero reds the check
+    for its own reason; control: the same check on the real module."""
+    _check_no_zero_measurement(session_stats.pstats_game_part)
+    with pytest.raises(AssertionError, match=reason):
+        _check_no_zero_measurement(_mutant_zero_restored(line, old))
+
+
 # -- A4: the state words ----------------------------------------------------------------
 
 def _check_state_order(part_fn):

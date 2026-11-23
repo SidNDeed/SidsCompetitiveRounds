@@ -144,14 +144,13 @@ namespace CompetitiveRounds
                         if (kv.Value.TrimStart().StartsWith("{"))
                         {
                             p.HasCyc = true;
+                            // RULING-17 FIX 2 (D7): two independent lists, each over the
+                            // cycles that measured it; a list left out reads as none.
                             foreach (var e in Members(kv.Value))
                             {
                                 if (e.Key == "units") IntList(e.Value, p.CycUnits, PS_CYC_CAP);
                                 else if (e.Key == "mag") IntList(e.Value, p.CycMag, PS_CYC_CAP);
                             }
-                            int n = Math.Min(p.CycUnits.Count, p.CycMag.Count);
-                            if (p.CycUnits.Count > n) p.CycUnits.RemoveRange(n, p.CycUnits.Count - n);
-                            if (p.CycMag.Count > n) p.CycMag.RemoveRange(n, p.CycMag.Count - n);
                         }
                         break;
                     case "rl":

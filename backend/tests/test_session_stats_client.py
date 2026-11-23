@@ -200,6 +200,14 @@ def test_fix1_mutant_the_streams_own_condition_reds():
         _check_one_page_decision(mutant, model)
 
 
+def test_fix2_the_parse_keeps_units_and_magazine_sizes_apart():
+    """RULING-17 FIX 2 (D7): the parse reads `cyc.units` and `cyc.mag` into
+    two lists and cuts neither to the other's length."""
+    parse = _cs_body(RULES, "internal static PlayStats ParsePlayStats(string obj)")
+    assert "IntList(e.Value, p.CycUnits, PS_CYC_CAP)" in parse and "IntList(e.Value, p.CycMag, PS_CYC_CAP)" in parse
+    assert "RemoveRange" not in parse, "FIX 2: the parse cuts one cycle list to the other's length"
+
+
 def test_the_client_part_holds_the_private_line():
     """T8 (client files): nothing of the page names a rule, a verdict, a family
     or the admin report's adapter; the page reads only the part's own keys."""

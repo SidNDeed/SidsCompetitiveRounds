@@ -68,13 +68,20 @@ def _pstats_reaction(answer):
 
 
 def _pstats_cycles(answer):
+    """The complete cycles' unit counts and magazine sizes, each list over the
+    cycles that measured it (D7: two independent middles), and their reloads.
+    A cycle without a unit count, or without a magazine size (no gun snapshot
+    applies to it), adds nothing to that list; a list with nothing in it is
+    left out, and with neither list `cyc` is None (RULING-17 FIX 2: a missing
+    measurement is never a 0)."""
     cyc = [c for c in (answer.get("cycles") or ())[:PSTATS_CYC_CAP] if c.get("complete")]
     if not cyc:
         return None, None
     rl = [int(c["reload_ms"]) for c in cyc if c.get("reload_ms") is not None]
-    return ({"units": [int(c.get("units") or 0) for c in cyc],
-             "mag": [int(c.get("mag") or 0) for c in cyc]},
-            rl or None)
+    units = [int(c["units"]) for c in cyc if c.get("units") is not None]
+    mag = [int(c["mag"]) for c in cyc if c.get("mag") is not None]
+    lists = {k: v for k, v in (("units", units), ("mag", mag)) if v}
+    return (lists or None), (rl or None)
 
 
 def pstats_game_part(*, recorded_mode, records, subject, build):
