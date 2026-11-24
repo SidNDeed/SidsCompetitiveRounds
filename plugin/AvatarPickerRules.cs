@@ -162,6 +162,40 @@ namespace CompetitiveRounds
         {
             return row.SameParent && !row.IsAnchor && !IsModRow(row.Name);
         }
+
+        /// <summary>F2: the distance between two neighbouring rows, from the rows'
+        /// own positions in sibling order (top to bottom): the middle one of the
+        /// gaps that are gaps at all. A clone the layout has not placed yet stands
+        /// on its template and gives none; 0 when nothing could be measured.</summary>
+        internal static float RowPitch(float[] ys)
+        {
+            if (ys == null || ys.Length < 2) return 0f;
+            var gaps = new float[ys.Length - 1];
+            int n = 0;
+            for (int i = 0; i + 1 < ys.Length; i++)
+            {
+                float gap = ys[i] - ys[i + 1];
+                if (gap > 0.5f) gaps[n++] = gap;
+            }
+            if (n == 0) return 0f;
+            System.Array.Sort(gaps, 0, n);
+            return gaps[(n - 1) / 2];
+        }
+
+        /// <summary>F2: what the list's top padding changes by now. The list is
+        /// centred in its container (a centred layout group starts at padding.top +
+        /// half of what is left over), so one row more moves the first row up by
+        /// half a pitch and one pitch of top padding moves it down by the same half.
+        /// While the avatar row stands the padding is added once per container
+        /// (alreadyAdded is what this container has from us); when the row goes
+        /// away exactly that is taken back. A list that is not centred moves by
+        /// another amount and is left alone.</summary>
+        internal static int PaddingStep(bool rowStands, float pitch, bool centred, int alreadyAdded)
+        {
+            if (!rowStands) return -alreadyAdded;
+            if (alreadyAdded != 0 || !centred || !(pitch > 0f)) return 0;
+            return (int)System.Math.Floor(pitch + 0.5f);
+        }
     }
 
     /// <summary>What the game says about one main-menu row (AvatarPresetPicker.cs

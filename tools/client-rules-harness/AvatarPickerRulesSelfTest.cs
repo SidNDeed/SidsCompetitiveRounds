@@ -141,6 +141,7 @@ namespace CompetitiveRounds
                 grid.ToString() == "0:0 0:1 0:2 0:3 1:0 1:1 1:2 1:3", grid.ToString());
 
             MenuCases(r);
+            ListCases(r);
             return r;
         }
 
@@ -221,6 +222,69 @@ namespace CompetitiveRounds
             string f2 = Picks(M("PauseQuit", true, "QUIT", sameParent: false), M("Local", false, "LOCAL"));
             Check(r, "menu: a QUIT row of another container is not the template",
                 f1 == "Quit in 2 orders" && f2 == "(none) in 2 orders", "with QUIT: " + f1 + "; without: " + f2);
+        }
+
+        // ---- fold fix 1 (F2): the list and the logo -----------------------------------
+
+        /// <summary>Where a centred VerticalLayoutGroup puts its first row's upper edge,
+        /// from the container's (HorizontalOrVerticalLayoutGroup.SetChildrenAlongAxis and
+        /// LayoutGroup.GetStartOffset): nothing left over starts at the padding.</summary>
+        private static float FirstRow(float height, int rows, float pitch, int top)
+        {
+            float surplus = height - (rows * pitch + top);
+            return surplus > 0f ? top + surplus * 0.5f : top;
+        }
+
+        private static void ListCases(SelfTestResult r)
+        {
+            // 19. The pitch from the rows' positions.
+            float p1 = RowPitch(new[] { -196.5f, -288.5f, -380.5f, -472.5f });
+            float p2 = RowPitch(new[] { -196.5f, -288.5f, -380.5f, -472.5f, -472.5f });      // the mod's row, cloned this frame, stands on QUIT
+            float p3 = RowPitch(new[] { -150.5f, -242.5f, -334.5f, -426.5f, -610.5f });      // the avatar row left out: one gap of two pitches
+            float p4 = RowPitch(new[] { -100f });
+            float p5 = RowPitch(new float[0]);
+            float p6 = RowPitch(new[] { -10f, -10f, -10f });
+            float p7 = RowPitch(null);
+            float p8 = RowPitch(new[] { -196.5f, -288.5f, -288.5f });      // two rows and a clone on the second
+            Check(r, "list: the pitch is the rows' own distance; a clone the layout has not placed yet and a left-out row do not change it; nothing measured is 0",
+                Near(p1, 92f) && Near(p2, 92f) && Near(p3, 92f) && Near(p4, 0f) && Near(p5, 0f) && Near(p6, 0f) && Near(p7, 0f) && Near(p8, 92f),
+                "four=" + F(p1) + " cloned=" + F(p2) + " gap=" + F(p3) + " one=" + F(p4) + " none=" + F(p5) + " same=" + F(p6) + " null=" + F(p7) + " two and a clone=" + F(p8));
+
+            // 20. Five rows need nothing; six with the padding stand where five did.
+            int s5 = PaddingStep(false, 92f, true, 0);
+            int s6 = PaddingStep(true, 92f, true, 0);
+            float y5 = FirstRow(669f, 5, 92f, s5);
+            float y6 = FirstRow(669f, 6, 92f, 0);
+            float y6p = FirstRow(669f, 6, 92f, s6);
+            Check(r, "list: five rows take no padding; six rows with it have their first row where five have it, half a pitch under where six stand without",
+                s5 == 0 && s6 == 92 && Near(y5, 104.5f) && Near(y6, 58.5f) && Near(y6p, 104.5f) && Near(y6p - y6, 46f),
+                "step5=" + s5 + " step6=" + s6 + " first row: five=" + F(y5) + " six=" + F(y6) + " six padded=" + F(y6p));
+
+            // 21. Once, never twice, undone once, and again for a row placed again.
+            int have = 0;
+            var log = new StringBuilder();
+            foreach (bool stands in new[] { true, true, true, false, false, true, false })
+            {
+                have += PaddingStep(stands, 92f, true, have);
+                log.Append(stands ? " stands:" : " gone:").Append(have);
+            }
+            Check(r, "list: the padding is added once while the row stands, never twice, taken back whole when the row is gone, and added again for a row placed again",
+                log.ToString() == " stands:92 stands:92 stands:92 gone:0 gone:0 stands:92 gone:0", log.ToString().Trim());
+
+            // 22. What was added is what is taken back, whatever the pitch reads by then.
+            int back = PaddingStep(false, 0f, true, 92);
+            int again = PaddingStep(true, 120f, true, 92);
+            int fresh = PaddingStep(true, 61.333f, true, 0);
+            Check(r, "list: what is taken back is what was added, whatever the pitch reads by then; another container starts from its own",
+                back == -92 && again == 0 && fresh == 61, "back=" + back + " again=" + again + " other container=" + fresh);
+
+            // 23. Left alone.
+            int n1 = PaddingStep(true, 92f, false, 0);
+            int n2 = PaddingStep(true, 0f, true, 0);
+            int n3 = PaddingStep(true, -92f, true, 0);
+            int n4 = PaddingStep(true, float.NaN, true, 0);
+            Check(r, "list: a list that is not centred, and a pitch that was not measured, are left alone",
+                n1 == 0 && n2 == 0 && n3 == 0 && n4 == 0, "notCentred=" + n1 + " zero=" + n2 + " negative=" + n3 + " nan=" + n4);
         }
 
         private static bool Near(float a, float b)

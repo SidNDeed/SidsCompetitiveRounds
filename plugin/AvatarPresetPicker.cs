@@ -86,7 +86,11 @@ namespace CompetitiveRounds
                 loggedExhausted = false;
             }
 
-            if (rowAdded && addedRow != null) return;
+            if (rowAdded && addedRow != null)
+            {
+                SyncPadding(addedRow.transform.parent, addedRow);   // one compare once the list is moved
+                return;
+            }
             if (rowAdded && addedRow == null)
             {
                 rowAdded = false;          // the scene rebuilt the menu
@@ -179,6 +183,76 @@ namespace CompetitiveRounds
             catch { return null; }
         }
 
+        // ---- fold fix 1 (F2): the list keeps its distance to the logo -------------
+        //
+        // The rows' container is the main page's grid (UI_MainMenu .. ListSelector /
+        // Main / Group): a VerticalLayoutGroup that centres its rows, and the logo is
+        // a plain child of that same container. Moving the container would take the
+        // logo along, so the rows are moved by the layout group's top padding. A page
+        // change (ListMenuPage.Show and Hide) only switches the grid on and off, which
+        // makes the group lay out again with the padding it has.
+        private static Transform paddedContainer;    // whose padding carries ours; never cleared by Reset, so never added twice
+        private static int paddedBy;
+        private static GameObject paddedFor;         // the row it was added for
+        private static bool loggedPadding;
+
+        /// <summary>The list's padding follows the row: `row` is the row that stands
+        /// in the container, null when it has gone. Nothing is looked up once the
+        /// padding is what it should be.</summary>
+        private static void SyncPadding(Transform container, GameObject row)
+        {
+            try
+            {
+                if (container == null) return;
+                int have = paddedContainer == container ? paddedBy : 0;
+                if (row != null ? have != 0 : have == 0) return;
+                if (row != null && !container.gameObject.activeInHierarchy) return;   // a sub-page is up
+                var group = container.GetComponent("VerticalLayoutGroup");
+                if (group == null) return;
+                var bf = BindingFlags.Public | BindingFlags.Instance;
+                var paddingProp = group.GetType().GetProperty("padding", bf);
+                var alignProp = group.GetType().GetProperty("childAlignment", bf);
+                var padding = paddingProp != null ? paddingProp.GetValue(group) as RectOffset : null;
+                if (padding == null || alignProp == null) return;
+                bool centred = Convert.ToInt32(alignProp.GetValue(group)) / 3 == 1;   // TextAnchor's middle row
+                int step = AvatarPickerRules.PaddingStep(row != null, row != null ? RowPitch(container) : 0f, centred, have);
+                if (step == 0) return;
+                // A new RectOffset: the setter marks the layout for a rebuild only when the object differs.
+                paddingProp.SetValue(group, new RectOffset(padding.left, padding.right, padding.top + step, padding.bottom));
+                paddedContainer = container;
+                paddedBy = have + step;
+                paddedFor = row;
+                if (!loggedPadding)
+                {
+                    loggedPadding = true;
+                    Plugin.Log.LogInfo("[AVATARPICK] the list moves down by half of one row pitch (top padding " + (step > 0 ? "+" : "") + step + ")");
+                }
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning("[AVATARPICK] list padding failed: " + ex.Message); }
+        }
+
+        /// <summary>The distance between the menu's rows, from the active ones; the
+        /// avatar row itself is left out (its layout may not have run yet).</summary>
+        private static float RowPitch(Transform container)
+        {
+            var ys = new List<float>();
+            for (int i = 0; i < container.childCount; i++)
+            {
+                var ch = container.GetChild(i);
+                if (ch == null || !ch.gameObject.activeSelf || ch.gameObject.name == RowName) continue;
+                if (ch.GetComponent<ListMenuButton>() == null) continue;
+                ys.Add(ch.localPosition.y);
+            }
+            return AvatarPickerRules.RowPitch(ys.ToArray());
+        }
+
+        /// <summary>The row's own OnDestroy: what was added for it is taken back.</summary>
+        internal static void RowGone(GameObject row)
+        {
+            if (Plugin.Quitting || !ReferenceEquals(row, paddedFor)) return;
+            SyncPadding(paddedContainer, null);
+        }
+
         private static void PlaceRow(ListMenuButton anchor)
         {
             if (!EnsureTmpText()) return;
@@ -224,6 +298,7 @@ namespace CompetitiveRounds
             clone.AddComponent<AvatarPresetsMenuButton>();
             addedRow = clone;
             rowAdded = true;
+            SyncPadding(container, clone);
             if (!loggedFirst)
             {
                 loggedFirst = true;
@@ -718,6 +793,11 @@ namespace CompetitiveRounds
                 Plugin.Log.LogWarning("[AVATARPICK] row wiring incomplete; the row is removed and placed again");
                 UnityEngine.Object.Destroy(gameObject);
             }
+        }
+
+        private void OnDestroy()
+        {
+            AvatarPresetPicker.RowGone(gameObject);
         }
 
         private static string RowLabel()

@@ -180,6 +180,10 @@ TRY = "internal static void TryPlaceRow()"
 FIND_QUIT = "internal static ListMenuButton FindQuitRow(ListMenuButton[] all, ListMenuButton anchor)"
 FACTS = "private static MenuRow Facts(ListMenuButton b, ListMenuButton anchor)"
 ROW_TEXT = "private static string RowText(ListMenuButton b)"
+SYNC = "private static void SyncPadding(Transform container, GameObject row)"
+ROW_GONE = "internal static void RowGone(GameObject row)"
+PICKER_PITCH = "private static float RowPitch(Transform container)"
+RESET = "internal static void Reset()"
 PLACE = "private static void PlaceRow(ListMenuButton anchor)"
 ENSURE = "private static void EnsureCanvas()"
 REBUILD = "private static void Rebuild()"
@@ -221,6 +225,7 @@ def _control_comment(fname, sig, within=None, indent="            "):
 QUIT_RULE = "internal static int QuitRow(MenuRow[] rows)"
 GAME_ROW = "private static bool GameRow(MenuRow row)"
 IS_MOD_ROW = "internal static bool IsModRow(string name)"
+PADDING_STEP = "internal static int PaddingStep(bool rowStands, float pitch, bool centred, int alreadyAdded)"
 DO_INJECT = "private static void DoInject()"
 SAME_PARENT = "row.SameParent = anchor == null || b.transform.parent == anchor.transform.parent;"
 GAME_ROW_RULE = "return row.SameParent && !row.IsAnchor && !IsModRow(row.Name);"
@@ -686,7 +691,7 @@ def _p16(src):
     assert '<Compile Include="../../plugin/AvatarPickerRules.cs" />' in c, "the harness does not compile the rules"
     assert '<Compile Include="AvatarPickerRulesSelfTest.cs" />' in c, "the harness does not compile the self-test"
     st = _code(src[SELFTEST])
-    assert st.count("Check(r, ") == 20, "the suite does not have twenty cases"
+    assert st.count("Check(r, ") == 25, "the suite does not have twenty-five cases"
     assert '"PASS" : "FAIL"' in st and '" | got="' in st, "a case prints no verdict or no measurement"
 
 
@@ -1193,3 +1198,79 @@ def test_m2_every_picker_button_goes_through_own():
                               'UIFactory.CreateButton("Back", header.transform, "Back", 22f, Color.white, '
                               'ButtonColor, () => { if (Mine()) Close(); }, new Vector2(140f, 44f));'),
            _control_comment(PP, OWN))
+
+
+# -- fold fix 1 (F2): the list keeps its distance to the logo ------------------------------------
+
+STEP_CALL = "AvatarPickerRules.PaddingStep(row != null, row != null ? RowPitch(container) : 0f, centred, have)"
+SET_PADDING = ("paddingProp.SetValue(group, new RectOffset(padding.left, padding.right, padding.top + step, "
+               "padding.bottom));")
+HAVE = "int have = paddedContainer == container ? paddedBy : 0;"
+
+
+def _f2(src):
+    """The list moves by the layout group's top padding, by the rule's step,
+    once per container, and back when the row goes."""
+    sync = _body(src[PP], SYNC)
+    for term in (HAVE, STEP_CALL, SET_PADDING, "if (row != null ? have != 0 : have == 0) return;",
+                 "if (step == 0) return;", "paddedContainer = container;", "paddedBy = have + step;", "paddedFor = row;"):
+        assert sync.count(term) == 1, "the padding's step lost %r" % term
+    assert sync.find(SET_PADDING) < sync.find("paddedBy = have + step;"), "the step is recorded before it is made"
+    assert "Convert.ToInt32(alignProp.GetValue(group)) / 3 == 1" in sync, "a list that is not centred is not told apart"
+    pp = _code(src[PP])
+    assert pp.count("SyncPadding(") == 4, "the padding is asked for %d times" % (pp.count("SyncPadding(") - 1)
+    place = _body(src[PP], PLACE)
+    assert "SyncPadding(container, clone);" in place and place.find("rowAdded = true;") < place.find("SyncPadding(")
+    assert "SyncPadding(addedRow.transform.parent, addedRow);" in _body(src[PP], TRY)
+    gone = _body(src[PP], ROW_GONE)
+    assert "SyncPadding(paddedContainer, null);" in gone and "!ReferenceEquals(row, paddedFor)" in gone, \
+        "the padding of a row that went is kept, or another row's is taken back"
+    assert "AvatarPresetPicker.RowGone(gameObject);" in _body(src[PP], "private void OnDestroy()", within=ROW_BUTTON), \
+        "a destroyed row does not give its padding back"
+    for name in ("paddedContainer", "paddedBy", "paddedFor"):
+        assert name not in _body(src[PP], RESET), "Reset forgets %s: the next row would be padded for twice" % name
+    for moved in ("anchoredPosition =", "localPosition =", ".position ="):
+        assert moved not in sync and moved not in place, "the list or its container is moved by %s" % moved
+    rp = _body(src[PP], PICKER_PITCH)
+    for term in ("ch.gameObject.activeSelf", "ch.gameObject.name == RowName", "ch.GetComponent<ListMenuButton>() == null",
+                 "ys.Add(ch.localPosition.y);", "AvatarPickerRules.RowPitch(ys.ToArray())"):
+        assert term in rp, "the pitch is not the active rows' own (%s)" % term
+    rule = _body(src[RL], PADDING_STEP)
+    assert "if (!rowStands) return -alreadyAdded;" in rule and "if (alreadyAdded != 0 || !centred || !(pitch > 0f)) return 0;" in rule
+    assert "RowPitch(" not in _body(src[PP], LATE, within=ROW_BUTTON) and "SyncPadding(" not in _body(src[PP], LATE, within=ROW_BUTTON)
+
+
+def test_f2_the_padding_is_added_once_per_container():
+    _check(_f2,
+           lambda s: _replace(s, PP, HAVE, "int have = 0;"),
+           _control_comment(PP, SYNC))
+
+
+def test_f2_the_rule_never_adds_twice():
+    _check(_f2,
+           lambda s: _replace(s, RL, "if (alreadyAdded != 0 || !centred", "if (!centred"),
+           _control_comment(RL, PADDING_STEP))
+
+
+def test_f2_a_row_that_went_gives_its_padding_back():
+    _check(_f2,
+           lambda s: _replace(s, PP, "            AvatarPresetPicker.RowGone(gameObject);\n", ""),
+           _control_comment(PP, ROW_GONE))
+
+
+def test_f2_the_rule_takes_back_what_was_added():
+    _check(_f2,
+           lambda s: _replace(s, RL, "if (!rowStands) return -alreadyAdded;", "if (!rowStands) return 0;"),
+           _control_comment(RL, PADDING_STEP))
+
+
+def test_f2_the_setter_gets_a_new_offset():
+    _check(_f2,
+           lambda s: _replace(s, PP, SET_PADDING, "padding.top += step; paddingProp.SetValue(group, padding);"),
+           _control_comment(PP, SYNC))
+
+
+def test_f2_the_respawn_does_not_forget_the_padding():
+    _check(_f2,
+           lambda s: _insert_after_open(s, PP, RESET, "            paddedContainer = null;", within=PICKER),
+           _control_comment(PP, RESET, within=PICKER))
