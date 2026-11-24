@@ -42,13 +42,16 @@
   "(TBD)",
   "(click to change)",
   "(current)",
+  "(deleted player)",
   "(loading...)",
   "(menu only)",
+  "(no cards recorded)",
   "(no log content read from: {0})",
   "(no previous-session log yet — gets written by the mod when ROUNDS is closed cleanly, so on first ever launch this is empty)\n\nExpected path: {0}",
   "(only the ladder you are wearing counts)",
   "(partial)",
   "(placements {0})",
+  "(players unavailable)",
   "(self)",
   "* <color=#C8C8C8>2nd</color> - {0}g / {1} XP / Runner Up role",
   "* <color=#D4894A>3rd</color> - {0}g / {1} XP / 3rd Place role (loser of LB final)",
@@ -65,6 +68,9 @@
   "- Ranked wins: winning a ranked series - or a ranked FFA match - rolls a 20% chance of a pack. The same chance in every mode, whatever the score line. Earned packs wait here until you open them.",
   "- in play, score {0}",
   "0 in queue",
+  "1 day",
+  "1 hour",
+  "10 minutes",
   "100g each - the hardest pay 300g, 500g or 1000g",
   "1V1 BETTING WINDOW",
   "1V2: ONE AGAINST TWO",
@@ -92,6 +98,8 @@
   "2v2 QUEUE",
   "2v2 Rating",
   "2v2 lobby never filled — returning to menu. Requeue when ready.",
+  "2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?",
+  "2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?",
   "2v2: the series settles for the other team only if they have already won a game and this game has at least 2 total points; otherwise it pauses as incomplete.",
   "3/3 ready! Joining 1v2 — you are on the DUO...",
   "3/3 ready! Joining 1v2 — you are the SOLO...",
@@ -109,6 +117,7 @@
   "5-0 someone with Sneaky",
   "5-0s Given / Taken",
   "50 ACHIEVEMENTS BY PAYOUT",
+  "6 hours",
   "60 FPS",
   "7 days",
   "7-day deadline",
@@ -511,6 +520,7 @@
   "A winners-bracket loss drops to the lower lane; lose there and you are out.",
   "A zesty yellow-green.",
   "AFK: zero shots, blocks, picks",
+  "ALL",
   "ALL CAPS",
   "ALT",
   "ARTIST STUDIO",
@@ -523,6 +533,9 @@
   "About this library",
   "Abyss",
   "Accept",
+  "Accept blocked: {0}",
+  "Accept failed: {0}",
+  "Accept the rejected report for {0}?\n\nServer eligibility will be rechecked.",
   "Account changed — message not sent.",
   "Account deleted",
   "Achievement Grid",
@@ -559,6 +572,7 @@
   "Alien Antennae",
   "All",
   "All (merged)",
+  "All channels",
   "All cosmetics - everything available, grouped by category.",
   "All kinds",
   "All of these tests were carried out in the sandbox gamemode using two players, one on keyboard, the other on controller. Each test was repeated multiple times to ensure the results were consistent, or at least consistently inconsistent. No distinction was made between Timed Detonation AoE damage latched onto a player vs latched onto a surface.\n\nPromising potential damage dealers, such as Chilling Presence, were excluded due to both their failure to trigger any cards or buffs and their failure to deal any damage. Every entry on the list deals damage in some form, and every unique way to deal damage has an entry. Thus, there are no methods to trigger any damage-dealing cards or buffs without dealing some amount of damage. That might seem obvious but, given the weirdness of the rest of the system, one can never be too sure.",
@@ -611,6 +625,8 @@
   "Arrow",
   "Artist",
   "Artist Studio",
+  "Artist revoked.",
+  "Artist role granted to {0}.",
   "Artist-owned face cosmetic not found",
   "Artists",
   "Ascendant",
@@ -626,6 +642,7 @@
   "Auras",
   "Aurora",
   "Aurora Gradient",
+  "Author muted and their recent messages removed.",
   "Automatic pick: {0}",
   "Avatar auto-switch: <color=#88CCFF>OFF</color>",
   "Avatar auto-switch: <color=#88CCFF>ON</color>",
@@ -666,6 +683,7 @@
   "Ban length recorded by the server: {0}",
   "Ban lengths could not be checked - only the longest length, {0} days, is offered.",
   "Ban recorded by the server: {0}",
+  "Ban this Steam ID?\n\n{0}\n\nLength: {1}\n\nReason: {2}",
   "Ban {0}",
   "Banned",
   "Banned Players",
@@ -859,6 +877,7 @@
   "Century Club",
   "Cerberus",
   "Change",
+  "Change the length of this ban?\n\n{0}\n{1}",
   "Change view",
   "Changes the menu cursor's shape. Works alongside an equipped cursor color.",
   "Character cosmetics - faces, eyes, and accessories, many made by community artists. Buy here, then equip them in ROUNDS' own character editor (F8 or main menu). Visible to all modded players.",
@@ -883,6 +902,8 @@
   "Chat is locked: nobody can write",
   "Chat is open",
   "Chat language channel",
+  "Chat locked everywhere.",
+  "Chat mutes",
   "Chat mutes - type to search",
   "Chat notifications: <color=#88FF88>ON</color>",
   "Chat notifications: <color=#FF9966>OFF</color>",
@@ -890,6 +911,7 @@
   "Chat overlay: MUTED - hidden, and the room is told",
   "Chat overlay: NORMAL - messages fade out",
   "Chat overlay: PINNED - messages stay on screen",
+  "Chat unlocked.",
   "Cheating or exploiting",
   "Checking the secure connection...",
   "Checking whether {0} can rejoin",
@@ -1062,6 +1084,7 @@
   "Cyan Name",
   "Cycles the chat overlay between normal, pinned and muted.",
   "Cycles your equipped map color skins as a new round paints in.",
+  "DC: {0}",
   "DISCARDED",
   "DISCARDED\u0004pack open",
   "DISCARDED (+{0} shards)",
@@ -1127,6 +1150,8 @@
   "Delete My Data...",
   "Delete a chat message - type to search",
   "Delete chat message",
+  "Delete message",
+  "Delete this chat message?\n\n{0}\n\nIt disappears for everyone in that channel.",
   "Delete this message?",
   "Deleted messages",
   "Deleting...",
@@ -1164,6 +1189,8 @@
   "Different players who have picked this card",
   "Disable",
   "Discard",
+  "Discard failed: {0}",
+  "Discard the rejected report for {0}?\n\nThis cannot be accepted later.",
   "Discard this draft?",
   "Discarded {0} card(s) for {1} shards",
   "Discarded {0} card(s) for {1} shards; then: {2}",
@@ -1295,6 +1322,7 @@
   "Eyes: red and yellow goggles marked with the radiation symbol. Equip in the Character editor.",
   "Eyes: two green curves for calm, closed eyes. Equip in the Character editor.",
   "F5 stays on the menu control.",
+  "FALSE+ / MANUAL REPAIR",
   "FFA",
   "FFA (placed above / below)",
   "FFA - How It Works",
@@ -1370,6 +1398,7 @@
   "FloraBelle",
   "Follow my character",
   "For review: {0}",
+  "For review: {0} (as read at {1}; the last read failed)",
   "For sale",
   "For the silly ones. Takes up the mouth slot",
   "For those who earned the right. Still costs a fortune.",
@@ -1454,6 +1483,7 @@
   "GitHub",
   "Given",
   "Glicko-2 Rating",
+  "Global",
   "Glossy volcanic-black body color.",
   "Glow (bloom): <color={0}>{1}</color>",
   "Glow (bloom): the soft halo around bright cosmetics, map art and effects. Reduced = smaller, dimmer halo. Off = no halo. Local only — nothing is hidden, the cosmetic itself still renders the same. A few items have their glow painted into the artwork, and that part stays.",
@@ -1489,7 +1519,10 @@
   "Grant Translator...",
   "Grant a translation role - find the player",
   "Grant data consent first (Settings)",
+  "Grant the artist role - find the player",
   "Granted",
+  "Granted by: {0}",
+  "Granted: {0}",
   "Graphs {0}/{1}",
   "Great White",
   "Great-Grandma",
@@ -1632,6 +1665,8 @@
   "Iron",
   "Iron Bracket",
   "Is RefreshValid true?",
+  "It ends their sessions and clears their queue state immediately.",
+  "It lasts until someone unmutes them.",
   "Italic",
   "Item not found",
   "Ivory",
@@ -1695,7 +1730,8 @@
   "Language / Idioma / Язык / Мова / Språk",
   "Language: <color=#88CCFF>{0}</color>",
   "Last changed {0}",
-  "Last changed: not recorded yet",
+  "Last changed {0} by {1}",
+  "Last changed: {0}",
   "Last game for me",
   "Last met: {0}  -  {1}  -  {2}",
   "Last moderator actions",
@@ -1771,6 +1807,8 @@
   "Loading your dances...",
   "Loading your packs...",
   "Loading...",
+  "Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat relay all pause; Twitch chat goes emote-only. Native Twitch/YouTube chats keep scrolling on their own platforms.",
+  "Lockdown",
   "Locked",
   "Locks the map to ROUNDS' Gold palette (warm yellow).",
   "Locks the map to ROUNDS' Poison palette (acid green).",
@@ -1858,6 +1896,7 @@
   "Menu music: <color=#FF9966>None</color>",
   "Menu update bail",
   "Message",
+  "Message #{0} deleted.",
   "Message (shown to every player)",
   "Midas",
   "Middle Mouse",
@@ -1928,14 +1967,19 @@
   "Music credit toast: <color=#88FF88>ON</color>",
   "Music credit toast: <color=#FF9966>OFF</color>",
   "Mustard",
+  "Mute",
   "Mute From Message...",
   "Mute Player...",
   "Mute a player in chat - find the player",
   "Mute audio when tabbed out: <color=#88FF88>ON</color>",
   "Mute audio when tabbed out: <color=#FF9966>OFF</color>",
   "Mute from message",
+  "Mute the author of this message for {0}?\n\n{1}",
   "Mute the author of which message?",
+  "Mute {0} in [{1}] for {2}?\n\n{3}",
   "Muted",
+  "Muted by {0}",
+  "Muted {0} in [{1}] for {2}.",
   "Mutes",
   "Mutes game audio while the window is unfocused during online play. The menu stays audible; sound returns the moment you tab back in.",
   "My Stats",
@@ -2046,10 +2090,12 @@
   "Not your item",
   "Note (optional):",
   "Note:",
+  "Notes: {0}",
   "Nothing playing",
   "Nothing sent yet.",
   "Now Playing: {0} - {1}",
   "Now spectating.",
+  "Now: {0}",
   "Nuclear glasses",
   "Number of days (1-{0})",
   "Numlock",
@@ -2211,6 +2257,7 @@
   "Perfect balance. One light, one dark.",
   "Performance",
   "Performance master switch — flips ALL the patches below at once.",
+  "Permanent",
   "Pestilence",
   "Phantom",
   "Phoenix",
@@ -2261,6 +2308,7 @@
   "Player: {0} (x)",
   "Players",
   "Players by version",
+  "Players: {0}",
   "Plum-violet haze over a blood-dark sky, indigo at the edges, the walls glowing rust, red embers rising.",
   "Point to the sky, point to the floor, sway those hips. Dancing locks your controls for the duration.",
   "Points lost",
@@ -2278,6 +2326,7 @@
   "Portal session failed - are you signed in to Steam?",
   "Position",
   "Posted to Discord - good luck!",
+  "Posted {0} by {1}",
   "Precision shooter",
   "Precision-stepped poses, one servo at a time. Dancing locks your controls for the duration.",
   "Predator",
@@ -2445,6 +2494,7 @@
   "Reason",
   "Reason (optional)",
   "Reason:",
+  "Reason: {0}",
   "Rebirth",
   "Reborn after defeat",
   "Recent",
@@ -2481,6 +2531,7 @@
   "Regular",
   "Rejected Reports",
   "Rejected Reports ({0}, showing {1})",
+  "Rejected: {0}",
   "Rejoin",
   "Reload",
   "Reloader",
@@ -2532,12 +2583,15 @@
   "Reverse",
   "Reverse Series...",
   "Reverse a ranked 1v1 series",
+  "Reverse this ranked 1v1 series?\n\n{0}\n\nReason: {1}",
   "Reverse {0}",
+  "Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series.",
   "Reversed",
   "Reviews",
   "Revoke",
   "Revoke Artist...",
   "Revoke Translator...",
+  "Revoke which artist?",
   "Revoke which translation role?",
   "Rich forest-green body color.",
   "Rich purple blocks on a dim cool backdrop.",
@@ -2831,6 +2885,7 @@
   "Status: <color=#88FF88>Allowed</color> - match data and linking are active.",
   "Status: <color=#DDDD66>Unset</color> - the consent prompt will appear on next launch.",
   "Status: <color=#FF9966>Denied</color> - mod runs offline. No data leaves your machine.",
+  "Status: {0}; safe to accept",
   "Steady Shot",
   "Steam ID copied to clipboard",
   "Steam ID not ready yet — try again in a few seconds",
@@ -3006,7 +3061,10 @@
   "The host changed the lobby settings: {0}",
   "The host removed you from this lobby.",
   "The host reset the lobby settings to the defaults.",
+  "The last read failed.",
+  "The last read failed; maintenance and versions are from {0}. Refresh below tries again.",
   "The last read failed; these numbers are from {0}. Refresh tries again.",
+  "The last read failed; these records are from {0}. Refresh tries again.",
   "The lead in rounds changed hands {0} times over the set",
   "The log could not be read. Refresh tries again.",
   "The match could not be confirmed with the server. Please queue again.",
@@ -3029,6 +3087,7 @@
   "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.",
   "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
   "The purple the Demonic Pact card is drawn in.",
+  "The reason stays as it is.",
   "The report could not be read",
   "The report could not be sent. Try again later.",
   "The report details are too long.",
@@ -3063,7 +3122,12 @@
   "The subject repeats one character too many times.",
   "The two wheels cannot take a modifier key.",
   "The white line is your rating; the band is the rating deviation - it shrinks as you play, and your rating moves less once it is narrow.",
+  "Their Twitch-side ban/timeout is lifted too.",
+  "Their messages relay again immediately.",
+  "Their recent messages (last 24h) are removed from every platform, and a Twitch author is banned/timed out on Twitch too.",
   "They already left the lobby.",
+  "They can post there again immediately.",
+  "They cannot post there until it expires.",
   "They/them",
   "They/them I",
   "They/them II",
@@ -3080,6 +3144,7 @@
   "This account isn't registered as an artist.",
   "This account was deleted - there is no pack to recover",
   "This artist has restricted you from buying their items",
+  "This clears every chat mute on them that you are allowed to clear.",
   "This cosmetic has not shipped in the mod yet and cannot be gifted",
   "This cosmetic has not shipped in the mod yet; stock stays closed until it does",
   "This cosmetic has not shipped yet; adjust its existing submission instead",
@@ -3098,6 +3163,7 @@
   "This rung has no shop row on the server, so it cannot be worn.",
   "This server does not record ban lengths yet - only the longest length, {0} days, is offered.",
   "This server has no moderator log read yet: not recorded yet.",
+  "This server has no overview yet: maintenance and versions read \"not recorded yet\".",
   "This server has no overview yet: what it does not send reads \"not recorded yet\".",
   "Thorn Crown",
   "Those cards cannot be sent in a trade - choose them again",
@@ -3216,6 +3282,7 @@
   "Umber",
   "Unavailable",
   "Unban",
+  "Unban {0}?\n\n{1}\n\nThey can queue and report matches again immediately.",
   "Unblock",
   "Unblocked {0}.",
   "Unbound",
@@ -3225,6 +3292,7 @@
   "Undefeated",
   "Underline",
   "Underworld",
+  "Undoes the ratings + gold and cancels the series.",
   "Undying",
   "Unequip",
   "Unfocused 120 FPS cap: <color=#88FF88>ON</color>",
@@ -3237,9 +3305,14 @@
   "Unknown\u0004card rarity",
   "Unknown player",
   "Unlock chat everywhere",
+  "Unlock chat everywhere?",
   "Unlocked by achievement, not purchasable",
   "Unmute",
   "Unmute Player...",
+  "Unmute [{0}] {1}?",
+  "Unmute {0} in [{1}]?\n\n{2}",
+  "Unmuted [{0}] {1}.",
+  "Unmuted {0} in [{1}].",
   "Unnamed player",
   "Unnamed player\u0004pc.unnamed",
   "Unranked",
@@ -3522,9 +3595,11 @@
   "a picture choice has no right answer",
   "a pot scaled by lobby size, battles and opponent tier, split by placement",
   "a year ago",
+  "abandoned",
   "absorbs everything",
   "actions, 30 UTC days",
   "advanced",
+  "advisory",
   "after a handful of series",
   "also locks when any game is decided",
   "always earns x1.5 pay",
@@ -3539,7 +3614,9 @@
   "as DUO (w/ {0}) vs {1}",
   "as SOLO vs {0} + {1}",
   "as many as the 7-day mean of {0}",
+  "as read at {0}; the last read failed",
   "assigned by the server",
+  "auto-inv",
   "avg {0}",
   "bad frame PNG: {0}",
   "bans written, 12 months",
@@ -3555,6 +3632,7 @@
   "bundled into the mod",
   "by hit %, block %, ranked DPS, keys/sec and build-type mix",
   "can't be altered in transit",
+  "cancelled",
   "cancelling costs nothing and re-arms cleanly",
   "card cap {0}",
   "casual",
@@ -3569,6 +3647,7 @@
   "color",
   "common",
   "competitive clock: 120 FPS",
+  "completed",
   "confirmed - admin tools: ban, reversal",
   "consent is the player's own decision, never bulk-written",
   "converted frame {0} is {1} KB — the per-image limit is {2} KB. Simplify the art or reduce its colour count.",
@@ -3635,9 +3714,12 @@
   "gif_base64 is not valid base64",
   "gif_processing_unavailable",
   "gold",
+  "granted by {0}",
   "host-only, and it despawns real bullets",
   "image_processing_unavailable",
   "impossibly fast series",
+  "in progress",
+  "incomplete after a disconnect",
   "internal_key_required",
   "invalidated outright, gold and XP reversed",
   "is elected reporter",
@@ -3698,6 +3780,7 @@
   "no direct PC link",
   "no end",
   "no end recorded",
+  "no expiry recorded",
   "no moderator action is recorded",
   "no opponent has taken 3+ series from them",
   "no profit at these odds",
@@ -3706,6 +3789,8 @@
   "no reason recorded",
   "nobody",
   "nobody - your screen only, never networked",
+  "nobody holds a translation role",
+  "nobody holds the artist role",
   "nobody yet",
   "none",
   "none yet",
@@ -3716,6 +3801,7 @@
   "not enough data (4+ picks)",
   "not measured on this server",
   "not read yet",
+  "not recorded",
   "not recorded (older block format)",
   "not recorded for this set",
   "not recorded yet",
@@ -3759,7 +3845,9 @@
   "own bullets judge hits",
   "painted-in glow stays whatever you pick",
   "payload_too_large",
+  "pending",
   "per UTC day, 30 days",
+  "permanent",
   "placement is outside the character editor limit",
   "player color",
   "player effect",
@@ -3786,6 +3874,7 @@
   "reading the log...",
   "reading the overview...",
   "reading...",
+  "reason unavailable",
   "recent: worst frame {0} ms  resends {1}  discards {2}",
   "recently online",
   "recordable setting?",
@@ -3799,11 +3888,13 @@
   "reset if LB wins",
   "room code",
   "room type?",
+  "room unavailable",
   "rounds",
   "running games: not measured on this server",
   "same-card",
   "scale and offsets must be finite",
   "scale and offsets must be numbers",
+  "score unavailable",
   "scrmod.com",
   "sending your logs automatically is your own decision, never bulk-written",
   "sends the same logs the report form sends without you filing one; worth turning on if you have ever filed a report",
@@ -3847,16 +3938,21 @@
   "the mod?",
   "the oldest from {0}",
   "the one automatic penalty",
+  "the request failed",
+  "the server gave no reason",
   "the shipped default; 0 is a mode rather than a short timer, because chat then never appears in game",
   "the shipped default; menus only, never match data, so switch to the order you read fastest",
   "the styled name - minus glow and typeface",
+  "the translators could not be read",
   "there is no region detection to reset TO, and a deliberate regional choice should not revert to the shipped US default",
   "this is the press that performs the deletion",
   "this is your only copy of {0}",
+  "this rejected report",
   "this row only opens and closes a list; it stores no value",
   "this row performs an action and stores no value, so there is nothing for a reset to write",
   "this row stores no value, and nothing bulk may ever arm or confirm a deletion",
   "this value lives on the server: a bulk privacy write is one round trip per value, each able to fail on its own, and a half-failed bulk change leaves the page claiming a state the server never stored",
+  "time unavailable",
   "title",
   "touch wall while holding into it",
   "tracks the whole game",
@@ -3872,9 +3968,11 @@
   "unknown path",
   "unlimited",
   "unreadable PNG: {0}",
+  "until {0}",
   "update mod",
   "utility",
   "via Discord",
+  "voided",
   "vs {0}",
   "vs {0}: first game this session",
   "vs {0}: {1}-{2} this session",
@@ -3914,6 +4012,7 @@
   "{0} - move.  {1} - jump",
   "{0} - open / close the competitive menu",
   "{0} - open in-game chat",
+  "{0} - refused",
   "{0} - shoot.  {1} - block",
   "{0} - top of the ladder.",
   "{0} - {1} games - {2} played",
@@ -3950,6 +4049,7 @@
   "{0} item(s), {1} cop(ies) out there.",
   "{0} keys/s",
   "{0} kills   {1} dmg",
+  "{0} left",
   "{0} losses",
   "{0} lost {1}",
   "{0} matches ({1}W / {2}L)  WR: {3}%",
@@ -3977,6 +4077,7 @@
   "{0} reported {1}",
   "{0} s window",
   "{0} searching",
+  "{0} sec",
   "{0} series",
   "{0} series played",
   "{0} shards",
@@ -3993,7 +4094,6 @@
   "{0} years ago",
   "{0}'s binder is private - they can still propose a trade to you",
   "{0}, the oldest from {1}",
-  "{0}, the refresh failed",
   "{0}-card draw",
   "{0}-player FFA",
   "{0}-player FFA starting in 5 seconds!",
@@ -4209,6 +4309,11 @@
    "location": "VersionWord",
    "kind": "Tr"
   },
+  "(deleted player)": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "Tr"
+  },
   "(loading...)": {
    "surface": "NativeUI",
    "location": "BuildCompareCardGrid, BuildCompareMetricTable",
@@ -4217,6 +4322,11 @@
   "(menu only)": {
    "surface": "NativeUI",
    "location": "FillMusicTrackRow",
+   "kind": "Tr"
+  },
+  "(no cards recorded)": {
+   "surface": "NativeUI",
+   "location": "BuildSeriesCards",
    "kind": "Tr"
   },
   "(no log content read from: {0})": {
@@ -4243,6 +4353,11 @@
    "surface": "NativeUI",
    "location": "RefreshSession",
    "kind": "TrF"
+  },
+  "(players unavailable)": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "Tr"
   },
   "(self)": {
    "surface": "InfoViz",
@@ -4322,6 +4437,21 @@
   "0 in queue": {
    "surface": "NativeUI",
    "location": "RefreshQueueUI",
+   "kind": "Tr"
+  },
+  "1 day": {
+   "surface": "AdminPageRules",
+   "location": "PickerWord",
+   "kind": "Tr"
+  },
+  "1 hour": {
+   "surface": "AdminPageRules",
+   "location": "PickerWord",
+   "kind": "Tr"
+  },
+  "10 minutes": {
+   "surface": "AdminPageRules",
+   "location": "PickerWord",
    "kind": "Tr"
   },
   "100g each - the hardest pay 300g, 500g or 1000g": {
@@ -4459,6 +4589,16 @@
    "location": "PollRoomState",
    "kind": "ShowNotification"
   },
+  "2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?": {
+   "surface": "NativeUI",
+   "location": "ConfirmResolveTeam",
+   "kind": "TrF"
+  },
+  "2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?": {
+   "surface": "NativeUI",
+   "location": "ConfirmResolveTeam",
+   "kind": "TrF"
+  },
   "2v2: the series settles for the other team only if they have already won a game and this game has at least 2 total points; otherwise it pauses as incomplete.": {
    "surface": "EscLeaveRow",
    "location": "OnRowClicked",
@@ -4481,7 +4621,7 @@
   },
   "30 days": {
    "surface": "AdminPageRules",
-   "location": "SpanWord",
+   "location": "PickerWord, SpanWord",
    "kind": "Tr"
   },
   "3rd Place": {
@@ -4544,6 +4684,11 @@
    "location": "BuildAchievementTiers",
    "kind": "Tr"
   },
+  "6 hours": {
+   "surface": "AdminPageRules",
+   "location": "PickerWord",
+   "kind": "Tr"
+  },
   "60 FPS": {
    "surface": "InfoViz",
    "location": "BuildGrowCurve",
@@ -4551,7 +4696,7 @@
   },
   "7 days": {
    "surface": "AdminPageRules",
-   "location": "SpanWord",
+   "location": "PickerWord, SpanWord",
    "kind": "Tr"
   },
   "7-day deadline": {
@@ -6554,6 +6699,11 @@
    "location": "BuildAnticheatPipeline",
    "kind": "Tr"
   },
+  "ALL": {
+   "surface": "NativeUI",
+   "location": "ChatChannelLabel",
+   "kind": "Tr"
+  },
   "ALL CAPS": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -6613,6 +6763,21 @@
    "surface": "AdminMenuRules, NativeUI, PlayerCardsUI",
    "location": "AdminMenuRules.Verdicts, BuildAdminQuarantineRow, CreateTradeRow +1",
    "kind": "CreateButton, SetText, Tr +1"
+  },
+  "Accept blocked: {0}": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "TrF"
+  },
+  "Accept failed: {0}": {
+   "surface": "NativeUI",
+   "location": "OnAdminQuarantineAction",
+   "kind": "TrF"
+  },
+  "Accept the rejected report for {0}?\n\nServer eligibility will be rechecked.": {
+   "surface": "NativeUI",
+   "location": "OnAdminQuarantineAction",
+   "kind": "TrF"
   },
   "Account changed — message not sent.": {
    "surface": "CompetitiveUI",
@@ -6722,7 +6887,7 @@
   "Admin": {
    "surface": "BanRules, NativeUI, NativeUI.Admin",
    "location": "(file scope), SenderLabel, ShowAdminRosterEntry +1",
-   "kind": "SetText, ShowInfoPopup, Tr"
+   "kind": "SetText, Tr"
   },
   "Admin Roster...": {
    "surface": "AdminMenuRules",
@@ -6792,6 +6957,11 @@
   "All (merged)": {
    "surface": "NativeUI",
    "location": "ChatChannelDisplayName, OpenChatViewPicker",
+   "kind": "Tr"
+  },
+  "All channels": {
+   "surface": "AdminPageRules",
+   "location": "PickerWord",
    "kind": "Tr"
   },
   "All cosmetics - everything available, grouped by category.": {
@@ -7054,6 +7224,16 @@
    "location": "BuildArtistTab",
    "kind": "CreateText"
   },
+  "Artist revoked.": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminServer",
+   "kind": "Tr"
+  },
+  "Artist role granted to {0}.": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminServer",
+   "kind": "TrF"
+  },
   "Artist-owned face cosmetic not found": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -7128,6 +7308,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "Author muted and their recent messages removed.": {
+   "surface": "NativeUI",
+   "location": "ChatMuteMsgDuration",
+   "kind": "Tr"
   },
   "Automatic pick: {0}": {
    "surface": "FfaMode",
@@ -7327,6 +7512,11 @@
   "Ban recorded by the server: {0}": {
    "surface": "BanRules",
    "location": "RecordedLengthLine",
+   "kind": "TrF"
+  },
+  "Ban this Steam ID?\n\n{0}\n\nLength: {1}\n\nReason: {2}": {
+   "surface": "NativeUI",
+   "location": "ConfirmAdminBan",
    "kind": "TrF"
   },
   "Ban {0}": {
@@ -8196,7 +8386,7 @@
   },
   "Casual": {
    "surface": "AdminPageRules, NativeUI, SessionReportModel",
-   "location": "BuildCardStatsTab, GameWords, KindLabel +1",
+   "location": "BuildCardStatsTab, FillAdminFlagRow, GameWords +2",
    "kind": "SetText, Tr"
   },
   "Casual (games)": {
@@ -8293,6 +8483,11 @@
    "surface": "SessionReportModel",
    "location": "BuildTotalsPages",
    "kind": "Tr"
+  },
+  "Change the length of this ban?\n\n{0}\n{1}": {
+   "surface": "NativeUI",
+   "location": "StartBanLengthChange",
+   "kind": "TrF"
   },
   "Change view": {
    "surface": "NativeUI",
@@ -8414,6 +8609,16 @@
    "location": "KeybindRowLabel",
    "kind": "Tr"
   },
+  "Chat locked everywhere.": {
+   "surface": "NativeUI",
+   "location": "StartChatLockdownFlow",
+   "kind": "Tr"
+  },
+  "Chat mutes": {
+   "surface": "NativeUI",
+   "location": "OpenChatMutePicker",
+   "kind": "Tr"
+  },
   "Chat mutes - type to search": {
    "surface": "NativeUI",
    "location": "OpenChatMutePicker",
@@ -8448,6 +8653,11 @@
    "surface": "CompetitiveUI",
    "location": "SetChatOverlayMode",
    "kind": "ShowNotification"
+  },
+  "Chat unlocked.": {
+   "surface": "NativeUI",
+   "location": "StartChatLockdownFlow",
+   "kind": "Tr"
   },
   "Cheating or exploiting": {
    "surface": "PlayerReportRules",
@@ -9309,6 +9519,11 @@
    "location": "KeybindRowHelp",
    "kind": "Tr"
   },
+  "DC: {0}": {
+   "surface": "NativeUI",
+   "location": "FillAdminSeriesRow",
+   "kind": "TrF"
+  },
   "DISCARDED": {
    "surface": "PlayerCardsUI",
    "location": "DiscardedLine",
@@ -9634,6 +9849,16 @@
    "location": "OpenChatDeletePicker",
    "kind": "ShowInfoPopup"
   },
+  "Delete message": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatDelete",
+   "kind": "Tr"
+  },
+  "Delete this chat message?\n\n{0}\n\nIt disappears for everyone in that channel.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatDelete",
+   "kind": "TrF"
+  },
   "Delete this message?": {
    "surface": "MailUI",
    "location": "DeleteCurrent",
@@ -9818,6 +10043,16 @@
    "surface": "AdminMenuRules, MailUI, NativeUI +1",
    "location": "AdminMenuRules.Verdicts, BuildAdminQuarantineRow, BuildComposerView +2",
    "kind": "CreateButton, SetText, Tr +1"
+  },
+  "Discard failed: {0}": {
+   "surface": "NativeUI",
+   "location": "OnAdminQuarantineAction",
+   "kind": "TrF"
+  },
+  "Discard the rejected report for {0}?\n\nThis cannot be accepted later.": {
+   "surface": "NativeUI",
+   "location": "OnAdminQuarantineAction",
+   "kind": "TrF"
   },
   "Discard this draft?": {
    "surface": "MailUI",
@@ -10474,6 +10709,11 @@
    "location": "KeybindRefusalText",
    "kind": "Tr"
   },
+  "FALSE+ / MANUAL REPAIR": {
+   "surface": "NativeUI",
+   "location": "FillAdminFlagRow",
+   "kind": "Tr"
+  },
   "FFA": {
    "surface": "InfoLibrary, NativeUI, PlayerCardsUI +3",
    "location": "(file scope), KindLabel, ModeLabel +1",
@@ -10845,6 +11085,11 @@
    "kind": "Tr"
   },
   "For review: {0}": {
+   "surface": "AdminPageRules",
+   "location": "ForReview",
+   "kind": "TrF"
+  },
+  "For review: {0} (as read at {1}; the last read failed)": {
    "surface": "AdminPageRules",
    "location": "ForReview",
    "kind": "TrF"
@@ -11269,6 +11514,11 @@
    "location": "BuildMyStatsTab",
    "kind": "CreateText"
   },
+  "Global": {
+   "surface": "AdminPageRules",
+   "location": "PickerWord",
+   "kind": "Tr"
+  },
   "Glossy volcanic-black body color.": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -11444,10 +11694,25 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
+  "Grant the artist role - find the player": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminServer",
+   "kind": "Tr"
+  },
   "Granted": {
    "surface": "NativeUI",
    "location": "PaintConsent",
    "kind": "Tr"
+  },
+  "Granted by: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "ShowAdminRosterEntry",
+   "kind": "TrF"
+  },
+  "Granted: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "ShowAdminRosterEntry",
+   "kind": "TrF"
   },
   "Graphs {0}/{1}": {
    "surface": "PostSessionReport",
@@ -12159,6 +12424,16 @@
    "location": "BuildRefreshFlow, BuildRefreshGate, TextFallback",
    "kind": "Tr"
   },
+  "It ends their sessions and clears their queue state immediately.": {
+   "surface": "NativeUI",
+   "location": "ConfirmAdminBan",
+   "kind": "Tr"
+  },
+  "It lasts until someone unmutes them.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatMute",
+   "kind": "Tr"
+  },
   "Italic": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -12474,10 +12749,15 @@
    "location": "Lockdown",
    "kind": "TrF"
   },
-  "Last changed: not recorded yet": {
+  "Last changed {0} by {1}": {
    "surface": "AdminPageRules",
    "location": "Lockdown",
-   "kind": "Tr"
+   "kind": "TrF"
+  },
+  "Last changed: {0}": {
+   "surface": "AdminPageRules",
+   "location": "Lockdown",
+   "kind": "TrF"
   },
   "Last game for me": {
    "surface": "QuickChat",
@@ -12854,6 +13134,16 @@
    "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +29",
    "kind": "CreateButton, CreateText, SetText +1"
   },
+  "Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat relay all pause; Twitch chat goes emote-only. Native Twitch/YouTube chats keep scrolling on their own platforms.": {
+   "surface": "NativeUI",
+   "location": "StartChatLockdownFlow",
+   "kind": "Tr"
+  },
+  "Lockdown": {
+   "surface": "NativeUI",
+   "location": "StartChatLockdownFlow",
+   "kind": "Tr"
+  },
   "Locked": {
    "surface": "TitleLaddersUI",
    "location": "PaintTierRow",
@@ -13070,18 +13360,18 @@
    "kind": "Tr"
   },
   "Maintenance and versions as the Overview read them, {0}": {
-   "surface": "NativeUI.Admin",
-   "location": "FillAdminServer",
+   "surface": "AdminPageRules",
+   "location": "ServerLine",
    "kind": "TrF"
   },
   "Maintenance and versions could not be read. Refresh below tries again.": {
-   "surface": "NativeUI.Admin",
-   "location": "FillAdminServer",
+   "surface": "AdminPageRules",
+   "location": "ServerLine",
    "kind": "Tr"
   },
   "Maintenance and versions: not read yet. Refresh below reads them.": {
-   "surface": "NativeUI.Admin",
-   "location": "FillAdminServer",
+   "surface": "AdminPageRules",
+   "location": "ServerLine",
    "kind": "Tr"
   },
   "Maintenance: off": {
@@ -13288,6 +13578,11 @@
    "surface": "BanUI",
    "location": "DrawPage",
    "kind": "Tr"
+  },
+  "Message #{0} deleted.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatDelete",
+   "kind": "TrF"
   },
   "Message (shown to every player)": {
    "surface": "NativeUI.Admin",
@@ -13639,6 +13934,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Mute": {
+   "surface": "NativeUI",
+   "location": "ChatMuteMsgDuration, ConfirmChatMute",
+   "kind": "Tr"
+  },
   "Mute From Message...": {
    "surface": "AdminMenuRules",
    "location": "AdminMenuRules.Launchers",
@@ -13669,15 +13969,35 @@
    "location": "OpenChatMuteFromMessagePicker",
    "kind": "ShowInfoPopup"
   },
+  "Mute the author of this message for {0}?\n\n{1}": {
+   "surface": "NativeUI",
+   "location": "ChatMuteMsgDuration",
+   "kind": "TrF"
+  },
   "Mute the author of which message?": {
    "surface": "NativeUI",
    "location": "OpenChatMuteFromMessagePicker",
    "kind": "Tr"
   },
+  "Mute {0} in [{1}] for {2}?\n\n{3}": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatMute",
+   "kind": "TrF"
+  },
   "Muted": {
    "surface": "NativeUI.Admin",
    "location": "FillAdminChat",
    "kind": "Tr"
+  },
+  "Muted by {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "FillAdminMuteRow",
+   "kind": "TrF"
+  },
+  "Muted {0} in [{1}] for {2}.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatMute",
+   "kind": "TrF"
   },
   "Mutes": {
    "surface": "AdminPageRules",
@@ -14229,6 +14549,11 @@
    "location": "DrawDetail",
    "kind": "Tr"
   },
+  "Notes: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "ShowAdminRosterEntry",
+   "kind": "TrF"
+  },
   "Nothing playing": {
    "surface": "NativeUI",
    "location": "RefreshMusicTab",
@@ -14248,6 +14573,11 @@
    "surface": "SpectatorSync",
    "location": "BoundaryAttempt",
    "kind": "Tr"
+  },
+  "Now: {0}": {
+   "surface": "NativeUI",
+   "location": "StartBanLengthChange",
+   "kind": "TrF"
   },
   "Nuclear glasses": {
    "surface": "shop catalog",
@@ -15054,6 +15384,11 @@
    "location": "BuildSettingsTab",
    "kind": "Tr"
   },
+  "Permanent": {
+   "surface": "AdminPageRules",
+   "location": "PickerWord",
+   "kind": "Tr"
+  },
   "Pestilence": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -15304,6 +15639,11 @@
    "location": "BlockTitle",
    "kind": "Tr"
   },
+  "Players: {0}": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "TrF"
+  },
   "Plum-violet haze over a blood-dark sky, indigo at the edges, the walls glowing rust, red embers rising.": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -15388,6 +15728,11 @@
    "surface": "ApiClient",
    "location": "SendLfpPing",
    "kind": "ShowNotification"
+  },
+  "Posted {0} by {1}": {
+   "surface": "NativeUI.Admin",
+   "location": "FillAdminAlertRow",
+   "kind": "TrF"
   },
   "Precision shooter": {
    "surface": "shop catalog",
@@ -15946,7 +16291,7 @@
   },
   "Ranked": {
    "surface": "NativeUI, SessionReportModel",
-   "location": "BuildCardStatsTab, BuildFfaTab, KindLabel +1",
+   "location": "BuildCardStatsTab, BuildFfaTab, FillAdminFlagRow +2",
    "kind": "CreateButton, SetText, Tr"
   },
   "Ranked (series)": {
@@ -16224,6 +16569,11 @@
    "location": "Draw, DrawDetail, DrawPage",
    "kind": "Tr"
   },
+  "Reason: {0}": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatMute",
+   "kind": "TrF"
+  },
   "Rebirth": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -16404,6 +16754,11 @@
    "location": "FillAdminReviews",
    "kind": "TrF"
   },
+  "Rejected: {0}": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "TrF"
+  },
   "Rejoin": {
    "surface": "TeamHoldReturn",
    "location": "DrawOffer",
@@ -16512,7 +16867,7 @@
   "Report approved for recovery - an ordered replay is still required.": {
    "surface": "NativeUI",
    "location": "OnAdminQuarantineAction",
-   "kind": "ShowNotification"
+   "kind": "ShowNotification, Tr"
   },
   "Report closed.": {
    "surface": "PlayerReportUI",
@@ -16522,7 +16877,7 @@
   "Report dismissed for good.": {
    "surface": "NativeUI",
    "location": "OnAdminQuarantineAction",
-   "kind": "ShowNotification"
+   "kind": "ShowNotification, Tr"
   },
   "Report failed to send - try again in a moment.": {
    "surface": "NativeUI",
@@ -16659,9 +17014,19 @@
    "location": "StartAdminReverseFlow",
    "kind": "Tr"
   },
+  "Reverse this ranked 1v1 series?\n\n{0}\n\nReason: {1}": {
+   "surface": "NativeUI",
+   "location": "StartAdminReverseFlow",
+   "kind": "TrF"
+  },
   "Reverse {0}": {
    "surface": "NativeUI",
    "location": "StartAdminReverseFlow",
+   "kind": "TrF"
+  },
+  "Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series.": {
+   "surface": "NativeUI",
+   "location": "ConfirmReverseSeries",
    "kind": "TrF"
   },
   "Reversed": {
@@ -16676,7 +17041,7 @@
   },
   "Revoke": {
    "surface": "NativeUI.Admin",
-   "location": "BuildAdminTranslators",
+   "location": "BuildAdminServer, BuildAdminTranslators",
    "kind": "Tr"
   },
   "Revoke Artist...": {
@@ -16688,6 +17053,11 @@
    "surface": "AdminMenuRules",
    "location": "AdminMenuRules.Launchers",
    "kind": "table"
+  },
+  "Revoke which artist?": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminServer",
+   "kind": "Tr"
   },
   "Revoke which translation role?": {
    "surface": "NativeUI.Admin",
@@ -18154,6 +18524,11 @@
    "location": "RefreshSettings",
    "kind": "Tr"
   },
+  "Status: {0}; safe to accept": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "TrF"
+  },
   "Steady Shot": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -19029,9 +19404,24 @@
    "location": "HandleState",
    "kind": "ShowNotification, Tr"
   },
+  "The last read failed.": {
+   "surface": "AdminPageRules",
+   "location": "Lockdown",
+   "kind": "Tr"
+  },
+  "The last read failed; maintenance and versions are from {0}. Refresh below tries again.": {
+   "surface": "AdminPageRules",
+   "location": "ServerLine",
+   "kind": "TrF"
+  },
   "The last read failed; these numbers are from {0}. Refresh tries again.": {
    "surface": "AdminPageRules",
    "location": "OverviewLine",
+   "kind": "TrF"
+  },
+  "The last read failed; these records are from {0}. Refresh tries again.": {
+   "surface": "AdminPageRules",
+   "location": "LogNote",
    "kind": "TrF"
   },
   "The lead in rounds changed hands {0} times over the set": {
@@ -19143,6 +19533,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "The reason stays as it is.": {
+   "surface": "NativeUI",
+   "location": "StartBanLengthChange",
+   "kind": "Tr"
   },
   "The report could not be read": {
    "surface": "SessionReportView",
@@ -19314,9 +19709,34 @@
    "location": "BuildGlickoRd",
    "kind": "Tr"
   },
+  "Their Twitch-side ban/timeout is lifted too.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
+   "kind": "Tr"
+  },
+  "Their messages relay again immediately.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
+   "kind": "Tr"
+  },
+  "Their recent messages (last 24h) are removed from every platform, and a Twitch author is banned/timed out on Twitch too.": {
+   "surface": "NativeUI",
+   "location": "ChatMuteMsgDuration",
+   "kind": "Tr"
+  },
   "They already left the lobby.": {
    "surface": "ApiClient",
    "location": "KickRefusalText",
+   "kind": "Tr"
+  },
+  "They can post there again immediately.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
+   "kind": "Tr"
+  },
+  "They cannot post there until it expires.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatMute",
    "kind": "Tr"
   },
   "They/them": {
@@ -19397,6 +19817,11 @@
   "This artist has restricted you from buying their items": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
+   "kind": "Tr"
+  },
+  "This clears every chat mute on them that you are allowed to clear.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
    "kind": "Tr"
   },
   "This cosmetic has not shipped in the mod yet and cannot be gifted": {
@@ -19487,6 +19912,11 @@
   "This server has no moderator log read yet: not recorded yet.": {
    "surface": "AdminPageRules",
    "location": "LogNote",
+   "kind": "Tr"
+  },
+  "This server has no overview yet: maintenance and versions read \"not recorded yet\".": {
+   "surface": "AdminPageRules",
+   "location": "ServerLine",
    "kind": "Tr"
   },
   "This server has no overview yet: what it does not send reads \"not recorded yet\".": {
@@ -20079,6 +20509,11 @@
    "location": "AdminMenuRules.Verdicts, BuildAdminBanRow",
    "kind": "CreateButton, Tr, table"
   },
+  "Unban {0}?\n\n{1}\n\nThey can queue and report matches again immediately.": {
+   "surface": "NativeUI",
+   "location": "ConfirmUnban",
+   "kind": "TrF"
+  },
   "Unblock": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistBlockRow",
@@ -20123,6 +20558,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "Undoes the ratings + gold and cancels the series.": {
+   "surface": "NativeUI",
+   "location": "StartAdminReverseFlow",
+   "kind": "Tr"
   },
   "Undying": {
    "surface": "shop catalog",
@@ -20184,20 +20624,45 @@
    "location": "StartChatLockdownFlow",
    "kind": "Tr"
   },
+  "Unlock chat everywhere?": {
+   "surface": "NativeUI",
+   "location": "StartChatLockdownFlow",
+   "kind": "Tr"
+  },
   "Unlocked by achievement, not purchasable": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
    "kind": "Tr"
   },
   "Unmute": {
-   "surface": "AdminMenuRules, NativeUI.Admin",
-   "location": "AdminMenuRules.Verdicts, NewAdminMuteRow",
+   "surface": "AdminMenuRules, NativeUI, NativeUI.Admin",
+   "location": "AdminMenuRules.Verdicts, ConfirmChatUnmute, NewAdminMuteRow",
    "kind": "CreateButton, Tr, table"
   },
   "Unmute Player...": {
    "surface": "AdminMenuRules",
    "location": "AdminMenuRules.Launchers",
    "kind": "table"
+  },
+  "Unmute [{0}] {1}?": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
+   "kind": "TrF"
+  },
+  "Unmute {0} in [{1}]?\n\n{2}": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
+   "kind": "TrF"
+  },
+  "Unmuted [{0}] {1}.": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
+   "kind": "TrF"
+  },
+  "Unmuted {0} in [{1}].": {
+   "surface": "NativeUI",
+   "location": "ConfirmChatUnmute",
+   "kind": "TrF"
   },
   "Unnamed player": {
    "surface": "PcLabels, PlayerCardsUI",
@@ -21609,6 +22074,11 @@
    "location": "Ago",
    "kind": "Tr"
   },
+  "abandoned": {
+   "surface": "AdminPageRules",
+   "location": "SeriesStatus",
+   "kind": "Tr"
+  },
   "absorbs everything": {
    "surface": "InfoViz",
    "location": "BuildBlockWindow",
@@ -21622,6 +22092,11 @@
   "advanced": {
    "surface": "NativeUI",
    "location": "TrBracketProgress",
+   "kind": "Tr"
+  },
+  "advisory": {
+   "surface": "NativeUI",
+   "location": "FillAdminFlagRow",
    "kind": "Tr"
   },
   "after a handful of series": {
@@ -21694,9 +22169,19 @@
    "location": "Against",
    "kind": "TrF"
   },
+  "as read at {0}; the last read failed": {
+   "surface": "AdminPageRules",
+   "location": "ListHead",
+   "kind": "TrF"
+  },
   "assigned by the server": {
    "surface": "InfoViz",
    "location": "BuildOvtFormat",
+   "kind": "Tr"
+  },
+  "auto-inv": {
+   "surface": "NativeUI",
+   "location": "FillAdminFlagRow",
    "kind": "Tr"
   },
   "avg {0}": {
@@ -21774,6 +22259,11 @@
    "location": "BuildReportPipeline",
    "kind": "Tr"
   },
+  "cancelled": {
+   "surface": "AdminPageRules",
+   "location": "SeriesStatus",
+   "kind": "Tr"
+  },
   "cancelling costs nothing and re-arms cleanly": {
    "surface": "SettingsDescriptors.g",
    "location": "ReasonTr",
@@ -21842,6 +22332,11 @@
   "competitive clock: 120 FPS": {
    "surface": "InfoViz",
    "location": "BuildGrowCurve",
+   "kind": "Tr"
+  },
+  "completed": {
+   "surface": "AdminPageRules",
+   "location": "SeriesStatus",
    "kind": "Tr"
   },
   "confirmed - admin tools: ban, reversal": {
@@ -22174,6 +22669,11 @@
    "location": "BuildTotalsPages",
    "kind": "Tr"
   },
+  "granted by {0}": {
+   "surface": "NativeUI",
+   "location": "AdminRosterLabel",
+   "kind": "TrF"
+  },
   "host-only, and it despawns real bullets": {
    "surface": "SettingsDescriptors.g",
    "location": "ReasonTr",
@@ -22187,6 +22687,16 @@
   "impossibly fast series": {
    "surface": "InfoViz",
    "location": "BuildAnticheatPipeline",
+   "kind": "Tr"
+  },
+  "in progress": {
+   "surface": "AdminPageRules",
+   "location": "SeriesStatus",
+   "kind": "Tr"
+  },
+  "incomplete after a disconnect": {
+   "surface": "AdminPageRules",
+   "location": "SeriesStatus",
    "kind": "Tr"
   },
   "internal_key_required": {
@@ -22489,6 +22999,11 @@
    "location": "FillAdminMuteRow",
    "kind": "Tr"
   },
+  "no expiry recorded": {
+   "surface": "NativeUI",
+   "location": "ChatMuteLabel",
+   "kind": "Tr"
+  },
   "no moderator action is recorded": {
    "surface": "NativeUI.Admin",
    "location": "FillAdminLast",
@@ -22529,6 +23044,16 @@
    "location": "BuildVisibilitySeats",
    "kind": "Tr"
   },
+  "nobody holds a translation role": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminTranslators",
+   "kind": "Tr"
+  },
+  "nobody holds the artist role": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminServer",
+   "kind": "Tr"
+  },
   "nobody yet": {
    "surface": "NativeUI",
    "location": "BuildCompareCardLeaders",
@@ -22536,7 +23061,7 @@
   },
   "none": {
    "surface": "NativeUI.Admin",
-   "location": "FillAdminReviews, FillAdminServer",
+   "location": "FillAdminReviews, FillAdminServer, ShowAdminRosterEntry",
    "kind": "SetText, Tr"
   },
   "none yet": {
@@ -22577,6 +23102,11 @@
   "not read yet": {
    "surface": "AdminPageRules",
    "location": "ListNone, LogNote, NoneWord",
+   "kind": "Tr"
+  },
+  "not recorded": {
+   "surface": "NativeUI",
+   "location": "FillAdminFlagRow",
    "kind": "Tr"
   },
   "not recorded (older block format)": {
@@ -22794,9 +23324,19 @@
    "location": "TrMiddleware",
    "kind": "Tr"
   },
+  "pending": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "Tr"
+  },
   "per UTC day, 30 days": {
    "surface": "AdminPageRules",
    "location": "BlockUnit",
+   "kind": "Tr"
+  },
+  "permanent": {
+   "surface": "NativeUI",
+   "location": "ChatMuteLabel",
    "kind": "Tr"
   },
   "placement is outside the character editor limit": {
@@ -22920,13 +23460,18 @@
    "kind": "Tr"
   },
   "reading the overview...": {
-   "surface": "AdminPageRules, NativeUI.Admin",
-   "location": "FillAdminServer, OverviewLine",
+   "surface": "AdminPageRules",
+   "location": "OverviewLine, ServerLine",
    "kind": "Tr"
   },
   "reading...": {
    "surface": "AdminPageRules",
    "location": "NoneWord",
+   "kind": "Tr"
+  },
+  "reason unavailable": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
    "kind": "Tr"
   },
   "recent: worst frame {0} ms  resends {1}  discards {2}": {
@@ -22994,6 +23539,11 @@
    "location": "BuildWhenCounts",
    "kind": "Tr"
   },
+  "room unavailable": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "Tr"
+  },
   "rounds": {
    "surface": "SessionReportModel",
    "location": "Build",
@@ -23017,6 +23567,11 @@
   "scale and offsets must be numbers": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
+   "kind": "Tr"
+  },
+  "score unavailable": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
    "kind": "Tr"
   },
   "scrmod.com": {
@@ -23234,6 +23789,16 @@
    "location": "BuildAnticheatPipeline",
    "kind": "Tr"
   },
+  "the request failed": {
+   "surface": "NativeUI",
+   "location": "ModerationFailure, OnAdminQuarantineAction",
+   "kind": "Tr"
+  },
+  "the server gave no reason": {
+   "surface": "NativeUI",
+   "location": "FillAdminQuarantineRow",
+   "kind": "Tr"
+  },
   "the shipped default; 0 is a mode rather than a short timer, because chat then never appears in game": {
    "surface": "SettingsDescriptors.g",
    "location": "ReasonTr",
@@ -23247,6 +23812,11 @@
   "the styled name - minus glow and typeface": {
    "surface": "InfoViz",
    "location": "BuildVisibilitySeats",
+   "kind": "Tr"
+  },
+  "the translators could not be read": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminTranslators",
    "kind": "Tr"
   },
   "there is no region detection to reset TO, and a deliberate regional choice should not revert to the shipped US default": {
@@ -23263,6 +23833,11 @@
    "surface": "PlayerCardsUI",
    "location": "OnDiscardClick, OnlyCopyNote",
    "kind": "TrF"
+  },
+  "this rejected report": {
+   "surface": "NativeUI",
+   "location": "OnAdminQuarantineAction",
+   "kind": "Tr"
   },
   "this row only opens and closes a list; it stores no value": {
    "surface": "SettingsDescriptors.g",
@@ -23282,6 +23857,11 @@
   "this value lives on the server: a bulk privacy write is one round trip per value, each able to fail on its own, and a half-failed bulk change leaves the page claiming a state the server never stored": {
    "surface": "SettingsDescriptors.g",
    "location": "ExclusionReasonTr",
+   "kind": "Tr"
+  },
+  "time unavailable": {
+   "surface": "NativeUI",
+   "location": "FormatAdminQuarantineTime",
    "kind": "Tr"
   },
   "title": {
@@ -23340,8 +23920,8 @@
    "kind": "Tr"
   },
   "unknown": {
-   "surface": "CompetitiveUI",
-   "location": "DrawLogViewerModal",
+   "surface": "CompetitiveUI, NativeUI",
+   "location": "DrawLogViewerModal, FillAdminQuarantineRow",
    "kind": "Tr"
   },
   "unknown path": {
@@ -23359,6 +23939,11 @@
    "location": "TrRefusalDetail",
    "kind": "TrF"
   },
+  "until {0}": {
+   "surface": "NativeUI",
+   "location": "ChatMuteLabel",
+   "kind": "TrF"
+  },
   "update mod": {
    "surface": "NativeUI",
    "location": "RenderHostLobbySection",
@@ -23372,6 +23957,11 @@
   "via Discord": {
    "surface": "MailUI",
    "location": "PaintReader",
+   "kind": "Tr"
+  },
+  "voided": {
+   "surface": "AdminPageRules",
+   "location": "SeriesStatus",
    "kind": "Tr"
   },
   "vs {0}": {
@@ -23569,6 +24159,11 @@
    "location": "BuildKeyboard",
    "kind": "TrF"
   },
+  "{0} - refused": {
+   "surface": "NativeUI",
+   "location": "ShowModerationRefusal",
+   "kind": "TrF"
+  },
   "{0} - shoot.  {1} - block": {
    "surface": "InfoViz",
    "location": "BuildKeyboard",
@@ -23749,6 +24344,11 @@
    "location": "FfaPlayerLine",
    "kind": "TrF"
   },
+  "{0} left": {
+   "surface": "NativeUI",
+   "location": "BannedRowTimeLeft",
+   "kind": "TrF"
+  },
   "{0} losses": {
    "surface": "TitleLaddersUI",
    "location": "UnitCount",
@@ -23884,6 +24484,11 @@
    "location": "RefreshQueueUI",
    "kind": "TrF"
   },
+  "{0} sec": {
+   "surface": "NativeUI",
+   "location": "FillAdminFlagRow",
+   "kind": "TrF"
+  },
   "{0} series": {
    "surface": "TitleLaddersUI",
    "location": "UnitCount",
@@ -23962,11 +24567,6 @@
   "{0}, the oldest from {1}": {
    "surface": "AdminPageRules",
    "location": "WaitValue",
-   "kind": "TrF"
-  },
-  "{0}, the refresh failed": {
-   "surface": "AdminPageRules",
-   "location": "ListHead",
    "kind": "TrF"
   },
   "{0}-card draw": {
