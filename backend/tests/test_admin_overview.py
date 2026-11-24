@@ -163,11 +163,11 @@ def test_one_answer_is_kept_twenty_seconds_and_shared():
         return {"n": len(built)}
 
     async def go():
-        assert (await ao.kept(make, clock=clock)) == {"n": 1}
+        assert (await ao.shared_overview(make, clock=clock)) == {"n": 1}
         clock.t += 19.9
-        assert (await ao.kept(make, clock=clock)) == {"n": 1}
+        assert (await ao.shared_overview(make, clock=clock)) == {"n": 1}
         clock.t += 0.2
-        assert (await ao.kept(make, clock=clock)) == {"n": 2}
+        assert (await ao.shared_overview(make, clock=clock)) == {"n": 2}
     _run(go())
     assert len(built) == 2 and ao.KEEP_S == 20.0
 
@@ -180,9 +180,9 @@ def test_the_age_counts_from_the_start_of_the_build():
         return {"at": clock.t}
 
     async def go():
-        first = await ao.kept(make, clock=clock)
+        first = await ao.shared_overview(make, clock=clock)
         clock.t += 17.0
-        assert (await ao.kept(make, clock=clock)) != first
+        assert (await ao.shared_overview(make, clock=clock)) != first
     _run(go())
 
 
@@ -198,7 +198,7 @@ def test_one_builder_at_a_time_and_the_others_get_its_answer():
         return {"n": built[0]}
 
     async def go():
-        return await asyncio.gather(*(ao.kept(make) for _ in range(8)))
+        return await asyncio.gather(*(ao.shared_overview(make) for _ in range(8)))
     assert _run(go()) == [{"n": 1}] * 8 and most == [1] and built == [1]
 
 
@@ -212,14 +212,14 @@ def test_a_waiter_gives_up_at_its_bound_and_the_builder_is_not_disturbed():
         return {"ok": 1}
 
     async def go():
-        first = asyncio.ensure_future(ao.kept(make, clock=clock))
+        first = asyncio.ensure_future(ao.shared_overview(make, clock=clock))
         await asyncio.sleep(0.02)
         with pytest.raises(ao.Unavailable):
-            await ao.kept(make, wait_s=0.05, clock=clock)
+            await ao.shared_overview(make, wait_s=0.05, clock=clock)
         assert (await first) == {"ok": 1} and built == [1]
-        assert (await ao.kept(make, clock=clock)) == {"ok": 1} and built == [1]
+        assert (await ao.shared_overview(make, clock=clock)) == {"ok": 1} and built == [1]
         clock.t += ao.KEEP_S + 1                       # the kept answer is over: the next call asks the lock
-        assert (await ao.kept(make, wait_s=0.05, clock=clock)) == {"ok": 1}
+        assert (await ao.shared_overview(make, wait_s=0.05, clock=clock)) == {"ok": 1}
         assert built == [1, 1]
     _run(go())
 
@@ -233,9 +233,9 @@ def test_a_failed_build_keeps_nothing_and_frees_the_builder():
 
     async def go():
         with pytest.raises(OSError):
-            await ao.kept(bad)
+            await ao.shared_overview(bad)
         assert ao._kept["at"] is None and ao._kept["body"] is None
-        assert (await ao.kept(good)) == {"ok": 1}
+        assert (await ao.shared_overview(good)) == {"ok": 1}
     _run(go())
 
 
@@ -247,12 +247,12 @@ def test_a_cancelled_builder_frees_the_place():
         return {"ok": 1}
 
     async def go():
-        t = asyncio.ensure_future(ao.kept(slow))
+        t = asyncio.ensure_future(ao.shared_overview(slow))
         await asyncio.sleep(0.02)
         t.cancel()
         with pytest.raises(asyncio.CancelledError):
             await t
-        assert (await ao.kept(good, wait_s=0.1)) == {"ok": 1}
+        assert (await ao.shared_overview(good, wait_s=0.1)) == {"ok": 1}
     _run(go())
 
 

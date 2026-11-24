@@ -2,7 +2,7 @@
 the moderator words and the assembly. main.py holds the three handlers and
 nothing else of them:
 
-  GET /api/v1/admin/overview     build(), kept 20 s in the process (kept())
+  GET /api/v1/admin/overview     build(), kept 20 s in the process (shared_overview())
   GET /api/v1/admin/bans/ended   ended_bans()
   GET /api/v1/admin/player-file  player_file()
 
@@ -489,7 +489,7 @@ def _fresh(clock) -> bool:
     return _kept["at"] is not None and clock() - _kept["at"] < KEEP_S
 
 
-async def kept(make, *, wait_s: float = WAIT_S, clock=time.monotonic) -> dict:
+async def shared_overview(make, *, wait_s: float = WAIT_S, clock=time.monotonic) -> dict:
     """The kept answer while it is younger than KEEP_S, else the answer of
     `make()`, built by one caller at a time; the others wait for it at most
     `wait_s` (Unavailable past it). A failed build keeps nothing."""

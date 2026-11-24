@@ -88196,7 +88196,7 @@ async def admin_overview_read(admin_steam_id: str = Query(...),
                 db, online=online, maintenance=_in_maintenance, log=_modlog_answer,
                 fresh_s=SPECTATE_ATTEST_FRESH_SECONDS)
 
-        return await _admin_overview.kept(_make)
+        return await _admin_overview.shared_overview(_make)
     except (_sa_exc.SQLAlchemyError, OSError, _admin_overview.Unavailable) as exc:
         print(f"[ADMIN-OVERVIEW] not answered: {type(exc).__name__}")
         raise HTTPException(status_code=503, detail="admin_overview_unavailable")
