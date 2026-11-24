@@ -18137,6 +18137,14 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static GameObject pickerGO, pickerListContent;
         private static RectTransform pickerBoxRT;
         private static object pickerSearchAnchor, pickerCountTxt;
+        /* Fold fix 1 (F7): a row's text starts at the row's left edge and is cut
+         * only at its end, by measure. The rows that are cut, with their whole
+         * text: CompetitiveUI.DrawPickerHover shows it for the one under the
+         * pointer. A hover line and not a second line in the row: a ban row's
+         * whole text needs three or four lines, and the list is there to be
+         * looked through. */
+        private const float PICKER_ROW_W = 560f, PICKER_ROW_PAD = 10f;
+        private static readonly List<KeyValuePair<RectTransform, string>> pickerCutRows = new List<KeyValuePair<RectTransform, string>>();
         private static string pickerSearch = "";
         private static readonly List<string> pickerItems = new List<string>();
         /* The item set is a SUPPLIER, not a snapshot: the card list arrives from
@@ -18333,6 +18341,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 if (pickerGO != null) { UnityEngine.Object.Destroy(pickerGO); pickerGO = null; }
                 pickerBoxRT = null;
                 pickerListContent = null; pickerSearchAnchor = null; pickerCountTxt = null;
+                pickerCutRows.Clear();
                 pickerSearch = "";
                 pickerItems.Clear();
                 pickerItemsFn = null;
@@ -18362,6 +18371,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
 
                 for (int c = pickerListContent.transform.childCount - 1; c >= 0; c--)
                     UnityEngine.Object.Destroy(pickerListContent.transform.GetChild(c).gameObject);
+                pickerCutRows.Clear();
 
                 string q = (pickerSearch ?? "").Trim();
                 var shown = new List<string>();
@@ -18404,8 +18414,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     string mark = pickerMulti
                         ? (sel ? "<color=#77FF99>[X]</color> " : "<color=#555>[ ]</color> ")
                         : (sel ? "<color=#77FF99>></color> " : "  ");
-                    var b = UIFactory.CreateButton($"Pk{i}", pickerListContent.transform,
-                        $"{mark}<color=#{ColorToHex(col)}>{FfaSafeRich(disp)}</color>", 15f, C_WHITE,
+                    var b = UIFactory.CreateButton($"Pk{i}", pickerListContent.transform, "", 15f, C_WHITE,
                         sel ? new Color(0.18f, 0.30f, 0.24f, 0.95f) : C_TAB,
                         // CreateButton already wraps this in ClickGuard.Claim —
                         // claiming again here would be a same-frame no-op (#158).
@@ -18416,17 +18425,63 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                             else RebuildPickerList();   // refresh the [X] marks in place
                             dirty = true;
                         },
-                        sizeDelta: new Vector2(560, 26));
+                        sizeDelta: new Vector2(PICKER_ROW_W, 26));
                     // Explicit prefH: a scroll-view child with no preferred height
                     // sizes to zero inside the viewport (#63).
-                    UIFactory.AddLE(b, prefW: 560, prefH: 26, flexW: 0, flexH: 0);
+                    UIFactory.AddLE(b, prefW: PICKER_ROW_W, prefH: 26, flexW: 0, flexH: 0);
                     // The row text is sized for the base font; a translated label
                     // in an OS-fallback script has taller metrics and the global
                     // Truncate default would drop the whole line (#292/#297).
-                    UIFactory.FitOneLine(UIFactory.GetButtonText(b));
+                    var rowTxt = UIFactory.GetButtonText(b);
+                    UIFactory.FitOneLine(rowTxt);
+                    UIFactory.SetAlign(rowTxt, UIFactory.AlignMidLeft);
+                    var rowTxtRT = (rowTxt as Component)?.GetComponent<RectTransform>();
+                    if (rowTxtRT != null)
+                    {
+                        rowTxtRT.offsetMin = new Vector2(PICKER_ROW_PAD, 0f);
+                        rowTxtRT.offsetMax = new Vector2(-PICKER_ROW_PAD, 0f);
+                    }
+                    string lead = $"{mark}<color=#{ColorToHex(col)}>";
+                    Func<string, string> composed = t => lead + FfaSafeRich(t) + "</color>";
+                    bool cut;
+                    string fits = TextFitRules.CutAtEnd(disp, PICKER_ROW_W - 2f * PICKER_ROW_PAD,
+                        t => UIFactory.MeasureTextWidth(rowTxt, "<b>" + composed(t) + "</b>"), out cut);
+                    UIFactory.SetTextRaw(rowTxt, composed(fits));
+                    if (cut) pickerCutRows.Add(new KeyValuePair<RectTransform, string>(b.GetComponent<RectTransform>(), disp));
                 }
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] rebuild: {ex.Message}"); }
+        }
+
+        /// <summary>Fold fix 1 (F7): the whole text of the cut row under the pointer
+        /// and that row's place on the screen (GUI coordinates), or null: only while
+        /// the picker is the top surface, and only inside the list's own view. The
+        /// picker's canvas is ScreenSpaceOverlay, so world corners are pixels.</summary>
+        internal static string PickerCutRowUnderPointer(out Rect row)
+        {
+            row = new Rect(0, 0, 0, 0);
+            try
+            {
+                if (pickerGO == null || pickerListContent == null || InputSurface.TopRoot != pickerGO.transform) return null;
+                Vector2 mp = Input.mousePosition;
+                if (!PickerPixelRect(pickerListContent.transform.parent as RectTransform).Contains(mp)) return null;
+                foreach (var c in pickerCutRows)
+                {
+                    Rect r = PickerPixelRect(c.Key);
+                    if (!r.Contains(mp)) continue;
+                    row = new Rect(r.x, Screen.height - r.yMax, r.width, r.height);
+                    return c.Value;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static Rect PickerPixelRect(RectTransform rt)
+        {
+            if (rt == null) return new Rect(0, 0, 0, 0);
+            var c = new Vector3[4]; rt.GetWorldCorners(c);
+            return new Rect(c[0].x, c[0].y, c[2].x - c[0].x, c[2].y - c[0].y);
         }
 
         /// <summary>Open the metric dropdown for whichever sub-tab is active.</summary>

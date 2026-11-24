@@ -1667,6 +1667,35 @@ def test_each_input_surface_case_passes_with_a_measurement(harness_run, name):
         "the case printed no measurement: " + line)
 
 
+# -- fold fix 1 (F7): a one-line text that is too wide (suite textfit) --------
+
+_FIT_CASES = [
+    "cut: a text that measures exactly the width is whole",
+    "cut: a wider text keeps its beginning and ends in three ASCII dots, at or under the width",
+    "cut: the beginning is the longest that fits with the dots",
+    "cut: what is measured decides, not the number of characters",
+    "cut: never half a surrogate pair",
+    "cut: a measure that is not available cuts nothing",
+    "cut: no room leaves the dots alone, no text stays empty",
+]
+
+
+def test_the_text_fit_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "textfit" in suites, "the TextFitRules suite did not report"
+    run, fail, verdict = suites["textfit"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    assert run == len(_FIT_CASES), "the suite has %d cases, this pin names %d" % (run, len(_FIT_CASES))
+
+
+@pytest.mark.parametrize("name", _FIT_CASES)
+def test_each_text_fit_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "textfit")
+    assert line.startswith("[textfit] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
 # -- server text: refusals read structurally, the FFA series labels ----------
 
 def test_the_server_text_suite_ran_every_case_and_none_failed(harness_run):

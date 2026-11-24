@@ -2178,20 +2178,55 @@ namespace CompetitiveRounds
                 if (pickerSearchStyle == null)
                     pickerSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
                 if (pickerSearchHintStyle == null)
-                    pickerSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                    pickerSearchHintStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, richText = true, padding = pickerSearchStyle.padding };
                 float h = Mathf.Max(r.height, 22f);
                 var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), h);
+                // Fold fix 1 (F7): the field is as high as the canvas draws its
+                // anchor (26 units, 35 px at 1440 lines); its text follows that
+                // height, and the hint is drawn in the field's own rect at the
+                // field's own size.
+                pickerSearchStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(h * 0.5f), 13, 28);
+                pickerSearchHintStyle.fontSize = pickerSearchStyle.fontSize;
                 string cur = NativeUI.PickerSearch ?? "";
                 GUI.SetNextControlName(PICKER_SEARCH_CTRL);
                 string next = GUI.TextField(fieldRect, cur, pickerSearchStyle);
                 pickerSearchFocused = GUI.GetNameOfFocusedControl() == PICKER_SEARCH_CTRL;
                 if (string.IsNullOrEmpty(next))
-                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
-                              I18n.Tr("<color=#7788AA><i>search...</i></color>"), pickerSearchHintStyle);
+                    GUI.Label(fieldRect, I18n.Tr("<color=#7788AA><i>search...</i></color>"), pickerSearchHintStyle);
                 if (next != cur)
                     NativeUI.PickerSearch = next;   // setter rebuilds the list
+                DrawPickerHover();
             }
             catch { /* search is best-effort cosmetic */ }
+        }
+
+        private static GUIStyle pickerHoverStyle;
+        /// <summary>Fold fix 1 (F7): the hover line of a picker row that is cut: its
+        /// whole text under the row (over it where the screen ends), as wide as the
+        /// row, as high as the text measures there.</summary>
+        private static void DrawPickerHover()
+        {
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            Rect row;
+            string text = NativeUI.PickerCutRowUnderPointer(out row);
+            if (string.IsNullOrEmpty(text)) return;
+            if (pickerHoverStyle == null)
+            {
+                pickerHoverStyle = new GUIStyle(GUI.skin.label)
+                {
+                    richText = false, wordWrap = true, fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.UpperLeft, padding = new RectOffset(10, 10, 6, 6),
+                };
+                pickerHoverStyle.normal.textColor = Color.white;
+            }
+            pickerHoverStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(row.height * 0.55f), 14, 28);
+            text = text.Replace('\r', ' ').Replace('\n', ' ');
+            float h = pickerHoverStyle.CalcHeight(new GUIContent(text), row.width);
+            float y = row.yMax + 2f;
+            if (y + h > Screen.height) y = row.y - 2f - h;
+            var box = new Rect(row.x, y, row.width, h);
+            GUI.DrawTexture(box, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0.04f, 0.05f, 0.08f, 0.98f), 0, 0);
+            GUI.Label(box, text, pickerHoverStyle);
         }
 
         // July 22 item 8: leaderboard search — same IMGUI-over-anchor clone,
