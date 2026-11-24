@@ -278,6 +278,14 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            if (!RunSuite("adminmodel", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AdminModel.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // Ask 3: what each cosmetic carrier last wrote, and the pick
             // body's repaint on a colour change.
             if (!RunSuite("cosmeticcarrier", quiet, ref totalRun, ref totalFail, ref suites,
