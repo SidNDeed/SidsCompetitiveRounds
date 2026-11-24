@@ -40,6 +40,7 @@ FILL = {
     "/api/v1/admin/quarantine/triage/{mode}/{group_id}": (
         {"mode": "ffa", "group_id": "00000000-0000-4000-8000-000000000002"}, {}),
     "/api/v1/admin/pc/trades": ({}, {"steam_id": PLAYER_ID}),
+    "/api/v1/admin/player-file": ({}, {"target_steam_id": PLAYER_ID}),
     "/api/v1/admin/cosmetic-frames": ({}, {"submission_id": "999999"}),
     "/api/v1/i18n/contributors": ({}, {"lang": "ru"}),
     "/api/v1/i18n/keys": ({}, {"lang": "ru"}),
@@ -184,10 +185,11 @@ def test_portal_class_requires_token(client, route):
 
 
 def test_every_class_member_was_exercised():
-    """The parametrisation is the class list: 27 + 7, none dropped."""
+    """The parametrisation is the class list: 30 + 7, none dropped."""
     # admin evidence report re-land (2026-10-29): the four admin evidence views
     # (seat, card, combat, identity-clock) join ADMIN_SIGNED; 22 before.
     # MODLOG-1: the moderator log read (/api/v1/admin/modlog) joins; 26 before.
-    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 27
+    # ADMIN-OVERVIEW-1: the admin pages' three reads join; 27 before.
+    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 30
     assert len(PORTAL_ROUTES) == len(read_gate.PORTAL) == 7
     assert set(NON_AUTH_ANSWER) <= set(read_gate.ADMIN_SIGNED) | set(read_gate.PORTAL)

@@ -16,6 +16,7 @@ _HIST = "history of what the account did; the ban leaves history"
 _REG = "a registry or setting; no column names an account"
 
 TABLE_CLASSES = {
+    "activity_hourly": (NO_LINK, "counts of players online and searching by hour; no column names an account"),
     "admin_actions": (LEFT, "the moderation log; the ban appends its own row"),
     "admin_alerts": (LEFT, "alerts an admin wrote; a record"),
     "admin_users": (LEFT, "the admin roster; a grant record, and every admin route refuses a banned admin"),

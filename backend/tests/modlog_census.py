@@ -65,6 +65,7 @@ CENSUS = {
     ('GET', '/api/v1/admin/alerts/list'): (NOT, 'read', ()),  # main.admin_alerts_list
     ('POST', '/api/v1/admin/alerts/revoke'): (NOT, 'config', (('main', 'admin_alert_revoke'), )),  # main.admin_alert_revoke
     ('GET', '/api/v1/admin/banned-users'): (NOT, 'read', ()),  # main.admin_list_bans
+    ('GET', '/api/v1/admin/bans/ended'): (NOT, 'read', ()),  # main.admin_bans_ended
     ('GET', '/api/v1/admin/card-evidence'): (NOT, 'read', ()),  # main.admin_card_evidence
     ('POST', '/api/v1/admin/card-pool-census'): (NOT, 'config', ()),  # main.admin_register_card_census
     ('GET', '/api/v1/admin/check-status'): (NOT, 'read', ()),  # main.admin_check_status
@@ -88,8 +89,10 @@ CENSUS = {
     ('GET', '/api/v1/admin/operators'): (NOT, 'read', ()),  # main.admin_operator_list
     ('POST', '/api/v1/admin/operators/keys'): (NOT, 'config', (('main', 'admin_operator_key_issue'), )),  # main.admin_operator_key_issue
     ('POST', '/api/v1/admin/operators/keys/revoke'): (NOT, 'config', (('main', 'admin_operator_key_revoke'), )),  # main.admin_operator_key_revoke
+    ('GET', '/api/v1/admin/overview'): (NOT, 'read', ()),  # main.admin_overview_read
     ('POST', '/api/v1/admin/pc/snapshot'): (NOT, 'config', (('main', 'admin_pc_snapshot'), )),  # main.admin_pc_snapshot
     ('GET', '/api/v1/admin/pc/trades'): (NOT, 'read', ()),  # main.admin_pc_trades
+    ('GET', '/api/v1/admin/player-file'): (NOT, 'read', ()),  # main.admin_player_file
     ('GET', '/api/v1/admin/quarantine'): (NOT, 'read', ()),  # main.admin_list_quarantine
     ('GET', '/api/v1/admin/quarantine/triage'): (NOT, 'read_upkeep', ()),  # main.admin_quarantine_triage
     ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'): (NOT, 'read_upkeep', ()),  # main.admin_quarantine_triage_group

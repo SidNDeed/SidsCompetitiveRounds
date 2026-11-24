@@ -75,6 +75,10 @@ ALLOWED = {
            " clock read), which reads no row"),
     ("models.py", "PlayerBan"): (
         1, "__tablename__ of the model itself"),
+    ("admin_overview.py", "<module>"): (
+        2, "SQL_MONTHS counts the ban rows by the month they were written in (banned_at), whatever their state; and"
+           " SQL_FILE_PLAYER's has_ban asks whether ANY row names the id, so the player file answers for an account"
+           " that is gone"),
 }
 # ORM uses of the PlayerBan model: (module, qualname) -> (uses, reason). None
 # since the cap ruling: the writer inserts by SQL (main._apply_ban_core).
