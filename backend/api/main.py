@@ -4011,7 +4011,7 @@ async def lifespan(app: FastAPI):
             # work; the replica is a read surface and nothing more.
             print("[REPLICA] BOOTING AS READ REPLICA: write schedulers disabled "
                   "(queue_cleanup, team_queue_cleanup, tournament_tick, "
-                  "min_version_autoraise, auto_log_retention, janitor self-test)")
+                  "min_version_autoraise, auto_log_retention, activity_hourly, janitor self-test)")
             # The review worker writes, so it is primary-only. This line is
             # the standby's POSITIVE signal that it took this branch and
             # started no worker (an absent pass line alone cannot tell a
@@ -4103,7 +4103,7 @@ async def lifespan(app: FastAPI):
             # backstop for what escapes the loop entirely, and its restart line
             # is NOT this sweep's failure signal.
             tasks.append(asyncio.create_task(
-                _supervised("auto_log_retention", _auto_logs.auto_log_retention_loop)))
+                _supervised("auto_log_retention", _auto_logs.auto_log_retention_loop))); tasks.append(asyncio.create_task(_supervised("activity_hourly", _activity_hourly_loop)))  # noqa: E702 (one line: main.py's line keys stay put)
         # Awaited, before anything can render: a face keyed off a colour
         # this box has not read yet is a promise about pixels it cannot make.
         if _pcf is not None:
@@ -8190,7 +8190,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
-                              modlog_build=_MODLOG_BUILD,
+                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
@@ -8269,7 +8269,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
-                              modlog_build=_MODLOG_BUILD,
+                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
@@ -88139,3 +88139,122 @@ async def _player_deletion_key_shared_bounded(db: AsyncSession, steam_id) -> Non
 # Defined at the end of the module, so nothing above it in main.py moves; the
 # health route reads it at request time.
 _REVIEW_CALIBRATE_BUILD = 1
+
+
+# ── the admin pages' reads (ADMIN-OVERVIEW-1) ────────────────────────────────
+# GET /api/v1/admin/overview, /api/v1/admin/bans/ended and
+# /api/v1/admin/player-file: admins alone, by the admin signature (a chat
+# moderator is refused as on every other admin read). The statements, the
+# grouping and the assembly are admin_overview.py's; the handlers below check
+# the signature and hand the module what it needs of this one. Each runs under
+# a transaction-local statement_timeout of 5 s, as the moderator log's read.
+# They stand at the end of the module, so nothing above them moves. No earlier
+# route pattern matches one of the three paths.
+import admin_overview as _admin_overview  # noqa: E402
+
+# 1 = this build serves the three reads and writes activity_hourly (migration
+# 432), reported on /health as `admin_overview_build`, on both arms. It names
+# build identity only (learnings 780, 794, 1186): a code constant, equal on
+# both boxes by construction. Absent on any build before it.
+_ADMIN_OVERVIEW_BUILD = 1
+
+
+async def _activity_hourly_loop():
+    """The activity_hourly loop (admin_overview.activity_loop) over the count
+    of players online that the players themselves are shown. Started by the
+    lifespan on the primary alone."""
+    await _admin_overview.activity_loop(_presence_online_ids_shown)
+
+
+@app.get("/api/v1/admin/overview", tags=["Admin"])
+async def admin_overview_read(admin_steam_id: str = Query(...),
+                              hmac_signature: str | None = Query(None),
+                              db: AsyncSession = Depends(get_db)):
+    """The numbers of the admin pages (the contract of 24 Nov 2026), admins
+    alone: the admin signature over admin:{admin}:overview: (target "").
+
+    Every number is read from the tables, but: `online`, the count every
+    player is shown (_presence_online_ids_shown), from the presence map of
+    the process that answers, null on the standby, which holds none; and
+    `maintenance`, that process's switch. new_players counts live accounts by
+    their first verified sign-in, so a deleted account leaves the count. dcs
+    counts the rows that record one disconnect (1v1 series, casual games, and
+    2v2 and 1v2 games that hold one); a leave from an FFA game has no such
+    row. The wait_player_reports pair is null until the player reports' table
+    is on this server.
+
+    One answer is kept 20 s in the process and shared; one request builds it
+    and the others wait for it. A question that fails on the database is 503
+    admin_overview_unavailable and keeps nothing. Not recorded."""
+    try:
+        await db.execute(text("SET LOCAL statement_timeout = '5s'"))
+        await _require_admin(db, admin_steam_id, "overview", "", hmac_signature)
+
+        async def _make():
+            online = None if IS_REPLICA else len(await _presence_online_ids_shown(db))
+            return await _admin_overview.build(
+                db, online=online, maintenance=_in_maintenance, log=_modlog_answer,
+                fresh_s=SPECTATE_ATTEST_FRESH_SECONDS)
+
+        return await _admin_overview.kept(_make)
+    except (_sa_exc.SQLAlchemyError, OSError, _admin_overview.Unavailable) as exc:
+        print(f"[ADMIN-OVERVIEW] not answered: {type(exc).__name__}")
+        raise HTTPException(status_code=503, detail="admin_overview_unavailable")
+
+
+@app.get("/api/v1/admin/bans/ended", tags=["Admin"])
+async def admin_bans_ended(admin_steam_id: str = Query(...),
+                           hmac_signature: str | None = Query(None),
+                           limit: int = Query(20, ge=1, le=50),
+                           offset: int = Query(0, ge=0, le=1000000),
+                           search: str = Query("", max_length=64),
+                           db: AsyncSession = Depends(get_db)):
+    """The bans that are not active (the one definition,
+    models.player_ban_active_sql), newest end first, admins alone: the admin
+    signature over admin:{admin}:bans_ended: (target ""). `search` as the
+    active list's: a part of the name or the id. Answer {bans [{ban_id,
+    steam_id, display_name, reason, banned_at, banned_by_name, expires_at,
+    ended_at, how, ended_by_name}], total}; how is ended (ran out), replaced
+    (ran out, and the writer of the next ban closed the row) or lifted (an
+    admin ended it while it was active). Read from the tables alone. Not recorded."""
+    if not _pg_text_ok(search):
+        raise HTTPException(422, "search is not storable text")
+    await db.execute(text("SET LOCAL statement_timeout = '5s'"))
+    await _require_admin(db, admin_steam_id, "bans_ended", "", hmac_signature)
+    return await _admin_overview.ended_bans(
+        db, limit=limit, offset=offset, search=search, closer=BAN_CLOSED_BY_EXPIRY,
+        actor_name=_modlog_actor_name)
+
+
+@app.get("/api/v1/admin/player-file", tags=["Admin"])
+async def admin_player_file(admin_steam_id: str = Query(...),
+                            target_steam_id: str = Query(..., max_length=20),
+                            hmac_signature: str | None = Query(None),
+                            db: AsyncSession = Depends(get_db)):
+    """One player's file, admins alone: the admin signature over
+    admin:{admin}:player_file:{target}. The keys are the contract's; a key
+    that is null is one this server does not measure (the reports, until
+    their table is here; the numbers of an account that is deleted or never
+    was). The rating, the rank and the level are the stats route's own
+    functions; dc_share is its leave share as a fraction (disconnects over
+    decided ranked results plus disconnects), dc_share_usual the middle value
+    of the live players with at least 20 ranked 1v1 games. A ban's how is
+    active, ended, replaced or lifted; its end is null exactly when active.
+
+    Read from the tables, but `presence`: in_game from the live games'
+    rosters, else online or offline from the presence map of the process that
+    answers (the raw map: an account that appears offline to players, or is
+    banned, is shown as it is), null on the standby. An id no live account
+    and no ban row holds is 404 unknown_player. Writes nothing, and is not
+    recorded."""
+    _mod_bindable_or_422(target_steam_id)
+    await db.execute(text("SET LOCAL statement_timeout = '5s'"))
+    await _require_admin(db, admin_steam_id, "player_file", target_steam_id, hmac_signature)
+    body = await _admin_overview.player_file(
+        db, target_steam_id, online=None if IS_REPLICA else target_steam_id in _presence_online_ids(),
+        rank_info=_rank_info, level_from_xp=level_from_xp, default_rating=GLICKO2_DEFAULT_RATING,
+        purged=_is_steam_id_purged, log=_modlog_answer, actor_name=_modlog_actor_name,
+        closer=BAN_CLOSED_BY_EXPIRY, fresh_s=SPECTATE_ATTEST_FRESH_SECONDS)
+    if body is None:
+        raise HTTPException(status_code=404, detail="unknown_player")
+    return body

@@ -1369,6 +1369,13 @@ class HealthResponse(BaseModel):
     # 1186). Probed by the release train and read by nothing else (#306). No
     # default, as above. Absent on any build before it.
     modlog_build: int
+    # admin_overview_build: release-train verification plumbing, not a design
+    # mechanism (main._ADMIN_OVERVIEW_BUILD; 1 = this build serves the admin
+    # pages' three reads and writes activity_hourly, migration 432). It names
+    # build identity only. A code constant, equal on both roles by
+    # construction. Read by the train and by the client's admin pages. No
+    # default, as above. Absent on any build before it.
+    admin_overview_build: int
     # qapply_build: release-train verification plumbing, not a design
     # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
     # FFA report and its Credit route pays XP and gold without ratings). It
