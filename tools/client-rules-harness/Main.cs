@@ -268,6 +268,16 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // ADMIN-UI-1 (A3, A5, the pages' words): the drawings' arithmetic and
+            // palette, the two answers' parser, the words over every locale.
+            if (!RunSuite("admincharts", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AdminChartRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // Ask 3: what each cosmetic carrier last wrote, and the pick
             // body's repaint on a colour change.
             if (!RunSuite("cosmeticcarrier", quiet, ref totalRun, ref totalFail, ref suites,
