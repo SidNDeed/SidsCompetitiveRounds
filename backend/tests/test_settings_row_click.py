@@ -576,7 +576,7 @@ def check(texts):
             or len(re.findall(r"(?<![\w.])SubmitActivate\s*\(\s*\)\s*;", ch)) != 1 \
             or re.search(r"\b(?:pointerDownInside|downInside)\b", ch) \
             or sub is None or "if (rt == null || onClick == null || !isActiveAndEnabled) return;" not in sub \
-            or "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;" not in sub \
+            or "if (!ModalAllows()) return;" not in sub \
             or "onClick.Invoke();" not in sub \
             or "if (rt == null || onClick == null || !isActiveAndEnabled) return false;" not in (eb or ""):
         bad("G14-submit", "FromButton does not refuse every left-release frame to Submit, or SubmitActivate / "
@@ -3199,22 +3199,22 @@ G19_W_STATIC.update({
 
 G19_K_CALL = {
     'CompetitiveUI.ShowNotification': ('CompetitiveUI.cs:43', 'queues a notice of its text', ()),
-    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4761', 'opens a confirm over its text and its callback', ()),
-    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4840', 'opens a text input over its arguments', ()),
-    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4878', 'opens a picker over the labels and ids it is given', ()),
-    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5109', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10384', 'a notice of its two arguments', ()),
+    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4799', 'opens a confirm over its text and its callback', ()),
+    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4878', 'opens a text input over its arguments', ()),
+    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4916', 'opens a picker over the labels and ids it is given', ()),
+    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5147', 'opens a preview of the bytes it is given', ()),
+    'ShowArtistResult': ('NativeUI.cs:10492', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1012', 'writes its text to the label it is given', ()),
-    'NativeUI.MarkDirty': ('NativeUI.cs:2522', 'sets the repaint flag', ()),
-    'MarkDirty': ('NativeUI.cs:2522', 'sets the repaint flag', ()),
+    'NativeUI.MarkDirty': ('NativeUI.cs:2564', 'sets the repaint flag', ()),
+    'MarkDirty': ('NativeUI.cs:2564', 'sets the repaint flag', ()),
     'ShowView': ('MailUI.cs:1008', "switches the mail popup's own view", ()),
     'ResetComposer': ('MailUI.cs:1246', "clears the mail composer's own fields", ()),
     'SetComposeStatus': ('MailUI.cs:1396', "writes the composer's status line", ()),
     'RemoveId': ('MailUI.cs:1650', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24398', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
-    'BeginOpenHeld': ('PlayerCardsUI.cs:2593', 'opens the held pack whose id it is given', ()),
+    'ConfirmUnban': ('NativeUI.cs:24562', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'BeginOpenHeld': ('PlayerCardsUI.cs:2594', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
     'ApiClient.ArtistSetName': ('ApiClient.cs:7514', 'posts its arguments', ()),
@@ -3254,16 +3254,16 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:10031: a test of the file name it is given',
-    'DupesShardSet': 'PlayerCardsUI.cs:3165: a key of its arguments',
-    'SelShardSet': 'PlayerCardsUI.cs:3060: a key of its argument',
+    'IsFrameFileName': 'NativeUI.cs:10139: a test of the file name it is given',
+    'DupesShardSet': 'PlayerCardsUI.cs:3166: a key of its arguments',
+    'SelShardSet': 'PlayerCardsUI.cs:3061: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
     'BinderSortRules.NameOf': 'BinderSortRules.cs:183: the name of the sort it is given',
     'San': 'MailUI.cs:1572: sanitises the text it is given',
     'CleanSubject': 'MailUI.cs:1582: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1595: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1354: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:17803: translates the metric key it is given',
+    'TrMetric': 'NativeUI.cs:17911: translates the metric key it is given',
     'ApiClient.PcErrorCode': 'ApiClient.cs:6861: parses the response it is given',
     'ApiClient.PcStr': 'ApiClient.cs:6226: parses the response it is given',
     'ApiClient.PcTopLevel': 'ApiClient.cs:6154: parses the response it is given',
@@ -3278,9 +3278,9 @@ G19_K_LOCAL.update({
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:25631: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:3671: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
-    'ShownPack': 'PlayerCardsUI.cs:3028: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
+    'TFencedTournament': 'NativeUI.cs:25795: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:3713: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'ShownPack': 'PlayerCardsUI.cs:3029: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
     ('NativeUI.cs', 'BuildRankedRow', 'ApiClient.CurrentQueueState'):
@@ -3423,6 +3423,7 @@ G19_OWN_STATICS = {
     'ovtSeatedPainted': ('render',),
     'ovtSidePainted': ('render',),
     'ovtSoloExtraPick': ('render',),
+    'pickerCutRows': ('render',),
     'pickerGO': ('render',),
     'pickerItems': ('render',),
     'pickerMulti': ('render',),
@@ -3662,7 +3663,7 @@ G19_NOTICE_ONLY = {
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
     "DrvOk": (r"DrvOk", True, "the settings drive's log line (the test seam)"),
     "DrvBad": (r"DrvBad", True, "the settings drive's log line (the test seam)"),
-    "FrozenInput": (r"FrozenInput", False, "PlayerCardsUI.cs:4629: one log line naming the refused input"),
+    "FrozenInput": (r"FrozenInput", False, "PlayerCardsUI.cs:4630: one log line naming the refused input"),
     "MarkDirty / NativeUI.MarkDirty": (r"(?:NativeUI\s*\.\s*)?MarkDirty", False, "the repaint flag"),
 }
 _G19_NOTICE = re.compile(r"(?<![\w.])(?:%s)\s*\(" % "|".join(v[0] for v in G19_NOTICE_ONLY.values() if v[1]))
@@ -3685,7 +3686,7 @@ G19_NOTICE_PURE = {
     "Trunc": "MailUI.cs:1576: truncates text",
     "MailClient.ErrorDetail": "MailClient.cs:424: the localised wording of a response's error code",
     "MailClient.RateLimitText": "MailClient.cs:406: the localised wording of a wait in seconds",
-    "TradeState": "PlayerCardsUI.cs:3951: the localised wording of the trading state",
+    "TradeState": "PlayerCardsUI.cs:3952: the localised wording of the trading state",
     "Math.Ceiling": "arithmetic",
     ".ToArray": "copies a collection for string.Join",
     ".ToUpperInvariant": "upper-cases text",
@@ -5033,7 +5034,7 @@ MUTANTS = (
      lambda t: _sub(t, N, "if (up) return;", "if (up && pointerDownInside) return;"),
      ["G14-submit"]),
     ("M23-submit-skips-the-modal-gate",
-     lambda t: _sub(t, N, "            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;\n            onClick.Invoke();\n",
+     lambda t: _sub(t, N, "            if (!ModalAllows()) return;\n            onClick.Invoke();\n",
                     "            onClick.Invoke();\n"),
      ["G14-submit"]),
     ("M24-the-seam-passes-mouse-up-without-refusing",

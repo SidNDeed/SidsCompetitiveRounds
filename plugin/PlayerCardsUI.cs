@@ -1049,6 +1049,7 @@ namespace CompetitiveRounds
                 cardPopupFrame = Time.frameCount;
                 cardPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 cardPopupGO.transform.SetParent(overlay, false);
+                cardPopupGO.AddComponent<InputSurface>();
                 var rt = cardPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;

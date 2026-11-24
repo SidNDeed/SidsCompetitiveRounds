@@ -140,7 +140,168 @@ namespace CompetitiveRounds
             Check(r, "layout: eight tiles fill four columns and two rows in slot order",
                 grid.ToString() == "0:0 0:1 0:2 0:3 1:0 1:1 1:2 1:3", grid.ToString());
 
+            MenuCases(r);
+            ListCases(r);
+            LeverCase(r);
             return r;
+        }
+
+        // ---- fold fix 1 (F1): the QUIT row ------------------------------------------
+
+        private static MenuRow M(string name, bool quitButton, string text, bool anchor = false, bool sameParent = true)
+        {
+            var m = new MenuRow();
+            m.Name = name;
+            m.HasQuitButton = quitButton;
+            m.Text = text;
+            m.IsAnchor = anchor;
+            m.SameParent = sameParent;
+            return m;
+        }
+
+        /// <summary>Every order of the rows: the names the rule picked, each once,
+        /// with how many orders there were.</summary>
+        private static string Picks(params MenuRow[] rows)
+        {
+            var seen = new System.Collections.Generic.SortedSet<string>(StringComparer.Ordinal);
+            int orders = 0;
+            Permute(rows, 0, order =>
+            {
+                orders++;
+                int at = QuitRow(order);
+                seen.Add(at < 0 ? "(none)" : order[at].Name);
+            });
+            return string.Join("+", seen) + " in " + orders.ToString(CultureInfo.InvariantCulture) + " orders";
+        }
+
+        private static void Permute(MenuRow[] rows, int from, Action<MenuRow[]> visit)
+        {
+            if (from == rows.Length) { visit(rows); return; }
+            for (int i = from; i < rows.Length; i++)
+            {
+                var t = rows[from]; rows[from] = rows[i]; rows[i] = t;
+                Permute(rows, from + 1, visit);
+                t = rows[from]; rows[from] = rows[i]; rows[i] = t;
+            }
+        }
+
+        private static void MenuCases(SelfTestResult r)
+        {
+            // 13. The frame of the fault: the mod's row (the anchor) and an avatar row still carry QuitButton.
+            string a = Picks(M("Local", false, null), M(ModRowName, true, null, anchor: true),
+                             M(AvatarRowName, true, null), M("Quit", true, null));
+            Check(r, "menu: the template is QUIT in every order of the rows while the mod's own rows carry QuitButton too",
+                a == "Quit in 24 orders", a);
+
+            // 14. The anchor by identity alone: its name is none of the mod's.
+            string b1 = Picks(M("SomeAnchor", true, "QUIT", anchor: true), M("Quit", true, null));
+            string b2 = Picks(M("SomeAnchor", true, "QUIT", anchor: true), M("Local", false, "LOCAL"));
+            Check(r, "menu: the anchor is never the template, whatever its name, in both orders",
+                b1 == "Quit in 2 orders" && b2 == "(none) in 2 orders", "with QUIT: " + b1 + "; without: " + b2);
+
+            // 15. The two names alone (MainMenuInjector has no anchor).
+            string c1 = Picks(M(ModRowName, true, "QUIT"), M("Quit", true, null));
+            string c2 = Picks(M(AvatarRowName, true, "QUIT"), M("Quit", true, null));
+            Check(r, "menu: a row by one of the mod's two names is never the QUIT row, each in both orders, without any anchor",
+                c1 == "Quit in 2 orders" && c2 == "Quit in 2 orders", "mod row: " + c1 + "; avatar row: " + c2);
+
+            // 16. No QUIT, no template.
+            string d = Picks(M("Local", false, "LOCAL"), M(ModRowName, true, "QUIT", anchor: true),
+                             M(AvatarRowName, true, "QUIT"), M("Options", false, "OPTIONS"));
+            Check(r, "menu: without QUIT there is no template, the mod's rows carrying QuitButton and the text QUIT",
+                d == "(none) in 24 orders" && QuitRow(null) == -1 && QuitRow(new MenuRow[0]) == -1,
+                d + "; null=" + QuitRow(null) + " empty=" + QuitRow(new MenuRow[0]));
+
+            // 17. The text only where no component decided, trimmed and in any case, and never for the mod's rows.
+            string e1 = Picks(M("Beenden", true, "BEENDEN"), M("Odd", false, "QUIT"));
+            string e2 = Picks(M(ModRowName, false, "QUIT", anchor: true), M(AvatarRowName, true, "QUIT"), M("Exit", false, " Quit "));
+            Check(r, "menu: the component decides before the text, and the text fallback never takes a row of the mod's",
+                e1 == "Beenden in 2 orders" && e2 == "Exit in 6 orders", "component: " + e1 + "; text: " + e2);
+
+            // 18. Another container's QUIT (the pause menu has one of its own).
+            string f1 = Picks(M("PauseQuit", true, "QUIT", sameParent: false), M("Quit", true, null));
+            string f2 = Picks(M("PauseQuit", true, "QUIT", sameParent: false), M("Local", false, "LOCAL"));
+            Check(r, "menu: a QUIT row of another container is not the template",
+                f1 == "Quit in 2 orders" && f2 == "(none) in 2 orders", "with QUIT: " + f1 + "; without: " + f2);
+        }
+
+        // ---- fold fix 1 (F2): the list and the logo -----------------------------------
+
+        /// <summary>Where a centred VerticalLayoutGroup puts its first row's upper edge,
+        /// from the container's (HorizontalOrVerticalLayoutGroup.SetChildrenAlongAxis and
+        /// LayoutGroup.GetStartOffset): nothing left over starts at the padding.</summary>
+        private static float FirstRow(float height, int rows, float pitch, int top)
+        {
+            float surplus = height - (rows * pitch + top);
+            return surplus > 0f ? top + surplus * 0.5f : top;
+        }
+
+        private static void ListCases(SelfTestResult r)
+        {
+            // 19. The pitch from the rows' positions.
+            float p1 = RowPitch(new[] { -196.5f, -288.5f, -380.5f, -472.5f });
+            float p2 = RowPitch(new[] { -196.5f, -288.5f, -380.5f, -472.5f, -472.5f });      // the mod's row, cloned this frame, stands on QUIT
+            float p3 = RowPitch(new[] { -150.5f, -242.5f, -334.5f, -426.5f, -610.5f });      // the avatar row left out: one gap of two pitches
+            float p4 = RowPitch(new[] { -100f });
+            float p5 = RowPitch(new float[0]);
+            float p6 = RowPitch(new[] { -10f, -10f, -10f });
+            float p7 = RowPitch(null);
+            float p8 = RowPitch(new[] { -196.5f, -288.5f, -288.5f });      // two rows and a clone on the second
+            Check(r, "list: the pitch is the rows' own distance; a clone the layout has not placed yet and a left-out row do not change it; nothing measured is 0",
+                Near(p1, 92f) && Near(p2, 92f) && Near(p3, 92f) && Near(p4, 0f) && Near(p5, 0f) && Near(p6, 0f) && Near(p7, 0f) && Near(p8, 92f),
+                "four=" + F(p1) + " cloned=" + F(p2) + " gap=" + F(p3) + " one=" + F(p4) + " none=" + F(p5) + " same=" + F(p6) + " null=" + F(p7) + " two and a clone=" + F(p8));
+
+            // 20. Five rows need nothing; six with the padding stand where five did.
+            int s5 = PaddingStep(false, 92f, true, 0);
+            int s6 = PaddingStep(true, 92f, true, 0);
+            float y5 = FirstRow(669f, 5, 92f, s5);
+            float y6 = FirstRow(669f, 6, 92f, 0);
+            float y6p = FirstRow(669f, 6, 92f, s6);
+            Check(r, "list: five rows take no padding; six rows with it have their first row where five have it, half a pitch under where six stand without",
+                s5 == 0 && s6 == 92 && Near(y5, 104.5f) && Near(y6, 58.5f) && Near(y6p, 104.5f) && Near(y6p - y6, 46f),
+                "step5=" + s5 + " step6=" + s6 + " first row: five=" + F(y5) + " six=" + F(y6) + " six padded=" + F(y6p));
+
+            // 21. Once, never twice, undone once, and again for a row placed again.
+            int have = 0;
+            var log = new StringBuilder();
+            foreach (bool stands in new[] { true, true, true, false, false, true, false })
+            {
+                have += PaddingStep(stands, 92f, true, have);
+                log.Append(stands ? " stands:" : " gone:").Append(have);
+            }
+            Check(r, "list: the padding is added once while the row stands, never twice, taken back whole when the row is gone, and added again for a row placed again",
+                log.ToString() == " stands:92 stands:92 stands:92 gone:0 gone:0 stands:92 gone:0", log.ToString().Trim());
+
+            // 22. What was added is what is taken back, whatever the pitch reads by then.
+            int back = PaddingStep(false, 0f, true, 92);
+            int again = PaddingStep(true, 120f, true, 92);
+            int fresh = PaddingStep(true, 61.333f, true, 0);
+            Check(r, "list: what is taken back is what was added, whatever the pitch reads by then; another container starts from its own",
+                back == -92 && again == 0 && fresh == 61, "back=" + back + " again=" + again + " other container=" + fresh);
+
+            // 23. Left alone.
+            int n1 = PaddingStep(true, 92f, false, 0);
+            int n2 = PaddingStep(true, 0f, true, 0);
+            int n3 = PaddingStep(true, -92f, true, 0);
+            int n4 = PaddingStep(true, float.NaN, true, 0);
+            Check(r, "list: a list that is not centred, and a pitch that was not measured, are left alone",
+                n1 == 0 && n2 == 0 && n3 == 0 && n4 == 0, "notCentred=" + n1 + " zero=" + n2 + " negative=" + n3 + " nan=" + n4);
+        }
+
+        // ---- fold fix 1 (F4): the lever's grammar ---------------------------------------
+
+        private static void LeverCase(SelfTestResult r)
+        {
+            var got = new StringBuilder();
+            foreach (string want in new[] { "Back:1", "SPortal", "menu:AvatarPresetsButton:7", "menu: Quit ", "Menu:X:1", "menu:", "menus:1", "", null })
+            {
+                string name;
+                bool menu = PressesMenuRow(want, out name);
+                got.Append(menu ? " row[" : " button[").Append(name).Append(']');
+            }
+            Check(r, "lever: menu: names a main-menu row, everything else a button as before, the nonce dropped",
+                got.ToString() == " button[Back] button[SPortal] row[AvatarPresetsButton] row[Quit] button[Menu] row[] button[menus] button[] button[]",
+                got.ToString().Trim());
         }
 
         private static bool Near(float a, float b)

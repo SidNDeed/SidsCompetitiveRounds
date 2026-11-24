@@ -1599,6 +1599,19 @@ _PICKER_CASES = [
     "layout: a left-pivoted sprite is shifted so its pivot, not its centre, sits on the part's point",
     "layout: eight tiles fill four columns and two rows in slot order",
     "gate: a nomination runs only in a confirmed menu state with no restoration owed; a room, an unreadable room state or a held home face refuses",
+    # fold fix 1: the main menu's rows, the list's padding, the press lever's grammar
+    "menu: the template is QUIT in every order of the rows while the mod's own rows carry QuitButton too",
+    "menu: the anchor is never the template, whatever its name, in both orders",
+    "menu: a row by one of the mod's two names is never the QUIT row, each in both orders, without any anchor",
+    "menu: without QUIT there is no template, the mod's rows carrying QuitButton and the text QUIT",
+    "menu: the component decides before the text, and the text fallback never takes a row of the mod's",
+    "menu: a QUIT row of another container is not the template",
+    "list: the pitch is the rows' own distance; a clone the layout has not placed yet and a left-out row do not change it; nothing measured is 0",
+    "list: five rows take no padding; six rows with it have their first row where five have it, half a pitch under where six stand without",
+    "list: the padding is added once while the row stands, never twice, taken back whole when the row is gone, and added again for a row placed again",
+    "list: what is taken back is what was added, whatever the pitch reads by then; another container starts from its own",
+    "list: a list that is not centred, and a pitch that was not measured, are left alone",
+    "lever: menu: names a main-menu row, everything else a button as before, the nonce dropped",
 ]
 
 
@@ -1618,6 +1631,67 @@ def test_the_avatar_picker_suite_ran_every_case_and_none_failed(harness_run):
 def test_each_avatar_picker_case_passes_with_a_measurement(harness_run, name):
     line = _named_case(harness_run, name, "avatarpicker")
     assert line.startswith("[avatarpicker] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
+# -- fold fix 1 (F5): which click handlers act under a surface (suite inputsurface)
+#
+# InputSurfaceRules.cs decides it for the press, the release and the Submit;
+# InputSurfaceRulesSelfTest.cs executes it, every case printing what it saw.
+_SURFACE_CASES = [
+    "free: without the block every handler acts, whatever stands open, marked or not",
+    "blocked: with no surface open a marked handler acts and an unmarked one does not",
+    "blocked: under the open surface a handler acts without any mark, on the page only a marked one",
+    "blocked: with two surfaces open only the top one's handlers act, a marked one under the lower does not",
+    "suspended: under a modal without a backdrop nobody acts, under the top surface or not, marked or not",
+    "blocked: a handler under two roots acts when the top one is one of them",
+    "order: the one shown last is the top, and when it is gone the one before it is the top again",
+    "order: one gone from the middle leaves the top, one shown again moves to the top and stands once, an unknown one changes nothing",
+]
+
+
+def test_the_input_surface_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "inputsurface" in suites, "the InputSurfaceRules suite did not report"
+    run, fail, verdict = suites["inputsurface"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    assert run == len(_SURFACE_CASES), "the suite has %d cases, this pin names %d" % (run, len(_SURFACE_CASES))
+
+
+@pytest.mark.parametrize("name", _SURFACE_CASES)
+def test_each_input_surface_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "inputsurface")
+    assert line.startswith("[inputsurface] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
+# -- fold fix 1 (F7): a one-line text that is too wide (suite textfit) --------
+
+_FIT_CASES = [
+    "cut: a text that measures exactly the width is whole",
+    "cut: a wider text keeps its beginning and ends in three ASCII dots, at or under the width",
+    "cut: the beginning is the longest that fits with the dots",
+    "cut: what is measured decides, not the number of characters",
+    "cut: never half a surrogate pair",
+    "cut: a measure that is not available cuts nothing",
+    "cut: no room leaves the dots alone, no text stays empty",
+]
+
+
+def test_the_text_fit_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "textfit" in suites, "the TextFitRules suite did not report"
+    run, fail, verdict = suites["textfit"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    assert run == len(_FIT_CASES), "the suite has %d cases, this pin names %d" % (run, len(_FIT_CASES))
+
+
+@pytest.mark.parametrize("name", _FIT_CASES)
+def test_each_text_fit_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "textfit")
+    assert line.startswith("[textfit] PASS"), line
     assert " | got=" in line and not line.rstrip().endswith("| got="), (
         "the case printed no measurement: " + line)
 

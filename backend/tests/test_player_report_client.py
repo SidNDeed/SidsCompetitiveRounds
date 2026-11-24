@@ -1564,3 +1564,113 @@ def test_m4_an_opening_clears_the_page_focus():
     _check(_m4,
            lambda s: _replace(s, UI, "            _open = true;\n            _clearFocus = true;\n", "            _open = true;\n"),
            _control_comment(UI, USE_UP))
+
+
+# -- fold fix 1 (F3): every label's box holds its line -------------------------------------------
+
+LABEL_H = "internal static float LabelH(float h, GUIStyle style)"
+LABEL_BOX = "private static Rect LabelBox(float x, float y, float w, float h, GUIStyle style)"
+TICK = "private static void TickBox(Rect box, bool on)"
+PREVIEW = "private static void DrawLogViewerModal()"
+# The skin's label: 3 px of padding over and under; its font's line is
+# 14.94873046875 at 13 px (the game's own default skin, read from its assets).
+SKIN_LINE = 14.94873046875 / 13.0
+SKIN_PADDING = 6
+# The two labels without a one-line box: the tick's, centred on its square by
+# LabelH itself, and the details text, whose height is measured whole.
+UNBOXED = {("new Rect(box.x, box.y - (tickH - box.height) / 2f, box.width, tickH)", "_tickStyle"),
+           ("new Rect(0, 0, w - 24, textH)", "_plainStyle")}
+
+
+def _style_sizes(styles):
+    """{style: font size} of EnsureStyles, a style made from another included."""
+    sizes = {}
+    for name, base, body in re.findall(r"(_\w+) = new GUIStyle\(([^)]*)\)\s*(\{[^}]*\})?", styles):
+        m = re.search(r"fontSize = (\d+)", body)
+        sizes[name] = int(m.group(1)) if m else sizes[base.strip()]
+    return sizes
+
+
+def _need(size):
+    """The lowest box one line of that size stands in."""
+    return int(-(-size * SKIN_LINE // 1)) + SKIN_PADDING
+
+
+def _f3_form(src):
+    ui = _code(src[UI])
+    sizes = _style_sizes(_body(src[UI], STYLES))
+    consts = dict(re.findall(r"private const float (\w+) = (\d+)f;", ui))
+    labels = _calls(ui, "GUI.Label")
+    assert len(labels) == 22, len(labels)
+    seen = set()
+    for args in labels:
+        box, style = _fold(args[0]), _fold(args[-1])
+        if (box, style) in UNBOXED:
+            seen.add((box, style))
+            continue
+        assert box.startswith("LabelBox("), "a label's box does not ask its style: %s" % box
+        ins = [_fold(a) for a in _call_args(box, len("LabelBox"))]
+        assert len(ins) == 5 and ins[4] == style, "the box asks another style than the label's: %s / %s" % (ins, style)
+        h = re.sub(r"\b[A-Z]\w+\b", lambda m: consts[m.group(0)], ins[3]).replace("f", "")
+        assert sum(float(p) for p in h.split("+")) >= _need(sizes[style]), \
+            "%s is %s high; a line of %s needs %d" % (box, h, style, _need(sizes[style]))
+    assert seen == UNBOXED, seen
+    b = _body(src[UI], LABEL_H)
+    assert 'own = Mathf.Ceil(style.CalcHeight(new GUIContent("x"), 4096f));' in b and "return Mathf.Max(h, own);" in b, \
+        "the box is not at least the style's own line"
+    assert "return new Rect(x, y, w, LabelH(h, style));" in _body(src[UI], LABEL_BOX)
+    assert "float tickH = LabelH(box.height, _tickStyle);" in _body(src[UI], TICK)
+    assert "_plainStyle.CalcHeight(new GUIContent(details), w - 24)" in _body(src[UI], DETAIL)
+    # What F3 was: the label over the text area, between the reason's button and the area.
+    draw = _fold(_body(src[UI], DRAW))
+    assert "GUI.Label(LabelBox(x, y + 166, w, 22, _labelStyle), _reason == PlayerReportRules.ReasonNeedsDetails" in draw
+    assert "new Rect(x + fieldX, y + 130, w - fieldX, 28)" in draw and "new Rect(x, y + 190, w, 120)" in draw
+    assert 130 + 28 <= 166 and 166 + 22 <= 190
+
+
+def _f3_preview(src):
+    b = _body(src[CU], PREVIEW)
+    labels = [(_fold(a[0]), _fold(a[-1])) for a in _calls(b, "GUI.Label")]
+    assert labels == [
+        ("new Rect(x, y, w, PlayerReportUI.LabelH(24f, bugLabelStyle ?? GUI.skin.label))", "bugLabelStyle ?? GUI.skin.label"),
+        ("new Rect(4, 4, contentW - 8, bodyH - 16)", "logViewerStyle"),
+        ("new Rect(4, 4 + i * LOG_VIEWER_LINE_H, contentW - 8, lineBoxH)", "logViewerStyle")], labels
+    assert "float lineBoxH = PlayerReportUI.LabelH(LOG_VIEWER_LINE_H + 6f, logViewerStyle);" in b
+    assert "private const float LOG_VIEWER_LINE_H = 14f;" in _code(src[CU])
+    assert 14 + 6 >= _need(12), _need(12)
+    assert "lines.Length * LOG_VIEWER_LINE_H + 4f + (lineBoxH - LOG_VIEWER_LINE_H)" in b, "the last line's box ends outside the content"
+
+
+def test_f3_the_lines_a_label_needs():
+    assert (_need(12), _need(13), _need(16), _need(19)) == (20, 21, 25, 28)
+
+
+def test_f3_every_label_of_the_report_screens_holds_its_line():
+    _check(_f3_form,
+           lambda s: _replace(s, UI, "LabelBox(x, y + 166, w, 22, _labelStyle)", "LabelBox(x, y + 170, w, 18, _labelStyle)"),
+           _control_comment(UI, DRAW))
+
+
+def test_f3_a_lower_box_of_the_viewer_is_seen():
+    _check(_f3_form,
+           lambda s: _replace(s, UI, "LabelBox(0, i * LogLineH, contentW, LogLineH + 6f, _logStyle)",
+                              "LabelBox(0, i * LogLineH, contentW, LogLineH + 4f, _logStyle)"),
+           _control_comment(UI, DRAW_ADMIN))
+
+
+def test_f3_the_box_asks_the_labels_own_style():
+    _check(_f3_form,
+           lambda s: _replace(s, UI, "LabelBox(x, y, w, 28, _titleStyle)", "LabelBox(x, y, w, 28, _labelStyle)"),
+           _control_comment(UI, LABEL_BOX))
+
+
+def test_f3_the_box_is_never_lower_than_the_style_says():
+    _check(_f3_form,
+           lambda s: _replace(s, UI, "return Mathf.Max(h, own);", "return h;"),
+           _control_comment(UI, LABEL_H))
+
+
+def test_f3_every_label_of_the_log_preview_holds_its_line():
+    _check(_f3_preview,
+           lambda s: _replace(s, CU, "contentW - 8, lineBoxH), lines[i]", "contentW - 8, LOG_VIEWER_LINE_H), lines[i]"),
+           _control_comment(CU, PREVIEW))

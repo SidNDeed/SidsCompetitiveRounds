@@ -1131,6 +1131,24 @@ namespace CompetitiveRounds
             catch{return 0f;}
         }
 
+        /// <summary>Fold fix 1 (F6): a label in a row whose text grows (a level, its
+        /// points, a total) is as wide as the text it shows. Called after the text
+        /// is written: the width TMP measures for it, two pixels over, becomes the
+        /// cell's preferred AND minimum width, so the row neither cuts nor squeezes
+        /// it, in any language. A measurement that is not available (0) leaves the
+        /// built width; the cell is FitOneLine, so its text then runs on instead of
+        /// being cut.</summary>
+        public static void HoldWidth(object t)
+        {
+            var go=(t as Component)?.gameObject;
+            if(go==null)return;
+            float w=MeasureTextWidth(t,GetTmpText(t));
+            if(w<=0f)return;
+            w=Mathf.Ceil(w)+2f;
+            SetPrefW(go,w);
+            SetMinW(go,w);
+        }
+
         /// <summary>TMP's preferred HEIGHT for <paramref name="text"/> wrapped at
         /// <paramref name="width"/>: GetPreferredValues(string,float,float) with an
         /// unbounded height, parsed with this component's real font, size, style
@@ -1356,13 +1374,14 @@ namespace CompetitiveRounds
         // CompetitiveUI sets this whenever any IMGUI modal is open, the same
         // condition that drives the uGUI blocker.
         public static bool ModalBlockInput;
-        // Set on handlers that belong to the CURRENT modal itself (e.g. the
-        // info-popup's click-anywhere-to-close backdrop) so they keep working
-        // while ModalBlockInput suppresses every handler BEHIND the modal.
+        // Set on handlers outside every surface that stay alive while
+        // ModalBlockInput suppresses the page (the header strip's icons). What
+        // belongs to a surface acts by standing under its root while it is the
+        // top one (InputSurfaceRules), marked or not.
         public bool bypassModalBlock;
         // Sept 7 item 1 (contract 7 / 1-1a): while a BACKDROPLESS modal (confirm,
         // player search, mail report modal, session report, ...) is up, every
-        // bypass handler in every popup is inert as well — such a modal is
+        // handler in every popup is inert as well, such a modal being
         // topmost by definition. Written ONLY by CompetitiveUI, beside
         // ModalBlockInput's single writer.
         public static bool BypassSuspended;
@@ -1485,11 +1504,19 @@ namespace CompetitiveRounds
             return 10f;
         }
 
+        /// <summary>Fold fix 1 (F5): the modal question of the press, the release
+        /// and the Submit, asked in one place: InputSurfaceRules.Acts over the open
+        /// surfaces.</summary>
+        private bool ModalAllows()
+        {
+            return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(transform), bypassModalBlock);
+        }
+
         /// <summary>Every gate a press and its release must both pass.</summary>
         private bool Eligible(Vector3 mp)
         {
             if (rt == null || onClick == null || !isActiveAndEnabled) return false;   // a disabled handler (SetButtonInteractable) never acts
-            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return false;
+            if (!ModalAllows()) return false;
             if (!cameraResolved) ResolveCamera();
             if (ChatOverlayTmp.OwnsScreenPoint(mp)) return false;/* Ask 2 (Nov 2026): a SOLID chat panel (SCR menu open) owns the clicks over its body, like the pinned card below; without this a control hidden under the opaque panel still fired (Codex ASK2-R1 M1). False whenever the panel is translucent, so rounds are unchanged. Checked at the press and at the release, as every gate here is. */
             if (ProfileCard.SwallowsClickAt(mp)) return false;/* Sept 6 item a: a PINNED profile card owns the clicks over its own body and nothing else (design v2 A-1); this poll never saw uGUI raycasts (#141) */
@@ -1692,7 +1719,7 @@ namespace CompetitiveRounds
         private void SubmitActivate()
         {
             if (rt == null || onClick == null || !isActiveAndEnabled) return;
-            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;
+            if (!ModalAllows()) return;
             onClick.Invoke();
         }
 
@@ -1764,6 +1791,21 @@ namespace CompetitiveRounds
             }
             return new Vector3(Mathf.Lerp(minX, maxX, fx), Mathf.Lerp(minY, maxY, fy), 0f);
         }
+
+        private static readonly float[] DevPoints = { 0.5f, 0.25f, 0.75f };
+        /// <summary>The broadcast seat's lever (NativeUI.DevPressUnder): would a
+        /// press inside this control pass every gate of a press (Eligible)? Asked
+        /// at the centre and at the quarter points of its rect; false: no point of
+        /// it takes a click.</summary>
+        internal bool DevTakesClick()
+        {
+            if (rt == null) return false;
+            foreach (float fy in DevPoints)
+                foreach (float fx in DevPoints)
+                    if (Eligible(DriveScreenPoint(rt, fx, fy))) return true;
+            return false;
+        }
+
         private bool ContainsScreenPoint(RectTransform target, Vector3 point)
         {
             if (target == null) return false;
@@ -7106,14 +7148,37 @@ namespace CompetitiveRounds
         /// press counts: active in the hierarchy, and exactly one carrying the
         /// name. Returns the outcome for the lever's log line, naming the label
         /// of the button just before it in its row (read from the TMP text).
-        /// Gated by the caller on the broadcast identity.</summary>
+        /// Gated by the caller on the broadcast identity. While the avatar picker
+        /// is open the name is looked for in the picker's root first (fold fix 1),
+        /// then in the root of the top surface that owns the input, then on the
+        /// page; the press itself asks the handler's own gate (DevTakesClick), so a
+        /// control a click could not act on is refused here too.</summary>
         internal static string DevPressButton(string name)
         {
             if (string.IsNullOrEmpty(name)) return "no button name given";
+            Transform picker = AvatarPresetPicker.DevRoot;
+            if (picker != null)
+            {
+                string there = DevPressUnder(picker, name);
+                if (there != null) return there;
+            }
+            Transform top = InputSurface.TopRoot;
+            if (top != null)
+            {
+                string there = DevPressUnder(top, name);
+                if (there != null) return there;
+            }
             if (!isOpen || pageGO == null) return "the overlay is closed";
+            return DevPressUnder(pageGO.transform, name) ?? "no such button on the open overlay";
+        }
+
+        /// <summary>The press itself, under one root; null when no active button
+        /// there carries the name.</summary>
+        private static string DevPressUnder(Transform root, string name)
+        {
             ClickHandler found = null;
             int count = 0;
-            foreach (var t in pageGO.GetComponentsInChildren<Transform>(false))
+            foreach (var t in root.GetComponentsInChildren<Transform>(false))
             {
                 if (t == null || t.name != name) continue;
                 var ch = t.GetComponent<ClickHandler>();
@@ -7121,24 +7186,61 @@ namespace CompetitiveRounds
                 count++;
                 found = ch;
             }
-            if (count == 0) return "no such button on the open overlay";
+            if (count == 0) return null;
             if (count > 1) return count + " buttons carry that name; pressed none";
-            var tr = found.transform;
-            string before = "(first in its row)";
-            int i = tr.GetSiblingIndex();
-            if (i > 0 && tr.parent != null)
-            {
-                var prev = tr.parent.GetChild(i - 1).gameObject;
-                string label = null;
-                try
-                {
-                    var tmp = UIFactory.GetButtonText(prev);
-                    label = tmp?.GetType().GetProperty("text", BindingFlags.Public | BindingFlags.Instance)?.GetValue(tmp, null) as string;
-                }
-                catch { }
-                before = string.IsNullOrEmpty(label) ? prev.name : System.Text.RegularExpressions.Regex.Replace(label, "<[^>]+>", "");
-            }
+            string before = DevLabelBefore(found.transform);
+            if (!found.DevTakesClick()) return "the control takes no click (after " + before + ")";
             found.onClick();
+            return "pressed (after " + before + ")";
+        }
+
+        /// <summary>The label of the button or row just before this one.</summary>
+        private static string DevLabelBefore(Transform tr)
+        {
+            int i = tr.GetSiblingIndex();
+            if (i <= 0 || tr.parent == null) return "(first in its row)";
+            var prev = tr.parent.GetChild(i - 1).gameObject;
+            string label = null;
+            try
+            {
+                var tmp = UIFactory.GetButtonText(prev);
+                label = tmp?.GetType().GetProperty("text", BindingFlags.Public | BindingFlags.Instance)?.GetValue(tmp, null) as string;
+            }
+            catch { }
+            return string.IsNullOrEmpty(label) ? prev.name : System.Text.RegularExpressions.Regex.Replace(label, "<[^>]+>", "");
+        }
+
+        /// <summary>Fold fix 1 (F4): press the main-menu row of that name through
+        /// its Button's onClick, as a click on it would. Only a row a player could
+        /// press counts: no surface of the mod is over the menu, the row is active
+        /// under the game's MainMenuHandler (the page that is up), exactly one
+        /// carries the name, and its Button takes clicks. Gated by the caller on
+        /// the broadcast identity.</summary>
+        internal static string DevPressMenuRow(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "no row name given";
+            if (isOpen) return "the overlay is open";
+            if (AvatarPresetPicker.IsOpen) return "the avatar picker is open";
+            if (CompetitiveUI.InputOwnedBesidesAvatarPicker) return "another surface owns the input";
+            if (UIFactory.tButton == null) return "the button type is not resolved";
+            Transform found = null;
+            int count = 0;
+            foreach (var row in UnityEngine.Object.FindObjectsOfType<ListMenuButton>())
+            {
+                if (row == null || row.gameObject.name != name || row.GetComponentInParent<MainMenuHandler>() == null) continue;
+                count++;
+                found = row.transform;
+            }
+            if (count == 0) return "no such row on the main menu";
+            if (count > 1) return count + " rows carry that name; pressed none";
+            var bf = BindingFlags.Public | BindingFlags.Instance;
+            var button = found.GetComponent(UIFactory.tButton);
+            var onClick = button != null ? UIFactory.tButton.GetProperty("onClick", bf)?.GetValue(button) as UnityEngine.Events.UnityEvent : null;
+            if (onClick == null) return "the row has no button";
+            if (!(UIFactory.tButton.GetMethod("IsInteractable", Type.EmptyTypes)?.Invoke(button, null) is bool takes) || !takes)
+                return "the row's button takes no click";
+            string before = DevLabelBefore(found);
+            onClick.Invoke();
             return "pressed (after " + before + ")";
         }
 
@@ -7869,7 +7971,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
            history column. Setting flexW:0 here (as #132's rule would suggest for a
            fixed-prefW column) silently handed all of that slack to Ranked/Casual History
            and squeezed this column to a bare 380 -- Sid caught it immediately. #132's rule
-           is about columns that must NOT stretch; this one always did. */UIFactory.AddLE(leftSV.scrollGO,prefW:380,minW:340,flexW:1,flexH:1);var left=leftSV.content;UIFactory.AddLE(left,flexH:0);var rBox=UIFactory.CreatePanel("RB",left.transform,C_PANEL);UIFactory.AddVLG(rBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(rBox,flexH:0);var glHdr=UIFactory.CreateText("RL",rBox.transform,"Glicko-2 Rating",19f,C_SUB,sizeDelta:new Vector2(250,28));UIFactory.SetCharSpacing(glHdr,1f);var rRow=new GameObject("RR");rRow.transform.SetParent(rBox.transform,false);rRow.AddComponent<RectTransform>();UIFactory.AddHLG(rRow,spacing:12);UIFactory.AddLE(rRow,prefH:38);txtRating=UIFactory.CreateText("Rat",rRow.transform,"1500",30f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(110,38));UIFactory.SetBold(txtRating,true);txtRD=UIFactory.CreateText("RD",rRow.transform,"RD: 350",18f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,38));/* Aug 13: appending the rank role here pushed the string past the 240px box — it rendered "RD: 127  Peak: 2455  Ra" and stopped. CreateText bakes prefW from sizeDelta and AddHLG defaults forceExpandW:false, so the row's surplus sat EMPTY to the right while the line wrapped and the global Truncate default dropped line 2 whole (#292/#297). "Grand Master III" is the longest tier and translates longer still, so this is sized by layout, not by trimming the text. flexW:1 claims that surplus (txtRating keeps its own prefW, so it is never compressed); FitOneLine makes the narrow-window case overflow rightward into the same dead space instead of vanishing. Safe per #132 because every ancestor here is already flexW:1 (the xBox spacer already forces it). */UIFactory.SetFlexW((txtRD as Component)?.gameObject,1f);UIFactory.FitOneLine(txtRD);/* Aug 12 item 2: per-mode block under the 1v1 headline. Deliberately NOT folded into the big number's row — the 30pt figure stays unambiguously 1v1 and its "1v1" marker rides the standing line below, which keeps the existing txtRating/txtRD strings (and their four translations) untouched (#289). FitOneLine on every line: these are single-line cells receiving TRANSLATED text, and the global Truncate default drops the WHOLE line when OS-fallback metrics overflow a tight box (#297). */txtStand1v1=UIFactory.CreateText("St1",rBox.transform,"",15f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtStand1v1);txtRate2v2=UIFactory.CreateText("R2v2",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRate2v2);txtRateFfa=UIFactory.CreateText("RFfa",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRateFfa);var xBox=UIFactory.CreatePanel("XB",left.transform,C_PANEL);UIFactory.AddVLG(xBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(xBox,flexH:0);var lvRow=new GameObject("LR");lvRow.transform.SetParent(xBox.transform,false);lvRow.AddComponent<RectTransform>();UIFactory.AddHLG(lvRow,spacing:8);UIFactory.AddLE(lvRow,prefH:28);txtLevel=UIFactory.CreateText("Lv",lvRow.transform,"Level 1",19f,C_BLUE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(100,28));UIFactory.SetBold(txtLevel,true);txtXPProg=UIFactory.CreateText("XPP",lvRow.transform,"",16f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(130,28));var xSp=new GameObject("S");xSp.transform.SetParent(lvRow.transform,false);xSp.AddComponent<RectTransform>();UIFactory.AddLE(xSp,flexW:1);/* Aug-3 item: 7-figure totals render "1,144,819 XP" (~115-125px at 16pt bold) and the 110px cell truncated the last glyph. The row's flexW:1 spacer carries ~460px of surplus, so this comes out of dead space. */txtTotalXP=UIFactory.CreateText("TXP",lvRow.transform,"0 XP",16f,C_LABEL,UIFactory.AlignMidRight,sizeDelta:new Vector2(170,28));xpFill=UIFactory.CreateFillBar("XP",xBox.transform,new Color(0.2f,0.2f,0.25f,0.8f),new Color(0.3f,0.7f,1f,0.9f),10f);var recBox=UIFactory.CreatePanel("RecB",left.transform,C_PANEL);UIFactory.AddVLG(recBox,spacing:1,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(recBox,flexH:0);UIFactory.CreateText("RecL",recBox.transform,"Win/Loss Record",19f,C_SUB,sizeDelta:new Vector2(340,28));txtRankedRec=UIFactory.CreateText("RR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtRankedStrk=UIFactory.CreateText("RS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));txtTeam2v2Rec=UIFactory.CreateText("T2",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTeam2v2Strk=UIFactory.CreateText("T2S",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));/* Bug #130: 1v2 (split by seat) + FFA. Placed with the other per-mode lines, above Casual. */txtOvtRec=UIFactory.CreateText("O12",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));/* Overflow, not the global Truncate: this cell is written through WriteModeLine, which may split it onto two lines, and 24px at 16pt is inside the ratio where a translated line off the OS-fallback atlas is dropped whole (#297). */UIFactory.FitOneLine(txtOvtRec);txtFfaRec=UIFactory.CreateText("FFR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtFfaExtra=UIFactory.CreateText("FFX",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtCasualRec=UIFactory.CreateText("CR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtCasualStrk=UIFactory.CreateText("CS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtSweeps=UIFactory.CreateText("SW",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTotalRec=UIFactory.CreateText("TR",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtAccuracy=UIFactory.CreateText("AC",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));var sesBox=UIFactory.CreatePanel("SB",left.transform,C_PANEL);UIFactory.AddVLG(sesBox,spacing:3,padL:10,padR:10,padT:8,padB:8);UIFactory.AddLE(sesBox,flexH:0);UIFactory.CreateText("SL",sesBox.transform,"Session Info",19f,new Color(0.7f,0.8f,1f),sizeDelta:new Vector2(340,28));txtSessionSum=UIFactory.CreateText("SS",sesBox.transform,"No games this session",17f,C_DIM,sizeDelta:new Vector2(340,26));txtSessionSplit=UIFactory.CreateText("SSp",sesBox.transform,"",16f,C_LABEL,sizeDelta:new Vector2(340,24));txtSessionSweeps=UIFactory.CreateText("SSw",sesBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtSessionOppLifetime=UIFactory.CreateText("SOL",sesBox.transform,"",15f,new Color(0.6f,0.75f,1f),sizeDelta:new Vector2(340,22));sessionOppContainer=new GameObject("SOC");sessionOppContainer.transform.SetParent(sesBox.transform,false);sessionOppContainer.AddComponent<RectTransform>();UIFactory.AddVLG(sessionOppContainer,spacing:1);
+           is about columns that must NOT stretch; this one always did. */UIFactory.AddLE(leftSV.scrollGO,prefW:380,minW:340,flexW:1,flexH:1);var left=leftSV.content;UIFactory.AddLE(left,flexH:0);var rBox=UIFactory.CreatePanel("RB",left.transform,C_PANEL);UIFactory.AddVLG(rBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(rBox,flexH:0);var glHdr=UIFactory.CreateText("RL",rBox.transform,"Glicko-2 Rating",19f,C_SUB,sizeDelta:new Vector2(250,28));UIFactory.SetCharSpacing(glHdr,1f);var rRow=new GameObject("RR");rRow.transform.SetParent(rBox.transform,false);rRow.AddComponent<RectTransform>();UIFactory.AddHLG(rRow,spacing:12);UIFactory.AddLE(rRow,prefH:38);txtRating=UIFactory.CreateText("Rat",rRow.transform,"1500",30f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(110,38));UIFactory.SetBold(txtRating,true);txtRD=UIFactory.CreateText("RD",rRow.transform,"RD: 350",18f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,38));/* Aug 13: appending the rank role here pushed the string past the 240px box — it rendered "RD: 127  Peak: 2455  Ra" and stopped. CreateText bakes prefW from sizeDelta and AddHLG defaults forceExpandW:false, so the row's surplus sat EMPTY to the right while the line wrapped and the global Truncate default dropped line 2 whole (#292/#297). "Grand Master III" is the longest tier and translates longer still, so this is sized by layout, not by trimming the text. flexW:1 claims that surplus (txtRating keeps its own prefW, so it is never compressed); FitOneLine makes the narrow-window case overflow rightward into the same dead space instead of vanishing. Safe per #132 because every ancestor here is already flexW:1 (the xBox spacer already forces it). */UIFactory.SetFlexW((txtRD as Component)?.gameObject,1f);UIFactory.FitOneLine(txtRD);/* Aug 12 item 2: per-mode block under the 1v1 headline. Deliberately NOT folded into the big number's row — the 30pt figure stays unambiguously 1v1 and its "1v1" marker rides the standing line below, which keeps the existing txtRating/txtRD strings (and their four translations) untouched (#289). FitOneLine on every line: these are single-line cells receiving TRANSLATED text, and the global Truncate default drops the WHOLE line when OS-fallback metrics overflow a tight box (#297). */txtStand1v1=UIFactory.CreateText("St1",rBox.transform,"",15f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtStand1v1);txtRate2v2=UIFactory.CreateText("R2v2",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRate2v2);txtRateFfa=UIFactory.CreateText("RFfa",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRateFfa);var xBox=UIFactory.CreatePanel("XB",left.transform,C_PANEL);UIFactory.AddVLG(xBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(xBox,flexH:0);var lvRow=new GameObject("LR");lvRow.transform.SetParent(xBox.transform,false);lvRow.AddComponent<RectTransform>();UIFactory.AddHLG(lvRow,spacing:8);UIFactory.AddLE(lvRow,prefH:28);txtLevel=UIFactory.CreateText("Lv",lvRow.transform,"Level 1",19f,C_BLUE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(100,28));UIFactory.SetBold(txtLevel,true);UIFactory.FitOneLine(txtLevel);txtXPProg=UIFactory.CreateText("XPP",lvRow.transform,"",16f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(130,28));UIFactory.FitOneLine(txtXPProg);/* Fold fix 1 (F6): the three labels of this row take the width their text measures (UIFactory.HoldWidth, after each write in RefreshStats); "27920/74254 XP" is wider than the 130 this cell is built with. */var xSp=new GameObject("S");xSp.transform.SetParent(lvRow.transform,false);xSp.AddComponent<RectTransform>();UIFactory.AddLE(xSp,flexW:1);/* Aug-3 item: 7-figure totals render "1,144,819 XP" (~115-125px at 16pt bold) and the 110px cell truncated the last glyph. The row's flexW:1 spacer carries ~460px of surplus, so this comes out of dead space. */txtTotalXP=UIFactory.CreateText("TXP",lvRow.transform,"0 XP",16f,C_LABEL,UIFactory.AlignMidRight,sizeDelta:new Vector2(170,28));UIFactory.FitOneLine(txtTotalXP);xpFill=UIFactory.CreateFillBar("XP",xBox.transform,new Color(0.2f,0.2f,0.25f,0.8f),new Color(0.3f,0.7f,1f,0.9f),10f);var recBox=UIFactory.CreatePanel("RecB",left.transform,C_PANEL);UIFactory.AddVLG(recBox,spacing:1,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(recBox,flexH:0);UIFactory.CreateText("RecL",recBox.transform,"Win/Loss Record",19f,C_SUB,sizeDelta:new Vector2(340,28));txtRankedRec=UIFactory.CreateText("RR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtRankedStrk=UIFactory.CreateText("RS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));txtTeam2v2Rec=UIFactory.CreateText("T2",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTeam2v2Strk=UIFactory.CreateText("T2S",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));/* Bug #130: 1v2 (split by seat) + FFA. Placed with the other per-mode lines, above Casual. */txtOvtRec=UIFactory.CreateText("O12",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));/* Overflow, not the global Truncate: this cell is written through WriteModeLine, which may split it onto two lines, and 24px at 16pt is inside the ratio where a translated line off the OS-fallback atlas is dropped whole (#297). */UIFactory.FitOneLine(txtOvtRec);txtFfaRec=UIFactory.CreateText("FFR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtFfaExtra=UIFactory.CreateText("FFX",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtCasualRec=UIFactory.CreateText("CR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtCasualStrk=UIFactory.CreateText("CS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtSweeps=UIFactory.CreateText("SW",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTotalRec=UIFactory.CreateText("TR",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtAccuracy=UIFactory.CreateText("AC",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));var sesBox=UIFactory.CreatePanel("SB",left.transform,C_PANEL);UIFactory.AddVLG(sesBox,spacing:3,padL:10,padR:10,padT:8,padB:8);UIFactory.AddLE(sesBox,flexH:0);UIFactory.CreateText("SL",sesBox.transform,"Session Info",19f,new Color(0.7f,0.8f,1f),sizeDelta:new Vector2(340,28));txtSessionSum=UIFactory.CreateText("SS",sesBox.transform,"No games this session",17f,C_DIM,sizeDelta:new Vector2(340,26));txtSessionSplit=UIFactory.CreateText("SSp",sesBox.transform,"",16f,C_LABEL,sizeDelta:new Vector2(340,24));txtSessionSweeps=UIFactory.CreateText("SSw",sesBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtSessionOppLifetime=UIFactory.CreateText("SOL",sesBox.transform,"",15f,new Color(0.6f,0.75f,1f),sizeDelta:new Vector2(340,22));sessionOppContainer=new GameObject("SOC");sessionOppContainer.transform.SetParent(sesBox.transform,false);sessionOppContainer.AddComponent<RectTransform>();UIFactory.AddVLG(sessionOppContainer,spacing:1);
         /* Discord Link + chat panels moved to the Home tab (v1.33) — the left
          * column here keeps rating/XP/record/session; Home is the social hub. */
         var right=new GameObject("Right");right.transform.SetParent(panel.transform,false);right.AddComponent<RectTransform>();UIFactory.AddVLG(right,spacing:4);UIFactory.AddLE(right,flexW:1,flexH:1);var rkBox=UIFactory.CreatePanel("RkB",right.transform,C_PANEL);UIFactory.AddVLG(rkBox,spacing:1,padL:8,padR:8,padT:6,padB:6);UIFactory.AddLE(rkBox,flexH:1);UIFactory.CreateText("RkH",rkBox.transform,"Ranked History",21f,C_GOLD,sizeDelta:new Vector2(250,30));/* Bug 263: opponent-name search — the 4th instance of the IMGUI-over-anchor field (CompetitiveUI.DrawHistorySearch draws over HSLbl; focus-mutexed vs T-chat). One box filters the ranked AND casual lists. No flexW:1 spacers (learning #132). */var hSr=new GameObject("HistSearch");hSr.transform.SetParent(rkBox.transform,false);hSr.AddComponent<RectTransform>();UIFactory.AddHLG(hSr,spacing:6);UIFactory.AddLE(hSr,prefH:24,flexH:0,flexW:0);UIFactory.CreateText("HSc",hSr.transform,"<color=#8899AA>Search</color>",13f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(52,22));histSearchField=UIFactory.CreateText("HSLbl",hSr.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,22));UIFactory.CreateButton("HSClr",hSr.transform,"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{HistorySearch="";},sizeDelta:new Vector2(48,20));txtOppSummary=UIFactory.CreateText("OS",rkBox.transform,"",15f,new Color(0.7f,0.8f,1f),sizeDelta:new Vector2(500,22));var rkSV=UIFactory.CreateScrollView("RkSV",rkBox.transform,spacing:1);UIFactory.AddLE(rkSV.scrollGO,flexH:1);rankedContainer=rkSV.content;for(int i=0;i<15;i++)rankedRows.Add(CreateHistoryRow(rankedContainer.transform,$"rr{i}"));var rPg=new GameObject("RPg");rPg.transform.SetParent(rkBox.transform,false);rPg.AddComponent<RectTransform>();UIFactory.AddHLG(rPg,spacing:6,forceExpandH:true);UIFactory.AddLE(rPg,prefH:20,flexH:0);var rS1=new GameObject("S");rS1.transform.SetParent(rPg.transform,false);rS1.AddComponent<RectTransform>();UIFactory.AddLE(rS1,flexW:1);rPrev=UIFactory.CreateButton("rP",rPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(rankedPage>0){rankedPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtRankedPage=UIFactory.CreateText("rPI",rPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));rNext=UIFactory.CreateButton("rN",rPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{rankedPage++;dirty=true;},sizeDelta:new Vector2(50,18));var rS2=new GameObject("S");rS2.transform.SetParent(rPg.transform,false);rS2.AddComponent<RectTransform>();UIFactory.AddLE(rS2,flexW:1);/* Aug-3 item: ES "Cartas: COMPLETO" is ~110px at the 12pt floor and Truncate cut it to "Cartas: COMPLE". The pager row's two flexW:1 spacers hold ~700px of surplus, so widening costs nothing. */rCardModeBtn=UIFactory.CreateButton("rCm",rPg.transform,"",10f,C_LABEL,C_BTN,ToggleHistoryCardMode,sizeDelta:new Vector2(150,18));rCardModeTxt=UIFactory.GetButtonText(rCardModeBtn);
@@ -8445,6 +8547,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 cardPreviewGO = new GameObject("CR_CardPreview");
                 cardPreviewGO.hideFlags = HideFlags.HideAndDontSave;
                 cardPreviewGO.transform.SetParent(overlayCanvasGO.transform, false);
+                cardPreviewGO.AddComponent<InputSurface>();
                 var prRT = cardPreviewGO.AddComponent<RectTransform>();
                 prRT.anchorMin = Vector2.zero; prRT.anchorMax = Vector2.one;
                 prRT.offsetMin = Vector2.zero; prRT.offsetMax = Vector2.zero;
@@ -8623,6 +8726,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 langPromptGO = new GameObject("CR_LangPrompt");
                 langPromptGO.hideFlags = HideFlags.HideAndDontSave;
                 langPromptGO.transform.SetParent(overlayCanvasGO.transform, false);
+                langPromptGO.AddComponent<InputSurface>();
                 var rt = langPromptGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -8920,6 +9024,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             utilKind = UtilKind.None;
             utilPopupGO = new GameObject("UtilPopup");
             utilPopupGO.transform.SetParent(pageParent, false);
+            utilPopupGO.AddComponent<InputSurface>();
             var rt = utilPopupGO.AddComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -9141,6 +9246,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 tournBetsPopupGO = new GameObject("CR_TournBetsPopup");
                 tournBetsPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 tournBetsPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                tournBetsPopupGO.AddComponent<InputSurface>();
                 var rt = tournBetsPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -9264,6 +9370,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 recentTournPopupGO = new GameObject("CR_RecentTournPopup");
                 recentTournPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 recentTournPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                recentTournPopupGO.AddComponent<InputSurface>();
                 var rt = recentTournPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -9529,6 +9636,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 infoPopupGO = new GameObject("CR_InfoPopup");
                 infoPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 infoPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                infoPopupGO.AddComponent<InputSurface>();
                 var rt = infoPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -16583,7 +16691,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         defaulted to steam_id during the get_or_create_player initial creation). User reported
         "all of my names are showing up as the steam id instead of the name in the top left". */
         RefreshTopLeftName();   // Aug 31: shared helper — see its comment (review r1 finds 6/7)
-        UIFactory.SetText(txtRating,$"{s.rating:F0}");/* Aug 13 (owner): the rank TIER sits beside the 1v1 Peak, in the tier's own colour. rank_color is pushed from the real Discord role colours - the same source the leaderboard's rating cell uses - so the two surfaces cannot disagree about what Gold looks like. Reuses the leaderboard detail's EXISTING "Rank:" key verbatim, so this adds no translation (#289). SetTextRaw because both halves are translated separately and a composed string must never be looked up again (#298c). Omitted entirely when the server sent no tier, rather than emitting an empty colour tag. */string _rkCol=string.IsNullOrEmpty(s.rank_color)?"#FFFFFF":s.rank_color;string _rkTier=string.IsNullOrEmpty(s.rank_name)?"":"    "+I18n.TrF("Rank: <b><color={0}>{1}</color></b>",_rkCol,s.rank_name);UIFactory.SetTextRaw(txtRD,I18n.TrF("RD: {0:F0}    Peak: {1:F0}",s.rating_deviation,s.peak_rating)+_rkTier);/* Aug 12 item 2: the per-mode block under the 1v1 headline. */RefreshModeRatingPane(s);UIFactory.SetText(txtLevel,I18n.TrF("Level {0}",s.level));if(s.level<100&&s.xp_for_next_level>0){UIFactory.SetText(txtXPProg,I18n.TrF("{0}/{1} XP",s.xp_into_level,s.xp_for_next_level));UIFactory.SetFill(xpFill,(float)s.xp_into_level/s.xp_for_next_level);}else{UIFactory.SetText(txtXPProg,"MAX");UIFactory.SetFill(xpFill,1f);}UIFactory.SetText(txtTotalXP,I18n.TrF("{0:N0} XP",s.total_xp));var history=ApiClient.CachedMatchHistory;var sR=history?.FindAll(m=>m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();var sC=history?.FindAll(m=>!m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();/* Bug 263: while a search query is active the HISTORY LISTS render from the server-filtered search cache (or an instant client-side filter until it arrives) — but ONLY the lists: streaks and summary stats keep the unfiltered sR/sC (review r1 find 4: substituting filtered data corrupted the displayed global casual streak). */var hR=sR;var hC=sC;{string _hq=histSearch?.Trim()??"";if(_hq.Length>0){List<ApiClient.MatchHistoryEntry> filtered;if(ApiClient.MatchHistorySearch!=null&&string.Equals(ApiClient.MatchHistorySearchQuery,ApiClient.CanonicalizeHistoryQuery(_hq),StringComparison.Ordinal))filtered=ApiClient.MatchHistorySearch;else filtered=history?.FindAll(m=>!string.IsNullOrEmpty(m.opponent_name)&&m.opponent_name.IndexOf(_hq,StringComparison.OrdinalIgnoreCase)>=0)??new List<ApiClient.MatchHistoryEntry>();hR=filtered.FindAll(m=>m.is_ranked);hC=filtered.FindAll(m=>!m.is_ranked);}}
+        UIFactory.SetText(txtRating,$"{s.rating:F0}");/* Aug 13 (owner): the rank TIER sits beside the 1v1 Peak, in the tier's own colour. rank_color is pushed from the real Discord role colours - the same source the leaderboard's rating cell uses - so the two surfaces cannot disagree about what Gold looks like. Reuses the leaderboard detail's EXISTING "Rank:" key verbatim, so this adds no translation (#289). SetTextRaw because both halves are translated separately and a composed string must never be looked up again (#298c). Omitted entirely when the server sent no tier, rather than emitting an empty colour tag. */string _rkCol=string.IsNullOrEmpty(s.rank_color)?"#FFFFFF":s.rank_color;string _rkTier=string.IsNullOrEmpty(s.rank_name)?"":"    "+I18n.TrF("Rank: <b><color={0}>{1}</color></b>",_rkCol,s.rank_name);UIFactory.SetTextRaw(txtRD,I18n.TrF("RD: {0:F0}    Peak: {1:F0}",s.rating_deviation,s.peak_rating)+_rkTier);/* Aug 12 item 2: the per-mode block under the 1v1 headline. */RefreshModeRatingPane(s);UIFactory.SetText(txtLevel,I18n.TrF("Level {0}",s.level));if(s.level<100&&s.xp_for_next_level>0){UIFactory.SetText(txtXPProg,I18n.TrF("{0}/{1} XP",s.xp_into_level,s.xp_for_next_level));UIFactory.SetFill(xpFill,(float)s.xp_into_level/s.xp_for_next_level);}else{UIFactory.SetText(txtXPProg,"MAX");UIFactory.SetFill(xpFill,1f);}UIFactory.SetText(txtTotalXP,I18n.TrF("{0:N0} XP",s.total_xp));UIFactory.HoldWidth(txtLevel);UIFactory.HoldWidth(txtXPProg);UIFactory.HoldWidth(txtTotalXP);var history=ApiClient.CachedMatchHistory;var sR=history?.FindAll(m=>m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();var sC=history?.FindAll(m=>!m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();/* Bug 263: while a search query is active the HISTORY LISTS render from the server-filtered search cache (or an instant client-side filter until it arrives) — but ONLY the lists: streaks and summary stats keep the unfiltered sR/sC (review r1 find 4: substituting filtered data corrupted the displayed global casual streak). */var hR=sR;var hC=sC;{string _hq=histSearch?.Trim()??"";if(_hq.Length>0){List<ApiClient.MatchHistoryEntry> filtered;if(ApiClient.MatchHistorySearch!=null&&string.Equals(ApiClient.MatchHistorySearchQuery,ApiClient.CanonicalizeHistoryQuery(_hq),StringComparison.Ordinal))filtered=ApiClient.MatchHistorySearch;else filtered=history?.FindAll(m=>!string.IsNullOrEmpty(m.opponent_name)&&m.opponent_name.IndexOf(_hq,StringComparison.OrdinalIgnoreCase)>=0)??new List<ApiClient.MatchHistoryEntry>();hR=filtered.FindAll(m=>m.is_ranked);hC=filtered.FindAll(m=>!m.is_ranked);}}
 /* Casual W/L + sweeps come from the SERVER stats, not a local history scan:
  * since the v1.32.1 lazy history load the cache only holds the head ~400
  * matches, so scanning it understated lifetime numbers (Sid: "casual losses
@@ -18073,6 +18181,14 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static GameObject pickerGO, pickerListContent;
         private static RectTransform pickerBoxRT;
         private static object pickerSearchAnchor, pickerCountTxt;
+        /* Fold fix 1 (F7): a row's text starts at the row's left edge and is cut
+         * only at its end, by measure. The rows that are cut, with their whole
+         * text: CompetitiveUI.DrawPickerHover shows it for the one under the
+         * pointer. A hover line and not a second line in the row: a ban row's
+         * whole text needs three or four lines, and the list is there to be
+         * looked through. */
+        private const float PICKER_ROW_W = 560f, PICKER_ROW_PAD = 10f;
+        private static readonly List<KeyValuePair<RectTransform, string>> pickerCutRows = new List<KeyValuePair<RectTransform, string>>();
         private static string pickerSearch = "";
         private static readonly List<string> pickerItems = new List<string>();
         /* The item set is a SUPPLIER, not a snapshot: the card list arrives from
@@ -18083,7 +18199,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static Func<List<string>> pickerItemsFn;
         private static Func<string, string> pickerLabelFn;
         // What the filter reads instead of the label, when a caller has more to
-        // search than one row shows; such rows also wrap (RebuildPickerList).
+        // search than one row shows.
         private static Func<string, string> pickerSearchFn;
         private static Func<string, Color> pickerColorFn;
         private static Func<string, bool> pickerSelectedFn;
@@ -18154,6 +18270,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 pickerGO = new GameObject("CR_Picker");
                 pickerGO.hideFlags = HideFlags.HideAndDontSave;
                 pickerGO.transform.SetParent(overlayCanvasGO.transform, false);
+                pickerGO.AddComponent<InputSurface>();
                 var rt = pickerGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -18272,6 +18389,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 if (pickerGO != null) { UnityEngine.Object.Destroy(pickerGO); pickerGO = null; }
                 pickerBoxRT = null;
                 pickerListContent = null; pickerSearchAnchor = null; pickerCountTxt = null;
+                pickerCutRows.Clear();
                 pickerSearch = "";
                 pickerItems.Clear();
                 pickerItemsFn = null;
@@ -18301,6 +18419,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
 
                 for (int c = pickerListContent.transform.childCount - 1; c >= 0; c--)
                     UnityEngine.Object.Destroy(pickerListContent.transform.GetChild(c).gameObject);
+                pickerCutRows.Clear();
 
                 string q = (pickerSearch ?? "").Trim();
                 var shown = new List<string>();
@@ -18343,8 +18462,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     string mark = pickerMulti
                         ? (sel ? "<color=#77FF99>[X]</color> " : "<color=#555>[ ]</color> ")
                         : (sel ? "<color=#77FF99>></color> " : "  ");
-                    var b = UIFactory.CreateButton($"Pk{i}", pickerListContent.transform,
-                        $"{mark}<color=#{ColorToHex(col)}>{FfaSafeRich(disp)}</color>", 15f, C_WHITE,
+                    var b = UIFactory.CreateButton($"Pk{i}", pickerListContent.transform, "", 15f, C_WHITE,
                         sel ? new Color(0.18f, 0.30f, 0.24f, 0.95f) : C_TAB,
                         // CreateButton already wraps this in ClickGuard.Claim —
                         // claiming again here would be a same-frame no-op (#158).
@@ -18355,26 +18473,63 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                             else RebuildPickerList();   // refresh the [X] marks in place
                             dirty = true;
                         },
-                        sizeDelta: new Vector2(560, 26));
+                        sizeDelta: new Vector2(PICKER_ROW_W, 26));
                     // Explicit prefH: a scroll-view child with no preferred height
                     // sizes to zero inside the viewport (#63).
-                    UIFactory.AddLE(b, prefW: 560, prefH: 26, flexW: 0, flexH: 0);
-                    if (pickerSearchFn != null)
-                    {
-                        // A row that holds a whole reason wraps, and is as high
-                        // as it needs (the list scrolls).
-                        float rowH = (float)BanRules.PickerRowHeight(disp);
-                        UIFactory.AddLE(b, prefW: 560, minH: rowH, prefH: rowH, flexW: 0, flexH: 0);
-                        UIFactory.SetWordWrap(UIFactory.GetButtonText(b), true);
-                        continue;
-                    }
+                    UIFactory.AddLE(b, prefW: PICKER_ROW_W, prefH: 26, flexW: 0, flexH: 0);
                     // The row text is sized for the base font; a translated label
                     // in an OS-fallback script has taller metrics and the global
                     // Truncate default would drop the whole line (#292/#297).
-                    UIFactory.FitOneLine(UIFactory.GetButtonText(b));
+                    var rowTxt = UIFactory.GetButtonText(b);
+                    UIFactory.FitOneLine(rowTxt);
+                    UIFactory.SetAlign(rowTxt, UIFactory.AlignMidLeft);
+                    var rowTxtRT = (rowTxt as Component)?.GetComponent<RectTransform>();
+                    if (rowTxtRT != null)
+                    {
+                        rowTxtRT.offsetMin = new Vector2(PICKER_ROW_PAD, 0f);
+                        rowTxtRT.offsetMax = new Vector2(-PICKER_ROW_PAD, 0f);
+                    }
+                    string lead = $"{mark}<color=#{ColorToHex(col)}>";
+                    Func<string, string> composed = t => lead + FfaSafeRich(t) + "</color>";
+                    bool cut;
+                    string fits = TextFitRules.CutAtEnd(disp, PICKER_ROW_W - 2f * PICKER_ROW_PAD,
+                        t => UIFactory.MeasureTextWidth(rowTxt, "<b>" + composed(t) + "</b>"), out cut);
+                    UIFactory.SetTextRaw(rowTxt, composed(fits));
+                    if (cut) pickerCutRows.Add(new KeyValuePair<RectTransform, string>(b.GetComponent<RectTransform>(), disp));
                 }
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] rebuild: {ex.Message}"); }
+        }
+
+        /// <summary>Fold fix 1 (F7): the whole text of the cut row under the pointer
+        /// and that row's place on the screen (GUI coordinates), or null: only while
+        /// the picker is the top surface, and only inside the list's own view. The
+        /// picker's canvas is ScreenSpaceOverlay, so world corners are pixels.</summary>
+        internal static string PickerCutRowUnderPointer(out Rect row)
+        {
+            row = new Rect(0, 0, 0, 0);
+            try
+            {
+                if (pickerGO == null || pickerListContent == null || InputSurface.TopRoot != pickerGO.transform) return null;
+                Vector2 mp = Input.mousePosition;
+                if (!PickerPixelRect(pickerListContent.transform.parent as RectTransform).Contains(mp)) return null;
+                foreach (var c in pickerCutRows)
+                {
+                    Rect r = PickerPixelRect(c.Key);
+                    if (!r.Contains(mp)) continue;
+                    row = new Rect(r.x, Screen.height - r.yMax, r.width, r.height);
+                    return c.Value;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static Rect PickerPixelRect(RectTransform rt)
+        {
+            if (rt == null) return new Rect(0, 0, 0, 0);
+            var c = new Vector3[4]; rt.GetWorldCorners(c);
+            return new Rect(c[0].x, c[0].y, c[2].x - c[0].x, c[2].y - c[0].y);
         }
 
         /// <summary>Open the metric dropdown for whichever sub-tab is active.</summary>

@@ -180,6 +180,25 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // Fold fix 1 (F5): which click handlers act while a surface owns
+            // the input, Unity-free.
+            if (!RunSuite("inputsurface", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = InputSurfaceRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // Fold fix 1 (F7): a one-line text that is too wide ends in three dots.
+            if (!RunSuite("textfit", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = TextFitRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // v1.41.0 late i18n round 3: shop, ladder and artist refusals read
             // structurally, and the Recent Series FFA labels.
             if (!RunSuite("servertext", quiet, ref totalRun, ref totalFail, ref suites,

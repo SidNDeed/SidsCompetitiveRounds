@@ -196,6 +196,10 @@
     <Compile Include="AvatarDefaultRulesSelfTest.cs" />
     <Compile Include="../../plugin/AvatarPickerRules.cs" />
     <Compile Include="AvatarPickerRulesSelfTest.cs" />
+    <Compile Include="../../plugin/InputSurfaceRules.cs" />
+    <Compile Include="InputSurfaceRulesSelfTest.cs" />
+    <Compile Include="../../plugin/TextFitRules.cs" />
+    <Compile Include="TextFitRulesSelfTest.cs" />
     <Compile Include="../../plugin/ServerTextRules.cs" />
     <Compile Include="ServerTextRulesSelfTest.cs" />
     <Compile Include="KeybindFix2Controls.cs" />

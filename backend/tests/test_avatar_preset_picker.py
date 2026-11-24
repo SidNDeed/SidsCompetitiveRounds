@@ -177,7 +177,13 @@ def _check(claim, mutation, control):
 
 PICKER = "internal static class AvatarPresetPicker"
 TRY = "internal static void TryPlaceRow()"
-FIND_TEMPLATE = "private static ListMenuButton FindTemplate(ListMenuButton anchor)"
+FIND_QUIT = "internal static ListMenuButton FindQuitRow(ListMenuButton[] all, ListMenuButton anchor)"
+FACTS = "private static MenuRow Facts(ListMenuButton b, ListMenuButton anchor)"
+ROW_TEXT = "private static string RowText(ListMenuButton b)"
+SYNC = "private static void SyncPadding(Transform container, GameObject row)"
+ROW_GONE = "internal static void RowGone(GameObject row)"
+PICKER_PITCH = "private static float RowPitch(Transform container)"
+RESET = "internal static void Reset()"
 PLACE = "private static void PlaceRow(ListMenuButton anchor)"
 ENSURE = "private static void EnsureCanvas()"
 REBUILD = "private static void Rebuild()"
@@ -216,20 +222,118 @@ def _control_comment(fname, sig, within=None, indent="            "):
 
 # -- P1 the row: the template and its placement -----------------------------
 
+QUIT_RULE = "internal static int QuitRow(MenuRow[] rows)"
+GAME_ROW = "private static bool GameRow(MenuRow row)"
+IS_MOD_ROW = "internal static bool IsModRow(string name)"
+PADDING_STEP = "internal static int PaddingStep(bool rowStands, float pitch, bool centred, int alreadyAdded)"
+DO_INJECT = "private static void DoInject()"
+SAME_PARENT = "row.SameParent = anchor == null || b.transform.parent == anchor.transform.parent;"
+GAME_ROW_RULE = "return row.SameParent && !row.IsAnchor && !IsModRow(row.Name);"
+TEMPLATE_LINE = "var template = FindQuitRow(UnityEngine.Object.FindObjectsOfType<ListMenuButton>(), anchor);"
+
+
 def _p1(src):
-    b = _body(src[PP], FIND_TEMPLATE)
-    assert "GetComponent<QuitButton>()" in b, "the template is not found by its QuitButton component"
-    assert '== "QUIT"' in b, "the TMP text QUIT fallback is gone"
-    assert "tmpTextProp.GetValue(" in b, "the fallback does not read the TMP text through reflection"
-    assert "b.transform.parent == anchor.transform.parent && b.GetComponent<QuitButton>() != null" in b, \
-        "the template is not required to share the anchor's container"
-    assert "b.transform.parent != anchor.transform.parent) continue;" in b, "the TMP fallback leaves the anchor's container"
+    """The template is the game's QUIT row: the rule decides (its cases are the
+    harness suite's), the picker gathers the facts and nothing else."""
+    f = _body(src[PP], FACTS)
+    for term in ("row.Name = b.gameObject.name;", "row.IsAnchor = anchor != null && ReferenceEquals(b, anchor);",
+                 "row.HasQuitButton = b.GetComponent<QuitButton>() != null;", SAME_PARENT):
+        assert f.count(term) == 1, "the facts lost %r" % term
+    assert f.rfind("row.") == f.find(SAME_PARENT), "a fact is gathered after SameParent: an unreadable row could pass"
+    assert "tmpTextProp.GetValue(tmp)" in _body(src[PP], ROW_TEXT), "the text is not read through reflection"
+    q = _body(src[PP], FIND_QUIT)
+    assert q.count("AvatarPickerRules.QuitRow(rows)") == 2, "the rule does not decide both readings"
+    assert "rows[i] = Facts(all[i], anchor);" in q and "if (rows[i].SameParent) rows[i].Text = RowText(all[i]);" in q
+    assert "QuitButton" not in q and '"QUIT"' not in q, "the picker decides on its own"
+    assert TEMPLATE_LINE in _body(src[PP], PLACE), "the row's template is not the rule's row"
+    assert GAME_ROW_RULE in _body(src[RL], GAME_ROW), "a row of the mod's can be the template"
+    assert "return name == ModRowName || name == AvatarRowName;" in _body(src[RL], IS_MOD_ROW)
+    rule = _body(src[RL], QUIT_RULE)
+    assert rule.count("GameRow(rows[i]) && ") == 2 and rule.count("return i;") == 2, "a loop of the rule takes a row unasked"
+    code = _code(src[RL])
+    for name, value in (("ModRowName", "CompetitiveRoundsButton"), ("AvatarRowName", "AvatarPresetsButton")):
+        assert 'internal const string %s = "%s";' % (name, value) in code
+    pp = _code(src[PP])
+    assert "internal const string AnchorRowName = AvatarPickerRules.ModRowName;" in pp
+    assert "internal const string RowName = AvatarPickerRules.AvatarRowName;" in pp
 
 
-def test_p1_the_template_is_the_quit_button_with_the_tmp_text_fallback():
+def test_p1_the_template_is_the_quit_row_by_the_rule():
     _check(_p1,
            lambda s: _replace(s, PP, "b.GetComponent<QuitButton>() != null", "false"),
-           _control_comment(PP, FIND_TEMPLATE))
+           _control_comment(PP, FACTS))
+
+
+def test_p1_the_rule_leaves_the_anchor_out():
+    _check(_p1,
+           lambda s: _replace(s, RL, GAME_ROW_RULE, "return row.SameParent && !IsModRow(row.Name);"),
+           _control_comment(RL, GAME_ROW))
+
+
+def test_p1_the_rule_leaves_the_mods_names_out():
+    _check(_p1,
+           lambda s: _replace(s, RL, GAME_ROW_RULE, "return row.SameParent && !row.IsAnchor;"),
+           _control_comment(RL, GAME_ROW))
+
+
+def _f1_class(src):
+    """Every place that reads QuitButton or the text QUIT off a menu row."""
+    def sites(needle):
+        return {f: n for f, n in ((f, _code(text).count(needle)) for f, text in src.items()
+                                  if "/" not in f and f.endswith(".cs")) if n}
+    # Facts and the strip of the clone; DoInject's strip; the pause menu's strip; FindMainMenuGroup.
+    assert sites("<QuitButton>(") == {PP: 2, PL: 1, "EscLeaveRow.cs": 1, NU: 1}, sites("<QuitButton>(")
+    assert sites('=="QUIT"') == {NU: 1} and sites('== "QUIT"') == {RL: 1}, (sites('=="QUIT"'), sites('== "QUIT"'))
+    # FindMainMenuGroup has no caller: it decides nothing.
+    assert sites("FindMainMenuGroup(") == {NU: 1}, sites("FindMainMenuGroup(")
+    d = _body(src[PL], DO_INJECT)
+    assert "ListMenuButton quitButton = AvatarPresetPicker.FindQuitRow(allButtons, null);" in d, \
+        "the injector's QUIT row is not the rule's row"
+    assert d.count("GetComponent<QuitButton>()") == 1 and "clone.GetComponent<QuitButton>()" in d
+    assert "clone.name = AvatarPickerRules.ModRowName;" in d, "the mod's row is not named as the rule knows it"
+    assert sites("FindQuitRow(") == {PP: 2, PL: 1}, sites("FindQuitRow(")
+
+
+def test_f1_every_place_that_finds_the_quit_row_asks_the_rule():
+    _check(_f1_class,
+           lambda s: _replace(s, PL, "AvatarPresetPicker.FindQuitRow(allButtons, null);",
+                              "allButtons[0];"),
+           _control_comment(PL, DO_INJECT))
+
+
+def test_f1_no_new_place_reads_the_component():
+    _check(_f1_class,
+           lambda s: _insert_after_open(s, PL, DO_INJECT, "            foreach (var b in UnityEngine.Object.FindObjectsOfType<ListMenuButton>()) "
+                                                           "if (b.GetComponent<QuitButton>() != null) return;"),
+           _control_comment(PL, DO_INJECT))
+
+
+KEPT_OUT = "if (clone.GetComponent<CompetitiveMenuButton>() != null)"
+
+
+def _f1_clone(src):
+    """A clone that carries the mod row's component is not kept."""
+    b = _body(src[PP], PLACE)
+    at = b.find(KEPT_OUT)
+    assert at != -1 and b.find("Instantiate(") < at < b.find("AddComponent<AvatarPresetsMenuButton>()"), \
+        "the clone is not asked for the mod row's component before it becomes the row"
+    assert at < b.find("rowAdded = true;"), "a clone that is not kept counts as the row"
+    block = _body(src[PP], KEPT_OUT, within=PLACE)
+    assert "UnityEngine.Object.Destroy(clone);" in block and block.rstrip("} \n").endswith("return;"), \
+        "the clone is kept, or placed on"
+    assert b.count("rowAdded = true;") == 1 and "rowAdded" not in block
+
+
+def test_f1_a_clone_with_the_mods_component_is_not_kept():
+    _check(_f1_clone,
+           lambda s: _replace(s, PP, "                UnityEngine.Object.Destroy(clone);\n                return;\n", ""),
+           _control_comment(PP, PLACE))
+
+
+def test_f1_the_clone_is_asked_before_it_is_the_row():
+    _check(_f1_clone,
+           lambda s: _replace(s, PP, KEPT_OUT, "if (false)"),
+           _control_comment(PP, PLACE))
 
 
 def _p2(src):
@@ -587,7 +691,7 @@ def _p16(src):
     assert '<Compile Include="../../plugin/AvatarPickerRules.cs" />' in c, "the harness does not compile the rules"
     assert '<Compile Include="AvatarPickerRulesSelfTest.cs" />' in c, "the harness does not compile the self-test"
     st = _code(src[SELFTEST])
-    assert st.count("Check(r, ") == 14, "the suite does not have fourteen cases"
+    assert st.count("Check(r, ") == 26, "the suite does not have twenty-six cases"
     assert '"PASS" : "FAIL"' in st and '" | got="' in st, "a case prints no verdict or no measurement"
 
 
@@ -908,9 +1012,8 @@ READOUT_LINE = ('            var modded = UIFactory.CreateText("ModdedReadout", 
 
 def test_b1_the_template_shares_the_anchor_container():
     _check(_p1,
-           lambda s: _replace(s, PP, "b.transform.parent == anchor.transform.parent && b.GetComponent<QuitButton>() != null",
-                              "b.transform.parent != anchor.transform.parent && b.GetComponent<QuitButton>() != null"),
-           _control_comment(PP, FIND_TEMPLATE))
+           lambda s: _replace(s, PP, SAME_PARENT, SAME_PARENT.replace("==", "!=").replace("anchor != null", "anchor == null")),
+           _control_comment(PP, FACTS))
 
 
 def test_b2_the_clone_is_born_under_the_template_container():
@@ -1048,7 +1151,7 @@ def test_b22_the_row_label_is_the_whole_key():
 OWN = "private static GameObject Own(GameObject button)"
 MINE = "private static bool Mine()"
 ACT_UNDER = "public static bool ActUnderModalBlock(GameObject go)"
-CLICK_GATE = "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return"
+CLICK_GATE = "if (!ModalAllows()) return"
 
 
 def _m2(src):
@@ -1056,8 +1159,9 @@ def _m2(src):
     handler's bypassModalBlock; every action it builds asks Mine() first, so it
     runs only while no other input owner has the screen; no handler's callback
     is replaced after it is built; the picker sets bypassModalBlock nowhere else; and
-    ClickHandler's two gates (the press and the Submit) still refuse every
-    handler without it, and every handler at all under a backdrop-less modal."""
+    ClickHandler's two gates (the press and the Submit) both ask the one modal
+    rule (fold fix 1, F5: test_input_surfaces.py and the harness suite
+    "inputsurface" hold what it says)."""
     pp = _code(src[PP])
     built = pp.count("UIFactory.CreateButton(")
     owned = pp.count("Own(UIFactory.CreateButton(")
@@ -1095,3 +1199,161 @@ def test_m2_every_picker_button_goes_through_own():
                               'UIFactory.CreateButton("Back", header.transform, "Back", 22f, Color.white, '
                               'ButtonColor, () => { if (Mine()) Close(); }, new Vector2(140f, 44f));'),
            _control_comment(PP, OWN))
+
+
+# -- fold fix 1 (F2): the list keeps its distance to the logo ------------------------------------
+
+STEP_CALL = "AvatarPickerRules.PaddingStep(row != null, row != null ? RowPitch(container) : 0f, centred, have)"
+SET_PADDING = ("paddingProp.SetValue(group, new RectOffset(padding.left, padding.right, padding.top + step, "
+               "padding.bottom));")
+HAVE = "int have = paddedContainer == container ? paddedBy : 0;"
+
+
+def _f2(src):
+    """The list moves by the layout group's top padding, by the rule's step,
+    once per container, and back when the row goes."""
+    sync = _body(src[PP], SYNC)
+    for term in (HAVE, STEP_CALL, SET_PADDING, "if (row != null ? have != 0 : have == 0) return;",
+                 "if (step == 0) return;", "paddedContainer = container;", "paddedBy = have + step;", "paddedFor = row;"):
+        assert sync.count(term) == 1, "the padding's step lost %r" % term
+    assert sync.find(SET_PADDING) < sync.find("paddedBy = have + step;"), "the step is recorded before it is made"
+    assert "Convert.ToInt32(alignProp.GetValue(group)) / 3 == 1" in sync, "a list that is not centred is not told apart"
+    pp = _code(src[PP])
+    assert pp.count("SyncPadding(") == 4, "the padding is asked for %d times" % (pp.count("SyncPadding(") - 1)
+    place = _body(src[PP], PLACE)
+    assert "SyncPadding(container, clone);" in place and place.find("rowAdded = true;") < place.find("SyncPadding(")
+    assert "SyncPadding(addedRow.transform.parent, addedRow);" in _body(src[PP], TRY)
+    gone = _body(src[PP], ROW_GONE)
+    assert "SyncPadding(paddedContainer, null);" in gone and "!ReferenceEquals(row, paddedFor)" in gone, \
+        "the padding of a row that went is kept, or another row's is taken back"
+    assert "AvatarPresetPicker.RowGone(gameObject);" in _body(src[PP], "private void OnDestroy()", within=ROW_BUTTON), \
+        "a destroyed row does not give its padding back"
+    for name in ("paddedContainer", "paddedBy", "paddedFor"):
+        assert name not in _body(src[PP], RESET), "Reset forgets %s: the next row would be padded for twice" % name
+    for moved in ("anchoredPosition =", "localPosition =", ".position ="):
+        assert moved not in sync and moved not in place, "the list or its container is moved by %s" % moved
+    rp = _body(src[PP], PICKER_PITCH)
+    for term in ("ch.gameObject.activeSelf", "ch.gameObject.name == RowName", "ch.GetComponent<ListMenuButton>() == null",
+                 "ys.Add(ch.localPosition.y);", "AvatarPickerRules.RowPitch(ys.ToArray())"):
+        assert term in rp, "the pitch is not the active rows' own (%s)" % term
+    rule = _body(src[RL], PADDING_STEP)
+    assert "if (!rowStands) return -alreadyAdded;" in rule and "if (alreadyAdded != 0 || !centred || !(pitch > 0f)) return 0;" in rule
+    assert "RowPitch(" not in _body(src[PP], LATE, within=ROW_BUTTON) and "SyncPadding(" not in _body(src[PP], LATE, within=ROW_BUTTON)
+
+
+def test_f2_the_padding_is_added_once_per_container():
+    _check(_f2,
+           lambda s: _replace(s, PP, HAVE, "int have = 0;"),
+           _control_comment(PP, SYNC))
+
+
+def test_f2_the_rule_never_adds_twice():
+    _check(_f2,
+           lambda s: _replace(s, RL, "if (alreadyAdded != 0 || !centred", "if (!centred"),
+           _control_comment(RL, PADDING_STEP))
+
+
+def test_f2_a_row_that_went_gives_its_padding_back():
+    _check(_f2,
+           lambda s: _replace(s, PP, "            AvatarPresetPicker.RowGone(gameObject);\n", ""),
+           _control_comment(PP, ROW_GONE))
+
+
+def test_f2_the_rule_takes_back_what_was_added():
+    _check(_f2,
+           lambda s: _replace(s, RL, "if (!rowStands) return -alreadyAdded;", "if (!rowStands) return 0;"),
+           _control_comment(RL, PADDING_STEP))
+
+
+def test_f2_the_setter_gets_a_new_offset():
+    _check(_f2,
+           lambda s: _replace(s, PP, SET_PADDING, "padding.top += step; paddingProp.SetValue(group, padding);"),
+           _control_comment(PP, SYNC))
+
+
+def test_f2_the_respawn_does_not_forget_the_padding():
+    _check(_f2,
+           lambda s: _insert_after_open(s, PP, RESET, "            paddedContainer = null;", within=PICKER),
+           _control_comment(PP, RESET, within=PICKER))
+
+
+# -- fold fix 1 (F4): the broadcast seat's lever ---------------------------------------------------
+
+TICK_PRESS = "private void TickTestPress()"
+TICK_TAB = "private void TickTestOpenTab()"
+DEV_PRESS = "internal static string DevPressButton(string name)"
+DEV_UNDER = "private static string DevPressUnder(Transform root, string name)"
+DEV_MENU = "internal static string DevPressMenuRow(string name)"
+IDENTITY = "if (Plugin.BroadcastTestOpenTab == null || !BroadcastMode.IsBroadcastIdentity) return;"
+PRESS_LINE = "string outcome = menu ? NativeUI.DevPressMenuRow(name) : NativeUI.DevPressButton(name);"
+
+
+def _f4(src):
+    def sites(needle):
+        return {f: n for f, n in ((f, _code(text).count(needle)) for f, text in src.items()
+                                  if "/" not in f and f.endswith(".cs")) if n}
+    # One way in, behind the identity.
+    tab = _body(src[PL], TICK_TAB)
+    assert tab.find(IDENTITY) != -1 and tab.find(IDENTITY) < tab.find("TickTestPress();"), \
+        "the lever ticks for an identity that is not the broadcast seat's"
+    assert tab[:tab.find(IDENTITY)].strip() == "{", "something runs before the identity is asked"
+    assert sites("TickTestPress()") == {PL: 2}, sites("TickTestPress()")
+    for name in ("DevPressButton(", "DevPressMenuRow("):
+        assert sites(name) == {PL: 1, NU: 1}, (name, sites(name))
+    assert sites("DevPressUnder(") == {NU: 4} and sites("AvatarPresetPicker.DevRoot") == {NU: 1}
+    tick = _body(src[PL], TICK_PRESS)
+    assert "bool menu = AvatarPickerRules.PressesMenuRow(want, out name);" in tick and PRESS_LINE in tick
+    assert '$"[UI] TestPress -> {name}: {outcome}"' in tick, "the outcome line changed"
+    assert tick.find("if (want.Length == 0) return;") < tick.find(PRESS_LINE)
+    # A plain name: the open picker's root, then the open overlay.
+    press = _body(src[NU], DEV_PRESS)
+    assert "Transform picker = AvatarPresetPicker.DevRoot;" in press and "string there = DevPressUnder(picker, name);" in press
+    assert press.find("DevPressUnder(picker, name)") < press.find('if (!isOpen || pageGO == null) return "the overlay is closed";') \
+        < press.find("DevPressUnder(pageGO.transform, name)"), "the picker is not asked first, or the overlay's own gate moved"
+    under = _body(src[NU], DEV_UNDER)
+    assert "root.GetComponentsInChildren<Transform>(false)" in under and "found.onClick();" in under
+    assert 'if (count > 1) return count + " buttons carry that name; pressed none";' in under
+    assert "IsOpen && rootPanel != null ? rootPanel.transform : null" in _code(src[PP])
+    # A main-menu row.
+    menu = _body(src[NU], DEV_MENU)
+    inv = menu.find("onClick.Invoke();")
+    assert inv != -1 and menu.count("onClick.Invoke();") == 1
+    for gate in ('if (isOpen) return "the overlay is open";',
+                 'if (AvatarPresetPicker.IsOpen) return "the avatar picker is open";',
+                 'if (CompetitiveUI.InputOwnedBesidesAvatarPicker) return "another surface owns the input";',
+                 "row.gameObject.name != name || row.GetComponentInParent<MainMenuHandler>() == null) continue;",
+                 'if (count == 0) return "no such row on the main menu";',
+                 'if (count > 1) return count + " rows carry that name; pressed none";',
+                 'GetMethod("IsInteractable", Type.EmptyTypes)'):
+        assert -1 < menu.find(gate) < inv, "the menu press lost %r" % gate
+    assert "FindObjectsOfType<ListMenuButton>()" in menu, "an inactive row can be pressed"
+
+
+def test_f4_the_lever_is_the_broadcast_seats_alone():
+    _check(_f4,
+           lambda s: _replace(s, PL, IDENTITY, "if (Plugin.BroadcastTestOpenTab == null) return;"),
+           _control_comment(PL, TICK_PRESS))
+
+
+def test_f4_the_lever_has_one_way_in():
+    _check(_f4,
+           lambda s: _insert_after_open(s, PP, TRY, '            NativeUI.DevPressMenuRow("Quit");'),
+           _control_comment(PL, TICK_PRESS))
+
+
+def test_f4_the_menu_is_pressed_only_when_nothing_is_over_it():
+    _check(_f4,
+           lambda s: _replace(s, NU, '            if (isOpen) return "the overlay is open";\n', ""),
+           _control_comment(NU, DEV_MENU))
+
+
+def test_f4_exactly_one_row_is_pressed():
+    _check(_f4,
+           lambda s: _replace(s, NU, '            if (count > 1) return count + " rows carry that name; pressed none";\n', ""),
+           _control_comment(NU, DEV_MENU))
+
+
+def test_f4_the_open_picker_is_asked_first():
+    _check(_f4,
+           lambda s: _replace_within(s, NU, DEV_PRESS, "Transform picker = AvatarPresetPicker.DevRoot;", "Transform picker = null;"),
+           _control_comment(NU, DEV_PRESS))

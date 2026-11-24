@@ -128,5 +128,101 @@ namespace CompetitiveRounds
 
         internal static int Row(int slot) { return slot / Columns; }
         internal static int Column(int slot) { return slot % Columns; }
+
+        // ---- fold fix 1: the main menu's rows ------------------------------------
+
+        /// <summary>The two rows the mod adds to the main menu, by the names their
+        /// clones are given.</summary>
+        internal const string ModRowName = "CompetitiveRoundsButton";
+        internal const string AvatarRowName = "AvatarPresetsButton";
+
+        internal static bool IsModRow(string name)
+        {
+            return name == ModRowName || name == AvatarRowName;
+        }
+
+        /// <summary>F1: which of the rows is the game's QUIT row, or -1. A row the
+        /// mod made is never it: neither the anchor (by identity) nor a row by one
+        /// of the mod's names. Those rows are clones of QUIT, and Object.Destroy
+        /// takes a component off at the frame's end, so in the frame it is made
+        /// such a row still carries QuitButton. The component decides first (ROUNDS
+        /// localises the label); the literal text only when no row of the game
+        /// carries it.</summary>
+        internal static int QuitRow(MenuRow[] rows)
+        {
+            if (rows == null) return -1;
+            for (int i = 0; i < rows.Length; i++)
+                if (GameRow(rows[i]) && rows[i].HasQuitButton) return i;
+            for (int i = 0; i < rows.Length; i++)
+                if (GameRow(rows[i]) && (rows[i].Text ?? "").Trim().ToUpperInvariant() == "QUIT") return i;
+            return -1;
+        }
+
+        private static bool GameRow(MenuRow row)
+        {
+            return row.SameParent && !row.IsAnchor && !IsModRow(row.Name);
+        }
+
+        /// <summary>F2: the distance between two neighbouring rows, from the rows'
+        /// own positions in sibling order (top to bottom): the middle one of the
+        /// gaps that are gaps at all. A clone the layout has not placed yet stands
+        /// on its template and gives none; 0 when nothing could be measured.</summary>
+        internal static float RowPitch(float[] ys)
+        {
+            if (ys == null || ys.Length < 2) return 0f;
+            var gaps = new float[ys.Length - 1];
+            int n = 0;
+            for (int i = 0; i + 1 < ys.Length; i++)
+            {
+                float gap = ys[i] - ys[i + 1];
+                if (gap > 0.5f) gaps[n++] = gap;
+            }
+            if (n == 0) return 0f;
+            System.Array.Sort(gaps, 0, n);
+            return gaps[(n - 1) / 2];
+        }
+
+        /// <summary>F2: what the list's top padding changes by now. The list is
+        /// centred in its container (a centred layout group starts at padding.top +
+        /// half of what is left over), so one row more moves the first row up by
+        /// half a pitch and one pitch of top padding moves it down by the same half.
+        /// While the avatar row stands the padding is added once per container
+        /// (alreadyAdded is what this container has from us); when the row goes
+        /// away exactly that is taken back. A list that is not centred moves by
+        /// another amount and is left alone.</summary>
+        internal static int PaddingStep(bool rowStands, float pitch, bool centred, int alreadyAdded)
+        {
+            if (!rowStands) return -alreadyAdded;
+            if (alreadyAdded != 0 || !centred || !(pitch > 0f)) return 0;
+            return (int)System.Math.Floor(pitch + 0.5f);
+        }
+
+        // ---- fold fix 1 (F4): the broadcast seat's press lever ---------------------
+
+        internal const string MenuPress = "menu:";
+
+        /// <summary>The lever's grammar: "ObjectName[:nonce]" names a button of the
+        /// open picker or overlay, "menu:ObjectName[:nonce]" a main-menu row. True
+        /// for the second; the name comes without the nonce.</summary>
+        internal static bool PressesMenuRow(string want, out string name)
+        {
+            string rest = want ?? "";
+            bool menu = rest.StartsWith(MenuPress, System.StringComparison.Ordinal);
+            if (menu) rest = rest.Substring(MenuPress.Length);
+            int colon = rest.IndexOf(':');
+            name = (colon >= 0 ? rest.Substring(0, colon) : rest).Trim();
+            return menu;
+        }
+    }
+
+    /// <summary>What the game says about one main-menu row (AvatarPresetPicker.cs
+    /// gathers it, AvatarPickerRules.QuitRow decides).</summary>
+    internal struct MenuRow
+    {
+        internal string Name;
+        internal bool IsAnchor;        // the row the avatar row is placed under, by identity
+        internal bool SameParent;      // stands in the anchor's container (always, where there is no anchor)
+        internal bool HasQuitButton;
+        internal string Text;          // read only when no component decided
     }
 }

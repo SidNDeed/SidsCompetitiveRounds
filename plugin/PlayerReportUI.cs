@@ -153,6 +153,30 @@ namespace CompetitiveRounds
             _pickedStyle.active.background = Texture2D.whiteTexture; _pickedStyle.active.textColor = Color.black;
         }
 
+        // ---- label boxes (fold fix 1, F3) -----------------------------------------
+        //
+        // A style cuts its text at its own padding, so a label's box must hold one
+        // line AND the padding: the skin's label has 3 px over and under, which at 13 px
+        // makes 21, at 12 px 20. The style itself is asked, once; a box is never lower.
+        private static readonly Dictionary<GUIStyle, float> _lineH = new Dictionary<GUIStyle, float>();
+
+        /// <summary>The height a one-line box of at least h needs in this style.</summary>
+        internal static float LabelH(float h, GUIStyle style)
+        {
+            float own;
+            if (!_lineH.TryGetValue(style, out own))
+            {
+                own = Mathf.Ceil(style.CalcHeight(new GUIContent("x"), 4096f));
+                _lineH[style] = own;
+            }
+            return Mathf.Max(h, own);
+        }
+
+        private static Rect LabelBox(float x, float y, float w, float h, GUIStyle style)
+        {
+            return new Rect(x, y, w, LabelH(h, style));
+        }
+
         /// <summary>A game's end in the player's own time and date order.</summary>
         private static string When(string stamp)
         {
@@ -246,7 +270,8 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(box.x, box.y + box.height - 1, box.width, 1), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, Color.white, 0, 0);
             GUI.DrawTexture(new Rect(box.x, box.y, 1, box.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, Color.white, 0, 0);
             GUI.DrawTexture(new Rect(box.x + box.width - 1, box.y, 1, box.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, Color.white, 0, 0);
-            if (on) GUI.Label(box, "X", _tickStyle);
+            float tickH = LabelH(box.height, _tickStyle);
+            if (on) GUI.Label(new Rect(box.x, box.y - (tickH - box.height) / 2f, box.width, tickH), "X", _tickStyle);
         }
 
         /// <summary>The form. Called from CompetitiveUI.DrawUI ahead of the
@@ -268,8 +293,8 @@ namespace CompetitiveRounds
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             Frame(x, y, w, h, 0.45f);
 
-            GUI.Label(new Rect(x, y, w, 28), "<color=#FFE580>" + I18n.Tr("Report a Player") + "</color>", _titleStyle);
-            GUI.Label(new Rect(x, y + 30, w, 22),
+            GUI.Label(LabelBox(x, y, w, 28, _titleStyle), "<color=#FFE580>" + I18n.Tr("Report a Player") + "</color>", _titleStyle);
+            GUI.Label(LabelBox(x, y + 30, w, 22, _noteStyle),
                       "<color=#AAAAAA>" + I18n.Tr("Reports go to the mod team. Pick the game, the player and a reason.") + "</color>",
                       _noteStyle);
 
@@ -278,7 +303,7 @@ namespace CompetitiveRounds
             bool free = !covered && !_sending;
             const float fieldX = 110f;
 
-            GUI.Label(new Rect(x, y + 62, fieldX, 22), "<b>" + I18n.Tr("Game:") + "</b>", _labelStyle);
+            GUI.Label(LabelBox(x, y + 62, fieldX, 22, _labelStyle), "<b>" + I18n.Tr("Game:") + "</b>", _labelStyle);
             GUI.enabled = free && loaded && _games.Count > 0;
             if (GUI.Button(new Rect(x + fieldX, y + 58, w - fieldX, 28),
                            _game == null ? I18n.Tr("Choose a game") : PlayerReportRules.GameLabel(_game, When(_game.EndedAt)),
@@ -286,7 +311,7 @@ namespace CompetitiveRounds
                 PickGame();
 
             GUI.enabled = true;
-            GUI.Label(new Rect(x, y + 98, fieldX, 22), "<b>" + I18n.Tr("Player:") + "</b>", _labelStyle);
+            GUI.Label(LabelBox(x, y + 98, fieldX, 22, _labelStyle), "<b>" + I18n.Tr("Player:") + "</b>", _labelStyle);
             GUI.enabled = free && loaded && _game != null;
             if (GUI.Button(new Rect(x + fieldX, y + 94, w - fieldX, 28),
                            _other == null ? I18n.Tr("Choose a player") : PlayerReportRules.OtherLabel(_state, _game, _other),
@@ -294,7 +319,7 @@ namespace CompetitiveRounds
                 PickPlayer();
 
             GUI.enabled = true;
-            GUI.Label(new Rect(x, y + 134, fieldX, 22), "<b>" + I18n.Tr("Reason:") + "</b>", _labelStyle);
+            GUI.Label(LabelBox(x, y + 134, fieldX, 22, _labelStyle), "<b>" + I18n.Tr("Reason:") + "</b>", _labelStyle);
             GUI.enabled = free;
             if (GUI.Button(new Rect(x + fieldX, y + 130, w - fieldX, 28),
                            _reason.Length == 0 ? I18n.Tr("Choose a reason") : PlayerReportRules.ReasonTextOf(_reason),
@@ -302,7 +327,8 @@ namespace CompetitiveRounds
                 PickReason();
 
             GUI.enabled = true;
-            GUI.Label(new Rect(x, y + 170, w, 18),
+            // Under the reason's button (it ends at y + 158), over the text area (y + 190).
+            GUI.Label(LabelBox(x, y + 166, w, 22, _labelStyle),
                       _reason == PlayerReportRules.ReasonNeedsDetails
                           ? I18n.Tr("<b>What happened?</b> <color=#FF9966>(required)</color>")
                           : I18n.Tr("<b>What happened?</b> <color=#888>(optional)</color>"),
@@ -319,7 +345,7 @@ namespace CompetitiveRounds
             GUI.enabled = free;
             if (GUI.Button(new Rect(x, y + 322, 300, 26), GUIContent.none, GUIStyle.none)) _withLog = !_withLog;
             TickBox(new Rect(x + 2, y + 324, 20, 20), _withLog);
-            GUI.Label(new Rect(x + 28, y + 322, 268, 26), I18n.Tr("Attach game logs (recommended)"), _labelStyle);
+            GUI.Label(LabelBox(x + 28, y + 322, 268, 26, _labelStyle), I18n.Tr("Attach game logs (recommended)"), _labelStyle);
             GUI.enabled = !covered;
             if (GUI.Button(new Rect(x + 316, y + 322, 140, 24), I18n.Tr("Preview logs"), _buttonStyle))
                 CompetitiveUI.OpenLogViewer();
@@ -336,7 +362,7 @@ namespace CompetitiveRounds
             else if (_status.Length > 0) { line = _status; good = _statusGood; }
             else line = PlayerReportRules.BlockText(block, why);
             if (line.Length > 0)
-                GUI.Label(new Rect(x, y + 356, w, 40), "<color=" + (good ? "#88FF88" : "#FFCC66") + ">" + line + "</color>", _noteStyle);
+                GUI.Label(LabelBox(x, y + 356, w, 40, _noteStyle), "<color=" + (good ? "#88FF88" : "#FFCC66") + ">" + line + "</color>", _noteStyle);
 
             GUI.enabled = !covered;
             if (GUI.Button(new Rect(x, y + h - 44, 120, 30), I18n.Tr("Close"), _buttonStyle))
@@ -727,7 +753,7 @@ namespace CompetitiveRounds
             Frame(x, y, w, h, 0.55f);
 
             bool can = !_adminClosed && !_adminLoading && !_closing;
-            GUI.Label(new Rect(x, y, 300, 26), "<color=#FFE580>" + I18n.Tr("Player Reports") + "</color>", _titleStyle);
+            GUI.Label(LabelBox(x, y, 300, 28, _titleStyle), "<color=#FFE580>" + I18n.Tr("Player Reports") + "</color>", _titleStyle);
             GUI.enabled = can;
             if (GUI.Button(new Rect(x + 320, y, 110, 26), I18n.Tr("Pending"), _adminFilter == "open" ? _pickedStyle : _buttonStyle)
                 && _adminFilter != "open")
@@ -740,7 +766,7 @@ namespace CompetitiveRounds
             if (GUI.Button(new Rect(x + w - 104, y, 104, 26), I18n.Tr("Close"), _buttonStyle)) { _adminOpen = false; return; }
 
             string note = _adminLoading ? I18n.Tr("Loading...") : _adminStatus;
-            if (note.Length > 0) GUI.Label(new Rect(x, y + 30, w, 20), "<color=#FFCC66>" + note + "</color>", _labelStyle);
+            if (note.Length > 0) GUI.Label(LabelBox(x, y + 30, w, 22, _labelStyle), "<color=#FFCC66>" + note + "</color>", _labelStyle);
 
             // The list: two lines a row, drawn without rich text because both
             // names are players' own text.
@@ -757,8 +783,8 @@ namespace CompetitiveRounds
                 bool selected = r.Id == _selectedId;
                 GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
                                 selected ? new Color(0.20f, 0.30f, 0.45f, 0.95f) : new Color(0.13f, 0.15f, 0.19f, 0.95f), 0, 0);
-                GUI.Label(new Rect(8, rect.y + 4, contentW - 16, 20), PlayerReportRules.ReportLine(r, When(r.CreatedAt)), _rowStyle);
-                GUI.Label(new Rect(8, rect.y + 24, contentW - 16, 20),
+                GUI.Label(LabelBox(8, rect.y + 2, contentW - 16, 22, _rowStyle), PlayerReportRules.ReportLine(r, When(r.CreatedAt)), _rowStyle);
+                GUI.Label(LabelBox(8, rect.y + 24, contentW - 16, 22, _rowDimStyle),
                           PlayerReportRules.StatusText(r.Status) + (r.HasLog ? "   " + I18n.Tr("Log attached") : ""), _rowDimStyle);
                 if (GUI.Button(rect, GUIContent.none, GUIStyle.none) && !selected)
                 {
@@ -768,7 +794,7 @@ namespace CompetitiveRounds
                 }
             }
             if (_reports.Count == 0 && !_adminLoading)
-                GUI.Label(new Rect(8, 8, contentW - 16, 24), I18n.Tr("No reports."), _rowDimStyle);
+                GUI.Label(LabelBox(8, 8, contentW - 16, 24, _rowDimStyle), I18n.Tr("No reports."), _rowDimStyle);
             GUI.EndScrollView();
 
             PlayerReportRules.Report sel = Selected();
@@ -782,8 +808,8 @@ namespace CompetitiveRounds
         /// mod's (rich text), the value a player's (plain).</summary>
         private static float Line(float x, float y, float w, string label, string value)
         {
-            GUI.Label(new Rect(x, y, LabelW, 20), "<b>" + label + "</b>", _labelStyle);
-            GUI.Label(new Rect(x + LabelW + 4, y, w - LabelW - 4, 20), value ?? "", _rowStyle);
+            GUI.Label(LabelBox(x, y, LabelW, 22, _labelStyle), "<b>" + label + "</b>", _labelStyle);
+            GUI.Label(LabelBox(x + LabelW + 4, y, w - LabelW - 4, 22, _rowStyle), value ?? "", _rowStyle);
             return y + 22;
         }
 
@@ -801,7 +827,7 @@ namespace CompetitiveRounds
             cy = Line(x, cy, w, I18n.Tr("Status:"), status);
             if (r.CloseNote.Length > 0) cy = Line(x, cy, w, I18n.Tr("Note:"), r.CloseNote);
 
-            GUI.Label(new Rect(x, cy, w, 20), "<b>" + I18n.Tr("Details:") + "</b>", _labelStyle);
+            GUI.Label(LabelBox(x, cy, w, 22, _labelStyle), "<b>" + I18n.Tr("Details:") + "</b>", _labelStyle);
             cy += 22;
             float areaH = Mathf.Max(60, y + h - cy - 84);
             string details = r.Details.Length == 0 ? "-" : r.Details;
@@ -824,9 +850,9 @@ namespace CompetitiveRounds
 
             // The question, an optional note, then Yes or Cancel: a verdict is
             // never one press.
-            GUI.Label(new Rect(x, cy, w, 20), "<color=#FFCC66>" + PlayerReportRules.VerdictQuestion(_confirm) + "</color>", _labelStyle);
+            GUI.Label(LabelBox(x, cy, w, 22, _labelStyle), "<color=#FFCC66>" + PlayerReportRules.VerdictQuestion(_confirm) + "</color>", _labelStyle);
             cy += 24;
-            GUI.Label(new Rect(x, cy + 3, NoteLabelW, 20), I18n.Tr("Note (optional):"), _labelStyle);
+            GUI.Label(LabelBox(x, cy + 3, NoteLabelW, 22, _labelStyle), I18n.Tr("Note (optional):"), _labelStyle);
             GUI.enabled = can;
             _note = GUI.TextField(new Rect(x + NoteLabelW + 4, cy, w - NoteLabelW - 4 - 230, 24), _note ?? "",
                                   PlayerReportRules.NoteMax, _fieldStyle);
@@ -845,7 +871,7 @@ namespace CompetitiveRounds
             string[] lines = _logLines;
             if (lines == null)
             {
-                GUI.Label(new Rect(x, y + 3, w - 120, 22), I18n.Tr("Loading..."), _labelStyle);
+                GUI.Label(LabelBox(x, y + 3, w - 120, 22, _labelStyle), I18n.Tr("Loading..."), _labelStyle);
                 return;
             }
             float viewY = y + 32, viewH = h - 32;
@@ -855,7 +881,7 @@ namespace CompetitiveRounds
             int first = Mathf.Max(0, (int)(_logScroll.y / LogLineH) - 2);
             int last = Mathf.Min(lines.Length - 1, first + (int)(viewH / LogLineH) + 4);
             for (int i = first; i <= last; i++)
-                GUI.Label(new Rect(0, i * LogLineH, contentW, LogLineH + 4), lines[i], _logStyle);
+                GUI.Label(LabelBox(0, i * LogLineH, contentW, LogLineH + 6f, _logStyle), lines[i], _logStyle);
             GUI.EndScrollView();
         }
     }

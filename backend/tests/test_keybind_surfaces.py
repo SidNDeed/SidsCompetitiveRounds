@@ -1954,9 +1954,11 @@ FIX5_ENDS = [
     ('reflection-Plugin.cs-OnPlayerEnteredRoom', 'reflection:Plugin.cs:OnPlayerEnteredRoom', 'Plugin.cs:OnPlayerEnteredRoom'),
     ('unity-AvatarPresetPicker.cs-AvatarPickerEscape.Update', 'unity:AvatarPresetPicker.cs:AvatarPickerEscape.Update', 'AvatarPresetPicker.cs:Update'),
     ('unity-AvatarPresetPicker.cs-AvatarPresetsMenuButton.LateUpdate', 'unity:AvatarPresetPicker.cs:AvatarPresetsMenuButton.LateUpdate', 'AvatarPresetPicker.cs:LateUpdate'),
+    ('unity-AvatarPresetPicker.cs-AvatarPresetsMenuButton.OnDestroy', 'unity:AvatarPresetPicker.cs:AvatarPresetsMenuButton.OnDestroy', 'AvatarPresetPicker.cs:OnDestroy'),
     ('unity-DamageNumbers.cs-DamageNumberDriver.Update', 'unity:DamageNumbers.cs:DamageNumberDriver.Update', 'DamageNumbers.cs:Update'),
     ('unity-HealBarOverlay.cs-HealBarOverlay.LateUpdate', 'unity:HealBarOverlay.cs:HealBarOverlay.LateUpdate', 'HealBarOverlay.cs:LateUpdate'),
     ('unity-HealBarOverlay.cs-HealBarOverlay.OnEnable', 'unity:HealBarOverlay.cs:HealBarOverlay.OnEnable', 'HealBarOverlay.cs:OnEnable'),
+    ('unity-InputSurface.cs-InputSurface.OnEnable', 'unity:InputSurface.cs:InputSurface.OnEnable', 'InputSurface.cs:OnEnable'),
     ('unity-MusicEngine.cs-MusicEngineHost.Awake', 'unity:MusicEngine.cs:MusicEngineHost.Awake', 'MusicEngine.cs:Awake'),
     ('unity-MusicEngine.cs-MusicEngineHost.OnDestroy', 'unity:MusicEngine.cs:MusicEngineHost.OnDestroy', 'MusicEngine.cs:OnDestroy'),
     ('unity-MusicEngine.cs-MusicEngineHost.Update', 'unity:MusicEngine.cs:MusicEngineHost.Update', 'MusicEngine.cs:Update'),
@@ -2040,7 +2042,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1238
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1240
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

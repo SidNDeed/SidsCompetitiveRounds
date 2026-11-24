@@ -579,8 +579,11 @@ namespace CompetitiveRounds
             ClickHandler.ModalBlockInput = KeyboardInputOwnedByModal || Keybinds.CaptureOwnsInput;
             // Sept 7 item 1 (contract 7 / 1-1a): a backdropless modal is topmost
             // by definition, so while one is up every popup's bypass handlers
-            // are inert as well. Single writer, beside ModalBlockInput's.
-            ClickHandler.BypassSuspended = BackdroplessModalOpen;
+            // are inert as well. Single writer, beside ModalBlockInput's. The
+            // consent question is such a modal too: it is IMGUI over everything,
+            // and on a first start the language prompt can stand under it (F5:
+            // the prompt's buttons act by standing under the top surface).
+            ClickHandler.BypassSuspended = BackdroplessModalOpen || !Plugin.DataConsentAsked;
             // Consent modal drawn LAST so it paints on top of everything.
             DrawConsentModal();
         }
@@ -2183,20 +2186,55 @@ namespace CompetitiveRounds
                 if (pickerSearchStyle == null)
                     pickerSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
                 if (pickerSearchHintStyle == null)
-                    pickerSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                    pickerSearchHintStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, richText = true, padding = pickerSearchStyle.padding };
                 float h = Mathf.Max(r.height, 22f);
                 var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), h);
+                // Fold fix 1 (F7): the field is as high as the canvas draws its
+                // anchor (26 units, 35 px at 1440 lines); its text follows that
+                // height, and the hint is drawn in the field's own rect at the
+                // field's own size.
+                pickerSearchStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(h * 0.5f), 13, 28);
+                pickerSearchHintStyle.fontSize = pickerSearchStyle.fontSize;
                 string cur = NativeUI.PickerSearch ?? "";
                 GUI.SetNextControlName(PICKER_SEARCH_CTRL);
                 string next = GUI.TextField(fieldRect, cur, pickerSearchStyle);
                 pickerSearchFocused = GUI.GetNameOfFocusedControl() == PICKER_SEARCH_CTRL;
                 if (string.IsNullOrEmpty(next))
-                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
-                              I18n.Tr("<color=#7788AA><i>search...</i></color>"), pickerSearchHintStyle);
+                    GUI.Label(fieldRect, I18n.Tr("<color=#7788AA><i>search...</i></color>"), pickerSearchHintStyle);
                 if (next != cur)
                     NativeUI.PickerSearch = next;   // setter rebuilds the list
+                DrawPickerHover();
             }
             catch { /* search is best-effort cosmetic */ }
+        }
+
+        private static GUIStyle pickerHoverStyle;
+        /// <summary>Fold fix 1 (F7): the hover line of a picker row that is cut: its
+        /// whole text under the row (over it where the screen ends), as wide as the
+        /// row, as high as the text measures there.</summary>
+        private static void DrawPickerHover()
+        {
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            Rect row;
+            string text = NativeUI.PickerCutRowUnderPointer(out row);
+            if (string.IsNullOrEmpty(text)) return;
+            if (pickerHoverStyle == null)
+            {
+                pickerHoverStyle = new GUIStyle(GUI.skin.label)
+                {
+                    richText = false, wordWrap = true, fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.UpperLeft, padding = new RectOffset(10, 10, 6, 6),
+                };
+                pickerHoverStyle.normal.textColor = Color.white;
+            }
+            pickerHoverStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(row.height * 0.55f), 14, 28);
+            text = text.Replace('\r', ' ').Replace('\n', ' ');
+            float h = pickerHoverStyle.CalcHeight(new GUIContent(text), row.width);
+            float y = row.yMax + 2f;
+            if (y + h > Screen.height) y = row.y - 2f - h;
+            var box = new Rect(row.x, y, row.width, h);
+            GUI.DrawTexture(box, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0.04f, 0.05f, 0.08f, 0.98f), 0, 0);
+            GUI.Label(box, text, pickerHoverStyle);
         }
 
         // July 22 item 8: leaderboard search — same IMGUI-over-anchor clone,
@@ -6893,7 +6931,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, 0.98f), 0, 0);
 
-            GUI.Label(new Rect(x, y, w, 24), I18n.Tr("<b>Game logs (tail)</b> — included with your report when the box is checked."),
+            GUI.Label(new Rect(x, y, w, PlayerReportUI.LabelH(24f, bugLabelStyle ?? GUI.skin.label)), I18n.Tr("<b>Game logs (tail)</b> — included with your report when the box is checked."),
                       bugLabelStyle ?? GUI.skin.label);
 
             // Tab labels kept short so they fit inside the buttons without clipping
@@ -6942,7 +6980,10 @@ namespace CompetitiveRounds
                 GUI.EndScrollView();
                 return;
             }
-            float contentH = Mathf.Max(bodyH - 12, lines.Length * LOG_VIEWER_LINE_H + 8f);
+            // A line's box holds the line and the style's padding (fold fix 1, F3); the lines stay a
+            // LOG_VIEWER_LINE_H apart, so a box reaches under the next line, where it draws nothing.
+            float lineBoxH = PlayerReportUI.LabelH(LOG_VIEWER_LINE_H + 6f, logViewerStyle);
+            float contentH = Mathf.Max(bodyH - 12, lines.Length * LOG_VIEWER_LINE_H + 4f + (lineBoxH - LOG_VIEWER_LINE_H));
             logViewerScroll = GUI.BeginScrollView(new Rect(x, bodyY, w, bodyH),
                                                   logViewerScroll,
                                                   new Rect(0, 0, contentW, contentH));
@@ -6952,7 +6993,7 @@ namespace CompetitiveRounds
             int count = Mathf.CeilToInt(bodyH / LOG_VIEWER_LINE_H) + 2;
             int last = Mathf.Min(lines.Length, first + count);
             for (int i = first; i < last; i++)
-                GUI.Label(new Rect(4, 4 + i * LOG_VIEWER_LINE_H, contentW - 8, LOG_VIEWER_LINE_H), lines[i], logViewerStyle);
+                GUI.Label(new Rect(4, 4 + i * LOG_VIEWER_LINE_H, contentW - 8, lineBoxH), lines[i], logViewerStyle);
             GUI.EndScrollView();
         }
 

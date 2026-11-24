@@ -1285,7 +1285,7 @@ namespace CompetitiveRounds
             );
             BroadcastTestPress = Config.Bind(
                 "Broadcast", "TestPress", "",
-                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
+                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). While the avatar picker is open the name is looked for there first. 'menu:ObjectName[:nonce]' presses the main-menu row of that name (e.g. menu:AvatarPresetsButton:1) while the overlay and the picker are closed. The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
             );
             BroadcastTestSecureUrl = Config.Bind(
                 "Broadcast", "TestSecureUrl", "",
@@ -2905,7 +2905,9 @@ namespace CompetitiveRounds
 
         /// <summary>Board row 27 and 33a witnesses: press a named button on the
         /// open F5 overlay through the ClickHandler a real click runs (#420:
-        /// synthetic mouse input never reaches the overlay on this VM). The
+        /// synthetic mouse input never reaches the overlay on this VM); since fold
+        /// fix 1 also on the open avatar picker, and with "menu:" a main-menu row
+        /// (AvatarPickerRules.PressesMenuRow has the grammar). The
         /// TestQuit grammar, except that every new value fires once rather than
         /// once per process. Broadcast identity only (the caller has already
         /// checked), after the same 2 s cfg reload.</summary>
@@ -2919,9 +2921,11 @@ namespace CompetitiveRounds
                 if (string.Equals(want, _testPressLast, StringComparison.Ordinal)) return;
                 _testPressLast = want;
                 if (want.Length == 0) return;
-                int colon = want.IndexOf(':');
-                string name = colon >= 0 ? want.Substring(0, colon).Trim() : want;
-                Plugin.Log.LogInfo($"[UI] TestPress -> {name}: {NativeUI.DevPressButton(name)}");
+                string name;
+                bool menu = AvatarPickerRules.PressesMenuRow(want, out name);
+                string outcome = menu ? NativeUI.DevPressMenuRow(name) : NativeUI.DevPressButton(name);
+                if (menu) name = AvatarPickerRules.MenuPress + name;
+                Plugin.Log.LogInfo($"[UI] TestPress -> {name}: {outcome}");
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[UI] TestPress lever failed: {ex.Message}"); }
         }
@@ -8897,39 +8901,12 @@ namespace CompetitiveRounds
             // the mod's menu entry was never created and those players never
             // found F5 either. The component is locale-independent and the
             // mod already knows it (it destroys it on the clone below).
-            ListMenuButton quitButton = null;
-            foreach (var btn in allButtons)
-            {
-                try
-                {
-                    if (btn != null && btn.GetComponent<QuitButton>() != null)
-                    {
-                        quitButton = btn;
-                        break;
-                    }
-                }
-                catch { }
-            }
-            if (quitButton == null)
-            {
-                // Literal-text fallback (pre-fix behavior) in case a future
-                // game build moves the component off the ListMenuButton GO.
-                foreach (var btn in allButtons)
-                {
-                    try
-                    {
-                        var tmpComp = btn.GetComponentInChildren(cachedTmpType, true);
-                        if (tmpComp == null) continue;
-                        string text = (textProp.GetValue(tmpComp) as string ?? "").Trim().ToUpper();
-                        if (text == "QUIT")
-                        {
-                            quitButton = btn;
-                            break;
-                        }
-                    }
-                    catch { }
-                }
-            }
+            // The literal text stays the fallback, in case a future game build
+            // moves the component off the ListMenuButton GO. One rule decides
+            // both (AvatarPickerRules.QuitRow): a row by one of the mod's own
+            // names is never the QUIT row (fold fix 1; its clone keeps QuitButton
+            // until the end of the frame it was made in).
+            ListMenuButton quitButton = AvatarPresetPicker.FindQuitRow(allButtons, null);
 
             if (quitButton == null)
             {
@@ -8948,7 +8925,7 @@ namespace CompetitiveRounds
 
             // Clone the QUIT button
             var clone = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);
-            clone.name = "CompetitiveRoundsButton";
+            clone.name = AvatarPickerRules.ModRowName;
 
             // Insert above QUIT — layout group will handle spacing automatically
             clone.transform.SetSiblingIndex(templateTransform.GetSiblingIndex());
