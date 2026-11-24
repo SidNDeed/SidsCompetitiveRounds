@@ -142,6 +142,7 @@ namespace CompetitiveRounds
 
             MenuCases(r);
             ListCases(r);
+            LeverCase(r);
             return r;
         }
 
@@ -285,6 +286,22 @@ namespace CompetitiveRounds
             int n4 = PaddingStep(true, float.NaN, true, 0);
             Check(r, "list: a list that is not centred, and a pitch that was not measured, are left alone",
                 n1 == 0 && n2 == 0 && n3 == 0 && n4 == 0, "notCentred=" + n1 + " zero=" + n2 + " negative=" + n3 + " nan=" + n4);
+        }
+
+        // ---- fold fix 1 (F4): the lever's grammar ---------------------------------------
+
+        private static void LeverCase(SelfTestResult r)
+        {
+            var got = new StringBuilder();
+            foreach (string want in new[] { "Back:1", "SPortal", "menu:AvatarPresetsButton:7", "menu: Quit ", "Menu:X:1", "menu:", "menus:1", "", null })
+            {
+                string name;
+                bool menu = PressesMenuRow(want, out name);
+                got.Append(menu ? " row[" : " button[").Append(name).Append(']');
+            }
+            Check(r, "lever: menu: names a main-menu row, everything else a button as before, the nonce dropped",
+                got.ToString() == " button[Back] button[SPortal] row[AvatarPresetsButton] row[Quit] button[Menu] row[] button[menus] button[] button[]",
+                got.ToString().Trim());
         }
 
         private static bool Near(float a, float b)

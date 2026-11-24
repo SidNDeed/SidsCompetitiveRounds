@@ -7106,14 +7106,28 @@ namespace CompetitiveRounds
         /// press counts: active in the hierarchy, and exactly one carrying the
         /// name. Returns the outcome for the lever's log line, naming the label
         /// of the button just before it in its row (read from the TMP text).
-        /// Gated by the caller on the broadcast identity.</summary>
+        /// Gated by the caller on the broadcast identity. While the avatar picker
+        /// is open the name is looked for in the picker's root first (fold fix 1).</summary>
         internal static string DevPressButton(string name)
         {
             if (string.IsNullOrEmpty(name)) return "no button name given";
+            Transform picker = AvatarPresetPicker.DevRoot;
+            if (picker != null)
+            {
+                string there = DevPressUnder(picker, name);
+                if (there != null) return there;
+            }
             if (!isOpen || pageGO == null) return "the overlay is closed";
+            return DevPressUnder(pageGO.transform, name) ?? "no such button on the open overlay";
+        }
+
+        /// <summary>The press itself, under one root; null when no active button
+        /// there carries the name.</summary>
+        private static string DevPressUnder(Transform root, string name)
+        {
             ClickHandler found = null;
             int count = 0;
-            foreach (var t in pageGO.GetComponentsInChildren<Transform>(false))
+            foreach (var t in root.GetComponentsInChildren<Transform>(false))
             {
                 if (t == null || t.name != name) continue;
                 var ch = t.GetComponent<ClickHandler>();
@@ -7121,24 +7135,60 @@ namespace CompetitiveRounds
                 count++;
                 found = ch;
             }
-            if (count == 0) return "no such button on the open overlay";
+            if (count == 0) return null;
             if (count > 1) return count + " buttons carry that name; pressed none";
-            var tr = found.transform;
-            string before = "(first in its row)";
-            int i = tr.GetSiblingIndex();
-            if (i > 0 && tr.parent != null)
-            {
-                var prev = tr.parent.GetChild(i - 1).gameObject;
-                string label = null;
-                try
-                {
-                    var tmp = UIFactory.GetButtonText(prev);
-                    label = tmp?.GetType().GetProperty("text", BindingFlags.Public | BindingFlags.Instance)?.GetValue(tmp, null) as string;
-                }
-                catch { }
-                before = string.IsNullOrEmpty(label) ? prev.name : System.Text.RegularExpressions.Regex.Replace(label, "<[^>]+>", "");
-            }
+            string before = DevLabelBefore(found.transform);
             found.onClick();
+            return "pressed (after " + before + ")";
+        }
+
+        /// <summary>The label of the button or row just before this one.</summary>
+        private static string DevLabelBefore(Transform tr)
+        {
+            int i = tr.GetSiblingIndex();
+            if (i <= 0 || tr.parent == null) return "(first in its row)";
+            var prev = tr.parent.GetChild(i - 1).gameObject;
+            string label = null;
+            try
+            {
+                var tmp = UIFactory.GetButtonText(prev);
+                label = tmp?.GetType().GetProperty("text", BindingFlags.Public | BindingFlags.Instance)?.GetValue(tmp, null) as string;
+            }
+            catch { }
+            return string.IsNullOrEmpty(label) ? prev.name : System.Text.RegularExpressions.Regex.Replace(label, "<[^>]+>", "");
+        }
+
+        /// <summary>Fold fix 1 (F4): press the main-menu row of that name through
+        /// its Button's onClick, as a click on it would. Only a row a player could
+        /// press counts: no surface of the mod is over the menu, the row is active
+        /// under the game's MainMenuHandler (the page that is up), exactly one
+        /// carries the name, and its Button takes clicks. Gated by the caller on
+        /// the broadcast identity.</summary>
+        internal static string DevPressMenuRow(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "no row name given";
+            if (isOpen) return "the overlay is open";
+            if (AvatarPresetPicker.IsOpen) return "the avatar picker is open";
+            if (CompetitiveUI.InputOwnedBesidesAvatarPicker) return "another surface owns the input";
+            if (UIFactory.tButton == null) return "the button type is not resolved";
+            Transform found = null;
+            int count = 0;
+            foreach (var row in UnityEngine.Object.FindObjectsOfType<ListMenuButton>())
+            {
+                if (row == null || row.gameObject.name != name || row.GetComponentInParent<MainMenuHandler>() == null) continue;
+                count++;
+                found = row.transform;
+            }
+            if (count == 0) return "no such row on the main menu";
+            if (count > 1) return count + " rows carry that name; pressed none";
+            var bf = BindingFlags.Public | BindingFlags.Instance;
+            var button = found.GetComponent(UIFactory.tButton);
+            var onClick = button != null ? UIFactory.tButton.GetProperty("onClick", bf)?.GetValue(button) as UnityEngine.Events.UnityEvent : null;
+            if (onClick == null) return "the row has no button";
+            if (!(UIFactory.tButton.GetMethod("IsInteractable", Type.EmptyTypes)?.Invoke(button, null) is bool takes) || !takes)
+                return "the row's button takes no click";
+            string before = DevLabelBefore(found);
+            onClick.Invoke();
             return "pressed (after " + before + ")";
         }
 

@@ -196,6 +196,23 @@ namespace CompetitiveRounds
             if (alreadyAdded != 0 || !centred || !(pitch > 0f)) return 0;
             return (int)System.Math.Floor(pitch + 0.5f);
         }
+
+        // ---- fold fix 1 (F4): the broadcast seat's press lever ---------------------
+
+        internal const string MenuPress = "menu:";
+
+        /// <summary>The lever's grammar: "ObjectName[:nonce]" names a button of the
+        /// open picker or overlay, "menu:ObjectName[:nonce]" a main-menu row. True
+        /// for the second; the name comes without the nonce.</summary>
+        internal static bool PressesMenuRow(string want, out string name)
+        {
+            string rest = want ?? "";
+            bool menu = rest.StartsWith(MenuPress, System.StringComparison.Ordinal);
+            if (menu) rest = rest.Substring(MenuPress.Length);
+            int colon = rest.IndexOf(':');
+            name = (colon >= 0 ? rest.Substring(0, colon) : rest).Trim();
+            return menu;
+        }
     }
 
     /// <summary>What the game says about one main-menu row (AvatarPresetPicker.cs

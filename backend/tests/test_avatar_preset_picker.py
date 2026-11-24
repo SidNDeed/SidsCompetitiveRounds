@@ -691,7 +691,7 @@ def _p16(src):
     assert '<Compile Include="../../plugin/AvatarPickerRules.cs" />' in c, "the harness does not compile the rules"
     assert '<Compile Include="AvatarPickerRulesSelfTest.cs" />' in c, "the harness does not compile the self-test"
     st = _code(src[SELFTEST])
-    assert st.count("Check(r, ") == 25, "the suite does not have twenty-five cases"
+    assert st.count("Check(r, ") == 26, "the suite does not have twenty-six cases"
     assert '"PASS" : "FAIL"' in st and '" | got="' in st, "a case prints no verdict or no measurement"
 
 
@@ -1274,3 +1274,85 @@ def test_f2_the_respawn_does_not_forget_the_padding():
     _check(_f2,
            lambda s: _insert_after_open(s, PP, RESET, "            paddedContainer = null;", within=PICKER),
            _control_comment(PP, RESET, within=PICKER))
+
+
+# -- fold fix 1 (F4): the broadcast seat's lever ---------------------------------------------------
+
+TICK_PRESS = "private void TickTestPress()"
+TICK_TAB = "private void TickTestOpenTab()"
+DEV_PRESS = "internal static string DevPressButton(string name)"
+DEV_UNDER = "private static string DevPressUnder(Transform root, string name)"
+DEV_MENU = "internal static string DevPressMenuRow(string name)"
+IDENTITY = "if (Plugin.BroadcastTestOpenTab == null || !BroadcastMode.IsBroadcastIdentity) return;"
+PRESS_LINE = "string outcome = menu ? NativeUI.DevPressMenuRow(name) : NativeUI.DevPressButton(name);"
+
+
+def _f4(src):
+    def sites(needle):
+        return {f: n for f, n in ((f, _code(text).count(needle)) for f, text in src.items()
+                                  if "/" not in f and f.endswith(".cs")) if n}
+    # One way in, behind the identity.
+    tab = _body(src[PL], TICK_TAB)
+    assert tab.find(IDENTITY) != -1 and tab.find(IDENTITY) < tab.find("TickTestPress();"), \
+        "the lever ticks for an identity that is not the broadcast seat's"
+    assert tab[:tab.find(IDENTITY)].strip() == "{", "something runs before the identity is asked"
+    assert sites("TickTestPress()") == {PL: 2}, sites("TickTestPress()")
+    for name in ("DevPressButton(", "DevPressMenuRow("):
+        assert sites(name) == {PL: 1, NU: 1}, (name, sites(name))
+    assert sites("DevPressUnder(") == {NU: 3} and sites("AvatarPresetPicker.DevRoot") == {NU: 1}
+    tick = _body(src[PL], TICK_PRESS)
+    assert "bool menu = AvatarPickerRules.PressesMenuRow(want, out name);" in tick and PRESS_LINE in tick
+    assert '$"[UI] TestPress -> {name}: {outcome}"' in tick, "the outcome line changed"
+    assert tick.find("if (want.Length == 0) return;") < tick.find(PRESS_LINE)
+    # A plain name: the open picker's root, then the open overlay.
+    press = _body(src[NU], DEV_PRESS)
+    assert "Transform picker = AvatarPresetPicker.DevRoot;" in press and "string there = DevPressUnder(picker, name);" in press
+    assert press.find("DevPressUnder(picker, name)") < press.find('if (!isOpen || pageGO == null) return "the overlay is closed";') \
+        < press.find("DevPressUnder(pageGO.transform, name)"), "the picker is not asked first, or the overlay's own gate moved"
+    under = _body(src[NU], DEV_UNDER)
+    assert "root.GetComponentsInChildren<Transform>(false)" in under and "found.onClick();" in under
+    assert 'if (count > 1) return count + " buttons carry that name; pressed none";' in under
+    assert "IsOpen && rootPanel != null ? rootPanel.transform : null" in _code(src[PP])
+    # A main-menu row.
+    menu = _body(src[NU], DEV_MENU)
+    inv = menu.find("onClick.Invoke();")
+    assert inv != -1 and menu.count("onClick.Invoke();") == 1
+    for gate in ('if (isOpen) return "the overlay is open";',
+                 'if (AvatarPresetPicker.IsOpen) return "the avatar picker is open";',
+                 'if (CompetitiveUI.InputOwnedBesidesAvatarPicker) return "another surface owns the input";',
+                 "row.gameObject.name != name || row.GetComponentInParent<MainMenuHandler>() == null) continue;",
+                 'if (count == 0) return "no such row on the main menu";',
+                 'if (count > 1) return count + " rows carry that name; pressed none";',
+                 'GetMethod("IsInteractable", Type.EmptyTypes)'):
+        assert -1 < menu.find(gate) < inv, "the menu press lost %r" % gate
+    assert "FindObjectsOfType<ListMenuButton>()" in menu, "an inactive row can be pressed"
+
+
+def test_f4_the_lever_is_the_broadcast_seats_alone():
+    _check(_f4,
+           lambda s: _replace(s, PL, IDENTITY, "if (Plugin.BroadcastTestOpenTab == null) return;"),
+           _control_comment(PL, TICK_PRESS))
+
+
+def test_f4_the_lever_has_one_way_in():
+    _check(_f4,
+           lambda s: _insert_after_open(s, PP, TRY, '            NativeUI.DevPressMenuRow("Quit");'),
+           _control_comment(PL, TICK_PRESS))
+
+
+def test_f4_the_menu_is_pressed_only_when_nothing_is_over_it():
+    _check(_f4,
+           lambda s: _replace(s, NU, '            if (isOpen) return "the overlay is open";\n', ""),
+           _control_comment(NU, DEV_MENU))
+
+
+def test_f4_exactly_one_row_is_pressed():
+    _check(_f4,
+           lambda s: _replace(s, NU, '            if (count > 1) return count + " rows carry that name; pressed none";\n', ""),
+           _control_comment(NU, DEV_MENU))
+
+
+def test_f4_the_open_picker_is_asked_first():
+    _check(_f4,
+           lambda s: _replace_within(s, NU, DEV_PRESS, "Transform picker = AvatarPresetPicker.DevRoot;", "Transform picker = null;"),
+           _control_comment(NU, DEV_PRESS))

@@ -342,6 +342,10 @@ namespace CompetitiveRounds
 
         internal static bool IsOpen { get { return canvasGO != null && canvasGO.activeSelf; } }
 
+        /// <summary>The open picker's root for the broadcast seat's press lever; null
+        /// while it is closed.</summary>
+        internal static Transform DevRoot { get { return IsOpen && rootPanel != null ? rootPanel.transform : null; } }
+
         internal static void Toggle()
         {
             if (IsOpen) Close(); else Open();

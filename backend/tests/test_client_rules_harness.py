@@ -1599,7 +1599,7 @@ _PICKER_CASES = [
     "layout: a left-pivoted sprite is shifted so its pivot, not its centre, sits on the part's point",
     "layout: eight tiles fill four columns and two rows in slot order",
     "gate: a nomination runs only in a confirmed menu state with no restoration owed; a room, an unreadable room state or a held home face refuses",
-    # fold fix 1: the main menu's rows, the list's padding
+    # fold fix 1: the main menu's rows, the list's padding, the press lever's grammar
     "menu: the template is QUIT in every order of the rows while the mod's own rows carry QuitButton too",
     "menu: the anchor is never the template, whatever its name, in both orders",
     "menu: a row by one of the mod's two names is never the QUIT row, each in both orders, without any anchor",
@@ -1611,6 +1611,7 @@ _PICKER_CASES = [
     "list: the padding is added once while the row stands, never twice, taken back whole when the row is gone, and added again for a row placed again",
     "list: what is taken back is what was added, whatever the pitch reads by then; another container starts from its own",
     "list: a list that is not centred, and a pitch that was not measured, are left alone",
+    "lever: menu: names a main-menu row, everything else a button as before, the nonce dropped",
 ]
 
 
