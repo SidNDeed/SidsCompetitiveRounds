@@ -286,6 +286,8 @@ def _window_problems(src: dict) -> list:
     if "richText=true" in ui:
         out.append("a window draws other people's text as markup")
     nu = _flat(code_of(src["NativeUI.cs"]))
+    if "multiSelect:false,searchText:BanPickerSearch);" not in nu or "pickerSearchFn!=null?pickerSearchFn(key):" not in nu:
+        out.append("the picker does not search the details")
     # X9: the credit on the Banned sub-tab
     refresh = _body(src, "NativeUI.cs", "private static void RefreshBannedTab()")
     if "stringcredit=BanRules.ListCreditLine(recs);" not in refresh or "creditGO.SetActive(credit.Length>0);" not in refresh \
@@ -321,6 +323,7 @@ def test_the_windows_stand_behind_both_gates():
      "X5: a window's title or note is not drawn at its measured height"),
     ("BanAdminUI.cs", "_buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 13 };", "_buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 13, richText = true };",
      "a window draws other people's text as markup"),
+    ("NativeUI.cs", "multiSelect: false, searchText: BanPickerSearch);", "multiSelect: false);", "the picker does not search the details"),
     ("NativeUI.cs", "creditGO.SetActive(credit.Length > 0);", "creditGO.SetActive(false);", "X9: the Banned tab does not draw the region credit"),
 ])
 def test_control_the_windows(name, old, new, want):

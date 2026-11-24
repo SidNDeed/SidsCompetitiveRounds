@@ -1847,6 +1847,8 @@ BAN_SUITE_FLOOR = 299
     "links (ADD2): the window counts entries, the list counts accounts",
     "links (ADD2): a region drawn has its credit",
     "links (ADD2): no region drawn, no credit",
+    "picker: never a row that is an id alone",
+    "picker: the kept name and the details are searched",
     "credit (X9): the Banned tab shows the credit once a row draws a region",
     "credit (X9): no row draws a region, no credit",
     "contract: list keys",

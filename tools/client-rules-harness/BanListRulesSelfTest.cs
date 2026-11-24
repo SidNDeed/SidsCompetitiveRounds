@@ -22,6 +22,7 @@ namespace CompetitiveRounds
             BanNameField(r);
             BanLinksWindow(r);
             BanListCredit(r);
+            BanPicker(r);
             BanTimeLeft(r);
             BanContract(r);
             BanCatalogues(r);
@@ -186,6 +187,9 @@ namespace CompetitiveRounds
             Eq(r, "height: no text is no line", WrappedLines("", 13, 100.0) + "|" + TextHeight(null, 13, 100.0).ToString(System.Globalization.CultureInfo.InvariantCulture), "0|0");
             Eq(r, "height: the column is what the buttons leave", RowColumnWidth(new[] { 70, 100 }).ToString(System.Globalization.CultureInfo.InvariantCulture),
                (AdminMenuRules.ContentWidth - RowSide - 70 - 100 - 12).ToString());
+            Eq(r, "height: a short picker row keeps the fold's height", PickerRowHeight("Made Up").ToString(System.Globalization.CultureInfo.InvariantCulture), "26");
+            string words = string.Join(" ", Enumerable.Repeat("seventeen-letters", 30).ToArray()).Substring(0, 400);
+            Eq(r, "height: a long picker row grows", (PickerRowHeight(words) > 26 * 3).ToString(), "True");
         }
 
         // ── V3: the copy ────────────────────────────────────────────────────
@@ -465,6 +469,18 @@ namespace CompetitiveRounds
                ListCreditLine(new[] { One(Eight), One(Eight + ",\"region\":\"Made Up Land\"") }), "Region data: DB-IP.com (CC BY 4.0)");
             Eq(r, "credit (X9): no row draws a region, no credit",
                ListCreditLine(new[] { One(Eight), One(Eight + ",\"region\":\"\",\"regions\":0") }) + "|" + ListCreditLine(new BanEntry[0]) + "|" + ListCreditLine(null), "||");
+        }
+
+        private static void BanPicker(SelfTestResult r)
+        {
+            var e = One(Eight + ",\"account\":\"deleted\",\"name_kept\":true,\"details\":\"hidden words\"");
+            string label = PickerLabel(e, "1d left", BFlat, BDate);
+            Eq(r, "picker: name, date, time left, reason and id in one row", label, "Made Up   account deleted   2026-11-20   1d left   made-up reason   " + OtherId);
+            Eq(r, "picker: the kept name and the details are searched", PickerSearchText(e, label, BFlat), label + "   hidden words");
+            e = One(Eight.Replace("\"Made Up\"", "null").Replace("made-up reason", ""));
+            Eq(r, "picker: never a row that is an id alone", PickerLabel(e, "", BFlat, BDate), "name not known   2026-11-20   No reason was given.   " + OtherId);
+            string whole = new string('x', ReasonMax);
+            Eq(r, "picker: a reason of 256 is whole", PickerLabel(One(Eight.Replace("made-up reason", whole)), "", BFlat, BDate).Contains(whole).ToString(), "True");
         }
 
         private static void BanTimeLeft(SelfTestResult r)

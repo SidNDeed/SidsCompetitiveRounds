@@ -18038,6 +18038,9 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
          * RefreshCompare nudges it when the supplied count changes. */
         private static Func<List<string>> pickerItemsFn;
         private static Func<string, string> pickerLabelFn;
+        // What the filter reads instead of the label, when a caller has more to
+        // search than one row shows; such rows also wrap (RebuildPickerList).
+        private static Func<string, string> pickerSearchFn;
         private static Func<string, Color> pickerColorFn;
         private static Func<string, bool> pickerSelectedFn;
         private static Action<string> pickerPickFn;
@@ -18089,11 +18092,12 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static void ShowPicker(string title, Func<List<string>> items,
                                       Func<string, string> label, Func<string, Color> color,
                                       Func<string, bool> isSelected, Action<string> onPick,
-                                      bool multiSelect, string note = null)
+                                      bool multiSelect, string note = null, Func<string, string> searchText = null)
         {
             try
             {
                 HidePicker();
+                pickerSearchFn = searchText;
                 EnsureOverlayCanvas();
                 pickerTitle = title ?? "";
                 pickerItemsFn = items;
@@ -18227,7 +18231,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 pickerSearch = "";
                 pickerItems.Clear();
                 pickerItemsFn = null;
-                pickerLabelFn = null; pickerColorFn = null; pickerSelectedFn = null; pickerPickFn = null;
+                pickerLabelFn = null; pickerSearchFn = null; pickerColorFn = null; pickerSelectedFn = null; pickerPickFn = null;
                 dirty = true;
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] hide: {ex.Message}"); }
@@ -18260,7 +18264,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 {
                     // Filter on the TRANSLATED label — the user is reading and
                     // typing the displayed text, not the raw English switch key.
-                    string disp = pickerLabelFn != null ? pickerLabelFn(key) : key;
+                    string disp = pickerSearchFn != null ? pickerSearchFn(key) : pickerLabelFn != null ? pickerLabelFn(key) : key;
                     if (q.Length == 0 || (disp ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
                         || (key ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
                         shown.Add(key);
@@ -18311,6 +18315,15 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     // Explicit prefH: a scroll-view child with no preferred height
                     // sizes to zero inside the viewport (#63).
                     UIFactory.AddLE(b, prefW: 560, prefH: 26, flexW: 0, flexH: 0);
+                    if (pickerSearchFn != null)
+                    {
+                        // A row that holds a whole reason wraps, and is as high
+                        // as it needs (the list scrolls).
+                        float rowH = (float)BanRules.PickerRowHeight(disp);
+                        UIFactory.AddLE(b, prefW: 560, minH: rowH, prefH: rowH, flexW: 0, flexH: 0);
+                        UIFactory.SetWordWrap(UIFactory.GetButtonText(b), true);
+                        continue;
+                    }
                     // The row text is sized for the base font; a translated label
                     // in an OS-fallback script has taller metrics and the global
                     // Truncate default would drop the whole line (#292/#297).
@@ -24757,7 +24770,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 _ => new Color(1f, 0.62f, 0.62f),
                 _ => false,                       // no persistent selection in this list
                 sid => { var e = FindBannedUser(sid); ConfirmUnban(sid, e?.display_name); },
-                multiSelect: false);
+                multiSelect: false, searchText: BanPickerSearch);
         }
 
         private static ApiClient.BannedUserEntry FindBannedUser(string steamId)
@@ -24768,28 +24781,28 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             return null;
         }
 
-        /// <summary>One picker row: name, ban date, reason and the raw id, as
-        /// PLAIN text. No markup here on purpose — RebuildPickerList runs every
-        /// label through FfaSafeRich, which escapes '&lt;' and '&gt;', so a colour
-        /// tag would render as literal "&amp;lt;color=..." — and the same string is
-        /// what the search filter matches, so markup would also make tag text
-        /// searchable. Colour comes from the picker's colour callback instead.
-        /// Names and reasons are free text written by other people; AdminDisplay
-        /// flattens control characters and angle brackets (all four fields end up
-        /// searchable, so a name, a reason word, a date or a bare Steam64 all
-        /// find the row).</summary>
+        /// <summary>One picker row: the name (or the word that says why there
+        /// is none), ban date, time left, reason and the raw id, as PLAIN text
+        /// (BanRules.PickerLabel). No markup here on purpose — RebuildPickerList
+        /// runs every label through FfaSafeRich, which escapes '&lt;' and '&gt;',
+        /// so a colour tag would render as literal "&amp;lt;color=..." — and the
+        /// same string is what the search filter matches, so markup would also
+        /// make tag text searchable. Colour comes from the picker's colour
+        /// callback instead. Names and reasons are free text written by other
+        /// people; AdminDisplay flattens control characters and angle brackets.</summary>
         private static string BanPickerLabel(string steamId)
         {
             var e = FindBannedUser(steamId);
-            if (e == null) return steamId;
-            string name = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? steamId : e.display_name, 22);
-            string reason = AdminDisplay(e.reason, 120);
-            string when = "";
-            try { if (!string.IsNullOrEmpty(e.banned_at)) when = DateFmt.Short(DateTime.Parse(e.banned_at)) + "  "; } catch { }
-            // The ban lane (B7): the time left, plain like the rest of the row.
-            string left = BannedRowTimeLeft(e);
-            if (left.Length > 0) left += "   ";
-            return $"{name}   {when}{left}{reason}   {steamId}";
+            return e == null || e.rec == null ? I18n.Tr("name not known") + "   " + steamId
+                 : BanRules.PickerLabel(e.rec, BannedRowTimeLeft(e), AdminWhole, AdminDate);
+        }
+
+        /// <summary>What the search reads: the row as it stands and the
+        /// moderators' details, which the row does not show.</summary>
+        private static string BanPickerSearch(string steamId)
+        {
+            var e = FindBannedUser(steamId);
+            return BanRules.PickerSearchText(e == null ? null : e.rec, BanPickerLabel(steamId), AdminWhole);
         }
 
         // -- Moderation: admin roster, audit log, chat mutes, chat deletion -

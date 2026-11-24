@@ -236,6 +236,31 @@ namespace CompetitiveRounds
             return t;
         }
 
+        // ── the picker ──────────────────────────────────────────────────────
+
+        /// <summary>One picker row: name or word, date, time left, reason and
+        /// the id; never an id alone.</summary>
+        internal static string PickerLabel(BanEntry e, string left, Func<string, string> flat, Func<string, string> date)
+        {
+            if (e == null) return "";
+            var t = RowText(e, left, flat, date);
+            string at = Blank(e.BannedAt) ? "" : date(e.BannedAt);
+            var parts = new List<string>();
+            if (t.Name.Length > 0) parts.Add(t.Name);
+            if (t.Word.Length > 0) parts.Add(t.Word);
+            if (at.Length > 0) parts.Add(at);
+            if (t.Left.Length > 0) parts.Add(t.Left);
+            parts.Add(t.Reason);
+            parts.Add(e.SteamId);
+            return string.Join("   ", parts.ToArray());
+        }
+
+        /// <summary>What the picker's search reads: the row and the details.</summary>
+        internal static string PickerSearchText(BanEntry e, string label, Func<string, string> flat)
+        {
+            return (label ?? "") + (e == null || Blank(e.Details) ? "" : "   " + flat(e.Details));
+        }
+
         // ── the end after a change ──────────────────────────────────────────
 
         private static bool Utc(string iso, out DateTime utc)
@@ -297,6 +322,8 @@ namespace CompetitiveRounds
         /// <summary>The scroll bar and the paddings between the page's width
         /// and the row's inner width.</summary>
         internal const int RowSide = 60;
+        internal const int PickerRowWidth = 560;
+        internal const int PickerPt = 15;
 
         /// <summary>The overlay canvas scales by the screen's width to a
         /// reference of 1920: the units a screen of this size is high.</summary>
@@ -323,6 +350,13 @@ namespace CompetitiveRounds
         }
 
         internal static readonly string[] RowButtons = { "Details", "Time left", "Links", "Unban" };
+
+        /// <summary>The height of one wrapped picker row.</summary>
+        internal static double PickerRowHeight(string label)
+        {
+            double h = TextHeight(label, PickerPt, PickerRowWidth - 20) + 5;
+            return h < 26 ? 26 : h;
+        }
 
         /// <summary>A glyph's advance in the bold face the mod draws
         /// (AdminMenuRules.Advance), the full em for the scripts wider than
