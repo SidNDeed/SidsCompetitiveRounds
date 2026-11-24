@@ -6524,7 +6524,9 @@ def test_r5_the_status_channel_reports_before_every_callback():
     # and the callers that pass it are named, in file order: the team series
     # poll, and since ask 14 the player report form's three reads (the games
     # list, the admin list and the log view), whose answer row depends on the
-    # code (PlayerReportRules.FindAnswer).
+    # code (PlayerReportRules.FindAnswer); since ADMIN-UI-1 the admin pages'
+    # one read (FetchAdminRead: the Overview and the Log), whose words depend
+    # on the code (AdminPageRules.NoneWord: after a 404, "not recorded yet").
     owners, member = [], "<file scope>"
     for line in api.split("\n"):
         m = _CS_MEMBER.match(line)
@@ -6533,7 +6535,7 @@ def test_r5_the_status_channel_reports_before_every_callback():
         if "onResponseCode: " in line:
             owners.append(member)
     assert owners == ["FetchReportableGames", "FetchPlayerReports", "FetchPlayerReportLog",
-                      "PollTeamSeriesStatusReadOnly"], owners
+                      "FetchAdminRead", "PollTeamSeriesStatusReadOnly"], owners
     assert _member_owning(api, "onResponseCode: code =>") == "PollTeamSeriesStatusReadOnly"
 
     # MUTATION: the report on the answered exit goes, so the status the banner

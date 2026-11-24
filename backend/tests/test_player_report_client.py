@@ -32,6 +32,7 @@ PLUGIN = Path(REPO) / "plugin"
 BS = chr(92)
 
 NU = "NativeUI.cs"
+ADM = "NativeUI.Admin.cs"
 CU = "CompetitiveUI.cs"
 PL = "Plugin.cs"
 AC = "ApiClient.cs"
@@ -334,15 +335,17 @@ def _control_comment(fname, sig, within=None, indent="            "):
 
 # -- the spans the claims scope on -----------------------------------------
 
-# NativeUI.cs
+# NativeUI.cs, NativeUI.Admin.cs
 STRIP = "private static void BuildUtilityStrip(Transform titleRow)"
 PLACE = "private static void PlaceUtilIcon(GameObject go, float right)"
 ON_BUG = "private static void OnBugIcon()"
 ON_REPORT = "private static void OnReportIcon()"
-BUILD = "private static GameObject BuildAdminTab(Transform parent)"
+BUILD = "private static void BuildAdminReviews(Transform body)"
 BADGE = "private static void BuildPlayerReportBadge(GameObject launcher)"
 SET_BADGE = "internal static void SetPlayerReportBadge(int open)"
 REFRESH_ADMIN = "private static void RefreshAdmin()"
+FILL_REVIEWS = "private static void FillAdminReviews()"
+WAIT_OPENS = "private static void OpenAdminWait(int i)"
 # PlayerReportUI.cs
 OPEN = "internal static void Open()"
 STYLES = "private static void EnsureStyles()"
@@ -379,7 +382,7 @@ LOCALES = ("ES", "RU", "UK", "SV")
 NEW_KEYS_DECL = "internal static readonly string[] NewKeys ="
 SHARED_KEYS_DECL = "internal static readonly string[] SharedKeys ="
 _STR = re.compile('"((?:[^"' + BS + BS + ']|' + BS + BS + '.)*)"')
-_LAUNCHER = re.compile(r'new Launcher\(\s*"([^"]+)",\s*"([^"]+)",\s*Group\.(\w+),\s*(true|false)\s*\)')
+_LAUNCHER = re.compile(r'new Launcher\(\s*"([^"]+)",\s*"([^"]+)",\s*Group\.(\w+),\s*(true|false),\s*Page\.(\w+)')
 
 
 # -- R1 four icons stand inside the strip's slot --------------------------------
@@ -847,20 +850,25 @@ def test_r11_a_verdict_is_never_one_press():
 # -- R12 the launcher, its badge and the one count read -----------------------------------
 
 def _r12(src):
-    nu = src[NU]
+    nu = src[ADM]
     rows = _LAUNCHER.findall(_body(src[AR], LAUNCHERS_TABLE))
     ids = [r[0] for r in rows]
-    assert ("APlrRpt", "Player Reports...", "Queues", "false") in rows, rows
+    assert ("APlrRpt", "Player Reports...", "Queues", "false", "Reviews") in rows, rows
     assert "ABugRpt" in ids and ids.index("APlrRpt") == ids.index("ABugRpt") + 1, ids
     build = _fold(_body(nu, BUILD))
     assert 'BuildPlayerReportBadge(AdminLauncher(slots, "APlrRpt", () => PlayerReportUI.OpenAdmin()));' in build
-    assert _sites(src, "PlayerReportUI.OpenAdmin()") == {NU: 1}, _sites(src, "PlayerReportUI.OpenAdmin()")
-    # The count is an admin's read: asked after the tab's own admin gate,
-    # from one place, and the rule decides whether it goes out (R10).
+    # The launcher, and the Overview's waiting bar of the player reports.
+    assert _sites(src, "PlayerReportUI.OpenAdmin()") == {ADM: 2}, _sites(src, "PlayerReportUI.OpenAdmin()")
+    assert "case 0: PlayerReportUI.OpenAdmin(); break;" in _body(nu, WAIT_OPENS)
+    # The count is an admin's read: its one site is FillAdminReviews, run after
+    # RefreshAdmin's admin gate and at the end of BuildAdminReviews (a page built
+    # for an admin alone, ClampPage); the rule decides whether it goes out (R10).
     refresh = _fold(_body(nu, REFRESH_ADMIN))
-    gate, ask = refresh.find("if (!ApiClient.IsAdmin) return;"), refresh.find("PlayerReportUI.RefreshOpenCount();")
+    gate, ask = refresh.find("if (!ApiClient.IsAdmin || adminShown < 0) return;"), refresh.find("FillAdminReviews();")
     assert 0 <= gate < ask, (gate, ask)
-    assert _sites(src, "PlayerReportUI.RefreshOpenCount()") == {NU: 1}, _sites(src, "PlayerReportUI.RefreshOpenCount()")
+    assert _fold(_body(nu, FILL_REVIEWS)).startswith("{ if (adminSeriesContainer == null) return;")
+    assert "PlayerReportUI.RefreshOpenCount();" in _body(nu, FILL_REVIEWS)
+    assert _sites(src, "PlayerReportUI.RefreshOpenCount()") == {ADM: 1}, _sites(src, "PlayerReportUI.RefreshOpenCount()")
     # The badge shows what the rule gives (digits, so no catalogue row), is
     # hidden when that is empty, belongs to the button and takes no click.
     shown = _fold(_body(nu, SET_BADGE))
@@ -873,14 +881,14 @@ def _r12(src):
                    'UIFactory.tImage.GetProperty("raycastTarget", bf)?.SetValue(bimg, false);',
                    "SetPlayerReportBadge(playerReportOpen);"):
         assert needle in badge, needle
-    assert _sites(src, "SetPlayerReportBadge(") == {NU: 2, UI: 2}, _sites(src, "SetPlayerReportBadge(")
+    assert _sites(src, "SetPlayerReportBadge(") == {ADM: 2, UI: 2}, _sites(src, "SetPlayerReportBadge(")
 
 
 def test_r12_the_launcher_its_badge_and_the_one_count_read():
-    gate = "            if (!ApiClient.IsAdmin) return;\n"
+    gate = "            if (!ApiClient.IsAdmin || adminShown < 0) return;\n"
     _check(_r12,
-           lambda s: _replace_within(s, NU, REFRESH_ADMIN, gate, "            PlayerReportUI.RefreshOpenCount();\n" + gate),
-           _control_comment(NU, REFRESH_ADMIN))
+           lambda s: _replace_within(s, ADM, REFRESH_ADMIN, gate, "            FillAdminReviews();\n" + gate),
+           _control_comment(ADM, REFRESH_ADMIN))
 
 
 # -- R13 the four catalogues carry every key the lane draws --------------------------------
