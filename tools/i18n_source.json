@@ -64,6 +64,10 @@
   "- Ranked wins: winning a ranked series - or a ranked FFA match - rolls a 20% chance of a pack. The same chance in every mode, whatever the score line. Earned packs wait here until you open them.",
   "- in play, score {0}",
   "0 in queue",
+  "1 day",
+  "1 month (30 days)",
+  "1 week",
+  "1 year (365 days)",
   "100g each - the hardest pay 300g, 500g or 1000g",
   "1V1 BETTING WINDOW",
   "1V2: ONE AGAINST TWO",
@@ -82,6 +86,7 @@
   "1v2 series: {0}",
   "1v2 — Solo vs Duo",
   "1v2: leaving ends your sitting; there is no automatic forfeit.",
+  "2 weeks",
   "2V2: ONE SERIES, TWO TEAMS",
   "2v2 (opposite teams)",
   "2v2 - How It Works",
@@ -90,6 +95,7 @@
   "2v2 Rating",
   "2v2 lobby never filled — returning to menu. Requeue when ready.",
   "2v2: the series settles for the other team only if they have already won a game and this game has at least 2 total points; otherwise it pauses as incomplete.",
+  "3 days",
   "3/3 ready! Joining 1v2 — you are on the DUO...",
   "3/3 ready! Joining 1v2 — you are the SOLO...",
   "30 FPS",
@@ -472,6 +478,7 @@
   "A hard helmet for those who are going to war and need to cover their heads",
   "A hot pink mouse cursor.",
   "A light, warm skin tone.",
+  "A link is a hint, not proof: people in one house, school or VPN share an address.",
   "A muted, earthy olive green.",
   "A pack is still being resolved - hold on",
   "A pack is still being resolved - it will be checked again shortly",
@@ -666,9 +673,12 @@
   "Banned",
   "Banned Players",
   "Banned Players ({0})",
+  "Banned by {0}",
   "Banned from the mod's online features",
   "Banned from the mod's online features - {0} left",
   "Banned players - type to search",
+  "Banned {0}",
+  "Banned {0} by {1}",
   "Be right back",
   "Bear",
   "Bear Boss",
@@ -849,6 +859,7 @@
   "Century Club",
   "Cerberus",
   "Change",
+  "Change the length of this ban?",
   "Change view",
   "Changes the menu cursor's shape. Works alongside an equipped cursor color.",
   "Character cosmetics - faces, eyes, and accessories, many made by community artists. Buy here, then equip them in ROUNDS' own character editor (F8 or main menu). Visible to all modded players.",
@@ -966,6 +977,7 @@
   "Cool teal body color.",
   "Cool teal wake, fresh from the shallows.",
   "Cooled lava — volcanic oxblood at the edge of black.",
+  "Copied",
   "Copied to clipboard.",
   "Copy",
   "Coral",
@@ -1115,7 +1127,7 @@
   "Delete a chat message - type to search",
   "Delete chat message",
   "Delete this message?",
-  "Deleting...",
+  "Deleting your data opens again when the ban has ended.",
   "Demolitionist",
   "Demon Wings",
   "Demonic",
@@ -1143,13 +1155,17 @@
   "Detail: heavy is the head. Equip in the Character editor.",
   "Details",
   "Details (optional)",
+  "Details ({0}): {1}",
+  "Details of the ban: {0}",
   "Details:",
+  "Details: {0}",
   "Detected: {0}",
   "Devil Horns",
   "Diagram of Spirit's research, 'On Damage Types and Buff Activation'.",
   "Different players who have picked this card",
   "Disable",
   "Discard",
+  "Discard changes",
   "Discard this draft?",
   "Discarded {0} card(s) for {1} shards",
   "Discarded {0} card(s) for {1} shards; then: {2}",
@@ -1244,6 +1260,7 @@
   "English",
   "Enter a denial reason first.",
   "Enter a whole number from 1 to 2000 gold for this bet.",
+  "Entries: {0}",
   "Epic",
   "Equip",
   "Esc cancels",
@@ -1702,7 +1719,6 @@
   "Left your game to join the queued match - no leave will be recorded.",
   "Legendary",
   "Lemon",
-  "Length",
   "Less than 5",
   "Lets others see which cards you hold, in the mod and in Discord.",
   "Level 1",
@@ -1723,6 +1739,10 @@
   "Link your Discord account first (Home tab) to use RLFP pings.",
   "Link your Discord first (Home tab)",
   "Link your Discord first: Home tab -> Get Link Code, then !link YOUR_CODE in Discord.",
+  "Linked accounts",
+  "Linked accounts: {0}",
+  "Links",
+  "Links of the banned account: {0}",
   "Lists players who have not run the mod recently on every leaderboard, greyed and tagged (inactive).",
   "Little Pink Buddy",
   "Live competitive games in every mode can be watched from inside the mod - ranked 1v1, 2v2, 1v2 and FFA (ordinary casual 1v1 rooms aren't listed). You see the real game, live, from a seat that is built so it cannot touch the match.\n\n<color=#FFD94D><b>HOW TO WATCH</b></color>\n\n- <color=#7FD4FF>WATCH</color> buttons appear on live-game rows across the F5 menu: the Leaderboard's live series strip, the FFA tab's live lobbies, the 1v2 tab's live panel and the Home tab's live rows. You never see WATCH on your own game.\n- Clicking one puts you into the real Photon room as a non-playing seat. You can't start spectating while you're in an online room or mid-queue.\n- A game is joinable while its fighters are in live combat, a spectator seat is free, and every fighter allows spectators.\n\n<color=#FFD94D><b>WHAT YOU SEE</b></color>\n\n- The true live game - real movement and real projectiles, not a replay or a delayed feed.\n- The screen stays black until the first clean round boundary, then the game appears in sync. If your client ever has to catch up mid-round, you see the live scene with a Syncing note instead of black.\n- Card picks are visible, and every round boundary carries everyone's full decks. In FFA you see pick results and decks, not each picker's private hand of candidates.\n- A minimal top bar shows the score and the fighters' names, titles and ratings. Hold {0} for the stats board. Chat works (and can be muted). Esc opens the leave menu.\n\n<color=#FFD94D><b>WHY A SPECTATOR CAN'T TOUCH THE GAME</b></color>\n\nThe spectator seat is an observer by construction, not by politeness:\n\n- <color=#7FE87F>It cannot deal damage or cause a death.</color> A seat-wide clamp makes the death branch unreachable from every damage path on that seat - the deaths you see happen on the fighters' clients and only render on yours.\n- It cannot spawn a player, ready up, or take a slot - even the press-jump-to-join prompt is suppressed.\n- It never answers or sends the sync-up requests fighters use to stay in lockstep, and never reports map loads, so it can't slow or desync the match.\n- It cannot pick cards and runs none of the game lifecycle - it only applies the scores the master broadcasts.\n- It is invisible to every fighter count: quorum checks, reporter election and match-start counts all exclude spectators.\n- <color=#7FE87F>A spectator leaving never ends the fighters' match.</color>\n\n<color=#FFD94D><b>PRIVACY, COUNTS AND LIMITS</b></color>\n\n- Fighters always know: every seat in the room - fighters and spectators alike - sees a bottom-right Spectators line with names while anyone is watching, and the games list shows spectator counts publicly.\n- <color=#7FD4FF>Allow Spectators</color> is a per-player toggle in F5 Settings, on by default. If any one fighter in a game has it off, that game can't be watched - and the reason shown is generic, never who opted out. Flipping it off mid-match removes seated spectators within moments.\n- The one exception: sync tournament matches are always spectatable.\n- Public spectator seats cap at 4 per game, and one extra seat is reserved for the official broadcast account that runs the community stream, so public spectators can never crowd it out. A full game answers 'spectator full'.\n\n<color=#FFD94D><b>LEAVING, AND BEING RETURNED</b></color>\n\n- Esc, then leave. Leaving never disturbs the match - your name just drops off the Spectators line.\n- Your seat is a lease your client refreshes every few seconds. When the game ends or a fighter opts out, the lease ends and you're returned to the menu automatically. <color=#7FE87F>A network hiccup never kicks you</color> - only a definitive answer from the server does.\n\n<color=#FFD94D><b>SPECTATING AND BETTING</b></color>\n\n- Spectators can bet. The early bet-close windows are the information gate: 1v1 and 2v2 bets lock once 2 points are scored in game 1, and FFA bets lock once 2 half points are scored in the game being bet on (earlier in short lobbies) - so a lingering seat learns nothing useful before the window shuts.\n- The only barred group is a lobby's own members: you can never bet on your own lobby.",
@@ -1916,7 +1936,9 @@
   "Net rating vs them: {0}",
   "Netcode & Photon",
   "New",
+  "New end: {0} days after the ban's start (the longest a ban lasts).",
   "New here? The glowing Search Ranked button up top queues you for your first match.",
+  "New length: {0}, counted from now.",
   "New mail from {0}: {1}",
   "New message",
   "New trade",
@@ -1939,6 +1961,7 @@
   "No Steam account resolved yet.",
   "No achievement data.",
   "No active tournament",
+  "No answer came. Your text is still here.",
   "No answer from the server - try again in a moment",
   "No answer from the server - your pack will be checked again shortly",
   "No articles match your search.",
@@ -2345,7 +2368,7 @@
   "Ranked Uniqueness %",
   "Ranked Win Rate",
   "Ranked build types",
-  "Ranked only works if results can be trusted. The short version: every report is signed and identity-checked, both players' clients gather evidence about each other, detectors flag for human review rather than auto-punishing (one narrow farming pattern is the only exception), and a person makes the final call.\n\n<color=#FFD94D><b>MACRO DETECTION</b></color>\n\n- Your client samples gameplay input every frame - movement, fire, block - only while you're alive in active combat, never while typing or in menus.\n- Sustained input far beyond any human's pace is recorded as suspect windows with exact per-second rates and per-match peaks.\n- BOTH players hold the evidence. Each client publishes its counters to the other during the match, so the report carries the opponent's windows too - and in 1v1 a client with serious evidence also files it directly with the server, signed, so it survives even when the reporter's copy is stale or lost.\n- Evidence merges can only strengthen: a later submission can never weaken peaks or windows already captured. If a flag has already been reviewed, new evidence opens a fresh review instead of editing the decided one.\n- Flagged macro suspects are quietly excluded from the Compare tab's similar-players pool until cleared - a macro'd input profile would poison the matches for everyone.\n\n<color=#FFD94D><b>AFK DETECTION</b></color>\n\n- A 1v1 reporter with zero shots, zero blocks and zero card picks across a match longer than two minutes gets flagged. The card check is the load-bearing one: pacifist and melee builds legitimately finish games without firing a bullet, but nobody picks zero cards while at the keyboard.\n\n<color=#FFD94D><b>IMPOSSIBLE PACING</b></color>\n\n- Speedhacks speed up the client's own clock, so the server never trusts client-reported durations. It measures the wall time between report arrivals on its own clock; a series arriving faster than games can physically be played is flagged, with the exact intervals stored for review.\n- The one automatic penalty in the whole system: a repeated pattern of implausibly short matches between the same two players is invalidated outright, earlier games in the pattern included - gold and XP reversed, series voided. Everything else on this page flags for human review.\n- Chronic low FPS and rough connections are judged against YOUR OWN recent history, so a machine that always runs that way never flags; sudden convenient dips are judged against the same match's normal.\n\n<color=#FFD94D><b>SIGNED, DEDUPED, QUARANTINED</b></color>\n\n- Every match report is signed and identity-checked: the reporter must be a participant in the match and must hold that account's live Steam session. <color=#7FE87F>Nobody can report AS you</color> - and nothing anyone else reports can put a number on the records boards under your name.\n- Each game can be recorded exactly once. Duplicates and replays are absorbed - the server hands back the already-recorded result and nothing pays twice.\n- A team or FFA report that arrives for a closed lobby is quarantined for admin review, not trusted and not silently dropped.\n\n<color=#FFD94D><b>NOBODY CAN PLANT DATA UNDER YOUR NAME</b></color>\n\n- The records boards only ever show rows from a player's OWN reports, so an opponent's client can't put a number under your name no matter what it sends.\n- Card-draw records work the same way: a report counts only for the reporter's own seat on the Luckiest board.\n- The worst a modified client can do is lie about ITSELF - and self-reported numbers are exactly what the pattern detectors watch, stay advisory until a human reviews them, and are reversible afterward.\n\n<color=#FFD94D><b>BETTING LOCKS</b></color>\n\n- Betting closes the moment real information exists. In 1v1 and 2v2 that's 2 points scored in game 1, or any game of the series decided; in FFA it's 2 points across the field in the current game (1 in a first-to-3 lobby).\n- The lock is enforced by the server when the bet is placed, not just hidden in the menu. You can't bet on your own match, and it's one bet per series (per game in FFA) per player.\n\n<color=#FFD94D><b>HUMAN REVIEW</b></color>\n\n- Every flag lands in front of an admin with its exact evidence - for a macro flag, the windows, the peaks and both sources.\n- A verdict binds to the exact evidence the admin reviewed. If stronger evidence arrives mid-review, the review is redone against it - a stale read can't decide a flag.\n- A false-positive verdict on anything auto-invalidated triggers a tracked repair of the affected gold and rating.\n- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately - sessions revoked, queues blocked, ranked refused - and if you ever match a banned player, your client leaves automatically with a notice.",
+  "Ranked only works if results can be trusted. The short version: every report is signed and identity-checked, both players' clients gather evidence about each other, detectors flag for human review rather than auto-punishing (one narrow farming pattern is the only exception), and a person makes the final call.\n\n<color=#FFD94D><b>MACRO DETECTION</b></color>\n\n- Your client samples gameplay input every frame - movement, fire, block - only while you're alive in active combat, never while typing or in menus.\n- Sustained input far beyond any human's pace is recorded as suspect windows with exact per-second rates and per-match peaks.\n- BOTH players hold the evidence. Each client publishes its counters to the other during the match, so the report carries the opponent's windows too - and in 1v1 a client with serious evidence also files it directly with the server, signed, so it survives even when the reporter's copy is stale or lost.\n- Evidence merges can only strengthen: a later submission can never weaken peaks or windows already captured. If a flag has already been reviewed, new evidence opens a fresh review instead of editing the decided one.\n- Flagged macro suspects are quietly excluded from the Compare tab's similar-players pool until cleared - a macro'd input profile would poison the matches for everyone.\n\n<color=#FFD94D><b>AFK DETECTION</b></color>\n\n- A 1v1 reporter with zero shots, zero blocks and zero card picks across a match longer than two minutes gets flagged. The card check is the load-bearing one: pacifist and melee builds legitimately finish games without firing a bullet, but nobody picks zero cards while at the keyboard.\n\n<color=#FFD94D><b>IMPOSSIBLE PACING</b></color>\n\n- Speedhacks speed up the client's own clock, so the server never trusts client-reported durations. It measures the wall time between report arrivals on its own clock; a series arriving faster than games can physically be played is flagged, with the exact intervals stored for review.\n- The one automatic penalty in the whole system: a repeated pattern of implausibly short matches between the same two players is invalidated outright, earlier games in the pattern included - gold and XP reversed, series voided. Everything else on this page flags for human review.\n- Chronic low FPS and rough connections are judged against YOUR OWN recent history, so a machine that always runs that way never flags; sudden convenient dips are judged against the same match's normal.\n\n<color=#FFD94D><b>SIGNED, DEDUPED, QUARANTINED</b></color>\n\n- Every match report is signed and identity-checked: the reporter must be a participant in the match and must hold that account's live Steam session. <color=#7FE87F>Nobody can report AS you</color> - and nothing anyone else reports can put a number on the records boards under your name.\n- Each game can be recorded exactly once. Duplicates and replays are absorbed - the server hands back the already-recorded result and nothing pays twice.\n- A team or FFA report that arrives for a closed lobby is quarantined for admin review, not trusted and not silently dropped.\n\n<color=#FFD94D><b>NOBODY CAN PLANT DATA UNDER YOUR NAME</b></color>\n\n- The records boards only ever show rows from a player's OWN reports, so an opponent's client can't put a number under your name no matter what it sends.\n- Card-draw records work the same way: a report counts only for the reporter's own seat on the Luckiest board.\n- The worst a modified client can do is lie about ITSELF - and self-reported numbers are exactly what the pattern detectors watch, stay advisory until a human reviews them, and are reversible afterward.\n\n<color=#FFD94D><b>BETTING LOCKS</b></color>\n\n- Betting closes the moment real information exists. In 1v1 and 2v2 that's 2 points scored in game 1, or any game of the series decided; in FFA it's 2 points across the field in the current game (1 in a first-to-3 lobby).\n- The lock is enforced by the server when the bet is placed, not just hidden in the menu. You can't bet on your own match, and it's one bet per series (per game in FFA) per player.\n\n<color=#FFD94D><b>HUMAN REVIEW</b></color>\n\n- Every flag lands in front of an admin with its exact evidence - for a macro flag, the windows, the peaks and both sources.\n- A verdict binds to the exact evidence the admin reviewed. If stronger evidence arrives mid-review, the review is redone against it - a stale read can't decide a flag.\n- A false-positive verdict on anything auto-invalidated triggers a tracked repair of the affected gold and rating.\n- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately: a banned player sees the ban message, may write to the admins and still gets the mod's own updates, and nothing else of the mod's online features works for them. Other players' clients leave a room with a banned player, with a notice. A banned player's data can be deleted only when the ban has ended.",
   "Ranked series",
   "Ranked turned ON so your tournament results record - and it stays ON after the match. Turn it off in Settings if you don't want later games rated.",
   "Ranked: OFF",
@@ -2401,6 +2424,7 @@
   "Reconnecting to {0} (region {1})",
   "Record removal failed: {0}",
   "Record removed.",
+  "Recording is off on this server now; what is listed was recorded before.",
   "Records",
   "Red Cursor",
   "Red Name",
@@ -2415,6 +2439,8 @@
   "Regen",
   "Region Time",
   "Region distribution",
+  "Region: {0}",
+  "Regions",
   "Regular",
   "Rejected Reports",
   "Rejoin",
@@ -2537,8 +2563,11 @@
   "Sand",
   "Sapphire",
   "Sapphire Gradient",
+  "Save",
   "Save Votes",
+  "Saved.",
   "Saving your new picture - your card updates here once it has been sent.",
+  "Saving...",
   "Scale",
   "Scarlet",
   "Scavenger",
@@ -2766,6 +2795,7 @@
   "Steady Shot",
   "Steam ID copied to clipboard",
   "Steam ID not ready yet — try again in a few seconds",
+  "Steam ID: {0}",
   "Steam identity is not available yet",
   "Steam identity not ready yet",
   "Steam session expired — try again in a moment.",
@@ -2881,6 +2911,7 @@
   "That game can no longer be reported.",
   "That game is no longer live.",
   "That game is not ready to watch yet.",
+  "That is later than the latest end this ban can have ({0}). The server will not take it.",
   "That key is already used by another control.",
   "That key types into the chat box it would switch.",
   "That match has ended",
@@ -2924,11 +2955,13 @@
   "The Robot",
   "The Shimmy",
   "The Wave",
+  "The ban ends after the change: {0}",
   "The board below shows every key that does something during competitive play, as you have them bound now: gold keys belong to the mod, blue keys to the base game, purple to both. Every control on it except Escape, Enter and B can be moved on the Settings tab's Controls page, and F5 always opens this menu whatever you set.",
   "The bot & check-ins",
   "The cards changed while the trade ran - nothing moved, check your binder",
   "The cutoff is scored points, never a clock. Either lock condition closes the window.",
   "The dance your card performs: it plays once each time your card is shown in a binder or a pack, drawn from your own character on this PC. Pick one you own; None keeps your card still.",
+  "The details are saved. This server does not record a name yet.",
   "The exact green a poison tick flashes on its victim.",
   "The expression of a true warrior going into battle. Takes up the mouth slot",
   "The game reserves that key.",
@@ -2949,6 +2982,7 @@
   "The mod changes vanilla gameplay only where every player agreed to it. This page explains exactly how it decides, and what is guaranteed when you play with non-modded people.\n\n<color=#FFD94D><b>THE GUARANTEE</b></color>\n\n<color=#7FE87F>A non-modded player always gets pure vanilla gameplay, and any gate that can't prove a change is safe leaves it off.</color> Whole-room changes fail closed for everyone identically. The one per-player feature is poison sync, which follows the poisoned player - an unmodded victim's poison stays vanilla.\n\nIf the mod can't prove a feature is safe to run, it runs vanilla.\n\n<color=#FFD94D><b>HOW ROOMS ARE CLASSIFIED</b></color>\n\nMode-tied gameplay runs only in rooms the mod itself created, and the room's name says which mode issued it:\n\n- <color=#7FD4FF>ranked_</color> - 1v1 ranked queue rooms\n- <color=#7FD4FF>team_</color> (or the 2v2 room marker) - 2v2 rooms\n- <color=#7FD4FF>sct-</color> - sync tournament rooms\n- <color=#7FD4FF>ovt_</color> - 1v2 rooms\n- <color=#7FD4FF>ffa_</color> - FFA rooms, and only while the FFA lobby engine is actually active\n\nA public quickplay room or a normal 6-character room code matches none of these, so every mode-tied gameplay change stays off there.\n\n<color=#FFD94D><b>CAPABILITY GATES</b></color>\n\nChanges to the shared simulation go a step further: each player's mod advertises a capability tag BEFORE joining the room, so any client that can even see you has already received your tag. Then:\n\n- <color=#7FD4FF>Grow normalization</color>, <color=#7FD4FF>FFA map-object scaling</color> and the <color=#7FD4FF>FFA same-card dealer</color> require EVERY fighter's tag. <color=#7FE87F>One vanilla player, one outdated mod, or one player whose mod disabled itself switches the feature off for the whole room - symmetrically, on every screen at once.</color> Nobody plays by a different rule than their opponent.\n- <color=#7FD4FF>Poison sync</color> activates per victim, in any online room: a current victim's own client judges their poison; an unmodded victim's poison stays vanilla. The mixed-room details live in <color=#7FD4FF>Poison & damage over time</color>.\n- Spectators never count toward or against these checks.\n- If a feature's patch fails to install, that client never advertises the tag. If any other BepInEx mod is detected at startup, the whole mod disables itself and revokes its tags - full vanilla behavior.\n\n<color=#FFD94D><b>TWO KINDS OF FIXES</b></color>\n\nNot everything is gated, and the distinction matters:\n\n<color=#7FD4FF>Crash prevention</color> - always on, everywhere, quickplay included. These guards stop vanilla bugs like the frozen-inputs-at-match-found crash, the permanently dead Escape key, and the Phoenix revive crash. They change no rule: each one replaces a crash or a broken state with what the game intended.\n\n<color=#7FD4FF>Gameplay changes</color> - gated as above. Mode logic needs its mod-issued room; Grow and the FFA features need the full-room capability check; poison authority is per-victim as described.\n\nBetween the two sits a band of local repairs (re-registering vanilla's own broken bullet effects, clearing a stuck auto-fire flag between games) that run in any game - but these only repair your own screen's bookkeeping toward what the bullet's owner already decided. They never change a rule, and can't create a disagreement vanilla didn't already have. The full inventory is in <color=#7FD4FF>Bug fixes the mod ships</color>.\n\n<color=#FFD94D><b>QUICKPLAY WITH THE MOD</b></color>\n\nPlaying quickplay or a room code with the mod installed, you get vanilla rules plus tracking: your casual results and stats still record, and achievements can still unlock. <color=#8A8A93>A recovery guard can also restart a dead quickplay search for you - that is connection plumbing, not gameplay.</color>\n\nTwo fairness fixes can reach quickplay and room-code games: <color=#7FD4FF>Grow normalization</color> (every fighter current, everyone's Ranked on at connect - both sides always agree on it) and the per-victim poison sync, which follows the poisoned player wherever they play (see <color=#7FD4FF>Poison & damage over time</color> for the mixed-room details).\n\n<color=#7FE87F>And your opponent never has to know the mod is there unless you talk to them: the only things a non-modded player can ever see of it are nametag styling and quick-chat messages you send</color> (see <color=#7FD4FF>What unmodded players see</color>).",
   "The mod ships 50 achievements. Each unlocks exactly once per account and pays gold on the spot - <color=#7FE87F>100 gold</color> by default, up to <color=#7FE87F>1000</color> for the hardest; every line below shows its payout. Browse them under <color=#7FD4FF>My Stats - Achievements</color> in the F5 menu: each row shows the condition, your unlock date, the percentage of known mod players who have it, and its gold. Click a row to see who has earned it (the first 500, in unlock order).\n\n<color=#FFD94D><b>HOW THEY ARE CHECKED</b></color>\n\n- Two checkers exist. 14 achievements are judged by your own game the moment a game ends; the other 36 are judged by the server - most when a match, series or rating update lands, the three translator tiers when translation work is approved. <color=#8A8A93>Server-side unlocks can pop a moment after the game - that's normal.</color>\n- Client-checked achievements need a real online game. Sandbox, offline play and spectating never award anything.\n- Every condition tracker is per-game and resets when a new game starts - a rematch is a clean slate, so damage taken in game 1 can't spoil Untouchable in game 2. (Streak counters, by design, are the exception: they span games.)\n- The input trackers (Pacifist, Immovable Object, Grounded) only sample your keys while you are alive and fighting. Card picks, the pick phase and time spent dead never count against you, and neither does typing in the mod's chat or the F5 menu.\n- Client-checked achievements run in 1v1, 2v2 and 1v2 games. They never fire from FFA games - FFA has its own six, checked by the server.\n- A client-checked <color=#7FD4FF>sweep</color> means you win with the opponent on 0 rounds. In a room set to a shorter round target, a 3-0 still counts. <color=#FF6666>The server-checked 5-0 achievements demand the opponent on 0 with at least 5 rounds won.</color>\n\n<color=#FFD94D><b>CLIENT-CHECKED: PRECISION RUNS</b></color>\n\n- <color=#7FD4FF>Untouchable</color> - win a game in which your health never dropped, even once. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Pacifist</color> - win without ever holding the fire button during live combat. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Immovable Object</color> - win without ever holding a movement or jump key during live combat. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Grounded</color> - win without ever holding a jump control. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Instinct</color> - win with 3 or more card picks, taking the pre-highlighted left-most card on every pick without ever moving the selection. <color=#8A8A93>Only checked in queue and sync-tournament rooms - room-code games, async tournament matches included, skip it.</color> <color=#7FE87F>100g</color>\n\n<color=#FFD94D><b>CLIENT-CHECKED: SWEEPS AND STUNTS</b></color>\n\n- <color=#7FD4FF>Silent Assassin</color> - sweep with Sneaky (or Sneaky Bullets) in your build. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Total Mayhem</color> - sweep with Mayhem in your build. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Fragile Perfection</color> - sweep with Glass Cannon in your build. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>No Escape</color> - sweep with Chase in your build. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Rise from the Ashes</color> - sweep with Phoenix in your build, without dying and without a Phoenix revive ever firing. <color=#7FE87F>500g</color>\n- <color=#7FD4FF>The Comeback Kid</color> - win after the rounds ever stood at you 0, opponent 4 or more. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Stacked Deck</color> - finish a game holding 5 or more copies of one card. No win required. <color=#7FE87F>300g</color>\n- <color=#7FD4FF>God Build</color> - win with Shields Up in your build, ending the game on a gun with 1 ammo or less that reloads in 1 second or less. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Into the Deep End</color> - take Abyssal Countdown as your FIRST pick of the game, trigger it in every round, and win. <color=#7FE87F>300g</color>\n\n<color=#FFD94D><b>SERVER-CHECKED 1v1 BUILDS</b></color>\n\nJudged from the reported match. You must be the game's winner unless a line says otherwise.\n\n- <color=#7FD4FF>Bullet Hell</color> - win 5-0 with Barrage in your build. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Spray and Pray</color> - win 5-0 with Spray. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Demolitionist</color> - win 5-0 with Explosive Bullet. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Controlled Burst</color> - win 5-0 with Burst. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Field Medic</color> - win 5-0 with Healing Field. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Double Nova</color> - win with 2 or more Supernovas. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Lumberjack</color> - win with 2 or more Saws. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Pristine Perfection</color> - win with 2 or more copies of Pristine Perseverance. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Living on the Edge</color> - win with 2 or more Glass Cannons. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Silly Drill</color> - win with Sneaky and Drill together. <color=#7FE87F>300g</color>\n- <color=#7FD4FF>Sustained Power</color> - win with Empower and Healing Field together. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Collector</color> - win with 4 or more copies of any one card. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Clutch</color> - win after the score ever stood at 0 points for you against 6 or more for the opponent - that is, down 0-3 in rounds. <color=#7FE87F>100g</color>\n- <color=#7FD4FF>Twins!</color> - both players finish with exactly 5 cards each and identical builds, copy counts included. Both unlock it; nobody needs to win. <color=#7FE87F>500g</color>",
   "The mod's own controls cannot take a mouse button.",
+  "The name is too long: {0} of {1} characters.",
   "The pack answer could not be read - checking again shortly",
   "The pack is still yours to open",
   "The pack price changed - check the new price and try again",
@@ -2957,6 +2991,7 @@
   "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.",
   "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
   "The purple the Demonic Pact card is drawn in.",
+  "The reason stays as it is.",
   "The report could not be read",
   "The report could not be sent. Try again later.",
   "The report details are too long.",
@@ -2979,12 +3014,17 @@
   "The selected cosmetic is still loading.",
   "The server could not answer about your pack - checking again shortly",
   "The server could not read that trade request - update the mod or try again",
+  "The server did not answer.",
+  "The server did not answer. Your text is still here.",
+  "The server did not confirm the save. Your text is still here.",
   "The server did not say when the ban ends.",
   "The server is busy with that trade - try again in a moment",
   "The server kept asking us to pause - we waited as long as we can; the rest are still in your binder",
   "The server refused that - try again in a moment",
   "The server refused the title change.",
   "The server refused this request ({0}).",
+  "The server refused: {0}",
+  "The server's answer could not be read.",
   "The subject contains characters that are not allowed.",
   "The subject is too long ({0} characters max).",
   "The subject must be a single line.",
@@ -3004,6 +3044,7 @@
   "Third-Place Match",
   "This account cannot send mail.",
   "This account cannot trade cards",
+  "This account has no live name. Write the name it is known by; it is kept with the ban.",
   "This account is not ready for mail yet - try again later.",
   "This account isn't registered as an artist.",
   "This account was deleted - there is no pack to recover",
@@ -3025,6 +3066,7 @@
   "This report is not available",
   "This rung has no shop row on the server, so it cannot be worn.",
   "This server does not record ban lengths yet - only the longest length, {0} days, is offered.",
+  "This server does not record this yet.",
   "Thorn Crown",
   "Those cards cannot be sent in a trade - choose them again",
   "Three orbiting spheres of raw energy. ANIMATED.",
@@ -3036,6 +3078,8 @@
   "Tier",
   "Tier {0}",
   "Time in lead",
+  "Time left",
+  "Time left now: {0}",
   "Time left: {0}",
   "Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot",
   "Time's up - {0} picked automatically.",
@@ -3058,6 +3102,7 @@
   "To: {0} and {1} others",
   "Today's free pack is already claimed",
   "Too Good",
+  "Too long: {0} of {1} characters.",
   "Too many cosmetic changes are already awaiting review",
   "Too many messages - try again in {0} hours.",
   "Too many messages - try again in {0} minutes.",
@@ -3074,6 +3119,7 @@
   "Top cards (all modes)",
   "Top of the food chain",
   "Top of the ladder.",
+  "Tor network",
   "Total Mayhem",
   "Total XP",
   "Total time",
@@ -3194,6 +3240,7 @@
   "Utility unlocks (e.g. hide your gold total on the leaderboard).",
   "VANILLA GROW: FRAME RATE CHANGES DAMAGE",
   "VOTING / SIGNUPS OPEN",
+  "VPN",
   "Valid upload_request_id is required",
   "Vanilla",
   "Vanilla avatar",
@@ -3267,6 +3314,7 @@
   "Which channel for {0}?",
   "Which character your picture shows: Follow uses the one you have selected in the character menu, or pin a saved preset. The preview below is what your card will show.",
   "Which language for {0}?",
+  "While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.",
   "While the ban lasts, the mod's online features are off for this account.",
   "White Cursor",
   "Who can mail me: <color=#88FF88>Everyone</color>",
@@ -3421,6 +3469,7 @@
   "Your placements:  <color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rdx{2}</color>  <color=#888>(played {3})</color>",
   "Your placements: <color=#888>no completed tournaments yet</color>",
   "Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's machine, and a pile of cards ride the block event. This page covers all of it.\n\n<color=#FFD94D><b>WHAT PRESSING BLOCK DOES</b></color>\n\nAn off-cooldown block press does three things at once, bullet or no bullet:\n\n- Runs every card effect that rides your block. Shield Charge fires before everything else, then the main chain - Empower charges here, block-heal cards heal here, and block-spawn cards (Frost Slam, Supernova, Teleport) place their effects here.\n- Starts the cooldown.\n- Arms the absorb window: <color=#7FE87F>your shield absorbs for exactly 0.3 seconds after the press</color>.\n\nActivating and absorbing are separate events. The press always happens; absorption only happens if a bullet reaches you inside the window.\n\n<color=#FFD94D><b>WHAT AN ABSORBED BULLET DOES</b></color>\n\n- It deals no damage, no knockback, no slow, and spawns none of its on-hit effects.\n- Its velocity is reversed - it flies straight back the way it came.\n- The shooter loses their immunity to it: <color=#7FE87F>a reflected bullet can hit its own shooter</color>.\n- Your 'on successful block' card effects fire - unless the bullet you blocked was one of your own.\n- A few special bullets are destroyed on block instead of reflected.\n\nThe same window negates almost everything else that can touch you: direct damage, knockback, bullet slow, explosion slow and silence, stun, and poison or burn ticks (see <color=#7FD4FF>Poison & damage over time</color>). A crate or saw that hits your shield is bounced away harder than it would be off your body. Even the arena edge respects it: flying off-screen while blocking costs no damage and launches you back in twice as hard (see <color=#7FD4FF>Movement & shield tech</color>).\n\n<color=#FFD94D><b>COOLDOWN</b></color>\n\n- Base cooldown is 4 seconds. Cards modify it by adding to it or multiplying it.\n- The timer runs on game time, so slow-motion moments stretch it in real time.\n- The recharge is announced: a reload particle and a sound play the moment your shield is ready again.\n- <color=#FF6666>Presses during cooldown do nothing at all</color> - no window, no card effects.\n\n<color=#FFD94D><b>ECHO BLOCKS</b></color>\n\nCards that grant additional blocks turn one press into a burst: the first block schedules the extras in quick succession, and each echo re-runs the full card chain and re-arms the 0.3 second absorb window <color=#7FE87F>without restarting the cooldown</color>. One press buys a longer stretch of near-continuous cover.\n\nTwo wrinkles: card effects can ignore specific block types, and Empower is the one that matters - it charges only from a real press, never from echoes or Shield Charge dashes, and the charge is spent on your next fired shot.\n\n<color=#FFD94D><b>I BLOCKED ON TIME AND STILL GOT HIT</b></color>\n\nThe absorb decision is not made on your machine. Every bullet is simulated separately on every player's PC, and the copy that counts is the shooter's. When their copy of the bullet reaches you, their game checks their copy of YOUR shield - and that copy only turns on once your press has crossed the network, about half your ping plus half theirs after you pressed. A bullet that reached you on their screen inside that gap is ruled unblocked, the damage is sent as a final number, and nothing on your machine can refuse it. Your shield being visibly up on your screen never enters the decision.\n\nThe flip side is symmetric: your bullets are judged on YOUR screen. If your shot connected on your machine, it connects. The full mechanism and the numbers live one article over (see <color=#7FD4FF>Netcode & Photon</color>).\n\n<color=#FFD94D><b>WHAT THE MOD REPAIRS</b></color>\n\nVanilla ROUNDS has a family of bugs where block dies silently between games: the rematch teardown can destroy card objects half-way, leaving dead 'zombie' hooks attached to your block. The next game your shield animates and starts its cooldown but absorbs nothing - or basic blocking works while a card effect like Shield Charge never fires again.\n\nThe mod sweeps those dead hooks out at every game start, on every rematch, and right before every block executes, and one broken card hook no longer cancels the rest of your block. These repairs run everywhere because they only remove provably dead leftovers - restoring the block vanilla meant you to have, never inventing a new rule. <color=#7FE87F>A non-modded player always gets pure vanilla gameplay</color> (see <color=#7FD4FF>Vanilla stays vanilla</color>). The complete repair list lives in <color=#7FD4FF>Bug fixes the mod ships</color>.",
+  "Your unsaved text was kept.",
   "Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.",
   "Your view starts at the next round - that is the first moment the score, cards and health can be shown correctly.",
   "Your {0} lobby closed.",
@@ -3432,9 +3481,13 @@
   "a pot scaled by lobby size, battles and opponent tier, split by placement",
   "a year ago",
   "absorbs everything",
+  "account deleted",
+  "admin {0}",
   "advanced",
   "after a handful of series",
   "also locks when any game is decided",
+  "also used by one other account",
+  "also used by {0} other accounts",
   "always earns x1.5 pay",
   "an empty slot - no crash, no fallback",
   "anim_fps must be 0.5-15",
@@ -3453,8 +3506,10 @@
   "before asking in Discord",
   "blocked senders never reach you anyway",
   "blocking: 0 damage + 2x return impulse",
+  "borrows the banned account's copy of the game",
   "both",
   "both Ranked",
+  "both borrow the same copy of the game",
   "bought with gold",
   "bought with shards",
   "brand new (+/- 350)",
@@ -3476,6 +3531,7 @@
   "common",
   "competitive clock: 120 FPS",
   "confirmed - admin tools: ban, reversal",
+  "connection type not known",
   "consent is the player's own decision, never bulk-written",
   "converted frame {0} is {1} KB — the per-image limit is {2} KB. Simplify the art or reduce its colour count.",
   "cosmetic only",
@@ -3518,6 +3574,7 @@
   "face",
   "final 24h check-in",
   "finished series: result stands",
+  "first seen {0}",
   "first team to 2 games",
   "first to {0}",
   "follows the character you actually play",
@@ -3539,6 +3596,8 @@
   "gif_processing_unavailable",
   "gold",
   "host-only, and it despawns real bullets",
+  "hosting provider",
+  "how it is linked is not known",
   "image_processing_unavailable",
   "impossibly fast series",
   "internal_key_required",
@@ -3560,13 +3619,17 @@
   "kill boundary",
   "kills",
   "largest visible win in heavy firefights",
+  "last on {0}",
+  "last seen {0}",
   "leafy mushroom",
   "legendary",
+  "lends its copy of the game to the banned account",
   "length {0}",
   "lets trades find your binder",
   "level",
   "local display only; decimals help only when a card leaves max health on a fraction",
   "local fight simulation",
+  "local network",
   "longest",
   "lost {0} of {1}",
   "macro-pace input windows",
@@ -3587,6 +3650,8 @@
   "mod-issued: queue / 2v2 / tournament / ranked FFA = ranked",
   "must be exactly 512x512 (got {0}x{1})",
   "mutual forfeit",
+  "name kept with the ban",
+  "name not known",
   "name too short (letters/numbers/spaces only)",
   "nametag",
   "never active in a room or on match-found",
@@ -3604,6 +3669,7 @@
   "no rating, gold or XP recorded for this set",
   "nobody - your screen only, never networked",
   "nobody yet",
+  "none so far",
   "none yet",
   "not a GIF file",
   "not a PNG file",
@@ -3611,6 +3677,7 @@
   "not enough data (4+ picks)",
   "not recorded (older block format)",
   "not recorded for this set",
+  "not recorded yet",
   "not supported for this mode",
   "nothing",
   "nothing - vanilla has no surface for them",
@@ -3620,7 +3687,9 @@
   "off is crisper and slightly faster",
   "off is flat but faster",
   "off keeps lighting and drops the beams",
+  "on one day",
   "on the boards and in chat",
+  "on {0} days",
   "once Discord is linked, mail reaches you when the game is closed and you can reply from there",
   "one +24h extension",
   "one 0.3s block window",
@@ -3645,6 +3714,7 @@
   "opponent has run",
   "opt-in, and it needs a linked Discord to do anything",
   "optional extra opening pick",
+  "ordinary connection",
   "otherwise: score / check-in / no-show tiebreak",
   "own bullets judge hits",
   "painted-in glow stays whatever you pick",
@@ -3674,7 +3744,9 @@
   "recently online",
   "recordable setting?",
   "recorded once",
+  "region not known",
   "regular (converged)",
+  "relay service",
   "removes allocation stutter",
   "render_scale must be between 0.50 and 2.25",
   "replica age est. n/a",
@@ -3684,6 +3756,8 @@
   "room code",
   "room type?",
   "rounds",
+  "same internet address",
+  "same network",
   "same-card",
   "scale and offsets must be finite",
   "scale and offsets must be numbers",
@@ -3753,6 +3827,7 @@
   "unlimited",
   "unreadable PNG: {0}",
   "update mod",
+  "used by no other account",
   "utility",
   "via Discord",
   "vs {0}",
@@ -3810,9 +3885,11 @@
   "{0} can now translate {1}.",
   "{0} cards",
   "{0} d ago",
+  "{0} days",
   "{0} days ago",
   "{0} did not return. The match ends as a disconnect.",
   "{0} did not return; seat released",
+  "{0} different regions",
   "{0} dps",
   "{0} elo",
   "{0} games",
@@ -3827,13 +3904,17 @@
   "{0} item(s), {1} cop(ies) out there.",
   "{0} keys/s",
   "{0} kills   {1} dmg",
+  "{0} left",
   "{0} losses",
   "{0} lost {1}",
   "{0} matches ({1}W / {2}L)  WR: {3}%",
   "{0} min ago",
+  "{0} minutes",
   "{0} months ago",
   "{0} not shown",
   "{0} of {1} - {2} to go.",
+  "{0} of {1} characters",
+  "{0} of {1} entries are listed.",
   "{0} of {1} games timed",
   "{0} of {1} left",
   "{0} of {1} paid packs today - {2} cards each",
@@ -4192,6 +4273,26 @@
    "location": "RefreshQueueUI",
    "kind": "Tr"
   },
+  "1 day": {
+   "surface": "BanRules",
+   "location": "LengthWords",
+   "kind": "Tr"
+  },
+  "1 month (30 days)": {
+   "surface": "BanRules",
+   "location": "LengthWords",
+   "kind": "Tr"
+  },
+  "1 week": {
+   "surface": "BanRules",
+   "location": "LengthWords",
+   "kind": "Tr"
+  },
+  "1 year (365 days)": {
+   "surface": "BanRules",
+   "location": "LengthWords",
+   "kind": "Tr"
+  },
   "100g each - the hardest pay 300g, 500g or 1000g": {
    "surface": "InfoViz",
    "location": "BuildGoldSourcesLegend",
@@ -4282,6 +4383,11 @@
    "location": "OnRowClicked",
    "kind": "Tr"
   },
+  "2 weeks": {
+   "surface": "BanRules",
+   "location": "LengthWords",
+   "kind": "Tr"
+  },
   "2V2: ONE SERIES, TWO TEAMS": {
    "surface": "InfoViz",
    "location": "BuildTeamFormat",
@@ -4320,6 +4426,11 @@
   "2v2: the series settles for the other team only if they have already won a game and this game has at least 2 total points; otherwise it pauses as incomplete.": {
    "surface": "EscLeaveRow",
    "location": "OnRowClicked",
+   "kind": "Tr"
+  },
+  "3 days": {
+   "surface": "BanRules",
+   "location": "LengthWords",
    "kind": "Tr"
   },
   "3/3 ready! Joining 1v2 — you are on the DUO...": {
@@ -5303,9 +5414,9 @@
    "kind": "Tr"
   },
   "<color=#88FF88>Profile anonymized. Data reporting is now off; past matches stay.</color>": {
-   "surface": "BanUI, NativeUI",
-   "location": "BuildSettingsTab, DeleteMyData",
-   "kind": "SetText, Tr"
+   "surface": "NativeUI",
+   "location": "BuildSettingsTab",
+   "kind": "SetText"
   },
   "<color=#88FF88>Purchased!</color>": {
    "surface": "NativeUI, TitleLaddersUI",
@@ -5608,8 +5719,8 @@
    "kind": "Tr"
   },
   "<color=#FF6666>Deletion failed: {0}</color>": {
-   "surface": "BanUI, NativeUI",
-   "location": "BuildSettingsTab, DeleteMyData",
+   "surface": "NativeUI",
+   "location": "BuildSettingsTab",
    "kind": "TrF"
   },
   "<color=#FF6666>LOST</color>": {
@@ -6231,6 +6342,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "A link is a hint, not proof: people in one house, school or VPN share an address.": {
+   "surface": "BanListRules",
+   "location": "LinkNote",
+   "kind": "Tr"
   },
   "A muted, earthy olive green.": {
    "surface": "shop catalog",
@@ -7202,6 +7318,11 @@
    "location": "RefreshBannedTab",
    "kind": "TrF"
   },
+  "Banned by {0}": {
+   "surface": "BanListRules",
+   "location": "RowText",
+   "kind": "TrF"
+  },
   "Banned from the mod's online features": {
    "surface": "BanUI",
    "location": "BandTitle, DrawPage",
@@ -7216,6 +7337,16 @@
    "surface": "NativeUI",
    "location": "OpenBanSearchPicker",
    "kind": "Tr"
+  },
+  "Banned {0}": {
+   "surface": "BanListRules",
+   "location": "RowText",
+   "kind": "TrF"
+  },
+  "Banned {0} by {1}": {
+   "surface": "BanListRules",
+   "location": "RowText",
+   "kind": "TrF"
   },
   "Be right back": {
    "surface": "QuickChat",
@@ -7888,8 +8019,8 @@
    "kind": "TrF"
   },
   "Cancel": {
-   "surface": "BanUI, CompetitiveUI, MailUI +5",
-   "location": "BuildRankedRow, BuildSettingsChrome, CreateTradeRow +13",
+   "surface": "CompetitiveUI, MailUI, NativeUI +4",
+   "location": "BuildRankedRow, BuildSettingsChrome, CreateTradeRow +12",
    "kind": "CreateButton, SetText, Tr"
   },
   "Cannot spectate: {0}": {
@@ -8115,6 +8246,11 @@
   "Change": {
    "surface": "SessionReportModel",
    "location": "BuildTotalsPages",
+   "kind": "Tr"
+  },
+  "Change the length of this ban?": {
+   "surface": "NativeUI",
+   "location": "StartBanLengthChange",
    "kind": "Tr"
   },
   "Change view": {
@@ -8458,8 +8594,8 @@
    "kind": "CreateText"
   },
   "Close": {
-   "surface": "BanUI, CompetitiveUI, NativeUI +2",
-   "location": "BuildUtilityPopup, Draw, DrawAdmin +7",
+   "surface": "BanAdminUI, BanListRules, BanUI +4",
+   "location": "BuildUtilityPopup, CancelWord, Draw +9",
    "kind": "CreateButton, Tr"
   },
   "Closed by {0}": {
@@ -8613,9 +8749,9 @@
    "kind": "SetText"
   },
   "Confirm — really delete": {
-   "surface": "BanUI, NativeUI",
-   "location": "DrawPage, PaintDeleteRow",
-   "kind": "SetText, Tr"
+   "surface": "NativeUI",
+   "location": "PaintDeleteRow",
+   "kind": "SetText"
   },
   "Connecting the mail to the admins...": {
    "surface": "BanUI",
@@ -8702,15 +8838,20 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Copied": {
+   "surface": "BanListRules, NativeUI",
+   "location": "BuildAdminBanRow, Label",
+   "kind": "Tr"
+  },
   "Copied to clipboard.": {
    "surface": "MailUI",
    "location": "CopyCurrent",
    "kind": "Tr"
   },
   "Copy": {
-   "surface": "MailUI",
-   "location": "BuildReaderView",
-   "kind": "Tr"
+   "surface": "BanListRules, MailUI, NativeUI",
+   "location": "BuildAdminBanRow, BuildReaderView, Label",
+   "kind": "CreateButton, Tr"
   },
   "Coral": {
    "surface": "shop catalog",
@@ -9423,8 +9564,8 @@
    "kind": "table"
   },
   "Delete My Data": {
-   "surface": "BanUI, NativeUI, NativeUI.Settings",
-   "location": "BuildSettingsTab, DrawPage, SettingsRenderDestructivePane",
+   "surface": "NativeUI, NativeUI.Settings",
+   "location": "BuildSettingsTab, SettingsRenderDestructivePane",
    "kind": "CreateText, Tr"
   },
   "Delete My Data...": {
@@ -9447,9 +9588,9 @@
    "location": "DeleteCurrent",
    "kind": "Tr"
   },
-  "Deleting...": {
-   "surface": "BanUI",
-   "location": "DeleteMyData",
+  "Deleting your data opens again when the ban has ended.": {
+   "surface": "BanListRules",
+   "location": "DeletionLine",
    "kind": "Tr"
   },
   "Demolitionist": {
@@ -9578,8 +9719,8 @@
    "kind": "shop"
   },
   "Details": {
-   "surface": "AdminMenuRules, NativeUI",
-   "location": "AdminMenuRules.Verdicts, BuildAdminFlagRow",
+   "surface": "AdminMenuRules, BanAdminUI, NativeUI",
+   "location": "AdminMenuRules.Verdicts, BuildAdminBanRow, BuildAdminFlagRow +1",
    "kind": "CreateButton, Tr, table"
   },
   "Details (optional)": {
@@ -9587,10 +9728,25 @@
    "location": "DrawReportModal",
    "kind": "Tr"
   },
+  "Details ({0}): {1}": {
+   "surface": "BanListRules",
+   "location": "RowText",
+   "kind": "TrF"
+  },
+  "Details of the ban: {0}": {
+   "surface": "BanAdminUI",
+   "location": "DrawEditor",
+   "kind": "TrF"
+  },
   "Details:": {
    "surface": "PlayerReportUI",
    "location": "DrawDetail",
    "kind": "Tr"
+  },
+  "Details: {0}": {
+   "surface": "BanListRules",
+   "location": "RowText",
+   "kind": "TrF"
   },
   "Detected: {0}": {
    "surface": "NativeUI.Settings, NativeUI.SettingsDrive",
@@ -9621,6 +9777,11 @@
    "surface": "AdminMenuRules, MailUI, NativeUI +1",
    "location": "AdminMenuRules.Verdicts, BuildAdminQuarantineRow, BuildComposerView +2",
    "kind": "CreateButton, SetText, Tr +1"
+  },
+  "Discard changes": {
+   "surface": "BanListRules",
+   "location": "CancelWord",
+   "kind": "Tr"
   },
   "Discard this draft?": {
    "surface": "MailUI",
@@ -10091,6 +10252,11 @@
    "surface": "NativeUI",
    "location": "SubmitCustomBet",
    "kind": "ShowNotification"
+  },
+  "Entries: {0}": {
+   "surface": "BanListRules",
+   "location": "LinksCountText",
+   "kind": "TrF"
   },
   "Epic": {
    "surface": "PlayerCardsUI",
@@ -12382,11 +12548,6 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
-  "Length": {
-   "surface": "NativeUI",
-   "location": "BuildAdminBanRow, StartBanLengthChange",
-   "kind": "CreateButton, Tr"
-  },
   "Less than 5": {
    "surface": "InfoViz",
    "location": "BuildRefreshFlow, TextFallback",
@@ -12487,6 +12648,26 @@
    "location": "SetMailRelay",
    "kind": "Tr"
   },
+  "Linked accounts": {
+   "surface": "BanAdminUI",
+   "location": "LinksBody",
+   "kind": "Tr"
+  },
+  "Linked accounts: {0}": {
+   "surface": "BanListRules",
+   "location": "RowText",
+   "kind": "TrF"
+  },
+  "Links": {
+   "surface": "NativeUI",
+   "location": "BuildAdminBanRow",
+   "kind": "CreateButton, Tr"
+  },
+  "Links of the banned account: {0}": {
+   "surface": "BanAdminUI",
+   "location": "DrawLinks",
+   "kind": "TrF"
+  },
   "Lists players who have not run the mod recently on every leaderboard, greyed and tagged (inactive).": {
    "surface": "NativeUI",
    "location": "BuildSettingsTab",
@@ -12563,8 +12744,8 @@
    "kind": "Tr"
   },
   "Loading...": {
-   "surface": "BanUI, MailUI, NativeUI +5",
-   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +29",
+   "surface": "BanAdminUI, BanUI, MailUI +6",
+   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +30",
    "kind": "CreateButton, CreateText, SetText +1"
   },
   "Locked": {
@@ -13363,8 +13544,8 @@
    "kind": "table"
   },
   "Name": {
-   "surface": "NativeUI, PlayerCardsUI",
-   "location": "GetOrCreateArtistRow, SortLabel",
+   "surface": "BanAdminUI, NativeUI, PlayerCardsUI",
+   "location": "DrawEditor, GetOrCreateArtistRow, SortLabel",
    "kind": "CreateButton, Tr"
   },
   "Name Styles": {
@@ -13452,10 +13633,20 @@
    "location": "SyncShopArtistFilterButtons",
    "kind": "SetText"
   },
+  "New end: {0} days after the ban's start (the longest a ban lasts).": {
+   "surface": "BanRules",
+   "location": "LengthChangeText",
+   "kind": "TrF"
+  },
   "New here? The glowing Search Ranked button up top queues you for your first match.": {
    "surface": "NativeUI",
    "location": "TickRankedHint",
    "kind": "ShowNotification"
+  },
+  "New length: {0}, counted from now.": {
+   "surface": "BanRules",
+   "location": "LengthChangeText",
+   "kind": "TrF"
   },
   "New mail from {0}: {1}": {
    "surface": "MailUI",
@@ -13567,6 +13758,11 @@
    "location": "RefreshTournaments",
    "kind": "Tr"
   },
+  "No answer came. Your text is still here.": {
+   "surface": "BanListRules",
+   "location": "GiveUp",
+   "kind": "Tr"
+  },
   "No answer from the server - try again in a moment": {
    "surface": "PlayerCardsUI",
    "location": "ReasonText",
@@ -13668,8 +13864,8 @@
    "kind": "Tr"
   },
   "No reason was given.": {
-   "surface": "BanUI",
-   "location": "DrawPage",
+   "surface": "BanListRules, BanUI",
+   "location": "DrawPage, RowText",
    "kind": "Tr"
   },
   "No recent series": {
@@ -15597,7 +15793,7 @@
    "location": "BuildCompareGenericPie",
    "kind": "Tr"
   },
-  "Ranked only works if results can be trusted. The short version: every report is signed and identity-checked, both players' clients gather evidence about each other, detectors flag for human review rather than auto-punishing (one narrow farming pattern is the only exception), and a person makes the final call.\n\n<color=#FFD94D><b>MACRO DETECTION</b></color>\n\n- Your client samples gameplay input every frame - movement, fire, block - only while you're alive in active combat, never while typing or in menus.\n- Sustained input far beyond any human's pace is recorded as suspect windows with exact per-second rates and per-match peaks.\n- BOTH players hold the evidence. Each client publishes its counters to the other during the match, so the report carries the opponent's windows too - and in 1v1 a client with serious evidence also files it directly with the server, signed, so it survives even when the reporter's copy is stale or lost.\n- Evidence merges can only strengthen: a later submission can never weaken peaks or windows already captured. If a flag has already been reviewed, new evidence opens a fresh review instead of editing the decided one.\n- Flagged macro suspects are quietly excluded from the Compare tab's similar-players pool until cleared - a macro'd input profile would poison the matches for everyone.\n\n<color=#FFD94D><b>AFK DETECTION</b></color>\n\n- A 1v1 reporter with zero shots, zero blocks and zero card picks across a match longer than two minutes gets flagged. The card check is the load-bearing one: pacifist and melee builds legitimately finish games without firing a bullet, but nobody picks zero cards while at the keyboard.\n\n<color=#FFD94D><b>IMPOSSIBLE PACING</b></color>\n\n- Speedhacks speed up the client's own clock, so the server never trusts client-reported durations. It measures the wall time between report arrivals on its own clock; a series arriving faster than games can physically be played is flagged, with the exact intervals stored for review.\n- The one automatic penalty in the whole system: a repeated pattern of implausibly short matches between the same two players is invalidated outright, earlier games in the pattern included - gold and XP reversed, series voided. Everything else on this page flags for human review.\n- Chronic low FPS and rough connections are judged against YOUR OWN recent history, so a machine that always runs that way never flags; sudden convenient dips are judged against the same match's normal.\n\n<color=#FFD94D><b>SIGNED, DEDUPED, QUARANTINED</b></color>\n\n- Every match report is signed and identity-checked: the reporter must be a participant in the match and must hold that account's live Steam session. <color=#7FE87F>Nobody can report AS you</color> - and nothing anyone else reports can put a number on the records boards under your name.\n- Each game can be recorded exactly once. Duplicates and replays are absorbed - the server hands back the already-recorded result and nothing pays twice.\n- A team or FFA report that arrives for a closed lobby is quarantined for admin review, not trusted and not silently dropped.\n\n<color=#FFD94D><b>NOBODY CAN PLANT DATA UNDER YOUR NAME</b></color>\n\n- The records boards only ever show rows from a player's OWN reports, so an opponent's client can't put a number under your name no matter what it sends.\n- Card-draw records work the same way: a report counts only for the reporter's own seat on the Luckiest board.\n- The worst a modified client can do is lie about ITSELF - and self-reported numbers are exactly what the pattern detectors watch, stay advisory until a human reviews them, and are reversible afterward.\n\n<color=#FFD94D><b>BETTING LOCKS</b></color>\n\n- Betting closes the moment real information exists. In 1v1 and 2v2 that's 2 points scored in game 1, or any game of the series decided; in FFA it's 2 points across the field in the current game (1 in a first-to-3 lobby).\n- The lock is enforced by the server when the bet is placed, not just hidden in the menu. You can't bet on your own match, and it's one bet per series (per game in FFA) per player.\n\n<color=#FFD94D><b>HUMAN REVIEW</b></color>\n\n- Every flag lands in front of an admin with its exact evidence - for a macro flag, the windows, the peaks and both sources.\n- A verdict binds to the exact evidence the admin reviewed. If stronger evidence arrives mid-review, the review is redone against it - a stale read can't decide a flag.\n- A false-positive verdict on anything auto-invalidated triggers a tracked repair of the affected gold and rating.\n- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately - sessions revoked, queues blocked, ranked refused - and if you ever match a banned player, your client leaves automatically with a notice.": {
+  "Ranked only works if results can be trusted. The short version: every report is signed and identity-checked, both players' clients gather evidence about each other, detectors flag for human review rather than auto-punishing (one narrow farming pattern is the only exception), and a person makes the final call.\n\n<color=#FFD94D><b>MACRO DETECTION</b></color>\n\n- Your client samples gameplay input every frame - movement, fire, block - only while you're alive in active combat, never while typing or in menus.\n- Sustained input far beyond any human's pace is recorded as suspect windows with exact per-second rates and per-match peaks.\n- BOTH players hold the evidence. Each client publishes its counters to the other during the match, so the report carries the opponent's windows too - and in 1v1 a client with serious evidence also files it directly with the server, signed, so it survives even when the reporter's copy is stale or lost.\n- Evidence merges can only strengthen: a later submission can never weaken peaks or windows already captured. If a flag has already been reviewed, new evidence opens a fresh review instead of editing the decided one.\n- Flagged macro suspects are quietly excluded from the Compare tab's similar-players pool until cleared - a macro'd input profile would poison the matches for everyone.\n\n<color=#FFD94D><b>AFK DETECTION</b></color>\n\n- A 1v1 reporter with zero shots, zero blocks and zero card picks across a match longer than two minutes gets flagged. The card check is the load-bearing one: pacifist and melee builds legitimately finish games without firing a bullet, but nobody picks zero cards while at the keyboard.\n\n<color=#FFD94D><b>IMPOSSIBLE PACING</b></color>\n\n- Speedhacks speed up the client's own clock, so the server never trusts client-reported durations. It measures the wall time between report arrivals on its own clock; a series arriving faster than games can physically be played is flagged, with the exact intervals stored for review.\n- The one automatic penalty in the whole system: a repeated pattern of implausibly short matches between the same two players is invalidated outright, earlier games in the pattern included - gold and XP reversed, series voided. Everything else on this page flags for human review.\n- Chronic low FPS and rough connections are judged against YOUR OWN recent history, so a machine that always runs that way never flags; sudden convenient dips are judged against the same match's normal.\n\n<color=#FFD94D><b>SIGNED, DEDUPED, QUARANTINED</b></color>\n\n- Every match report is signed and identity-checked: the reporter must be a participant in the match and must hold that account's live Steam session. <color=#7FE87F>Nobody can report AS you</color> - and nothing anyone else reports can put a number on the records boards under your name.\n- Each game can be recorded exactly once. Duplicates and replays are absorbed - the server hands back the already-recorded result and nothing pays twice.\n- A team or FFA report that arrives for a closed lobby is quarantined for admin review, not trusted and not silently dropped.\n\n<color=#FFD94D><b>NOBODY CAN PLANT DATA UNDER YOUR NAME</b></color>\n\n- The records boards only ever show rows from a player's OWN reports, so an opponent's client can't put a number under your name no matter what it sends.\n- Card-draw records work the same way: a report counts only for the reporter's own seat on the Luckiest board.\n- The worst a modified client can do is lie about ITSELF - and self-reported numbers are exactly what the pattern detectors watch, stay advisory until a human reviews them, and are reversible afterward.\n\n<color=#FFD94D><b>BETTING LOCKS</b></color>\n\n- Betting closes the moment real information exists. In 1v1 and 2v2 that's 2 points scored in game 1, or any game of the series decided; in FFA it's 2 points across the field in the current game (1 in a first-to-3 lobby).\n- The lock is enforced by the server when the bet is placed, not just hidden in the menu. You can't bet on your own match, and it's one bet per series (per game in FFA) per player.\n\n<color=#FFD94D><b>HUMAN REVIEW</b></color>\n\n- Every flag lands in front of an admin with its exact evidence - for a macro flag, the windows, the peaks and both sources.\n- A verdict binds to the exact evidence the admin reviewed. If stronger evidence arrives mid-review, the review is redone against it - a stale read can't decide a flag.\n- A false-positive verdict on anything auto-invalidated triggers a tracked repair of the affected gold and rating.\n- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately: a banned player sees the ban message, may write to the admins and still gets the mod's own updates, and nothing else of the mod's online features works for them. Other players' clients leave a room with a banned player, with a notice. A banned player's data can be deleted only when the ban has ended.": {
    "surface": "InfoLibrary",
    "location": "(file scope)",
    "kind": "Tr"
@@ -15877,6 +16073,11 @@
    "location": "BuildCompareRecordsPanel",
    "kind": "Tr"
   },
+  "Recording is off on this server now; what is listed was recorded before.": {
+   "surface": "BanListRules",
+   "location": "RecordingOffLine",
+   "kind": "Tr"
+  },
   "Records": {
    "surface": "NativeUI",
    "location": "TrMetric",
@@ -15945,6 +16146,16 @@
   "Region distribution": {
    "surface": "NativeUI",
    "location": "BuildComparePieChart",
+   "kind": "Tr"
+  },
+  "Region: {0}": {
+   "surface": "BanListRules",
+   "location": "RowText",
+   "kind": "TrF"
+  },
+  "Regions": {
+   "surface": "BanAdminUI",
+   "location": "LinksBody",
    "kind": "Tr"
   },
   "Regular": {
@@ -16557,14 +16768,29 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Save": {
+   "surface": "BanAdminUI",
+   "location": "DrawEditor",
+   "kind": "Tr"
+  },
   "Save Votes": {
    "surface": "NativeUI",
    "location": "BuildTournamentsTab",
    "kind": "CreateButton"
   },
+  "Saved.": {
+   "surface": "BanListRules",
+   "location": "Answer",
+   "kind": "Tr"
+  },
   "Saving your new picture - your card updates here once it has been sent.": {
    "surface": "PlayerCardsUI",
    "location": "SettingsCardView",
+   "kind": "Tr"
+  },
+  "Saving...": {
+   "surface": "BanListRules",
+   "location": "BeginSave",
    "kind": "Tr"
   },
   "Scale": {
@@ -17702,6 +17928,11 @@
    "location": "BuildTeamTab",
    "kind": "ShowNotification"
   },
+  "Steam ID: {0}": {
+   "surface": "BanAdminUI, BanListRules",
+   "location": "LinksBody, RowText",
+   "kind": "TrF"
+  },
   "Steam identity is not available yet": {
    "surface": "SessionReportView",
    "location": "ErrorMessage",
@@ -18277,6 +18508,11 @@
    "location": "SpectateReason, SpectateReasonExact",
    "kind": "Tr"
   },
+  "That is later than the latest end this ban can have ({0}). The server will not take it.": {
+   "surface": "BanListRules",
+   "location": "EndAfterChangeLine",
+   "kind": "TrF"
+  },
   "That key is already used by another control.": {
    "surface": "NativeUI.Keybinds",
    "location": "KeybindRefusalText",
@@ -18492,6 +18728,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "The ban ends after the change: {0}": {
+   "surface": "BanListRules",
+   "location": "EndAfterChangeLine",
+   "kind": "TrF"
+  },
   "The board below shows every key that does something during competitive play, as you have them bound now: gold keys belong to the mod, blue keys to the base game, purple to both. Every control on it except Escape, Enter and B can be moved on the Settings tab's Controls page, and F5 always opens this menu whatever you set.": {
    "surface": "InfoLibrary",
    "location": "(file scope)",
@@ -18515,6 +18756,11 @@
   "The dance your card performs: it plays once each time your card is shown in a binder or a pack, drawn from your own character on this PC. Pick one you own; None keeps your card still.": {
    "surface": "PlayerCardsUI",
    "location": "BuildSettingsRows",
+   "kind": "Tr"
+  },
+  "The details are saved. This server does not record a name yet.": {
+   "surface": "BanListRules",
+   "location": "Answer",
    "kind": "Tr"
   },
   "The exact green a poison tick flashes on its victim.": {
@@ -18617,6 +18863,11 @@
    "location": "KeybindRefusalText",
    "kind": "Tr"
   },
+  "The name is too long: {0} of {1} characters.": {
+   "surface": "BanListRules",
+   "location": "Closed",
+   "kind": "TrF"
+  },
   "The pack answer could not be read - checking again shortly": {
    "surface": "PlayerCardsUI",
    "location": "HandleAnswer",
@@ -18656,6 +18907,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "The reason stays as it is.": {
+   "surface": "NativeUI",
+   "location": "StartBanLengthChange",
+   "kind": "Tr"
   },
   "The report could not be read": {
    "surface": "SessionReportView",
@@ -18767,6 +19023,21 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
+  "The server did not answer.": {
+   "surface": "BanListRules",
+   "location": "LinksRefusal",
+   "kind": "Tr"
+  },
+  "The server did not answer. Your text is still here.": {
+   "surface": "BanListRules",
+   "location": "DetailsRefusal",
+   "kind": "Tr"
+  },
+  "The server did not confirm the save. Your text is still here.": {
+   "surface": "BanListRules",
+   "location": "Answer",
+   "kind": "Tr"
+  },
   "The server did not say when the ban ends.": {
    "surface": "BanUI",
    "location": "DrawPage",
@@ -18796,6 +19067,16 @@
    "surface": "MailClient",
    "location": "ErrorDetail",
    "kind": "TrF"
+  },
+  "The server refused: {0}": {
+   "surface": "BanListRules",
+   "location": "DetailsRefusal, LinksRefusal",
+   "kind": "TrF"
+  },
+  "The server's answer could not be read.": {
+   "surface": "BanAdminUI",
+   "location": "OpenLinks",
+   "kind": "Tr"
   },
   "The subject contains characters that are not allowed.": {
    "surface": "MailClient",
@@ -18890,6 +19171,11 @@
   "This account cannot trade cards": {
    "surface": "PlayerCardsUI",
    "location": "ReasonText",
+   "kind": "Tr"
+  },
+  "This account has no live name. Write the name it is known by; it is kept with the ban.": {
+   "surface": "BanAdminUI",
+   "location": "DrawEditor",
    "kind": "Tr"
   },
   "This account is not ready for mail yet - try again later.": {
@@ -18997,6 +19283,11 @@
    "location": "LengthOfferFor",
    "kind": "TrF"
   },
+  "This server does not record this yet.": {
+   "surface": "BanListRules",
+   "location": "RouteMissingText",
+   "kind": "Tr"
+  },
   "Thorn Crown": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -19051,6 +19342,16 @@
    "surface": "SessionReportModel",
    "location": "BuildTotalsPages",
    "kind": "Tr"
+  },
+  "Time left": {
+   "surface": "NativeUI",
+   "location": "BuildAdminBanRow, StartBanLengthChange",
+   "kind": "CreateButton, Tr"
+  },
+  "Time left now: {0}": {
+   "surface": "NativeUI",
+   "location": "StartBanLengthChange",
+   "kind": "TrF"
   },
   "Time left: {0}": {
    "surface": "BanUI",
@@ -19162,6 +19463,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Too long: {0} of {1} characters.": {
+   "surface": "BanListRules",
+   "location": "Closed",
+   "kind": "TrF"
+  },
   "Too many cosmetic changes are already awaiting review": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -19240,6 +19546,11 @@
   "Top of the ladder.": {
    "surface": "TitleLaddersUI",
    "location": "PaintEntry",
+   "kind": "Tr"
+  },
+  "Tor network": {
+   "surface": "BanListRules",
+   "location": "ConnText",
    "kind": "Tr"
   },
   "Total Mayhem": {
@@ -19842,6 +20153,11 @@
    "location": "RefreshTournaments",
    "kind": "Tr"
   },
+  "VPN": {
+   "surface": "BanListRules",
+   "location": "ConnText",
+   "kind": "Tr"
+  },
   "Valid upload_request_id is required": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -20206,6 +20522,11 @@
    "surface": "NativeUI",
    "location": "BuildAdminTab",
    "kind": "TrF"
+  },
+  "While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.": {
+   "surface": "CompetitiveUI",
+   "location": "DrawConsentModal",
+   "kind": "Tr"
   },
   "While the ban lasts, the mod's online features are off for this account.": {
    "surface": "BanUI",
@@ -20977,6 +21298,11 @@
    "location": "(file scope)",
    "kind": "Tr"
   },
+  "Your unsaved text was kept.": {
+   "surface": "BanListRules",
+   "location": "Open",
+   "kind": "Tr"
+  },
   "Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.": {
    "surface": "AvatarDefaults",
    "location": "UnusableMessage",
@@ -21032,6 +21358,16 @@
    "location": "BuildBlockWindow",
    "kind": "Tr"
   },
+  "account deleted": {
+   "surface": "BanListRules",
+   "location": "NameWord",
+   "kind": "Tr"
+  },
+  "admin {0}": {
+   "surface": "BanListRules",
+   "location": "AdminOf",
+   "kind": "TrF"
+  },
   "advanced": {
    "surface": "NativeUI",
    "location": "TrBracketProgress",
@@ -21046,6 +21382,16 @@
    "surface": "InfoViz",
    "location": "BuildBetWindow",
    "kind": "Tr"
+  },
+  "also used by one other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "Tr"
+  },
+  "also used by {0} other accounts": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
   },
   "always earns x1.5 pay": {
    "surface": "InfoViz",
@@ -21137,6 +21483,11 @@
    "location": "BuildMovementWindow",
    "kind": "Tr"
   },
+  "borrows the banned account's copy of the game": {
+   "surface": "BanListRules",
+   "location": "HowText",
+   "kind": "Tr"
+  },
   "both": {
    "surface": "InfoViz",
    "location": "BuildKeyboard",
@@ -21145,6 +21496,11 @@
   "both Ranked": {
    "surface": "InfoViz",
    "location": "BuildWhenCounts",
+   "kind": "Tr"
+  },
+  "both borrow the same copy of the game": {
+   "surface": "BanListRules",
+   "location": "HowText",
    "kind": "Tr"
   },
   "bought with gold": {
@@ -21250,6 +21606,11 @@
   "confirmed - admin tools: ban, reversal": {
    "surface": "InfoViz",
    "location": "BuildAnticheatPipeline",
+   "kind": "Tr"
+  },
+  "connection type not known": {
+   "surface": "BanListRules",
+   "location": "ConnText",
    "kind": "Tr"
   },
   "consent is the player's own decision, never bulk-written": {
@@ -21462,6 +21823,11 @@
    "location": "BuildForfeitClock",
    "kind": "Tr"
   },
+  "first seen {0}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrF"
+  },
   "first team to 2 games": {
    "surface": "InfoViz",
    "location": "BuildTeamFormat",
@@ -21565,6 +21931,16 @@
   "host-only, and it despawns real bullets": {
    "surface": "SettingsDescriptors.g",
    "location": "ReasonTr",
+   "kind": "Tr"
+  },
+  "hosting provider": {
+   "surface": "BanListRules",
+   "location": "ConnText",
+   "kind": "Tr"
+  },
+  "how it is linked is not known": {
+   "surface": "BanListRules",
+   "location": "HowText",
    "kind": "Tr"
   },
   "image_processing_unavailable": {
@@ -21672,6 +22048,16 @@
    "location": "ReasonTr",
    "kind": "Tr"
   },
+  "last on {0}": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "last seen {0}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText, RegionText",
+   "kind": "TrF"
+  },
   "leafy mushroom": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -21680,6 +22066,11 @@
   "legendary": {
    "surface": "NativeUI",
    "location": "TrRarity",
+   "kind": "Tr"
+  },
+  "lends its copy of the game to the banned account": {
+   "surface": "BanListRules",
+   "location": "HowText",
    "kind": "Tr"
   },
   "length {0}": {
@@ -21705,6 +22096,11 @@
   "local fight simulation": {
    "surface": "InfoViz",
    "location": "BuildNetcodeMap",
+   "kind": "Tr"
+  },
+  "local network": {
+   "surface": "BanListRules",
+   "location": "ConnText",
    "kind": "Tr"
   },
   "longest": {
@@ -21807,6 +22203,16 @@
    "location": "TrBracketProgress",
    "kind": "Tr"
   },
+  "name kept with the ban": {
+   "surface": "BanListRules",
+   "location": "NameWord",
+   "kind": "Tr"
+  },
+  "name not known": {
+   "surface": "BanListRules, NativeUI",
+   "location": "BanPickerLabel, LinkName, NameWord",
+   "kind": "Tr"
+  },
   "name too short (letters/numbers/spaces only)": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -21892,6 +22298,11 @@
    "location": "BuildCompareCardLeaders",
    "kind": "Tr"
   },
+  "none so far": {
+   "surface": "BanListRules",
+   "location": "NoneSoFar",
+   "kind": "Tr"
+  },
   "none yet": {
    "surface": "NativeUI",
    "location": "RefreshRecentTournamentsPopup",
@@ -21925,6 +22336,11 @@
   "not recorded for this set": {
    "surface": "SessionReportModel",
    "location": "MissingText",
+   "kind": "Tr"
+  },
+  "not recorded yet": {
+   "surface": "BanListRules",
+   "location": "NotRecorded",
    "kind": "Tr"
   },
   "not supported for this mode": {
@@ -21972,10 +22388,20 @@
    "location": "ReasonTr",
    "kind": "Tr"
   },
+  "on one day": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "Tr"
+  },
   "on the boards and in chat": {
    "surface": "InfoViz",
    "location": "BuildVisibilitySeats",
    "kind": "Tr"
+  },
+  "on {0} days": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
   },
   "once Discord is linked, mail reaches you when the game is closed and you can reply from there": {
    "surface": "SettingsDescriptors.g",
@@ -22095,6 +22521,11 @@
   "optional extra opening pick": {
    "surface": "InfoViz",
    "location": "BuildOvtFormat",
+   "kind": "Tr"
+  },
+  "ordinary connection": {
+   "surface": "BanListRules",
+   "location": "ConnText",
    "kind": "Tr"
   },
   "otherwise: score / check-in / no-show tiebreak": {
@@ -22242,9 +22673,19 @@
    "location": "BuildReportPipeline",
    "kind": "Tr"
   },
+  "region not known": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "Tr"
+  },
   "regular (converged)": {
    "surface": "InfoViz",
    "location": "BuildGlickoRd",
+   "kind": "Tr"
+  },
+  "relay service": {
+   "surface": "BanListRules",
+   "location": "ConnText",
    "kind": "Tr"
   },
   "removes allocation stutter": {
@@ -22290,6 +22731,16 @@
   "rounds": {
    "surface": "SessionReportModel",
    "location": "Build",
+   "kind": "Tr"
+  },
+  "same internet address": {
+   "surface": "BanListRules",
+   "location": "HowText",
+   "kind": "Tr"
+  },
+  "same network": {
+   "surface": "BanListRules",
+   "location": "HowText",
    "kind": "Tr"
   },
   "same-card": {
@@ -22637,6 +23088,11 @@
    "location": "RenderHostLobbySection",
    "kind": "Tr"
   },
+  "used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "Tr"
+  },
   "utility": {
    "surface": "NativeUI",
    "location": "TrKindWord",
@@ -22922,6 +23378,11 @@
    "location": "Ago",
    "kind": "TrF"
   },
+  "{0} days": {
+   "surface": "BanRules",
+   "location": "LengthWords",
+   "kind": "TrF"
+  },
   "{0} days ago": {
    "surface": "H2HSummary",
    "location": "Ago",
@@ -22935,6 +23396,11 @@
   "{0} did not return; seat released": {
    "surface": "FfaReadmit",
    "location": "OnHoldsAnswer",
+   "kind": "TrF"
+  },
+  "{0} different regions": {
+   "surface": "BanListRules",
+   "location": "RegionText",
    "kind": "TrF"
   },
   "{0} dps": {
@@ -23007,6 +23473,11 @@
    "location": "FfaPlayerLine",
    "kind": "TrF"
   },
+  "{0} left": {
+   "surface": "BanListRules",
+   "location": "RowTimeLeft",
+   "kind": "TrF"
+  },
   "{0} losses": {
    "surface": "TitleLaddersUI",
    "location": "UnitCount",
@@ -23027,6 +23498,11 @@
    "location": "Ago",
    "kind": "TrF"
   },
+  "{0} minutes": {
+   "surface": "BanRules",
+   "location": "LengthWords",
+   "kind": "TrF"
+  },
   "{0} months ago": {
    "surface": "H2HSummary",
    "location": "Ago",
@@ -23040,6 +23516,16 @@
   "{0} of {1} - {2} to go.": {
    "surface": "TitleLaddersUI",
    "location": "ProgressText",
+   "kind": "TrF"
+  },
+  "{0} of {1} characters": {
+   "surface": "BanAdminUI",
+   "location": "DrawEditor",
+   "kind": "TrF"
+  },
+  "{0} of {1} entries are listed.": {
+   "surface": "BanListRules",
+   "location": "LinksCountText",
    "kind": "TrF"
   },
   "{0} of {1} games timed": {
