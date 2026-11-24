@@ -815,6 +815,14 @@ FIX5_ENDS = [
     ('dispatch-ApiClient.cs-SpectateReasonExact-spectating_disabled', 'dispatch:ApiClient.cs:SpectateReasonExact[spectating_disabled]', 'I18n.cs:Tr'),
     ('dispatch-ApiClient.cs-SpectateReasonExact-spectator_full', 'dispatch:ApiClient.cs:SpectateReasonExact[spectator_full]', 'I18n.cs:Tr'),
     ('dispatch-ApiClient.cs-SpectateReasonExact-spectator_upgrade_required', 'dispatch:ApiClient.cs:SpectateReasonExact[spectator_upgrade_required]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-ConnText-', 'dispatch:BanListRules.cs:ConnText[]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-ConnText-hosting', 'dispatch:BanListRules.cs:ConnText[hosting]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-ConnText-lan', 'dispatch:BanListRules.cs:ConnText[lan]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-ConnText-none', 'dispatch:BanListRules.cs:ConnText[none]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-ConnText-relay', 'dispatch:BanListRules.cs:ConnText[relay]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-ConnText-tor', 'dispatch:BanListRules.cs:ConnText[tor]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-ConnText-vpn', 'dispatch:BanListRules.cs:ConnText[vpn]', 'I18n.cs:Tr'),
+    ('dispatch-BanListRules.cs-HowText-', 'dispatch:BanListRules.cs:HowText[]', 'I18n.cs:Tr'),
     ('dispatch-CompetitiveUI.cs-BugChoiceLabel-crash', 'dispatch:CompetitiveUI.cs:BugChoiceLabel[crash]', 'I18n.cs:Tr'),
     ('dispatch-CompetitiveUI.cs-BugChoiceLabel-gameplay', 'dispatch:CompetitiveUI.cs:BugChoiceLabel[gameplay]', 'I18n.cs:Tr'),
     ('dispatch-CompetitiveUI.cs-BugChoiceLabel-high', 'dispatch:CompetitiveUI.cs:BugChoiceLabel[high]', 'I18n.cs:Tr'),
@@ -1493,6 +1501,9 @@ FIX5_ENDS = [
     ('field-ApiClient.cs', 'field:ApiClient.cs:?', 'ApiClient.cs:FetchChatMutes'),
     ('field-ApiClient.cs-body', 'field:ApiClient.cs:body', 'KeybindRules.cs:ToString'),
     ('field-AutoLogUpload.cs', 'field:AutoLogUpload.cs:?', 'DamageNumberRules.cs:Text#1'),
+    ('field-BanListRules.cs', 'field:BanListRules.cs:?', 'DamageNumberRules.cs:Text#1'),
+    ('field-BanListRules.cs-Name', 'field:BanListRules.cs:Name', 'BanListRules.cs:NameOf'),
+    ('field-BanListRules.cs-NameShown', 'field:BanListRules.cs:NameShown', 'BanListRules.cs:ShowsNameField'),
     ('field-BanRules.cs', 'field:BanRules.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-BinderSortRules.cs', 'field:BinderSortRules.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-BroadcastHud.cs', 'field:BroadcastHud.cs:?', 'DamageNumberRules.cs:Text#1'),
@@ -2042,7 +2053,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1240
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1251
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
