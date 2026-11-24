@@ -1340,15 +1340,32 @@ namespace CompetitiveRounds
             return ",\"duration_minutes\":" + CappedMinutes(minutes).ToString(CultureInfo.InvariantCulture);
         }
 
-        /// <summary>The Length button's confirm line for the new end
-        /// (English): the longest choice is the ban's start plus a year, a
-        /// shorter one counts from now.</summary>
+        /// <summary>The Time left button's confirm line for the new end, in
+        /// the admin's language like the rest of that confirm: the longest
+        /// choice is the ban's start plus a year, a shorter one counts from
+        /// now.</summary>
         internal static string LengthChangeText(int minutes)
         {
             if (minutes <= 0 || minutes >= DurationMinutesMax)
-                return "New end: " + BanMaxDays.ToString(CultureInfo.InvariantCulture)
-                       + " days after the ban's start (the longest a ban lasts).";
-            return "New length: " + LengthText(minutes) + ", counted from now.";
+                return I18n.TrF("New end: {0} days after the ban's start (the longest a ban lasts).", BanMaxDays);
+            return I18n.TrF("New length: {0}, counted from now.", LengthWords(minutes));
+        }
+
+        /// <summary>LengthText in the admin's language: each label of the list
+        /// by its own literal key, else whole days or minutes. In English it
+        /// is LengthText word for word (the harness holds that for every
+        /// entry); LengthText stays English for the new ban's confirm.</summary>
+        internal static string LengthWords(int minutes)
+        {
+            minutes = CappedMinutes(minutes);
+            if (minutes == 1440) return I18n.Tr("1 day");
+            if (minutes == 4320) return I18n.Tr("3 days");
+            if (minutes == 10080) return I18n.Tr("1 week");
+            if (minutes == 20160) return I18n.Tr("2 weeks");
+            if (minutes == 43200) return I18n.Tr("1 month (30 days)");
+            if (minutes == DurationMinutesMax) return I18n.Tr("1 year (365 days)");
+            if (minutes % 1440 == 0) return I18n.TrF("{0} days", minutes / 1440);
+            return I18n.TrF("{0} minutes", minutes);
         }
 
         /// <summary>The length step's offer (BAN-R16, C1).</summary>
@@ -1401,36 +1418,6 @@ namespace CompetitiveRounds
                           : TimeLeftText(null);
             return lengthChange ? I18n.TrF("Ban length recorded by the server: {0}", length)
                                 : I18n.TrF("Ban recorded by the server: {0}", length);
-        }
-
-        /// <summary>The seconds_left member of one admin list row's chunk (an
-        /// integer, or null / absent when the server sends no end). The chunk is the row's
-        /// text as ApiClient's row splitter cut it, not a whole object, so
-        /// this reads the member by its quoted key: an escaped quote in a
-        /// reason cannot form `"seconds_left":`.</summary>
-        internal static bool ChunkHasKey(string chunk, string key)
-        {
-            // The quoted key followed by a colon: inside a string value every
-            // quote is escaped, so `\"key\":` there never matches.
-            return !string.IsNullOrEmpty(chunk) && !string.IsNullOrEmpty(key)
-                   && chunk.IndexOf("\"" + key + "\":", StringComparison.Ordinal) >= 0;
-        }
-
-        internal static long? ChunkLong(string chunk, string key)
-        {
-            if (string.IsNullOrEmpty(chunk) || string.IsNullOrEmpty(key)) return null;
-            string pat = "\"" + key + "\":";
-            int i = chunk.IndexOf(pat, StringComparison.Ordinal);
-            if (i < 0) return null;
-            i += pat.Length;
-            while (i < chunk.Length && (chunk[i] == ' ' || chunk[i] == '\t')) i++;
-            int start = i;
-            if (i < chunk.Length && chunk[i] == '-') i++;
-            while (i < chunk.Length && chunk[i] >= '0' && chunk[i] <= '9') i++;
-            if (i == start) return null;
-            long v;
-            return long.TryParse(chunk.Substring(start, i - start), NumberStyles.AllowLeadingSign,
-                                 CultureInfo.InvariantCulture, out v) ? v : (long?)null;
         }
 
         // ── the appeal thread ───────────────────────────────────────────────

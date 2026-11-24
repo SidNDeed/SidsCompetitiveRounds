@@ -34,6 +34,15 @@ namespace CompetitiveRounds
             return locale != null && _catalogues.ContainsKey(locale);
         }
 
+        /// <summary>True when the catalogue registered for this locale holds a
+        /// row for this English text, whatever the row reads (a row may read
+        /// as the English, as "VPN" does).</summary>
+        internal static bool HasRow(string locale, string english)
+        {
+            Dictionary<string, string> cat;
+            return locale != null && english != null && _catalogues.TryGetValue(locale, out cat) && cat.ContainsKey(english);
+        }
+
         internal static string Tr(string english)
         {
             if (english == null || HarnessLocale == "en") return english;

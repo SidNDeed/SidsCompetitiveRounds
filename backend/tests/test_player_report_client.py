@@ -1516,7 +1516,7 @@ OPEN_ADMIN = "internal static void OpenAdmin()"
 def _m4(src):
     cu, ui = src[CU], src[UI]
     flat_cu = _flat_m3(_code(cu))
-    assert "internalstaticboolPageImguiHidden=>PopupCoversPage||NativeUI.PickerOpen||PlayerReportUI.AnyOpen;" in flat_cu, \
+    assert "internalstaticboolPageImguiHidden=>PopupCoversPage||NativeUI.PickerOpen||BanAdminUI.AnyOpen||PlayerReportUI.AnyOpen;" in flat_cu, \
         "the page gate does not hide the page under a report screen"
     draw = _flat_m3(_body(cu, DRAW_UI))
     assert "PlayerReportUI.Draw();PlayerReportUI.DrawAdmin();PlayerReportUI.UseUpPointerBehind();" in draw, \
@@ -1543,7 +1543,7 @@ def _m4(src):
 
 def test_m4_the_page_block_stands_down_under_a_report_screen():
     _check(_m4,
-           lambda s: _replace(s, CU, " || NativeUI.PickerOpen || PlayerReportUI.AnyOpen;", " || NativeUI.PickerOpen;"),
+           lambda s: _replace(s, CU, " || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen;", " || BanAdminUI.AnyOpen;"),
            _control_comment(UI, USE_UP))
 
 

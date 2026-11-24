@@ -23316,7 +23316,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         // [Unban] button; three buttons opening an IMGUI prompt for Ban / Grant Achievement / Reverse Series.
         private static GameObject adminFlagsContainer;
         private static GameObject adminBansContainer;
-        private static object txtAdminFlagsHdr, txtAdminBansHdr;
+        private static object txtAdminFlagsHdr, txtAdminBansHdr, txtAdminBansCredit;
         // Aug 7 item 7: in-panel Action Log (right column of ASplit).
         private static GameObject adminActLogContainer;
         private static object txtAdminActLogHdr;
@@ -23962,6 +23962,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var banSV = UIFactory.CreateScrollView("ABSV", panel.transform, spacing: 2);
             UIFactory.AddLE(banSV.scrollGO, flexH: 1);
             adminBansContainer = banSV.content;
+            // The region file's licence: its credit stands once on this tab,
+            // small and not translated, whenever a row draws a region
+            // (BanRules.ListCreditLine); the Links window draws its own.
+            txtAdminBansCredit = UIFactory.CreateText("ABCredit", panel.transform, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 18));
+            UIFactory.FitOneLine(txtAdminBansCredit);
+            (txtAdminBansCredit as Component)?.gameObject.SetActive(false);
             return panel;
         }
 
@@ -23977,6 +23983,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 if (i >= adminBanRowPool.Count) adminBanRowPool.Add(BuildAdminBanRow(adminBansContainer.transform, i));
                 FillAdminBanRow(adminBanRowPool[i], bans[i]);
+            }
+            var recs = new List<BanRules.BanEntry>();
+            foreach (var b in bans) if (b != null) recs.Add(b.rec);
+            string credit = BanRules.ListCreditLine(recs);
+            var creditGO = (txtAdminBansCredit as Component)?.gameObject;
+            if (creditGO != null)
+            {
+                creditGO.SetActive(credit.Length > 0);
+                if (credit.Length > 0) UIFactory.SetTextRaw(txtAdminBansCredit, credit);
             }
         }
 
@@ -24322,56 +24337,149 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (details != null) WireButton(details.gameObject, "evidence|" + e.id, () => CompetitiveUI.OpenFlagEvidence(e));
         }
 
+        /// <summary>One ban, whole, without a click (ask 2026-11-24): the name
+        /// (or the word that says why there is none) and the time left; the
+        /// Steam id as text with its Copy button, the ban's date and the admin;
+        /// the whole reason; the moderators' details when there are any; the
+        /// region and the number of linked accounts. Every text but the id line
+        /// wraps and grows the row: its floor is BanRules.TextHeight, its height
+        /// what the text needs, and the tab scrolls.</summary>
         private static GameObject BuildAdminBanRow(Transform parent, int idx)
         {
             var row = UIFactory.CreatePanel($"AB{idx}", parent, C_PANEL);
-            // The ban lane (B4, B7): two lines of flexible width - the name and
-            // the time left, then the WHOLE reason, wrapped. minH only, no
-            // prefH: the row's height is derived from the reason's wrapped
-            // height (the FFA browser row's shape), so a long reason grows
-            // the row and the tab's scroll absorbs it.
-            UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: 4, padB: 4, forceExpandH: false);
+            UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: BanRules.RowPad, padB: BanRules.RowPad, forceExpandH: false);
             UIFactory.AddLE(row, minH: 32, flexH: 0);
             var col = new GameObject("ABC");
             col.transform.SetParent(row.transform, false);
             col.AddComponent<RectTransform>();
-            UIFactory.AddVLG(col, spacing: 1);
-            // prefW pins the column: the wrapped reason below reports its
-            // unwrapped width upward otherwise (#132).
+            UIFactory.AddVLG(col, spacing: BanRules.RowGap);
+            // prefW pins the column: a wrapped text reports its unwrapped
+            // width upward otherwise (#132).
             UIFactory.AddLE(col, prefW: 600, minW: 200, flexW: 1);
-            var head = UIFactory.CreateText("ABT", col.transform, "", 13f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 22));
-            UIFactory.SetWordWrap(head, false);
-            var why = UIFactory.CreateText("ABR", col.transform, "", 12f, new Color(0.75f, 0.75f, 0.75f), UIFactory.AlignTopLeft, sizeDelta: new Vector2(0, 16));
-            UIFactory.SetWordWrap(why, true);
-            UIFactory.SetTextAutoHeight(why, 20);
-            UIFactory.CreateButton($"ABL{idx}", row.transform, "Length", 11f, C_WHITE, AdminVerdictColour("Length", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Length")), 24));   // the admin menu's rule (ask 15): Length is no verdict, so it takes the launcher tone
+            BanRowLine(col.transform, "ABT", BanRules.RowHeadPt, C_WHITE);
+            var idLine = new GameObject("ABI");
+            idLine.transform.SetParent(col.transform, false);
+            idLine.AddComponent<RectTransform>();
+            UIFactory.AddHLG(idLine, spacing: 10, forceExpandH: false);
+            UIFactory.AddLE(idLine, minH: BanRules.RowIdLine, prefH: BanRules.RowIdLine, flexH: 0);
+            // The id line holds the id and Copy alone: the id takes its own
+            // width (no size of its own), so the button stands right after it.
+            UIFactory.FitOneLine(UIFactory.CreateText("ABID", idLine.transform, "", BanRules.RowTextPt, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: Vector2.zero));
+            UIFactory.CreateButton($"ABCP{idx}", idLine.transform, "Copy", 11f, C_WHITE, AdminVerdictColour("Copy", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.SharedVerdictWidth(new[] { I18n.Tr("Copy"), I18n.Tr("Copied") }), 22));
+            // The date and the admin: a wrapped line of its own (a long name or
+            // a longer language never runs on under the buttons).
+            BanRowLine(col.transform, "ABM", BanRules.RowTextPt, C_LABEL);
+            BanRowLine(col.transform, "ABR", BanRules.RowTextPt, C_LABEL);
+            BanRowLine(col.transform, "ABDT", BanRules.RowTextPt, C_WHITE);
+            BanRowLine(col.transform, "ABP", BanRules.RowTextPt, C_LABEL);
+            // The admin menu's rule (ask 15): only Unban is a verdict; the others
+            // take the launcher tone.
+            UIFactory.CreateButton($"ABD{idx}", row.transform, "Details", 11f, C_WHITE, AdminVerdictColour("Details", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Details")), 24));
+            UIFactory.CreateButton($"ABL{idx}", row.transform, "Time left", 11f, C_WHITE, AdminVerdictColour("Time left", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Time left")), 24));
+            UIFactory.CreateButton($"ABK{idx}", row.transform, "Links", 11f, C_WHITE, AdminVerdictColour("Links", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Links")), 24));
             UIFactory.CreateButton($"ABU{idx}", row.transform, "Unban", 11f, C_WHITE, AdminVerdictColour("Unban", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Unban")), 24));
             row.SetActive(false);
             return row;
         }
 
+        private static void BanRowLine(Transform col, string name, int pt, Color color)
+        {
+            var t = UIFactory.CreateText(name, col, "", pt, color, UIFactory.AlignTopLeft, sizeDelta: new Vector2(0, 16));
+            UIFactory.SetWordWrap(t, true);
+            UIFactory.SetTextAutoHeight(t, (float)BanRules.LineHeight(pt));
+        }
+
+        /// <summary>Writes one wrapped line of a ban's row: hidden when empty,
+        /// its height never under what `measured` needs at the row's width.
+        /// Raw: other people's text never goes through the catalogue.</summary>
+        private static void SetBanRowLine(GameObject row, string name, string text, string measured, int pt)
+        {
+            var at = row.transform.Find("ABC/" + name);
+            if (at == null) return;
+            at.gameObject.SetActive(measured.Length > 0);
+            if (measured.Length == 0) return;
+            foreach (var c in at.GetComponents<Component>())
+                if (c.GetType().Name == "TextMeshProUGUI")
+                {
+                    UIFactory.SetTextRaw(c, text);
+                    UIFactory.SetTextAutoHeight(c, (float)BanRules.TextHeight(measured, pt, BanRules.RowColumn()));
+                    break;
+                }
+        }
+
+        private static void SetBanRowText(GameObject row, string path, string text)
+        {
+            var at = row.transform.Find(path);
+            if (at == null) return;
+            foreach (var c in at.GetComponents<Component>())
+                if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetTextRaw(c, text); break; }
+        }
+
+        /// <summary>AdminDisplay without a cut: the whole text on one line.</summary>
+        internal static string AdminWhole(string value) { return AdminDisplay(value, 1 << 20); }
+
+        /// <summary>A server date in the player's own order and time zone; a
+        /// plain day stays that day; "" for anything else (left out).</summary>
+        internal static string AdminDate(string iso)
+        {
+            DateTime d;
+            if (string.IsNullOrEmpty(iso)) return "";
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            if (iso.Length <= 10)
+                return DateTime.TryParse(iso, inv, System.Globalization.DateTimeStyles.None, out d) ? DateFmt.Short(d) : "";
+            return DateTime.TryParse(iso, inv,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out d)
+                ? DateFmt.Short(d.ToLocalTime()) : "";
+        }
+
+        private static readonly BanRules.CopyMark banCopy = new BanRules.CopyMark();
+
+        /// <summary>One press of a row's Copy: the id to the clipboard, the
+        /// button answers for a moment, then the page is painted again.</summary>
+        private static void CopyBannedId(string steamId)
+        {
+            if (!banCopy.Press(steamId, Time.realtimeSinceStartup, s => GUIUtility.systemCopyBuffer = s)) return;
+            dirty = true;
+            if (Plugin.Instance != null) Plugin.Instance.StartCoroutine(RepaintAfterCopy());
+        }
+
+        private static IEnumerator RepaintAfterCopy()
+        {
+            yield return new WaitForSecondsRealtime((float)BanRules.CopyMark.ShownSeconds + 0.1f);
+            dirty = true;
+        }
+
         private static void FillAdminBanRow(GameObject row, ApiClient.BannedUserEntry e)
         {
-            row.SetActive(true);   // SETTINGS-R5 H1: the Unban button is bound by WireButton (steam id and name)
-            // Names and reasons are other people's text: AdminDisplay flattens
-            // markup and control characters, and both lines are set raw (a
-            // reason is shown as written, never translated). The server cuts a
-            // reason at 256 characters, so 300 here is the whole of it.
-            var txt = row.transform.Find("ABC/ABT");
-            if (txt != null)
+            var b = e.rec;
+            row.SetActive(b != null);   // SETTINGS-R5 H1: every button is bound by WireButton to the ban it acts on
+            if (b == null) return;
+            // Names, reasons, details and regions are other people's text:
+            // AdminDisplay flattens markup and control characters, every line is
+            // set raw, and nothing is cut.
+            var t = BanRules.RowText(b, BannedRowTimeLeft(e), AdminWhole, AdminDate);
+            SetBanRowLine(row, "ABT",
+                (t.Name.Length > 0 ? "<b>" + t.Name + "</b>" : "")
+                + (t.Word.Length > 0 ? (t.Name.Length > 0 ? "  " : "") + "<color=#FFD27F>" + t.Word + "</color>" : "")
+                + (t.Left.Length > 0 ? "  <color=#FFB0B0>" + t.Left + "</color>" : ""),
+                t.Head(), BanRules.RowHeadPt);
+            SetBanRowText(row, "ABC/ABI/ABID", t.Id);
+            SetBanRowLine(row, "ABM", t.Meta, t.Meta, BanRules.RowTextPt);
+            SetBanRowLine(row, "ABR", "<color=#DDDDDD>" + t.Reason + "</color>", t.Reason, BanRules.RowTextPt);
+            SetBanRowLine(row, "ABDT", "<color=#CFE3FF>" + t.Details + "</color>", t.Details, BanRules.RowTextPt);
+            SetBanRowLine(row, "ABP", "<color=#AAB4C0>" + t.Place + "</color>", t.Place, BanRules.RowTextPt);
+            string n = row.name.Substring(2);
+            var copyBtn = row.transform.Find("ABC/ABI/ABCP" + n);
+            if (copyBtn != null)
             {
-                string name = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? e.steam_id : e.display_name, 28);
-                string left = BannedRowTimeLeft(e);
-                string line = $"<b>{name}</b>" + (left.Length > 0 ? $"  <color=#FFB0B0>{left}</color>" : "");
-                foreach (var c in txt.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetTextRaw(c, line); break; }
+                UIFactory.SetTextRaw(UIFactory.GetButtonText(copyBtn.gameObject), banCopy.Label(e.steam_id, Time.realtimeSinceStartup));
+                WireButton(copyBtn.gameObject, "bancopy|" + e.steam_id, () => CopyBannedId(e.steam_id));
             }
-            var rtxt = row.transform.Find("ABC/ABR");
-            if (rtxt != null)
-            {
-                string reason = AdminDisplay(e.reason, 300);
-                foreach (var c in rtxt.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetTextRaw(c, "<color=#BBBBBB>" + reason + "</color>"); break; }
-            }
-            var lengthBtn = row.transform.Find("ABL" + row.name.Substring(2));
+            var detailsBtn = row.transform.Find("ABD" + n);
+            if (detailsBtn != null) WireButton(detailsBtn.gameObject, "bandetails|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenDetails(b));
+            var linksBtn = row.transform.Find("ABK" + n);
+            if (linksBtn != null) WireButton(linksBtn.gameObject, "banlinks|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenLinks(b));
+            var lengthBtn = row.transform.Find("ABL" + n);
             if (lengthBtn != null)
             {
                 // A server that sends no end time cannot change one either.
@@ -24380,7 +24488,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 // shown and the reason the new length keeps), as Unban is.
                 WireButton(lengthBtn.gameObject, "banlength|" + e.steam_id + "|" + e.display_name + "|" + e.reason, () => StartBanLengthChange(e));
             }
-            var unbanBtn = row.transform.Find("ABU" + row.name.Substring(2));
+            var unbanBtn = row.transform.Find("ABU" + n);
             // Aug 7 item 4: unbanning used to fire on the raw click. Every
             // DESTRUCTIVE admin control in this panel now goes through the same
             // confirm the series controls use — the ban list is a dense pooled
@@ -24529,22 +24637,34 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             });
         }
 
-        /// <summary>The Length button: a new end for an active ban, with a
-        /// confirm (BanRules.LengthChangeText). The reason does not change.</summary>
+        /// <summary>The Time left button: a new end for an active ban, with a
+        /// confirm that shows the time left now, the new length
+        /// (BanRules.LengthChangeText) and the end after the change. The reason
+        /// does not change.</summary>
         private static void StartBanLengthChange(ApiClient.BannedUserEntry e)
         {
             var sid = MatchTracker.LocalSteamId;
             if (e == null || string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(e.steam_id)) return;
-            string who = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? e.steam_id : e.display_name, 28);
+            string who = AdminDisplay(e.rec != null ? BanRules.Who(e.rec, AdminWhole) : e.steam_id, 60);
             string target = e.steam_id;
             string reason = string.IsNullOrEmpty(e.reason) ? "violation" : e.reason;
             PickBanLength(who, target, minutes =>
             {
+                // What is left now, and the end after the change, both counted
+                // from the server's own times (BanRules.EndAfterChange).
+                // An end later than the ban's start plus the maximum is said in
+                // place of an end: the server refuses it (BanRules.EndTaken).
                 string now = BannedRowTimeLeft(e);
+                string after = BanRules.EndAfterChangeLine(
+                    BanRules.EndAfterChange(e.banned_at, e.expires_at, BannedSecondsLeft(e), minutes),
+                    BanRules.LatestEnd(e.banned_at),
+                    d => { var l = d.ToLocalTime(); return DateFmt.Short(l) + " " + l.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture); });
+                // The whole confirm in the admin's language, as the row is.
                 CompetitiveUI.OpenConfirm(
-                    $"Change the length of this ban?\n\n{who}\n{target}\n\n"
-                    + (now.Length > 0 ? $"Now: {now}\n" : "")
-                    + BanRules.LengthChangeText(minutes) + "\n\nThe reason stays as it is.",
+                    I18n.Tr("Change the length of this ban?") + "\n\n" + who + "\n" + target + "\n\n"
+                    + (now.Length > 0 ? I18n.TrF("Time left now: {0}", now) + "\n" : "")
+                    + BanRules.LengthChangeText(minutes)
+                    + (after.Length > 0 ? "\n" + after : "") + "\n\n" + I18n.Tr("The reason stays as it is."),
                     () => ApiClient.AdminBan(sid, target, reason, (ok, resp) =>
                     {
                         Plugin.Log.LogInfo($"[ADMIN] ban length {(ok ? "OK" : "FAIL")}");
@@ -24553,19 +24673,22 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                             CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);
                             ApiClient.FetchBannedUsers(sid);
                         }
-                        else ShowModerationRefusal(I18n.Tr("Length"), resp);
+                        else ShowModerationRefusal(I18n.Tr("Time left"), resp);
                     }, minutes, lengthChange: true));
             });
         }
 
-        /// <summary>A banned row's time left, in English like the Admin bodies:
-        /// "3d 4h 0m left"; "end not reported" for the key with no value (every
-        /// ban ends: never "permanent"); "" when the server sends no end key.</summary>
+        /// <summary>A banned row's time left ("3d 4h 0m left", in the admin's
+        /// language); "end not reported" for the key with no value (every ban
+        /// ends: never "permanent"); "" when the server sends no end key.</summary>
         private static string BannedRowTimeLeft(ApiClient.BannedUserEntry e)
         {
-            if (e == null || !e.seconds_left_known) return "";
-            long? left = BanRules.SecondsLeftNow(e.seconds_left, e.fetched_at, Time.realtimeSinceStartup);
-            return left.HasValue ? BanRules.TimeLeftText(left, translate: false) + " left" : BanRules.TimeLeftText(null, translate: false);
+            return e == null ? "" : BanRules.RowTimeLeft(e.seconds_left_known, BannedSecondsLeft(e));
+        }
+
+        private static long? BannedSecondsLeft(ApiClient.BannedUserEntry e)
+        {
+            return BanRules.SecondsLeftNow(e.seconds_left, e.fetched_at, Time.realtimeSinceStartup);
         }
 
         /* Same treatment for the reverse-by-UUID path, which was unconfirmed for

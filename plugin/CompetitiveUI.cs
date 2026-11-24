@@ -322,6 +322,9 @@ namespace CompetitiveRounds
             || BanUI.PageOpen
             // Ask 14: the player report form and the admins' report viewer (IMGUI,
             // backdrop-less).
+            // Ask 2026-11-24: the Bans page's details editor and links window (the
+            // same kind of surface).
+            || BanAdminUI.AnyOpen
             || PlayerReportUI.AnyOpen;
 
         // AnyModalOwnsInput — the above PLUS every modal that raises its own
@@ -415,10 +418,11 @@ namespace CompetitiveRounds
         // viewer are IMGUI surfaces over the F5 page with no uGUI backdrop. They
         // are drawn before the page block, so while either is open the page's
         // fields would still take clicks outside the report's box and keys once
-        // focused; PlayerReportUI.AnyOpen hides the page block like a popup does.
+        // focused; PlayerReportUI.AnyOpen hides the page block like a popup does,
+        // and BanAdminUI.AnyOpen (the Bans page's two windows) the same way.
         // The report's own children (the list picker, the log preview) are not
         // page IMGUI and are drawn after the block, as before.
-        internal static bool PageImguiHidden => PopupCoversPage || NativeUI.PickerOpen || PlayerReportUI.AnyOpen;
+        internal static bool PageImguiHidden => PopupCoversPage || NativeUI.PickerOpen || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen;
 
         /// <summary>Called from OnGUI. FPS + notifications + match status. The server-down
         /// banner moved to the F5 menu (NativeUI.RefreshServerBanner) — it was constantly
@@ -476,6 +480,10 @@ namespace CompetitiveRounds
             DrawConfirm();
             DrawBugReportModal();
             try { BanUI.DrawPage(); } catch { }   // the ban page (ask 2026-11-13, B5)
+            // The Bans page's windows (ask 2026-11-24): a throw closes them and
+            // the rest of the frame goes on (BanAdminUI.Failed).
+            try { BanAdminUI.Draw(); BanAdminUI.UseUpPointerBehind(); }
+            catch (Exception ex) { BanAdminUI.Failed(ex); }
             DrawBugReportAdminViewer();
             // Ask 14: ahead of the log preview and the list picker, which the
             // form opens and which therefore have to draw on top of it.

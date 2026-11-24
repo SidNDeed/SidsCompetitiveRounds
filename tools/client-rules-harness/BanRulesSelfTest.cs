@@ -48,6 +48,7 @@ namespace CompetitiveRounds
             Lengths(r);
             LengthCap(r);
             Appeal(r);
+            BansPage(r);
             return r;
         }
 
@@ -121,14 +122,6 @@ namespace CompetitiveRounds
             Eq(r, "end key: bansession null", End(ParseBanSession("{\"ban_token\":\"t\",\"ban_seconds_left\":null}")), "end");
             Eq(r, "end key: bansession absent", End(ParseBanSession("{\"ban_token\":\"t\"}")), "noend");
             Eq(r, "end key: not JSON", End(ParseModCheck("nope")), "noend");
-
-            Eq(r, "chunk: seconds_left present", Show(ChunkLong("x\",\"reason\":\"say \\\"seconds_left\\\":5\",\"expires_at\":\"t\",\"seconds_left\":120}", "seconds_left")), "120");
-            Eq(r, "chunk: seconds_left null", Show(ChunkLong("x\",\"expires_at\":null,\"seconds_left\":null}", "seconds_left")), "null");
-            Eq(r, "chunk key: present", ChunkHasKey("x\",\"seconds_left\":120}", "seconds_left") ? "yes" : "no", "yes");
-            Eq(r, "chunk key: null is present", ChunkHasKey("x\",\"seconds_left\":null}", "seconds_left") ? "yes" : "no", "yes");
-            Eq(r, "chunk key: absent", ChunkHasKey("x\",\"reason\":\"r\"}", "seconds_left") ? "yes" : "no", "no");
-            Eq(r, "chunk key: only inside a reason is absent", ChunkHasKey("x\",\"reason\":\"say \\\"seconds_left\\\":5\"}", "seconds_left") ? "yes" : "no", "no");
-            Eq(r, "chunk: seconds_left absent (a 1.41.0 server)", Show(ChunkLong("x\",\"reason\":\"r\"}", "seconds_left")), "null");
         }
 
         private static void SignIn(SelfTestResult r)

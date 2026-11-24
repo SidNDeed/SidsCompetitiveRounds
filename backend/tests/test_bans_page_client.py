@@ -1,0 +1,327 @@
+"""The Bans page's call sites (ask 2026-11-24, lane BAN-CLIENT-1).
+
+What the page shows, sends and reads is BanRules' (plugin/BanListRules.cs),
+which tools/client-rules-harness executes (suite `ban`). This file reads the
+plugin source where those rules meet Unity:
+
+  - the row draws every text of RowText, whole (no cut on any of them), with
+    the height the rule computes; the date with the admin is a line of its
+    own; its buttons are the rule's RowButtons, in that order, and each is
+    wired to its own action (no width is asserted here: the harness holds
+    the column the buttons leave);
+  - a Copy press reaches the clipboard through CopyMark.Press alone;
+  - a details save is sent only for what BeginSave answered, once, its answer
+    is taken only by the save in flight, what was saved goes into the row's
+    entry, and the list is read again only after the server confirmed it;
+    the editors are kept by the banned id (BanRules.DetailsEditors);
+  - the two windows are terms of both gates the page stands behind, are
+    drawn and backed once inside one guard, close their scroll views in a
+    finally, and measure their titles, notes and status line;
+  - the Banned tab draws the region credit; the banned player's line wraps
+    in the Settings cell and is measured on the ban page;
+  - the picker searches the details, and the consent text gained one sentence
+    below its long key.
+
+Every check has a control: the same check on a copy with one change, which
+must make that check's own line appear. Where one check walks a list (the
+row's parts, its buttons, its lines), the controls take one item of it: the
+date line and the id (parts), every button, the date line (lines).
+"""
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+
+from _cs_structure import code_of
+
+REPO = Path(__file__).resolve().parents[2]
+PLUGIN = REPO / "plugin"
+FILES = ("NativeUI.cs", "BanAdminUI.cs", "BanListRules.cs", "CompetitiveUI.cs", "ApiClient.cs", "I18nCatalogues.cs",
+         "InfoLibrary.cs", "BanUI.cs")
+
+BUILD = "private static GameObject BuildAdminBanRow(Transform parent, int idx)"
+FILL = "private static void FillAdminBanRow(GameObject row, ApiClient.BannedUserEntry e)"
+LINE = "private static void SetBanRowLine(GameObject row, string name, string text, string measured, int pt)"
+COPY = "private static void CopyBannedId(string steamId)"
+
+
+def _src():
+    return {f: (PLUGIN / f).read_text(encoding="utf-8") for f in FILES}
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+@lru_cache(maxsize=256)
+def _flat_code(text: str, sig: str = None) -> str:
+    """code_of, flattened, kept per (text, signature): a control changes one
+    file's text, so every other file's reading is the same as the tree's."""
+    return _flat(code_of(text, sig))
+
+
+def _body(src: dict, name: str, sig: str) -> str:
+    return _flat_code(src[name], sig)
+
+
+def _control(src: dict, name: str, old: str, new: str) -> dict:
+    """The copy: `old` must stand exactly once (line ends as LF)."""
+    text = src[name].replace("\r\n", "\n")
+    assert text.count(old) == 1, old
+    src[name] = text.replace(old, new)
+    return src
+
+
+def _row_problems(src: dict) -> list:
+    out = []
+    build, fill, line = _body(src, "NativeUI.cs", BUILD), _body(src, "NativeUI.cs", FILL), _body(src, "NativeUI.cs", LINE)
+    if "vart=BanRules.RowText(b,BannedRowTimeLeft(e),AdminWhole,AdminDate);" not in fill:
+        out.append("the row's texts are not RowText's, whole")
+    for part in ("t.Name", "t.Word", "t.Left", "t.Id", "t.Meta", "t.Reason", "t.Details", "t.Place"):
+        if part not in fill:
+            out.append("the row does not draw " + part)
+    if "Trunc(" in fill or "AdminDisplay(" in fill or "Trunc(" in line:
+        out.append("the row cuts a text")
+    if "UIFactory.SetTextRaw(c,text);" not in line or "BanRules.TextHeight(measured,pt,BanRules.RowColumn())" not in line:
+        out.append("a line is not raw, or its height is not the rule's")
+    if "privatestaticstringAdminWhole" in _flat(src["NativeUI.cs"]) or "AdminDisplay(value,1<<20)" not in _flat(src["NativeUI.cs"]):
+        out.append("AdminWhole cuts")
+    labels = re.findall(r'CreateButton\(\$"AB[A-Z]+\{idx\}",row\.transform,"([^"]+)"', build.replace("Timeleft", "Time left"))
+    want = re.search(r"RowButtons = \{([^}]*)\}", code_of(src["BanListRules.cs"])).group(1)
+    if labels != re.findall(r'"([^"]+)"', want):
+        out.append("the row's buttons are not the rule's")
+    # X5: the date with the admin is a wrapped line of its own (ABM), and the
+    # id line holds the id and Copy alone
+    for name in ("ABT", "ABM", "ABR", "ABDT", "ABP"):
+        if 'BanRowLine(col.transform,"' + name + '"' not in build or 'SetBanRowLine(row,"' + name + '",' not in fill:
+            out.append(name + " is not built and filled")
+    if "idLine.transform" in build.split('CreateButton($"ABCP{idx}",idLine.transform', 1)[-1]:
+        out.append("the id line holds more than the id and Copy")
+    for button, call in (("copyBtn", "CopyBannedId(e.steam_id)"), ("detailsBtn", "BanAdminUI.OpenDetails(b)"),
+                         ("linksBtn", "BanAdminUI.OpenLinks(b)"), ("lengthBtn", "StartBanLengthChange(e)"),
+                         ("unbanBtn", "ConfirmUnban(e.steam_id,e.display_name)")):
+        if not re.search(r"WireButton\(" + button + r"\.gameObject,[^;]*,\(\)=>" + re.escape(call) + r"\);", fill):
+            out.append(button + " is not wired to " + call)
+    return out
+
+
+def test_the_row_draws_every_text_whole_and_wires_its_buttons():
+    assert _row_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("NativeUI.cs", "BanRules.RowText(b, BannedRowTimeLeft(e), AdminWhole, AdminDate)",
+     "BanRules.RowText(b, BannedRowTimeLeft(e), s => AdminDisplay(s, 120), AdminDate)", "the row's texts are not RowText's, whole"),
+    ("NativeUI.cs", 'SetBanRowLine(row, "ABM", t.Meta, t.Meta, BanRules.RowTextPt);', 'SetBanRowLine(row, "ABM", "", "", BanRules.RowTextPt);',
+     "the row does not draw t.Meta"),
+    ("NativeUI.cs", 'SetBanRowText(row, "ABC/ABI/ABID", t.Id);', 'SetBanRowText(row, "ABC/ABI/ABID", "");', "the row does not draw t.Id"),
+    ("NativeUI.cs", 'SetBanRowText(row, "ABC/ABI/ABID", t.Id);', 'SetBanRowText(row, "ABC/ABI/ABID", t.Id); Trunc(t.Id, 20);',
+     "the row cuts a text"),
+    ("NativeUI.cs", "(float)BanRules.TextHeight(measured, pt, BanRules.RowColumn())", "16f", "a line is not raw, or its height is not the rule's"),
+    ("NativeUI.cs", "AdminDisplay(value, 1 << 20)", "AdminDisplay(value, 60)", "AdminWhole cuts"),
+    ("BanListRules.cs", '"Details", "Time left", "Links", "Unban" }', '"Details", "Unban" }', "the row's buttons are not the rule's"),
+    ("NativeUI.cs", 'BanRowLine(col.transform, "ABM", BanRules.RowTextPt, C_LABEL);', "", "ABM is not built and filled"),
+    ("NativeUI.cs", 'BanRowLine(col.transform, "ABM", BanRules.RowTextPt, C_LABEL);',
+     'UIFactory.CreateText("ABM2", idLine.transform, "", BanRules.RowTextPt, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: Vector2.zero);\n'
+     '            BanRowLine(col.transform, "ABM", BanRules.RowTextPt, C_LABEL);', "the id line holds more than the id and Copy"),
+    ("NativeUI.cs", "() => CopyBannedId(e.steam_id)", "() => { }", "copyBtn is not wired to CopyBannedId(e.steam_id)"),
+    ("NativeUI.cs", "() => BanAdminUI.OpenDetails(b)", "() => { }", "detailsBtn is not wired to BanAdminUI.OpenDetails(b)"),
+    ("NativeUI.cs", "() => BanAdminUI.OpenLinks(b)", "() => { }", "linksBtn is not wired to BanAdminUI.OpenLinks(b)"),
+    ("NativeUI.cs", "() => StartBanLengthChange(e)", "() => { }", "lengthBtn is not wired to StartBanLengthChange(e)"),
+    ("NativeUI.cs", "() => ConfirmUnban(e.steam_id, e.display_name)", "() => { }", "unbanBtn is not wired to ConfirmUnban(e.steam_id,e.display_name)"),
+])
+def test_control_the_row(name, old, new, want):
+    assert want in _row_problems(_control(_src(), name, old, new))
+
+
+def _copy_problems(src: dict) -> list:
+    out = []
+    copy = _body(src, "NativeUI.cs", COPY)
+    if copy.count("banCopy.Press(steamId,Time.realtimeSinceStartup,s=>GUIUtility.systemCopyBuffer=s)") != 1:
+        out.append("V3: the row's Copy does not write through CopyMark once")
+    if copy.count("systemCopyBuffer") != 1:
+        out.append("V3: the row's Copy writes the clipboard another time")
+    ui = _flat(code_of(src["BanAdminUI.cs"]))
+    if ui.count("systemCopyBuffer") != 1 or "_copy.Press(l.SteamId,now,s=>GUIUtility.systemCopyBuffer=s);" not in ui:
+        out.append("V3: the links window's Copy does not write through CopyMark once")
+    if 'GUI.Button(newRect(idW,y,120,24),_copy.Label(l.SteamId,now),_buttonStyle)&&ClickGuard.Claim("cr_banlinks_copy_"+l.SteamId)' not in ui:
+        out.append("V3: the links window's Copy is not one claim per click")
+    return out
+
+
+def test_v3_copy_writes_the_clipboard_once_per_click():
+    assert _copy_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("NativeUI.cs", "banCopy.Press(steamId, Time.realtimeSinceStartup, s => GUIUtility.systemCopyBuffer = s)",
+     "banCopy.Press(steamId, Time.realtimeSinceStartup, s => { GUIUtility.systemCopyBuffer = s; })",
+     "V3: the row's Copy does not write through CopyMark once"),
+    ("NativeUI.cs", "Plugin.Instance.StartCoroutine(RepaintAfterCopy());", "Plugin.Instance.StartCoroutine(RepaintAfterCopy()); GUIUtility.systemCopyBuffer = steamId;",
+     "V3: the row's Copy writes the clipboard another time"),
+    ("BanAdminUI.cs", "_copy.Press(l.SteamId, now, s => GUIUtility.systemCopyBuffer = s);", "GUIUtility.systemCopyBuffer = l.SteamId;",
+     "V3: the links window's Copy does not write through CopyMark once"),
+    ("BanAdminUI.cs", '\n                        && ClickGuard.Claim("cr_banlinks_copy_" + l.SteamId))', ")", "V3: the links window's Copy is not one claim per click"),
+])
+def test_control_the_copy(name, old, new, want):
+    assert want in _copy_problems(_control(_src(), name, old, new))
+
+
+def _save_problems(src: dict) -> list:
+    out = []
+    save = _body(src, "BanAdminUI.cs", "private static void Save()")
+    order = ["BanRules.DetailsSavesave=edit.BeginSave(Time.realtimeSinceStartup);", "if(save==null)return;",
+             "ApiClient.SaveBanDetails(sid,edit.SteamId,save,(ok,resp)=>", "if(!edit.Takes(save))return;",
+             "boolsaved=edit.Answer(ok,resp,save);", "if(!saved||!ApiClient.IsAdmin)return;", "BanRules.ApplySaved(entry,save,a);",
+             "ApiClient.FetchBannedUsers(sid);"]
+    at = [save.find(x) for x in order]
+    if min(at) < 0 or at != sorted(at):
+        out.append("V4: a save is not BeginSave, then one request, then its own answer, then the entry, then the list")
+    ui = _flat(code_of(src["BanAdminUI.cs"]))
+    if len(re.findall(r"\bSaveBanDetails\(", ui)) != 1:
+        out.append("V4: a save is sent from another place")
+    if "GUI.enabled=free&&closed==null;if(GUI.Button(newRect(x,by,140,28),I18n.Tr(\"Save\")" not in ui:
+        out.append("V4: Save is open while one is in flight or a text is over its limit")
+    # X2: one ban has one editor; a close keeps a changed or sent one, and the
+    # second button is the one close that drops typed text
+    opened = _body(src, "BanAdminUI.cs", "internal static void OpenDetails(BanRules.BanEntry b)")
+    if "_edit=_editors.Open(b,Time.realtimeSinceStartup);" not in opened or "newBanRules.DetailsEdit(" in ui:
+        out.append("V4: an editor is made beside the kept one, so a second save can be sent")
+    if "_editors.Park(_edit);" not in _body(src, "BanAdminUI.cs", "private static void Close()"):
+        out.append("X2: a close drops what was typed")
+    editor = _body(src, "BanAdminUI.cs", "private static void DrawEditor()")
+    if "stringsecond=e.CancelWord();" not in editor or "{_editors.Discard(e);_edit=null;}" not in editor:
+        out.append("X2: the second button does not say what it drops, or drops it another way")
+    if not editor.startswith("{BanRules.DetailsEdite=_edit;e.GiveUp(Time.realtimeSinceStartup);"):
+        out.append("X2: a save without an answer never opens Save again")
+    if "if(row!=null&&row.rec!=null&&!ReferenceEquals(row.rec,entry)&&row.steam_id==edit.SteamId)BanRules.ApplySaved(row.rec,save,a);" not in save:
+        out.append("X2: the list's current entry does not get what was saved")
+    # X3: the caps are the rule's
+    if ui.count("BanRules.FieldCap(BanRules.NameMax)") != 1 or ui.count("BanRules.FieldCap(BanRules.DetailsMax)") != 1 or "Max*2" in ui:
+        out.append("X3: a field's cap is not the rule's")
+    api = _body(src, "ApiClient.cs", "internal static void SaveBanDetails(string adminSteamId, string targetSteamId, BanRules.DetailsSave save,")
+    if "PostRequest(baseUrl+BanRules.PathDetails,BanRules.DetailsBody(adminSteamId,targetSteamId,save,sig),done)" not in api:
+        out.append("the save is not BanRules.DetailsBody on the contract's route")
+    if '$"admin:{adminSteamId}:{BanRules.ActionDetails}:{targetSteamId}"' not in api:
+        out.append("the save is signed another way")
+    links = _body(src, "ApiClient.cs", "internal static void FetchBanLinks(string adminSteamId, string targetSteamId, Action<bool, string> done)")
+    if '$"admin:{adminSteamId}:{BanRules.ActionLinks}:{targetSteamId}"' not in links or "baseUrl+BanRules.PathLinks" not in links:
+        out.append("the links are asked for another way")
+    if "if(e.NameShown)" not in editor or "e.Name=GUI.TextField(" not in editor:
+        out.append("ADD1: the name field is not behind the rule")
+    return out
+
+
+def test_v4_a_save_is_sent_once_and_the_list_is_read_after_it():
+    assert _save_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("BanAdminUI.cs", "if (save == null) return;", "", "V4: a save is not BeginSave, then one request, then its own answer, then the entry, then the list"),
+    ("BanAdminUI.cs", "if (!edit.Takes(save)) return;", "", "V4: a save is not BeginSave, then one request, then its own answer, then the entry, then the list"),
+    ("BanAdminUI.cs", "if (!saved || !ApiClient.IsAdmin) return;", "", "V4: a save is not BeginSave, then one request, then its own answer, then the entry, then the list"),
+    ("BanAdminUI.cs", "internal static bool AnyOpen", "static void Twice() { ApiClient.SaveBanDetails(null, null, null, null); }\n        internal static bool AnyOpen",
+     "V4: a save is sent from another place"),
+    ("BanAdminUI.cs", "GUI.enabled = free && closed == null;", "GUI.enabled = closed == null;", "V4: Save is open while one is in flight or a text is over its limit"),
+    ("BanAdminUI.cs", "_edit = _editors.Open(b, Time.realtimeSinceStartup);", "_edit = new BanRules.DetailsEdit(b);",
+     "V4: an editor is made beside the kept one, so a second save can be sent"),
+    ("BanAdminUI.cs", "            _editors.Park(_edit);\n", "", "X2: a close drops what was typed"),
+    ("BanAdminUI.cs", "_editors.Discard(e);", "_editors.Park(e);", "X2: the second button does not say what it drops, or drops it another way"),
+    ("BanAdminUI.cs", "            e.GiveUp(Time.realtimeSinceStartup);\n", "", "X2: a save without an answer never opens Save again"),
+    ("BanAdminUI.cs", "                            BanRules.ApplySaved(row.rec, save, a);\n", "                            { }\n",
+     "X2: the list's current entry does not get what was saved"),
+    ("BanAdminUI.cs", "BanRules.FieldCap(BanRules.DetailsMax)", "BanRules.DetailsMax * 2", "X3: a field's cap is not the rule's"),
+    ("ApiClient.cs", "PostRequest(baseUrl + BanRules.PathDetails,", "PostRequest(baseUrl + BanRules.PathLinks,",
+     "the save is not BanRules.DetailsBody on the contract's route"),
+    ("ApiClient.cs", "{BanRules.ActionDetails}", "{BanRules.ActionLinks}", "the save is signed another way"),
+    ("ApiClient.cs", "string url = baseUrl + BanRules.PathLinks", "string url = baseUrl + BanRules.PathDetails", "the links are asked for another way"),
+    ("BanAdminUI.cs", "if (e.NameShown)", "if (true)", "ADD1: the name field is not behind the rule"),
+])
+def test_control_the_save(name, old, new, want):
+    assert want in _save_problems(_control(_src(), name, old, new))
+
+
+GUARDED = "try{BanAdminUI.Draw();BanAdminUI.UseUpPointerBehind();}catch(Exceptionex){BanAdminUI.Failed(ex);}"
+
+
+def _window_problems(src: dict) -> list:
+    out = []
+    cu = _flat(code_of(src["CompetitiveUI.cs"]))
+    if "||BanAdminUI.AnyOpen||PlayerReportUI.AnyOpen;" not in cu.split("BackdroplessModalOpen=>", 1)[1].split(";", 1)[0] + ";":
+        out.append("the windows are no term of BackdroplessModalOpen")
+    if "PageImguiHidden=>PopupCoversPage||NativeUI.PickerOpen||BanAdminUI.AnyOpen||" not in cu:
+        out.append("the page's IMGUI stays up under the windows")
+    # X1: one guard around both calls, and nothing of them outside it
+    if cu.count(GUARDED) != 1 or cu.count("BanAdminUI.Draw();") != 1 or cu.count("BanAdminUI.UseUpPointerBehind();") != 1:
+        out.append("the windows are not drawn and backed once, inside the guard")
+    ui = _flat(code_of(src["BanAdminUI.cs"]))
+    if ui.count("GUI.BeginScrollView(") != 2 or ui.count("finally{GUI.EndScrollView();}") != 2 or ui.count("GUI.EndScrollView();") != 2:
+        out.append("X1: a scroll view's end is not in a finally")
+    failed = _body(src, "BanAdminUI.cs", "internal static void Failed(Exception ex)")
+    if not failed.startswith("{try{Close();}") or "GUI.enabled=true;if(_failLogged)return;_failLogged=true;Plugin.Log.LogWarning(" not in failed:
+        out.append("X1: a throw does not close the windows and write one line a session")
+    if "internalstaticboolAnyOpen{get{return_edit!=null||_linksOpen;}}" not in ui:
+        out.append("AnyOpen is not both windows")
+    # X2 (e): the role is read first, whether a window is open or not
+    draw = _body(src, "BanAdminUI.cs", "internal static void Draw()")
+    drop = _body(src, "BanAdminUI.cs", "private static void Drop()")
+    if not draw.startswith("{if(!ApiClient.IsAdmin){if(AnyOpen||_ban!=null||_editors.Kept>0)Drop();return;}if(!AnyOpen)return;if(!NativeUI.IsOpen){Close();return;}") \
+            or "_editors.Clear();_ban=null;_linksOpen=false;_links=null;" not in drop:
+        out.append("a window or a kept editor outlives the page or the admin")
+    if ui.count("stringcredit=BanRules.RegionCreditLine(a);if(credit.Length>0)y=put(y,credit,_creditStyle);") != 1:
+        out.append("ADD2: the region credit is not drawn under the regions")
+    # X4 and X5: the status line, the titles and the notes are measured
+    editor = _body(src, "BanAdminUI.cs", "private static void DrawEditor()")
+    links = _body(src, "BanAdminUI.cs", "private static void DrawLinks()")
+    if "floatlineH=Height(_plainStyle,line,w);" not in editor or "GUI.Label(newRect(x,cy,w,lineH),line,_plainStyle);" not in editor:
+        out.append("X4: the status line is not drawn at its measured height")
+    if "fontSize=18,fontStyle=FontStyle.Bold,richText=false,wordWrap=true" not in ui:
+        out.append("X5: the windows' titles do not wrap")
+    if "GUI.Label(newRect(x,y,w,titleH),title,_titleStyle);" not in editor or "GUI.Label(newRect(x,cy,w,noteH),note,_noteStyle);" not in editor \
+            or "GUI.Label(newRect(x,y,w,titleH),title,_titleStyle);" not in links or "GUI.Label(newRect(x,y+titleH+2f,w,noteH),note,_noteStyle);" not in links:
+        out.append("X5: a window's title or note is not drawn at its measured height")
+    if "richText=true" in ui:
+        out.append("a window draws other people's text as markup")
+    nu = _flat(code_of(src["NativeUI.cs"]))
+    # X9: the credit on the Banned sub-tab
+    refresh = _body(src, "NativeUI.cs", "private static void RefreshBannedTab()")
+    if "stringcredit=BanRules.ListCreditLine(recs);" not in refresh or "creditGO.SetActive(credit.Length>0);" not in refresh \
+            or 'txtAdminBansCredit=UIFactory.CreateText("ABCredit",panel.transform,"",' not in _body(src, "NativeUI.cs", "private static GameObject BuildBannedTab(Transform parent)"):
+        out.append("X9: the Banned tab does not draw the region credit")
+    return out
+
+
+def test_the_windows_stand_behind_both_gates():
+    assert _window_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("CompetitiveUI.cs", "            || BanAdminUI.AnyOpen\n", "", "the windows are no term of BackdroplessModalOpen"),
+    ("CompetitiveUI.cs", "NativeUI.PickerOpen || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen;", "NativeUI.PickerOpen || PlayerReportUI.AnyOpen;",
+     "the page's IMGUI stays up under the windows"),
+    ("CompetitiveUI.cs", "try { BanAdminUI.Draw(); BanAdminUI.UseUpPointerBehind(); }\n            catch (Exception ex) { BanAdminUI.Failed(ex); }",
+     "BanAdminUI.Draw();\n            BanAdminUI.UseUpPointerBehind();", "the windows are not drawn and backed once, inside the guard"),
+    ("CompetitiveUI.cs", "try { BanAdminUI.Draw(); BanAdminUI.UseUpPointerBehind(); }", "try { BanAdminUI.Draw(); }",
+     "the windows are not drawn and backed once, inside the guard"),
+    ("BanAdminUI.cs", "try { LinksBody(iw, true); }\n                finally { GUI.EndScrollView(); }", "LinksBody(iw, true);\n                GUI.EndScrollView();",
+     "X1: a scroll view's end is not in a finally"),
+    ("BanAdminUI.cs", "if (_failLogged) return;", "", "X1: a throw does not close the windows and write one line a session"),
+    ("BanAdminUI.cs", "return _edit != null || _linksOpen;", "return _edit != null;", "AnyOpen is not both windows"),
+    ("BanAdminUI.cs", "if (AnyOpen || _ban != null || _editors.Kept > 0) Drop();", "if (AnyOpen) Drop();",
+     "a window or a kept editor outlives the page or the admin"),
+    ("BanAdminUI.cs", "if (credit.Length > 0) y = put(y, credit, _creditStyle);", "", "ADD2: the region credit is not drawn under the regions"),
+    ("BanAdminUI.cs", "GUI.Label(new Rect(x, cy, w, lineH), line, _plainStyle);", "GUI.Label(new Rect(x, cy, w, 60), line, _plainStyle);",
+     "X4: the status line is not drawn at its measured height"),
+    ("BanAdminUI.cs", "fontSize = 18, fontStyle = FontStyle.Bold, richText = false, wordWrap = true",
+     "fontSize = 18, fontStyle = FontStyle.Bold, richText = false, wordWrap = false", "X5: the windows' titles do not wrap"),
+    ("BanAdminUI.cs", "GUI.Label(new Rect(x, y + titleH + 2f, w, noteH), note, _noteStyle);", "GUI.Label(new Rect(x, y + 30, w, 36), note, _noteStyle);",
+     "X5: a window's title or note is not drawn at its measured height"),
+    ("BanAdminUI.cs", "_buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 13 };", "_buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 13, richText = true };",
+     "a window draws other people's text as markup"),
+    ("NativeUI.cs", "creditGO.SetActive(credit.Length > 0);", "creditGO.SetActive(false);", "X9: the Banned tab does not draw the region credit"),
+])
+def test_control_the_windows(name, old, new, want):
+    assert want in _window_problems(_control(_src(), name, old, new))

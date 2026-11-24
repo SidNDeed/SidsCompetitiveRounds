@@ -547,8 +547,12 @@ def _h5b(src):
     assert launcher == list(H5B_LAUNCHER_SITES), launcher
 
 
-H5B_SHARED_SITES = 2   # the flag row's Accept/Discard and the series row's four verdicts
-H5B_VERDICT_SITES = ('I18n.Tr("Details")', 'I18n.Tr("Length")', 'I18n.Tr("Unban")')
+# the flag row's Accept/Discard, the series row's four verdicts, and the ban
+# row's Copy with the word it answers (Copied)
+H5B_SHARED_SITES = 3
+# the flag row's Details and the ban row's Details, Time left, Links and Unban:
+# compared sorted, so each label's count is held and their order is not
+H5B_VERDICT_SITES = ('I18n.Tr("Details")', 'I18n.Tr("Details")', 'I18n.Tr("Time left")', 'I18n.Tr("Links")', 'I18n.Tr("Unban")')
 H5B_LAUNCHER_SITES = ("I18n.Tr(label)",)
 
 
