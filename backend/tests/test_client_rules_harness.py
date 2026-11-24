@@ -1958,21 +1958,24 @@ _ADMIN_CASES = [
     'width: verdicts that sit together share the widest width (Accept+Discard 75), a lone short one floors at 70, an empty set floors at 70',
     'pack: 600+8+600+8+600 overruns 1812 so the third starts row 2; 900+8+904 is exactly 1812 and stays; 900+8+905 wraps; an empty set has no rows',
     'pack: the widest packed row is 1208 over 2 rows and fits; a 2000 px button has its own row, is 2000 wide and does not fit',
-    'table: 19 packed launchers with distinct ids and every label ending in ..., plus 4 header launchers and 8 verdicts',
-    'table: AMutes looks up to Unmute Player... and an unknown id to null; Chat is the one group a moderator shares, Players, Server and Queues hide whole',
-    "layout: the Actions page is Chat, Players, Server in that order and Queues is the second page's only group",
-    'layout: Chat is Mute Player, Mute From Message, Delete Chat Message, Unmute Player, Chat Lockdown',
-    'layout: Players is Ban Steam ID, Grant Achievement, Grant Artist, Revoke Artist, Grant Translator, Revoke Translator',
-    'layout: Server is Server Alert, End Alert, Admin Roster, Action Log; Queues is Bug Reports, Player Reports, Cosmetic Reviews, Approved Update Queue',
-    'scope: a moderator sees Mute Player, Mute From Message, Delete Chat Message and Unmute Player, nothing else, one page and no bar; an admin sees two pages and the bar',
-    'scope: a moderator is always on page 0; an admin keeps page 1 and any other value is page 0',
+    'table: 19 launchers with distinct ids and every label ending in ..., plus 6 header launchers and 10 verdicts',
+    'table: AMutes looks up to Unmute Player... and an unknown id to null',
+    'layout: one row of seven sub-tabs',
+    "layout: every launcher stands on exactly one page (a list's rows hold Unmute, End and the roster's records; the Log page is the action log); ! takes something away",
+    'layout: every launcher of the menu before this one is in the table',
+    'scope: a moderator sees Mute Player, Mute From Message, Unmute Player and Delete Chat Message, nothing else, one page and no row of sub-tabs; an admin sees seven',
+    'scope: an admin has the mute list, the alerts and the roster as lists, so no button opens them a second time; what takes something away stands last',
+    'scope: a moderator is always on Chat; an admin keeps the page asked for, and a number that is no page is the Overview',
+    'layout: a sub-tab carries the number of what waits, none for 0 or unknown, 999+ past 999',
     'colour: a launcher is Launcher, a positive verdict Positive, a negative one Negative, any disabled button Disabled, navigation Nav or NavActive',
-    'colour: Accept, Unban, Win T1 and Win T2 are Positive; Discard, Void Series and Reverse Negative; Details and an unknown label Launcher',
-    "fit: in every locale each group packs within 1812 px in at most two rows (the Players row's width per locale printed)",
+    'colour: Accept, Unban, Win T1, Win T2 and Unmute are Positive; Discard, Void Series, Reverse and End alert Negative; Details and an unknown label Launcher',
+    'colour: the launchers that take something away are red, the others plain',
+    "fit: in every locale and for both roles each page's buttons pack within 1812 px in at most two rows (the Chat page's row per locale printed)",
+    "fit: a role's count and its two buttons are within a third of the Server page in every locale",
     'fit: on each page in each locale the widest translated label gets a button at least its text plus padding and at most 400 px (each named with text width -> button width)',
-    'fit: Actions and Queues fit their 180 px page tabs at 14 pt in every locale (text plus padding per locale printed)',
+    'fit: the seven sub-tabs stand in one row and each label with its number fits its tab at 14 pt in every locale (text plus padding per locale printed)',
     'fit: in every locale the quarantine and series verdict widths stay at or under 140 px (quarantine/series per locale printed)',
-    'i18n: every launcher, header-launcher, verdict, page and caption key has a translation in es, ru, uk and sv (allowed to equal English: es Chat, sv Server)',
+    'i18n: every launcher, header-launcher, verdict and page key has a translation in es, ru, uk and sv (allowed to equal English: es Chat, sv Server)',
 ]
 def test_the_admin_menu_suite_ran_every_case_and_none_failed(harness_run):
     suites = _suites(harness_run)
@@ -1991,6 +1994,124 @@ def test_each_admin_menu_case_passes_with_a_measurement(harness_run, name):
     assert " | got=" in line and not line.rstrip().endswith("| got="), (
         "the case printed no measurement: " + line)
 
+
+# -- ADMIN-UI-1: the drawings', the reads' and the pages' rules --------
+#
+# AdminChartRules.cs holds the drawings' arithmetic and the palette (contrast and
+# distance by measure), AdminModel.cs parses the overview's, the moderator log's
+# and the chat lists' answers by hand (a short, odd or older answer never throws),
+# AdminPageRules.cs holds the pages' words and their measures in five languages.
+# Every case prints its measurement.
+_ADMIN_PAGE_CASES = {
+    'admincharts': [
+        'scale: the top is the first tick at or above the maximum (0 has a top of 1; 10000 stands at the top of its own scale)',
+        'scale: ticks are whole numbers from 0 to the top',
+        'scale: every maximum to 20000 has two to five ticks and none of them is under its maximum',
+        'scale: the largest whole number has a scale and it ends',
+        "scale: a value's share of the plot is between 0 and 1, and a scale of no height gives 0",
+        'series: drawn when the axis is there and each series has its length; a missing array, an unequal one or an empty axis is not recorded; a null inside is drawn',
+        'series: the largest reading; 0 for all 0 and for no reading at all',
+        'stack: a column is the sum of the parts that were read; a column none of which was read has no height, not 0',
+        "stack: the parts stand on one another in the series' order; a part of 0 or null has no height and lifts nothing",
+        'lines: a null ends a stretch, a lone reading is a stretch of one, a 0 is a reading',
+        'lines: the newest reading that was taken',
+        'pointer: the column under it; none outside the plot, in a plot of no width or over no columns',
+        'columns: each has its slot, the gap shared by both sides',
+        'axis: so many labels that two never touch',
+        'axis: the last label always, then every k-th before it',
+        "palette: every colour's contrast over the panel is at least 3",
+        "palette: the seven colours are the ruling's (the violet as T1's W10 has it)",
+        "palette: each drawing's colours by index into the seven; the moderator groups red, gold, blue, orange, violet, grey",
+        'palette: two colours that touch in a drawing are at least 30 apart in CIELAB and any two of one drawing at least 10, Usual',
+        'palette: two colours that touch in a drawing are at least 30 apart in CIELAB and any two of one drawing at least 10, Protan',
+        'palette: two colours that touch in a drawing are at least 30 apart in CIELAB and any two of one drawing at least 10, Deutan',
+        'palette: the measure tells a pair that is too near (a colour and its neighbour by 0.02)',
+        'palette: the contrast measure is 21 between black and white and 1 between a colour and itself',
+    ],
+    'adminmodel': [
+        'overview: every scalar of the contract is read as it stands',
+        'overview: every waiting pair is read, count and time',
+        'overview: every array is read, a null inside kept a null',
+        'overview: the last actions are read',
+        'overview: what waits is the sum of the pairs, the oldest the earliest time of one that waits',
+        'overview: an answer with no key at all is read, and everything in it is absent (an older server)',
+        'overview: a null in any one place leaves the answer read and changes one group alone (scalars, waits or arrays)',
+        'overview: a null is not an absent key, and the sum leaves it out',
+        "overview: a value of another type than the contract's counts as absent, never as 0",
+        'overview: a number past 2^53 (no exact whole there) counts as absent; 2^53 itself is read',
+        'overview: names holding quotes, brackets and the words of a key are read whole and change no other key',
+        'reader: no text throws out of it, a cut answer at every third character included',
+        'reader: a cut text, a list and an answer with words after it are no answer; a byte order mark before it is nothing',
+        "log: rows, counts, the next page's key and the player are read; a row that is no row is left out; a count without a word or number is left out",
+        "log: the last page's next is no key, and an empty log is read as one",
+        'log: an answer without counts has none, not an empty list',
+        'time: UTC, an offset followed, a day at its start, and no time for a text that is none',
+    ],
+    'adminpages': [
+        'tiles: online, the four queues added, games today, what waits added, active bans',
+        "tiles: the notes are live games, the four queues, today against the mean, the oldest's age and the bans that end",
+        'days: the tile of today and every per-day drawing say whose day it is',
+        'waits: a sum of five of six says which one it does not hold',
+        'tiles: an answer without the keys (and no answer at all) says not recorded yet, never 0 or nothing',
+        'no answer: not recorded yet is for an absent key and for a 404 alone; a read on its way, a failed one and none asked say so',
+        "waits: the Reviews page's line is the sum, what it leaves out, or why there is none",
+        "lists: being read, could not be read, or read: no count and no emptiness before the list's own read answered, and a failed refresh says so",
+        'lists: each state in its words',
+        'tiles: a queue that is not measured makes the sum not measured, not a smaller number; a null says not measured',
+        'tiles: more, as many, as many at 0, and nothing against an unknown',
+        'numbers: a whole past 2^53 is written by its digits, never through a wrapped cast',
+        'waits: with nothing waiting it is said in words',
+        'ages: minutes to the hour, hours to the second day, then days; a time ahead of the clock is just now; no time has no age',
+        'time left: ends now, at least a minute, hours, days',
+        'time left: the passed share is within 0 and 1 and unknown without both ends',
+        'log: a record is found again by its time and its action, by the label or the stored word',
+        "log: a kind's bar has its group's colour, grey for every other word",
+        "drawings: a column's words are its numbers, and a reading that was not taken says so",
+        "drawings: the disconnects' sentence says in each language that a leave from an FFA game is not in them",
+        'drawings: a legend word for every series of the contract',
+        "waits: each pair with its number and the oldest's age; the mail reports alone open nothing in the game",
+        'waits: absent, null, 0 and a count without a time each say what they are',
+        'versions: the current one is marked by a word as well',
+        'server: maintenance and lockdown in words, unknown said as unknown',
+        'log: only the filters that are set are sent, the search trimmed and cut at 64, the limit within 1 and 100, the time in UTC',
+        'log: whom by name, by id where no name is known, by the target where no player stands; why is the reason, else the sentence; the details hold every fact',
+        'log: the caption names the records shown and their number, and no number where the answer has none',
+        'log: a server without the read, a failed read, a read on its way, none yet and no record each say so; a full table says nothing',
+        'overview: how old the answer is, or why there is none',
+        'overview: asked again 60 s after it was last asked, never while an answer is awaited, never before the first',
+        'fit: in every language each text of this list is within the width the rules give its place',
+        'fit: the measure says so of a text that is too wide',
+    ],
+}
+
+
+@pytest.mark.parametrize("suite", sorted(_ADMIN_PAGE_CASES))
+def test_the_admin_pages_suites_ran_every_case_and_none_failed(harness_run, suite):
+    suites = _suites(harness_run)
+    assert suite in suites, "the %s suite did not report" % suite
+    run, fail, verdict = suites[suite]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[%s\] (PASS|FAIL) " % suite, harness_run.stdout, re.M))
+    assert printed == run == len(_ADMIN_PAGE_CASES[suite]), (suite, printed, run)
+
+
+@pytest.mark.parametrize("suite,name", [(s, n) for s in sorted(_ADMIN_PAGE_CASES) for n in _ADMIN_PAGE_CASES[s]])
+def test_each_admin_pages_case_passes_with_a_measurement(harness_run, suite, name):
+    line = _named_case(harness_run, name, suite)
+    assert line.startswith("[%s] PASS" % suite), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
+def test_the_admin_pages_rules_compile_into_the_harness_and_their_cases_never_ship():
+    included = re.findall(r'<Compile Include="([^"]+)"', HARNESS.read_text(encoding="utf-8"))
+    plugin_proj = (REPO / "plugin" / "CompetitiveRounds.csproj").read_text(encoding="utf-8")
+    for rules in ("AdminChartRules", "AdminModel", "AdminPageRules", "AdminMenuRules"):
+        assert any(p.endswith("plugin/%s.cs" % rules) for p in included), rules
+        assert "%sSelfTest.cs" % rules in included
+        assert "%sSelfTest" % rules not in plugin_proj
+        assert not (REPO / "plugin" / ("%sSelfTest.cs" % rules)).exists()
+# -- ADMIN-UI-1 ends
 
 # -- ask 3: what each cosmetic carrier last wrote (suite cosmeticcarrier) ----
 #

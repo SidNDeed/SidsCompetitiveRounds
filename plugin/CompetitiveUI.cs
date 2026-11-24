@@ -520,6 +520,7 @@ namespace CompetitiveRounds
                 DrawCardStatsSearch();   // Aug 31 — Card Stats card search
                 DrawHistorySearch();  // Bug 263 — My Stats opponent search
                 DrawInfoSearch();     // Aug 23 r2 — Info library article search
+                DrawAdminSearch();    // ADMIN-UI-1: the admin pages' search field
             }
             // The picker's own search field, alone: the picker is one of the surfaces
             // the block hides under (its field and the page's must not share focus).
@@ -2342,6 +2343,38 @@ namespace CompetitiveRounds
                               I18n.Tr("<color=#7788AA><i>search players...</i></color>"), compareSearchHintStyle);
                 if (next != cur)
                     NativeUI.HistorySearch = next;
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
+        // ADMIN-UI-1: the admin pages' search field (the Log's today), the same
+        // IMGUI-over-anchor pattern, its own focus flag in the T-chat mutex.
+        // NativeUI.AdminSearch owns the debounce.
+        private static bool adminSearchFocused = false;
+        private const string ADMIN_SEARCH_CTRL = "AdminSearchField";
+        private static void DrawAdminSearch()
+        {
+            adminSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.AdminSearchShown, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = NativeUI.GetAdminSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (compareSearchStyle == null)
+                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                if (compareSearchHintStyle == null)
+                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                float h = Mathf.Max(r.height, 22f);
+                var fieldRect = new Rect(r.x, r.y, r.width, h);
+                string cur = NativeUI.AdminSearch;
+                GUI.SetNextControlName(ADMIN_SEARCH_CTRL);
+                string next = GUI.TextField(fieldRect, cur, compareSearchStyle);
+                adminSearchFocused = GUI.GetNameOfFocusedControl() == ADMIN_SEARCH_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search...</i></color>"), compareSearchHintStyle);
+                if (next != cur)
+                    NativeUI.AdminSearch = next;
             }
             catch { /* search is best-effort cosmetic */ }
         }
@@ -7706,6 +7739,8 @@ namespace CompetitiveRounds
                 || infoSearchFocused
                 // Aug 31: the Card Stats search field, same contract.
                 || cardStatsSearchFocused
+                // ADMIN-UI-1: the admin pages' search field, same contract.
+                || adminSearchFocused
                 // Sept 6: the mail composer's subject/body fields, same contract (design B-4).
                 || MailUI.AnyFieldFocused) { quickChatOpen = false; DwClose(); CloseChatInput(discardDraft: false); return; }
 
@@ -8216,7 +8251,7 @@ namespace CompetitiveRounds
             // Same modal exclusions as the Q wheel, PLUS the Q wheel itself.
             if (chatInputOpen || AnyModalOwnsInput || quickChatOpen
                 || compareSearchFocused || lbSearchFocused
-                || histSearchFocused || infoSearchFocused
+                || histSearchFocused || infoSearchFocused || adminSearchFocused
                 || pickerSearchFocused || cardStatsSearchFocused
                 || MailUI.AnyFieldFocused) { DwClose(); return; }
             if (IsVanillaChatTyping()) { DwClose(); return; }
@@ -8503,6 +8538,7 @@ namespace CompetitiveRounds
                 || compareSearchFocused || lbSearchFocused
                 || histSearchFocused
                 || infoSearchFocused
+                || adminSearchFocused
                 || pickerSearchFocused
                 || cardStatsSearchFocused
                 || MailUI.AnyFieldFocused) { QcClose(); return; }

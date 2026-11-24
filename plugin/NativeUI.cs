@@ -3157,8 +3157,6 @@ namespace CompetitiveRounds
              * stay blank, and Save sends an empty set the server rejects
              * silently. */
             _tVoteLocalEdited = false; _tVoteSlotSig = "";
-            adminFlagRowPool.Clear();adminBanRowPool.Clear();adminSeriesRowPool.Clear();adminActLogRowPool.Clear();
-            adminQuarantineRowPool.Clear();adminQuarantineRowBindings.Clear();
             artistRows.Clear();artistBlockRows.Clear();liveBetRowPool.Clear();
             comparePickerRows.Clear();comparePickerTexts.Clear();comparePickerSteamIds.Clear();
             ffaBrowserRows.Clear();ffaBetLobbyRows.Clear();ffaCfgHostBtns.Clear();
@@ -3237,7 +3235,7 @@ namespace CompetitiveRounds
             tIndRow.SetActive(false);
             tournamentIndRow = tIndRow;
             BuildTabBar(content.transform);
-            tabPanels=new GameObject[NUM_TABS];tabPanels[0]=BuildMyStatsTab(content.transform);tabPanels[1]=BuildLeaderboardTab(content.transform);tabPanels[2]=BuildCardStatsTab(content.transform);tabPanels[3]=BuildAchievementsTab(content.transform);tabPanels[4]=BuildShopTab(content.transform);tabPanels[5]=BuildSettingsTab(content.transform);tabPanels[6]=BuildAdminTab(content.transform);tabPanels[7]=BuildTournamentsTab(content.transform);tabPanels[8]=BuildTeamTab(content.transform);tabPanels[9]=BuildCompareTab(content.transform);tabPanels[10]=BuildArtistTab(content.transform);tabPanels[11]=BuildOneVTwoTab(content.transform,11);tabPanels[12]=BuildFfaTab(content.transform,12);tabPanels[13]=BuildHomeTab(content.transform);tabPanels[14]=BuildBannedTab(content.transform);tabPanels[15]=BuildInfoTab(content.transform);tabPanels[TAB_COLLECTION]=BuildCollectionTab(content.transform);BuildUtilityPopup(pageGO.transform);/* Sept 7 item 1: Music (16) and Mail (17) are popup bodies, not tabs — their slots stay null and SwitchTab null-skips them */
+            tabPanels=new GameObject[NUM_TABS];tabPanels[0]=BuildMyStatsTab(content.transform);tabPanels[1]=BuildLeaderboardTab(content.transform);tabPanels[2]=BuildCardStatsTab(content.transform);tabPanels[3]=BuildAchievementsTab(content.transform);tabPanels[4]=BuildShopTab(content.transform);tabPanels[5]=BuildSettingsTab(content.transform);tabPanels[6]=BuildAdminTab(content.transform);tabPanels[7]=BuildTournamentsTab(content.transform);tabPanels[8]=BuildTeamTab(content.transform);tabPanels[9]=BuildCompareTab(content.transform);tabPanels[10]=BuildArtistTab(content.transform);tabPanels[11]=BuildOneVTwoTab(content.transform,11);tabPanels[12]=BuildFfaTab(content.transform,12);tabPanels[13]=BuildHomeTab(content.transform);tabPanels[15]=BuildInfoTab(content.transform);tabPanels[TAB_COLLECTION]=BuildCollectionTab(content.transform);BuildUtilityPopup(pageGO.transform);/* Sept 7 item 1: Music (16) and Mail (17) are popup bodies, not tabs — their slots stay null and SwitchTab null-skips them */
             // (The [ID] button's position is set in CreateHistoryRow itself, so
             // it cannot desync from tab-build ordering.)
 
@@ -3515,15 +3513,10 @@ namespace CompetitiveRounds
         private static string[] GROUP_LABELS=>new[]{I18n.Tr("Home"),I18n.Tr("My Stats"),I18n.Tr("Leaderboard"),I18n.Tr("Tournaments"),I18n.Tr("Multiplayer"),I18n.Tr("Shop"),I18n.Tr("Admin"),I18n.Tr("Settings")};
         // Sept 7 item 1: Music (16) and Mail (17) left the bar — both open as
         // popups from the header icons (BuildUtilityStrip / OpenUtilityPopup).
-        private static readonly int[][] GROUP_MEMBERS={new[]{13},new[]{0,2,3},new[]{1,9},new[]{7},new[]{8,11,12},new[]{4,10,18},new[]{6,14},new[]{5,15}};
+        private static readonly int[][] GROUP_MEMBERS={new[]{13},new[]{0,2,3},new[]{1,9},new[]{7},new[]{8,11,12},new[]{4,10,18},new[]{6},new[]{5,15}};
         private const int GROUP_ADMIN=6;   // GROUP_LABELS index of the admin-gated slot (6 since the Music and Mail slots left the bar, Sept 7)
         private static int GroupOf(int tabIdx){for(int g=0;g<GROUP_MEMBERS.Length;g++)for(int m=0;m<GROUP_MEMBERS[g].Length;m++)if(GROUP_MEMBERS[g][m]==tabIdx)return g;return 0;}
-        /* Aug 7 item 7: the Banned sub-tab is ADMIN-only (its only fetch is the
-         * admin-HMAC banned list). Gating here also keeps the sub-tab bar
-         * hidden for chat moderators — their Admin group then has one visible
-         * member, which is exactly the <2-members condition that suppresses
-         * the bar. */
-        private static bool TabVisible(int i){if(i==10)return ApiClient.IsArtist;if(i==TAB_BANNED)return ApiClient.IsAdmin;return true;}
+        private static bool TabVisible(int i){if(i==10)return ApiClient.IsArtist;return true;}
 
         /* Aug 7 review find 2: T-chat moderation is NOT an admin-only power on the
          * server. A live `chat_moderate` language grant authorises mute / unmute /
@@ -7482,7 +7475,7 @@ namespace CompetitiveRounds
             catch (Exception ex) { Plugin.Log.LogWarning("[NATIVE] dev open tab threw: " + ex.Message); }
         }
 
-        private static void SwitchTab(int idx){if(idx!=currentTab){/* Music design F13: leaving a tab terminates any live shop music preview. Generation-fenced and safe always, so a stale/no-preview call is a no-op. */try{MusicEngine.StopPreviewAndRestore();}catch{}try{TitleLaddersUI.CollapseDropdown();}catch{}/* five-tier ladders: the ladder dropdown belongs to the Shop page it was opened on */}currentTab=idx;PageGeneration++;CompetitiveUI.ClearCardHoverRegions();ProfileCard.ClearHoverTargets();/* Sept 6 item a (review a-M2): name targets die with the tab, not with every list refresh */for(int i=0;i<NUM_TABS;i++){if(tabPanels[i]!=null)tabPanels[i].SetActive(i==idx);}UpdateTabBarVisual();/* Item 17 fix pass 2 (M2): the Info article repaints here, before the frame that shows it, when the bindings moved since it was painted */if(idx==TAB_INFO){try{KbRepaintInfoIfDue();}catch(Exception kbe){Plugin.Log.LogWarning("[KEYBIND] Info repaint: "+kbe.Message);}}if(idx==1){lbTabRefreshAt=Time.unscaledTime+30f;ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();ApiClient.FetchActiveSeries();ApiClient.FetchRankTiers();var sid=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(sid)&&sid!="unknown")ApiClient.FetchMyBets(sid);}if(idx==2&&ApiClient.CachedCardStats==null)ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);if(idx==3&&ApiClient.CachedAchievements==null){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.FetchAchievements(id);}if(idx==4){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchShopItems(id);ApiClient.FetchInventory(id);}else ApiClient.FetchShopItems();ApiClient.FetchNewestCosmetics();/* Aug 7 item 10: the New chip needs the newest cache; Home used to be its only fetch site */TitleLaddersUI.OnShopEntered();/* item 12 follow-up: the ladder entries live in the Shop's Titles section */}if(idx==6){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&ApiClient.IsAdmin){ApiClient.FetchFlaggedMatches(id);ApiClient.FetchAdminRecentSeries(id);ApiClient.FetchAdminQuarantine(id);ApiClient.FetchAdminActions(id,25,0,"","",null);}}if(idx==TAB_BANNED){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&ApiClient.IsAdmin)ApiClient.FetchBannedUsers(id);}if(idx==7){/* Participant-first sub-tab (Aug 30, owner: "still no Forfeit button in
+        private static void SwitchTab(int idx){if(idx!=currentTab){/* Music design F13: leaving a tab terminates any live shop music preview. Generation-fenced and safe always, so a stale/no-preview call is a no-op. */try{MusicEngine.StopPreviewAndRestore();}catch{}try{TitleLaddersUI.CollapseDropdown();}catch{}/* five-tier ladders: the ladder dropdown belongs to the Shop page it was opened on */}currentTab=idx;PageGeneration++;CompetitiveUI.ClearCardHoverRegions();ProfileCard.ClearHoverTargets();/* Sept 6 item a (review a-M2): name targets die with the tab, not with every list refresh */for(int i=0;i<NUM_TABS;i++){if(tabPanels[i]!=null)tabPanels[i].SetActive(i==idx);}UpdateTabBarVisual();/* Item 17 fix pass 2 (M2): the Info article repaints here, before the frame that shows it, when the bindings moved since it was painted */if(idx==TAB_INFO){try{KbRepaintInfoIfDue();}catch(Exception kbe){Plugin.Log.LogWarning("[KEYBIND] Info repaint: "+kbe.Message);}}if(idx==1){lbTabRefreshAt=Time.unscaledTime+30f;ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();ApiClient.FetchActiveSeries();ApiClient.FetchRankTiers();var sid=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(sid)&&sid!="unknown")ApiClient.FetchMyBets(sid);}if(idx==2&&ApiClient.CachedCardStats==null)ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);if(idx==3&&ApiClient.CachedAchievements==null){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.FetchAchievements(id);}if(idx==4){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchShopItems(id);ApiClient.FetchInventory(id);}else ApiClient.FetchShopItems();ApiClient.FetchNewestCosmetics();/* Aug 7 item 10: the New chip needs the newest cache; Home used to be its only fetch site */TitleLaddersUI.OnShopEntered();/* item 12 follow-up: the ladder entries live in the Shop's Titles section */}if(idx==6)AdminTabOpened();/* ADMIN-UI-1: the open sub-tab's page and its reads (NativeUI.Admin.cs) */if(idx==7){/* Participant-first sub-tab (Aug 30, owner: "still no Forfeit button in
 tournaments"): the My Match panel — Ready Up / Play Now / FORFEIT — is gated by the
 sub-tab kind fence, so a participant whose live match sits under the OTHER kind's
 sub-tab opened the tab and saw nothing concedable. On tab entry only (manual sub-tab
@@ -10388,6 +10381,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                               : known != null ? I18n.TrF("Failed: {0}", known)
                                               : $"Failed: {ExtractServerDetail(msg)}",
                 ok ? new Color(0.4f, 0.9f, 0.5f) : new Color(1f, 0.45f, 0.4f));
+            if (ok) AdminServerChanged();   // an alert or a role changed: the open Server page asks its lists again
             dirty = true;
         }
 
@@ -10746,8 +10740,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return artistBlockRows[idx];
         }
 
-        private static void RefreshData(){string id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchPlayerStats(id);ApiClient.FetchMatchHistory(id);ApiClient.FetchAchievements(id);ApiClient.FetchTeamStats(id);}if(currentTab==1){ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();}if(currentTab==8){ApiClient.FetchTeamLeaderboard(200,ApiClient.CachedTeamLeaderboardSort??"rating");/* 342 review M2 + r5 L1: manual refresh on the 2v2 board (tab 8) */}if(currentTab==2){ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);LoadCardTiersForCurrentFilter();}}
-        private static void RefreshCurrentTab(){RefreshQueueUI();RefreshVersionStatus();if(SettingsWitnessRows)SettingsWitnessShowRows();else{RefreshServerBanner();RefreshAlertBanner();RefreshTournamentGameIndicator();}RefreshTopLeftName();/* Aug 31 r1 find 6: every tab keeps the header name current (change-guarded). *//* Admin/Artist button visibility - the async checks can flip on late. */UpdateTabBarVisual();switch(currentTab){case 0:RefreshMyStats();break;case 1:RefreshLeaderboard();RefreshRecentSeries();RefreshLiveSeries();break;case 2:RefreshCardStats();break;case 3:RefreshAchievements();break;case 4:RefreshShop();break;case 5:RefreshSettings();break;case 6:RefreshAdmin();break;case 7:RefreshTournaments();break;case 8:RefreshTeamTab();break;case 9:RefreshCompare();break;case 10:RefreshArtistTab();break;case 11:RefreshOneVTwoTab();break;case 12:RefreshFfaTab();break;case 13:RefreshHomeTab();break;case 14:RefreshBannedTab();break;case TAB_COLLECTION:PlayerCardsUI.Refresh();break;}if(utilKind!=UtilKind.None)RefreshUtilityPopup();/* Sept 7 item 1: a dirty repaint reaches the open popup, not only the tab beneath */}
+        private static void RefreshData(){string id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchPlayerStats(id);ApiClient.FetchMatchHistory(id);ApiClient.FetchAchievements(id);ApiClient.FetchTeamStats(id);}if(currentTab==1){ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();}if(currentTab==8){ApiClient.FetchTeamLeaderboard(200,ApiClient.CachedTeamLeaderboardSort??"rating");/* 342 review M2 + r5 L1: manual refresh on the 2v2 board (tab 8) */}if(currentTab==2){ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);LoadCardTiersForCurrentFilter();}if(currentTab==6)RefreshAdminData();/* ADMIN-UI-1: the open admin page alone */}
+        private static void RefreshCurrentTab(){RefreshQueueUI();RefreshVersionStatus();if(SettingsWitnessRows)SettingsWitnessShowRows();else{RefreshServerBanner();RefreshAlertBanner();RefreshTournamentGameIndicator();}RefreshTopLeftName();/* Aug 31 r1 find 6: every tab keeps the header name current (change-guarded). *//* Admin/Artist button visibility - the async checks can flip on late. */UpdateTabBarVisual();switch(currentTab){case 0:RefreshMyStats();break;case 1:RefreshLeaderboard();RefreshRecentSeries();RefreshLiveSeries();break;case 2:RefreshCardStats();break;case 3:RefreshAchievements();break;case 4:RefreshShop();break;case 5:RefreshSettings();break;case 6:RefreshAdmin();break;case 7:RefreshTournaments();break;case 8:RefreshTeamTab();break;case 9:RefreshCompare();break;case 10:RefreshArtistTab();break;case 11:RefreshOneVTwoTab();break;case 12:RefreshFfaTab();break;case 13:RefreshHomeTab();break;case TAB_COLLECTION:PlayerCardsUI.Refresh();break;}if(utilKind!=UtilKind.None)RefreshUtilityPopup();/* Sept 7 item 1: a dirty repaint reaches the open popup, not only the tab beneath */}
 
         // Match IDs for which we've already auto-enabled ranked. Prevents the
         // every-refresh toggle from re-firing and re-posting /toggle-ranked
@@ -23310,63 +23304,6 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static List<SGroup> GroupBySeries(List<ApiClient.MatchHistoryEntry> ranked){var groups=new List<SGroup>();SGroup cur=new SGroup{series_id=null,matches=null};foreach(var m in ranked){string sid=m.series_id;bool has=!string.IsNullOrEmpty(sid)&&sid!="null";if(has&&cur.matches!=null&&cur.series_id==sid)cur.matches.Add(m);else{if(cur.matches!=null&&cur.matches.Count>0)groups.Add(cur);cur=new SGroup{series_id=has?sid:null,matches=new List<ApiClient.MatchHistoryEntry>{m}};}}if(cur.matches!=null&&cur.matches.Count>0)groups.Add(cur);return groups;}
         internal static Type TImage=>UIFactory.tImage;internal static Type TButton=>UIFactory.tButton;
 
-        // -- Admin tab ------------------------------------------
-        // Visible only when ApiClient.IsAdmin == true (gated in BuildTabBar / RefreshCurrentTab).
-        // Shows: flagged matches with [Confirm Cheat]/[False Positive] buttons; banned users with
-        // [Unban] button; three buttons opening an IMGUI prompt for Ban / Grant Achievement / Reverse Series.
-        private static GameObject adminFlagsContainer;
-        private static GameObject adminBansContainer;
-        private static object txtAdminFlagsHdr, txtAdminBansHdr;
-        // Aug 7 item 7: in-panel Action Log (right column of ASplit).
-        private static GameObject adminActLogContainer;
-        private static object txtAdminActLogHdr;
-        private static List<object> adminActLogRowPool = new List<object>();
-        private static List<GameObject> adminFlagRowPool = new List<GameObject>();
-        private static List<GameObject> adminBanRowPool = new List<GameObject>();
-        private static GameObject adminSeriesContainer;
-        private static object txtAdminSeriesHdr;
-        private static List<GameObject> adminSeriesRowPool = new List<GameObject>();
-        private static GameObject adminQuarantineContainer;
-        private static object txtAdminQuarantineHdr;
-        private static List<GameObject> adminQuarantineRowPool = new List<GameObject>();
-        private static List<ApiClient.QuarantineReportEntry> adminQuarantineRowBindings = new List<ApiClient.QuarantineReportEntry>();
-        private const int ADMIN_QUARANTINE_ROW_CAP = 20;
-        /* Every section of the Admin panel a chat moderator must NOT see. The tab
-         * is now reachable by two different authorities (CanModerateChat), so the
-         * panel has to gate its own contents — the tab button alone no longer
-         * implies "this player is an admin". Collected while BuildAdminTab runs
-         * and toggled by ApplyAdminPanelScope. A moderator is left with the
-         * header and the T-chat row. */
-        private static readonly List<GameObject> adminOnlySections = new List<GameObject>();
-        private static object txtAdminPanelHdr;
-
-        /// <summary>Show or hide the admin-only half of the Admin panel, and title
-        /// it for whoever is looking. Called at BUILD time as well as from
-        /// RefreshAdmin: SwitchTab activates the panel and only marks the UI
-        /// dirty, so a refresh-only gate would show a moderator the full admin
-        /// panel for the frame between the two. Building hidden is the fail-safe
-        /// direction — IsAdmin resolves asynchronously, so the worst case is an
-        /// admin seeing their own panel a frame late.</summary>
-        private static void ApplyAdminPanelScope()
-        {
-            bool full = ApiClient.IsAdmin;
-            for (int i = 0; i < adminOnlySections.Count; i++)
-                if (adminOnlySections[i] != null) adminOnlySections[i].SetActive(full);
-            UIFactory.SetText(txtAdminPanelHdr, full
-                ? "<b>Admin Panel</b>  <color=#888>(admins only)</color>"
-                : "<b>Chat Moderation</b>  <color=#888>(your granted channels only)</color>");
-            // Ask 15: the page a role may stand on; a moderator has one page.
-            SetAdminPage(adminPage);
-        }
-
-        /* Supported translation languages, mirroring the server's I18N_LANGS —
-         * it rejects anything else outright (a transposed code would mint a
-         * grant no pack can ever serve). Labels stay in their own language, as
-         * they do in the Settings picker; codes are the wire values and must
-         * never be translated. */
-        private static readonly string[] I18N_GRANT_LANG_LABELS = { "Espanol (es)", "Russkiy (ru)", "Ukrainska (uk)", "Svenska (sv)" };
-        private static readonly string[] I18N_GRANT_LANG_CODES = { "es", "ru", "uk", "sv" };
-
         /// <summary>Removes an author's hard line breaks so the renderer can do
         /// the wrapping (bug #160). A single newline inside a paragraph becomes
         /// a space; a blank line keeps its paragraph break; and a line that
@@ -23436,506 +23373,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             return sb.ToString();
         }
 
-        // ---- Ask 15: the admin menu's two in-panel pages -------------------------
-        // Layout, grouping, labels, order and colour come from AdminMenuRules
-        // (the ask 15 design note); every button keeps the handler,
-        // call, confirm step and gate it had. The page index outlives rebuilds
-        // (a language switch re-runs BuildPage) the way shopCategoryFilter does.
-        private static int adminPage;
-        private static GameObject adminPageBar, adminPageActions, adminPageQueues;
-        private static GameObject[] adminPageBtns;
-        private static object[] adminPageTexts;
-
-        /// <summary>The rule's three verdict colours: one green for grant or
-        /// restore, one red for remove or revert, one grey for disabled. With
-        /// C_BTN for every launcher the admin region draws exactly four button
-        /// colours; navigation is C_TAB/C_TABACT like every bar in this UI.</summary>
-        private static readonly Color C_ADMIN_POS = new Color(0.2f, 0.45f, 0.2f, 0.9f);
-        private static readonly Color C_ADMIN_NEG = new Color(0.5f, 0.25f, 0.16f, 0.9f);
-        private static readonly Color C_ADMIN_OFF = new Color(0.18f, 0.18f, 0.18f, 0.75f);
-
-        private static Color AdminToneColour(AdminMenuRules.Tone tone)
-        {
-            switch (tone)
-            {
-                case AdminMenuRules.Tone.NavActive: return C_TABACT;
-                case AdminMenuRules.Tone.Nav: return C_TAB;
-                case AdminMenuRules.Tone.Positive: return C_ADMIN_POS;
-                case AdminMenuRules.Tone.Negative: return C_ADMIN_NEG;
-                case AdminMenuRules.Tone.Disabled: return C_ADMIN_OFF;
-                default: return C_BTN;
-            }
-        }
-
-        /// <summary>A verdict button's colour from its label's kind and its state.</summary>
-        private static Color AdminVerdictColour(string label, bool enabled)
-        {
-            return AdminToneColour(AdminMenuRules.ToneFor(AdminMenuRules.KindOfVerdict(label), enabled));
-        }
-
-        /// <summary>A launcher's size: the width its translated label needs by the
-        /// rule, at the launcher height. Callers pass the same literal their
-        /// CreateButton translates, so box and text agree in every locale.</summary>
-        private static Vector2 AdminLauncherSize(string label)
-        {
-            return new Vector2(AdminMenuRules.LauncherWidth(I18n.Tr(label)), 26);
-        }
-
-        /// <summary>Shows one page and paints the bar. A moderator is clamped to
-        /// Actions, so the Queues page is admin scope twice over (the clamp and
-        /// adminOnlySections). Called from ApplyAdminPanelScope, at build and on
-        /// every refresh because the authority resolves asynchronously, and by
-        /// the bar's buttons.</summary>
-        private static void SetAdminPage(int page)
-        {
-            adminPage = AdminMenuRules.ClampPage(page, ApiClient.IsAdmin);
-            if (adminPageActions != null) adminPageActions.SetActive(adminPage == 0);
-            if (adminPageQueues != null) adminPageQueues.SetActive(adminPage == 1);
-            if (adminPageBtns == null) return;
-            for (int i = 0; i < adminPageBtns.Length; i++)
-            {
-                if (adminPageBtns[i] == null) continue;
-                bool active = i == adminPage;
-                UIFactory.SetImageColor(adminPageBtns[i], AdminToneColour(AdminMenuRules.NavTone(active)));
-                if (adminPageTexts != null && i < adminPageTexts.Length && adminPageTexts[i] != null)
-                {
-                    UIFactory.SetColor(adminPageTexts[i], active ? C_WHITE : C_LABEL);
-                    UIFactory.SetBold(adminPageTexts[i], active);
-                }
-            }
-        }
-
-        private static GameObject NewAdminBlock(string name, Transform parent, int spacing)
-        {
-            var go = new GameObject(name); go.transform.SetParent(parent, false); go.AddComponent<RectTransform>();
-            UIFactory.AddVLG(go, spacing: spacing);
-            return go;
-        }
-
-        /// <summary>One group's block under `parent`: its caption (when it has one)
-        /// and the rows the rule packs its launchers into from each translated
-        /// label's width, in the table's order. The buttons come after: each
-        /// AdminLauncher call places its own in the row recorded here for its id.
-        /// A group whose launchers are all admin scope joins adminOnlySections as
-        /// one block, exactly the scope its buttons had.</summary>
-        private static void BuildAdminGroupRows(Transform parent, AdminMenuRules.Group group, string caption, Dictionary<string, Transform> slots)
-        {
-            var ls = AdminMenuRules.GroupLaunchers(group, true);
-            var widths = new int[ls.Length];
-            for (int i = 0; i < ls.Length; i++) widths[i] = AdminMenuRules.LauncherWidth(I18n.Tr(ls[i].Label));
-            var rows = AdminMenuRules.PackRows(widths, AdminMenuRules.RowSpacing, AdminMenuRules.ContentWidth);
-            var block = NewAdminBlock("AG" + group, parent, 4);
-            UIFactory.AddLE(block, flexH: 0);
-            if (AdminMenuRules.GroupIsAdminOnly(group)) adminOnlySections.Add(block);
-            if (caption != null)   // one line in a 16-unit cell: FitOneLine, so the taller line box of the Cyrillic fallback face cannot make the truncating default drop the caption
-                UIFactory.FitOneLine(UIFactory.CreateText("AGC" + group, block.transform, caption, 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(300, 16)));
-            GameObject row = null;
-            int cur = -1;
-            for (int i = 0; i < ls.Length; i++)
-            {
-                if (rows[i] != cur)
-                {
-                    cur = rows[i];
-                    row = new GameObject("AGR" + group + cur); row.transform.SetParent(block.transform, false); row.AddComponent<RectTransform>();
-                    UIFactory.AddHLG(row, spacing: AdminMenuRules.RowSpacing); UIFactory.AddLE(row, prefH: 30, flexH: 0);
-                }
-                slots[ls[i].Id] = row.transform;
-            }
-        }
-
-        /// <summary>One launcher by its table row: label, group and scope come from
-        /// AdminMenuRules, the handler from the call site, main's unchanged. The
-        /// box is sized from the translated label CreateButton draws (CreateText
-        /// calls I18n.Tr; the global overflow mode truncates), so box and text
-        /// agree in every locale; every launcher wears the one launcher colour.
-        /// Call sites run in the table's order, which is a row's left-to-right
-        /// order.</summary>
-        private static GameObject AdminLauncher(Dictionary<string, Transform> slots, string id, UnityEngine.Events.UnityAction onClick)
-        {
-            var l = AdminMenuRules.LauncherById(id);
-            Transform row;
-            if (l == null || !slots.TryGetValue(id, out row) || row == null)
-            {
-                Plugin.Log.LogWarning("[AdminMenu] no table row for launcher " + id);
-                return null;
-            }
-            var btn = UIFactory.CreateButton(id, row, l.Label, 13f, C_WHITE, AdminToneColour(AdminMenuRules.Tone.Launcher), onClick, sizeDelta: AdminLauncherSize(l.Label));
-            // An admin-scope button inside a group a moderator shares hides alone;
-            // a whole-admin group's block is already in the set (BuildAdminGroupRows).
-            if (!l.ModeratorVisible && !AdminMenuRules.GroupIsAdminOnly(l.Group)) adminOnlySections.Add(btn);
-            return btn;
-        }
-
-        // Ask 14: the count of open player reports, on the launcher's corner.
-        private static GameObject playerReportBadgeGO;
-        private static object playerReportBadgeTxt;
-        private static int playerReportOpen;
-
-        /// <summary>The badge of the Player Reports launcher: the mail badge's
-        /// disc at 20 px, anchored on the button's top right corner. It is a
-        /// child of the button, so it takes no width and the packed row does not
-        /// move, and it takes no clicks.</summary>
-        private static void BuildPlayerReportBadge(GameObject launcher)
-        {
-            playerReportBadgeGO = null; playerReportBadgeTxt = null;
-            if (launcher == null) return;
-            var badge = new GameObject("APlrRptBadge");
-            badge.transform.SetParent(launcher.transform, false);
-            var brt = badge.AddComponent<RectTransform>();
-            brt.anchorMin = brt.anchorMax = new Vector2(1f, 1f);
-            brt.pivot = new Vector2(0.5f, 0.5f);
-            brt.anchoredPosition = new Vector2(-4f, -4f);
-            brt.sizeDelta = new Vector2(20f, 20f);
-            if (UIFactory.tImage != null)
-            {
-                var bimg = badge.AddComponent(UIFactory.tImage);
-                try
-                {
-                    var bf = BindingFlags.Public | BindingFlags.Instance;
-                    UIFactory.tImage.GetProperty("sprite", bf)?.SetValue(bimg, GetUtilBadgeSprite());
-                    UIFactory.tImage.GetProperty("preserveAspect", bf)?.SetValue(bimg, true);
-                    UIFactory.tImage.GetProperty("raycastTarget", bf)?.SetValue(bimg, false);
-                    UIFactory.tImage.GetProperty("color", bf)?.SetValue(bimg, new Color(0.898f, 0.224f, 0.208f, 1f));   // #E53935, the mail badge's red
-                }
-                catch { }
-            }
-            playerReportBadgeTxt = UIFactory.CreateText("APlrRptBadgeTxt", badge.transform, "", 12f, C_WHITE, UIFactory.AlignMidCenter, sizeDelta: new Vector2(20, 20));
-            var tgo = (playerReportBadgeTxt as Component)?.gameObject;
-            if (tgo != null) { var trt = tgo.GetComponent<RectTransform>(); trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one; trt.offsetMin = Vector2.zero; trt.offsetMax = Vector2.zero; }
-            UIFactory.SetBold(playerReportBadgeTxt, true);
-            UIFactory.FitOneLine(playerReportBadgeTxt);
-            playerReportBadgeGO = badge;
-            SetPlayerReportBadge(playerReportOpen);
-        }
-
-        /// <summary>The count of open reports as the last admin read gave it
-        /// (PlayerReportUI). The badge hides at 0 and reads "99+" past 99.</summary>
-        internal static void SetPlayerReportBadge(int open)
-        {
-            playerReportOpen = open < 0 ? 0 : open;
-            try
-            {
-                if (playerReportBadgeGO == null) return;
-                string t = PlayerReportRules.CountText(playerReportOpen);
-                bool show = t.Length > 0;
-                if (playerReportBadgeGO.activeSelf != show) playerReportBadgeGO.SetActive(show);
-                if (show && playerReportBadgeTxt != null) UIFactory.SetTextRaw(playerReportBadgeTxt, t);
-            }
-            catch { }
-        }
-
-        private static GameObject BuildAdminTab(Transform parent)
-        {
-            var panel = new GameObject("AdminPanel");
-            panel.transform.SetParent(parent, false);
-            panel.AddComponent<RectTransform>();
-            UIFactory.AddVLG(panel, spacing: 6, padL: 8, padR: 8, padT: 6, padB: 6);
-            UIFactory.AddLE(panel, flexH: 1);
-            // Aug 7 item 7: the Admin group now has a Banned sibling — without
-            // an anchor on THIS panel the shared sub-tab bar can never show
-            // here (the #1 way a tab restructure "does nothing" in playtest).
-            MakeSubTabAnchor(6, panel.transform, true);
-
-            // BuildPage re-runs on a language switch, so the collected set has to
-            // start empty or it accumulates destroyed objects across rebuilds.
-            adminOnlySections.Clear();
-            var launcherCol = AdminToneColour(AdminMenuRules.Tone.Launcher);
-
-            var hdrRow = new GameObject("AHdr"); hdrRow.transform.SetParent(panel.transform, false); hdrRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(hdrRow, spacing: 8); UIFactory.AddLE(hdrRow, prefH: 32, flexH: 0);
-            txtAdminPanelHdr = UIFactory.CreateText("AT", hdrRow.transform, "<b>Admin Panel</b>  <color=#888>(admins only)</color>", 18f, new Color(1f, 0.7f, 0.3f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 28));
-            UIFactory.CreateButton("ARefresh", hdrRow.transform, "Refresh", 13f, C_WHITE, launcherCol, () =>
-            {
-                var sid = MatchTracker.LocalSteamId;
-                if (string.IsNullOrEmpty(sid)) return;
-                // Every fetch below is admin-HMAC gated, so for a moderator they
-                // are four guaranteed 403s. Refresh what a moderator can actually
-                // read instead — the mute list is the only live data on their view.
-                if (!ApiClient.IsAdmin) { ApiClient.FetchChatMutes(sid); return; }
-                ApiClient.FetchFlaggedMatches(sid); ApiClient.FetchBannedUsers(sid); ApiClient.FetchAdminRecentSeries(sid); ApiClient.FetchAdminQuarantine(sid);
-            }, sizeDelta: AdminLauncherSize("Refresh"));
-
-            /* Ask 15: two pages inside the one tab, the shop's own page pattern
-             * (shopCategoryFilter and its ShTab bar): Actions holds the launchers
-             * in three captioned groups, Queues the viewers and the lists. The bar
-             * and the Queues page are admin scope: a moderator has exactly one
-             * visible page, the outer sub-tab bar's own rule. Grouping, order,
-             * width and colour come from AdminMenuRules (design note
-             * for ask 15); every handler below is main's. */
-            adminPageBar = new GameObject("APages"); adminPageBar.transform.SetParent(panel.transform, false); adminPageBar.AddComponent<RectTransform>();
-            UIFactory.AddHLG(adminPageBar, spacing: 6); UIFactory.AddLE(adminPageBar, prefH: 28, flexH: 0);
-            adminOnlySections.Add(adminPageBar);
-            adminPageBtns = new GameObject[AdminMenuRules.PageLabels.Length];
-            adminPageTexts = new object[AdminMenuRules.PageLabels.Length];
-            for (int p = 0; p < AdminMenuRules.PageLabels.Length; p++)
-            {
-                int pi = p;
-                var pb = UIFactory.CreateButton("APage" + p, adminPageBar.transform, AdminMenuRules.PageLabels[p], AdminMenuRules.PageTabPt, C_LABEL,
-                    AdminToneColour(AdminMenuRules.NavTone(false)), () => SetAdminPage(pi), sizeDelta: new Vector2(AdminMenuRules.PageTabWidth, 26));
-                adminPageBtns[p] = pb;
-                adminPageTexts[p] = UIFactory.GetButtonText(pb);
-            }
-            adminPageActions = NewAdminBlock("APageActions", panel.transform, 8);
-            UIFactory.AddLE(adminPageActions, flexH: 1);
-            adminPageQueues = NewAdminBlock("APageQueues", panel.transform, 6);
-            UIFactory.AddLE(adminPageQueues, flexH: 1);
-            adminOnlySections.Add(adminPageQueues);
-
-            // The rows each group's launchers go in, packed by the rule from the
-            // translated labels; slots maps a launcher's id to its row.
-            var slots = new Dictionary<string, Transform>(StringComparer.Ordinal);
-            for (int g = 0; g < AdminMenuRules.ActionsGroups.Length; g++)
-                BuildAdminGroupRows(adminPageActions.transform, AdminMenuRules.ActionsGroups[g], AdminMenuRules.GroupCaptions[g], slots);
-            BuildAdminGroupRows(adminPageQueues.transform, AdminMenuRules.Group.Queues, null, slots);
-
-            // The launchers, in the table's order (a row's left-to-right order), each
-            // by the handler main had for it.
-            // Chat: the four controls a moderator is here for (Aug 7 item 4), then the
-            // channel lockdown. The mute list opens to unmute, so its label says so.
-            AdminLauncher(slots, "AMuteNew", () =>
-                StartChatMuteFlow());
-            // Mute-by-message (design v3 S6): works on BRIDGED chatters too
-            // (Twitch/YouTube/Discord), which the player-search flow above
-            // structurally cannot reach — they have no players row. Left
-            // un-wrapped like its three siblings: the server scopes language
-            // moderators to their own rows and refuses the rest verbatim.
-            AdminLauncher(slots, "AMuteMsg", () =>
-                OpenChatMuteFromMessagePicker());
-            AdminLauncher(slots, "AChatDel", () =>
-                OpenChatDeletePicker());
-            AdminLauncher(slots, "AMutes", () =>
-                OpenChatMutePicker());
-            // Whole-channel lockdown (design v3 S7) — the biggest hammer, so
-            // admin HMAC only: admin scope by the table, alone in the Chat group.
-            AdminLauncher(slots, "ALockdown", () =>
-                StartChatLockdownFlow());
-            // Players: bans, grants and the two role pairs.
-            AdminLauncher(slots, "ABan", () =>
-                StartAdminBanFlow());
-            AdminLauncher(slots, "AGrant", () =>
-                CompetitiveUI.OpenAdminPrompt("grant"));
-            // Item 1 (v1.30): artist-role management. Assigning ITEMS to an
-            // artist lives on the shop rows (the admin-only Artist button there).
-            AdminLauncher(slots, "AArtG", () =>
-                // Grant targets someone who ISN'T an artist yet, so the roster
-                // can't offer them — use the name search (elo disambiguates).
-                CompetitiveUI.OpenPlayerSearch("Grant the artist role - find the player",
-                    (sid, pname) => { if (!string.IsNullOrEmpty(sid)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, sid, true,
-                        (ok, resp) => ShowArtistResult(ok, ok ? $"Artist role granted to {pname}." : resp)); }));
-            AdminLauncher(slots, "AArtR", () =>
-                // Bug batch item 5: revoking should list the CURRENT artists, not
-                // ask for a raw Steam64.
-                ApiClient.FetchArtistsList(ok =>
-                {
-                    var roster = ApiClient.CachedAllArtists;
-                    if (roster == null || roster.Count == 0)
-                    {
-                        ShowArtistResult(false, "{\"detail\":\"no artists defined\"}");
-                        return;
-                    }
-                    var names = new string[roster.Count];
-                    var ids = new string[roster.Count];
-                    for (int ai = 0; ai < roster.Count; ai++)
-                    { names[ai] = roster[ai].display_name; ids[ai] = roster[ai].steam_id; }
-                    CompetitiveUI.OpenArtistPicker("Revoke which artist?", names, ids,
-                        picked => { if (!string.IsNullOrEmpty(picked)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, picked, false,
-                            (ok2, resp) => ShowArtistResult(ok2, ok2 ? "Artist revoked." : resp)); },
-                        actionLabel: "Revoke", showClear: false);
-                }));
-            /* Bug #158: translation-moderator roles. Same two-button shape as the
-             * artist roles (search to grant, roster-pick to revoke) because a
-             * grant targets someone who by definition is NOT on the roster yet. */
-            AdminLauncher(slots, "ATrG", () =>
-                CompetitiveUI.OpenPlayerSearch(I18n.Tr("Grant a translation role - find the player"),
-                    (sid, pname) =>
-                    {
-                        if (string.IsNullOrEmpty(sid)) return;
-                        // Language second: the grant is per-language, and the
-                        // server rejects any code outside the supported set.
-                        CompetitiveUI.OpenArtistPicker(I18n.TrF("Which language for {0}?", pname),
-                            I18N_GRANT_LANG_LABELS, I18N_GRANT_LANG_CODES,
-                            lang =>
-                            {
-                                if (string.IsNullOrEmpty(lang)) return;
-                                ApiClient.AdminSetI18nGrant(MatchTracker.LocalSteamId, sid, lang, true,
-                                    (ok, resp) => ShowArtistResult(ok, ok
-                                        ? I18n.TrF("{0} can now translate {1}.", pname, lang.ToUpperInvariant())
-                                        : resp));
-                            },
-                            actionLabel: I18n.Tr("Grant"), showClear: false, itemNoun: "");
-                    }));
-            AdminLauncher(slots, "ATrR", () =>
-                ApiClient.FetchI18nGrants(MatchTracker.LocalSteamId, ok =>
-                {
-                    var roster = ApiClient.CachedI18nGrants;
-                    if (!ok || roster == null)
-                    { ShowArtistResult(false, "{\"detail\":\"could not load the translator roster\"}"); return; }
-                    if (roster.Count == 0)
-                    { ShowArtistResult(false, "{\"detail\":\"nobody holds a translation role\"}"); return; }
-                    /* One entry per (player, language) — a moderator for both
-                     * languages appears twice, because revoking is per-language
-                     * and collapsing them would make one click ambiguous. The
-                     * id carries both halves so the callback needs no lookup. */
-                    var names = new string[roster.Count];
-                    var ids = new string[roster.Count];
-                    for (int gi = 0; gi < roster.Count; gi++)
-                    {
-                        string who = string.IsNullOrEmpty(roster[gi].display_name)
-                                   ? roster[gi].steam_id : roster[gi].display_name;
-                        // Escape: these names are user-authored and the picker
-                        // renders rich text — an unescaped <size=40> would let one
-                        // roster entry cover or spoof its neighbours (r2 find 18).
-                        names[gi] = $"{Escape(who)}  [{(roster[gi].language_code ?? "").ToUpperInvariant()}]";
-                        ids[gi] = roster[gi].steam_id + "|" + roster[gi].language_code;
-                    }
-                    CompetitiveUI.OpenArtistPicker(I18n.Tr("Revoke which translation role?"), names, ids,
-                        picked =>
-                        {
-                            if (string.IsNullOrEmpty(picked)) return;
-                            // LastIndexOf, not IndexOf (r2 find 17): the id half
-                            // is a free-text column that may itself contain '|',
-                            // while a language code never does — so the FINAL
-                            // separator is the only unambiguous one.
-                            int bar = picked.LastIndexOf('|');
-                            if (bar <= 0) return;
-                            ApiClient.AdminSetI18nGrant(MatchTracker.LocalSteamId,
-                                picked.Substring(0, bar), picked.Substring(bar + 1), false,
-                                (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Translation role revoked.") : resp));
-                        },
-                        actionLabel: I18n.Tr("Revoke"), showClear: false, itemNoun: "");
-                }));
-            // Server: alerts, the roster and the audit log.
-            /* Aug 7 item 1: standing server alerts — compose (category picker →
-             * message prompt → confirm) and revoke (recent-alert picker). */
-            AdminLauncher(slots, "AAlertNew", () =>
-                CompetitiveUI.OpenArtistPicker(I18n.Tr("Alert category"),
-                    new[] { "Outage", "Issue", "Update", "Info" },
-                    new[] { "outage", "issue", "update", "info" },
-                    cat =>
-                    {
-                        if (string.IsNullOrEmpty(cat)) return;
-                        CompetitiveUI.OpenArtistInput(I18n.Tr("Server alert"), I18n.Tr("Message (shown to every player)"), "",
-                            msg =>
-                            {
-                                if (string.IsNullOrEmpty(msg) || msg.Trim().Length == 0) return;
-                                CompetitiveUI.OpenConfirm(
-                                    I18n.TrF("Broadcast [{0}] \"{1}\" to ALL players? It stands until revoked.", cat.ToUpperInvariant(), Trunc(msg, 60)),
-                                    () => ApiClient.AdminCreateAlert(cat, msg, 0,
-                                        (ok, resp) => ShowArtistResult(ok, ok ? I18n.Tr("Alert is live.") : resp)));
-                            });
-                    },
-                    actionLabel: I18n.Tr("Pick"), showClear: false, itemNoun: ""));
-            AdminLauncher(slots, "AAlertEnd", () =>
-                ApiClient.FetchAdminAlerts(() =>
-                {
-                    var alerts = ApiClient.CachedAdminAlerts;
-                    if (alerts == null || alerts.Count == 0)
-                    { ShowArtistResult(false, "{\"detail\":\"no alerts on record\"}"); return; }
-                    var names = new string[alerts.Count];
-                    var ids = new string[alerts.Count];
-                    for (int ai = 0; ai < alerts.Count; ai++)
-                    {
-                        names[ai] = $"[{alerts[ai].category}] {Trunc(alerts[ai].message, 40)}";
-                        ids[ai] = alerts[ai].id.ToString();
-                    }
-                    CompetitiveUI.OpenArtistPicker(I18n.Tr("Revoke which alert?"), names, ids,
-                        aid =>
-                        {
-                            if (string.IsNullOrEmpty(aid) || !int.TryParse(aid, out int idNum)) return;
-                            ApiClient.AdminRevokeAlert(idNum,
-                                (ok, resp) => ShowArtistResult(ok, ok ? I18n.Tr("Alert revoked.") : resp));
-                        },
-                        actionLabel: I18n.Tr("Revoke"), showClear: false, itemNoun: "");
-                }));
-            // The roster and the audit log are admin-HMAC endpoints: admin scope by
-            // the table (the Server group hides whole).
-            AdminLauncher(slots, "AAdmins", () =>
-                OpenAdminRosterPicker());
-            AdminLauncher(slots, "AActions", () =>
-                OpenAdminActionLogPicker(0));
-            // Queues: the three viewers, on the second page above the lists.
-            AdminLauncher(slots, "ABugRpt", () =>
-                CompetitiveUI.OpenBugReportAdminViewer());
-            // Ask 14: the player reports' viewer. The badge on its corner is the
-            // count of open reports (SetPlayerReportBadge; hidden at 0).
-            BuildPlayerReportBadge(AdminLauncher(slots, "APlrRpt", () =>
-                PlayerReportUI.OpenAdmin()));
-            // Round 3 item 2: review queue for artist-submitted cosmetics.
-            AdminLauncher(slots, "ACosR", () =>
-                CompetitiveUI.OpenCosmeticReview());
-            AdminLauncher(slots, "ACosQ", () =>
-                CompetitiveUI.OpenCosmeticReleaseQueue());
-
-            // Recent Ranked Series — the main series-management section (Award/Void/Reverse);
-            // Reverse Series by id sits on its header row, the Full Log pattern.
-            var seriesHdrRow = new GameObject("ASHRow"); seriesHdrRow.transform.SetParent(adminPageQueues.transform, false); seriesHdrRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(seriesHdrRow, spacing: 8); UIFactory.AddLE(seriesHdrRow, prefH: 26, flexH: 0);
-            txtAdminSeriesHdr = UIFactory.CreateText("ASH", seriesHdrRow.transform, "Recent Ranked Series", 16f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
-            UIFactory.SetBold(txtAdminSeriesHdr, true);
-            {
-                var hdrGO = (txtAdminSeriesHdr as Component)?.gameObject;
-                if (hdrGO != null) UIFactory.AddLE(hdrGO, minW: 300, prefW: 700, flexW: 1, flexH: 0);
-            }
-            var revBtn = UIFactory.CreateButton("ARev", seriesHdrRow.transform, "Reverse Series...", 13f, C_WHITE, launcherCol, () =>
-                StartAdminReverseFlow(), sizeDelta: AdminLauncherSize("Reverse Series..."));
-            UIFactory.AddLE(revBtn, prefW: AdminLauncherSize("Reverse Series...").x, prefH: 26, flexW: 0, flexH: 0);
-            var seriesSV = UIFactory.CreateScrollView("ASSV", adminPageQueues.transform, spacing: 3);
-            // Responsive 1:2 split: enough series space to operate at 1024x576,
-            // while Flagged Matches receives the larger share at every height.
-            UIFactory.AddLE(seriesSV.scrollGO, minH: 80, flexH: 1);
-            adminSeriesContainer = seriesSV.content;
-
-            // Rejected reports are independently scrollable and client-capped:
-            // the Admin panel's outer VLG cannot absorb an unbounded fixed-height
-            // list on wide monitors (#199/#245). Each child has prefH (#63).
-            var quarantineHdrRow = new GameObject("AQHRow"); quarantineHdrRow.transform.SetParent(adminPageQueues.transform, false); quarantineHdrRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(quarantineHdrRow, spacing: 8); UIFactory.AddLE(quarantineHdrRow, prefH: 24, flexH: 0);
-            txtAdminQuarantineHdr = UIFactory.CreateText("AQH", quarantineHdrRow.transform, "Rejected Reports", 16f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
-            UIFactory.SetBold(txtAdminQuarantineHdr, true);
-            var quarantineSV = UIFactory.CreateScrollView("AQSV", adminPageQueues.transform, spacing: 3);
-            UIFactory.AddLE(quarantineSV.scrollGO, minH: 72, flexH: 1);
-            adminQuarantineContainer = quarantineSV.content;
-
-            var split = new GameObject("ASplit"); split.transform.SetParent(adminPageQueues.transform, false); split.AddComponent<RectTransform>();
-            UIFactory.AddHLG(split, spacing: 8); UIFactory.AddLE(split, minH: 140, flexH: 2);
-
-            // Left column: flagged matches.
-            var leftCol = new GameObject("AFLeft"); leftCol.transform.SetParent(split.transform, false); leftCol.AddComponent<RectTransform>();
-            UIFactory.AddVLG(leftCol, spacing: 4); UIFactory.AddLE(leftCol, flexW: 1, flexH: 1);
-            txtAdminFlagsHdr = UIFactory.CreateText("AFH", leftCol.transform, "Flagged Matches", 16f, C_SUB, sizeDelta: new Vector2(500, 24));
-            UIFactory.SetBold(txtAdminFlagsHdr, true);
-            var flagSV = UIFactory.CreateScrollView("AFSV", leftCol.transform, spacing: 2);
-            UIFactory.AddLE(flagSV.scrollGO, flexH: 1);
-            adminFlagsContainer = flagSV.content;
-
-            /* Right column (Aug 7 item 7): the ACTION LOG, in-panel, where the
-             * banned list used to sit — bans moved to the dedicated Banned
-             * sub-tab. Same width-budget discipline as the old bans header
-             * (#199/#245/#132: header flexW:1 + button flexW:0 inside 360). */
-            var rightCol = new GameObject("AFRight"); rightCol.transform.SetParent(split.transform, false); rightCol.AddComponent<RectTransform>();
-            UIFactory.AddVLG(rightCol, spacing: 4); UIFactory.AddLE(rightCol, prefW: 360, flexH: 1);
-            var actHdrRow = new GameObject("AALRow"); actHdrRow.transform.SetParent(rightCol.transform, false); actHdrRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(actHdrRow, spacing: 6); UIFactory.AddLE(actHdrRow, prefH: 26, flexH: 0);
-            txtAdminActLogHdr = UIFactory.CreateText("AALH", actHdrRow.transform, "Action Log", 16f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(232, 24));
-            UIFactory.SetBold(txtAdminActLogHdr, true);
-            {
-                var hdrGO = (txtAdminActLogHdr as Component)?.gameObject;
-                if (hdrGO != null) UIFactory.AddLE(hdrGO, minW: 180, prefW: 232, flexW: 1, flexH: 0);
-            }
-            var actFullBtn = UIFactory.CreateButton("AALFull", actHdrRow.transform, "Full Log...", 13f, C_WHITE,
-                launcherCol, () => OpenAdminActionLogPicker(0), sizeDelta: AdminLauncherSize("Full Log..."));
-            UIFactory.AddLE(actFullBtn, prefW: AdminLauncherSize("Full Log...").x, prefH: 26, flexW: 0, flexH: 0);
-            var actSV = UIFactory.CreateScrollView("AALSV", rightCol.transform, spacing: 2);
-            UIFactory.AddLE(actSV.scrollGO, flexH: 1);
-            adminActLogContainer = actSV.content;
-
-            ApplyAdminPanelScope();
-            return panel;
-        }
-
-        /// <summary>Aug 7 item 7: the dedicated Banned sub-tab — the banned
-        /// list moved here wholesale from the Admin panel's bottom-right
-        /// column, gaining the full tab height. Reuses BuildAdminBanRow /
+        /// <summary>Aug 7 item 7: the banned list with the full page height; since
+        /// ADMIN-UI-1 it is the body of the Admin tab's Bans page. Reuses BuildAdminBanRow /
         /// FillAdminBanRow / ConfirmUnban / OpenBanSearchPicker unchanged.</summary>
         private static GameObject BuildBannedTab(Transform parent)
         {
@@ -23944,7 +23383,6 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             panel.AddComponent<RectTransform>();
             UIFactory.AddVLG(panel, spacing: 6, padL: 8, padR: 8, padT: 6, padB: 6);
             UIFactory.AddLE(panel, flexH: 1);
-            MakeSubTabAnchor(TAB_BANNED, panel.transform, true);
 
             var bansHdrRow = new GameObject("ABHRow"); bansHdrRow.transform.SetParent(panel.transform, false); bansHdrRow.AddComponent<RectTransform>();
             UIFactory.AddHLG(bansHdrRow, spacing: 6); UIFactory.AddLE(bansHdrRow, prefH: 28, flexH: 0);
@@ -23967,9 +23405,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static void RefreshBannedTab()
         {
-            // Admin-only data; the tab itself is IsAdmin-gated in TabVisible,
-            // but the authority resolves asynchronously — mirror RefreshAdmin.
-            if (!ApiClient.IsAdmin) return;
+            // Admin-only data, and the page is built when it is first opened.
+            if (!ApiClient.IsAdmin || adminBansContainer == null) return;
             var bans = ApiClient.CachedBannedUsers ?? new List<ApiClient.BannedUserEntry>();
             UIFactory.SetText(txtAdminBansHdr, I18n.TrF("Banned Players ({0})", bans.Count));
             for (int i = bans.Count; i < adminBanRowPool.Count; i++) adminBanRowPool[i].SetActive(false);
@@ -23977,95 +23414,6 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 if (i >= adminBanRowPool.Count) adminBanRowPool.Add(BuildAdminBanRow(adminBansContainer.transform, i));
                 FillAdminBanRow(adminBanRowPool[i], bans[i]);
-            }
-        }
-
-        private static void RefreshAdmin()
-        {
-            /* The tab is reachable by two authorities now (find 2), so decide what
-             * this panel IS before rendering anything. Re-applied every refresh
-             * rather than only at build: IsAdmin and the moderator probe both
-             * resolve asynchronously and can flip on after the panel exists — the
-             * same reason UpdateTabBarVisual repaints the tab buttons. */
-            ApplyAdminPanelScope();
-            // Everything below renders into a container that is now hidden, and
-            // every list it reads is admin-only data a moderator never fetches.
-            if (!ApiClient.IsAdmin) return;
-            // Ask 14: the open player reports' count for the launcher's badge. One
-            // admin read per opening of the menu and never two inside a minute
-            // (PlayerReportRules.MayAskCount, through PlayerReportUI).
-            PlayerReportUI.RefreshOpenCount();
-
-            // Flag rows
-            var flags = ApiClient.CachedFlaggedMatches ?? new List<ApiClient.FlaggedMatchEntry>();
-            UIFactory.SetText(txtAdminFlagsHdr, $"Flagged Matches ({flags.Count} actionable)");
-            // Hide pooled rows past current count
-            for (int i = flags.Count; i < adminFlagRowPool.Count; i++) adminFlagRowPool[i].SetActive(false);
-            for (int i = 0; i < flags.Count; i++)
-            {
-                if (i >= adminFlagRowPool.Count) adminFlagRowPool.Add(BuildAdminFlagRow(adminFlagsContainer.transform, i));
-                FillAdminFlagRow(adminFlagRowPool[i], flags[i]);
-            }
-
-            // Action Log rows (Aug 7 item 7 — in-panel where the bans sat; the
-            // bans render in RefreshBannedTab now). Plain text rows; the Full
-            // log button keeps search/paging/details.
-            var acts = ApiClient.CachedAdminActions ?? new List<ApiClient.AdminActionEntry>();
-            int actShown = Math.Min(25, acts.Count);
-            UIFactory.SetText(txtAdminActLogHdr, ApiClient.CachedAdminActionsTotal > 0
-                ? $"Action Log ({ApiClient.CachedAdminActionsTotal})" : "Action Log");
-            for (int i = actShown; i < adminActLogRowPool.Count; i++)
-            { var go = (adminActLogRowPool[i] as Component)?.gameObject; if (go != null) go.SetActive(false); }
-            for (int i = 0; i < actShown; i++)
-            {
-                if (i >= adminActLogRowPool.Count)
-                {
-                    var t = UIFactory.CreateText($"AAL{i}", adminActLogContainer.transform, "", 12f, C_LABEL,
-                        UIFactory.AlignMidLeft, sizeDelta: new Vector2(340, 18));
-                    UIFactory.FitOneLine(t);   // one-line cells, translated-metrics class (#292/#297)
-                    adminActLogRowPool.Add(t);
-                }
-                var rowGO = (adminActLogRowPool[i] as Component)?.gameObject;
-                if (rowGO != null) rowGO.SetActive(true);
-                // AdminActionLabel already routes every user-authored field
-                // through AdminDisplay (hostile-input flattening).
-                UIFactory.SetTextRaw(adminActLogRowPool[i], AdminActionLabel(acts[i].id));
-            }
-
-            // Recent series rows (Award/Void/Reverse)
-            var series = ApiClient.CachedAdminSeries ?? new List<ApiClient.AdminSeriesEntry>();
-            int needResolve = 0;
-            foreach (var s in series) if (s.incomplete && s.ladder == "2v2") needResolve++;
-            UIFactory.SetText(txtAdminSeriesHdr, needResolve > 0
-                ? $"Recent Ranked Series  <color=#FFCC44>({needResolve} 2v2 need resolving)</color>"
-                : "Recent Ranked Series");
-            for (int i = series.Count; i < adminSeriesRowPool.Count; i++) adminSeriesRowPool[i].SetActive(false);
-            for (int i = 0; i < series.Count; i++)
-            {
-                if (i >= adminSeriesRowPool.Count) adminSeriesRowPool.Add(BuildAdminSeriesRow(adminSeriesContainer.transform, i));
-                FillAdminSeriesRow(adminSeriesRowPool[i], series[i]);
-            }
-
-            // Quarantined match reports. The server's can_accept decision is
-            // authoritative; the client only renders it and disables the button.
-            var rejected = ApiClient.CachedQuarantineReports ?? new List<ApiClient.QuarantineReportEntry>();
-            int shown = Math.Min(ADMIN_QUARANTINE_ROW_CAP, rejected.Count);
-            string qHeader;
-            if (ApiClient.IsAdminQuarantineLoading && !ApiClient.AdminQuarantineLoaded)
-                qHeader = "Rejected Reports (loading...)";
-            else if (!string.IsNullOrEmpty(ApiClient.AdminQuarantineError))
-                qHeader = $"Rejected Reports ({rejected.Count})  <color=#FF7777>refresh failed</color>";
-            else if (rejected.Count > shown)
-                qHeader = $"Rejected Reports ({rejected.Count}, showing {shown})";
-            else
-                qHeader = $"Rejected Reports ({rejected.Count})";
-            UIFactory.SetText(txtAdminQuarantineHdr, qHeader);
-            for (int i = shown; i < adminQuarantineRowPool.Count; i++) adminQuarantineRowPool[i].SetActive(false);
-            for (int i = 0; i < shown; i++)
-            {
-                if (i >= adminQuarantineRowPool.Count)
-                    adminQuarantineRowPool.Add(BuildAdminQuarantineRow(adminQuarantineContainer.transform, i));
-                FillAdminQuarantineRow(adminQuarantineRowPool[i], rejected[i]);
             }
         }
 
@@ -24763,144 +24111,6 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string when = "";
             try { if (!string.IsNullOrEmpty(e.granted_at)) when = DateFmt.Short(DateTime.Parse(e.granted_at)) + "  "; } catch { }
             return $"{name}   {when}{(string.IsNullOrEmpty(by) ? "" : "by " + by + "   ")}{steamId}";
-        }
-
-        private static void OpenAdminRosterPicker()
-        {
-            var sid = MatchTracker.LocalSteamId;
-            if (string.IsNullOrEmpty(sid)) return;
-            ApiClient.FetchAdminAdmins(sid, ok =>
-            {
-                if (!ok) { ShowModerationRefusal("Admin roster", ApiClient.AdminAdminsError); return; }
-                ShowPicker(I18n.Tr("Admins - type to search"),
-                    () =>
-                    {
-                        var keys = new List<string>();
-                        var src = ApiClient.CachedAdmins;
-                        if (src != null)
-                            foreach (var a in src)
-                                if (a != null && !string.IsNullOrEmpty(a.steam_id)) keys.Add(a.steam_id);
-                        return keys;
-                    },
-                    AdminRosterLabel,
-                    _ => new Color(0.65f, 0.85f, 1f),
-                    _ => false,                       // read-only roster, nothing stays selected
-                    steamId =>
-                    {
-                        var e = FindAdminUser(steamId);
-                        if (e == null) return;
-                        // The roster is informational; picking opens the full
-                        // record because `notes` never fits on a one-line row.
-                        ShowInfoPopup("Admin",
-                            $"{AdminDisplay(string.IsNullOrEmpty(e.display_name) ? steamId : e.display_name, 60)}\n"
-                          + $"{steamId}\n\n"
-                          + $"Granted: {AdminDisplay(e.granted_at, 40)}\n"
-                          + $"Granted by: {AdminDisplay(string.IsNullOrEmpty(e.granted_by_name) ? e.granted_by_steam_id : e.granted_by_name, 60)}\n\n"
-                          + $"Notes: {AdminDisplay(string.IsNullOrEmpty(e.notes) ? "(none)" : e.notes, 600)}");
-                    },
-                    multiSelect: false);
-            });
-        }
-
-        // -- Admin action log ----------------------------------------------
-        private const int ADMIN_ACTION_PAGE = 100;
-        /* Paging sentinels. The picker treats its item keys as opaque strings and
-         * dispatches on equality, so the only requirement is that no server row
-         * id can equal one — a leading control character guarantees that against
-         * the log's ids. They are ROWS in the list rather than extra chrome
-         * because the picker's box is fixed and has no room for a footer.
-         * The text filter only ever searches the LOADED page; paging is what
-         * reaches the rest of the log. */
-        private const string ADMIN_ACTION_NEWER = "\u0001newer";
-        private const string ADMIN_ACTION_OLDER = "\u0001older";
-        private static int adminActionsOffset;
-
-        private static ApiClient.AdminActionEntry FindAdminAction(string id)
-        {
-            var src = ApiClient.CachedAdminActions;
-            if (src == null || string.IsNullOrEmpty(id)) return null;
-            foreach (var a in src) if (a != null && a.id == id) return a;
-            return null;
-        }
-
-        private static string AdminActionLabel(string id)
-        {
-            // ASCII arrows and brackets only: the picker escapes '<' and '>', so
-            // a "->"-style marker is the widest thing that survives intact.
-            if (id == ADMIN_ACTION_NEWER) return $"[ Newer {ADMIN_ACTION_PAGE} ]";
-            if (id == ADMIN_ACTION_OLDER) return $"[ Older {ADMIN_ACTION_PAGE} ]";
-            var e = FindAdminAction(id);
-            if (e == null) return id;
-            string who = AdminDisplay(string.IsNullOrEmpty(e.admin_name) ? e.admin_steam_id : e.admin_name, 20);
-            string what = AdminDisplay(e.action, 28);
-            string target = AdminDisplay(string.IsNullOrEmpty(e.target_name) ? e.target_steam_id : e.target_name, 22);
-            return $"{FormatAdminQuarantineTime(e.created_at)}   {who} -> {what}"
-                 + (string.IsNullOrEmpty(target) ? "" : $"   {target}");
-        }
-
-        private static void OpenAdminActionLogPicker(int offset)
-        {
-            var sid = MatchTracker.LocalSteamId;
-            if (string.IsNullOrEmpty(sid)) return;
-            if (offset < 0) offset = 0;
-            // No filters: the picker's own text box filters the loaded page, and
-            // a server-side action/target filter would need a second prompt for
-            // a log this small.
-            ApiClient.FetchAdminActions(sid, ADMIN_ACTION_PAGE, offset, "", "", ok =>
-            {
-                if (!ok) { ShowModerationRefusal("Action log", ApiClient.AdminActionsError); return; }
-                adminActionsOffset = offset;
-                int loaded = ApiClient.CachedAdminActions?.Count ?? 0;
-                int total = ApiClient.CachedAdminActionsTotal;
-                ShowPicker(
-                    I18n.TrF("Admin action log ({0}-{1} of {2})",
-                             (offset + (loaded > 0 ? 1 : 0)).ToString(_INV),
-                             (offset + loaded).ToString(_INV), total.ToString(_INV)),
-                    () =>
-                    {
-                        var keys = new List<string>();
-                        if (adminActionsOffset > 0) keys.Add(ADMIN_ACTION_NEWER);
-                        var src = ApiClient.CachedAdminActions;
-                        if (src != null)
-                            foreach (var a in src)
-                                if (a != null && !string.IsNullOrEmpty(a.id)) keys.Add(a.id);
-                        /* A FULL page also offers "older" even when the total is
-                         * missing (0): a total the response never carried would
-                         * otherwise dead-end paging at page 1 with no way to tell
-                         * that from a genuinely short log. */
-                        int have = src?.Count ?? 0;
-                        int knownTotal = ApiClient.CachedAdminActionsTotal;
-                        if (adminActionsOffset + have < knownTotal
-                            || (knownTotal <= 0 && have >= ADMIN_ACTION_PAGE))
-                            keys.Add(ADMIN_ACTION_OLDER);
-                        return keys;
-                    },
-                    AdminActionLabel,
-                    k => k == ADMIN_ACTION_NEWER || k == ADMIN_ACTION_OLDER
-                         ? new Color(0.55f, 0.75f, 1f) : new Color(0.82f, 0.84f, 0.88f),
-                    _ => false,
-                    k =>
-                    {
-                        if (k == ADMIN_ACTION_NEWER) { OpenAdminActionLogPicker(adminActionsOffset - ADMIN_ACTION_PAGE); return; }
-                        if (k == ADMIN_ACTION_OLDER) { OpenAdminActionLogPicker(adminActionsOffset + ADMIN_ACTION_PAGE); return; }
-                        var e = FindAdminAction(k);
-                        if (e == null) return;
-                        /* `details` is the raw JSONB blob and carries whatever the
-                         * action recorded — chat message bodies, ban reasons,
-                         * display names. AdminDisplay is what makes it safe to put
-                         * in a rich-text element: it turns '<' and '>' into square
-                         * brackets, so a body containing tag shapes renders as
-                         * literal text instead of restyling the popup (#237). */
-                        ShowInfoPopup("Admin action",
-                            $"{AdminDisplay(e.action, 40)}   {FormatAdminQuarantineTime(e.created_at)}\n\n"
-                          + $"By: {AdminDisplay(string.IsNullOrEmpty(e.admin_name) ? e.admin_steam_id : e.admin_name, 60)}  ({AdminDisplay(e.admin_steam_id, 20)})\n"
-                          + $"Target: {AdminDisplay(string.IsNullOrEmpty(e.target_name) ? e.target_steam_id : e.target_name, 60)}  ({AdminDisplay(e.target_steam_id, 20)})\n"
-                          + (string.IsNullOrEmpty(e.target_match_id) ? "" : $"Match: {AdminDisplay(e.target_match_id, 40)}\n")
-                          + (string.IsNullOrEmpty(e.target_series_id) ? "" : $"Series: {AdminDisplay(e.target_series_id, 40)}\n")
-                          + $"\nDetails: {AdminDisplay(string.IsNullOrEmpty(e.details) ? "(none)" : e.details, 2000)}");
-                    },
-                    multiSelect: false);
-            });
         }
 
         // -- T-chat mutes ---------------------------------------------------

@@ -71,71 +71,97 @@ namespace CompetitiveRounds
                     if (!ids.Add(Launchers[i].Id)) dupId = true;
                     if (!Launchers[i].Label.EndsWith("...", StringComparison.Ordinal)) badEllipsis = true;
                 }
-                Check(r, "table: 19 packed launchers with distinct ids and every label ending in ..., plus 4 header launchers and 8 verdicts",
-                    Launchers.Length == 19 && !dupId && !badEllipsis && HeaderLaunchers.Length == 4 && Verdicts.Length == 8,
+                Check(r, "table: 19 launchers with distinct ids and every label ending in ..., plus 6 header launchers and 10 verdicts",
+                    Launchers.Length == 19 && !dupId && !badEllipsis && HeaderLaunchers.Length == 6 && Verdicts.Length == 10,
                     "launchers=" + Launchers.Length + " dupId=" + dupId + " badEllipsis=" + badEllipsis + " header=" + HeaderLaunchers.Length + " verdicts=" + Verdicts.Length);
 
-                // 6b. The lookups NativeUI builds from: a launcher by its id, a group's scope.
+                // 6b. The lookup NativeUI builds from: a launcher by its id.
                 var byId = LauncherById("AMutes");
-                string lookups = (byId == null ? "null" : byId.Label) + "," + (LauncherById("nope") == null)
-                    + "," + GroupIsAdminOnly(Group.Chat) + "," + GroupIsAdminOnly(Group.Accounts) + "," + GroupIsAdminOnly(Group.Server) + "," + GroupIsAdminOnly(Group.Queues);
-                Check(r, "table: AMutes looks up to Unmute Player... and an unknown id to null; Chat is the one group a moderator shares, Players, Server and Queues hide whole",
-                    lookups == "Unmute Player...,True,False,True,True,True", lookups);
+                string lookups = (byId == null ? "null" : byId.Label) + "," + (LauncherById("nope") == null);
+                Check(r, "table: AMutes looks up to Unmute Player... and an unknown id to null", lookups == "Unmute Player...,True", lookups);
 
-                // 7. Groups and pages in display order.
-                string groups = string.Join(",", GroupNames(ActionsGroups)) + "=" + string.Join(",", GroupCaptions) + "|" + PageOf(Group.Chat) + "," + PageOf(Group.Accounts) + "," + PageOf(Group.Server) + "," + PageOf(Group.Queues);
-                Check(r, "layout: the Actions page is Chat, Players, Server in that order and Queues is the second page's only group",
-                    groups == "Chat,Accounts,Server=Chat,Players,Server|Actions,Actions,Actions,Queues", groups);
-                string chat = Labels(GroupLaunchers(Group.Chat, true));
-                string players = Labels(GroupLaunchers(Group.Accounts, true));
-                string server = Labels(GroupLaunchers(Group.Server, true));
-                string queues = Labels(GroupLaunchers(Group.Queues, true));
-                Check(r, "layout: Chat is Mute Player, Mute From Message, Delete Chat Message, Unmute Player, Chat Lockdown",
-                    chat == "Mute Player...;Mute From Message...;Delete Chat Message...;Unmute Player...;Chat Lockdown...", chat);
-                Check(r, "layout: Players is Ban Steam ID, Grant Achievement, Grant Artist, Revoke Artist, Grant Translator, Revoke Translator",
-                    players == "Ban Steam ID...;Grant Achievement...;Grant Artist...;Revoke Artist...;Grant Translator...;Revoke Translator...", players);
-                Check(r, "layout: Server is Server Alert, End Alert, Admin Roster, Action Log; Queues is Bug Reports, Player Reports, Cosmetic Reviews, Approved Update Queue",
-                    server == "Server Alert...;End Alert...;Admin Roster...;Action Log..." && queues == "Bug Reports...;Player Reports...;Cosmetic Reviews...;Approved Update Queue...",
-                    server + " | " + queues);
+                // 7. The seven pages in display order, and every launcher of main's on
+                // exactly one of them, in one form.
+                Check(r, "layout: one row of seven sub-tabs", string.Join(",", PageLabels) == "Overview,Players,Bans,Chat,Reviews,Log,Server" && PageCount == PageLabels.Length && Enum.GetValues(typeof(Page)).Length == PageCount,
+                    string.Join(",", PageLabels));
+                var where = new StringBuilder();
+                foreach (Page p in Enum.GetValues(typeof(Page)))
+                {
+                    where.Append(p).Append(':');
+                    for (int i = 0; i < Launchers.Length; i++)
+                        if (Launchers[i].Page == p) where.Append(Launchers[i].Id).Append(Launchers[i].Form == Form.Button ? "" : Launchers[i].Form == Form.List ? "[list]" : "[page]").Append(Launchers[i].Destructive ? "! " : " ");
+                    where.Append('|');
+                }
+                Check(r, "layout: every launcher stands on exactly one page (a list's rows hold Unmute, End and the roster's records; the Log page is the action log); ! takes something away",
+                    where.ToString() == "Overview:|Players:AGrant ABan! |Bans:|Chat:AMuteNew AMuteMsg AMutes[list] AChatDel! ALockdown! |Reviews:ABugRpt APlrRpt ACosR ACosQ |Log:AActions[page] |Server:AAlertNew AAlertEnd[list] AAdmins[list] AArtG AArtR! ATrG ATrR! |",
+                    where.ToString());
+                string main = "AMuteNew AMuteMsg AChatDel AMutes ALockdown ABan AGrant AArtG AArtR ATrG ATrR AAlertNew AAlertEnd AAdmins AActions ABugRpt APlrRpt ACosR ACosQ";
+                var missing0 = new StringBuilder();
+                foreach (var id in main.Split(' ')) if (LauncherById(id) == null) missing0.Append(id).Append(' ');
+                Check(r, "layout: every launcher of the menu before this one is in the table", missing0.Length == 0, missing0.Length == 0 ? main.Split(' ').Length + " ids" : missing0.ToString());
 
                 // 8. Who sees what: a moderator keeps main's four chat buttons and no bar.
-                string modChat = Labels(GroupLaunchers(Group.Chat, false));
-                int modOthers = GroupLaunchers(Group.Accounts, false).Length + GroupLaunchers(Group.Server, false).Length + GroupLaunchers(Group.Queues, false).Length;
-                Check(r, "scope: a moderator sees Mute Player, Mute From Message, Delete Chat Message and Unmute Player, nothing else, one page and no bar; an admin sees two pages and the bar",
-                    modChat == "Mute Player...;Mute From Message...;Delete Chat Message...;Unmute Player..." && modOthers == 0
-                    && VisiblePages(false) == 1 && !PageBarShown(false) && VisiblePages(true) == 2 && PageBarShown(true),
+                string modChat = Labels(PageButtons(Page.Chat, false));
+                int modOthers = 0;
+                foreach (Page p in Enum.GetValues(typeof(Page))) if (p != Page.Chat) modOthers += PageButtons(p, false).Length;
+                Check(r, "scope: a moderator sees Mute Player, Mute From Message, Unmute Player and Delete Chat Message, nothing else, one page and no row of sub-tabs; an admin sees seven",
+                    modChat == "Mute Player...;Mute From Message...;Unmute Player...;Delete Chat Message..." && modOthers == 0
+                    && VisiblePages(false) == 1 && !PageBarShown(false) && VisiblePages(true) == 7 && PageBarShown(true)
+                    && PageVisible(Page.Chat, false) && !PageVisible(Page.Overview, false) && !PageVisible(Page.Server, false),
                     "moderator=" + modChat + " others=" + modOthers + " pages=" + VisiblePages(false) + "/" + VisiblePages(true) + " bar=" + PageBarShown(false) + "/" + PageBarShown(true));
-                string clamp = ClampPage(1, false) + "," + ClampPage(1, true) + "," + ClampPage(0, true) + "," + ClampPage(7, true);
-                Check(r, "scope: a moderator is always on page 0; an admin keeps page 1 and any other value is page 0",
-                    clamp == "0,1,0,0", clamp);
+                string admChat = Labels(PageButtons(Page.Chat, true)) + "|" + Labels(PageButtons(Page.Server, true)) + "|" + Labels(PageButtons(Page.Log, true)) + "|" + Labels(PageButtons(Page.Players, true));
+                Check(r, "scope: an admin has the mute list, the alerts and the roster as lists, so no button opens them a second time; what takes something away stands last",
+                    admChat == "Mute Player...;Mute From Message...;Delete Chat Message...;Chat Lockdown...|Server Alert...;Grant Artist...;Revoke Artist...;Grant Translator...;Revoke Translator...||Grant Achievement...;Ban Steam ID...", admChat);
+                string clamp = ClampPage(1, false) + "," + ClampPage(6, false) + "," + ClampPage(0, true) + "," + ClampPage(5, true) + "," + ClampPage(7, true) + "," + ClampPage(-1, true);
+                Check(r, "scope: a moderator is always on Chat; an admin keeps the page asked for, and a number that is no page is the Overview",
+                    clamp == "Chat,Chat,Overview,Log,Overview,Overview", clamp);
+                string tab = TabLabel("Reviews", 7) + "," + TabLabel("Reviews", 0) + "," + TabLabel("Reviews", null) + "," + TabLabel("Reviews", 1000) + "," + TabLabel("Reviews", 999) + "," + TabLabel("Reviews", -3);
+                Check(r, "layout: a sub-tab carries the number of what waits, none for 0 or unknown, 999+ past 999", tab == "Reviews (7),Reviews,Reviews,Reviews (999+),Reviews (999),Reviews", tab);
 
                 // 9. Colour slots: kind and state, four button colours.
                 string tones = ToneFor(Kind.Launcher, true) + "," + ToneFor(Kind.Positive, true) + "," + ToneFor(Kind.Negative, true) + "," + ToneFor(Kind.Positive, false) + "," + ToneFor(Kind.Launcher, false) + "," + ToneFor(Kind.Nav, true) + "," + NavTone(true) + "," + NavTone(false);
                 Check(r, "colour: a launcher is Launcher, a positive verdict Positive, a negative one Negative, any disabled button Disabled, navigation Nav or NavActive",
                     tones == "Launcher,Positive,Negative,Disabled,Disabled,Nav,NavActive,Nav", tones);
-                string kinds = KindOfVerdict("Accept") + "," + KindOfVerdict("Discard") + "," + KindOfVerdict("Details") + "," + KindOfVerdict("Unban") + "," + KindOfVerdict("Win T1") + "," + KindOfVerdict("Win T2") + "," + KindOfVerdict("Void Series") + "," + KindOfVerdict("Reverse") + "," + KindOfVerdict("nothing");
-                Check(r, "colour: Accept, Unban, Win T1 and Win T2 are Positive; Discard, Void Series and Reverse Negative; Details and an unknown label Launcher",
-                    kinds == "Positive,Negative,Launcher,Positive,Positive,Positive,Negative,Negative,Launcher", kinds);
+                string kinds = KindOfVerdict("Accept") + "," + KindOfVerdict("Discard") + "," + KindOfVerdict("Details") + "," + KindOfVerdict("Unban") + "," + KindOfVerdict("Win T1") + "," + KindOfVerdict("Win T2") + "," + KindOfVerdict("Void Series") + "," + KindOfVerdict("Reverse") + "," + KindOfVerdict("Unmute") + "," + KindOfVerdict("End alert") + "," + KindOfVerdict("nothing");
+                Check(r, "colour: Accept, Unban, Win T1, Win T2 and Unmute are Positive; Discard, Void Series, Reverse and End alert Negative; Details and an unknown label Launcher",
+                    kinds == "Positive,Negative,Launcher,Positive,Positive,Positive,Negative,Negative,Positive,Negative,Launcher", kinds);
+                string red = ""; for (int i = 0; i < Launchers.Length; i++) if (ToneOf(Launchers[i]) == Tone.Negative) red += Launchers[i].Id + " ";
+                Check(r, "colour: the launchers that take something away are red, the others plain", red == "AChatDel ALockdown ABan AArtR ATrR ", red);
 
-                // 10. Every locale: each group packs within the budget in at most two rows.
+                // 10. Every locale and role: each page's buttons pack within the budget in at most two rows.
                 var over = new StringBuilder();
                 var widest = new StringBuilder();
                 foreach (var loc in Locales)
                 {
                     I18n.HarnessLocale = loc;
-                    foreach (var g in new[] { Group.Chat, Group.Accounts, Group.Server, Group.Queues })
+                    foreach (Page p in Enum.GetValues(typeof(Page)))
+                        foreach (bool admin in new[] { true, false })
+                        {
+                            var ls = PageButtons(p, admin);
+                            var ws = new int[ls.Length];
+                            for (int i = 0; i < ls.Length; i++) ws[i] = LauncherWidth(I18n.Tr(ls[i].Label));
+                            var rows = PackRows(ws, RowSpacing, ContentWidth);
+                            int wr = WidestRow(ws, rows, RowSpacing);
+                            if (wr > ContentWidth || RowCount(rows) > 2) over.Append(loc).Append(':').Append(p).Append(' ');
+                            if (p == Page.Chat && admin) widest.Append(loc).Append('=').Append(wr).Append(' ');
+                        }
+                }
+                Check(r, "fit: in every locale and for both roles each page's buttons pack within 1812 px in at most two rows (the Chat page's row per locale printed)",
+                    over.Length == 0, over.Length == 0 ? widest.ToString().TrimEnd() : "over: " + over.ToString().TrimEnd());
+
+                // 10a. The Server page's role column, a third of the page: a count over its two buttons.
+                var roles = new StringBuilder(); bool rolesOk = true;
+                foreach (var loc in Locales)
+                {
+                    I18n.HarnessLocale = loc;
+                    foreach (var pair in new[] { new[] { "Grant Artist...", "Revoke Artist...", "Artists: {0}" }, new[] { "Grant Translator...", "Revoke Translator...", "Translators: {0}" } })
                     {
-                        var ls = GroupLaunchers(g, true);
-                        var ws = new int[ls.Length];
-                        for (int i = 0; i < ls.Length; i++) ws[i] = LauncherWidth(I18n.Tr(ls[i].Label));
-                        var rows = PackRows(ws, RowSpacing, ContentWidth);
-                        int wr = WidestRow(ws, rows, RowSpacing);
-                        if (wr > ContentWidth || RowCount(rows) > 2) over.Append(loc).Append(':').Append(g).Append(' ');
-                        if (g == Group.Accounts) widest.Append(loc).Append('=').Append(wr).Append(' ');
+                        double w = Math.Max(LauncherWidth(I18n.Tr(pair[0])) + LauncherWidth(I18n.Tr(pair[1])) + RowSpacing, TextWidth(I18n.TrF(pair[2], I18n.Tr("not recorded yet")), 16));
+                        if (w > AdminPageRules.ThirdWidth) rolesOk = false;
+                        roles.Append(loc).Append('=').Append((int)w).Append(' ');
                     }
                 }
-                Check(r, "fit: in every locale each group packs within 1812 px in at most two rows (the Players row's width per locale printed)",
-                    over.Length == 0, over.Length == 0 ? widest.ToString().TrimEnd() : "over: " + over.ToString().TrimEnd());
+                Check(r, "fit: a role's count and its two buttons are within a third of the Server page in every locale", rolesOk, roles.ToString().TrimEnd());
 
                 // 10b. Every locale and page: the widest translated label, named with its width.
                 var longest = new StringBuilder();
@@ -143,11 +169,12 @@ namespace CompetitiveRounds
                 foreach (var loc in Locales)
                 {
                     I18n.HarnessLocale = loc;
-                    foreach (var pg in new[] { Page.Actions, Page.Queues })
+                    foreach (Page pg in Enum.GetValues(typeof(Page)))
                     {
                         var labels = new List<string>();
                         for (int i = 0; i < Launchers.Length; i++)
-                            if (PageOf(Launchers[i].Group) == pg) labels.Add(I18n.Tr(Launchers[i].Label));
+                            if (Launchers[i].Page == pg) labels.Add(I18n.Tr(Launchers[i].Label));
+                        if (labels.Count == 0) continue;
                         double tw; string lab = WidestLabel(labels, LauncherPt, out tw);
                         int bw = LauncherWidth(lab);
                         if (bw < tw + 2 * HPad || bw > 400) longOk = false;
@@ -157,20 +184,20 @@ namespace CompetitiveRounds
                 Check(r, "fit: on each page in each locale the widest translated label gets a button at least its text plus padding and at most 400 px (each named with text width -> button width)",
                     longOk, longest.ToString().TrimEnd());
 
-                // 10c. The page labels fit their fixed 180 px tabs in every locale.
+                // 10c. The page labels, with the widest number, fit their fixed tabs in every locale.
                 var tabs = new StringBuilder();
-                bool tabsOk = true;
+                bool tabsOk = PageLabels.Length * PageTabWidth + (PageLabels.Length - 1) * PageTabSpacing <= ContentWidth;
                 foreach (var loc in Locales)
                 {
                     I18n.HarnessLocale = loc;
                     foreach (var pl in PageLabels)
                     {
-                        string t = I18n.Tr(pl);
+                        string t = TabLabel(I18n.Tr(pl), 1000);
                         if (!PageLabelFits(t)) tabsOk = false;
                         tabs.Append(loc).Append(':').Append(t).Append('=').Append(F(TextWidth(t, PageTabPt) + 2 * HPad)).Append(' ');
                     }
                 }
-                Check(r, "fit: Actions and Queues fit their 180 px page tabs at 14 pt in every locale (text plus padding per locale printed)",
+                Check(r, "fit: the seven sub-tabs stand in one row and each label with its number fits its tab at 14 pt in every locale (text plus padding per locale printed)",
                     tabsOk, tabs.ToString().TrimEnd());
 
                 // 11. Every locale: the verdict columns stay narrow enough for their rows.
@@ -202,7 +229,7 @@ namespace CompetitiveRounds
                         else if (t == key) sameCount++;
                     }
                 }
-                Check(r, "i18n: every launcher, header-launcher, verdict, page and caption key has a translation in es, ru, uk and sv (allowed to equal English: es Chat, sv Server)",
+                Check(r, "i18n: every launcher, header-launcher, verdict and page key has a translation in es, ru, uk and sv (allowed to equal English: es Chat, sv Server)",
                     missing.Length == 0, missing.Length == 0 ? "keys=" + AllKeys().Count + " sameAsEnglish=" + sameCount : missing.ToString().TrimEnd());
             }
             finally { I18n.HarnessLocale = savedLocale; }
@@ -216,14 +243,13 @@ namespace CompetitiveRounds
             keys.AddRange(HeaderLaunchers);
             for (int i = 0; i < Verdicts.Length; i++) keys.Add(Verdicts[i].Label);
             keys.AddRange(PageLabels);
-            keys.AddRange(GroupCaptions);
             return keys;
         }
 
         private static string F(double v) { return Math.Round(v, 2).ToString(CultureInfo.InvariantCulture); }
         private static string Rows(int[] rows) { var sb = new StringBuilder(); for (int i = 0; i < rows.Length; i++) { if (i > 0) sb.Append(','); sb.Append(rows[i]); } return sb.ToString(); }
         private static string Labels(Launcher[] ls) { var sb = new StringBuilder(); for (int i = 0; i < ls.Length; i++) { if (i > 0) sb.Append(';'); sb.Append(ls[i].Label); } return sb.ToString(); }
-        private static string[] GroupNames(Group[] gs) { var a = new string[gs.Length]; for (int i = 0; i < gs.Length; i++) a[i] = gs[i].ToString(); return a; }
+
 
         private static void Check(SelfTestResult r, string name, bool ok, string got)
         {

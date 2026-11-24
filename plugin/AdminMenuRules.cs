@@ -17,11 +17,17 @@ namespace CompetitiveRounds
 
         /// <summary>The colour slot a button wears; NativeUI maps each to one
         /// constant. Exactly four slots are button colours (Launcher, Positive,
-        /// Negative, Disabled); Nav and NavActive are the page bar's.</summary>
+        /// Negative, Disabled); Nav and NavActive are the sub-tabs'.</summary>
         internal enum Tone { Nav, NavActive, Launcher, Positive, Negative, Disabled }
 
         internal enum Group { Chat, Accounts, Server, Queues }   // Accounts is the group captioned "Players" (GroupCaptions); the kept-view census counts a member access named Players as a room-player consumer
-        internal enum Page { Actions, Queues }
+        /// <summary>The one row of sub-tabs, in display order.</summary>
+        internal enum Page { Overview, Players, Bans, Chat, Reviews, Log, Server }
+
+        /// <summary>How an admin reaches what a launcher does: by its button, by
+        /// the rows of a list in its page (each row holds the act), or by the
+        /// page itself. A moderator who sees a launcher always has the button.</summary>
+        internal enum Form { Button, List, PageItself }
 
         internal sealed class Launcher
         {
@@ -29,8 +35,11 @@ namespace CompetitiveRounds
             internal readonly string Label;   // the I18n key, as CreateButton translates it
             internal readonly Group Group;
             internal readonly bool ModeratorVisible;
-            internal Launcher(string id, string label, Group group, bool moderatorVisible)
-            { Id = id; Label = label; Group = group; ModeratorVisible = moderatorVisible; }
+            internal readonly Page Page;
+            internal readonly Form Form;
+            internal readonly bool Destructive;   // takes something away: red, at the end of its row, and the flow behind it asks once
+            internal Launcher(string id, string label, Group group, bool moderatorVisible, Page page, Form form = Form.Button, bool destructive = false)
+            { Id = id; Label = label; Group = group; ModeratorVisible = moderatorVisible; Page = page; Form = form; Destructive = destructive; }
         }
 
         internal sealed class Verdict
@@ -52,9 +61,18 @@ namespace CompetitiveRounds
         internal const int VerdictFloor = 70;
         internal const int HPad = 10;          // each side, inside the button
         internal const int VerdictColumnPad = 4;
-        /// <summary>The page bar's two buttons: half an outer sub-tab button (360).</summary>
-        internal const int PageTabWidth = 180;
+        /// <summary>The seven sub-tabs of one row: 7 x 252 and six gaps of 6 are 1800, inside the budget.</summary>
+        internal const int PageTabWidth = 252;
+        internal const int PageTabSpacing = 6;
         internal const int PageTabPt = 14;
+
+        /// <summary>A sub-tab's words: its label, and the number of what waits
+        /// there when something does.</summary>
+        internal static string TabLabel(string label, int? waiting)
+        {
+            if (!waiting.HasValue || waiting.Value <= 0) return label;
+            return label + " (" + (waiting.Value > 999 ? "999+" : waiting.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)) + ")";
+        }
 
         /// <summary>A page label fits its fixed tab when its text and padding do.</summary>
         internal static bool PageLabelFits(string label) { return TextWidth(label, PageTabPt) + 2 * HPad <= PageTabWidth; }
@@ -156,37 +174,36 @@ namespace CompetitiveRounds
 
         // ---- the table --------------------------------------------------------
 
-        /// <summary>Every launcher on the two pages, in display order. Ids and the
-        /// calls behind them are main's; only group, order and colour are new.
-        /// Refresh (header row), Full Log (the log header) and Find &amp; Unban (the
-        /// Banned tab's header) are launchers too but sit on header rows, so they
-        /// are not packed here.</summary>
+        /// <summary>Every launcher, in display order within its page; each stands
+        /// on exactly one page. Ids and the calls behind them are main's. The six
+        /// buttons of header rows (HeaderLaunchers: Reverse Series, Find and Unban,
+        /// Find Player, and the Log page's Clear filters, Newer and Older) are not here.</summary>
         internal static readonly Launcher[] Launchers = new[]
         {
-            new Launcher("AMuteNew",  "Mute Player...",            Group.Chat,     true),
-            new Launcher("AMuteMsg",  "Mute From Message...",      Group.Chat,     true),
-            new Launcher("AChatDel",  "Delete Chat Message...",    Group.Chat,     true),
-            new Launcher("AMutes",    "Unmute Player...",          Group.Chat,     true),
-            new Launcher("ALockdown", "Chat Lockdown...",          Group.Chat,     false),
-            new Launcher("ABan",      "Ban Steam ID...",           Group.Accounts, false),
-            new Launcher("AGrant",    "Grant Achievement...",      Group.Accounts, false),
-            new Launcher("AArtG",     "Grant Artist...",           Group.Accounts, false),
-            new Launcher("AArtR",     "Revoke Artist...",          Group.Accounts, false),
-            new Launcher("ATrG",      "Grant Translator...",       Group.Accounts, false),
-            new Launcher("ATrR",      "Revoke Translator...",      Group.Accounts, false),
-            new Launcher("AAlertNew", "Server Alert...",           Group.Server,   false),
-            new Launcher("AAlertEnd", "End Alert...",              Group.Server,   false),
-            new Launcher("AAdmins",   "Admin Roster...",           Group.Server,   false),
-            new Launcher("AActions",  "Action Log...",             Group.Server,   false),
-            new Launcher("ABugRpt",   "Bug Reports...",            Group.Queues,   false),
-            new Launcher("APlrRpt",   "Player Reports...",         Group.Queues,   false),
-            new Launcher("ACosR",     "Cosmetic Reviews...",       Group.Queues,   false),
-            new Launcher("ACosQ",     "Approved Update Queue...",  Group.Queues,   false),
+            new Launcher("AMuteNew",  "Mute Player...",            Group.Chat,     true,  Page.Chat),
+            new Launcher("AMuteMsg",  "Mute From Message...",      Group.Chat,     true,  Page.Chat),
+            new Launcher("AMutes",    "Unmute Player...",          Group.Chat,     true,  Page.Chat, Form.List),
+            new Launcher("AChatDel",  "Delete Chat Message...",    Group.Chat,     true,  Page.Chat, destructive: true),
+            new Launcher("ALockdown", "Chat Lockdown...",          Group.Chat,     false, Page.Chat, destructive: true),
+            new Launcher("AGrant",    "Grant Achievement...",      Group.Accounts, false, Page.Players),
+            new Launcher("ABan",      "Ban Steam ID...",           Group.Accounts, false, Page.Players, destructive: true),
+            new Launcher("ABugRpt",   "Bug Reports...",            Group.Queues,   false, Page.Reviews),
+            new Launcher("APlrRpt",   "Player Reports...",         Group.Queues,   false, Page.Reviews),
+            new Launcher("ACosR",     "Cosmetic Reviews...",       Group.Queues,   false, Page.Reviews),
+            new Launcher("ACosQ",     "Approved Update Queue...",  Group.Queues,   false, Page.Reviews),
+            new Launcher("AActions",  "Action Log...",             Group.Server,   false, Page.Log, Form.PageItself),
+            new Launcher("AAlertNew", "Server Alert...",           Group.Server,   false, Page.Server),
+            new Launcher("AAlertEnd", "End Alert...",              Group.Server,   false, Page.Server, Form.List),
+            new Launcher("AAdmins",   "Admin Roster...",           Group.Server,   false, Page.Server, Form.List),
+            new Launcher("AArtG",     "Grant Artist...",           Group.Accounts, false, Page.Server),
+            new Launcher("AArtR",     "Revoke Artist...",          Group.Accounts, false, Page.Server, destructive: true),
+            new Launcher("ATrG",      "Grant Translator...",       Group.Accounts, false, Page.Server),
+            new Launcher("ATrR",      "Revoke Translator...",      Group.Accounts, false, Page.Server, destructive: true),
         };
 
         /// <summary>The header-row launchers: the same kind and width rule, placed
         /// by their headers rather than packed.</summary>
-        internal static readonly string[] HeaderLaunchers = { "Refresh", "Reverse Series...", "Full Log...", "Find and Unban..." };
+        internal static readonly string[] HeaderLaunchers = { "Reverse Series...", "Find and Unban...", "Find Player...", "Clear filters", "Newer", "Older" };
 
         /// <summary>The per-row verdict buttons and their kinds.</summary>
         internal static readonly Verdict[] Verdicts = new[]
@@ -199,19 +216,15 @@ namespace CompetitiveRounds
             new Verdict("Win T2",  Kind.Positive),
             new Verdict("Void Series", Kind.Negative),
             new Verdict("Reverse", Kind.Negative),
+            new Verdict("Unmute",  Kind.Positive),
+            new Verdict("End alert", Kind.Negative),
         };
 
         internal static readonly string[] QuarantineVerdicts = { "Accept", "Discard" };
         internal static readonly string[] SeriesVerdicts = { "Win T1", "Win T2", "Void Series", "Reverse" };
 
-        /// <summary>The Actions page's groups in display order; Queues is the
-        /// second page's only group.</summary>
-        internal static readonly Group[] ActionsGroups = { Group.Chat, Group.Accounts, Group.Server };
-
-        internal static readonly string[] PageLabels = { "Actions", "Queues" };
-        internal static readonly string[] GroupCaptions = { "Chat", "Players", "Server" };
-
-        internal static Page PageOf(Group g) { return g == Group.Queues ? Page.Queues : Page.Actions; }
+        internal static readonly string[] PageLabels = { "Overview", "Players", "Bans", "Chat", "Reviews", "Log", "Server" };
+        internal const int PageCount = 7;
 
         // ---- who sees what ----------------------------------------------------
 
@@ -220,22 +233,44 @@ namespace CompetitiveRounds
         /// buttons, unchanged.</summary>
         internal static bool Visible(Launcher l, bool isAdmin) { return isAdmin || l.ModeratorVisible; }
 
-        /// <summary>The Queues page and the Players and Server groups are admin
-        /// scope, so a moderator has one visible page.</summary>
-        internal static int VisiblePages(bool isAdmin) { return isAdmin ? 2 : 1; }
+        /// <summary>A chat moderator who is no admin has Chat alone; an admin has
+        /// the seven pages.</summary>
+        internal static bool PageVisible(Page p, bool isAdmin) { return isAdmin || p == Page.Chat; }
 
-        /// <summary>The page bar shows only when there is a choice, the outer
-        /// sub-tab bar's own rule.</summary>
+        internal static int VisiblePages(bool isAdmin)
+        {
+            int n = 0;
+            for (int p = 0; p < PageCount; p++) if (PageVisible((Page)p, isAdmin)) n++;
+            return n;
+        }
+
+        /// <summary>The row of sub-tabs shows only when there is a choice.</summary>
         internal static bool PageBarShown(bool isAdmin) { return VisiblePages(isAdmin) >= 2; }
 
-        /// <summary>The page a role may be on: a moderator is always on Actions.</summary>
-        internal static int ClampPage(int page, bool isAdmin) { return isAdmin && page == 1 ? 1 : 0; }
+        /// <summary>The page a role may be on: a moderator is always on Chat, an
+        /// admin on the page asked for, or on the Overview for a number that is no
+        /// page. The wish is kept apart by the caller, so a role that resolves
+        /// late still lands on the page asked for.</summary>
+        internal static Page ClampPage(int page, bool isAdmin)
+        {
+            if (!isAdmin) return Page.Chat;
+            return page >= 0 && page < PageCount ? (Page)page : Page.Overview;
+        }
 
-        internal static Launcher[] GroupLaunchers(Group g, bool isAdmin)
+        /// <summary>A launcher's button stands in its page for this role: never
+        /// one its role does not see, and for an admin only when the button is
+        /// its form (a list's rows or the page itself do its work otherwise).</summary>
+        internal static bool HasButton(Launcher l, bool isAdmin)
+        {
+            return Visible(l, isAdmin) && (l.Form == Form.Button || !isAdmin);
+        }
+
+        /// <summary>The buttons of a page for a role, in the table's order.</summary>
+        internal static Launcher[] PageButtons(Page p, bool isAdmin)
         {
             var list = new List<Launcher>();
             for (int i = 0; i < Launchers.Length; i++)
-                if (Launchers[i].Group == g && Visible(Launchers[i], isAdmin)) list.Add(Launchers[i]);
+                if (Launchers[i].Page == p && HasButton(Launchers[i], isAdmin)) list.Add(Launchers[i]);
             return list.ToArray();
         }
 
@@ -245,15 +280,6 @@ namespace CompetitiveRounds
         {
             for (int i = 0; i < Launchers.Length; i++) if (Launchers[i].Id == id) return Launchers[i];
             return null;
-        }
-
-        /// <summary>A group every launcher of which is admin scope hides as one
-        /// block; Chat is the exception, hiding Chat Lockdown alone among the
-        /// moderator's four.</summary>
-        internal static bool GroupIsAdminOnly(Group g)
-        {
-            for (int i = 0; i < Launchers.Length; i++) if (Launchers[i].Group == g && Launchers[i].ModeratorVisible) return false;
-            return true;
         }
 
         // ---- colour -----------------------------------------------------------
@@ -271,6 +297,8 @@ namespace CompetitiveRounds
                 default: return Tone.Launcher;
             }
         }
+
+        internal static Tone ToneOf(Launcher l) { return l.Destructive ? Tone.Negative : Tone.Launcher; }
 
         internal static Tone NavTone(bool active) { return active ? Tone.NavActive : Tone.Nav; }
 

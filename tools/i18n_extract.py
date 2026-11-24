@@ -76,6 +76,8 @@ FILES = [
     # a call site — NativeUI passes them to CreateButton/CreateText as
     # variables.
     "AdminMenuRules.cs",
+    # ADMIN-UI-1: the admin pages and their words
+    "AdminPageRules.cs", "NativeUI.Admin.cs",
     # Ask 14 (the player report form): the form, the admins' viewer and their
     # rules file. Every text is an I18n.Tr or I18n.TrF literal.
     "PlayerReportRules.cs", "PlayerReportUI.cs",
@@ -830,7 +832,7 @@ def harvest_source(fn: str, src: str, found: dict, sites: dict) -> None:
 
     # Ask 15 (AdminMenuRules.cs): the admin menu's labels live in initializer
     # tables — new Launcher(id, LABEL, ...), new Verdict(LABEL, ...) and the
-    # string arrays HeaderLaunchers / PageLabels / GroupCaptions — and reach
+    # string arrays HeaderLaunchers / PageLabels — and reach
     # I18n.Tr through variables in NativeUI (Tr(variable) is invisible to
     # call-site harvesting, #295a). Harvest the literals, the SHOP_TAB_DESCS
     # pattern; the Launcher's FIRST literal is a GameObject id, skipped.
@@ -843,7 +845,7 @@ def harvest_source(fn: str, src: str, found: dict, sites: dict) -> None:
             s = lf(unescape(m.group(1)))
             if looks_translatable(s):
                 note_table(s, "AdminMenuRules.Verdicts")
-        for name in ("HeaderLaunchers", "PageLabels", "GroupCaptions"):
+        for name in ("HeaderLaunchers", "PageLabels"):
             block = re.search(name + r"\s*=\s*\{(.*?)\};", src, re.S)
             if block:
                 for x in STR_LIT.finditer(block.group(1)):
