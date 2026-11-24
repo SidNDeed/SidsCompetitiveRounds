@@ -350,3 +350,19 @@ def test_the_windows_stand_behind_both_gates():
 ])
 def test_control_the_windows(name, old, new, want):
     assert want in _window_problems(_control(_src(), name, old, new))
+
+
+SENTENCE = ("A ban cuts live access immediately: a banned player sees the ban message, may write to the admins and still gets "
+            "the mod's own updates, and nothing else of the mod's online features works for them. Other players' clients leave "
+            "a room with a banned player, with a notice. A banned player's data can be deleted only when the ban has ended.")
+
+
+def test_the_info_library_says_what_a_ban_is_at_this_tip():
+    """C6 and X10: the sentence names what a banned client still has (the ban
+    message, mail to the admins, the mod's own updates), in the article and in
+    each bundled catalogue's key."""
+    src = _src()
+    assert src["InfoLibrary.cs"].count(SENTENCE) == 1
+    assert src["I18nCatalogues.cs"].count(SENTENCE) == 4
+    assert "may write to the admins, and nothing else" not in src["InfoLibrary.cs"] + src["I18nCatalogues.cs"]
+    assert "sessions revoked, queues blocked, ranked refused" not in src["InfoLibrary.cs"] + src["I18nCatalogues.cs"]
