@@ -6885,7 +6885,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, 0.98f), 0, 0);
 
-            GUI.Label(new Rect(x, y, w, 24), I18n.Tr("<b>Game logs (tail)</b> — included with your report when the box is checked."),
+            GUI.Label(new Rect(x, y, w, PlayerReportUI.LabelH(24f, bugLabelStyle ?? GUI.skin.label)), I18n.Tr("<b>Game logs (tail)</b> — included with your report when the box is checked."),
                       bugLabelStyle ?? GUI.skin.label);
 
             // Tab labels kept short so they fit inside the buttons without clipping
@@ -6934,7 +6934,10 @@ namespace CompetitiveRounds
                 GUI.EndScrollView();
                 return;
             }
-            float contentH = Mathf.Max(bodyH - 12, lines.Length * LOG_VIEWER_LINE_H + 8f);
+            // A line's box holds the line and the style's padding (fold fix 1, F3); the lines stay a
+            // LOG_VIEWER_LINE_H apart, so a box reaches under the next line, where it draws nothing.
+            float lineBoxH = PlayerReportUI.LabelH(LOG_VIEWER_LINE_H + 6f, logViewerStyle);
+            float contentH = Mathf.Max(bodyH - 12, lines.Length * LOG_VIEWER_LINE_H + 4f + (lineBoxH - LOG_VIEWER_LINE_H));
             logViewerScroll = GUI.BeginScrollView(new Rect(x, bodyY, w, bodyH),
                                                   logViewerScroll,
                                                   new Rect(0, 0, contentW, contentH));
@@ -6944,7 +6947,7 @@ namespace CompetitiveRounds
             int count = Mathf.CeilToInt(bodyH / LOG_VIEWER_LINE_H) + 2;
             int last = Mathf.Min(lines.Length, first + count);
             for (int i = first; i < last; i++)
-                GUI.Label(new Rect(4, 4 + i * LOG_VIEWER_LINE_H, contentW - 8, LOG_VIEWER_LINE_H), lines[i], logViewerStyle);
+                GUI.Label(new Rect(4, 4 + i * LOG_VIEWER_LINE_H, contentW - 8, lineBoxH), lines[i], logViewerStyle);
             GUI.EndScrollView();
         }
 
