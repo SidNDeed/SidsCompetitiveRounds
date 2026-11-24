@@ -15,8 +15,9 @@ namespace CompetitiveRounds
     /// PlayerPrefs and calls neither SelectFace nor ClickButton.
     ///
     /// The row is cloned the way MainMenuInjector clones the mod's own row: the
-    /// template is the button carrying the QuitButton component (fallback: the
-    /// TMP text "QUIT" read through reflection), the clone is placed with
+    /// template is the game's QUIT row (AvatarPickerRules.QuitRow: the QuitButton
+    /// component, fallback the TMP text "QUIT" read through reflection; never a row
+    /// the mod made), the clone is placed with
     /// SetSiblingIndex only, its QuitButton and GoBack components are destroyed,
     /// its click runs through ClickGuard. Every UI object is built through
     /// UIFactory by reflection; no UnityEngine.UI or TMPro reference. The picker
@@ -30,8 +31,8 @@ namespace CompetitiveRounds
         /// <summary>The anchor is the mod's own main-menu row (its clone name,
         /// set by MainMenuInjector); the new row sits right after it. The
         /// ONLINE-page alternative is this constant and FindAnchorRow().</summary>
-        internal const string AnchorRowName = "CompetitiveRoundsButton";
-        internal const string RowName = "AvatarPresetsButton";
+        internal const string AnchorRowName = AvatarPickerRules.ModRowName;
+        internal const string RowName = AvatarPickerRules.AvatarRowName;
 
         private static bool rowAdded;
         private static GameObject addedRow;
@@ -85,7 +86,11 @@ namespace CompetitiveRounds
                 loggedExhausted = false;
             }
 
-            if (rowAdded && addedRow != null) return;
+            if (rowAdded && addedRow != null)
+            {
+                SyncPadding(addedRow.transform.parent, addedRow);   // one compare once the list is moved
+                return;
+            }
             if (rowAdded && addedRow == null)
             {
                 rowAdded = false;          // the scene rebuilt the menu
@@ -132,42 +137,126 @@ namespace CompetitiveRounds
             return null;
         }
 
-        /// <summary>The template beside the anchor: the button carrying the
-        /// QuitButton component (ROUNDS localises the label, the component does
-        /// not move), with the literal "QUIT" read through reflection as the
-        /// fallback MainMenuInjector keeps.</summary>
-        private static ListMenuButton FindTemplate(ListMenuButton anchor)
+        /// <summary>The game's QUIT row among the given rows (AvatarPickerRules.QuitRow
+        /// decides; this gathers the facts): beside the anchor when there is one,
+        /// anywhere when there is none (MainMenuInjector). The labels are read,
+        /// through reflection, only when no row's component decided.</summary>
+        internal static ListMenuButton FindQuitRow(ListMenuButton[] all, ListMenuButton anchor)
         {
-            var all = UnityEngine.Object.FindObjectsOfType<ListMenuButton>();
             if (all == null) return null;
-            foreach (var b in all)
+            var rows = new MenuRow[all.Length];
+            for (int i = 0; i < all.Length; i++) rows[i] = Facts(all[i], anchor);
+            int at = AvatarPickerRules.QuitRow(rows);
+            if (at < 0 && EnsureTmpText())
             {
-                try
+                for (int i = 0; i < all.Length; i++)
                 {
-                    if (b != null && b.transform.parent == anchor.transform.parent && b.GetComponent<QuitButton>() != null) return b;
+                    if (rows[i].SameParent) rows[i].Text = RowText(all[i]);
                 }
-                catch { }
+                at = AvatarPickerRules.QuitRow(rows);
             }
-            if (!EnsureTmpText()) return null;
-            foreach (var b in all)
+            return at >= 0 ? all[at] : null;
+        }
+
+        private static MenuRow Facts(ListMenuButton b, ListMenuButton anchor)
+        {
+            var row = new MenuRow();
+            try
             {
-                try
-                {
-                    if (b == null || b.transform.parent != anchor.transform.parent) continue;
-                    var tmp = b.GetComponentInChildren(tmpTextType, true);
-                    if (tmp == null) continue;
-                    string text = (tmpTextProp.GetValue(tmp) as string ?? "").Trim().ToUpperInvariant();
-                    if (text == "QUIT") return b;
-                }
-                catch { }
+                if (b == null) return row;
+                row.Name = b.gameObject.name;
+                row.IsAnchor = anchor != null && ReferenceEquals(b, anchor);
+                row.HasQuitButton = b.GetComponent<QuitButton>() != null;
+                row.SameParent = anchor == null || b.transform.parent == anchor.transform.parent;   // last: an unreadable row is nobody's
             }
-            return null;
+            catch { }
+            return row;
+        }
+
+        private static string RowText(ListMenuButton b)
+        {
+            try
+            {
+                var tmp = b.GetComponentInChildren(tmpTextType, true);
+                return tmp != null ? tmpTextProp.GetValue(tmp) as string : null;
+            }
+            catch { return null; }
+        }
+
+        // ---- fold fix 1 (F2): the list keeps its distance to the logo -------------
+        //
+        // The rows' container is the main page's grid (UI_MainMenu .. ListSelector /
+        // Main / Group): a VerticalLayoutGroup that centres its rows, and the logo is
+        // a plain child of that same container. Moving the container would take the
+        // logo along, so the rows are moved by the layout group's top padding. A page
+        // change (ListMenuPage.Show and Hide) only switches the grid on and off, which
+        // makes the group lay out again with the padding it has.
+        private static Transform paddedContainer;    // whose padding carries ours; never cleared by Reset, so never added twice
+        private static int paddedBy;
+        private static GameObject paddedFor;         // the row it was added for
+        private static bool loggedPadding;
+
+        /// <summary>The list's padding follows the row: `row` is the row that stands
+        /// in the container, null when it has gone. Nothing is looked up once the
+        /// padding is what it should be.</summary>
+        private static void SyncPadding(Transform container, GameObject row)
+        {
+            try
+            {
+                if (container == null) return;
+                int have = paddedContainer == container ? paddedBy : 0;
+                if (row != null ? have != 0 : have == 0) return;
+                if (row != null && !container.gameObject.activeInHierarchy) return;   // a sub-page is up
+                var group = container.GetComponent("VerticalLayoutGroup");
+                if (group == null) return;
+                var bf = BindingFlags.Public | BindingFlags.Instance;
+                var paddingProp = group.GetType().GetProperty("padding", bf);
+                var alignProp = group.GetType().GetProperty("childAlignment", bf);
+                var padding = paddingProp != null ? paddingProp.GetValue(group) as RectOffset : null;
+                if (padding == null || alignProp == null) return;
+                bool centred = Convert.ToInt32(alignProp.GetValue(group)) / 3 == 1;   // TextAnchor's middle row
+                int step = AvatarPickerRules.PaddingStep(row != null, row != null ? RowPitch(container) : 0f, centred, have);
+                if (step == 0) return;
+                // A new RectOffset: the setter marks the layout for a rebuild only when the object differs.
+                paddingProp.SetValue(group, new RectOffset(padding.left, padding.right, padding.top + step, padding.bottom));
+                paddedContainer = container;
+                paddedBy = have + step;
+                paddedFor = row;
+                if (!loggedPadding)
+                {
+                    loggedPadding = true;
+                    Plugin.Log.LogInfo("[AVATARPICK] the list moves down by half of one row pitch (top padding " + (step > 0 ? "+" : "") + step + ")");
+                }
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning("[AVATARPICK] list padding failed: " + ex.Message); }
+        }
+
+        /// <summary>The distance between the menu's rows, from the active ones; the
+        /// avatar row itself is left out (its layout may not have run yet).</summary>
+        private static float RowPitch(Transform container)
+        {
+            var ys = new List<float>();
+            for (int i = 0; i < container.childCount; i++)
+            {
+                var ch = container.GetChild(i);
+                if (ch == null || !ch.gameObject.activeSelf || ch.gameObject.name == RowName) continue;
+                if (ch.GetComponent<ListMenuButton>() == null) continue;
+                ys.Add(ch.localPosition.y);
+            }
+            return AvatarPickerRules.RowPitch(ys.ToArray());
+        }
+
+        /// <summary>The row's own OnDestroy: what was added for it is taken back.</summary>
+        internal static void RowGone(GameObject row)
+        {
+            if (Plugin.Quitting || !ReferenceEquals(row, paddedFor)) return;
+            SyncPadding(paddedContainer, null);
         }
 
         private static void PlaceRow(ListMenuButton anchor)
         {
             if (!EnsureTmpText()) return;
-            var template = FindTemplate(anchor);
+            var template = FindQuitRow(UnityEngine.Object.FindObjectsOfType<ListMenuButton>(), anchor);
             if (template == null)
             {
                 if (!loggedFirst) Plugin.Log.LogWarning("[AVATARPICK] no QUIT template beside the anchor row");
@@ -176,6 +265,16 @@ namespace CompetitiveRounds
             var container = template.transform.parent;
             var clone = UnityEngine.Object.Instantiate(template.gameObject, container);
             clone.name = RowName;
+            // Fold fix 1 (F1): the mod row's component writes the mod's title over the
+            // label every frame; a clone that carries it is not a row. The next tick
+            // places it again, within the retry budget.
+            if (clone.GetComponent<CompetitiveMenuButton>() != null)
+            {
+                Plugin.Log.LogWarning("[AVATARPICK] the clone carries the mod row's component; the row is removed and placed again");
+                clone.SetActive(false);
+                UnityEngine.Object.Destroy(clone);
+                return;
+            }
             // Sibling index is for positioning only: directly under the anchor row.
             clone.transform.SetSiblingIndex(anchor.transform.GetSiblingIndex() + 1);
             try
@@ -199,6 +298,7 @@ namespace CompetitiveRounds
             clone.AddComponent<AvatarPresetsMenuButton>();
             addedRow = clone;
             rowAdded = true;
+            SyncPadding(container, clone);
             if (!loggedFirst)
             {
                 loggedFirst = true;
@@ -241,6 +341,10 @@ namespace CompetitiveRounds
         private static int openGeneration;   // the catalogue generation the open picker's text was built from (L1)
 
         internal static bool IsOpen { get { return canvasGO != null && canvasGO.activeSelf; } }
+
+        /// <summary>The open picker's root for the broadcast seat's press lever; null
+        /// while it is closed.</summary>
+        internal static Transform DevRoot { get { return IsOpen && rootPanel != null ? rootPanel.transform : null; } }
 
         internal static void Toggle()
         {
@@ -294,6 +398,7 @@ namespace CompetitiveRounds
             canvasGO = new GameObject("CR_AvatarPickerCanvas");
             canvasGO.hideFlags = HideFlags.HideAndDontSave;
             UnityEngine.Object.DontDestroyOnLoad(canvasGO);
+            canvasGO.AddComponent<InputSurface>();
             if (UIFactory.tCanvas != null)
             {
                 var cv = canvasGO.AddComponent(UIFactory.tCanvas);
@@ -693,6 +798,11 @@ namespace CompetitiveRounds
                 Plugin.Log.LogWarning("[AVATARPICK] row wiring incomplete; the row is removed and placed again");
                 UnityEngine.Object.Destroy(gameObject);
             }
+        }
+
+        private void OnDestroy()
+        {
+            AvatarPresetPicker.RowGone(gameObject);
         }
 
         private static string RowLabel()
