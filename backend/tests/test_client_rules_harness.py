@@ -1754,7 +1754,16 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # fragment 4, offer 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
 # retryafter 3, length 2, ruled 2, late 1, lengthtext 1.
 # 299 since the one-year cap (client fold 2): cap 11 added.
-BAN_SUITE_FLOOR = 299
+# 487 since the Bans page (ask 2026-11-24): the sections list, row, height,
+# copy, details, name, links, picker, change, contract and catalogue added
+# (BanListRulesSelfTest.cs); the chunk and chunk key cases left with the chunk
+# reader, whose answers the list cases hold.
+# 528 since the Bans page's turn 2: the kept editors, the fields' caps, the
+# server's word, the credit on the Banned tab, the banned player's line per
+# language, the lock's answer to the deletion address, the latest end, the
+# time's edges and the length confirm in the admin's language added; the five
+# V2 height cases became the exact numbers.
+BAN_SUITE_FLOOR = 528
 
 
 @pytest.mark.parametrize("name", [
@@ -1855,6 +1864,15 @@ BAN_SUITE_FLOOR = 299
     "contract: how",
     "contract: the connection class lan reads local network",
     "contract: the connection class (empty) reads connection type not known",
+    "deletion: the line of the banned player's screens",
+    # the banned player's line at its two places, per language (X6)
+    "deletion (X6) en: the line's lines in the Settings cell and on the ban page",
+    "deletion (X6) es: the line's lines in the Settings cell and on the ban page",
+    "deletion (X6) ru: the line's lines in the Settings cell and on the ban page",
+    "deletion (X6) uk: the line's lines in the Settings cell and on the ban page",
+    "deletion (X6) sv: the line's lines in the Settings cell and on the ban page",
+    "deletion (X6, control): at half the cell's width the Spanish line takes two",
+    "allow (V5): the deletion address of the own id has no reason; every row of the list keeps its own",
     # the length change: the latest end (X7), the time's edges (T5) and the
     # confirm in the admin's language (X8)
     "change: a shorter length counts from the server's now",

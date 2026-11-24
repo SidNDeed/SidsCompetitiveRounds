@@ -7263,8 +7263,19 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(DoDelete(url, callback));
         }
 
+        /// <summary>What DeletePlayerData's callback carries when a ban is why
+        /// nothing was deleted: the lock's word (BanState.Refusal), and the
+        /// server's 409 read as it.</summary>
+        internal const string DeleteRefusedBanned = "banned";
+
+        /// <summary>The ban half of the local check alone (consent is not asked:
+        /// a player who revoked it may still delete): while the account is
+        /// banned nothing is built, as deletion opens again when the ban has
+        /// ended (the server answers 409 until then).</summary>
         private static IEnumerator DoDelete(string url, Action<bool, string> callback)
         {
+            string refused = BanState.Refusal(url);
+            if (refused != null) { callback(false, refused); yield break; }
             using (var request = UnityWebRequest.Delete(url))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
@@ -7278,6 +7289,11 @@ namespace CompetitiveRounds
                 // gated call so the next attempt re-mints instead of failing
                 // with the same dead token until natural expiry.
                 if (!success) HandleSessionReject(request, sentToken);
+                // The server's own refusal while a ban lasts (409 "Banned: ...")
+                // reads as the lock's word, so the row says when deletion opens.
+                string why;
+                if (!success && BanRules.IsBannedSignInRefusal("HTTP " + request.responseCode + ": " + (request.downloadHandler?.text ?? ""), out why))
+                { callback(false, DeleteRefusedBanned); yield break; }
                 callback(success, success ? (request.downloadHandler?.text ?? "") : request.error);
             }
         }

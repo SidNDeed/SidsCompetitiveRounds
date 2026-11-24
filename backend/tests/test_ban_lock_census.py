@@ -15,7 +15,8 @@ builds), and holds each one to:
 
   gated   - the whole body of its method is BUILD_SHAPE (the refusal decides,
             and a refusal returns before anything is built), or the statement
-            just before it is CHAT_GATE (the check ends the loop);
+            just before it is CHAT_GATE (the check ends the loop), or its method
+            begins with DELETE_GATE (the ban's half of the check alone);
   allowed - its method is on ALLOWED below, with the reason.
 
 GATED and ALLOWED must EQUAL what is derived (lesson 1035). A construction
@@ -95,9 +96,16 @@ BUILD_SHAPE = re.compile(
 # the socket: it ends the loop.
 CHAT_GATE = re.compile(r"if\(BanState\.Locked\)\{[^{}]*;(?:break|return);\}try\{\w+=$")
 
+# Delete my data (ask 2026-11-24, C5): the method's first statements. The ban's
+# half of the check alone - a player who revoked consent may still delete - and
+# a refusal answers and ends the method before anything is built.
+DELETE_GATE = re.compile(
+    r"\{string (\w+)=BanState\.Refusal\(url\);if\(\1!=null\)\{callback\(false,\1\);yield break;\}using\(var request=$")
+
 # Every method that builds a request, gated as above.
 GATED = {
     ("ApiClient.cs", "BuildRequest"),
+    ("ApiClient.cs", "DoDelete"),
     ("ChatClient.cs", "RunLoop"),
 }
 
@@ -108,8 +116,8 @@ BUILD_CALLERS = {
 }
 
 # Every method that builds a request WITHOUT the ban check, and why it may.
-# The note's section 2: the version and health probes, the release notes,
-# Delete my data (BAN-R11), and transports that never reach this server.
+# The note's section 2: the version and health probes, the release notes, and
+# transports that never reach this server.
 ALLOWED = {
     ("ApiClient.cs", "ProbeSecureRoute"):
         "GET /api/v1/mod-version (SecureRouteRules.ProbePath): the transport probe, on BanRules.AllowList",
@@ -123,8 +131,6 @@ ALLOWED = {
         "GitHub's release API: the release notes, never this server",
     ("ApiClient.cs", "DoFetchReleaseNotesOverlay"):
         "GET /api/v1/release-notes/{locale}: on BanRules.AllowList",
-    ("ApiClient.cs", "DoDelete"):
-        "DELETE /api/v1/players/{id}/data: Delete my data keeps working while banned (BAN-R11)",
     ("CustomCosmetics.cs", "ArtDownloadWorker"):
         "GitHub: the community cosmetics archive, never this server",
     ("EmojiSprites.cs", "DownloadOnce"):
@@ -250,12 +256,13 @@ def _line(text: str, at: int) -> int:
 def _gated(masked: str, o: int, c: int, at: int) -> bool:
     if BUILD_SHAPE.fullmatch(_norm(masked[o:c + 1])):
         return True
-    return CHAT_GATE.search(_norm(masked[o:at])) is not None
+    return (CHAT_GATE.search(_norm(masked[o:at])) is not None
+            or DELETE_GATE.fullmatch(_norm(masked[o:at])) is not None)
 
 
 def census(sources: dict, defined: frozenset = frozenset()):
     """For every construction found: (file, method) -> 'gated' when `_gated`
-    holds for it (BUILD_SHAPE or CHAT_GATE; see the module's docstring), else
+    holds for it (BUILD_SHAPE, CHAT_GATE or DELETE_GATE; see the docstring), else
     'ungated'; a method with two constructions is gated only when both are.
     Also the count of constructions found."""
     found = {}
@@ -819,3 +826,99 @@ def test_control_the_chat_gate_under_a_constant_false_condition_fails():
 
 def test_control_the_chat_gate_that_does_not_end_the_loop_fails():
     assert "UNGATED, not on ALLOWED: ChatClient.cs.RunLoop" in _chat_gate(" running = false; break; }", " running = false; }")
+
+
+# ── V5 (ask 2026-11-24): while banned nothing asks for a deletion ──────────
+
+def _delete_gate(old: str, new: str) -> list:
+    src = _plugin_sources()["ApiClient.cs"]
+    assert src.count(old) == 1, old
+    found, _ = census({"ApiClient.cs": src.replace(old, new)})
+    return problems(found)
+
+
+@pytest.mark.parametrize("old, new", [
+    ("string refused = BanState.Refusal(url);", "string refused = null;"),
+    ("if (refused != null) { callback(false, refused); yield break; }", "if (refused != null) { callback(false, refused); }"),
+    ("if (refused != null) { callback(false, refused); yield break; }", ""),
+    ("if (refused != null) { callback(false, refused); yield break; }",
+     "if (false && refused != null) { callback(false, refused); yield break; }"),
+])
+def test_control_the_delete_gate_changed_fails(old, new):
+    assert "UNGATED, not on ALLOWED: ApiClient.cs.DoDelete" in _delete_gate(old, new)
+
+
+DELETE_CALL = re.compile(r"\bDeletePlayerData\s*\(")
+SETTINGS_GUARD = "if(BanState.Locked){dirty=true;return;}"
+PAINT = "private static void PaintDeleteRow()"
+
+
+def _deletion_problems(srcs: dict) -> list:
+    """The one caller of the deletion request is the Settings row's confirm,
+    behind the ban check; the painted row hides all three of its buttons and
+    shows the line; the ban page offers none."""
+    out = []
+    callers = {}
+    for name, src in srcs.items():
+        if not DELETE_CALL.search(src):
+            continue   # no text of it at all, code or not
+        n = len(DELETE_CALL.findall(mask_code(src, frozenset())))
+        if name == "ApiClient.cs":
+            n -= 1   # the declaration
+        if n:
+            callers[name] = n
+    if callers != {"NativeUI.cs": 1}:
+        out.append("the deletion request is called from {}".format(sorted(callers.items())))
+    ui = srcs["NativeUI.cs"]
+    masked = mask_code(ui, frozenset())
+    at = DELETE_CALL.search(masked)
+    before = _norm(masked[max(0, (at.start() if at else 0) - 1500):at.start() if at else 0])
+    i = before.rfind(SETTINGS_GUARD)
+    if i < 0 or "deleteArmed=true;" in before[i:] or "()=>" in before[i:]:
+        out.append("the confirm does not refuse while banned")
+    paint = _norm(code_of(ui, PAINT))
+    if "bool banned=BanState.Locked;if(banned)deleteArmed=false;" not in paint:
+        out.append("the painted row does not read the lock")
+    for btn, want in (("deleteBtn", "!deleteArmed&&!banned"), ("confirmDeleteBtn", "deleteArmed&&!banned"),
+                      ("cancelDelBtn", "deleteArmed&&!banned")):
+        if btn + ".SetActive(" + want + ");" not in paint:
+            out.append(btn + " is offered while banned")
+    if "SetActive(banned);if(banned)UIFactory.SetTextRaw(txtDeleteBanned,BanRules.DeletionLine());" not in paint:
+        out.append("the row does not say when deletion opens")
+    page = code_of(srcs["BanUI.cs"], "internal static void DrawPage()")
+    if "BanRules.DeletionLine()" not in page:
+        out.append("the ban page does not say when deletion opens")
+    # the wordings of the Settings row's two buttons, in any case; the callers'
+    # count above is the net for the request itself
+    if re.search(r"Delete My Data|really delete", srcs["BanUI.cs"], re.I):
+        out.append("the ban page offers a deletion")
+    return out
+
+
+def test_v5_no_control_of_any_screen_asks_for_a_deletion_while_banned():
+    assert _deletion_problems(_plugin_sources()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("NativeUI.cs", "if (BanState.Locked) { dirty = true; return; }", "", "the confirm does not refuse while banned"),
+    ("NativeUI.cs", "confirmDeleteBtn.SetActive(deleteArmed && !banned);", "confirmDeleteBtn.SetActive(deleteArmed);",
+     "confirmDeleteBtn is offered while banned"),
+    ("NativeUI.cs", "deleteBtn.SetActive(!deleteArmed && !banned);", "deleteBtn.SetActive(!deleteArmed);",
+     "deleteBtn is offered while banned"),
+    ("BanUI.cs", "internal static void ClosePage()", "static void D() { ApiClient.DeletePlayerData(\"\", (o, m) => { }); }\n        internal static void ClosePage()",
+     "the deletion request is called from [('BanUI.cs', 1), ('NativeUI.cs', 1)]"),
+    # one change a check (T2 of the turn 1 ruling): each makes its own line appear
+    ("NativeUI.cs", "bool banned = BanState.Locked;", "bool banned = false;", "the painted row does not read the lock"),
+    ("NativeUI.cs", "cancelDelBtn.SetActive(deleteArmed && !banned);", "cancelDelBtn.SetActive(deleteArmed);",
+     "cancelDelBtn is offered while banned"),
+    ("NativeUI.cs", "if (banned) UIFactory.SetTextRaw(txtDeleteBanned, BanRules.DeletionLine());", "",
+     "the row does not say when deletion opens"),
+    ("BanUI.cs", "string deletion = BanRules.DeletionLine();", "string deletion = \"\";", "the ban page does not say when deletion opens"),
+    ("BanUI.cs", "internal static void ClosePage()", "static string D2 = \"delete my data\";\n        internal static void ClosePage()",
+     "the ban page offers a deletion"),
+])
+def test_control_v5_a_screen_that_asks_while_banned_fails(name, old, new, want):
+    srcs = _plugin_sources()
+    assert srcs[name].count(old) == 1, old
+    srcs[name] = srcs[name].replace(old, new)
+    assert want in _deletion_problems(srcs)

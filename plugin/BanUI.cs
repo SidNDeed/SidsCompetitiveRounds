@@ -7,7 +7,8 @@ namespace CompetitiveRounds
     /// <summary>
     /// What a banned player sees (ask 2026-11-13, B5 and B6): the band and the
     /// ban page. Both are IMGUI and read BanState; neither sends anything but
-    /// the appeal routes and Delete my data.
+    /// the appeal routes. The page offers no deletion: it says when that opens
+    /// again (the server refuses it while the ban lasts).
     ///
     /// The band: top centre, a claim on the shared top-centre column
     /// (CompetitiveUI.ClaimTopStrip, the first claimant), painted on Repaint
@@ -170,17 +171,12 @@ namespace CompetitiveRounds
         private static string _pageReasonMeasured;
         private static float _pageReasonW = -1f, _pageReasonH;
 
-        // delete my data
-        private static bool _deleteArmed, _deleting;
-        private static string _deleteStatus;
-
         /// <summary>NativeUI.Open, while locked.</summary>
         internal static void ShowPage()
         {
             if (!BanState.Locked || _pageOpen) return;
             _pageOpen = true;
             _openedAt = Time.realtimeSinceStartup;
-            _deleteArmed = false;
             try { EventSystemGuard.OnCaptureStart(); } catch { }
             Plugin.Log.LogInfo("[BAN] ban page opened (mail " + (BanState.MailAvailable ? "on" : "off") + ")");
             if (BanState.MailAvailable) FetchThread(false);
@@ -191,7 +187,6 @@ namespace CompetitiveRounds
             if (!_pageOpen) return;
             _pageOpen = false;
             _dropFocus = true;
-            _deleteArmed = false;
             try { EventSystemGuard.OnCaptureEnd(); } catch { }
             Plugin.Log.LogInfo("[BAN] ban page closed");
         }
@@ -204,7 +199,6 @@ namespace CompetitiveRounds
             _subject = ""; _body = ""; _idem = null; _sending = false; _status = null;
             _thread.Clear(); _threadCursor = null; _threadLoaded = false; _threadFailed = false; _threadLoading = false;
             _threadRev = null; _threadGen++;
-            _deleteStatus = null; _deleting = false;
         }
 
         /// <summary>From CompetitiveUI.Tick (Update), every frame.</summary>
@@ -297,30 +291,6 @@ namespace CompetitiveRounds
             });
         }
 
-        private static void DeleteMyData()
-        {
-            if (_deleting) return;
-            var id = MatchTracker.LocalSteamId;
-            if (string.IsNullOrEmpty(id) || id == "unknown") return;
-            _deleteArmed = false;
-            _deleting = true;
-            _deleteStatus = I18n.Tr("Deleting...");
-            ApiClient.DeletePlayerData(id, (ok, msg) =>
-            {
-                _deleting = false;
-                Plugin.Log.LogInfo($"[PRIVACY] Delete result (ban page): ok={ok}");
-                if (ok)
-                {
-                    ConsentSetting.Set(false);   // the consent row's one writer, as the Settings flow does
-                    _deleteStatus = I18n.Tr("<color=#88FF88>Profile anonymized. Data reporting is now off; past matches stay.</color>");
-                }
-                else
-                {
-                    _deleteStatus = I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg ?? "");
-                }
-            });
-        }
-
         /// <summary>Drawn from CompetitiveUI.DrawUI, beside the other IMGUI
         /// modals.</summary>
         internal static void DrawPage()
@@ -388,7 +358,11 @@ namespace CompetitiveRounds
             cy += 6;
             GUI.Label(new Rect(x, cy, w, 22), I18n.Tr("Write to the admins"), _pBold);
             cy += 24;
-            float bottomRow = y + h - 34f;
+            // The bottom row's line (when deletion opens again) is measured at
+            // its width; the row, and the thread above it, move up by its height.
+            string deletion = BanRules.DeletionLine();
+            float deletionH = Mathf.Max(24f, _pLabel.CalcHeight(new GUIContent(deletion), w - 124f));
+            float bottomRow = y + h - Mathf.Max(34f, deletionH + 10f);
             if (!BanState.MailAvailable)
             {
                 string why = BanState.Current == BanRules.LockMode.Fallback
@@ -440,23 +414,8 @@ namespace CompetitiveRounds
                 if (listH >= 40f) DrawThread(new Rect(x, cy, w, listH));
             }
 
-            // Bottom row: Delete my data (armed), Close.
-            if (!_deleteArmed)
-            {
-                GUI.enabled = !_deleting;
-                if (GUI.Button(new Rect(x, bottomRow, 170, 28), I18n.Tr("Delete My Data"), _pButton) && ClickGuard.Claim("cr_ban_delete"))
-                    _deleteArmed = true;
-                GUI.enabled = true;
-            }
-            else
-            {
-                if (GUI.Button(new Rect(x, bottomRow, 220, 28), I18n.Tr("Confirm — really delete"), _pButton) && ClickGuard.Claim("cr_ban_delete_confirm"))
-                    DeleteMyData();
-                if (GUI.Button(new Rect(x + 228, bottomRow, 90, 28), I18n.Tr("Cancel"), _pButton) && ClickGuard.Claim("cr_ban_delete_cancel"))
-                    _deleteArmed = false;
-            }
-            if (!string.IsNullOrEmpty(_deleteStatus))
-                GUI.Label(new Rect(x + 330, bottomRow + 4, w - 450, 24), _deleteStatus, _pLabel);
+            // Bottom row: when deletion opens again, and Close.
+            GUI.Label(new Rect(x, bottomRow + 4, w - 124, deletionH), deletion, _pLabel);
             if (GUI.Button(new Rect(x + w - 110, bottomRow, 110, 28), I18n.Tr("Close"), _pButton) && ClickGuard.Claim("cr_ban_close"))
                 ClosePage();
         }

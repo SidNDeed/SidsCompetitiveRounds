@@ -966,5 +966,27 @@ namespace CompetitiveRounds
             if (StatusOf(resp) == 0) return I18n.Tr("The server did not answer.");
             return I18n.TrF("The server refused: {0}", ServerWord(resp));
         }
+
+        // ── the banned player's own screens ─────────────────────────────────
+
+        internal static string DeletionLine()
+        {
+            return I18n.Tr("Deleting your data opens again when the ban has ended.");
+        }
+
+        /// <summary>The two places the line stands, as its width and size:
+        /// the Settings row's control cell (598 units of a 996 unit row, the
+        /// three buttons hidden then; 13 pt) and the ban page's bottom row
+        /// (the page's 760 less the Close button's 124; 14 pt).</summary>
+        internal const int SettingsCellWidth = 598;
+        internal const int SettingsLinePt = 13;
+        internal const int BanPageLineWidth = 636;
+        internal const int BanPageLinePt = 14;
+
+        /// <summary>The lines the deletion line takes at a place's width.</summary>
+        internal static int DeletionLineLines(int pt, double width)
+        {
+            return WrappedLines(DeletionLine(), pt, width);
+        }
     }
 }

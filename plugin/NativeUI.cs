@@ -13893,7 +13893,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         }
 
         // -- Settings Tab ----------------------------------------
-        private static object txtConsentStatus, txtDeleteStatus;
+        private static object txtConsentStatus, txtDeleteStatus, txtDeleteBanned;
         private static GameObject consentToggleBtn, deleteBtn, confirmDeleteBtn, cancelDelBtn, notifToggleBtn;
         private static GameObject fpsToggleBtn, fpsCapToggleBtn, deepIdleToggleBtn, pingToggleBtn, lagNoticesToggleBtn, inactiveBoardsToggleBtn, ingameChatToggleBtn, trailToggleBtn, blockDbgToggleBtn, playerColorToggleBtn, inputOverlayToggleBtn, cursorShapeBtn, chatTtlBtn, avatarAutoBtn, avatarModBtn, avatarVanBtn;
         // Music opt-ins (design §8): menu playback + credit toast.
@@ -15327,6 +15327,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     var id = MatchTracker.LocalSteamId;
                     if (string.IsNullOrEmpty(id) || id == "unknown") return;
                     deleteArmed = false;
+                    // Ask 2026-11-24 (C5): no deletion is asked for while banned;
+                    // the row shows the line instead of its buttons.
+                    if (BanState.Locked) { dirty = true; return; }
                     // Item 13 round 2: while a settings test drives this page the
                     // confirmation reaches a stub and no deletion request is sent.
                     if (SettingsTestRunning)
@@ -15348,7 +15351,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         else
                         {
                             if (txtDeleteStatus != null)
-                                UIFactory.SetTextRaw(txtDeleteStatus, I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg));
+                                UIFactory.SetTextRaw(txtDeleteStatus, msg == ApiClient.DeleteRefusedBanned
+                                    ? BanRules.DeletionLine()
+                                    : I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg));
                         }
                         dirty = true;
                     });
@@ -15363,6 +15368,22 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     dirty = true;
                 });
             cancelDelBtn.SetActive(false);
+            // The banned player's line takes the whole cell (its three buttons
+            // are hidden then) and wraps inside it; PaintDeleteRow grows the
+            // cell and the row by the lines it needs (BanRules.DeletionLineLines).
+            txtDeleteBanned = UIFactory.CreateText("SDBan", sdrCell.transform, "", BanRules.SettingsLinePt, C_LABEL,
+                UIFactory.AlignMidLeft, sizeDelta: new Vector2(BanRules.SettingsCellWidth, 26));
+            UIFactory.SetWordWrap(txtDeleteBanned, true);
+            UIFactory.SetOverflowMode(txtDeleteBanned, 0);   // never cut: a line the measure missed draws below
+            {
+                var banGO = (txtDeleteBanned as Component)?.gameObject;
+                if (banGO != null)
+                {
+                    UIFactory.SetMinW(banGO, BanRules.SettingsCellWidth);
+                    UIFactory.SetPrefW(banGO, BanRules.SettingsCellWidth);
+                    banGO.SetActive(false);
+                }
+            }
 
             // Every rebuild route (language, heavy font, catalogue, host
             // recovery) lands back on the remembered sub-tab.
@@ -16045,19 +16066,42 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         /// button's face (the same labels as before, now painted each pass).</summary>
         private static void PaintDeleteRow()
         {
+            // Ask 2026-11-24 (C5): while the account is banned the row offers
+            // nothing and says when it does again.
+            bool banned = BanState.Locked;
+            if (banned) deleteArmed = false;
+            if (txtDeleteBanned != null)
+            {
+                var go = (txtDeleteBanned as Component)?.gameObject;
+                if (go != null) go.SetActive(banned);
+                if (banned) UIFactory.SetTextRaw(txtDeleteBanned, BanRules.DeletionLine());
+                // The line wraps in its cell: the text, the cell and the row
+                // are as high as its lines at the cell's width (one line: the
+                // row's own 26 and 34).
+                float lineH = (float)BanRules.TextHeight(BanRules.DeletionLine(), BanRules.SettingsLinePt, BanRules.SettingsCellWidth);
+                float cellH = banned ? Mathf.Max(26f, lineH) : 26f;
+                var cell = go != null ? go.transform.parent : null;
+                if (go != null) { UIFactory.SetMinH(go, cellH); UIFactory.SetPrefH(go, cellH); }
+                if (cell != null)
+                {
+                    UIFactory.SetMinH(cell.gameObject, cellH);
+                    UIFactory.SetPrefH(cell.gameObject, cellH);
+                    if (cell.parent != null) { UIFactory.SetMinH(cell.parent.gameObject, cellH + 8f); UIFactory.SetPrefH(cell.parent.gameObject, cellH + 8f); }
+                }
+            }
             if (deleteBtn != null)
             {
-                deleteBtn.SetActive(!deleteArmed);
+                deleteBtn.SetActive(!deleteArmed && !banned);
                 UIFactory.SetText(UIFactory.GetButtonText(deleteBtn), "Delete My Data...");
             }
             if (confirmDeleteBtn != null)
             {
-                confirmDeleteBtn.SetActive(deleteArmed);
+                confirmDeleteBtn.SetActive(deleteArmed && !banned);
                 UIFactory.SetText(UIFactory.GetButtonText(confirmDeleteBtn), "Confirm \u2014 really delete");
             }
             if (cancelDelBtn != null)
             {
-                cancelDelBtn.SetActive(deleteArmed);
+                cancelDelBtn.SetActive(deleteArmed && !banned);
                 UIFactory.SetText(UIFactory.GetButtonText(cancelDelBtn), "Cancel");
             }
         }

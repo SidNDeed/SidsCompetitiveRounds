@@ -293,6 +293,21 @@ def _window_problems(src: dict) -> list:
     if "stringcredit=BanRules.ListCreditLine(recs);" not in refresh or "creditGO.SetActive(credit.Length>0);" not in refresh \
             or 'txtAdminBansCredit=UIFactory.CreateText("ABCredit",panel.transform,"",' not in _body(src, "NativeUI.cs", "private static GameObject BuildBannedTab(Transform parent)"):
         out.append("X9: the Banned tab does not draw the region credit")
+    # X6: the banned player's line wraps in the Settings cell and is measured
+    # on the ban page
+    paint = _body(src, "NativeUI.cs", "private static void PaintDeleteRow()")
+    if "UIFactory.SetWordWrap(txtDeleteBanned,true);" not in nu or "UIFactory.FitOneLine(txtDeleteBanned);" in nu \
+            or "BanRules.TextHeight(BanRules.DeletionLine(),BanRules.SettingsLinePt,BanRules.SettingsCellWidth)" not in paint:
+        out.append("X6: the Settings line does not wrap in its cell")
+    page = _body(src, "BanUI.cs", "internal static void DrawPage()")
+    if "floatdeletionH=Mathf.Max(24f,_pLabel.CalcHeight(newGUIContent(deletion),w-124f));" not in page \
+            or "GUI.Label(newRect(x,bottomRow+4,w-124,deletionH),deletion,_pLabel);" not in page:
+        out.append("X6: the ban page's line is not drawn at its measured height")
+    if 'I18n.Tr("Whileanaccountisbanneditsdatacannotbedeleted;deletionopensagainwhenthebanhasended.")' not in cu:
+        out.append("the consent text lacks its sentence")
+    # T1: the long key's last sentence stands once, as the end of its literal
+    if cu.count('ChooseDeclinetorunthemodfullyoffline.");') != 1:
+        out.append("the consent text's long key moved")
     return out
 
 
@@ -325,6 +340,13 @@ def test_the_windows_stand_behind_both_gates():
      "a window draws other people's text as markup"),
     ("NativeUI.cs", "multiSelect: false, searchText: BanPickerSearch);", "multiSelect: false);", "the picker does not search the details"),
     ("NativeUI.cs", "creditGO.SetActive(credit.Length > 0);", "creditGO.SetActive(false);", "X9: the Banned tab does not draw the region credit"),
+    ("NativeUI.cs", "UIFactory.SetWordWrap(txtDeleteBanned, true);", "UIFactory.FitOneLine(txtDeleteBanned);", "X6: the Settings line does not wrap in its cell"),
+    ("BanUI.cs", "GUI.Label(new Rect(x, bottomRow + 4, w - 124, deletionH), deletion, _pLabel);",
+     "GUI.Label(new Rect(x, bottomRow + 4, w - 124, 24), deletion, _pLabel);", "X6: the ban page's line is not drawn at its measured height"),
+    ("CompetitiveUI.cs", 'I18n.Tr("While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.")', 'I18n.Tr("x")',
+     "the consent text lacks its sentence"),
+    ("CompetitiveUI.cs", "Choose Decline to run the mod fully offline.\");", "Choose Decline to run the mod offline.\");",
+     "the consent text's long key moved"),
 ])
 def test_control_the_windows(name, old, new, want):
     assert want in _window_problems(_control(_src(), name, old, new))

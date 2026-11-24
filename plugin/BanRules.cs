@@ -265,9 +265,10 @@ namespace CompetitiveRounds
         /// with its reason. Everything else that goes through the local
         /// refusal check is refused with the word "banned". The own-status
         /// fallback is matched by OwnCheckTemplate against the local id only.
-        /// Data deletion (ApiClient.DoDelete) never passes the check, by
-        /// design, and the update downloads from GitHub are outside it; both
-        /// are on the construction census's own list.</summary>
+        /// Data deletion (ApiClient.DoDelete) reads the ban's half of the check
+        /// alone and is refused: it opens again when the ban has ended. The
+        /// update downloads from GitHub are outside it, on the construction
+        /// census's own list.</summary>
         internal static readonly string[][] AllowList =
         {
             new[] { "/api/v1/mod-version", "the version check and the update decision" },

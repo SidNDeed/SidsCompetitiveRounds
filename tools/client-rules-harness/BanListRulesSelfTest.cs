@@ -24,6 +24,8 @@ namespace CompetitiveRounds
             BanListCredit(r);
             BanPicker(r);
             BanTimeLeft(r);
+            BanDeletionLine(r);
+            BanDeletionRefused(r);
             BanContract(r);
             BanCatalogues(r);
         }
@@ -527,6 +529,43 @@ namespace CompetitiveRounds
             foreach (string id in LengthIds) { int mins = LengthIdMinutes(id); if (mins > 0) same.Add((LengthWords(mins) == LengthText(mins)).ToString()); }
             Eq(r, "length (X8): in English the confirm's lengths are LengthText's, every entry of the list, days and minutes",
                string.Join(",", same.ToArray()) + "|" + LengthWords(2 * 1440) + "|" + LengthWords(90), "True,True,True,True,True,True|2 days|90 minutes");
+            Eq(r, "deletion: the line of the banned player's screens", DeletionLine(), "Deleting your data opens again when the ban has ended.");
+        }
+
+        // ── X6: the banned player's line at its two places ─────────────────
+        // Its width by WideAdvance, worked out per glyph: at 13 pt en 422.85,
+        // es 550.20, ru 477.00, uk 496.00, sv 466.00, each under the Settings
+        // cell's 598; at 14 pt en 455.38, es 592.52, ru 513.69, uk 534.15, sv
+        // 501.85, each under the ban page's 636: one line at both places.
+        private static void BanDeletionLine(SelfTestResult r)
+        {
+            I18nCatalogues.Install();
+            string was = I18n.HarnessLocale;
+            try
+            {
+                foreach (string locale in new[] { "en", "es", "ru", "uk", "sv" })
+                {
+                    I18n.HarnessLocale = locale;
+                    Eq(r, "deletion (X6) " + locale + ": the line's lines in the Settings cell and on the ban page",
+                       DeletionLineLines(SettingsLinePt, SettingsCellWidth) + "|" + DeletionLineLines(BanPageLinePt, BanPageLineWidth), "1|1");
+                }
+                // control: at half the cell the Spanish line (550.20) takes two
+                I18n.HarnessLocale = "es";
+                Eq(r, "deletion (X6, control): at half the cell's width the Spanish line takes two", DeletionLineLines(SettingsLinePt, SettingsCellWidth / 2).ToString(), "2");
+            }
+            finally { I18n.HarnessLocale = was; }
+        }
+
+        // ── T3: V5's answer half ────────────────────────────────────────────
+        // The census holds the shape of the deletion's gate; this holds its
+        // answer: the deletion address of the own id has no reason on the
+        // lock's list, while every row of the list still answers its own.
+        private static void BanDeletionRefused(SelfTestResult r)
+        {
+            string deletion = Base + "/api/v1/players/" + OwnId + "/data?sig=made-up";
+            bool rows = AllowList.All(row => AllowReason(Base + row[0].Replace("{locale}", "es"), OwnId) == row[1]);
+            Eq(r, "allow (V5): the deletion address of the own id has no reason; every row of the list keeps its own",
+               (AllowReason(deletion, OwnId) == null) + "|" + rows, "True|True");
         }
 
         // ── both sides' literals, as one table (CONTRACT-BAN-1124 and ADD1) ─
@@ -610,8 +649,9 @@ namespace CompetitiveRounds
             "both borrow the same copy of the game", "lends its copy of the game to the banned account", "borrows the banned account's copy of the game", "Entries: {0}", "how it is linked is not known", "region not known", "on one day",
             "on {0} days", "used by no other account", "also used by one other account", "also used by {0} other accounts",
             "Recording is off on this server now; what is listed was recorded before.", "{0} of {1} entries are listed.",
-            "Details of the ban: {0}", "Links of the banned account: {0}",
+            "Deleting your data opens again when the ban has ended.", "Details of the ban: {0}", "Links of the banned account: {0}",
             "This account has no live name. Write the name it is known by; it is kept with the ban.",
+            "While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.",
             "Details", "Name", "Unban", "Cancel", "Close", "Loading...", "No reason was given.",
             // turn 2: the kept editors (X2), the end past the latest (X7) and the
             // length confirm in the admin's language (X8)

@@ -8818,6 +8818,9 @@ namespace CompetitiveRounds
                 "are scrubbed. Matches stay so other players' ratings and histories aren't disturbed. " +
                 "Deletion is IRREVERSIBLE — you cannot re-register this Steam ID later.\n\n" +
                 "Choose Allow to use the leaderboard. Choose Decline to run the mod fully offline.");
+            // Ask 2026-11-24 (C5): the list above says the data can be deleted;
+            // its own key, as below.
+            body += "\n\n" + I18n.Tr("While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.");
             // Sept 10 WP-B (01-room-rules §9): the region sentence is its OWN
             // catalogue key, appended after the body, so the body's existing
             // translations stay valid.
