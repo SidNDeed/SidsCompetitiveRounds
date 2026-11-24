@@ -180,6 +180,114 @@ namespace CompetitiveRounds
         /// <summary>Whether the label of index i is drawn under that stride.</summary>
         internal static bool LabelDrawn(int i, int n, int stride) { return n > 0 && i >= 0 && i < n && (n - 1 - i) % Math.Max(1, stride) == 0; }
 
+        // ---- the words' boxes of a block (RULING-ADMIN-UI-LOOK1 F2) ---------------
+
+        /// <summary>The geometry of a block's words, in px: each scale or axis word
+        /// stands in a box LabelH high; the scale column is ScaleW wide and starts
+        /// ScaleLeft left of the plot; an axis word is AxisW wide in a row AxisH high
+        /// under the plot, and may reach AxisReach past the plot's right edge; two
+        /// boxes keep LabelGap between them.</summary>
+        internal const float LabelH = 16f, ScaleLeft = 44f, ScaleW = 38f, AxisH = 17f, AxisW = 64f, AxisReach = 4f, LabelGap = 2f;
+
+        /// <summary>A scale word: the tick's value and the bottom of its box.</summary>
+        internal struct ScaleWord
+        {
+            internal readonly int Value;
+            internal readonly float Bottom;
+            internal ScaleWord(int value, float bottom) { Value = value; Bottom = bottom; }
+        }
+
+        /// <summary>An axis word: the column's index and the left edge of its box.</summary>
+        internal struct AxisWord
+        {
+            internal readonly int Index;
+            internal readonly float Left;
+            internal AxisWord(int index, float left) { Index = index; Left = left; }
+        }
+
+        /// <summary>A twin block's two plots in a plot of height h: the lower from 0
+        /// to lowH, the upper from highY0 to h. The gap between them holds half a
+        /// word and LabelGap, so each plot's words stand centred on their ticks.</summary>
+        internal static void TwinParts(float h, out float lowH, out float highY0, out float highH)
+        {
+            float gap = Math.Max(LabelH / 2f + LabelGap, h * 0.08f);
+            float part = Math.Max(0f, (h - gap) / 2f);
+            lowH = part; highY0 = h - part; highH = part;
+        }
+
+        /// <summary>The scale words of one plot from y0 to y0 + h, from the lowest.
+        /// The top tick's word is placed first (the scale's largest number is the
+        /// one a reader needs), its box moved down to end at the plot's top; then
+        /// the others from the bottom, each box centred on its tick. No box starts
+        /// under floor or leaves its tick, none reaches over the plot's top (over
+        /// LabelH / 2 for a plot whose top is lower), and two boxes keep LabelGap;
+        /// a word that cannot be so placed is not written. With topAlone only the
+        /// bottom and the top tick are written. A single plot's floor is
+        /// -LabelH / 2; a twin's upper plot starts over its lower plot's words
+        /// (FloorOver).</summary>
+        internal static List<ScaleWord> ScaleWords(int max, float y0, float h, bool topAlone, float floor)
+        {
+            var o = new List<ScaleWord>();
+            int top = NiceMax(max);
+            int[] ticks = Ticks(max);
+            float roof = Math.Max(y0 + h, LabelH / 2f);
+            int last = ticks.Length - 1;
+            float yTop = y0 + Fraction(ticks[last], top) * h;
+            float topBottom = Math.Max(floor, Math.Min(yTop - LabelH / 2f, y0 + h - LabelH));
+            bool topWritten = last > 0 && topBottom <= yTop + 0.01f && topBottom + LabelH <= roof + 0.01f;
+            float ceiling = topWritten ? topBottom - LabelGap : roof;
+            for (int i = 0; i < last; i++)
+            {
+                if (topAlone && i != 0) continue;
+                float y = y0 + Fraction(ticks[i], top) * h;
+                float bottom = Math.Max(floor, y - LabelH / 2f);
+                if (bottom > y + 0.01f || bottom + LabelH > ceiling + 0.01f) continue;
+                o.Add(new ScaleWord(ticks[i], bottom));
+                floor = bottom + LabelH + LabelGap;
+            }
+            if (topWritten) o.Add(new ScaleWord(ticks[last], topBottom));
+            return o;
+        }
+
+        /// <summary>The floor of the words of a plot drawn over a plot whose words'
+        /// highest box ends at wordsTop (float.MinValue when it wrote none).</summary>
+        internal static float FloorOver(float wordsTop)
+        {
+            return Math.Max(-LabelH / 2f, wordsTop + LabelGap);
+        }
+
+        /// <summary>The top of the highest box of these words; float.MinValue for none.</summary>
+        internal static float WordsTop(List<ScaleWord> words)
+        {
+            float t = float.MinValue;
+            if (words != null) foreach (var s in words) t = Math.Max(t, s.Bottom + LabelH);
+            return t;
+        }
+
+        /// <summary>The axis words of n columns under a plot w wide, from the last
+        /// back: the stride's words (LabelStride, LabelDrawn; a stride of whole
+        /// strideUnits), each box AxisW wide and centred on its column, kept from 0
+        /// to AxisReach past the right edge; a word whose box would come nearer than
+        /// LabelGap to the next one written is left out.</summary>
+        internal static List<AxisWord> AxisWords(int n, float w, int strideUnit)
+        {
+            var o = new List<AxisWord>();
+            if (n <= 0 || w + AxisReach < AxisW) return o;   // a plot narrower than one word writes none
+            int stride = LabelStride(n, w, AxisW);
+            if (strideUnit > 1) stride = ((stride + strideUnit - 1) / strideUnit) * strideUnit;
+            float next = float.MaxValue;
+            for (int i = n - 1; i >= 0; i--)
+            {
+                if (!LabelDrawn(i, n, stride)) continue;
+                float mid = (i + 0.5f) / n * w;
+                float x = Math.Max(0f, Math.Min(mid - AxisW / 2f, w + AxisReach - AxisW));
+                if (x + AxisW + LabelGap > next + 0.01f) continue;
+                o.Add(new AxisWord(i, x));
+                next = x;
+            }
+            return o;
+        }
+
         // ---- palette ------------------------------------------------------
 
         internal struct Rgb

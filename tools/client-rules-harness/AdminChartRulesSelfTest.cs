@@ -76,6 +76,51 @@ namespace CompetitiveRounds
             drawn += "| " + LabelDrawn(0, 1, 1) + LabelDrawn(0, 0, 1) + LabelDrawn(1, 2, 0);
             Check(r, "axis: the last label always, then every k-th before it", drawn == "1 4 7 | TrueFalseTrue", drawn);
 
+            // F2 (RULING-ADMIN-UI-LOOK1): the words' boxes of every block. A block is one plot
+            // (columns or lines) or a twin (TwinParts), with its axis words under it.
+            string twin = "";
+            foreach (float th in new[] { 150f, 32f, 0f })
+            {
+                float tl, ty, tt; TwinParts(th, out tl, out ty, out tt);
+                twin += (twin.Length > 0 ? " " : "") + F(tl) + "," + F(ty) + "," + F(tt);
+            }
+            Check(r, "words: a twin's lower plot, the upper's start and its height; the gap holds half a word and 2 px", twin == "69,81,69 11,21,11 0,0,0", twin);
+            string meet = ""; int blocks = 0, boxes = 0;
+            foreach (bool isTwin in new[] { false, true })
+            foreach (float h in new[] { 8f, 20f, 29f, 32f, 48f, 60f, 90f, 120f, 150f, 200f, 260f, 400f })
+            foreach (float w in new[] { 64f, 120f, 200f, 360f, 600f, 900f, 1400f })
+            foreach (int max in new[] { 0, 1, 2, 3, 7, 9, 20, 99, 123, 5000, 10000 })
+            foreach (int n in new[] { 1, 2, 7, 14, 30, 90, 168 })
+            foreach (int unit in new[] { 1, 24 })
+            {
+                var b = new System.Collections.Generic.List<float[]>();   // left, bottom, right, top
+                if (isTwin)
+                {
+                    float lowH, highY0, highH; TwinParts(h, out lowH, out highY0, out highH);
+                    var low = ScaleWords(max / 3, 0f, lowH, true, -LabelH / 2f);
+                    foreach (var s in low) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
+                    foreach (var s in ScaleWords(max, highY0, highH, true, FloorOver(WordsTop(low)))) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
+                }
+                else foreach (var s in ScaleWords(max, 0f, h, false, -LabelH / 2f)) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
+                foreach (var a in AxisWords(n, w, unit)) b.Add(new[] { a.Left, -AxisH, a.Left + AxisW, -AxisH + LabelH });
+                blocks++; boxes += b.Count;
+                string at = (isTwin ? "twin" : "one") + " h" + F(h) + " w" + F(w) + " max" + max + " n" + n + " unit" + unit + ": ";
+                for (int i = 0; i < b.Count && meet.Length == 0; i++)
+                {
+                    var p = b[i];
+                    if (p[0] < -ScaleLeft - 0.01f || p[2] > w + AxisReach + 0.01f || p[1] < -AxisH - 0.01f || p[3] > Math.Max(h, LabelH / 2f) + 0.01f)
+                        meet = at + "the box at " + F(p[0]) + "," + F(p[1]) + " leaves the block";
+                    for (int j = i + 1; j < b.Count && meet.Length == 0; j++)
+                    {
+                        var q = b[j];
+                        bool apart = p[2] + LabelGap <= q[0] + 0.01f || q[2] + LabelGap <= p[0] + 0.01f || p[3] + LabelGap <= q[1] + 0.01f || q[3] + LabelGap <= p[1] + 0.01f;
+                        if (!apart) meet = at + "the boxes at " + F(p[0]) + "," + F(p[1]) + " and " + F(q[0]) + "," + F(q[1]) + " meet";
+                    }
+                }
+            }
+            Check(r, "words: no two word boxes of a block meet (2 px apart at least) and each stands in its block, one plot or a twin, every size and reading",
+                meet.Length == 0, meet.Length == 0 ? blocks + " blocks, " + boxes + " boxes" : meet);
+
             var contrast = new StringBuilder(); bool cOk = true;
             for (int i = 0; i < Series.Length; i++) { double c = Contrast(Series[i], Panel); if (c < 3.0) cOk = false; contrast.Append(F(c)).Append(' '); }
             Check(r, "palette: every colour's contrast over the panel is at least 3", cOk && Series.Length == 7, contrast.ToString().TrimEnd());

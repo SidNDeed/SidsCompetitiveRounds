@@ -112,7 +112,7 @@ namespace CompetitiveRounds
         private readonly List<object> keyTexts = new List<object>();
         private int usedImages, usedLabels;
 
-        private const float Left = 44f, AxisH = 17f, TitleH = 20f, ReadH = 18f, KeyH = 17f, Pad = 6f;
+        private const float Left = AdminChartRules.ScaleLeft, AxisH = AdminChartRules.AxisH, TitleH = 20f, ReadH = 18f, KeyH = 17f, Pad = 6f;
 
         private object key;
         private bool stale;
@@ -229,8 +229,15 @@ namespace CompetitiveRounds
             DrawKeys();
             if (kind != Kind.None && series != null && axis != null && axis.Length > 0)
             {
-                if (kind == Kind.Twin) { DrawColumns(0, 1, h * 0.54f, h * 0.46f, w); DrawColumns(1, 1, 0f, h * 0.46f, w); }
-                else if (kind == Kind.Stacked) DrawColumns(0, series.Length, 0f, h, w);
+                if (kind == Kind.Twin)
+                {
+                    // F2: the plots and their words where the rules put them; the upper's words start over the lower's.
+                    float lowH, highY0, highH;
+                    AdminChartRules.TwinParts(h, out lowH, out highY0, out highH);
+                    float lowTop = DrawColumns(1, 1, 0f, lowH, w, -AdminChartRules.LabelH / 2f);
+                    DrawColumns(0, 1, highY0, highH, w, AdminChartRules.FloorOver(lowTop));
+                }
+                else if (kind == Kind.Stacked) DrawColumns(0, series.Length, 0f, h, w, -AdminChartRules.LabelH / 2f);
                 else DrawLines(w, h);
                 DrawAxis(w);
             }
@@ -262,29 +269,30 @@ namespace CompetitiveRounds
             for (int i = n; i < keyBoxes.Count; i++) { keyBoxes[i].SetActive(false); var go = AdminCharts.Go(keyTexts[i]); if (go != null) go.SetActive(false); }
         }
 
-        private void DrawScale(int max, float y0, float h, float w, bool topAlone)
+        /// <summary>The grid lines and the scale words of one plot (F2: the words as
+        /// AdminChartRules.ScaleWords places them); returns the top of its highest word.</summary>
+        private float DrawScale(int max, float y0, float h, float w, bool topAlone, float floor)
         {
             int top = AdminChartRules.NiceMax(max);
             int[] ticks = AdminChartRules.Ticks(max);
-            float last = -100f;
             for (int i = 0; i < ticks.Length; i++)
             {
                 if (topAlone && i != 0 && i != ticks.Length - 1) continue;
-                float y = y0 + AdminChartRules.Fraction(ticks[i], top) * h;
-                AdminCharts.Put(NextImage(AdminCharts.GRID), 0f, y, w, 1f);
-                if (y - last < 16f) continue;   // two tick words never overlap: each is 16 px high
-                last = y;
-                NextLabel(AdminPageRules.N(ticks[i]), -Left, y - 8f, Left - 6f, 16f, UIFactory.AlignMidRight);
+                AdminCharts.Put(NextImage(AdminCharts.GRID), 0f, y0 + AdminChartRules.Fraction(ticks[i], top) * h, w, 1f);
             }
+            var words = AdminChartRules.ScaleWords(max, y0, h, topAlone, floor);
+            foreach (var s in words)
+                NextLabel(AdminPageRules.N(s.Value), -Left, s.Bottom, AdminChartRules.ScaleW, AdminChartRules.LabelH, UIFactory.AlignMidRight);
+            return AdminChartRules.WordsTop(words);
         }
 
-        private void DrawColumns(int from, int count, float y0, float h, float w)
+        private float DrawColumns(int from, int count, float y0, float h, float w, float floor)
         {
             var part = new int?[count][];
             for (int s = 0; s < count; s++) part[s] = series[from + s];
             int max = AdminChartRules.MaxTotal(part, axis.Length);
             int top = AdminChartRules.NiceMax(max);
-            DrawScale(max, y0, h, w, kind == Kind.Twin);
+            float wordsTop = DrawScale(max, y0, h, w, kind == Kind.Twin, floor);
             for (int i = 0; i < axis.Length; i++)
             {
                 float l, r; float[] lo, hi;
@@ -296,13 +304,14 @@ namespace CompetitiveRounds
                     AdminCharts.Put(NextImage(AdminCharts.Of(colours[from + s])), l * w, y0 + lo[s] * h, (r - l) * w, Mathf.Max(1f, (hi[s] - lo[s]) * h));
                 }
             }
+            return wordsTop;
         }
 
         private void DrawLines(float w, float h)
         {
             int max = AdminChartRules.Max(series);
             int top = AdminChartRules.NiceMax(max);
-            DrawScale(max, 0f, h, w, false);
+            DrawScale(max, 0f, h, w, false, -AdminChartRules.LabelH / 2f);
             int n = axis.Length;
             for (int s = 0; s < series.Length; s++)
             {
@@ -324,22 +333,10 @@ namespace CompetitiveRounds
 
         private void DrawAxis(float w)
         {
-            int n = axis.Length;
-            int stride = AdminChartRules.LabelStride(n, w, 64.0);
-            if (strideUnit > 1) stride = ((stride + strideUnit - 1) / strideUnit) * strideUnit;
-            // From the last label back: the last is kept inside the drawing (moved left by up to
-            // 28 px), and a label whose 64 px box would reach into the next one drawn is left out,
-            // so two labels never overlap.
-            float next = float.MaxValue;
-            for (int i = n - 1; i >= 0; i--)
-            {
-                if (!AdminChartRules.LabelDrawn(i, n, stride)) continue;
-                float mid = (i + 0.5f) / n * w;
-                float x = Mathf.Min(mid - 32f, w - 60f);
-                if (x + 64f > next + 0.5f) continue;
-                NextLabel(axis[i], x, -AxisH, 64f, 16f, UIFactory.AlignMidCenter);
-                next = x;
-            }
+            // F2: the words as AdminChartRules.AxisWords places them: kept between the plot's
+            // left edge and 4 px past its right, and two boxes never meet.
+            foreach (var a in AdminChartRules.AxisWords(axis.Length, w, strideUnit))
+                NextLabel(axis[a.Index], a.Left, -AxisH, AdminChartRules.AxisW, AdminChartRules.LabelH, UIFactory.AlignMidCenter);
         }
 
         // ---- the pointer ------------------------------------------------------------

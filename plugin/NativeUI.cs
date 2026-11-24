@@ -942,7 +942,7 @@ namespace CompetitiveRounds
         public static void AddHLG(GameObject go,float spacing=4,int padL=0,int padR=0,int padT=0,int padB=0,bool forceExpandW=false,bool forceExpandH=true){if(tHLG==null)return;var h=go.AddComponent(tHLG);pHLGSpacing?.SetValue(h,spacing);pHLGPadding?.SetValue(h,new RectOffset(padL,padR,padT,padB));pHLGChildForceW?.SetValue(h,forceExpandW);pHLGChildForceH?.SetValue(h,forceExpandH);pHLGChildControlW?.SetValue(h,true);pHLGChildControlH?.SetValue(h,true);}
         public static void AddLE(GameObject go,float minW=-1,float minH=-1,float prefW=-1,float prefH=-1,float flexW=-1,float flexH=-1){if(tLE==null)return;var le=go.AddComponent(tLE);if(minW>=0)pLEMinW?.SetValue(le,minW);if(minH>=0)pLEMinH?.SetValue(le,minH);if(prefW>=0)pLEPrefW?.SetValue(le,prefW);if(prefH>=0)pLEPrefH?.SetValue(le,prefH);if(flexW>=0)pLEFlexW?.SetValue(le,flexW);if(flexH>=0)pLEFlexH?.SetValue(le,flexH);}
         // Update an EXISTING LayoutElement's preferredHeight (AddLE would stack a second component).
-        public static void SetPrefH(GameObject go,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEPrefH?.SetValue(le,prefH);}
+        public static void SetPrefH(GameObject go,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEPrefH?.SetValue(le,prefH);}/* Read it back (ADMIN-UI-1 F6: a list's place is sized to its rows); 0 when unset. */public static float GetPrefH(GameObject go){if(tLE==null||go==null||pLEPrefH==null)return 0f;var le=go.GetComponent(tLE);if(le==null)return 0f;try{float v=(float)pLEPrefH.GetValue(le);return v>0f?v:0f;}catch{return 0f;}}
         // Same, for width. CreateButton bakes prefW from its sizeDelta and the
         // label child has NO LayoutElement (it is anchor-stretched and its LE is
         // destroyed), so a button can never grow to fit its own text — a caller
@@ -10379,7 +10379,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             string known = ok ? null : TrShopRefusal(msg);
             CompetitiveUI.ShowNotification(ok ? (string.IsNullOrEmpty(msg) ? "Done." : msg)
                                               : known != null ? I18n.TrF("Failed: {0}", known)
-                                              : $"Failed: {ExtractServerDetail(msg)}",
+                                              : I18n.TrF("Failed: {0}", ExtractServerDetail(msg)),
                 ok ? new Color(0.4f, 0.9f, 0.5f) : new Color(1f, 0.45f, 0.4f));
             if (ok) AdminServerChanged();   // an alert or a role changed: the open Server page asks its lists again
             dirty = true;
@@ -23463,29 +23463,29 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             PoolBinding.Bind(row, e != null ? e.id : null);   // SETTINGS-R3 H2: Accept/Discard act on this report
             string players;
             if (e.player_names == null || e.player_names.Count == 0)
-                players = "(players unavailable)";
+                players = I18n.Tr("(players unavailable)");
             else
             {
                 var names = new List<string>();
                 foreach (string name in e.player_names)
-                    names.Add(AdminDisplay(string.IsNullOrWhiteSpace(name) ? "(deleted player)" : name, 24));
+                    names.Add(string.IsNullOrWhiteSpace(name) ? I18n.Tr("(deleted player)") : AdminDisplay(name, 24));
                 players = string.Join(" vs ", names.ToArray());
             }
-
+            /* ADMIN-UI-1 F4: the words the client writes on this row are read through the catalogue; the server's values stand as sent. */
             string when = FormatAdminQuarantineTime(e.created_at);
-            string mode = AdminDisplay(string.IsNullOrEmpty(e.mode) ? "unknown" : e.mode, 12);
+            string mode = string.IsNullOrEmpty(e.mode) ? I18n.Tr("unknown") : AdminDisplay(e.mode, 12);
             /* Codex round-3 residual 11: 20 chars hid team 2 of a 2v2 score
              * ("A + B 2 | C + D 1" runs ~30-55). The server composes and
              * bounds the string (names pre-trimmed), so give it the room. */
-            string score = AdminDisplay(string.IsNullOrEmpty(e.score) ? "score unavailable" : e.score, 64);
-            string room = AdminDisplay(string.IsNullOrEmpty(e.room) ? "room unavailable" : e.room, 24);
+            string score = string.IsNullOrEmpty(e.score) ? I18n.Tr("score unavailable") : AdminDisplay(e.score, 64);
+            string room = string.IsNullOrEmpty(e.room) ? I18n.Tr("room unavailable") : AdminDisplay(e.room, 24);
             string topLine = $"<color=#FFB46A>[{mode}]</color> {when}  <b>{score}</b>  <color=#778899>{room}</color>";
-            string playersLine = $"Players: {players}";
-            string reasonLine = $"Rejected: {AdminDisplay(string.IsNullOrEmpty(e.reason) ? "reason unavailable" : e.reason, 140)}"
+            string playersLine = I18n.TrF("Players: {0}", players);
+            string reasonLine = I18n.TrF("Rejected: {0}", string.IsNullOrEmpty(e.reason) ? I18n.Tr("reason unavailable") : AdminDisplay(e.reason, 140))
                               + (e.http_status > 0 ? $"  <color=#888>HTTP {e.http_status}</color>" : "");
             string blockedLine = e.can_accept
-                ? $"<color=#77CC88>Status: {AdminDisplay(string.IsNullOrEmpty(e.status) ? "pending" : e.status, 24)}; safe to accept</color>"
-                : $"<color=#FFAA66>Accept blocked: {AdminDisplay(string.IsNullOrEmpty(e.accept_blocked_reason) ? "server did not provide a reason" : e.accept_blocked_reason, 140)}</color>";
+                ? "<color=#77CC88>" + I18n.TrF("Status: {0}; safe to accept", string.IsNullOrEmpty(e.status) ? I18n.Tr("pending") : AdminDisplay(e.status, 24)) + "</color>"
+                : "<color=#FFAA66>" + I18n.TrF("Accept blocked: {0}", string.IsNullOrEmpty(e.accept_blocked_reason) ? I18n.Tr("the server gave no reason") : AdminDisplay(e.accept_blocked_reason, 140)) + "</color>";
 
             SetAdminRowText(row.transform.Find($"AQInfo/AQT{sfx}"), topLine);
             SetAdminRowText(row.transform.Find($"AQInfo/AQP{sfx}"), playersLine);
@@ -23514,30 +23514,30 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(e.id)) return;
 
-            string verb = accept ? "Accept" : "Discard";
+            // ADMIN-UI-1 F4: the question and the answers in whole sentences of the catalogue.
             string players = e.player_names == null || e.player_names.Count == 0
-                ? "this rejected report"
+                ? I18n.Tr("this rejected report")
                 : string.Join(" vs ", e.player_names.Select(n => AdminDisplay(n, 24)).ToArray());
             string question = accept
-                ? $"Accept the rejected report for {players}?\n\nServer eligibility will be rechecked."
-                : $"Discard the rejected report for {players}?\n\nThis cannot be accepted later.";
+                ? I18n.TrF("Accept the rejected report for {0}?\n\nServer eligibility will be rechecked.", players)
+                : I18n.TrF("Discard the rejected report for {0}?\n\nThis cannot be accepted later.", players);
             CompetitiveUI.OpenConfirm(question, () =>
             {
                 Action<bool, string> done = (ok, resp) =>
                 {
                     string detail = ApiClient.ExtractJsonStringPublic(resp ?? "", "detail");
-                    if (string.IsNullOrEmpty(detail)) detail = resp;
+                    if (string.IsNullOrEmpty(detail)) detail = resp; string why = string.IsNullOrEmpty(detail) ? I18n.Tr("the request failed") : AdminDisplay(detail, 180);
                     if (ok)
                     {
                         CompetitiveUI.ShowNotification(
-                            accept ? "Report approved for recovery - an ordered replay is still required." : "Report dismissed for good.",
+                            accept ? I18n.Tr("Report approved for recovery - an ordered replay is still required.") : I18n.Tr("Report dismissed for good."),
                             new Color(0.45f, 0.9f, 0.5f), 4f);
                         ApiClient.FetchAdminQuarantine(sid);
                     }
                     else
                     {
                         CompetitiveUI.ShowNotification(
-                            $"{verb} failed: {AdminDisplay(string.IsNullOrEmpty(detail) ? "request failed" : detail, 180)}",
+                            accept ? I18n.TrF("Accept failed: {0}", why) : I18n.TrF("Discard failed: {0}", why),
                             new Color(1f, 0.45f, 0.35f), 7f);
                     }
                 };
@@ -23560,7 +23560,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
                 out DateTime parsed))
                 return DateFmt.Short(parsed) + " " + parsed.ToString("HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
-            return "time unavailable";
+            return I18n.Tr("time unavailable");
         }
 
         private static string AdminDisplay(string value, int max)
@@ -23651,13 +23651,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string when = "";
                 try { if (!string.IsNullOrEmpty(e.created_at)) when = DateTime.Parse(e.created_at).ToString("HH:mm"); } catch { }
                 string verdict = e.restoration_required
-                    ? "<color=#FFCC44>FALSE+ / MANUAL REPAIR</color>"
+                    ? "<color=#FFCC44>" + I18n.Tr("FALSE+ / MANUAL REPAIR") + "</color>"
                     : e.auto_invalidated
-                        ? "<color=#FF6666>auto-inv</color>"
-                        : "<color=#DDAA44>advisory</color>";
-                string mode = e.is_ranked ? "R" : "C";
+                        ? "<color=#FF6666>" + I18n.Tr("auto-inv") + "</color>"
+                        : "<color=#DDAA44>" + I18n.Tr("advisory") + "</color>";
+                string mode = e.is_ranked ? I18n.Tr("Ranked") : I18n.Tr("Casual");   // ADMIN-UI-1 F4: the words of the row through the catalogue
                 string duration = string.IsNullOrEmpty(e.duration_text)
-                    ? (e.duration_seconds > 0 ? e.duration_seconds + "s" : "not recorded")
+                    ? (e.duration_seconds > 0 ? I18n.TrF("{0} sec", e.duration_seconds) : I18n.Tr("not recorded"))
                     : e.duration_text;
                 string line = $"[{when}] <b>{e.flag_reason}</b> {verdict}  "
                             + $"{Trunc(HomeSan(e.p1_name), 12)} vs {Trunc(HomeSan(e.p2_name), 12)}  "
@@ -23748,7 +23748,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(targetSteamId)) return;
             string who = AdminDisplay(string.IsNullOrEmpty(displayName) ? targetSteamId : displayName, 28);
-            CompetitiveUI.OpenConfirm($"Unban {who}?\n\n{targetSteamId}\n\nThey can queue and report matches again immediately.", () =>
+            CompetitiveUI.OpenConfirm(I18n.TrF("Unban {0}?\n\n{1}\n\nThey can queue and report matches again immediately.", who, targetSteamId), () =>
             {
                 ApiClient.AdminUnban(sid, targetSteamId, (ok, resp) =>
                 {
@@ -23815,8 +23815,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // treatment every other operator-authored string in this panel gets.
             string why = AdminDisplay(reason, 80);
             CompetitiveUI.OpenConfirm(
-                $"Ban this Steam ID?\n\n{targetSteamId}\n\nLength: {BanRules.LengthText(minutes)}\n\nReason: {why}\n\n"
-                + "It ends their sessions and clears their queue state immediately.",
+                I18n.TrF("Ban this Steam ID?\n\n{0}\n\nLength: {1}\n\nReason: {2}", targetSteamId, I18n.Tr(BanRules.LengthText(minutes)), why) + "\n\n"
+                + I18n.Tr("It ends their sessions and clears their queue state immediately."),
                 () => ApiClient.AdminBan(sid, targetSteamId, reason, (ok, resp) =>
                 {
                     Plugin.Log.LogInfo($"[ADMIN] ban {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
@@ -23890,9 +23890,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 string now = BannedRowTimeLeft(e);
                 CompetitiveUI.OpenConfirm(
-                    $"Change the length of this ban?\n\n{who}\n{target}\n\n"
-                    + (now.Length > 0 ? $"Now: {now}\n" : "")
-                    + BanRules.LengthChangeText(minutes) + "\n\nThe reason stays as it is.",
+                    I18n.TrF("Change the length of this ban?\n\n{0}\n{1}", who, target) + "\n\n"
+                    + (now.Length > 0 ? I18n.TrF("Now: {0}", now) + "\n" : "")
+                    + BanRules.LengthChangeText(minutes) + "\n\n" + I18n.Tr("The reason stays as it is."),
                     () => ApiClient.AdminBan(sid, target, reason, (ok, resp) =>
                     {
                         Plugin.Log.LogInfo($"[ADMIN] ban length {(ok ? "OK" : "FAIL")}");
@@ -23906,14 +23906,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             });
         }
 
-        /// <summary>A banned row's time left, in English like the Admin bodies:
+        /// <summary>A banned row's time left, in the viewer's language (ADMIN-UI-1 F4):
         /// "3d 4h 0m left"; "end not reported" for the key with no value (every
         /// ban ends: never "permanent"); "" when the server sends no end key.</summary>
         private static string BannedRowTimeLeft(ApiClient.BannedUserEntry e)
         {
             if (e == null || !e.seconds_left_known) return "";
             long? left = BanRules.SecondsLeftNow(e.seconds_left, e.fetched_at, Time.realtimeSinceStartup);
-            return left.HasValue ? BanRules.TimeLeftText(left, translate: false) + " left" : BanRules.TimeLeftText(null, translate: false);
+            return left.HasValue ? I18n.TrF("{0} left", BanRules.TimeLeftText(left)) : BanRules.TimeLeftText(null);   // ADMIN-UI-1 F4: in the viewer's language
         }
 
         /* Same treatment for the reverse-by-UUID path, which was unconfirmed for
@@ -23937,8 +23937,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     string reason = (why ?? "").Trim();
                     if (string.IsNullOrEmpty(reason)) reason = "admin_reverse";   // the prompt's old default
                     CompetitiveUI.OpenConfirm(
-                        $"Reverse this ranked 1v1 series?\n\n{seriesId}\n\nReason: {AdminDisplay(reason, 80)}\n\n"
-                        + "Undoes the ratings + gold and cancels the series.",
+                        I18n.TrF("Reverse this ranked 1v1 series?\n\n{0}\n\nReason: {1}", seriesId, AdminDisplay(reason, 80)) + "\n\n"
+                        + I18n.Tr("Undoes the ratings + gold and cancels the series."),
                         () => ApiClient.AdminReverseSeries(sid, seriesId, reason, (ok, resp) =>
                         {
                             Plugin.Log.LogInfo($"[ADMIN] reverse {seriesId}: {(ok ? "OK" : "FAIL")} {resp}");
@@ -24049,7 +24049,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// a refusal from an outage; only the JSON envelope is unwrapped.</summary>
         private static string ModerationFailure(string resp)
         {
-            if (string.IsNullOrEmpty(resp)) return "request failed";
+            if (string.IsNullOrEmpty(resp)) return I18n.Tr("the request failed");
             string prefix = "", rest = resp;
             if (rest.StartsWith("HTTP ", StringComparison.Ordinal))
             {
@@ -24071,7 +24071,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             string text = ModerationFailure(raw);
             Plugin.Log.LogWarning($"[CHAT-MOD] {surface} refused: {text}");
-            if (IsOpen) ShowInfoPopup($"{surface} - refused", text);
+            if (IsOpen) ShowInfoPopupRaw(I18n.TrF("{0} - refused", surface), text);   // ADMIN-UI-1 F4: the title through the catalogue, the server's words as sent
             else CompetitiveUI.ShowNotification($"{surface}: {text}", new Color(1f, 0.45f, 0.35f), 8f);
             dirty = true;
         }
@@ -24110,7 +24110,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string by = AdminDisplay(string.IsNullOrEmpty(e.granted_by_name) ? e.granted_by_steam_id : e.granted_by_name, 20);
             string when = "";
             try { if (!string.IsNullOrEmpty(e.granted_at)) when = DateFmt.Short(DateTime.Parse(e.granted_at)) + "  "; } catch { }
-            return $"{name}   {when}{(string.IsNullOrEmpty(by) ? "" : "by " + by + "   ")}{steamId}";
+            return $"{name}   {when}{(string.IsNullOrEmpty(by) ? "" : I18n.TrF("granted by {0}", by) + "   ")}{steamId}";
         }
 
         // -- T-chat mutes ---------------------------------------------------
@@ -24118,7 +24118,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// channel. Rendered "ALL" so it can never be read as "no channel".</summary>
         private static string ChatChannelLabel(string channel)
         {
-            return string.IsNullOrEmpty(channel) ? "ALL" : AdminDisplay(channel, 12).ToUpperInvariant();
+            return string.IsNullOrEmpty(channel) ? I18n.Tr("ALL") : AdminDisplay(channel, 12).ToUpperInvariant();
         }
 
         /* Picker keys are TYPED — "s:<id>" for chat_mutes rows, "b:<id>" for
@@ -24151,9 +24151,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string bname = AdminDisplay(string.IsNullOrEmpty(b.display_name)
                     ? (string.IsNullOrEmpty(b.platform_login) ? b.platform_user_id : b.platform_login)
                     : b.display_name, 22);
-                string buntil = b.permanent ? "permanent"
-                              : string.IsNullOrEmpty(b.expires_at) ? "no expiry recorded"
-                              : "until " + FormatAdminQuarantineTime(b.expires_at);
+                string buntil = b.permanent ? I18n.Tr("permanent")
+                              : string.IsNullOrEmpty(b.expires_at) ? I18n.Tr("no expiry recorded")
+                              : I18n.TrF("until {0}", FormatAdminQuarantineTime(b.expires_at));
                 string breason = AdminDisplay(b.reason, 28);
                 return $"[{AdminDisplay(b.platform, 8).ToUpperInvariant()}] {bname}   [{ChatChannelLabel(b.channel)}]   {buntil}"
                      + (string.IsNullOrEmpty(breason) ? "" : $"   {breason}");
@@ -24161,9 +24161,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var e = FindChatMute(key);
             if (e == null) return key;
             string name = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? e.steam_id : e.display_name, 22);
-            string until = e.permanent ? "permanent"
-                         : string.IsNullOrEmpty(e.expires_at) ? "no expiry recorded"
-                         : "until " + FormatAdminQuarantineTime(e.expires_at);
+            string until = e.permanent ? I18n.Tr("permanent")
+                         : string.IsNullOrEmpty(e.expires_at) ? I18n.Tr("no expiry recorded")
+                         : I18n.TrF("until {0}", FormatAdminQuarantineTime(e.expires_at));
             string reason = AdminDisplay(e.reason, 32);
             return $"{name}   [{ChatChannelLabel(e.channel)}]   {until}"
                  + (string.IsNullOrEmpty(reason) ? "" : $"   {reason}")
@@ -24176,7 +24176,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (string.IsNullOrEmpty(sid)) return;
             ApiClient.FetchChatMutes(sid, ok =>
             {
-                if (!ok) { ShowModerationRefusal("Chat mutes", ApiClient.ChatMutesError); return; }
+                if (!ok) { ShowModerationRefusal(I18n.Tr("Chat mutes"), ApiClient.ChatMutesError); return; }
                 ShowPicker(I18n.Tr("Chat mutes - type to search"),
                     () =>
                     {
@@ -24219,12 +24219,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     : b.display_name, 28);
                 string plat = AdminDisplay(b.platform, 10).ToUpperInvariant();
                 string btail = b.platform == "twitch"
-                    ? "Their Twitch-side ban/timeout is lifted too."
-                    : "Their messages relay again immediately.";
+                    ? I18n.Tr("Their Twitch-side ban/timeout is lifted too.")
+                    : I18n.Tr("Their messages relay again immediately.");
                 CompetitiveUI.OpenConfirm(
-                    $"Unmute [{plat}] {bwho}?\n\n{btail}",
+                    I18n.TrF("Unmute [{0}] {1}?", plat, bwho) + "\n\n" + btail,
                     () => ApiClient.AdminChatBridgeUnmute(sid, muteId,
-                        (ok, resp) => ShowModerationResult(ok, "Unmute", $"Unmuted [{plat}] {bwho}.", resp)));
+                        (ok, resp) => ShowModerationResult(ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted [{0}] {1}.", plat, bwho), resp)));
                 return;
             }
             var e = FindChatMute(key);
@@ -24238,12 +24238,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // that player the caller is entitled to clear — not just this row. Say
             // so, or an admin unmuting one line silently lifts three.
             string tail = string.IsNullOrEmpty(channel)
-                ? "This clears every chat mute on them that you are allowed to clear."
-                : "They can post there again immediately.";
+                ? I18n.Tr("This clears every chat mute on them that you are allowed to clear.")
+                : I18n.Tr("They can post there again immediately.");
             CompetitiveUI.OpenConfirm(
-                $"Unmute {who} in [{chan}]?\n\n{target}\n\n{tail}",
+                I18n.TrF("Unmute {0} in [{1}]?\n\n{2}", who, chan, target) + "\n\n" + tail,
                 () => ApiClient.AdminChatUnmute(sid, target, channel,
-                    (ok, resp) => ShowModerationResult(ok, "Unmute", $"Unmuted {who} in [{chan}].", resp)));
+                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted {0} in [{1}].", who, chan), resp)));
         }
 
         /* Channel and duration menus for a NEW mute. "*" is the all-channels
@@ -24269,7 +24269,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static string ChatMuteDurationLabel(string id)
         {
             for (int i = 0; i < CHAT_MUTE_DURATION_IDS.Length; i++)
-                if (CHAT_MUTE_DURATION_IDS[i] == id) return CHAT_MUTE_DURATION_LABELS[i];
+                if (CHAT_MUTE_DURATION_IDS[i] == id) return AdminPageRules.PickerWord(CHAT_MUTE_DURATION_LABELS[i]);
             return id;
         }
 
@@ -24289,13 +24289,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     // rich text and a display name is someone else's free text.
                     string who = AdminDisplay(string.IsNullOrEmpty(pname) ? target : pname, 28);
                     CompetitiveUI.OpenArtistPicker(I18n.TrF("Which channel for {0}?", who),
-                        CHAT_MUTE_CHANNEL_LABELS, CHAT_MUTE_CHANNEL_IDS,
+                        AdminPageRules.PickerWords(CHAT_MUTE_CHANNEL_LABELS), CHAT_MUTE_CHANNEL_IDS,
                         chanId =>
                         {
                             if (string.IsNullOrEmpty(chanId)) return;   // cancelled
                             string channel = chanId == "*" ? null : chanId;
                             CompetitiveUI.OpenArtistPicker(I18n.TrF("How long for {0}?", who),
-                                CHAT_MUTE_DURATION_LABELS, CHAT_MUTE_DURATION_IDS,
+                                AdminPageRules.PickerWords(CHAT_MUTE_DURATION_LABELS), CHAT_MUTE_DURATION_IDS,
                                 durId =>
                                 {
                                     if (string.IsNullOrEmpty(durId)) return;   // cancelled
@@ -24326,22 +24326,22 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             string chan = ChatChannelLabel(channel);
             string tail = minutes > 0
-                ? "They cannot post there until it expires."
-                : "It lasts until someone unmutes them.";
+                ? I18n.Tr("They cannot post there until it expires.")
+                : I18n.Tr("It lasts until someone unmutes them.");
             /* Echoed back so the operator sees what will be stored, and through
              * AdminDisplay because it is free text they just typed rendering
              * into a rich-text confirm body — the same treatment the ban reason
              * and every other operator string in this panel gets. A blank reason
              * drops the line entirely rather than showing "Reason: ". */
-            string whyLine = string.IsNullOrEmpty(reason) ? "" : $"Reason: {AdminDisplay(reason, 80)}\n\n";
+            string whyLine = string.IsNullOrEmpty(reason) ? "" : I18n.TrF("Reason: {0}", AdminDisplay(reason, 80)) + "\n\n";
             CompetitiveUI.OpenConfirm(
-                $"Mute {who} in [{chan}] for {durLabel}?\n\n{target}\n\n{whyLine}{tail}",
+                I18n.TrF("Mute {0} in [{1}] for {2}?\n\n{3}", who, chan, durLabel, target) + "\n\n" + whyLine + tail,
                 // The reason is NOT in the HMAC canonical
                 // (admin:{admin}:chat_mute:{target}:{channel|all}), so passing it
                 // cannot move the signature; the server clamps it to 256.
                 () => ApiClient.AdminChatMute(sid, target, channel, minutes,
-                    (ok, resp) => ShowModerationResult(ok, "Mute",
-                        $"Muted {who} in [{chan}] for {durLabel}.", resp), reason));
+                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Mute"),
+                        I18n.TrF("Muted {0} in [{1}] for {2}.", who, chan, durLabel), resp), reason));
         }
 
         // -- T-chat message removal -----------------------------------------
@@ -24412,9 +24412,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (!int.TryParse(key, out id) || id <= 0) return;
             string preview = ChatDeleteLabel(key);
             CompetitiveUI.OpenConfirm(
-                $"Delete this chat message?\n\n{preview}\n\nIt disappears for everyone in that channel.",
+                I18n.TrF("Delete this chat message?\n\n{0}\n\nIt disappears for everyone in that channel.", preview),
                 () => ApiClient.AdminChatDelete(sid, id,
-                    (ok, resp) => ShowModerationResult(ok, "Delete message", $"Message #{key} deleted.", resp)));
+                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Delete message"), I18n.TrF("Message #{0} deleted.", key), resp)));
         }
 
         // -- Mute-from-message (design v3 S6) --------------------------------
@@ -24479,7 +24479,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (!int.TryParse(key, out id) || id <= 0) return;
             string preview = ChatMuteMsgLabel(key);
             CompetitiveUI.OpenArtistPicker(I18n.Tr("How long?"),
-                CHAT_MUTE_DURATION_LABELS, CHAT_MUTE_DURATION_IDS,
+                AdminPageRules.PickerWords(CHAT_MUTE_DURATION_LABELS), CHAT_MUTE_DURATION_IDS,
                 durId =>
                 {
                     if (string.IsNullOrEmpty(durId)) return;   // cancelled
@@ -24495,13 +24495,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                              * purge is what clears the last 24h of their lines
                              * from every platform at the same time. */
                             CompetitiveUI.OpenConfirm(
-                                $"Mute the author of this message for {ChatMuteDurationLabel(durId)}?\n\n{preview}\n\n"
-                              + "Their recent messages (last 24h) are removed from every "
-                              + "platform, and a Twitch author is banned/timed out on Twitch too.",
+                                I18n.TrF("Mute the author of this message for {0}?\n\n{1}", ChatMuteDurationLabel(durId), preview) + "\n\n"
+                              + I18n.Tr("Their recent messages (last 24h) are removed from every "
+                              + "platform, and a Twitch author is banned/timed out on Twitch too."),
                                 () => ApiClient.AdminChatMuteByMessage(sid, id, minutes,
                                     (why ?? "").Trim(), purge: true,
-                                    (ok, resp) => ShowModerationResult(ok, "Mute",
-                                        "Author muted and their recent messages removed.", resp)));
+                                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Mute"),
+                                        I18n.Tr("Author muted and their recent messages removed."), resp)));
                         });
                 },
                 actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "");
@@ -24525,14 +24525,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (choice != "lock" && choice != "unlock") return;
                     bool locked = choice == "lock";
                     string body = locked
-                        ? "Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat "
+                        ? I18n.Tr("Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat "
                           + "relay all pause; Twitch chat goes emote-only. Native Twitch/YouTube "
-                          + "chats keep scrolling on their own platforms."
-                        : "Unlock chat everywhere?";
+                          + "chats keep scrolling on their own platforms.")
+                        : I18n.Tr("Unlock chat everywhere?");
                     CompetitiveUI.OpenConfirm(body,
                         () => ApiClient.AdminChatLockdown(sid, locked,
-                            (ok, resp) => ShowModerationResult(ok, "Lockdown",
-                                locked ? "Chat locked everywhere." : "Chat unlocked.", resp)));
+                            (ok, resp) => ShowModerationResult(ok, I18n.Tr("Lockdown"),
+                                locked ? I18n.Tr("Chat locked everywhere.") : I18n.Tr("Chat unlocked."), resp)));
                 },
                 actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "");
         }
@@ -24599,7 +24599,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 lines.Add(line);
             }
             lineCount = Math.Max(1, lines.Count);
-            string s = lines.Count > 0 ? string.Join("\n", lines) : "(no cards recorded)";
+            string s = lines.Count > 0 ? string.Join("\n", lines) : I18n.Tr("(no cards recorded)");
             return $"<color=#888>{s}</color>";
         }
 
@@ -24613,9 +24613,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string teamB = e.num_players == 4 ? $"{Trunc(e.p3_name, 10)}+{Trunc(e.p4_name, 10)}" : Trunc(e.p2_name, 14);
             if (e.winner_team == 1) teamA = $"<b>{teamA}</b>";
             else if (e.winner_team == 2) teamB = $"<b>{teamB}</b>";
-            string dcStr = string.IsNullOrEmpty(e.dc_name) ? "" : $"  <color=#FF8888>DC:{Trunc(e.dc_name, 10)}</color>";
+            string dcStr = string.IsNullOrEmpty(e.dc_name) ? "" : "  <color=#FF8888>" + I18n.TrF("DC: {0}", Trunc(e.dc_name, 10)) + "</color>";
             string statusCol = e.incomplete ? "#FFCC44" : (e.status == "completed" ? "#88DD88" : "#AAAAAA");
-            string line = $"<b>#{e.series_number}</b> <color={ladderCol}>{e.ladder}</color>  {teamA} <b>{e.score}</b> {teamB}{dcStr}  <color={statusCol}>{e.status}</color>";
+            string line = $"<b>#{e.series_number}</b> <color={ladderCol}>{e.ladder}</color>  {teamA} <b>{e.score}</b> {teamB}{dcStr}  <color={statusCol}>{AdminPageRules.SeriesStatus(e.status)}</color>";
             var infoT = row.transform.Find("AStop/ASI" + sfx);
             if (infoT != null) foreach (var c in infoT.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetText(c, line); break; }
 
@@ -24682,9 +24682,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
             string what = action == "void"
-                ? "VOID this series (no result, no rating/gold)"
-                : $"award the win to Team {winner} ({SeriesPairName(e, winner)}) — applies Glicko + gold now";
-            CompetitiveUI.OpenConfirm($"2v2 series #{e.series_number}\n\n{what}?", () =>
+                ? I18n.TrF("2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?", e.series_number)
+                : I18n.TrF("2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?", e.series_number, winner, SeriesPairName(e, winner));
+            CompetitiveUI.OpenConfirm(what, () =>   // ADMIN-UI-1 F4: whole sentences of the catalogue
             {
                 ApiClient.AdminResolveTeamSeries(sid, e.series_id, action, winner, (ok, resp) =>
                 {
@@ -24698,7 +24698,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
-            CompetitiveUI.OpenConfirm($"Reverse {e.ladder} series #{e.series_number}?\n\nUndoes the ratings + gold and cancels the series.", () =>
+            CompetitiveUI.OpenConfirm(I18n.TrF("Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series.", e.ladder, e.series_number), () =>
             {
                 Action<bool, string> done = (ok, resp) =>
                 {

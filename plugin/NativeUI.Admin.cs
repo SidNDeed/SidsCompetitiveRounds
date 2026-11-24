@@ -311,7 +311,8 @@ namespace CompetitiveRounds
         /// waits as the Overview's last answer gave it; no other page counts.</summary>
         private static int? AdminPageWaiting(AdminMenuRules.Page page)
         {
-            return page == AdminMenuRules.Page.Reviews && adminOv != null ? AdminModel.WaitSum(adminOv) : null;
+            // F1: a number without room for its time is cleared when the last read failed.
+            return page == AdminMenuRules.Page.Reviews && AdminOvRead() == AdminPageRules.ReadSays.Read ? AdminModel.WaitSum(adminOv) : null;
         }
 
         private static GameObject BuildAdminPage(AdminMenuRules.Page page, bool full)
@@ -441,7 +442,7 @@ namespace CompetitiveRounds
         private static long adminOvCode;
         private static float adminOvAsked = -1f;
         private static DateTime adminOvAt;
-        private static object[] adminTileTitles, adminTileValues, adminTileNotes;
+        private static object[] adminTileTitles, adminTileValues, adminTileWords, adminTileNotes;
         private static object txtAdminOvLine;
         private static AdminChart adminGames, adminHours, adminNew, adminMods, adminMonths;
         private static AdminBars adminWaits, adminVersions;
@@ -453,7 +454,7 @@ namespace CompetitiveRounds
 
         private static void ClearAdminOverview()
         {
-            adminTileTitles = adminTileValues = adminTileNotes = null; txtAdminOvLine = null;
+            adminTileTitles = adminTileValues = adminTileWords = adminTileNotes = null; txtAdminOvLine = null;
             adminGames = adminHours = adminNew = adminMods = adminMonths = null;
             adminWaits = null; adminVersions = null; adminOvDrawn = null;
             txtAdminLastTitle = txtAdminLastUnit = txtAdminLastNone = null; adminLastBox = null;
@@ -463,15 +464,19 @@ namespace CompetitiveRounds
         private static void BuildAdminOverview(Transform body)
         {
             var tiles = NewAdminRow("AOTiles", body, 102f);
-            adminTileTitles = new object[AdminPageRules.Tiles]; adminTileValues = new object[AdminPageRules.Tiles]; adminTileNotes = new object[AdminPageRules.Tiles];
+            adminTileTitles = new object[AdminPageRules.Tiles]; adminTileValues = new object[AdminPageRules.Tiles]; adminTileWords = new object[AdminPageRules.Tiles]; adminTileNotes = new object[AdminPageRules.Tiles];
             for (int i = 0; i < AdminPageRules.Tiles; i++)
             {
                 var tile = UIFactory.CreatePanel("AOTile" + i, tiles.transform, AdminCharts.PANEL);
                 UIFactory.AddLE(tile, flexW: 1);
                 adminTileTitles[i] = AdminCharts.Text(tile.transform, "AOTT" + i, AdminPageRules.TextPt, AdminCharts.DIM, UIFactory.AlignMidLeft, true);
                 AdminCharts.Top(AdminCharts.Go(adminTileTitles[i]), 10f, 6f, 5f, 18f);
-                adminTileValues[i] = AdminCharts.Text(tile.transform, "AOTV" + i, AdminPageRules.BigPt, AdminCharts.TEXT, UIFactory.AlignMidLeft, true);
+                adminTileValues[i] = AdminCharts.Text(tile.transform, "AOTV" + i, AdminPageRules.TileValuePt(true), AdminCharts.TEXT, UIFactory.AlignMidLeft, true);
                 AdminCharts.Top(AdminCharts.Go(adminTileValues[i]), 10f, 6f, 24f, 34f);
+                // F3: the words for a missing value in the value size, on up to two lines in the number's place.
+                adminTileWords[i] = AdminCharts.Text(tile.transform, "AOTW" + i, AdminPageRules.TileValuePt(false), AdminCharts.DIM, UIFactory.AlignMidLeft, false);
+                UIFactory.SetWordWrap(adminTileWords[i], true);
+                AdminCharts.Top(AdminCharts.Go(adminTileWords[i]), 10f, 6f, 24f, 34f);
                 // The note may take two lines (AdminPageRules.TileNoteWidth): what the sum leaves out, and the UTC day.
                 adminTileNotes[i] = AdminCharts.Text(tile.transform, "AOTN" + i, AdminPageRules.TextPt, AdminCharts.TEXT, UIFactory.AlignTopLeft, false);
                 UIFactory.SetWordWrap(adminTileNotes[i], true);
@@ -534,7 +539,41 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The word where the Overview has no number to give.</summary>
-        private static string AdminNoneWord() { return AdminPageRules.NoneWord(adminOv != null, adminOvFlight, adminOvFailed, adminOvCode); }
+        private static string AdminNoneWord() { return AdminPageRules.NoneWord(AdminOvRead()); }
+
+        /// <summary>The overview's read as every page that shows it says it (F1):
+        /// the Overview, the Reviews page's line and sub-tab, the Server page.</summary>
+        private static AdminPageRules.ReadSays AdminOvRead() { return AdminPageRules.ReadOf(adminOv != null, adminOvFlight, adminOvFailed, adminOvCode); }
+
+        private static string AdminOvWhen() { return AdminWhen(adminOv != null ? (DateTime?)adminOvAt : null); }
+
+        /// <summary>A list's caption by its own read (F5): no number after a failed
+        /// read; the rows of the last good read stand with that read's time.</summary>
+        private static string AdminListHead(string name, AdminModel.ListState st, int count, string none)
+        {
+            return AdminPageRules.ListHead(name, AdminPageRules.Says(st, count), count, none, AdminWhen(st.At));
+        }
+
+        /// <summary>F6: a list's scroll view is as high as its shown rows (no band
+        /// before the next list), at most its share of the page, which it scrolls past.</summary>
+        private static void SizeAdminList(GameObject scroll, IList<GameObject> rows, int shown, float spacing)
+        {
+            if (scroll == null) return;
+            var heights = new List<float>();
+            for (int i = 0; i < shown && i < rows.Count; i++) heights.Add(rows[i] != null ? UIFactory.GetPrefH(rows[i]) : 0f);
+            float h = AdminPageRules.ListHeight(AdminPageRules.RowsHeight(heights, spacing), AdminPageHeight());
+            UIFactory.SetMinH(scroll, AdminPageRules.ListLeast(h)); UIFactory.SetPrefH(scroll, h);
+        }
+
+        /// <summary>The height of the place the pages stand in; before its first
+        /// layout, AdminPagePlace (the canvas is 1080 high).</summary>
+        private static float AdminPageHeight()
+        {
+            var rt = adminPagesRoot as RectTransform;
+            return rt != null && rt.rect.height > 1f ? rt.rect.height : AdminPagePlace;
+        }
+
+        private const float AdminPagePlace = 760f;
 
         private static DateTime AdminNow() { return DateTime.UtcNow + adminOvSkew; }
 
@@ -556,7 +595,7 @@ namespace CompetitiveRounds
         private static void FillAdminOverview()
         {
             if (adminGames == null || adminTileTitles == null) return;
-            UIFactory.SetTextRaw(txtAdminOvLine, AdminPageRules.OverviewLine(adminOv != null, adminOvFailed, adminOvFlight, adminOvCode, AdminWhen(adminOv != null ? (DateTime?)adminOvAt : null)));
+            UIFactory.SetTextRaw(txtAdminOvLine, AdminPageRules.OverviewLine(AdminOvRead(), AdminOvWhen()));
             string none = AdminNoneWord();
             object key = adminOv != null ? (object)adminOv : none;
             if (ReferenceEquals(adminOvDrawn, key)) return;
@@ -566,8 +605,12 @@ namespace CompetitiveRounds
             for (int i = 0; i < AdminPageRules.Tiles; i++)
             {
                 UIFactory.SetTextRaw(adminTileTitles[i], AdminPageRules.TileTitle(i));
+                bool number = adminOv != null && AdminPageRules.TileIsNumber(i, o);
                 string v = adminOv != null ? AdminPageRules.TileValue(i, o) : none;
-                UIFactory.SetTextRaw(adminTileValues[i], UIFactory.FitToWidth(adminTileValues[i], v, AdminPageRules.TileWidth));
+                UIFactory.SetTextRaw(adminTileValues[i], number ? UIFactory.FitToWidth(adminTileValues[i], v, AdminPageRules.TileWidth) : "");
+                UIFactory.SetTextRaw(adminTileWords[i], number ? "" : v);
+                var vgo = AdminCharts.Go(adminTileValues[i]); if (vgo != null) vgo.SetActive(number);
+                var wgo = AdminCharts.Go(adminTileWords[i]); if (wgo != null) wgo.SetActive(!number);
                 UIFactory.SetTextRaw(adminTileNotes[i], AdminPageRules.TileNote(i, o, now));
             }
             var games = AdminPageRules.GameWords();
@@ -758,9 +801,11 @@ namespace CompetitiveRounds
 
         private static object txtAdminLock, txtAdminMutes;
         private static Transform adminMutesBox;
+        private static GameObject adminMutesScroll;
         private static readonly List<AdminMuteRow> adminMuteRows = new List<AdminMuteRow>();
-        private static string adminLockSince = "";
-        private static bool adminLockFlight;
+        private static string adminLockWhen = "", adminLockWho = "";
+        private static bool adminLockFlight, adminLockRead, adminLockFailed;
+        private static long adminLockCode;
 
         private sealed class AdminMuteRow
         {
@@ -770,7 +815,7 @@ namespace CompetitiveRounds
 
         private static void ClearAdminChat()
         {
-            txtAdminLock = txtAdminMutes = null; adminMutesBox = null; adminMuteRows.Clear();
+            txtAdminLock = txtAdminMutes = null; adminMutesBox = null; adminMutesScroll = null; adminMuteRows.Clear();
         }
 
         private static void BuildAdminChat(Transform body, bool full)
@@ -790,8 +835,10 @@ namespace CompetitiveRounds
             txtAdminMutes = AdminCaption("AMuteT", head.transform, 16f);
             AdminKey(head.transform, AdminChartRules.Grey, I18n.Tr("Time served"));
             AdminKey(head.transform, AdminChartRules.Gold, I18n.Tr("Time left"));
-            var sv = UIFactory.CreateScrollView("AMuteSV", body, spacing: 3);
-            UIFactory.AddLE(sv.scrollGO, minH: 120, flexH: 1);
+            var sv = UIFactory.CreateScrollView("AMuteSV", body, spacing: ADMIN_LIST_SPACING);
+            // F6: as high as its rows (FillAdminChat), the buttons follow it.
+            UIFactory.AddLE(sv.scrollGO, minH: 0, prefH: 0, flexH: 0);
+            adminMutesScroll = sv.scrollGO;
             adminMutesBox = sv.content.transform;
             BuildAdminChatButtons(body, true);
             FillAdminChat();
@@ -850,9 +897,17 @@ namespace CompetitiveRounds
             ApiClient.FetchModlog(sid, AdminPageRules.LogQuery("", "chat_lockdown", "", "", null, "", 1, UnityEngine.Networking.UnityWebRequest.EscapeURL), (ok, code, body) =>
             {
                 adminLockFlight = false;
+                adminLockCode = code;
                 var m = ok ? AdminModel.ParseModlog(body) : null;
-                adminLockSince = m != null && m.Rows.Count > 0 && m.Rows[0].At.HasValue
-                    ? I18n.TrF("{0} by {1}", AdminWhen(m.Rows[0].At), AdminDisplay(AdminPageRules.Who(m.Rows[0]), 32)) : "";
+                adminLockFailed = m == null || !m.Read;
+                // F1: a failed read keeps the record of the read before; Lockdown says the last read failed.
+                if (!adminLockFailed)
+                {
+                    adminLockRead = true;
+                    bool any = m.Rows.Count > 0 && m.Rows[0].At.HasValue;
+                    adminLockWhen = any ? AdminWhen(m.Rows[0].At) : "";
+                    adminLockWho = any ? AdminDisplay(AdminPageRules.Who(m.Rows[0]), 32) : "";
+                }
                 dirty = true;
             });
         }
@@ -860,17 +915,20 @@ namespace CompetitiveRounds
         private static void FillAdminChat()
         {
             if (adminMutesBox == null) return;
-            UIFactory.SetTextRaw(txtAdminLock, AdminPageRules.Lockdown(ChatClient.ChatLocked, adminLockSince));
+            var lockRead = AdminPageRules.ReadOf(adminLockRead, adminLockFlight, adminLockFailed, adminLockCode);
+            UIFactory.SetTextRaw(txtAdminLock, AdminPageRules.Lockdown(ChatClient.ChatLocked, lockRead, adminLockWhen, adminLockWho));
             UIFactory.SetColor(txtAdminLock, ChatClient.ChatLocked ? C_RED : C_SUB);
             var keys = AdminMuteKeys();
-            UIFactory.SetTextRaw(txtAdminMutes,
-                AdminPageRules.ListHead(I18n.Tr("Muted"), AdminPageRules.Says(ApiClient.MutesList, keys.Count), keys.Count, I18n.Tr("nobody")));
+            UIFactory.SetTextRaw(txtAdminMutes, AdminListHead(I18n.Tr("Muted"), ApiClient.MutesList, keys.Count, I18n.Tr("nobody")));
             for (int i = keys.Count; i < adminMuteRows.Count; i++) adminMuteRows[i].Row.SetActive(false);
+            var rows = new List<GameObject>();
             for (int i = 0; i < keys.Count; i++)
             {
                 if (i >= adminMuteRows.Count) adminMuteRows.Add(NewAdminMuteRow(i));
                 FillAdminMuteRow(adminMuteRows[i], keys[i]);
+                rows.Add(adminMuteRows[i].Row.activeSelf ? adminMuteRows[i].Row : null);
             }
+            SizeAdminList(adminMutesScroll, rows, rows.Count, ADMIN_LIST_SPACING);
         }
 
         /// <summary>The keys of the mute list's rows, the picker's own rule: a row
@@ -938,7 +996,7 @@ namespace CompetitiveRounds
             rt.anchorMin = new Vector2(passed.HasValue ? passed.Value : permanent ? 0f : 1f, 0f); rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
             UIFactory.SetTextRaw(r.Left, permanent ? I18n.Tr("no end") : end.HasValue ? AdminPageRules.Left(end.Value, now) : I18n.Tr("no end recorded"));
-            UIFactory.SetTextRaw(r.By, UIFactory.FitToWidth(r.By, string.IsNullOrEmpty(by) ? "" : I18n.TrF("by {0}", AdminDisplay(by, 32)), 208f));
+            UIFactory.SetTextRaw(r.By, UIFactory.FitToWidth(r.By, string.IsNullOrEmpty(by) ? "" : I18n.TrF("Muted by {0}", AdminDisplay(by, 32)), 208f));
             string why = string.IsNullOrEmpty(reason) ? I18n.Tr("no reason recorded") : AdminDisplay(reason, 300);
             UIFactory.SetTextRaw(r.Reason, why);
             float h = Mathf.Max(24f, UIFactory.MeasureTextHeight(r.Reason, why, ADMIN_MUTE_REASON_W));
@@ -953,13 +1011,12 @@ namespace CompetitiveRounds
 
         private static object txtAdminWait;
         private static readonly GameObject[] adminReviewLists = new GameObject[3];
-        private static readonly object[] adminReviewNone = new object[3];
         private static GameObject adminReviewFiller;
 
         private static void ClearAdminReviews()
         {
             txtAdminWait = null; adminReviewFiller = null;
-            for (int i = 0; i < 3; i++) { adminReviewLists[i] = null; adminReviewNone[i] = null; }
+            for (int i = 0; i < 3; i++) adminReviewLists[i] = null;
         }
 
         private static void BuildAdminReviews(Transform body)
@@ -1004,27 +1061,29 @@ namespace CompetitiveRounds
 
         private static GameObject AdminReviewList(int i, string name, Transform body)
         {
-            adminReviewNone[i] = AdminLine(name + "N", body, 13f, C_LABEL);
-            var sv = UIFactory.CreateScrollView(name, body, spacing: 3);
-            UIFactory.AddLE(sv.scrollGO, minH: 80, flexH: 1);
+            var sv = UIFactory.CreateScrollView(name, body, spacing: ADMIN_LIST_SPACING);
+            // F6: sized to its rows by SplitAdminReviews; the filler below the last list takes the rest.
+            UIFactory.AddLE(sv.scrollGO, minH: 0, prefH: 0, flexH: 0);
             adminReviewLists[i] = sv.scrollGO;
             return sv.content;
         }
 
-        /// <summary>An empty list gives its place away and says so in words; the
-        /// filler keeps a lone list to half the page.</summary>
+        private const float ADMIN_LIST_SPACING = 3f;
+
+        /// <summary>F6: the lists follow each other. Each is as high as its rows
+        /// and at most half the page (it scrolls past that); an empty list gives
+        /// its place away and its head says so in words; the filler under the
+        /// last list takes what is left of the page.</summary>
         private static void SplitAdminReviews(int series, int rejected, int flags)
         {
             var n = new[] { series, rejected, flags };
-            int shown = 0;
+            var pools = new[] { adminSeriesRowPool, adminQuarantineRowPool, adminFlagRowPool };
             for (int i = 0; i < 3; i++)
             {
-                if (adminReviewLists[i] != null) adminReviewLists[i].SetActive(n[i] > 0);
-                var go = AdminCharts.Go(adminReviewNone[i]);
-                if (go != null) go.SetActive(n[i] == 0);
-                if (n[i] > 0) shown++;
+                if (adminReviewLists[i] == null) continue;
+                adminReviewLists[i].SetActive(n[i] > 0);
+                SizeAdminList(adminReviewLists[i], pools[i], n[i], ADMIN_LIST_SPACING);
             }
-            if (adminReviewFiller != null) adminReviewFiller.SetActive(shown < 2);
         }
 
         private static void FillAdminReviews()
@@ -1034,12 +1093,12 @@ namespace CompetitiveRounds
             // admin read per opening of the menu and never two inside a minute
             // (PlayerReportRules.MayAskCount, through PlayerReportUI).
             PlayerReportUI.RefreshOpenCount();
-            UIFactory.SetTextRaw(txtAdminWait, AdminPageRules.ForReview(adminOv, AdminNoneWord()));
+            UIFactory.SetTextRaw(txtAdminWait, AdminPageRules.ForReview(adminOv, AdminNoneWord(), AdminOvRead(), AdminOvWhen()));
 
+            // F6: each list's head says its state in the list's own words: what waits for review
+            // says "nothing waits" when empty, the recent series "none".
             var flags = ApiClient.CachedFlaggedMatches ?? new List<ApiClient.FlaggedMatchEntry>();
-            var flagSays = AdminPageRules.Says(ApiClient.FlaggedList, flags.Count);
-            UIFactory.SetText(txtAdminFlagsHdr, AdminPageRules.ListHead(I18n.Tr("Flagged Matches"), flagSays, flags.Count, I18n.Tr("none")));
-            UIFactory.SetTextRaw(adminReviewNone[2], AdminPageRules.ListNone(flagSays, AdminPageRules.NothingWaits()));
+            UIFactory.SetText(txtAdminFlagsHdr, AdminListHead(I18n.Tr("Flagged Matches"), ApiClient.FlaggedList, flags.Count, AdminPageRules.NothingWaits()));
             for (int i = flags.Count; i < adminFlagRowPool.Count; i++) adminFlagRowPool[i].SetActive(false);
             for (int i = 0; i < flags.Count; i++)
             {
@@ -1054,8 +1113,7 @@ namespace CompetitiveRounds
             var seriesSays = AdminPageRules.Says(ApiClient.SeriesList, series.Count);
             UIFactory.SetText(txtAdminSeriesHdr, needResolve > 0 && seriesSays == AdminPageRules.ListSays.Count
                 ? I18n.TrF("Recent Ranked Series ({0}, of them 2v2 to resolve: {1})", AdminPageRules.N(series.Count), AdminPageRules.N(needResolve))
-                : AdminPageRules.ListHead(I18n.Tr("Recent Ranked Series"), seriesSays, series.Count, I18n.Tr("none")));
-            UIFactory.SetTextRaw(adminReviewNone[0], AdminPageRules.ListNone(seriesSays, AdminPageRules.NothingWaits()));
+                : AdminPageRules.ListHead(I18n.Tr("Recent Ranked Series"), seriesSays, series.Count, I18n.Tr("none"), AdminWhen(ApiClient.SeriesList.At)));
             for (int i = series.Count; i < adminSeriesRowPool.Count; i++) adminSeriesRowPool[i].SetActive(false);
             for (int i = 0; i < series.Count; i++)
             {
@@ -1070,8 +1128,7 @@ namespace CompetitiveRounds
             var rejectedSays = AdminPageRules.Says(ApiClient.RejectedList, rejected.Count);
             UIFactory.SetText(txtAdminQuarantineHdr, rejected.Count > shown && rejectedSays == AdminPageRules.ListSays.Count
                 ? I18n.TrF("Rejected Reports ({0}, showing {1})", AdminPageRules.N(rejected.Count), AdminPageRules.N(shown))
-                : AdminPageRules.ListHead(I18n.Tr("Rejected Reports"), rejectedSays, rejected.Count, I18n.Tr("none")));
-            UIFactory.SetTextRaw(adminReviewNone[1], AdminPageRules.ListNone(rejectedSays, AdminPageRules.NothingWaits()));
+                : AdminPageRules.ListHead(I18n.Tr("Rejected Reports"), rejectedSays, rejected.Count, AdminPageRules.NothingWaits(), AdminWhen(ApiClient.RejectedList.At)));
             for (int i = shown; i < adminQuarantineRowPool.Count; i++) adminQuarantineRowPool[i].SetActive(false);
             for (int i = 0; i < shown; i++)
             {
@@ -1091,6 +1148,8 @@ namespace CompetitiveRounds
         private static int adminLogSpan = 3, adminLogSeq;
         private static bool adminLogFlight, adminLogFailed;
         private static long adminLogCode;
+        private static DateTime adminLogAt;
+        private static string adminLogHeld = "";   // the question the answer held answered
         /// <summary>The keys of the pages before this one; the first page has none.</summary>
         private static readonly List<string> adminLogKeys = new List<string>();
         private static string adminLogAfter = "";
@@ -1212,6 +1271,8 @@ namespace CompetitiveRounds
             int hours = AdminPageRules.SpanHours[adminLogSpan];
             DateTime? since = hours > 0 ? (DateTime?)AdminNow().AddHours(-hours) : null;
             string q = AdminPageRules.LogQuery(adminLogPlayer, adminLogKind, adminLogActor, adminLogSearch, since, adminLogAfter, AdminPageRules.LogPage, UnityEngine.Networking.UnityWebRequest.EscapeURL);
+            // The question without its moving start time: a Refresh asks the same one again.
+            string question = string.Join("\u0001", new[] { adminLogPlayer, adminLogKind, adminLogActor, adminLogSearch, adminLogSpan.ToString(_INV), adminLogAfter });
             ApiClient.FetchModlog(sid, q, (ok, code, body) =>
             {
                 if (seq != adminLogSeq) return;   // an answer to a question that was replaced
@@ -1219,7 +1280,10 @@ namespace CompetitiveRounds
                 adminLogCode = code;
                 var m = ok ? AdminModel.ParseModlog(body) : null;
                 adminLogFailed = m == null || !m.Read;
-                if (!adminLogFailed) adminLog = m;
+                if (!adminLogFailed) { adminLog = m; adminLogAt = DateTime.UtcNow; adminLogHeld = question; }
+                // F1: after a failed read the answer held stands, with its time, for the same
+                // question alone; the records of another filter or page are not shown under this one.
+                else if (!string.Equals(adminLogHeld, question, StringComparison.Ordinal)) adminLog = null;
                 adminLogDrawn = null;
                 dirty = true;
             });
@@ -1343,7 +1407,7 @@ namespace CompetitiveRounds
                 if (adminLogBtnSpan[i] != null) UIFactory.SetImageColor(adminLogBtnSpan[i], AdminToneColour(AdminMenuRules.NavTone(i == adminLogSpan)));
             SetButtonInteractable(adminLogBtnNewer, !adminLogFlight && adminLogKeys.Count > 0);
             SetButtonInteractable(adminLogBtnOlder, !adminLogFlight && adminLog != null && adminLog.Next.Length > 0);
-            string note = AdminPageRules.LogNote(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode, adminLog != null ? adminLog.Rows.Count : 0);
+            string note = AdminPageRules.LogNote(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode, adminLog != null ? adminLog.Rows.Count : 0, AdminWhen(adminLog != null ? (DateTime?)adminLogAt : null));
             UIFactory.SetTextRaw(txtAdminLogNote, note);
             var noteGO = AdminCharts.Go(txtAdminLogNote); if (noteGO != null) noteGO.SetActive(note.Length > 0);
             object key = adminLog != null ? (object)adminLog : AdminModel.WaitKeys;
@@ -1477,6 +1541,7 @@ namespace CompetitiveRounds
 
         private static object txtAdminState, txtAdminLockState, txtAdminOvTime, txtAdminAlerts, txtAdminRoster, txtAdminArtists, txtAdminTranslators;
         private static Transform adminAlertsBox, adminRosterBox;
+        private static GameObject adminAlertsScroll;
         private static AdminBars adminServerVersions;
         private static readonly List<AdminAlertRow> adminAlertRows = new List<AdminAlertRow>();
         private static readonly List<GameObject> adminRosterRows = new List<GameObject>();
@@ -1486,7 +1551,7 @@ namespace CompetitiveRounds
         private static void ClearAdminServer()
         {
             txtAdminState = txtAdminLockState = txtAdminOvTime = txtAdminAlerts = txtAdminRoster = txtAdminArtists = txtAdminTranslators = null;
-            adminAlertsBox = adminRosterBox = null; adminServerVersions = null;
+            adminAlertsBox = adminRosterBox = null; adminAlertsScroll = null; adminServerVersions = null;
             adminAlertRows.Clear(); adminRosterRows.Clear();
         }
 
@@ -1494,8 +1559,10 @@ namespace CompetitiveRounds
         {
             // The places of the drawing: the alerts over two thirds and the
             // state beside them; below, the roster, the two roles, the versions.
+            // F6: the top row is as high as its alerts (sized to their rows) or its state column,
+            // whichever is higher; the roster, the roles and the versions follow it.
             var top = new GameObject("ASrvTop"); top.transform.SetParent(body, false); top.AddComponent<RectTransform>();
-            UIFactory.AddHLG(top, spacing: 12); UIFactory.AddLE(top, minH: 190f, prefH: 220f, flexH: 0.6f);
+            UIFactory.AddHLG(top, spacing: 12); UIFactory.AddLE(top, flexH: 0f);
             var alertsCol = NewAdminBlock("ASrvAlerts", top.transform, 6); UIFactory.AddLE(alertsCol, prefW: 1212, flexW: 2, flexH: 1);
             var stateCol = NewAdminBlock("ASrvState", top.transform, 6); UIFactory.AddLE(stateCol, prefW: AdminPageRules.ThirdWidth, minW: AdminPageRules.ThirdWidth, flexW: 0, flexH: 1);
             var low = new GameObject("ASrvLow"); low.transform.SetParent(body, false); low.AddComponent<RectTransform>();
@@ -1508,8 +1575,9 @@ namespace CompetitiveRounds
             var alertHead = NewAdminRow("AAlertHead", alertsCol.transform, 28f);
             txtAdminAlerts = AdminCaption("AAlertT", alertHead.transform, 16f);
             slots["AAlertNew"] = alertHead.transform;
-            var alertSV = UIFactory.CreateScrollView("AAlertSV", alertsCol.transform, spacing: 3);
-            UIFactory.AddLE(alertSV.scrollGO, minH: 100, flexH: 1);
+            var alertSV = UIFactory.CreateScrollView("AAlertSV", alertsCol.transform, spacing: ADMIN_LIST_SPACING);
+            UIFactory.AddLE(alertSV.scrollGO, minH: 0, prefH: 0, flexH: 0);
+            adminAlertsScroll = alertSV.scrollGO;
             adminAlertsBox = alertSV.content.transform;
 
             txtAdminState = AdminWrapped("ASrvM", stateCol.transform, 14f);
@@ -1551,9 +1619,9 @@ namespace CompetitiveRounds
             AdminLauncher(slots, "AArtG", () =>
                 // Grant targets someone who ISN'T an artist yet, so the roster
                 // can't offer them — use the name search (elo disambiguates).
-                CompetitiveUI.OpenPlayerSearch("Grant the artist role - find the player",
+                CompetitiveUI.OpenPlayerSearch(I18n.Tr("Grant the artist role - find the player"),
                     (sid, pname) => { if (!string.IsNullOrEmpty(sid)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, sid, true,
-                        (ok, resp) => ShowArtistResult(ok, ok ? $"Artist role granted to {pname}." : resp)); }));
+                        (ok, resp) => ShowArtistResult(ok, ok ? I18n.TrF("Artist role granted to {0}.", pname) : resp)); }));
             AdminLauncher(slots, "AArtR", () =>
                 // Bug batch item 5: revoking should list the CURRENT artists, not
                 // ask for a raw Steam64.
@@ -1562,17 +1630,17 @@ namespace CompetitiveRounds
                     var roster = ApiClient.CachedAllArtists;
                     if (roster == null || roster.Count == 0)
                     {
-                        ShowArtistResult(false, "{\"detail\":\"no artists defined\"}");
+                        ShowArtistResult(false, I18n.Tr("nobody holds the artist role"));
                         return;
                     }
                     var names = new string[roster.Count];
                     var ids = new string[roster.Count];
                     for (int ai = 0; ai < roster.Count; ai++)
                     { names[ai] = roster[ai].display_name; ids[ai] = roster[ai].steam_id; }
-                    CompetitiveUI.OpenArtistPicker("Revoke which artist?", names, ids,
+                    CompetitiveUI.OpenArtistPicker(I18n.Tr("Revoke which artist?"), names, ids,
                         picked => { if (!string.IsNullOrEmpty(picked)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, picked, false,
-                            (ok2, resp) => ShowArtistResult(ok2, ok2 ? "Artist revoked." : resp)); },
-                        actionLabel: "Revoke", showClear: false);
+                            (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Artist revoked.") : resp)); },
+                        actionLabel: I18n.Tr("Revoke"), showClear: false);
                 }));
             BuildAdminTranslators(slots);
             FillAdminServer();
@@ -1607,9 +1675,9 @@ namespace CompetitiveRounds
                 {
                     var roster = ApiClient.CachedI18nGrants;
                     if (!ok || roster == null)
-                    { ShowArtistResult(false, "{\"detail\":\"could not load the translator roster\"}"); return; }
+                    { ShowArtistResult(false, I18n.Tr("the translators could not be read")); return; }
                     if (roster.Count == 0)
-                    { ShowArtistResult(false, "{\"detail\":\"nobody holds a translation role\"}"); return; }
+                    { ShowArtistResult(false, I18n.Tr("nobody holds a translation role")); return; }
                     /* One entry per (player, language) — a moderator for both
                      * languages appears twice, because revoking is per-language
                      * and collapsing them would make one click ambiguous. The
@@ -1667,22 +1735,25 @@ namespace CompetitiveRounds
             UIFactory.SetTextRaw(txtAdminState, AdminPageRules.Maintenance(adminOv, AdminNoneWord()));
             UIFactory.SetTextRaw(txtAdminLockState, AdminPageRules.LockdownWord(ChatClient.ChatLocked));
             UIFactory.SetColor(txtAdminLockState, ChatClient.ChatLocked ? C_RED : C_SUB);
-            UIFactory.SetTextRaw(txtAdminOvTime, adminOv != null ? I18n.TrF("Maintenance and versions as the Overview read them, {0}", AdminWhen(adminOvAt)) : adminOvFlight ? I18n.Tr("reading the overview...") : adminOvFailed ? I18n.Tr("Maintenance and versions could not be read. Refresh below tries again.") : I18n.Tr("Maintenance and versions: not read yet. Refresh below reads them."));
+            UIFactory.SetTextRaw(txtAdminOvTime, AdminPageRules.ServerLine(AdminOvRead(), AdminOvWhen()));
             FillAdminVersions(adminServerVersions, adminOv ?? AdminModel.ParseOverview(null), adminOv != null ? (object)adminOv : AdminNoneWord());
 
             var alerts = new List<ApiClient.AlertEntry>();
             if (ApiClient.CachedAdminAlerts != null)
                 foreach (var a in ApiClient.CachedAdminAlerts) if (AdminAlertStands(a)) alerts.Add(a);
-            UIFactory.SetTextRaw(txtAdminAlerts, AdminPageRules.ListHead(I18n.Tr("Standing alerts"), AdminPageRules.Says(ApiClient.AlertsList, alerts.Count), alerts.Count, I18n.Tr("none")));
+            UIFactory.SetTextRaw(txtAdminAlerts, AdminListHead(I18n.Tr("Standing alerts"), ApiClient.AlertsList, alerts.Count, I18n.Tr("none")));
             for (int i = alerts.Count; i < adminAlertRows.Count; i++) adminAlertRows[i].Row.SetActive(false);
+            var alertRows = new List<GameObject>();
             for (int i = 0; i < alerts.Count; i++)
             {
                 if (i >= adminAlertRows.Count) adminAlertRows.Add(NewAdminAlertRow(i));
                 FillAdminAlertRow(adminAlertRows[i], alerts[i]);
+                alertRows.Add(adminAlertRows[i].Row);
             }
+            SizeAdminList(adminAlertsScroll, alertRows, alertRows.Count, ADMIN_LIST_SPACING);
 
             var admins = ApiClient.CachedAdmins ?? new List<ApiClient.AdminUserEntry>();
-            UIFactory.SetTextRaw(txtAdminRoster, AdminPageRules.ListHead(I18n.Tr("Admins"), AdminPageRules.Says(ApiClient.AdminsList, admins.Count), admins.Count, I18n.Tr("none")));
+            UIFactory.SetTextRaw(txtAdminRoster, AdminListHead(I18n.Tr("Admins"), ApiClient.AdminsList, admins.Count, I18n.Tr("none")));
             for (int i = admins.Count; i < adminRosterRows.Count; i++) adminRosterRows[i].SetActive(false);
             for (int i = 0; i < admins.Count; i++)
             {
@@ -1701,8 +1772,10 @@ namespace CompetitiveRounds
                 WireButton(adminRosterRows[i], steamId, () => ShowAdminRosterEntry(steamId));
             }
             int artists = ApiClient.CachedAllArtists != null ? ApiClient.CachedAllArtists.Count : 0, translators = ApiClient.CachedI18nGrants != null ? ApiClient.CachedI18nGrants.Count : 0;
-            UIFactory.SetTextRaw(txtAdminArtists, AdminPageRules.ListHead(I18n.Tr("Artists"), AdminPageRules.Says(ApiClient.ArtistsList, artists), artists, I18n.Tr("none")));
-            UIFactory.SetTextRaw(txtAdminTranslators, AdminPageRules.ListHead(I18n.Tr("Translators"), AdminPageRules.Says(ApiClient.TranslatorsList, translators), translators, I18n.Tr("none")));
+            // F7: the roles show the number of holders beside their four buttons (ORDER A1); the
+            // holders themselves are the Revoke pickers' lists (RULING-ADMIN-UI-Q1 point 2).
+            UIFactory.SetTextRaw(txtAdminArtists, AdminListHead(I18n.Tr("Artists"), ApiClient.ArtistsList, artists, I18n.Tr("none")));
+            UIFactory.SetTextRaw(txtAdminTranslators, AdminListHead(I18n.Tr("Translators"), ApiClient.TranslatorsList, translators, I18n.Tr("none")));
         }
 
         private static bool AdminAlertStands(ApiClient.AlertEntry a)
@@ -1731,7 +1804,7 @@ namespace CompetitiveRounds
         {
             r.Row.SetActive(true);
             string words = "[" + AdminDisplay(a.category, 20).ToUpperInvariant() + "] " + AdminDisplay(a.message, 400) + "   "
-                         + I18n.TrF("{0} by {1}", AdminWhen(AdminModel.ParseTime(a.created_at)), AdminDisplay(a.admin_name, 32));
+                         + I18n.TrF("Posted {0} by {1}", AdminWhen(AdminModel.ParseTime(a.created_at)), AdminDisplay(a.admin_name, 32));
             UIFactory.SetTextRaw(r.Words, words);
             float h = Mathf.Max(24f, UIFactory.MeasureTextHeight(r.Words, words, ADMIN_ALERT_W - 10f));
             var go = AdminCharts.Go(r.Words);
@@ -1755,12 +1828,13 @@ namespace CompetitiveRounds
             if (e == null) return;
             // The roster is informational; a row opens the full record because
             // `notes` never fits on a one-line row.
-            ShowInfoPopup("Admin",
-                $"{AdminDisplay(string.IsNullOrEmpty(e.display_name) ? steamId : e.display_name, 60)}\n"
-              + $"{steamId}\n\n"
-              + $"Granted: {AdminDisplay(e.granted_at, 40)}\n"
-              + $"Granted by: {AdminDisplay(string.IsNullOrEmpty(e.granted_by_name) ? e.granted_by_steam_id : e.granted_by_name, 60)}\n\n"
-              + $"Notes: {AdminDisplay(string.IsNullOrEmpty(e.notes) ? "(none)" : e.notes, 600)}");
+            // F4: every word of the record through the catalogue; the names and notes as written.
+            ShowInfoPopupRaw(I18n.Tr("Admin"),
+                AdminDisplay(string.IsNullOrEmpty(e.display_name) ? steamId : e.display_name, 60) + "\n"
+              + steamId + "\n\n"
+              + I18n.TrF("Granted: {0}", AdminDisplay(e.granted_at, 40)) + "\n"
+              + I18n.TrF("Granted by: {0}", AdminDisplay(string.IsNullOrEmpty(e.granted_by_name) ? e.granted_by_steam_id : e.granted_by_name, 60)) + "\n\n"
+              + I18n.TrF("Notes: {0}", string.IsNullOrEmpty(e.notes) ? I18n.Tr("none") : AdminDisplay(e.notes, 600)));
         }
     }
 }

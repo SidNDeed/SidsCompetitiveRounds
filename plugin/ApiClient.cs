@@ -15886,7 +15886,7 @@ namespace CompetitiveRounds
             NativeUI.MarkDirty();
             return ok =>
             {
-                state.End(ok);
+                state.End(ok, DateTime.UtcNow);
                 NativeUI.MarkDirty();
                 then?.Invoke(ok);
             };

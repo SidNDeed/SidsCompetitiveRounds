@@ -11,13 +11,19 @@ test_client_rules_harness.py; the layout table's claims are in test_admin_menu.p
 The contract's literals (CONTRACT-ADMIN-1124) stand here once more: the server's
 test reads its side, this one reads AdminModel.cs.
 """
+import os
 import re
+import sys
 
 import pytest
 
 import test_admin_menu as T
 from test_admin_menu import (ADM, APPLY, BANNED, BUILD, LAUNCHER, NU, PR, RL, _body, _check, _code, _control_comment,
                              _fold, _launchers, _raw, _replace, _replace_within)
+
+sys.path.insert(0, os.path.join(T.REPO, "tools"))
+
+import i18n_extract                                   # noqa: E402
 
 AM = "AdminModel.cs"
 CH = "AdminCharts.cs"
@@ -242,7 +248,9 @@ def _c5(src):
     assert api.count("AskList(") == 9, "a list's read without its word on the page, or twice"
     said = _code(src[ADM])
     for state in ("ArtistsList", "TranslatorsList", "FlaggedList", "SeriesList", "RejectedList", "AdminsList", "MutesList", "AlertsList"):
-        assert said.count("AdminPageRules.Says(ApiClient.%s, " % state) == 1, state
+        # its words once on its page: by AdminPageRules.Says itself or by AdminListHead (F5)
+        n = said.count("AdminPageRules.Says(ApiClient.%s, " % state) + len(re.findall(r'AdminListHead\(I18n\.Tr\("[^"]+"\), ApiClient\.%s, ' % state, said))
+        assert n == 1, state
     # no read of these pages leaves from another tab's paint
     nu = _code(src[NU])
     for call in ("ApiClient.FetchModlog(", "ApiClient.FetchAdminAlerts(", "ApiClient.FetchAdminOverview("):
@@ -263,7 +271,7 @@ def _c6(src):
     fill = _body(src[ADM], FILL_OV)
     assert "var o = adminOv ?? AdminModel.ParseOverview(null);" in fill
     assert "string none = AdminNoneWord();" in fill and "string v = adminOv != null ? AdminPageRules.TileValue(i, o) : none;" in fill
-    assert "return AdminPageRules.NoneWord(adminOv != null, adminOvFlight, adminOvFailed, adminOvCode);" in src[ADM]
+    assert "private static string AdminNoneWord() { return AdminPageRules.NoneWord(AdminOvRead()); }" in _code(src[ADM])
     assert fill.count(".SayNone(key, none);") == 6, fill.count(".SayNone(key, none);")
     assert fill.count("AdminChartRules.Drawable(") == 5
     for one in ("adminGames", "adminHours", "adminNew", "adminMods", "adminMonths", "adminWaits"):
@@ -274,7 +282,7 @@ def _c6(src):
     assert "if (adminLog == null || adminLog.Counts == null) { adminLogKinds.SayNone(key, AdminPageRules.NoneWord(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode)); return; }" in _body(src[ADM], FILL_LOG)
     assert 'internal static string NotRecorded() { return I18n.Tr("not recorded yet"); }' in src[PR]
     server = _body(src[ADM], FILL_SERVER)
-    assert "AdminPageRules.ForReview(adminOv, AdminNoneWord())" in src[ADM]
+    assert "AdminPageRules.ForReview(adminOv, AdminNoneWord(), AdminOvRead(), AdminOvWhen())" in src[ADM]
     assert "AdminPageRules.Maintenance(adminOv, AdminNoneWord())" in server and "NotRecorded()" not in server
 
 
@@ -498,11 +506,241 @@ def test_c14_a_record_is_drawn_in_the_viewers_zone():
            _control_comment(ADM, "private static string AdminWhen(DateTime? utc)"))
 
 
+# -- turn 2: the findings of the integrator's first look (RULING-ADMIN-UI-LOOK1), each by class --
+
+READ_OF = "internal static ReadSays ReadOf(bool any, bool flight, bool failed, long code)"
+OV_READ = "private static AdminPageRules.ReadSays AdminOvRead()"
+FILL_CHAT = "private static void FillAdminChat()"
+BUILD_OV = "private static void BuildAdminOverview(Transform body)"
+LIST_HEAD = "private static string AdminListHead(string name, AdminModel.ListState st, int count, string none)"
+LIST_END = "internal void End(bool ok, DateTime now)"
+SIZE_LIST = "private static void SizeAdminList(GameObject scroll, IList<GameObject> rows, int shown, float spacing)"
+SPLIT_REVIEWS = "private static void SplitAdminReviews(int series, int rejected, int flags)"
+CH_DRAW = "private void Draw()"
+CH_SCALE = "private float DrawScale(int max, float y0, float h, float w, bool topAlone, float floor)"
+CH_AXIS = "private void DrawAxis(float w)"
+REVERSE = "private static void ConfirmReverseSeries(ApiClient.AdminSeriesEntry e)"
+# NativeUI.cs's admin rows and the moderation windows the pages' buttons open, from the rejected
+# reports' row to the series' reverse.
+FLOWS_FROM = "private static GameObject BuildAdminQuarantineRow(Transform parent, int idx)"
+# The calls that draw their text as given; the argument positions that hold the text.
+RAW_SINKS = ((re.compile(r"UIFactory\.SetTextRaw\s*\("), (1,)), (re.compile(r"(?<![.\w])ShowInfoPopupRaw\s*\("), (0, 1)),
+             (re.compile(r"CompetitiveUI\.OpenConfirm\s*\("), (0,)), (re.compile(r"(?<![.\w])SetAdminRowText\s*\("), (1,)),
+             (re.compile(r"UIFactory\.FitToWidth\s*\("), (1,)))
+_TR_CALL = re.compile(r"I18n\.Tr[FC]?\s*\(")
+
+
+def _c17(src):
+    """F1: one rule for every answer that is not a good read (AdminPageRules.ReadOf). After a
+    good read a failed one, a 404 as well, leaves that read standing with its time; that the
+    server has none is said only when nothing was read. The Overview, the Reviews line, the
+    Server page, the Log and the Chat's lockdown each say their read by it, and the answer
+    handlers keep the read before when the new one failed."""
+    rd = _body(src[PR], READ_OF)
+    first = "if (any) return failed ? ReadSays.Stale : ReadSays.Read;"
+    assert first in rd and rd.index(first) < rd.index("if (failed && code == 404) return ReadSays.Missing;"), rd
+    assert "return AdminPageRules.ReadOf(adminOv != null, adminOvFlight, adminOvFailed, adminOvCode);" in _body(src[ADM], OV_READ)
+    assert "AdminPageRules.OverviewLine(AdminOvRead(), AdminOvWhen())" in _body(src[ADM], FILL_OV)
+    assert "AdminPageRules.ForReview(adminOv, AdminNoneWord(), AdminOvRead(), AdminOvWhen())" in _body(src[ADM], FILL_REVIEWS)
+    assert "AdminPageRules.ServerLine(AdminOvRead(), AdminOvWhen())" in _body(src[ADM], FILL_SERVER)
+    assert "AdminPageRules.LogNote(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode, " in _body(src[ADM], FILL_LOG)
+    assert "AdminPageRules.ReadOf(adminLockRead, adminLockFlight, adminLockFailed, adminLockCode)" in _body(src[ADM], FILL_CHAT)
+    ov = _body(src[ADM], ASK_OV)
+    assert "if (!adminOvFailed)" in ov and ov.count("adminOv = ") == 1 and "adminOv = o;" in ov, ov
+    log = _body(src[ADM], ASK_LOG)
+    assert "if (!adminLogFailed) { adminLog = m; adminLogAt = DateTime.UtcNow; adminLogHeld = question; }" in log
+    assert "else if (!string.Equals(adminLogHeld, question, StringComparison.Ordinal)) adminLog = null;" in log
+
+
+def test_c17_a_404_after_a_good_read_leaves_its_numbers_with_their_time():
+    _check(_c17, lambda s: _replace_within(s, PR, READ_OF, "if (any) return failed ? ReadSays.Stale : ReadSays.Read;",
+                                           "if (any && !(failed && code == 404)) return failed ? ReadSays.Stale : ReadSays.Read;"),
+           _control_comment(PR, READ_OF))
+
+
+def test_c17_a_failed_read_of_the_overview_keeps_the_one_before():
+    _check(_c17, lambda s: _replace_within(s, ADM, ASK_OV, "adminOvFailed = o == null || !o.Read;",
+                                           "adminOvFailed = o == null || !o.Read; if (adminOvFailed) adminOv = null;"),
+           _control_comment(ADM, ASK_OV))
+
+
+def _c18(src):
+    """F2: the drawings put every word where the chart rules place it: a twin's two plots by
+    TwinParts with the upper's scale words over the lower's (FloorOver), each scale word by
+    ScaleWords, each axis word by AxisWords. No word is placed by the drawing's own arithmetic."""
+    draw = _body(src[CH], CH_DRAW)
+    for one in ("AdminChartRules.TwinParts(h, out lowH, out highY0, out highH);",
+                "float lowTop = DrawColumns(1, 1, 0f, lowH, w, -AdminChartRules.LabelH / 2f);",
+                "DrawColumns(0, 1, highY0, highH, w, AdminChartRules.FloorOver(lowTop));",
+                "DrawColumns(0, series.Length, 0f, h, w, -AdminChartRules.LabelH / 2f);"):
+        assert one in draw, one
+    scale = _body(src[CH], CH_SCALE)
+    assert "var words = AdminChartRules.ScaleWords(max, y0, h, topAlone, floor);" in scale and "return AdminChartRules.WordsTop(words);" in scale
+    assert "NextLabel(AdminPageRules.N(s.Value), -Left, s.Bottom, AdminChartRules.ScaleW, AdminChartRules.LabelH, UIFactory.AlignMidRight);" in scale
+    axis = _body(src[CH], CH_AXIS)
+    assert "foreach (var a in AdminChartRules.AxisWords(axis.Length, w, strideUnit))" in axis
+    assert "NextLabel(axis[a.Index], a.Left, -AxisH, AdminChartRules.AxisW, AdminChartRules.LabelH, UIFactory.AlignMidCenter);" in axis
+    ch = _code(src[CH])
+    assert "private const float Left = AdminChartRules.ScaleLeft, AxisH = AdminChartRules.AxisH," in ch
+    # its definition and the two words' calls above: no other word in a plot
+    assert len(re.findall(r"(?<![\w.])NextLabel\(", ch)) == 3, re.findall(r"(?<![\w.])NextLabel\([^;]*", ch)
+    assert "0.54f" not in ch
+
+
+def test_c18_the_upper_plots_words_start_over_the_lowers():
+    _check(_c18, lambda s: _replace_within(s, CH, CH_DRAW, "AdminChartRules.FloorOver(lowTop)", "-AdminChartRules.LabelH / 2f"),
+           _control_comment(CH, CH_DRAW))
+
+
+def _c19(src):
+    """F3: a tile shows its number in the number's size, and the words for a missing value in
+    the value size on up to two lines in the number's place (AdminPageRules.TileIsNumber),
+    never cut to the number's width."""
+    build = _body(src[ADM], BUILD_OV)
+    assert 'adminTileValues[i] = AdminCharts.Text(tile.transform, "AOTV" + i, AdminPageRules.TileValuePt(true), AdminCharts.TEXT, UIFactory.AlignMidLeft, true);' in build
+    assert 'adminTileWords[i] = AdminCharts.Text(tile.transform, "AOTW" + i, AdminPageRules.TileValuePt(false), AdminCharts.DIM, UIFactory.AlignMidLeft, false);' in build
+    assert "UIFactory.SetWordWrap(adminTileWords[i], true);" in build
+    fill = _body(src[ADM], FILL_OV)
+    for one in ("bool number = adminOv != null && AdminPageRules.TileIsNumber(i, o);",
+                'UIFactory.SetTextRaw(adminTileValues[i], number ? UIFactory.FitToWidth(adminTileValues[i], v, AdminPageRules.TileWidth) : "");',
+                'UIFactory.SetTextRaw(adminTileWords[i], number ? "" : v);'):
+        assert one in fill, one
+
+
+def test_c19_a_tiles_words_stand_in_the_value_size():
+    _check(_c19, lambda s: _replace_within(s, ADM, FILL_OV, "bool number = adminOv != null && AdminPageRules.TileIsNumber(i, o);", "bool number = adminOv != null;"),
+           _control_comment(ADM, FILL_OV))
+
+
+def _pages_source(src):
+    """The source of the seven pages and of the windows their buttons open."""
+    nu = src[NU]
+    out = {NU: nu[nu.index(FLOWS_FROM):T._span(nu, REVERSE)[1]]}
+    for f in (ADM, PR, CH, CR, AM):
+        out[f] = src[f]
+    return out
+
+
+def _without_tr(arg):
+    """An argument with its I18n.Tr/TrF/TrC calls taken out."""
+    out, i = [], 0
+    while True:
+        m = _TR_CALL.search(arg, i)
+        if not m:
+            return "".join(out) + arg[i:]
+        out.append(arg[i:m.start()])
+        i = m.end() - 1 + len(i18n_extract.find_call_body(arg, m.end() - 1)) + 2
+
+
+def _c20(src):
+    """F4: every text of the seven pages, and of the windows their buttons open, that the
+    client builds is read through the catalogue when it is drawn and has its four entries:
+    each key the extractor finds in the pages' source has an entry in ES, RU, UK and SV, and
+    no literal with words reaches a call that draws its text as given outside I18n.Tr/TrF."""
+    pages = _pages_source(src)
+    found, sites = {}, {}
+    for fn, text in pages.items():
+        i18n_extract.harvest_source(fn, text, found, sites)
+    assert len(found) >= 250, len(found)   # 306 keys on this tree: the sweep reads the pages, not an empty span
+    blocks = {loc: _body(src[T.CAT], T.DECL % loc) for loc in T.LOCALES}
+    lack = []
+    for k in sorted(found):
+        entry = '["%s"]' % i18n_extract.cs_escape(k)
+        missing = [loc for loc in T.LOCALES if entry not in blocks[loc]]
+        if missing:
+            lack.append("%r %s" % (k, "/".join(missing)))
+    assert not lack, "keys of the pages' source without their four entries: %s" % lack
+    raw, sinks = [], 0
+    for fn, text in pages.items():
+        code = _code(text)
+        for rx, at in RAW_SINKS:
+            for m in rx.finditer(code):
+                args = i18n_extract.split_top_level_args(i18n_extract.find_call_body(code, m.end() - 1))
+                for p in at:
+                    if p < len(args):
+                        sinks += 1
+                        raw += ["%s: %s" % (fn, lit) for lit in i18n_extract.STR_LIT.findall(_without_tr(args[p]))
+                                if i18n_extract.looks_translatable(i18n_extract.unescape(lit))]
+    assert sinks >= 80, sinks   # 96 calls on this tree: the sweep reads the pages' raw texts
+    assert not raw, "texts drawn as given, outside the catalogue: %s" % raw
+
+
+def test_c20_a_page_text_without_its_entries_reds():
+    _check(_c20, lambda s: _replace(s, ADM, 'I18n.Tr("nobody holds the artist role")', 'I18n.Tr("nobody holds the artist role now")'),
+           _control_comment(ADM, T.P_SERVER))
+
+
+def test_c20_a_window_text_without_its_entries_reds():
+    _check(_c20, lambda s: _replace_within(s, NU, REVERSE, 'I18n.TrF("Reverse {0} series #{1}?', 'I18n.TrF("Reverse the {0} series #{1}?'),
+           _control_comment(NU, REVERSE))
+
+
+def test_c20_a_text_drawn_as_given_reds():
+    _check(_c20, lambda s: _replace_within(s, ADM, FILL_SERVER, "UIFactory.SetTextRaw(txtAdminOvTime, AdminPageRules.ServerLine(",
+                                           'UIFactory.SetTextRaw(txtAdminOvTime, "Server: " + AdminPageRules.ServerLine('),
+           _control_comment(ADM, FILL_SERVER))
+
+
+def _c21(src):
+    """F5: a list whose newest read failed shows no number; the rows of its last good read
+    stand with that read's time. Every list head of the pages is said by its own read
+    (AdminListHead, or ListHead with the list's time), and a list's state keeps the time of
+    its last good read."""
+    head = _body(src[ADM], LIST_HEAD)
+    assert "return AdminPageRules.ListHead(name, AdminPageRules.Says(st, count), count, none, AdminWhen(st.At));" in head, head
+    assert len(re.findall(r'AdminListHead\(I18n\.Tr\("[^"]+"\), ApiClient\.\w+List, ', _code(src[ADM]))) == 6
+    rev = _body(src[ADM], FILL_REVIEWS)
+    for one in ('AdminPageRules.ListHead(I18n.Tr("Recent Ranked Series"), seriesSays, series.Count, I18n.Tr("none"), AdminWhen(ApiClient.SeriesList.At))',
+                'AdminPageRules.ListHead(I18n.Tr("Rejected Reports"), rejectedSays, rejected.Count, AdminPageRules.NothingWaits(), AdminWhen(ApiClient.RejectedList.At))',
+                "needResolve > 0 && seriesSays == AdminPageRules.ListSays.Count", "rejected.Count > shown && rejectedSays == AdminPageRules.ListSays.Count"):
+        assert one in rev, one
+    end = _body(src[AM], LIST_END)
+    assert "if (ok) { Read = true; At = now; }" in end and "Failed = !ok;" in end, end
+    assert "state.End(ok, DateTime.UtcNow);" in _code(src[AC])
+
+
+def test_c21_a_failed_refresh_shows_no_number():
+    _check(_c21, lambda s: _replace_within(s, ADM, LIST_HEAD, "AdminPageRules.Says(st, count)", "(st.Read ? AdminPageRules.ListSays.Count : AdminPageRules.Says(st, count))"),
+           _control_comment(ADM, LIST_HEAD))
+
+
+def test_c21_the_rows_keep_the_time_of_their_read():
+    _check(_c21, lambda s: _replace_within(s, AM, LIST_END, "if (ok) { Read = true; At = now; }", "if (ok) Read = true; At = now;"),
+           _control_comment(AM, LIST_END, indent="                "))
+
+
+def _c22(src):
+    """F6: the lists follow each other. Each list's place is as high as its rows and at most
+    its share of the page (AdminPageRules.ListHeight), on the Chat, Reviews and Server pages;
+    an empty review list gives its place away; the recent series say "none" when there is
+    none, as nothing of theirs waits."""
+    size = _body(src[ADM], SIZE_LIST)
+    assert "float h = AdminPageRules.ListHeight(AdminPageRules.RowsHeight(heights, spacing), AdminPageHeight());" in size
+    assert "UIFactory.SetMinH(scroll, AdminPageRules.ListLeast(h)); UIFactory.SetPrefH(scroll, h);" in size
+    split = _body(src[ADM], SPLIT_REVIEWS)
+    assert "adminReviewLists[i].SetActive(n[i] > 0);" in split and "SizeAdminList(adminReviewLists[i], pools[i], n[i], ADMIN_LIST_SPACING);" in split
+    assert "SplitAdminReviews(series.Count, shown, flags.Count);" in _body(src[ADM], FILL_REVIEWS)
+    assert "SizeAdminList(adminMutesScroll, " in _body(src[ADM], FILL_CHAT)
+    assert "SizeAdminList(adminAlertsScroll, " in _body(src[ADM], FILL_SERVER)
+    assert _code(src[ADM]).count("SizeAdminList(") == 4   # its definition and the three calls above
+    assert 'I18n.Tr("Recent Ranked Series"), seriesSays, series.Count, I18n.Tr("none"),' in _body(src[ADM], FILL_REVIEWS)
+
+
+def test_c22_a_lists_place_is_its_rows():
+    _check(_c22, lambda s: _replace_within(s, ADM, SIZE_LIST, " UIFactory.SetPrefH(scroll, h);", ""), _control_comment(ADM, SIZE_LIST))
+
+
+def test_c22_the_recent_series_do_not_wait():
+    _check(_c22, lambda s: _replace_within(s, ADM, FILL_REVIEWS, 'I18n.Tr("Recent Ranked Series"), seriesSays, series.Count, I18n.Tr("none"),',
+                                           'I18n.Tr("Recent Ranked Series"), seriesSays, series.Count, AdminPageRules.NothingWaits(),'),
+           _control_comment(ADM, FILL_REVIEWS))
+
+
 CLAIMS = [k for k in sorted(globals()) if re.match(r"^_c\d+$", k)]
 
 
 def test_every_claim_has_its_test():
-    assert len(CLAIMS) == 16, CLAIMS
+    assert len(CLAIMS) == 22, CLAIMS
     # Each test belongs to the claim its name begins with (test_c5_... to _c5), and the count per
     # claim is pinned exactly, as test_admin_menu.py pins its own: a mutant test added or dropped
     # moves a number here.
@@ -514,7 +752,8 @@ def test_every_claim_has_its_test():
 
 
 TESTS_PER_CLAIM = {"_c1": 3, "_c2": 3, "_c3": 2, "_c4": 3, "_c5": 2, "_c6": 2, "_c7": 2, "_c8": 1, "_c9": 1, "_c10": 1,
-                   "_c11": 2, "_c12": 1, "_c13": 1, "_c14": 1, "_c15": 1, "_c16": 1}
+                   "_c11": 2, "_c12": 1, "_c13": 1, "_c14": 1, "_c15": 1, "_c16": 1,
+                   "_c17": 2, "_c18": 1, "_c19": 1, "_c20": 3, "_c21": 2, "_c22": 2}
 
 
 @pytest.mark.parametrize("claim", CLAIMS)

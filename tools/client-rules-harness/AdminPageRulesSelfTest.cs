@@ -49,15 +49,58 @@ namespace CompetitiveRounds
                 string nw = NoneWord(true, true, true, 503) + "|" + NoneWord(false, true, true, 404) + "|" + NoneWord(false, false, false, 404) + "|" + NoneWord(false, true, false, 0) + "|" + NoneWord(false, true, true, 503) + "|" + NoneWord(false, false, true, 503);
                 Check(r, "no answer: not recorded yet is for an absent key and for a 404 alone; a read on its way, a failed one and none asked say so",
                     nw == "not recorded yet|not recorded yet|not read yet|reading...|reading...|could not be read", nw);
-                string fr = ForReview(o, "w") + "|" + ForReview(With("wait_player_reports", "null"), "w") + "|" + ForReview(none, "w") + "|" + ForReview(null, "w");
+                string fr = ForReview(o, "w", ReadSays.Read, "t") + "|" + ForReview(With("wait_player_reports", "null"), "w", ReadSays.Read, "t") + "|" + ForReview(none, "w", ReadSays.Read, "t") + "|" + ForReview(null, "w", ReadSays.NotAsked, "");
                 Check(r, "waits: the Reviews page's line is the sum, what it leaves out, or why there is none", fr == "For review: 21|For review: 20; not counted: Player reports|For review: w|For review: w", fr);
                 var ls = new AdminModel.ListState(); string st = Says(ls, 0) + ",";
-                ls.Begin(); st += Says(ls, 0) + ","; ls.End(false); st += Says(ls, 0) + ","; ls.Begin(); st += Says(ls, 0) + ","; ls.End(true); st += Says(ls, 0) + "," + Says(ls, 3) + ",";
-                ls.Begin(); st += Says(ls, 3) + ","; ls.End(false); st += Says(ls, 3) + "," + Says(ls, 0) + ","; ls.Begin(); ls.Begin(); ls.End(true); st += ls.UnderWay + ","; ls.End(true); ls.End(true); st += ls.UnderWay + "," + Says(ls, 0);
+                ls.Begin(); st += Says(ls, 0) + ","; ls.End(false, Now); st += Says(ls, 0) + ","; ls.Begin(); st += Says(ls, 0) + ","; ls.End(true, Now); st += Says(ls, 0) + "," + Says(ls, 3) + ",";
+                ls.Begin(); st += Says(ls, 3) + ","; ls.End(false, Now); st += Says(ls, 3) + "," + Says(ls, 0) + ","; ls.Begin(); ls.Begin(); ls.End(true, Now); st += ls.UnderWay + ","; ls.End(true, Now); ls.End(true, Now); st += ls.UnderWay + "," + Says(ls, 0);
                 Check(r, "lists: being read, could not be read, or read: no count and no emptiness before the list's own read answered, and a failed refresh says so",
                     st == "NotAsked,Reading,Failed,Reading,None,Count,Count,Stale,Stale,True,False,None", st);
-                string lw = ""; foreach (ListSays s in Enum.GetValues(typeof(ListSays))) lw += ListHead("L", s, 2, "none") + "/" + ListNone(s, "none") + "|";
-                Check(r, "lists: each state in its words", lw == "L: not read yet/not read yet|L: reading the list.../reading the list...|L: the list could not be read. Refresh below tries again./the list could not be read. Refresh below tries again.|L (2, the refresh failed)/the list could not be read. Refresh below tries again.|L: none/none|L (2)/|", lw);
+                string lw = ""; foreach (ListSays s in Enum.GetValues(typeof(ListSays))) lw += ListHead("L", s, 2, "none", "t") + "/" + ListNone(s, "none") + "|";
+                Check(r, "lists: each state in its words", lw == "L: not read yet/not read yet|L: reading the list.../reading the list...|L: the list could not be read. Refresh below tries again./the list could not be read. Refresh below tries again.|L (as read at t; the last read failed)/the list could not be read. Refresh below tries again.|L: none/none|L (2)/|", lw);
+
+                // F1 (RULING-ADMIN-UI-LOOK1): one rule for every answer that is not a good read.
+                // (any read before, one under way, the newest failed, its code) for each of the nine cases
+                string rd = ReadOf(true, false, true, 404) + "," + ReadOf(true, false, true, 503) + "," + ReadOf(true, false, false, 200) + "," + ReadOf(true, true, false, 200) + ","
+                          + ReadOf(false, false, true, 404) + "," + ReadOf(false, true, true, 404) + "," + ReadOf(false, false, true, 503) + "," + ReadOf(false, true, false, 0) + "," + ReadOf(false, false, false, 0);
+                string staleWords = OverviewLine(ReadSays.Stale, "T9") + "|" + ServerLine(ReadSays.Stale, "T9") + "|" + LogNote(true, false, true, 404, 3, "T9") + "|" + ForReview(o, "w", ReadSays.Stale, "T9") + "|" + Lockdown(true, ReadSays.Stale, "T9", "M");
+                bool timed = true;
+                foreach (var part in staleWords.Split('|'))
+                    if (part.IndexOf("T9", StringComparison.Ordinal) < 0 || part.IndexOf("no overview", StringComparison.Ordinal) >= 0 || part.IndexOf("no moderator log", StringComparison.Ordinal) >= 0) timed = false;
+                Check(r, "read: after a good read a failed one, a 404 as well, leaves its numbers with their time on every page, never under words that say the server has none",
+                    rd == "Stale,Stale,Read,Read,Missing,Missing,Failed,Reading,NotAsked" && timed && staleWords == "The last read failed; these numbers are from T9. Refresh tries again.|The last read failed; maintenance and versions are from T9. Refresh below tries again.|The last read failed; these records are from T9. Refresh tries again.|For review: 21 (as read at T9; the last read failed)|Chat is locked: nobody can write. Last changed T9 by M. The last read failed.",
+                    rd + " " + staleWords);
+                // F5: a list whose newest read failed has no number; its earlier rows stand with their time.
+                var l5 = new AdminModel.ListState(); l5.Begin(); l5.End(true, Now); l5.Begin(); l5.End(false, Now.AddMinutes(5));
+                string f5 = Says(l5, 2) + "," + (l5.At.HasValue ? l5.At.Value.ToString("HH:mm", Inv) : "none") + "," + ListHead("L", Says(l5, 2), 2, "none", "12:00") + "," + ListHead("L", ListSays.Stale, 0, "none", "12:00");
+                Check(r, "lists: a list whose newest read failed shows no number; the rows of its last good read stand with that read's time",
+                    f5 == "Stale,12:00,L (as read at 12:00; the last read failed),L: none (as read at 12:00; the last read failed)", f5);
+                // F6: a list's place is its rows; the next list follows it.
+                string f6 = F(RowsHeight(new List<float> { 30f, 30f, 0f, 52f }, 3f)) + "," + F(RowsHeight(null, 3f)) + "," + F(ListHeight(118f, 760f)) + "," + F(ListHeight(1000f, 760f)) + "," + F(ListHeight(1000f, 100f)) + "," + F(ListHeight(0f, 760f)) + "," + F(ListLeast(50f)) + "," + F(ListLeast(118f)) + "," + F(ListLeast(-1f));
+                Check(r, "lists: a list's place is as high as its rows (the next list follows with no band), at most its share of the page, at least its rows or 80 px",
+                    f6 == "118,0,118,380,80,0,50,80,0", f6);
+                // F3: every tile's words for a missing value are words of the value size and fit two lines of the tile in every language.
+                var f3 = new StringBuilder(); int tileWords = 0;
+                foreach (var loc in Locales)
+                {
+                    I18n.HarnessLocale = loc;
+                    var missing = new[] { none, With("online", "null"), With("queue_2v2", "null"), With("games_today", "null"), With("active_bans", "null") };
+                    for (int i = 0; i < Tiles; i++)
+                    {
+                        if (!TileIsNumber(i, o) || TileIsNumber(i, none)) f3.Append(loc).Append(":tile ").Append(i).Append(" number/words; ");
+                        var tileTexts = new List<string>();
+                        foreach (var mv in missing) if (!TileIsNumber(i, mv)) tileTexts.Add(TileValue(i, mv));
+                        foreach (ReadSays rs in Enum.GetValues(typeof(ReadSays))) tileTexts.Add(NoneWord(rs));
+                        foreach (var tt in tileTexts)
+                        {
+                            tileWords++;
+                            if (TileValuePt(false) != ValuePt || Lines(tt, TileValuePt(false), TileWordWidth) > TileWordLines) f3.Append(loc).Append(":tile ").Append(i).Append(" \"").Append(tt).Append("\"; ");
+                        }
+                    }
+                }
+                I18n.HarnessLocale = "en";
+                Check(r, "tiles: a tile's words for a missing value stand in the value size on at most two lines of the tile, every tile in every language",
+                    f3.Length == 0, f3.Length == 0 ? tileWords + " words" : f3.ToString().TrimEnd());
                 string q = Num(QueueSum(With("queue_2v2", "null"))) + "," + TileNote(1, With("queue_2v2", "null"), Now) + "," + TileNote(0, With("live_games", "null"), Now);
                 Check(r, "tiles: a queue that is not measured makes the sum not measured, not a smaller number; a null says not measured",
                     q == "not measured on this server,,running games: not measured on this server", q);
@@ -107,7 +150,7 @@ namespace CompetitiveRounds
                 string ver = CurrentVersion(new[] { "1.44.2", "1.44.1", "other" }, "1.44.1") + "," + CurrentVersion(new[] { "1.44.2" }, "1.44.1") + "," + CurrentVersion(null, "x") + "," + CurrentVersion(new[] { "a" }, null) + "," + VersionWord("1.44.1", true) + "," + VersionWord("other", false) + "," + SumOf(o.VersionPlayers) + "," + SumOf(null);
                 Check(r, "versions: the current one is marked by a word as well", ver == "1,-1,-1,-1,1.44.1 (current),other,103,0", ver);
 
-                string server = Maintenance(o, "w") + "|" + Maintenance(With("maintenance", "1"), "w") + "|" + Maintenance(null, "w") + "|" + Maintenance(With("maintenance", "null"), "w") + "|" + Lockdown(true, "") + "|" + Lockdown(false, "11/24/26 by M");
+                string server = Maintenance(o, "w") + "|" + Maintenance(With("maintenance", "1"), "w") + "|" + Maintenance(null, "w") + "|" + Maintenance(With("maintenance", "null"), "w") + "|" + Lockdown(true, ReadSays.Read, "", "") + "|" + Lockdown(false, ReadSays.Read, "11/24/26", "M");
                 Check(r, "server: maintenance and lockdown in words, unknown said as unknown",
                     server == "Maintenance: off|Maintenance: on, nobody can start a game|Maintenance: w|Maintenance: not measured on this server|Chat is locked: nobody can write. Last changed: not recorded yet|Chat is open. Last changed 11/24/26 by M", server);
 
@@ -123,7 +166,7 @@ namespace CompetitiveRounds
                 var m = AdminModel.ParseModlog("{\"total\":120,\"rows\":[{\"id\":\"1\"},{\"id\":\"2\"}]}");
                 string cap = LogCaption(m, 50) + "|" + LogCaption(null, 0) + "|" + LogCaption(AdminModel.ParseModlog("{\"rows\":[]}"), 0) + "|" + CountSum(null) + "|" + LogCaption(AdminModel.ParseModlog("{\"rows\":[{\"id\":\"1\"}]}"), 0);
                 Check(r, "log: the caption names the records shown and their number, and no number where the answer has none", cap == "Moderator log: 51 to 52 of 120|Moderator log|Moderator log: no record matches|0|Moderator log: 1 to 1", cap);
-                string ln = LogNote(false, false, true, 404, 0) + "|" + LogNote(true, false, true, 500, 3) + "|" + LogNote(true, true, false, 200, 3) + "|" + LogNote(false, false, false, 0, 0) + "|" + LogNote(true, false, false, 200, 0) + "|" + LogNote(true, false, false, 200, 1);
+                string ln = LogNote(false, false, true, 404, 0, "") + "|" + LogNote(false, false, true, 500, 0, "") + "|" + LogNote(true, true, false, 200, 3, "t") + "|" + LogNote(false, false, false, 0, 0, "") + "|" + LogNote(true, false, false, 200, 0, "t") + "|" + LogNote(true, false, false, 200, 1, "t");
                 Check(r, "log: a server without the read, a failed read, a read on its way, none yet and no record each say so; a full table says nothing",
                     ln == "This server has no moderator log read yet: not recorded yet.|The log could not be read. Refresh tries again.|reading the log...|not read yet|No record matches these filters.|", ln);
                 string ol = OverviewLine(false, true, false, 404, "") + "|" + OverviewLine(false, true, false, 503, "") + "|" + OverviewLine(true, true, false, 503, "t") + "|" + OverviewLine(true, false, false, 200, "t") + "|" + OverviewLine(false, false, true, 0, "");
@@ -171,12 +214,14 @@ namespace CompetitiveRounds
                     measured++;
                     if (bar > AdminMenuRules.ContentWidth) over.Append(loc).Append(":log filters ").Append(bar).Append(' ');
                     Fit(over, loc, I18n.Tr("Player: anyone"), 13, 222, ref measured); Fit(over, loc, I18n.Tr("Kind: all"), 13, 262, ref measured); Fit(over, loc, I18n.Tr("By: anyone"), 13, 222, ref measured);
-                    foreach (long code in new long[] { 404, 503 }) { Fit(over, loc, LogNote(false, false, true, code, 0), 13, 1380, ref measured); Fit(over, loc, OverviewLine(true, true, false, code, "12/24/26 23:59"), TextPt, 1800, ref measured); }
+                    foreach (long code in new long[] { 404, 503 }) { Fit(over, loc, LogNote(false, false, true, code, 0, ""), 13, 1380, ref measured); Fit(over, loc, LogNote(true, false, true, code, 3, "12/24/26 23:59"), 13, 1380, ref measured); Fit(over, loc, OverviewLine(true, true, false, code, "12/24/26 23:59"), TextPt, 1800, ref measured); }
                     Fit(over, loc, I18n.Tr("Time served"), TextPt, 200, ref measured); Fit(over, loc, I18n.Tr("Time left"), TextPt, 200, ref measured);
                     // the Server page's state column: two lines of a third
                     foreach (var line in new[] { Maintenance(With("maintenance", "1"), ""), LockdownWord(true), LockdownWord(false) }) Fit(over, loc, line, 14, 2 * ThirdWidth - 120, ref measured);
-                    foreach (var line in new[] { I18n.TrF("Maintenance and versions as the Overview read them, {0}", "12/24/26 23:59"), I18n.Tr("Maintenance and versions: not read yet. Refresh below reads them."), I18n.Tr("Maintenance and versions could not be read. Refresh below tries again.") }) Fit(over, loc, line, TextPt, 2 * ThirdWidth - 120, ref measured);
-                    Fit(over, loc, Lockdown(true, I18n.TrF("{0} by {1}", "12/24/26 23:59", new string('W', 32))), 14, 1800, ref measured);
+                    foreach (ReadSays rs in Enum.GetValues(typeof(ReadSays))) Fit(over, loc, ServerLine(rs, "12/24/26 23:59"), TextPt, 2 * ThirdWidth - 120, ref measured);
+                    Fit(over, loc, ForReview(Full(), "w", ReadSays.Stale, "12/24/26 23:59"), TextPt, 2 * ThirdWidth - 120, ref measured);
+                    Fit(over, loc, ListHead(I18n.Tr("Flagged Matches"), ListSays.Stale, 0, NothingWaits(), "12/24/26 23:59"), TextPt, 2 * ThirdWidth - 120, ref measured);
+                    Fit(over, loc, Lockdown(true, ReadSays.Stale, "12/24/26 23:59", new string('W', 32)), 14, 1800, ref measured);
                     Fit(over, loc, Maintenance(With("maintenance", "1"), ""), 14, 1800, ref measured);
                 }
                 Check(r, "fit: in every language each text of this list is within the width the rules give its place", over.Length == 0, over.Length == 0 ? measured + " texts" : over.ToString().TrimEnd());
@@ -202,6 +247,23 @@ namespace CompetitiveRounds
             measured++;
             double w = AdminMenuRules.TextWidth(text, pt);
             if (w > width) over.Append(loc).Append(":\"").Append(text).Append("\" ").Append((int)Math.Ceiling(w)).Append('>').Append((int)width).Append("; ");
+        }
+
+        private static string F(double v) { return Math.Round(v, 3).ToString("0.###", CultureInfo.InvariantCulture); }
+
+        /// <summary>F3: the lines a text takes wrapped at its spaces into lines `width`
+        /// wide at pt; int.MaxValue when one word alone is wider than a line.</summary>
+        private static int Lines(string text, int pt, double width)
+        {
+            int lines = 1; double x = 0, space = AdminMenuRules.TextWidth(" ", pt);
+            foreach (var part in (text ?? "").Split(' '))
+            {
+                double pw = AdminMenuRules.TextWidth(part, pt);
+                if (pw > width) return int.MaxValue;
+                if (x > 0 && x + space + pw > width) { lines++; x = pw; }
+                else x += (x > 0 ? space : 0) + pw;
+            }
+            return lines;
         }
 
         // A tile's note in two lines: the whole within TileNoteWidth, and no word wider than TileNoteWord.

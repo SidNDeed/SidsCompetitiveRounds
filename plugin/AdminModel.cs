@@ -241,18 +241,21 @@ namespace CompetitiveRounds
         // ---- a list's read ---------------------------------------------------------
 
         /// <summary>What a page knows of one list's read: whether any read of it has
-        /// answered, whether the last one failed, whether one is under way. The read
-        /// itself reports both its ends (ApiClient.AskList).</summary>
+        /// answered, whether the last one failed, whether one is under way, and when
+        /// the last good read answered (the rows it gave stand with that time after a
+        /// failed one: RULING-ADMIN-UI-LOOK1 F5). The read itself reports both its
+        /// ends (ApiClient.AskList).</summary>
         internal sealed class ListState
         {
             internal bool Read, Failed;
+            internal DateTime? At;
             private int under;
             internal bool UnderWay { get { return under > 0; } }
             internal void Begin() { under++; }
-            internal void End(bool ok)
+            internal void End(bool ok, DateTime now)
             {
                 if (under > 0) under--;
-                if (ok) Read = true;
+                if (ok) { Read = true; At = now; }
                 Failed = !ok;
             }
         }

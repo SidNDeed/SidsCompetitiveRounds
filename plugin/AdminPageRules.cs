@@ -41,11 +41,35 @@ namespace CompetitiveRounds
         /// "not recorded yet" is the word for a key or a route the server does not
         /// have: an answer stands and the key is absent, or the read was a 404. A
         /// read on its way, a failed read and a read that was never asked say so.</summary>
-        internal static string NoneWord(bool answer, bool flight, bool failed, long code)
+        internal static string NoneWord(bool answer, bool flight, bool failed, long code) { return NoneWord(ReadOf(answer, flight, failed, code)); }
+
+        internal static string NoneWord(ReadSays s)
         {
-            if (answer || (failed && code == 404)) return NotRecorded();
-            if (flight) return I18n.Tr("reading...");
-            return failed ? I18n.Tr("could not be read") : I18n.Tr("not read yet");
+            switch (s)
+            {
+                case ReadSays.Reading: return I18n.Tr("reading...");
+                case ReadSays.Failed: return I18n.Tr("could not be read");
+                case ReadSays.NotAsked: return I18n.Tr("not read yet");
+                default: return NotRecorded();
+            }
+        }
+
+        // ---- what a page shows of a read (RULING-ADMIN-UI-LOOK1 F1) ---------------------
+
+        /// <summary>The state of one read as a page may show it. One rule for every
+        /// answer that is not a good read: an earlier good answer stands WITH its
+        /// time and the words say that the last read failed (Stale); with no good
+        /// answer before, a 404 says the server has none ("not recorded yet",
+        /// Missing) and any other failure that it could not be read. So an earlier
+        /// number never stands under a sentence that says the server has none.</summary>
+        internal enum ReadSays { NotAsked, Reading, Read, Stale, Missing, Failed }
+
+        internal static ReadSays ReadOf(bool any, bool flight, bool failed, long code)
+        {
+            if (any) return failed ? ReadSays.Stale : ReadSays.Read;
+            if (failed && code == 404) return ReadSays.Missing;
+            if (flight) return ReadSays.Reading;
+            return failed ? ReadSays.Failed : ReadSays.NotAsked;
         }
 
         internal static string NotMeasured() { return I18n.Tr("not measured on this server"); }
@@ -123,6 +147,29 @@ namespace CompetitiveRounds
                 default: return Num(o.ActiveBans);
             }
         }
+
+        /// <summary>Whether a tile's value is a number (TileValue gives one) or
+        /// the words for a missing value.</summary>
+        internal static bool TileIsNumber(int i, AdminModel.Overview o)
+        {
+            if (o == null) return false;
+            switch (i)
+            {
+                case 0: return o.Online.Known;
+                case 1: return QueueSum(o).Known;
+                case 2: return o.GamesToday.Known;
+                case 3: return AdminModel.WaitSum(o).HasValue;
+                default: return o.ActiveBans.Known;
+            }
+        }
+
+        /// <summary>F3: a tile's number stands in the big size on one line; the
+        /// words for a missing value stand in the value size on at most two lines
+        /// of the tile (TileWordLines), so they fit it in all five languages.</summary>
+        internal static int TileValuePt(bool number) { return number ? BigPt : ValuePt; }
+        internal const int TileWordLines = 2;
+        /// <summary>The words' width in a tile: the tile less the words' insets (10 px left, 6 px right).</summary>
+        internal const int TileWordWidth = TileWidth - 16;
 
         /// <summary>The four queues added up; unknown unless all four are known.</summary>
         internal static AdminModel.Num QueueSum(AdminModel.Overview o)
@@ -302,13 +349,15 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The Reviews page's line of what waits: the sum with what it
-        /// does not hold, else the word that says why there is none.</summary>
-        internal static string ForReview(AdminModel.Overview o, string none)
+        /// does not hold, else the word that says why there is none. After a
+        /// failed read the sum of the read before stands with its time (F1).</summary>
+        internal static string ForReview(AdminModel.Overview o, string none, ReadSays read, string when)
         {
             int? sum = AdminModel.WaitSum(o);
             if (!sum.HasValue) return I18n.TrF("For review: {0}", none);
             string left = WaitLeftOut(o);
-            return I18n.TrF("For review: {0}", N(sum.Value) + (left.Length > 0 ? "; " + left : ""));
+            string v = N(sum.Value) + (left.Length > 0 ? "; " + left : "");
+            return read == ReadSays.Stale ? I18n.TrF("For review: {0} (as read at {1}; the last read failed)", v, when) : I18n.TrF("For review: {0}", v);
         }
 
         internal static string WaitLine(AdminModel.Overview o)
@@ -354,11 +403,31 @@ namespace CompetitiveRounds
 
         internal static string LockdownWord(bool locked) { return locked ? I18n.Tr("Chat is locked: nobody can write") : I18n.Tr("Chat is open"); }
 
-        /// <summary>The lockdown's state with the time it was last changed; the
-        /// time is the newest lockdown record of the moderator log.</summary>
-        internal static string Lockdown(bool locked, string since)
+        /// <summary>The lockdown's state with the time it was last changed and by
+        /// whom: the newest lockdown record of the moderator log, read as every
+        /// read is (F1: after a failed read the record of the read before stands
+        /// and the words say the last read failed). Whole sentences, no glue (F4).</summary>
+        internal static string Lockdown(bool locked, ReadSays read, string when, string who)
         {
-            return LockdownWord(locked) + ". " + (string.IsNullOrEmpty(since) ? I18n.Tr("Last changed: not recorded yet") : I18n.TrF("Last changed {0}", since));
+            bool answered = read == ReadSays.Read || read == ReadSays.Stale;
+            string since = !answered || string.IsNullOrEmpty(when) ? I18n.TrF("Last changed: {0}", NoneWord(read))
+                : string.IsNullOrEmpty(who) ? I18n.TrF("Last changed {0}", when) : I18n.TrF("Last changed {0} by {1}", when, who);
+            return LockdownWord(locked) + ". " + since + (read == ReadSays.Stale ? ". " + I18n.Tr("The last read failed.") : "");
+        }
+
+        /// <summary>The Server page's line under its state: whose read the
+        /// maintenance and the versions are, and how old it is (F1).</summary>
+        internal static string ServerLine(ReadSays read, string when)
+        {
+            switch (read)
+            {
+                case ReadSays.Read: return I18n.TrF("Maintenance and versions as the Overview read them, {0}", when);
+                case ReadSays.Stale: return I18n.TrF("The last read failed; maintenance and versions are from {0}. Refresh below tries again.", when);
+                case ReadSays.Missing: return I18n.Tr("This server has no overview yet: maintenance and versions read \"not recorded yet\".");
+                case ReadSays.Failed: return I18n.Tr("Maintenance and versions could not be read. Refresh below tries again.");
+                case ReadSays.Reading: return I18n.Tr("reading the overview...");
+                default: return I18n.Tr("Maintenance and versions: not read yet. Refresh below reads them.");
+            }
         }
 
         // ---- a list's state in words ------------------------------------------------------
@@ -377,14 +446,16 @@ namespace CompetitiveRounds
         internal static ListSays Says(AdminModel.ListState s, int count) { return Says(s.Read, s.Failed, s.UnderWay, count); }
 
         /// <summary>A list's caption: its name with its count, or with the words of
-        /// its state. `none` is the list's own word for empty.</summary>
-        internal static string ListHead(string name, ListSays s, int count, string none)
+        /// its state. `none` is the list's own word for empty. A list whose newest
+        /// read failed shows no number (F5): the rows of its last good read stand
+        /// under its name with that read's time, `when`.</summary>
+        internal static string ListHead(string name, ListSays s, int count, string none, string when)
         {
             switch (s)
             {
                 case ListSays.Count: return name + " (" + N(count) + ")";
                 case ListSays.None: return name + ": " + none;
-                case ListSays.Stale: return name + " (" + I18n.TrF("{0}, the refresh failed", N(count)) + ")";
+                case ListSays.Stale: return name + (count == 0 ? ": " + none : "") + " (" + I18n.TrF("as read at {0}; the last read failed", when) + ")";
                 default: return name + ": " + ListNone(s, none);
             }
         }
@@ -401,6 +472,87 @@ namespace CompetitiveRounds
                 default: return "";
             }
         }
+
+        // ---- the older rows' words (RULING-ADMIN-UI-LOOK1 F4) ---------------------------
+
+        /// <summary>A recent series' state in the viewer's language: the states the
+        /// client knows by their words in the catalogue, any other as the server
+        /// sent it.</summary>
+        internal static string SeriesStatus(string status)
+        {
+            switch (status ?? "")
+            {
+                case "completed": return I18n.Tr("completed");
+                case "active": return I18n.Tr("in progress");
+                case "canceled":
+                case "cancelled": return I18n.Tr("cancelled");
+                case "abandoned": return I18n.Tr("abandoned");
+                case "dc_incomplete": return I18n.Tr("incomplete after a disconnect");
+                case "voided": return I18n.Tr("voided");
+                default: return status ?? "";
+            }
+        }
+
+        /// <summary>A chat mute picker's label in the viewer's language: the
+        /// channel and length words the client writes; a language's own name
+        /// (the channels' endonyms) stands as written.</summary>
+        internal static string PickerWord(string w)
+        {
+            switch (w ?? "")
+            {
+                case "All channels": return I18n.Tr("All channels");
+                case "Global": return I18n.Tr("Global");
+                case "10 minutes": return I18n.Tr("10 minutes");
+                case "1 hour": return I18n.Tr("1 hour");
+                case "6 hours": return I18n.Tr("6 hours");
+                case "1 day": return I18n.Tr("1 day");
+                case "7 days": return I18n.Tr("7 days");
+                case "30 days": return I18n.Tr("30 days");
+                case "Permanent": return I18n.Tr("Permanent");
+                default: return w ?? "";
+            }
+        }
+
+        /// <summary>PickerWord of each label, in order (a picker's names and ids
+        /// keep one length).</summary>
+        internal static string[] PickerWords(string[] ws)
+        {
+            if (ws == null) return new string[0];
+            var o = new string[ws.Length];
+            for (int i = 0; i < ws.Length; i++) o[i] = PickerWord(ws[i]);
+            return o;
+        }
+
+        // ---- a list's place on its page (RULING-ADMIN-UI-LOOK1 F6) ------------------------
+
+        /// <summary>The least height a list with rows keeps when its page is full;
+        /// past its place a list scrolls.</summary>
+        internal const float ListMin = 80f;
+        /// <summary>The share of its page a list may take at most (ORDER A1: each
+        /// list of the Reviews page at most half the page; the same for the others).</summary>
+        internal const float ListShare = 0.5f;
+
+        /// <summary>The height of a list's rows as its scroll view stacks them:
+        /// the rows and the space between each two.</summary>
+        internal static float RowsHeight(IList<float> rows, float spacing)
+        {
+            float h = 0f; int n = 0;
+            if (rows != null) for (int i = 0; i < rows.Count; i++) { if (rows[i] <= 0f) continue; h += rows[i]; n++; }
+            return n == 0 ? 0f : h + spacing * (n - 1);
+        }
+
+        /// <summary>A list's place: exactly as high as its rows, so that the next
+        /// list follows it with no band between them, and never higher than its
+        /// share of the page (it scrolls past that, keeping ListMin at least).</summary>
+        internal static float ListHeight(float rows, float page)
+        {
+            if (rows <= 0f) return 0f;
+            return Math.Min(rows, Math.Max(ListMin, page * ListShare));
+        }
+
+        /// <summary>The least height of a list's place: its rows when they are
+        /// fewer than ListMin, else ListMin.</summary>
+        internal static float ListLeast(float rows) { return Math.Min(Math.Max(rows, 0f), ListMin); }
 
         // ---- the log -------------------------------------------------------------------
 
@@ -514,22 +666,34 @@ namespace CompetitiveRounds
 
         /// <summary>The line above the table when the table alone does not say
         /// what it is; "" when it does.</summary>
-        internal static string LogNote(bool any, bool flight, bool failed, long code, int rows)
+        internal static string LogNote(bool any, bool flight, bool failed, long code, int rows, string when)
         {
-            if (failed && code == 404) return I18n.Tr("This server has no moderator log read yet: not recorded yet.");
-            if (failed) return I18n.Tr("The log could not be read. Refresh tries again.");
+            switch (ReadOf(any, flight, failed, code))
+            {
+                case ReadSays.Missing: return I18n.Tr("This server has no moderator log read yet: not recorded yet.");
+                case ReadSays.Failed: return I18n.Tr("The log could not be read. Refresh tries again.");
+                case ReadSays.Stale: return I18n.TrF("The last read failed; these records are from {0}. Refresh tries again.", when);
+                case ReadSays.Reading: return I18n.Tr("reading the log...");
+                case ReadSays.NotAsked: return I18n.Tr("not read yet");
+            }
             if (flight) return I18n.Tr("reading the log...");
-            if (!any) return I18n.Tr("not read yet");
             return rows == 0 ? I18n.Tr("No record matches these filters.") : "";
         }
 
         /// <summary>The line under the tiles: how old the answer is, or why there is none.</summary>
-        internal static string OverviewLine(bool any, bool failed, bool flight, long code, string when)
+        internal static string OverviewLine(bool any, bool failed, bool flight, long code, string when) { return OverviewLine(ReadOf(any, flight, failed, code), when); }
+
+        internal static string OverviewLine(ReadSays read, string when)
         {
-            if (failed && code == 404) return I18n.Tr("This server has no overview yet: what it does not send reads \"not recorded yet\".");
-            if (failed) return any ? I18n.TrF("The last read failed; these numbers are from {0}. Refresh tries again.", when) : I18n.Tr("The overview could not be read. Refresh tries again.");
-            if (any) return I18n.TrF("Read at {0}; read again every minute while this page is open.", when);
-            return flight ? I18n.Tr("reading the overview...") : "";
+            switch (read)
+            {
+                case ReadSays.Read: return I18n.TrF("Read at {0}; read again every minute while this page is open.", when);
+                case ReadSays.Stale: return I18n.TrF("The last read failed; these numbers are from {0}. Refresh tries again.", when);
+                case ReadSays.Missing: return I18n.Tr("This server has no overview yet: what it does not send reads \"not recorded yet\".");
+                case ReadSays.Failed: return I18n.Tr("The overview could not be read. Refresh tries again.");
+                case ReadSays.Reading: return I18n.Tr("reading the overview...");
+                default: return "";
+            }
         }
 
         /// <summary>The Overview's minute: due 60 seconds after it was last asked,
