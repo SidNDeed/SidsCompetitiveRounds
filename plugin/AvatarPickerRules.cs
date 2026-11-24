@@ -128,5 +128,50 @@ namespace CompetitiveRounds
 
         internal static int Row(int slot) { return slot / Columns; }
         internal static int Column(int slot) { return slot % Columns; }
+
+        // ---- fold fix 1: the main menu's rows ------------------------------------
+
+        /// <summary>The two rows the mod adds to the main menu, by the names their
+        /// clones are given.</summary>
+        internal const string ModRowName = "CompetitiveRoundsButton";
+        internal const string AvatarRowName = "AvatarPresetsButton";
+
+        internal static bool IsModRow(string name)
+        {
+            return name == ModRowName || name == AvatarRowName;
+        }
+
+        /// <summary>F1: which of the rows is the game's QUIT row, or -1. A row the
+        /// mod made is never it: neither the anchor (by identity) nor a row by one
+        /// of the mod's names. Those rows are clones of QUIT, and Object.Destroy
+        /// takes a component off at the frame's end, so in the frame it is made
+        /// such a row still carries QuitButton. The component decides first (ROUNDS
+        /// localises the label); the literal text only when no row of the game
+        /// carries it.</summary>
+        internal static int QuitRow(MenuRow[] rows)
+        {
+            if (rows == null) return -1;
+            for (int i = 0; i < rows.Length; i++)
+                if (GameRow(rows[i]) && rows[i].HasQuitButton) return i;
+            for (int i = 0; i < rows.Length; i++)
+                if (GameRow(rows[i]) && (rows[i].Text ?? "").Trim().ToUpperInvariant() == "QUIT") return i;
+            return -1;
+        }
+
+        private static bool GameRow(MenuRow row)
+        {
+            return row.SameParent && !row.IsAnchor && !IsModRow(row.Name);
+        }
+    }
+
+    /// <summary>What the game says about one main-menu row (AvatarPresetPicker.cs
+    /// gathers it, AvatarPickerRules.QuitRow decides).</summary>
+    internal struct MenuRow
+    {
+        internal string Name;
+        internal bool IsAnchor;        // the row the avatar row is placed under, by identity
+        internal bool SameParent;      // stands in the anchor's container (always, where there is no anchor)
+        internal bool HasQuitButton;
+        internal string Text;          // read only when no component decided
     }
 }

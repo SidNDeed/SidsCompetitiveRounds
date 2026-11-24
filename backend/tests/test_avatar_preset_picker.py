@@ -177,7 +177,9 @@ def _check(claim, mutation, control):
 
 PICKER = "internal static class AvatarPresetPicker"
 TRY = "internal static void TryPlaceRow()"
-FIND_TEMPLATE = "private static ListMenuButton FindTemplate(ListMenuButton anchor)"
+FIND_QUIT = "internal static ListMenuButton FindQuitRow(ListMenuButton[] all, ListMenuButton anchor)"
+FACTS = "private static MenuRow Facts(ListMenuButton b, ListMenuButton anchor)"
+ROW_TEXT = "private static string RowText(ListMenuButton b)"
 PLACE = "private static void PlaceRow(ListMenuButton anchor)"
 ENSURE = "private static void EnsureCanvas()"
 REBUILD = "private static void Rebuild()"
@@ -216,20 +218,117 @@ def _control_comment(fname, sig, within=None, indent="            "):
 
 # -- P1 the row: the template and its placement -----------------------------
 
+QUIT_RULE = "internal static int QuitRow(MenuRow[] rows)"
+GAME_ROW = "private static bool GameRow(MenuRow row)"
+IS_MOD_ROW = "internal static bool IsModRow(string name)"
+DO_INJECT = "private static void DoInject()"
+SAME_PARENT = "row.SameParent = anchor == null || b.transform.parent == anchor.transform.parent;"
+GAME_ROW_RULE = "return row.SameParent && !row.IsAnchor && !IsModRow(row.Name);"
+TEMPLATE_LINE = "var template = FindQuitRow(UnityEngine.Object.FindObjectsOfType<ListMenuButton>(), anchor);"
+
+
 def _p1(src):
-    b = _body(src[PP], FIND_TEMPLATE)
-    assert "GetComponent<QuitButton>()" in b, "the template is not found by its QuitButton component"
-    assert '== "QUIT"' in b, "the TMP text QUIT fallback is gone"
-    assert "tmpTextProp.GetValue(" in b, "the fallback does not read the TMP text through reflection"
-    assert "b.transform.parent == anchor.transform.parent && b.GetComponent<QuitButton>() != null" in b, \
-        "the template is not required to share the anchor's container"
-    assert "b.transform.parent != anchor.transform.parent) continue;" in b, "the TMP fallback leaves the anchor's container"
+    """The template is the game's QUIT row: the rule decides (its cases are the
+    harness suite's), the picker gathers the facts and nothing else."""
+    f = _body(src[PP], FACTS)
+    for term in ("row.Name = b.gameObject.name;", "row.IsAnchor = anchor != null && ReferenceEquals(b, anchor);",
+                 "row.HasQuitButton = b.GetComponent<QuitButton>() != null;", SAME_PARENT):
+        assert f.count(term) == 1, "the facts lost %r" % term
+    assert f.rfind("row.") == f.find(SAME_PARENT), "a fact is gathered after SameParent: an unreadable row could pass"
+    assert "tmpTextProp.GetValue(tmp)" in _body(src[PP], ROW_TEXT), "the text is not read through reflection"
+    q = _body(src[PP], FIND_QUIT)
+    assert q.count("AvatarPickerRules.QuitRow(rows)") == 2, "the rule does not decide both readings"
+    assert "rows[i] = Facts(all[i], anchor);" in q and "if (rows[i].SameParent) rows[i].Text = RowText(all[i]);" in q
+    assert "QuitButton" not in q and '"QUIT"' not in q, "the picker decides on its own"
+    assert TEMPLATE_LINE in _body(src[PP], PLACE), "the row's template is not the rule's row"
+    assert GAME_ROW_RULE in _body(src[RL], GAME_ROW), "a row of the mod's can be the template"
+    assert "return name == ModRowName || name == AvatarRowName;" in _body(src[RL], IS_MOD_ROW)
+    rule = _body(src[RL], QUIT_RULE)
+    assert rule.count("GameRow(rows[i]) && ") == 2 and rule.count("return i;") == 2, "a loop of the rule takes a row unasked"
+    code = _code(src[RL])
+    for name, value in (("ModRowName", "CompetitiveRoundsButton"), ("AvatarRowName", "AvatarPresetsButton")):
+        assert 'internal const string %s = "%s";' % (name, value) in code
+    pp = _code(src[PP])
+    assert "internal const string AnchorRowName = AvatarPickerRules.ModRowName;" in pp
+    assert "internal const string RowName = AvatarPickerRules.AvatarRowName;" in pp
 
 
-def test_p1_the_template_is_the_quit_button_with_the_tmp_text_fallback():
+def test_p1_the_template_is_the_quit_row_by_the_rule():
     _check(_p1,
            lambda s: _replace(s, PP, "b.GetComponent<QuitButton>() != null", "false"),
-           _control_comment(PP, FIND_TEMPLATE))
+           _control_comment(PP, FACTS))
+
+
+def test_p1_the_rule_leaves_the_anchor_out():
+    _check(_p1,
+           lambda s: _replace(s, RL, GAME_ROW_RULE, "return row.SameParent && !IsModRow(row.Name);"),
+           _control_comment(RL, GAME_ROW))
+
+
+def test_p1_the_rule_leaves_the_mods_names_out():
+    _check(_p1,
+           lambda s: _replace(s, RL, GAME_ROW_RULE, "return row.SameParent && !row.IsAnchor;"),
+           _control_comment(RL, GAME_ROW))
+
+
+def _f1_class(src):
+    """Every place that reads QuitButton or the text QUIT off a menu row."""
+    def sites(needle):
+        return {f: n for f, n in ((f, _code(text).count(needle)) for f, text in src.items()
+                                  if "/" not in f and f.endswith(".cs")) if n}
+    # Facts and the strip of the clone; DoInject's strip; the pause menu's strip; FindMainMenuGroup.
+    assert sites("<QuitButton>(") == {PP: 2, PL: 1, "EscLeaveRow.cs": 1, NU: 1}, sites("<QuitButton>(")
+    assert sites('=="QUIT"') == {NU: 1} and sites('== "QUIT"') == {RL: 1}, (sites('=="QUIT"'), sites('== "QUIT"'))
+    # FindMainMenuGroup has no caller: it decides nothing.
+    assert sites("FindMainMenuGroup(") == {NU: 1}, sites("FindMainMenuGroup(")
+    d = _body(src[PL], DO_INJECT)
+    assert "ListMenuButton quitButton = AvatarPresetPicker.FindQuitRow(allButtons, null);" in d, \
+        "the injector's QUIT row is not the rule's row"
+    assert d.count("GetComponent<QuitButton>()") == 1 and "clone.GetComponent<QuitButton>()" in d
+    assert "clone.name = AvatarPickerRules.ModRowName;" in d, "the mod's row is not named as the rule knows it"
+    assert sites("FindQuitRow(") == {PP: 2, PL: 1}, sites("FindQuitRow(")
+
+
+def test_f1_every_place_that_finds_the_quit_row_asks_the_rule():
+    _check(_f1_class,
+           lambda s: _replace(s, PL, "AvatarPresetPicker.FindQuitRow(allButtons, null);",
+                              "allButtons[0];"),
+           _control_comment(PL, DO_INJECT))
+
+
+def test_f1_no_new_place_reads_the_component():
+    _check(_f1_class,
+           lambda s: _insert_after_open(s, PL, DO_INJECT, "            foreach (var b in UnityEngine.Object.FindObjectsOfType<ListMenuButton>()) "
+                                                           "if (b.GetComponent<QuitButton>() != null) return;"),
+           _control_comment(PL, DO_INJECT))
+
+
+KEPT_OUT = "if (clone.GetComponent<CompetitiveMenuButton>() != null)"
+
+
+def _f1_clone(src):
+    """A clone that carries the mod row's component is not kept."""
+    b = _body(src[PP], PLACE)
+    at = b.find(KEPT_OUT)
+    assert at != -1 and b.find("Instantiate(") < at < b.find("AddComponent<AvatarPresetsMenuButton>()"), \
+        "the clone is not asked for the mod row's component before it becomes the row"
+    assert at < b.find("rowAdded = true;"), "a clone that is not kept counts as the row"
+    block = _body(src[PP], KEPT_OUT, within=PLACE)
+    assert "UnityEngine.Object.Destroy(clone);" in block and block.rstrip("} \n").endswith("return;"), \
+        "the clone is kept, or placed on"
+    assert b.count("rowAdded = true;") == 1 and "rowAdded" not in block
+
+
+def test_f1_a_clone_with_the_mods_component_is_not_kept():
+    _check(_f1_clone,
+           lambda s: _replace(s, PP, "                UnityEngine.Object.Destroy(clone);\n                return;\n", ""),
+           _control_comment(PP, PLACE))
+
+
+def test_f1_the_clone_is_asked_before_it_is_the_row():
+    _check(_f1_clone,
+           lambda s: _replace(s, PP, KEPT_OUT, "if (false)"),
+           _control_comment(PP, PLACE))
 
 
 def _p2(src):
@@ -587,7 +686,7 @@ def _p16(src):
     assert '<Compile Include="../../plugin/AvatarPickerRules.cs" />' in c, "the harness does not compile the rules"
     assert '<Compile Include="AvatarPickerRulesSelfTest.cs" />' in c, "the harness does not compile the self-test"
     st = _code(src[SELFTEST])
-    assert st.count("Check(r, ") == 14, "the suite does not have fourteen cases"
+    assert st.count("Check(r, ") == 20, "the suite does not have twenty cases"
     assert '"PASS" : "FAIL"' in st and '" | got="' in st, "a case prints no verdict or no measurement"
 
 
@@ -908,9 +1007,8 @@ READOUT_LINE = ('            var modded = UIFactory.CreateText("ModdedReadout", 
 
 def test_b1_the_template_shares_the_anchor_container():
     _check(_p1,
-           lambda s: _replace(s, PP, "b.transform.parent == anchor.transform.parent && b.GetComponent<QuitButton>() != null",
-                              "b.transform.parent != anchor.transform.parent && b.GetComponent<QuitButton>() != null"),
-           _control_comment(PP, FIND_TEMPLATE))
+           lambda s: _replace(s, PP, SAME_PARENT, SAME_PARENT.replace("==", "!=").replace("anchor != null", "anchor == null")),
+           _control_comment(PP, FACTS))
 
 
 def test_b2_the_clone_is_born_under_the_template_container():

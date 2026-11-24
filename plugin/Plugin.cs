@@ -8897,39 +8897,12 @@ namespace CompetitiveRounds
             // the mod's menu entry was never created and those players never
             // found F5 either. The component is locale-independent and the
             // mod already knows it (it destroys it on the clone below).
-            ListMenuButton quitButton = null;
-            foreach (var btn in allButtons)
-            {
-                try
-                {
-                    if (btn != null && btn.GetComponent<QuitButton>() != null)
-                    {
-                        quitButton = btn;
-                        break;
-                    }
-                }
-                catch { }
-            }
-            if (quitButton == null)
-            {
-                // Literal-text fallback (pre-fix behavior) in case a future
-                // game build moves the component off the ListMenuButton GO.
-                foreach (var btn in allButtons)
-                {
-                    try
-                    {
-                        var tmpComp = btn.GetComponentInChildren(cachedTmpType, true);
-                        if (tmpComp == null) continue;
-                        string text = (textProp.GetValue(tmpComp) as string ?? "").Trim().ToUpper();
-                        if (text == "QUIT")
-                        {
-                            quitButton = btn;
-                            break;
-                        }
-                    }
-                    catch { }
-                }
-            }
+            // The literal text stays the fallback, in case a future game build
+            // moves the component off the ListMenuButton GO. One rule decides
+            // both (AvatarPickerRules.QuitRow): a row by one of the mod's own
+            // names is never the QUIT row (fold fix 1; its clone keeps QuitButton
+            // until the end of the frame it was made in).
+            ListMenuButton quitButton = AvatarPresetPicker.FindQuitRow(allButtons, null);
 
             if (quitButton == null)
             {
@@ -8948,7 +8921,7 @@ namespace CompetitiveRounds
 
             // Clone the QUIT button
             var clone = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);
-            clone.name = "CompetitiveRoundsButton";
+            clone.name = AvatarPickerRules.ModRowName;
 
             // Insert above QUIT — layout group will handle spacing automatically
             clone.transform.SetSiblingIndex(templateTransform.GetSiblingIndex());

@@ -1599,6 +1599,13 @@ _PICKER_CASES = [
     "layout: a left-pivoted sprite is shifted so its pivot, not its centre, sits on the part's point",
     "layout: eight tiles fill four columns and two rows in slot order",
     "gate: a nomination runs only in a confirmed menu state with no restoration owed; a room, an unreadable room state or a held home face refuses",
+    # fold fix 1: the main menu's rows
+    "menu: the template is QUIT in every order of the rows while the mod's own rows carry QuitButton too",
+    "menu: the anchor is never the template, whatever its name, in both orders",
+    "menu: a row by one of the mod's two names is never the QUIT row, each in both orders, without any anchor",
+    "menu: without QUIT there is no template, the mod's rows carrying QuitButton and the text QUIT",
+    "menu: the component decides before the text, and the text fallback never takes a row of the mod's",
+    "menu: a QUIT row of another container is not the template",
 ]
 
 

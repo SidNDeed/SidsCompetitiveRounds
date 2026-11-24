@@ -15,8 +15,9 @@ namespace CompetitiveRounds
     /// PlayerPrefs and calls neither SelectFace nor ClickButton.
     ///
     /// The row is cloned the way MainMenuInjector clones the mod's own row: the
-    /// template is the button carrying the QuitButton component (fallback: the
-    /// TMP text "QUIT" read through reflection), the clone is placed with
+    /// template is the game's QUIT row (AvatarPickerRules.QuitRow: the QuitButton
+    /// component, fallback the TMP text "QUIT" read through reflection; never a row
+    /// the mod made), the clone is placed with
     /// SetSiblingIndex only, its QuitButton and GoBack components are destroyed,
     /// its click runs through ClickGuard. Every UI object is built through
     /// UIFactory by reflection; no UnityEngine.UI or TMPro reference. The picker
@@ -30,8 +31,8 @@ namespace CompetitiveRounds
         /// <summary>The anchor is the mod's own main-menu row (its clone name,
         /// set by MainMenuInjector); the new row sits right after it. The
         /// ONLINE-page alternative is this constant and FindAnchorRow().</summary>
-        internal const string AnchorRowName = "CompetitiveRoundsButton";
-        internal const string RowName = "AvatarPresetsButton";
+        internal const string AnchorRowName = AvatarPickerRules.ModRowName;
+        internal const string RowName = AvatarPickerRules.AvatarRowName;
 
         private static bool rowAdded;
         private static GameObject addedRow;
@@ -132,42 +133,56 @@ namespace CompetitiveRounds
             return null;
         }
 
-        /// <summary>The template beside the anchor: the button carrying the
-        /// QuitButton component (ROUNDS localises the label, the component does
-        /// not move), with the literal "QUIT" read through reflection as the
-        /// fallback MainMenuInjector keeps.</summary>
-        private static ListMenuButton FindTemplate(ListMenuButton anchor)
+        /// <summary>The game's QUIT row among the given rows (AvatarPickerRules.QuitRow
+        /// decides; this gathers the facts): beside the anchor when there is one,
+        /// anywhere when there is none (MainMenuInjector). The labels are read,
+        /// through reflection, only when no row's component decided.</summary>
+        internal static ListMenuButton FindQuitRow(ListMenuButton[] all, ListMenuButton anchor)
         {
-            var all = UnityEngine.Object.FindObjectsOfType<ListMenuButton>();
             if (all == null) return null;
-            foreach (var b in all)
+            var rows = new MenuRow[all.Length];
+            for (int i = 0; i < all.Length; i++) rows[i] = Facts(all[i], anchor);
+            int at = AvatarPickerRules.QuitRow(rows);
+            if (at < 0 && EnsureTmpText())
             {
-                try
+                for (int i = 0; i < all.Length; i++)
                 {
-                    if (b != null && b.transform.parent == anchor.transform.parent && b.GetComponent<QuitButton>() != null) return b;
+                    if (rows[i].SameParent) rows[i].Text = RowText(all[i]);
                 }
-                catch { }
+                at = AvatarPickerRules.QuitRow(rows);
             }
-            if (!EnsureTmpText()) return null;
-            foreach (var b in all)
+            return at >= 0 ? all[at] : null;
+        }
+
+        private static MenuRow Facts(ListMenuButton b, ListMenuButton anchor)
+        {
+            var row = new MenuRow();
+            try
             {
-                try
-                {
-                    if (b == null || b.transform.parent != anchor.transform.parent) continue;
-                    var tmp = b.GetComponentInChildren(tmpTextType, true);
-                    if (tmp == null) continue;
-                    string text = (tmpTextProp.GetValue(tmp) as string ?? "").Trim().ToUpperInvariant();
-                    if (text == "QUIT") return b;
-                }
-                catch { }
+                if (b == null) return row;
+                row.Name = b.gameObject.name;
+                row.IsAnchor = anchor != null && ReferenceEquals(b, anchor);
+                row.HasQuitButton = b.GetComponent<QuitButton>() != null;
+                row.SameParent = anchor == null || b.transform.parent == anchor.transform.parent;   // last: an unreadable row is nobody's
             }
-            return null;
+            catch { }
+            return row;
+        }
+
+        private static string RowText(ListMenuButton b)
+        {
+            try
+            {
+                var tmp = b.GetComponentInChildren(tmpTextType, true);
+                return tmp != null ? tmpTextProp.GetValue(tmp) as string : null;
+            }
+            catch { return null; }
         }
 
         private static void PlaceRow(ListMenuButton anchor)
         {
             if (!EnsureTmpText()) return;
-            var template = FindTemplate(anchor);
+            var template = FindQuitRow(UnityEngine.Object.FindObjectsOfType<ListMenuButton>(), anchor);
             if (template == null)
             {
                 if (!loggedFirst) Plugin.Log.LogWarning("[AVATARPICK] no QUIT template beside the anchor row");
@@ -176,6 +191,16 @@ namespace CompetitiveRounds
             var container = template.transform.parent;
             var clone = UnityEngine.Object.Instantiate(template.gameObject, container);
             clone.name = RowName;
+            // Fold fix 1 (F1): the mod row's component writes the mod's title over the
+            // label every frame; a clone that carries it is not a row. The next tick
+            // places it again, within the retry budget.
+            if (clone.GetComponent<CompetitiveMenuButton>() != null)
+            {
+                Plugin.Log.LogWarning("[AVATARPICK] the clone carries the mod row's component; the row is removed and placed again");
+                clone.SetActive(false);
+                UnityEngine.Object.Destroy(clone);
+                return;
+            }
             // Sibling index is for positioning only: directly under the anchor row.
             clone.transform.SetSiblingIndex(anchor.transform.GetSiblingIndex() + 1);
             try

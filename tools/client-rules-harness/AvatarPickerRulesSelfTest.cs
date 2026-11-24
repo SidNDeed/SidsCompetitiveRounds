@@ -140,7 +140,87 @@ namespace CompetitiveRounds
             Check(r, "layout: eight tiles fill four columns and two rows in slot order",
                 grid.ToString() == "0:0 0:1 0:2 0:3 1:0 1:1 1:2 1:3", grid.ToString());
 
+            MenuCases(r);
             return r;
+        }
+
+        // ---- fold fix 1 (F1): the QUIT row ------------------------------------------
+
+        private static MenuRow M(string name, bool quitButton, string text, bool anchor = false, bool sameParent = true)
+        {
+            var m = new MenuRow();
+            m.Name = name;
+            m.HasQuitButton = quitButton;
+            m.Text = text;
+            m.IsAnchor = anchor;
+            m.SameParent = sameParent;
+            return m;
+        }
+
+        /// <summary>Every order of the rows: the names the rule picked, each once,
+        /// with how many orders there were.</summary>
+        private static string Picks(params MenuRow[] rows)
+        {
+            var seen = new System.Collections.Generic.SortedSet<string>(StringComparer.Ordinal);
+            int orders = 0;
+            Permute(rows, 0, order =>
+            {
+                orders++;
+                int at = QuitRow(order);
+                seen.Add(at < 0 ? "(none)" : order[at].Name);
+            });
+            return string.Join("+", seen) + " in " + orders.ToString(CultureInfo.InvariantCulture) + " orders";
+        }
+
+        private static void Permute(MenuRow[] rows, int from, Action<MenuRow[]> visit)
+        {
+            if (from == rows.Length) { visit(rows); return; }
+            for (int i = from; i < rows.Length; i++)
+            {
+                var t = rows[from]; rows[from] = rows[i]; rows[i] = t;
+                Permute(rows, from + 1, visit);
+                t = rows[from]; rows[from] = rows[i]; rows[i] = t;
+            }
+        }
+
+        private static void MenuCases(SelfTestResult r)
+        {
+            // 13. The frame of the fault: the mod's row (the anchor) and an avatar row still carry QuitButton.
+            string a = Picks(M("Local", false, null), M(ModRowName, true, null, anchor: true),
+                             M(AvatarRowName, true, null), M("Quit", true, null));
+            Check(r, "menu: the template is QUIT in every order of the rows while the mod's own rows carry QuitButton too",
+                a == "Quit in 24 orders", a);
+
+            // 14. The anchor by identity alone: its name is none of the mod's.
+            string b1 = Picks(M("SomeAnchor", true, "QUIT", anchor: true), M("Quit", true, null));
+            string b2 = Picks(M("SomeAnchor", true, "QUIT", anchor: true), M("Local", false, "LOCAL"));
+            Check(r, "menu: the anchor is never the template, whatever its name, in both orders",
+                b1 == "Quit in 2 orders" && b2 == "(none) in 2 orders", "with QUIT: " + b1 + "; without: " + b2);
+
+            // 15. The two names alone (MainMenuInjector has no anchor).
+            string c1 = Picks(M(ModRowName, true, "QUIT"), M("Quit", true, null));
+            string c2 = Picks(M(AvatarRowName, true, "QUIT"), M("Quit", true, null));
+            Check(r, "menu: a row by one of the mod's two names is never the QUIT row, each in both orders, without any anchor",
+                c1 == "Quit in 2 orders" && c2 == "Quit in 2 orders", "mod row: " + c1 + "; avatar row: " + c2);
+
+            // 16. No QUIT, no template.
+            string d = Picks(M("Local", false, "LOCAL"), M(ModRowName, true, "QUIT", anchor: true),
+                             M(AvatarRowName, true, "QUIT"), M("Options", false, "OPTIONS"));
+            Check(r, "menu: without QUIT there is no template, the mod's rows carrying QuitButton and the text QUIT",
+                d == "(none) in 24 orders" && QuitRow(null) == -1 && QuitRow(new MenuRow[0]) == -1,
+                d + "; null=" + QuitRow(null) + " empty=" + QuitRow(new MenuRow[0]));
+
+            // 17. The text only where no component decided, trimmed and in any case, and never for the mod's rows.
+            string e1 = Picks(M("Beenden", true, "BEENDEN"), M("Odd", false, "QUIT"));
+            string e2 = Picks(M(ModRowName, false, "QUIT", anchor: true), M(AvatarRowName, true, "QUIT"), M("Exit", false, " Quit "));
+            Check(r, "menu: the component decides before the text, and the text fallback never takes a row of the mod's",
+                e1 == "Beenden in 2 orders" && e2 == "Exit in 6 orders", "component: " + e1 + "; text: " + e2);
+
+            // 18. Another container's QUIT (the pause menu has one of its own).
+            string f1 = Picks(M("PauseQuit", true, "QUIT", sameParent: false), M("Quit", true, null));
+            string f2 = Picks(M("PauseQuit", true, "QUIT", sameParent: false), M("Local", false, "LOCAL"));
+            Check(r, "menu: a QUIT row of another container is not the template",
+                f1 == "Quit in 2 orders" && f2 == "(none) in 2 orders", "with QUIT: " + f1 + "; without: " + f2);
         }
 
         private static bool Near(float a, float b)
