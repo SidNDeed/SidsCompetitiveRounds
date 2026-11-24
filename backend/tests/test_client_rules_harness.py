@@ -1635,6 +1635,38 @@ def test_each_avatar_picker_case_passes_with_a_measurement(harness_run, name):
         "the case printed no measurement: " + line)
 
 
+# -- fold fix 1 (F5): which click handlers act under a surface (suite inputsurface)
+#
+# InputSurfaceRules.cs decides it for the press, the release and the Submit;
+# InputSurfaceRulesSelfTest.cs executes it, every case printing what it saw.
+_SURFACE_CASES = [
+    "free: without the block every handler acts, whatever stands open, marked or not",
+    "blocked: with no surface open a marked handler acts and an unmarked one does not",
+    "blocked: under the open surface a handler acts without any mark, on the page only a marked one",
+    "blocked: with two surfaces open only the top one's handlers act, a marked one under the lower does not",
+    "suspended: under a modal without a backdrop nobody acts, under the top surface or not, marked or not",
+    "blocked: a handler under two roots acts when the top one is one of them",
+    "order: the one shown last is the top, and when it is gone the one before it is the top again",
+    "order: one gone from the middle leaves the top, one shown again moves to the top and stands once, an unknown one changes nothing",
+]
+
+
+def test_the_input_surface_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "inputsurface" in suites, "the InputSurfaceRules suite did not report"
+    run, fail, verdict = suites["inputsurface"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    assert run == len(_SURFACE_CASES), "the suite has %d cases, this pin names %d" % (run, len(_SURFACE_CASES))
+
+
+@pytest.mark.parametrize("name", _SURFACE_CASES)
+def test_each_input_surface_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "inputsurface")
+    assert line.startswith("[inputsurface] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
 # -- server text: refusals read structurally, the FFA series labels ----------
 
 def test_the_server_text_suite_ran_every_case_and_none_failed(harness_run):

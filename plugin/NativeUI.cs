@@ -1356,13 +1356,14 @@ namespace CompetitiveRounds
         // CompetitiveUI sets this whenever any IMGUI modal is open, the same
         // condition that drives the uGUI blocker.
         public static bool ModalBlockInput;
-        // Set on handlers that belong to the CURRENT modal itself (e.g. the
-        // info-popup's click-anywhere-to-close backdrop) so they keep working
-        // while ModalBlockInput suppresses every handler BEHIND the modal.
+        // Set on handlers outside every surface that stay alive while
+        // ModalBlockInput suppresses the page (the header strip's icons). What
+        // belongs to a surface acts by standing under its root while it is the
+        // top one (InputSurfaceRules), marked or not.
         public bool bypassModalBlock;
         // Sept 7 item 1 (contract 7 / 1-1a): while a BACKDROPLESS modal (confirm,
         // player search, mail report modal, session report, ...) is up, every
-        // bypass handler in every popup is inert as well — such a modal is
+        // handler in every popup is inert as well, such a modal being
         // topmost by definition. Written ONLY by CompetitiveUI, beside
         // ModalBlockInput's single writer.
         public static bool BypassSuspended;
@@ -1485,11 +1486,19 @@ namespace CompetitiveRounds
             return 10f;
         }
 
+        /// <summary>Fold fix 1 (F5): the modal question of the press, the release
+        /// and the Submit, asked in one place: InputSurfaceRules.Acts over the open
+        /// surfaces.</summary>
+        private bool ModalAllows()
+        {
+            return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(transform), bypassModalBlock);
+        }
+
         /// <summary>Every gate a press and its release must both pass.</summary>
         private bool Eligible(Vector3 mp)
         {
             if (rt == null || onClick == null || !isActiveAndEnabled) return false;   // a disabled handler (SetButtonInteractable) never acts
-            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return false;
+            if (!ModalAllows()) return false;
             if (!cameraResolved) ResolveCamera();
             if (ChatOverlayTmp.OwnsScreenPoint(mp)) return false;/* Ask 2 (Nov 2026): a SOLID chat panel (SCR menu open) owns the clicks over its body, like the pinned card below; without this a control hidden under the opaque panel still fired (Codex ASK2-R1 M1). False whenever the panel is translucent, so rounds are unchanged. Checked at the press and at the release, as every gate here is. */
             if (ProfileCard.SwallowsClickAt(mp)) return false;/* Sept 6 item a: a PINNED profile card owns the clicks over its own body and nothing else (design v2 A-1); this poll never saw uGUI raycasts (#141) */
@@ -1692,7 +1701,7 @@ namespace CompetitiveRounds
         private void SubmitActivate()
         {
             if (rt == null || onClick == null || !isActiveAndEnabled) return;
-            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;
+            if (!ModalAllows()) return;
             onClick.Invoke();
         }
 
@@ -1764,6 +1773,21 @@ namespace CompetitiveRounds
             }
             return new Vector3(Mathf.Lerp(minX, maxX, fx), Mathf.Lerp(minY, maxY, fy), 0f);
         }
+
+        private static readonly float[] DevPoints = { 0.5f, 0.25f, 0.75f };
+        /// <summary>The broadcast seat's lever (NativeUI.DevPressUnder): would a
+        /// press inside this control pass every gate of a press (Eligible)? Asked
+        /// at the centre and at the quarter points of its rect; false: no point of
+        /// it takes a click.</summary>
+        internal bool DevTakesClick()
+        {
+            if (rt == null) return false;
+            foreach (float fy in DevPoints)
+                foreach (float fx in DevPoints)
+                    if (Eligible(DriveScreenPoint(rt, fx, fy))) return true;
+            return false;
+        }
+
         private bool ContainsScreenPoint(RectTransform target, Vector3 point)
         {
             if (target == null) return false;
@@ -7107,7 +7131,10 @@ namespace CompetitiveRounds
         /// name. Returns the outcome for the lever's log line, naming the label
         /// of the button just before it in its row (read from the TMP text).
         /// Gated by the caller on the broadcast identity. While the avatar picker
-        /// is open the name is looked for in the picker's root first (fold fix 1).</summary>
+        /// is open the name is looked for in the picker's root first (fold fix 1),
+        /// then in the root of the top surface that owns the input, then on the
+        /// page; the press itself asks the handler's own gate (DevTakesClick), so a
+        /// control a click could not act on is refused here too.</summary>
         internal static string DevPressButton(string name)
         {
             if (string.IsNullOrEmpty(name)) return "no button name given";
@@ -7115,6 +7142,12 @@ namespace CompetitiveRounds
             if (picker != null)
             {
                 string there = DevPressUnder(picker, name);
+                if (there != null) return there;
+            }
+            Transform top = InputSurface.TopRoot;
+            if (top != null)
+            {
+                string there = DevPressUnder(top, name);
                 if (there != null) return there;
             }
             if (!isOpen || pageGO == null) return "the overlay is closed";
@@ -7138,6 +7171,7 @@ namespace CompetitiveRounds
             if (count == 0) return null;
             if (count > 1) return count + " buttons carry that name; pressed none";
             string before = DevLabelBefore(found.transform);
+            if (!found.DevTakesClick()) return "the control takes no click (after " + before + ")";
             found.onClick();
             return "pressed (after " + before + ")";
         }
@@ -8495,6 +8529,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 cardPreviewGO = new GameObject("CR_CardPreview");
                 cardPreviewGO.hideFlags = HideFlags.HideAndDontSave;
                 cardPreviewGO.transform.SetParent(overlayCanvasGO.transform, false);
+                cardPreviewGO.AddComponent<InputSurface>();
                 var prRT = cardPreviewGO.AddComponent<RectTransform>();
                 prRT.anchorMin = Vector2.zero; prRT.anchorMax = Vector2.one;
                 prRT.offsetMin = Vector2.zero; prRT.offsetMax = Vector2.zero;
@@ -8673,6 +8708,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 langPromptGO = new GameObject("CR_LangPrompt");
                 langPromptGO.hideFlags = HideFlags.HideAndDontSave;
                 langPromptGO.transform.SetParent(overlayCanvasGO.transform, false);
+                langPromptGO.AddComponent<InputSurface>();
                 var rt = langPromptGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -8970,6 +9006,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             utilKind = UtilKind.None;
             utilPopupGO = new GameObject("UtilPopup");
             utilPopupGO.transform.SetParent(pageParent, false);
+            utilPopupGO.AddComponent<InputSurface>();
             var rt = utilPopupGO.AddComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -9191,6 +9228,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 tournBetsPopupGO = new GameObject("CR_TournBetsPopup");
                 tournBetsPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 tournBetsPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                tournBetsPopupGO.AddComponent<InputSurface>();
                 var rt = tournBetsPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -9314,6 +9352,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 recentTournPopupGO = new GameObject("CR_RecentTournPopup");
                 recentTournPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 recentTournPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                recentTournPopupGO.AddComponent<InputSurface>();
                 var rt = recentTournPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -9579,6 +9618,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 infoPopupGO = new GameObject("CR_InfoPopup");
                 infoPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 infoPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                infoPopupGO.AddComponent<InputSurface>();
                 var rt = infoPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -18156,6 +18196,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 pickerGO = new GameObject("CR_Picker");
                 pickerGO.hideFlags = HideFlags.HideAndDontSave;
                 pickerGO.transform.SetParent(overlayCanvasGO.transform, false);
+                pickerGO.AddComponent<InputSurface>();
                 var rt = pickerGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;

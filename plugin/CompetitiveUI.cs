@@ -571,8 +571,11 @@ namespace CompetitiveRounds
             ClickHandler.ModalBlockInput = KeyboardInputOwnedByModal || Keybinds.CaptureOwnsInput;
             // Sept 7 item 1 (contract 7 / 1-1a): a backdropless modal is topmost
             // by definition, so while one is up every popup's bypass handlers
-            // are inert as well. Single writer, beside ModalBlockInput's.
-            ClickHandler.BypassSuspended = BackdroplessModalOpen;
+            // are inert as well. Single writer, beside ModalBlockInput's. The
+            // consent question is such a modal too: it is IMGUI over everything,
+            // and on a first start the language prompt can stand under it (F5:
+            // the prompt's buttons act by standing under the top surface).
+            ClickHandler.BypassSuspended = BackdroplessModalOpen || !Plugin.DataConsentAsked;
             // Consent modal drawn LAST so it paints on top of everything.
             DrawConsentModal();
         }

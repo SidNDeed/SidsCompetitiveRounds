@@ -576,7 +576,7 @@ def check(texts):
             or len(re.findall(r"(?<![\w.])SubmitActivate\s*\(\s*\)\s*;", ch)) != 1 \
             or re.search(r"\b(?:pointerDownInside|downInside)\b", ch) \
             or sub is None or "if (rt == null || onClick == null || !isActiveAndEnabled) return;" not in sub \
-            or "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;" not in sub \
+            or "if (!ModalAllows()) return;" not in sub \
             or "onClick.Invoke();" not in sub \
             or "if (rt == null || onClick == null || !isActiveAndEnabled) return false;" not in (eb or ""):
         bad("G14-submit", "FromButton does not refuse every left-release frame to Submit, or SubmitActivate / "
@@ -5033,7 +5033,7 @@ MUTANTS = (
      lambda t: _sub(t, N, "if (up) return;", "if (up && pointerDownInside) return;"),
      ["G14-submit"]),
     ("M23-submit-skips-the-modal-gate",
-     lambda t: _sub(t, N, "            if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return;\n            onClick.Invoke();\n",
+     lambda t: _sub(t, N, "            if (!ModalAllows()) return;\n            onClick.Invoke();\n",
                     "            onClick.Invoke();\n"),
      ["G14-submit"]),
     ("M24-the-seam-passes-mouse-up-without-refusing",

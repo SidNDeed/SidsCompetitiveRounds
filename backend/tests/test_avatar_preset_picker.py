@@ -1151,7 +1151,7 @@ def test_b22_the_row_label_is_the_whole_key():
 OWN = "private static GameObject Own(GameObject button)"
 MINE = "private static bool Mine()"
 ACT_UNDER = "public static bool ActUnderModalBlock(GameObject go)"
-CLICK_GATE = "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return"
+CLICK_GATE = "if (!ModalAllows()) return"
 
 
 def _m2(src):
@@ -1159,8 +1159,9 @@ def _m2(src):
     handler's bypassModalBlock; every action it builds asks Mine() first, so it
     runs only while no other input owner has the screen; no handler's callback
     is replaced after it is built; the picker sets bypassModalBlock nowhere else; and
-    ClickHandler's two gates (the press and the Submit) still refuse every
-    handler without it, and every handler at all under a backdrop-less modal."""
+    ClickHandler's two gates (the press and the Submit) both ask the one modal
+    rule (fold fix 1, F5: test_input_surfaces.py and the harness suite
+    "inputsurface" hold what it says)."""
     pp = _code(src[PP])
     built = pp.count("UIFactory.CreateButton(")
     owned = pp.count("Own(UIFactory.CreateButton(")
@@ -1299,7 +1300,7 @@ def _f4(src):
     assert sites("TickTestPress()") == {PL: 2}, sites("TickTestPress()")
     for name in ("DevPressButton(", "DevPressMenuRow("):
         assert sites(name) == {PL: 1, NU: 1}, (name, sites(name))
-    assert sites("DevPressUnder(") == {NU: 3} and sites("AvatarPresetPicker.DevRoot") == {NU: 1}
+    assert sites("DevPressUnder(") == {NU: 4} and sites("AvatarPresetPicker.DevRoot") == {NU: 1}
     tick = _body(src[PL], TICK_PRESS)
     assert "bool menu = AvatarPickerRules.PressesMenuRow(want, out name);" in tick and PRESS_LINE in tick
     assert '$"[UI] TestPress -> {name}: {outcome}"' in tick, "the outcome line changed"

@@ -398,6 +398,7 @@ namespace CompetitiveRounds
             canvasGO = new GameObject("CR_AvatarPickerCanvas");
             canvasGO.hideFlags = HideFlags.HideAndDontSave;
             UnityEngine.Object.DontDestroyOnLoad(canvasGO);
+            canvasGO.AddComponent<InputSurface>();
             if (UIFactory.tCanvas != null)
             {
                 var cv = canvasGO.AddComponent(UIFactory.tCanvas);
