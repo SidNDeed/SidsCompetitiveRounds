@@ -89,7 +89,7 @@ namespace CompetitiveRounds
             foreach (bool isTwin in new[] { false, true })
             foreach (float h in new[] { 8f, 20f, 29f, 32f, 48f, 60f, 90f, 120f, 150f, 200f, 260f, 400f })
             foreach (float w in new[] { 64f, 120f, 200f, 360f, 600f, 900f, 1400f })
-            foreach (int max in new[] { 0, 1, 2, 3, 7, 9, 20, 99, 123, 5000, 10000 })
+            foreach (int peak in new[] { 0, 1, 2, 3, 7, 9, 20, 99, 123, 5000, 10000 })
             foreach (int n in new[] { 1, 2, 7, 14, 30, 90, 168 })
             foreach (int unit in new[] { 1, 24 })
             {
@@ -97,14 +97,14 @@ namespace CompetitiveRounds
                 if (isTwin)
                 {
                     float lowH, highY0, highH; TwinParts(h, out lowH, out highY0, out highH);
-                    var low = ScaleWords(max / 3, 0f, lowH, true, -LabelH / 2f);
+                    var low = ScaleWords(peak / 3, 0f, lowH, true, -LabelH / 2f);
                     foreach (var s in low) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
-                    foreach (var s in ScaleWords(max, highY0, highH, true, FloorOver(WordsTop(low)))) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
+                    foreach (var s in ScaleWords(peak, highY0, highH, true, FloorOver(WordsTop(low)))) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
                 }
-                else foreach (var s in ScaleWords(max, 0f, h, false, -LabelH / 2f)) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
+                else foreach (var s in ScaleWords(peak, 0f, h, false, -LabelH / 2f)) b.Add(new[] { -ScaleLeft, s.Bottom, -ScaleLeft + ScaleW, s.Bottom + LabelH });
                 foreach (var a in AxisWords(n, w, unit)) b.Add(new[] { a.Left, -AxisH, a.Left + AxisW, -AxisH + LabelH });
                 blocks++; boxes += b.Count;
-                string at = (isTwin ? "twin" : "one") + " h" + F(h) + " w" + F(w) + " max" + max + " n" + n + " unit" + unit + ": ";
+                string at = (isTwin ? "twin" : "one") + " h" + F(h) + " w" + F(w) + " max" + peak + " n" + n + " unit" + unit + ": ";
                 for (int i = 0; i < b.Count && meet.Length == 0; i++)
                 {
                     var p = b[i];
