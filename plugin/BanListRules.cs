@@ -414,18 +414,6 @@ namespace CompetitiveRounds
             return WrappedLines(text, pt, width) * LineHeight(pt);
         }
 
-        /// <summary>The whole row: the head, the id line (the id and Copy),
-        /// and every wrapped text below it: the date with the admin, the
-        /// reason, the details and the place. Nothing is cut: the tab
-        /// scrolls.</summary>
-        internal static double RowHeight(BanRowText t, double column)
-        {
-            double h = 2 * RowPad + TextHeight(t.Head(), RowHeadPt, column) + RowGap + RowIdLine;
-            foreach (string s in new[] { t.Meta, t.Reason, t.Details, t.Place })
-                if (s.Length > 0) h += RowGap + TextHeight(s, RowTextPt, column);
-            return h;
-        }
-
         // ── the copy button ─────────────────────────────────────────────────
 
         /// <summary>Exactly the id, nothing around it.</summary>
@@ -972,21 +960,6 @@ namespace CompetitiveRounds
         internal static string DeletionLine()
         {
             return I18n.Tr("Deleting your data opens again when the ban has ended.");
-        }
-
-        /// <summary>The two places the line stands, as its width and size:
-        /// the Settings row's control cell (598 units of a 996 unit row, the
-        /// three buttons hidden then; 13 pt) and the ban page's bottom row
-        /// (the page's 760 less the Close button's 124; 14 pt).</summary>
-        internal const int SettingsCellWidth = 598;
-        internal const int SettingsLinePt = 13;
-        internal const int BanPageLineWidth = 636;
-        internal const int BanPageLinePt = 14;
-
-        /// <summary>The lines the deletion line takes at a place's width.</summary>
-        internal static int DeletionLineLines(int pt, double width)
-        {
-            return WrappedLines(DeletionLine(), pt, width);
         }
     }
 }

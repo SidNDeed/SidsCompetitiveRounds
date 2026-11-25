@@ -1837,7 +1837,12 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # language, the lock's answer to the deletion address, the latest end, the
 # time's edges and the length confirm in the admin's language added; the five
 # V2 height cases became the exact numbers.
-BAN_SUITE_FLOOR = 528
+# 520 since the Bans page's turn 3 (Q2, ruled 2026-11-24T22:01:21Z): 8 cases
+# left with the two helpers no product code called. RowHeight: the row's
+# height at the two screens (2); the X5 case keeps its wrap half under a new
+# name. DeletionLineLines: the banned player's line per language (5) and its
+# control (1), with the Settings row's ban line (ruling 23:00:01Z, PART A).
+BAN_SUITE_FLOOR = 520
 
 
 @pytest.mark.parametrize("name", [
@@ -1882,9 +1887,7 @@ BAN_SUITE_FLOOR = 528
     "V2 height: the column in English",
     "V2 height: the reason of 256 and the details of 2000 are whole",
     "V2 height: the lines of the reason and of the details",
-    "V2 height: a reason of 256 and details of 2000 at 1280x720: the row's height, under the canvas's",
-    "V2 height: a reason of 256 and details of 2000 at 2560x1080: the row's height, under the canvas's",
-    "row (X5): a long admin's name wraps the date line, and the row's height counts it",
+    "row (X5): a long admin's name wraps the date line",
     "V3 copy: one press writes exactly the id, one time",
     "V3 copy: asking for the label writes nothing",
     "V4 details: a second click while one is in flight sends nothing",
@@ -1939,13 +1942,6 @@ BAN_SUITE_FLOOR = 528
     "contract: the connection class lan reads local network",
     "contract: the connection class (empty) reads connection type not known",
     "deletion: the line of the banned player's screens",
-    # the banned player's line at its two places, per language (X6)
-    "deletion (X6) en: the line's lines in the Settings cell and on the ban page",
-    "deletion (X6) es: the line's lines in the Settings cell and on the ban page",
-    "deletion (X6) ru: the line's lines in the Settings cell and on the ban page",
-    "deletion (X6) uk: the line's lines in the Settings cell and on the ban page",
-    "deletion (X6) sv: the line's lines in the Settings cell and on the ban page",
-    "deletion (X6, control): at half the cell's width the Spanish line takes two",
     "allow (V5): the deletion address of the own id has no reason; every row of the list keeps its own",
     # the length change: the latest end (X7), the time's edges (T5) and the
     # confirm in the admin's language (X8)

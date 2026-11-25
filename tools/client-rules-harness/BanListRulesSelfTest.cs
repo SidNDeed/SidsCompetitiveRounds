@@ -24,7 +24,6 @@ namespace CompetitiveRounds
             BanListCredit(r);
             BanPicker(r);
             BanTimeLeft(r);
-            BanDeletionLine(r);
             BanDeletionRefused(r);
             BanContract(r);
             BanCatalogues(r);
@@ -165,22 +164,13 @@ namespace CompetitiveRounds
             var t = RowText(e, "left", BFlat, BDate);
             Eq(r, "V2 height: the reason of 256 and the details of 2000 are whole", t.Reason.Length + "|" + t.Details.Length, "256|2009");
             Eq(r, "V2 height: the lines of the reason and of the details", WrappedLines(t.Reason, RowTextPt, col) + "|" + WrappedLines(t.Details, RowTextPt, col), "2|13");
-            // The row: the pads 2 x 6 = 12; the head "Made Up  left" at 15 pt,
-            // one line of 21; the gap 2 and the id line 24; then each text with
-            // its gap of 2: the date with the admin 1 line (21), the reason 2
-            // (40), the details 13 (249), the place 1 (21). 390 units, under
-            // both screens' 1080 and 810.
-            foreach (var size in new[] { new[] { 1280, 720 }, new[] { 2560, 1080 } })
-                Eq(r, "V2 height: a reason of 256 and details of 2000 at " + size[0] + "x" + size[1] + ": the row's height, under the canvas's",
-                   RowHeight(t, col).ToString(inv) + "|" + (RowHeight(t, col) < CanvasUnitsHigh(size[0], size[1])), "390|True");
             // X5: the date and the admin are a wrapped line of their own. With an
             // admin's name of 200 x: "Banned 2026-11-20 by" is 51 + 4.5 + 85 + 4.5
             // + 17 = 162 on the first line; the name moves to the second and is
-            // broken after 167: 3 lines (57). The row: 12 + 21 + 2 + 24 + (2 + 57)
-            // + the reason (2 + 19) + the place (2 + 19) = 160.
+            // broken after 167: 3 lines.
             var m = RowText(One(Eight + ",\"banned_by_name\":\"" + new string('x', 200) + "\""), "left", BFlat, BDate);
-            Eq(r, "row (X5): a long admin's name wraps the date line, and the row's height counts it",
-               WrappedLines(m.Meta, RowTextPt, col) + "|" + RowHeight(m, col).ToString(inv), "3|160");
+            Eq(r, "row (X5): a long admin's name wraps the date line",
+               WrappedLines(m.Meta, RowTextPt, col).ToString(), "3");
             Eq(r, "height: a text as wide as the line is one line", WrappedLines(new string('a', 10), 13, 85.0).ToString(), "1");
             Eq(r, "height: one more glyph is a second line", WrappedLines(new string('a', 11), 13, 85.0).ToString(), "2");
             Eq(r, "height: words wrap at the space", WrappedLines("aaaa aaaa aaaa", 13, 80.0).ToString(), "2");
@@ -530,30 +520,6 @@ namespace CompetitiveRounds
             Eq(r, "length (X8): in English the confirm's lengths are LengthText's, every entry of the list, days and minutes",
                string.Join(",", same.ToArray()) + "|" + LengthWords(2 * 1440) + "|" + LengthWords(90), "True,True,True,True,True,True|2 days|90 minutes");
             Eq(r, "deletion: the line of the banned player's screens", DeletionLine(), "Deleting your data opens again when the ban has ended.");
-        }
-
-        // ── X6: the banned player's line at its two places ─────────────────
-        // Its width by WideAdvance, worked out per glyph: at 13 pt en 422.85,
-        // es 550.20, ru 477.00, uk 496.00, sv 466.00, each under the Settings
-        // cell's 598; at 14 pt en 455.38, es 592.52, ru 513.69, uk 534.15, sv
-        // 501.85, each under the ban page's 636: one line at both places.
-        private static void BanDeletionLine(SelfTestResult r)
-        {
-            I18nCatalogues.Install();
-            string was = I18n.HarnessLocale;
-            try
-            {
-                foreach (string locale in new[] { "en", "es", "ru", "uk", "sv" })
-                {
-                    I18n.HarnessLocale = locale;
-                    Eq(r, "deletion (X6) " + locale + ": the line's lines in the Settings cell and on the ban page",
-                       DeletionLineLines(SettingsLinePt, SettingsCellWidth) + "|" + DeletionLineLines(BanPageLinePt, BanPageLineWidth), "1|1");
-                }
-                // control: at half the cell the Spanish line (550.20) takes two
-                I18n.HarnessLocale = "es";
-                Eq(r, "deletion (X6, control): at half the cell's width the Spanish line takes two", DeletionLineLines(SettingsLinePt, SettingsCellWidth / 2).ToString(), "2");
-            }
-            finally { I18n.HarnessLocale = was; }
         }
 
         // ── T3: V5's answer half ────────────────────────────────────────────
