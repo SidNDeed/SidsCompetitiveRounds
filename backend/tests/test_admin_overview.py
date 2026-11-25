@@ -398,7 +398,7 @@ def test_the_real_gate_refuses_everyone_but_an_admin_with_the_routes_own_signatu
 
     async def past(*a, **k):
         raise Past()
-    monkeypatch.setattr(ao, "kept", past)
+    monkeypatch.setattr(ao, "shared_overview", past)
     monkeypatch.setattr(ao, "ended_bans", past)
     monkeypatch.setattr(ao, "player_file", past)
     roster = [True]
