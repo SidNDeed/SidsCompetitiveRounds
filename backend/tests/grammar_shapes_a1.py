@@ -7135,6 +7135,11 @@ A1_NAMEDTUPLES = frozenset({
 # compared WHOLE, so a use added, removed or changed anywhere in main.py refuses the class.
 # A1_SIGNAL_LINES holds each definition's file:line. The lines and the census rows were measured
 # at 1b1ecbe6 and re-anchor at the merge with main, with the same tool, with the spans' lines.
+# TRADE-GOLD-1 (migration 434): the definitions moved to 47445 and 47461 with the lane's code above
+# them; _pc_trade_schema's clause moved from its line 14 to 15 (its docstring grew), and two new
+# hand-back clauses `except (_DeletionRowHeld, _DeletionPastDeadline): raise` stand in
+# _pc_trade_gold_word (line 11) and _pc_trade_review_check (line 9), each before the catch that
+# reads a failed read as 'off' or prints it, as _pc_trade_schema's does.
 _SIGNAL_TEXT_DELETIONROWHELD = '''class _DeletionRowHeld(Exception):
     """MDPL r1 HIGH: inside a deletion attempt, another transaction held
     what the deletion came to take without a wait: a bet party's players
@@ -7158,8 +7163,8 @@ _SIGNAL_TEXT_DELETIONPASTDEADLINE = '''class _DeletionPastDeadline(Exception):
     nothing written."""
 '''
 A1_SIGNAL_LINES = (
-    ('main.py', 46755, '_DeletionRowHeld'),
-    ('main.py', 46771, '_DeletionPastDeadline'),
+    ('main.py', 47445, '_DeletionRowHeld'),
+    ('main.py', 47461, '_DeletionPastDeadline'),
 )
 A1_SIGNAL_USES = (
     ('main.py', '_DeletionRowHeld', (
@@ -7169,7 +7174,9 @@ A1_SIGNAL_USES = (
         ('_deletion_lock_party_row', 45, 'Load', '_DeletionRowHeld("bet party\'s identity key")'),
         ('_deletion_signal_of', 12, 'Load', '_DeletionRowHeld(_DELETION_WAIT_WHAT)'),
         ('_deletion_take_or_yield', 14, 'Load', '_DeletionRowHeld(what)'),
-        ('_pc_trade_schema', 14, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
+        ('_pc_trade_gold_word', 11, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
+        ('_pc_trade_review_check', 9, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
+        ('_pc_trade_schema', 15, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
         ('_retryable_for_caller', 15, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
         ('_service_player_uuids', 58, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
         ('delete_player_data', 71, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
@@ -7180,7 +7187,9 @@ A1_SIGNAL_USES = (
         ('_deletion_bounded', 53, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
         ('_deletion_bounded', 62, 'Load', 'isinstance(signal, _DeletionPastDeadline)'),
         ('_deletion_signal_of', 10, 'Load', '_DeletionPastDeadline()'),
-        ('_pc_trade_schema', 14, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
+        ('_pc_trade_gold_word', 11, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
+        ('_pc_trade_review_check', 9, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
+        ('_pc_trade_schema', 15, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
         ('_retryable_for_caller', 15, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
         ('_service_player_uuids', 58, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),
         ('delete_player_data', 71, 'Load', '(_DeletionRowHeld, _DeletionPastDeadline)'),

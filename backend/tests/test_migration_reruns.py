@@ -509,6 +509,24 @@ PREREQ = {
                     ('ffa', 'lobby_completed', 409, NULL, '{}'::jsonb, 'pending'),
                     ('ffa', 'ffa_game_contradiction', 409, NULL, '{}'::jsonb, 'filed');
     """),
+    # 434 adds the gold columns, CHECKs and tables to 353's pc_trades and
+    # replaces its guard: 353 whole, over the three tables it names, with
+    # one proposed cards-only trade, so the first run adds the columns over
+    # a row and the second finds every step done.
+    "434": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
+            "CREATE TABLE pc_cards (id UUID PRIMARY KEY);\n"
+            "CREATE TABLE pc_prints (id UUID PRIMARY KEY);\n"
+            + (SQL_DIR / "353_pc_trades.sql").read_text(encoding="utf-8") + """
+        INSERT INTO players (id) VALUES ('00000000-0000-4000-8000-000000000431'),
+                                        ('00000000-0000-4000-8000-000000000432');
+        INSERT INTO pc_trades (pair_lo, pair_hi, proposer, a_prints, b_prints, digest, propose_nonce,
+                               proposer_generation, counterparty_generation, expires_at)
+             VALUES ('00000000-0000-4000-8000-000000000431', '00000000-0000-4000-8000-000000000432',
+                     '00000000-0000-4000-8000-000000000431',
+                     ARRAY['00000000-0000-4000-8000-0000000004a1']::uuid[],
+                     ARRAY['00000000-0000-4000-8000-0000000004b1']::uuid[],
+                     'd434', 'n434_rerun', 0, 0, now() + interval '1 day');
+    """),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -536,6 +554,7 @@ TABLES = {
     "419": ("match_report_quarantine",),
     "421": ("players", "gold_transactions", "admin_actions", "match_report_quarantine", "ffa_lobbies"),
     "426": ("ffa_game_claims", "match_report_quarantine"),
+    "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
 }
 
 MIGRATION_FILES = {
@@ -559,6 +578,7 @@ MIGRATION_FILES = {
     "419": "419_quarantine_digest_posted.sql",
     "421": "421_oct3b_credit_held_ffa_games.sql",
     "426": "426_ffa_game_claims.sql",
+    "434": "434_pc_trade_gold.sql",
 }
 
 
@@ -724,7 +744,8 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 # ── The bar: a second run changes nothing ───────────────────────────────────
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "415", "416", "419", "421", "426"])
+                                    "397", "398", "399", "401", "415", "416", "419", "421", "426",
+                                    "434"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -737,7 +758,8 @@ def test_a_second_run_writes_no_row(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "415", "416", "419", "421", "426"])
+                                    "397", "398", "399", "401", "415", "416", "419", "421", "426",
+                                    "434"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -751,7 +773,8 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426"])
+                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426",
+                                    "434"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -771,7 +794,8 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426"])
+                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426",
+                                    "434"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 

@@ -14,6 +14,16 @@
   "test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish": "the UPGRADE class: control test_r1h_upgrade_control_with_waits_of_the_time_left_the_deletion_is_ended"
  },
  "sites": {
+  "_admin_pc_trade_gold_pause_tx | SELECT id FROM players WHERE steam_id = CAST(:sid AS text) AND deleted_a | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_gold_pause"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
   "_admin_pc_trade_reverse_tx | UPDATE pc_prints SET owner_player_id = CAST(:to AS uuid), acquired_by_tr | 0": {
    "class": "CLEAR",
    "entries": [
@@ -1452,6 +1462,82 @@
    "entries": [
     "pc_trade_cancel",
     "pc_trade_decline"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_move | INSERT INTO gold_transactions (player_id, amount, reason, reference_id,  | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "pc_trade_accept"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_move | UPDATE players SET gold_earned = COALESCE(gold_earned, 0) + CAST(:amt AS | 0": {
+   "class": "KEY",
+   "entries": [
+    "pc_trade_accept"
+   ],
+   "fallback": "UPGRADE",
+   "held": [
+    "players"
+   ],
+   "judged": "UPGRADE",
+   "keys": [
+    "_pc_verified_actor | SELECT pg_advisory_xact_lock_shared(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "A"
+   ],
+   "why": "key = the caller's (_pc_verified_actor takes it shared; the deletion takes the same key exclusive, so the two conflict when the caller is P); rows = the payer's and the receiver's players rows (_pc_trade_gold_move, 434), one of them the proposer's, so when the proposer is P the key is not P's, and the site is judged at its class without the key, UPGRADE: the same transaction already holds both parties' players rows FOR NO KEY UPDATE from L3 (_pc_trade_lock_players, judged UPGRADE), so this UPDATE takes no row lock the accept does not hold already; bound (iii) as there"
+  },
+  "_pc_trade_gold_move | UPDATE players SET gold_spent = COALESCE(gold_spent, 0) + CAST(:amt AS i | 0": {
+   "class": "KEY",
+   "entries": [
+    "pc_trade_accept"
+   ],
+   "fallback": "UPGRADE",
+   "held": [
+    "players"
+   ],
+   "judged": "UPGRADE",
+   "keys": [
+    "_pc_verified_actor | SELECT pg_advisory_xact_lock_shared(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "A"
+   ],
+   "why": "key = the caller's (_pc_verified_actor takes it shared; the deletion takes the same key exclusive, so the two conflict when the caller is P); rows = the payer's and the receiver's players rows (_pc_trade_gold_move, 434), one of them the proposer's, so when the proposer is P the key is not P's, and the site is judged at its class without the key, UPGRADE: the same transaction already holds both parties' players rows FOR NO KEY UPDATE from L3 (_pc_trade_lock_players, judged UPGRADE), so this UPDATE takes no row lock the accept does not hold already; bound (iii) as there"
+  },
+  "_pc_trade_gold_return | INSERT INTO gold_transactions (player_id, amount, reason, reference_id,  | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_reverse"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_return | UPDATE players SET gold_earned = COALESCE(gold_earned, 0) - CAST(:amt AS | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_reverse"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_return | UPDATE players SET gold_spent = COALESCE(gold_spent, 0) - CAST(:amt AS i | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_reverse"
    ],
    "fallback": "CLEAR",
    "held": [],
