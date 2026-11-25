@@ -3511,3 +3511,46 @@ def test_tg_g9_absent_parameters_turn_gold_off_and_cards_go_on(env):
         t = await _executed(ctx, a, b, [mine], [card])
         assert await _status(t["trade_id"]) == "executed"
     scenario(env, body)
+
+
+def test_tg_c6_fifteen_for_fifteen_without_gold(env):
+    """ADD2 C6: a second-generation trade by its cards alone executes; its
+    digest is pctl2 with the gold term of no gold; a reader without the
+    capability does not see it."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(15)]
+        get = [await _print(ctx, b, subject) for _ in range(15)]
+        status, t = await propose_gold(ctx, "p", a, b, give, get)
+        assert status == 200, t
+        assert t["digest"] == _pc.trade_digest(_pc.trade_items(a.steam, give, b.steam, get))
+        assert _pc.trade_items(a.steam, give, b.steam, get).endswith("|gold:-:0")
+        status, plain = await read_trades(ctx, "r", b, "full")
+        assert plain["received_open"] == [] and plain["bounds"]["prints_per_side_max"] == 3
+        assert _err(await accept_gold(ctx, "acc0", b, t, action="accept")) == (409, "outdated")
+        status, done = await accept_gold(ctx, "acc", b, t)
+        assert status == 200, done
+        assert all([await _owner(p) == b.pid for p in give]) and all([await _owner(p) == a.pid for p in get])
+    scenario(env, body)
+
+
+def test_tg_c6_fifteen_for_one_with_gold(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        get = [await _print(ctx, b, subject) for _ in range(15)]
+        status, t = await propose_gold(ctx, "p", a, b, [], get, give_gold="2000")
+        assert status == 200, t
+        status, done = await accept_gold(ctx, "acc", b, t)
+        assert status == 200, done
+        assert await _balances(a, b) == [1000, 5000]
+        assert all([await _owner(p) == a.pid for p in get])
+    scenario(env, body)
+
+
+def test_tg_c4_a_fourth_print_while_the_generation_is_off(env):
+    async def body(ctx):
+        (a, b), subject = await _world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(4)]
+        theirs = await _print(ctx, b, subject)
+        return await propose(ctx, "p", a, b, give, [theirs])
+    assert _err(scenario(env, body)) == (422, "bad_request")

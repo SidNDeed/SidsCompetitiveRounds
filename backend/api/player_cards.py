@@ -77,7 +77,8 @@ PC_ECONOMY = {
 # them, read from the bounds of the full trades read, and hardcodes none.
 PC_TRADE = {
     "enabled": True,                    # the kill switch for propose and accept (3.13)
-    "prints_per_side_max": 3,           # Q2
+    "prints_per_side_max": 3,           # Q2; the first generation's bound, the released client's
+    "prints_per_side_max_gen2": 15,     # the second generation's bound (Sid, 25 Nov)
     "ttl_hours": 48,                    # Q3
     "open_sent_max": 5,                 # open proposals one player has sent
     "open_received_max": 10,            # open proposals one player can be sent
@@ -285,15 +286,21 @@ def trade_items(steam_id: str, give, to: str, get, gold=None) -> str:
         items = "pctl2|" + block(X) + "|" + block(Y) + "|gold:" + payer + ":" + amount
 
     (an empty side's block is "steam_id:"; the amount is decimal, no sign,
-    no leading zero). Without gold, or with 0, the text is pctl1, unchanged.
+    no leading zero). A trade of the second generation without gold (a
+    side above the first generation's bound) is pctl2 too, its gold term
+    "gold:-:0". Without gold and within the first bound the text is pctl1,
+    unchanged.
     Raises ValueError on a payer that is neither party or an amount outside
     1..gold_max."""
     def block(party, ids):
         return str(party) + ":" + ",".join(sorted(str(_uuid.UUID(str(v))) for v in ids))
     first, second = sorted(((str(steam_id), give), (str(to), get)), key=lambda side: side[0])
     amount = 0 if gold is None else int(gold[1])
-    if amount == 0:
+    gen1 = int(PC_TRADE["prints_per_side_max"])
+    if amount == 0 and len(list(give)) <= gen1 and len(list(get)) <= gen1:
         return "pctl1|" + block(*first) + "|" + block(*second)
+    if amount == 0:
+        return "pctl2|" + block(*first) + "|" + block(*second) + "|gold:-:0"
     payer = str(gold[0])
     if payer not in (str(steam_id), str(to)) or not 1 <= amount <= int(PC_TRADE["gold_max"]):
         raise ValueError("a trade's gold names a payer of the trade and 1..gold_max")

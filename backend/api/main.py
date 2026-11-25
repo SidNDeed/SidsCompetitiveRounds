@@ -31682,12 +31682,15 @@ def _pc_trade_uuid(value: str) -> str | None:
     return canon if canon == value else None
 
 
-def _pc_trade_side(value: str) -> list | None:
-    """A comma-separated side of 1..prints_per_side_max print ids,
-    canonicalised; None on any malformed id, an empty or oversized side, or a
-    duplicate (a side names each print once)."""
+def _pc_trade_side(value: str, side_max: int | None = None) -> list | None:
+    """A comma-separated side of 1..side_max print ids (the first
+    generation's bound when not given), canonicalised; None on any malformed
+    id, an empty or oversized side, or a duplicate (a side names each print
+    once)."""
+    if side_max is None:
+        side_max = int(_pc.PC_TRADE["prints_per_side_max"])
     parts = [p.strip() for p in str(value or "").split(",")]
-    if not parts or any(not p for p in parts) or len(parts) > int(_pc.PC_TRADE["prints_per_side_max"]):
+    if not parts or any(not p for p in parts) or len(parts) > int(side_max):
         return None
     try:
         ids = [str(uuid.UUID(p)) for p in parts]
@@ -33908,10 +33911,26 @@ def _pc_trade_has_gold(t) -> bool:
 
 
 def _pc_trade_gen2(t) -> bool:
-    """A second-generation trade: one a first-generation client cannot show
-    (today: one holding gold). The read's _PC_TRADE_GEN1_ONLY_SQL is its SQL
-    twin; the two change together."""
-    return _pc_trade_has_gold(t)
+    """A second-generation trade: one a first-generation client cannot show:
+    it holds gold, or either side holds more prints than the first
+    generation's bound (PC_TRADE["prints_per_side_max"], the released
+    client's). Every gate calls this function; the read's
+    _pc_trade_gen1_only_sql is its SQL twin, and the two change together."""
+    gen1 = int(_pc.PC_TRADE["prints_per_side_max"])
+    return (_pc_trade_has_gold(t) or len(t["a_prints"] or ()) > gen1 or len(t["b_prints"] or ()) > gen1)
+
+
+def _pc_trade_gen2_on() -> bool:
+    """The second generation is on: trading is on and its first client
+    version is set. (Gold also needs the parameters row: _pc_trade_gold_state.)"""
+    return bool(_pc.PC_TRADE["enabled"]) and _pc.PC_TRADE_GEN2_MIN_CLIENT is not None
+
+
+def _pc_trade_side_max(gen2_on: bool) -> int:
+    """The bound of a side a proposal may carry: the second generation's
+    while it is on, else the first generation's (a print past it answers
+    what a fourth print answered before, C4)."""
+    return int(_pc.PC_TRADE["prints_per_side_max_gen2" if gen2_on else "prints_per_side_max"])
 
 
 def _pc_trade_view(t, viewer_pid: str, prints: dict, ctx, slim: bool = False,
@@ -33933,6 +33952,13 @@ def _pc_trade_view(t, viewer_pid: str, prints: dict, ctx, slim: bool = False,
         view["get_gold"] = int(t["b_gold"] if viewer_lo else t["a_gold"])
         if gold_block is not False and _pc_trade_has_gold(t):
             view["gold_block"] = gold_block
+        if slim:                                   # C10: a slim (recent) row's faces, for a trade2 reader
+            for key in ("give", "get"):
+                for d in view[key]:
+                    if not d.get("gone"):
+                        full = prints.get(d["print_id"]) or {}
+                        d["face_rev"] = full.get("face_rev")
+                        d["face_locale"] = ctx["locale"]
     return view
 
 
@@ -34530,6 +34556,18 @@ async def _pc_trade_review_check(db: AsyncSession, t) -> None:
             raise _pc_trade_refusal("gold_off")
 
 
+async def _pc_trade_propose_gen2_gate(db: AsyncSession, cp_pid: str) -> None:
+    """G3c for a second-generation proposal (one holding gold, or a side
+    above the first generation's bound): the other player's recorded client
+    version at or above PC_TRADE_GEN2_MIN_CLIENT, an unknown version
+    refused, else counterparty_outdated. The caller holds L3."""
+    cp_version = (await db.execute(text("SELECT mod_version FROM players WHERE id = CAST(:pid AS uuid)"),
+                                   {"pid": cp_pid})).scalar_one_or_none()
+    if (_pc.PC_TRADE_GEN2_MIN_CLIENT is None
+            or not _mod_version_at_least(cp_version, _pc.PC_TRADE_GEN2_MIN_CLIENT)):
+        raise _pc_trade_refusal("counterparty_outdated", permanent=False)
+
+
 async def _pc_trade_propose_gold_gate(db: AsyncSession, actor: str, cp_pid: str, give_gold: int, get_gold: int):
     """P11's gold terms for a proposal holding gold, under the two players
     locks (L3), in this order: gold_off (G10); counterparty_outdated (G3c:
@@ -34541,10 +34579,7 @@ async def _pc_trade_propose_gold_gate(db: AsyncSession, actor: str, cp_pid: str,
     reason, _doc, _digest = await _pc_trade_gold_state(db)
     if reason != "on":
         raise _pc_trade_refusal("gold_off", permanent=False)
-    cp_version = (await db.execute(text("SELECT mod_version FROM players WHERE id = CAST(:pid AS uuid)"),
-                                   {"pid": cp_pid})).scalar_one_or_none()
-    if not _mod_version_at_least(cp_version, _pc.PC_TRADE_GEN2_MIN_CLIENT):
-        raise _pc_trade_refusal("counterparty_outdated", permanent=False)
+    await _pc_trade_propose_gen2_gate(db, cp_pid)
     paused = await _pc_trade_gold_paused(db, [actor, cp_pid])
     if actor in paused:
         raise _pc_trade_refusal("gold_paused", permanent=False)
@@ -34572,8 +34607,9 @@ async def _pc_trade_propose_tx(request, db: AsyncSession, steam_id: str, sig: st
         raise _pc_trade_refusal("gold_shape", 422, permanent=True)
     if (gg > 0 and not str(get or "").strip()) or (gt > 0 and not str(give or "").strip()):
         raise _pc_trade_refusal("gold_shape", 422, permanent=True)   # the receiver of gold gives no card
-    give_ids = [] if (gg > 0 and not str(give or "").strip()) else _pc_trade_side(give)   # P1
-    get_ids = [] if (gt > 0 and not str(get or "").strip()) else _pc_trade_side(get)
+    side_max = _pc_trade_side_max(_pc_trade_gen2_on())
+    give_ids = [] if (gg > 0 and not str(give or "").strip()) else _pc_trade_side(give, side_max)   # P1
+    get_ids = [] if (gt > 0 and not str(get or "").strip()) else _pc_trade_side(get, side_max)
     gold = (steam_id, gg) if gg > 0 else ((to, gt) if gt > 0 else None)
     if (not _PC_TRADE_STEAM_RE.match(steam_id or "") or not _PC_TRADE_STEAM_RE.match(to or "")
             or not _PC_TRADE_NONCE_RE.match(nonce or "") or not _PC_TRADE_DIGEST_RE.match(digest or "")
@@ -34613,6 +34649,8 @@ async def _pc_trade_propose_tx(request, db: AsyncSession, steam_id: str, sig: st
         raise _pc_trade_refusal("private", 403, permanent=True)
     if gold is not None:                                  # the gold terms (434), under L3
         await _pc_trade_propose_gold_gate(db, actor, cp_pid, gg, gt)
+    elif max(len(give_ids), len(get_ids)) > int(_pc.PC_TRADE["prints_per_side_max"]):
+        await _pc_trade_propose_gen2_gate(db, cp_pid)     # a second-generation trade by its cards
     _pc_trade_raise(_pc_trade_prints_refusal(((give_ids, actor), (get_ids, cp_pid)), locked))
     if await _pc_trade_held(db, give_ids):
         raise _pc_trade_refusal("print_offered_elsewhere")
@@ -34966,13 +35004,16 @@ async def pc_trade_cancel(
 
 # ---- reads (3.7): never write -- no void, no expiry, no touch ----
 
-def _pc_trade_bounds() -> dict:
+def _pc_trade_bounds(gen2_caps: bool = False) -> dict:
     """Every PC_TRADE value the client displays (it hardcodes none)."""
     keys = ("prints_per_side_max", "ttl_hours", "open_sent_max", "open_received_max", "proposals_per_day",
             "executed_per_day", "executed_per_pair_day", "decline_cooldown_hours", "reversal_window_minutes",
             "reversal_cooldown_hours", "min_ranked_series", "min_mod_age_days", "traded_discard_shards",
             "recent_days")
-    return {k: int(_pc.PC_TRADE[k]) for k in keys}
+    out = {k: int(_pc.PC_TRADE[k]) for k in keys}
+    if gen2_caps and _pc_trade_gen2_on():      # C2: 15 only for a trade2 reader while the generation is on
+        out["prints_per_side_max"] = int(_pc.PC_TRADE["prints_per_side_max_gen2"])
+    return out
 
 
 def _pc_trade_caps(caps) -> bool:
@@ -34986,7 +35027,13 @@ def _pc_trade_caps(caps) -> bool:
 # second-generation trade anywhere in the read (it cannot show one). The
 # filter is a fixed SQL text, the SQL twin of _pc_trade_gen2, appended to
 # each of the read's trade statements only for such a reader.
-_PC_TRADE_GEN1_ONLY_SQL = " AND a_gold = 0 AND b_gold = 0"
+def _pc_trade_gen1_only_sql(alias: str = "") -> str:
+    """The SQL twin of `not _pc_trade_gen2(t)` over a pc_trades row named
+    `alias` (no alias: the bare table). The bound is the setting's integer."""
+    gen1 = int(_pc.PC_TRADE["prints_per_side_max"])
+    p = alias + "." if alias else ""
+    return (f" AND {p}a_gold = 0 AND {p}b_gold = 0"
+            f" AND cardinality({p}a_prints) <= {gen1} AND cardinality({p}b_prints) <= {gen1}")
 
 
 async def _pc_trades_read_tx(request, db: AsyncSession, steam_id: str, sig: str, view: str, caps=None):
@@ -34997,7 +35044,7 @@ async def _pc_trades_read_tx(request, db: AsyncSession, steam_id: str, sig: str,
     player = await _pc_verified_actor(request, steam_id, sig, _pc.canon_read(steam_id, "trades", view), db)
     pid = str(player.id)
     gen2_caps = _pc_trade_caps(caps)
-    no_gold = "" if gen2_caps else _PC_TRADE_GEN1_ONLY_SQL
+    no_gold = "" if gen2_caps else _pc_trade_gen1_only_sql()
     me = (await db.execute(text("""
         SELECT pc_trades_open, pc_settings_revision, now() AS server_now FROM players WHERE id = CAST(:pid AS uuid)
     """), {"pid": pid})).mappings().one()
@@ -35021,12 +35068,12 @@ async def _pc_trades_read_tx(request, db: AsyncSession, steam_id: str, sig: str,
         SELECT (SELECT count(*) FROM pc_trades
                  WHERE status IN ('executed', 'reversed')
                    AND (pair_lo = CAST(:pid AS uuid) OR pair_hi = CAST(:pid AS uuid))
-                   AND (executed_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date) AS executed_today,
+                   AND (executed_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date""" + no_gold + """) AS executed_today,
                (SELECT count(*) FROM pc_trades
                  WHERE proposer = CAST(:pid AS uuid)
-                   AND (created_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date) AS proposals_today
+                   AND (created_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date""" + no_gold + """) AS proposals_today
     """), {"pid": pid})).mappings().one()
-    t_no_gold = no_gold.replace(" a_gold", " t.a_gold").replace(" b_gold", " t.b_gold")
+    t_no_gold = "" if gen2_caps else _pc_trade_gen1_only_sql("t")
     offers = (await db.execute(text(_PC_TRADE_ROW_SQL + """
      WHERE (t.pair_lo = CAST(:pid AS uuid) OR t.pair_hi = CAST(:pid AS uuid))
        AND t.status = 'proposed' AND t.expires_at > now()""" + t_no_gold + """
@@ -35043,7 +35090,7 @@ async def _pc_trades_read_tx(request, db: AsyncSession, steam_id: str, sig: str,
     ctx = await _pc_face_ctx(db, _pc_locale(request))
     named = [p for t in list(offers) + list(recent) for p in list(t["a_prints"]) + list(t["b_prints"])]
     prints = await _pc_trade_prints_by_id(db, named, ctx)
-    bounds = {**_pc_trade_bounds(), "executed_today": int(today["executed_today"]),
+    bounds = {**_pc_trade_bounds(gen2_caps), "executed_today": int(today["executed_today"]),
               "proposals_today": int(today["proposals_today"])}
     blocks = {}
     if gen2_caps:

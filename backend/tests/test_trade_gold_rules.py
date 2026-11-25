@@ -295,23 +295,36 @@ def test_read_capability_word(caps, want):
     assert _main()._pc_trade_caps(caps) is want
 
 
-@pytest.mark.parametrize("a_gold,b_gold", [(0, 0), (5, 0), (0, 2000)])
-def test_the_first_generation_filter_and_the_predicate_agree(a_gold, b_gold):
-    """_PC_TRADE_GEN1_ONLY_SQL keeps exactly the rows _pc_trade_gen2 calls
-    first-generation; the filter's text is fixed (no bound value)."""
+@pytest.mark.parametrize("a_gold,b_gold,na,nb", [
+    (0, 0, 1, 1), (0, 0, 3, 3), (0, 0, 0, 3), (5, 0, 0, 1), (0, 2000, 1, 0),
+    (0, 0, 4, 1), (0, 0, 1, 15), (7, 0, 0, 4),
+])
+def test_the_first_generation_filter_and_the_predicate_agree(a_gold, b_gold, na, nb):
+    """C1/C3a: _pc_trade_gen1_only_sql keeps exactly the rows _pc_trade_gen2
+    calls first-generation (no gold, each side within the first bound); the
+    SQL is evaluated here by a second reading of its text."""
+    import re as _re
     m = _main()
-    sql = m._PC_TRADE_GEN1_ONLY_SQL
-    assert sql == " AND a_gold = 0 AND b_gold = 0"
-    kept = (a_gold == 0 and b_gold == 0)
-    assert kept is (not m._pc_trade_gen2({"a_gold": a_gold, "b_gold": b_gold}))
+    sql = m._pc_trade_gen1_only_sql("t")
+    gen1 = _pc.PC_TRADE["prints_per_side_max"]
+    assert sql == (" AND t.a_gold = 0 AND t.b_gold = 0"
+                   " AND cardinality(t.a_prints) <= %d AND cardinality(t.b_prints) <= %d" % (gen1, gen1))
+    row = {"a_gold": a_gold, "b_gold": b_gold, "a_prints": ["x"] * na, "b_prints": ["y"] * nb}
+    env = {"t.a_gold": a_gold, "t.b_gold": b_gold, "cardinality(t.a_prints)": na, "cardinality(t.b_prints)": nb}
+    terms = [t.strip() for t in sql.split(" AND ") if t.strip()]
+    kept = True
+    for term in terms:
+        lhs, op, rhs = _re.match(r"^(.+?) (=|<=) (\d+)$", term).groups()
+        kept = kept and (env[lhs] == int(rhs) if op == "=" else env[lhs] <= int(rhs))
+    assert kept is (not m._pc_trade_gen2(row))
 
 
 def test_every_trade_statement_of_the_read_carries_the_filter():
     import inspect
     src = inspect.getsource(_main()._pc_trades_read_tx)
-    assert src.count('""" + no_gold + """') == 1
+    assert src.count('""" + no_gold + """') == 3     # the open ids and the two daily counts
     assert src.count('""" + t_no_gold + """') == 2
-    assert src.count("FROM pc_trades") == 3          # the open ids and the two daily counts' table ...
+    assert src.count("FROM pc_trades") == 3          # the open ids and the two daily counts ...
     assert src.count("_PC_TRADE_ROW_SQL") == 2       # ... and the offers and the recent rows
 
 
@@ -563,3 +576,105 @@ def test_the_income_pie_leaves_out_the_trade_reasons_and_no_other_reader_names_t
     allowed = pie + _src("_pc_trade_gold_move") + _src("_pc_trade_gold_return")
     for reason in ("trade_gold_paid", "trade_gold_received", "trade_gold_reversal"):
         assert full.count("'%s'" % reason) == allowed.count("'%s'" % reason), reason
+
+
+# ----------------------------------- ADD2: the second generation by its cards
+
+def _items2_second(steam, give, to, get, payer, amount):
+    """A second implementation of the pctl2 text (C5)."""
+    import uuid as _u
+
+    def block(party, ids):
+        return party + ":" + ",".join(sorted(str(_u.UUID(v)) for v in ids))
+    sides = sorted([(steam, give), (to, get)], key=lambda x: x[0])
+    tail = "|gold:-:0" if not amount else "|gold:%s:%d" % (payer, amount)
+    return "pctl2|" + block(*sides[0]) + "|" + block(*sides[1]) + tail
+
+
+def _ids(n, base):
+    return ["%08x-0000-4000-8000-%012x" % (base, i) for i in range(1, n + 1)]
+
+
+def test_c5_vector_15_for_15_without_gold():
+    give, get = _ids(15, 0xA0), _ids(15, 0xB0)
+    t = _pc.trade_items(S1, give, S2, get)
+    assert t == _items2_second(S1, give, S2, get, None, 0)
+    assert t.startswith("pctl2|") and t.endswith("|gold:-:0")
+    assert _pc.trade_digest(t) == hashlib.sha256(t.encode("ascii")).hexdigest()
+
+
+def test_c5_vector_4_for_1_with_gold():
+    give, get = _ids(4, 0xC0), _ids(1, 0xD0)
+    t = _pc.trade_items(S2, give, S1, get, gold=(S2, 250))
+    assert t == _items2_second(S2, give, S1, get, S2, 250)
+    assert t.endswith("|gold:%s:250" % S2)
+
+
+def test_c5_three_a_side_without_gold_stays_pctl1():
+    assert _pc.trade_items(S1, _ids(3, 1), S2, _ids(3, 2)).startswith("pctl1|")
+
+
+def test_c1_settings():
+    assert _pc.PC_TRADE["prints_per_side_max"] == 3
+    assert _pc.PC_TRADE["prints_per_side_max_gen2"] == 15
+
+
+@pytest.mark.parametrize("on,n,ok", [(False, 3, True), (False, 4, False), (True, 15, True), (True, 16, False)])
+def test_c4_the_side_bound_of_a_proposal(monkeypatch, on, n, ok):
+    m = _main()
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", "9.0.0" if on else None)
+    side = ",".join(_ids(n, 0xE0))
+    assert (m._pc_trade_side(side, m._pc_trade_side_max(m._pc_trade_gen2_on())) is not None) is ok
+
+
+def test_c4_a_fourth_print_answers_as_before_while_the_generation_is_off(monkeypatch):
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", None)
+    assert _propose(monkeypatch, ",".join(_ids(4, 0xF0)), VC) == (422, "bad_request")
+    assert _propose(monkeypatch, ",".join(_ids(3, 0xF0)), VC) == "db"
+
+
+def test_c4_above_15_answers_as_a_fourth_did(monkeypatch):
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", "9.0.0")
+    assert _propose(monkeypatch, ",".join(_ids(16, 0xF1)), VC) == (422, "bad_request")
+    assert _propose(monkeypatch, ",".join(_ids(15, 0xF1)), VC) == "db"
+
+
+@pytest.mark.parametrize("caps,on,want", [(False, True, 3), (True, False, 3), (True, True, 15), (False, False, 3)])
+def test_c2_the_bound_the_read_answers(monkeypatch, caps, on, want):
+    m = _main()
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", "9.0.0" if on else None)
+    assert m._pc_trade_bounds(caps)["prints_per_side_max"] == want
+    assert m._pc_trade_bounds()["prints_per_side_max"] == 3
+
+
+def test_c3c_a_cards_only_second_generation_proposal_wants_the_version():
+    src = _src("_pc_trade_propose_tx")
+    assert "elif max(len(give_ids), len(get_ids)) > int(_pc.PC_TRADE[\"prints_per_side_max\"]):" in src
+    gate = _src("_pc_trade_propose_gen2_gate")
+    assert "counterparty_outdated" in gate and "_mod_version_at_least" in gate
+
+
+class _LockDb:
+    def __init__(self):
+        self.order = []
+
+    async def execute(self, stmt, params=None):
+        self.order.append(params["print"])
+
+        class _R:
+            def mappings(self):
+                return self
+
+            def first(self):
+                return None
+        return _R()
+
+
+def test_c6_the_prints_are_locked_in_one_ascending_order_whatever_the_sides():
+    """Two accepts that share prints take them in one global order (ascending
+    id over both sides together), so no two wait on each other in a ring."""
+    m = _main()
+    a, b = _ids(15, 0x50), _ids(15, 0x40)
+    db = _LockDb()
+    asyncio.run(m._pc_trade_lock_prints(db, list(reversed(a)) + b))
+    assert db.order == sorted(a + b) and len(db.order) == 30
