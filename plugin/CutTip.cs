@@ -29,12 +29,15 @@ namespace CompetitiveRounds
             if (comp == null) return;
             if (!BoardTextRules.Lost(GameStateWatcher.StripRichText(shownRich ?? ""), name, title))
             {
+                cells.Remove(tmp);
                 // F8 (CLIENT-FOLD-4-FIX1): the hovered cell now shows all of its text: the line goes at once
                 if (ReferenceEquals(shownFor, tmp)) Hide();
-                cells.Remove(tmp);
                 return;
             }
             Cell c;
+            if (!cells.TryGetValue(tmp, out c))
+                cells[tmp] = c = new Cell { tmp = comp };
+            c.whole = name + (string.IsNullOrEmpty(title) ? "" : " [" + title + "]");
             // F8: the hovered cell was filled with another text: the line says the new one at once
             if (ReferenceEquals(shownFor, tmp) && line != null && OverlayRules.TipRewrite(true, panel != null && panel.Visible, shownText, c.whole))
                 Say(c.whole);
@@ -44,9 +47,6 @@ namespace CompetitiveRounds
         {
             shownText = whole;
             UIFactory.SetTextRaw(line, "<b>" + whole.Replace("<", "(").Replace(">", ")") + "</b>");
-            if (!cells.TryGetValue(tmp, out c))
-                cells[tmp] = c = new Cell { tmp = comp };
-            c.whole = name + (string.IsNullOrEmpty(title) ? "" : " [" + title + "]");
         }
 
         internal static void Tick()
@@ -81,7 +81,6 @@ namespace CompetitiveRounds
                 if (p.gameObject.name == "Viewport" && !NativeUI.PointerOverActive(p.gameObject)) return true;
             return false;
         }
-                shownText = null;
 
         private static void Show(object key, Cell c, Vector2 mouse)
         {
@@ -94,11 +93,11 @@ namespace CompetitiveRounds
                 line = panel.AddText("Line", PAD, 0f, 1200f, H, 16f, Color.white, UIFactory.AlignMidLeft);
                 UIFactory.SetOverflowMode(line, 0);
                 shownFor = null;
+                shownText = null;
             }
             if (OverlayRules.TipRewrite(ReferenceEquals(shownFor, key), panel.Visible, shownText, c.whole))
             {
                 shownFor = key;
-            shownText = null;
                 Say(c.whole);
             }
             float w = UIFactory.MeasureTextWidth(line, c.whole);
@@ -112,6 +111,7 @@ namespace CompetitiveRounds
         internal static void Hide()
         {
             shownFor = null;
+            shownText = null;
             if (panel != null && panel.Visible) panel.Hide();
         }
     }

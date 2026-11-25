@@ -21,6 +21,7 @@ namespace CompetitiveRounds
             AuditCases(r);
             FlightCases(r);
             TipCases(r);
+            return r;
         }
 
         // ---- F8: the cut-text line follows the text of the cell it shows -----------------
@@ -35,7 +36,6 @@ namespace CompetitiveRounds
                 !same && changed && other && hidden, "same=" + same + " new text=" + changed + " other cell=" + other + " hidden=" + hidden);
         }
 
-            return r;
         // ---- F4: one in-flight mark, a host and a generation, expiry by a bound ----------
 
         private static void FlightCases(SelfTestResult r)
@@ -70,7 +70,6 @@ namespace CompetitiveRounds
                 InFlightMark.AdminReadSeconds > limit && InFlightMark.AdminReadSeconds <= limit + 120, "bound=" + InFlightMark.AdminReadSeconds + " limit=" + limit);
         }
 
-        }
         // ---- F3: the audit writes no shown text under a surface that holds admin data ----
 
         private static void AuditCases(SelfTestResult r)
@@ -86,7 +85,6 @@ namespace CompetitiveRounds
             Check(r, "audit: either path of a pair counts; a sibling whose name only begins the same does not",
                 pair && !near && same, "pair=" + pair + " sibling=" + near + " the mark itself=" + same);
         }
-
 
         // ---- F5: what one Escape closes --------------------------------------------------
 

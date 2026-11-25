@@ -8080,7 +8080,7 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/cosmetic-frames?admin_steam_id={Escape(adminSteamId)}"
                 + $"&submission_id={submissionId}&sig={sig}",
-                (ok, resp) =>
+                UnderSameAuthority((ok, resp) =>
                 {
                     if (!ok) { _cosmeticFramesRequested.Remove(submissionId); return; }
                     try
@@ -8212,7 +8212,7 @@ namespace CompetitiveRounds
             string sig = ComputeHmacHex($"artist:{steamId}:my-submissions");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/artist/my-submissions?steam_id={Escape(steamId)}&sig={sig}",
-                UnderSameAuthority((ok, resp) =>
+                (ok, resp) =>
                 {
                     if (ok)
                     {
@@ -8259,7 +8259,7 @@ namespace CompetitiveRounds
                         catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] admin-subs parse: " + ex.GetType().Name); }
                     }
                     callback?.Invoke(ok, list);
-                }));
+                })));
         }
 
         // [N1 client half] sessionAware — private artist read (unreleased
@@ -8351,7 +8351,7 @@ namespace CompetitiveRounds
                     Plugin.Log.LogInfo($"[COSMETIC] catalog placement {sku}: ok={ok}");
                     if (ok) FetchMySubmissions(steamId);
                     callback?.Invoke(ok, resp);
-                })));
+                }));
         }
 
         public static void FetchCosmeticReleaseCandidatesAdmin(
@@ -8403,7 +8403,7 @@ namespace CompetitiveRounds
                     }
                 }
                 callback?.Invoke(ok, list, resp);
-            }));
+            })));
         }
 
         public static void AdminReviewCosmetic(string adminSteamId, int submissionId, bool approve,

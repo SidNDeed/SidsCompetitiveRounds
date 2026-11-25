@@ -3634,9 +3634,9 @@
   "abandoned",
   "absorbs everything",
   "account deleted",
+  "account deleted, {0}",
   "actions, 30 UTC days",
   "admin {0}",
-  "account deleted, {0}",
   "advanced",
   "advisory",
   "after a handful of series",
@@ -3812,13 +3812,13 @@
   "mutual forfeit",
   "name kept with the ban",
   "name not known",
+  "name not known, {0}",
   "name too short (letters/numbers/spaces only)",
   "nametag",
   "never active in a room or on match-found",
   "no - casual",
   "no - stop",
   "no build recorded for these games",
-  "name not known, {0}",
   "no card data",
   "no cards recorded",
   "no data",
@@ -4062,24 +4062,24 @@
   "{0} (hold, in a lobby) - ready up / join",
   "{0} (hold, in a match) - live scoreboard",
   "{0} (tap, while typing in chat) - switch the chat language channel",
+  "{0} ({1} different regions)",
   "{0} + {1} more",
   "{0} - cycle the chat overlay mode",
   "{0} - cycle your equipped map skins",
   "{0} - move.  {1} - jump",
   "{0} - open / close the competitive menu",
-  "{0} ({1} different regions)",
   "{0} - open in-game chat",
   "{0} - refused",
   "{0} - shoot.  {1} - block",
   "{0} - top of the ladder.",
   "{0} - {1} games - {2} played",
+  "{0} - {1}, first seen {2}",
+  "{0} - {1}, first seen {2}, last seen {3}",
+  "{0} - {1}, last seen {2}",
   "{0} / {1} unlocked",
   "{0} <b>won</b> {1}-{2}",
   "{0} Block Rate",
   "{0} Blocks",
-  "{0} - {1}, first seen {2}",
-  "{0} - {1}, first seen {2}, last seen {3}",
-  "{0} - {1}, last seen {2}",
   "{0} GOT A POINT",
   "{0} GOT HALF A POINT",
   "{0} Hit Rate",
@@ -4157,10 +4157,7 @@
   "{0} wins the game!",
   "{0} years ago",
   "{0}'s binder is private - they can still propose a trade to you",
-  "{0}, the oldest from {1}",
-  "{0}-card draw",
   "{0}, also used by one other account",
-  "{0}, used by no other account",
   "{0}, also used by {1} other accounts",
   "{0}, last on {1}",
   "{0}, last on {1}, also used by one other account",
@@ -4184,6 +4181,9 @@
   "{0}, on {1} days, last on {2}, also used by {3} other accounts",
   "{0}, on {1} days, last on {2}, used by no other account",
   "{0}, on {1} days, used by no other account",
+  "{0}, the oldest from {1}",
+  "{0}, used by no other account",
+  "{0}-card draw",
   "{0}-player FFA",
   "{0}-player FFA starting in 5 seconds!",
   "{0}: <color=#888>(not bound)</color>",
@@ -22345,11 +22345,6 @@
   },
   "abandoned": {
    "surface": "AdminPageRules",
-  "account deleted, {0}": {
-   "surface": "BanListRules",
-   "location": "Who",
-   "kind": "TrF"
-  },
    "location": "SeriesStatus",
    "kind": "Tr"
   },
@@ -22362,6 +22357,11 @@
    "surface": "BanListRules",
    "location": "NameWord",
    "kind": "Tr"
+  },
+  "account deleted, {0}": {
+   "surface": "BanListRules",
+   "location": "Who",
+   "kind": "TrF"
   },
   "actions, 30 UTC days": {
    "surface": "AdminPageRules",
@@ -23248,6 +23248,11 @@
    "location": "BanPickerLabel, LinkName, NameWord",
    "kind": "Tr"
   },
+  "name not known, {0}": {
+   "surface": "BanListRules",
+   "location": "Who",
+   "kind": "TrF"
+  },
   "name too short (letters/numbers/spaces only)": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -23255,11 +23260,6 @@
   },
   "nametag": {
    "surface": "NativeUI",
-  "name not known, {0}": {
-   "surface": "BanListRules",
-   "location": "Who",
-   "kind": "TrF"
-  },
    "location": "TrKindWord",
    "kind": "Tr"
   },
@@ -24498,13 +24498,13 @@
    "location": "BuildKeyboard",
    "kind": "TrF"
   },
-  "{0} + {1} more": {
-   "surface": "SpectatorHud",
   "{0} ({1} different regions)": {
    "surface": "BanListRules",
    "location": "RegionText",
    "kind": "TrF"
   },
+  "{0} + {1} more": {
+   "surface": "SpectatorHud",
    "location": "BuildTerminalLine",
    "kind": "TrF"
   },
@@ -24550,6 +24550,9 @@
   },
   "{0} - {1} games - {2} played": {
    "surface": "SessionReportModel",
+   "location": "Build",
+   "kind": "TrF"
+  },
   "{0} - {1}, first seen {2}": {
    "surface": "BanListRules",
    "location": "RegionRowText",
@@ -24563,9 +24566,6 @@
   "{0} - {1}, last seen {2}": {
    "surface": "BanListRules",
    "location": "RegionRowText",
-   "kind": "TrF"
-  },
-   "location": "Build",
    "kind": "TrF"
   },
   "{0} / {1} unlocked": {
@@ -24960,12 +24960,20 @@
   },
   "{0} wins the game!": {
    "surface": "FfaMode",
-  "{0}, also used by one other account": {
-   "surface": "BanListRules",
-   "location": "LinkRowText",
+   "location": "SpectatorCheckGameOver",
    "kind": "TrF"
   },
-  "{0}, used by no other account": {
+  "{0} years ago": {
+   "surface": "H2HSummary",
+   "location": "Ago",
+   "kind": "TrF"
+  },
+  "{0}'s binder is private - they can still propose a trade to you": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshCompose",
+   "kind": "TrF"
+  },
+  "{0}, also used by one other account": {
    "surface": "BanListRules",
    "location": "LinkRowText",
    "kind": "TrF"
@@ -25085,22 +25093,14 @@
    "location": "LinkRowText",
    "kind": "TrF"
   },
-   "location": "SpectatorCheckGameOver",
-   "kind": "TrF"
-  },
-  "{0} years ago": {
-   "surface": "H2HSummary",
-   "location": "Ago",
-   "kind": "TrF"
-  },
-  "{0}'s binder is private - they can still propose a trade to you": {
-   "surface": "PlayerCardsUI",
-   "location": "RefreshCompose",
-   "kind": "TrF"
-  },
   "{0}, the oldest from {1}": {
    "surface": "AdminPageRules",
    "location": "WaitValue",
+   "kind": "TrF"
+  },
+  "{0}, used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
    "kind": "TrF"
   },
   "{0}-card draw": {

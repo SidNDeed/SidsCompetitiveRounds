@@ -275,6 +275,9 @@ namespace CompetitiveRounds
             txtAdminFlagsHdr = txtAdminBansHdr = txtAdminSeriesHdr = txtAdminQuarantineHdr = null;
             playerReportBadgeGO = null; playerReportBadgeTxt = null;
             ClearAdminOverview(); ClearAdminLog(); ClearAdminChat(); ClearAdminServer(); ClearAdminReviews();
+            adminShown = -1;
+        }
+
         /// <summary>F1 (CLIENT-FOLD-4-FIX1): everything the admin pages hold from an
         /// admin or moderator read, dropped at a change of identity and at the loss of
         /// a flag. Called by ApiClient.DropAuthorityData alone. The page bodies go with
@@ -287,21 +290,20 @@ namespace CompetitiveRounds
             adminOvSkew = TimeSpan.Zero;
             adminOvMark.Clear();
             adminOvFailed = false;
-            {
             adminOvCode = 0;
             adminOvAsked = -1f;
             adminOvDrawn = null;
             adminLockWhen = "";
-            adminLockMark.Clear();
             adminLockWho = "";
+            adminLockMark.Clear();
             adminLockRead = false;
             adminLockFailed = false;
             adminLockCode = 0;
             adminLog = null;
             adminLogAt = default(DateTime);
-            adminLogMark.Clear();
             adminLogCode = 0;
             adminLogFailed = false;
+            adminLogMark.Clear();
             adminLogHeld = "";
             adminLogDrawn = null;
             playerReportOpen = 0;
@@ -334,9 +336,6 @@ namespace CompetitiveRounds
             dirty = true;
         }
 
-            adminShown = -1;
-        }
-
         /// <summary>Shows the page of the role: builds it when it is not built,
         /// hides the others, paints the row of sub-tabs. Called at build, when
         /// the tab is opened, by the sub-tabs and on every refresh, because the
@@ -347,21 +346,22 @@ namespace CompetitiveRounds
         {
             bool full = ApiClient.IsAdmin;
             if (adminBuiltFull != full) { ClearAdminPages(); adminBuiltFull = full; }
-            bool built = false;
             if (adminPageBar != null) adminPageBar.SetActive(AdminMenuRules.PageBarShown(full));
+            int page = (int)AdminMenuRules.ClampPage(adminPage, full);
+            bool built = false;
+            if (adminPagesRoot != null && adminPages[page] == null && CanModerateChat && currentTab == 6)
+            {
+                adminPages[page] = BuildAdminPage((AdminMenuRules.Page)page, full);
                 built = adminPages[page] != null;
             }
-            int page = (int)AdminMenuRules.ClampPage(adminPage, full);
-            if (adminPagesRoot != null && adminPages[page] == null && CanModerateChat && currentTab == 6)
-            // F6: a page built under authority starts its first read (and with it the
-            // Overview's minute timer) without any press.
-            if (built && full) AskAdminPage();
-            return built;
-                adminPages[page] = BuildAdminPage((AdminMenuRules.Page)page, full);
             for (int p = 0; p < adminPages.Length; p++)
                 if (adminPages[p] != null && adminPages[p].activeSelf != (p == page)) adminPages[p].SetActive(p == page);
             adminShown = adminPages[page] != null ? page : -1;
             PaintAdminPageBar(page);
+            // F6: a page built under authority starts its first read (and with it the
+            // Overview's minute timer) without any press.
+            if (built && full) AskAdminPage();
+            return built;
         }
 
         private static void PaintAdminPageBar(int page)
@@ -390,8 +390,8 @@ namespace CompetitiveRounds
         private static GameObject BuildAdminPage(AdminMenuRules.Page page, bool full)
         {
             adminTickStopped &= ~(1 << (int)page);
-            body.AddComponent<AdminDataMark>();   // F3: each admin page holds admin data
             var body = NewAdminBlock("APage" + page, adminPagesRoot, 6);
+            body.AddComponent<AdminDataMark>();   // F3: each admin page holds admin data
             UIFactory.AddLE(body, flexH: 1);
             switch (page)
             {

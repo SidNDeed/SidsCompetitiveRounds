@@ -93,7 +93,6 @@ namespace CompetitiveRounds
 
         /// <summary>The viewer is no admin any more: the kept editors, the ban
         /// and the links go, whether a window is open or not.</summary>
-            _linksStatus = "";
         private static void Drop()
         {
             _edit = null;
@@ -101,6 +100,7 @@ namespace CompetitiveRounds
             _ban = null;
             _linksOpen = false;
             _links = null;
+            _linksStatus = "";
             _opening++;
         }
 

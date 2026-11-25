@@ -533,11 +533,6 @@ namespace CompetitiveRounds
             string path = t.name;
             for (var p = t.parent; p != null && t != root && p != root; p = p.parent) path = p.name + "/" + path;
             return path;
-
-    /// <summary>F3 (CLIENT-FOLD-4-FIX1): the mark "this surface holds admin data". It is
-    /// added where the admin tab's panel and each admin page are built (NativeUI.Admin.cs:
-    /// BuildAdminTab, BuildAdminPage); the audit writes no shown text under it.</summary>
-    internal sealed class AdminDataMark : MonoBehaviour { }
         }
 
         private static T Prop<T>(object of, string name, T otherwise)
@@ -550,4 +545,9 @@ namespace CompetitiveRounds
             catch { return otherwise; }
         }
     }
+
+    /// <summary>F3 (CLIENT-FOLD-4-FIX1): the mark "this surface holds admin data". It is
+    /// added where the admin tab's panel and each admin page are built (NativeUI.Admin.cs:
+    /// BuildAdminTab, BuildAdminPage); the audit writes no shown text under it.</summary>
+    internal sealed class AdminDataMark : MonoBehaviour { }
 }

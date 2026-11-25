@@ -597,6 +597,7 @@ namespace CompetitiveRounds
                                     new[] { "unknown", "connection type not known" }, new[] { "", "connection type not known" } })
                 Eq(r, "contract: the connection class " + (kv[0].Length == 0 ? "(empty)" : kv[0]) + " reads " + kv[1], ConnText(kv[0], BFlat), kv[1]);
         }
+
         // ── F11: every sentence form of the rows and the links window, by value ──
         private static void BanSentenceForms(SelfTestResult r)
         {
@@ -653,50 +654,12 @@ namespace CompetitiveRounds
             try
             {
                 I18n.HarnessLocale = "sv";
-            // F11: the whole templates of the rows and the links window
-            "account deleted, {0}",
-            "name not known, {0}",
-            "{0}, last seen {1}",
-            "{0} ({1} different regions)",
-            "{0}, last seen {1} ({2} different regions)",
-            "Region: {0}     Linked accounts: {1}",
-            "region not known - {0}",
-            "region not known - {0}, first seen {1}",
-            "region not known - {0}, last seen {1}",
-            "region not known - {0}, first seen {1}, last seen {2}",
-            "{0} - {1}, first seen {2}",
-            "{0} - {1}, last seen {2}",
-            "{0} - {1}, first seen {2}, last seen {3}",
-            "{0}, used by no other account",
-            "{0}, also used by one other account",
-            "{0}, also used by {1} other accounts",
-            "{0}, last on {1}",
-            "{0}, last on {1}, used by no other account",
-            "{0}, last on {1}, also used by one other account",
-            "{0}, last on {1}, also used by {2} other accounts",
-            "{0}, on one day",
-            "{0}, on one day, used by no other account",
-            "{0}, on one day, also used by one other account",
-            "{0}, on one day, also used by {1} other accounts",
-            "{0}, on one day, last on {1}",
-            "{0}, on one day, last on {1}, used by no other account",
-            "{0}, on one day, last on {1}, also used by one other account",
-            "{0}, on one day, last on {1}, also used by {2} other accounts",
-            "{0}, on {1} days",
-            "{0}, on {1} days, used by no other account",
-            "{0}, on {1} days, also used by one other account",
-            "{0}, on {1} days, also used by {2} other accounts",
-            "{0}, on {1} days, last on {2}",
-            "{0}, on {1} days, last on {2}, used by no other account",
-            "{0}, on {1} days, last on {2}, also used by one other account",
-            "{0}, on {1} days, last on {2}, also used by {3} other accounts",
                 string sv = LinkRowText(links[23], BFlat, BDate) + "|" + RegionRowText(regions[3], BFlat, BDate);
                 Eq(r, "sentences (F11): a row in another language is that language's whole template",
                    sv, "samma nätverk, på 4 dagar, senast 2026-11-03, används också av 3 andra konton|region okänd - VPN, först sedd 2026-11-01, senast sedd 2026-11-02");
             }
             finally { I18n.HarnessLocale = was; }
         }
-
 
         // ── every text of this page has its row in the four catalogues ──────
         private static void BanCatalogues(SelfTestResult r)
@@ -752,6 +715,43 @@ namespace CompetitiveRounds
             "Change the length of this ban?", "The reason stays as it is.",
             "New end: {0} days after the ban's start (the longest a ban lasts).", "New length: {0}, counted from now.",
             "1 day", "3 days", "1 week", "2 weeks", "1 month (30 days)", "1 year (365 days)", "{0} days", "{0} minutes",
+            // F11: the whole templates of the rows and the links window
+            "account deleted, {0}",
+            "name not known, {0}",
+            "{0}, last seen {1}",
+            "{0} ({1} different regions)",
+            "{0}, last seen {1} ({2} different regions)",
+            "Region: {0}     Linked accounts: {1}",
+            "region not known - {0}",
+            "region not known - {0}, first seen {1}",
+            "region not known - {0}, last seen {1}",
+            "region not known - {0}, first seen {1}, last seen {2}",
+            "{0} - {1}, first seen {2}",
+            "{0} - {1}, last seen {2}",
+            "{0} - {1}, first seen {2}, last seen {3}",
+            "{0}, used by no other account",
+            "{0}, also used by one other account",
+            "{0}, also used by {1} other accounts",
+            "{0}, last on {1}",
+            "{0}, last on {1}, used by no other account",
+            "{0}, last on {1}, also used by one other account",
+            "{0}, last on {1}, also used by {2} other accounts",
+            "{0}, on one day",
+            "{0}, on one day, used by no other account",
+            "{0}, on one day, also used by one other account",
+            "{0}, on one day, also used by {1} other accounts",
+            "{0}, on one day, last on {1}",
+            "{0}, on one day, last on {1}, used by no other account",
+            "{0}, on one day, last on {1}, also used by one other account",
+            "{0}, on one day, last on {1}, also used by {2} other accounts",
+            "{0}, on {1} days",
+            "{0}, on {1} days, used by no other account",
+            "{0}, on {1} days, also used by one other account",
+            "{0}, on {1} days, also used by {2} other accounts",
+            "{0}, on {1} days, last on {2}",
+            "{0}, on {1} days, last on {2}, used by no other account",
+            "{0}, on {1} days, last on {2}, also used by one other account",
+            "{0}, on {1} days, last on {2}, also used by {3} other accounts",
         };
     }
 }
