@@ -352,17 +352,19 @@ _VERDICT = re.compile(r'new Verdict\(\s*"([^"]+)",\s*Kind\.(\w+)\s*\)')
 # changed one of these handlers re-pins the row after reading the change.
 # ADMIN-UI-1 took five of them away with their buttons: the header's Refresh
 # (the bottom bar's does it), Admin Roster, End Alert, Action Log and Full Log,
-# whose work the Server page's lists and the Log page do (_h3).
+# whose work the Server page's lists and the Log page do (_h3). Turn 2 (F4) re-pinned three
+# after reading the change: AArtG, AArtR and ATrR read their words through the catalogue
+# (I18n.Tr and I18n.TrF); what each click does is unchanged.
 BASE_HANDLERS = {
     "ABan": (25, "62dc01d8587143cb"),
     "AGrant": (44, "8cbd42c130000f13"),
     "ARev": (29, "b18258cce4b7bef6"),
     "ABugRpt": (46, "07ea5ed76e56e34a"),
-    "AArtG": (280, "3b3936808af522ad"),
-    "AArtR": (686, "271a8265883a880f"),
+    "AArtG": (301, "259fed7a167ea2ae"),
+    "AArtR": (715, "bfab993c53e17d40"),
     "ACosR": (40, "d9bfa1181201f900"),
     "ATrG": (583, "2cf1abaf8e6e141b"),
-    "ATrR": (1191, "458028efb3c370cb"),
+    "ATrR": (1172, "89a47a49915a65f2"),
     "ACosQ": (46, "e7139e9cf2e1f734"),
     "AAlertNew": (719, "8f84c2a12b590201"),
     "AMutes": (26, "916bfabbecf60a54"),
