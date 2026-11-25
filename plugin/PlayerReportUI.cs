@@ -610,6 +610,32 @@ namespace CompetitiveRounds
             _adminStatus = PlayerReportRules.AdminAnswerText(status, code);
         }
 
+        /// <summary>F1 (CLIENT-FOLD-4-FIX1): the viewer's reports, its stored log and its
+        /// requests' state belong to the identity they were read for; at a change of
+        /// identity or the loss of a flag the viewer closes and holds nothing. Called by
+        /// ApiClient.DropAuthorityData alone; the answers still on the wire are dropped
+        /// by the authority epoch, and the numbered list read by the count below.</summary>
+        internal static void DropAdminData()
+        {
+            _adminOpen = false;
+            _adminClosed = false;
+            _adminLoading = false;
+            _adminLoad++;
+            _adminStatus = "";
+            _closing = false;
+            _confirm = "";
+            _note = "";
+            _logFor = null;
+            _logLines = null;
+            _logLoading = false;
+            _reports = new List<PlayerReportRules.Report>();
+            _selectedId = null;
+            _countAsked = false;
+            _adminLoadOnHost.End();
+            _closeOnHost.End();
+            _logOnHost.End();
+        }
+
         /// <summary>Reads the list. <paramref name="said"/> is what the press
         /// that asked for it has to say once the list is in ("" for nothing).</summary>
         private static void LoadAdmin(string said = "")

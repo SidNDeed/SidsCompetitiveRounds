@@ -84,8 +84,16 @@ namespace CompetitiveRounds
             _opening++;
         }
 
+        /// <summary>F1 (CLIENT-FOLD-4-FIX1): a change of identity or the loss of a flag
+        /// (ApiClient.DropAuthorityData, its one caller): nothing of the page is kept.</summary>
+        internal static void DropAll()
+        {
+            Drop();
+        }
+
         /// <summary>The viewer is no admin any more: the kept editors, the ban
         /// and the links go, whether a window is open or not.</summary>
+            _linksStatus = "";
         private static void Drop()
         {
             _edit = null;

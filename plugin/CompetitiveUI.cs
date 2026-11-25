@@ -6020,6 +6020,37 @@ namespace CompetitiveRounds
             flagEvidenceEntry = null;
         }
 
+        /// <summary>F1 (CLIENT-FOLD-4-FIX1): the admin windows of this file (the bug
+        /// report viewer, the cosmetic review and release queue, the flag evidence)
+        /// close and hold nothing at a change of identity or the loss of a flag.
+        /// Called by ApiClient.DropAuthorityData alone. One statement per field: the
+        /// census test holds each one here.</summary>
+        internal static void DropAdminData()
+        {
+            bugAdminOpen = false;
+            bugAdminSelectedId = null;
+            bugAdminLoading = false;
+            bugAdminActionStatus = "";
+            bugAdminCommentDraft = "";
+            bugAdminLookup = "";
+            bugAdminLogChunks = null;
+            bugAdminLayoutKey = null;
+            cosReviewOpen = false;
+            cosReviewSubs = null;
+            cosReviewIdx = 0;
+            cosReviewBusy = false;
+            cosReviewStatus = "";
+            cosReviewDenialReason = "";
+            cosReleaseOpen = false;
+            cosReleaseBusy = false;
+            cosReleaseStatus = "";
+            cosReleaseCandidates.Clear();
+            flagEvidenceOpen = false;
+            flagEvidenceBusy = false;
+            flagRepairConfirm = false;
+            flagEvidenceEntry = null;
+        }
+
         private static void SubmitFlagEvidenceVerdict(string action)
         {
             var entry = flagEvidenceEntry;

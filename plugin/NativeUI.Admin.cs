@@ -257,7 +257,10 @@ namespace CompetitiveRounds
         }
 
         /// <summary>Forget every page body and what stands in it. The answers in
-        /// hand stay: the pages are filled from them when they are built again.</summary>
+        /// hand stay while the identity and its flags stay: the pages are filled
+        /// from them when they are built again. A change of identity or the loss of
+        /// a flag drops the answers too, through DropAdminData, which ApiClient's
+        /// one drop (DropAuthorityData) calls; nothing else drops them.</summary>
         private static void ClearAdminPages()
         {
             for (int p = 0; p < adminPages.Length; p++)
@@ -271,6 +274,62 @@ namespace CompetitiveRounds
             txtAdminFlagsHdr = txtAdminBansHdr = txtAdminSeriesHdr = txtAdminQuarantineHdr = null;
             playerReportBadgeGO = null; playerReportBadgeTxt = null;
             ClearAdminOverview(); ClearAdminLog(); ClearAdminChat(); ClearAdminServer(); ClearAdminReviews();
+        /// <summary>F1 (CLIENT-FOLD-4-FIX1): everything the admin pages hold from an
+        /// admin or moderator read, dropped at a change of identity and at the loss of
+        /// a flag. Called by ApiClient.DropAuthorityData alone. The page bodies go with
+        /// it; a page is built again, and reads again, under the new authority. One
+        /// statement per field: the census test holds each one here.</summary>
+        internal static void DropAdminData()
+        {
+            adminOv = null;
+            adminOvAt = default(DateTime);
+            adminOvSkew = TimeSpan.Zero;
+            adminOvFailed = false;
+            {
+            adminOvCode = 0;
+            adminOvAsked = -1f;
+            adminOvDrawn = null;
+            adminLockWhen = "";
+            adminLockWho = "";
+            adminLockRead = false;
+            adminLockFailed = false;
+            adminLockCode = 0;
+            adminLog = null;
+            adminLogAt = default(DateTime);
+            adminLogCode = 0;
+            adminLogFailed = false;
+            adminLogHeld = "";
+            adminLogDrawn = null;
+            playerReportOpen = 0;
+            ClearAdminPages();
+            dirty = true;
+        }
+
+        /// <summary>F1: the UI follows the authority flags in the tick they change. Without
+        /// either flag no admin tab, no admin page and no window over one stands: the
+        /// windows close, an open admin tab gives way to Home, the tab bar loses the
+        /// admin slot. With a flag the pages are scoped to it (ApplyAdminPanelScope).
+        /// Called by ApiClient.SetAuthority and ApiClient.DropAuthorityData.</summary>
+        internal static void FollowAuthority()
+        {
+            try
+            {
+                if (!CanModerateChat)
+                {
+                    ClosePageWindows();
+                    if (currentTab == 6)
+                    {
+                        if (groupButtons != null) SwitchTab(TAB_HOME);
+                        else currentTab = TAB_HOME;
+                    }
+                }
+                UpdateTabBarVisual();
+                ApplyAdminPanelScope();
+            }
+            catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the UI's follow of the flags failed: " + ex.GetType().Name); }
+            dirty = true;
+        }
+
             adminShown = -1;
         }
 

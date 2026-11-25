@@ -380,3 +380,496 @@ def test_f12b_both_ban_windows_stand_on_the_same_opaque_ground():
     _check(_opaque, _m("M-F12-b1 the windows' ground back to 0.97",
                        lambda s: _replace(s, BA, "new Color(0.07f, 0.08f, 0.11f, PageBackdropRules.Opaque)", "new Color(0.07f, 0.08f, 0.11f, 0.97f)")),
            _comment_in(BA, "        private static void DrawLinks()"))
+
+
+# == F1: authority and the admin data belong to the identity they were answered for ==
+#
+# The census rule (the same as the fold's sweep, fold4fix/admin_census.py):
+# REQUESTS are the static methods of ApiClient whose body names an admin or
+# moderator route (a literal, or a path constant of AdminModel or BanRules) and
+# starts a request; READS are those among them that ask by GetRequest. The admin
+# FIELDS are, in ApiClient, every static field such a method's body assigns and,
+# in each surface file, every static field of that file assigned inside the
+# arguments of a call of such a method. Each one is dropped in its file's drop,
+# and ApiClient.DropAuthorityData, the one drop, calls every surface's.
+AC, GSW, PRU = "ApiClient.cs", "GameStateWatcher.cs", "PlayerReportUI.cs"
+ROUTE = re.compile(r"/api/v1/admin/|/api/v1/chat/moderate/|/api/v1/bug-reports[?/]|AdminModel\.\w+Path|BanRules\.Path\w+|\{baseUrl\}\{path\}")
+SEND = re.compile(r"\b(?:GetRequest|PostRequest|PostRequestWithRetry|FetchAdminRead)\(")
+HEAD = re.compile(r"^[ \t]+(?:(?:public|internal|private|protected)\s+)?static\s+(?!class\b)[\w.<>\[\], ]+?\s(\w+)\s*\([^;{]*\)\s*\{", re.M)
+ASSIGN = re.compile(r"(?<![\w.])(\w+)\s*(?:\[[^\]]*\]\s*)?(?:=(?![=>])|\+\+|--|\+=|-=|\|=|&=)|(?:\+\+|--)(\w+)\b"
+                    r"|(?<![\w.])(\w+)\.(?:Clear|Add|AddRange|Insert|Remove|RemoveAt|Begin|End|Reset)\(")
+DECL = re.compile(r"\bstatic\s+(?:(?:readonly|volatile)\s+)*[\w.]+(?:<[^;(){}]*?>)?(?:\[\])*\??\s+(\w+)\s*(=>|=|;|,|\{)")
+SURFACES = (NA, NU, BA, PRU, CU)
+# each file's drop (NativeUI is one partial class: its admin pages' drop stands in NativeUI.Admin.cs)
+DROPS = {AC: "internal static void DropAuthorityData()", NA: "internal static void DropAdminData()", NU: "internal static void DropAdminData()",
+         BA: "private static void Drop()", PRU: "internal static void DropAdminData()", CU: "internal static void DropAdminData()"}
+DROP_FILE = {NU: NA}
+FLAGS = {"IsAdmin", "IsChatModerator"}   # set by the status answer: held by the flags' own claims below
+_MEMO = {}
+_MEMO_ORDER = []
+
+
+def _cached(kind, text, fn):
+    """fn(text), kept for the last few texts of each kind (a mutant changes one file; the rest are hits)."""
+    key = (kind, text)
+    if key in _MEMO:
+        return _MEMO[key]
+    v = fn(text)
+    _MEMO[key] = v
+    _MEMO_ORDER.append(key)
+    if len(_MEMO_ORDER) > 400:
+        _MEMO.pop(_MEMO_ORDER.pop(0), None)
+    return v
+
+
+_code_raw = _code
+
+
+def _code(text):   # noqa: F811  (the same function, kept per text)
+    return _cached("code", text, _code_raw)
+
+
+def _masked_raw(text):
+    from _source_claims import _masked
+    m = _masked(text)
+    assert len(m) == len(text)
+    return m
+
+
+def _masked_of(text):
+    return _cached("masked", text, _masked_raw)
+
+
+def _close(m, i, o="{", c="}"):
+    d = 0
+    for j in range(i, len(m)):
+        if m[j] == o:
+            d += 1
+        elif m[j] == c:
+            d -= 1
+            if d == 0:
+                return j + 1
+    raise AssertionError("unbalanced block at %d" % i)
+
+
+def _methods(text):
+    """name -> [(the body as written, the body masked)], the spans found on the masked text."""
+    key = ("methods", text)
+    if key not in _MEMO:
+        m = _masked_of(text)
+        out = {}
+        for mo in HEAD.finditer(m):
+            ob = mo.end() - 1
+            e = _close(m, ob)
+            out.setdefault(mo.group(1), []).append((text[ob:e], m[ob:e]))
+        _MEMO[key] = out
+    return _MEMO[key]
+
+
+def _statics(text):
+    key = ("statics", text)
+    if key not in _MEMO:
+        m = _masked_of(text)
+        names = set()
+        for mo in DECL.finditer(m):
+            names.add(mo.group(1))
+            if mo.group(2) not in ("=", ","):
+                continue
+            d, i, piece, pieces = 0, mo.end() - (1 if mo.group(2) == "," else 0), "", []
+            while i < len(m) and not (m[i] == ";" and d <= 0):
+                ch = m[i]
+                d += 1 if ch in "([{<" else -1 if ch in ")]}>" else 0
+                if ch == "," and d == 0:
+                    pieces.append(piece)
+                    piece = ""
+                else:
+                    piece += ch
+                i += 1
+            pieces.append(piece)
+            for p in pieces[1:]:
+                mm = re.match(r"\s*(\w+)\s*(?:=|$)", p)
+                if mm:
+                    names.add(mm.group(1))
+        _MEMO[key] = names
+    return _MEMO[key]
+
+
+def _assigned(span, pool):
+    got = set()
+    for mo in ASSIGN.finditer(span):
+        n = mo.group(1) or mo.group(2) or mo.group(3)
+        if n in pool:
+            got.add(n)
+    return got
+
+
+def _requests(src):
+    """(every request method, the reads among them) of ApiClient."""
+    reqs, reads = set(), set()
+    for name, bodies in _methods(src[AC]).items():
+        for orig, masked in bodies:
+            if ROUTE.search(orig) and SEND.search(masked):
+                reqs.add(name)
+                if "GetRequest(" in masked:
+                    reads.add(name)
+    return reqs, reads
+
+
+def _admin_fields(src):
+    """file -> the admin fields the census finds there."""
+    reqs, _ = _requests(src)
+    out = {}
+    pool = _statics(src[AC])
+    got = set()
+    for name in reqs:
+        for _, masked in _methods(src[AC])[name]:
+            got |= _assigned(masked, pool)
+    out[AC] = got - FLAGS
+    for f in SURFACES:
+        m = _masked_of(src[f])
+        pool_f = _statics(src[f])
+        got = set()
+        for name in reqs:
+            for mo in re.finditer(r"ApiClient\." + name + r"\(", m):
+                got |= _assigned(m[mo.end() - 1:_close(m, mo.end() - 1, "(", ")")], pool_f)
+        out[f] = got
+    return out
+
+
+def _drop_body(src, f):
+    return _masked_of(src[DROP_FILE.get(f, f)])[slice(*_drop_span(src, f))]
+
+
+def _drop_span(src, f):
+    t = src[DROP_FILE.get(f, f)]
+    i = t.index(DROPS[f])
+    ob = _masked_of(t).index("{", i)
+    return ob, _close(_masked_of(t), ob)
+
+
+def _census(src):
+    fields = _admin_fields(src)
+    reqs, reads = _requests(src)
+    # the rule finds what it must (a rule that finds nothing holds nothing)
+    _in(" ".join(sorted(reads)), "CheckAdminStatus", "FetchBannedUsers", "FetchAdminRead", "FetchChatMutes", "FetchPlayerReports", "FetchBanLinks")
+    assert len(reads) >= 18 and len(fields[AC]) >= 20 and len(fields[NA]) >= 15, (len(reads), {f: len(v) for f, v in fields.items()})
+    for f, names in fields.items():
+        pool = _statics(src[DROP_FILE.get(f, f)])
+        dropped = _assigned(_drop_body(src, f), pool)
+        missing = sorted(names - dropped)
+        assert not missing, "%s: admin fields the drop (%s) does not drop: %s" % (f, DROPS[f], ", ".join(missing))
+    # one drop: ApiClient's calls every surface's, and nothing else calls them
+    one = _drop_body(src, AC)
+    _order(one, "_authorityEpoch++;", "NativeUI.DropAdminData();", "BanAdminUI.DropAll();", "PlayerReportUI.DropAdminData();",
+           "CompetitiveUI.DropAdminData();", "NativeUI.FollowAuthority();")
+    calls = {}
+    for f, t in _plugin(src):
+        c = _code(t)
+        for name in ("DropAdminData()", "DropAll()", "DropAuthorityData()"):
+            # the literal first: the pattern's optional qualifier tries every position of a large file
+            calls[(f, name)] = len(re.findall(r"(?<![\w])(?:\w+\.)?" + re.escape(name) + r"\s*;", c)) if name in c else 0
+    for name in ("DropAdminData()", "DropAll()"):
+        where = {f: n for (f, nm), n in calls.items() if nm == name and n}
+        assert where == {AC: 3 if name == "DropAdminData()" else 1}, (name, where)
+    assert {f: n for (f, nm), n in calls.items() if nm == "DropAuthorityData()" and n} == {AC: 2}, "DropAuthorityData has callers besides the two"
+    _once(_body(src[AC], "internal static void OnLocalIdentityChanged()"), "DropAuthorityData();")
+    _once(_body(src[AC], "private static void SetAuthority(bool admin, bool chatModerator)"), "if (lost) DropAuthorityData();")
+    _once(_body(src[BA], "internal static void DropAll()"), "Drop();")
+
+
+def _drop_line_mutants(src):
+    """One mutant per admin field the census finds: that field's statement taken out of its drop."""
+    out = []
+    for f, names in sorted(_admin_fields(src).items()):
+        tf = DROP_FILE.get(f, f)
+        a, b = _drop_span(src, f)
+        block = src[tf][a:b]
+        for n in sorted(names):
+            lines = [ln for ln in block.splitlines(True) if re.match(r"\s*" + re.escape(n) + r"(?:\s*(?:=|\+\+)|\.(?:Clear|End)\()", ln)]
+            assert len(lines) == 1, (f, n, lines)
+            out.append(_m("M-F1-d %s %s dropped no more" % (tf, n),
+                          lambda s, tf=tf, f=f, ln=lines[0]: _replace_within(s, tf, DROPS[f], ln, "")))
+    return out
+
+
+def test_f1_every_field_an_admin_or_moderator_route_fills_is_dropped_by_the_one_drop():
+    for mut in _drop_line_mutants(_tree()):
+        _check(_census, mut, _comment_in(AC, "        internal static void DropAuthorityData()"))
+    _check(_census, _m("M-F1-d0 the ban windows' drop no longer called", _drop(AC, "            try { BanAdminUI.DropAll(); } catch (Exception ex) { Plugin.Log?.LogWarning(\"[ADMIN] the ban windows' drop failed: \" + ex.GetType().Name); }\n")),
+           _comment_in(AC, "        internal static void DropAuthorityData()"))
+    _check(_census, _m("M-F1-d00 the report viewer's drop no longer called", _drop(AC, "            try { PlayerReportUI.DropAdminData(); } catch (Exception ex) { Plugin.Log?.LogWarning(\"[ADMIN] the report viewer's drop failed: \" + ex.GetType().Name); }\n")),
+           _comment_in(AC, "        internal static void DropAuthorityData()"))
+    _check(_census, _m("M-F1-d01 a second caller keeps a drop of its own",
+                       lambda s: _replace(s, NA, "        internal static void FollowAuthority()\n        {\n", "        internal static void FollowAuthority()\n        {\n            DropAdminData();\n")),
+           _comment_in(AC, "        internal static void DropAuthorityData()"))
+
+
+def _flags(src):
+    hook = _body(src[AC], "internal static void OnLocalIdentityChanged()")
+    _order(hook, "IsAdmin = false;", "IsChatModerator = false;", "DropAuthorityData();")
+    st = _body(src[AC], "private static void SetAuthority(bool admin, bool chatModerator)")
+    _order(st, "bool lost = (IsAdmin && !admin) || (IsChatModerator && !chatModerator);", "IsAdmin = admin;",
+           "IsChatModerator = chatModerator;", "if (lost) DropAuthorityData();", "else NativeUI.FollowAuthority();")
+    # the flags have no writer but these two and the empty-id branch of the status request
+    for f, t in _plugin(src):
+        c = _code(t)
+        n = len(re.findall(r"(?<![\w.])(?:IsAdmin|IsChatModerator)\s*=(?!=)", c))
+        assert n == (4 if f == AC else 0), (f, n)
+    _in(_body(src[AC], "public static void CheckAdminStatus(string steamId, Action<bool> callback = null)"),
+        "{ SetAuthority(false, false); callback?.Invoke(false); return; }", "SetAuthority(admin, chatMod || admin);")
+
+
+def test_f1_both_flags_go_false_at_the_identity_hook_and_a_flags_loss_drops_the_admin_data():
+    ctl = _comment_in(AC, "        private static void SetAuthority(bool admin, bool chatModerator)")
+    _check(_flags, _m("M-F1-r1 the admin flag kept at the identity hook",
+                      lambda s: _replace(s, AC, "            IsAdmin = false;\n            IsChatModerator = false;\n", "            IsChatModerator = false;\n")), ctl)
+    _check(_flags, _m("M-F1-r2 the moderator flag kept at the identity hook",
+                      lambda s: _replace(s, AC, "            IsChatModerator = false;\n            DropAuthorityData();\n", "            DropAuthorityData();\n")), ctl)
+    _check(_flags, _m("M-F1-l1 a flag's loss drops nothing", lambda s: _replace(s, AC, "            if (lost) DropAuthorityData();\n", "            if (lost) { }\n")), ctl)
+
+
+def _ask(src):
+    hook = _body(src[GSW], "private static void NoteIdentityTransition(string prevId, string newId)")
+    i = hook.index("if (_identityRefetchPending && newResolved)")
+    _in(hook[i:], "try { ApiClient.AskAuthorityOnce(newId); } catch { }")
+    once = _body(src[AC], "internal static void AskAuthorityOnce(string steamId)")
+    _order(once, "if (_authorityAskedIn == _authorityEpoch) return;", "_authorityAskedIn = _authorityEpoch;", "CheckAdminStatus(steamId);")
+    callers = {f: len(re.findall(r"\bCheckAdminStatus\(", _code(t))) for f, t in _plugin(src)}
+    assert {f: n for f, n in callers.items() if n} == {AC: 2}, callers   # its definition and AskAuthorityOnce
+    _in(_code(src[PL]), "try { ApiClient.AskAuthorityOnce(sid); } catch { }")
+
+
+def test_f1_the_status_is_asked_again_once_for_a_resolved_new_identity():
+    ctl = _comment_in(AC, "        internal static void AskAuthorityOnce(string steamId)")
+    _check(_ask, _m("M-F1-a1 the second asking removed", _drop(GSW, "                try { ApiClient.AskAuthorityOnce(newId); } catch { }\n")), ctl)
+    _check(_ask, _m("M-F1-a2 the status asked at every call, not once", _drop(AC, "            _authorityAskedIn = _authorityEpoch;\n")), ctl)
+    _check(_ask, _m("M-F1-a3 the start asks the status past the once rule",
+                    lambda s: _replace(s, PL, "try { ApiClient.AskAuthorityOnce(sid); } catch { }", "try { ApiClient.CheckAdminStatus(sid); } catch { }")), ctl)
+
+
+def _epoch(src):
+    w = _body(src[AC], "private static Action<bool, string> UnderSameAuthority(Action<bool, string> answer)")
+    _order(w, "int sent = _authorityEpoch;", "return (ok, body) => { if (sent == _authorityEpoch) answer(ok, body); };")
+    _order(_drop_body(src, AC), "_authorityEpoch++;")
+    _, reads = _requests(src)
+    for name in sorted(reads):
+        for orig, masked in _methods(src[AC])[name]:
+            i = masked.index("GetRequest(")
+            d, j, commas = 0, i + len("GetRequest("), []
+            while d >= 0:
+                ch = masked[j]
+                d += 1 if ch in "([{" else -1 if ch in ")]}" else 0
+                if ch == "," and d == 0:
+                    commas.append(j)
+                j += 1
+            assert masked[commas[0] + 1:].lstrip().startswith("UnderSameAuthority("), "%s: its answer is taken under any epoch" % name
+
+
+def test_f1_every_admin_or_moderator_answer_is_taken_only_under_the_epoch_it_was_sent_under():
+    src = _tree()
+    _, reads = _requests(src)
+    ctl = _comment_in(AC, "        private static Action<bool, string> UnderSameAuthority(Action<bool, string> answer)")
+    _check(_epoch, _m("M-F1-e0 the epoch compare removed", lambda s: _replace(s, AC, "if (sent == _authorityEpoch) answer(ok, body);", "answer(ok, body);")), ctl)
+    _check(_epoch, _m("M-F1-e00 the drop advances no epoch", _drop(AC, "            _authorityEpoch++;\n")), ctl)
+    for name in sorted(reads):
+        sig = [ln.strip() for ln in src[AC].splitlines() if re.match(r"\s+(?:public|internal|private) static [^=;]*\b" + name + r"\s*\(", ln)]
+        assert len(sig) == 1, (name, sig)
+        tag = "M-F1-e-status the status answer's epoch compare removed" if name == "CheckAdminStatus" else "M-F1-e %s's epoch compare removed" % name
+        _check(_epoch, _m(tag, lambda s, sg=sig[0]: _replace_within(s, AC, sg, "UnderSameAuthority(", "(")), ctl)
+    # the frames' coroutine stops at an answer of an earlier epoch instead of asking again
+    _check(lambda s: _in(_body(s[AC], "private static IEnumerator FetchCosmeticFramesSequential("), "UnderSameAuthority((o, r) => { answered = true; ok = o; body = r; })",
+                         "if (!answered) yield break;"),
+           _m("M-F1-e-frames the frames go on after a dropped answer", _drop(AC, "                    if (!answered) yield break;   // F1: an answer of an earlier authority epoch ends the reads\n")), ctl)
+
+
+def _follow(src):
+    _order(_drop_body(src, AC), "NativeUI.FollowAuthority();")
+    fo = _body(src[NA], "internal static void FollowAuthority()")
+    _order(fo, "if (!CanModerateChat)", "ClosePageWindows();", "if (currentTab == 6)", "if (groupButtons != null) SwitchTab(TAB_HOME);",
+           "else currentTab = TAB_HOME;", "UpdateTabBarVisual();", "ApplyAdminPanelScope();")
+    _in(_body(src[NA], "internal static void DropAdminData()"), "ClearAdminPages();")
+
+
+def test_f1_the_ui_follows_the_flags_in_the_same_tick():
+    ctl = _comment_in(NA, "        internal static void FollowAuthority()")
+    _check(_follow, _m("M-F1-u1 the drop leaves the UI as it was", lambda s: _replace(s, AC, "            NativeUI.FollowAuthority();\n        }", "        }")), ctl)
+    _check(_follow, _m("M-F1-u2 the windows stay over a page without authority", _replace_fn(NA, "internal static void FollowAuthority()", "                    ClosePageWindows();\n", "")), ctl)
+    _check(_follow, _m("M-F1-u3 the admin tab stays open without authority",
+                       lambda s: _replace(s, NA, "if (groupButtons != null) SwitchTab(TAB_HOME);", "if (groupButtons != null) { }")), ctl)
+    _check(_follow, _m("M-F1-u4 the tab bar keeps the admin slot", _replace_fn(NA, "internal static void FollowAuthority()", "                UpdateTabBarVisual();\n", "")), ctl)
+    _check(_follow, _m("M-F1-u5 the admin pages built for the old identity stay",
+                       _replace_fn(NA, "internal static void DropAdminData()", "            ClearAdminPages();\n", "")), ctl)
+
+
+def _replace_fn(fname, sig, old, new):
+    return lambda s: _replace_within(s, fname, sig, old, new)
+
+
+def _writers(src):
+    m = _code(src[GSW])
+    at = [mo.start() for mo in re.finditer(r"(?<![\w.])localSteamId\s*=(?!=)", m)]
+    decl = m.index('private static string localSteamId = "";')
+    at = [a for a in at if not (decl <= a < decl + 60)]
+    assert len(at) == 3, "the writers of the local identity: %d, not the three of IdentifyLocalPlayer" % len(at)
+    ident = _body(src[GSW], "private static void IdentifyLocalPlayer()")
+    for a in at:
+        seg = m[a:m.index("}", a)]
+        assert seg in ident, "a writer of the local identity outside IdentifyLocalPlayer"
+        _in(seg, "NoteIdentityTransition(prevId, localSteamId);")
+    for f, t in _plugin(src):
+        if f != GSW:
+            assert not re.search(r"(?<![\w])localSteamId\s*=(?!=)", _code(t)), f + " writes the local identity"
+    hook = _body(src[GSW], "private static void NoteIdentityTransition(string prevId, string newId)")
+    assert hook.count("ApiClient.OnLocalIdentityChanged();") == 2, "both edges (a change and the first resolution) reach the hook"
+
+
+def test_f1_every_writer_of_the_local_identity_reaches_the_identity_hook():
+    ctl = _comment_in(GSW, "        private static void IdentifyLocalPlayer()")
+    _check(_writers, _m("M-F1-w1 the Photon writer skips the hook",
+                        lambda s: _replace(s, GSW, "                localDisplayName = CleanPlayerName(PhotonNetwork.LocalPlayer?.NickName ?? \"Unknown\");\n                NoteIdentityTransition(prevId, localSteamId);\n",
+                                           "                localDisplayName = CleanPlayerName(PhotonNetwork.LocalPlayer?.NickName ?? \"Unknown\");\n")), ctl)
+    _check(_writers, _m("M-F1-w2 the first resolution reaches no hook",
+                        lambda s: _replace(s, GSW, "                try { ApiClient.OnLocalIdentityChanged(); } catch { }\n                try { PlayerCardsUI.OnIdentityChanged(); } catch { }\n                _identityRefetchPending = true;\n",
+                                           "                try { PlayerCardsUI.OnIdentityChanged(); } catch { }\n                _identityRefetchPending = true;\n")), ctl)
+
+
+# census rule of F1) and the opponent's ban check; in NativeUI.cs and CompetitiveUI.cs
+# every function that calls such a request; and the admin files whole. A log call's
+# argument names no answer body, no row text and no other account's id; it may hold
+# the outcome note (ApiClient.AnswerNote: status and length) and a body's length.
+LOG = re.compile(r"\bLog\.Log(?:Info|Warning|Error|Debug|Message)\(")
+TOKENS = re.compile(r"\b(?:body|resp|response|text|Trunc120|targetSteamId|artistSteamId|steam_id|display_name|displayName|pname|ban_reason"
+                    r"|reason|Reason|details|Details|region|Region|Place|label)\b")
+ALLOWED = re.compile(r"AnswerNote\([^()]*\)|\(\s*(?:body|resp|response)\s*\?\?\s*\"\"\s*\)\.Length|\bStatusOf\(\s*(?:body|resp|response)\s*\)")
+WHOLE = ("NativeUI.Admin.cs", "BanAdminUI.cs", "BanListRules.cs", "AdminModel.cs", "AdminPageRules.cs", "BanRules.cs", PRU)
+
+
+def _log_args(orig, masked):
+    """Each log call's argument: its code (string contents blanked) and the holes of its interpolated strings."""
+    out = []
+    for mo in LOG.finditer(masked):
+        a, b = mo.end() - 1, _close(masked, mo.end() - 1, "(", ")")
+        code, text = masked[a:b], orig[a:b]
+        holes = " ".join(re.findall(r"(?<!\{)\{([^{}\"]+)\}", text)) if '$"' in text else ""
+        out.append((text.strip()[:110], ALLOWED.sub(" ", code + " " + holes)))
+    return out
+
+
+def _class_spans(src):
+    """(file, function, the body as written, the body masked) of every span of the class."""
+    reqs, _ = _requests(src)
+    spans = []
+    for name, bodies in _methods(src[AC]).items():
+        if name in reqs or name == "CheckOpponentRanked":
+            spans += [(AC, name, o, m) for o, m in bodies]
+    calls = re.compile(r"ApiClient\.(?:" + "|".join(sorted(reqs)) + r")\(")
+    for f in (NU, CU):
+        for name, bodies in _methods(src[f]).items():
+            spans += [(f, name, o, m) for o, m in bodies if calls.search(m)]
+    for f in WHOLE:
+        spans.append((f, "(whole file)", src[f], _masked_of(src[f])))
+    return spans
+
+
+def _logs_clean(src):
+    seen = 0
+    for f, name, orig, masked in _class_spans(src):
+        for shown, arg in _log_args(orig, masked):
+            seen += 1
+            hit = TOKENS.search(arg)
+            assert not hit, "%s %s: a log line names %r: %s" % (f, name, hit.group(0), shown)
+            if f == AC:
+                assert "ex.Message" not in arg, "%s %s: a parse error's message stands in the log: %s" % (f, name, shown)
+    assert seen >= 60, "the class holds %d log calls: the rule finds too little" % seen
+
+
+def test_f3_no_admin_or_ban_log_line_holds_an_answer_body_a_row_text_or_another_accounts_id():
+    ctl = _comment_in(AC, "        internal static string AnswerNote(bool ok, string answer)")
+    _check(_logs_clean, _m("M-F3-c1 one answer body back in one log line",
+                           lambda s: _replace(s, AC, 'Plugin.Log.LogWarning("[ADMIN] bans fetch " + AnswerNote(false, body));', 'Plugin.Log.LogWarning($"[ADMIN] bans fetch failed: {body}");')), ctl)
+    _check(_logs_clean, _m("M-F3-c2 another account's id back in a ban line",
+                           lambda s: _replace(s, NU, 'Plugin.Log.LogInfo("[ADMIN] unban: " + ApiClient.AnswerNote(ok, resp));', 'Plugin.Log.LogInfo("[ADMIN] unban " + targetSteamId + ": " + ApiClient.AnswerNote(ok, resp));')), ctl)
+    _check(_logs_clean, _m("M-F3-c3 the opponent's ban reason back",
+                           lambda s: _replace(s, AC, 'Plugin.Log.LogWarning("[BAN] the opponent is mod-banned — leaving match");', 'Plugin.Log.LogWarning($"[BAN] the opponent is mod-banned ({data.ban_reason}) — leaving match");')), ctl)
+    _check(_logs_clean, _m("M-F3-c4 a parse error's message back in an admin read",
+                           lambda s: _replace(s, AC, 'Plugin.Log.LogWarning("[ADMIN] bans parse: " + ex.GetType().Name);', 'Plugin.Log.LogWarning("[ADMIN] bans parse: " + ex.Message);')), ctl)
+
+
+def _lever(src):
+    lb = _body(src[NU], "private static string DevLabelBefore(Transform tr)")
+    _in(lb, "return tr.parent.GetChild(i - 1).gameObject.name;")
+    for sig in ("private static string DevLabelBefore(Transform tr)", "internal static string DevPressButton(string name)",
+                "private static string DevPressUnder(Transform root, string name)", "internal static string DevPressMenuRow(string name)"):
+        b = _body(src[NU], sig)
+        for word in ("GetButtonText", "GetTmpText", "GetText", ".text", "\"text\""):
+            assert word not in b, "%s reads a control's shown text (%s)" % (sig, word)
+
+
+def test_f3_the_press_lever_names_controls_by_object_name_alone():
+    _check(_lever, _m("M-F3-a1 the label back in the lever's answer",
+                      lambda s: _replace(s, NU, "            return tr.parent.GetChild(i - 1).gameObject.name;\n",
+                                         "            var prev = tr.parent.GetChild(i - 1).gameObject;\n            return UIFactory.GetTmpText(UIFactory.GetButtonText(prev) as Component) ?? prev.name;\n")),
+           _comment_in(NU, "        private static string DevLabelBefore(Transform tr)"))
+
+
+def _marks(src):
+    page = _body(src[NA], "private static GameObject BuildAdminPage(AdminMenuRules.Page page, bool full)")
+    _order(page, 'var body = NewAdminBlock("APage" + page, adminPagesRoot, 6);', "body.AddComponent<AdminDataMark>();", "switch (page)")
+    _in(_body(src[NA], "private static GameObject BuildAdminTab(Transform parent)"), "panel.AddComponent<AdminDataMark>();")
+    # every admin page is made there and nowhere else
+    pages = sum(len(re.findall(r'NewAdminBlock\("APage"', _code(t))) for f, t in _plugin(src))
+    assert pages == 1, "admin pages are made in %d places" % pages
+    one = _body(src["UiAudit.cs"], "private static void One(string word, Surface s)")
+    _order(one, "GetComponentsInChildren<AdminDataMark>(true)", "UiAuditRules.Line(word, s.name, kind, path, plain, numbers, admin || allMarked)",
+           "sayAs(kind, path, plain, numbers, UiAuditRules.UnderAny(path, marked))")
+    _in(one, "UiAuditRules.UnderAny(texts[j].path, marked) || allMarked", "sayAs(\"DOUBLE\"")
+    assert one.count("UiAuditRules.Line(") == 1, "an audit line is written past the rule"
+
+
+def test_f3_every_admin_page_carries_the_mark_and_the_audit_writes_no_text_under_it():
+    ctl = _comment_in(NA, "        private static GameObject BuildAdminPage(AdminMenuRules.Page page, bool full)")
+    _check(_marks, _m("M-F3-b1 an admin page without its mark", _drop(NA, "            body.AddComponent<AdminDataMark>();   // F3: each admin page holds admin data\n")), ctl)
+    _check(_marks, _m("M-F3-b2 the admin tab's panel without its mark", _drop(NA, "            panel.AddComponent<AdminDataMark>();   // F3: the audit writes no shown text of the admin tab\n")), ctl)
+    _check(_marks, _m("M-F3-b3 the audit writes texts under the mark",
+                      lambda s: _replace(s, "UiAudit.cs", "UiAuditRules.Line(word, s.name, kind, path, plain, numbers, admin || allMarked)", "UiAuditRules.Line(word, s.name, kind, path, plain, numbers)")), ctl)
+    _check(_marks, _m("M-F3-b4 the overlapped text written under the mark",
+                      lambda s: _replace(s, "UiAudit.cs", "UiAuditRules.UnderAny(texts[j].path, marked) || allMarked", "false")), ctl)
+
+
+# was chosen, or F1's second asking, starts the first read and the Overview's minute
+# timer, which AskAdminOverview sets, with no press); the two openers ask it only when
+# the build did not.
+SCOPE = "private static bool ApplyAdminPanelScope()"
+ASK_PAGE = "private static void AskAdminPage()"
+PAGE_READS = (("Overview", "AskAdminOverview();"), ("Bans", "ApiClient.FetchBannedUsers(sid);"),
+              ("Chat", "ApiClient.FetchChatMutes(sid); AskAdminLockdown();"),
+              ("Reviews", "ApiClient.FetchFlaggedMatches(sid); ApiClient.FetchAdminRecentSeries(sid); ApiClient.FetchAdminQuarantine(sid);"),
+              ("Log", "ReloadAdminLog();"), ("Server", "AskAdminServer();"))
+
+
+def _built_reads(src):
+    scope = _body(src[NA], SCOPE)
+    _order(scope, "adminPages[page] = BuildAdminPage((AdminMenuRules.Page)page, full);", "built = adminPages[page] != null;",
+           "if (built && full) AskAdminPage();", "return built;")
+    _in(_body(src[NA], "private static void OpenAdminPage(int page)"), "if (!ApplyAdminPanelScope()) AskAdminPage();")
+    _in(_body(src[NA], "private static void AdminTabOpened()"), "if (!ApplyAdminPanelScope() && ApiClient.IsAdmin) AskAdminPage();")
+    ask = _body(src[NA], ASK_PAGE)
+    for page, read in PAGE_READS:
+        _in(ask, "case AdminMenuRules.Page.%s: %s break;" % (page, read))
+    _in(_body(src[NA], "private static void AskAdminOverview()"), "adminOvAsked = Time.unscaledTime;")
+    asked = len(re.findall(r"\bAskAdminPage\(\);", _code(src[NA])))
+    assert asked == 4, "AskAdminPage is asked in %d places" % asked
+
+
+def test_f6_a_page_built_under_authority_starts_its_first_read_with_no_press():
+    ctl = _comment_in(NA, "        " + SCOPE)
+    _check(_built_reads, _m("M-F6-1 the asking removed from the build path", _drop(NA, "            if (built && full) AskAdminPage();\n")), ctl)
+    _check(_built_reads, _m("M-F6-2 the page press asks nothing",
+                            lambda s: _replace(s, NA, "            if (!ApplyAdminPanelScope()) AskAdminPage();   // a page it built has asked already (F6)\n", "            ApplyAdminPanelScope();\n")), ctl)
+    _check(_built_reads, _m("M-F6-3 the tab's opening asks nothing",
+                            lambda s: _replace(s, NA, "            if (!ApplyAdminPanelScope() && ApiClient.IsAdmin) AskAdminPage();\n", "            ApplyAdminPanelScope();\n")), ctl)
+    for page, read in PAGE_READS:
+        _check(_built_reads, _m("M-F6-p %s page reads nothing when built" % page,
+                                (lambda pg, rd: lambda s: _replace(s, NA, "case AdminMenuRules.Page.%s: %s break;" % (pg, rd), "case AdminMenuRules.Page.%s: break;" % pg))(page, read)), ctl)
+    _check(_built_reads, _m("M-F6-t the Overview's minute timer does not start",
+                            _drop(NA, "            adminOvAsked = Time.unscaledTime;\n")), ctl)

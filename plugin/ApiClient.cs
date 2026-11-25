@@ -4012,6 +4012,15 @@ namespace CompetitiveRounds
             _ladderEpoch++;
             CachedTitleLadders = null; TitleLaddersError = null;
             TitleLaddersFetchedAt = -1f; ladderAttemptAt = -100f;
+            // Authority (F1, CLIENT-FOLD-4-FIX1): the flags and everything an admin or
+            // moderator route filled belong to the identity they were answered for. Both
+            // flags go false and the admin data is dropped, the authority epoch first
+            // (inside DropAuthorityData), so an answer already on the wire for the previous
+            // identity changes nothing. The status is asked again for a resolved new
+            // identity by the identity hook (GameStateWatcher.NoteIdentityTransition).
+            IsAdmin = false;
+            IsChatModerator = false;
+            DropAuthorityData();
             NativeUI.MarkDirty();
         }
 
@@ -7368,9 +7377,10 @@ namespace CompetitiveRounds
 
         public static void CheckAdminStatus(string steamId, Action<bool> callback = null)
         {
-            if (string.IsNullOrEmpty(steamId)) { IsAdmin = false; IsChatModerator = false; callback?.Invoke(false); return; }
+            if (string.IsNullOrEmpty(steamId)) { SetAuthority(false, false); callback?.Invoke(false); return; }
             string url = $"{baseUrl}/api/v1/admin/check-status?steam_id={steamId}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            // F1: the answer is taken only under the identity it was asked for.
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 bool admin = false, chatMod = false;
                 if (ok && !string.IsNullOrEmpty(body))
@@ -7378,13 +7388,12 @@ namespace CompetitiveRounds
                     admin = body.Contains("\"is_admin\":true") || body.Contains("\"is_admin\": true");
                     chatMod = body.Contains("\"chat_moderator\":true") || body.Contains("\"chat_moderator\": true");
                 }
-                IsAdmin = admin;
-                IsChatModerator = chatMod || admin;
+                SetAuthority(admin, chatMod || admin);
                 Plugin.Log.LogInfo($"[ADMIN] check-status for {steamId}: is_admin={admin} chat_moderator={IsChatModerator}");
                 callback?.Invoke(admin);
-                // Artist status rides the same one-shot init call site — a
-                // separate CheckArtistStatus call everywhere CheckAdminStatus is
-                // invoked would just duplicate wiring.
+                // Artist status rides the same call (asked at each resolved identity
+                // by the identity hook) — a separate CheckArtistStatus call everywhere
+                // CheckAdminStatus is invoked would just duplicate wiring.
                 CheckArtistStatus(steamId);
             }));
         }
@@ -8011,11 +8020,12 @@ namespace CompetitiveRounds
                 bool got = false;
                 for (int attempt = 0; attempt < 2 && !got; attempt++)
                 {
-                    bool ok = false; string body = null;
+                    bool ok = false, answered = false; string body = null;
                     yield return GetRequest(
                         $"{baseUrl}/api/v1/admin/cosmetic-frames?admin_steam_id={Escape(adminSteamId)}"
                         + $"&submission_id={submissionId}&frame_no={fn}&sig={sig}",
-                        (o, r) => { ok = o; body = r; });
+                        UnderSameAuthority((o, r) => { answered = true; ok = o; body = r; }));
+                    if (!answered) yield break;   // F1: an answer of an earlier authority epoch ends the reads
                     if (ok && !string.IsNullOrEmpty(body))
                     {
                         string b64 = ExtractJsonString(body, "png_base64");
@@ -8104,7 +8114,7 @@ namespace CompetitiveRounds
             string sig = ComputeHmacHex($"artist:{steamId}:my-submissions");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/artist/my-submissions?steam_id={Escape(steamId)}&sig={sig}",
-                (ok, resp) =>
+                UnderSameAuthority((ok, resp) =>
                 {
                     if (ok)
                     {
@@ -8139,7 +8149,7 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:cosmetic-subs:list");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/cosmetic-submissions?admin_steam_id={Escape(adminSteamId)}&sig={sig}",
-                (ok, resp) =>
+                UnderSameAuthority((ok, resp) =>
                 {
                     var list = new List<CosmeticSubmission>();
                     if (ok)
@@ -8243,7 +8253,7 @@ namespace CompetitiveRounds
                     Plugin.Log.LogInfo($"[COSMETIC] catalog placement {sku}: ok={ok}");
                     if (ok) FetchMySubmissions(steamId);
                     callback?.Invoke(ok, resp);
-                }));
+                })));
         }
 
         public static void FetchCosmeticReleaseCandidatesAdmin(
@@ -8252,7 +8262,7 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:cosmetic-releases:list");
             string url = $"{baseUrl}/api/v1/admin/cosmetic-release-candidates"
                        + $"?admin_steam_id={Escape(adminSteamId)}&sig={sig}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, resp) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, resp) =>
             {
                 var list = new List<CosmeticReleaseCandidate>();
                 if (ok)
@@ -8373,7 +8383,7 @@ namespace CompetitiveRounds
             callback = AskList(TranslatorsList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:i18n_grants_list:");
             string url = $"{baseUrl}/api/v1/admin/i18n/grants/list?admin_steam_id={Escape(adminSteamId)}&sig={sig}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, resp) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, resp) =>
             {
                 if (!ok || string.IsNullOrEmpty(resp))
                 {
@@ -8406,7 +8416,7 @@ namespace CompetitiveRounds
                     Plugin.Log.LogWarning($"[ADMIN] i18n grants parse: {ex.Message}");
                     callback?.Invoke(false);
                 }
-            }));
+            })));
         }
 
         public static void AdminSetI18nGrant(string adminSteamId, string targetSteamId,
@@ -8462,7 +8472,7 @@ namespace CompetitiveRounds
             callback = AskList(FlaggedList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_flagged:");
             string url = $"{baseUrl}/api/v1/admin/flagged-matches?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_reviewed={(includeReviewed?"true":"false")}&limit=50";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (!ok) { Plugin.Log.LogWarning($"[ADMIN] flagged fetch failed: {body}"); callback?.Invoke(false); return; }
                 try
@@ -8484,7 +8494,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={adminSteamId}&hmac_signature={sig}";
             BannedUsersReading++;
             NativeUI.MarkDirty();
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (BannedUsersReading > 0) BannedUsersReading--;
                 if (!ok)
@@ -8514,7 +8524,7 @@ namespace CompetitiveRounds
                 BannedUsersReadFailed = false;
                 NativeUI.MarkDirty();
                 callback?.Invoke(true);
-            }));
+            })));
         }
 
         /// <summary>The Banned tab's Refresh (L3): one more read of the list,
@@ -8536,7 +8546,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/quarantine"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 IsAdminQuarantineLoading = false;
                 if (!ok)
@@ -8562,7 +8572,7 @@ namespace CompetitiveRounds
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
-            }));
+            })));
         }
 
         public static void AdminQuarantineDiscard(
@@ -8732,12 +8742,12 @@ namespace CompetitiveRounds
             callback = AskList(SeriesList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_recent_series:");
             string url = $"{baseUrl}/api/v1/admin/recent-series?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=40";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (!ok) { Plugin.Log.LogWarning($"[ADMIN] recent-series fetch failed: {body}"); callback?.Invoke(false); return; }
                 try { CachedAdminSeries = ParseAdminSeries(body); callback?.Invoke(true); }
                 catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] recent-series parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+            })));
         }
 
         /// <summary>Award ('complete', winnerTeam 1/2) or 'void' an incomplete 2v2 series.
@@ -8860,7 +8870,7 @@ namespace CompetitiveRounds
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:bug_reports:list");
             string url = $"{baseUrl}/api/v1/bug-reports?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=100";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (!ok) { Plugin.Log.LogWarning($"[BUG-REPORTS] fetch failed: {body}"); callback?.Invoke(false); return; }
                 try
@@ -8877,7 +8887,7 @@ namespace CompetitiveRounds
             if (string.IsNullOrEmpty(adminSteamId) || string.IsNullOrEmpty(reportId)) { callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:bug_reports:{reportId}");
             string url = $"{baseUrl}/api/v1/bug-reports/{reportId}?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_log=true";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (!ok) { Plugin.Log.LogWarning($"[BUG-REPORTS] detail fetch failed: {body}"); callback?.Invoke(false); return; }
                 try
@@ -9121,7 +9131,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/player-reports?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit={limit}";
             if (!string.IsNullOrEmpty(statusFilter)) url += "&status=" + statusFilter;
             long code = 0;
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, text) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, text) =>
             {
                 if (!ok)
                 {
@@ -9138,7 +9148,7 @@ namespace CompetitiveRounds
                 // One line per list read, and it carries counts only.
                 Plugin.Log.LogInfo("[PLAYER-REPORT] the admin list: " + reports.Count + " rows, " + leftOut + " left out for the form of the id");
                 done(200, "", reports, openTotal);
-            }, detailedErrors: true, singleAttempt: true, onResponseCode: c => code = c));
+            }), detailedErrors: true, singleAttempt: true, onResponseCode: c => code = c));
         }
 
         /// <summary>The admin list. Details and names are players' text: the
@@ -9192,11 +9202,11 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex(PlayerReportRules.AdminCanonical(adminSteamId, PlayerReportRules.ActionLog, reportId));
             string url = $"{baseUrl}/api/v1/admin/player-reports/{reportId}/log?admin_steam_id={adminSteamId}&hmac_signature={sig}";
             long code = 0;
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, text) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, text) =>
             {
                 int status = ok ? 200 : (code > 0 ? (int)code : PlayerReportRules.StatusOf(false, text));
                 done(status, ok ? "" : PlayerReportRules.ErrorCode(text), ok ? (text ?? "") : null);
-            }, detailedErrors: true, singleAttempt: true, onResponseCode: c => code = c));
+            }), detailedErrors: true, singleAttempt: true, onResponseCode: c => code = c));
         }
 
         /// <summary>POST /api/v1/admin/player-reports/{id}/close. The signature
@@ -9322,7 +9332,7 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:{BanRules.ActionLinks}:{targetSteamId}");
             string url = baseUrl + BanRules.PathLinks
                          + $"?admin_steam_id={adminSteamId}&target_steam_id={targetSteamId}&hmac_signature={sig}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, done, detailedErrors: true));
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority(done), detailedErrors: true));
         }
 
         // ── Admin panel: roster, audit log, T-chat moderation (Aug 7) ─────────
@@ -9403,7 +9413,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/admins"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (!ok)
                 {
@@ -9429,7 +9439,7 @@ namespace CompetitiveRounds
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
-            }, detailedErrors: true));
+            }), detailedErrors: true));
         }
 
         /// <summary>The Overview's read (CONTRACT-ADMIN-1124 item 1). `done` gets
@@ -9454,11 +9464,11 @@ namespace CompetitiveRounds
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}"
                        + (string.IsNullOrEmpty(query) ? "" : "&" + query);
             long code = 0;
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (!ok) Plugin.Log.LogWarning($"[ADMIN] {action} failed ({code}): {Trunc120(body)}");
                 done(ok, code, body);
-            }, detailedErrors: true, onResponseCode: c => code = c));
+            }), detailedErrors: true, onResponseCode: c => code = c));
         }
 
         public static void FetchChatMutes(string steamId, Action<bool> callback = null)
@@ -9469,7 +9479,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/chat/moderate/mutes"
                        + $"?steam_id={UnityWebRequest.EscapeURL(steamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 if (!ok)
                 {
@@ -9496,7 +9506,7 @@ namespace CompetitiveRounds
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
-            }, detailedErrors: true));
+            }), detailedErrors: true));
         }
 
         /// <summary>Soft-delete one T-chat message. Idempotent server-side (a second
@@ -15987,7 +15997,7 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex($"admin:{admin}:alerts_list:");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/alerts/list?admin_steam_id={Escape(admin)}&sig={sig}",
-                (ok, resp) =>
+                UnderSameAuthority((ok, resp) =>
                 {
                     if (!ok) { onDone(false); return; }
                     try
@@ -16016,7 +16026,7 @@ namespace CompetitiveRounds
                     }
                     catch (Exception ex) { Plugin.Log.LogWarning($"[ALERTS] admin list parse: {ex.Message}"); onDone(false); return; }
                     onDone(true);
-                }));
+                })));
         }
 
         // ════════════════════════════════════════════════════════════

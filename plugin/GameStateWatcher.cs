@@ -4897,6 +4897,9 @@ namespace CompetitiveRounds
                 // Consent-blocked refetches are dropped, not kept pending:
                 // OnConsentChanged refetches for the current id on grant.
                 _identityRefetchPending = false;
+                // F1 (CLIENT-FOLD-4-FIX1): the hook above set both authority flags false;
+                // the status is asked again, once, for the resolved new identity.
+                try { ApiClient.AskAuthorityOnce(newId); } catch { }
                 try
                 {
                     if (Plugin.DataConsentGranted)

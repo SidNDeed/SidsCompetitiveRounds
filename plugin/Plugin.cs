@@ -3989,7 +3989,7 @@ namespace CompetitiveRounds
                     try { ApiClient.FetchPlayerStats(sid); } catch { }
                     try { ApiClient.FetchMatchHistory(sid); } catch { }
                     try { ApiClient.FetchBlockedPlayers(sid); } catch { }
-                    try { ApiClient.CheckAdminStatus(sid); } catch { }
+                    try { ApiClient.AskAuthorityOnce(sid); } catch { }   // once per identity: the identity hook may have asked it already
                     // Warm the shop cache so the character editor knows owned
                     // cosmetics even if the F5 page was never opened this session.
                     try { ApiClient.FetchShopItems(sid); } catch { }

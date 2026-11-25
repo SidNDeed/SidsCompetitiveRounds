@@ -258,6 +258,10 @@ namespace CompetitiveRounds
                 if (ok) { Read = true; At = now; }
                 Failed = !ok;
             }
+            /// <summary>Back to never read, with no read under way (F1: the identity
+            /// changed or a flag was lost; the reads still on the wire are dropped by
+            /// the authority epoch and never reach End).</summary>
+            internal void Clear() { Read = false; Failed = false; At = null; under = 0; }
         }
 
         // ---- typed reads ----------------------------------------------------------
