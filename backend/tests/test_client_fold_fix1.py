@@ -839,6 +839,70 @@ def test_f3_every_admin_page_carries_the_mark_and_the_audit_writes_no_text_under
                       lambda s: _replace(s, "UiAudit.cs", "UiAuditRules.UnderAny(texts[j].path, marked) || allMarked", "false")), ctl)
 
 
+# == F4: every in-flight mark of the fold goes through the one helper ================
+#
+# Per mark: (file, mark, the function that sends the read, the function that shows it).
+# The send begins the mark and the answer's first statement ends it by its generation;
+# the drop clears it; what the page shows reads Busy and counts GaveUp as failed. The old
+# bool or counter marks stand nowhere. The rule itself is held by value in the harness
+# ("flight: ...", suite overlay).
+FLIGHTS = (
+    (NA, "adminOvMark", "private static void AskAdminOverview()", "private static AdminPageRules.ReadSays AdminOvRead()"),
+    (NA, "adminLockMark", "private static void AskAdminLockdown()", "private static void FillAdminChat()"),
+    (NA, "adminLogMark", "private static void AskAdminLog()", "private static bool AdminLogGaveUp"),
+    (AC, "BannedUsersMark", "public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)", "public static bool BannedUsersGaveUp"),
+)
+OLD_MARKS = re.compile(r"\b(?:adminOvFlight|adminLockFlight|adminLogFlight|adminLogSeq|BannedUsersReading)\b")
+
+
+def _flight(src):
+    for f, t in _plugin(src):
+        hit = OLD_MARKS.search(_code(t))
+        assert not hit, "%s: the old mark %s stands" % (f, hit.group(0))
+    for f, mark, send, shown in FLIGHTS:
+        code = _code(src[f])
+        assert re.search(r"static readonly InFlightMark %s = new InFlightMark\(InFlightMark\.AdminReadSeconds\);" % mark, code), mark + ": not one helper"
+        body = _body(src[f], send)
+        _order(body, "int gen = %s.Begin(FlightHost.OfPlugin(), FlightHost.Now);" % mark, "(ok, ", "if (!%s.End(gen)) return;" % mark)
+        lam = body[body.index("(ok, "):]
+        first = lam[lam.index("{") + 1:].strip()
+        assert first.startswith("if (!%s.End(gen)) return;" % mark), "%s: the answer does something before its generation is compared" % mark
+        assert len(re.findall(r"\b%s\.End\(" % mark, code)) == 1, mark + ": ended at more than the answer"
+        assert len(re.findall(r"\b%s\.Begin\(" % mark, code)) == 1, mark + ": begun at more than the send"
+        drop = _body(src[AC if f == AC else NA], DROPS[f])
+        _once(drop, "%s.Clear();" % mark)
+        at = code.index(shown)
+        assert ("%s.GaveUp(" % mark) in code[at:at + 600], mark + ": a mark given up is not counted as failed where it is shown"
+    # the pages that show a read count a given-up read as failed, never as reading
+    _in(_body(src[NA], "private static AdminPageRules.ReadSays AdminOvRead()"), "adminOvFailed || adminOvMark.GaveUp(now)")
+    _in(_body(src[NA], "private static void FillAdminChat()"), "adminLockFailed || adminLockMark.GaveUp(lockNow)")
+    _in(_code(src[NA]), "adminLogFailed || AdminLogGaveUp, adminLogCode, adminLog != null ? adminLog.Rows.Count : 0",
+        "AdminPageRules.NoneWord(adminLog != null, AdminLogBusy, adminLogFailed || AdminLogGaveUp, adminLogCode)")
+    _in(_body(src[NU], "private static void RefreshBannedTab()"), "bool failed = ApiClient.BannedUsersReadFailed || ApiClient.BannedUsersGaveUp;")
+    fh = _code(src["FlightHost.cs"])
+    _in(fh, "MonoBehaviour host = Plugin.Instance;", "return () => host == null;", "return Time.realtimeSinceStartup;")
+
+
+def test_f4_every_in_flight_mark_records_its_host_and_generation_and_expires_by_its_bound():
+    ctl = _comment_in(NA, "        private static void AskAdminOverview()")
+    _check(_flight, _m("M-F4-s0 an old bool mark back",
+                       lambda s: _replace(s, NA, "        private static bool adminOvFailed;\n", "        private static bool adminOvFlight, adminOvFailed;\n")), ctl)
+    _check(_flight, _m("M-F4-sov the Overview's answer taken outside the mark",
+                       lambda s: _replace(s, NA, "                if (!adminOvMark.End(gen)) return;   // F4: an older read's answer changes nothing\n", "")), ctl)
+    _check(_flight, _m("M-F4-slock the lockdown's answer taken outside the mark",
+                       lambda s: _replace(s, NA, "                if (!adminLockMark.End(gen)) return;   // F4: an older read's answer changes nothing\n", "")), ctl)
+    _check(_flight, _m("M-F4-slog the log's answer taken outside the mark",
+                       lambda s: _replace(s, NA, "                if (!adminLogMark.End(gen)) return;   // an answer to a question that was replaced changes nothing\n", "")), ctl)
+    _check(_flight, _m("M-F4-sbans the bans list's answer taken outside the mark",
+                       lambda s: _replace(s, AC, "                if (!BannedUsersMark.End(gen)) return;   // F4: a replaced read's answer changes nothing\n", "")), ctl)
+    _check(_flight, _m("M-F4-gov a given-up Overview read says reading",
+                       lambda s: _replace(s, NA, "adminOvFailed || adminOvMark.GaveUp(now)", "adminOvFailed")), ctl)
+    _check(_flight, _m("M-F4-gbans a given-up bans read says reading",
+                       lambda s: _replace(s, NU, "bool failed = ApiClient.BannedUsersReadFailed || ApiClient.BannedUsersGaveUp;", "bool failed = ApiClient.BannedUsersReadFailed;")), ctl)
+    _check(_flight, _m("M-F4-host the host is not recorded",
+                       lambda s: _replace(s, "FlightHost.cs", "return () => host == null;", "return () => false;")), ctl)
+
+
 # == F6: a page built under authority reads ==========================================
 #
 # The read of a page is asked in one place, AskAdminPage, per page kind; the place that

@@ -7395,7 +7395,100 @@ namespace CompetitiveRounds
                 // by the identity hook) — a separate CheckArtistStatus call everywhere
                 // CheckAdminStatus is invoked would just duplicate wiring.
                 CheckArtistStatus(steamId);
-            }));
+            })));
+        }
+
+        // ---- F1 (CLIENT-FOLD-4-FIX1): authority and the admin data belong to one identity ----
+        //
+        // The authority epoch advances at every change of the local identity (the step
+        // from unknown to a known id included: OnLocalIdentityChanged) and at every loss
+        // of a flag (SetAuthority), both through DropAuthorityData. The answer of the
+        // status request and of every admin or moderator read is taken only under the
+        // epoch it was sent under (UnderSameAuthority): an answer of an earlier epoch
+        // changes no flag, no data and no page. DropAuthorityData is the one list of what
+        // those routes fill; the identity hook and the flags' loss both call it, and no
+        // caller keeps a list of its own.
+        private static int _authorityEpoch;
+        private static int _authorityAskedIn = -1;   // the epoch whose status request was sent
+
+        /// <summary>The status request, once per authority epoch, for a resolved identity:
+        /// the identity hook asks it at each change (GameStateWatcher.NoteIdentityTransition)
+        /// and the plugin's start asks it when Steam resolves; whichever can send first sends,
+        /// and the other asks nothing.</summary>
+        internal static void AskAuthorityOnce(string steamId)
+        {
+            if (string.IsNullOrEmpty(steamId) || steamId == "unknown" || Plugin.Instance == null) return;
+            if (_authorityAskedIn == _authorityEpoch) return;
+            _authorityAskedIn = _authorityEpoch;
+            CheckAdminStatus(steamId);
+        }
+
+        /// <summary>The answer of a request to an admin or moderator route, taken only
+        /// while the authority epoch it was sent under is still the current one.</summary>
+        private static Action<bool, string> UnderSameAuthority(Action<bool, string> answer)
+        {
+            int sent = _authorityEpoch;
+            return (ok, body) => { if (sent == _authorityEpoch) answer(ok, body); };
+        }
+
+        /// <summary>The flags as the status answer gives them. The loss of either flag
+        /// drops the admin data; the UI follows in the same tick either way.</summary>
+        private static void SetAuthority(bool admin, bool chatModerator)
+        {
+            bool lost = (IsAdmin && !admin) || (IsChatModerator && !chatModerator);
+            IsAdmin = admin;
+            IsChatModerator = chatModerator;
+            if (lost) DropAuthorityData();
+            else NativeUI.FollowAuthority();
+        }
+
+        /// <summary>Drops everything an admin or moderator route filled, here and on every
+        /// surface that shows it, after advancing the authority epoch; then the UI follows
+        /// the flags (NativeUI.FollowAuthority). Called by OnLocalIdentityChanged and by the
+        /// flags' loss (SetAuthority) alone. One statement per field: the census test
+        /// (test_client_fold_fix1.py, F1) finds the fields by the routes' callbacks and
+        /// holds each one here.</summary>
+        internal static void DropAuthorityData()
+        {
+            _authorityEpoch++;
+            CachedFlaggedMatches = new List<FlaggedMatchEntry>();
+            CachedBannedUsers = new List<BannedUserEntry>();
+            BannedUsersMark.Clear();
+            BannedUsersReadAt = null;
+            BannedUsersReadFailed = false;
+            CachedQuarantineReports = new List<QuarantineReportEntry>();
+            IsAdminQuarantineLoading = false;
+            AdminQuarantineLoaded = false;
+            AdminQuarantineError = "";
+            CachedAdminSeries = new List<AdminSeriesEntry>();
+            CachedAdmins = new List<AdminUserEntry>();
+            AdminAdminsLoaded = false;
+            AdminAdminsError = "";
+            CachedChatMutes = new List<ChatMuteEntry>();
+            CachedBridgeMutes = new List<BridgeMuteEntry>();
+            ChatMutesLoaded = false;
+            ChatMutesError = "";
+            CachedAdminAlerts = new List<AlertEntry>();
+            CachedI18nGrants = null;
+            CachedBugReports = new List<BugReportSummary>();
+            CachedBugReportDetail = null;
+            CachedCosmeticFrames.Clear();
+            CosmeticFrameProgress.Clear();
+            _cosmeticFramesRequested.Clear();
+            AlertsList.Clear();
+            AdminsList.Clear();
+            ArtistsList.Clear();
+            TranslatorsList.Clear();
+            FlaggedList.Clear();
+            SeriesList.Clear();
+            RejectedList.Clear();
+            MutesList.Clear();
+            // Each surface drops its own; a throw in one does not keep the next one's.
+            try { NativeUI.DropAdminData(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the admin pages' drop failed: " + ex.GetType().Name); }
+            try { BanAdminUI.DropAll(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the ban windows' drop failed: " + ex.GetType().Name); }
+            try { PlayerReportUI.DropAdminData(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the report viewer's drop failed: " + ex.GetType().Name); }
+            try { CompetitiveUI.DropAdminData(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the review windows' drop failed: " + ex.GetType().Name); }
+            NativeUI.FollowAuthority();
         }
 
         // ── Artist (v1.30) ────────────────────────────────────
@@ -8501,11 +8594,11 @@ namespace CompetitiveRounds
             if (string.IsNullOrEmpty(adminSteamId)) { BannedUsersReadFailed = true; NativeUI.MarkDirty(); callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_bans:");
             string url = $"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={adminSteamId}&hmac_signature={sig}";
-            BannedUsersReading++;
+            int gen = BannedUsersMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);
             NativeUI.MarkDirty();
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (BannedUsersReading > 0) BannedUsersReading--;
+                if (!BannedUsersMark.End(gen)) return;   // F4: a replaced read's answer changes nothing
                 if (!ok)
                 {
                     BannedUsersReadFailed = true;
@@ -8540,7 +8633,7 @@ namespace CompetitiveRounds
         /// none while a read of it is under way.</summary>
         public static void ReadBannedUsersAgain(string adminSteamId)
         {
-            if (BannedUsersReading > 0) return;
+            if (BannedUsersBusy) return;
             FetchBannedUsers(adminSteamId);
         }
 

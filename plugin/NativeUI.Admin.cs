@@ -285,18 +285,21 @@ namespace CompetitiveRounds
             adminOv = null;
             adminOvAt = default(DateTime);
             adminOvSkew = TimeSpan.Zero;
+            adminOvMark.Clear();
             adminOvFailed = false;
             {
             adminOvCode = 0;
             adminOvAsked = -1f;
             adminOvDrawn = null;
             adminLockWhen = "";
+            adminLockMark.Clear();
             adminLockWho = "";
             adminLockRead = false;
             adminLockFailed = false;
             adminLockCode = 0;
             adminLog = null;
             adminLogAt = default(DateTime);
+            adminLogMark.Clear();
             adminLogCode = 0;
             adminLogFailed = false;
             adminLogHeld = "";
@@ -507,7 +510,8 @@ namespace CompetitiveRounds
 
         private static AdminModel.Overview adminOv;
         private static TimeSpan adminOvSkew = TimeSpan.Zero;
-        private static bool adminOvFlight, adminOvFailed;
+        private static bool adminOvFailed;
+        private static readonly InFlightMark adminOvMark = new InFlightMark(InFlightMark.AdminReadSeconds);   // F4
         private static long adminOvCode;
         private static float adminOvAsked = -1f;
         private static DateTime adminOvAt;
@@ -584,15 +588,15 @@ namespace CompetitiveRounds
         /// Refresh, and after a minute while it is open; one at a time.</summary>
         private static void AskAdminOverview()
         {
-            if (adminOvFlight) return;
+            if (adminOvMark.Busy(FlightHost.Now)) return;
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || !ApiClient.IsAdmin) return;
-            adminOvFlight = true;
+            int gen = adminOvMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);
             adminOvAsked = Time.unscaledTime;
             dirty = true;   // with no answer standing the blocks say that it is being read
             ApiClient.FetchAdminOverview(sid, (ok, code, body) =>
             {
-                adminOvFlight = false;
+                if (!adminOvMark.End(gen)) return;   // F4: an older read's answer changes nothing
                 adminOvCode = code;
                 var o = ok ? AdminModel.ParseOverview(body) : null;
                 adminOvFailed = o == null || !o.Read;
@@ -612,7 +616,12 @@ namespace CompetitiveRounds
 
         /// <summary>The overview's read as every page that shows it says it (F1):
         /// the Overview, the Reviews page's line and sub-tab, the Server page.</summary>
-        private static AdminPageRules.ReadSays AdminOvRead() { return AdminPageRules.ReadOf(adminOv != null, adminOvFlight, adminOvFailed, adminOvCode); }
+        private static AdminPageRules.ReadSays AdminOvRead()
+        {
+            // F4: a read given up (its host gone, its bound passed) says it failed, never "reading"
+            double now = FlightHost.Now;
+            return AdminPageRules.ReadOf(adminOv != null, adminOvMark.Busy(now), adminOvFailed || adminOvMark.GaveUp(now), adminOvCode);
+        }
 
         private static string AdminOvWhen() { return AdminWhen(adminOv != null ? (DateTime?)adminOvAt : null); }
 
@@ -836,7 +845,7 @@ namespace CompetitiveRounds
                 adminGames.Tick(m, pointer); adminHours.Tick(m, pointer); adminNew.Tick(m, pointer);
                 adminMods.Tick(m, pointer); adminMonths.Tick(m, pointer);
             }
-            if (AdminPageRules.OverviewDue(adminOvAsked, Time.unscaledTime, adminOvFlight)) AskAdminOverview();
+            if (AdminPageRules.OverviewDue(adminOvAsked, Time.unscaledTime, adminOvMark.Busy(FlightHost.Now))) AskAdminOverview();
         }
 
         // ---- Players ---------------------------------------------------------------
@@ -873,7 +882,8 @@ namespace CompetitiveRounds
         private static GameObject adminMutesScroll;
         private static readonly List<AdminMuteRow> adminMuteRows = new List<AdminMuteRow>();
         private static string adminLockWhen = "", adminLockWho = "";
-        private static bool adminLockFlight, adminLockRead, adminLockFailed;
+        private static bool adminLockRead, adminLockFailed;
+        private static readonly InFlightMark adminLockMark = new InFlightMark(InFlightMark.AdminReadSeconds);   // F4
         private static long adminLockCode;
 
         private sealed class AdminMuteRow
@@ -961,11 +971,11 @@ namespace CompetitiveRounds
         private static void AskAdminLockdown()
         {
             var sid = MatchTracker.LocalSteamId;
-            if (adminLockFlight || string.IsNullOrEmpty(sid)) return;
-            adminLockFlight = true;
+            if (adminLockMark.Busy(FlightHost.Now) || string.IsNullOrEmpty(sid)) return;
+            int gen = adminLockMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);
             ApiClient.FetchModlog(sid, AdminPageRules.LogQuery("", "chat_lockdown", "", "", null, "", 1, UnityEngine.Networking.UnityWebRequest.EscapeURL), (ok, code, body) =>
             {
-                adminLockFlight = false;
+                if (!adminLockMark.End(gen)) return;   // F4: an older read's answer changes nothing
                 adminLockCode = code;
                 var m = ok ? AdminModel.ParseModlog(body) : null;
                 adminLockFailed = m == null || !m.Read;
@@ -984,7 +994,8 @@ namespace CompetitiveRounds
         private static void FillAdminChat()
         {
             if (adminMutesBox == null) return;
-            var lockRead = AdminPageRules.ReadOf(adminLockRead, adminLockFlight, adminLockFailed, adminLockCode);
+            double lockNow = FlightHost.Now;   // F4: a read given up says it failed, never "reading"
+            var lockRead = AdminPageRules.ReadOf(adminLockRead, adminLockMark.Busy(lockNow), adminLockFailed || adminLockMark.GaveUp(lockNow), adminLockCode);
             UIFactory.SetTextRaw(txtAdminLock, AdminPageRules.Lockdown(ChatClient.ChatLocked, lockRead, adminLockWhen, adminLockWho));
             UIFactory.SetColor(txtAdminLock, ChatClient.ChatLocked ? C_RED : C_SUB);
             var keys = AdminMuteKeys();
@@ -1214,8 +1225,11 @@ namespace CompetitiveRounds
         private static string adminLogPlayer = "", adminLogPlayerName = "", adminLogKind = "", adminLogKindLabel = "", adminLogActor = "", adminLogActorName = "";
         private static string adminLogSearch = "", adminLogAsked = "";
         private static float adminLogTypedAt = -1f;
-        private static int adminLogSpan = 3, adminLogSeq;
-        private static bool adminLogFlight, adminLogFailed;
+        private static int adminLogSpan = 3;
+        private static bool adminLogFailed;
+        private static readonly InFlightMark adminLogMark = new InFlightMark(InFlightMark.AdminReadSeconds);   // F4
+        private static bool AdminLogBusy { get { return adminLogMark.Busy(FlightHost.Now); } }
+        private static bool AdminLogGaveUp { get { return adminLogMark.GaveUp(FlightHost.Now); } }
         private static long adminLogCode;
         private static DateTime adminLogAt;
         private static string adminLogHeld = "";   // the question the answer held answered
@@ -1333,8 +1347,8 @@ namespace CompetitiveRounds
         {
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || !ApiClient.IsAdmin) return;
-            int seq = ++adminLogSeq;
-            adminLogFlight = true;
+            // F4: the mark's generation numbers the question; a new question replaces the old one's
+            int gen = adminLogMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);
             adminLogAsked = adminLogSearch;
             adminLogTypedAt = -1f;
             int hours = AdminPageRules.SpanHours[adminLogSpan];
@@ -1344,8 +1358,7 @@ namespace CompetitiveRounds
             string question = string.Join("\u0001", new[] { adminLogPlayer, adminLogKind, adminLogActor, adminLogSearch, adminLogSpan.ToString(_INV), adminLogAfter });
             ApiClient.FetchModlog(sid, q, (ok, code, body) =>
             {
-                if (seq != adminLogSeq) return;   // an answer to a question that was replaced
-                adminLogFlight = false;
+                if (!adminLogMark.End(gen)) return;   // an answer to a question that was replaced changes nothing
                 adminLogCode = code;
                 var m = ok ? AdminModel.ParseModlog(body) : null;
                 adminLogFailed = m == null || !m.Read;
@@ -1437,7 +1450,7 @@ namespace CompetitiveRounds
 
         private static void PageAdminLog(bool older)
         {
-            if (adminLogFlight || adminLog == null) return;
+            if (AdminLogBusy || adminLog == null) return;
             if (older)
             {
                 if (adminLog.Next.Length == 0) return;
@@ -1474,9 +1487,10 @@ namespace CompetitiveRounds
             AdminLogButton(adminLogBtnActor, adminLogActor.Length == 0 ? I18n.Tr("By: anyone") : I18n.TrF("By: {0} (x)", AdminDisplay(adminLogActorName, 32)), 222f);
             for (int i = 0; i < adminLogBtnSpan.Length; i++)
                 if (adminLogBtnSpan[i] != null) UIFactory.SetImageColor(adminLogBtnSpan[i], AdminToneColour(AdminMenuRules.NavTone(i == adminLogSpan)));
-            SetButtonInteractable(adminLogBtnNewer, !adminLogFlight && adminLogKeys.Count > 0);
-            SetButtonInteractable(adminLogBtnOlder, !adminLogFlight && adminLog != null && adminLog.Next.Length > 0);
-            string note = AdminPageRules.LogNote(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode, adminLog != null ? adminLog.Rows.Count : 0, AdminWhen(adminLog != null ? (DateTime?)adminLogAt : null));
+            SetButtonInteractable(adminLogBtnNewer, !AdminLogBusy && adminLogKeys.Count > 0);
+            SetButtonInteractable(adminLogBtnOlder, !AdminLogBusy && adminLog != null && adminLog.Next.Length > 0);
+            // F4: a read given up says it failed, never "reading"
+            string note = AdminPageRules.LogNote(adminLog != null, AdminLogBusy, adminLogFailed || AdminLogGaveUp, adminLogCode, adminLog != null ? adminLog.Rows.Count : 0, AdminWhen(adminLog != null ? (DateTime?)adminLogAt : null));
             UIFactory.SetTextRaw(txtAdminLogNote, note);
             var noteGO = AdminCharts.Go(txtAdminLogNote); if (noteGO != null) noteGO.SetActive(note.Length > 0);
             object key = adminLog != null ? (object)adminLog : AdminModel.WaitKeys;
@@ -1495,11 +1509,11 @@ namespace CompetitiveRounds
                 if (sought) seek = i;
                 FillAdminLogRow(adminLogRows[i], r, sought);
             }
-            if (adminLog != null && !adminLogFlight) adminLogSeek = false;
+            if (adminLog != null && !AdminLogBusy) adminLogSeek = false;
             adminLogContent.anchoredPosition = new Vector2(adminLogContent.anchoredPosition.x, seek > 0 ? Mathf.Max(0f, (seek - 2) * (ADMIN_LOG_ROW_H + 2f)) : 0f);
 
             adminLogKinds.Head(I18n.Tr("By kind"), I18n.Tr("a click filters"), adminLog != null && adminLog.Counts != null ? I18n.TrF("Actions: {0}", AdminPageRules.N(AdminPageRules.CountSum(adminLog.Counts))) : "");
-            if (adminLog == null || adminLog.Counts == null) { adminLogKinds.SayNone(key, AdminPageRules.NoneWord(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode)); return; }
+            if (adminLog == null || adminLog.Counts == null) { adminLogKinds.SayNone(key, AdminPageRules.NoneWord(adminLog != null, AdminLogBusy, adminLogFailed || AdminLogGaveUp, adminLogCode)); return; }
             var rows = new List<AdminBars.Row>();
             foreach (var c in adminLog.Counts) rows.Add(new AdminBars.Row { Label = AdminDisplay(c.Label, 48), Value = AdminPageRules.N(c.N), Amount = c.N, Series = AdminPageRules.KindColour(c.Action), Strong = c.Action == adminLogKind });
             if (!adminLogKinds.Set(key, rows)) return;

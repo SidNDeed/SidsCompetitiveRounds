@@ -19,7 +19,42 @@ namespace CompetitiveRounds
             var r = new SelfTestResult();
             EscapeCases(r);
             AuditCases(r);
+            FlightCases(r);
             return r;
+        // ---- F4: one in-flight mark, a host and a generation, expiry by a bound ----------
+
+        private static void FlightCases(SelfTestResult r)
+        {
+            bool gone = false;
+            var m = new InFlightMark(100);
+            m.Begin(() => gone, 0);
+            bool busy = m.Busy(50), gaveUpEarly = m.GaveUp(50);
+            gone = true;
+            bool afterHost = m.Busy(50), gaveUpHost = m.GaveUp(50);
+            Check(r, "flight: a mark refuses a second read while its host stands; a host that reads gone refuses nothing and counts as given up",
+                busy && !gaveUpEarly && !afterHost && gaveUpHost, "busy=" + busy + " host gone busy=" + afterHost + " given up=" + gaveUpHost);
+            var b = new InFlightMark(100);
+            b.Begin(() => false, 0);
+            bool inside = b.Busy(100), past = b.Busy(100.5), pastGaveUp = b.GaveUp(100.5);
+            Check(r, "flight: a mark older than its bound refuses nothing and counts as given up",
+                inside && !past && pastGaveUp, "at the bound=" + inside + " past it=" + past + " given up=" + pastGaveUp);
+            var c = new InFlightMark(100);
+            int g1 = c.Begin(() => false, 0);
+            int g2 = c.Begin(() => false, 1);
+            bool oldTaken = c.End(g1), stillBusy = c.Busy(2), newTaken = c.End(g2), freed = !c.Busy(2);
+            Check(r, "flight: an older generation's answer changes nothing and releases nothing of its successor",
+                !oldTaken && stillBusy && newTaken && freed, "old taken=" + oldTaken + " still busy=" + stillBusy + " new taken=" + newTaken + " freed=" + freed);
+            var d = new InFlightMark(100);
+            int g3 = d.Begin(() => false, 0);
+            d.Clear();
+            bool clearedBusy = d.Busy(1), lateTaken = d.End(g3), clearedGaveUp = d.GaveUp(1);
+            Check(r, "flight: after a clear no read is under way, none counts as given up, and the answer still on the wire is not taken",
+                !clearedBusy && !lateTaken && !clearedGaveUp, "busy=" + clearedBusy + " late taken=" + lateTaken + " given up=" + clearedGaveUp);
+            double limit = ReadGateRules.HoldLimitSeconds + 7 * 20.0 + 20.0;
+            Check(r, "flight: an admin read's bound is past its request's own time limit, by a margin",
+                InFlightMark.AdminReadSeconds > limit && InFlightMark.AdminReadSeconds <= limit + 120, "bound=" + InFlightMark.AdminReadSeconds + " limit=" + limit);
+        }
+
         }
         // ---- F3: the audit writes no shown text under a surface that holds admin data ----
 

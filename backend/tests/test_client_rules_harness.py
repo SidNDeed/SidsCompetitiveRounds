@@ -2469,6 +2469,11 @@ _OVERLAY_CASES = [
     "escape: whatever stands open, the press closes one of the open surfaces and never the page",
     "audit: a text under a surface that holds admin data is written as its length alone; one outside keeps its text",
     "audit: either path of a pair counts; a sibling whose name only begins the same does not",
+    "flight: a mark refuses a second read while its host stands; a host that reads gone refuses nothing and counts as given up",
+    "flight: a mark older than its bound refuses nothing and counts as given up",
+    "flight: an older generation's answer changes nothing and releases nothing of its successor",
+    "flight: after a clear no read is under way, none counts as given up, and the answer still on the wire is not taken",
+    "flight: an admin read's bound is past its request's own time limit, by a margin",
 ]
 
 
