@@ -342,5 +342,178 @@ namespace CompetitiveRounds
         {
             return Math.Max(1, (n + perPage - 1) / perPage);
         }
+
+        // ── T2-1 (ADD2 D1): the confirm view before Send and Accept ─────────
+
+        /// <summary>A rectangle on the overlay canvas, measured from the
+        /// canvas's top-left corner with y growing downwards.</summary>
+        internal struct Box4
+        {
+            internal float X, Y, W, H;
+            internal Box4(float x, float y, float w, float h) { X = x; Y = y; W = w; H = h; }
+            internal float Right { get { return X + W; } }
+            internal float Bottom { get { return Y + H; } }
+            /// <summary>Whole inside `o` (edges may touch).</summary>
+            internal bool Inside(Box4 o) { return W > 0f && H > 0f && X >= o.X - 0.01f && Y >= o.Y - 0.01f && Right <= o.Right + 0.01f && Bottom <= o.Bottom + 0.01f; }
+            /// <summary>The two share area (touching edges share none).</summary>
+            internal bool Overlaps(Box4 o) { return X < o.Right - 0.01f && o.X < Right - 0.01f && Y < o.Bottom - 0.01f && o.Y < Bottom - 0.01f; }
+            public override string ToString() { return Math.Round(X) + "," + Math.Round(Y) + "," + Math.Round(W) + "x" + Math.Round(H); }
+        }
+
+        /// <summary>Where the confirm view draws each of its parts.</summary>
+        internal sealed class ConfirmGeometry
+        {
+            internal Box4 View, Title, Name, GiveHead, GetHead, GiveGold, GetGold, Status, Yes, Back;
+            internal Box4[] Give = new Box4[0], Get = new Box4[0];
+            internal int Cols, Rows;
+            internal float CardW, CardH;
+        }
+
+        internal const float ConfirmMargin = 24f, ConfirmPad = 18f, ConfirmGap = 8f, ConfirmSideGap = 36f;
+        internal const float ConfirmLineH = 28f, ConfirmBtnH = 40f, ConfirmCardMaxW = 220f;
+        /// <summary>A card face's width over its height (750 x 1050, the
+        /// tile's and the small card's 5:7).</summary>
+        internal const float CardAspect = 5f / 7f;
+
+        /// <summary>The overlay canvas's height in its own units: the canvas is
+        /// width-matched to a 1920-wide reference (lesson 199), so 1920 x 1080
+        /// and 2560 x 1440 both give 1920 x 1080, and a wider window gives
+        /// fewer rows of units.</summary>
+        internal static float CanvasHeight(float screenW, float screenH, float refW)
+        {
+            return screenW > 0f ? refW * screenH / screenW : 0f;
+        }
+
+        /// <summary>The confirm view's layout for `give` and `get` cards on a
+        /// canvas of canvasW x canvasH units: every card of both sides at
+        /// once, whole, with no pager and no scroll. The view fills the canvas
+        /// less a margin; the title, the other player's line, each side's head
+        /// (its count in digits) and ONE spare line under each head (the gold
+        /// line of the client's trade turn, empty now) stand above the cards;
+        /// a status line and the two buttons (Back at the left, the yes button
+        /// at the right) stand below them. Both sides draw one grid: the
+        /// number of columns that gives the largest card for the longer side
+        /// (at most ConfirmCardMaxW wide), the card keeping CardAspect.
+        /// yesW and backW are the buttons' widths as measured (each holds the
+        /// longest form of its labels).</summary>
+        internal static ConfirmGeometry ConfirmLayout(int give, int get, float canvasW, float canvasH, float yesW, float backW)
+        {
+            var g = new ConfirmGeometry();
+            give = Math.Max(0, give); get = Math.Max(0, get);
+            g.View = new Box4(ConfirmMargin, ConfirmMargin, Math.Max(0f, canvasW - 2f * ConfirmMargin), Math.Max(0f, canvasH - 2f * ConfirmMargin));
+            float x0 = g.View.X + ConfirmPad, inner = g.View.W - 2f * ConfirmPad, y = g.View.Y + ConfirmPad;
+            g.Title = new Box4(x0, y, inner, ConfirmLineH); y += ConfirmLineH + 2f;
+            g.Name = new Box4(x0, y, inner, ConfirmLineH); y += ConfirmLineH + 10f;
+            float sideW = Math.Max(0f, (inner - ConfirmSideGap) / 2f);
+            float gx = x0, tx = x0 + sideW + ConfirmSideGap;
+            g.GiveHead = new Box4(gx, y, sideW, ConfirmLineH); g.GetHead = new Box4(tx, y, sideW, ConfirmLineH); y += ConfirmLineH + 2f;
+            g.GiveGold = new Box4(gx, y, sideW, ConfirmLineH); g.GetGold = new Box4(tx, y, sideW, ConfirmLineH); y += ConfirmLineH + 8f;
+            float btnY = g.View.Bottom - ConfirmPad - ConfirmBtnH;
+            yesW = Math.Min(Math.Max(yesW, 1f), inner / 2f - 8f); backW = Math.Min(Math.Max(backW, 1f), inner / 2f - 8f);
+            g.Back = new Box4(x0, btnY, backW, ConfirmBtnH);
+            g.Yes = new Box4(g.View.Right - ConfirmPad - yesW, btnY, yesW, ConfirmBtnH);
+            g.Status = new Box4(x0, btnY - 8f - ConfirmLineH, inner, ConfirmLineH);
+            float areaTop = y, areaH = Math.Max(0f, g.Status.Y - 8f - areaTop);
+            int n = Math.Max(1, Math.Max(give, get));
+            float best = 0f; int bestC = 1;
+            for (int c = 1; c <= n; c++)
+            {
+                int r = (n + c - 1) / c;
+                float byW = (sideW - (c - 1) * ConfirmGap) / c;
+                float byH = (areaH - (r - 1) * ConfirmGap) / r * CardAspect;
+                float w = Math.Min(Math.Min(byW, byH), ConfirmCardMaxW);
+                if (w > best + 0.01f) { best = w; bestC = c; }
+            }
+            g.Cols = bestC; g.Rows = (n + bestC - 1) / bestC;
+            g.CardW = (float)Math.Floor(Math.Max(0f, best));
+            g.CardH = (float)Math.Floor(g.CardW / CardAspect);
+            float gridW = g.Cols * g.CardW + (g.Cols - 1) * ConfirmGap;
+            g.Give = Grid(give, gx + (sideW - gridW) / 2f, areaTop, g);
+            g.Get = Grid(get, tx + (sideW - gridW) / 2f, areaTop, g);
+            return g;
+        }
+
+        private static Box4[] Grid(int count, float left, float top, ConfirmGeometry g)
+        {
+            var cells = new Box4[count];
+            for (int i = 0; i < count; i++)
+            {
+                int col = i % g.Cols, row = i / g.Cols;
+                cells[i] = new Box4(left + col * (g.CardW + ConfirmGap), top + row * (g.CardH + ConfirmGap), g.CardW, g.CardH);
+            }
+            return cells;
+        }
+
+        /// <summary>Every card of both sides stands whole inside the view, no
+        /// card over another or over any other part of the view, and every
+        /// part inside the view: what "drawn" means for a card of the confirm
+        /// view (the yes button acts only on cards drawn so).</summary>
+        internal static bool ConfirmWhole(ConfirmGeometry g, float canvasW, float canvasH)
+        {
+            if (g == null || g.CardW <= 0f || g.CardH <= 0f) return false;
+            var canvas = new Box4(0f, 0f, canvasW, canvasH);
+            if (!g.View.Inside(canvas)) return false;
+            var parts = new List<Box4> { g.Title, g.Name, g.GiveHead, g.GetHead, g.GiveGold, g.GetGold, g.Status, g.Yes, g.Back };
+            parts.AddRange(g.Give); parts.AddRange(g.Get);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (!parts[i].Inside(g.View)) return false;
+                for (int k = i + 1; k < parts.Count; k++) if (parts[i].Overlaps(parts[k])) return false;
+            }
+            return true;
+        }
+
+        internal enum ConfirmKind { None, Send, Accept }
+
+        /// <summary>Whether the confirm view's yes may reach the send call or
+        /// the accept call: a view is open for this kind, it drew the terms
+        /// asked now (its key is the key now: the proposal's terms for Send,
+        /// the trade and its digest for Accept), each side holds a card, and
+        /// the cards the view drew are exactly the cards of each side. No
+        /// other path reaches either call.</summary>
+        internal static bool ConfirmMayAct(ConfirmKind open, ConfirmKind asked, string drawnKey, string keyNow,
+                                           IList<string> give, IList<string> get, IList<string> drawnGive, IList<string> drawnGet)
+        {
+            if (open == ConfirmKind.None || open != asked) return false;
+            if (string.IsNullOrEmpty(drawnKey) || !string.Equals(drawnKey, keyNow, StringComparison.Ordinal)) return false;
+            if (give == null || get == null || give.Count == 0 || get.Count == 0) return false;
+            return SameIds(give, drawnGive) && SameIds(get, drawnGet);
+        }
+
+        /// <summary>The same ids, the same number of times each, in any order.</summary>
+        internal static bool SameIds(IList<string> a, IList<string> b)
+        {
+            if (a == null || b == null || a.Count != b.Count) return false;
+            var x = new List<string>(a); var y = new List<string>(b);
+            x.Sort(StringComparer.Ordinal); y.Sort(StringComparer.Ordinal);
+            for (int i = 0; i < x.Count; i++) if (!string.Equals(x[i], y[i], StringComparison.Ordinal)) return false;
+            return true;
+        }
+
+        /// <summary>The key an Accept's confirm view draws: the trade and the
+        /// digest of its terms, so a trade whose terms moved under the view
+        /// is never accepted from it.</summary>
+        internal static string AcceptKey(string tradeId, string digest)
+        {
+            return string.IsNullOrEmpty(tradeId) ? null : tradeId + "|" + (digest ?? "");
+        }
+
+        // ── T2-4 (ADD2 E1): both rows of the binder whole at 1920 x 1080 ───
+
+        /// <summary>The binder card's box fitted to the height its page has
+        /// for `rows` rows (rows apart by `spacing`, `pad` above and below):
+        /// the box shrinks with its shape kept (TileW over TileH), never grows,
+        /// and is used only when it keeps at least `keep` of the full height
+        /// (0.95: at most 5 per cent smaller); otherwise the full box stands
+        /// and the page scrolls, as in 1.41.0. `fits` says which.</summary>
+        internal static void FitTile(float viewportH, int rows, float spacing, float pad, float keep, out float w, out float h, out bool fits)
+        {
+            w = TileW; h = TileH; fits = false;
+            if (rows <= 0 || viewportH <= 0f) return;
+            float avail = (float)Math.Floor((viewportH - 2f * pad - (rows - 1) * spacing) / rows);
+            if (avail >= TileH) { fits = true; return; }
+            if (avail < TileH * keep) return;
+            h = avail; w = (float)Math.Floor(TileW * avail / TileH); fits = true;
+        }
     }
 }

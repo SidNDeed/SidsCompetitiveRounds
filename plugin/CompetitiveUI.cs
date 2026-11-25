@@ -364,6 +364,10 @@ namespace CompetitiveRounds
             // click that dismissed it ALSO reached the armed Discard on the
             // tile beneath, in the same click (#141/#200).
             || PlayerCardsUI.CardPopupOpen
+            // BINDER-UI-1 T2-1: the trade's confirm view is a full-screen uGUI
+            // surface with its own backdrop; the page's raw handlers beneath it
+            // (the tray, the rows, the binder's cards) take no click while it stands.
+            || PlayerCardsUI.ConfirmOpen
             // BINDER-UI-1 B3: the binder's player match list paints (IMGUI)
             // over the cards, whose raw ClickHandlers would otherwise take the
             // same click; while it is drawn it owns the clicks, and a click
@@ -414,6 +418,7 @@ namespace CompetitiveRounds
             || NativeUI.TournBetsPopupOpen || NativeUI.RecentTournPopupOpen
             || NativeUI.CardPreviewOpen
             || PlayerCardsUI.CardPopupOpen
+            || PlayerCardsUI.ConfirmOpen   // BINDER-UI-1 T2-1: the binder's search fields are page IMGUI under it
             // Sept 8 r1b L2: the language chooser is a backdrop modal too (Home has the
             // ranked-hint callout + caret as page IMGUI).
             || NativeUI.LangPromptOpen;

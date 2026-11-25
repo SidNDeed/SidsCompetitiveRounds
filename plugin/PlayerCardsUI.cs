@@ -585,6 +585,7 @@ namespace CompetitiveRounds
         internal static void OnOverlayClosed()
         {
             try { HideCardPopup(); } catch { }
+            try { HideConfirm(); } catch { }   // T2-1: the confirm view is a persistent overlay child too
             try { PlayerCardMotion.Stop(); } catch { }   // every overlay stops (S5.7)
             pendingVisit = true; settingsVisited = false;
             tradesEdge.OverlayClosed();   // the Trades view survives a close: the reopen is an entry (TC-L2)
@@ -624,6 +625,7 @@ namespace CompetitiveRounds
             // return inside one throttle window never ran an off-Settings tick,
             // so the visit check stayed disarmed for the second entry.
             if (!onSettings) settingsVisited = false;   // leaving Settings re-arms its one check for the next entry (r6 L12)
+            if (confirmGO != null && (CardPopupOpen || NativeUI.InfoPopupOpen)) confirmCoveredFrame = Time.frameCount;   // T2-1: ConfirmCovered's frame
             tradesEdge.Frame(onTab && view == View.Trades);   // and a frame off the Trades view re-arms its entry read (TC-L2)
             if (danceChoice >= 0) { try { MaybeSendDance(); } catch (Exception ex) { danceChoice = -1; danceInFlight = false; Plugin.Log.LogWarning($"[PC] dance selection threw: {ex.Message}"); } }
             if (onTab || cardPopupTile != null) { try { PlaceTopCards(); } catch { } }   // every frame: the overlays follow the layout and the snapshots (C3)
@@ -900,8 +902,9 @@ namespace CompetitiveRounds
             btnSortTxt = UIFactory.GetButtonText(btnSort);
             if (btnSortTxt != null) { UIFactory.SetOverflowMode(btnSortTxt, 2); UIFactory.SetWordWrap(btnSortTxt, false); }
 
-            var sv = UIFactory.CreateScrollView("PcBSV", binderRoot.transform, spacing: 8);
+            var sv = UIFactory.CreateScrollView("PcBSV", binderRoot.transform, spacing: BINDER_ROW_GAP);
             UIFactory.AddLE(sv.scrollGO, flexH: 1);
+            binderScrollGO = sv.scrollGO; binderFitH = -1f; binderFitRows = -1; binderTileW = TILE_W; binderTileH = TILE_H;
             binderRows = new GameObject[BINDER_ROWS];
             binderTiles = new Tile[PAGE];
             for (int r = 0; r < BINDER_ROWS; r++)
@@ -936,6 +939,38 @@ namespace CompetitiveRounds
             foreach (var o in new[] { btnSelectTxt, btnShardSelTxt })
                 if (o != null) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
             btnShardSel.SetActive(false);
+        }
+
+        private const float BINDER_ROW_GAP = 8f;   // the binder scroll's row spacing
+        private static GameObject binderScrollGO;
+        private static float binderFitH = -1f, binderTileW = TILE_W, binderTileH = TILE_H;
+        private static int binderFitRows = -1;
+
+        /// <summary>T2-4 (ADD2 E1): the binder's rows stand whole without a
+        /// scroll when the page's height allows it at most 5 per cent smaller
+        /// (BinderViewRules.FitTile: the box shrinks with its shape kept, every
+        /// card alike in both views); else the full box stands and the page
+        /// scrolls, as in 1.41.0. One log line per change of height or rows
+        /// gives the numbers.</summary>
+        private static void FitBinderTiles(int rows)
+        {
+            if (binderScrollGO == null || binderTiles == null) return;
+            float vh = 0f;
+            try { var rt = binderScrollGO.GetComponent<RectTransform>(); if (rt != null) vh = rt.rect.height; } catch { }
+            if (vh <= 0f || (Mathf.Abs(vh - binderFitH) < 0.5f && rows == binderFitRows)) return;
+            binderFitH = vh; binderFitRows = rows;
+            float w, h; bool fits;
+            BinderViewRules.FitTile(vh, rows, BINDER_ROW_GAP, 0f, 0.95f, out w, out h, out fits);
+            float need = rows * TILE_H + (rows - 1) * BINDER_ROW_GAP;
+            Plugin.Log.LogInfo("[PC] binder fit viewport_h=" + vh.ToString("F0") + " rows=" + rows + " need_h=" + need.ToString("F0")
+                + " tile=" + w.ToString("F0") + "x" + h.ToString("F0") + " scale=" + (h / TILE_H).ToString("F3") + " whole_rows=" + (fits ? 1 : 0)
+                + (fits ? "" : " short_by_pct=" + ((1f - (vh - (rows - 1) * BINDER_ROW_GAP) / rows / TILE_H) * 100f).ToString("F1") + " (full box kept, the page scrolls)"));
+            if (w == binderTileW && h == binderTileH) return;
+            binderTileW = w; binderTileH = h;
+            foreach (var t in binderTiles)
+                if (t != null && t.root != null) { UIFactory.SetPrefW(t.root, w); UIFactory.SetMinW(t.root, w); UIFactory.SetPrefH(t.root, h); UIFactory.SetMinH(t.root, h); }
+            if (binderRows != null)
+                foreach (var row in binderRows) if (row != null) { UIFactory.SetPrefH(row, h); UIFactory.SetMinH(row, h); }
         }
 
         /// <summary>BINDER-UI-1 (the lane's longest-form rule): a box holds the
@@ -2007,6 +2042,7 @@ namespace CompetitiveRounds
             else if (view == View.Binder) RefreshBinder(me);
             else if (view == View.Trades) RefreshTrades(id);
             else RefreshInfo(me);
+            RefreshConfirm();   // T2-1: after the tray's pruning, whatever the view under it
         }
 
         private static void RefreshOpen(ApiClient.PcMe me)
@@ -2740,6 +2776,7 @@ namespace CompetitiveRounds
             // stands half under it; the first card shown stays on the page
             RefreshTray();   // B4: before the cards, whose Trade labels read the proposal it prunes
             int perPage = TILES_PER_ROW * BinderViewRules.PageRows(BINDER_ROWS, trayView);
+            FitBinderTiles(BinderViewRules.PageRows(BINDER_ROWS, trayView));   // T2-4 (ADD2 E1)
             if (perPage != binderPerPage) { binderPage = BinderViewRules.PageKeepingFirst(binderPage, binderPerPage, perPage); binderPerPage = perPage; }
             int pages = BinderViewRules.Pages(total, perPage);
             if (binderPage >= pages) binderPage = pages - 1;
@@ -3900,10 +3937,11 @@ namespace CompetitiveRounds
                         subject_rated = subjRated[subj], subject_rating = subjRating[subj],
                         face_rev = (mode == "binder-faces" || cardMode) ? "dev" : null,
                     });
+                    DevApplyLookFace(col.prints[col.prints.Count - 1], subj);   // T2-5: the look's rendered face, by subject (the two copies share one)
                 }
                 if (mode == "binder-faces" || cardMode)
                     for (int i = 0; i < col.prints.Count; i++)
-                        PlayerCardFaces.DevPut(col.prints[i].print_id, "dev", "en", "tile", DevSprite(FrameColor(col.prints[i].rarity, false)), 375L * 525L * 4L);
+                        PlayerCardFaces.DevPut(col.prints[i].print_id, "dev", "en", "tile", DevFaceSprite(i == 9 ? 8 : i, "tile", col.prints[i].rarity), 375L * 525L * 4L);
                 col.count = col.prints.Count;
                 ApiClient.DevSetCollection(col);
                 view = View.Binder;
@@ -3921,13 +3959,76 @@ namespace CompetitiveRounds
                 {
                     int idx = Mathf.Clamp(cardIndex, 0, col.prints.Count - 1);
                     PlayerCardFaces.DevPut(col.prints[idx].print_id, "dev", "en", "card",
-                                           DevSprite(FrameColor(col.prints[idx].rarity, false)), 750L * 1050L * 4L);
+                                           DevFaceSprite(idx == 9 ? 8 : idx, "card", col.prints[idx].rarity), 750L * 1050L * 4L);
                     ShowCard(new Tile { print = col.prints[idx] });
                     Plugin.Log.LogInfo("[PC] dev card view: print " + idx + " top_card='" + col.prints[idx].top_card + "'");
                 }
             }
             Plugin.Log.LogInfo("[PC] synthetic tiles seeded (dev lever, mode=" + mode + ")");
             NativeUI.MarkDirty();
+        }
+
+        // -- T2-5 (ADD2 E6): the look's faces, rendered once by the server's own
+        // renderer for invented players and set beside the look build in a
+        // folder "look-faces" (never committed): faces.txt lists one face a
+        // line, "NN|band|name"; NN-tile.png and NN-card.png are its two sizes.
+        // The stand-in levers (broadcast identity only, as every lever) take
+        // the n-th face for their n-th stand-in card, with its band and name;
+        // with no folder they keep the band-coloured panel.
+
+        private sealed class DevLookFace { public string name, band; public byte[] tile, card; }
+        private static List<DevLookFace> devLookFaces;
+
+        private static List<DevLookFace> DevLookFaces()
+        {
+            if (devLookFaces != null) return devLookFaces;
+            devLookFaces = new List<DevLookFace>();
+            try
+            {
+                string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(PlayerCardsUI).Assembly.Location) ?? "", "look-faces");
+                string list = System.IO.Path.Combine(dir, "faces.txt");
+                if (System.IO.File.Exists(list))
+                    foreach (var line in System.IO.File.ReadAllLines(list))
+                    {
+                        var a = line.Split('|');
+                        if (a.Length < 3 || a[0].Trim().Length == 0) continue;
+                        string nn = a[0].Trim(), t = System.IO.Path.Combine(dir, nn + "-tile.png"), c = System.IO.Path.Combine(dir, nn + "-card.png");
+                        var f = new DevLookFace { band = a[1].Trim(), name = a[2].Trim() };
+                        if (System.IO.File.Exists(t)) f.tile = System.IO.File.ReadAllBytes(t);
+                        if (System.IO.File.Exists(c)) f.card = System.IO.File.ReadAllBytes(c);
+                        if (f.tile != null || f.card != null) devLookFaces.Add(f);
+                    }
+                Plugin.Log.LogInfo("[PC] look faces: " + devLookFaces.Count + " rendered faces beside the build");
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PC] look faces not read: " + ex.Message); }
+            return devLookFaces;
+        }
+
+        /// <summary>The n-th look face's band and name on a stand-in card, so
+        /// its tile text and its picture agree (nothing when no face stands).</summary>
+        private static void DevApplyLookFace(ApiClient.PcPrint p, int n)
+        {
+            var all = DevLookFaces();
+            if (p == null || all.Count == 0) return;
+            var f = all[n % all.Count];
+            p.rarity = f.band; p.subject_name = f.name;
+        }
+
+        /// <summary>The n-th look face at a size, a texture of its own (the face
+        /// cache owns and disposes of each sprite it holds); the band panel
+        /// when no face stands or the picture cannot be read.</summary>
+        private static Sprite DevFaceSprite(int n, string size, string rarity)
+        {
+            var all = DevLookFaces();
+            if (all.Count > 0)
+            {
+                var f = all[n % all.Count];
+                var bytes = size == "card" ? (f.card ?? f.tile) : (f.tile ?? f.card);
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (bytes != null && tex.LoadImage(bytes, true)) return PlayerCardFaces.SpriteOf(tex);
+                UnityEngine.Object.Destroy(tex);
+            }
+            return DevSprite(FrameColor(rarity, false));
         }
 
         /// <summary>A 375x525 sprite for the dev lever: the band colour fading
@@ -4037,8 +4138,79 @@ namespace CompetitiveRounds
         /// ([Broadcast] TestPlayerCards = binder-faces), whose names are made up.</summary>
         private static void DevBinder(string w)
         {
+            // T2-6: the stream's overlay closes itself after 60 s without
+            // input, so a lever that opens a view opens the page first
+            if (!NativeUI.PlayerCardsVisible) { NativeUI.DevOpenTab(NativeUI.TAB_COLLECTION); Plugin.Log.LogInfo("[PC] act: binder opened the page on Collection first"); }
             view = View.Binder;
             if (w == "options") { Plugin.Log.LogInfo("[PC] act: binder options"); OnOptionsClick(); return; }
+            if (w == "tray15")
+            {
+                // the tray with fifteen a side: the stand-in bound 15, their
+                // stand-in binder (sixteen), Trade on fifteen of theirs, then on
+                // fifteen of one's own, each by OnTradeClick
+                DevTradesStandIn();
+                DevBinder("theirs");
+                var own15 = ApiClient.CachedPcCollection;
+                if (viewTheirs != null)
+                    for (int i = 0; i < viewTheirs.prints.Count && composeGet.Count < 15; i++) OnTradeClick(new Tile { print = viewTheirs.prints[i] });
+                if (own15 != null)
+                {
+                    viewSubject = null;   // one's own cards are offered from one's own binder
+                    for (int i = 0; i < own15.prints.Count && composeGive.Count < 15; i++) if (!TrayHolds(own15.prints[i])) OnTradeClick(new Tile { print = own15.prints[i] });
+                    viewSubject = DevOtherId;
+                }
+                Plugin.Log.LogInfo("[PC] act: binder tray15 give=" + composeGive.Count + " get=" + composeGet.Count);
+                NativeUI.MarkDirty();
+                return;
+            }
+            if (w == "confirmsend")
+            {
+                // the tray's Send proposal with fifteen a side, by its own handler
+                DevBinder("tray15");
+                Plugin.Log.LogInfo("[PC] act: binder confirmsend session_ready=" + (SessionReady ? 1 : 0));
+                OnTraySendClick();
+                if (!ConfirmOpen && !SessionReady)
+                {
+                    // a look seat with no session: the view alone, for the eye
+                    // (its yes still asks the session first, as SendProposal does)
+                    Plugin.Log.LogInfo("[PC] act: binder confirmsend - no session, the view opened by the lever (stand-in)");
+                    var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
+                    var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
+                    var own = ApiClient.CachedPcCollection;
+                    OpenConfirm(BinderViewRules.ConfirmKind.Send, I18n.TrF("To {0}", TrayName()),
+                                Resolve(composeGive, own != null ? own.prints : null), Resolve(composeGet, composeTheirs != null ? composeTheirs.prints : null),
+                                PcTradeRules.TermsKey(composeTo, give, get), null);
+                }
+                return;
+            }
+            if (w == "confirmaccept")
+            {
+                // the stand-in Incoming row of fifteen for fifteen, its Accept by its own handler
+                DevTradesStandIn();
+                view = View.Trades;
+                var inc = OpenIncoming("devtr1");
+                Plugin.Log.LogInfo("[PC] act: binder confirmaccept session_ready=" + (SessionReady ? 1 : 0) + " row=" + (inc != null ? inc.give.Count + "x" + inc.get.Count : "none"));
+                if (inc != null) OnAcceptClick(new TradeRow { trade = inc });
+                if (inc != null && !ConfirmOpen && !SessionReady)
+                {
+                    Plugin.Log.LogInfo("[PC] act: binder confirmaccept - no session, the view opened by the lever (stand-in)");
+                    OpenConfirmAccept(inc);   // the yes still asks the session first, as AcceptFromConfirm does
+                }
+                return;
+            }
+            if (w.StartsWith("confirmcard:"))
+            {
+                // a click on the Nth card of the confirm view (the give side's
+                // first, then the get side's), by the click's own path
+                int n;
+                if (!int.TryParse(w.Substring(12), out n) || n < 0 || n >= confirmTiles.Length || confirmTiles[n] == null || confirmTiles[n].print == null)
+                { Plugin.Log.LogInfo("[PC] act: binder confirmcard - no such card"); return; }
+                Plugin.Log.LogInfo("[PC] act: binder confirmcard " + n);
+                OnTileClick(confirmTiles[n]);
+                return;
+            }
+            if (w == "closecard") { Plugin.Log.LogInfo("[PC] act: binder closecard (the large card closes; what was under it stays)"); HideCardPopup(); NativeUI.MarkDirty(); return; }
+            if (w == "confirmback") { Plugin.Log.LogInfo("[PC] act: binder confirmback"); OnConfirmBack(); return; }
             if (w.StartsWith("search:"))
             {
                 BinderSearch = w.Substring(7);
@@ -4126,8 +4298,11 @@ namespace CompetitiveRounds
         private static ApiClient.PcCollection DevTheirBinder()
         {
             if (devTheirBinder != null) return devTheirBinder;   // ADD2 E4: built once, so the faces the tray shows are never put again under it
-            string[] rar = { "legendary", "epic", "rare", "uncommon", "common", "rare", "common", "uncommon" };
-            string[] who = { "Rowan Testfield", "Juniper Ashdown", "Tobin Quarry", "Marlowe Tensing", "Pella Ruark", "Quillon Ashby", "Ines Holloway", "Dax Mercer" };
+            // T2-6: sixteen, so the tray and an Incoming row can hold 15 of theirs
+            string[] rar = { "legendary", "epic", "rare", "uncommon", "common", "rare", "common", "uncommon",
+                             "epic", "common", "rare", "uncommon", "common", "legendary", "uncommon", "rare" };
+            string[] who = { "Rowan Testfield", "Juniper Ashdown", "Tobin Quarry", "Marlowe Tensing", "Pella Ruark", "Quillon Ashby", "Ines Holloway", "Dax Mercer",
+                             "Odile Fenwright", "Bram Kettering", "Sabine Orrow", "Teodor Vask", "Lark Pemberly", "Corin Ashvale", "Mira Delacourt", "Ezra Thornbury" };
             var col = new ApiClient.PcCollection { owner_steam_id = DevOtherId, owner_name = "Rowan Testfield", is_public = true, subject_standings = true };
             for (int i = 0; i < rar.Length; i++)
             {
@@ -4140,13 +4315,47 @@ namespace CompetitiveRounds
                     source = "bought", slot = i % 5, dup_at_pull = -1, subject_board_rank = i + 1, subject_rated = true, subject_rating = 1800 - i * 50,
                     face_rev = "dev",
                 });
-                PlayerCardFaces.DevPut("devt" + i, "dev", "en", "tile", DevSprite(FrameColor(rar[i], false)), 375L * 525L * 4L);
+                DevApplyLookFace(col.prints[i], 10 + i);   // T2-5
+                PlayerCardFaces.DevPut("devt" + i, "dev", "en", "tile", DevFaceSprite(10 + i, "tile", col.prints[i].rarity), 375L * 525L * 4L);
                 // the full card view of a clicked small card (its own sprite: the cache owns each one)
-                PlayerCardFaces.DevPut("devt" + i, "dev", "en", "card", DevSprite(FrameColor(rar[i], false)), 750L * 1050L * 4L);
+                PlayerCardFaces.DevPut("devt" + i, "dev", "en", "card", DevFaceSprite(10 + i, "card", col.prints[i].rarity), 750L * 1050L * 4L);
             }
             col.count = col.prints.Count;
             devTheirBinder = col;
             return col;
+        }
+
+        /// <summary>T2-6: one's own stand-in binder holds at least `n` cards
+        /// (invented subjects with the look's faces, after the ten of
+        /// binder-faces), so the tray can hold 15 of one's own.</summary>
+        private static void DevOwnAtLeast(int n)
+        {
+            var own = ApiClient.CachedPcCollection;
+            if (own == null) { DevSeedTiles("binder-faces"); own = ApiClient.CachedPcCollection; }
+            if (own == null) return;
+            string[] who = { "Hollis Wren", "Ada Quarrington", "Pim Laskey", "Noor Valdane", "Gideon Fairweather", "Talia Brisk", "Oswin Mallory", "Rhea Lindqvist" };
+            string[] rar = { "rare", "common", "uncommon", "epic", "common", "rare", "uncommon", "common" };
+            for (int k = 0; own.prints.Count < n; k++)
+            {
+                var p = new ApiClient.PcPrint
+                {
+                    print_id = "devo" + k, card_id = "cardo" + k, subject_player_id = "po" + k, subject_name = who[k % who.Length],
+                    edition_id = "1", minted_at = "2026-11-21T00:00:00", rarity = rar[k % rar.Length], foil = false, signed = false,
+                    pool_rank = 20 + k, rating = 1600 - k * 20, peak_rating = 1650 - k * 20, board_rank = 20 + k,
+                    series_wins = 20 - k, series_losses = 10 + k, top_card = "Poison", title = "", rank_name = "Advanced I",
+                    source = "bought", slot = k % 5, dup_at_pull = -1, subject_board_rank = 20 + k, subject_rated = true, subject_rating = 1600 - k * 20,
+                    face_rev = "dev",
+                };
+                DevApplyLookFace(p, 26 + k);
+                own.prints.Add(p);
+                PlayerCardFaces.DevPut(p.print_id, "dev", "en", "tile", DevFaceSprite(26 + k, "tile", p.rarity), 375L * 525L * 4L);
+                PlayerCardFaces.DevPut(p.print_id, "dev", "en", "card", DevFaceSprite(26 + k, "card", p.rarity), 750L * 1050L * 4L);
+            }
+            own.count = own.prints.Count;
+            // the cards of binder-faces' ten have no card-size face yet: each gets one, so a click on one in the confirm view opens it
+            for (int i = 0; i < own.prints.Count && i < 10; i++)
+                if (PlayerCardFaces.Cached(own.prints[i].print_id, "dev", "en", "card") == null)
+                    PlayerCardFaces.DevPut(own.prints[i].print_id, "dev", "en", "card", DevFaceSprite(i == 9 ? 8 : i, "card", own.prints[i].rarity), 750L * 1050L * 4L);
         }
 
         /// <summary>B7: a stand-in trades answer (invented players and cards):
@@ -4160,11 +4369,12 @@ namespace CompetitiveRounds
             s.bounds.prints_per_side_max = 15; s.bounds.ttl_hours = 48; s.bounds.executed_per_day = 5; s.bounds.executed_today = 1;
             s.bounds.open_sent_max = 10; s.bounds.open_received_max = 10; s.bounds.proposals_per_day = 10;
             var their = DevTheirBinder();
+            DevOwnAtLeast(16);   // T2-6: fifteen of one's own for the 15-for-15 row and tray
             var mine = ApiClient.CachedPcCollection;
             Func<int, ApiClient.PcPrint> ownAt = i => mine != null && mine.prints.Count > i ? mine.prints[i] : their.prints[(i + 4) % their.prints.Count];
             var inc = new ApiClient.PcTrade { trade_id = "devtr1", role = "received", state = "proposed", counterparty_steam_id = DevOtherId, counterparty_name = "Juniper Ashdown",
-                created_at = "2026-11-25T09:00:00", expires_at = "2026-11-27T09:00:00", possible = true, counterparty_rating = 1720f };
-            inc.give.Add(ownAt(2)); for (int g = 0; g < 7; g++) inc.get.Add(their.prints[g]);   // seven: the row pages
+                created_at = "2026-11-25T09:00:00", expires_at = "2026-11-27T09:00:00", possible = true, counterparty_rating = 1720f, digest = "dev-digest" };
+            for (int g = 0; g < 15; g++) { inc.give.Add(ownAt(g)); inc.get.Add(their.prints[g]); }   // T2-6: fifteen for fifteen (the row pages, the confirm view draws all)
             var snt = new ApiClient.PcTrade { trade_id = "devtr2", role = "sent", state = "proposed", counterparty_steam_id = DevOtherId, counterparty_name = "Tobin Quarry",
                 created_at = "2026-11-25T08:00:00", expires_at = "2026-11-27T08:00:00", possible = true, counterparty_rating = 1650f };
             snt.give.Add(ownAt(3)); snt.get.Add(their.prints[2]);
@@ -4214,7 +4424,7 @@ namespace CompetitiveRounds
                 // Nth card of one's own binder and of the binder on show
                 case "give": if (ViewingTheirs) BackToOwnBinder(); DevTradeTile(n); break;
                 case "get": DevTradeTile(n); break;
-                case "send": SendProposal(); break;
+                case "send": OnTraySendClick(); break;   // T2-1: the tray's Send, which opens the confirm view
                 case "back": OnComposeBack(); break;
                 case "accept": if (n >= 0 && n < inRows.Count && inRows[n].trade != null) OnAcceptClick(inRows[n]); break;
                 case "decline": if (n >= 0 && n < inRows.Count && inRows[n].trade != null) OnCloseClick(inRows[n], "decline"); break;
@@ -4296,6 +4506,7 @@ namespace CompetitiveRounds
             tradesEdge.Reset();
             offerBtnGO = null; offerBtnPid = null; offerBtnHide = null;
             tradePanelSig = null; tradeBadgeSig = null; tradesLabelPainted = null; collectionLabelPainted = null;
+            HideConfirm();   // T2-1: the view drew the previous account's terms
             EndCompose();
         }
 
@@ -4916,8 +5127,7 @@ namespace CompetitiveRounds
                 // A row that is no longer possible, or trading paused: no Accept (V8 1.4, 6.9)
                 bool canAccept = t.possible && PcTradeRules.ProposeAllowed(tradeDiscovery);
                 if (r.btnA.activeSelf != canAccept) r.btnA.SetActive(canAccept);
-                bool armed = PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now);
-                UIFactory.SetText(r.btnATxt, armed ? "Confirm accept" : "Accept");
+                UIFactory.SetText(r.btnATxt, "Accept");   // T2-1: Accept's arm reads on the confirm view's yes (RefreshConfirm)
             }
             UIFactory.SetImageColor(r.btnA, tradeActInFlight ? C_BTN : (incoming ? C_BUY : C_DANGER));
         }
@@ -4954,9 +5164,11 @@ namespace CompetitiveRounds
 
         // -- the inbox's actions (V8 1.4-1.5, 6.3, 6.6) ------------------------
 
-        /// <summary>Accept is armed by the first click and confirmed by a second
-        /// inside six seconds, Discard's rule, on its OWN armed pair: the
-        /// binder's armedPrintId would collide with it.</summary>
+        /// <summary>A row's Accept opens the confirm view (T2-1, ADD2 D1) after
+        /// the checks it always made; the view's yes (AcceptFromConfirm) makes
+        /// them again and holds Accept's arm: armed by the first press and
+        /// confirmed by a second inside six seconds, Discard's rule, on its
+        /// OWN armed pair (the binder's armedPrintId would collide with it).</summary>
         private static void OnAcceptClick(TradeRow r)
         {
             var t = r != null ? r.trade : null; var id = LocalId();
@@ -4964,14 +5176,8 @@ namespace CompetitiveRounds
             if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
             if (tradeActInFlight) return;
             if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
-            if (!PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now))
-            {
-                armedTradeId = t.trade_id; armedTradeAt = Now;
-                NativeUI.MarkDirty();
-                return;
-            }
             armedTradeId = null;
-            TradeAct("accept", id, t, false);
+            OpenConfirmAccept(t);
         }
 
         private static void OnCloseClick(TradeRow r, string action)
@@ -5109,7 +5315,7 @@ namespace CompetitiveRounds
         /// carries TRADE ids, never print ids).</summary>
         private static void MaybeAddOfferButton(ApiClient.PcPrint p, float h)
         {
-            if (cardPopupGO == null || !OfferAllowed(p)) return;
+            if (cardPopupGO == null || ConfirmOpen || !OfferAllowed(p)) return;   // T2-1: a card opened from the confirm view only shows
             float fw = h * PlayerCardFaces.CARD_W / PlayerCardFaces.CARD_H;
             AddOfferButton(cardPopupGO.transform, p.print_id, fw / 2f + 24f, HideCardPopup, "face");
         }
@@ -5129,7 +5335,7 @@ namespace CompetitiveRounds
         /// closed this frame may not be destroyed yet.</summary>
         private static void MaybeAddTextOfferButton(ApiClient.PcPrint p)
         {
-            if (!OfferAllowed(p)) return;
+            if (ConfirmOpen || !OfferAllowed(p)) return;   // T2-1, as MaybeAddOfferButton
             Transform pop = null;
             try
             {
@@ -5282,7 +5488,7 @@ namespace CompetitiveRounds
             txtTrayExpiry = UIFactory.CreateText("PcBTrExp", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20));
             var btns = new GameObject("PcBTrBtns"); btns.transform.SetParent(info.transform, false); btns.AddComponent<RectTransform>();
             UIFactory.AddHLG(btns, spacing: 10, forceExpandH: false); UIFactory.AddLE(btns, prefH: 30, minH: 30, flexH: 0);
-            btnTraySend = UIFactory.CreateButton("PcBTrSend", btns.transform, "Send proposal", 14f, C_WHITE, C_BUY, SendProposal, sizeDelta: new Vector2(200, 30));
+            btnTraySend = UIFactory.CreateButton("PcBTrSend", btns.transform, "Send proposal", 14f, C_WHITE, C_BUY, OnTraySendClick, sizeDelta: new Vector2(200, 30));   // T2-1: the confirm view first
             HoldForms(btnTraySend, UIFactory.GetButtonText(btnTraySend), 16f, "Send proposal");
             btnTrayOpen = UIFactory.CreateButton("PcBTrOpen", btns.transform, "Open it", 14f, C_WHITE, C_BTN, OnTrayOpen, sizeDelta: new Vector2(160, 30));
             HoldForms(btnTrayOpen, UIFactory.GetButtonText(btnTrayOpen), 16f, "Open it");
@@ -5500,6 +5706,14 @@ namespace CompetitiveRounds
             var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
             var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
             string key = PcTradeRules.TermsKey(composeTo, give, get);
+            // T2-1: sent only from the confirm view that drew every card of
+            // both sides of these terms (its yes is this function's one caller)
+            if (!ConfirmPasses(BinderViewRules.ConfirmKind.Send, key, give, get))
+            {
+                Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] send refused: not confirmed");
+                Say(ReasonText("bad_terms"), C_WARN); HideConfirm(); return;
+            }
+            HideConfirm();
             if (composeNonce == null || composeNonceKey != key) { composeNonce = NewNonce(); composeNonceKey = key; }
             ProposeNow(id, composeTo, give, get, composeNonce, composeSeq, false);
         }
@@ -5556,6 +5770,301 @@ namespace CompetitiveRounds
             Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] busy-retry dropped action=propose reason=compose-changed");
             Say(ReasonText("busy"), C_WARN);
             NativeUI.MarkDirty();
+        }
+
+        // -- BINDER-UI-1 T2-1 (ADD2 D1): the confirm view before Send and Accept --
+        //
+        // Send proposal (the tray) and Accept (an Incoming row) each open ONE
+        // view on the overlay canvas that draws every card of both sides at
+        // once, whole (BinderViewRules.ConfirmLayout: no pager, no scroll), each
+        // side's count in digits and the other player's name. Its yes button is
+        // the one way to the send call (SendProposal, the one caller of
+        // ProposeNow's first attempt) and to the accept call (AcceptFromConfirm,
+        // the one caller of TradeAct("accept")); each of those asks
+        // BinderViewRules.ConfirmMayAct first: the view open for that kind,
+        // drawn for the terms asked now, every card of both sides drawn on it.
+        // A click on a card opens the large card over the view; closing it
+        // comes back to the view.
+
+        private static GameObject confirmGO, confirmYesBtn;
+        private static object confirmYesTxt, confirmStatusTxt;
+        private static BinderViewRules.ConfirmKind confirmKind = BinderViewRules.ConfirmKind.None;
+        private static string confirmKey, confirmTradeId;
+        private static float confirmOpenedAt;
+        private static int confirmCoveredFrame = -10;
+        private static readonly List<string> confirmDrawnGive = new List<string>(), confirmDrawnGet = new List<string>();
+        private static Tile[] confirmTiles = new Tile[0];   // the give side's cards first, then the get side's (the look lever's index)
+
+        /// <summary>The confirm view stands: it owns input while it is up
+        /// (CompetitiveUI's modal term reads this; its own controls carry
+        /// bypassModalBlock), and the page's IMGUI is hidden under it.</summary>
+        internal static bool ConfirmOpen { get { return confirmGO != null; } }
+
+        /// <summary>The large card (or its text form) stands over the view, or
+        /// closed in this frame or the last: the view's own controls then take
+        /// no click, so the click that closes the card never also reaches the
+        /// yes button or a card under it (#141, #200, #369).</summary>
+        private static bool ConfirmCovered()
+        {
+            if (CardPopupOpen || NativeUI.InfoPopupOpen) return true;
+            return Time.frameCount == cardPopupFrame || Time.frameCount - confirmCoveredFrame <= 1;
+        }
+
+        /// <summary>The tray's Send proposal: the confirm view for the terms
+        /// the tray holds (the cards in the order they were picked; the key is
+        /// SendProposal's own, of the sorted lists). The tray's own rules
+        /// stand before it: a card a side and a player (TrayMaySend), the
+        /// session, trading on, no attempt in flight.</summary>
+        private static void OnTraySendClick()
+        {
+            var id = LocalId();
+            if (id == null || !composing) return;
+            if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
+            if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
+            if (tradeActInFlight || !BinderViewRules.TrayMaySend(composeGive.Count, composeGet.Count, composeTo)) return;
+            var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
+            var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
+            var own = ApiClient.CachedPcCollection;
+            OpenConfirm(BinderViewRules.ConfirmKind.Send, I18n.TrF("To {0}", TrayName()),
+                        Resolve(composeGive, own != null ? own.prints : null), Resolve(composeGet, composeTheirs != null ? composeTheirs.prints : null),
+                        PcTradeRules.TermsKey(composeTo, give, get), null);
+        }
+
+        /// <summary>An Incoming row's trade on the confirm view: its two sides
+        /// as the server answered them, the key its id and its digest.</summary>
+        private static void OpenConfirmAccept(ApiClient.PcTrade t)
+        {
+            if (t == null) return;
+            string name = TradeName(t);
+            if (name.Length == 0) name = I18n.Tr("Unnamed player");
+            OpenConfirm(BinderViewRules.ConfirmKind.Accept, I18n.TrF("From {0}", name),
+                        new List<ApiClient.PcPrint>(t.give), new List<ApiClient.PcPrint>(t.get),
+                        BinderViewRules.AcceptKey(t.trade_id, t.digest), t.trade_id);
+        }
+
+        private static List<ApiClient.PcPrint> Resolve(List<string> ids, List<ApiClient.PcPrint> pool)
+        {
+            var outp = new List<ApiClient.PcPrint>();
+            foreach (var pid in ids) outp.Add(pool != null ? pool.Find(x => x != null && x.print_id == pid) : null);
+            return outp;
+        }
+
+        private static void OpenConfirm(BinderViewRules.ConfirmKind kind, string nameLine, List<ApiClient.PcPrint> give, List<ApiClient.PcPrint> get, string key, string tradeId)
+        {
+            HideConfirm();
+            HideCardPopup();
+            var overlay = NativeUI.OverlayRoot;
+            if (overlay == null || key == null) return;
+            float cw = 1920f, ch = BinderViewRules.CanvasHeight(Screen.width, Screen.height, 1920f);
+            try
+            {
+                var crt = overlay.GetComponent<RectTransform>();
+                if (crt != null && crt.rect.width > 200f && crt.rect.height > 200f) { cw = crt.rect.width; ch = crt.rect.height; }
+            }
+            catch { }
+            confirmGO = new GameObject("CR_PcConfirm");
+            confirmGO.hideFlags = HideFlags.HideAndDontSave;
+            confirmGO.transform.SetParent(overlay, false);
+            var rt = confirmGO.AddComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+            confirmGO.transform.SetAsLastSibling();
+            // the backdrop takes every click meant for the page beneath: uGUI's
+            // by its image, the raw handlers' by ConfirmOpen in the modal term
+            var bd = UIFactory.CreatePanel("BD", confirmGO.transform, new Color(0f, 0f, 0f, 0.80f));
+            var bdRT = bd.GetComponent<RectTransform>();
+            bdRT.anchorMin = Vector2.zero; bdRT.anchorMax = Vector2.one; bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
+            var panel = UIFactory.CreatePanel("View", confirmGO.transform, C_PANEL);
+            bool send = kind == BinderViewRules.ConfirmKind.Send;
+            var back = UIFactory.CreateButton("PcCfBack", confirmGO.transform, "Back", 16f, C_WHITE, C_BTN, OnConfirmBack, sizeDelta: new Vector2(200, 40));
+            float backW = Mathf.Max(200f, HoldForms(back, UIFactory.GetButtonText(back), 24f, "Back"));
+            confirmYesBtn = UIFactory.CreateButton("PcCfYes", confirmGO.transform, "Send proposal", 16f, C_WHITE, C_BUY, OnConfirmYes, sizeDelta: new Vector2(300, 40));
+            confirmYesTxt = UIFactory.GetButtonText(confirmYesBtn);
+            float yesW = Mathf.Max(300f, HoldForms(confirmYesBtn, confirmYesTxt, 24f, "Send proposal", "Accept", "Confirm accept"));
+            if (!send) UIFactory.SetText(confirmYesTxt, "Accept");
+            UIFactory.ActUnderModalBlock(back); UIFactory.ActUnderModalBlock(confirmYesBtn);
+            var g = BinderViewRules.ConfirmLayout(give.Count, get.Count, cw, ch, yesW, backW);
+            Place(panel, g.View); Place(back, g.Back); Place(confirmYesBtn, g.Yes);
+            ConfirmText("PcCfTitle", send ? I18n.Tr("Check every card before you send") : I18n.Tr("Check every card before you accept"), 20f, C_GOLD, g.Title);
+            ConfirmText("PcCfName", nameLine, 18f, C_WHITE, g.Name);
+            ConfirmText("PcCfGiveH", I18n.Tr("You give") + " (" + give.Count + ")", 17f, C_SUB, g.GiveHead);
+            ConfirmText("PcCfGetH", I18n.Tr("You get") + " (" + get.Count + ")", 17f, C_SUB, g.GetHead);
+            confirmStatusTxt = ConfirmText("PcCfStatus", "", 14f, C_DIM, g.Status);
+            bool whole = BinderViewRules.ConfirmWhole(g, cw, ch);
+            var tiles = new List<Tile>();
+            ConfirmSide("PcCfG", give, g.Give, whole, tiles, confirmDrawnGive);
+            ConfirmSide("PcCfT", get, g.Get, whole, tiles, confirmDrawnGet);
+            confirmTiles = tiles.ToArray();
+            confirmKind = kind; confirmKey = key; confirmTradeId = tradeId; confirmOpenedAt = Now;
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] confirm open kind=" + kind + " canvas=" + cw.ToString("F0") + "x" + ch.ToString("F0")
+                + " edges left=" + g.View.X.ToString("F0") + " top=" + g.View.Y.ToString("F0") + " right=" + g.View.Right.ToString("F0") + " bottom=" + g.View.Bottom.ToString("F0")
+                + " card=" + g.CardW.ToString("F0") + "x" + g.CardH.ToString("F0") + " grid=" + g.Cols + "x" + g.Rows + " whole=" + (whole ? 1 : 0)
+                + " drawn give=" + confirmDrawnGive.Count + "/" + give.Count + " get=" + confirmDrawnGet.Count + "/" + get.Count);
+            RefreshConfirm();
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>One side's cards at their cells, each a small card whose
+        /// click opens the large card. A card counts as drawn when its print is
+        /// known and the layout holds every card whole (ConfirmWhole).</summary>
+        private static void ConfirmSide(string name, List<ApiClient.PcPrint> prints, BinderViewRules.Box4[] cells, bool whole, List<Tile> tiles, List<string> drawn)
+        {
+            drawn.Clear();
+            for (int i = 0; i < cells.Length; i++)
+            {
+                var t = CreateMiniTile(confirmGO.transform, name + i, ConfirmTileClick, false);
+                foreach (var go in new[] { t.face, t.textBlock })
+                {
+                    var h = go != null ? go.GetComponent<ClickHandler>() : null;
+                    if (h != null) h.bypassModalBlock = true;   // the view's own controls act under its modal term
+                }
+                Place(t.root, cells[i]);
+                var p = prints != null && i < prints.Count ? prints[i] : null;
+                FillMiniTile(t, p, false);
+                tiles.Add(t);
+                if (whole && p != null && !string.IsNullOrEmpty(p.print_id) && t.root.activeSelf) drawn.Add(p.print_id);
+            }
+        }
+
+        private static object ConfirmText(string name, string text, float size, Color c, BinderViewRules.Box4 b)
+        {
+            var o = UIFactory.CreateText(name, confirmGO.transform, "", size, c, UIFactory.AlignMidLeft, sizeDelta: new Vector2(b.W, b.H));
+            UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false);
+            UIFactory.SetTextRaw(o, text);
+            var comp = o as Component;
+            if (comp != null) Place(comp.gameObject, b);
+            return o;
+        }
+
+        /// <summary>A part of the confirm view at its box, from the canvas's
+        /// top-left corner (the view's root spans the canvas).</summary>
+        private static void Place(GameObject go, BinderViewRules.Box4 b)
+        {
+            var rt = go != null ? go.GetComponent<RectTransform>() : null;
+            if (rt == null) return;
+            rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(0f, 1f); rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(b.X, -b.Y); rt.sizeDelta = new Vector2(b.W, b.H);
+        }
+
+        /// <summary>T2-2: a card on the confirm view opens the large card over
+        /// the view (OnTileClick has claimed the click); closing the large card
+        /// leaves the view as it was.</summary>
+        private static void ConfirmTileClick(Tile t)
+        {
+            if (ConfirmCovered()) return;
+            ShowCard(t);
+        }
+
+        private static void OnConfirmYes()
+        {
+            if (confirmGO == null || ConfirmCovered()) return;
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] confirm yes kind=" + confirmKind);
+            if (confirmKind == BinderViewRules.ConfirmKind.Send) SendProposal();
+            else if (confirmKind == BinderViewRules.ConfirmKind.Accept) AcceptFromConfirm();
+            NativeUI.MarkDirty();
+        }
+
+        private static void OnConfirmBack()
+        {
+            if (confirmGO == null || ConfirmCovered()) return;
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] confirm back kind=" + confirmKind);
+            HideConfirm();
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>Every close: the page's close paths (OnOverlayClosed), an
+        /// identity edge (ResetTrades), Back, the yes's own send or accept, and
+        /// terms that moved under the view (RefreshConfirm). Inactive first, so
+        /// no handler of it runs for the rest of the frame (#369 b).</summary>
+        private static void HideConfirm()
+        {
+            if (confirmGO != null) { try { confirmGO.SetActive(false); UnityEngine.Object.Destroy(confirmGO); } catch { } }
+            if (confirmKind == BinderViewRules.ConfirmKind.Accept) armedTradeId = null;   // the arm belongs to the view it was made on
+            confirmGO = null; confirmYesBtn = null; confirmYesTxt = null; confirmStatusTxt = null;
+            confirmTiles = new Tile[0];
+            confirmKind = BinderViewRules.ConfirmKind.None; confirmKey = null; confirmTradeId = null;
+            confirmDrawnGive.Clear(); confirmDrawnGet.Clear();
+        }
+
+        /// <summary>The rule both calls ask (BinderViewRules.ConfirmMayAct).</summary>
+        private static bool ConfirmPasses(BinderViewRules.ConfirmKind kind, string keyNow, List<string> give, List<string> get)
+        {
+            return BinderViewRules.ConfirmMayAct(confirmGO != null ? confirmKind : BinderViewRules.ConfirmKind.None, kind,
+                                                 confirmKey, keyNow, give, get, confirmDrawnGive, confirmDrawnGet);
+        }
+
+        /// <summary>An open incoming proposal of the cached full read, by id.</summary>
+        private static ApiClient.PcTrade OpenIncoming(string tid)
+        {
+            var full = ApiClient.CachedPcTrades;
+            if (full == null || tid == null) return null;
+            return full.offers.Find(x => x != null && x.trade_id == tid && PcTradeRules.BucketOf(x.role, x.state) == PcTradeRules.Bucket.Incoming);
+        }
+
+        /// <summary>The accept, from the confirm view's yes alone. Every check
+        /// OnAcceptClick made before this turn stands here, in its order (the
+        /// trade and the identity, the session, no attempt in flight, trading
+        /// on), then the row's own (the trade still possible), then the view's
+        /// (ConfirmMayAct), then Accept's arm (a second press inside six
+        /// seconds, PcTradeRules.ConfirmsArmed); then the one accept call.</summary>
+        private static void AcceptFromConfirm()
+        {
+            var t = OpenIncoming(confirmTradeId); var id = LocalId();
+            if (t == null || id == null) { HideConfirm(); return; }
+            if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
+            if (tradeActInFlight) return;
+            if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
+            if (!t.possible) { Say(ReasonText("void"), C_WARN); HideConfirm(); return; }
+            if (!ConfirmPasses(BinderViewRules.ConfirmKind.Accept, BinderViewRules.AcceptKey(t.trade_id, t.digest), PrintIdsOf(t.give), PrintIdsOf(t.get)))
+            {
+                Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] accept refused: not confirmed");
+                Say(ReasonText("bad_terms"), C_WARN); HideConfirm(); return;
+            }
+            if (!PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now))
+            {
+                armedTradeId = t.trade_id; armedTradeAt = Now;
+                NativeUI.MarkDirty();
+                return;
+            }
+            armedTradeId = null;
+            HideConfirm();
+            TradeAct("accept", id, t, false);
+        }
+
+        /// <summary>The view's paint, on each of the page's: terms that moved
+        /// under it (a card pruned from the tray, a trade gone, no longer
+        /// possible or re-digested) close it with the line that says so; the
+        /// yes is lit only while it may act; Accept's arm reads on the yes; a
+        /// line said since the view opened (the page's status line is under
+        /// it) shows on the view.</summary>
+        private static void RefreshConfirm()
+        {
+            if (confirmGO == null) return;
+            bool may;
+            if (confirmKind == BinderViewRules.ConfirmKind.Send)
+            {
+                var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
+                var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
+                if (!composing || PcTradeRules.TermsKey(composeTo, give, get) != confirmKey) { HideConfirm(); Say(ReasonText("bad_terms"), C_WARN); return; }
+                may = ConfirmPasses(BinderViewRules.ConfirmKind.Send, confirmKey, give, get);
+            }
+            else
+            {
+                var t = OpenIncoming(confirmTradeId);
+                if (t == null || !t.possible || BinderViewRules.AcceptKey(t.trade_id, t.digest) != confirmKey)
+                {
+                    HideConfirm();
+                    Say(ReasonText(t == null ? "not_found" : (t.possible ? "bad_terms" : "void")), C_WARN);
+                    return;
+                }
+                may = ConfirmPasses(BinderViewRules.ConfirmKind.Accept, confirmKey, PrintIdsOf(t.give), PrintIdsOf(t.get));
+                bool armed = PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now);
+                UIFactory.SetText(confirmYesTxt, armed ? "Confirm accept" : "Accept");
+            }
+            may = may && PcTradeRules.ProposeAllowed(tradeDiscovery) && !tradeActInFlight;
+            UIFactory.SetImageColor(confirmYesBtn, may ? C_BUY : C_BTN);
+            bool said = lastMsg != null && lastMsgAt >= confirmOpenedAt;
+            UIFactory.SetTextRaw(confirmStatusTxt, said ? lastMsg : I18n.Tr("Click a card to view it"));
+            UIFactory.SetColor(confirmStatusTxt, said ? lastMsgColor : C_DIM);
         }
 
 

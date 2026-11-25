@@ -26,7 +26,7 @@ _CACHE = {}
 
 def _tree():
     if not _CACHE:
-        for name in (PC, CU, NU, RU, "ApiClient.cs", "PcTradeRules.cs", "Plugin.cs"):
+        for name in (PC, CU, NU, RU, "ApiClient.cs", "PcTradeRules.cs", "Plugin.cs", "I18nCatalogues.cs"):
             with io.open(str(PLUGIN / name), encoding="utf-8") as fh:
                 _CACHE[name] = fh.read()
         with io.open(os.path.join(REPO, GUARD_TEST), encoding="utf-8") as fh:
@@ -378,24 +378,25 @@ def test_b4_trade_fills_the_compose_state_through_its_own_rules():
 
 
 def test_b4_the_tray_sends_what_the_compose_sent():
-    """Send in the tray is SendProposal itself, and SendProposal is the one
-    caller of ProposeNow's first attempt, which is the one caller of
-    ApiClient.PcTradePropose: the same route, body and signed digest."""
+    """Send in the tray opens the confirm view (turn 2, OnTraySendClick), whose
+    yes is SendProposal; SendProposal is the one caller of ProposeNow's first
+    attempt, which is the one caller of ApiClient.PcTradePropose: the same
+    route, body and signed digest."""
     def claim(src):
         tray = _body(src[PC], BUILD_TRAY)
-        _in(tray, '"Send proposal", 14f, C_WHITE, C_BUY, SendProposal, sizeDelta')
+        _in(tray, '"Send proposal", 14f, C_WHITE, C_BUY, OnTraySendClick, sizeDelta')
         send = _body(src[PC], SEND)
         _order(send, "if (tradeActInFlight || composeGive.Count == 0 || composeGet.Count == 0) return;",
                "give.Sort(StringComparer.Ordinal);", "get.Sort(StringComparer.Ordinal);",
                "PcTradeRules.TermsKey(composeTo, give, get);", "ProposeNow(id, composeTo, give, get, composeNonce, composeSeq, false);")
         code = _code(src[PC])
         assert code.count("ApiClient.PcTradePropose(") == 1
-        assert code.count(", SendProposal, sizeDelta") == 1, "one Send button"
-        assert 'case "send": SendProposal(); break;' in code
+        assert code.count(", OnTraySendClick, sizeDelta") == 1, "one Send button"
+        assert 'case "send": OnTraySendClick(); break;' in code
     _check(claim,
            lambda s: _replace(s, PC, "ProposeNow(id, composeTo, give, get, composeNonce, composeSeq, false);",
                               "ProposeNow(id, composeTo, get, give, composeNonce, composeSeq, false);"),
-           _comment_in(PC, "            var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);"))
+           _comment_in(PC, "            string key = PcTradeRules.TermsKey(composeTo, give, get);"))
 
 
 def test_b4_the_tray_shows_both_sides_the_name_the_warning_and_the_expiry():
@@ -569,3 +570,254 @@ def test_add2_e5_the_stand_in_open_proposals_carry_the_open_state_word():
     _check(claim,
            lambda s: _replace(s, PC, 'role = "sent", state = "proposed"', 'role = "sent", state = "open"'),
            _comment_in(PC, "            s.offers.Add(inc); s.offers.Add(snt);"))
+
+
+# -- TURN 2 ---------------------------------------------------------------------
+# T2-1 (ADD2 D1): the confirm view before Send and Accept. The rule itself
+# (BinderViewRules.ConfirmMayAct, ConfirmLayout, ConfirmWhole) is executed by
+# the harness (suite binderview); these claims hold that no path reaches the
+# send call or the accept call around it.
+
+CONFIRM_YES = "private static void OnConfirmYes()"
+ACCEPT_CLICK = "private static void OnAcceptClick(TradeRow r)"
+ACCEPT_CONFIRMED = "private static void AcceptFromConfirm()"
+OPEN_CONFIRM = ("private static void OpenConfirm(BinderViewRules.ConfirmKind kind, string nameLine, "
+                "List<ApiClient.PcPrint> give, List<ApiClient.PcPrint> get, string key, string tradeId)")
+CONFIRM_SIDE = ("private static void ConfirmSide(string name, List<ApiClient.PcPrint> prints, "
+                "BinderViewRules.Box4[] cells, bool whole, List<Tile> tiles, List<string> drawn)")
+CONFIRM_TILE = "private static void ConfirmTileClick(Tile t)"
+HIDE_CONFIRM = "private static void HideConfirm()"
+HIDE_CARD = "internal static void HideCardPopup()"
+REFRESH_CONFIRM = "private static void RefreshConfirm()"
+
+
+def test_t2_1_no_path_sends_without_the_confirm_view():
+    """The send call (ProposeNow's first attempt, the one caller of
+    ApiClient.PcTradePropose) is reached from SendProposal alone, SendProposal
+    from the confirm view's yes alone, and SendProposal asks the view's rule
+    for the very terms it signs before anything is sent."""
+    def claim(src):
+        code = _code(src[PC])
+        assert len(re.findall(r"\bSendProposal\b", code)) == 2, "SendProposal is reached from somewhere but the confirm view's yes"
+        _in(_body(src[PC], CONFIRM_YES), "if (confirmKind == BinderViewRules.ConfirmKind.Send) SendProposal();")
+        send = _body(src[PC], SEND)
+        _order(send, "string key = PcTradeRules.TermsKey(composeTo, give, get);",
+               "if (!ConfirmPasses(BinderViewRules.ConfirmKind.Send, key, give, get))", "return;",
+               "HideConfirm();", "ProposeNow(id, composeTo, give, get, composeNonce, composeSeq, false);")
+        assert len(re.findall(r"\bProposeNow\(", code)) == 3, "a new caller of the send call"
+        assert code.count("ApiClient.PcTradePropose(") == 1
+        passes = _body(src[PC], "private static bool ConfirmPasses(BinderViewRules.ConfirmKind kind, string keyNow, List<string> give, List<string> get)")
+        _in(passes, "BinderViewRules.ConfirmMayAct(confirmGO != null ? confirmKind : BinderViewRules.ConfirmKind.None, kind,",
+            "confirmKey, keyNow, give, get, confirmDrawnGive, confirmDrawnGet);")
+    # the mutant that sends from the tray
+    _check(claim,
+           lambda s: _replace(s, PC, "C_BUY, OnTraySendClick, sizeDelta", "C_BUY, SendProposal, sizeDelta"),
+           _comment_in(PC, "            string key = PcTradeRules.TermsKey(composeTo, give, get);"))
+    # the mutant that sends without asking the view
+    _check(claim,
+           lambda s: _replace(s, PC, "if (!ConfirmPasses(BinderViewRules.ConfirmKind.Send, key, give, get))\n", "if (key == null)\n"),
+           _comment_in(PC, "            string key = PcTradeRules.TermsKey(composeTo, give, get);"))
+
+
+def test_t2_1_no_path_accepts_without_the_confirm_view():
+    """The accept call TradeAct("accept", ...) has ONE caller, AcceptFromConfirm,
+    reached from the confirm view's yes alone; a row's Accept opens the view
+    after the checks it always made; AcceptFromConfirm makes them again, then
+    the row's own, then the view's rule, then Accept's arm, in that order."""
+    def claim(src):
+        code = _code(src[PC])
+        assert code.count('TradeAct("accept"') == 1, "the accept call is reached from somewhere else"
+        assert len(re.findall(r"\bAcceptFromConfirm\b", code)) == 2
+        _in(_body(src[PC], CONFIRM_YES), "else if (confirmKind == BinderViewRules.ConfirmKind.Accept) AcceptFromConfirm();")
+        click = _body(src[PC], ACCEPT_CLICK)
+        _order(click, "if (t == null || id == null) return;", 'if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }',
+               "if (tradeActInFlight) return;", "if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }",
+               "OpenConfirmAccept(t);")
+        assert "TradeAct(" not in click
+        acc = _body(src[PC], ACCEPT_CONFIRMED)
+        _order(acc, "var t = OpenIncoming(confirmTradeId); var id = LocalId();", "if (t == null || id == null) { HideConfirm(); return; }",
+               'if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }', "if (tradeActInFlight) return;",
+               "if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }",
+               "if (!t.possible)",
+               "if (!ConfirmPasses(BinderViewRules.ConfirmKind.Accept, BinderViewRules.AcceptKey(t.trade_id, t.digest), PrintIdsOf(t.give), PrintIdsOf(t.get)))",
+               "if (!PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now))", "armedTradeId = t.trade_id; armedTradeAt = Now;",
+               "armedTradeId = null;", "HideConfirm();", 'TradeAct("accept", id, t, false);')
+    # the mutant that accepts from the row
+    _check(claim,
+           lambda s: _replace(s, PC, "            armedTradeId = null;\n            OpenConfirmAccept(t);",
+                              '            armedTradeId = null;\n            TradeAct("accept", id, t, false);'),
+           _comment_in(PC, "            var t = OpenIncoming(confirmTradeId); var id = LocalId();"))
+    # the mutant that accepts without the arm
+    _check(claim,
+           lambda s: _replace(s, PC, "if (!PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now))\n            {\n                armedTradeId = t.trade_id;",
+                              "if (false)\n            {\n                armedTradeId = t.trade_id;"),
+           _comment_in(PC, "            var t = OpenIncoming(confirmTradeId); var id = LocalId();"))
+
+
+def test_t2_1_the_view_draws_every_card_of_both_sides_and_logs_it():
+    """Every card of each side gets its own cell of ConfirmLayout (no pager:
+    the cell count is the side's count) and counts as drawn only when the
+    layout holds every card whole; the log line gives the view's edges and the
+    count drawn a side."""
+    def claim(src):
+        oc = _body(src[PC], OPEN_CONFIRM)
+        _order(oc, "var g = BinderViewRules.ConfirmLayout(give.Count, get.Count, cw, ch, yesW, backW);",
+               "bool whole = BinderViewRules.ConfirmWhole(g, cw, ch);",
+               'ConfirmSide("PcCfG", give, g.Give, whole, tiles, confirmDrawnGive);',
+               'ConfirmSide("PcCfT", get, g.Get, whole, tiles, confirmDrawnGet);',
+               "confirmKind = kind; confirmKey = key;", '" edges left="', '" drawn give="')
+        _in(oc, 'I18n.Tr("You give") + " (" + give.Count + ")"', 'I18n.Tr("You get") + " (" + get.Count + ")"', "nameLine")
+        side = _body(src[PC], CONFIRM_SIDE)
+        _order(side, "drawn.Clear();", "for (int i = 0; i < cells.Length; i++)", "CreateMiniTile(confirmGO.transform, name + i, ConfirmTileClick, false);",
+               "Place(t.root, cells[i]);", "FillMiniTile(t, p, false);",
+               "if (whole && p != null && !string.IsNullOrEmpty(p.print_id) && t.root.activeSelf) drawn.Add(p.print_id);")
+        assert _code(src[PC]).count("drawn.Add(") == 1
+    _check(claim,
+           lambda s: _replace(s, PC, "for (int i = 0; i < cells.Length; i++)", "for (int i = 0; i < Math.Min(cells.Length, SIDE_TILES); i++)"),
+           _comment_in(PC, "            drawn.Clear();"))
+    _check(claim,
+           lambda s: _replace(s, PC, "if (whole && p != null && !string.IsNullOrEmpty(p.print_id) && t.root.activeSelf) drawn.Add(p.print_id);",
+                              "if (p != null && !string.IsNullOrEmpty(p.print_id)) drawn.Add(p.print_id);"),
+           _comment_in(PC, "            drawn.Clear();"))
+
+
+def test_t2_1_the_view_owns_the_clicks_and_closes_with_the_page():
+    """The view is a modal term of the one input gate and hides the page's
+    IMGUI; its own controls act under that term; every close path of the page
+    and an identity edge close it, inactive before it is destroyed (#369)."""
+    def claim(src):
+        cu = _code(src[CU])
+        modal = cu[cu.index("internal static bool ModalOwnsInputBesidesAvatarPicker =>"):]
+        modal = modal[:modal.index(";")]
+        assert "PlayerCardsUI.ConfirmOpen" in modal
+        cover = cu[cu.index("internal static bool PopupCoversPage =>"):]
+        cover = cover[:cover.index(";")]
+        assert "PlayerCardsUI.ConfirmOpen" in cover
+        _in(_body(src[PC], "internal static void OnOverlayClosed()"), "HideConfirm();")
+        _in(_body(src[PC], "private static void ResetTrades()"), "HideConfirm();")
+        oc = _body(src[PC], OPEN_CONFIRM)
+        _in(oc, "UIFactory.ActUnderModalBlock(back); UIFactory.ActUnderModalBlock(confirmYesBtn);", "confirmGO.transform.SetAsLastSibling();")
+        _in(_body(src[PC], CONFIRM_SIDE), "if (h != null) h.bypassModalBlock = true;")
+        _order(_body(src[PC], HIDE_CONFIRM), "confirmGO.SetActive(false);", "UnityEngine.Object.Destroy(confirmGO);")
+        for sig in (CONFIRM_YES, "private static void OnConfirmBack()"):
+            _in(_body(src[PC], sig), "if (confirmGO == null || ConfirmCovered()) return;")
+    _check(claim,
+           lambda s: _replace(s, CU, "            || PlayerCardsUI.ConfirmOpen\n            // BINDER-UI-1 B3", "            // BINDER-UI-1 B3"),
+           _comment_in(PC, "            try { HideConfirm(); } catch { }"))
+
+
+# T2-2 (ADD2 D2): every small card opens the large card by a click; the large
+# card closes back to where it was opened. One claim per place.
+
+def _closes_back(src):
+    hide = _body(src[PC], HIDE_CARD)
+    for gone in ("EndCompose", "OnTrayCancel", "HideConfirm", "view =", "composeGive", "composeGet", "SetActive"):
+        assert gone not in hide, "closing the large card touches " + gone
+
+
+def test_t2_2_the_trays_small_cards_open_the_large_card_and_close_back_to_the_tray():
+    def claim(src):
+        built = _body(src[PC], BUILD_TRAY)
+        assert built.count("SIDE_TILES, null, false);") == 2, "a tray card with a click of its own"
+        _order(_body(src[PC], TILE_CLICK), "if (t.click != null) { t.click(t); return; }", "ShowCard(t);")
+        _closes_back(src)
+    _check(claim,
+           lambda s: _replace(s, PC, "            cardPopupSeq++;\n            cardPopupImg = null;",
+                              "            cardPopupSeq++;\n            OnTrayCancel();\n            cardPopupImg = null;"),
+           _comment_in(PC, "            cardPopupSeq++;\n            cardPopupImg = null;"))
+
+
+def test_t2_2_a_trade_rows_small_cards_open_the_large_card_and_close_back_to_the_row():
+    def claim(src):
+        row = _body(src[PC], "private static TradeRow CreateTradeRow(Transform parent, string name, bool incoming)")
+        _in(row, 'r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false);',
+            'r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false);')
+        _order(_body(src[PC], TILE_CLICK), "if (t.click != null) { t.click(t); return; }", "ShowCard(t);")
+        _closes_back(src)
+    _check(claim,
+           lambda s: _replace(s, PC, "            cardPopupSeq++;\n            cardPopupImg = null;",
+                              "            cardPopupSeq++;\n            view = View.Binder;\n            cardPopupImg = null;"),
+           _comment_in(PC, "            cardPopupSeq++;\n            cardPopupImg = null;"))
+
+
+def test_t2_2_the_confirm_views_cards_open_the_large_card_and_close_back_to_the_view():
+    def claim(src):
+        _in(_body(src[PC], CONFIRM_SIDE), "CreateMiniTile(confirmGO.transform, name + i, ConfirmTileClick, false);")
+        tile = _body(src[PC], CONFIRM_TILE)
+        _order(tile, "if (ConfirmCovered()) return;", "ShowCard(t);")
+        assert "HideConfirm" not in tile
+        _closes_back(src)
+        # the large card stands over the view: it is made later on the same canvas
+        _in(_body(src[PC], "private static void ShowCard(Tile t)"), "cardPopupGO.transform.SetParent(overlay, false);")
+    _check(claim,
+           lambda s: _replace(s, PC, "            if (ConfirmCovered()) return;\n            ShowCard(t);",
+                              "            if (ConfirmCovered()) return;\n            HideConfirm();\n            ShowCard(t);"),
+           _comment_in(PC, "            if (ConfirmCovered()) return;\n            ShowCard(t);"))
+
+
+def test_t2_3_no_text_states_three_the_full_side_names_the_reads_bound():
+    """The words a player reads when a side is full take the number from the
+    read's bound (SideMax: bounds.prints_per_side_max), in five languages."""
+    def claim(src):
+        tog = _body(src[PC], "private static void ToggleComposeCard(Tile t, bool mine)")
+        _order(tog, "int max = SideMax();", "if (!PcTradeRules.CanAddToSide(side.Count, max))",
+               'Say(I18n.TrF("Choose up to {0} of your cards", max), C_WARN);', 'Say(I18n.TrF("Choose up to {0} of their cards", max), C_WARN);')
+        _in(_body(src[PC], "private static int SideMax()"), "return f != null ? f.bounds.prints_per_side_max : 0;")
+        cat = src["I18nCatalogues.cs"]
+        for key in ("Choose up to {0} of your cards", "Choose up to {0} of their cards"):
+            rows = re.findall(r'\["' + re.escape(key) + r'"\] = "([^"]*)"', cat)
+            assert len(rows) == 4, "%s: %d rows" % (key, len(rows))
+            for r in rows:
+                assert "{0}" in r and "3" not in r, r
+        code = _code(src[PC])
+        for lit in re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', code):
+            assert not re.search(r"\b(up to|max(imum)?)\s+3\b|\b3 cards\b", lit, re.I), lit
+    _check(claim,
+           lambda s: _replace(s, PC, 'Say(I18n.TrF("Choose up to {0} of your cards", max), C_WARN);', 'Say(I18n.TrF("Choose up to {0} of your cards", 3), C_WARN);'),
+           _comment_in(PC, "                int max = SideMax();"))
+    _check(claim,
+           lambda s: _replace(s, "I18nCatalogues.cs", '["Choose up to {0} of their cards"] = "Välj upp till {0} av deras kort"',
+                              '["Choose up to {0} of their cards"] = "Välj upp till 3 av deras kort"'),
+           _comment_in(PC, "                int max = SideMax();"))
+
+
+def test_t2_4_the_binders_rows_fit_the_page_by_the_rule_in_both_views():
+    """ADD2 E1: the binder's box fitted to the page's height for the rows it
+    draws (BinderViewRules.FitTile, executed by the harness): shape kept, at
+    most 5 per cent smaller, else the full box and the scroll; one size for
+    every binder card whatever the view (it reads no view state)."""
+    def claim(src):
+        rb = _body(src[PC], REFRESH_BINDER)
+        _order(rb, "int perPage = TILES_PER_ROW * BinderViewRules.PageRows(BINDER_ROWS, trayView);",
+               "FitBinderTiles(BinderViewRules.PageRows(BINDER_ROWS, trayView));")
+        fit = _body(src[PC], "private static void FitBinderTiles(int rows)")
+        _order(fit, "BinderViewRules.FitTile(vh, rows, BINDER_ROW_GAP, 0f, 0.95f, out w, out h, out fits);", '"[PC] binder fit viewport_h="',
+               "foreach (var t in binderTiles)", "UIFactory.SetPrefW(t.root, w); UIFactory.SetMinW(t.root, w); UIFactory.SetPrefH(t.root, h); UIFactory.SetMinH(t.root, h);",
+               "UIFactory.SetPrefH(row, h); UIFactory.SetMinH(row, h);")
+        for state in ("binderOptions", "ViewingTheirs", "selecting"):
+            assert state not in fit, "the fit reads " + state
+        _in(_body(src[PC], "private static void BuildBinderView(Transform parent)"), 'UIFactory.CreateScrollView("PcBSV", binderRoot.transform, spacing: BINDER_ROW_GAP);')
+    _check(claim,
+           lambda s: _replace(s, PC, "BINDER_ROW_GAP, 0f, 0.95f, out w", "BINDER_ROW_GAP, 0f, 0.5f, out w"),
+           _comment_in(PC, "            binderFitH = vh; binderFitRows = rows;"))
+
+
+def test_t2_b5_nothing_new_goes_to_the_server():
+    """B5 of the bar: no capability word, no new action word, no new field.
+    The three trade requests carry today's query words exactly, and neither
+    the client's trade code nor its requests name the next generation."""
+    def claim(src):
+        api = src["ApiClient.cs"]
+        _in(_body(api, "public static void PcTrades(string steamId, bool force, Action<bool, string> callback)"),
+            'PcTradeRules.CanonRead(steamId, "trades", "full"), "view=full");')
+        _in(_body(api, "public static void PcTradePropose(string steamId, string nonce, string toSteamId, List<string> give, List<string> get, Action<bool, string> callback)"),
+            '$"nonce={nonce}&to={toSteamId}&give={string.Join(",", g.ToArray())}&get={string.Join(",", t.ToArray())}&digest={digest}");')
+        act = _body(api, "public static void PcTradeAct(string action, string steamId, string nonce, string tradeId, string digest, Action<bool, string> callback)")
+        _in(act, '$"nonce={nonce}&trade_id={tradeId}&digest={digest}");', '(action != "accept" && action != "decline" && action != "cancel")')
+        for body in (act, _code(src[PC]), _body(api, "public static void PcTrades(string steamId, bool force, Action<bool, string> callback)")):
+            for word in ("trade2", "accept2", "caps=", "gold="):
+                assert word not in body, word
+    _check(claim,
+           lambda s: _replace(s, "ApiClient.cs", 'PcTradeRules.CanonRead(steamId, "trades", "full"), "view=full");',
+                              'PcTradeRules.CanonRead(steamId, "trades", "full"), "view=full&caps=trade2");'),
+           _comment_in(PC, "            string key = PcTradeRules.TermsKey(composeTo, give, get);"))

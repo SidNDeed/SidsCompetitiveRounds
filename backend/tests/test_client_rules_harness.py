@@ -2370,8 +2370,26 @@ _BINDER_VIEW_CASES = (
     "match: a deleted account's id form is left out",
     "clock: an answer still out when the text is cleared is dropped",
     "side: fifteen cards, each drawn on exactly one page", "side: fifteen cards, five pages round",
+    # turn 2, T2-1 (B2 of the bar): the confirm view's geometry, 15 a side at both sizes, and its gate
+    "confirm 1920x1080: the canvas is 1920 x 1080 units", "confirm 2560x1440: the canvas is 1920 x 1080 units",
+    "confirm 1920x1080: fifteen cards a side are laid out", "confirm 2560x1440: fifteen cards a side are laid out",
+    "confirm 1920x1080: thirty cards whole, none over another or over a part, all inside the view",
+    "confirm 2560x1440: thirty cards whole, none over another or over a part, all inside the view",
+    "confirm 1920x1080: no card outside the view", "confirm 2560x1440: no card outside the view",
+    "confirm 1920x1080: every card keeps the face's shape", "confirm 2560x1440: every card keeps the face's shape",
+    "confirm 1920x1080: the gold line stands under each head, above the cards",
+    "confirm: three for fifteen stands whole", "confirm: a canvas with no room for a card is never whole",
+    "confirm: a card drawn over another is not whole", "confirm: a card over the view's edge is not whole",
+    "confirm: the yes button over a card is not whole",
+    "gate: the view open for Send, every card drawn, the same terms: Send acts",
+    "gate: no view open: nothing acts (Send from the tray)", "gate: no view open: nothing acts (Accept from the row)",
+    "gate: terms that moved under the view do not act", "gate: fifteen a side, the eighth not drawn: no act",
+    "accept key: another digest is another key",
+    # T2-4: the binder's box fitted to the page
+    "fit: a little short shrinks the box to fit", "fit: the shrunk box keeps the card's shape",
+    "fit: more than 5 per cent short keeps the full box and the scroll",
 )
-_BINDER_VIEW_FLOOR = 60
+_BINDER_VIEW_FLOOR = 140
 
 
 def test_the_binder_view_suite_ran_every_case_and_none_failed(harness_run):
