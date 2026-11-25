@@ -282,3 +282,34 @@ def test_each_operator(op, value, want):
 def test_receive_window(receipts, amount, want):
     m = _main()
     assert m._pc_trade_gold_window(receipts, 86400.0, 4000, amount) == want
+
+
+# ------------------------------------------- G3a: the read's capability
+
+@pytest.mark.parametrize("caps,want", [
+    (None, False), ("", False), ("gold", False), ("x,y", False),
+    (_pc.TRADE_GEN2_CAPS, True), ("x, %s" % _pc.TRADE_GEN2_CAPS, True), ("%s,x" % _pc.TRADE_GEN2_CAPS, True),
+    (_pc.TRADE_GEN2_CAPS.upper(), False), (5, False),
+])
+def test_read_capability_word(caps, want):
+    assert _main()._pc_trade_caps(caps) is want
+
+
+@pytest.mark.parametrize("a_gold,b_gold", [(0, 0), (5, 0), (0, 2000)])
+def test_the_first_generation_filter_and_the_predicate_agree(a_gold, b_gold):
+    """_PC_TRADE_GEN1_ONLY_SQL keeps exactly the rows _pc_trade_gen2 calls
+    first-generation; the filter's text is fixed (no bound value)."""
+    m = _main()
+    sql = m._PC_TRADE_GEN1_ONLY_SQL
+    assert sql == " AND a_gold = 0 AND b_gold = 0"
+    kept = (a_gold == 0 and b_gold == 0)
+    assert kept is (not m._pc_trade_gen2({"a_gold": a_gold, "b_gold": b_gold}))
+
+
+def test_every_trade_statement_of_the_read_carries_the_filter():
+    import inspect
+    src = inspect.getsource(_main()._pc_trades_read_tx)
+    assert src.count('""" + no_gold + """') == 1
+    assert src.count('""" + t_no_gold + """') == 2
+    assert src.count("FROM pc_trades") == 3          # the open ids and the two daily counts' table ...
+    assert src.count("_PC_TRADE_ROW_SQL") == 2       # ... and the offers and the recent rows
