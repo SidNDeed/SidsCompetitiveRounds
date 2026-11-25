@@ -6,6 +6,16 @@
 --   pc_trades.a_gold, pc_trades.b_gold  gold pair_lo gives, gold pair_hi
 --                    gives (the convention of a_prints and b_prints); INTEGER
 --                    NOT NULL DEFAULT 0, so every existing row reads 0.
+--   pc_trades.gold_moved_at, pc_trades.gold_returned_at  TIMESTAMPTZ NULL:
+--                    the mark the accept writes right after its money
+--                    statements, and the mark the reversal writes right after
+--                    its own. The guard refuses a row holding gold reaching
+--                    'executed' without the first or 'reversed' without the
+--                    second, so "the cards moved and the gold did not" is a
+--                    state the table cannot hold, whichever build serves. Each
+--                    is written once (the first only while 'executing', the
+--                    second only while 'executed') and never changes after.
+--   CHECK pc_trades_gold_marks       neither mark on a row without gold.
 --   CHECK pc_trades_gold_range       each 0 to 2000.
 --   CHECK pc_trades_gold_one_side    a_gold = 0 OR b_gold = 0.
 --   CHECK pc_trades_gold_for_cards   the side that RECEIVES gold gives at
@@ -65,6 +75,7 @@ DECLARE
   sch pg_catalog.name := pg_catalog.current_schema();
   tbl pg_catalog.oid := pg_catalog.to_regclass(pg_catalog.format('%I.pc_trades', sch))::pg_catalog.oid;
   int_oid pg_catalog.oid := 'pg_catalog.int4'::pg_catalog.regtype::pg_catalog.oid;
+  tstz_oid pg_catalog.oid := 'pg_catalog.timestamptz'::pg_catalog.regtype::pg_catalog.oid;
   ty pg_catalog.oid;
   col text;
   guard_src text;
@@ -80,6 +91,9 @@ BEGIN
            OR NEW.void_reason IS NOT NULL OR NEW.executed_at IS NOT NULL
            OR NEW.reversed_at IS NOT NULL OR NEW.reversed_by IS NOT NULL THEN
             RAISE EXCEPTION 'pc_trades: a new trade carries no closing stamp';
+        END IF;
+        IF NEW.gold_moved_at IS NOT NULL OR NEW.gold_returned_at IS NOT NULL THEN
+            RAISE EXCEPTION 'pc_trades: a new trade carries no gold mark';
         END IF;
         IF (cardinality(NEW.a_prints) > 0 AND array_ndims(NEW.a_prints) IS DISTINCT FROM 1)
            OR (cardinality(NEW.b_prints) > 0 AND array_ndims(NEW.b_prints) IS DISTINCT FROM 1) THEN
@@ -124,6 +138,24 @@ BEGIN
             'proposed->void', 'executing->executed', 'executed->reversed'])) THEN
         RAISE EXCEPTION 'pc_trades: % -> % is not a status transition', OLD.status, NEW.status;
     END IF;
+    IF (OLD.gold_moved_at IS NOT NULL AND NEW.gold_moved_at IS DISTINCT FROM OLD.gold_moved_at)
+       OR (OLD.gold_returned_at IS NOT NULL AND NEW.gold_returned_at IS DISTINCT FROM OLD.gold_returned_at) THEN
+        RAISE EXCEPTION 'pc_trades: a gold mark never changes once written';
+    END IF;
+    IF OLD.gold_moved_at IS NULL AND NEW.gold_moved_at IS NOT NULL AND OLD.status IS DISTINCT FROM 'executing' THEN
+        RAISE EXCEPTION 'pc_trades: gold_moved_at is written only while the trade is executing';
+    END IF;
+    IF OLD.gold_returned_at IS NULL AND NEW.gold_returned_at IS NOT NULL AND OLD.status IS DISTINCT FROM 'executed' THEN
+        RAISE EXCEPTION 'pc_trades: gold_returned_at is written only while the trade is executed';
+    END IF;
+    IF (NEW.a_gold > 0 OR NEW.b_gold > 0) AND NEW.status = 'executed' AND OLD.status IS DISTINCT FROM 'executed'
+       AND NEW.gold_moved_at IS NULL THEN
+        RAISE EXCEPTION 'pc_trades: trade % holds gold and cannot execute before its gold moved', NEW.id;
+    END IF;
+    IF (NEW.a_gold > 0 OR NEW.b_gold > 0) AND NEW.status = 'reversed' AND OLD.status IS DISTINCT FROM 'reversed'
+       AND NEW.gold_returned_at IS NULL THEN
+        RAISE EXCEPTION 'pc_trades: trade % holds gold and cannot be reversed before its gold returned', NEW.id;
+    END IF;
     RETURN NEW;
 END
 $g434$;
@@ -136,7 +168,7 @@ BEGIN
     RAISE EXCEPTION '434: pc_trades under the pinned search path is not %; nothing applied', tbl::pg_catalog.regclass;
   END IF;
 
-  -- 1. the two columns
+  -- 1. the four columns
   FOREACH col IN ARRAY ARRAY['a_gold', 'b_gold'] LOOP
     ty := NULL;
     SELECT a.atttypid INTO ty FROM pg_attribute a
@@ -147,8 +179,22 @@ BEGIN
       RAISE EXCEPTION '434: pc_trades.% is %, not integer; nothing applied', col, pg_catalog.format_type(ty, NULL);
     END IF;
   END LOOP;
+  FOREACH col IN ARRAY ARRAY['gold_moved_at', 'gold_returned_at'] LOOP
+    ty := NULL;
+    SELECT a.atttypid INTO ty FROM pg_attribute a
+     WHERE a.attrelid = tbl AND a.attname = col AND a.attnum > 0 AND NOT a.attisdropped;
+    IF ty IS NULL THEN
+      EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD COLUMN %I TIMESTAMPTZ NULL', sch, col);
+    ELSIF ty IS DISTINCT FROM tstz_oid THEN
+      RAISE EXCEPTION '434: pc_trades.% is %, not timestamptz; nothing applied', col, pg_catalog.format_type(ty, NULL);
+    END IF;
+  END LOOP;
 
-  -- 2. the four CHECKs, each added while absent
+  -- 2. the five CHECKs, each added while absent
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = tbl AND conname = 'pc_trades_gold_marks') THEN
+    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD CONSTRAINT pc_trades_gold_marks'
+      ' CHECK (a_gold > 0 OR b_gold > 0 OR (gold_moved_at IS NULL AND gold_returned_at IS NULL))', sch);
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = tbl AND conname = 'pc_trades_gold_range') THEN
     EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD CONSTRAINT pc_trades_gold_range'
       ' CHECK (a_gold BETWEEN 0 AND 2000 AND b_gold BETWEEN 0 AND 2000)', sch);
@@ -219,7 +265,7 @@ BEGIN
   -- 5. the positive signal: every object stands and 353's CHECK is gone
   IF (SELECT count(*) FROM pg_constraint WHERE conrelid = tbl AND conname IN (
         'pc_trades_gold_range', 'pc_trades_gold_one_side', 'pc_trades_gold_for_cards',
-        'pc_trades_two_sides_gold')) <> 4
+        'pc_trades_two_sides_gold', 'pc_trades_gold_marks')) <> 5
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = tbl AND conname = 'pc_trades_two_sides')
      OR pg_catalog.to_regclass(pg_catalog.format('%I.pc_trade_gold_pauses', sch)) IS NULL
      OR pg_catalog.to_regclass(pg_catalog.format('%I.pc_trade_review_marks', sch)) IS NULL

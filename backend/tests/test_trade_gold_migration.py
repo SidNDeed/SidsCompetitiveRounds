@@ -55,7 +55,8 @@ TIMEOUTS = (
     "SET LOCAL synchronous_commit = local",
 )
 GOLD_CHECKS = ("pc_trades_gold_range", "pc_trades_gold_one_side", "pc_trades_gold_for_cards",
-               "pc_trades_two_sides_gold")
+               "pc_trades_two_sides_gold", "pc_trades_gold_marks")
+GOLD_COLUMNS = ("a_gold", "b_gold", "gold_moved_at", "gold_returned_at")
 NEW_TABLES = ("pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params")
 
 
@@ -122,16 +123,36 @@ def test_434s_guard_body_differs_from_353s_only_by_the_gold_lines():
         "OR (cardinality(NEW.b_prints) > 0 AND array_ndims(NEW.b_prints) IS DISTINCT FROM 1) THEN": 1,
         "IF cardinality(NEW.a_prints) > 0 THEN": 1,
         "IF cardinality(NEW.b_prints) > 0 THEN": 1,
-        "END IF;": 2,
         "OR NEW.a_gold IS DISTINCT FROM OLD.a_gold": 1,
         "OR NEW.b_gold IS DISTINCT FROM OLD.b_gold": 1,
+        # ADD1 A1: the two money marks
+        "IF NEW.gold_moved_at IS NOT NULL OR NEW.gold_returned_at IS NOT NULL THEN": 1,
+        "RAISE EXCEPTION 'pc_trades: a new trade carries no gold mark';": 1,
+        "IF (OLD.gold_moved_at IS NOT NULL AND NEW.gold_moved_at IS DISTINCT FROM OLD.gold_moved_at)": 1,
+        "OR (OLD.gold_returned_at IS NOT NULL AND NEW.gold_returned_at IS DISTINCT FROM OLD.gold_returned_at) THEN": 1,
+        "RAISE EXCEPTION 'pc_trades: a gold mark never changes once written';": 1,
+        "IF OLD.gold_moved_at IS NULL AND NEW.gold_moved_at IS NOT NULL AND OLD.status IS DISTINCT FROM 'executing' THEN": 1,
+        "RAISE EXCEPTION 'pc_trades: gold_moved_at is written only while the trade is executing';": 1,
+        "IF OLD.gold_returned_at IS NULL AND NEW.gold_returned_at IS NOT NULL AND OLD.status IS DISTINCT FROM 'executed' THEN": 1,
+        "RAISE EXCEPTION 'pc_trades: gold_returned_at is written only while the trade is executed';": 1,
+        "IF (NEW.a_gold > 0 OR NEW.b_gold > 0) AND NEW.status = 'executed' AND OLD.status IS DISTINCT FROM 'executed'": 1,
+        "IF (NEW.a_gold > 0 OR NEW.b_gold > 0) AND NEW.status = 'reversed' AND OLD.status IS DISTINCT FROM 'reversed'": 1,
+        "AND NEW.gold_moved_at IS NULL THEN": 1,
+        "AND NEW.gold_returned_at IS NULL THEN": 1,
+        "RAISE EXCEPTION 'pc_trades: trade % holds gold and cannot execute before its gold moved', NEW.id;": 1,
+        "RAISE EXCEPTION 'pc_trades: trade % holds gold and cannot be reversed before its gold returned', NEW.id;": 1,
+        "END IF;": 2 + 6,
     }, dict(new - old)
 
 
 def test_the_rollback_drops_every_object_434_creates():
     mig, rb = _text(MIGRATION), _text(ROLLBACK)
-    for name in GOLD_CHECKS + NEW_TABLES + ("a_gold", "b_gold"):
+    for name in GOLD_CHECKS + NEW_TABLES + GOLD_COLUMNS:
         assert name in mig and name in rb, name
+    for name in GOLD_CHECKS:
+        assert "DROP CONSTRAINT IF EXISTS %s," % name in rb, name
+    for name in GOLD_COLUMNS:
+        assert re.search(r"DROP COLUMN IF EXISTS %s[,']" % name, rb), name
     assert "ADD CONSTRAINT pc_trades_two_sides'" in rb
     assert "DROP CONSTRAINT pc_trades_two_sides'" in mig
 
@@ -331,7 +352,7 @@ def test_the_rollback_refuses_a_gold_row_and_otherwise_restores_353(pg):
             await conn.execute(_text(ROLLBACK))
             again = await _state(conn)
             cols = await conn.fetchval("""SELECT count(*) FROM pg_attribute WHERE attrelid = 'pc_trades'::regclass
-                                           AND attname IN ('a_gold', 'b_gold') AND NOT attisdropped""")
+                                           AND attname = ANY($1::text[]) AND NOT attisdropped""", list(GOLD_COLUMNS))
             tables = [await conn.fetchval("SELECT to_regclass($1) IS NULL", t) for t in NEW_TABLES]
             return before, mid, refused, after_refusal, rolled, again, cols, tables
         finally:
@@ -344,3 +365,52 @@ def test_the_rollback_refuses_a_gold_row_and_otherwise_restores_353(pg):
     assert [c[2] for c in sorted(rolled[0])] == [c[2] for c in sorted(before[0])]
     assert rolled == again, "the rollback's second run changed something"
     assert cols == 0 and tables == [True, True, True]
+
+
+def test_the_table_refuses_an_execution_or_reversal_of_gold_without_its_mark(pg):
+    """ADD1 A1: a row holding gold reaches executed only with gold_moved_at,
+    and reversed only with gold_returned_at; each mark is written once, in
+    its own status; a row without gold carries neither (CHECK) and executes
+    without one (the control)."""
+    async def go():
+        conn, schema = await _schema(pg)
+        out = {}
+        try:
+            await conn.execute(_text(MIGRATION))
+            lo, hi = await _players(conn)
+
+            async def attempt(key, stmt, *args):
+                try:
+                    await conn.execute(stmt, *args)
+                    out[key] = "done"
+                except asyncpg.PostgresError as e:
+                    out[key] = str(e)
+            claim = "UPDATE pc_trades SET status = 'executing', closed_by = pair_hi WHERE id = $1"
+            done = "UPDATE pc_trades SET status = 'executed', executed_at = now(), closed_at = now() WHERE id = $1"
+            rev = "UPDATE pc_trades SET status = 'reversed', reversed_at = now() WHERE id = $1"
+            gold = await _insert(conn, lo, hi, [], _p(1), 100, 0)
+            await attempt("mark_while_proposed", "UPDATE pc_trades SET gold_moved_at = now() WHERE id = $1", gold)
+            await conn.execute(claim, gold)
+            await attempt("execute_without_mark", done, gold)
+            await conn.execute("UPDATE pc_trades SET gold_moved_at = now() WHERE id = $1", gold)
+            await attempt("execute_with_mark", done, gold)
+            await attempt("mark_changed", "UPDATE pc_trades SET gold_moved_at = now() + interval '1 s' WHERE id = $1", gold)
+            await attempt("reverse_without_mark", rev, gold)
+            await conn.execute("UPDATE pc_trades SET gold_returned_at = now() WHERE id = $1", gold)
+            await attempt("reverse_with_mark", rev, gold)
+            plain = await _insert(conn, lo, hi, _p(1), _p(1))
+            await conn.execute(claim, plain)
+            await attempt("plain_mark", "UPDATE pc_trades SET gold_moved_at = now() WHERE id = $1", plain)
+            await attempt("plain_execute", done, plain)
+            return out
+        finally:
+            await _drop(conn, schema)
+    out = _run(go())
+    assert "only while the trade is executing" in out["mark_while_proposed"], out
+    assert "cannot execute before its gold moved" in out["execute_without_mark"], out
+    assert out["execute_with_mark"] == "done", out
+    assert "never changes once written" in out["mark_changed"], out
+    assert "cannot be reversed before its gold returned" in out["reverse_without_mark"], out
+    assert out["reverse_with_mark"] == "done", out
+    assert "pc_trades_gold_marks" in out["plain_mark"], out
+    assert out["plain_execute"] == "done", out

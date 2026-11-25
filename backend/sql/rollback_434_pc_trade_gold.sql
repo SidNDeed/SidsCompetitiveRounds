@@ -2,8 +2,9 @@
 -- Reverses migration 434: drops pc_trade_review_params, pc_trade_review_marks
 -- (with its index pc_trade_review_marks_one_open) and pc_trade_gold_pauses;
 -- drops the CHECKs pc_trades_gold_range, pc_trades_gold_one_side,
--- pc_trades_gold_for_cards and pc_trades_two_sides_gold and the columns
--- a_gold and b_gold of pc_trades; puts back 353's CHECK pc_trades_two_sides
+-- pc_trades_gold_for_cards, pc_trades_two_sides_gold and pc_trades_gold_marks
+-- and the columns a_gold, b_gold, gold_moved_at and gold_returned_at of
+-- pc_trades; puts back 353's CHECK pc_trades_two_sides
 -- and 353's body of pc_trades_guard.
 --
 -- ORDER: the api of the gold lane goes first (deploy the previous api, or
@@ -126,15 +127,20 @@ BEGIN
       ' CHECK (cardinality(a_prints) >= 1 AND cardinality(b_prints) >= 1 AND NOT (a_prints && b_prints))', sch);
   END IF;
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = tbl AND conname IN (
-        'pc_trades_gold_range', 'pc_trades_gold_one_side', 'pc_trades_gold_for_cards', 'pc_trades_two_sides_gold'))
-     OR has_gold THEN
+        'pc_trades_gold_range', 'pc_trades_gold_one_side', 'pc_trades_gold_for_cards', 'pc_trades_two_sides_gold',
+        'pc_trades_gold_marks'))
+     OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = tbl AND a.attnum > 0 AND NOT a.attisdropped
+                   AND a.attname IN ('a_gold', 'b_gold', 'gold_moved_at', 'gold_returned_at')) THEN
     EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades'
       ' DROP CONSTRAINT IF EXISTS pc_trades_gold_range,'
       ' DROP CONSTRAINT IF EXISTS pc_trades_gold_one_side,'
       ' DROP CONSTRAINT IF EXISTS pc_trades_gold_for_cards,'
       ' DROP CONSTRAINT IF EXISTS pc_trades_two_sides_gold,'
+      ' DROP CONSTRAINT IF EXISTS pc_trades_gold_marks,'
       ' DROP COLUMN IF EXISTS a_gold,'
-      ' DROP COLUMN IF EXISTS b_gold', sch);
+      ' DROP COLUMN IF EXISTS b_gold,'
+      ' DROP COLUMN IF EXISTS gold_moved_at,'
+      ' DROP COLUMN IF EXISTS gold_returned_at', sch);
   END IF;
 
   -- 3. 353's guard body back, while the body differs
