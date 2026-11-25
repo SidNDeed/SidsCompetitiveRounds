@@ -63,6 +63,15 @@ namespace CompetitiveRounds
             });
         }
 
+        /// <summary>Every departure from the Bans page (NativeUI.ClosePageWindows:
+        /// a change of tab or of admin page, the overlay's close and its rebuild
+        /// and recovery) and an Escape that the overlay's rule gives to these
+        /// windows (CompetitiveUI.ConsumePromptEscape) close both windows here.</summary>
+        internal static void CloseWindows()
+        {
+            if (AnyOpen) Close();
+        }
+
         /// <summary>Closes both windows (Escape, the page, another window, an
         /// error): the editor is kept when it is changed or its save is in
         /// flight.</summary>
@@ -169,6 +178,10 @@ namespace CompetitiveRounds
             if (!NativeUI.IsOpen) { Close(); return; }
             EnsureStyles();
             if (_clearFocus) { _clearFocus = false; GUIUtility.keyboardControl = 0; }
+            // A real Escape is taken in NativeUI.Tick (Update, before this draw) by
+            // the overlay's one rule (OverlayRules.EscapeCloses, through
+            // CompetitiveUI.ConsumePromptEscape), which closes these windows alone;
+            // this branch answers an Escape event that reaches the draw all the same.
             var ev = Event.current;
             if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { Close(); ev.Use(); return; }
             if (_edit != null) DrawEditor();

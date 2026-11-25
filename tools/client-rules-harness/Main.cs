@@ -343,6 +343,16 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // CLIENT-FOLD-4-FIX1: the overlay's pure decisions (what an Escape
+            // closes, and the fix's other rules as OverlayRules.cs holds them).
+            if (!RunSuite("overlay", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = OverlayRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // The built mod DLL's bytes: the standalone variant marker in UTF-16LE,
             // no other variant's marker and no path text; the scanner is proven on
             // planted bytes first, and the case prints the hash of the file it read.

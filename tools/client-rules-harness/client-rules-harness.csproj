@@ -231,6 +231,8 @@
     <Compile Include="../../plugin/UiAuditRules.cs" />
     <Compile Include="../../plugin/RecordLineRules.cs" />
     <Compile Include="UiPassRulesSelfTest.cs" />
+    <Compile Include="../../plugin/OverlayRules.cs" />
+    <Compile Include="OverlayRulesSelfTest.cs" />
     <Compile Include="BuiltDllScanSelfTest.cs" />
   </ItemGroup>
 

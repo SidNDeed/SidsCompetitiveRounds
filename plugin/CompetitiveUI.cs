@@ -4864,10 +4864,19 @@ namespace CompetitiveRounds
             // clause the page closed under an open dropdown.
             // Item 17: an armed keybind capture is topmost of all - Escape cancels it
             // and the page stays (without this the page closed under the capture).
-            if (Keybinds.KeybindCaptureActive) { Keybinds.CancelCapture("escape"); return true; }
-            if (artistPickerOpen) { artistPickerOpen = false; artistPickerOnPick = null; return true; }
-            if (confirmOpen) { confirmOpen = false; confirmOnYes = null; return true; }
-            if (playerSearchOpen) { playerSearchOpen = false; playerSearchOnPick = null; return true; }
+            // CLIENT-FOLD-4-FIX1 F5: one rule decides (OverlayRules.EscapeCloses); a
+            // text input and the Bans page's two windows close alone too, and the
+            // page closes on the next press.
+            switch (OverlayRules.EscapeCloses(Keybinds.KeybindCaptureActive, artistPickerOpen, confirmOpen, playerSearchOpen,
+                                              artistPromptOpen, BanAdminUI.AnyOpen))
+            {
+                case EscapeTarget.Capture: Keybinds.CancelCapture("escape"); return true;
+                case EscapeTarget.ArtistPicker: artistPickerOpen = false; artistPickerOnPick = null; return true;
+                case EscapeTarget.Confirm: confirmOpen = false; confirmOnYes = null; return true;
+                case EscapeTarget.PlayerSearch: playerSearchOpen = false; playerSearchOnPick = null; return true;
+                case EscapeTarget.ArtistInput: artistPromptOpen = false; artistPromptOnSubmit = null; return true;
+                case EscapeTarget.BanWindow: BanAdminUI.CloseWindows(); return true;
+            }
             return false;
         }
 

@@ -2458,6 +2458,36 @@ def test_each_ui_pass_case_passes_with_a_measurement(harness_run, name):
         "the case printed no measurement: " + line)
 
 
+# -- CLIENT-FOLD-4-FIX1: the overlay's pure decisions (suite overlay) ----------
+#
+# OverlayRules.cs decides what one Escape closes (F5) and the fix's other pure
+# rules; OverlayRulesSelfTest.cs executes them, every case printing what it saw.
+_OVERLAY_CASES = [
+    "escape: with a Bans window open the window closes alone; with nothing open the page's own branch takes it",
+    "escape: a prompt over a Bans window closes before the window, the key capture first of all",
+    "escape: one surface per press: a confirm over a window, then the window, then the page",
+    "escape: whatever stands open, the press closes one of the open surfaces and never the page",
+]
+
+
+def test_the_overlay_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "overlay" in suites, "the overlay suite did not report"
+    run, fail, verdict = suites["overlay"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[overlay\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, "the suite declared run=%d but printed %d case lines" % (run, printed)
+    assert run == len(_OVERLAY_CASES), "the suite has %d cases, this pin names %d" % (run, len(_OVERLAY_CASES))
+
+
+@pytest.mark.parametrize("name", _OVERLAY_CASES)
+def test_each_overlay_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "overlay")
+    assert line.startswith("[overlay] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
 # -- ask 14: the player report form's rules (suite playerreport) --------
 #
 # PlayerReportRules.cs decides what a press on Send may send, what each of the

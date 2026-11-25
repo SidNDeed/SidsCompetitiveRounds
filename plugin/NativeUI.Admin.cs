@@ -336,6 +336,7 @@ namespace CompetitiveRounds
         /// <summary>A sub-tab's press: the page is shown and its reads are asked once.</summary>
         private static void OpenAdminPage(int page)
         {
+            if (page != adminPage) ClosePageWindows();   // F5: a window over the page closes with its page
             adminPage = page;
             ApplyAdminPanelScope();
             AskAdminPage();

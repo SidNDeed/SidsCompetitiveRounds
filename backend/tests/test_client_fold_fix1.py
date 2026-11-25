@@ -281,3 +281,87 @@ def test_f10f_a_standing_row_of_the_mod_is_kept_and_a_row_is_made_only_when_none
             _m("M-F10-f5 a second Reset caller", lambda s: _replace(s, PL, "            retryCount++;\n\n            try\n            {\n                DoInject();",
                                                                    "            retryCount++;\n            MainMenuInjector.Reset();\n\n            try\n            {\n                DoInject();"))):
         _check(_row_once, mutation, _comment_in(PL, "            injectedButton = clone;\n"))
+
+
+# == F5: a window over the page closes with its page; Escape closes the topmost alone ==
+
+CLOSE_WINDOWS = "internal static void ClosePageWindows()"
+TEARDOWN = "private static void TeardownOverlaySurfaces()"
+SWITCH = "private static void SwitchTab(int idx)"
+OPEN_PAGE = "private static void OpenAdminPage(int page)"
+DEV_OPEN3 = "internal static void DevOpenTab(int idx, float shopScroll, string infoArticleKey = null)"
+DEV_OPEN1 = "internal static void DevOpenTab(int idx)"
+CLOSE = "public static void Close()"
+TICK = "public static void Tick()"
+CONSUME = "public static bool ConsumePromptEscape()"
+ESC_RULE = "internal static EscapeTarget EscapeCloses(bool capture, bool picker, bool confirm, bool playerSearch,"
+
+
+def _windows_close(src):
+    _once(_body(src[NU], CLOSE_WINDOWS), "BanAdminUI.CloseWindows();")
+    calls = {f: _code(t).count("BanAdminUI.CloseWindows()") for f, t in _plugin(src) if "BanAdminUI.CloseWindows()" in _code(t)}
+    assert calls == {NU: 1, CU: 1}, "the windows are closed outside the one list: %r" % calls
+    assert _body(src[NU], TEARDOWN).lstrip("{ \n").startswith("ClosePageWindows();"), "the overlay's teardown does not close them"
+    assert _code(_body(src[NU], SWITCH)).startswith("{if(idx!=currentTab){ClosePageWindows();"), "a change of tab leaves them"
+    _order(_body(src[NA], OPEN_PAGE), "if (page != adminPage) ClosePageWindows();", "adminPage = page;")
+    _in(_body(src[NU], DEV_OPEN3), "if (idx >= 0 && idx < NUM_TABS && idx != currentTab) SwitchTab(idx);")
+    _in(_body(src[NU], DEV_OPEN1), "try { Open(); SwitchTab(idx); MarkDirty(); }")
+    _in(_body(src[NU], CLOSE), "TeardownOverlaySurfaces();")
+    tick = _body(src[NU], TICK)
+    _order(tick, "if(pageGO==null||!pageGO.activeInHierarchy)", "isOpen=false;pageBuilt=false;", "TeardownOverlaySurfaces();",
+           "catalogueRebuildPending=false;", "int backTo=currentTab;", "Close();", "Open();", "SwitchTab(backTo);")
+    # every other writer of the admin page goes through OpenAdminPage
+    writes = sum(len(re.findall(r"\badminPage\s*=[^=]", _code(t))) for _, t in _plugin(src))
+    assert writes == 1, "adminPage is written in %d places" % writes
+
+
+def test_f5_the_bans_windows_close_at_every_departure_from_their_page():
+    for mutation in (
+            _m("M-F5-1 a change of tab no longer closes the windows",
+               lambda s: _replace(s, NU, "if(idx!=currentTab){ClosePageWindows();", "if(idx!=currentTab){")),
+            _m("M-F5-2 a change of admin page no longer closes the windows",
+               _drop(NA, "            if (page != adminPage) ClosePageWindows();   // F5: a window over the page closes with its page\n")),
+            _m("M-F5-3 the tab lever (DevOpenTab with a scroll) changes the tab around SwitchTab",
+               lambda s: _replace(s, NU, "if (idx >= 0 && idx < NUM_TABS && idx != currentTab) SwitchTab(idx);",
+                                  "if (idx >= 0 && idx < NUM_TABS && idx != currentTab) currentTab = idx;")),
+            _m("M-F5-4 the tab lever (DevOpenTab) changes the tab around SwitchTab",
+               lambda s: _replace(s, NU, "try { Open(); SwitchTab(idx); MarkDirty(); }", "try { Open(); currentTab = idx; MarkDirty(); }")),
+            _m("M-F5-5 the overlay's close no longer closes the windows",
+               lambda s: _replace(s, NU, "private static void TeardownOverlaySurfaces(){ClosePageWindows();", "private static void TeardownOverlaySurfaces(){")),
+            _m("M-F5-6 the rebuild after a change of language skips the close",
+               lambda s: _replace(s, NU, "                int backTo=currentTab;\n                Close();\n", "                int backTo=currentTab;\n                isOpen=false;\n")),
+            _m("M-F5-7 the recovery after a host respawn skips the teardown",
+               lambda s: _replace(s, NU, "                if(pageGO!=null){try{UnityEngine.Object.Destroy(pageGO);}catch{}pageGO=null;}\n                TeardownOverlaySurfaces();\n",
+                                  "                if(pageGO!=null){try{UnityEngine.Object.Destroy(pageGO);}catch{}pageGO=null;}\n")),
+            _m("M-F5-8 the one list no longer names the Bans windows",
+               lambda s: _replace(s, NU, "internal static void ClosePageWindows(){try{BanAdminUI.CloseWindows();}catch{}}", "internal static void ClosePageWindows(){}")),
+            _m("M-F5-9 a caller with a list of its own", lambda s: _replace(s, NA, "            if (page != adminPage) ClosePageWindows();",
+                                                                           "            if (page != adminPage) BanAdminUI.CloseWindows();"))):
+        _check(_windows_close, mutation, _comment_in(NA, "            adminPage = page;"))
+
+
+def _escape(src):
+    consume = _body(src[CU], CONSUME)
+    _order(consume, "switch (OverlayRules.EscapeCloses(Keybinds.KeybindCaptureActive, artistPickerOpen, confirmOpen, playerSearchOpen,",
+           "artistPromptOpen, BanAdminUI.AnyOpen))", "case EscapeTarget.Capture: Keybinds.CancelCapture(\"escape\"); return true;",
+           "case EscapeTarget.BanWindow: BanAdminUI.CloseWindows(); return true;", "return false;")
+    for flag in ("artistPickerOpen", "confirmOpen", "playerSearchOpen", "artistPromptOpen"):
+        assert len(re.findall(r"\bif\s*\(\s*%s\s*\)" % flag, consume)) == 0, "a branch of its own beside the rule: " + flag
+    _once(consume, "OverlayRules.EscapeCloses(")
+    tick = _body(src[NU], TICK)
+    _order(tick, "if(EscDown()){bool tookPrompt=false;try{tookPrompt=CompetitiveUI.ConsumePromptEscape();}catch{}if(tookPrompt){EscConsumedFrame=Time.frameCount;return;}}",
+           "if(EscDown()){EscConsumedFrame=Time.frameCount;", "Close();return;}")
+    rule = _body(src[OR], ESC_RULE)
+    _order(rule, "if (capture) return EscapeTarget.Capture;", "if (banWindow) return EscapeTarget.BanWindow;", "return EscapeTarget.None;")
+
+
+def test_f5_escape_with_a_bans_window_open_closes_the_window_alone_by_the_one_rule():
+    for mutation in (
+            _m("M-F5-10 the Escape rule no longer hears the Bans windows",
+               lambda s: _replace(s, CU, "artistPromptOpen, BanAdminUI.AnyOpen))", "artistPromptOpen, false))")),
+            _m("M-F5-11 the rule's answer for the windows closes nothing",
+               lambda s: _replace(s, CU, "case EscapeTarget.BanWindow: BanAdminUI.CloseWindows(); return true;", "case EscapeTarget.BanWindow: return false;")),
+            _m("M-F5-12 the page's Escape asks no prompt first",
+               lambda s: _replace(s, NU, "if(EscDown()){bool tookPrompt=false;try{tookPrompt=CompetitiveUI.ConsumePromptEscape();}catch{}",
+                                  "if(EscDown()){bool tookPrompt=false;"))):
+        _check(_escape, mutation, _comment_in(CU, "            return false;\n        }\n\n        private static void DrawConfirm()"))
