@@ -58,6 +58,8 @@ namespace CompetitiveRounds
                 var c = kv.Value;
                 if (c.tmp == null) { dead.Add(kv.Key); continue; }
                 if (!NativeUI.PointerOverActive(c.tmp.gameObject) || Masked(c.tmp.transform)) continue;
+                // F9 (CLIENT-FOLD-4-FIX1, lesson 1337): only a cell of the surface that owns the pointer, by the click gate's own rule
+                if (!ClickHandler.SurfaceOwns(c.tmp.transform)) continue;
                 Show(kv.Key, c, mouse);
                 Forget();
                 return;

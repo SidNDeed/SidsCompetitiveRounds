@@ -1591,6 +1591,14 @@ namespace CompetitiveRounds
         /// <summary>Fold fix 1 (F5): the modal question of the press, the release
         /// and the Submit, asked in one place: InputSurfaceRules.Acts over the open
         /// surfaces.</summary>
+        /// <summary>F9 (CLIENT-FOLD-4-FIX1, lesson 1337): does the surface that owns the
+        /// input own what stands at t: the click gate's own rule over the open surfaces,
+        /// for a thing that carries no mark (the cut-text line asks it per cell).</summary>
+        internal static bool SurfaceOwns(Transform t)
+        {
+            return t != null && InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), false);
+        }
+
         private bool ModalAllows()
         {
             return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(transform), bypassModalBlock);
