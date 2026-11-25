@@ -162,6 +162,31 @@ namespace CompetitiveRounds
             return "[AUDIT] " + word + " | " + surface + " | " + kind + " | " + path + " | \"" + t + "\" | " + numbers;
         }
 
+        /// <summary>F3 (CLIENT-FOLD-4-FIX1): the text a line may write. The log leaves the
+        /// machine with a bug report, so a text of a surface that holds admin data is
+        /// written as its length alone; the control's name and its measures stay.</summary>
+        internal static string Said(string plain, bool adminData)
+        {
+            return adminData ? "<" + (plain ?? "").Length + " chars>" : plain;
+        }
+
+        /// <summary>The line of a text, with Said's rule for admin data.</summary>
+        internal static string Line(string word, string surface, string kind, string path, string plain, string numbers, bool adminData)
+        {
+            return Line(word, surface, kind, path, Said(plain, adminData), numbers);
+        }
+
+        /// <summary>True when a path (or either path of a pair written "a with b" or
+        /// "a and b") stands at or under one of the marked paths.</summary>
+        internal static bool UnderAny(string path, System.Collections.Generic.IList<string> marked)
+        {
+            if (string.IsNullOrEmpty(path) || marked == null || marked.Count == 0) return false;
+            foreach (string part in path.Split(new[] { " with ", " and " }, StringSplitOptions.None))
+                foreach (string m in marked)
+                    if (part == m || part.StartsWith(m + "/", StringComparison.Ordinal)) return true;
+            return false;
+        }
+
         internal static string N(float v) { return v.ToString("0.#", CultureInfo.InvariantCulture); }
         internal static string N(double v) { return v.ToString("0.00", CultureInfo.InvariantCulture); }
     }

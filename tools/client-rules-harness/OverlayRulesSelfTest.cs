@@ -18,8 +18,25 @@ namespace CompetitiveRounds
         {
             var r = new SelfTestResult();
             EscapeCases(r);
+            AuditCases(r);
             return r;
         }
+        // ---- F3: the audit writes no shown text under a surface that holds admin data ----
+
+        private static void AuditCases(SelfTestResult r)
+        {
+            var marked = new System.Collections.Generic.List<string> { "AdminPanel/APagesRoot/APage2" };
+            string inside = UiAuditRules.Line("w", "page", "CUT", "AdminPanel/APagesRoot/APage2/AB0/ABC/ABR", "Reason text", "wants 1x1", UiAuditRules.UnderAny("AdminPanel/APagesRoot/APage2/AB0/ABC/ABR", marked));
+            string outside = UiAuditRules.Line("w", "page", "CUT", "Home/Title", "Welcome", "wants 1x1", UiAuditRules.UnderAny("Home/Title", marked));
+            Check(r, "audit: a text under a surface that holds admin data is written as its length alone; one outside keeps its text",
+                inside.Contains("\"<11 chars>\"") && !inside.Contains("Reason") && outside.Contains("\"Welcome\""), inside + " / " + outside);
+            bool pair = UiAuditRules.UnderAny("Home/Title with AdminPanel/APagesRoot/APage2/X", marked);
+            bool near = UiAuditRules.UnderAny("AdminPanel/APagesRoot/APage20/X", marked);
+            bool same = UiAuditRules.UnderAny("AdminPanel/APagesRoot/APage2", marked);
+            Check(r, "audit: either path of a pair counts; a sibling whose name only begins the same does not",
+                pair && !near && same, "pair=" + pair + " sibling=" + near + " the mark itself=" + same);
+        }
+
 
         // ---- F5: what one Escape closes --------------------------------------------------
 

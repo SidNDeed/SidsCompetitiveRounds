@@ -232,6 +232,7 @@ namespace CompetitiveRounds
             var panel = new GameObject("AdminPanel");
             panel.transform.SetParent(parent, false);
             panel.AddComponent<RectTransform>();
+            panel.AddComponent<AdminDataMark>();   // F3: the audit writes no shown text of the admin tab
             UIFactory.AddVLG(panel, spacing: 6, padL: 8, padR: 8, padT: 6, padB: 6);
             UIFactory.AddLE(panel, flexH: 1);
             panel.AddComponent<AdminTicker>();
@@ -386,6 +387,7 @@ namespace CompetitiveRounds
         private static GameObject BuildAdminPage(AdminMenuRules.Page page, bool full)
         {
             adminTickStopped &= ~(1 << (int)page);
+            body.AddComponent<AdminDataMark>();   // F3: each admin page holds admin data
             var body = NewAdminBlock("APage" + page, adminPagesRoot, 6);
             UIFactory.AddLE(body, flexH: 1);
             switch (page)

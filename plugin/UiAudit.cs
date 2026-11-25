@@ -265,8 +265,17 @@ namespace CompetitiveRounds
             // UI pass 1 (1B, the look's OVERLAP class 1): the top surface's opaque box hides this surface's texts under it
             var topRoot = InputSurface.TopRoot;
             var lids = topRoot != null && topRoot != s.root ? OpaqueBoxes(topRoot) : new List<UiAuditRules.Box>();
+            // F3 (CLIENT-FOLD-4-FIX1): under a surface marked as holding admin data
+            // (AdminDataMark, set where each admin page is built) a text is written as
+            // its length alone (UiAuditRules.Said); its path and measures stay.
+            var marked = new List<string>();
+            foreach (var mk in s.root.GetComponentsInChildren<AdminDataMark>(true))
+                if (mk != null) marked.Add(mk.transform == s.root ? "" : Path(mk.transform, s.root));
+            bool allMarked = marked.Contains("");
+            Action<string, string, string, string, bool> sayAs = (kind, path, plain, numbers, admin) =>
+                Plugin.Log.LogInfo(UiAuditRules.Line(word, s.name, kind, path, plain, numbers, admin || allMarked));
             Action<string, string, string, string> say = (kind, path, plain, numbers) =>
-                Plugin.Log.LogInfo(UiAuditRules.Line(word, s.name, kind, path, plain, numbers));
+                sayAs(kind, path, plain, numbers, UiAuditRules.UnderAny(path, marked));
 
             foreach (Component tmp in s.root.GetComponentsInChildren(UIFactory.tTMP, false))
             {
@@ -353,7 +362,8 @@ namespace CompetitiveRounds
                     float x, y;
                     if (!UiAuditRules.Cross(texts[i].seen, texts[j].seen, out x, out y)) continue;
                     overlap++;
-                    say("OVERLAP", texts[i].path + " with " + texts[j].path, texts[i].plain, UiAuditRules.N(x) + "x" + UiAuditRules.N(y) + " over \"" + (texts[j].plain.Length > 30 ? texts[j].plain.Substring(0, 30) : texts[j].plain).Replace('\n', ' ') + "\"");
+                    string over = UiAuditRules.Said(texts[j].plain.Length > 30 ? texts[j].plain.Substring(0, 30) : texts[j].plain, UiAuditRules.UnderAny(texts[j].path, marked) || allMarked);
+                    say("OVERLAP", texts[i].path + " with " + texts[j].path, texts[i].plain, UiAuditRules.N(x) + "x" + UiAuditRules.N(y) + " over \"" + over.Replace('\n', ' ') + "\"");
                 }
 
             // DOUBLE
@@ -361,7 +371,9 @@ namespace CompetitiveRounds
             {
                 if (kv.Value.Count < 2) continue;
                 twice++;
-                say("DOUBLE", kv.Value[0] + " and " + kv.Value[1], kv.Key, kv.Value.Count + " places");
+                bool held = false;
+                foreach (string p in kv.Value) held |= UiAuditRules.UnderAny(p, marked);
+                sayAs("DOUBLE", kv.Value[0] + " and " + kv.Value[1], kv.Key, kv.Value.Count + " places", held);
             }
 
             // DEAD
@@ -521,6 +533,11 @@ namespace CompetitiveRounds
             string path = t.name;
             for (var p = t.parent; p != null && t != root && p != root; p = p.parent) path = p.name + "/" + path;
             return path;
+
+    /// <summary>F3 (CLIENT-FOLD-4-FIX1): the mark "this surface holds admin data". It is
+    /// added where the admin tab's panel and each admin page are built (NativeUI.Admin.cs:
+    /// BuildAdminTab, BuildAdminPage); the audit writes no shown text under it.</summary>
+    internal sealed class AdminDataMark : MonoBehaviour { }
         }
 
         private static T Prop<T>(object of, string name, T otherwise)

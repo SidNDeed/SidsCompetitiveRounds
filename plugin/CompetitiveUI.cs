@@ -6336,7 +6336,7 @@ namespace CompetitiveRounds
                 if (string.IsNullOrEmpty(a)) return;  // require primary id
                 Action<bool, string> done = (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] {adminPromptMode} -> {(ok?"OK":"FAIL")} {resp}");
+                    Plugin.Log.LogInfo($"[ADMIN] {adminPromptMode}: " + ApiClient.AnswerNote(ok, resp));
                     if (ok) { ApiClient.FetchFlaggedMatches(sid); ApiClient.FetchBannedUsers(sid); }
                 };
                 switch (adminPromptMode)

@@ -2467,6 +2467,8 @@ _OVERLAY_CASES = [
     "escape: a prompt over a Bans window closes before the window, the key capture first of all",
     "escape: one surface per press: a confirm over a window, then the window, then the page",
     "escape: whatever stands open, the press closes one of the open surfaces and never the page",
+    "audit: a text under a surface that holds admin data is written as its length alone; one outside keeps its text",
+    "audit: either path of a pair counts; a sibling whose name only begins the same does not",
 ]
 
 

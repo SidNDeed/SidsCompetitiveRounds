@@ -733,6 +733,9 @@ def test_f1_every_writer_of_the_local_identity_reaches_the_identity_hook():
                                            "                try { PlayerCardsUI.OnIdentityChanged(); } catch { }\n                _identityRefetchPending = true;\n")), ctl)
 
 
+# == F3: no private text in the log file ==============================================
+#
+# The class, bound by function: every admin or moderator request of ApiClient (the
 # census rule of F1) and the opponent's ban check; in NativeUI.cs and CompetitiveUI.cs
 # every function that calls such a request; and the admin files whole. A log call's
 # argument names no answer body, no row text and no other account's id; it may hold

@@ -7427,20 +7427,16 @@ namespace CompetitiveRounds
             return "pressed (after " + before + ")";
         }
 
-        /// <summary>The label of the button or row just before this one.</summary>
+        /// <summary>The object name of the button or row just before this one. F3
+        /// (CLIENT-FOLD-4-FIX1): the lever's answer goes to the log, and the log
+        /// leaves the machine with a bug report, so it names controls by object name
+        /// alone and reads no control's shown text (a row's text can be a player's
+        /// name or a ban's reason).</summary>
         private static string DevLabelBefore(Transform tr)
         {
             int i = tr.GetSiblingIndex();
             if (i <= 0 || tr.parent == null) return "(first in its row)";
-            var prev = tr.parent.GetChild(i - 1).gameObject;
-            string label = null;
-            try
-            {
-                var tmp = UIFactory.GetButtonText(prev);
-                label = tmp?.GetType().GetProperty("text", BindingFlags.Public | BindingFlags.Instance)?.GetValue(tmp, null) as string;
-            }
-            catch { }
-            return string.IsNullOrEmpty(label) ? prev.name : System.Text.RegularExpressions.Regex.Replace(label, "<[^>]+>", "");
+            return tr.parent.GetChild(i - 1).gameObject.name;
         }
 
         /// <summary>Fold fix 1 (F4): press the main-menu row of that name through
@@ -24581,7 +24577,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 ApiClient.AdminUnban(sid, targetSteamId, (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] unban {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
+                    Plugin.Log.LogInfo("[ADMIN] unban: " + ApiClient.AnswerNote(ok, resp));
                     if (ok) { ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid); }
                     // L3 by class: a failed unban is said, as a failed ban and a
                     // failed length change are (it was a log line only).
@@ -24651,7 +24647,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 + I18n.Tr("It ends their sessions and clears their queue state immediately."),
                 () => ApiClient.AdminBan(sid, targetSteamId, reason, (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] ban {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
+                    Plugin.Log.LogInfo("[ADMIN] ban: " + ApiClient.AnswerNote(ok, resp));
                     // Mirrors the old prompt's refresh set: a new ban can also
                     // resolve a flag, so both lists are re-pulled. BAN-R16: the
                     // admin is shown the length the SERVER recorded, read from
@@ -24788,7 +24784,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         + I18n.Tr("Undoes the ratings + gold and cancels the series."),
                         () => ApiClient.AdminReverseSeries(sid, seriesId, reason, (ok, resp) =>
                         {
-                            Plugin.Log.LogInfo($"[ADMIN] reverse {seriesId}: {(ok ? "OK" : "FAIL")} {resp}");
+                            Plugin.Log.LogInfo($"[ADMIN] reverse {seriesId}: " + ApiClient.AnswerNote(ok, resp));
                             if (ok) ApiClient.FetchAdminRecentSeries(sid);
                         }));
                 });
@@ -25535,7 +25531,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 ApiClient.AdminResolveTeamSeries(sid, e.series_id, action, winner, (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] resolve {action} T{winner} on {e.series_id}: {(ok ? "OK" : "FAIL")} {resp}");
+                    Plugin.Log.LogInfo($"[ADMIN] resolve {action} T{winner} on {e.series_id}: " + ApiClient.AnswerNote(ok, resp));
                     if (ok) ApiClient.FetchAdminRecentSeries(sid);
                 });
             });
@@ -25549,7 +25545,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 Action<bool, string> done = (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] reverse {e.series_id}: {(ok ? "OK" : "FAIL")} {resp}");
+                    Plugin.Log.LogInfo($"[ADMIN] reverse {e.series_id}: " + ApiClient.AnswerNote(ok, resp));
                     if (ok) ApiClient.FetchAdminRecentSeries(sid);
                 };
                 if (e.ladder == "2v2") ApiClient.AdminReverseTeamSeries(sid, e.series_id, "admin_reverse", done);

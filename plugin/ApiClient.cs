@@ -8006,8 +8006,8 @@ namespace CompetitiveRounds
                                 FetchCosmeticFramesSequential(adminSteamId, submissionId, sig, frameNos));
                         NativeUI.MarkDirty();
                     }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] frames metadata parse: {ex.Message}"); }
-                }));
+                    catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] frames metadata parse: " + ex.GetType().Name); }
+                })));
         }
 
         private static IEnumerator FetchCosmeticFramesSequential(
@@ -8158,7 +8158,7 @@ namespace CompetitiveRounds
                         {
                             list = ParseCosmeticSubmissionArray(resp);
                         }
-                        catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] admin-subs parse: {ex.Message}"); }
+                        catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] admin-subs parse: " + ex.GetType().Name); }
                     }
                     callback?.Invoke(ok, list);
                 }));
@@ -8300,7 +8300,7 @@ namespace CompetitiveRounds
                     }
                     catch (Exception ex)
                     {
-                        Plugin.Log.LogWarning($"[COSMETIC] release queue parse: {ex.Message}");
+                        Plugin.Log.LogWarning("[COSMETIC] release queue parse: " + ex.GetType().Name);
                         ok = false;
                     }
                 }
@@ -8359,6 +8359,15 @@ namespace CompetitiveRounds
         private static string Trunc120(string s) =>
             string.IsNullOrEmpty(s) ? "" : (s.Length > 120 ? s.Substring(0, 120) + "..." : s);
 
+        /// <summary>F3 (CLIENT-FOLD-4-FIX1): what an admin or moderator request writes
+        /// about its answer. The log is uploaded (with a bug report, and by the log upload), so it holds
+        /// the outcome, the status code and the length, never the body of an answer or
+        /// of an error (which can carry another account's id, name, reason or region).</summary>
+        internal static string AnswerNote(bool ok, string answer)
+        {
+            return (ok ? "OK" : "FAIL") + " (HTTP " + BanRules.StatusOf(answer) + ", " + (answer ?? "").Length + " chars)";
+        }
+
         // ── Admin ↔ translation moderators (bug #158) ─────────
         // The server half of this has existed since the i18n infrastructure
         // landed; the client half was missing from the repo entirely when the
@@ -8387,7 +8396,7 @@ namespace CompetitiveRounds
             {
                 if (!ok || string.IsNullOrEmpty(resp))
                 {
-                    Plugin.Log.LogWarning($"[ADMIN] i18n grants list failed: {Trunc120(resp)}");
+                    Plugin.Log.LogWarning("[ADMIN] i18n grants list " + AnswerNote(false, resp));
                     callback?.Invoke(false);
                     return;
                 }
@@ -8413,7 +8422,7 @@ namespace CompetitiveRounds
                 }
                 catch (Exception ex)
                 {
-                    Plugin.Log.LogWarning($"[ADMIN] i18n grants parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[ADMIN] i18n grants parse: " + ex.GetType().Name);
                     callback?.Invoke(false);
                 }
             })));
@@ -8434,7 +8443,7 @@ namespace CompetitiveRounds
                 + $"\"signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/admin/i18n/grants", body, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ADMIN] i18n {action} {languageCode} -> {targetSteamId}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[ADMIN] i18n {action} {languageCode}: " + AnswerNote(ok, resp));
                 // Keep the roster honest for the next picker open without
                 // making the caller remember to refetch.
                 if (ok) FetchI18nGrants(adminSteamId);
@@ -8449,7 +8458,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/artists/set?admin_steam_id={Escape(adminSteamId)}&target_steam_id={Escape(targetSteamId)}&grant={(grant ? "true" : "false")}&sig={sig}";
             Plugin.Instance.StartCoroutine(PostRequest(url, "", (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ADMIN] artist-set {targetSteamId} grant={grant}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[ADMIN] artist-set grant={grant}: " + AnswerNote(ok, resp));
                 callback?.Invoke(ok, resp);
             }));
         }
@@ -8460,7 +8469,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/shop/set-artist?admin_steam_id={Escape(adminSteamId)}&sku={Escape(sku)}&artist_steam_id={Escape(artistSteamId ?? "")}&sig={sig}";
             Plugin.Instance.StartCoroutine(PostRequest(url, "", (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ADMIN] item-artist {sku} -> {artistSteamId}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[ADMIN] item-artist {sku}: " + AnswerNote(ok, resp));
                 if (ok) FetchShopItems(adminSteamId);
                 callback?.Invoke(ok, resp);
             }));
@@ -8474,15 +8483,15 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/flagged-matches?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_reviewed={(includeReviewed?"true":"false")}&limit=50";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[ADMIN] flagged fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!ok) { Plugin.Log.LogWarning("[ADMIN] flagged fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try
                 {
                     CachedFlaggedMatches = ParseFlaggedMatches(body);
                     NativeUI.MarkDirty();
                     callback?.Invoke(true);
                 }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] flagged parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                catch (Exception ex) { Plugin.Log.LogWarning("[ADMIN] flagged parse: " + ex.GetType().Name); callback?.Invoke(false); }
+            })));
         }
 
         public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)
@@ -8501,7 +8510,7 @@ namespace CompetitiveRounds
                 {
                     BannedUsersReadFailed = true;
                     NativeUI.MarkDirty();
-                    Plugin.Log.LogWarning($"[ADMIN] bans fetch failed: {body}");
+                    Plugin.Log.LogWarning("[ADMIN] bans fetch " + AnswerNote(false, body));
                     callback?.Invoke(false);
                     return;
                 }
@@ -8515,7 +8524,7 @@ namespace CompetitiveRounds
                 {
                     BannedUsersReadFailed = true;
                     NativeUI.MarkDirty();
-                    Plugin.Log.LogWarning($"[ADMIN] bans parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[ADMIN] bans parse: " + ex.GetType().Name);
                     callback?.Invoke(false);
                     return;
                 }
@@ -8552,7 +8561,7 @@ namespace CompetitiveRounds
                 if (!ok)
                 {
                     AdminQuarantineError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[ADMIN] quarantine fetch failed: {body}");
+                    Plugin.Log.LogWarning("[ADMIN] quarantine fetch " + AnswerNote(false, body));
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                     return;
@@ -8568,7 +8577,7 @@ namespace CompetitiveRounds
                 catch (Exception ex)
                 {
                     AdminQuarantineError = "response parse failed";
-                    Plugin.Log.LogWarning($"[ADMIN] quarantine parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[ADMIN] quarantine parse: " + ex.GetType().Name);
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
@@ -8744,9 +8753,9 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/recent-series?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=40";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[ADMIN] recent-series fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!ok) { Plugin.Log.LogWarning("[ADMIN] recent-series fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try { CachedAdminSeries = ParseAdminSeries(body); callback?.Invoke(true); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] recent-series parse: {ex.Message}"); callback?.Invoke(false); }
+                catch (Exception ex) { Plugin.Log.LogWarning("[ADMIN] recent-series parse: " + ex.GetType().Name); callback?.Invoke(false); }
             })));
         }
 
@@ -8872,14 +8881,14 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/bug-reports?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=100";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[BUG-REPORTS] fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!ok) { Plugin.Log.LogWarning("[BUG-REPORTS] fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try
                 {
                     CachedBugReports = ParseBugReportList(body);
                     callback?.Invoke(true);
                 }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[BUG-REPORTS] parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                catch (Exception ex) { Plugin.Log.LogWarning("[BUG-REPORTS] parse: " + ex.GetType().Name); callback?.Invoke(false); }
+            })));
         }
 
         public static void FetchBugReportDetail(string adminSteamId, string reportId, Action<bool> callback = null)
@@ -8889,14 +8898,14 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/bug-reports/{reportId}?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_log=true";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[BUG-REPORTS] detail fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!ok) { Plugin.Log.LogWarning("[BUG-REPORTS] detail fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try
                 {
                     CachedBugReportDetail = ParseBugReportDetail(body);
                     callback?.Invoke(true);
                 }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[BUG-REPORTS] detail parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                catch (Exception ex) { Plugin.Log.LogWarning("[BUG-REPORTS] detail parse: " + ex.GetType().Name); callback?.Invoke(false); }
+            })));
         }
 
         private static List<BugReportSummary> ParseBugReportList(string json)
@@ -8988,7 +8997,7 @@ namespace CompetitiveRounds
                     }
                 }
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[BUG-REPORTS] events parse: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[BUG-REPORTS] events parse: " + ex.GetType().Name); }
             return detail;
         }
 
@@ -9418,7 +9427,7 @@ namespace CompetitiveRounds
                 if (!ok)
                 {
                     AdminAdminsError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[ADMIN] admins fetch failed: {Trunc120(body)}");
+                    Plugin.Log.LogWarning("[ADMIN] admins fetch " + AnswerNote(false, body));
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                     return;
@@ -9435,7 +9444,7 @@ namespace CompetitiveRounds
                 catch (Exception ex)
                 {
                     AdminAdminsError = "response parse failed";
-                    Plugin.Log.LogWarning($"[ADMIN] admins parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[ADMIN] admins parse: " + ex.GetType().Name);
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
@@ -9466,7 +9475,7 @@ namespace CompetitiveRounds
             long code = 0;
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) Plugin.Log.LogWarning($"[ADMIN] {action} failed ({code}): {Trunc120(body)}");
+                if (!ok) Plugin.Log.LogWarning($"[ADMIN] {action} failed ({code}, {(body ?? "").Length} chars)");
                 done(ok, code, body);
             }), detailedErrors: true, onResponseCode: c => code = c));
         }
@@ -9484,7 +9493,7 @@ namespace CompetitiveRounds
                 if (!ok)
                 {
                     ChatMutesError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[CHAT-MOD] mutes fetch failed: {Trunc120(body)}");
+                    Plugin.Log.LogWarning("[CHAT-MOD] mutes fetch " + AnswerNote(false, body));
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                     return;
@@ -9502,7 +9511,7 @@ namespace CompetitiveRounds
                 catch (Exception ex)
                 {
                     ChatMutesError = "response parse failed";
-                    Plugin.Log.LogWarning($"[CHAT-MOD] mutes parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[CHAT-MOD] mutes parse: " + ex.GetType().Name);
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
@@ -9530,7 +9539,7 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/chat/moderate/delete", body, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] delete msg {mid}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[CHAT-MOD] delete msg {mid}: " + AnswerNote(ok, resp));
                 callback?.Invoke(ok, resp);
             }));
         }
@@ -9572,8 +9581,8 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/chat/moderate/mute", body, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] mute {targetSteamId} in [{chan ?? "ALL"}] "
-                                 + $"for {(durationMinutes > 0 ? durationMinutes + "m" : "ever")}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[CHAT-MOD] mute in [{chan ?? "ALL"}] "
+                                 + $"for {(durationMinutes > 0 ? durationMinutes + "m" : "ever")}: " + AnswerNote(ok, resp));
                 // Keep the mute list honest for the next panel open without making
                 // the caller remember to refetch (mirrors AdminSetI18nGrant).
                 if (ok) FetchChatMutes(steamId);
@@ -9600,7 +9609,7 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/chat/moderate/unmute", body, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] unmute {targetSteamId} in [{chan ?? "their scope"}]: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[CHAT-MOD] unmute in [{chan ?? "their scope"}]: " + AnswerNote(ok, resp));
                 if (ok) FetchChatMutes(steamId);
                 callback?.Invoke(ok, resp);
             }));
@@ -9629,7 +9638,7 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/chat/moderate/mute-by-message", body, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] mute-by-message #{mid}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[CHAT-MOD] mute-by-message #{mid}: " + AnswerNote(ok, resp));
                 if (ok) FetchChatMutes(steamId);
                 callback?.Invoke(ok, resp);
             }));
@@ -9652,7 +9661,7 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/chat/moderate/bridge-unmute", body, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] bridge unmute #{mid}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[CHAT-MOD] bridge unmute #{mid}: " + AnswerNote(ok, resp));
                 if (ok) FetchChatMutes(steamId);
                 callback?.Invoke(ok, resp);
             }));
@@ -9674,7 +9683,7 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/chat/moderate/lockdown", body, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] lockdown={locked}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo($"[CHAT-MOD] lockdown={locked}: " + AnswerNote(ok, resp));
                 callback?.Invoke(ok, resp);
             }));
         }
@@ -9857,14 +9866,14 @@ namespace CompetitiveRounds
                             {
                                 if (BanRules.OpponentCheckActs(askStay, askBegan, GameStateWatcher.BanStaySeqNow, answer, GameStateWatcher.BanIdInRoomNow(steamId), Time.realtimeSinceStartup))
                                 {
-                                    Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
+                                    Plugin.Log.LogWarning("[BAN] the opponent is mod-banned — leaving match");
                                     CompetitiveUI.ShowNotification(
                                         "Your opponent is banned from the mod - leaving match.",
                                         new Color(1f, 0.3f, 0.3f), 8f);
                                     try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }
-                                    catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] LeaveRoom failed: {ex.Message}"); }
+                                    catch (Exception ex) { Plugin.Log.LogWarning("[BAN] LeaveRoom failed: " + ex.GetType().Name); }
                                 }
-                                else Plugin.Log.LogInfo($"[BAN] Opponent {steamId} is mod-banned; not a fresh answer of the stay that asked, or the opponent has left - no leave");
+                                else Plugin.Log.LogInfo("[BAN] the opponent is mod-banned; not a fresh answer of the stay that asked, or the opponent has left - no leave");
                                 callback(false);
                                 return;
                             }
@@ -9879,7 +9888,7 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        Plugin.Log.LogWarning($"Opponent rank check failed: {response}");
+                        Plugin.Log.LogWarning("Opponent rank check " + AnswerNote(false, response));
                         callback(false);
                     }
                 });
@@ -15952,7 +15961,7 @@ namespace CompetitiveRounds
             string json = $"{{\"admin_steam_id\":\"{Escape(admin)}\",\"category\":\"{Escape(category)}\",\"message\":\"{JsonEscapeFull(msg)}\",\"expires_minutes\":{(expiresMinutes > 0 ? expiresMinutes.ToString() : "null")},\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/alerts", json, (ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ALERTS] create ok={ok} resp={(resp != null && resp.Length > 200 ? resp.Substring(0, 200) : resp)}");
+                Plugin.Log.LogInfo("[ALERTS] create " + AnswerNote(ok, resp));
                 if (ok) FetchActiveAlerts();
                 cb?.Invoke(ok, resp);
             }));
@@ -16024,7 +16033,7 @@ namespace CompetitiveRounds
                         }
                         CachedAdminAlerts = list;
                     }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[ALERTS] admin list parse: {ex.Message}"); onDone(false); return; }
+                    catch (Exception ex) { Plugin.Log.LogWarning("[ALERTS] admin list parse: " + ex.GetType().Name); onDone(false); return; }
                     onDone(true);
                 })));
         }
