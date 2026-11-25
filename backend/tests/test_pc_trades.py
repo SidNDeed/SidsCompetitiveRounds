@@ -109,10 +109,16 @@ OPTOUT = os.environ.get(OPTOUT_VAR) == "1"
 
 SCHEMA = "pc_trades_t"
 HARNESS_TABLE = "pc_trades_harness"
-HARNESS_VERSION = "4"
+HARNESS_VERSION = "5"
 SQL_DIR = BACKEND / "sql"
 MIGRATION = SQL_DIR / "353_pc_trades.sql"
 MIGRATION_NUMBER = 353
+# 434 (gold in a trade) alters pc_trades and replaces 353's guard body, so
+# it cannot replay before 353: it is applied right after 353, and "full"
+# is 353 then 434. Re-running 353 puts its own guard body back, so every
+# restore re-runs 434 after it.
+GOLD_MIGRATION = SQL_DIR / "434_pc_trade_gold.sql"
+GOLD_TABLES = ("pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params")
 
 SECRET = "pc-trades-test-mod-secret"
 ADMIN_SECRET = "pc-trades-test-admin-secret"
@@ -693,6 +699,7 @@ async def _build():
             if row is not None and row["key"] == key:
                 if await _fingerprint(conn) != row["fp_full"]:
                     await conn.execute(MIGRATION.read_text(encoding="utf-8"))
+                    await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
                 if await _fingerprint(conn) == row["fp_full"]:
                     return {"fp_pre": row["fp_pre"], "fp_full": row["fp_full"],
                             "empty": list(row["empty_tables"]), "reused": True}
@@ -704,7 +711,8 @@ async def _build():
         await _orm(lambda c: _create_all(c, left))
         await _replay(conn, files)
         await _orm(lambda c: _orm_columns(c, left))
-        count, failures = await _replay(conn, _numbered(above=MIGRATION_NUMBER))
+        count, failures = await _replay(conn, [p for p in _numbered(above=MIGRATION_NUMBER)
+                                               if p != GOLD_MIGRATION])
         assert not failures, ("a migration above 353 failed its replay before 353", failures)
         unmade = [t for t in sorted(left) if not await conn.fetchval(
             "SELECT to_regclass($1) IS NOT NULL", '"%s"."%s"' % (SCHEMA, t))]
@@ -712,6 +720,7 @@ async def _build():
                             {t: left[t] for t in unmade})
         fp_pre = await _fingerprint(conn)
         await conn.execute(MIGRATION.read_text(encoding="utf-8"))
+        await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
         fp_full = await _fingerprint(conn)
         empty = []
         for t in await _tables(conn):
@@ -746,6 +755,7 @@ async def _set_state(conn, state, build):
         await conn.execute("DROP INDEX %spc_trades_one_open_per_pair" % q)
         return
     await conn.execute("DROP TABLE %spc_trade_holds, %spc_trades, %spc_trade_spent_nonces" % (q, q, q))
+    await conn.execute("DROP TABLE " + ", ".join(q + t for t in GOLD_TABLES))
     await conn.execute("ALTER TABLE %splayers DROP COLUMN pc_trades_open, DROP COLUMN pc_trades_generation" % q)
     if state == "walk5":
         return
@@ -765,7 +775,8 @@ async def _restore(conn, build):
     if await _fingerprint(conn) == build["fp_full"]:
         return
     await conn.execute(MIGRATION.read_text(encoding="utf-8"))
-    assert await _fingerprint(conn) == build["fp_full"], "re-running 353 did not restore the full schema"
+    await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
+    assert await _fingerprint(conn) == build["fp_full"], "re-running 353 and 434 did not restore the full schema"
 
 
 # The sequences owned by the named tables' columns (serial or identity) that

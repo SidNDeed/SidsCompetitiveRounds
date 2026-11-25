@@ -1,0 +1,284 @@
+"""TRADE-GOLD-1: the pure rules of gold in a card trade (no database).
+
+The pctl2 item text and its digest vectors (shared with the client's own
+vector inputs), the amount grammar, the propose route's checks that run
+before any database statement, and the pattern check's evaluator over
+INVENTED parameters (no real value appears in this repository)."""
+import asyncio
+import hashlib
+import math
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+
+import player_cards as _pc  # noqa: E402
+
+S1, S2 = "11111111111111111", "22222222222222222"
+VA = "0f0e0d0c-0b0a-4908-8706-050403020100"
+VB = "A0000000-0000-4000-8000-000000000001"
+VC = "{00000000-0000-4000-8000-00000000000b}"
+VD = "90000000000040008000000000000009"
+
+V1 = "31952f64ee9bcf068a76378db1f4bfd807cfe3d47263ef9c456f192532ea4374"
+V2 = "2dcf1350a92c36e7fa8f57f345d80989e23175af3b384d5d137290ef50887dea"
+V3 = "97f7b0f983beff2d2f9b01beb3ed48993cd7b37a964f9bf113f66db6989e183c"
+
+
+def _d(*a, **k):
+    return _pc.trade_digest(_pc.trade_items(*a, **k))
+
+
+# ------------------------------------------------------------ G1: pctl2
+
+def test_pctl2_vectors_from_either_side():
+    assert _d(S1, [], S2, [VC], gold=(S1, 1500)) == V1
+    assert _d(S2, [VC], S1, [], gold=(S1, 1500)) == V1
+    assert _d(S2, [], S1, [VB, VA], gold=(S2, 2000)) == V2
+    assert _d(S2, [VD], S1, [VB], gold=(S2, 1)) == V3
+
+
+def test_pctl2_text_form():
+    t = _pc.trade_items(S1, [], S2, [VC], gold=(S1, 1500))
+    assert t == "pctl2|%s:|%s:00000000-0000-4000-8000-00000000000b|gold:%s:1500" % (S1, S2, S1)
+    assert hashlib.sha256(t.encode("ascii")).hexdigest() == V1
+
+
+def test_no_gold_is_pctl1_byte_for_byte():
+    base = _pc.trade_items(S1, [VA], S2, [VB])
+    assert base.startswith("pctl1|")
+    assert _pc.trade_items(S1, [VA], S2, [VB], gold=None) == base
+    assert _pc.trade_items(S1, [VA], S2, [VB], gold=(S1, 0)) == base
+
+
+@pytest.mark.parametrize("gold", [("33333333333333333", 5), (S1, 2001), (S1, -1)])
+def test_pctl2_refuses_a_payer_outside_the_trade_or_an_amount_outside_the_cap(gold):
+    with pytest.raises(ValueError):
+        _pc.trade_items(S1, [], S2, [VC], gold=gold)
+
+
+# ------------------------------------------------------- G6: the grammar
+
+@pytest.mark.parametrize("text,ok", [
+    ("0", True), ("1", True), ("2000", True), ("2001", True), ("9999", True),
+    ("10000", False), ("-1", False), ("01", False), ("+5", False), ("1.0", False),
+    ("", False), (" 5", False), ("abc", False), ("1e3", False), ("١", False),
+])
+def test_amount_grammar(text, ok):
+    import re
+    assert bool(re.match(_pc.TRADE_GOLD_RE, text) and text.isascii()) is ok
+
+
+def test_settings_carry_the_cap_and_no_first_client_yet():
+    assert _pc.PC_TRADE["gold_max"] == 2000
+    assert _pc.PC_TRADE["gold_received_day_max"] >= _pc.PC_TRADE["gold_max"]
+    assert _pc.PC_TRADE["gold_received_week_max"] >= _pc.PC_TRADE["gold_received_day_max"]
+    assert _pc.PC_TRADE_GEN2_MIN_CLIENT is None
+
+
+def test_second_generation_words_name_a_generation_not_gold():
+    """The capability and the accept word name the second trade generation
+    (gold, and any later term a first-generation client cannot show)."""
+    words = (_pc.TRADE_GEN2_CAPS, _pc.TRADE_GEN2_ACCEPT)
+    assert all("gold" not in w for w in words)
+    assert _pc.TRADE_GEN2_ACCEPT not in ("accept", "decline", "cancel", "propose")
+    assert all(":" not in w and w.isascii() and w == w.strip() for w in words)
+
+
+# --------------------------------- the propose route's pre-database checks
+
+def _main():
+    import main
+    return main
+
+
+def _amount(value):
+    m = _main()
+    try:
+        return m._pc_trade_gold_amount(value)
+    except HTTPException as e:
+        return (e.status_code, e.detail["error"])
+
+
+@pytest.mark.parametrize("value,want", [
+    (None, 0), ("0", 0), ("1", 1), ("2000", 2000), ("2001", 2001),
+    ("-5", (422, "bad_request")), ("abc", (422, "bad_request")), ("10000", (422, "bad_request")),
+    (5, (422, "bad_request")), ("١٢", (422, "bad_request")),
+])
+def test_gold_amount_field(value, want):
+    assert _amount(value) == want
+
+
+def test_route_default_object_reads_as_absent():
+    m = _main()
+    assert m._pc_trade_opt(None) is None
+    assert m._pc_trade_opt("12") == "12"
+    assert m._pc_trade_opt(object()) is None
+
+
+class _NoDb:
+    """Any statement is a failure of the test: these refusals come first."""
+    async def execute(self, *a, **k):
+        raise AssertionError("a database statement ran before the gold checks")
+
+
+def _propose(monkeypatch, give, get, give_gold=None, get_gold=None):
+    m = _main()
+
+    async def _noop(*a, **k):
+        return None
+    monkeypatch.setattr(m, "_pc_trade_timeouts", _noop)
+    monkeypatch.setattr(m, "_pc_trade_word_gate", _noop)
+
+    async def _actor(*a, **k):
+        raise AssertionError("the signature check was reached")
+    monkeypatch.setattr(m, "_pc_verified_actor", _actor)
+    try:
+        asyncio.run(m._pc_trade_propose_tx(None, _NoDb(), S1, "x" * 64, "n" * 32, S2, give, get,
+                                           "0" * 64, give_gold, get_gold))
+    except HTTPException as e:
+        return e.status_code, e.detail["error"]
+    except AssertionError:
+        return "db"
+    return "passed"
+
+
+@pytest.mark.parametrize("give,get,gg,gt,want", [
+    ("", VC, "2001", None, (422, "gold_over_cap")),
+    ("", VC, "9999", None, (422, "gold_over_cap")),
+    ("", VC, "-1", None, (422, "bad_request")),
+    ("", VC, "x", None, (422, "bad_request")),
+    (VA, VC, "5", "5", (422, "gold_shape")),
+    (VA, "", "5", None, (422, "gold_shape")),
+    ("", VC, None, "5", (422, "gold_shape")),
+    ("", "", "5", None, (422, "gold_shape")),
+])
+def test_propose_gold_shape_refusals_before_any_statement(monkeypatch, give, get, gg, gt, want):
+    assert _propose(monkeypatch, give, get, gg, gt) == want
+
+
+@pytest.mark.parametrize("give,get,gg,gt", [("", VC, "1", None), ("", VC, "2000", None),
+                                            (VA, "", None, "2000"), (VD, VC, "7", None)])
+def test_propose_valid_gold_shapes_reach_the_signature(monkeypatch, give, get, gg, gt):
+    """A valid shape passes the grammar and reaches the verified-actor read,
+    the first statement (here: the stub's refusal)."""
+    assert _propose(monkeypatch, give, get, gg, gt) == "db"
+
+
+def test_propose_without_gold_keeps_the_base_refusals(monkeypatch):
+    assert _propose(monkeypatch, "", VC) == (422, "bad_request")
+    assert _propose(monkeypatch, VA, VC, "0", "0") == "db"
+
+
+# ------------------------------------------------ G9: the pattern check
+
+def _doc(**over):
+    doc = {"version": 1, "window_hours": 48,
+           "account_terms": [{"measure": "net_in", "op": ">=", "value": 70},
+                             {"measure": "ratio_in_out", "op": ">", "value": 3}],
+           "receiver_terms": [{"measure": "accounts", "op": ">=", "value": 2}]}
+    doc.update(over)
+    return doc
+
+
+def test_params_document_validates():
+    assert _pc.review_params_problem(_doc()) is None
+
+
+@pytest.mark.parametrize("over,word", [
+    ({"extra": 1}, "keys"),
+    ({"version": 2}, "version"),
+    ({"version": True}, "version"),
+    ({"window_hours": 0}, "window_hours"),
+    ({"window_hours": 2161}, "window_hours"),
+    ({"window_hours": 1.5}, "window_hours"),
+    ({"window_hours": True}, "window_hours"),
+    ({"account_terms": []}, "account_terms"),
+    ({"account_terms": [{"measure": "net_in", "op": ">=", "value": 1}] * 9}, "account_terms"),
+    ({"account_terms": [{"measure": "accounts", "op": ">=", "value": 1}]}, "account_terms"),
+    ({"account_terms": [{"measure": "net_in", "op": "==", "value": 1}]}, "account_terms"),
+    ({"account_terms": [{"measure": "net_in", "op": ">=", "value": math.nan}]}, "account_terms"),
+    ({"account_terms": [{"measure": "net_in", "op": ">=", "value": True}]}, "account_terms"),
+    ({"account_terms": [{"measure": "net_in", "op": ">=", "value": 10 ** 8}]}, "account_terms"),
+    ({"account_terms": [{"measure": "net_in", "op": ">=", "value": 1, "x": 0}]}, "account_terms"),
+    ({"receiver_terms": [{"measure": "net_in", "op": ">=", "value": 1}]}, "receiver_terms"),
+])
+def test_params_document_refusals(over, word):
+    assert _pc.review_params_problem(_doc(**over)) == word
+
+
+def test_params_document_not_a_dict():
+    assert _pc.review_params_problem([]) == "keys"
+    assert _pc.review_params_problem(None) == "keys"
+
+
+def test_params_digest_is_canonical():
+    a = _doc()
+    b = {k: a[k] for k in reversed(list(a))}
+    assert _pc.review_params_digest(a) == _pc.review_params_digest(b)
+    assert len(_pc.review_params_digest(a)) == 64
+    assert _pc.review_params_digest(a) != _pc.review_params_digest(_doc(window_hours=49))
+
+
+def test_trade_value_reads_the_public_shard_table():
+    shards = _pc.PC_ECONOMY["shards"]
+    r = sorted(shards)[0]
+    assert _pc.trade_value([r, r], 5) == 2 * int(shards[r]) + 5
+    assert _pc.trade_value(["no-such-rarity"]) == 0
+
+
+def test_measures_and_evaluation_fire():
+    legs = [("o1", 100, 10, 0, 0), ("o1", 50, 0, 50, 0), ("o2", 90, 20, 0, 0), ("o3", 10, 40, 0, 0)]
+    per = _pc.review_measures(legs)
+    assert per["o1"] == {"value_in": 150, "value_out": 10, "gold_in": 50, "gold_out": 0, "trades": 2,
+                         "net_in": 140, "ratio_in_out": 15.0}
+    assert per["o3"]["net_in"] == -30
+    fires, summary = _pc.review_evaluate(_doc(), per)
+    assert fires is True
+    assert sorted(summary["accounts"]) == ["o1", "o2"]
+    assert summary["receiver"] == {"accounts": 2, "value_in_sum": 240, "net_in_sum": 210,
+                                   "gold_in_sum": 50, "trades_sum": 3}
+
+
+def test_evaluation_does_not_fire():
+    per = _pc.review_measures([("o1", 100, 10, 0, 0), ("o3", 10, 40, 0, 0)])
+    fires, summary = _pc.review_evaluate(_doc(), per)
+    assert fires is False
+    assert summary["receiver"]["accounts"] == 1
+
+
+def test_evaluation_of_nothing():
+    fires, summary = _pc.review_evaluate(_doc(), {})
+    assert fires is False and summary["receiver"]["accounts"] == 0
+
+
+def test_ratio_with_nothing_given():
+    per = _pc.review_measures([("o1", 30, 0, 0, 0)])
+    assert per["o1"]["ratio_in_out"] == 30.0
+
+
+@pytest.mark.parametrize("op,value,want", [(">=", 2, True), (">", 2, False), ("<=", 2, True), ("<", 2, False),
+                                           (">=", 3, False), ("<", 3, True)])
+def test_each_operator(op, value, want):
+    per = _pc.review_measures([("o1", 9, 1, 0, 0), ("o2", 9, 1, 0, 0)])
+    doc = _doc(account_terms=[{"measure": "trades", "op": ">=", "value": 1}],
+               receiver_terms=[{"measure": "accounts", "op": op, "value": value}])
+    assert _pc.review_evaluate(doc, per)[0] is want
+
+
+# ------------------------------------------------- the cap window's wait
+
+@pytest.mark.parametrize("receipts,amount,want", [
+    ([], 100, (0, None)),
+    ([(3000, 100.0)], 1000, (3000, None)),
+    ([(3000, 100.0)], 1001, (3000, 86300)),
+    ([(2000, 500.0), (2000, 100.0)], 1, (4000, 85900)),
+    ([(2000, 90000.0)], 4000, (0, None)),
+    ([(4000, 10.0)], 4001, (4000, 86400)),
+])
+def test_receive_window(receipts, amount, want):
+    m = _main()
+    assert m._pc_trade_gold_window(receipts, 86400.0, 4000, amount) == want
