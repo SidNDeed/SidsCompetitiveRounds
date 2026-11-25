@@ -1787,7 +1787,7 @@ hop	BanListRules.cs:Label	09f691150d4849ac	NativeUI.cs:DrawFfaTimelineGraph	ref>
 hop	BanListRules.cs:Label	0d9132f6296221ae	TitleLaddersUI.cs:ActionLabel	delegate[&]>TitleLaddersUI.cs:ActionLabel
 hop	BanListRules.cs:Label	0f219401e6a8e3a0	TabStatsOverlay.cs:Draw	ref>TabStatsOverlay.cs:Draw
 hop	BanListRules.cs:Label	0f67fc74f7975d56	SessionReportView.cs:DrawChip	ref>SessionReportView.cs:DrawChip
-hop	BanListRules.cs:Label	143a0679777684a4	BanUI.cs:DrawPage	ref>BanUI.cs:DrawPage
+hop	BanListRules.cs:Label	12df9cdbef1920cd	BanUI.cs:PageLabel	ref>BanUI.cs:PageLabel
 hop	BanListRules.cs:Label	19dd72a4f75db83b	CompetitiveUI.cs:PaintScoreGraph	ref>CompetitiveUI.cs:PaintScoreGraph
 hop	BanListRules.cs:Label	1bd57bbd99d95590	CompetitiveUI.cs:DrawRoomRulesBanner	ref>CompetitiveUI.cs:DrawRoomRulesBanner
 hop	BanListRules.cs:Label	1e3cb0e0b1a2210b	SessionReportView.cs:DrawStrip	delegate[&]>SessionReportView.cs:DrawStrip
@@ -1825,6 +1825,7 @@ hop	BanListRules.cs:Label	55787368ca6a88ad	SessionReportView.cs:DrawBars	ref>Ses
 hop	BanListRules.cs:Label	55c715171f5c044f	NativeUI.Keybinds.cs:KeybindPaintRow	delegate[UIFactory.SetTextNoHook(#0)/&]>NativeUI.Keybinds.cs:KeybindPaintRow
 hop	BanListRules.cs:Label	58d031c666488805	CompetitiveUI.cs:DrawArtistPicker	ref>CompetitiveUI.cs:DrawArtistPicker
 hop	BanListRules.cs:Label	5ae74025aa4f2001	SessionReportModel.cs:Build	delegate[Muted(#0)/&]>SessionReportModel.cs:Build
+hop	BanListRules.cs:Label	5b278723594122c9	BanUI.cs:DrawPage	ref>BanUI.cs:DrawPage
 hop	BanListRules.cs:Label	5fccef04064acc86	NativeUI.cs:AdminLauncher	delegate[UIFactory.CreateButton(#2)/&]>NativeUI.cs:AdminLauncher
 hop	BanListRules.cs:Label	60f9591786dc1da9	SessionReportView.cs:DrawCrosshair	ref>SessionReportView.cs:DrawCrosshair
 hop	BanListRules.cs:Label	613e40da999d397c	CompetitiveUI.cs:DrawHistorySearch	ref>CompetitiveUI.cs:DrawHistorySearch
@@ -1871,13 +1872,13 @@ hop	BanListRules.cs:Label	aa4185ba815e4c4f	CompetitiveUI.cs:DrawPickerHover	ref>
 hop	BanListRules.cs:Label	aa8c94c1981d2380	CompetitiveUI.cs:DrawConfirm	ref>CompetitiveUI.cs:DrawConfirm
 hop	BanListRules.cs:Label	ab2970bee10323df	NativeUI.cs:BuildAdminGroupRows	delegate[AdminMenuRules.LauncherWidth(#0)/I18n.Tr(#0)/&]>NativeUI.cs:BuildAdminGroupRows
 hop	BanListRules.cs:Label	acf0df8d73f4d24a	CompetitiveUI.cs:DrawCosmeticTestPreview	ref>CompetitiveUI.cs:DrawCosmeticTestPreview
-hop	BanListRules.cs:Label	acff65bd0999e4fa	BanUI.cs:DrawThread	ref>BanUI.cs:DrawThread
 hop	BanListRules.cs:Label	ad1700dd645b3664	FfaNumberingRules.cs:Applied	delegate[Fail(#0)/&]>FfaNumberingRules.cs:Applied
 hop	BanListRules.cs:Label	ad17787de01014f9	CompetitiveUI.cs:DrawPickerSearch	ref>CompetitiveUI.cs:DrawPickerSearch
 hop	BanListRules.cs:Label	b2d04585b3849702	NativeUI.cs:DrawWideTooltip	ref>NativeUI.cs:DrawWideTooltip
 hop	BanListRules.cs:Label	b550381ad825b98c	CompetitiveUI.cs:DrawPlayerComboGraph	ref>CompetitiveUI.cs:DrawPlayerComboGraph
 hop	BanListRules.cs:Label	b90ba3b3be438576	SessionReportView.cs:DrawBroadcast	ref>SessionReportView.cs:DrawBroadcast
 hop	BanListRules.cs:Label	bf164ee5cae32d64	BanAdminUI.cs:LinksBody	ref[GUI.Button(#1)]>BanAdminUI.cs:LinksBody
+hop	BanListRules.cs:Label	c1aae5f8d3c68f64	BanUI.cs:DrawThread	ref>BanUI.cs:DrawThread
 hop	BanListRules.cs:Label	c69605d3f0741ead	NativeUI.SettingsDrive.cs:DriveW5	delegate[&]>NativeUI.SettingsDrive.cs:DriveW5
 hop	BanListRules.cs:Label	c6c349bb3fd65d39	CompetitiveUI.cs:DrawConsentDeclineConfirm	ref>CompetitiveUI.cs:DrawConsentDeclineConfirm
 hop	BanListRules.cs:Label	c9587d81a8fcdc2e	SessionReportView.cs:DrawChip	delegate[GUI.Label(#1)/&]>SessionReportView.cs:DrawChip
@@ -2308,7 +2309,7 @@ hop	BanRules.cs:RecordedLengthLine	859c0070ff795b52	NativeUI.cs:StartBanLengthCh
 hop	BanRules.cs:RemembersBanned	1b820874ffaf780c	BanRules.cs:PlanSweep	ref>BanRules.cs:PlanSweep
 hop	BanRules.cs:RemembersNotBanned	7bb1fcdc3371c02c	BanRules.cs:PlanSweep	ref>BanRules.cs:PlanSweep
 hop	BanRules.cs:RetryAfter	af062d4c49a34c51	BanRules.cs:AppealRefusalText	ref>BanRules.cs:AppealRefusalText
-hop	BanRules.cs:SenderLabel	a00e8e36c4a5bce2	BanUI.cs:DrawThread	ref[GUI.Label(#1)]>BanUI.cs:DrawThread
+hop	BanRules.cs:SenderLabel	528849cefd43214c	BanUI.cs:SenderLine	ref>BanUI.cs:SenderLine
 hop	BanRules.cs:SignInAnswer	cc15ffb64f92541a	BanState.cs:OnSignInAnswer	ref>BanState.cs:OnSignInAnswer
 hop	BanRules.cs:StatusOf	3f981c3396e0bf93	BanRules.cs:ClassifyMint	ref>BanRules.cs:ClassifyMint
 hop	BanRules.cs:StatusOf	423b7df289a16507	BanState.cs:OnMintAnswer	ref[Act(#1)]>BanState.cs:OnMintAnswer
@@ -2382,8 +2383,14 @@ hop	BanUI.cs:DrawThread	0df4e24bc1850b64	BanUI.cs:DrawPage	ref>BanUI.cs:DrawPage
 hop	BanUI.cs:FetchThread	db6e52fd46715992	BanUI.cs:ShowPage	ref>BanUI.cs:ShowPage
 hop	BanUI.cs:FetchThread	e88b8f843244009e	BanUI.cs:DrawThread	ref>BanUI.cs:DrawThread
 hop	BanUI.cs:FetchThread	fd1f8b4827045f25	BanUI.cs:Tick	ref>BanUI.cs:Tick
+hop	BanUI.cs:LabelHeight	3f8d962b00803538	BanUI.cs:DrawThread	ref>BanUI.cs:DrawThread
+hop	BanUI.cs:LabelHeight	9071a514db6879cb	BanUI.cs:PageLabel	ref>BanUI.cs:PageLabel
 hop	BanUI.cs:OnUnlocked	f2fe72244c729ccf	BanState.cs:Act	ref[case BanRules.LockEvent.Unlocked]>BanState.cs:Act
+hop	BanUI.cs:PageLabel	5617b628c016f858	BanUI.cs:DrawPage	ref>BanUI.cs:DrawPage
+hop	BanUI.cs:PageLabel	aec5f32e1763271d	BanUI.cs:DrawThread	ref>BanUI.cs:DrawThread
 hop	BanUI.cs:Send	93cdd2aa1e3aea52	BanUI.cs:DrawPage	ref>BanUI.cs:DrawPage
+hop	BanUI.cs:SenderLine	8acc3e009db90782	BanUI.cs:DrawThread	ref[PageLabel(#4)]>BanUI.cs:DrawThread
+hop	BanUI.cs:SenderLine	8df515a839c62890	BanUI.cs:DrawThread	ref[LabelHeight(#1)]>BanUI.cs:DrawThread
 hop	BanUI.cs:ShowPage	ddb6b419d2db3ea2	NativeUI.cs:Open	ref>NativeUI.cs:Open
 hop	BanUI.cs:Tick	f11181ac2014a033	CompetitiveUI.cs:Tick	ref>CompetitiveUI.cs:Tick
 hop	BinderSortRules.cs:Check	7fc3eddbbc7188fa	BinderSortRules.cs:SelfTest	ref>BinderSortRules.cs:SelfTest
@@ -17936,6 +17943,7 @@ hop	I18n.cs:Tr	2a389052e6eb873d	CompetitiveUI.cs:ShowNotification	ref>Competitiv
 hop	I18n.cs:Tr	2a6843ec85fa525d	NativeUI.Keybinds.cs:KeybindRenderPane	ref[.Append(#0)]>NativeUI.Keybinds.cs:KeybindRenderPane
 hop	I18n.cs:Tr	2a68b9564e22a3ef	NativeUI.cs:TrMetric	dispatch[case "Build Types"]{Build Types}>NativeUI.cs:TrMetric
 hop	I18n.cs:Tr	2a9862e264529d56	PlayerCardsUI.cs:HandleAnswer	dispatch[case "http"/Say(#0)]{http}>PlayerCardsUI.cs:HandleAnswer
+hop	I18n.cs:Tr	2ace605c3a7c4bbc	BanUI.cs:DrawPage	ref[PageLabel(#4)]>BanUI.cs:DrawPage
 hop	I18n.cs:Tr	2b00933829aa8a51	ModeInfoText.cs:Team	ref>ModeInfoText.cs:Team
 hop	I18n.cs:Tr	2b41d2ab579a5a16	NativeUI.Keybinds.cs:KeybindRowHelp	ref[case KeybindRules.ChatChannel]>NativeUI.Keybinds.cs:KeybindRowHelp
 hop	I18n.cs:Tr	2b49789acc6dd4a3	NativeUI.Keybinds.cs:KeybindRowLabel	ref[case KeybindRules.MoveRight]>NativeUI.Keybinds.cs:KeybindRowLabel
@@ -18058,7 +18066,6 @@ hop	I18n.cs:Tr	40ebc7a5adc1a3ad	NativeUI.cs:BuildFfaTab	entry[[3]]>NativeUI.cs:B
 hop	I18n.cs:Tr	411f87edcfd75450	TabStatsOverlay.cs:EnsureLocaleStrings	entry[[17]]>TabStatsOverlay.cs:EnsureLocaleStrings
 hop	I18n.cs:Tr	41c844807ea242e1	SettingsDescriptors.g.cs:ReasonTr	dispatch[case "STrail"]{STrail}>SettingsDescriptors.g.cs:ReasonTr
 hop	I18n.cs:Tr	422ffdf5a1ff3337	ApiClient.cs:RulesDetailText	dispatch[case "rules_unsupported"]{rules_unsupported}>ApiClient.cs:RulesDetailText
-hop	I18n.cs:Tr	424b3284c8303d32	BanUI.cs:DrawPage	ref[GUI.Label(#1)]>BanUI.cs:DrawPage
 hop	I18n.cs:Tr	42cfd6cb39ed13bb	InfoLibrary.cs:Categories	entry[[6]/Category.Title=>]>InfoLibrary.cs:Categories
 hop	I18n.cs:Tr	4308bb4db4207723	PlayerCardsUI.cs:SafeName	ref>PlayerCardsUI.cs:SafeName
 hop	I18n.cs:Tr	430dce8932e1100e	PlayerCardsUI.cs:FillMiniTile	ref[UIFactory.SetTextRaw(#1)]>PlayerCardsUI.cs:FillMiniTile
@@ -45909,6 +45916,7 @@ hop	PortraitRenderDance.cs:Max	19ff198c13c09774	FfaAssembly.cs:CensusBody	ref>Ff
 hop	PortraitRenderDance.cs:Max	1a97339c92bd4bf2	FfaNumberingRules.cs:EvidenceQuorum	ref[Math.Min(#1)]>FfaNumberingRules.cs:EvidenceQuorum
 hop	PortraitRenderDance.cs:Max	1ac8483a34d271fd	FfaLateEntry.cs:OnSelfKept	ref[FfaAssembly.ReceiptThen(#2)/I(#0)]>FfaLateEntry.cs:OnSelfKept
 hop	PortraitRenderDance.cs:Max	1c090e3e0d49b62e	CombatEvidenceCore.cs:PointRow	entry[[10]/CombatEvidenceCore.Clamp(#0)/&]>CombatEvidenceCore.cs:PointRow
+hop	PortraitRenderDance.cs:Max	1cdd1ff77776ef25	BanUI.cs:DrawPage	ref[Mathf.Max(#1)]>BanUI.cs:DrawPage
 hop	PortraitRenderDance.cs:Max	1d28ecffd28071d3	SeatEvidenceCore.cs:Three	entry[[1]/Ms(#0)/&]>SeatEvidenceCore.cs:Three
 hop	PortraitRenderDance.cs:Max	1dce4c76ed822c37	NativeUI.cs:WaterFillGrants	ref>NativeUI.cs:WaterFillGrants
 hop	PortraitRenderDance.cs:Max	1de242cc10d6c92e	SessionReportView.cs:DrawBars	ref>SessionReportView.cs:DrawBars
@@ -45972,6 +45980,7 @@ hop	PortraitRenderDance.cs:Max	3e2cb46cc567611a	CustomMapColors.cs:BuildOrGetClo
 hop	PortraitRenderDance.cs:Max	3ec769cc28be6bd4	GameStateWatcher.cs:AdoptSeriesScore	ref>GameStateWatcher.cs:AdoptSeriesScore
 hop	PortraitRenderDance.cs:Max	3f96968f92e48351	CompetitiveUI.cs:DrawMatchStatus	ref>CompetitiveUI.cs:DrawMatchStatus
 hop	PortraitRenderDance.cs:Max	3ff09071bfaf3a7b	NativeUI.SettingsDrive.cs:DriveW6	ref>NativeUI.SettingsDrive.cs:DriveW6
+hop	PortraitRenderDance.cs:Max	3ff2f7065c9de80c	BanUI.cs:LabelHeight	ref>BanUI.cs:LabelHeight
 hop	PortraitRenderDance.cs:Max	417d0f343f2d6b4e	CompetitiveUI.cs:FfaHudReadableNameColor	ref[Mathf.Max(#1)]>CompetitiveUI.cs:FfaHudReadableNameColor
 hop	PortraitRenderDance.cs:Max	422d4ee2ee6f458a	ApiClient.cs:Tick	ref[Plugin.Instance.StartCoroutine(#0)/GetRequest(#0)]>ApiClient.cs:Tick
 hop	PortraitRenderDance.cs:Max	4282294b6cc1e872	SessionReportRules.cs:Rolling	ref[out_.Add(#0)/new Pt(#1)]>SessionReportRules.cs:Rolling
@@ -46088,7 +46097,6 @@ hop	PortraitRenderDance.cs:Max	821e4198bf8a4c1a	PoisonSync.cs:PointEnd	delegate[
 hop	PortraitRenderDance.cs:Max	83c75f27baa7c07b	SessionReportView.cs:DrawFooter	ref>SessionReportView.cs:DrawFooter
 hop	PortraitRenderDance.cs:Max	8482ef9bc86a696a	NativeUI.cs:BuildCompareShopSalesPanel	ref>NativeUI.cs:BuildCompareShopSalesPanel
 hop	PortraitRenderDance.cs:Max	84847a358e4b44ba	DanceMotionCore.cs:WaitSeconds	ref>DanceMotionCore.cs:WaitSeconds
-hop	PortraitRenderDance.cs:Max	84f1685cbb3ad03b	BanUI.cs:DrawPage	ref>BanUI.cs:DrawPage
 hop	PortraitRenderDance.cs:Max	84fbb405099cfe49	SpectatorHud.cs:DrawLiveBar	ref[Mathf.Min(#1)]>SpectatorHud.cs:DrawLiveBar
 hop	PortraitRenderDance.cs:Max	86ac54f95e1fd770	CompetitiveUI.cs:FlowTipColumns	ref[Math.Min(#1)]>CompetitiveUI.cs:FlowTipColumns
 hop	PortraitRenderDance.cs:Max	878dcd221fc682af	SpectatorHud.cs:DrawLiveBar	ref[CompetitiveUI.ClaimTopStrip(#0)]>SpectatorHud.cs:DrawLiveBar
@@ -46279,6 +46287,7 @@ hop	PortraitRenderDance.cs:Max	f76d7571fb5d39dc	CompetitiveUI.cs:DrawPlayerSearc
 hop	PortraitRenderDance.cs:Max	f88af89d0fe88f86	CompetitiveUI.cs:DrawCosmeticTestPreview	ref[GUI.Button(#0)/new Rect(#2)]>CompetitiveUI.cs:DrawCosmeticTestPreview
 hop	PortraitRenderDance.cs:Max	f93abcd7dd1b4898	ApiClient.cs:ReportFfaMatch	ref[sb.Append(#0)]>ApiClient.cs:ReportFfaMatch
 hop	PortraitRenderDance.cs:Max	f972cfa824a038f5	CompetitiveUI.cs:LiveRegionRect	ref>CompetitiveUI.cs:LiveRegionRect
+hop	PortraitRenderDance.cs:Max	f99c1f0e308addb1	BanUI.cs:DrawPage	ref>BanUI.cs:DrawPage
 hop	PortraitRenderDance.cs:Max	fa01467dd2ad69d1	CardSnapshot.cs:WorldRectToTexels	ref[new Rect(#2)]>CardSnapshot.cs:WorldRectToTexels
 hop	PortraitRenderDance.cs:Max	fa6729c5185d15b3	ApiClient.cs:ActiveSecondsJson	ref[Math.Min(#1)]>ApiClient.cs:ActiveSecondsJson
 hop	PortraitRenderDance.cs:Max	fa7bc204f2da461b	ChatOverlayTmp.cs:Measure	ref>ChatOverlayTmp.cs:Measure
@@ -70363,11 +70372,14 @@ member	BanState.cs:Refusal	c92b3b46afef332a
 member	BanState.cs:Tick	2d99ccb193bab7b7
 member	BanUI.cs:BandTitle	0a145baf8370822c
 member	BanUI.cs:DrawBand	d3a0121675adc489
-member	BanUI.cs:DrawPage	a63deba13b5e291a
-member	BanUI.cs:DrawThread	22bd3c391d4e0952
+member	BanUI.cs:DrawPage	2539cef25a1f8b44
+member	BanUI.cs:DrawThread	da4e4b3cd522578b
 member	BanUI.cs:FetchThread	5e398c6cfec575b5
+member	BanUI.cs:LabelHeight	3bb0e37e21f54e34
 member	BanUI.cs:OnUnlocked	d7fd23261c53e3d8
+member	BanUI.cs:PageLabel	80be304fe9880ef4
 member	BanUI.cs:Send	6729aea1c224c217
+member	BanUI.cs:SenderLine	fbccbc885387609d
 member	BanUI.cs:ShowPage	7016db574c53fe9d
 member	BanUI.cs:Tick	f9fd15f62052af49
 member	BinderSortRules.cs:Check	52e3dba3d662b06c
@@ -75946,12 +75958,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	33812f1a8563dd42	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	bdf0d450bd7b67aa	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	96b6c2657b2b134d	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	cb707274adfac760	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	6401	61795	be0e541617e7d47c	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	6401	61795	be0e541617e7d47c	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	6401	61795	be0e541617e7d47c	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	6401	61795	be0e541617e7d47c	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	6401	61795	be0e541617e7d47c	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	6401	61795	be0e541617e7d47c	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	6404	61804	776a3c95e5f6894e	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	6404	61804	776a3c95e5f6894e	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	6404	61804	776a3c95e5f6894e	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	6404	61804	776a3c95e5f6894e	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	6404	61804	776a3c95e5f6894e	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	6404	61804	776a3c95e5f6894e	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	f2d45c5bb16104fa	attached	GameStateWatcher.cs:PollMatchState
