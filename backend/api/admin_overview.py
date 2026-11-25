@@ -12,7 +12,10 @@ One block of keys is one statement, so the numbers of a block are of one
 moment. Every time bucket is UTC. Every statement is bounded by an index, a
 limit, a window or a small table, the usual share's read of the ranked rows of
 matches apart (SQL_USUAL), and runs under the caller's transaction-local
-statement_timeout. A null is one of two things: not measured by this server
+statement_timeout. What a small table was is the day's count: on the primary
+on 25 Nov 2026 the largest table that a statement other than SQL_USUAL read
+whole was players, 7086 rows (SQL_DAYS, for new_players). A null is one of
+two things: not measured by this server
 (`online` on the standby, which holds no presence map), or measured and none
 (an active ban's end, an hour without a reading). A bucket with nothing in it
 is 0, a measured zero. No answer of this module holds a network address.
