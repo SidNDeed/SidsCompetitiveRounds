@@ -587,7 +587,15 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
     this file's own counts. The keys of a live account are null for one that
     is deleted or never was. `online` is whether the presence map of the
     process that answers holds the id, None where it holds none. Writes
-    nothing."""
+    nothing.
+
+    For a live account the route sends 9 statements on a warm process: its
+    timeout, the gate's roster and ban reads, SQL_FILE_PLAYER,
+    SQL_FILE_NUMBERS, SQL_FILE_RECORD and the log's read (its timeout, its
+    page, the names). From cold caches it sends 13: the base function
+    main._rank_info adds the rank colours' read (a savepoint, its SELECT, the
+    savepoint's release) and dc_share_usual adds SQL_USUAL. The log's read
+    adds one more when its page holds a start record of a run."""
     p = (await db.execute(text(SQL_FILE_PLAYER), {"sid": sid, "fresh": fresh_s})).mappings().one()
     live = p["id"] is not None and p["deleted_at"] is None
     if not live and not p["has_ban"]:

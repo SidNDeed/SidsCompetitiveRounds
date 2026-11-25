@@ -1056,11 +1056,13 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 
 
 def test_the_whole_reads_statement_counts(case, monkeypatch, capsys):
-    """The module's own statements, exact: one per block. The overview sends
-    six (now, days, waiting, hours, months, versions) and the log's read; the
-    player file four (player, numbers, usual, record) and the log's read; the
-    route around it three more (the timeout, the roster, the ban), counted on
-    the handler itself. At most twelve in all."""
+    """The module's own statements, exact: one per block, as the session's
+    execute receives them (the transaction's control is not seen here). The
+    overview sends six (now, days, waiting, hours, months, versions) and the
+    log's read; the player file four (player, numbers, usual, record) and the
+    log's read; the route around it three more (the timeout, the roster, the
+    ban), counted on the handler itself. Every statement the engine sends for
+    the file, warm and cold, is the next test's."""
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", "test-secret")
 
     async def check(db):
@@ -1105,7 +1107,120 @@ def test_the_whole_reads_statement_counts(case, monkeypatch, capsys):
         assert first == [s for _, s in own[k]], (k, names, [s[:50] for s in first])
         assert out[k][len(names):] == out[log], (k, "after the blocks", names, "the log's read alone")
         assert n[k] == len(names) + n[log] and len(names) == {"overview": 6, "file": 4}[k], (k, names, n)
-    assert n["route"] == n["file"] + 3 <= 12 and out["route"][0] == "SET LOCAL statement_timeout = '5s'", n
+    assert n["route"] == n["file"] + 3 and out["route"][0] == "SET LOCAL statement_timeout = '5s'", n
+
+
+def _engine_sent(db, sent):
+    """Every statement the engine sends on `db`'s connection, the
+    transaction's control included, into `sent`; returns the stop."""
+    eng = db.bind.sync_engine
+
+    def before(conn, cursor, statement, parameters, context, executemany):
+        sent.append(" ".join(statement.split()))
+    event.listen(eng, "before_cursor_execute", before)
+    return lambda: event.remove(eng, "before_cursor_execute", before)
+
+
+def _first_words(sql):
+    s = " ".join(sql.split())
+    for cut in (":", "$", "CAST("):
+        s = s.split(cut)[0]
+    return s
+
+
+def _file_block(statement):
+    """The block one statement of the file route is: the module's own by its
+    first words, the base functions' by the table they read."""
+    own = {"player": ao.SQL_FILE_PLAYER, "numbers": ao.SQL_FILE_NUMBERS, "usual": ao.SQL_USUAL,
+           "record": ao.SQL_FILE_RECORD}
+    for block, sql in own.items():
+        if statement.startswith(_first_words(sql)):
+            return block
+    if statement == "SET LOCAL statement_timeout = '5s'":
+        return "timeout"
+    for word in ("SAVEPOINT", "RELEASE SAVEPOINT"):
+        if statement.startswith(word + " "):
+            return word.lower()
+    tables = {main.AdminUser.__tablename__: "roster", "player_bans": "ban", main.RankRoleColor.__tablename__: "colours",
+              "admin_actions": "log page", "players": "names"}
+    after = statement.split(" FROM ", 1)
+    return tables.get(after[1].split(" ")[0] if len(after) == 2 else "", "other: " + statement[:60])
+
+
+# One live account's file, every statement the engine sends. Warm: the route's timeout, the gate's roster and ban,
+# the module's player, numbers and record, the log's read (its timeout, its page, the names). Cold caches add the
+# base function _rank_info's colour read (a savepoint, its SELECT, the release) and dc_share_usual's SQL_USUAL.
+FILE_WARM = ["timeout", "roster", "ban", "player", "numbers", "record", "timeout", "log page", "names"]
+FILE_COLD = ["timeout", "roster", "ban", "player", "numbers", "savepoint", "colours", "release savepoint", "usual",
+             "record", "timeout", "log page", "names"]
+
+
+def _file_route_blocks(case, monkeypatch):
+    """The blocks of every statement the file route sends for one live
+    account: from cold caches (the rank colours and the usual share), then
+    on the warm process the first call left."""
+    monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", "test-secret")
+    for k, v in list(main._rank_colors_cache.items()):
+        monkeypatch.setitem(main._rank_colors_cache, k, v)
+    out = {}
+
+    async def check(db):
+        w = await _file_world(db)
+        s = hmac.new(b"test-secret", f"admin:{w['m']}:player_file:{w['sid']}".encode(), hashlib.sha256).hexdigest()
+        main._rank_colors_invalidate()
+        ao._usual["at"] = None
+        for path in ("cold", "warm"):
+            sent = []
+            stop = _engine_sent(db, sent)
+            try:
+                await main.admin_player_file(admin_steam_id=w["m"], target_steam_id=w["sid"], hmac_signature=s,
+                                             db=db)
+            finally:
+                stop()
+            out[path] = [_file_block(x) for x in sent]
+    _go(case, check)
+    return out
+
+
+def test_the_file_routes_statements_exact_warm_and_cold_by_the_engines_observer(case, monkeypatch, capsys):
+    """Every statement the engine sends for one live account's file, the
+    transaction's control included, exact on both paths: 9 on a warm
+    process; 13 from cold caches, where the base function _rank_info adds
+    the rank colours' read (a savepoint, its SELECT, the release) and
+    dc_share_usual adds SQL_USUAL. The contract's twelve at most is the warm
+    process's."""
+    assert len({_first_words(s) for s in (ao.SQL_FILE_PLAYER, ao.SQL_FILE_NUMBERS, ao.SQL_USUAL,
+                                          ao.SQL_FILE_RECORD)}) == 4
+    out = _file_route_blocks(case, monkeypatch)
+    with capsys.disabled():
+        print("\nFILE ROUTE", {k: len(v) for k, v in out.items()}, out)
+    assert out == {"cold": FILE_COLD, "warm": FILE_WARM}, out
+    assert len(FILE_WARM) == 9 <= 12 and len(FILE_COLD) == 13
+
+
+async def _no_colour_read(db):
+    return {}
+
+
+@pytest.mark.parametrize("where,attr,value,path", [
+    pytest.param(ao, "USUAL_KEEP_S", 0.0, "warm", id="usual-kept-no-time"),
+    pytest.param(main, "_RANK_COLORS_TTL_SECONDS", -1.0, "warm", id="colours-kept-no-time"),
+    pytest.param(main, "_rank_colors", _no_colour_read, "cold", id="colours-read-gone")])
+def test_mutant_the_file_routes_exact_count_is_red_on_the_path_it_changes(case, monkeypatch, capsys, where, attr,
+                                                                          value, path):
+    """The usual share or the rank colours kept no time (the warm process
+    sends their statements again), or the colours' read gone (the cold path
+    sends three fewer): the exact count's case is red on that path. The
+    controls before and after are green."""
+    want = {"cold": FILE_COLD, "warm": FILE_WARM}
+    assert _file_route_blocks(case, monkeypatch) == want                # control before
+    with monkeypatch.context() as mp:
+        mp.setattr(where, attr, value)
+        out = _file_route_blocks(case, mp)
+    with capsys.disabled():
+        print("\nRED %s %s %d %s" % (attr, path, len(out[path]), out[path]))
+    assert out[path] != want[path], out
+    assert _file_route_blocks(case, monkeypatch) == want                # control after
 
 
 def test_the_reads_answer_in_a_read_only_transaction_and_the_loops_write_is_refused(case):
