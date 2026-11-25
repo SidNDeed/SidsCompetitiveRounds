@@ -2522,8 +2522,11 @@ e313b4f3c742df2b	N	rule:N1	Ratings, gold and the series result all settle when s
 9fcd0e210699f50c	N	rule:N1	Reach 1700 rating in ranked (1v1 or 2v2)
 c7d01b0524369fe5	N	rule:N1	Reach 1980 rating in ranked (1v1 or 2v2)
 4739f3bac2dbf726	N	rule:N1	Reach 2330 rating in ranked (1v1 or 2v2)
+4f6aaa35380f2e83	N	rule:N1	Read at {0}.
 ad086cf55b834c37	N	rule:N1	Read more
 ea1e194a903d0c5f	N	rev:8a3f00c495d08e30 a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	Reading a card
+d732f412c60b229c	N	rule:N1	Reading the list again. The list shown was read at {0}.
+6bf587f2f0566376	N	rule:N1	Reading the list...
 55ad58fffa088216	N	rule:N1	Ready Up
 164da91182aa67ab	N	rule:N1	Ready-up failed — retrying search
 f219cc0614ae6860	N	rule:N1	Reason
@@ -3122,6 +3125,9 @@ a0c5bac8fbaa67e0	N	rule:N1	The host changed the lobby settings: {0}
 9f61b5edffaab420	N	rule:N1	The host removed you from this lobby.
 2a64329fed31c99a	N	rule:N1	The host reset the lobby settings to the defaults.
 017802e96c748cec	N	rule:N1	The lead in rounds changed hands {0} times over the set
+3fce74355455678d	N	rule:N1	The list could not be read.
+f9fabd517f380dff	N	rule:N1	The list could not be read. The list shown was read at {0}.
+1e3d3adbf747d9f5	N	rule:N1	The list was not read yet.
 0dba5250def08d85	N	rule:N1	The match could not be confirmed with the server. Please queue again.
 af24d6d6a6df42b7	N	rule:N1	The match could not continue on your connection. Please queue again.
 0ad4a2b715837549	N	rule:N1	The match could not start. Please queue again.
