@@ -2156,6 +2156,7 @@ cf9b77061f7b3126	N	rule:N1	Open
 d2104ca3045504ca	N	rule:N1	Open chat
 e5850c4c7089ff14	N	rule:N1	Open for {0} gold
 01767e2914ca8270	N	rule:N1	Open for {0} shards
+8c00f9130260156b	N	rule:N1	Open it
 24ecf950cbf20b50	N	rule:N1	Open the Info library
 d473263c91c2576d	O	rule:O	Open the Shop
 3f8398a2ea8d76f6	N	rule:N1	Open the mod menu to write to the admins.
@@ -4076,6 +4077,7 @@ f8acd4ea8b53c8e6	N	rule:N1	Your picks
 07165fcd109bbf91	N	rule:N1	Your placements:  <color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rd
 a1a912243dc59524	N	rule:N1	Your placements: <color=#888>no completed tournaments yet</color>
 a864cd8d188c41cc	N	rule:N1	Your proposal is to {0}: send it or cancel it first
+772d130344e5def0	N	rule:N1	Your proposal to {0} is waiting
 f1a69beeabd980c7	N	rev:56455244dc4f092a rules prose: its input words are actions (press block, hold jump), the mod's own buttons and tabs, possession (hold a rung) or articles, numerals and variables; it names no rebindable key	Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's 
 307824db5a062f3c	N	rule:N1	Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.
 7762d72ce7bf49fc	N	rule:N1	Your view starts at the next round - that is the first moment the score, cards and health can be sho
