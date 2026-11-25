@@ -462,3 +462,68 @@ def test_the_admin_list_carries_the_gold_and_the_marks():
     src = _src("_admin_pc_trade_list_tx")
     for key in ('"a_gold"', '"b_gold"', '"review_mark"', '"gold_paused"', '"open_mark"'):
         assert key in src, key
+
+
+# ------------------------------------- G9: the pattern check and the pause
+
+def test_the_check_runs_after_the_status_write_and_before_the_commit():
+    src = _src("_pc_trade_accept_tx")
+    assert src.index("# A12\n") < src.index("_pc_trade_review_check(db, t)") < src.index("# A13")
+
+
+def test_the_check_fails_toward_gold_off_only_for_a_trade_with_gold():
+    """A2: a savepoint; an error of a no-gold trade is printed and the trade
+    goes on; an error of a gold trade refuses with gold_off."""
+    m = _main()
+
+    class _Nested:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _Db:
+        def begin_nested(self):
+            return _Nested()
+
+    async def _boom(db, t):
+        raise RuntimeError("a statement failed")
+    import pytest as _pt
+    mp = _pt.MonkeyPatch()
+    mp.setattr(m, "_pc_trade_review_run", _boom)
+    try:
+        asyncio.run(m._pc_trade_review_check(_Db(), {"id": "t", "a_gold": 0, "b_gold": 0}))
+        with _pt.raises(HTTPException) as e:
+            asyncio.run(m._pc_trade_review_check(_Db(), {"id": "t", "a_gold": 7, "b_gold": 0}))
+        assert e.value.detail["error"] == "gold_off"
+    finally:
+        mp.undo()
+
+
+def test_the_pause_route_locks_the_players_row_first():
+    src = _src("_admin_pc_trade_gold_pause_tx")
+    lock = src.index("FOR NO KEY UPDATE")
+    assert lock < src.index("pc_trade_review_marks") and lock < src.index("pc_trade_gold_pauses")
+    assert src.index("_require_admin(") < lock
+
+
+def test_the_parameters_route_requires_the_roster_and_the_owner():
+    src = _src("_admin_pc_trade_review_params_tx")
+    assert src.index("_require_admin(") < src.index("_is_shop_owner(admin_steam_id)") < src.index("INSERT INTO")
+    assert "review_params_problem(doc)" in src and "review_params_digest(doc) != digest" in src
+
+
+def test_the_moderator_log_words():
+    import modlog
+    for w in ("pc_trade_gold_pause", "pc_trade_review_mark", "pc_trade_review_params"):
+        assert w in modlog.ACTIONS and len(w) <= modlog.MAX_WORD
+    assert "pc_trade_review_params" in modlog.NAMES_NONE
+    assert modlog.sentence("pc_trade_gold_pause", {"paused": True}).startswith("Paused")
+
+
+def test_the_deletion_removes_the_pause_and_the_marks():
+    import inspect
+    full = inspect.getsource(_main())
+    assert "DELETE FROM pc_trade_gold_pauses WHERE player_id = CAST(:pid AS uuid)" in full
+    assert "DELETE FROM pc_trade_review_marks WHERE player_id = CAST(:pid AS uuid)" in full

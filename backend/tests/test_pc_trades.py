@@ -3476,3 +3476,38 @@ def test_tg_mutant_reversal_without_the_money_is_refused_by_the_table(env):
         assert await _status(t["trade_id"]) == "executed"
         assert await _owner(card) == a.pid and await _balances(a, b) == [2900, 3100]
     scenario(env, body)
+
+
+def test_tg_g9_fires_marks_and_pauses(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx, doc=_LOUD_DOC)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [card], [], get_gold="100")
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+        # A received a card for gold: net_in > 0 for A from B fires for A.
+        assert await _val("SELECT count(*) FROM pc_trade_review_marks WHERE player_id = $1::uuid", a.pid) == 1
+        assert await _val("SELECT count(*) FROM pc_trade_gold_pauses WHERE player_id = $1::uuid", a.pid) == 1
+        assert await _val("SELECT count(*) FROM admin_actions WHERE action = 'pc_trade_review_mark'") >= 1
+        assert await _status(t["trade_id"]) == "executed"
+    scenario(env, body)
+
+
+def test_tg_g9_does_not_fire(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+        assert await _val("SELECT count(*) FROM pc_trade_review_marks") == 0
+        assert await _val("SELECT count(*) FROM pc_trade_gold_pauses") == 0
+    scenario(env, body)
+
+
+def test_tg_g9_absent_parameters_turn_gold_off_and_cards_go_on(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx, doc=None)
+        card, mine = await _print(ctx, b, subject), await _print(ctx, a, subject)
+        assert _err(await propose_gold(ctx, "p", a, b, [], [card], give_gold="5")) == (409, "gold_off")
+        t = await _executed(ctx, a, b, [mine], [card])
+        assert await _status(t["trade_id"]) == "executed"
+    scenario(env, body)

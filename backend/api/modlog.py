@@ -56,6 +56,9 @@ ACTIONS: dict[str, str] = {
     "quarantine_credit": "Held report credited",
     # Player Cards, cosmetics, roles
     "pc_trade_reverse": "Card trade reversed",
+    "pc_trade_gold_pause": "Gold trades paused or resumed",
+    "pc_trade_review_mark": "Trade pattern marked for review",
+    "pc_trade_review_params": "Trade pattern parameters set",
     "pc_portrait_clear": "Portrait cleared",
     "pc_snapshot": "Card pool snapshot",
     "ffa_g3_seat": "FFA seat enrolment",
@@ -87,7 +90,7 @@ READ_ACTIONS = frozenset({"evidence_report"})
 NAMES_NONE = frozenset({
     "alert_create", "alert_revoke", "ban_rate_blocked", "chat_lockdown",
     "chat_purge_channel", "chat_purge_user", "chat_spam_pattern", "chat_unmute_bridge", "item-artist",
-    "mail_broadcast", "operator_key_issue", "operator_key_revoke", "pc_snapshot",
+    "mail_broadcast", "operator_key_issue", "operator_key_revoke", "pc_snapshot", "pc_trade_review_params",
     "read_gate_mode", "team_glicko_rebuild",
 })
 
@@ -410,6 +413,13 @@ def _sentence(word: str, details, ended=None) -> str:
         mb = d.get("moved_back") if isinstance(d.get("moved_back"), dict) else {}
         n = sum(len(v) for v in mb.values() if isinstance(v, list))
         return f"Reversed a card trade: {_plural(n, 'card')} moved back." if mb else "Reversed a card trade."
+    if word == "pc_trade_gold_pause":
+        return ("Paused gold trades on the account; card trades go on." if d.get("paused")
+                else "Resumed gold trades on the account.")
+    if word == "pc_trade_review_mark":
+        return "Marked the account's trades for review and paused its gold trades."
+    if word == "pc_trade_review_params":
+        return "Set the trade pattern check's parameters."
     if word == "pc_portrait_clear":
         days = _num(d.get("lock_days"))
         return (f"Cleared the portrait; uploads locked for {_plural(days, 'day')}." if days

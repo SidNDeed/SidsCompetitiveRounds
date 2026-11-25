@@ -34442,6 +34442,86 @@ async def _pc_trade_gold_return(db: AsyncSession, t) -> dict | None:
     return {"payer_steam_id": payer_steam, "amount": amount}
 
 
+# ---- the pattern check (G9) ----
+
+async def _pc_trade_review_legs(db: AsyncSession, receiver: str, window_hours: int) -> list:
+    """One leg per executed trade of `receiver` in the window: (other
+    account, value received, value given, gold received, gold given), a card
+    at the public shard value of its print's rarity, gold at face."""
+    rows = (await db.execute(text("""
+        SELECT CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.pair_hi ELSE t.pair_lo END AS other,
+               COALESCE((SELECT array_agg(p.rarity::text) FROM pc_prints p
+                          WHERE p.id = ANY(CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.b_prints ELSE t.a_prints END)),
+                        CAST('{}' AS text[])) AS rarities_in,
+               COALESCE((SELECT array_agg(p.rarity::text) FROM pc_prints p
+                          WHERE p.id = ANY(CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.a_prints ELSE t.b_prints END)),
+                        CAST('{}' AS text[])) AS rarities_out,
+               CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.b_gold ELSE t.a_gold END AS gold_in,
+               CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.a_gold ELSE t.b_gold END AS gold_out
+          FROM pc_trades t
+         WHERE (t.pair_lo = CAST(:r AS uuid) OR t.pair_hi = CAST(:r AS uuid))
+           AND t.status = 'executed'
+           AND t.executed_at > now() - make_interval(hours => CAST(:h AS integer))
+    """), {"r": receiver, "h": int(window_hours)})).mappings().all()
+    return [(str(x["other"]),
+             _pc.trade_value(x["rarities_in"], x["gold_in"]), _pc.trade_value(x["rarities_out"], x["gold_out"]),
+             int(x["gold_in"]), int(x["gold_out"])) for x in rows]
+
+
+async def _pc_trade_review_mark(db: AsyncSession, receiver: str, t, digest: str, summary: dict) -> None:
+    """A fired check: one mark (at most one open per account), a gold pause
+    and one moderator log entry by "system". Nothing else changes: cards-only
+    trades go on and nothing is reversed."""
+    mark_id = (await db.execute(text("""
+        INSERT INTO pc_trade_review_marks (player_id, trade_id, params_digest, measures)
+        VALUES (CAST(:r AS uuid), CAST(:t AS uuid), CAST(:d AS text), CAST(:m AS jsonb))
+        ON CONFLICT DO NOTHING RETURNING id
+    """), {"r": receiver, "t": str(t["id"]), "d": digest,
+           "m": _json.dumps(summary["receiver"], sort_keys=True)})).scalar_one_or_none()
+    if mark_id is None:
+        return                                            # an open mark stands
+    await db.execute(text("""
+        INSERT INTO pc_trade_gold_pauses (player_id, paused_by, mark_id)
+        VALUES (CAST(:r AS uuid), 'system', CAST(:m AS bigint))
+        ON CONFLICT (player_id) DO NOTHING
+    """), {"r": receiver, "m": int(mark_id)})
+    steam = t["lo_steam_id"] if receiver == str(t["pair_lo"]) else t["hi_steam_id"]
+    await _modlog_write(db, actor="system", action="pc_trade_review_mark", affected=[steam],
+                        target_steam_id=steam,
+                        details={"mark_id": int(mark_id), "trade_id": str(t["id"]), "params_digest": digest})
+    print(f"[PC-TRADE-GOLD] review mark={mark_id} trade={t['id']}")
+
+
+async def _pc_trade_review_run(db: AsyncSession, t) -> None:
+    doc, digest = await _pc_trade_review_params(db)
+    if doc is None:
+        return                                            # no parameters: nothing to evaluate
+    if _pc.review_params_problem(doc) is not None:
+        raise ValueError("the review parameters do not validate")
+    for receiver in (str(t["pair_lo"]), str(t["pair_hi"])):
+        legs = await _pc_trade_review_legs(db, receiver, int(doc["window_hours"]))
+        fires, summary = _pc.review_evaluate(doc, _pc.review_measures(legs))
+        if fires:
+            await _pc_trade_review_mark(db, receiver, t, digest, summary)
+
+
+async def _pc_trade_review_check(db: AsyncSession, t) -> None:
+    """G9, in every accept that executes, after the status write (so the
+    trade counts), for each party as receiver. (A2) In a savepoint. A trade
+    without gold: an error is printed with the trade id and no value, and
+    the trade executes as before gold. A trade with gold: an error refuses
+    the accept with gold_off, and nothing moves."""
+    try:
+        async with db.begin_nested():
+            await _pc_trade_review_run(db, t)
+    except (_DeletionRowHeld, _DeletionPastDeadline):
+        raise
+    except Exception as e:
+        print(f"[PC-TRADE-GOLD] review check did not complete trade={t['id']} ({type(e).__name__})")
+        if _pc_trade_has_gold(t):
+            raise _pc_trade_refusal("gold_off")
+
+
 async def _pc_trade_propose_gold_gate(db: AsyncSession, actor: str, cp_pid: str, give_gold: int, get_gold: int):
     """P11's gold terms for a proposal holding gold, under the two players
     locks (L3), in this order: gold_off (G10); counterparty_outdated (G3c:
@@ -34706,6 +34786,7 @@ async def _pc_trade_accept_tx(request, db: AsyncSession, steam_id: str, sig: str
     """), {"t": tid})).scalar_one_or_none()                                         # A12
     if done is None:
         raise _pc_trade_refusal("transfer_conflict")
+    await _pc_trade_review_check(db, t)                                            # A12b: G9
     await db.commit()                                                              # A13
     view = await _pc_trade_projection(db, request, tid, actor)                     # A14
     terms = _pc_trade_gold_terms(t)
@@ -35172,8 +35253,109 @@ async def admin_pc_trades(
 ):
     """A player's trades of the last 30 days, for an admin to find the id to
     reverse (admin HMAC, action 'pc_trade_list', target the steam id).
-    Writes nothing."""
+    Writes nothing. Since 434 each row carries a_gold, b_gold and the review
+    mark written at it, and the answer the account's gold pause and open
+    mark."""
     return await _pc_trade_guarded(db, _admin_pc_trade_list_tx(db, admin_steam_id, sig, steam_id))
+
+
+async def _admin_pc_trade_gold_pause_tx(db: AsyncSession, admin_steam_id: str, sig: str, steam_id: str,
+                                        paused: str, reason: str):
+    await _pc_trade_timeouts(db)
+    await _pc_trade_word_gate(db, need_ready=False)
+    if not _PC_TRADE_STEAM_RE.match(steam_id or "") or paused not in ("0", "1"):
+        raise _pc_trade_refusal("bad_request", 422, permanent=True)
+    await _require_admin(db, admin_steam_id, "pc_trade_gold_pause", f"{steam_id}:{paused}", sig)
+    # A3: the player's row, the row every accept of that player holds (A8),
+    # before the pause or the mark is read or written.
+    pid = (await db.execute(text("""
+        SELECT id FROM players WHERE steam_id = CAST(:sid AS text) AND deleted_at IS NULL FOR NO KEY UPDATE
+    """), {"sid": steam_id})).scalar_one_or_none()
+    if pid is None:
+        raise _pc_trade_refusal("not_found", 404, permanent=True)
+    pid = str(pid)
+    mark_id = None
+    if paused == "1":
+        mark_id = (await db.execute(text("""
+            SELECT id FROM pc_trade_review_marks WHERE player_id = CAST(:pid AS uuid) AND cleared_at IS NULL
+        """), {"pid": pid})).scalar_one_or_none()
+        await db.execute(text("""
+            INSERT INTO pc_trade_gold_pauses (player_id, paused_by, mark_id)
+            VALUES (CAST(:pid AS uuid), CAST(:admin AS text), CAST(:m AS bigint))
+            ON CONFLICT (player_id) DO NOTHING
+        """), {"pid": pid, "admin": admin_steam_id, "m": mark_id})
+    else:
+        mark_id = (await db.execute(text("""
+            UPDATE pc_trade_review_marks SET cleared_at = now(), cleared_by = CAST(:admin AS text)
+             WHERE player_id = CAST(:pid AS uuid) AND cleared_at IS NULL
+            RETURNING id
+        """), {"pid": pid, "admin": admin_steam_id})).scalar_one_or_none()
+        await db.execute(text("DELETE FROM pc_trade_gold_pauses WHERE player_id = CAST(:pid AS uuid)"),
+                         {"pid": pid})
+    details = {"paused": paused == "1", "mark_id": (int(mark_id) if mark_id is not None else None)}
+    await _modlog_write(db, actor=admin_steam_id, action="pc_trade_gold_pause", affected=[steam_id],
+                        target_steam_id=steam_id, reason=reason or None, details=details)
+    await db.commit()
+    print(f"[PC-TRADE-GOLD] gold pause {'set' if paused == '1' else 'cleared'} by admin={admin_steam_id}")
+    return {"steam_id": steam_id, **details}
+
+
+@app.post("/api/v1/admin/pc/trades/gold-pause", tags=["Admin"])
+async def admin_pc_trade_gold_pause(
+    admin_steam_id: str = Query(..., max_length=32),
+    sig: str = Query(..., max_length=128),
+    steam_id: str = Query(..., max_length=32),
+    paused: str = Query(..., max_length=1),
+    reason: str = Query("", max_length=500),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set (1) or clear (0) an account's gold-trade pause (434). Admin HMAC
+    over the admin canonical, action 'pc_trade_gold_pause', target
+    "{steam_id}:{paused}". Clearing also clears the account's open review
+    mark. Card trades are never paused. One moderator log record."""
+    return await _pc_trade_guarded(db, _admin_pc_trade_gold_pause_tx(
+        db, admin_steam_id, sig, steam_id, paused, _pc_trade_opt(reason) or ""))
+
+
+async def _admin_pc_trade_review_params_tx(db: AsyncSession, admin_steam_id: str, sig: str, digest: str, doc):
+    await _pc_trade_timeouts(db)
+    await _pc_trade_word_gate(db, need_ready=False)
+    if not _PC_TRADE_DIGEST_RE.match(digest or ""):
+        raise _pc_trade_refusal("bad_request", 422, permanent=True)
+    await _require_admin(db, admin_steam_id, "pc_trade_review_params", digest, sig)
+    if not _is_shop_owner(admin_steam_id):                                         # A5
+        raise HTTPException(403, "Not the owner")
+    problem = _pc.review_params_problem(doc)
+    if problem is not None:
+        raise _pc_trade_refusal("bad_params", 422, permanent=True, state=problem)
+    if _pc.review_params_digest(doc) != digest:
+        raise _pc_trade_refusal("bad_digest", 422, permanent=True)
+    await db.execute(text("""
+        INSERT INTO pc_trade_review_params (id, doc, digest, set_by, set_at)
+        VALUES (1, CAST(:doc AS jsonb), CAST(:d AS text), CAST(:admin AS text), now())
+        ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, digest = EXCLUDED.digest,
+                                       set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at
+    """), {"doc": _json.dumps(doc, sort_keys=True), "d": digest, "admin": admin_steam_id})
+    await _modlog_write(db, actor=admin_steam_id, action="pc_trade_review_params", details={"digest": digest})
+    await db.commit()
+    print(f"[PC-TRADE-GOLD] review parameters set digest={digest[:12]} by admin={admin_steam_id}")
+    return {"digest": digest}
+
+
+@app.post("/api/v1/admin/pc/trades/review-params", tags=["Admin"])
+async def admin_pc_trade_review_params(
+    admin_steam_id: str = Query(..., max_length=32),
+    sig: str = Query(..., max_length=128),
+    digest: str = Query(..., max_length=64),
+    payload: dict = Body(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Write the trade pattern check's parameters document (434), the JSON
+    body. The admin roster and the owner (A5). Admin HMAC over the admin
+    canonical, action 'pc_trade_review_params', target `digest`, the sha256
+    hex of the body's canonical JSON. Answers the digest only: no route
+    answers the values. One moderator log record, with the digest."""
+    return await _pc_trade_guarded(db, _admin_pc_trade_review_params_tx(db, admin_steam_id, sig, digest, payload))
 
 
 # ---- the janitor step (3.8) ----
@@ -47823,6 +48005,13 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
             "DELETE FROM pc_trades WHERE pair_lo = CAST(:pid AS uuid) OR pair_hi = CAST(:pid AS uuid)"),
             {"pid": pid})
         await db.execute(text("DELETE FROM pc_trade_spent_nonces WHERE proposer = CAST(:pid AS uuid)"),
+                         {"pid": pid})
+        # Gold in a trade (434, A9): the account's gold pause and review
+        # marks describe trading by an account that no longer trades. The
+        # ledger rows and the moderator log stay, as every such row does.
+        await db.execute(text("DELETE FROM pc_trade_gold_pauses WHERE player_id = CAST(:pid AS uuid)"),
+                         {"pid": pid})
+        await db.execute(text("DELETE FROM pc_trade_review_marks WHERE player_id = CAST(:pid AS uuid)"),
                          {"pid": pid})
     elif trade_schema != "missing":
         await db.rollback()
