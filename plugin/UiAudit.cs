@@ -6,8 +6,8 @@ using UnityEngine;
 namespace CompetitiveRounds
 {
     /// <summary>UI pass 1 (U5): the broadcast seat's lever that lists what a player
-    /// would see wrong on every open surface (the F5 page with its tab, a popup, the
-    /// avatar page). It reads and writes to the log, nothing else; UiAuditRules
+    /// would see wrong on every open surface (the F5 page with its tab, a popup, a
+    /// window). It reads and writes to the log, nothing else; UiAuditRules
     /// judges. "audit-all" opens each tab and sub-tab in turn and runs it there.</summary>
     internal static class UiAudit
     {

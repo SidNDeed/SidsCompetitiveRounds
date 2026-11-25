@@ -9,7 +9,7 @@ namespace CompetitiveRounds
     {
         /// <summary>The F5 page over a game, as it was.</summary>
         internal const float OverAGame = 0.96f;
-        /// <summary>A page over the main menu, the avatar page, and the box of every
+        /// <summary>A page over the main menu, a popup box, and the box of every
         /// IMGUI window.</summary>
         internal const float Opaque = 1f;
 

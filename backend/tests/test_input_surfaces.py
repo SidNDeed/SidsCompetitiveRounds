@@ -7,15 +7,15 @@ executed by the client rules harness (suite "inputsurface"); here is what it is
 asked over: every uGUI term of CompetitiveUI's predicates has its InputSurface on
 its root, by name, so a new surface without one is red.
 
-Every claim runs three ways, as in test_avatar_preset_picker.py: on the tree, on
+Every claim runs three ways, by _source_claims.py's machinery: on the tree, on
 an in-memory mutation (red) and on an in-memory control edit (green)."""
 import re
 
-from test_avatar_preset_picker import (_body, _check, _code, _control_comment, _expr, _replace, _replace_within,
-                                       _tree)  # noqa: F401  (_tree: mutants_claims.py)
+from _source_claims import (_body, _check, _code, _control_comment, _expr, _replace, _replace_within,
+                           _tree)  # noqa: F401  (_tree: mutants_claims.py)
 from _cs_structure import CsParseError  # noqa: F401
 
-NU, CU, PC, PP = "NativeUI.cs", "CompetitiveUI.cs", "PlayerCardsUI.cs", "AvatarPresetPicker.cs"
+NU, CU, PC = "NativeUI.cs", "CompetitiveUI.cs", "PlayerCardsUI.cs"
 IS, RL = "InputSurface.cs", "InputSurfaceRules.cs"
 
 # Every uGUI surface that owns the input: the term CompetitiveUI asks, the file
@@ -29,11 +29,10 @@ SURFACES = {
     "NativeUI.CardPreviewOpen": (NU, "cardPreviewGO", "CardPreviewOpen => cardPreviewGO != null;"),
     "PlayerCardsUI.CardPopupOpen": (PC, "cardPopupGO", "CardPopupOpen { get { return cardPopupGO != null; } }"),
     "NativeUI.UtilityPopupOpen": (NU, "utilPopupGO", "UtilityPopupOpen => utilKind != UtilKind.None;"),
-    "AvatarPresetPicker.IsOpen": (PP, "canvasGO", "IsOpen { get { return canvasGO != null && canvasGO.activeSelf; } }"),
 }
 # The terms that are drawn in IMGUI: they have no uGUI root and no handler of their own.
 IMGUI = {"BackdroplessModalOpen", "!Plugin.DataConsentAsked", "quickChatOpen", "danceWheelOpen", "Keybinds.CaptureOwnsInput"}
-PREDICATES = ("KeyboardInputOwnedByModal", "AnyModalOwnsInput", "OtherModalOwnsInput", "ModalOwnsInputBesidesAvatarPicker")
+PREDICATES = ("KeyboardInputOwnedByModal", "AnyModalOwnsInput", "OtherModalOwnsInput")
 WRITER = "ClickHandler.ModalBlockInput = "
 SUSPENDED = "ClickHandler.BypassSuspended = BackdroplessModalOpen || !Plugin.DataConsentAsked;"
 

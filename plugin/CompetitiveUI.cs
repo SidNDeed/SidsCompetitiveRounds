@@ -340,17 +340,7 @@ namespace CompetitiveRounds
         // guards. OtherModalOwnsInput is the same set WITHOUT the popup's own
         // term: NativeUI.OpenUtilityPopup refuses while it is true, so a modal
         // raised elsewhere never sits under a popup.
-        // Ask 5 (Codex r1 H2): the avatar-preset picker is a uGUI surface over
-        // the main menu. The F5 menu's rows are raw ClickHandlers that hit-test
-        // rectangles without a raycast, so they stay live under the picker
-        // unless this term owns the clicks. The picker itself yields to every
-        // other owner (InputOwnedBesidesAvatarPicker below).
-        internal static bool OtherModalOwnsInput => ModalOwnsInputBesidesAvatarPicker || AvatarPresetPicker.IsOpen;
-
-        /// <summary>Every modal term but the avatar-preset picker's own (Codex r2
-        /// H2). The picker yields to these, so it never shares the screen with one
-        /// of them, not even a popup a delayed response raises after the menu closed.</summary>
-        internal static bool ModalOwnsInputBesidesAvatarPicker =>
+        internal static bool OtherModalOwnsInput =>
                BackdroplessModalOpen
             || NativeUI.InfoPopupOpen || NativeUI.TournBetsPopupOpen
             || NativeUI.RecentTournPopupOpen
@@ -370,11 +360,12 @@ namespace CompetitiveRounds
             || !Plugin.DataConsentAsked;
         private static bool AnyModalOwnsInput => OtherModalOwnsInput || NativeUI.UtilityPopupOpen;
 
-        /// <summary>Ask 5 (Codex r2 H2): what the avatar-preset picker yields to: the F5
-        /// menu and every input owner but itself. The picker refuses to open while this
-        /// is true and closes the frame it turns true.</summary>
-        internal static bool InputOwnedBesidesAvatarPicker =>
-               NativeUI.IsOpen || ModalOwnsInputBesidesAvatarPicker
+        /// <summary>What the main menu's own rows yield to: the F5 menu and every
+        /// input owner of the mod. The broadcast seat's menu press refuses while this
+        /// is true, and so does a click on an avatar choice under the game's preset
+        /// grid (AvatarGridControls.Step).</summary>
+        internal static bool InputOwnedOverMenu =>
+               NativeUI.IsOpen || OtherModalOwnsInput
             || NativeUI.UtilityPopupOpen || quickChatOpen || danceWheelOpen;
 
         /// <summary>Item 13: the raw-keystroke gate, named ONCE. It is what
@@ -4663,7 +4654,7 @@ namespace CompetitiveRounds
              * tables. Display-only IMGUI (no input path), so #141/#200 are
              * moot; IMGUI paints above the uGUI page, and DrawUI order keeps
              * every modal painting above THIS. */
-            if (NativeUI.HomeChatPaneVisible || AvatarPresetPicker.IsOpen) { ChatOverlayTmp.Hide(); return; }  // the Home tab chat pane covers this; the avatar page is a page of its own (UI pass 1, U2)
+            if (NativeUI.HomeChatPaneVisible) { ChatOverlayTmp.Hide(); return; }  // the Home tab chat pane covers this
 
             NativeUI.CopyChatTail(_chatEntryScratch, 8);
             var entries = _chatEntryScratch;

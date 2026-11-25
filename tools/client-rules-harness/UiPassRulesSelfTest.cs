@@ -22,7 +22,6 @@ namespace CompetitiveRounds
         {
             var r = new SelfTestResult();
             PageCases(r);
-            PortraitCases(r);
             ColourCases(r);
             RoomCases(r);
             AuditCases(r);
@@ -39,38 +38,6 @@ namespace CompetitiveRounds
             Check(r, "page: opaque with the main menu behind it and no online room, as before everywhere else",
                 menu == 1f && room == 0.96f && both == 0.96f && none == 0.96f,
                 "menu=" + F(menu) + " game=" + F(none) + " room=" + F(room) + " room and menu=" + F(both));
-        }
-
-        // -- U2 ------------------------------------------------------------------------
-
-        private static void PortraitCases(SelfTestResult r)
-        {
-            // The menu's own portrait: PutItemsUnderHere (0.2) under PlayerScaler_Small (50).
-            float s, x, y;
-            AvatarPortraitRules.Chain(new[] { 0.2f, 50f }, new[] { 0f, 3f }, new[] { 0.5f, -2f }, out s, out x, out y);
-            Check(r, "portrait: the scales of the chain multiply, a child's place is scaled by its parents",
-                Near(s, 10f) && Near(x, 3f) && Near(y, 23f), "scale=" + F(s) + " at=" + F(x) + "," + F(y));
-            float units = AvatarPortraitRules.PartUnits(1f, s);
-            float body = AvatarPortraitRules.BodyShare(6.4f, 0.205f * 50f, 80f);
-            float k = AvatarPickerRules.Calibration(units, 80f, 196f, AvatarPickerRules.FallbackK(196f));
-            Check(r, "portrait: the game's own numbers give ten units a world unit, a body of 82 percent and 24.5 px a unit in a 196 px tile",
-                Near(units, 10f) && Near(body, 0.82f) && Near(k, 24.5f),
-                "units=" + F(units) + " body=" + F(body) + " k=" + F(k));
-            float b0 = AvatarPortraitRules.BodyShare(0f, 10f, 80f), b1 = AvatarPortraitRules.BodyShare(6.4f, 0f, 80f), b2 = AvatarPortraitRules.BodyShare(6.4f, 10f, 0f);
-            float u0 = AvatarPortraitRules.PartUnits(0f, 10f), u1 = AvatarPortraitRules.PartUnits(1f, float.NaN);
-            Check(r, "portrait: a body, a background or a scale that was not read gives no share and no calibration (the caller then takes the fallback's 80 percent)",
-                b0 == 0f && b1 == 0f && b2 == 0f && AvatarPortraitRules.FallbackShare == 0.8f && !(u0 > 0f) && !(u1 > 0f),
-                "shares=" + F(b0) + "," + F(b1) + "," + F(b2) + " units=" + F(u0) + "," + F(u1));
-
-            float fit, dx, dy;
-            AvatarPortraitRules.Fit(-80f, 80f, -80f, 80f, 160f, out fit, out dx, out dy);
-            string whole = F(fit) + " " + F(dx + 0f) + " " + F(dy + 0f);
-            AvatarPortraitRules.Fit(-80f, 80f, -80f, 240f, 160f, out fit, out dx, out dy);
-            string hat = F(fit) + " " + F(dx + 0f) + " " + F(dy + 0f);
-            Check(r, "portrait: the body alone stands as it is; with a hat twice its height the whole is halved and moved to the tile's middle",
-                whole == "1 0 0" && hat == "0.5 0 -40", "body=" + whole + " hat=" + hat);
-            AvatarPortraitRules.Fit(float.MaxValue, float.MinValue, float.MaxValue, float.MinValue, 160f, out fit, out dx, out dy);
-            Check(r, "portrait: nothing to show is drawn at its own scale, unmoved", fit == 1f && dx == 0f && dy == 0f, F(fit) + " " + F(dx) + " " + F(dy));
         }
 
         // -- U3 ------------------------------------------------------------------------
@@ -219,46 +186,6 @@ namespace CompetitiveRounds
             }
             Check(r, "lever: audit:<word> and audit-all[:langs][:nonce] are audits, every other press is not",
                 got.ToString() == " one[a1] - - all[all] all[x2] langs[langs] langs[langs:3] - - - -", got.ToString().Trim());
-
-            // UI pass 1 (1B, the look's broadcast-identity lever): the sample lever's word, the sample faces, the dead tile.
-            var smGot = new StringBuilder();
-            foreach (string smWant in new[] { "avatar:samples:1", "avatar:samples:1:n7", "avatar:samples:0", "avatar:samples:0:n8", "avatar:samples:", "avatar:samples", "avatar:sample:1", "audit:a1", null })
-            {
-                bool smOn;
-                bool smAsked = AvatarPickerRules.SamplesAsked(smWant, out smOn);
-                smGot.Append(smAsked ? (smOn ? " on" : " off") : " -");
-            }
-            Check(r, "lever (1B): avatar:samples:1 and avatar:samples:0, each with a nonce or none, are the sample lever; every other press is not",
-                smGot.ToString() == " on on off off off - - - -", smGot.ToString().Trim());
-
-            Func<int, int, int, string> smFaces = (smEyes, smMouths, smDetails) =>
-            {
-                var smSb = new StringBuilder();
-                var smSeen = new HashSet<string>();
-                for (int smK = 0; smK < AvatarPickerRules.Tiles; smK++)
-                {
-                    int smE1, smM1, smD1;
-                    if (!AvatarPickerRules.SampleSlot(smK, smEyes, smMouths, smDetails, out smE1, out smM1, out smD1)) { smSb.Append(" -"); continue; }
-                    string smKey = smE1 + "/" + smM1 + "/" + smD1;
-                    smSb.Append(" " + smKey + (smKey != "0/0/0" && smSeen.Add(smKey) ? "" : "!"));
-                }
-                return smSb.ToString().Trim();
-            };
-            int smE, smM, smD, smSpan = AvatarPickerRules.SampleSpan;
-            string smFull = smFaces(smSpan, smSpan, smSpan), smFew = smFaces(2, 2, 2), smOne = smFaces(1, 1, 1);
-            bool smNone = !AvatarPickerRules.SampleSlot(-1, smSpan, smSpan, smSpan, out smE, out smM, out smD)
-                && !AvatarPickerRules.SampleSlot(0, 0, smSpan, smSpan, out smE, out smM, out smD);
-            Check(r, "samples (1B): eight faces from the lists' first ids, each different and none all zero; none past the lists' room",
-                smFull == "1/1/1 2/2/2 3/3/3 4/4/4 5/5/5 6/6/6 7/7/7 8/8/8" && smFew == "1/1/1 0/1/0 1/0/1 0/0/1 1/1/0 0/1/1 1/0/0 -"
-                && smOne == "- - - - - - - -" && smNone, smFull + " | " + smFew + " | " + smOne + " | " + smNone);
-
-            var smTile = AvatarPickerRules.Tile(2, true, true, true, 2, 5);
-            var smSample = AvatarPickerRules.SampleTile(smTile);
-            Check(r, "samples (1B): a tile that shows a sample keeps its ring and label, and both of its buttons are dead",
-                smTile.ModdedEnabled && smTile.VanillaEnabled && !smSample.ModdedEnabled && !smSample.VanillaEnabled
-                && smSample.Ring == smTile.Ring && smSample.Label == smTile.Label && !smSample.Empty,
-                "built " + smTile.ModdedEnabled + "/" + smTile.VanillaEnabled + ", sample " + smSample.ModdedEnabled + "/" + smSample.VanillaEnabled
-                + " ring " + smSample.Ring + " label " + smSample.Label);
 
             string cut = "";
             cut += UiAuditRules.Cut(true, false, 101.5f, 0f, 100f, 20f, false) ? "W" : "-";

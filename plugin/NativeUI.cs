@@ -7376,20 +7376,13 @@ namespace CompetitiveRounds
         /// press counts: active in the hierarchy, and exactly one carrying the
         /// name. Returns the outcome for the lever's log line, naming the label
         /// of the button just before it in its row (read from the TMP text).
-        /// Gated by the caller on the broadcast identity. While the avatar picker
-        /// is open the name is looked for in the picker's root first (fold fix 1),
-        /// then in the root of the top surface that owns the input, then on the
+        /// Gated by the caller on the broadcast identity. The name is looked for in
+        /// the root of the top surface that owns the input first, then on the
         /// page; the press itself asks the handler's own gate (DevTakesClick), so a
         /// control a click could not act on is refused here too.</summary>
         internal static string DevPressButton(string name)
         {
             if (string.IsNullOrEmpty(name)) return "no button name given";
-            Transform picker = AvatarPresetPicker.DevRoot;
-            if (picker != null)
-            {
-                string there = DevPressUnder(picker, name);
-                if (there != null) return there;
-            }
             Transform top = InputSurface.TopRoot;
             if (top != null)
             {
@@ -7448,8 +7441,7 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(name)) return "no row name given";
             if (isOpen) return "the overlay is open";
-            if (AvatarPresetPicker.IsOpen) return "the avatar picker is open";
-            if (CompetitiveUI.InputOwnedBesidesAvatarPicker) return "another surface owns the input";
+            if (CompetitiveUI.InputOwnedOverMenu) return "another surface owns the input";
             if (UIFactory.tButton == null) return "the button type is not resolved";
             Transform found = null;
             int count = 0;

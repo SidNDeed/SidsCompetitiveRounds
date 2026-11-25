@@ -1,14 +1,14 @@
 """UI pass 1 (Sid's pictures): what the client's sources must say for U1 to U6,
 each claim run three ways (the tree, a mutation that must red, a control edit
-that must stay green) by test_avatar_preset_picker's own machinery. What the
+that must stay green) by _source_claims.py's machinery. What the
 pure rules decide is executed by the client rules harness (suite "uipass").
 """
 import colorsys
 import re
 
-from test_avatar_preset_picker import CsParseError, _body, _check, _code, _replace, _tree  # noqa: F401
+from _source_claims import CsParseError, _body, _check, _code, _replace, _tree  # noqa: F401
 
-NU, CU, AP, PL, UA = "NativeUI.cs", "CompetitiveUI.cs", "AvatarPresetPicker.cs", "Plugin.cs", "UiAudit.cs"
+NU, CU, PL, UA = "NativeUI.cs", "CompetitiveUI.cs", "Plugin.cs", "UiAudit.cs"
 COMMENT = "            /* control edit */\n"
 
 
@@ -49,7 +49,7 @@ def test_u1_the_page_takes_its_alpha_from_the_rule_at_its_opening_and_while_it_i
 
 
 # UI pass 1 (1B, the look's OVERLAP class 1): NativeUI's seven popup boxes are opaque; UiAudit reads the rule (a text under such a box is not seen)
-OPAQUE = {CU: 17, AP: 2, NU: 7, UA: 1, "BanUI.cs": 1, "PlayerReportUI.cs": 1, "SessionReportView.cs": 1, "CutTip.cs": 1}
+OPAQUE = {CU: 17, NU: 7, UA: 1, "BanUI.cs": 1, "PlayerReportUI.cs": 1, "SessionReportView.cs": 1, "CutTip.cs": 1}
 
 
 def test_u1_every_window_over_the_page_has_an_opaque_box():
@@ -63,52 +63,7 @@ def test_u1_every_window_over_the_page_has_an_opaque_box():
         i = s[CU].index("PageBackdropRules.Opaque")
         s[CU] = s[CU][:i] + "0.94f" + s[CU][i + len("PageBackdropRules.Opaque"):]
         return s
-    _check(claim, mutation, _comment_in(AP, "        private static readonly Color PanelColor ="))
-
-
-# -- U2: the avatar page ----------------------------------------------------
-
-def test_u2_a_part_is_drawn_at_the_scale_of_the_parent_it_stands_under():
-    def claim(src):
-        look = _body(src[AP], "private static PortraitLook ReadLook(float tile)")
-        _order(look, "Walk(parent, p.transform, out partScale, out px, out py);",
-               "AvatarPortraitRules.PartUnits(eq.scaleM, partScale)",
-               "AvatarPickerRules.Calibration(units, bgW, tile, look.K)",
-               "AvatarPortraitRules.BodyShare(")
-        compose = _body(src[AP], "private static void Compose(GameObject area, PlayerFace face, PortraitLook look)")
-        _order(compose, "AvatarPickerRules.PartRect(", "AvatarPortraitRules.Fit(", 'Place(area, "Body"', 'Place(area, "Part" + i')
-    _check(claim,
-           lambda src: _replace(src, AP, "AvatarPortraitRules.PartUnits(eq.scaleM, partScale)", "eq.scaleM"),
-           _comment_in(AP, "                    float units = AvatarPortraitRules.PartUnits("))
-
-
-def test_u2_the_page_says_once_at_its_opening_what_the_avatars_were_drawn_from():
-    def claim(src):
-        code = _code(src[AP])
-        assert code.count('"[AVATARPICK] page open: " + shownLook') == 1
-        assert "page open:" not in _body(src[AP], "private static void Rebuild()"), "one line per rebuild"
-    _check(claim,
-           lambda src: _replace(src, AP, 'Plugin.Log.LogInfo("[AVATARPICK] page open: " + shownLook);', ""),
-           _comment_in(AP, '                Plugin.Log.LogInfo("[AVATARPICK] page open: "'))
-
-
-def test_u2_the_chat_is_hidden_while_the_page_is_open():
-    def claim(src):
-        assert len(re.findall(r"if \(NativeUI\.HomeChatPaneVisible \|\| AvatarPresetPicker\.IsOpen\)", _code(src[CU]))) == 1
-    _check(claim,
-           lambda src: _replace(src, CU, "if (NativeUI.HomeChatPaneVisible || AvatarPresetPicker.IsOpen)", "if (NativeUI.HomeChatPaneVisible)"),
-           _comment_in(AP, "        private static readonly Color PanelColor ="))
-
-
-def test_u2_both_tile_buttons_are_44_high_and_the_label_speaks_on_hover_alone():
-    def claim(src):
-        code = _code(src[AP])
-        assert code.count("new Vector2(132f, 44f)") == 2 and "new Vector2(132f, 40f)" not in code
-        assert code.count('"Has modded items"') == 1
-        _in(code, 'if (tile.Dirty) vanillaBtn.AddComponent<AvatarPickerHover>().Bind(hint, "<b>" + I18n.Tr("Has modded items") + "</b>");')
-    _check(claim,
-           lambda src: _replace(src, AP, "if (tile.Dirty) vanillaBtn.AddComponent", "vanillaBtn.AddComponent"),
-           _comment_in(AP, "            if (tile.Dirty) vanillaBtn.AddComponent"))
+    _check(claim, mutation, _comment_in(NU, "            float want = PageBackdropRules.PageAlpha("))
 
 
 # -- U3: readable server colours ---------------------------------------------
@@ -191,7 +146,7 @@ def test_u5_the_audit_reads_and_its_levers_run_before_any_press():
         for w in WRITES:
             assert not re.search(w, code), w
         press = _body(src[PL], "private void TickTestPress()")
-        _order(press, "if (want.Length == 0) return;", "if (UiAudit.TryLever(want)) return;", "AvatarPickerRules.PressesMenuRow(")
+        _order(press, "if (want.Length == 0) return;", "if (UiAudit.TryLever(want)) return;", "MainMenuRowRules.PressesMenuRow(")
         assert sum(_code(t).count("UiAudit.TryLever(") for f, t in src.items() if "/" not in f) == 1
     _check(claim,
            lambda src: _replace(src, UA, "        private static int CountTexts()\n        {\n", "        private static int CountTexts()\n        {\n            NativeUI.AuditPage.gameObject.SetActive(true);\n"),
@@ -425,38 +380,6 @@ def test_1b_faint_the_search_pulse_keeps_its_white_label_readable_at_every_hue()
     _check(claim,
            lambda src: _replace(src, NU, "Color.HSVToRGB(hue, 0.65f, 0.46f)", "Color.HSVToRGB(hue, 0.65f, 0.80f)"),
            _comment_in(NU, "                float hue = (Time.unscaledTime * 0.35f) % 1f;\n"))
-
-
-SAMPLES_SHOWN = "private static bool SamplesShown { get { return samplesOn && BroadcastMode.IsBroadcastIdentity; } }"
-SAMPLE_BODIES = ("internal static bool SamplesLever(string want)", "private static bool SamplesRefused(string what)",
-                 "private static PlayerFace[] SampleFaces(out string note)",
-                 "private static List<int> SampleIds(CharacterCreatorItemLoader loader, int length, CharacterItemType type, bool drawn)")
-
-
-def test_1b_the_broadcast_identitys_lever_shows_sample_faces_and_writes_nothing():
-    def claim(src):
-        _order(_body(src[PL], "private void TickTestPress()"), "if (UiAudit.TryLever(want)) return;",
-               "if (AvatarPresetPicker.SamplesLever(want)) return;", "AvatarPickerRules.PressesMenuRow(")
-        _in(_code(src[AP]), SAMPLES_SHOWN, "private static bool samplesOn;")
-        _order(_body(src[AP], SAMPLE_BODIES[0]), "if (!AvatarPickerRules.SamplesAsked(want, out on)) return false;", "samplesOn = on;",
-               "if (IsOpen) Rebuild();")
-        _order(_body(src[AP], "private static void Rebuild()"), "PlayerFace[] samples = SamplesShown ? SampleFaces(out sampleNote) : null;",
-               "var faces = samples ?? (cch != null ? cch.playerFaces : null);",
-               "var tile = AvatarPickerRules.Tile(s, present, authored, clean, setting.Modded, setting.Vanilla);",
-               "if (samples != null) tile = AvatarPickerRules.SampleTile(tile);")
-        for sig, gate in (("private static void ToggleAuto()", 'if (!WriteGateOpen("auto toggle"))'),
-                          ("private static void Apply(PickerAction action, int slot)", 'if (!WriteGateOpen("nomination"))')):
-            _order(_body(src[AP], sig), "if (SamplesRefused(", gate)
-        _in(_body(src[AP], SAMPLE_BODIES[1]), "if (!SamplesShown) return false;")
-        for sig in SAMPLE_BODIES:
-            body = _body(src[AP], sig)
-            for w in ("PlayerPrefs", "playerFaces", ".Value", "AvatarDefaults.", "SelectFace", "Config"):
-                assert w not in body, "the lever's %s names %s" % (sig, w)
-        _in(_body(src[AP], SAMPLE_BODIES[2]), "PlayerFace.CreateFace(eyeIds[e], Vector2.zero, mouthIds[m], Vector2.zero,")
-    for mutation in (lambda src: _replace(src, AP, SAMPLES_SHOWN, SAMPLES_SHOWN.replace(" && BroadcastMode.IsBroadcastIdentity", "")),
-                     lambda src: _replace(src, AP, "                if (samples != null) tile = AvatarPickerRules.SampleTile(tile);\n", ""),
-                     lambda src: _replace(src, AP, "            samplesOn = on;\n", "            samplesOn = on;\n            PlayerPrefs.Save();\n")):
-        _check(claim, mutation, _comment_in(AP, "        private static bool SamplesRefused(string what)"))
 
 
 def _ratio(fg, bg):

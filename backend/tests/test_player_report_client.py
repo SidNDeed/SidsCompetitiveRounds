@@ -1,7 +1,7 @@
 """Ask 14 (the player report form): the design note's claims over the plugin's
 C# sources, each pinned to the code term it names.
 
-Same family as test_admin_menu.py (ask 15) and test_avatar_preset_picker.py
+Same family as test_admin_menu.py (ask 15) and _source_claims.py
 (ask 5). Every claim is a function over the sources that raises AssertionError
 when the claim is false, and runs three ways: against the tree (must pass),
 against an in-memory MUTATION of the tree (must red) and against an in-memory

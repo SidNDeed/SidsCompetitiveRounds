@@ -2,7 +2,7 @@
 C# sources, each pinned to the code term it names, plus the i18n and harness
 obligations of its section 7 (the ask 15 design note).
 
-Same family as test_avatar_preset_picker.py (ask 5). Every claim is a function
+Same family as _source_claims.py (ask 5). Every claim is a function
 over the sources that raises AssertionError when the claim is false, and runs
 three ways: against the tree (must pass), against an in-memory MUTATION of the
 tree (must red) and against an in-memory negative CONTROL edit (must stay

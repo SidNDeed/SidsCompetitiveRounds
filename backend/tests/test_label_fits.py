@@ -7,10 +7,10 @@ F7: a row of the list picker. Its text starts at the left edge and ends by
 measure (TextFitRules, executed by the harness suite "textfit"); a cut row shows
 its whole text in a hover line; the search hint is the field's own size.
 
-Every claim runs three ways, as in test_avatar_preset_picker.py: on the tree, on
+Every claim runs three ways, by _source_claims.py's machinery: on the tree, on
 an in-memory mutation (red) and on an in-memory control edit (green)."""
-from test_avatar_preset_picker import (_body, _check, _code, _control_comment, _replace, _replace_within,
-                                       _tree)  # noqa: F401  (_tree: mutants_claims.py)
+from _source_claims import (_body, _check, _code, _control_comment, _replace, _replace_within,
+                           _tree)  # noqa: F401  (_tree: mutants_claims.py)
 from _cs_structure import CsParseError  # noqa: F401
 
 NU, CU = "NativeUI.cs", "CompetitiveUI.cs"
