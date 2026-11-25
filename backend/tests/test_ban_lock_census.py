@@ -15,7 +15,8 @@ builds), and holds each one to:
 
   gated   - the whole body of its method is BUILD_SHAPE (the refusal decides,
             and a refusal returns before anything is built), or the statement
-            just before it is CHAT_GATE (the check ends the loop);
+            just before it is CHAT_GATE (the check ends the loop), or its method
+            begins with DELETE_GATE (the ban's half of the check alone);
   allowed - its method is on ALLOWED below, with the reason.
 
 GATED and ALLOWED must EQUAL what is derived (lesson 1035). A construction
@@ -95,9 +96,16 @@ BUILD_SHAPE = re.compile(
 # the socket: it ends the loop.
 CHAT_GATE = re.compile(r"if\(BanState\.Locked\)\{[^{}]*;(?:break|return);\}try\{\w+=$")
 
+# Delete my data (ask 2026-11-24, C5): the method's first statements. The ban's
+# half of the check alone - a player who revoked consent may still delete - and
+# a refusal answers and ends the method before anything is built.
+DELETE_GATE = re.compile(
+    r"\{string (\w+)=BanState\.Refusal\(url\);if\(\1!=null\)\{callback\(false,\1\);yield break;\}using\(var request=$")
+
 # Every method that builds a request, gated as above.
 GATED = {
     ("ApiClient.cs", "BuildRequest"),
+    ("ApiClient.cs", "DoDelete"),
     ("ChatClient.cs", "RunLoop"),
 }
 
@@ -108,8 +116,8 @@ BUILD_CALLERS = {
 }
 
 # Every method that builds a request WITHOUT the ban check, and why it may.
-# The note's section 2: the version and health probes, the release notes,
-# Delete my data (BAN-R11), and transports that never reach this server.
+# The note's section 2: the version and health probes, the release notes, and
+# transports that never reach this server.
 ALLOWED = {
     ("ApiClient.cs", "ProbeSecureRoute"):
         "GET /api/v1/mod-version (SecureRouteRules.ProbePath): the transport probe, on BanRules.AllowList",
@@ -123,8 +131,6 @@ ALLOWED = {
         "GitHub's release API: the release notes, never this server",
     ("ApiClient.cs", "DoFetchReleaseNotesOverlay"):
         "GET /api/v1/release-notes/{locale}: on BanRules.AllowList",
-    ("ApiClient.cs", "DoDelete"):
-        "DELETE /api/v1/players/{id}/data: Delete my data keeps working while banned (BAN-R11)",
     ("CustomCosmetics.cs", "ArtDownloadWorker"):
         "GitHub: the community cosmetics archive, never this server",
     ("EmojiSprites.cs", "DownloadOnce"):
@@ -250,12 +256,13 @@ def _line(text: str, at: int) -> int:
 def _gated(masked: str, o: int, c: int, at: int) -> bool:
     if BUILD_SHAPE.fullmatch(_norm(masked[o:c + 1])):
         return True
-    return CHAT_GATE.search(_norm(masked[o:at])) is not None
+    return (CHAT_GATE.search(_norm(masked[o:at])) is not None
+            or DELETE_GATE.fullmatch(_norm(masked[o:at])) is not None)
 
 
 def census(sources: dict, defined: frozenset = frozenset()):
     """For every construction found: (file, method) -> 'gated' when `_gated`
-    holds for it (BUILD_SHAPE or CHAT_GATE; see the module's docstring), else
+    holds for it (BUILD_SHAPE, CHAT_GATE or DELETE_GATE; see the docstring), else
     'ungated'; a method with two constructions is gated only when both are.
     Also the count of constructions found."""
     found = {}
@@ -819,3 +826,421 @@ def test_control_the_chat_gate_under_a_constant_false_condition_fails():
 
 def test_control_the_chat_gate_that_does_not_end_the_loop_fails():
     assert "UNGATED, not on ALLOWED: ChatClient.cs.RunLoop" in _chat_gate(" running = false; break; }", " running = false; }")
+
+
+# ── V5 (ask 2026-11-24): while banned nothing asks for a deletion ──────────
+
+def _delete_gate(old: str, new: str) -> list:
+    src = _plugin_sources()["ApiClient.cs"]
+    assert src.count(old) == 1, old
+    found, _ = census({"ApiClient.cs": src.replace(old, new)})
+    return problems(found)
+
+
+@pytest.mark.parametrize("old, new", [
+    ("string refused = BanState.Refusal(url);", "string refused = null;"),
+    ("if (refused != null) { callback(false, refused); yield break; }", "if (refused != null) { callback(false, refused); }"),
+    ("if (refused != null) { callback(false, refused); yield break; }", ""),
+    ("if (refused != null) { callback(false, refused); yield break; }",
+     "if (false && refused != null) { callback(false, refused); yield break; }"),
+])
+def test_control_the_delete_gate_changed_fails(old, new):
+    assert "UNGATED, not on ALLOWED: ApiClient.cs.DoDelete" in _delete_gate(old, new)
+
+
+DELETE_CALL = re.compile(r"\bDeletePlayerData\s*\(")
+SETTINGS_GUARD = "if(BanState.Locked){dirty=true;return;}"
+
+
+def _deletion_problems(srcs: dict) -> list:
+    """The one caller of the deletion request is the Settings row's confirm,
+    behind the ban check; the ban page says when deletion opens and offers
+    none. The Settings row paints nothing for the locked state: its page is
+    never open then (the census of the page's objects below)."""
+    out = []
+    callers = {}
+    for name, src in srcs.items():
+        if not DELETE_CALL.search(src):
+            continue   # no text of it at all, code or not
+        n = len(DELETE_CALL.findall(mask_code(src, frozenset())))
+        if name == "ApiClient.cs":
+            n -= 1   # the declaration
+        if n:
+            callers[name] = n
+    if callers != {"NativeUI.cs": 1}:
+        out.append("the deletion request is called from {}".format(sorted(callers.items())))
+    ui = srcs["NativeUI.cs"]
+    masked = mask_code(ui, frozenset())
+    at = DELETE_CALL.search(masked)
+    before = _norm(masked[max(0, (at.start() if at else 0) - 1500):at.start() if at else 0])
+    i = before.rfind(SETTINGS_GUARD)
+    if i < 0 or "deleteArmed=true;" in before[i:] or "()=>" in before[i:]:
+        out.append("the confirm does not refuse while banned")
+    page = code_of(srcs["BanUI.cs"], "internal static void DrawPage()")
+    if "BanRules.DeletionLine()" not in page:
+        out.append("the ban page does not say when deletion opens")
+    # the wordings of the Settings row's two buttons, in any case; the callers'
+    # count above is the net for the request itself
+    if re.search(r"Delete My Data|really delete", srcs["BanUI.cs"], re.I):
+        out.append("the ban page offers a deletion")
+    return out
+
+
+def test_v5_no_control_of_any_screen_asks_for_a_deletion_while_banned():
+    assert _deletion_problems(_plugin_sources()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("NativeUI.cs", "if (BanState.Locked) { dirty = true; return; }", "", "the confirm does not refuse while banned"),
+    ("BanUI.cs", "internal static void ClosePage()", "static void D() { ApiClient.DeletePlayerData(\"\", (o, m) => { }); }\n        internal static void ClosePage()",
+     "the deletion request is called from [('BanUI.cs', 1), ('NativeUI.cs', 1)]"),
+    # one change a check (T2 of the turn 1 ruling): each makes its own line appear
+    ("BanUI.cs", "string deletion = BanRules.DeletionLine();", "string deletion = \"\";", "the ban page does not say when deletion opens"),
+    ("BanUI.cs", "internal static void ClosePage()", "static string D2 = \"delete my data\";\n        internal static void ClosePage()",
+     "the ban page offers a deletion"),
+])
+def test_control_v5_a_screen_that_asks_while_banned_fails(name, old, new, want):
+    srcs = _plugin_sources()
+    assert srcs[name].count(old) == 1, old
+    srcs[name] = srcs[name].replace(old, new)
+    assert want in _deletion_problems(srcs)
+
+
+# ── PART A (b) of the ruling of 2026-11-24T23:00:01Z: the Settings page has no
+# object for the locked state ─────────────────────────────────────────────────
+# The page is never open on a locked account: Open shows the ban page and
+# returns (MENU_ENTRY above), and Tick closes a page the lock reaches
+# (TICK_GATE below). So no object of the page is built, and no branch painted,
+# for the locked state. The census reads the page's objects from its builders
+# (BuildSettingsTab and every method it calls whose name has Build in it,
+# transitively): an assignment from a call whose first or second argument is
+# the object's name, and a holder of such an object or of its gameObject. It
+# reads every show condition the builders' classes write for them
+# (`X.SetActive(c)` and `SettingsSetActive(X, c)`, also through a local that
+# holds X), with the method's own locals read through, and holds that none
+# reads the lock (BanState): a condition that is the lock alone is an object
+# built for the locked state, one with the lock in it a branch painted for it.
+# What this reading cannot see: a condition that reaches the lock through a
+# call.
+
+SETTINGS_ROOT = "BuildSettingsTab"
+_BUILD_CALL = re.compile(r"\b(?:(\w+)\s*\.\s*)?(\w*Build\w*)\s*\(")
+_NAMED = re.compile(r'(\bvar\s+)?\b([A-Za-z_]\w*)\s*=\s*(?:new\s+)?[A-Za-z_][\w.]*\s*\(\s*(?:[^,;()"]+,\s*)?"([A-Za-z]\w*)"')
+_ALIAS = re.compile(r"(\bvar\s+)?\b([A-Za-z_]\w*)\s*=\s*\(*\s*(?:\(\s*Component\s*\)\s*)?([A-Za-z_]\w*)"
+                    r"(?:\s+as\s+Component)?\s*\)*\s*(?:\??\s*\.\s*gameObject)?\s*;")
+_SHOW = re.compile(r"\.\s*SetActive\s*\(|\bSettingsSetActive\s*\(")
+_LOCK = re.compile(r"\bBanState\s*\.\s*\w+")
+_WORD = re.compile(r"[A-Za-z_]\w*")
+_KEEP = {"true", "false", "null"}
+_NOT_HOLDER = {"as", "is", "new", "null", "this", "Component", "GameObject", "Transform"}
+
+
+def _group(name: str) -> str:
+    """The class a file's members belong to: NativeUI's partial files are one."""
+    return "NativeUI" if name.startswith("NativeUI") else name
+
+
+def _first_word(expr: str):
+    return next((w for w in _WORD.findall(expr) if w not in _NOT_HOLDER), None)
+
+
+def _local(code: str, word: str):
+    """The initializer of `word`'s declaration in `code` (one method), or None."""
+    m = re.search(r"\b(?:var|bool|GameObject|Transform|Component)\s+" + re.escape(word) + r"\s*=\s*(?!=)([^;]+);", code)
+    return m.group(1) if m else None
+
+
+def _resolve(cond: str, code: str) -> str:
+    """`cond` with the method's locals replaced by their initializers."""
+    for _ in range(4):
+        before = cond
+        cond = re.sub(r"(?<![\w.])[A-Za-z_]\w*",
+                      lambda m: m.group(0) if m.group(0) in _KEEP or _local(code, m.group(0)) is None
+                      else "(" + _local(code, m.group(0)) + ")", cond)
+        if cond == before:
+            break
+    return cond
+
+
+def _open_of(masked: str, close: int) -> int:
+    pair = {")": "(", "]": "["}[masked[close]]
+    depth = 0
+    for k in range(close, -1, -1):
+        if masked[k] == masked[close]:
+            depth += 1
+        elif masked[k] == pair:
+            depth -= 1
+            if depth == 0:
+                return k
+    raise AssertionError("unbalanced brackets at offset {}".format(close))
+
+
+def _receiver(masked: str, kept: str, dot: int) -> str:
+    """The expression a `.SetActive` stands on: names, calls, indexes and
+    parenthesised groups joined by `.` or `?.`."""
+    j = dot
+    while True:
+        k = j
+        while k > 0 and masked[k - 1].isspace():
+            k -= 1
+        while k > 0 and masked[k - 1] in ")]":
+            k = _open_of(masked, k - 1)
+        s = k
+        while s > 0 and (masked[s - 1].isalnum() or masked[s - 1] == "_"):
+            s -= 1
+        if s == k and masked[k] != "(":
+            break
+        j = s
+        t = j
+        while t > 0 and masked[t - 1].isspace():
+            t -= 1
+        if t > 0 and masked[t - 1] == ".":
+            j = t - 1 - (1 if t > 1 and masked[t - 2] == "?" else 0)
+            continue
+        break
+    return kept[j:dot]
+
+
+def _top_args(masked: str, a: int, b: int):
+    """The (start, end) of each top-level argument in masked[a:b]."""
+    out, depth, start = [], 0, a
+    for i in range(a, b):
+        ch = masked[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append((start, i))
+            start = i + 1
+    out.append((start, b))
+    return out
+
+
+def settings_objects_census(srcs: dict):
+    """(objects read, show conditions read for them, problems)."""
+    kept_of = {}
+
+    def kept(name):
+        if name not in kept_of:
+            kept_of[name] = strip_comments_only(srcs[name], frozenset())
+        return kept_of[name]
+
+    def methods_of(grp):
+        return [(name, o, c, m) for name in sorted(srcs) if _group(name) == grp
+                for (o, c, m) in _read(srcs[name], frozenset())[3]]
+
+    builders, todo, seen = [], [("NativeUI", SETTINGS_ROOT)], set()
+    while todo:
+        grp, want = todo.pop()
+        if (grp, want) in seen:
+            continue
+        seen.add((grp, want))
+        for (name, o, c, m) in methods_of(grp):
+            if m != want:
+                continue
+            builders.append((name, o, c))
+            for call in _BUILD_CALL.finditer(_read(srcs[name], frozenset())[0], o, c):
+                todo.append((_group(call.group(1) + ".cs") if call.group(1) else grp, call.group(2)))
+
+    objects = {}   # (group, field) or (file, method's open brace, local) -> the object's name
+    for _pass in range(2):
+        for (name, o, c) in builders:
+            code = kept(name)[o:c]
+            for hit in _NAMED.finditer(code):
+                objects.setdefault((name, o, hit.group(2)) if hit.group(1) else (_group(name), hit.group(2)), hit.group(3))
+            for hit in _ALIAS.finditer(code):
+                got = objects.get((name, o, hit.group(3))) or objects.get((_group(name), hit.group(3)))
+                if got:
+                    objects.setdefault((name, o, hit.group(2)) if hit.group(1) else (_group(name), hit.group(2)), got)
+
+    shown, out = 0, []
+    groups = {_group(b[0]) for b in builders}
+    for name in sorted(srcs):
+        if _group(name) not in groups:
+            continue
+        masked, _, _, meths, _ = _read(srcs[name], frozenset())
+        text = kept(name)
+        for hit in _SHOW.finditer(masked):
+            meth = _innermost_method(meths, hit.start())
+            if meth is None:
+                continue
+            o, c, _m = meth
+            code = text[o:c]
+            paren = hit.end() - 1
+            close = _match_paren(masked, paren)
+            if hit.group(0).startswith("."):
+                dot = hit.start() - (1 if masked[hit.start() - 1] == "?" else 0)
+                recv, cond = _receiver(masked, text, dot), text[paren + 1:close]
+            else:
+                args = _top_args(masked, paren + 1, close)
+                if len(args) != 2:
+                    continue
+                recv, cond = text[args[0][0]:args[0][1]], text[args[1][0]:args[1][1]]
+            word = _first_word(recv)
+            for _ in range(5):
+                if word is None or (name, o, word) in objects:
+                    break
+                init = _local(code, word)
+                if init is None:
+                    break
+                word = _first_word(init)
+            key = (name, o, word) if (name, o, word) in objects else (_group(name), word)
+            if word is None or key not in objects:
+                continue
+            shown += 1
+            full = _resolve(cond, code)
+            if _LOCK.search(full):
+                rest = set(_WORD.findall(_LOCK.sub(" ", full))) - _KEEP
+                what = "a branch painted for the lock" if rest else "shown on the lock alone"
+                out.append("{} ({}): {}: {}".format(objects[key], word, what, _norm(cond)))
+    return len(objects), shown, out
+
+
+def test_settings_page_has_no_object_for_the_locked_state():
+    objects, shown, out = settings_objects_census(_plugin_sources())
+    print("settings census: %d objects, %d show conditions" % (objects, shown))
+    assert out == []
+    # It read the page (a census that read nothing proves nothing): 132
+    # objects and 70 show conditions at the commit that wrote it.
+    assert objects >= 120 and shown >= 60, (objects, shown)
+
+
+SDBAN_BUILT = ('            txtDeleteBanned = UIFactory.CreateText("SDBan", sdrCell.transform, "", 13, C_LABEL,\n'
+               '                UIFactory.AlignMidLeft, sizeDelta: new Vector2(598, 26));\n')
+SDBAN_PAINTED = ("            bool banned = BanState.Locked;\n"
+                 "            if (txtDeleteBanned != null)\n"
+                 "            {\n"
+                 "                var go = (txtDeleteBanned as Component)?.gameObject;\n"
+                 "                if (go != null) go.SetActive(banned);\n"
+                 "                if (banned) UIFactory.SetTextRaw(txtDeleteBanned, BanRules.DeletionLine());\n"
+                 "            }\n")
+
+
+@pytest.mark.parametrize("pairs, want", [
+    # SDBan back, as 03d9a24e built and painted it
+    ([("NativeUI.cs", "            cancelDelBtn.SetActive(false);\n", "            cancelDelBtn.SetActive(false);\n" + SDBAN_BUILT),
+      ("NativeUI.cs", "        private static void PaintDeleteRow()\n        {\n",
+       "        private static void PaintDeleteRow()\n        {\n" + SDBAN_PAINTED)],
+     "SDBan (txtDeleteBanned): shown on the lock alone: banned"),
+    # a branch painted for the lock, on a button of the same row
+    ([("NativeUI.cs", "deleteBtn.SetActive(!deleteArmed);", "deleteBtn.SetActive(!deleteArmed && !BanState.Locked);")],
+     "SDBtn (deleteBtn): a branch painted for the lock"),
+    # the other form of a show condition, on the page's detail pane
+    ([("NativeUI.Settings.cs", "SettingsSetActive(setResetConfirmBtn, settingsResetArmed);",
+       "SettingsSetActive(setResetConfirmBtn, BanState.Locked);")],
+     "SResetTabC (setResetConfirmBtn): shown on the lock alone"),
+], ids=["sdban-back", "branch-for-the-lock", "settings-set-active"])
+def test_control_the_settings_census_names_an_object_shown_on_the_lock(pairs, want):
+    srcs = _plugin_sources()
+    for name, old, new in pairs:
+        srcs[name] = _replace_once(srcs[name], old, new)
+    _objects, _shown, out = settings_objects_census(srcs)
+    assert out and all(p.startswith(want) for p in out), out
+
+
+# ── an armed delete row never survives a lock ─────────────────────────────
+# Tick runs with the page open or not. While the lock stands it disarms the
+# row, before anything in it can return, and closes a page the lock reaches;
+# Open refuses the page while locked (MENU_ENTRY). So a row armed before the
+# lock came is disarmed when the page next opens.
+
+TICK = "public static void Tick()"
+TICK_GATE = "if(BanState.Locked){deleteArmed=false;if(isOpen){Close();return;}}"
+
+
+def _disarm_problems(ui: str) -> list:
+    out = []
+    tick = _norm(code_of(ui, TICK))
+    at = tick.find(TICK_GATE)
+    if tick.count(TICK_GATE) != 1 or "return" in tick[:at] or at > tick.find("if(!isOpen||!pageBuilt)return;"):
+        out.append("Tick does not disarm the row and close the page first while locked")
+    chain = _chain(ui, TICK, "deleteArmed=false;")
+    if chain != ["BanState.Locked"]:
+        out.append("Tick: deleteArmed=false; runs under {}, want ['BanState.Locked']".format(chain))
+    return out
+
+
+def test_v5_an_armed_row_never_survives_a_lock():
+    assert _disarm_problems((PLUGIN / "NativeUI.cs").read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("old, new, want", [
+    # the disarm only while the page is open
+    (TICK_GATE, "if(isOpen&&BanState.Locked){deleteArmed=false;Close();return;}",
+     "Tick: deleteArmed=false; runs under ['isOpen&&BanState.Locked'], want ['BanState.Locked']"),
+    # no disarm
+    ("if(BanState.Locked){deleteArmed=false;if(isOpen)", "if(BanState.Locked){if(isOpen)",
+     "Tick: deleteArmed=false; runs under None, want ['BanState.Locked']"),
+    # a return before the gate
+    ("            SettingsDriveTick();\n", "            SettingsDriveTick();\n            if(!isOpen)return;\n",
+     "Tick does not disarm the row and close the page first while locked"),
+])
+def test_control_the_disarm_moved_or_gone_fails(old, new, want):
+    ui = _replace_once((PLUGIN / "NativeUI.cs").read_text(encoding="utf-8"), old, new)
+    assert want in _disarm_problems(ui)
+
+
+# ── a 409 of the delete gives the sentence in the status text ─────────────
+# DoDelete reads the server's refusal while a ban lasts (a 409 "Banned: ...",
+# BanRules.IsBannedSignInRefusal, whose cases the ban suite holds: signin) as
+# the lock's own word, before the plain answer; the word is the lock's
+# (BanState.Refusal answers "banned"); and the Settings confirm writes
+# BanRules.DeletionLine() into the row's status text for that word, in the
+# colour of that press's other failure, "Deletion failed: {0}" (the look of
+# 2026-11-24, L4: it was drawn plain).
+
+DELETE_SIG = "private static IEnumerator DoDelete(string url, Action<bool, string> callback)"
+ANSWER_409 = _norm('if (!success && BanRules.IsBannedSignInRefusal("HTTP " + request.responseCode + ": " + '
+                   '(request.downloadHandler?.text ?? ""), out why)) { callback(false, DeleteRefusedBanned); yield break; }')
+STATUS_409 = _norm("else { if (txtDeleteStatus != null) UIFactory.SetTextRaw(txtDeleteStatus, "
+                   "msg == ApiClient.DeleteRefusedBanned ?")
+# The two lines of the press's failure, read right after STATUS_409: the
+# refusal's sentence (wrapped in a colour, or plain) and the failure's line.
+LINES_409 = re.compile(r'(?:"<color=(#[0-9A-Fa-f]{6})>"\+BanRules\.DeletionLine\(\)\+"</color>"|BanRules\.DeletionLine\(\)):'
+                       r'I18n\.TrF\("<color=(#[0-9A-Fa-f]{6})>Deletion failed:\{0\}</color>",msg\)\);')
+
+
+def _refusal_problems(srcs: dict) -> list:
+    out = []
+    body = _norm(code_of(srcs["ApiClient.cs"], DELETE_SIG))
+    if body.count(ANSWER_409) != 1 or body.find(ANSWER_409) > body.find("callback(success,"):
+        out.append("a 409 of the delete does not answer with the lock's word")
+    if 'internal const string DeleteRefusedBanned="banned";' not in _norm(code_of(srcs["ApiClient.cs"])) \
+            or not _norm(code_of(srcs["BanState.cs"], REFUSAL)).endswith('return"banned";}'):
+        out.append("the server's 409 and the lock do not answer the same word")
+    page = _norm(code_of(srcs["NativeUI.cs"], "private static GameObject BuildSettingsTab(Transform parent)"))
+    cb = page.find("ApiClient.DeletePlayerData(id,(ok,msg)=>{")
+    st = page.find(STATUS_409)
+    lines = LINES_409.match(page, st + len(STATUS_409)) if st >= 0 else None
+    if page.count(STATUS_409) != 1 or cb < 0 or st < cb or "if(ok){" not in page[cb:st] or lines is None:
+        out.append("the status text does not say when deletion opens after a 409")
+    elif lines.group(1) is None or lines.group(1).upper() != lines.group(2).upper():
+        out.append("the refusal of a deletion is not drawn in the colour of its press's other failure")
+    return out
+
+
+def test_v5_a_409_of_the_delete_gives_the_sentence_in_the_status_text():
+    assert _refusal_problems(_plugin_sources()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("ApiClient.cs", "{ callback(false, DeleteRefusedBanned); yield break; }", "{ callback(false, request.error); yield break; }",
+     "a 409 of the delete does not answer with the lock's word"),
+    ("ApiClient.cs", 'internal const string DeleteRefusedBanned = "banned";', 'internal const string DeleteRefusedBanned = "refused";',
+     "the server's 409 and the lock do not answer the same word"),
+    ("NativeUI.cs", '? "<color=#FF6666>" + BanRules.DeletionLine() + "</color>"', "? msg",
+     "the status text does not say when deletion opens after a 409"),
+    # L4: drawn plain (as the look saw it), in another colour, and the other
+    # failure's colour moved alone: each is red on the colour's own line
+    ("NativeUI.cs", '? "<color=#FF6666>" + BanRules.DeletionLine() + "</color>"', "? BanRules.DeletionLine()",
+     "the refusal of a deletion is not drawn in the colour of its press's other failure"),
+    ("NativeUI.cs", '"<color=#FF6666>" + BanRules.DeletionLine()', '"<color=#FFAA44>" + BanRules.DeletionLine()',
+     "the refusal of a deletion is not drawn in the colour of its press's other failure"),
+    ("NativeUI.cs", 'I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg)', 'I18n.TrF("<color=#FF4444>Deletion failed: {0}</color>", msg)',
+     "the refusal of a deletion is not drawn in the colour of its press's other failure"),
+])
+def test_control_the_409_path_broken_fails(name, old, new, want):
+    srcs = _plugin_sources()
+    srcs[name] = _replace_once(srcs[name], old, new)
+    assert want in _refusal_problems(srcs)

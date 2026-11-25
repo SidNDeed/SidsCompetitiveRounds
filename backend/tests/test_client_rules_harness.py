@@ -1835,7 +1835,24 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # fragment 4, offer 4, token 4, bansession 3, chunk 3, logpath 3, owncheck 3,
 # retryafter 3, length 2, ruled 2, late 1, lengthtext 1.
 # 299 since the one-year cap (client fold 2): cap 11 added.
-BAN_SUITE_FLOOR = 299
+# 487 since the Bans page (ask 2026-11-24): the sections list, row, height,
+# copy, details, name, links, picker, change, contract and catalogue added
+# (BanListRulesSelfTest.cs); the chunk and chunk key cases left with the chunk
+# reader, whose answers the list cases hold.
+# 528 since the Bans page's turn 2: the kept editors, the fields' caps, the
+# server's word, the credit on the Banned tab, the banned player's line per
+# language, the lock's answer to the deletion address, the latest end, the
+# time's edges and the length confirm in the admin's language added; the five
+# V2 height cases became the exact numbers.
+# 520 since the Bans page's turn 3 (Q2, ruled 2026-11-24T22:01:21Z): 8 cases
+# left with the two helpers no product code called. RowHeight: the row's
+# height at the two screens (2); the X5 case keeps its wrap half under a new
+# name. DeletionLineLines: the banned player's line per language (5) and its
+# control (1), with the Settings row's ban line (ruling 23:00:01Z, PART A).
+# 521 since the look's part B (ruling 2026-11-25T00:07:48Z): L2's case, the
+# picker's row of the longest name with its id. 523: L3's two, the heading's
+# count and the list's read line.
+BAN_SUITE_FLOOR = 523
 
 
 @pytest.mark.parametrize("name", [
@@ -1860,6 +1877,105 @@ BAN_SUITE_FLOOR = 299
     "bansession: keys absent is no session",
     "end key: modcheck absent",
     "end key: banme null",
+    # the Bans page (ask 2026-11-24): V1 today's server, V2 no name and nothing
+    # cut, V3 the copy, V4 the refused save and the second click, ADD1's name
+    "list: today's server leaves every new key unknown",
+    "list: every new key null is unknown",
+    "list: every new key present is read",
+    "list: a text that looks like a key starts no row and no value",
+    "list: seconds_left absent (an older server) is not known",
+    "V1 row: today's server gives a whole true row",
+    "V1 row: the place and details parts of today's server hold no digit",
+    "V1 row: regions null beside an empty region is not recorded",
+    "V2 row: a name that is null shows the word and the id",
+    "V2 row: a name that is blank shows the word and the id",
+    "V2 row: a deleted account whose name is null shows that word and the id",
+    # V2's heights as exact numbers worked out by hand (turn 2, T4), and X5's
+    # date line of its own
+    "V2 height: the canvas at 1280x720",
+    "V2 height: the canvas at 2560x1080",
+    "V2 height: the column in English",
+    "V2 height: the reason of 256 and the details of 2000 are whole",
+    "V2 height: the lines of the reason and of the details",
+    "row (X5): a long admin's name wraps the date line",
+    "V3 copy: one press writes exactly the id, one time",
+    "V3 copy: asking for the label writes nothing",
+    "V4 details: a second click while one is in flight sends nothing",
+    "V4 details: a refused save keeps the text and shows the server's word",
+    "V4 details: save, close, open another ban, open the first again: Save sends nothing",
+    # the editors kept by the banned id (X2), the fields' caps (X3) and the
+    # server's word (X4)
+    "editors (X2 a, control): an unchanged editor is not kept",
+    "editors (X2 a): a changed editor closed by Escape, then another ban's window, comes back with its text and says so",
+    "editors (X2 b): the second button reads Close with nothing typed, Discard changes with text typed",
+    "editors (X2 b): the second button drops what was typed",
+    "editors (X2 b): with a save in flight the second button reads Close, closes and keeps",
+    "editors (X2 c): in flight, Save sends nothing, 59.5 s after the send too",
+    "editors (X2 c): no answer 60 s after its own send: it says so, the text stays and Save opens again",
+    "editors (X2 c): the answer of the save it gave up on moves nothing",
+    "editors (X2 c): each editor counts from its own send (the other's, at 30, still waits at 72)",
+    "editors (X2 d): a saved answer is written into the row's entry: details, their time, the name",
+    "editors (X2 d): the next opening and the row show what was saved, reload or not",
+    "editors (X2 d, control): an answer that is no save, or another ban's, writes nothing",
+    "editors (X2 e): when the viewer is no admin any more no kept editor comes back",
+    "cap (X3): the two fields' caps",
+    "cap (X3): details cut at the cap, all pairs, read over the limit",
+    "cap (X3): details cut inside a pair read over the limit",
+    "cap (X3): details of line breaks cut at the cap read over the limit",
+    "cap (X3): a name cut at the cap, all pairs, reads over the limit",
+    "cap (X3): a name cut at the cap after two spaces reads over the limit (not trimmed there)",
+    "cap (X3, control): under the cap a name of 64 between spaces is trimmed and may be sent",
+    "word (X4): a detail of 300 characters is shown whole",
+    "word (X4): a 422 list body of 364 characters shows its first 200 and ...",
+    "word (X4): a short list body is shown whole",
+    "word (X4): a page body shows its first 200 characters and ...",
+    "word: a short body that is no JSON is shown whole",
+    "word (X4): the cut never splits a character",
+    "name: shown for a deleted account, with or without a kept name",
+    "name: not shown for a live account",
+    "name: unchanged is not sent",
+    "name: refused by the server keeps the text",
+    "links: keys null leave their parts out",
+    "links: a server without the route",
+    # L3 by class (the look of 2026-11-24): what the links window shows when
+    # its request fails, each case by name
+    "links: not JSON, and another object, are no answer",
+    "links: a refusal is the server's word",
+    "links: no answer",
+    "links: no active ban is the server's word, not a missing route",
+    "links (ADD2): days null shows no number, for each family word",
+    "links (ADD2): days absent shows no number",
+    "links (ADD2): the rows stand in the server's order",
+    "links (ADD2): the window counts entries, the list counts accounts",
+    "links (ADD2): a region drawn has its credit",
+    "links (ADD2): no region drawn, no credit",
+    "picker: never a row that is an id alone",
+    "picker: the kept name and the details are searched",
+    "picker (L2): the row of the longest name keeps its id last, on a line its height holds",
+    "credit (X9): the Banned tab shows the credit once a row draws a region",
+    "credit (X9): no row draws a region, no credit",
+    "list (L3): the heading counts only a list that was read",
+    "list (L3): being read, read, could not be read, each with the time of the list shown",
+    "contract: list keys",
+    "contract: how",
+    "contract: the connection class lan reads local network",
+    "contract: the connection class (empty) reads connection type not known",
+    "deletion: the line of the banned player's screens",
+    "allow (V5): the deletion address of the own id has no reason; every row of the list keeps its own",
+    # the length change: the latest end (X7), the time's edges (T5) and the
+    # confirm in the admin's language (X8)
+    "change: a shorter length counts from the server's now",
+    "change (X7): the latest end is the start plus 365 days",
+    "change (X7): an end equal to the latest is said as the end",
+    "change (X7): a minute past the latest is said as refused, in place of an end",
+    "change (X7): the rule answers which of the two it is",
+    "change (X7): the longest choice is the latest end itself",
+    "time (T5): the row at 0, below 0, 86399, 86400 and a year",
+    "time (T5): minutes of 0 or less are the longest: the start plus 365 days, and the confirm says so",
+    "time (T5): the end after a change reads the server's times, whatever this PC's clock says",
+    "length (X8): in English the confirm's lengths are LengthText's, every entry of the list, days and minutes",
+    "catalogue ru (X8): the length confirm's line reads in Russian",
+    "catalogue (control): a key no catalogue holds has no row",
     # the allow-list classification
     "allow: /api/v1/mod-version is sent",
     "allow: /api/v1/ban/me is sent",

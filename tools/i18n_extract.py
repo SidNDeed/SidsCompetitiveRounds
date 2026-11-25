@@ -184,6 +184,10 @@ FILES = [
     # file the client rules harness executes). A ban reason is an admin's
     # text and never reaches a Tr site.
     "BanRules.cs", "BanState.cs", "BanUI.cs",
+    # The Bans page (ask 2026-11-24): the row, editor and links texts
+    # (BanListRules, the rest of BanRules) and the two windows (BanAdminUI).
+    # Names, reasons, details and regions never reach a Tr site.
+    "BanListRules.cs", "BanAdminUI.cs",
     # Ask 5 (Sid's word of 25 Nov: the choices stand under the game's own
     # preset grid): the three choices' words and the red ring's line, all
     # I18n.Tr/TrF sites. Its sibling AvatarGridRules.cs is absent on purpose:

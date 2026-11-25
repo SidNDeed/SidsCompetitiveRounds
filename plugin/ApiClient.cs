@@ -7263,8 +7263,19 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(DoDelete(url, callback));
         }
 
+        /// <summary>What DeletePlayerData's callback carries when a ban is why
+        /// nothing was deleted: the lock's word (BanState.Refusal), and the
+        /// server's 409 read as it.</summary>
+        internal const string DeleteRefusedBanned = "banned";
+
+        /// <summary>The ban half of the local check alone (consent is not asked:
+        /// a player who revoked it may still delete): while the account is
+        /// banned nothing is built, as deletion opens again when the ban has
+        /// ended (the server answers 409 until then).</summary>
         private static IEnumerator DoDelete(string url, Action<bool, string> callback)
         {
+            string refused = BanState.Refusal(url);
+            if (refused != null) { callback(false, refused); yield break; }
             using (var request = UnityWebRequest.Delete(url))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
@@ -7278,6 +7289,11 @@ namespace CompetitiveRounds
                 // gated call so the next attempt re-mints instead of failing
                 // with the same dead token until natural expiry.
                 if (!success) HandleSessionReject(request, sentToken);
+                // The server's own refusal while a ban lasts (409 "Banned: ...")
+                // reads as the lock's word, so the row says when deletion opens.
+                string why;
+                if (!success && BanRules.IsBannedSignInRefusal("HTTP " + request.responseCode + ": " + (request.downloadHandler?.text ?? ""), out why))
+                { callback(false, DeleteRefusedBanned); yield break; }
                 callback(success, success ? (request.downloadHandler?.text ?? "") : request.error);
             }
         }
@@ -7297,6 +7313,14 @@ namespace CompetitiveRounds
         // Cached lists, refreshed by FetchFlaggedMatches / FetchBannedUsers.
         public static List<FlaggedMatchEntry> CachedFlaggedMatches { get; private set; } = new List<FlaggedMatchEntry>();
         public static List<BannedUserEntry> CachedBannedUsers { get; private set; } = new List<BannedUserEntry>();
+        /// <summary>The banned list's read, for the Banned tab's heading (the
+        /// look of 2026-11-24, L3): the reads under way, the time (UTC) of the
+        /// list read last (the one CachedBannedUsers holds; null before the
+        /// first), and whether the last read to answer failed. Written only
+        /// by FetchBannedUsers and its answer.</summary>
+        public static int BannedUsersReading { get; private set; }
+        public static DateTime? BannedUsersReadAt { get; private set; }
+        public static bool BannedUsersReadFailed { get; private set; }
         public static List<QuarantineReportEntry> CachedQuarantineReports { get; private set; } = new List<QuarantineReportEntry>();
         public static bool IsAdminQuarantineLoading { get; private set; }
         public static bool AdminQuarantineLoaded { get; private set; }
@@ -7320,13 +7344,17 @@ namespace CompetitiveRounds
         public class BannedUserEntry
         {
             public string id, steam_id, display_name, reason, banned_by_steam_id, banned_at;
-            // The ban lane (B4): the end of the ban. seconds_left is null for a
-            // permanent ban; seconds_left_known is false on a server that does
+            // The ban lane (B4): the end of the ban. seconds_left is null when the
+            // server holds no end; seconds_left_known is false on a server that does
             // not send the key (then no time is shown and Length is hidden).
             public string expires_at;
             public long? seconds_left;
             public bool seconds_left_known;
             public float fetched_at;
+            // The whole entry as BanRules read it, a newer server's keys
+            // included (CONTRACT-BAN-1124); the fields above are its first
+            // eight, as the older screens read them.
+            internal BanRules.BanEntry rec;
         }
 
         public class QuarantineReportEntry
@@ -8446,19 +8474,52 @@ namespace CompetitiveRounds
 
         public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)
         {
-            if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            // L3: a read that cannot be sent, or that fails, is said on the
+            // tab's heading; the list of the last good read stays, with its time.
+            if (string.IsNullOrEmpty(adminSteamId)) { BannedUsersReadFailed = true; NativeUI.MarkDirty(); callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_bans:");
             string url = $"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={adminSteamId}&hmac_signature={sig}";
+            BannedUsersReading++;
+            NativeUI.MarkDirty();
             Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[ADMIN] bans fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (BannedUsersReading > 0) BannedUsersReading--;
+                if (!ok)
+                {
+                    BannedUsersReadFailed = true;
+                    NativeUI.MarkDirty();
+                    Plugin.Log.LogWarning($"[ADMIN] bans fetch failed: {body}");
+                    callback?.Invoke(false);
+                    return;
+                }
                 // Aug 7 item 7: MarkDirty on success — on the dedicated Banned
                 // tab this is the ONLY fetch, so without it the list renders
                 // stale until something else dirties the UI (it used to be
                 // masked by FetchFlaggedMatches running alongside).
-                try { CachedBannedUsers = ParseBannedUsers(body); NativeUI.MarkDirty(); callback?.Invoke(true); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] bans parse: {ex.Message}"); callback?.Invoke(false); }
+                List<BannedUserEntry> read;
+                try { read = ParseBannedUsers(body); }
+                catch (Exception ex)
+                {
+                    BannedUsersReadFailed = true;
+                    NativeUI.MarkDirty();
+                    Plugin.Log.LogWarning($"[ADMIN] bans parse: {ex.Message}");
+                    callback?.Invoke(false);
+                    return;
+                }
+                CachedBannedUsers = read;
+                BannedUsersReadAt = DateTime.UtcNow;
+                BannedUsersReadFailed = false;
+                NativeUI.MarkDirty();
+                callback?.Invoke(true);
             }));
+        }
+
+        /// <summary>The Banned tab's Refresh (L3): one more read of the list,
+        /// none while a read of it is under way.</summary>
+        public static void ReadBannedUsersAgain(string adminSteamId)
+        {
+            if (BannedUsersReading > 0) return;
+            FetchBannedUsers(adminSteamId);
         }
 
         public static void FetchAdminQuarantine(string adminSteamId, Action<bool> callback = null)
@@ -9207,30 +9268,56 @@ namespace CompetitiveRounds
             return list;
         }
 
+        /// <summary>The banned list, read whole by BanRules.ParseBanList. A body
+        /// that is not the list throws: the caller logs it and keeps the list
+        /// it has.</summary>
         private static List<BannedUserEntry> ParseBannedUsers(string json)
         {
+            var parsed = BanRules.ParseBanList(json);
+            if (!parsed.Parsed) throw new FormatException("not the banned list");
             var list = new List<BannedUserEntry>();
-            if (string.IsNullOrEmpty(json)) return list;
-            var parts = json.Split(new[] { "\"id\":\"" }, StringSplitOptions.None);
-            for (int i = 1; i < parts.Length; i++)
-            {
-                var chunk = parts[i];
-                int qend = chunk.IndexOf('"');
-                if (qend < 0) continue;
-                var e = new BannedUserEntry();
-                e.id = chunk.Substring(0, qend);
-                e.steam_id = ExtractJsonString(chunk, "steam_id");
-                e.display_name = ExtractJsonString(chunk, "display_name");
-                e.reason = ExtractJsonString(chunk, "reason");
-                e.banned_by_steam_id = ExtractJsonString(chunk, "banned_by_steam_id");
-                e.banned_at = ExtractJsonString(chunk, "banned_at");
-                e.expires_at = ExtractJsonString(chunk, "expires_at");
-                e.seconds_left = BanRules.ChunkLong(chunk, "seconds_left");
-                e.seconds_left_known = BanRules.ChunkHasKey(chunk, "seconds_left");
-                e.fetched_at = Time.realtimeSinceStartup;
-                list.Add(e);
-            }
+            foreach (BanRules.BanEntry b in parsed.Bans)
+                list.Add(new BannedUserEntry
+                {
+                    id = b.Id,
+                    steam_id = b.SteamId,
+                    display_name = b.Name,
+                    reason = b.Reason,
+                    banned_by_steam_id = b.BannedBy,
+                    banned_at = b.BannedAt,
+                    expires_at = b.ExpiresAt,
+                    seconds_left = b.SecondsLeft,
+                    seconds_left_known = b.SecondsLeftKnown,
+                    fetched_at = Time.realtimeSinceStartup,
+                    rec = b,
+                });
             return list;
+        }
+
+        /// <summary>POST /api/v1/admin/ban/details (action ban_details, target =
+        /// the banned id): the details, the kept name, or both
+        /// (BanRules.DetailsBody). One attempt: the editor keeps the text, and
+        /// the admin presses Save again.</summary>
+        internal static void SaveBanDetails(string adminSteamId, string targetSteamId, BanRules.DetailsSave save,
+                                            Action<bool, string> done)
+        {
+            if (Plugin.Instance == null || string.IsNullOrEmpty(adminSteamId) || string.IsNullOrEmpty(targetSteamId) || save == null)
+            { done(false, ""); return; }
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:{BanRules.ActionDetails}:{targetSteamId}");
+            Plugin.Instance.StartCoroutine(PostRequest(baseUrl + BanRules.PathDetails,
+                BanRules.DetailsBody(adminSteamId, targetSteamId, save, sig), done));
+        }
+
+        /// <summary>GET /api/v1/admin/bans/links (action ban_links, target = the
+        /// banned id): the regions and the linked accounts.</summary>
+        internal static void FetchBanLinks(string adminSteamId, string targetSteamId, Action<bool, string> done)
+        {
+            if (Plugin.Instance == null || string.IsNullOrEmpty(adminSteamId) || string.IsNullOrEmpty(targetSteamId))
+            { done(false, ""); return; }
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:{BanRules.ActionLinks}:{targetSteamId}");
+            string url = baseUrl + BanRules.PathLinks
+                         + $"?admin_steam_id={adminSteamId}&target_steam_id={targetSteamId}&hmac_signature={sig}";
+            Plugin.Instance.StartCoroutine(GetRequest(url, done, detailedErrors: true));
         }
 
         // ── Admin panel: roster, audit log, T-chat moderation (Aug 7) ─────────

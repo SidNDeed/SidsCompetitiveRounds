@@ -7,7 +7,8 @@ namespace CompetitiveRounds
     /// <summary>
     /// What a banned player sees (ask 2026-11-13, B5 and B6): the band and the
     /// ban page. Both are IMGUI and read BanState; neither sends anything but
-    /// the appeal routes and Delete my data.
+    /// the appeal routes. The page offers no deletion: it says when that opens
+    /// again (the server refuses it while the ban lasts).
     ///
     /// The band: top centre, a claim on the shared top-centre column
     /// (CompetitiveUI.ClaimTopStrip, the first claimant), painted on Repaint
@@ -170,17 +171,12 @@ namespace CompetitiveRounds
         private static string _pageReasonMeasured;
         private static float _pageReasonW = -1f, _pageReasonH;
 
-        // delete my data
-        private static bool _deleteArmed, _deleting;
-        private static string _deleteStatus;
-
         /// <summary>NativeUI.Open, while locked.</summary>
         internal static void ShowPage()
         {
             if (!BanState.Locked || _pageOpen) return;
             _pageOpen = true;
             _openedAt = Time.realtimeSinceStartup;
-            _deleteArmed = false;
             try { EventSystemGuard.OnCaptureStart(); } catch { }
             Plugin.Log.LogInfo("[BAN] ban page opened (mail " + (BanState.MailAvailable ? "on" : "off") + ")");
             if (BanState.MailAvailable) FetchThread(false);
@@ -191,7 +187,6 @@ namespace CompetitiveRounds
             if (!_pageOpen) return;
             _pageOpen = false;
             _dropFocus = true;
-            _deleteArmed = false;
             try { EventSystemGuard.OnCaptureEnd(); } catch { }
             Plugin.Log.LogInfo("[BAN] ban page closed");
         }
@@ -204,7 +199,6 @@ namespace CompetitiveRounds
             _subject = ""; _body = ""; _idem = null; _sending = false; _status = null;
             _thread.Clear(); _threadCursor = null; _threadLoaded = false; _threadFailed = false; _threadLoading = false;
             _threadRev = null; _threadGen++;
-            _deleteStatus = null; _deleting = false;
         }
 
         /// <summary>From CompetitiveUI.Tick (Update), every frame.</summary>
@@ -297,28 +291,26 @@ namespace CompetitiveRounds
             });
         }
 
-        private static void DeleteMyData()
+        // The look of 2026-11-25, L8, by class (the rule L5 gave the label
+        // "Message"): every label of the ban page's window is as high as its
+        // style measures its text at the label's width, never under the
+        // height the page lays it out at, and what follows starts under it.
+        // A 20-high box cut the foot of the thread heading's "g".
+        private static float LabelHeight(GUIStyle style, string text, float width, float floor)
         {
-            if (_deleting) return;
-            var id = MatchTracker.LocalSteamId;
-            if (string.IsNullOrEmpty(id) || id == "unknown") return;
-            _deleteArmed = false;
-            _deleting = true;
-            _deleteStatus = I18n.Tr("Deleting...");
-            ApiClient.DeletePlayerData(id, (ok, msg) =>
-            {
-                _deleting = false;
-                Plugin.Log.LogInfo($"[PRIVACY] Delete result (ban page): ok={ok}");
-                if (ok)
-                {
-                    ConsentSetting.Set(false);   // the consent row's one writer, as the Settings flow does
-                    _deleteStatus = I18n.Tr("<color=#88FF88>Profile anonymized. Data reporting is now off; past matches stay.</color>");
-                }
-                else
-                {
-                    _deleteStatus = I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg ?? "");
-                }
-            });
+            return Mathf.Max(floor, style.CalcHeight(new GUIContent(text ?? ""), width));
+        }
+
+        private static float PageLabel(float x, float y, float width, float floor, string text, GUIStyle style)
+        {
+            float hgt = LabelHeight(style, text, width, floor);
+            GUI.Label(new Rect(x, y, width, hgt), text ?? "", style);
+            return hgt;
+        }
+
+        private static string SenderLine(BanRules.AppealItem it)
+        {
+            return BanRules.SenderLabel(it) + "  " + ShortTime(it.CreatedAt);
         }
 
         /// <summary>Drawn from CompetitiveUI.DrawUI, beside the other IMGUI
@@ -351,8 +343,7 @@ namespace CompetitiveRounds
                             ScaleMode.StretchToFill, true, 0, new Color(1f, 0.35f, 0.35f, 0.9f), 0, 0);
 
             float cy = y;
-            GUI.Label(new Rect(x, cy, w, 28), I18n.Tr("Banned from the mod's online features"), _pTitle);
-            cy += 30;
+            cy += PageLabel(x, cy, w, 28f, I18n.Tr("Banned from the mod's online features"), _pTitle) + 2f;
             string timeLine;
             switch (BanRules.ShowEnd(BanState.Answered, BanState.End))
             {
@@ -360,14 +351,11 @@ namespace CompetitiveRounds
                 case BanRules.EndShown.Unknown: timeLine = I18n.Tr("The server did not say when the ban ends."); break;
                 default: timeLine = I18n.TrF("Time left: {0}", BanRules.TimeLeftText(BanState.SecondsLeftNow())); break;
             }
-            GUI.Label(new Rect(x, cy, w, 22), timeLine, _pBold);
-            cy += 24;
-            GUI.Label(new Rect(x, cy, w, 20), I18n.Tr("While the ban lasts, the mod's online features are off for this account."), _pSmall);
-            cy += 24;
+            cy += PageLabel(x, cy, w, 22f, timeLine, _pBold) + 2f;
+            cy += PageLabel(x, cy, w, 20f, I18n.Tr("While the ban lasts, the mod's online features are off for this account."), _pSmall) + 4f;
 
             // The whole reason, wrapped (an admin's text, as written).
-            GUI.Label(new Rect(x, cy, w, 20), I18n.Tr("Reason:"), _pLabel);
-            cy += 20;
+            cy += PageLabel(x, cy, w, 20f, I18n.Tr("Reason:"), _pLabel);
             string reason = BanState.Reason;
             if (string.IsNullOrEmpty(reason)) reason = I18n.Tr("No reason was given.");
             float rw = w - 24f;
@@ -386,31 +374,38 @@ namespace CompetitiveRounds
             // Write to the admins.
             GUI.DrawTexture(new Rect(x, cy, w, 1), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(1f, 1f, 1f, 0.2f), 0, 0);
             cy += 6;
-            GUI.Label(new Rect(x, cy, w, 22), I18n.Tr("Write to the admins"), _pBold);
-            cy += 24;
-            float bottomRow = y + h - 34f;
+            cy += PageLabel(x, cy, w, 22f, I18n.Tr("Write to the admins"), _pBold) + 2f;
+            // The bottom row's line (when deletion opens again) is measured at
+            // its width; the row, and the thread above it, move up by its height.
+            string deletion = BanRules.DeletionLine();
+            float deletionH = Mathf.Max(24f, _pLabel.CalcHeight(new GUIContent(deletion), w - 124f));
+            float bottomRow = y + h - Mathf.Max(34f, deletionH + 10f);
             if (!BanState.MailAvailable)
             {
                 string why = BanState.Current == BanRules.LockMode.Fallback
                     ? I18n.Tr("Mail to the admins is unavailable right now.")
                     : I18n.Tr("Connecting the mail to the admins...");
-                GUI.Label(new Rect(x, cy, w, 22), why, _pLabel);
-                cy += 26;
+                cy += PageLabel(x, cy, w, 22f, why, _pLabel) + 4f;
             }
             else
             {
                 // The request names no recipient: the server addresses every admin.
-                GUI.Label(new Rect(x, cy, w, 20), I18n.Tr("To: the admins"), _pSmall);
-                cy += 20;
-                GUI.Label(new Rect(x, cy, 90, 22), I18n.Tr("Subject"), _pLabel);
-                GUI.Label(new Rect(x + w - 80, cy, 80, 22), (_subject ?? "").Length + "/" + BanRules.AppealSubjectMax, _pSmall);
+                cy += PageLabel(x, cy, w, 20f, I18n.Tr("To: the admins"), _pSmall);
+                float subjectH = PageLabel(x, cy, 90f, 22f, I18n.Tr("Subject"), _pLabel);
+                float subjectCountH = PageLabel(x + w - 80, cy, 80f, 22f, (_subject ?? "").Length + "/" + BanRules.AppealSubjectMax, _pSmall);
                 GUI.SetNextControlName("cr_ban_subject");
                 string ns = GUI.TextField(new Rect(x + 90, cy, w - 180, 24), _subject ?? "", BanRules.AppealSubjectMax, _pField);
                 if (!string.Equals(ns, _subject, StringComparison.Ordinal)) { _subject = ns; _idem = null; }
-                cy += 28;
-                GUI.Label(new Rect(x, cy, 200, 20), I18n.Tr("Message"), _pLabel);
-                GUI.Label(new Rect(x + w - 80, cy, 80, 20), (_body ?? "").Length + "/" + BanRules.AppealBodyMax, _pSmall);
-                cy += 20;
+                cy += Mathf.Max(24f, Mathf.Max(subjectH, subjectCountH)) + 4f;
+                // The look of 2026-11-24, L5: the label is as high as it
+                // measures, never under the Subject label's 22 (a 20-high box
+                // let the message box below cut its foot), and the message box
+                // starts under it.
+                string msgLabel = I18n.Tr("Message");
+                float msgH = Mathf.Max(22f, _pLabel.CalcHeight(new GUIContent(msgLabel), 200f));
+                GUI.Label(new Rect(x, cy, 200, msgH), msgLabel, _pLabel);
+                float bodyCountH = PageLabel(x + w - 80, cy, 80f, 20f, (_body ?? "").Length + "/" + BanRules.AppealBodyMax, _pSmall);
+                cy += Mathf.Max(msgH, bodyCountH) + 4f;
                 float areaH = 84f;
                 float innerH = Mathf.Max(areaH, BodyHeight(w - 20f) + 8f);
                 _bodyScroll = GUI.BeginScrollView(new Rect(x, cy, w, areaH), _bodyScroll, new Rect(0, 0, w - 20f, innerH));
@@ -424,39 +419,25 @@ namespace CompetitiveRounds
                     && ClickGuard.Claim("cr_ban_send"))
                     Send();
                 GUI.enabled = true;
+                // The send row: 34 high, or as high as the status measures.
+                float statusH = 34f;
                 if (!string.IsNullOrEmpty(_status))
                 {
                     var prev = GUI.color;
                     GUI.color = _statusOk ? new Color(0.7f, 1f, 0.7f) : new Color(1f, 0.6f, 0.5f);
-                    GUI.Label(new Rect(x, cy, w - 150, 40), _status, _pSmall);
+                    statusH = PageLabel(x, cy, w - 150, 34f, _status, _pSmall);
                     GUI.color = prev;
                 }
-                cy += 34;
+                cy += statusH;
 
                 // The thread: the player's own messages and the admins' answers.
-                GUI.Label(new Rect(x, cy, w, 20), I18n.Tr("Your messages to the admins"), _pLabel);
-                cy += 22;
+                cy += PageLabel(x, cy, w, 20f, I18n.Tr("Your messages to the admins"), _pLabel) + 2f;
                 float listH = bottomRow - 8f - cy;
                 if (listH >= 40f) DrawThread(new Rect(x, cy, w, listH));
             }
 
-            // Bottom row: Delete my data (armed), Close.
-            if (!_deleteArmed)
-            {
-                GUI.enabled = !_deleting;
-                if (GUI.Button(new Rect(x, bottomRow, 170, 28), I18n.Tr("Delete My Data"), _pButton) && ClickGuard.Claim("cr_ban_delete"))
-                    _deleteArmed = true;
-                GUI.enabled = true;
-            }
-            else
-            {
-                if (GUI.Button(new Rect(x, bottomRow, 220, 28), I18n.Tr("Confirm — really delete"), _pButton) && ClickGuard.Claim("cr_ban_delete_confirm"))
-                    DeleteMyData();
-                if (GUI.Button(new Rect(x + 228, bottomRow, 90, 28), I18n.Tr("Cancel"), _pButton) && ClickGuard.Claim("cr_ban_delete_cancel"))
-                    _deleteArmed = false;
-            }
-            if (!string.IsNullOrEmpty(_deleteStatus))
-                GUI.Label(new Rect(x + 330, bottomRow + 4, w - 450, 24), _deleteStatus, _pLabel);
+            // Bottom row: when deletion opens again, and Close.
+            GUI.Label(new Rect(x, bottomRow + 4, w - 124, deletionH), deletion, _pLabel);
             if (GUI.Button(new Rect(x + w - 110, bottomRow, 110, 28), I18n.Tr("Close"), _pButton) && ClickGuard.Claim("cr_ban_close"))
                 ClosePage();
         }
@@ -472,7 +453,7 @@ namespace CompetitiveRounds
                 _threadContentH = 0f;
                 foreach (var it in _thread)
                 {
-                    float hh = 18f;
+                    float hh = LabelHeight(_pSmall, SenderLine(it), iw, 18f);
                     if (!string.IsNullOrEmpty(it.Subject)) hh += _pSubject.CalcHeight(new GUIContent(it.Subject), iw);
                     hh += _pReason.CalcHeight(new GUIContent(it.Body ?? ""), iw) + 10f;
                     _itemHeights.Add(hh);
@@ -485,7 +466,7 @@ namespace CompetitiveRounds
                 string t = _threadLoading || !_threadLoaded ? I18n.Tr("Loading...")
                          : _threadFailed ? I18n.Tr("Could not load the messages.")
                          : I18n.Tr("No messages yet.");
-                GUI.Label(new Rect(area.x, area.y, area.width, 22), t, _pSmall);
+                PageLabel(area.x, area.y, area.width, 22f, t, _pSmall);
                 return;
             }
             _threadScroll = GUI.BeginScrollView(area, _threadScroll, new Rect(0, 0, iw, Mathf.Max(_threadContentH, area.height)));
@@ -499,9 +480,9 @@ namespace CompetitiveRounds
                 {
                     var prev = GUI.color;
                     GUI.color = it.FromAdmin ? new Color(1f, 0.85f, 0.5f) : new Color(0.7f, 0.85f, 1f);
-                    GUI.Label(new Rect(0, yy, iw, 18), BanRules.SenderLabel(it) + "  " + ShortTime(it.CreatedAt), _pSmall);
+                    float senderH = PageLabel(0, yy, iw, 18f, SenderLine(it), _pSmall);
                     GUI.color = prev;
-                    float sy = yy + 18f;
+                    float sy = yy + senderH;
                     if (!string.IsNullOrEmpty(it.Subject))
                     {
                         float sh = _pSubject.CalcHeight(new GUIContent(it.Subject), iw);

@@ -211,6 +211,8 @@
     <Compile Include="FfaLeaveFigureRefusalCases.cs" />
     <Compile Include="../../plugin/BanRules.cs" />
     <Compile Include="BanRulesSelfTest.cs" />
+    <Compile Include="../../plugin/BanListRules.cs" />
+    <Compile Include="BanListRulesSelfTest.cs" />
     <Compile Include="../../plugin/AdminMenuRules.cs" />
     <Compile Include="AdminMenuRulesSelfTest.cs" />
     <Compile Include="../../plugin/CosmeticCarrierLedger.cs" />

@@ -1378,7 +1378,7 @@ A refund returns exactly your stake:
 - Every flag lands in front of an admin with its exact evidence - for a macro flag, the windows, the peaks and both sources.
 - A verdict binds to the exact evidence the admin reviewed. If stronger evidence arrives mid-review, the review is redone against it - a stale read can't decide a flag.
 - A false-positive verdict on anything auto-invalidated triggers a tracked repair of the affected gold and rating.
-- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately - sessions revoked, queues blocked, ranked refused - and if you ever match a banned player, your client leaves automatically with a notice.");
+- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately: a banned player sees the ban message, may write to the admins and still gets the mod's own updates, and nothing else of the mod's online features works for them. Other players' clients leave a room with a banned player, with a notice. A banned player's data can be deleted only when the ban has ended.");
 
         private static string VanillaSafety => I18n.Tr(@"The mod changes vanilla gameplay only where every player agreed to it. This page explains exactly how it decides, and what is guaranteed when you play with non-modded people.
 
