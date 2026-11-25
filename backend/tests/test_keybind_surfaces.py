@@ -985,9 +985,6 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SAnimCos', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SAnimCos]', 'NativeUI.cs:PaintAnimCos'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SAppOff', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SAppOff]', 'NativeUI.cs:PaintAppearOffline'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SAutoLog', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SAutoLog]', 'NativeUI.cs:PaintAutoLog'),
-    ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SAvAuto', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SAvAuto]', 'NativeUI.cs:PaintAvatarAuto'),
-    ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SAvMod', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SAvMod]', 'NativeUI.cs:PaintAvatarModded'),
-    ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SAvVan', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SAvVan]', 'NativeUI.cs:PaintAvatarVanilla'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SBlkDbg', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SBlkDbg]', 'NativeUI.cs:PaintBlockDebug'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SBloom', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SBloom]', 'NativeUI.cs:PaintBloom'),
     ('dispatch-NativeUI.Settings.cs-SettingsPaintValue-SCT', 'dispatch:NativeUI.Settings.cs:SettingsPaintValue[SCT]', 'NativeUI.cs:PaintConsent'),
@@ -1381,8 +1378,6 @@ FIX5_ENDS = [
     ('dispatch-SettingsDescriptorWriters.g.cs-InvokeReset-SShad', 'dispatch:SettingsDescriptorWriters.g.cs:InvokeReset[SShad]', 'Plugin.cs:SetShadows'),
     ('dispatch-SettingsDescriptorWriters.g.cs-InvokeReset-SShake', 'dispatch:SettingsDescriptorWriters.g.cs:InvokeReset[SShake]', 'SeatEvidenceCore.cs:Set#1'),
     ('dispatch-SettingsDescriptorWriters.g.cs-InvokeReset-STrail', 'dispatch:SettingsDescriptorWriters.g.cs:InvokeReset[STrail]', 'TrailRenderer.cs:SetShowTrails'),
-    ('dispatch-SettingsDescriptorWriters.g.cs-RenderExpression-SAvMod', 'dispatch:SettingsDescriptorWriters.g.cs:RenderExpression[SAvMod]', 'AvatarDefaults.cs:PresetLabel'),
-    ('dispatch-SettingsDescriptorWriters.g.cs-RenderExpression-SAvVan', 'dispatch:SettingsDescriptorWriters.g.cs:RenderExpression[SAvVan]', 'AvatarDefaults.cs:PresetLabel'),
     ('dispatch-SettingsDescriptorWriters.g.cs-RenderExpression-SBloom', 'dispatch:SettingsDescriptorWriters.g.cs:RenderExpression[SBloom]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptorWriters.g.cs-RenderExpression-SChatTtl', 'dispatch:SettingsDescriptorWriters.g.cs:RenderExpression[SChatTtl]', 'Plugin.cs:ChatOverlaySecondsLabel#1'),
     ('dispatch-SettingsDescriptorWriters.g.cs-RenderExpression-SCursor', 'dispatch:SettingsDescriptorWriters.g.cs:RenderExpression[SCursor]', 'I18n.cs:Tr'),
@@ -1391,16 +1386,13 @@ FIX5_ENDS = [
     ('dispatch-SettingsDescriptorWriters.g.cs-RenderExpression-SShake', 'dispatch:SettingsDescriptorWriters.g.cs:RenderExpression[SShake]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SAllowSpec', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SAllowSpec]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SAutoLog', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SAutoLog]', 'I18n.cs:Tr'),
-    ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SAvAuto', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SAvAuto]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SCT', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SCT]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SDBtn', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SDBtn]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SDateFmt', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SDateFmt]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SEBtn', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SEBtn]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SLang', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SLang]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SMailBlocked', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SMailBlocked]', 'I18n.cs:Tr'),
-    ('dispatch-SettingsDescriptors.g.cs-HelpBodyTr-SAvAuto', 'dispatch:SettingsDescriptors.g.cs:HelpBodyTr[SAvAuto]', 'I18n.cs:Tr'),
-    ('dispatch-SettingsDescriptors.g.cs-HelpBodyTr-SAvMod', 'dispatch:SettingsDescriptors.g.cs:HelpBodyTr[SAvMod]', 'I18n.cs:Tr'),
-    ('dispatch-SettingsDescriptors.g.cs-HelpBodyTr-SAvVan', 'dispatch:SettingsDescriptors.g.cs:HelpBodyTr[SAvVan]', 'I18n.cs:Tr'),
+    ('dispatch-SettingsDescriptors.g.cs-ExclusionReasonTr-SPcPre', 'dispatch:SettingsDescriptors.g.cs:ExclusionReasonTr[SPcPre]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-HelpBodyTr-SDBtn', 'dispatch:SettingsDescriptors.g.cs:HelpBodyTr[SDBtn]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-HelpBodyTr-SDXBtn', 'dispatch:SettingsDescriptors.g.cs:HelpBodyTr[SDXBtn]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-HelpBodyTr-SEBtn', 'dispatch:SettingsDescriptors.g.cs:HelpBodyTr[SEBtn]', 'I18n.cs:Tr'),
@@ -1413,9 +1405,6 @@ FIX5_ENDS = [
     ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SAnimCos', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SAnimCos]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SAppOff', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SAppOff]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SAutoLog', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SAutoLog]', 'I18n.cs:Tr'),
-    ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SAvAuto', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SAvAuto]', 'I18n.cs:Tr'),
-    ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SAvMod', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SAvMod]', 'I18n.cs:Tr'),
-    ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SAvVan', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SAvVan]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SBlkDbg', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SBlkDbg]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SBloom', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SBloom]', 'I18n.cs:Tr'),
     ('dispatch-SettingsDescriptors.g.cs-ReasonTr-SCT', 'dispatch:SettingsDescriptors.g.cs:ReasonTr[SCT]', 'I18n.cs:Tr'),
@@ -1953,10 +1942,6 @@ FIX5_ENDS = [
     ('reflection-CombatEvidenceCore.cs-TargetBounce', 'reflection:CombatEvidenceCore.cs:TargetBounce', 'CombatEvidenceCore.cs:TargetBounce'),
     ('reflection-Plugin.cs-OnJoinedRoom', 'reflection:Plugin.cs:OnJoinedRoom', 'Plugin.cs:OnJoinedRoom'),
     ('reflection-Plugin.cs-OnPlayerEnteredRoom', 'reflection:Plugin.cs:OnPlayerEnteredRoom', 'Plugin.cs:OnPlayerEnteredRoom'),
-    ('unity-AvatarPresetPicker.cs-AvatarPickerEscape.Update-1', 'unity:AvatarPresetPicker.cs:AvatarPickerEscape.Update#1', 'AvatarPresetPicker.cs:Update#1'),
-    ('unity-AvatarPresetPicker.cs-AvatarPickerHover.Update-2', 'unity:AvatarPresetPicker.cs:AvatarPickerHover.Update#2', 'AvatarPresetPicker.cs:Update#2'),
-    ('unity-AvatarPresetPicker.cs-AvatarPresetsMenuButton.LateUpdate', 'unity:AvatarPresetPicker.cs:AvatarPresetsMenuButton.LateUpdate', 'AvatarPresetPicker.cs:LateUpdate'),
-    ('unity-AvatarPresetPicker.cs-AvatarPresetsMenuButton.OnDestroy', 'unity:AvatarPresetPicker.cs:AvatarPresetsMenuButton.OnDestroy', 'AvatarPresetPicker.cs:OnDestroy'),
     ('unity-DamageNumbers.cs-DamageNumberDriver.Update', 'unity:DamageNumbers.cs:DamageNumberDriver.Update', 'DamageNumbers.cs:Update'),
     ('unity-HealBarOverlay.cs-HealBarOverlay.LateUpdate', 'unity:HealBarOverlay.cs:HealBarOverlay.LateUpdate', 'HealBarOverlay.cs:LateUpdate'),
     ('unity-HealBarOverlay.cs-HealBarOverlay.OnEnable', 'unity:HealBarOverlay.cs:HealBarOverlay.OnEnable', 'HealBarOverlay.cs:OnEnable'),
@@ -2046,7 +2031,9 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1244
+    # UI pass 1 turn 2: 1244 - 16 ends of the removed picker page and avatar settings rows + 1 (ExclusionReasonTr's
+    # case group now opens with SPcPre)
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1229
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

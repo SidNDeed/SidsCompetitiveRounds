@@ -2917,7 +2917,8 @@ SAME_FRAME_PINS = {
     "ranked history": [("RefreshHistory", "FillRow(rankedRows[ri]", 2),
                        (None, "oppBuildBody);row.root.SetActive(true);}", 1)],
     "casual history": [("RefreshHistory", "FillRow(casualRows[ri]", 1)],
-    "leaderboard": [("RefreshLeaderboard", "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount", 1)],
+    # UI pass 1 (1B): the board fit (FitBoard) now follows the row loop, before the count text
+    "leaderboard": [("RefreshLeaderboard", "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}if(FitBoard(lbFit", 1)],
     "card statistics": [(None, " + \"|\" + row.tier);\n                row.root.SetActive(true);}}", 1)],
     "live betting": [("RefreshLiveSeries", "ClickHandler.PressHeldUnder(", 1),
                      (None, "                UnityEngine.Object.Destroy(child);\n            }\n            row.SetActive(true);\n", 1)],
@@ -3116,8 +3117,8 @@ G19_K_PURE = {
     "string": "System.String members", "String": "System.String members", "Mathf": "UnityEngine.Mathf",
     "Math": "System.Math", "Time": "UnityEngine.Time (the clock)", "Color": "UnityEngine.Color",
     # SETTINGS-R7 H4: member entries only for a plugin class (no whole-class row)
-    "I18n.Tr": "I18n.cs:923: a catalogue lookup of its argument (the text it returns words a label or notice)",
-    "I18n.TrF": "I18n.cs:951: a catalogue lookup of its template, formatted with its arguments",
+    "I18n.Tr": "I18n.cs:940: a catalogue lookup of its argument (the text it returns words a label or notice)",
+    "I18n.TrF": "I18n.cs:968: a catalogue lookup of its template, formatted with its arguments",
     "Trunc": "NativeUI.cs: truncates its argument",
     "PointerInsideRect": "the pointer test of the release itself", "PointerOverActive": "the pointer test of the release itself",
     "NativeUI.PointerOverActive": "the pointer test of the release itself", "MouseInsidePickerBox": "the pointer test of the release itself",
@@ -3199,21 +3200,21 @@ G19_W_STATIC.update({
 
 G19_K_CALL = {
     'CompetitiveUI.ShowNotification': ('CompetitiveUI.cs:43', 'queues a notice of its text', ()),
-    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4800', 'opens a confirm over its text and its callback', ()),
-    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4879', 'opens a text input over its arguments', ()),
-    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4917', 'opens a picker over the labels and ids it is given', ()),
-    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5148', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10615', 'a notice of its two arguments', ()),
+    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4791', 'opens a confirm over its text and its callback', ()),
+    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4870', 'opens a text input over its arguments', ()),
+    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4908', 'opens a picker over the labels and ids it is given', ()),
+    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5139', 'opens a preview of the bytes it is given', ()),
+    'ShowArtistResult': ('NativeUI.cs:10746', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1031', 'writes its text to the label it is given', ()),
-    'NativeUI.MarkDirty': ('NativeUI.cs:2614', 'sets the repaint flag', ()),
-    'MarkDirty': ('NativeUI.cs:2614', 'sets the repaint flag', ()),
+    'NativeUI.MarkDirty': ('NativeUI.cs:2685', 'sets the repaint flag', ()),
+    'MarkDirty': ('NativeUI.cs:2685', 'sets the repaint flag', ()),
     'ShowView': ('MailUI.cs:1008', "switches the mail popup's own view", ()),
     'ResetComposer': ('MailUI.cs:1246', "clears the mail composer's own fields", ()),
     'SetComposeStatus': ('MailUI.cs:1396', "writes the composer's status line", ()),
     'RemoveId': ('MailUI.cs:1650', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24789', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:25020', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:2594', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
@@ -3254,7 +3255,7 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:10262: a test of the file name it is given',
+    'IsFrameFileName': 'NativeUI.cs:10393: a test of the file name it is given',
     'DupesShardSet': 'PlayerCardsUI.cs:3166: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3061: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
@@ -3263,7 +3264,7 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1582: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1595: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1354: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18126: translates the metric key it is given',
+    'TrMetric': 'NativeUI.cs:18343: translates the metric key it is given',
     'ApiClient.PcErrorCode': 'ApiClient.cs:6861: parses the response it is given',
     'ApiClient.PcStr': 'ApiClient.cs:6226: parses the response it is given',
     'ApiClient.PcTopLevel': 'ApiClient.cs:6154: parses the response it is given',
@@ -3278,8 +3279,8 @@ G19_K_LOCAL.update({
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:26022: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:3799: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'TFencedTournament': 'NativeUI.cs:26253: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:3887: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3029: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
@@ -3345,15 +3346,6 @@ G19_SITE_ACCEPT = {
         "the delete's response bookkeeping (as above)",
     ('MailUI.cs', 'DeleteCurrent', 'summary.IsUnread'):
         "the delete's response bookkeeping (as above)",
-    # Client fold fix 1 (M2, 6aebf933): each avatar picker button's action is
-    # `if (Mine()) <its operation>;`, a guard whose body holds the operation,
-    # so it is reviewed here by name, as the R7 H3 guards above are.
-    ('AvatarPresetPicker.cs', 'Rebuild', 'Mine'):
-        "the picker's yield rule (!CompetitiveUI.InputOwnedBesidesAvatarPicker: the menu, a modal or popup, "
-        "the quick chat or the dance wheel holds the screen): false only stops the press; the operation and "
-        "its arguments are the ones the button was built with either way",
-    ('AvatarPresetPicker.cs', 'BuildTile', 'Mine'):
-        "the picker's yield rule (as above); the tile's action and slot are captured when the tile is built",
 }
 G19_ROWS_EXTRA = {'SettingsRowRec': "one record per settings row, built once with the row; its fields are that row's own controls"}
 G19_RECORDS = G19_RECORDS | set(['MailClient.Block', 'MailClient.Person', 'MailClient.Summary'])
@@ -5376,6 +5368,8 @@ def test_census_resolves_everything_on_this_tree():
     kinds = collections.Counter(r[2] for r in res["rows"])
     assert rrej == [] and res["rej"] == []
     # 8 at the client fold 2 tip: + the avatar preset menu row's OnClick (ask item 5, AvatarPresetPicker.cs).
+    # UI pass 1 turn 2: the picker is gone; its place in the 8 is the preset grid's choice rows' OnClick
+    # (AvatarGridControls.cs), so the count stays 8.
     assert len(regs) == 8 and res["sites"] == res["tokens"]
     assert kinds["R"] == 0 and kinds["B"] > 0
     binds = sum(len(re.findall(r"\bPoolBinding\s*\.\s*Bind\s*\(", c))
@@ -5509,9 +5503,9 @@ R5_SAMEFRAME_NEGATIVES = (
                     "oppBuildBody);System.Action neverCalled = () => { row.root.SetActive(true); };}"),
      ["G16-lint"]),
     ("N-S2-leaderboard-reshow-in-an-uninvoked-expression-lambda",
-     lambda t: _sub(t, N, "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount",
+     lambda t: _sub(t, N, "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}if(FitBoard(lbFit",
                     "SetLbRowOutline(row,e.rank<=3);System.Action neverCalled = () => row.root.SetActive(true);}"
-                    "UIFactory.SetTextRaw(txtLBCount"),
+                    "if(FitBoard(lbFit"),
      ["G16-lint"]),
     ("N-S3-bracket-reachable-reshows-removed",
      lambda t: (lambda c: (c.count("tBracketRowPool[brkIdx].SetActive(true);") == 3 or None) and

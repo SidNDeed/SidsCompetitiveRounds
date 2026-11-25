@@ -396,6 +396,8 @@ d7e0867b602018ad	N	rule:N1	<color=#FF6666>Deletion failed: {0}</color>
 da927b7271e6f8d5	N	rule:N1	<color=#FF6666>LOST</color>
 8aa97ef1388ab04f	N	rule:N1	<color=#FF6666>NOT OPENED - set stock to start selling!</color>
 f28720141e74a4c0	N	rule:N1	<color=#FF6688>* Live Ranked Series</color>
+a4484d6c806c241b	N	rule:N1	<color=#FF6B6B>Red ring</color> on preset {0}: it has items an unmodded player cannot see, so it is not used as your van
+5d33a46062d58d67	N	rule:N1	<color=#FF6B6B>Red ring</color> on preset {0}: it has never been customised, so it is not used as your vanilla avatar
 6aa9d58290a51803	O	rule:O	<color=#FF8888>Failed: {0}</color>
 5382a6697adcab52	N	rule:N1	<color=#FF8888>Purchase failed: {0}</color>
 9deec55bcab0c911	N	rule:N1	<color=#FF8888>The price changed - check the new price and buy again.</color>
@@ -572,7 +574,7 @@ ff88c6a1299ead41	N	rule:N1	ASYNC
 7c4bd3155e01af46	N	rule:N1	ASYNC (6-week)
 246386952c55f6e0	N	rule:N1	ASYNC MATCH DEADLINE
 d8796d7466c24ad7	N	rule:N1	AUTO-BALANCE
-53ae262a3a74b38e	N	rule:N1	AVATAR PRESETS
+53ae262a3a74b38e	O	rule:O	AVATAR PRESETS
 6b21fb791ac05170	N	rule:N1	About
 4e66bcda284b43d3	N	rev:60e0da73a32ae137 a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	About this library
 030d9312f32b7841	N	rule:N1	Abyss
@@ -684,12 +686,12 @@ e97c8c30a26c65e3	N	rule:N1	Async Tournament - {0}
 eeee9b76ec5d1cfa	N	rule:N1	Aurora
 96fe497e8d08bf63	N	rule:N1	Aurora Gradient
 0ef31b05fb51c0f4	N	rule:N1	Automatic pick: {0}
-4b223773afab914d	N	rule:N1	Avatar auto-switch: <color=#88CCFF>OFF</color>
-bea9ed715393b1ce	N	rule:N1	Avatar auto-switch: <color=#88CCFF>ON</color>
+4b223773afab914d	O	rule:O	Avatar auto-switch: <color=#88CCFF>OFF</color>
+bea9ed715393b1ce	O	rule:O	Avatar auto-switch: <color=#88CCFF>ON</color>
 bf6775780a4133b6	N	rule:N1	Avatar auto-switch: <color=#88FF88>ON</color>
 7963fb1ae7f8e08f	N	rule:N1	Avatar auto-switch: <color=#FF9966>OFF</color>
-d6c1ae4f4abe4b83	N	rule:N1	Avatar defaults
-35415ff54b940b9b	N	rule:N1	Avatar presets
+d6c1ae4f4abe4b83	O	rule:O	Avatar defaults
+35415ff54b940b9b	O	rule:O	Avatar presets
 5055532922ff4f34	N	rule:N1	Avatar swap
 54f2de771fcc83e1	N	rule:N1	Average FPS
 275e87e442eacff8	N	rule:N1	Average game
@@ -798,7 +800,7 @@ d785c0d4b3b9c248	N	rev:b2c4eb90b7d51341 a page or section title of the info libr
 a5c48a631fa6ac8b	N	rule:N1	Blood Moon
 60cd1e9614619c2e	N	rule:N1	Bloodbath
 1aecb54aae1e2b5e	N	rule:N1	Blue Cursor
-f5df6418e93109fc	N	rule:N1	Blue ring: your vanilla default
+f5df6418e93109fc	O	rule:O	Blue ring: your vanilla default
 31412d98b3bdcdd0	N	rule:N1	Body colors
 2b8293c4e72cd26a	N	rev:29102c587e4bfc71 info-library prose (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); the text names no key	Body colors in ROUNDS are team colors: the game holds four body skins and picks one by team number. 
 8b6936a29f32dc8b	N	rule:N1	Body/Team Color
@@ -808,7 +810,7 @@ b97598910533b3e4	N	rule:N1	Bold, italic, underline, strikethrough, and color/siz
 1be0a8f67aa11f43	N	rule:N1	Boosters
 3d3d4c5ad7b1daa8	N	rule:N1	Both clients watch everything; only the elected reporter sends. Duplicates are absorbed, and the ser
 b094a487f88ec8ed	N	rule:N1	Both ready! Joining match...
-f5bb5791cacc35b6	N	rule:N1	Both rings: this preset is both of your defaults
+f5bb5791cacc35b6	O	rule:O	Both rings: this preset is both of your defaults
 1eeb92f0bbb43ad2	N	rule:N1	Bottomless
 af7ed27586b5893f	N	rule:N1	Bounce
 4e36289d0951a7bd	N	rule:N1	Bouncer
@@ -915,6 +917,7 @@ cebe54c7626cb1ce	N	rule:N1	Cat
 65ab9f618934bfa3	N	rule:N1	Century Club
 4f5aae5c8a8dbf9f	N	rule:N1	Cerberus
 64fbd995d3b6b156	N	rule:N1	Change
+3d4180685df6fcbe	N	rule:N1	Change this in the menu, outside a game room
 c401ce5826bb2f72	N	rev:5e247bffe7b11d12 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace); names no key	Change view
 37765cd85528b28f	N	rule:N1	Changes the menu cursor's shape. Works alongside an equipped cursor color.
 879f0b1bef59eeeb	O	rule:O	Channel
@@ -977,7 +980,7 @@ c725f01d52c785df	N	rule:N1	Clavar la Bala
 7889f8417d64298a	N	rule:N1	Clean House
 a3b330fc7dec25ff	N	rule:N1	Clean Trail
 b9a010b399b7896b	N	rule:N1	Clean white body color.
-719ea396ad92e01b	K	rev:62aa076a1bfb7651 shared: the Clear buttons of the search boxes, the Compare tab and the avatar-preset picker's two readouts (AvatarPresetPicker.cs Rebuild); KeybindKeyName also returns it for the Clear key	Clear
+719ea396ad92e01b	K	rev:6c048c3d9557194e shared: the Clear buttons of the search boxes and the Compare tab; KeybindKeyName also returns it for the Clear key	Clear
 87e328dc94be6ee1	N	rule:N1	Clear Search
 99767352d7331ce5	N	rev:cc2c97575b030f24 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click <b>Search Random</b> to start finding a 2v2.
 956d1978dd0405a6	N	rev:26368c6b559a7a8e a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click Discard again to discard that card for shards
@@ -1322,7 +1325,7 @@ a58ad4865dc2d5fd	N	rule:N1	Emerald Gradient
 2c9dde1029ae34d4	N	rule:N1	Emerald Name
 703e3963264dc8f1	P	rule:P	Emote dances for the hold-{0} wheel. Your character busts the move for everyone running the mod - bu
 9d76f86189d7828f	N	rule:N1	Empower
-3159fe421b322138	N	rule:N1	Empty
+3159fe421b322138	O	rule:O	Empty
 83bdd3b5230da997	N	rule:N1	Empty Power main
 20063ad9053289ce	N	rule:N1	Enable
 feb0e5bf902bee5c	N	rule:N1	Enable Ranked first - the RLFP ping is for ranked matches.
@@ -1543,7 +1546,7 @@ e8a08aa75e862bc7	N	rule:N1	Gold Sources
 a5a0320e13168f43	F	rev:860add3332aedb4b fixed:F5 F5 always opens the mod menu; no Controls row moves it	Gold betting runs on live 1v1, 2v2 and FFA games. This page covers who can bet, how the odds are pri
 ff880310fcc325b3	N	rule:N1	Gold headband
 fb482885e3df2220	N	rule:N1	Gold per game
-5d781d48be47bf4f	N	rule:N1	Gold ring: your modded default
+5d781d48be47bf4f	O	rule:O	Gold ring: your modded default
 d78f50fe39240af5	N	rule:N1	Gold this set
 87631f9c1ac0e38e	N	rule:N1	Golden Eagle
 5ab5f51856f65ede	N	rule:N1	Goober
@@ -1595,7 +1598,7 @@ f3681d8bf1896923	N	rule:N1	Halo
 6ce2c7378614f190	N	rule:N1	Hard to hit
 2d9cac34c9968365	N	rule:N1	Hare Apparent
 a4830d21a06a1fed	N	rule:N1	Harlequin
-15226c979afa3a2d	N	rule:N1	Has modded items
+15226c979afa3a2d	O	rule:O	Has modded items
 06e27642e791a899	N	rule:N1	Hasty
 9c0c49c5aac5b27e	N	rule:N1	Hatchling
 67cc0b8a50586de3	N	rule:N1	He/him
@@ -1938,10 +1941,11 @@ aaa70f58c89e3972	N	rule:N1	Mint
 b6af76411b6d6bc9	N	rule:N1	Mirrored chrome with a soft shifting tint.
 ed2905c870344322	N	rev:181359aaab7cedae Controls-page text (a row's help, a refusal, an outcome or a button) that names no key; the bound key is drawn beside it by the row's own face	Mod controls
 2f86234d58aeb5c4	N	rule:N1	Mod display language. Machine-translated drafts until community moderators review them — card text i
-da62751bd7e88846	N	rule:N1	Modded
-7d964946d68e74c4	N	rule:N1	Modded avatar
-5ebe5e74f19b27b2	N	rule:N1	Modded avatar: <color=#88CCFF>{0}</color>
-641fb99253912601	N	rule:N1	Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot wh
+da62751bd7e88846	O	rule:O	Modded
+7d964946d68e74c4	O	rule:O	Modded avatar
+f2c02bf80d5c27d8	N	rule:N1	Modded avatar, <color=#FFD94D>gold ring</color>: {0}
+5ebe5e74f19b27b2	O	rule:O	Modded avatar: <color=#88CCFF>{0}</color>
+641fb99253912601	O	rule:O	Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot wh
 164d2918ea54906b	N	rule:N1	Mode closed
 3fa1667ada7e0544	N	rule:N1	Mode: <color=#88CCFF>vanilla music</color>
 cfe537a5f3289e55	N	rule:N1	Mode: <color=#88FF88>custom music</color>
@@ -2072,7 +2076,9 @@ d5204921aec730c6	N	rule:N1	No mail yet.
 21c960d176f4b50c	N	rev:4ae2243ab4c0ea86 the chat box's own status text (DrawChatInput and RefreshChatLog are binding-dependent: they name the chat keys through KeybindRowFace); names no key	No messages in this channel yet.
 048dda89e153e722	N	rule:N1	No messages yet.
 d1a321b6ff6c3937	N	rule:N1	No opponent has enough ranked series against this group yet.
-6043e614319ca2a3	N	rule:N1	No preset is free of modded items yet.
+331ec1e40fa4cf9b	N	rule:N1	No preset an unmodded player can see yet: build one from base-game items only
+2ee09ef84efab77d	N	rule:N1	No preset has been customised yet: build one in the character menu first
+6043e614319ca2a3	O	rule:O	No preset is free of modded items yet.
 7b6404043fbac559	N	rule:N1	No ranked 1v1 series recorded for the selected players yet.
 945cedaaca99369c	N	rule:N1	No reason was given.
 29ac10d1f29b9a81	N	rule:N1	No recent series
@@ -2100,7 +2106,7 @@ bcdd436f6f0ca66e	N	rule:N1	Not in queue.
 e45714907316a161	N	rule:N1	Not now
 55657e24a43eff6a	N	rule:N1	Not on sale yet
 f9f151938094b0bc	N	rule:N1	Not ready yet
-93039e609d94a24f	N	rule:N1	Not set
+93039e609d94a24f	O	rule:O	Not set
 db2c45d557936743	N	rule:N1	Not started
 669625e5b829ae56	N	rule:N1	Not started - buy {0} in the Shop to begin this ladder.
 36f5d5d080194460	O	rule:O	Not started - buy {0} in the Shop to begin this line.
@@ -2348,7 +2354,7 @@ c5b3b9f5cd30f77e	N	rule:N1	Predator
 381ae69d6dec239a	N	rule:N1	Premium: northern-lights walls shimmering between polar teal and violet in a polar night
 7ebcf28d6de38706	N	rule:N1	Preparing your card picture...
 4464d597199bdfb3	N	rule:N1	Preset {0}
-0704fc43b49bac17	N	rule:N1	Preset {0} — has items an unmodded player cannot see
+0704fc43b49bac17	O	rule:O	Preset {0} — has items an unmodded player cannot see
 97a6e94ae4eed9bb	N	rule:N1	President Meow
 f759566b7428a79b	N	rev:7580b72803876541 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Press Enable on the RANKED row first - the RLFP ping is only for ranked matches.
 425872a6007bf097	F	rev:faf33a04a3aee3c3 fixed:Esc Escape cancels and closes; not rebindable	Press Esc to leave
@@ -2536,7 +2542,7 @@ e51c55255be9007d	N	rule:N1	Records
 126a8e3bc4cc743f	N	rule:N1	Red Name
 347e5e3118d0a520	N	rule:N1	Red Scarf
 00d06d25c7a22bc5	N	rule:N1	Red mouth
-272e33806900fb11	N	rule:N1	Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default
+272e33806900fb11	O	rule:O	Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default
 17cf3ff04e9a66a2	N	rule:N1	Redrawn from Spirit's diagram: Conditional damage never Refreshes twice in a row.
 c3302e6912c3f125	N	rule:N1	Reef Shark
 56e3badc4e6c5cc9	N	rule:N1	Refresh
@@ -3113,8 +3119,8 @@ ef78e5cd61ce1f0a	N	rule:N1	The pack is still yours to open
 a9e422da77adf45b	N	rule:N1	The pack price changed - check the new price and try again
 208a87b9e1761918	N	rule:N1	The picture was not ready in time - try again
 03722ca2a0686786	N	rule:N1	The pool changed while your pack was opening - nothing was charged, try again
-94c0409540edfa67	N	rule:N1	The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where eve
-6457b33d171ff055	N	rule:N1	The preset you wear in Quick Match and in any game where somebody does not have the mod. Only preset
+94c0409540edfa67	O	rule:O	The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where eve
+6457b33d171ff055	O	rule:O	The preset you wear in Quick Match and in any game where somebody does not have the mod. Only preset
 50a9d67312296bed	N	rule:N1	The purple the Demonic Pact card is drawn in.
 5a7fbd2ce825994a	N	rule:N1	The report could not be read
 93dd0b93b25135d0	N	rule:N1	The report could not be sent. Try again later.
@@ -3844,9 +3850,10 @@ c955f9a5060f3c7c	N	rule:N1	V:UK_GAME:StringTableDefault/PROMPT_WAITING#0 = Waiti
 e3b2c4d88bb44675	N	rule:N1	VANILLA GROW: FRAME RATE CHANGES DAMAGE
 67e7a92881ae1200	N	rule:N1	VOTING / SIGNUPS OPEN
 745d33e62f2847bc	N	rule:N1	Valid upload_request_id is required
-bd1a4899e9820777	N	rule:N1	Vanilla
-5cf3af41da08fc16	N	rule:N1	Vanilla avatar
-e3274ead58dddc83	N	rule:N1	Vanilla avatar: <color=#88CCFF>{0}</color>
+bd1a4899e9820777	O	rule:O	Vanilla
+5cf3af41da08fc16	O	rule:O	Vanilla avatar
+902e01bb31934c52	N	rule:N1	Vanilla avatar, <color=#7FD4FF>blue ring</color>: {0}
+e3274ead58dddc83	O	rule:O	Vanilla avatar: <color=#88CCFF>{0}</color>
 722b8253ed5d9130	N	rev:11590853417f3465 a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	Vanilla stays vanilla
 50c8e9195e5ecd57	N	rule:N1	Velvet
 ed706f2149025b47	N	rev:38d0cb92400f973c rules prose: its input words are actions (press block, hold jump), the mod's own buttons and tabs, possession (hold a rung) or articles, numerals and variables; it names no rebindable key	Verified movement tech: the shield edge bounce, wall jumps, and the flying bounce. Every rule on thi
@@ -4064,6 +4071,7 @@ c2c4b1271a540c47	N	rule:N1	Your match (R{0}{1}): vs <color=#FFDE88>{2}</color>
 932d39ba6afffe50	N	rule:N1	Your no-show penalty: <color=#FFCC44>{0}%</color>
 9928a61ba2ff6720	N	rule:N1	Your opponent is banned from the mod - leaving match.
 57d3eb1060253f9b	N	rule:N1	Your opponent never joined. Returning to menu - you stay ready, and the server forfeits the match to
+3d2ea1edea1cccdb	N	rule:N1	Your own avatar is being put back first: try again in a moment
 822b3a2ce6729514	N	rule:N1	Your pack was opened but its answer could not be read - check your binder
 8da4806ae9fda2e1	N	rule:N1	Your packs
 7c8dc31180d2f22b	N	rule:N1	Your personal breakdown appears here once gold data loads.
@@ -4091,7 +4099,7 @@ ca0de51d37da5248	N	rule:N1	always earns x1.5 pay
 9c22dec522b1a743	N	rule:N1	an empty slot - no crash, no fallback
 593f9a1d86c1818c	N	rule:N1	anim_fps must be 0.5-15
 c148b7d5a3359c89	N	rule:N1	any moment now
-db480f6051fd1c85	N	rule:N1	any preset; this is the one you wear everywhere else
+db480f6051fd1c85	O	rule:O	any preset; this is the one you wear everywhere else
 7b1d45a11485f18f	N	rule:N1	applies only when everyone in the room agrees
 34e037d5352a3cd0	N	rev:07bbe007625bab5d a click or press on one of the mod's own buttons, rows, tiles or links; names no key	applying a language rebuilds the page, so it cannot be part of one atomic bulk write; press this row
 51965c0404a0449c	N	rule:N1	art submitted in-game
@@ -4209,7 +4217,7 @@ ab28e89d2a9fc74e	N	rule:N1	it only hides you from Home lists; it does not hide m
 8db28acc19b6e7d3	N	rule:N1	it opens a browser; nothing in game changes
 e076f29122f30e52	N	rule:N1	jump within 0.1s: up and away
 a7f8e7cc0d43d21e	N	rule:N1	just now
-0dd3a6f354eb8bd6	N	rule:N1	keeps a modded avatar out of games where it renders with holes
+0dd3a6f354eb8bd6	O	rule:O	keeps a modded avatar out of games where it renders with holes
 8736ade781bb7e93	N	rule:N1	keeps boards to players you can actually meet
 4cbe09f6351f1f35	N	rule:N1	kill boundary
 4b11e02d76ac718f	N	rule:N1	kills
@@ -4293,7 +4301,7 @@ ff83a9a220be04b9	N	rule:N1	one font at a time
 99bc7c117c72c212	N	rule:N1	online, data on, fighter
 65775754146f98c3	N	rule:N1	only after reading the armed warning
 effa17fb09544b59	N	rule:N1	only if it is 1-1
-2e642b708572d9d1	N	rule:N1	only presets an unmodded opponent's own loader can resolve are visible to them
+2e642b708572d9d1	O	rule:O	only presets an unmodded opponent's own loader can resolve are visible to them
 25d1391b89ec6443	N	rule:N1	only rare pulls, and only in one channel
 841cc10c82ddae23	N	rule:N1	only to leave for good
 0de78c988a927f0f	N	rule:N1	operator_key_invalid

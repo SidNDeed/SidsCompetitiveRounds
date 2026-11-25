@@ -352,6 +352,8 @@
   "<color=#FF6666>LOST</color>",
   "<color=#FF6666>NOT OPENED - set stock to start selling!</color>",
   "<color=#FF6688>* Live Ranked Series</color>",
+  "<color=#FF6B6B>Red ring</color> on preset {0}: it has items an unmodded player cannot see, so it is not used as your vanilla avatar",
+  "<color=#FF6B6B>Red ring</color> on preset {0}: it has never been customised, so it is not used as your vanilla avatar",
   "<color=#FF8888>Purchase failed: {0}</color>",
   "<color=#FF8888>The price changed - check the new price and buy again.</color>",
   "<color=#FF9060>press Ready Up</color>",
@@ -515,7 +517,6 @@
   "ASYNC (6-week)",
   "ASYNC MATCH DEADLINE",
   "AUTO-BALANCE",
-  "AVATAR PRESETS",
   "About",
   "About this library",
   "Abyss",
@@ -624,12 +625,8 @@
   "Aurora",
   "Aurora Gradient",
   "Automatic pick: {0}",
-  "Avatar auto-switch: <color=#88CCFF>OFF</color>",
-  "Avatar auto-switch: <color=#88CCFF>ON</color>",
   "Avatar auto-switch: <color=#88FF88>ON</color>",
   "Avatar auto-switch: <color=#FF9966>OFF</color>",
-  "Avatar defaults",
-  "Avatar presets",
   "Avatar swap",
   "Average FPS",
   "Average game",
@@ -736,7 +733,6 @@
   "Blood Moon",
   "Bloodbath",
   "Blue Cursor",
-  "Blue ring: your vanilla default",
   "Body colors",
   "Body colors in ROUNDS are team colors: the game holds four body skins and picks one by team number. Who gets which color follows from how each mode numbers its teams.\n\n<color=#FFD94D><b>VANILLA 1v1</b></color>\n\nIn a 1v1 each player is their own team: the first seat is team 0 and plays <color=#7FD4FF>orange</color>, the second is team 1 and plays <color=#7FD4FF>blue</color>. Vanilla never uses more than these two teams online.\n\n<color=#FFD94D><b>TEAM MODES: 2v2 AND 1v2</b></color>\n\n- <color=#7FD4FF>2v2</color> - the server splits the four players into two pairs when the match locks. Teammates share one body color: orange for the first team, blue for the second.\n- <color=#7FD4FF>1v2</color> - the solo player is one team (orange); the duo shares the other (blue).\n\n<color=#FFD94D><b>FFA: TEN PLAYERS, FOUR SKINS</b></color>\n\nIn FFA every player is their own team, numbered by lobby slot. ROUNDS ships exactly four body skins, so <color=#FF6666>colors repeat every four players</color>: the 1st, 5th and 9th players share a color, the 2nd, 6th and 10th share the next, and so on. That's deliberate - the mod adds no new skins, and the overhead nametags are what keep same-colored players apart. In a big lobby, read the name, not just the body.\n\n<color=#FFD94D><b>THE CARD-PICK SCREEN</b></color>\n\nThe body standing on the pick stage is a clone of the picker's skin. In team modes vanilla has two problems there: a load-order race can bake the WRONG team's color into that clone, and vanilla only ever presents one picker per round even when a losing team has two.\n\nThe mod fixes both. It re-checks the real team colors a few frames after the stage appears and retints the body if it came out wrong, and in 2v2 and 1v2 it re-runs the stage for each picker in turn - so every picker appears as themselves, in the right color. FFA doesn't use the vanilla stage at all: everyone picks at the same time on their own screen.\n\n<color=#FFD94D><b>CUSTOM PLAYER COLORS</b></color>\n\nA <color=#7FD4FF>player color</color> cosmetic from the shop (see <color=#7FD4FF>Shop & cosmetics</color>) replaces your team color on every modded player's screen; viewers can opt out with the Show Player Colors setting. Animated specials like Prismatic and Chrome cycle their color about 30 times a second. <color=#7FE87F>Players without the mod keep seeing standard orange and blue - to them your game looks untouched.</color>\n\nOn modded screens the color is also your team identity: point announcements call out your color's name (MUSTARD got a point, instead of ORANGE), the round-counter dots and the FFA score strip tint to match, and your in-game nametag tints too - unless a paid nametag color is equipped, which always wins. Identity is resolved from shared data, so everyone with the feature on sees the same names and dots; a player with it off sees vanilla bodies and tints (the custom team NAMES still show).",
   "Body/Team Color",
@@ -746,7 +742,6 @@
   "Boosters",
   "Both clients watch everything; only the elected reporter sends. Duplicates are absorbed, and the server re-checks ranked or casual when the report lands.",
   "Both ready! Joining match...",
-  "Both rings: this preset is both of your defaults",
   "Bottomless",
   "Bounce",
   "Bouncer",
@@ -850,6 +845,7 @@
   "Century Club",
   "Cerberus",
   "Change",
+  "Change this in the menu, outside a game room",
   "Change view",
   "Changes the menu cursor's shape. Works alongside an equipped cursor color.",
   "Character cosmetics - faces, eyes, and accessories, many made by community artists. Buy here, then equip them in ROUNDS' own character editor (F8 or main menu). Visible to all modded players.",
@@ -1237,7 +1233,6 @@
   "Emerald Name",
   "Emote dances for the hold-{0} wheel. Your character busts the move for everyone running the mod - but your own controls lock until the dance ends, so dance wisely.",
   "Empower",
-  "Empty",
   "Empty Power main",
   "Enable",
   "Enable Ranked first - the RLFP ping is for ranked matches.",
@@ -1447,7 +1442,6 @@
   "Gold betting runs on live 1v1, 2v2 and FFA games. This page covers who can bet, how the odds are priced, exactly when windows open and close, and what happens to your stake.\n\n<color=#FFD94D><b>WHO CAN BET</b></color>\n\n- Any registered player, staking 1 to 2000 Gold per bet. The stake is taken the moment the bet is placed.\n- You cannot bet on a match or lobby you are playing in, and banned players cannot bet.\n- <color=#7FE87F>Spectators CAN bet.</color> That is safe by design: the windows below close on early scoring, so watching a game never gets you a bet on a result that is already decided.\n- One bet per series in 1v1 and 2v2; one bet per game in FFA.\n- If any participant runs a mod older than 1.38.1, betting on that game is refused. Older clients cannot report live points, so the scoring cutoff could never fire - <color=#FF6666>the system fails closed rather than leave a window open.</color>\n- A linked Discord account can place the same bets through the bot's commands.\n\n<color=#FFD94D><b>ODDS: 1v1 AND 2v2</b></color>\n\n- Your multiplier is 1 divided by your side's win chance, computed from both sides' ratings AND their RD (see <color=#7FD4FF>Ratings (Glicko-2)</color>). Floor: 1.01x.\n- Uncertainty caps the price. With both sides established (RD 100 or below) the multiplier can reach 3.0x; the cap slides down to 1.0x as the higher RD rises to 300. A fresh account at RD 350 caps the price below the 1.10x acceptance gate - <color=#FF6666>an unknown simply can't be bet on, so a smurf can't be farmed for Gold.</color>\n- A side only accepts bets at 1.10x or better; below that it is locked.\n- 2v2 prices off the pair's average rating. A player's own 2v2 rating counts once they have 10 completed series; before that their 1v1 rating stands in.\n\n<color=#FFD94D><b>ODDS: FFA</b></color>\n\n- The server races every player to the lobby's score target and computes your pick's true chance of banking it first. Your multiplier is half of the fair price - the house keeps the other half.\n- Floors: 2.0x in lobbies of 5 or more, 1.4x at 3-4 players. For heavy favourites the floor gives way to 0.95 divided by their win chance, so a guaranteed-profit bet cannot exist.\n- Cap: 5.0x, or half the lobby size if that is lower, and it shrinks when ratings are uncertain.\n- A player with no FFA games yet is priced off their 1v1 rating at full uncertainty.\n\n<color=#FFD94D><b>WHEN BETS OPEN AND CLOSE</b></color>\n\nThe cutoff is scored points, never a clock:\n\n- <color=#7FD4FF>1v1 and 2v2</color> - open from the moment the series exists. Closed once 2 total points are scored in game 1, or the moment any game of the series is decided. Tournament series stay listed through the whole multi-day wait before the pair actually plays.\n- <color=#7FD4FF>FFA</color> - each bet targets the lobby's NEXT game. The window closes when the field scores 2 points in that game (1 point if the lobby's score target is 3 or lower). A lobby is only listed while a next game is plausible: up to 15 minutes while assembling with no games yet, and up to 30 minutes after its last recorded game. <color=#FF6666>Casual lobbies are never bettable.</color> Departed members are not valid targets.\n- <color=#7FD4FF>Lobby-phase bets</color> - hosted 2v2 and FFA lobbies take wagers while still FILLING. No odds are quoted yet; at Start the bet is priced from the final field and becomes a normal bet - provided your target is still there and the usual checks pass. Anything else (target left, odds too low, lobby never starts within 6 hours) refunds the stake.\n- 1v2 has no betting at all.\n\n<color=#FFD94D><b>PAYOUTS AND THE FIGHTER TAX</b></color>\n\n- A winning payout includes your stake back. 1v1 and 2v2 pay stake x odds rounded to the nearest Gold; FFA rounds DOWN.\n- If your winning bet's stored odds were 1.50x or below, 20% of the PROFIT goes to the fighter or team you backed - being worth betting on pays them too. The potential payout quoted when you place the bet already includes this tax.\n\n<color=#FFD94D><b>REFUNDS, AND WHERE TO SEE IT ALL</b></color>\n\nA refund returns exactly your stake:\n\n- 1v1: a non-tournament series with no game reported in its first 30 minutes is abandoned and refunds its bets. A series stalled for 60 minutes mid-series refunds its bets too, while the series itself stays resumable - <color=#FF6666>a refunded bet stays refunded even if that series is finished later.</color>\n- 2v2: refunds only when a series is cancelled. Disconnect-paused series wait for the admin ruling before anything settles.\n- FFA: refunds only for a game that never produced a recorded result. Played games always settle as won or lost.\n- At tiny stakes a WIN can pay exactly your stake (1g at 1.10x pays 1g). It is still a win: every bet's stored state - open, won, lost or refunded - is what displays, not the arithmetic.\n- Your full bet history across all modes is the bets ledger in the F5 menu. Live bettable games are listed in-game and mirrored in the Discord live-bets channel and its bet commands.",
   "Gold headband",
   "Gold per game",
-  "Gold ring: your modded default",
   "Gold this set",
   "Golden Eagle",
   "Goober",
@@ -1497,7 +1491,6 @@
   "Hard to hit",
   "Hare Apparent",
   "Harlequin",
-  "Has modded items",
   "Hasty",
   "Hatchling",
   "He/him",
@@ -1828,10 +1821,7 @@
   "Mirrored chrome with a soft shifting tint.",
   "Mod controls",
   "Mod display language. Machine-translated drafts until community moderators review them — card text in matches follows ROUNDS' own language setting.",
-  "Modded",
-  "Modded avatar",
-  "Modded avatar: <color=#88CCFF>{0}</color>",
-  "Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave.",
+  "Modded avatar, <color=#FFD94D>gold ring</color>: {0}",
   "Mode closed",
   "Mode: <color=#88CCFF>vanilla music</color>",
   "Mode: <color=#88FF88>custom music</color>",
@@ -1960,7 +1950,8 @@
   "No messages in this channel yet.",
   "No messages yet.",
   "No opponent has enough ranked series against this group yet.",
-  "No preset is free of modded items yet.",
+  "No preset an unmodded player can see yet: build one from base-game items only",
+  "No preset has been customised yet: build one in the character menu first",
   "No ranked 1v1 series recorded for the selected players yet.",
   "No reason was given.",
   "No recent series",
@@ -1988,7 +1979,6 @@
   "Not now",
   "Not on sale yet",
   "Not ready yet",
-  "Not set",
   "Not started",
   "Not started - buy {0} in the Shop to begin this ladder.",
   "Not started.",
@@ -2227,7 +2217,6 @@
   "Premium: northern-lights walls shimmering between polar teal and violet in a polar night",
   "Preparing your card picture...",
   "Preset {0}",
-  "Preset {0} — has items an unmodded player cannot see",
   "President Meow",
   "Press\n[{0}]\nto join",
   "Press Enable on the RANKED row first - the RLFP ping is only for ranked matches.",
@@ -2409,7 +2398,6 @@
   "Red Name",
   "Red Scarf",
   "Red mouth",
-  "Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default",
   "Redrawn from Spirit's diagram: Conditional damage never Refreshes twice in a row.",
   "Reef Shark",
   "Refresh",
@@ -2959,8 +2947,6 @@
   "The pack price changed - check the new price and try again",
   "The picture was not ready in time - try again",
   "The pool changed while your pack was opening - nothing was charged, try again",
-  "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.",
-  "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
   "The purple the Demonic Pact card is drawn in.",
   "The report could not be read",
   "The report could not be sent. Try again later.",
@@ -3200,9 +3186,7 @@
   "VANILLA GROW: FRAME RATE CHANGES DAMAGE",
   "VOTING / SIGNUPS OPEN",
   "Valid upload_request_id is required",
-  "Vanilla",
-  "Vanilla avatar",
-  "Vanilla avatar: <color=#88CCFF>{0}</color>",
+  "Vanilla avatar, <color=#7FD4FF>blue ring</color>: {0}",
   "Vanilla stays vanilla",
   "Velvet",
   "Verified movement tech: the shield edge bounce, wall jumps, and the flying bounce. Every rule on this page comes straight from the game's code.\n\n<color=#FFD94D><b>THE SHIELD EDGE BOUNCE</b></color>\n\nThe arena has a hard kill boundary just off-screen. While you are past it, the game checks you every 0.1 seconds:\n\n- <color=#FF6666>Not blocking:</color> you take a 51-damage lethal hit and an impulse back toward the arena. At 100 HP, two unshielded edge hits kill you.\n- <color=#7FE87F>Blocking:</color> no damage at all, and the return impulse is twice as strong. Your old velocity is zeroed first, so the bounce is clean and predictable no matter how fast you were flying out.\n\nThe block window is 0.3 seconds and the edge check ticks every 0.1 seconds, so the press can slightly TRAIL your exit and still count. Getting launched off-screen is survivable on demand: block as you cross the edge and you come back harder, for free. In a knockback war this is the difference between a lost point and a return volley.\n\n<color=#FFD94D><b>WALL JUMPS AND JUMP REFRESH</b></color>\n\n- Touching a wall in the air while holding movement INTO it counts as a wall grab. Unless you jumped within the last 0.15 seconds, <color=#7FE87F>a wall touch refreshes ALL of your jumps</color>.\n- Pressing jump within 0.1 seconds of a wall touch performs a wall jump: up and away from the wall instead of straight up.\n- Ground jumps add extra horizontal push proportional to how fast you were already moving sideways; wall jumps skip that bonus.\n- Holding jump keeps adding upward force for a short moment after takeoff - tap for a short hop, hold for full height.\n- While hanging close to a wall, your time-in-air counts more slowly for game systems that care about air time.\n\n<color=#FFD94D><b>THE FLYING BOUNCE</b></color>\n\nA hit big enough to set you 'flying' changes how walls treat you: while flying, hitting map geometry reflects your velocity off the surface, stuns you for 0.2 seconds, and deals a 5-damage self-hit. The reflected launch comes out after a quarter-second hold.\n\nThat self-hit is an ordinary blockable hit: <color=#7FE87F>blocking at the moment of wall impact negates the 5 damage</color>.\n\n<color=#FFD94D><b>MYTHS THE CODE SAYS NO TO</b></color>\n\n- <color=#8A8A93>Wall sliding is real, but not where you'd think: pressing into a wall damps your speed a little and keeps resetting the gravity ramp, so you do fall slower - while the stat actually named 'wall grab drag' does nothing at all.</color>\n- <color=#8A8A93>Cards that advertise a self-push on block do nothing on a normal block press - the game's own block window suppresses the push before it can apply. Do not draft them for movement.</color>\n\n<color=#FFD94D><b>SHIELD CHARGE IS THE REAL BLOCK MOVEMENT</b></color>\n\nShield Charge launches you along your AIM direction on any block press, and the launch works during your own block window. Hitting a player cancels the launch, damages and knocks them back, and grants a bonus block. It also combos with the wall rules above: charge into a wall, get your jumps refreshed, wall-jump out.",
@@ -3417,6 +3401,7 @@
   "Your no-show penalty: <color=#FFCC44>{0}%</color>",
   "Your opponent is banned from the mod - leaving match.",
   "Your opponent never joined. Returning to menu - you stay ready, and the server forfeits the match to you if they don't show.",
+  "Your own avatar is being put back first: try again in a moment",
   "Your pack was opened but its answer could not be read - check your binder",
   "Your packs",
   "Your personal breakdown appears here once gold data loads.",
@@ -3444,7 +3429,6 @@
   "an empty slot - no crash, no fallback",
   "anim_fps must be 0.5-15",
   "any moment now",
-  "any preset; this is the one you wear everywhere else",
   "applies only when everyone in the room agrees",
   "applying a language rebuilds the page, so it cannot be part of one atomic bulk write; press this row to apply the detected id",
   "art submitted in-game",
@@ -3560,7 +3544,6 @@
   "it opens a browser; nothing in game changes",
   "jump within 0.1s: up and away",
   "just now",
-  "keeps a modded avatar out of games where it renders with holes",
   "keeps boards to players you can actually meet",
   "kill boundary",
   "kills",
@@ -3641,7 +3624,6 @@
   "online, data on, fighter",
   "only after reading the armed warning",
   "only if it is 1-1",
-  "only presets an unmodded opponent's own loader can resolve are visible to them",
   "only rare pulls, and only in one channel",
   "only to leave for good",
   "operator_key_invalid",
@@ -5638,6 +5620,16 @@
    "location": "BuildLeaderboardTab",
    "kind": "CreateText"
   },
+  "<color=#FF6B6B>Red ring</color> on preset {0}: it has items an unmodded player cannot see, so it is not used as your vanilla avatar": {
+   "surface": "AvatarGridControls",
+   "location": "RedText",
+   "kind": "TrF"
+  },
+  "<color=#FF6B6B>Red ring</color> on preset {0}: it has never been customised, so it is not used as your vanilla avatar": {
+   "surface": "AvatarGridControls",
+   "location": "RedText",
+   "kind": "TrF"
+  },
   "<color=#FF8888>Purchase failed: {0}</color>": {
    "surface": "NativeUI, TitleLaddersUI",
    "location": "CreateShopRow, OnActionClicked",
@@ -6453,11 +6445,6 @@
    "location": "BuildTeamFormat",
    "kind": "Tr"
   },
-  "AVATAR PRESETS": {
-   "surface": "AvatarPresetPicker",
-   "location": "PlaceRow, RowLabel",
-   "kind": "Tr"
-  },
   "About": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
@@ -6998,35 +6985,15 @@
    "location": "FfaPickPhase",
    "kind": "TrF"
   },
-  "Avatar auto-switch: <color=#88CCFF>OFF</color>": {
-   "surface": "AvatarPresetPicker",
-   "location": "Rebuild",
-   "kind": "CreateButton"
-  },
-  "Avatar auto-switch: <color=#88CCFF>ON</color>": {
-   "surface": "AvatarPresetPicker",
-   "location": "Rebuild",
-   "kind": "CreateButton"
-  },
   "Avatar auto-switch: <color=#88FF88>ON</color>": {
-   "surface": "NativeUI",
-   "location": "PaintAvatarAuto",
-   "kind": "SetText"
-  },
-  "Avatar auto-switch: <color=#FF9966>OFF</color>": {
-   "surface": "NativeUI",
-   "location": "PaintAvatarAuto",
-   "kind": "SetText"
-  },
-  "Avatar defaults": {
-   "surface": "AvatarDefaults",
-   "location": "PaintLegend",
+   "surface": "AvatarGridControls",
+   "location": "AutoText",
    "kind": "Tr"
   },
-  "Avatar presets": {
-   "surface": "AvatarPresetPicker",
-   "location": "Rebuild",
-   "kind": "CreateText"
+  "Avatar auto-switch: <color=#FF9966>OFF</color>": {
+   "surface": "AvatarGridControls",
+   "location": "AutoText",
+   "kind": "Tr"
   },
   "Avatar swap": {
    "surface": "NativeUI.Keybinds",
@@ -7134,8 +7101,8 @@
    "kind": "shop"
   },
   "Back": {
-   "surface": "AvatarPresetPicker, CompetitiveUI, MailUI +1",
-   "location": "BuildCompose, BuildReaderView, DrawConsentDeclineConfirm +1",
+   "surface": "CompetitiveUI, MailUI, PlayerCardsUI",
+   "location": "BuildCompose, BuildReaderView, DrawConsentDeclineConfirm",
    "kind": "CreateButton, Tr"
   },
   "Back in the Quick Match queue — searching for an opponent.": {
@@ -7558,11 +7525,6 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
-  "Blue ring: your vanilla default": {
-   "surface": "AvatarDefaults, AvatarPresetPicker",
-   "location": "PaintLegend, Rebuild",
-   "kind": "Tr"
-  },
   "Body colors": {
    "surface": "InfoViz",
    "location": "BuildVisibilitySeats",
@@ -7607,11 +7569,6 @@
    "surface": "ApiClient",
    "location": "ReadyUp, UpdateQueuePoll",
    "kind": "ShowNotification"
-  },
-  "Both rings: this preset is both of your defaults": {
-   "surface": "AvatarDefaults, AvatarPresetPicker",
-   "location": "PaintLegend, Rebuild",
-   "kind": "Tr"
   },
   "Bottomless": {
    "surface": "shop catalog",
@@ -8128,6 +8085,11 @@
    "location": "BuildTotalsPages",
    "kind": "Tr"
   },
+  "Change this in the menu, outside a game room": {
+   "surface": "AvatarGridControls",
+   "location": "AnswerText",
+   "kind": "Tr"
+  },
   "Change view": {
    "surface": "NativeUI",
    "location": "BuildHomeTab, RefreshChatLog",
@@ -8399,8 +8361,8 @@
    "kind": "shop"
   },
   "Clear": {
-   "surface": "AvatarPresetPicker, NativeUI, NativeUI.Keybinds",
-   "location": "BuildCompareTab, BuildInfoTab, BuildLeaderboardTab +3",
+   "surface": "NativeUI, NativeUI.Keybinds",
+   "location": "BuildCompareTab, BuildInfoTab, BuildLeaderboardTab +2",
    "kind": "CreateButton, Tr"
   },
   "Clear Search": {
@@ -10063,11 +10025,6 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
-  "Empty": {
-   "surface": "AvatarPresetPicker",
-   "location": "BuildTile",
-   "kind": "SetText"
-  },
   "Empty Power main": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -11113,11 +11070,6 @@
    "location": "BuildTotalsPages",
    "kind": "Tr"
   },
-  "Gold ring: your modded default": {
-   "surface": "AvatarDefaults, AvatarPresetPicker",
-   "location": "PaintLegend, Rebuild",
-   "kind": "Tr"
-  },
   "Gold this set": {
    "surface": "SessionReportModel",
    "location": "BuildTotalsPages",
@@ -11362,11 +11314,6 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
-  },
-  "Has modded items": {
-   "surface": "AvatarPresetPicker",
-   "location": "BuildTile",
-   "kind": "Tr"
   },
   "Hasty": {
    "surface": "shop catalog",
@@ -13018,25 +12965,10 @@
    "location": "BuildSettingsTab",
    "kind": "Tr"
   },
-  "Modded": {
-   "surface": "AvatarPresetPicker",
-   "location": "BuildTile",
-   "kind": "CreateButton"
-  },
-  "Modded avatar": {
-   "surface": "NativeUI",
-   "location": "BuildSettingsTab",
-   "kind": "Tr"
-  },
-  "Modded avatar: <color=#88CCFF>{0}</color>": {
-   "surface": "AvatarPresetPicker, NativeUI",
-   "location": "PaintAvatarModded, Rebuild",
+  "Modded avatar, <color=#FFD94D>gold ring</color>: {0}": {
+   "surface": "AvatarGridControls",
+   "location": "ModdedText",
    "kind": "TrF"
-  },
-  "Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave.": {
-   "surface": "NativeUI, SettingsDescriptors.g",
-   "location": "BuildSettingsTab, HelpBodyTr",
-   "kind": "Tr"
   },
   "Mode closed": {
    "surface": "ApiClient",
@@ -13678,9 +13610,14 @@
    "location": "BuildCompareNemesisPanel",
    "kind": "Tr"
   },
-  "No preset is free of modded items yet.": {
-   "surface": "AvatarDefaults",
-   "location": "VanillaOptionNames",
+  "No preset an unmodded player can see yet: build one from base-game items only": {
+   "surface": "AvatarGridControls",
+   "location": "AnswerText",
+   "kind": "Tr"
+  },
+  "No preset has been customised yet: build one in the character menu first": {
+   "surface": "AvatarGridControls",
+   "location": "AnswerText",
    "kind": "Tr"
   },
   "No ranked 1v1 series recorded for the selected players yet.": {
@@ -13729,8 +13666,8 @@
    "kind": "Tr"
   },
   "None": {
-   "surface": "PlayerCardsUI",
-   "location": "DanceItemLabel",
+   "surface": "AvatarDefaults, PlayerCardsUI",
+   "location": "DanceItemLabel, PresetLabel",
    "kind": "Tr"
   },
   "Noobie": {
@@ -13816,11 +13753,6 @@
   "Not ready yet": {
    "surface": "ApiClient",
    "location": "SpectateReason, SpectateReasonExact",
-   "kind": "Tr"
-  },
-  "Not set": {
-   "surface": "AvatarDefaults",
-   "location": "PresetLabel",
    "kind": "Tr"
   },
   "Not started": {
@@ -15013,11 +14945,6 @@
    "location": "PresetLabel",
    "kind": "TrF"
   },
-  "Preset {0} — has items an unmodded player cannot see": {
-   "surface": "AvatarDefaults",
-   "location": "VanillaOptionNames",
-   "kind": "TrF"
-  },
   "President Meow": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -15922,11 +15849,6 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
-  },
-  "Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default": {
-   "surface": "AvatarDefaults, AvatarPresetPicker",
-   "location": "PaintLegend, Rebuild",
-   "kind": "Tr"
   },
   "Redrawn from Spirit's diagram: Conditional damage never Refreshes twice in a row.": {
    "surface": "InfoViz",
@@ -18673,16 +18595,6 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
-  "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.": {
-   "surface": "NativeUI, SettingsDescriptors.g",
-   "location": "BuildSettingsTab, HelpBodyTr",
-   "kind": "Tr"
-  },
-  "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.": {
-   "surface": "NativeUI, SettingsDescriptors.g",
-   "location": "BuildSettingsTab, HelpBodyTr",
-   "kind": "Tr"
-  },
   "The purple the Demonic Pact card is drawn in.": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -19878,19 +19790,9 @@
    "location": "TrRefusalDetail",
    "kind": "Tr"
   },
-  "Vanilla": {
-   "surface": "AvatarPresetPicker",
-   "location": "BuildTile",
-   "kind": "CreateButton"
-  },
-  "Vanilla avatar": {
-   "surface": "NativeUI",
-   "location": "BuildSettingsTab",
-   "kind": "Tr"
-  },
-  "Vanilla avatar: <color=#88CCFF>{0}</color>": {
-   "surface": "AvatarPresetPicker, NativeUI",
-   "location": "PaintAvatarVanilla, Rebuild",
+  "Vanilla avatar, <color=#7FD4FF>blue ring</color>: {0}": {
+   "surface": "AvatarGridControls",
+   "location": "VanillaText",
    "kind": "TrF"
   },
   "Vanilla stays vanilla": {
@@ -20963,6 +20865,11 @@
    "location": "PollRoomState",
    "kind": "ShowNotification"
   },
+  "Your own avatar is being put back first: try again in a moment": {
+   "surface": "AvatarGridControls",
+   "location": "AnswerText",
+   "kind": "Tr"
+  },
   "Your pack was opened but its answer could not be read - check your binder": {
    "surface": "PlayerCardsUI",
    "location": "HandleAnswer",
@@ -21096,11 +21003,6 @@
   "any moment now": {
    "surface": "NativeUI",
    "location": "RefreshTeamTab",
-   "kind": "Tr"
-  },
-  "any preset; this is the one you wear everywhere else": {
-   "surface": "SettingsDescriptors.g",
-   "location": "ReasonTr",
    "kind": "Tr"
   },
   "applies only when everyone in the room agrees": {
@@ -21678,11 +21580,6 @@
    "location": "Ago",
    "kind": "Tr"
   },
-  "keeps a modded avatar out of games where it renders with holes": {
-   "surface": "SettingsDescriptors.g",
-   "location": "ReasonTr",
-   "kind": "Tr"
-  },
   "keeps boards to players you can actually meet": {
    "surface": "SettingsDescriptors.g",
    "location": "ReasonTr",
@@ -22081,11 +21978,6 @@
   "only if it is 1-1": {
    "surface": "InfoViz",
    "location": "BuildSeriesFormat",
-   "kind": "Tr"
-  },
-  "only presets an unmodded opponent's own loader can resolve are visible to them": {
-   "surface": "SettingsDescriptors.g",
-   "location": "ReasonTr",
    "kind": "Tr"
   },
   "only rare pulls, and only in one channel": {
