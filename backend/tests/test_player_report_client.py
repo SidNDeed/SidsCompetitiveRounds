@@ -808,7 +808,10 @@ def _r10(src):
     answered = _lines(_body(ui, ADMIN_ANSWERED))
     assert answered[1:3] == ["if (_adminClosed) return;", ADMIN_CLOSES], answered
     assert ADMIN_CLOSES in _lines(_body(ui, COUNT)), _lines(_body(ui, COUNT))
-    assert _code(ui).count("_adminClosed = ") == 2, "the flag is written somewhere else"
+    # the refusal sets it, OpenAdmin keeps it, and the authority drop (F1 of CLIENT-FOLD-4-FIX1)
+    # clears it with every other field the viewer holds for the identity it was read for
+    assert "_adminClosed = false;" in _lines(_body(ui, DROP_ADMIN)), "the authority drop does not clear the flag"
+    assert _code(ui).count("_adminClosed = ") == 3, "the flag is written somewhere else"
 
 
 def test_r10_the_admins_requests_are_signed_apart_and_stop_after_a_refusal():
@@ -1382,6 +1385,8 @@ STATUS_WRITES = ('private static string _adminStatus = "";',
                  'if (!ApiClient.IsAdmin) { _adminStatus = I18n.Tr("Not allowed."); return; }',      # LoadAdmin, no request
                  "if (!_adminClosed) _adminStatus = said;",                                          # the list's answer
                  'if (!_adminClosed) _adminStatus = I18n.Tr("Report closed.");')                     # the close's answer
+DROP_ADMIN = "internal static void DropAdminData()"
+DROP_STATUS = '_adminStatus = "";'
 
 
 def _r24(src):
@@ -1391,7 +1396,9 @@ def _r24(src):
     assert _lines(_body(ui, ADMIN_ANSWERED)) == ["{", "if (_adminClosed) return;", ADMIN_CLOSES, STATUS_WRITES[2], "}"], \
         _lines(_body(ui, ADMIN_ANSWERED))
     writes = [l for l in _lines(_code(ui)) if "_adminStatus = " in l]
-    assert writes == list(STATUS_WRITES), writes
+    # F1 (CLIENT-FOLD-4-FIX1): the authority drop empties the line with the rest of the viewer
+    assert writes == list(STATUS_WRITES[:3]) + [DROP_STATUS] + list(STATUS_WRITES[3:]), writes
+    assert DROP_STATUS in _lines(_body(ui, DROP_ADMIN))
     assert STATUS_WRITES[4] in _lines(_body(ui, LOAD_ADMIN))
     assert STATUS_WRITES[5] in _lines(_body(ui, CLOSE_REPORT))
 
@@ -1465,7 +1472,10 @@ def _m3(src):
             assert _flat_m3(_body(ui, answer)).startswith("{" + tracker + ".End();"), "%s does not end %s first" % (answer, tracker)
         else:
             assert re.search(r"=>\{" + re.escape(tracker) + r"\.End\(\);", body), "%s's callback does not end %s first" % (fn, tracker)
-        assert _flat_m3(code).count(tracker + ".Begin();") == 1 and _flat_m3(code).count(tracker + ".End();") == 1, tracker
+        # F1 (CLIENT-FOLD-4-FIX1): the authority drop ends the admin viewer's three requests too
+        dropped = tracker in ("_adminLoadOnHost", "_closeOnHost", "_logOnHost")
+        assert (tracker + ".End();" in _flat_m3(_body(ui, DROP_ADMIN))) == dropped, "%s: the authority drop" % tracker
+        assert _flat_m3(code).count(tracker + ".Begin();") == 1 and _flat_m3(code).count(tracker + ".End();") == 1 + dropped, tracker
     release = _flat_m3(_body(ui, RELEASE))
     for want in ("if(_sendOnHost.Lost())", "Finish(0,\"\",false);", "if(_adminLoadOnHost.Lost())_adminLoading=false;",
                  "if(_closeOnHost.Lost()){_closing=false;", "if(_logOnHost.Lost()){_logLoading=false;"):
