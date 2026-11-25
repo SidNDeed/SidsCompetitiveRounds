@@ -5,7 +5,10 @@ measures, after each write, as preferred and as minimum width.
 
 F7: a row of the list picker. Its text starts at the left edge and ends by
 measure (TextFitRules, executed by the harness suite "textfit"); a cut row shows
-its whole text in a hover line; the search hint is the field's own size.
+its whole text in a hover line; the search hint is the field's own size. A
+ban's row (the bans search; the look of 2026-11-24, L2) is as high as its text
+wrapped and is not cut: F7 holds the row's height line, and
+test_bans_page_client.py holds that branch.
 
 Every claim runs three ways, as in test_avatar_preset_picker.py: on the tree, on
 an in-memory mutation (red) and on an in-memory control edit (green)."""
@@ -73,7 +76,8 @@ def _f7(src):
     body = _body(src[NU], LIST)
     order = ['var b = UIFactory.CreateButton($"Pk{i}", pickerListContent.transform, "", 15f, C_WHITE,',
              "sizeDelta: new Vector2(PICKER_ROW_W, 26));",
-             "UIFactory.AddLE(b, prefW: PICKER_ROW_W, prefH: 26, flexW: 0, flexH: 0);",
+             "float rowH = pickerSearchBans ? (float)BanRules.PickerRowHeight(disp) : 26f;",
+             "UIFactory.AddLE(b, prefW: PICKER_ROW_W, minH: pickerSearchBans ? rowH : -1f, prefH: rowH, flexW: 0, flexH: 0);",
              "var rowTxt = UIFactory.GetButtonText(b);", "UIFactory.FitOneLine(rowTxt);",
              "UIFactory.SetAlign(rowTxt, UIFactory.AlignMidLeft);",
              "rowTxtRT.offsetMin = new Vector2(PICKER_ROW_PAD, 0f);", "rowTxtRT.offsetMax = new Vector2(-PICKER_ROW_PAD, 0f);",
