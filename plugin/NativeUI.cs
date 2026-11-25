@@ -24144,8 +24144,11 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             adminBansContainer = banSV.content;
             // The region file's licence: its credit stands once on this tab,
             // small and not translated, whenever a row draws a region
-            // (BanRules.ListCreditLine); the Links window draws its own.
-            txtAdminBansCredit = UIFactory.CreateText("ABCredit", panel.transform, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 18));
+            // (BanRules.ListCreditLine); the Links window draws its own. Made
+            // at BanRules.InkPt, the size where the hyphen of "DB-IP.com"
+            // draws (look 2026-11-24, L1).
+            txtAdminBansCredit = UIFactory.CreateText("ABCredit", panel.transform, "", BanRules.InkPt, C_LABEL, UIFactory.AlignMidLeft,
+                sizeDelta: new Vector2(600, (float)BanRules.LineHeight(BanRules.InkPt)));
             UIFactory.FitOneLine(txtAdminBansCredit);
             (txtAdminBansCredit as Component)?.gameObject.SetActive(false);
             return panel;

@@ -314,8 +314,20 @@ namespace CompetitiveRounds
 
         // ── the height of a wrapped text ────────────────────────────────────
 
+        /// <summary>The smallest size a text of the Banned tab is made at when
+        /// it can carry a hyphen: a name, a reason, the details, a region, a
+        /// date in the YMD order, the region credit, the id line in Swedish
+        /// ("Steam-ID"). The look of 2026-11-24 (L1) saw the credit at 12 pt
+        /// draw "DB IP.com". The game's SDF font draws a hyphen under a pixel
+        /// tall at these sizes: on the broadcast seat's 1080p window, bold and
+        /// with the heavy material, it drew no pixel at 12 pt and drew at 14
+        /// (v1.41.0 item 23 round 2, NativeUI's MUSIC_NOTE_STYLE): an
+        /// observation at that scale, not a property of the font. A text the
+        /// tab makes under this size is a button whose label has no hyphen in
+        /// any language (test_bans_page_client).</summary>
+        internal const int InkPt = 14;
         internal const int RowHeadPt = 15;
-        internal const int RowTextPt = 13;
+        internal const int RowTextPt = InkPt;
         internal const int RowIdLine = 24;
         internal const int RowGap = 2;
         internal const int RowPad = 6;

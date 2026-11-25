@@ -21,7 +21,10 @@ plugin source where those rules meet Unity:
     measured on the ban page (the Settings row has none: its page is never
     open on a locked account);
   - the picker searches the details, and the consent text gained one sentence
-    below its long key.
+    below its long key;
+  - every text the Banned tab makes is made where the game's font draws a
+    hyphen (L1 of the look): at BanRules.InkPt or more, or it is a button
+    whose label has no hyphen in any language.
 
 Every check has a control: the same check on a copy with one change, which
 must make that check's own line appear. Where one check walks a list (the
@@ -363,3 +366,101 @@ def test_the_info_library_says_what_a_ban_is_at_this_tip():
     assert src["I18nCatalogues.cs"].count(SENTENCE) == 4
     assert "may write to the admins, and nothing else" not in src["InfoLibrary.cs"] + src["I18nCatalogues.cs"]
     assert "sessions revoked, queues blocked, ranked refused" not in src["InfoLibrary.cs"] + src["I18nCatalogues.cs"]
+
+
+# L1 (look 2026-11-24): the tab's credit, made at 12 pt, drew "DB IP.com". By
+# class: every text the Banned tab makes is made at BanRules.InkPt or more, the
+# size where the game's SDF font was seen to draw a hyphen, and a button made
+# under it has no hyphen in its label, in English or in any catalogue. The
+# picker's ban rows (names, reasons, ids) are made at InkPt or more too.
+TAB = "private static GameObject BuildBannedTab(Transform parent)"
+PICKER = "private static void RebuildPickerList()"
+FLOOR_PT = 12.0   # UIFactory.CreateText raises any size under it to it
+_STR = r'"(?:[^"\\]|\\.)*"'
+
+
+@lru_cache(maxsize=64)
+def _code(text: str, sig: str = None) -> str:
+    """code_of, kept per (text, signature), as _flat_code."""
+    return code_of(text, sig)
+
+
+def _ints(src: dict) -> dict:
+    return dict(re.findall(r"internal const int (\w+) = (\w+);", _code(src["BanListRules.cs"])))
+
+
+def _pt(expr: str, ints: dict):
+    """The size a text is drawn at: a literal or a BanRules constant, never
+    under CreateText's floor; None for an expression this check cannot read."""
+    expr = expr.strip()
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)f?", expr)
+    if m:
+        return max(float(m.group(1)), FLOOR_PT)
+    m = re.fullmatch(r"BanRules\.(\w+)", expr)
+    name, hops = (m.group(1) if m else None), 0
+    while name in ints and hops < 8:
+        name, hops = ints[name], hops + 1
+    return max(float(name), FLOOR_PT) if name and name.isdigit() else None
+
+
+def _hyphened(src: dict, label: str) -> list:
+    """The label and each catalogue's row for it, those that carry a hyphen."""
+    rows = re.findall(r'\["' + re.escape(label) + r'"\]\s*=\s*"((?:[^"\\]|\\.)*)"', src["I18nCatalogues.cs"])
+    return [t for t in [label] + rows if "-" in t]
+
+
+def _ink_problems(src: dict) -> list:
+    out = []
+    ints = _ints(src)
+    ink = _pt("BanRules.InkPt", ints)
+    if ink is None or ink < 14:
+        return ["InkPt is under 14, the size the hyphen was seen to draw at"]
+    read = {"text": 0, "line": 0, "button": 0}
+
+    def under(what, expr):
+        pt = _pt(expr, ints)
+        if pt is None or pt < ink:
+            out.append("%s is made at %s pt, under InkPt (%g)" % (what, expr.strip() if pt is None else "%g" % pt, ink))
+
+    for sig in (TAB, BUILD):
+        body = _code(src["NativeUI.cs"], sig)
+        for m in re.finditer(r'UIFactory\.CreateText\(\s*"(\w+)"\s*,[^,]+,\s*(?:' + _STR + r'|[^,]+?)\s*,\s*([^,]+?)\s*,', body):
+            read["text"] += 1
+            under(m.group(1), m.group(2))
+        for m in re.finditer(r'BanRowLine\(\s*col\.transform\s*,\s*"(\w+)"\s*,\s*([^,]+?)\s*,', body):
+            read["line"] += 1
+            under(m.group(1), m.group(2))
+        for m in re.finditer(r'UIFactory\.CreateButton\(\s*\$?"(\w+?)(?:\{idx\})?"\s*,[^,]+,\s*(' + _STR + r')\s*,\s*([^,]+?)\s*,([^;]*);', body):
+            read["button"] += 1
+            pt = _pt(m.group(3), ints)
+            if pt is not None and pt >= ink:
+                continue
+            labels = [m.group(2)[1:-1]] + re.findall(r'I18n\.Tr\(\s*"((?:[^"\\]|\\.)*)"\s*\)', m.group(4))
+            for label in dict.fromkeys(labels):
+                for t in _hyphened(src, label):
+                    out.append('%s (%s pt) carries a hyphen: "%s"' % (m.group(1), "%g" % pt if pt else m.group(3).strip(), t))
+    if read["text"] < 3 or read["line"] < 5 or read["button"] < 6:
+        out.append("the check read too few of the tab's texts: %r" % read)
+    m = re.search(r'CreateButton\(\s*\$"Pk\{i\}"\s*,[^,]+,\s*' + _STR + r'\s*,\s*([^,]+?)\s*,', _code(src["NativeUI.cs"], PICKER))
+    if not m or (_pt(m.group(1), ints) or 0) < ink:
+        out.append("the picker's row is made under InkPt")
+    return out
+
+
+def test_l1_every_text_of_the_banned_tab_is_made_where_a_hyphen_draws():
+    assert _ink_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("NativeUI.cs", '"ABCredit", panel.transform, "", BanRules.InkPt,', '"ABCredit", panel.transform, "", 12f,',
+     "ABCredit is made at 12 pt, under InkPt (14)"),
+    ("BanListRules.cs", "internal const int RowTextPt = InkPt;", "internal const int RowTextPt = 13;",
+     "ABR is made at 13 pt, under InkPt (14)"),
+    ("BanListRules.cs", "internal const int InkPt = 14;", "internal const int InkPt = 12;",
+     "InkPt is under 14, the size the hyphen was seen to draw at"),
+    ("I18nCatalogues.cs", '["Copied"] = "Kopierat",', '["Copied"] = "Kopi-erat",', 'ABCP (12 pt) carries a hyphen: "Kopi-erat"'),
+    ("NativeUI.cs", 'CreateButton($"Pk{i}", pickerListContent.transform, "", 15f,',
+     'CreateButton($"Pk{i}", pickerListContent.transform, "", 12f,', "the picker's row is made under InkPt"),
+])
+def test_control_the_ink(name, old, new, want):
+    assert want in _ink_problems(_control(_src(), name, old, new))

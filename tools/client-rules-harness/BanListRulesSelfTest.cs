@@ -156,18 +156,19 @@ namespace CompetitiveRounds
             // The column: 1812 - 60 - (75+6) - (90+6) - (70+6) - (70+6) = 1423.
             double col = RowColumn();
             Eq(r, "V2 height: the column in English", col.ToString(inv), "1423");
-            // 'x' is 8.5 at 13 pt: 167 of them are 1419.5 <= 1423 and 168 are
-            // 1428, so a line holds 167. The reason of 256: 167 + 89, 2 lines.
-            // The details line is "Details: " and 2000 in one word: "Details:"
-            // alone on the first line, then 2000 / 167 = 11.98, 12 lines: 13.
+            // The row's texts are at InkPt, 14 pt (L1): 'x' is 8.5 x 14 / 13 =
+            // 9.154; 155 of them are 1418.8 <= 1423 and 156 are 1428, so a line
+            // holds 155. The reason of 256: 155 + 101, 2 lines. The details
+            // line is "Details: " and 2000 in one word: "Details:" alone on the
+            // first line, then 2000 / 155 = 12.9, 13 lines: 14.
             var e = One(Eight.Replace("made-up reason", new string('x', ReasonMax)) + ",\"details\":\"" + new string('x', DetailsMax) + "\"");
             var t = RowText(e, "left", BFlat, BDate);
             Eq(r, "V2 height: the reason of 256 and the details of 2000 are whole", t.Reason.Length + "|" + t.Details.Length, "256|2009");
-            Eq(r, "V2 height: the lines of the reason and of the details", WrappedLines(t.Reason, RowTextPt, col) + "|" + WrappedLines(t.Details, RowTextPt, col), "2|13");
+            Eq(r, "V2 height: the lines of the reason and of the details", WrappedLines(t.Reason, RowTextPt, col) + "|" + WrappedLines(t.Details, RowTextPt, col), "2|14");
             // X5: the date and the admin are a wrapped line of their own. With an
-            // admin's name of 200 x: "Banned 2026-11-20 by" is 51 + 4.5 + 85 + 4.5
-            // + 17 = 162 on the first line; the name moves to the second and is
-            // broken after 167: 3 lines.
+            // admin's name of 200 x: "Banned 2026-11-20 by" is 54.9 + 4.8 + 91.5 +
+            // 4.8 + 18.3 = 174.4 on the first line; the name moves to the second
+            // and is broken after 155: 3 lines.
             var m = RowText(One(Eight + ",\"banned_by_name\":\"" + new string('x', 200) + "\""), "left", BFlat, BDate);
             Eq(r, "row (X5): a long admin's name wraps the date line",
                WrappedLines(m.Meta, RowTextPt, col).ToString(), "3");
