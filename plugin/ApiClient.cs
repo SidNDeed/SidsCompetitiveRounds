@@ -6473,6 +6473,16 @@ namespace CompetitiveRounds
             PcCollectionFetchedAt = Time.realtimeSinceStartup;
         }
 
+        /// <summary>BINDER-UI-1 B7, broadcast-seat lever only: a stand-in trades
+        /// answer (summary and full) for the look pictures. Never called on a
+        /// real answer path.</summary>
+        internal static void DevSetTrades(PcTradeFull full)
+        {
+            CachedPcTradeSummary = full; CachedPcTrades = full;
+            PcTradeSummaryFetchedAt = PcTradesFetchedAt = Time.realtimeSinceStartup;
+            PcTradeSummaryError = null; PcTradesError = null;
+        }
+
         internal static PcPackAnswer ParsePcPackAnswer(string json)
         {
             if (string.IsNullOrEmpty(json)) return null;

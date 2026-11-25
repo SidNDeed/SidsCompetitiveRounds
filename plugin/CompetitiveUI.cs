@@ -364,6 +364,12 @@ namespace CompetitiveRounds
             // click that dismissed it ALSO reached the armed Discard on the
             // tile beneath, in the same click (#141/#200).
             || PlayerCardsUI.CardPopupOpen
+            // BINDER-UI-1 B3: the binder's player match list paints (IMGUI)
+            // over the cards, whose raw ClickHandlers would otherwise take the
+            // same click; while it is drawn it owns the clicks, and a click
+            // beside it only closes it (true only while it was drawn this
+            // frame or the last, so it can never hold the page).
+            || PlayerCardsUI.PlayerListOwnsInput
             // (The title ladders' tier popup was a term here until the
             // five-tier build replaced it with a dropdown inside the Shop's
             // own list: no backdrop, nothing to own input for.)
@@ -520,6 +526,8 @@ namespace CompetitiveRounds
                 DrawCardStatsSearch();   // Aug 31 — Card Stats card search
                 DrawHistorySearch();  // Bug 263 — My Stats opponent search
                 DrawInfoSearch();     // Aug 23 r2 — Info library article search
+                DrawBinderSearch();   // BINDER-UI-1 B2 — the binder's card search
+                DrawBinderPlayerSearch();   // BINDER-UI-1 B3 — the binder's player search and its match list
             }
             // The picker's own search field, alone: the picker is one of the surfaces
             // the block hides under (its field and the page's must not share focus).
@@ -2256,6 +2264,112 @@ namespace CompetitiveRounds
                 {
                     NativeUI.CardStatsSearch = next;
                     NativeUI.MarkDirty();
+                }
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
+        // BINDER-UI-1 B2: the binder's card search, the IMGUI-over-anchor
+        // clone again, gated to the Collection tab's Binder view, own focus
+        // flag feeding the T-chat mutex (a key typed here opens no chat and
+        // fires no hotkey). PlayerCardsUI.BinderSearch keeps the text (at most
+        // BinderViewRules.QueryMax characters) and repaints the binder.
+        private static bool binderSearchFocused = false;
+        public static bool IsBinderSearchFocused => binderSearchFocused;
+        private const string BINDER_SEARCH_CTRL = "BinderCardSearchField";
+        private static void DrawBinderSearch()
+        {
+            binderSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == NativeUI.TAB_COLLECTION && PlayerCardsUI.BinderFieldsShown, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = PlayerCardsUI.CardSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (compareSearchStyle == null)
+                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                if (compareSearchHintStyle == null)
+                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                float h = Mathf.Max(r.height, 22f);
+                var fieldRect = new Rect(r.x, r.y, r.width, h);
+                string cur = PlayerCardsUI.BinderSearch ?? "";
+                GUI.SetNextControlName(BINDER_SEARCH_CTRL);
+                string next = GUI.TextField(fieldRect, cur, BinderViewRules.QueryMax, compareSearchStyle);
+                binderSearchFocused = GUI.GetNameOfFocusedControl() == BINDER_SEARCH_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search cards...</i></color>"), compareSearchHintStyle);
+                if (next != cur) PlayerCardsUI.BinderSearch = next;
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
+        // BINDER-UI-1 B3: the binder's player search, next to the card search.
+        // The field writes its text to PlayerCardsUI.PlayerSearchTyped, whose
+        // clock asks /players/search once typing has rested (never per key)
+        // and drops an older answer. The matches stand as a short list right
+        // under the field, drawn here in IMGUI so it paints over the cards; while
+        // it stands it owns the clicks (PlayerCardsUI.PlayerListOwnsInput, a
+        // term of the modal gate), so a click beside it only closes it.
+        private static bool binderPlayerSearchFocused = false;
+        public static bool IsBinderPlayerSearchFocused => binderPlayerSearchFocused;
+        private const string BINDER_PLAYER_CTRL = "BinderPlayerSearchField";
+        private const float BINDER_PLAYER_ROW_H = 24f;
+        private static void DrawBinderPlayerSearch()
+        {
+            binderPlayerSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == NativeUI.TAB_COLLECTION && PlayerCardsUI.BinderFieldsShown, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = PlayerCardsUI.PlayerSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (compareSearchStyle == null)
+                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                if (compareSearchHintStyle == null)
+                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                float h = Mathf.Max(r.height, 22f);
+                var fieldRect = new Rect(r.x, r.y, r.width, h);
+                var ev = Event.current;
+                if (ev != null && ev.type == EventType.MouseDown && fieldRect.Contains(ev.mousePosition)) PlayerCardsUI.ReopenPlayerList();
+                string cur = PlayerCardsUI.PlayerSearchText ?? "";
+                GUI.SetNextControlName(BINDER_PLAYER_CTRL);
+                string next = GUI.TextField(fieldRect, cur, BinderViewRules.QueryMax, compareSearchStyle);
+                binderPlayerSearchFocused = GUI.GetNameOfFocusedControl() == BINDER_PLAYER_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search players...</i></color>"), compareSearchHintStyle);
+                // every frame: the clock's rest is measured while nothing is typed
+                PlayerCardsUI.PlayerSearchTyped(next);
+                if (!PlayerCardsUI.PlayerListShows) return;
+                if (binderPlayerSearchFocused && ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { PlayerCardsUI.ClosePlayerList(); ev.Use(); return; }
+                var matches = PlayerCardsUI.PlayerMatches;
+                int rows = Mathf.Max(1, matches.Count);
+                var listRect = new Rect(fieldRect.x, fieldRect.yMax + 2f, Mathf.Max(fieldRect.width, 260f), rows * BINDER_PLAYER_ROW_H + 4f);
+                if (ev != null && ev.type == EventType.MouseDown && !fieldRect.Contains(ev.mousePosition) && !listRect.Contains(ev.mousePosition))
+                { PlayerCardsUI.ClosePlayerList(); ev.Use(); return; }
+                PlayerCardsUI.PlayerListDrawn();
+                var keep = GUI.color;
+                GUI.color = new Color(0.07f, 0.08f, 0.11f, 1f);
+                GUI.DrawTexture(listRect, Texture2D.whiteTexture);
+                GUI.color = keep;
+                if (matches.Count == 0)
+                {
+                    GUI.Label(new Rect(listRect.x + 8f, listRect.y + 2f, listRect.width - 12f, BINDER_PLAYER_ROW_H),
+                              "<b>" + I18n.Tr("No player found") + "</b>", compareSearchHintStyle);
+                    return;
+                }
+                for (int i = 0; i < matches.Count; i++)
+                {
+                    var m = matches[i];
+                    string name = string.IsNullOrEmpty(m.display_name) ? I18n.Tr("Unnamed player") : m.display_name;
+                    name = name.Replace("<", "");
+                    if (name.Length > 24) name = name.Substring(0, 24);
+                    var row = new Rect(listRect.x + 2f, listRect.y + 2f + i * BINDER_PLAYER_ROW_H, listRect.width - 4f, BINDER_PLAYER_ROW_H - 2f);
+                    if (GUI.Button(row, "<b>" + name + "</b>  " + m.rating, compareSearchHintStyle))
+                    {
+                        PlayerCardsUI.OpenTheirBinder(m.steam_id, m.display_name);
+                        ev?.Use();
+                        return;
+                    }
                 }
             }
             catch { /* search is best-effort cosmetic */ }
@@ -7706,6 +7820,8 @@ namespace CompetitiveRounds
                 || infoSearchFocused
                 // Aug 31: the Card Stats search field, same contract.
                 || cardStatsSearchFocused
+                // BINDER-UI-1: the binder's search fields, same contract.
+                || binderSearchFocused || binderPlayerSearchFocused
                 // Sept 6: the mail composer's subject/body fields, same contract (design B-4).
                 || MailUI.AnyFieldFocused) { quickChatOpen = false; DwClose(); CloseChatInput(discardDraft: false); return; }
 
@@ -8218,6 +8334,7 @@ namespace CompetitiveRounds
                 || compareSearchFocused || lbSearchFocused
                 || histSearchFocused || infoSearchFocused
                 || pickerSearchFocused || cardStatsSearchFocused
+                || binderSearchFocused || binderPlayerSearchFocused
                 || MailUI.AnyFieldFocused) { DwClose(); return; }
             if (IsVanillaChatTyping()) { DwClose(); return; }
 
@@ -8505,6 +8622,7 @@ namespace CompetitiveRounds
                 || infoSearchFocused
                 || pickerSearchFocused
                 || cardStatsSearchFocused
+                || binderSearchFocused || binderPlayerSearchFocused
                 || MailUI.AnyFieldFocused) { QcClose(); return; }
             if (IsVanillaChatTyping()) { QcClose(); return; }
 

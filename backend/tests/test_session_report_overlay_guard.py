@@ -46,6 +46,9 @@ FIELDS = {
     "DrawInfoSearch": "infoSearchFocused",
     "DrawHistorySearch": "histSearchFocused",
     "DrawPlayerSearch": None,
+    # BINDER-UI-1 B2 and B3: the binder's card search and player search on the Collection tab
+    "DrawBinderSearch": "binderSearchFocused",
+    "DrawBinderPlayerSearch": "binderPlayerSearchFocused",
 }
 # the page's other IMGUI drawn after the report: the first-timer callout above
 # the Search Ranked button (display only, so there is no focus flag)
@@ -58,7 +61,8 @@ PAGE = dict(FIELDS, **CALLOUTS)
 # `|| PageImguiHidden) return;` (the picker's field is gated where DrawUI
 # calls it, and the admin player search is a modal of its own)
 UNDER_REPORT_SCREENS = {"DrawCompareSearch", "DrawLeaderboardSearch", "DrawCardStatsSearch",
-                        "DrawInfoSearch", "DrawHistorySearch"}
+                        "DrawInfoSearch", "DrawHistorySearch", "DrawBinderSearch",
+                        "DrawBinderPlayerSearch"}
 # every other draw DrawUI makes after the report, and why it sits on top of it
 ON_TOP = {
     "DrawMapColorToast": "a short toast naming the map skin the player just cycled to",

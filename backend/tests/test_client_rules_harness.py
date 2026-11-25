@@ -2347,3 +2347,59 @@ def test_the_dll_scan_is_compiled_into_the_harness_and_never_ships():
     assert not (REPO / "plugin" / "BuiltDllScanSelfTest.cs").exists()
     main = MAIN_CS.read_text(encoding="utf-8")
     assert 'RunSuite("dllscan"' in main and "BuiltDllScan.SelfTest()" in main
+
+
+# -- BINDER-UI-1: the binder's view, its searches and the trade tray (suite binderview) --
+#
+# BinderViewRules.cs decides which parts of the binder page stand in the clean
+# view and with the options shown, which buttons a card carries, whether a
+# click picks or opens, the card search's narrowing, the player search's clock
+# and the tray's one-player rule; BinderViewRulesSelfTest.cs executes them.
+
+_BINDER_VIEW_CASES = (
+    "clean: Frame goes", "clean: ActionButtons goes", "clean: Badge goes", "clean: Sort goes",
+    "clean: Select goes", "clean: ShardSelected goes", "clean: Hints goes",
+    "clean: Cards stands", "clean: CardSearch stands", "clean: PlayerSearch stands", "clean: OptionsButton stands",
+    "clean: an own card carries no button", "clean: the frame shows no colour",
+    "options: an own card carries Discard, Dupes and Trade",
+    "box: the tile's width in both views", "box: the tile's height in both views",
+    "box: the button row's height in both views", "box: the face's height in both views",
+    "clean: a click in Select mode opens the card", "hiding the options ends Select and drops an arm",
+    "search: every copy of a kept face stays with it", "search: a copy's own name does not split its face",
+    "search: a changed search goes back to page 1",
+    "match: a deleted account's id form is left out",
+    "clock: an answer still out when the text is cleared is dropped",
+    "side: fifteen cards, each drawn on exactly one page", "side: fifteen cards, five pages round",
+)
+_BINDER_VIEW_FLOOR = 60
+
+
+def test_the_binder_view_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "binderview" in suites, "the BinderViewRules suite did not report"
+    run, fail, verdict = suites["binderview"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[binderview\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, "the suite declared run=%d but printed %d case lines" % (run, printed)
+    assert run >= _BINDER_VIEW_FLOOR, "the suite ran %d cases, fewer than %d" % (run, _BINDER_VIEW_FLOOR)
+
+
+@pytest.mark.parametrize("name", _BINDER_VIEW_CASES)
+def test_each_named_binder_view_case_passes(harness_run, name):
+    line = _named_case(harness_run, name, "binderview")
+    assert line.startswith("[binderview] PASS"), line
+
+
+def test_the_binder_view_rules_are_compiled_into_the_harness_and_their_cases_never_ship():
+    csproj = HARNESS.read_text(encoding="utf-8")
+    included = re.findall(r'<Compile Include="([^"]+)"', csproj)
+    assert any(p.endswith("plugin/BinderViewRules.cs") for p in included), included
+    assert "BinderViewRulesSelfTest.cs" in included
+    plugin_proj = (REPO / "plugin" / "CompetitiveRounds.csproj").read_text(encoding="utf-8")
+    assert "BinderViewRulesSelfTest" not in plugin_proj
+    assert not (REPO / "plugin" / "BinderViewRulesSelfTest.cs").exists()
+    rules = (REPO / "plugin" / "BinderViewRules.cs").read_text(encoding="utf-8")
+    assert "using UnityEngine" not in rules and "UnityEngine." not in rules, "the rules file must build without Unity"
+    assert "I18n." not in rules, "the rules file must build without the catalogue"
+    main = MAIN_CS.read_text(encoding="utf-8")
+    assert 'RunSuite("binderview"' in main and "BinderViewRules.SelfTest()" in main
