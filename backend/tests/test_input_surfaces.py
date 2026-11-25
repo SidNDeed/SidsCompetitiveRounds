@@ -44,7 +44,12 @@ UNDER = "internal static bool[] Under(Transform handler)"
 DEV_UNDER = "private static string DevPressUnder(Transform root, string name)"
 DEV_PRESS = "internal static string DevPressButton(string name)"
 DEV_TAKES = "internal bool DevTakesClick()"
-ASKED = "return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(transform), bypassModalBlock);"
+# F9 (CLIENT-FOLD-4-FIX1): the rule is asked in OwnerAllows alone; the press's gate and the
+# cut-text line's SurfaceOwns both ask it there.
+OWNER = "private static bool OwnerAllows(Transform t, bool bypass)"
+OWNS = "internal static bool SurfaceOwns(Transform t)"
+ASKED = "return OwnerAllows(transform, bypassModalBlock);"
+RULE = "return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), bypass);"
 
 
 def _terms(code):
@@ -107,6 +112,9 @@ def test_f5_a_new_term_in_the_writer_is_seen():
 def _gate(src):
     nu = _code(src[NU])
     assert ASKED in _body(src[NU], MODAL), "ModalAllows asks something else than the rule"
+    assert RULE in _body(src[NU], OWNER), "the one place asks something else than the rule"
+    assert "return t != null && OwnerAllows(t, false);" in _body(src[NU], OWNS), "the cut-text line's question is not the gate's"
+    assert nu.count("OwnerAllows(") == 3, "the rule's one place is asked elsewhere"
     assert "if (!ModalAllows()) return false;" in _body(src[NU], ELIGIBLE), "the press and the release do not ask ModalAllows"
     assert "if (!ModalAllows()) return;" in _body(src[NU], SUBMIT), "the Submit does not ask ModalAllows"
     assert "if (!ModalAllows()) return GateBehind;" in _body(src[NU], "internal string GateAt(Vector3 mp)"), "GateAt's verdict does not ask ModalAllows"
@@ -132,6 +140,13 @@ def test_f5_the_press_asks_the_one_rule():
            lambda s: _replace_within(s, NU, ELIGIBLE, "if (!ModalAllows()) return false;",
                                      "if (ModalBlockInput && (!bypassModalBlock || BypassSuspended)) return false;"),
            _control_comment(NU, ELIGIBLE))
+
+
+def test_f9_the_cut_text_line_asks_the_gates_own_rule():
+    _check(_gate,
+           lambda s: _replace_within(s, NU, OWNS, "return t != null && OwnerAllows(t, false);",
+                                     "return t != null && !ModalBlockInput;"),
+           _control_comment(NU, OWNS))
 
 
 def test_f5_the_consent_question_is_over_every_surface():

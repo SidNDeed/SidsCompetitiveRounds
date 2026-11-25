@@ -1588,20 +1588,26 @@ namespace CompetitiveRounds
             return 10f;
         }
 
-        /// <summary>Fold fix 1 (F5): the modal question of the press, the release
-        /// and the Submit, asked in one place: InputSurfaceRules.Acts over the open
-        /// surfaces.</summary>
         /// <summary>F9 (CLIENT-FOLD-4-FIX1, lesson 1337): does the surface that owns the
         /// input own what stands at t: the click gate's own rule over the open surfaces,
         /// for a thing that carries no mark (the cut-text line asks it per cell).</summary>
         internal static bool SurfaceOwns(Transform t)
         {
-            return t != null && InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), false);
+            return t != null && OwnerAllows(t, false);
         }
 
+        /// <summary>Fold fix 1 (F5): the modal question of the press, the release
+        /// and the Submit, asked in one place (OwnerAllows).</summary>
         private bool ModalAllows()
         {
-            return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(transform), bypassModalBlock);
+            return OwnerAllows(transform, bypassModalBlock);
+        }
+
+        /// <summary>The one place the click gate's rule is asked:
+        /// InputSurfaceRules.Acts over the open surfaces.</summary>
+        private static bool OwnerAllows(Transform t, bool bypass)
+        {
+            return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), bypass);
         }
 
         /// <summary>Every gate a press and its release must both pass.</summary>
