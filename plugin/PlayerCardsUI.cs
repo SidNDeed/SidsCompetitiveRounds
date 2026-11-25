@@ -4141,7 +4141,11 @@ namespace CompetitiveRounds
             // T2-6: the stream's overlay closes itself after 60 s without
             // input, so a lever that opens a view opens the page first
             if (!NativeUI.PlayerCardsVisible) { NativeUI.DevOpenTab(NativeUI.TAB_COLLECTION); Plugin.Log.LogInfo("[PC] act: binder opened the page on Collection first"); }
-            view = View.Binder;
+            // a click on a card that stands (a row's, the confirm view's) and
+            // the closes keep the sub tab it was opened on: closing the large
+            // card comes back to where it was opened (T2-2)
+            bool keepsView = w.StartsWith("tradecard:") || w.StartsWith("confirmcard:") || w == "closecard" || w == "confirmback";
+            if (!keepsView) view = View.Binder;
             if (w == "options") { Plugin.Log.LogInfo("[PC] act: binder options"); OnOptionsClick(); return; }
             if (w == "tray15")
             {
