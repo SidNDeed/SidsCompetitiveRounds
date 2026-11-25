@@ -336,14 +336,23 @@ namespace CompetitiveRounds
         /// <summary>Shows the page of the role: builds it when it is not built,
         /// hides the others, paints the row of sub-tabs. Called at build, when
         /// the tab is opened, by the sub-tabs and on every refresh, because the
-        /// authority resolves asynchronously. It asks nothing.</summary>
-        private static void ApplyAdminPanelScope()
+        /// authority resolves asynchronously. A page it builds under the admin flag
+        /// asks its first read at once (F6), whatever built it; true when it built
+        /// one, so a caller does not ask the same reads again.</summary>
+        private static bool ApplyAdminPanelScope()
         {
             bool full = ApiClient.IsAdmin;
             if (adminBuiltFull != full) { ClearAdminPages(); adminBuiltFull = full; }
+            bool built = false;
             if (adminPageBar != null) adminPageBar.SetActive(AdminMenuRules.PageBarShown(full));
+                built = adminPages[page] != null;
+            }
             int page = (int)AdminMenuRules.ClampPage(adminPage, full);
             if (adminPagesRoot != null && adminPages[page] == null && CanModerateChat && currentTab == 6)
+            // F6: a page built under authority starts its first read (and with it the
+            // Overview's minute timer) without any press.
+            if (built && full) AskAdminPage();
+            return built;
                 adminPages[page] = BuildAdminPage((AdminMenuRules.Page)page, full);
             for (int p = 0; p < adminPages.Length; p++)
                 if (adminPages[p] != null && adminPages[p].activeSelf != (p == page)) adminPages[p].SetActive(p == page);
@@ -397,16 +406,14 @@ namespace CompetitiveRounds
         {
             if (page != adminPage) ClosePageWindows();   // F5: a window over the page closes with its page
             adminPage = page;
-            ApplyAdminPanelScope();
-            AskAdminPage();
+            if (!ApplyAdminPanelScope()) AskAdminPage();   // a page it built has asked already (F6)
             dirty = true;
         }
 
         /// <summary>The tab was opened (SwitchTab).</summary>
         private static void AdminTabOpened()
         {
-            ApplyAdminPanelScope();
-            if (ApiClient.IsAdmin) AskAdminPage();
+            if (!ApplyAdminPanelScope() && ApiClient.IsAdmin) AskAdminPage();
         }
 
         /// <summary>The reads of the page that is open: asked when it is opened,

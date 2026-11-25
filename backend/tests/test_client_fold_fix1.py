@@ -836,6 +836,10 @@ def test_f3_every_admin_page_carries_the_mark_and_the_audit_writes_no_text_under
                       lambda s: _replace(s, "UiAudit.cs", "UiAuditRules.UnderAny(texts[j].path, marked) || allMarked", "false")), ctl)
 
 
+# == F6: a page built under authority reads ==========================================
+#
+# The read of a page is asked in one place, AskAdminPage, per page kind; the place that
+# BUILDS a page under authority asks it (so a status answer that arrives after the page
 # was chosen, or F1's second asking, starts the first read and the Overview's minute
 # timer, which AskAdminOverview sets, with no press); the two openers ask it only when
 # the build did not.
