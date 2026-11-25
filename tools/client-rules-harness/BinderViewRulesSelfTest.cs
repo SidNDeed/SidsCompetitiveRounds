@@ -31,7 +31,25 @@ namespace CompetitiveRounds
             Clock(r);
             TrayRule(r);
             SidePages(r);
+            TrayPlace(r);
             return r;
+        }
+
+        // ── ADD2 E3/E4: the tray belongs to one player; no card under it ─────
+        private static void TrayPlace(SelfTestResult r)
+        {
+            const string X = "22222222222222222", Y = "33333333333333333";
+            Eq(r, "tray place: nothing chosen, no tray", TrayViewOf(true, 0, 0, X, null).ToString(), "Hidden");
+            Eq(r, "tray place: not composing, no tray", TrayViewOf(false, 1, 1, X, null).ToString(), "Hidden");
+            Eq(r, "tray place: under one's own binder it stands whole", TrayViewOf(true, 1, 1, X, null).ToString(), "Full");
+            Eq(r, "tray place: under its player's binder it stands whole", TrayViewOf(true, 1, 1, X, X).ToString(), "Full");
+            Eq(r, "tray place: under a third player's binder it folds and asks", TrayViewOf(true, 1, 1, X, Y).ToString(), "Waiting");
+            Eq(r, "tray place: own cards only, no player yet, stands under any binder", TrayViewOf(true, 2, 0, null, Y).ToString(), "Full");
+            Eq(r, "page rows: two with no tray", PageRows(2, TrayView.Hidden), 2);
+            Eq(r, "page rows: one while the tray stands", PageRows(2, TrayView.Full), 1);
+            Eq(r, "page rows: one while the folded tray stands", PageRows(2, TrayView.Waiting), 1);
+            Eq(r, "page keep: page 2 of ten becomes page 4 of five", PageKeepingFirst(2, 10, 5), 4);
+            Eq(r, "page keep: page 3 of five becomes page 1 of ten", PageKeepingFirst(3, 5, 10), 1);
         }
 
         // ── B4/B5 (Sid, 10:41Z): up to 15 a side, every card reached by clicks ─

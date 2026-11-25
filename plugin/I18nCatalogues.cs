@@ -4217,6 +4217,9 @@ namespace CompetitiveRounds
             ["Your proposal is to {0}: send it or cancel it first"] = "Tu propuesta es para {0}: envíala o cancélala primero",
             ["Pick the other player with the player search"] = "Elige al otro jugador con la búsqueda de jugadores",
             ["To start a trade, click Trade on a card in the Binder"] = "Para empezar un intercambio, pulsa Intercambiar en una carta del álbum",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Tu propuesta para {0} está esperando",
+            ["Open it"] = "Abrirla",
         };
 
         private static readonly Dictionary<string, string> RU = new Dictionary<string, string>
@@ -8396,6 +8399,9 @@ namespace CompetitiveRounds
             ["Your proposal is to {0}: send it or cancel it first"] = "Твоё предложение для {0}: сначала отправь или отмени его",
             ["Pick the other player with the player search"] = "Выбери другого игрока через поиск игроков",
             ["To start a trade, click Trade on a card in the Binder"] = "Чтобы начать обмен, нажми «Обменять» на карте в альбоме",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Твоё предложение для {0} ждёт",
+            ["Open it"] = "Открыть",
         };
 
         private static readonly Dictionary<string, string> UK = new Dictionary<string, string>
@@ -12502,6 +12508,9 @@ namespace CompetitiveRounds
             ["Your proposal is to {0}: send it or cancel it first"] = "Ваша пропозиція для {0}: спершу надішліть або скасуйте її",
             ["Pick the other player with the player search"] = "Оберіть іншого гравця через пошук гравців",
             ["To start a trade, click Trade on a card in the Binder"] = "Щоб почати обмін, натисніть «Обміняти» на картці в альбомі",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Ваша пропозиція для {0} чекає",
+            ["Open it"] = "Відкрити",
         };
 
         private static readonly Dictionary<string, string> SV = new Dictionary<string, string>
@@ -16608,6 +16617,9 @@ namespace CompetitiveRounds
             ["Your proposal is to {0}: send it or cancel it first"] = "Ditt förslag gäller {0}: skicka eller avbryt det först",
             ["Pick the other player with the player search"] = "Välj den andra spelaren med spelarsökningen",
             ["To start a trade, click Trade on a card in the Binder"] = "För att börja ett byte, klicka på Byt på ett kort i pärmen",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Ditt förslag till {0} väntar",
+            ["Open it"] = "Öppna det",
         };
     }
 }

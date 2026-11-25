@@ -226,7 +226,7 @@ def test_b2_the_search_narrows_by_face_before_the_sort_and_the_pages():
         _order(rb, "binderPage = BinderViewRules.PageAfterQuery(binderQueryApplied, binderSearch, binderPage);",
                "var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);",
                "sorted.Sort(CompareForBinder);", "int total = sorted.Count;",
-               "int pages = BinderViewRules.Pages(total, PAGE);", "int start = binderPage * PAGE;")
+               "int pages = BinderViewRules.Pages(total, perPage);", "int start = binderPage * perPage;")
         # the face lists hold the face key and the shown name, nothing else
         _in(rb, 'narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SafeName(p) : "");')
         # the copy counts read the whole collection, not the narrowed list
@@ -402,7 +402,7 @@ def test_b4_the_tray_shows_both_sides_the_name_the_warning_and_the_expiry():
     def claim(src):
         tray = _body(src[PC], REFRESH_TRAY)
         _order(tray, "if (composing) PruneCompose();",
-               "bool shows = composing && BinderViewRules.TrayShows(composeGive.Count, composeGet.Count);",
+               "trayView = BinderViewRules.TrayViewOf(composing, composeGive.Count, composeGet.Count, composeTo, viewSubject);",
                "FillChosen(trayGiveTiles, trayGiveMore, composeGive,", "FillChosen(trayGetTiles, trayGetMore, composeGet,",
                'I18n.Tr("Pick the other player with the player search")', "OnlyCopyGiven(own)",
                "PcTradeRules.TimeLeftText(full.bounds.ttl_hours * 3600.0)",
@@ -521,3 +521,51 @@ def test_b4_b5_every_card_of_a_side_is_reached_by_the_sides_pager():
     _check(claim,
            lambda s: _replace(s, PC, "string want = ids[o + i];", "string want = ids[i];"),
            _comment_in(PC, "            int o = SidePage(more, tiles.Length, ids.Count);"))
+
+
+def test_add2_e3_no_card_stands_under_the_tray():
+    """ADD2 E3: while the tray stands a binder page draws one row
+    (BinderViewRules.PageRows, executed by the harness); the tray is decided
+    before the page size, and the cards and rows follow that size."""
+    def claim(src):
+        rb = _body(src[PC], REFRESH_BINDER)
+        _order(rb, "int total = sorted.Count;", "RefreshTray();",
+               "int perPage = TILES_PER_ROW * BinderViewRules.PageRows(BINDER_ROWS, trayView);",
+               "int pages = BinderViewRules.Pages(total, perPage);", "int start = binderPage * perPage;",
+               "var p = i < perPage && idx < total ? sorted[idx] : null;",
+               "binderRows[r].SetActive(r * TILES_PER_ROW < perPage && start + r * TILES_PER_ROW < total);")
+        assert rb.count("RefreshTray();") == 1
+    _check(claim,
+           lambda s: _replace(s, PC, "BinderViewRules.PageRows(BINDER_ROWS, trayView);", "BINDER_ROWS;"),
+           _comment_in(PC, "            int perPage = TILES_PER_ROW"))
+
+
+def test_add2_e4_the_tray_never_stands_whole_under_a_third_players_binder():
+    """ADD2 E4: the tray's place is BinderViewRules.TrayViewOf(.., composeTo,
+    viewSubject): whole under one's own binder or its player's, folded to the
+    asking line under a third player's (sides and Send hidden, Open it shown)."""
+    def claim(src):
+        rt = _body(src[PC], REFRESH_TRAY)
+        _order(rt, "trayView = BinderViewRules.TrayViewOf(composing, composeGive.Count, composeGet.Count, composeTo, viewSubject);",
+               "bool shows = trayView != BinderViewRules.TrayView.Hidden;",
+               "bool whole = trayView == BinderViewRules.TrayView.Full;",
+               "foreach (var go in new[] { traySides, btnTraySend }) if (go != null && go.activeSelf != whole) go.SetActive(whole);",
+               'UIFactory.SetTextRaw(txtTrayTo, I18n.TrF("Your proposal to {0} is waiting", TrayName()));',
+               "FillChosen(trayGiveTiles")
+    _check(claim,
+           lambda s: _replace(s, PC, "composeGet.Count, composeTo, viewSubject);", "composeGet.Count, composeTo, null);"),
+           _comment_in(PC, "            bool whole = trayView"))
+
+
+def test_add2_e5_the_stand_in_open_proposals_carry_the_open_state_word():
+    """ADD2 E5: Incoming and Sent are PcTradeRules.BucketOf(role, state),
+    open = "proposed" (the server's word); the stand-in's two open rows carry
+    it, so they paint as open proposals with their small cards."""
+    def claim(src):
+        dev = _body(src[PC], "private static void DevTradesStandIn()")
+        assert dev.count('state = "proposed"') == 2, "the stand-in's open rows lost the open state word"
+        rules = (PLUGIN / "PcTradeRules.cs").read_text(encoding="utf-8")
+        assert 'if (state == "proposed")' in rules
+    _check(claim,
+           lambda s: _replace(s, PC, 'role = "sent", state = "proposed"', 'role = "sent", state = "open"'),
+           _comment_in(PC, "            s.offers.Add(inc); s.offers.Add(snt);"))

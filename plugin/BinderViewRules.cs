@@ -227,6 +227,38 @@ namespace CompetitiveRounds
             }
         }
 
+        // ── ADD2 E3/E4: the tray and the binder page ─────────────────────────
+
+        internal enum TrayView { Hidden, Full, Waiting }
+
+        /// <summary>The tray belongs to ONE other player (`to`, once a card of
+        /// theirs is in it). Under one's own binder or that player's binder it
+        /// stands whole; under a THIRD player's binder it never stands: it
+        /// folds to one line that names whose proposal it is and asks (back to
+        /// that player's binder, or Cancel). Nothing in it is dropped by a
+        /// change of view.</summary>
+        internal static TrayView TrayViewOf(bool composing, int give, int get, string to, string viewed)
+        {
+            if (!composing || !TrayShows(give, get)) return TrayView.Hidden;
+            if (viewed != null && !string.IsNullOrEmpty(to) && !string.Equals(viewed, to, StringComparison.Ordinal)) return TrayView.Waiting;
+            return TrayView.Full;
+        }
+
+        /// <summary>The rows of cards a binder page draws: while the tray
+        /// stands, one row, so no card stands half under it.</summary>
+        internal static int PageRows(int rows, TrayView tray)
+        {
+            return tray == TrayView.Hidden ? rows : 1;
+        }
+
+        /// <summary>The page that keeps the first card shown when the page
+        /// size changes (the tray opening or closing).</summary>
+        internal static int PageKeepingFirst(int page, int perBefore, int perNow)
+        {
+            if (page <= 0 || perBefore <= 0 || perNow <= 0) return 0;
+            return page * perBefore / perNow;
+        }
+
         /// <summary>A side of a tray or a trade row draws `perPage` small cards
         /// at a time; a side holding more pages through them (the side's bound
         /// is the server's, never a number here: up to 15 a side by Sid's word
