@@ -1188,7 +1188,7 @@ def _file_block(statement):
             return block
     if statement == "SET LOCAL statement_timeout = '5s'":
         return "timeout"
-    for word in ("SAVEPOINT", "RELEASE SAVEPOINT"):
+    for word in ("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT"):
         if statement.startswith(word + " "):
             return word.lower()
     tables = {main.AdminUser.__tablename__: "roster", "player_bans": "ban", main.RankRoleColor.__tablename__: "colours",
@@ -1361,6 +1361,43 @@ def test_mutant_the_usual_share_read_for_a_live_account_alone_is_red_at_the_two_
     assert [(p, k) for p in FILE_OTHER for k in FILE_OTHER[p] if out[p][k] != FILE_OTHER[p][k]] == [
         ("deleted", "cold"), ("ban row", "cold")], out
     assert _file_other_blocks(case, monkeypatch) == FILE_OTHER                  # control after
+
+
+# The one failure the file route catches and still answers after (the ruling of 2026-11-25T06:42:34Z, N16). The
+# colours' read, main._rank_colors, runs its SELECT in a savepoint inside a try: when the SELECT fails, the engine is
+# sent ROLLBACK TO SAVEPOINT in place of the release, the failure is kept for the colours' window, and the map served
+# is the last good one ({} when there has never been one).
+FILE_COLD_COLOURS_FAIL = ["timeout", "roster", "ban", "player", "numbers", "savepoint", "colours",
+                          "rollback to savepoint", "usual", "record", "timeout", "log page", "names"]
+
+
+def test_the_file_answers_when_the_colours_read_fails_and_its_savepoint_is_rolled_back(case, monkeypatch, capsys):
+    """The colours' table renamed inside the test's transaction (no product
+    line changes; the transaction's rollback puts the name back): the
+    colours' SELECT fails, the engine is sent ROLLBACK TO SAVEPOINT in place
+    of the release, and the handler returns its answer (200), the same as
+    when the read succeeds, the rank's name included. The warm call sends
+    no colours' statement: the failure is kept for the colours' window. The
+    control, in the same transaction with the table's name put back: the
+    lists FILE_COLD and FILE_WARM."""
+    _file_keep(monkeypatch)
+    table = main.RankRoleColor.__tablename__
+    out = {}
+
+    async def check(db):
+        w = await _file_world(db)
+        await db.execute(text(f"ALTER TABLE {table} RENAME TO {table}_away"))
+        out["failed"], failed = await _file_twice(db, w["m"], w["sid"])
+        await db.execute(text(f"ALTER TABLE {table}_away RENAME TO {table}"))
+        out["read"], read = await _file_twice(db, w["m"], w["sid"])
+        assert failed == read and failed["cold"]["account"] == "live", (failed, read)
+        out["rank"] = failed["cold"]["rank"]
+    _go(case, check)
+    with capsys.disabled():
+        print("\nFILE ROUTE, THE COLOURS' READ FAILED", {k: len(v) for k, v in out["failed"].items()}, out)
+    assert out["failed"] == {"cold": FILE_COLD_COLOURS_FAIL, "warm": FILE_WARM}, out
+    assert out["read"] == {"cold": FILE_COLD, "warm": FILE_WARM}, out
+    assert out["rank"] is not None
 
 
 def test_the_reads_answer_in_a_read_only_transaction_and_the_loops_write_is_refused(case):

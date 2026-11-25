@@ -618,8 +618,9 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
     timeout, the gate's roster and ban reads, SQL_FILE_PLAYER,
     SQL_FILE_NUMBERS, SQL_FILE_RECORD and the log's read (its timeout, its
     page, the names). From cold caches it sends 13: the base function
-    main._rank_info adds the rank colours' read (a savepoint, its SELECT, the
-    savepoint's release) and dc_share_usual adds SQL_USUAL. The file of a
+    main._rank_info adds the rank colours' read (a savepoint, its SELECT, and
+    the savepoint's release, or its rollback when that SELECT fails; the file
+    still answers) and dc_share_usual adds SQL_USUAL. The file of a
     deleted account whose row stands sends 8 on a warm process and 9 from
     cold caches (no numbers and no rank: dc_share_usual is called for every
     answer, rank_info for a live account alone), and the file of an id with a
