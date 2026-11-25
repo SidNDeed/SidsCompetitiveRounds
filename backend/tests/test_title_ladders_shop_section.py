@@ -42,8 +42,10 @@ EXPECTED_TABS = ["My Stats", "Leaderboard", "Card Stats", "Achievements", "Shop"
                  "Collection"]
 EXPECTED_CONSTS = {"TAB_HOME": 13, "TAB_BANNED": 14, "TAB_INFO": 15,
                    "TAB_SETTINGS": 5, "TAB_COLLECTION": 18, "TAB_MAIL": 17}
+# ADMIN-UI-1: the Banned tab (14) is the Admin tab's Bans page, so the Admin
+# group holds 6 alone (it held [6, 14]); TAB_BANNED keeps its index and name.
 EXPECTED_GROUPS = [[13], [0, 2, 3], [1, 9], [7], [8, 11, 12], [4, 10, 18],
-                   [6, 14], [5, 15]]
+                   [6], [5, 15]]
 
 
 def _tab_table(src):
@@ -87,6 +89,8 @@ def test_every_tab_keeps_its_index_and_its_name():
     ("NUM_TABS=19;", "NUM_TABS=20;"),
     # the Shop group regains the removed member
     ("new[]{4,10,18}", "new[]{4,10,18,19}"),
+    # the Banned tab returns to the Admin group's bar
+    ("new[]{6}", "new[]{6,14}"),
     # a named index moves
     ("TAB_COLLECTION=18;", "TAB_COLLECTION=19;"),
 ])

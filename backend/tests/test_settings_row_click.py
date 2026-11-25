@@ -3312,8 +3312,6 @@ G19_SITE_ACCEPT = {
         "the player's own daily state (as ApiClient.CachedPcMe above): a held daily pack opens instead of a second claim the server would refuse",
     ('PlayerCardsUI.cs', 'OnShardPackClick', 'ApiClient.CachedPcCollection'):
         "a null guard on the binder: while it is absent the release refetches it and refuses with a notice; its one later read words the confirm notice",
-    ('NativeUI.cs', 'BuildAdminTab', 'ApiClient.IsAdmin'):
-        "the refresh button's choice of which reads to refetch, by this client's own role flag: every branch is a fetch, and the admin reads require admin server-side",
     ('PlayerCardsUI.cs', 'OnShardPackClick', 'PackShardIds'):
         "two-press arm on the exact set: the first press shows the set's count and arms its key (ShardConfirmed); the second sends only an identical set",
     ('PlayerCardsUI.cs', 'OnShardDupesClick', 'PackDupeIds'):
@@ -5377,7 +5375,7 @@ def test_census_resolves_everything_on_this_tree():
     assert binds == BIND_SITES, binds
 
 
-BIND_SITES = 44   # Client fold 2: - the two custom-album bindings (a custom album's header and track rows in the Music tab), with the albums main withdrew (46 at the settings lane's tip). SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
+BIND_SITES = 46   # ADMIN-UI-1: + the mute row of the Chat page and the alert row of the Server page (44 before). Client fold 2: - the two custom-album bindings (a custom album's header and track rows in the Music tab), with the albums main withdrew (46 at the settings lane's tip). SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
 
 
 def test_census_that_skips_a_site_is_red():

@@ -1,6 +1,8 @@
-"""Ask 15 (the admin menu reorganised): the design note's claims over the plugin's
-C# sources, each pinned to the code term it names, plus the i18n and harness
-obligations of its section 7 (the ask 15 design note).
+"""Ask 15 (the admin menu reorganised) and ADMIN-UI-1 (one row of seven sub-tabs):
+the claims over the plugin's C# sources, each pinned to the code term it names,
+plus the i18n and harness obligations of the ask 15 design note's section 7. The
+pages' own claims (reads, drawings, the contract's literals) are in
+test_admin_ui_client.py.
 
 Same family as _source_claims.py (ask 5). Every claim is a function
 over the sources that raises AssertionError when the claim is false, and runs
@@ -37,7 +39,9 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 PLUGIN = Path(REPO) / "plugin"
 
 NU = "NativeUI.cs"
+ADM = "NativeUI.Admin.cs"
 RL = "AdminMenuRules.cs"
+PR = "AdminPageRules.cs"
 CAT = "I18nCatalogues.cs"
 GEN = "I18nSourceKeys.g.cs"
 # Files outside plugin/, keyed by their repo-relative path.
@@ -293,6 +297,18 @@ def _control_comment(fname, sig, within=None, indent="            "):
 
 BUILD = "private static GameObject BuildAdminTab(Transform parent)"
 APPLY = "private static void ApplyAdminPanelScope()"
+PAINT = "private static void PaintAdminPageBar(int page)"
+BUILD_PAGE = "private static GameObject BuildAdminPage(AdminMenuRules.Page page, bool full)"
+P_PLAYERS = "private static void BuildAdminPlayers(Transform body)"
+P_CHAT = "private static void BuildAdminChat(Transform body, bool full)"
+P_CHATB = "private static void BuildAdminChatButtons(Transform body, bool full)"
+P_REVIEWS = "private static void BuildAdminReviews(Transform body)"
+P_LOG = "private static void BuildAdminLog(Transform body)"
+P_SERVER = "private static void BuildAdminServer(Transform body)"
+P_TRANSL = "private static void BuildAdminTranslators(Dictionary<string, Transform> slots)"
+MUTE_ROW = "private static AdminMuteRow NewAdminMuteRow(int i)"
+ALERT_ROW = "private static AdminAlertRow NewAdminAlertRow(int i)"
+ADMIN_CAPTION = "private static object AdminCaption(string name, Transform parent, float pt)"
 BANNED = "private static GameObject BuildBannedTab(Transform parent)"
 REFRESH_BANNED = "private static void RefreshBannedTab()"
 Q_ROW = "private static GameObject BuildAdminQuarantineRow(Transform parent, int idx)"
@@ -304,25 +320,29 @@ S_FILL = "private static void FillAdminSeriesRow(GameObject row, ApiClient.Admin
 TONE = "private static Color AdminToneColour(AdminMenuRules.Tone tone)"
 VCOL = "private static Color AdminVerdictColour(string label, bool enabled)"
 LSIZE = "private static Vector2 AdminLauncherSize(string label)"
-SETPAGE = "private static void SetAdminPage(int page)"
-GROUPROWS = ("private static void BuildAdminGroupRows(Transform parent, AdminMenuRules.Group group, "
-             "string caption, Dictionary<string, Transform> slots)")
+GROUPROWS = ("private static Dictionary<string, Transform> AdminButtonRows(Transform parent, AdminMenuRules.Page page, "
+             "bool full)")
 LAUNCHER = ("private static GameObject AdminLauncher(Dictionary<string, Transform> slots, string id, "
             "UnityEngine.Events.UnityAction onClick)")
-# Every span that draws an admin button.
-BUTTON_SPANS = (BUILD, BANNED, Q_ROW, F_ROW, B_ROW, S_ROW, LAUNCHER)
+# Every span that draws an admin button, with its file.
+ADM_SPANS = (BUILD, LAUNCHER, P_PLAYERS, P_CHAT, P_CHATB, P_REVIEWS, P_LOG, P_SERVER, P_TRANSL, MUTE_ROW, ALERT_ROW)
+NU_SPANS = (BANNED, Q_ROW, F_ROW, B_ROW, S_ROW)
+BUTTON_SPANS = tuple((ADM, x) for x in ADM_SPANS) + tuple((NU, x) for x in NU_SPANS)
+# The builder of each page that has launcher buttons (the Server page's calls
+# the translators' builder last).
+PAGE_BUILDERS = {"Players": P_PLAYERS, "Chat": P_CHATB, "Reviews": P_REVIEWS, "Server": (P_SERVER, P_TRANSL)}
 RULES = "internal static partial class AdminMenuRules"
 LAUNCHERS_TABLE = "internal static readonly Launcher[] Launchers = new[]"
 VERDICTS_TABLE = "internal static readonly Verdict[] Verdicts = new[]"
 HEADER_TABLE = "internal static readonly string[] HeaderLaunchers ="
 PAGES_TABLE = "internal static readonly string[] PageLabels ="
-CAPTIONS_TABLE = "internal static readonly string[] GroupCaptions ="
 TONE_FOR = "internal static Tone ToneFor(Kind kind, bool enabled)"
-CLAMP = "internal static int ClampPage(int page, bool isAdmin)"
+CLAMP = "internal static Page ClampPage(int page, bool isAdmin)"
 DECL = "private static readonly Dictionary<string, string> %s = new Dictionary<string, string>"
 LOCALES = ("ES", "RU", "UK", "SV")
 _STR = re.compile(r'"((?:[^"\\]|\\.)*)"')
-_LAUNCHER = re.compile(r'new Launcher\(\s*"([^"]+)",\s*"([^"]+)",\s*Group\.(\w+),\s*(true|false)\s*\)')
+_LAUNCHER = re.compile(r'new Launcher\(\s*"([^"]+)",\s*"([^"]+)",\s*Group\.(\w+),\s*(true|false),\s*Page\.(\w+)'
+                       r'(?:,\s*Form\.(\w+))?(?:,\s*destructive:\s*(true))?\s*\)')
 _VERDICT = re.compile(r'new Verdict\(\s*"([^"]+)",\s*Kind\.(\w+)\s*\)')
 
 # The onClick argument of every admin button at the base commit (57062e8e),
@@ -330,27 +350,28 @@ _VERDICT = re.compile(r'new Verdict\(\s*"([^"]+)",\s*Kind\.(\w+)\s*\)')
 # changes what a click does changes a digest; one that only moves, resizes,
 # recolours or relabels the button does not. A rebase onto a main that itself
 # changed one of these handlers re-pins the row after reading the change.
+# ADMIN-UI-1 took five of them away with their buttons: the header's Refresh
+# (the bottom bar's does it), Admin Roster, End Alert, Action Log and Full Log,
+# whose work the Server page's lists and the Log page do (_h3). Turn 2 (F4) re-pinned three
+# after reading the change: AArtG, AArtR and ATrR read their words through the catalogue
+# (I18n.Tr and I18n.TrF); what each click does is unchanged.
 BASE_HANDLERS = {
     "ABan": (25, "62dc01d8587143cb"),
     "AGrant": (44, "8cbd42c130000f13"),
     "ARev": (29, "b18258cce4b7bef6"),
     "ABugRpt": (46, "07ea5ed76e56e34a"),
-    "AArtG": (280, "3b3936808af522ad"),
-    "AArtR": (686, "271a8265883a880f"),
+    "AArtG": (301, "259fed7a167ea2ae"),
+    "AArtR": (715, "bfab993c53e17d40"),
     "ACosR": (40, "d9bfa1181201f900"),
     "ATrG": (583, "2cf1abaf8e6e141b"),
-    "ATrR": (1191, "458028efb3c370cb"),
+    "ATrR": (1172, "89a47a49915a65f2"),
     "ACosQ": (46, "e7139e9cf2e1f734"),
-    "AAdmins": (29, "a840988c84249a99"),
-    "AActions": (33, "d90a8aa46a73232a"),
     "AAlertNew": (719, "8f84c2a12b590201"),
-    "AAlertEnd": (769, "b576b917f5878046"),
     "AMutes": (26, "916bfabbecf60a54"),
     "AMuteNew": (25, "1fd44952888f0741"),
     "AChatDel": (28, "2327a0e1bada0a6c"),
     "AMuteMsg": (37, "5d3683b687d9de7d"),
     "ALockdown": (29, "6468f4e0b6ba7f87"),
-    "AALFull": (33, "d90a8aa46a73232a"),
     "ABSearch": (19, "2cda00e7badf1efd"),
     "AQA{idx}": (40, "e869e6f5b56821a0"),
     "AQD{idx}": (41, "bd4754a50f246aee"),
@@ -364,23 +385,26 @@ BASE_HANDLERS = {
 # The tab-framework lines the grant fences (TAB_NAMES, NUM_TABS, TAB_BANNED,
 # GROUP_LABELS, GROUP_MEMBERS, GROUP_ADMIN, TabVisible), pinned as the digest of
 # the one code line holding each marker, comments stripped, whitespace folded.
+# ADMIN-UI-1 (A1) re-pinned two on purpose: GROUP_MEMBERS' Admin group is the one
+# tab of seven sub-tabs, and TabVisible lost the Banned tab's clause.
 FENCED = {
     'string[] TAB_NAMES=>': '0d57a3b986837465',
     'const int NUM_TABS=': '26e559320103d318',
     'const int TAB_BANNED=': '9d77bc9fe2307dae',
     'string[] GROUP_LABELS=>': '07bc0f3ac9424fce',
-    'int[][] GROUP_MEMBERS=': '66dbecfa515b1dc4',
+    'int[][] GROUP_MEMBERS=': 'a0dc9640844d51e0',
     'const int GROUP_ADMIN=': 'a41420622d165a19',
-    'static bool TabVisible(': 'a553cf5ed1e2cf10',
+    'static bool TabVisible(': 'ecef1d8b6e2be78f',
 }
 
-NEW_KEYS = ("Actions", "Queues", "Chat", "Server", "Unmute Player...", "Admin Roster...",
-            "Find and Unban...", "Full Log...", "Banned Players ({0})", "Win T1", "Win T2",
-            "Void Series", "Reverse")
+NEW_KEYS = ("Chat", "Server", "Unmute Player...", "Admin Roster...",
+            "Find and Unban...", "Banned Players ({0})", "Win T1", "Win T2",
+            "Void Series", "Reverse", "Overview", "Reviews", "Log", "Bans", "Unmute", "Find Player...")
 OLD_LABELS = ("Chat Mutes...", "Admins...", "Search...", "Full log...", "Banned Users")
-MODERATOR_IDS = ("AMuteNew", "AMuteMsg", "AChatDel", "AMutes")
+MODERATOR_IDS = ("AMuteNew", "AMuteMsg", "AMutes", "AChatDel")
 VERDICT_KINDS = {"Accept": "Positive", "Discard": "Negative", "Details": "Launcher", "Unban": "Positive",
-                 "Win T1": "Positive", "Win T2": "Positive", "Void Series": "Negative", "Reverse": "Negative"}
+                 "Win T1": "Positive", "Win T2": "Positive", "Void Series": "Negative", "Reverse": "Negative",
+                 "Unmute": "Positive", "End alert": "Negative"}
 
 
 # -- the table, as the rules file states it ----------------------------------
@@ -388,7 +412,7 @@ VERDICT_KINDS = {"Accept": "Positive", "Discard": "Negative", "Details": "Launch
 def _launchers(src):
     rows = _LAUNCHER.findall(_body(src[RL], LAUNCHERS_TABLE))
     assert rows, "no launcher rows parsed"
-    return rows  # (id, label, group, moderatorVisible)
+    return rows  # (id, label, group, moderatorVisible, page, form or "", "true" when destructive)
 
 
 def _verdicts(src):
@@ -403,21 +427,22 @@ def _strings(src, sig):
 
 def _table_labels(src):
     labels = [r[1] for r in _launchers(src)] + [r[0] for r in _verdicts(src)]
-    for sig in (HEADER_TABLE, PAGES_TABLE, CAPTIONS_TABLE):
+    for sig in (HEADER_TABLE, PAGES_TABLE):
         labels += _strings(src, sig)
-    assert len(labels) >= 19 + 8 + 4 + 2 + 3, labels
+    assert len(labels) == 19 + 10 + 6 + 7, labels
     return labels
 
 
-def _launcher_sites(src):
-    """The ids of the AdminLauncher calls in BuildAdminTab, in source order."""
-    return [a[1].strip().strip('"') for a in _calls(_body(src[NU], BUILD), "AdminLauncher")]
+def _launcher_sites(src, sig):
+    """The ids of the AdminLauncher calls of one page's builder, in source order."""
+    return [a[1].strip().strip('"') for s in (sig if isinstance(sig, tuple) else (sig,))
+            for a in _calls(_body(src[ADM], s), "AdminLauncher")]
 
 
 # -- H1 every button keeps main's handler -------------------------------------
 
 def _h1(src):
-    nu = src[NU]
+    nu = src[NU] + src[ADM]
     bad = []
     for go, (n, d) in BASE_HANDLERS.items():
         h = _button_handler(nu, go)
@@ -428,17 +453,19 @@ def _h1(src):
 
 def test_h1_every_admin_button_keeps_the_handler_main_gave_it():
     _check(_h1,
-           lambda s: _replace_within(s, NU, BUILD, "StartAdminBanFlow()", "StartAdminBanFlow(true)"),
-           lambda s: _replace_within(s, NU, BUILD, 'AdminLauncher(slots, "ABan", () =>',
+           lambda s: _replace_within(s, ADM, P_PLAYERS, "StartAdminBanFlow()", "StartAdminBanFlow(true)"),
+           lambda s: _replace_within(s, ADM, P_PLAYERS, 'AdminLauncher(slots, "ABan", () =>',
                                      'AdminLauncher(slots, "ABan", () => /* control */'))
 
 
 # -- H2 the launchers are drawn in the table's order, each exactly once --------
 
 def _h2(src):
-    table = [r[0] for r in _launchers(src)]
-    sites = _launcher_sites(src)
-    assert sites == table, "AdminLauncher sites %r are not the table's order %r" % (sites, table)
+    rows = _launchers(src)
+    for page, sig in PAGE_BUILDERS.items():
+        table = [r[0] for r in rows if r[4] == page and (r[5] in ("", "Button") or r[3] == "true")]
+        sites = _launcher_sites(src, sig)
+        assert sites == table, "the %s page's AdminLauncher sites %r are not the table's order %r" % (page, sites, table)
 
 
 def test_h2_launchers_are_created_in_the_tables_order():
@@ -446,42 +473,89 @@ def test_h2_launchers_are_created_in_the_tables_order():
         s = _replace(s, RL, 'new Launcher("AMuteMsg",', 'new Launcher("SWAP",')
         s = _replace(s, RL, 'new Launcher("AMuteNew",', 'new Launcher("AMuteMsg",')
         return _replace(s, RL, 'new Launcher("SWAP",', 'new Launcher("AMuteNew",')
-    _check(_h2, swap, _control_comment(NU, BUILD))
+    _check(_h2, swap, _control_comment(ADM, P_CHATB))
+
+
+# What does the work of a launcher that is no button of an admin's page: a list's
+# row, or the page itself. (file, the span, the code that does it). The base's
+# header Refresh and the Action Log's Full Log were buttons with no row of the table
+# (BASE_ONLY): each is pinned by the call site of what does its work now. The bottom
+# bar's Refresh asks the open page's reads on this tab (RefreshAdminData, whose body
+# _c4 of test_admin_ui_client.py holds), and the Log page's Older reads the next page
+# of the whole log by its `next` key.
+STANDS_IN = {
+    "AMutes": (ADM, "private static void FillAdminMuteRow(AdminMuteRow r, string key)",
+               "WireButton(r.Unmute, key, () => ConfirmChatUnmute(key));"),
+    "AAlertEnd": (ADM, "private static void FillAdminAlertRow(AdminAlertRow r, ApiClient.AlertEntry a)",
+                  "WireButton(r.End, id, () => ConfirmAdminAlertEnd(id, shown));"),
+    "AAdmins": (ADM, "private static void FillAdminServer()",
+                "WireButton(adminRosterRows[i], steamId, () => ShowAdminRosterEntry(steamId));"),
+    "AActions": (ADM, "private static void AskAdminLog()", "ApiClient.FetchModlog(sid, q, (ok, code, body) =>"),
+    "ARefresh": (NU, "private static void RefreshData()", "if(currentTab==6)RefreshAdminData();"),
+    "AALFull": (ADM, P_LOG, '"ALogOld", head.transform, "Older", 13f, C_WHITE, tone, () => PageAdminLog(true)'),
+}
+BASE_ONLY = ("ARefresh", "AALFull")
+ALERT_END ="private static void ConfirmAdminAlertEnd(int id, string shown)"
 
 
 def _h3(src):
-    table = [r[0] for r in _launchers(src)]
-    sites = _launcher_sites(src)
+    rows = _launchers(src)
+    table = [r[0] for r in rows]
     assert len(set(table)) == len(table) == 19, table
-    assert sorted(sites) == sorted(table), "sites %r vs table %r" % (sorted(sites), sorted(table))
-    nu = src[NU]
+    sites = [x for sig in PAGE_BUILDERS.values() for x in _launcher_sites(src, sig)]
+    assert len(set(sites)) == len(sites), sites
+    buttons = [r[0] for r in rows if r[5] in ("", "Button")]
+    assert sorted(sites) == sorted(buttons + ["AMutes"]), "sites %r vs table %r" % (sorted(sites), sorted(buttons))
+    nu = src[NU] + src[ADM]
     strays = [i for i in table if ('UIFactory.CreateButton("%s"' % i) in nu]
     assert not strays, "table launchers still drawn by a hand-placed CreateButton: %r" % strays
-    for i in table:
+    for i in sites:
         assert nu.count('AdminLauncher(slots, "%s",' % i) == 1, i
+    others = [r[0] for r in rows if r[5] not in ("", "Button")]
+    assert not set(BASE_ONLY) & set(table) and not set(BASE_ONLY) & set(BASE_HANDLERS), BASE_ONLY
+    assert sorted(others + list(BASE_ONLY)) == sorted(STANDS_IN), others
+    assert not [i for i in BASE_ONLY if ('"%s"' % i) in nu], "a button of the base that has no row is drawn again"
+    for i, (fname, sig, code) in STANDS_IN.items():
+        assert code in _body(src[fname], sig), (i, code)
+    end = _body(src[ADM], ALERT_END)
+    assert "CompetitiveUI.OpenConfirm(" in end and "() => ApiClient.AdminRevokeAlert(id, (ok, resp) =>" in end
 
 
 def test_h3_every_table_launcher_has_one_site_and_no_hand_placed_twin():
     _check(_h3,
-           lambda s: _replace_within(s, NU, BUILD, 'AdminLauncher(slots, "ACosQ",', 'AdminLauncherX(slots, "ACosQ",'),
-           _control_comment(NU, BUILD))
+           lambda s: _replace_within(s, ADM, P_REVIEWS, 'AdminLauncher(slots, "ACosQ",', 'AdminLauncherX(slots, "ACosQ",'),
+           _control_comment(ADM, P_REVIEWS))
+
+
+def test_h3_a_list_row_without_its_act_reds():
+    _check(_h3,
+           lambda s: _replace_within(s, ADM, STANDS_IN["AMutes"][1], "ConfirmChatUnmute(key)", "OpenChatMutePicker()"),
+           _control_comment(ADM, STANDS_IN["AMutes"][1]))
+
+
+def test_h3_a_base_button_without_its_stand_in_reds():
+    _check(_h3,
+           lambda s: _replace_within(s, ADM, P_LOG, "() => PageAdminLog(true)", "() => PageAdminLog(false)"),
+           _control_comment(ADM, P_LOG))
 
 
 # -- H4 colour reaches a button only through the rule -------------------------
 
-_BG_OK = re.compile(r"^(launcherCol|AdminToneColour\(.*\)|AdminVerdictColour\(.*\))$")
+_BG_OK = re.compile(r"^(tone|AdminToneColour\(.*\)|AdminVerdictColour\(.*\))$")
 
 
 def _h4(src):
-    nu = src[NU]
-    for sig in BUTTON_SPANS:
-        raw = _raw(nu, sig)
+    nu, adm = src[NU], src[ADM]
+    for fname, sig in BUTTON_SPANS:
+        raw = _raw(src[fname], sig)
         for args in _calls(raw, "UIFactory.CreateButton"):
             assert len(args) == 8, (sig, args[0])
             bg = _fold(strip_comments_only(args[5]))
             assert _BG_OK.match(bg), "button %s in %s takes colour %r, not the rule's" % (args[0].strip(), sig[:40], bg)
-    for sig in (SETPAGE, Q_FILL):
-        for args in _calls(_raw(nu, sig), "UIFactory.SetImageColor"):
+            assert bg != "tone" or sig == P_LOG, sig[:40]
+    assert "var tone = AdminToneColour(AdminMenuRules.Tone.Launcher);" in _body(adm, P_LOG)
+    for fname, sig in ((ADM, PAINT), (NU, Q_FILL)):
+        for args in _calls(_raw(src[fname], sig), "UIFactory.SetImageColor"):
             c = _fold(strip_comments_only(args[1]))
             assert c.startswith(("AdminToneColour(", "AdminVerdictColour(")), (sig[:40], c)
     fill = _body(nu, S_FILL)
@@ -490,10 +564,12 @@ def _h4(src):
     assert len(shown) == 4, "series verdicts shown: %d" % len(shown)
     for a in shown:
         assert _fold(a[3]).startswith("AdminVerdictColour("), a[3]
-    build = _body(nu, BUILD)
-    assert build.count("new Color(") == 1 and "new Color(1f, 0.7f, 0.3f)" in build, \
-        "BuildAdminTab draws a colour literal beyond the title's"
-    for sig in (TONE, VCOL, LSIZE, SETPAGE, GROUPROWS, LAUNCHER, BANNED, REFRESH_BANNED):
+    chat = _body(adm, P_CHAT)
+    assert chat.count("new Color(") == 1 and "new Color(1f, 0.7f, 0.3f)" in chat, \
+        "the Chat page draws a colour literal beyond the moderator's title"
+    for sig in ADM_SPANS + (TONE, VCOL, LSIZE, PAINT, GROUPROWS):
+        assert sig == P_CHAT or "new Color(" not in _body(adm, sig), sig[:50]
+    for sig in (BANNED, REFRESH_BANNED):
         assert "new Color(" not in _body(nu, sig), sig[:50]
 
 
@@ -505,30 +581,42 @@ def test_h4_every_admin_button_colour_comes_through_the_rule():
 
 # -- H5 widths reach a button only through the rule, from translated labels ---
 
-_SIZE_OK = re.compile(r"^sizeDelta: (AdminLauncherSize\(|new Vector2\((verdictW|AdminMenuRules\.))")
+_SIZE_OK = re.compile(r"^sizeDelta: (AdminLauncherSize\(|new Vector2\((verdictW|w, 24\)|AdminMenuRules\.))")
+# The Log's three filter buttons show a name or a kind, so they have a place of
+# their own and their words are fitted to it: (the button, its width, its text's).
+LOG_FITTED = {"ALogP": ("adminLogBtnPlayer", 230, 222), "ALogK": ("adminLogBtnKind", 270, 262), "ALogA": ("adminLogBtnActor", 230, 222)}
+LOG_BUTTON = "private static void AdminLogButton(GameObject btn, string words, float width)"
+LOG_FILL = "private static void FillAdminLog()"
 
 
 def _h5(src):
-    nu = src[NU]
-    for sig in BUTTON_SPANS:
-        for args in _calls(_raw(nu, sig), "UIFactory.CreateButton"):
+    for fname, sig in BUTTON_SPANS:
+        for args in _calls(_raw(src[fname], sig), "UIFactory.CreateButton"):
             size = _fold(strip_comments_only(args[7]))
+            name = args[0].strip().strip('"')
+            if name in LOG_FITTED:
+                assert size == "sizeDelta: new Vector2(%d, 26)" % LOG_FITTED[name][1], size
+                continue
             assert _SIZE_OK.match(size), "button %s in %s is sized %r, not by the rule" % (args[0].strip(), sig[:40], size)
-    assert "new Vector2(AdminMenuRules.LauncherWidth(I18n.Tr(label)), 26)" in _body(nu, LSIZE)
+    adm = src[ADM]
+    assert "new Vector2(AdminMenuRules.LauncherWidth(I18n.Tr(label)), 26)" in _body(adm, LSIZE)
+    assert "UIFactory.SetTextRaw(t, UIFactory.FitToWidth(t, words, width));" in _body(adm, LOG_BUTTON)
+    fill = _fold(_body(adm, LOG_FILL))
+    for var, _, width in LOG_FITTED.values():
+        assert re.search(r"AdminLogButton\(%s, [^;]*, %df\);" % (var, width), fill), var
 
 
 def test_h5_every_admin_button_width_comes_through_the_rule():
     _check(_h5,
-           lambda s: _replace_within(s, NU, BUILD, 'sizeDelta: AdminLauncherSize("Full Log...")', "sizeDelta: new Vector2(90, 26)"),
-           _control_comment(NU, BUILD))
+           lambda s: _replace_within(s, ADM, P_LOG, 'sizeDelta: AdminLauncherSize("Newer")', "sizeDelta: new Vector2(90, 26)"),
+           _control_comment(ADM, P_LOG))
 
 
 def _h5b(src):
-    nu = src[NU]
-    rows = _body(nu, GROUPROWS)
+    rows = _body(src[ADM], GROUPROWS)
     assert "widths[i] = AdminMenuRules.LauncherWidth(I18n.Tr(ls[i].Label));" in rows
     assert "AdminMenuRules.PackRows(widths, AdminMenuRules.RowSpacing, AdminMenuRules.ContentWidth)" in rows
-    region = "".join(_body(nu, sig) for sig in BUTTON_SPANS + (LSIZE,))
+    region = "".join(_body(src[f], sig) for f, sig in BUTTON_SPANS + ((ADM, LSIZE),))
     # Client fold fix 1 (M6): each call's whole argument, read by balanced parentheses (a literal's
     # own parentheses and quotes do not end it), and the sites pinned both ways: a site added,
     # removed or measured on anything but its translated label reds here.
@@ -542,17 +630,25 @@ def _h5b(src):
     assert sorted(verdict) == sorted(H5B_VERDICT_SITES), verdict
     launcher = _whole_args_of(region, "LauncherWidth")
     for inner in launcher:
-        assert re.fullmatch(r"I18n\.Tr\([^()]+\)", inner), "LauncherWidth(%s) measures no translated label" % inner
+        assert re.fullmatch(r"I18n\.Tr\([^()]+\)|AdminPageRules\.SpanWord\(i\)", inner), "LauncherWidth(%s) measures no translated label" % inner
+    # In the region's order: the Log page's span words (BuildAdminLog), then AdminLauncherSize.
     assert launcher == list(H5B_LAUNCHER_SITES), launcher
+    span = _body(src[PR], "internal static string SpanWord(int i)")
+    hours = re.search(r"internal static readonly int\[\] SpanHours = \{([^}]*)\};", src[PR])
+    assert hours and len(hours.group(1).split(",")) == 4, "SpanHours holds four spans"
+    # One translated word per span, none bare.
+    assert span.count("I18n.Tr(") == 4 and not re.search(r'return "', span), span
 
 
 # the flag row's Accept/Discard, the series row's four verdicts, and the ban
 # row's Copy with the word it answers (Copied)
 H5B_SHARED_SITES = 3
-# the flag row's Details and the ban row's Details, Time left, Links and Unban:
+# the flag row's Details and the ban row's Details, Time left, Links and Unban
+# (BAN-CLIENT-1), a mute's Unmute and an alert's End alert (ADMIN-UI-1):
 # compared sorted, so each label's count is held and their order is not
-H5B_VERDICT_SITES = ('I18n.Tr("Details")', 'I18n.Tr("Details")', 'I18n.Tr("Time left")', 'I18n.Tr("Links")', 'I18n.Tr("Unban")')
-H5B_LAUNCHER_SITES = ("I18n.Tr(label)",)
+H5B_VERDICT_SITES = ('I18n.Tr("Details")', 'I18n.Tr("Details")', 'I18n.Tr("Time left")', 'I18n.Tr("Links")', 'I18n.Tr("Unban")',
+                     'I18n.Tr("Unmute")', 'I18n.Tr("End alert")')
+H5B_LAUNCHER_SITES = ("AdminPageRules.SpanWord(i)", "I18n.Tr(label)")
 
 
 def _whole_args_of(text, name):
@@ -585,14 +681,14 @@ def _whole_args_of(text, name):
 
 def test_h5b_every_width_is_measured_on_the_translated_label():
     _check(_h5b,
-           lambda s: _replace_within(s, NU, GROUPROWS, "LauncherWidth(I18n.Tr(ls[i].Label))", "LauncherWidth(ls[i].Label)"),
-           _control_comment(NU, GROUPROWS))
+           lambda s: _replace_within(s, ADM, GROUPROWS, "LauncherWidth(I18n.Tr(ls[i].Label))", "LauncherWidth(ls[i].Label)"),
+           _control_comment(ADM, GROUPROWS))
 
 
 def test_h5b_a_verdict_width_measured_on_a_literal_reds():
     _check(_h5b,
            lambda s: _replace(s, NU, 'AdminMenuRules.VerdictWidth(I18n.Tr("Unban"))', 'AdminMenuRules.VerdictWidth("Unban")'),
-           _control_comment(NU, GROUPROWS))
+           _control_comment(ADM, GROUPROWS))
 
 
 def test_h5b_a_verdict_width_site_added_reds():
@@ -600,24 +696,25 @@ def test_h5b_a_verdict_width_site_added_reds():
            lambda s: _replace(s, NU, 'sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Details")), 26)',
                               'sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Details")) '
                               '+ AdminMenuRules.VerdictWidth(I18n.Tr("Details")), 26)'),
-           _control_comment(NU, GROUPROWS))
+           _control_comment(ADM, GROUPROWS))
 
 
 # -- H6 the scope set is the table's --------------------------------------------
 
 def _h6(src):
-    nu = src[NU]
-    build = _body(nu, BUILD)
-    assert "adminOnlySections.Add(adminPageBar);" in build
-    assert "adminOnlySections.Add(adminPageQueues);" in build
-    assert build.count("adminOnlySections.Add(") == 2, "a hand-added scope entry in BuildAdminTab"
-    assert "adminOnlySections.Clear();" in build
-    assert "if (AdminMenuRules.GroupIsAdminOnly(group)) adminOnlySections.Add(block);" in _body(nu, GROUPROWS)
-    assert "if (!l.ModeratorVisible && !AdminMenuRules.GroupIsAdminOnly(l.Group)) adminOnlySections.Add(btn);" in _body(nu, LAUNCHER)
+    adm = src[ADM]
+    chat = _fold(_body(adm, P_CHAT))
+    assert re.search(r"if \(!full\) \{ UIFactory\.CreateText\(\"AT\", body, [^;]*; BuildAdminChatButtons\(body, false\); return; \}", chat), chat[:200]
+    buttons = _fold(_body(adm, P_CHATB))
+    assert 'if (!full) AdminLauncher(slots, "AMutes", () =>' in buttons
+    assert 'if (full) AdminLauncher(slots, "ALockdown", () =>' in buttons
+    assert "return Visible(l, isAdmin) && (l.Form == Form.Button || !isAdmin);" in _body(src[RL], "internal static bool HasButton(Launcher l, bool isAdmin)")
+    assert "return isAdmin || l.ModeratorVisible;" in _body(src[RL], "internal static bool Visible(Launcher l, bool isAdmin)")
+    assert "return isAdmin || p == Page.Chat;" in _body(src[RL], "internal static bool PageVisible(Page p, bool isAdmin)")
     rows = _launchers(src)
     visible = [r[0] for r in rows if r[3] == "true"]
     assert visible == list(MODERATOR_IDS), visible
-    assert all(r[2] == "Chat" for r in rows if r[3] == "true")
+    assert all(r[2] == "Chat" and r[4] == "Chat" for r in rows if r[3] == "true")
     assert [r[0] for r in rows if r[2] == "Chat" and r[3] == "false"] == ["ALockdown"]
 
 
@@ -630,20 +727,21 @@ def test_h6_a_moderator_sees_the_tables_four_chat_buttons_and_nothing_else():
 # -- H7 the page a role may stand on ---------------------------------------------
 
 def _h7(src):
-    nu = src[NU]
-    apply = _body(nu, APPLY)
-    assert apply.rstrip().endswith("SetAdminPage(adminPage);\n        }"), apply[-120:]
-    page = _body(nu, SETPAGE)
-    assert "adminPage = AdminMenuRules.ClampPage(page, ApiClient.IsAdmin);" in page
-    assert "adminPageActions.SetActive(adminPage == 0);" in page
-    assert "adminPageQueues.SetActive(adminPage == 1);" in page
-    assert "return isAdmin && page == 1 ? 1 : 0;" in _body(src[RL], CLAMP)
+    apply = _body(src[ADM], APPLY)
+    assert "bool full = ApiClient.IsAdmin;" in apply
+    assert "if (adminBuiltFull != full) { ClearAdminPages(); adminBuiltFull = full; }" in apply
+    assert "int page = (int)AdminMenuRules.ClampPage(adminPage, full);" in apply
+    assert "adminPages[page] = BuildAdminPage((AdminMenuRules.Page)page, full);" in apply
+    assert "if (adminPageBar != null) adminPageBar.SetActive(AdminMenuRules.PageBarShown(full));" in apply
+    clamp = _body(src[RL], CLAMP)
+    assert "if (!isAdmin) return Page.Chat;" in clamp
+    assert "return page >= 0 && page < PageCount ? (Page)page : Page.Overview;" in clamp
 
 
 def test_h7_apply_scope_clamps_the_page_to_the_role():
     _check(_h7,
-           lambda s: _replace_within(s, NU, APPLY, "            SetAdminPage(adminPage);\n", ""),
-           _control_comment(NU, APPLY))
+           lambda s: _replace_within(s, ADM, APPLY, "(int)AdminMenuRules.ClampPage(adminPage, full)", "adminPage"),
+           _control_comment(ADM, APPLY))
 
 
 # -- H8 the labels are the design's -----------------------------------------------
@@ -657,14 +755,12 @@ def _h8(src):
     banned = _raw(nu, BANNED)
     search = [a for a in _calls(banned, "UIFactory.CreateButton") if a[0].strip() == '"ABSearch"']
     assert len(search) == 1 and search[0][2].strip() == '"Find and Unban..."', search
-    full = [a for a in _calls(_raw(nu, BUILD), "UIFactory.CreateButton") if a[0].strip() == '"AALFull"']
-    assert len(full) == 1 and full[0][2].strip() == '"Full Log..."', full
-    region = _body(nu, BUILD) + _body(nu, BANNED) + _body(nu, REFRESH_BANNED) + _code(src[RL])
+    region = _code(src[ADM]) + _body(nu, BANNED) + _body(nu, REFRESH_BANNED) + _code(src[RL])
     for old in OLD_LABELS:
         assert '"%s' % old not in region, "old label %r still drawn" % old
 
 
-def test_h8_the_four_relabels_hold_and_the_old_labels_are_gone():
+def test_h8_the_relabels_hold_and_the_old_labels_are_gone():
     _check(_h8,
            lambda s: _replace(s, RL, '"Unmute Player..."', '"Chat Mutes..."'),
            _control_comment(RL, RULES, indent="        "))
@@ -729,7 +825,7 @@ def test_h11_quarantine_verdicts_share_one_width_and_grey_out_by_the_rule():
 # -- H12 tones map to the four button colours and the bar's two -----------------------
 
 def _h12(src):
-    nu = src[NU]
+    nu = src[ADM]
     tone = _body(nu, TONE)
     for case, const in (("NavActive", "C_TABACT"), ("Nav", "C_TAB"), ("Positive", "C_ADMIN_POS"),
                         ("Negative", "C_ADMIN_NEG"), ("Disabled", "C_ADMIN_OFF")):
@@ -747,92 +843,104 @@ def _h12(src):
 
 def test_h12_each_tone_maps_to_one_colour_and_each_verdict_to_one_tone():
     _check(_h12,
-           lambda s: _replace_within(s, NU, TONE, "case AdminMenuRules.Tone.Positive: return C_ADMIN_POS;",
+           lambda s: _replace_within(s, ADM, TONE, "case AdminMenuRules.Tone.Positive: return C_ADMIN_POS;",
                                      "case AdminMenuRules.Tone.Positive: return C_ADMIN_NEG;"),
-           _control_comment(NU, TONE))
+           _control_comment(ADM, TONE))
 
 
 # -- H13 headers wear C_SUB, bold ---------------------------------------------------------
 
 def _h13(src):
-    nu = src[NU]
-    build = _body(nu, BUILD)
-    for text, var in (("Recent Ranked Series", "txtAdminSeriesHdr"), ("Rejected Reports", "txtAdminQuarantineHdr"),
-                      ("Flagged Matches", "txtAdminFlagsHdr"), ("Action Log", "txtAdminActLogHdr")):
-        assert '"%s", 16f, C_SUB' % text in build, text
-        assert "UIFactory.SetBold(%s, true);" % var in build, var
-    banned = _body(nu, BANNED)
+    adm = src[ADM]
+    cap = _body(adm, ADMIN_CAPTION)
+    assert 'UIFactory.CreateText(name, parent, "", pt, C_SUB,' in cap and "UIFactory.SetBold(t, true);" in cap
+    for sig, name, var in ((P_REVIEWS, "ASH", "txtAdminSeriesHdr"), (P_REVIEWS, "AQH", "txtAdminQuarantineHdr"), (P_REVIEWS, "AFH", "txtAdminFlagsHdr"),
+                           (P_CHAT, "AMuteT", "txtAdminMutes"), (P_SERVER, "AAlertT", "txtAdminAlerts"), (P_SERVER, "AAdminsT", "txtAdminRoster")):
+        assert '%s = AdminCaption("%s", ' % (var, name) in _body(adm, sig), name
+    banned = _body(src[NU], BANNED)
     assert '"Banned Players", 17f, C_SUB' in banned
     assert "UIFactory.SetBold(txtAdminBansHdr, true);" in banned
 
 
 def test_h13_every_section_header_is_c_sub_and_bold():
     _check(_h13,
-           lambda s: _replace_within(s, NU, BUILD, '"Recent Ranked Series", 16f, C_SUB', '"Recent Ranked Series", 16f, C_GOLD'),
-           _control_comment(NU, BUILD))
+           lambda s: _replace_within(s, ADM, ADMIN_CAPTION, "pt, C_SUB,", "pt, C_GOLD,"),
+           _control_comment(ADM, ADMIN_CAPTION))
 
 
 # -- H14 what sits where ------------------------------------------------------------------
 
+# Page -> what builds its body (AdminMenuRules.Page's order).
+PAGE_BODIES = (("Overview", "BuildAdminOverview(body.transform)"), ("Players", "BuildAdminPlayers(body.transform)"),
+               ("Bans", "BuildBannedTab(body.transform)"), ("Chat", "BuildAdminChat(body.transform, full)"),
+               ("Reviews", "BuildAdminReviews(body.transform)"), ("Log", "BuildAdminLog(body.transform)"),
+               ("Server", "BuildAdminServer(body.transform)"))
+
+
 def _h14(src):
-    nu = src[NU]
-    build = _body(nu, BUILD)
-    assert "ARefresh" not in build, "the bottom bar's Refresh fetches this tab's lists (UI pass 1, RefreshOpenTabData)"
-    assert 'UIFactory.CreateButton("ARev", seriesHdrRow.transform,' in build
-    assert 'UIFactory.CreateButton("AALFull", actHdrRow.transform,' in build
-    assert "seriesHdrRow.transform.SetParent(adminPageQueues.transform, false);" in build
-    assert "BuildAdminGroupRows(adminPageActions.transform, AdminMenuRules.ActionsGroups[g], AdminMenuRules.GroupCaptions[g], slots);" in build
-    assert "BuildAdminGroupRows(adminPageQueues.transform, AdminMenuRules.Group.Queues, null, slots);" in build
-    order = [build.index(k) for k in ('new GameObject("AHdr")', 'new GameObject("APages")', 'NewAdminBlock("APageActions"',
-                                      'NewAdminBlock("APageQueues"', "BuildAdminGroupRows(adminPageActions", "AdminLauncher(slots,",
-                                      'new GameObject("ASHRow")', 'CreateScrollView("ASSV"', 'new GameObject("AQHRow")', 'new GameObject("ASplit")')]
-    assert order == sorted(order), "the build order changed"
+    adm, nu = src[ADM], src[NU]
+    page = _body(adm, BUILD_PAGE)
+    for name, call in PAGE_BODIES:
+        assert "case AdminMenuRules.Page.%s: %s; break;" % (name, call) in page, name
+        fname = call[:call.index("(")]
+        assert len(re.findall(r"(?<!GameObject )(?<!void )\b%s\(" % fname, _code(adm) + _code(nu))) == 1, fname
+    assert _strings(src, PAGES_TABLE) == [n for n, _ in PAGE_BODIES]
+    reviews = _body(adm, P_REVIEWS)
+    assert 'UIFactory.CreateButton("ARev", seriesHdrRow.transform,' in reviews
+    order = [reviews.index(k) for k in ('NewAdminRow("AWaitRow"', "AdminButtonRows(body,", "AdminLauncher(slots,", 'NewAdminRow("ASHRow"',
+                                        'AdminReviewList(0, "ASSV"', 'NewAdminRow("AQHRow"', 'AdminReviewList(1, "AQSV"', 'NewAdminRow("AFHRow"', 'AdminReviewList(2, "AFSV"')]
+    assert order == sorted(order), "the Reviews page's build order changed"
+    build = _body(adm, BUILD)
+    assert build.index('new GameObject("APages")') < build.index('NewAdminBlock("APagesRoot"')
     assert 'UIFactory.CreateButton("ABSearch", bansHdrRow.transform,' in _body(nu, BANNED)
+    # The outer Admin/Banned bar, the page bar of two and the header line are gone.
+    assert "MakeSubTabAnchor" not in _body(nu, BANNED) and "ARefresh" not in adm + nu and "AHdr" not in adm
 
 
-def test_h14_header_launchers_sit_on_their_header_rows_and_the_pages_build_in_order():
+def test_h14_each_page_has_one_body_and_header_launchers_sit_on_their_header_rows():
     _check(_h14,
-           lambda s: _replace_within(s, NU, BUILD, 'CreateButton("ARev", seriesHdrRow.transform,', 'CreateButton("ARev", hdrRow.transform,'),
-           _control_comment(NU, BUILD))
+           lambda s: _replace_within(s, ADM, P_REVIEWS, 'CreateButton("ARev", seriesHdrRow.transform,', 'CreateButton("ARev", flagHdrRow.transform,'),
+           _control_comment(ADM, P_REVIEWS))
 
 
 # -- H15 the page bar ------------------------------------------------------------------------
 
 def _h15(src):
-    nu = src[NU]
-    build = _body(nu, BUILD)
+    build = _body(src[ADM], BUILD)
     assert "for (int p = 0; p < AdminMenuRules.PageLabels.Length; p++)" in build
     assert ('UIFactory.CreateButton("APage" + p, adminPageBar.transform, AdminMenuRules.PageLabels[p], '
             "AdminMenuRules.PageTabPt, C_LABEL,") in build
-    assert "() => SetAdminPage(pi), sizeDelta: new Vector2(AdminMenuRules.PageTabWidth, 26)" in build
+    assert "() => OpenAdminPage(pi), sizeDelta: new Vector2(AdminMenuRules.PageTabWidth, 26)" in build
     assert "adminPageTexts[p] = UIFactory.GetButtonText(pb);" in build
-    page = _body(nu, SETPAGE)
+    page = _body(src[ADM], PAINT)
     assert "UIFactory.SetImageColor(adminPageBtns[i], AdminToneColour(AdminMenuRules.NavTone(active)));" in page
     assert "UIFactory.SetColor(adminPageTexts[i], active ? C_WHITE : C_LABEL);" in page
     assert "UIFactory.SetBold(adminPageTexts[i], active);" in page
+    assert "AdminMenuRules.TabLabel(I18n.Tr(AdminMenuRules.PageLabels[i]), AdminPageWaiting((AdminMenuRules.Page)i))" in page
 
 
 def test_h15_the_page_bar_is_the_shops_pattern_painted_by_the_rule():
     _check(_h15,
-           lambda s: _replace_within(s, NU, SETPAGE, "                    UIFactory.SetBold(adminPageTexts[i], active);\n", ""),
-           _control_comment(NU, SETPAGE))
+           lambda s: _replace_within(s, ADM, PAINT, "                UIFactory.SetBold(adminPageTexts[i], active);\n", ""),
+           _control_comment(ADM, PAINT))
 
 
 # -- H16 captions and rows --------------------------------------------------------------------
 
 def _h16(src):
-    rows = _body(src[NU], GROUPROWS)
-    assert 'UIFactory.CreateText("AGC" + group, block.transform, caption, 12f, C_LABEL,' in rows
-    assert "UIFactory.AddHLG(row, spacing: AdminMenuRules.RowSpacing);" in rows
+    rows = _body(src[ADM], GROUPROWS)
+    # The one row call of AdminButtonRows takes the default spacing, pinned at the definition below.
+    assert 'row = NewAdminRow("AGR" + page + cur, parent, 30f);' in rows
+    assert "private static GameObject NewAdminRow(string name, Transform parent, float height, int spacing = AdminMenuRules.RowSpacing)" in src[ADM]
     assert "slots[ls[i].Id] = row.transform;" in rows
-    assert "var ls = AdminMenuRules.GroupLaunchers(group, true);" in rows
+    assert "var ls = AdminMenuRules.PageButtons(page, full);" in rows
     assert "1812" not in rows and "ContentWidth" in rows
 
 
-def test_h16_group_rows_pack_by_the_rules_budget_under_a_c_label_caption():
+def test_h16_a_pages_button_rows_pack_by_the_rules_budget():
     _check(_h16,
-           lambda s: _replace_within(s, NU, GROUPROWS, "AdminMenuRules.RowSpacing, AdminMenuRules.ContentWidth)", "AdminMenuRules.RowSpacing, 1812)"),
-           _control_comment(NU, GROUPROWS))
+           lambda s: _replace_within(s, ADM, GROUPROWS, "AdminMenuRules.RowSpacing, AdminMenuRules.ContentWidth)", "AdminMenuRules.RowSpacing, 1812)"),
+           _control_comment(ADM, GROUPROWS))
 
 
 def _h17(src):
@@ -861,7 +969,7 @@ def _h18(src):
 def test_h18_the_fenced_tab_framework_lines_are_untouched():
     _check(_h18,
            lambda s: _replace(s, NU, "TAB_BANNED=14;", "TAB_BANNED=15;"),
-           _control_comment(NU, BUILD))
+           _control_comment(NU, BANNED))
 
 
 # -- I1 every key the admin menu draws is in all four catalogues ----------------------------------
@@ -886,10 +994,11 @@ def test_i1_every_admin_key_is_translated_in_es_ru_uk_and_sv():
 
 def _i2(src):
     ex = src[EXTRACT]
-    assert '"AdminMenuRules.cs",' in ex, "AdminMenuRules.cs is not in the extractor's FILES"
+    for f in ("AdminMenuRules.cs", "AdminPageRules.cs", "NativeUI.Admin.cs"):
+        assert '"%s",' % f in ex, "%s is not in the extractor's FILES" % f
     block = ex[ex.index('if fn == "AdminMenuRules.cs":'):]
     block = block[:block.index("\ndef extract():")]
-    for needle in ("new Launcher", "new Verdict", '"HeaderLaunchers"', '"PageLabels"', '"GroupCaptions"', "note_table("):
+    for needle in ("new Launcher", "new Verdict", '"HeaderLaunchers"', '"PageLabels"', "note_table("):
         assert needle in block, needle
     strings = json.loads(src[SOURCE_JSON])["strings"]
     have = set(x if isinstance(x, str) else x.get("s", x.get("key", "")) for x in strings)
@@ -935,11 +1044,12 @@ def test_i3_the_adminmenu_suite_is_registered_and_its_files_compiled():
 
 CREATE_TEXT = "public static object CreateText(string name,Transform parent,string text,float fontSize,Color color,"
 VERDICT_SITE = re.compile(r'UIFactory\.CreateButton\(\$"A(QA|QD|FDT|BU|SB1|SB2|SB3)\{idx\}", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
-HEADER_SITE = re.compile(r'UIFactory\.CreateButton\("(ARev|AALFull|ABSearch|ABRefresh)", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
+HEADER_SITE = re.compile(r'UIFactory\.CreateButton\("(ARev|ABSearch|ABRefresh|AFind|ALogX|ALogNew|ALogOld|ALogP|ALogK|ALogA)", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
+ROW_SITE = re.compile(r'UIFactory\.CreateButton\("(AMU|AAEE)" \+ i, r\.Row\.transform, "[^"]*", (\d+)f, C_WHITE,')
 
 
 def _h19(src):
-    nu, rl = src[NU], src[RL]
+    nu, adm, rl = src[NU], src[ADM], src[RL]
     floors = re.findall(r"fontSize=Mathf\.Max\(fontSize,(\d+)f\);", _body(nu, CREATE_TEXT))
     assert len(floors) == 1, floors
     floor = int(floors[0])
@@ -949,19 +1059,22 @@ def _h19(src):
     for sig in (Q_ROW, F_ROW, B_ROW, S_ROW):
         for m in VERDICT_SITE.finditer(_body(nu, sig)):
             verdicts[m.group(1)] = int(m.group(2))
-    assert sorted(verdicts) == ["BU", "FDT", "QA", "QD", "SB1", "SB2", "SB3"], verdicts
+    for sig in (MUTE_ROW, ALERT_ROW):
+        for m in ROW_SITE.finditer(_body(adm, sig)):
+            verdicts[m.group(1)] = int(m.group(2))
+    assert sorted(verdicts) == ["AAEE", "AMU", "BU", "FDT", "QA", "QD", "SB1", "SB2", "SB3"], verdicts
     for name, asked in sorted(verdicts.items()):
         assert max(asked, floor) == pts["VerdictPt"], (name, asked, floor, pts["VerdictPt"])
     headers = {}
-    for sig in (BUILD, BANNED):
-        for m in HEADER_SITE.finditer(_body(nu, sig)):
+    for f, sig in ((NU, BANNED), (ADM, P_PLAYERS), (ADM, P_REVIEWS), (ADM, P_LOG)):
+        for m in HEADER_SITE.finditer(_body(src[f], sig)):
             headers[m.group(1)] = int(m.group(2))
-    assert sorted(headers) == ["AALFull", "ABRefresh", "ABSearch", "ARev"], headers
-    packed = re.findall(r"UIFactory\.CreateButton\(id, row, l\.Label, (\d+)f, C_WHITE,", _body(nu, LAUNCHER))
+    assert sorted(headers) == ["ABRefresh", "ABSearch", "AFind", "ALogA", "ALogK", "ALogNew", "ALogOld", "ALogP", "ALogX", "ARev"], headers
+    packed = re.findall(r"UIFactory\.CreateButton\(id, row, l\.Label, (\d+)f, C_WHITE,", _body(adm, LAUNCHER))
     assert len(packed) == 1, packed
     for name, asked in sorted(headers.items()) + [("packed", int(packed[0]))]:
         assert max(asked, floor) == pts["LauncherPt"], (name, asked, floor, pts["LauncherPt"])
-    assert "AdminMenuRules.PageLabels[p], AdminMenuRules.PageTabPt, C_LABEL," in _body(nu, BUILD)
+    assert "AdminMenuRules.PageLabels[p], AdminMenuRules.PageTabPt, C_LABEL," in _body(adm, BUILD)
     assert pts["PageTabPt"] >= floor, (pts["PageTabPt"], floor)
 
 
@@ -971,26 +1084,22 @@ def test_h19_the_rule_measures_each_label_at_the_size_the_text_factory_draws():
            _control_comment(RL, RULES, indent="        "))
 
 
-# -- H20 a group caption is a one-line cell ------------------------------------------------
+# -- H20 a sub-tab's words and a caption are one-line cells -----------------------------
 
 FIT_ONE_LINE = "public static void FitOneLine(object t)"
-CAPTION = ('UIFactory.CreateText("AGC" + group, block.transform, caption, 12f, C_LABEL, UIFactory.AlignMidLeft, '
-           "sizeDelta: new Vector2(300, 16))")
 
 
 def _h20(src):
-    nu = src[NU]
-    rows = _body(nu, GROUPROWS)
-    assert "UIFactory.FitOneLine(" + CAPTION + ");" in rows
-    assert rows.count('"AGC" + group') == 1, rows.count('"AGC" + group')
-    fit = _body(nu, FIT_ONE_LINE)
+    assert "UIFactory.FitOneLine(adminPageTexts[p]);" in _body(src[ADM], BUILD)
+    assert "UIFactory.FitOneLine(t);" in _body(src[ADM], ADMIN_CAPTION)
+    fit = _body(src[NU], FIT_ONE_LINE)
     assert fit == "{SetOverflowMode(t,0);SetWordWrap(t,false);}", fit
 
 
-def test_h20_a_group_caption_is_drawn_as_a_one_line_cell():
+def test_h20_a_sub_tab_and_a_caption_are_drawn_as_one_line_cells():
     _check(_h20,
-           lambda s: _replace_within(s, NU, GROUPROWS, "UIFactory.FitOneLine(" + CAPTION + ");", CAPTION + ";"),
-           _control_comment(NU, GROUPROWS))
+           lambda s: _replace_within(s, ADM, ADMIN_CAPTION, "            UIFactory.FitOneLine(t);\n", ""),
+           _control_comment(ADM, ADMIN_CAPTION))
 
 
 # -- the census: every claim above ran three ways ---------------------------------------------------
@@ -1002,7 +1111,7 @@ def test_every_claim_has_its_test():
     tests = [k for k in globals() if k.startswith("test_") and k not in SELF_TESTS]
     assert len(CLAIMS) == 24, CLAIMS
     # Each test belongs to the claim its name begins with (test_h5b_... to _h5b); every claim has
-    # its tests, and the count per claim is pinned: one each, _h5b three (its two mutant tests).
+    # its tests, and the count per claim is pinned: one each, _h5b three and _h3 three (their own mutant tests).
     owner = {t: "_" + t.split("_")[1] for t in tests}
     assert set(owner.values()) <= set(CLAIMS), sorted(t for t, c in owner.items() if c not in CLAIMS)
     per = {c: sum(1 for o in owner.values() if o == c) for c in CLAIMS}
@@ -1010,7 +1119,7 @@ def test_every_claim_has_its_test():
 
 
 SELF_TESTS = ("test_every_claim_has_its_test", "test_no_module_name_is_defined_twice")
-TESTS_PER_CLAIM = {"_h5b": 3}
+TESTS_PER_CLAIM = {"_h5b": 3, "_h3": 3}
 
 
 def test_no_module_name_is_defined_twice():

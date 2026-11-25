@@ -215,6 +215,12 @@
     <Compile Include="BanListRulesSelfTest.cs" />
     <Compile Include="../../plugin/AdminMenuRules.cs" />
     <Compile Include="AdminMenuRulesSelfTest.cs" />
+    <Compile Include="../../plugin/AdminChartRules.cs" />
+    <Compile Include="AdminChartRulesSelfTest.cs" />
+    <Compile Include="../../plugin/AdminModel.cs" />
+    <Compile Include="AdminModelSelfTest.cs" />
+    <Compile Include="../../plugin/AdminPageRules.cs" />
+    <Compile Include="AdminPageRulesSelfTest.cs" />
     <Compile Include="../../plugin/CosmeticCarrierLedger.cs" />
     <Compile Include="CosmeticCarrierLedgerSelfTest.cs" />
     <Compile Include="../../plugin/PlayerReportRules.cs" />

@@ -7568,6 +7568,7 @@ namespace CompetitiveRounds
         public static List<ArtistBlockEntry> CachedAllArtists { get; private set; } = new List<ArtistBlockEntry>();
         public static void FetchArtistsList(Action<bool> callback = null)
         {
+            callback = AskList(ArtistsList, callback);
             Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/artists", (ok, resp) =>
             {
                 if (ok)
@@ -8369,6 +8370,7 @@ namespace CompetitiveRounds
         public static void FetchI18nGrants(string adminSteamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(TranslatorsList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:i18n_grants_list:");
             string url = $"{baseUrl}/api/v1/admin/i18n/grants/list?admin_steam_id={Escape(adminSteamId)}&sig={sig}";
             Plugin.Instance.StartCoroutine(GetRequest(url, (ok, resp) =>
@@ -8457,6 +8459,7 @@ namespace CompetitiveRounds
         public static void FetchFlaggedMatches(string adminSteamId, bool includeReviewed = false, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(FlaggedList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_flagged:");
             string url = $"{baseUrl}/api/v1/admin/flagged-matches?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_reviewed={(includeReviewed?"true":"false")}&limit=50";
             Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
@@ -8528,6 +8531,7 @@ namespace CompetitiveRounds
             IsAdminQuarantineLoading = true;
             AdminQuarantineError = "";
             NativeUI.MarkDirty();
+            callback = AskList(RejectedList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:quarantine:list");
             string url = $"{baseUrl}/api/v1/admin/quarantine"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
@@ -8725,6 +8729,7 @@ namespace CompetitiveRounds
         public static void FetchAdminRecentSeries(string adminSteamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(SeriesList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_recent_series:");
             string url = $"{baseUrl}/api/v1/admin/recent-series?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=40";
             Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
@@ -9330,7 +9335,8 @@ namespace CompetitiveRounds
         // Canonicals are verified against the live handlers in main.py, not
         // transcribed: _admin_canonical is "admin:{admin}:{action}:{target}" and
         //   /admin/admins            -> action "admins_list",        target ""
-        //   /admin/actions           -> action "admin_actions_list", target ""
+        //   /admin/overview          -> action "overview",           target ""
+        //   /admin/modlog            -> action "modlog_list",        target ""
         //   /chat/moderate/delete    -> action "chat_delete",        target "{message_id}"
         //   /chat/moderate/mute      -> action "chat_mute",          target "{steam}:{chan|all}"
         //   /chat/moderate/unmute    -> action "chat_unmute",        target "{steam}:{chan|all}"
@@ -9352,15 +9358,6 @@ namespace CompetitiveRounds
         public class AdminUserEntry
         {
             public string steam_id, display_name, granted_by_steam_id, granted_by_name, granted_at, notes;
-        }
-
-        public class AdminActionEntry
-        {
-            public string id, admin_steam_id, admin_name, action, target_steam_id, target_name;
-            public string target_match_id, target_series_id, created_at;
-            // Raw JSONB blob, verbatim. Carries user-authored text (chat bodies,
-            // ban reasons), so a renderer must treat it as hostile input.
-            public string details;
         }
 
         public class ChatMuteEntry
@@ -9386,25 +9383,22 @@ namespace CompetitiveRounds
         }
 
         public static List<AdminUserEntry> CachedAdmins { get; private set; } = new List<AdminUserEntry>();
-        public static List<AdminActionEntry> CachedAdminActions { get; private set; } = new List<AdminActionEntry>();
-        public static int CachedAdminActionsTotal { get; private set; }
         public static List<ChatMuteEntry> CachedChatMutes { get; private set; } = new List<ChatMuteEntry>();
         public static List<BridgeMuteEntry> CachedBridgeMutes { get; private set; } = new List<BridgeMuteEntry>();
         // Last refusal text per surface, mirroring AdminQuarantineError: the fetch
         // callbacks are Action<bool>, so this is where a 403 explains itself.
         // Cleared on every success so a stale message can't outlive its cause.
         public static string AdminAdminsError { get; private set; } = "";
-        public static string AdminActionsError { get; private set; } = "";
         public static string ChatMutesError { get; private set; } = "";
         // "Loaded" distinguishes an empty list from one that was never fetched —
         // without it the panel shows "no admins" before the first request lands.
         public static bool AdminAdminsLoaded { get; private set; }
-        public static bool AdminActionsLoaded { get; private set; }
         public static bool ChatMutesLoaded { get; private set; }
 
         public static void FetchAdminAdmins(string adminSteamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(AdminsList, callback);
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admins_list:");
             string url = $"{baseUrl}/api/v1/admin/admins"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
@@ -9438,61 +9432,39 @@ namespace CompetitiveRounds
             }, detailedErrors: true));
         }
 
-        /// <summary>Page of the admin_actions audit log, newest first. `action` and
-        /// `targetSteamId` are optional filters (empty = no filter). Bounds mirror
-        /// the server's Query constraints so a slider overrun becomes a clamp
-        /// rather than a 422 the admin has to decode.</summary>
-        public static void FetchAdminActions(string adminSteamId, int limit, int offset,
-            string action, string targetSteamId, Action<bool> callback = null)
+        /// <summary>The Overview's read (CONTRACT-ADMIN-1124 item 1). `done` gets
+        /// the answer's code as well: 404 is a server without the route.</summary>
+        public static void FetchAdminOverview(string adminSteamId, Action<bool, long, string> done)
         {
-            if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
-            limit = Mathf.Clamp(limit, 1, 200);
-            offset = Mathf.Max(0, offset);
-            action = ClampLen(action, 32);
-            targetSteamId = ClampLen(targetSteamId, 20);
-            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_actions_list:");
-            string url = $"{baseUrl}/api/v1/admin/actions"
+            FetchAdminRead(adminSteamId, AdminModel.OverviewPath, AdminModel.OverviewAction, "", done);
+        }
+
+        /// <summary>One page of the moderator log. `query` is AdminPageRules.LogQuery's.</summary>
+        public static void FetchModlog(string adminSteamId, string query, Action<bool, long, string> done)
+        {
+            FetchAdminRead(adminSteamId, AdminModel.ModlogPath, AdminModel.ModlogAction, query, done);
+        }
+
+        private static void FetchAdminRead(string adminSteamId, string path, string action, string query, Action<bool, long, string> done)
+        {
+            if (string.IsNullOrEmpty(adminSteamId)) { done(false, 0, ""); return; }
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:{action}:");
+            string url = $"{baseUrl}{path}"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}"
-                       + $"&limit={limit}&offset={offset}"
-                       + $"&action={UnityWebRequest.EscapeURL(action)}"
-                       + $"&target_steam_id={UnityWebRequest.EscapeURL(targetSteamId)}";
+                       + (string.IsNullOrEmpty(query) ? "" : "&" + query);
+            long code = 0;
             Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
             {
-                if (!ok)
-                {
-                    AdminActionsError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[ADMIN] actions fetch failed: {Trunc120(body)}");
-                    NativeUI.MarkDirty();
-                    callback?.Invoke(false);
-                    return;
-                }
-                try
-                {
-                    CachedAdminActions = ParseAdminActions(body);
-                    // `total` is a top-level sibling of the array; read it from the
-                    // body AFTER the array has been sliced out of the way so a
-                    // "total" key nested in someone's details blob can't win.
-                    CachedAdminActionsTotal = ExtractJsonInt(StripArray(body, "actions"), "total");
-                    AdminActionsLoaded = true;
-                    AdminActionsError = "";
-                    Plugin.Log.LogInfo($"[ADMIN] actions: {CachedAdminActions.Count} of {CachedAdminActionsTotal}");
-                    NativeUI.MarkDirty();
-                    callback?.Invoke(true);
-                }
-                catch (Exception ex)
-                {
-                    AdminActionsError = "response parse failed";
-                    Plugin.Log.LogWarning($"[ADMIN] actions parse: {ex.Message}");
-                    NativeUI.MarkDirty();
-                    callback?.Invoke(false);
-                }
-            }, detailedErrors: true));
+                if (!ok) Plugin.Log.LogWarning($"[ADMIN] {action} failed ({code}): {Trunc120(body)}");
+                done(ok, code, body);
+            }, detailedErrors: true, onResponseCode: c => code = c));
         }
 
         public static void FetchChatMutes(string steamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(steamId)) { callback?.Invoke(false); return; }
+            callback = AskList(MutesList, callback);
             string sig = ComputeAdminHmacHex($"admin:{steamId}:chat_mutes_list:");
             string url = $"{baseUrl}/api/v1/chat/moderate/mutes"
                        + $"?steam_id={UnityWebRequest.EscapeURL(steamId)}"
@@ -9737,38 +9709,6 @@ namespace CompetitiveRounds
             return list;
         }
 
-        private static List<AdminActionEntry> ParseAdminActions(string json)
-        {
-            var list = new List<AdminActionEntry>();
-            if (string.IsNullOrEmpty(json)) return list;
-            if (!LocateArray(json, "actions", out int open, out int close)) return list;
-            foreach (string chunk in SliceTopLevelObjects(json.Substring(open + 1, close - open - 1)))
-            {
-                // `details` is a nested JSONB object whose keys collide with this
-                // entry's own ("author_steam_id", "moderator_steam_id", "channel",
-                // "reason"...). The scalar readers below are plain IndexOf lookups
-                // with no notion of depth, so the blob has to come OUT of the chunk
-                // before them — otherwise a details key wins whenever it appears
-                // first, and the log renders another player's steam id as the target.
-                string details = TakeNestedObject(chunk, "details", out string flat);
-                var e = new AdminActionEntry
-                {
-                    id = ExtractJsonString(flat, "id"),
-                    admin_steam_id = ExtractJsonString(flat, "admin_steam_id"),
-                    admin_name = ExtractJsonString(flat, "admin_name"),
-                    action = ExtractJsonString(flat, "action"),
-                    target_steam_id = ExtractJsonString(flat, "target_steam_id"),
-                    target_name = ExtractJsonString(flat, "target_name"),
-                    target_match_id = ExtractJsonString(flat, "target_match_id"),
-                    target_series_id = ExtractJsonString(flat, "target_series_id"),
-                    created_at = ExtractJsonString(flat, "created_at"),
-                    details = details,
-                };
-                if (!string.IsNullOrEmpty(e.id)) list.Add(e);
-            }
-            return list;
-        }
-
         private static List<ChatMuteEntry> ParseChatMutes(string json)
         {
             var list = new List<ChatMuteEntry>();
@@ -9823,39 +9763,6 @@ namespace CompetitiveRounds
                 if (e.mute_id > 0) list.Add(e);
             }
             return list;
-        }
-
-        /// <summary>Lift the object value of `key` out of `chunk`: returns it raw and
-        /// writes the remainder — with the whole `"key":{...}` pair excised — to
-        /// `rest`. That remainder is no longer valid JSON (it keeps a dangling
-        /// comma), which is fine: every reader that consumes it is a substring
-        /// lookup, not a parser. Returns "" (and `rest` unchanged) when the value is
-        /// absent or null, so a NULL details column degrades to an empty blob.</summary>
-        private static string TakeNestedObject(string chunk, string key, out string rest)
-        {
-            rest = chunk;
-            if (string.IsNullOrEmpty(chunk)) return "";
-            int k = FindKeyOutsideStrings(chunk, key);
-            if (k < 0) return "";
-            // Step past the `"key":` needle and demand a '{' right there rather than
-            // scanning for the next one — with a null value that scan would happily
-            // swallow an unrelated sibling object.
-            int v = k + key.Length + 3;
-            while (v < chunk.Length && (chunk[v] == ' ' || chunk[v] == '\t')) v++;
-            if (v >= chunk.Length || chunk[v] != '{') return "";
-            int close = FindMatchingBraceStringAware(chunk, v);
-            if (close <= v) return "";
-            rest = chunk.Remove(k, close - k + 1);
-            return chunk.Substring(v, close - v + 1);
-        }
-
-        /// <summary>The body with `key`'s array removed, so a scalar reader can't be
-        /// captured by a same-named key nested inside it.</summary>
-        private static string StripArray(string json, string key)
-        {
-            if (string.IsNullOrEmpty(json)) return "";
-            if (!LocateArray(json, key, out int open, out int close)) return json;
-            return json.Remove(open, close - open + 1);
         }
 
         // ── The one /mod/check request per id (the ban lane, A5) ──────────
@@ -16054,16 +15961,35 @@ namespace CompetitiveRounds
             }));
         }
 
-        public static List<AlertEntry> CachedAdminAlerts = new List<AlertEntry>();
-        public static void FetchAdminAlerts(Action onDone = null)
+        // The state of each list the admin pages show. A fetcher wraps its callback
+        // with AskList, so both ends of every read reach the page.
+        internal static readonly AdminModel.ListState AlertsList = new AdminModel.ListState(), AdminsList = new AdminModel.ListState(),
+            ArtistsList = new AdminModel.ListState(), TranslatorsList = new AdminModel.ListState(), FlaggedList = new AdminModel.ListState(),
+            SeriesList = new AdminModel.ListState(), RejectedList = new AdminModel.ListState(), MutesList = new AdminModel.ListState();
+
+        private static Action<bool> AskList(AdminModel.ListState state, Action<bool> then)
         {
+            state.Begin();
+            NativeUI.MarkDirty();
+            return ok =>
+            {
+                state.End(ok, DateTime.UtcNow);
+                NativeUI.MarkDirty();
+                then?.Invoke(ok);
+            };
+        }
+
+        public static List<AlertEntry> CachedAdminAlerts = new List<AlertEntry>();
+        public static void FetchAdminAlerts(Action<bool> onDone = null)
+        {
+            onDone = AskList(AlertsList, onDone);
             string admin = MatchTracker.LocalSteamId;
             string sig = ComputeAdminHmacHex($"admin:{admin}:alerts_list:");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/alerts/list?admin_steam_id={Escape(admin)}&sig={sig}",
                 (ok, resp) =>
                 {
-                    if (!ok) return;
+                    if (!ok) { onDone(false); return; }
                     try
                     {
                         var list = new List<AlertEntry>();
@@ -16087,10 +16013,9 @@ namespace CompetitiveRounds
                             }
                         }
                         CachedAdminAlerts = list;
-                        NativeUI.MarkDirty();
-                        onDone?.Invoke();
                     }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[ALERTS] admin list parse: {ex.Message}"); }
+                    catch (Exception ex) { Plugin.Log.LogWarning($"[ALERTS] admin list parse: {ex.Message}"); onDone(false); return; }
+                    onDone(true);
                 }));
         }
 

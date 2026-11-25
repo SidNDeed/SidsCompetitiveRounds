@@ -44,6 +44,7 @@ FIELDS = {
     "DrawLeaderboardSearch": "lbSearchFocused",
     "DrawCardStatsSearch": "cardStatsSearchFocused",
     "DrawInfoSearch": "infoSearchFocused",
+    "DrawAdminSearch": "adminSearchFocused",
     "DrawHistorySearch": "histSearchFocused",
     "DrawPlayerSearch": None,
 }
@@ -58,7 +59,7 @@ PAGE = dict(FIELDS, **CALLOUTS)
 # `|| PageImguiHidden) return;` (the picker's field is gated where DrawUI
 # calls it, and the admin player search is a modal of its own)
 UNDER_REPORT_SCREENS = {"DrawCompareSearch", "DrawLeaderboardSearch", "DrawCardStatsSearch",
-                        "DrawInfoSearch", "DrawHistorySearch"}
+                        "DrawInfoSearch", "DrawHistorySearch", "DrawAdminSearch"}
 # every other draw DrawUI makes after the report, and why it sits on top of it
 ON_TOP = {
     "DrawMapColorToast": "a short toast naming the map skin the player just cycled to",
@@ -239,7 +240,7 @@ def test_the_report_is_drawn_before_the_page_elements():
     at = src.find(REPORT_CALL)
     assert at > 0
     for name in ("DrawCompareSearch();", "DrawLeaderboardSearch();", "DrawCardStatsSearch();",
-                 "DrawHistorySearch();", "DrawInfoSearch();", "DrawPickerSearch();", "DrawPlayerSearch();",
+                 "DrawHistorySearch();", "DrawInfoSearch();", "DrawAdminSearch();", "DrawPickerSearch();", "DrawPlayerSearch();",
                  "DrawRankedHintCallout();"):
         assert src.find(name, at) > at, name + " is no longer drawn after the report"
 
