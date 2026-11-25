@@ -2388,8 +2388,12 @@ _BINDER_VIEW_CASES = (
     # T2-4: the binder's box fitted to the page
     "fit: a little short shrinks the box to fit", "fit: the shrunk box keeps the card's shape",
     "fit: more than 5 per cent short keeps the full box and the scroll",
+    # T2 ADD1 L1: the large card offers only from one's own binder or the reveal
+    "offer: one's own binder card outside a trade view offers", "offer: a card from the tray is only viewed",
+    "offer: a card from a trade row is only viewed", "offer: a card from a trade row on the Trades sub tab is only viewed",
+    "offer: a card from the confirm view is only viewed", "offer: a binder card inside a trade view never offers",
 )
-_BINDER_VIEW_FLOOR = 140
+_BINDER_VIEW_FLOOR = 150
 
 
 def test_the_binder_view_suite_ran_every_case_and_none_failed(harness_run):

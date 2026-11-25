@@ -35,7 +35,22 @@ namespace CompetitiveRounds
             ConfirmGeometryCases(r);
             ConfirmGate(r);
             FitCases(r);
+            OfferCases(r);
             return r;
+        }
+
+        // ── T2 ADD1 L1: the large card offers only from one's own binder or the reveal ─
+        private static void OfferCases(SelfTestResult r)
+        {
+            Eq(r, "offer: one's own binder card outside a trade view offers", CardOffers(CardFrom.Binder, false, false), true);
+            Eq(r, "offer: a reveal card offers", CardOffers(CardFrom.Reveal, false, false), true);
+            Eq(r, "offer: another player's binder card never offers", CardOffers(CardFrom.Binder, true, false), false);
+            Eq(r, "offer: a binder card inside a trade view never offers", CardOffers(CardFrom.Binder, false, true), false);
+            Eq(r, "offer: a card from the tray is only viewed", CardOffers(CardFrom.Tray, false, false), false);
+            Eq(r, "offer: a card from a trade row is only viewed", CardOffers(CardFrom.TradeRow, false, false), false);
+            Eq(r, "offer: a card from a trade row on the Trades sub tab is only viewed", CardOffers(CardFrom.TradeRow, false, true), false);
+            Eq(r, "offer: a card from the confirm view is only viewed", CardOffers(CardFrom.Confirm, false, false), false);
+            Eq(r, "offer: a card nobody named is only viewed", CardOffers(CardFrom.Unknown, false, false), false);
         }
 
         // ── T2-1 (B2 of the bar): 15 a side, whole, at 1920x1080 and 2560x1440 ─

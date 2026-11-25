@@ -498,6 +498,24 @@ namespace CompetitiveRounds
             return string.IsNullOrEmpty(tradeId) ? null : tradeId + "|" + (digest ?? "");
         }
 
+        // ── T2 ADD1 L1: where the large card may offer its card ───────────
+
+        /// <summary>Where a small card stands, which its large card is opened
+        /// from. Unknown is a card nobody named: it never offers.</summary>
+        internal enum CardFrom { Unknown, Binder, Reveal, Tray, TradeRow, Confirm }
+
+        /// <summary>Whether the large card shows "Offer in a trade": only for
+        /// one's own card opened from one's own binder or from the reveal
+        /// strip, and never inside a trade view (the Trades sub tab, the
+        /// confirm view). A card opened from the tray, a trade row or the
+        /// confirm view, of either side, is only viewed. Whether the card is
+        /// one's own, live and free to offer is OfferAllowed's, after this.</summary>
+        internal static bool CardOffers(CardFrom from, bool theirs, bool tradeView)
+        {
+            if (theirs || tradeView) return false;
+            return from == CardFrom.Binder || from == CardFrom.Reveal;
+        }
+
         // ── T2-4 (ADD2 E1): both rows of the binder whole at 1920 x 1080 ───
 
         /// <summary>The binder card's box fitted to the height its page has

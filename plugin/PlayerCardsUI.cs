@@ -73,6 +73,10 @@ namespace CompetitiveRounds
             public int bindSeq;                  // v22 section 5.2: a face answer that misses this paints nothing
             public object txtName, txtTitle, txtL1, txtL2, txtL3, txtL4, txtMark, txtSign, btnDiscardTxt, btnDupesTxt, faceMark;
             public ApiClient.PcPrint print;   // the row's CURRENT binding — callbacks read this, never a captured print (#265)
+            // BINDER-UI-1 T2 ADD1 L1: where this card stands, which decides
+            // whether its large card may offer it (BinderViewRules.CardOffers);
+            // a tile nobody named is Unknown, and Unknown never offers
+            public BinderViewRules.CardFrom from;
             public int dupes;
             // SETTINGS-R5 H1: the exact other prints of this face the binder
             // painted with this tile - what its Dupes button discards. Written
@@ -857,7 +861,7 @@ namespace CompetitiveRounds
             revealTiles = new Tile[REVEAL_TILES];
             // Item 18: the strip's tiles carry the binder's action row, and its
             // Discard shards that one card (OnQuickShardClick).
-            for (int i = 0; i < REVEAL_TILES; i++) revealTiles[i] = CreateTile(lastStrip.transform, "PcRv" + i, true, true);
+            for (int i = 0; i < REVEAL_TILES; i++) { revealTiles[i] = CreateTile(lastStrip.transform, "PcRv" + i, true, true); revealTiles[i].from = BinderViewRules.CardFrom.Reveal; }
         }
 
         private static void BuildBinderView(Transform parent)
@@ -878,10 +882,10 @@ namespace CompetitiveRounds
             UIFactory.SetOverflowMode(txtBinderHdr, 2); UIFactory.SetWordWrap(txtBinderHdr, false);
             var hsp = new GameObject("PcBHSp"); hsp.transform.SetParent(hdr.transform, false); hsp.AddComponent<RectTransform>(); UIFactory.AddLE(hsp, flexW: 1);
             // B3: the one button back to one's own binder (only on another's).
-            btnOwnBinder = UIFactory.CreateButton("PcBOwn", hdr.transform, "My binder", 13f, C_WHITE, C_BTN, BackToOwnBinder, sizeDelta: new Vector2(130, 24));
+            btnOwnBinder = BoldBtn(UIFactory.CreateButton("PcBOwn", hdr.transform, "My binder", 13f, C_WHITE, C_BTN, BackToOwnBinder, sizeDelta: new Vector2(130, 24)));
             HoldForms(btnOwnBinder, UIFactory.GetButtonText(btnOwnBinder), 16f, "My binder");
             btnOwnBinder.SetActive(false);
-            btnOptions =UIFactory.CreateButton("PcBOpts", hdr.transform, "Show Options", 13f, C_WHITE, C_BTN, OnOptionsClick, sizeDelta: new Vector2(150, 24));
+            btnOptions =BoldBtn(UIFactory.CreateButton("PcBOpts", hdr.transform, "Show Options", 13f, C_WHITE, C_BTN, OnOptionsClick, sizeDelta: new Vector2(150, 24)));
             btnOptionsTxt = UIFactory.GetButtonText(btnOptions);
             HoldForms(btnOptions, btnOptionsTxt, 16f, "Show Options", "Hide Options");
             var bar = new GameObject("PcBBar"); bar.transform.SetParent(binderRoot.transform, false); bar.AddComponent<RectTransform>();
@@ -894,11 +898,11 @@ namespace CompetitiveRounds
             // field and match list, CompetitiveUI.DrawBinderPlayerSearch).
             playerSearchAnchor = UIFactory.CreatePanel("PcBPlayerSearch", bar.transform, new Color(0f, 0f, 0f, 0f));
             UIFactory.AddLE(playerSearchAnchor, prefW: 220, minW: 220, prefH: 24, minH: 24, flexW: 0, flexH: 0);
-            btnPrev =UIFactory.CreateButton("PcBPrev", bar.transform, "<", 14f, C_WHITE, C_BTN, BinderPrev, sizeDelta: new Vector2(40, 24));
-            txtBinderPage = UIFactory.CreateText("PcBPage", bar.transform, "", 13f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(160, 24));
-            btnNext = UIFactory.CreateButton("PcBNext", bar.transform, ">", 14f, C_WHITE, C_BTN, BinderNext, sizeDelta: new Vector2(40, 24));
+            btnPrev =BoldBtn(UIFactory.CreateButton("PcBPrev", bar.transform, "<", 14f, C_WHITE, C_BTN, BinderPrev, sizeDelta: new Vector2(40, 24)));
+            txtBinderPage = Bold(UIFactory.CreateText("PcBPage", bar.transform, "", 13f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(160, 24)));
+            btnNext = BoldBtn(UIFactory.CreateButton("PcBNext", bar.transform, ">", 14f, C_WHITE, C_BTN, BinderNext, sizeDelta: new Vector2(40, 24)));
             var sp = new GameObject("PcBSp"); sp.transform.SetParent(bar.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            btnSort = UIFactory.CreateButton("PcBSort", bar.transform, "", 13f, C_WHITE, C_BTN, CycleSort, sizeDelta: new Vector2(220, 24));
+            btnSort = BoldBtn(UIFactory.CreateButton("PcBSort", bar.transform, "", 13f, C_WHITE, C_BTN, CycleSort, sizeDelta: new Vector2(220, 24)));
             btnSortTxt = UIFactory.GetButtonText(btnSort);
             if (btnSortTxt != null) { UIFactory.SetOverflowMode(btnSortTxt, 2); UIFactory.SetWordWrap(btnSortTxt, false); }
 
@@ -916,7 +920,10 @@ namespace CompetitiveRounds
                 UIFactory.AddLE(row, prefH: TILE_H, minH: TILE_H, flexH: 0);
                 binderRows[r] = row;
                 for (int k = 0; k < TILES_PER_ROW; k++)
+                {
                     binderTiles[r * TILES_PER_ROW + k] = CreateTile(row.transform, $"PcB{r}_{k}", true);
+                    binderTiles[r * TILES_PER_ROW + k].from = BinderViewRules.CardFrom.Binder;
+                }
             }
             BuildTray(binderRoot.transform);
             // Click-to-view (2026-09-13): the tiles have no View button; the
@@ -1268,7 +1275,7 @@ namespace CompetitiveRounds
                 // longest form of both its labels in every language.
                 if (!quickSurface)
                 {
-                    t.btnTrade = UIFactory.CreateButton(name + "_tr", t.actions.transform, "Trade", 11f, C_WHITE, C_BUY, () => OnTradeClick(tile), sizeDelta: new Vector2(50, 20));
+                    t.btnTrade = BoldBtn(UIFactory.CreateButton(name + "_tr", t.actions.transform, "Trade", 12f, C_WHITE, C_BUY, () => OnTradeClick(tile), sizeDelta: new Vector2(50, 20)));
                     t.btnTradeTxt = UIFactory.GetButtonText(t.btnTrade);
                     HoldForms(t.btnTrade, t.btnTradeTxt, 8f, "Trade", "In trade");
                     t.btnTrade.SetActive(false);
@@ -1308,12 +1315,16 @@ namespace CompetitiveRounds
         {
             var p = t?.print;
             if (p == null) return;
-            if (string.IsNullOrEmpty(p.face_rev)) { ShowCardText(p); return; }
+            // T2 ADD1 L1: the one rule for Offer in a trade beside the large
+            // card, from where the card was opened (every opener reaches here
+            // with its tile; a trade's cards are only viewed)
+            bool offers = BinderViewRules.CardOffers(t.from, ViewingTheirs, view == View.Trades || ConfirmOpen);
+            if (string.IsNullOrEmpty(p.face_rev)) { ShowCardText(p, offers); return; }
             try
             {
                 HideCardPopup();
                 var overlay = NativeUI.OverlayRoot;
-                if (overlay == null) { ShowCardText(p); return; }
+                if (overlay == null) { ShowCardText(p, offers); return; }
                 cardPopupGO = new GameObject("CR_PcCard");
                 cardPopupFrame = Time.frameCount;
                 cardPopupGO.hideFlags = HideFlags.HideAndDontSave;
@@ -1360,7 +1371,7 @@ namespace CompetitiveRounds
                     UIFactory.SetOverflowMode(mk, 2); UIFactory.SetWordWrap(mk, true);
                 }
                 cardPopupTile = popupTile;
-                MaybeAddOfferButton(p, h);   // card trading (V8 6.1): Offer in a trade
+                MaybeAddOfferButton(p, h, offers);   // card trading (V8 6.1): Offer in a trade, by the rule (L1)
                 int seq = ++cardPopupSeq, ep = uiEpoch, gen = PlayerCardFaces.Generation;
                 var hit = PlayerCardFaces.Cached(p.print_id, p.face_rev, p.face_locale, "card");
                 if (hit != null) { PopupFaceLanded(img, p, hit, popupTile); return; }
@@ -1368,7 +1379,7 @@ namespace CompetitiveRounds
                 PlayerCardFaces.Get(p.print_id, p.face_rev, p.face_locale, "card", spr =>
                 {
                     if (seq != cardPopupSeq || ep != uiEpoch || gen != PlayerCardFaces.Generation) return;
-                    if (spr == null) { HideCardPopup(); ShowCardText(print); return; }
+                    if (spr == null) { HideCardPopup(); ShowCardText(print, offers); return; }
                     if (cardPopupImg != null) PopupFaceLanded(cardPopupImg, print, spr, popupTile);
                 });
             }
@@ -1376,7 +1387,7 @@ namespace CompetitiveRounds
             {
                 Plugin.Log.LogWarning($"[PC] card view failed: {ex.Message}");
                 HideCardPopup();
-                ShowCardText(p);
+                ShowCardText(p, offers);
             }
         }
 
@@ -1463,7 +1474,7 @@ namespace CompetitiveRounds
             return mark;
         }
 
-        private static void ShowCardText(ApiClient.PcPrint p)
+        private static void ShowCardText(ApiClient.PcPrint p, bool offers)
         {
             if (p == null) return;
             string name = SafeName(p);
@@ -1482,7 +1493,7 @@ namespace CompetitiveRounds
             if (p.signed) lines.Add("~ " + name + " ~");
             try { NativeUI.ShowInfoPopupRaw(name, string.Join("\n\n", lines.ToArray())); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[PC] card view failed: {ex.Message}"); }
-            MaybeAddTextOfferButton(p);   // card trading (V8 6.1): the text view offers the card too
+            MaybeAddTextOfferButton(p, offers);   // card trading (V8 6.1): the text view offers the card too, by the rule (L1)
         }
 
         /// <summary>SETTINGS-R5 H1: a binder tile's whole operation - the
@@ -1984,7 +1995,7 @@ namespace CompetitiveRounds
             if (p == null) return;
             if (PlayerCardFaces.Cached(p.print_id, p.face_rev, p.face_locale, "card") == null)
                 PlayerCardFaces.DevPut(p.print_id, p.face_rev, p.face_locale, "card", DevSprite(FrameColor(p.rarity, false)), 750L * 1050L * 4L);
-            ShowCard(new Tile { print = p });
+            ShowCard(new Tile { print = p, from = BinderViewRules.CardFrom.Binder });   // a binder tile's card (L1)
         }
 
         // ── repaint ──────────────────────────────────────────────────────────
@@ -3960,7 +3971,7 @@ namespace CompetitiveRounds
                     int idx = Mathf.Clamp(cardIndex, 0, col.prints.Count - 1);
                     PlayerCardFaces.DevPut(col.prints[idx].print_id, "dev", "en", "card",
                                            DevFaceSprite(idx == 9 ? 8 : idx, "card", col.prints[idx].rarity), 750L * 1050L * 4L);
-                    ShowCard(new Tile { print = col.prints[idx] });
+                    ShowCard(new Tile { print = col.prints[idx], from = BinderViewRules.CardFrom.Binder });   // a binder tile's card (L1)
                     Plugin.Log.LogInfo("[PC] dev card view: print " + idx + " top_card='" + col.prints[idx].top_card + "'");
                 }
             }
@@ -4770,7 +4781,7 @@ namespace CompetitiveRounds
             UIFactory.SetOverflowMode(txtTradesHdr, 2); UIFactory.SetWordWrap(txtTradesHdr, false);
             // BINDER-UI-1 B5: New trade and its compose screen left the sub tab;
             // one plain line says where a trade starts now.
-            txtTradesStart = UIFactory.CreateText("PcTStart", tradesRoot.transform, "To start a trade, click Trade on a card in the Binder", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20));
+            txtTradesStart = Bold(UIFactory.CreateText("PcTStart", tradesRoot.transform, "To start a trade, click Trade on a card in the Binder", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20)));
             UIFactory.AddLE((txtTradesStart as Component).gameObject, prefH: 20, minH: 20, flexH: 0);
             tradesRoot.SetActive(false);
         }
@@ -4808,22 +4819,24 @@ namespace CompetitiveRounds
         }
 
         /// <summary>A labelled strip of mini faces: "You give" / "You get".</summary>
-        private static Tile[] SideStrip(Transform parent, string name, string label, out object more, int count, Action<Tile> click, bool withBadge)
+        private static Tile[] SideStrip(Transform parent, string name, string label, out object more, int count, Action<Tile> click, bool withBadge, BinderViewRules.CardFrom from)
         {
             var col = Column(parent, name, SideWidth(count));
-            UIFactory.CreateText(name + "_h", col.transform, label, 13f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(240, 18));
+            Bold(UIFactory.CreateText(name + "_h", col.transform, label, 13f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(240, 18)));
             var strip = new GameObject(name + "_s"); strip.transform.SetParent(col.transform, false); strip.AddComponent<RectTransform>();
             UIFactory.AddHLG(strip, spacing: 4, forceExpandH: false);
             UIFactory.AddLE(strip, prefH: MINI_H, minH: MINI_H, flexH: 0);
             var tiles = new Tile[count];
-            for (int i = 0; i < count; i++) tiles[i] = CreateMiniTile(strip.transform, name + i, click, withBadge);
+            for (int i = 0; i < count; i++) { tiles[i] = CreateMiniTile(strip.transform, name + i, click, withBadge); tiles[i].from = from; }
             // the pager (Sid, 2026-11-25 10:41Z: up to 15 cards a side): a side
             // holding more than `count` pages through them, "4-6/15 >", so every
-            // card on it is drawn and opened by a click; hidden while it fits
+            // card on it is drawn and opened by a click; hidden while it fits.
+            // T2 ADD1 L2: 13 pt and bold, as every label of this lane (its
+            // hyphen did not draw at 12 pt on a trade row)
             var pg = new SidePager();
-            pg.btn = UIFactory.CreateButton(name + "_m", strip.transform, "", 12f, C_WHITE, C_BTN,
+            pg.btn = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,
                 () => { pg.offset = BinderViewRules.SideNext(pg.count, count, pg.offset); NativeUI.MarkDirty(); },
-                sizeDelta: new Vector2(SIDE_PAGER_W, 22));
+                sizeDelta: new Vector2(SIDE_PAGER_W, 22)));
             UIFactory.AddLE(pg.btn, prefW: SIDE_PAGER_W, minW: SIDE_PAGER_W, prefH: 22, minH: 22, flexW: 0, flexH: 0);
             more = UIFactory.GetButtonText(pg.btn);
             if (more != null) { UIFactory.SetOverflowMode(more, 2); UIFactory.SetWordWrap(more, false); sidePagers[more] = pg; }
@@ -4831,7 +4844,14 @@ namespace CompetitiveRounds
             return tiles;
         }
 
-        private const float SIDE_PAGER_W = 72f;   // holds "13-15/15 >"
+        private const float SIDE_PAGER_W = 80f;   // holds "13-15/15 >" at 13 pt
+
+        /// <summary>T2 ADD1 L2: every label this lane adds or changes is bold
+        /// (the game's font drops thin glyphs, a hyphen, an l, otherwise; #14).
+        /// CreateText sets the style too; the lane says so at each label, and
+        /// a claim counts the labels.</summary>
+        private static object Bold(object label) { UIFactory.SetBold(label, true); return label; }
+        private static GameObject BoldBtn(GameObject btn) { if (btn != null) UIFactory.SetBold(UIFactory.GetButtonText(btn), true); return btn; }
         private static float SideWidth(int count) { return count * (MINI_W + 4f) + SIDE_PAGER_W + 6f; }
 
         private sealed class SidePager { public GameObject btn; public int offset, count; }
@@ -4995,8 +5015,8 @@ namespace CompetitiveRounds
             r.txtWhen = UIFactory.CreateText(name + "_e", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
             r.txtNote = UIFactory.CreateText(name + "_o", info.transform, "", 12f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
             foreach (var o in new[] { r.txtWho, r.txtWhen, r.txtNote }) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
-            r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false);
-            r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false);
+            r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);
+            r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);
             var sp = new GameObject(name + "_sp"); sp.transform.SetParent(r.root.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
             var act = Column(r.root.transform, name + "_a", 170f);
             var row = r;
@@ -5317,9 +5337,9 @@ namespace CompetitiveRounds
         /// trading is on, and not already held by one of the player's open
         /// offers (from the cached full read's own sent proposals - sent_open
         /// carries TRADE ids, never print ids).</summary>
-        private static void MaybeAddOfferButton(ApiClient.PcPrint p, float h)
+        private static void MaybeAddOfferButton(ApiClient.PcPrint p, float h, bool offers)
         {
-            if (cardPopupGO == null || ConfirmOpen || !OfferAllowed(p)) return;   // T2-1: a card opened from the confirm view only shows
+            if (cardPopupGO == null || !offers || !OfferAllowed(p)) return;   // L1: BinderViewRules.CardOffers, decided by ShowCard
             float fw = h * PlayerCardFaces.CARD_W / PlayerCardFaces.CARD_H;
             AddOfferButton(cardPopupGO.transform, p.print_id, fw / 2f + 24f, HideCardPopup, "face");
         }
@@ -5337,9 +5357,9 @@ namespace CompetitiveRounds
         /// as it does beside a face, parented to that popup so closing the popup
         /// removes it. The newest popup is the last child of that name: one
         /// closed this frame may not be destroyed yet.</summary>
-        private static void MaybeAddTextOfferButton(ApiClient.PcPrint p)
+        private static void MaybeAddTextOfferButton(ApiClient.PcPrint p, bool offers)
         {
-            if (ConfirmOpen || !OfferAllowed(p)) return;   // T2-1, as MaybeAddOfferButton
+            if (!offers || !OfferAllowed(p)) return;   // L1, as MaybeAddOfferButton
             Transform pop = null;
             try
             {
@@ -5481,23 +5501,23 @@ namespace CompetitiveRounds
             var sides = traySides = Column(trayBox.transform, "PcBTrSides", 2f * SideWidth(SIDE_TILES) + 14f);
             var sideRow = new GameObject("PcBTrSideRow"); sideRow.transform.SetParent(sides.transform, false); sideRow.AddComponent<RectTransform>();
             UIFactory.AddHLG(sideRow, spacing: 14, forceExpandH: false); UIFactory.AddLE(sideRow, prefH: MINI_H + 24f, minH: MINI_H + 24f, flexH: 0);
-            trayGiveTiles = SideStrip(sideRow.transform, "PcBTrGv", I18n.Tr("You give"), out trayGiveMore, SIDE_TILES, null, false);
-            trayGetTiles = SideStrip(sideRow.transform, "PcBTrGt", I18n.Tr("You get"), out trayGetMore, SIDE_TILES, null, false);
+            trayGiveTiles = SideStrip(sideRow.transform, "PcBTrGv", I18n.Tr("You give"), out trayGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);
+            trayGetTiles = SideStrip(sideRow.transform, "PcBTrGt", I18n.Tr("You get"), out trayGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);
             var spare = new GameObject("PcBTrSpare"); spare.transform.SetParent(sides.transform, false); spare.AddComponent<RectTransform>();
             UIFactory.AddLE(spare, prefH: TRAY_SPARE_H, minH: TRAY_SPARE_H, flexH: 0);
             var info = Column(trayBox.transform, "PcBTrInfo", 420f);
-            txtTrayTo = UIFactory.CreateText("PcBTrTo", info.transform, "", 14f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 22));
+            txtTrayTo = Bold(UIFactory.CreateText("PcBTrTo", info.transform, "", 14f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 22)));
             UIFactory.SetOverflowMode(txtTrayTo, 2); UIFactory.SetWordWrap(txtTrayTo, false);
-            txtTrayWarn = UIFactory.CreateText("PcBTrWarn", info.transform, "", 13f, C_WARN, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20));
-            txtTrayExpiry = UIFactory.CreateText("PcBTrExp", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20));
+            txtTrayWarn = Bold(UIFactory.CreateText("PcBTrWarn", info.transform, "", 13f, C_WARN, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
+            txtTrayExpiry = Bold(UIFactory.CreateText("PcBTrExp", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
             var btns = new GameObject("PcBTrBtns"); btns.transform.SetParent(info.transform, false); btns.AddComponent<RectTransform>();
             UIFactory.AddHLG(btns, spacing: 10, forceExpandH: false); UIFactory.AddLE(btns, prefH: 30, minH: 30, flexH: 0);
-            btnTraySend = UIFactory.CreateButton("PcBTrSend", btns.transform, "Send proposal", 14f, C_WHITE, C_BUY, OnTraySendClick, sizeDelta: new Vector2(200, 30));   // T2-1: the confirm view first
+            btnTraySend = BoldBtn(UIFactory.CreateButton("PcBTrSend", btns.transform, "Send proposal", 14f, C_WHITE, C_BUY, OnTraySendClick, sizeDelta: new Vector2(200, 30)));   // T2-1: the confirm view first
             HoldForms(btnTraySend, UIFactory.GetButtonText(btnTraySend), 16f, "Send proposal");
-            btnTrayOpen = UIFactory.CreateButton("PcBTrOpen", btns.transform, "Open it", 14f, C_WHITE, C_BTN, OnTrayOpen, sizeDelta: new Vector2(160, 30));
+            btnTrayOpen = BoldBtn(UIFactory.CreateButton("PcBTrOpen", btns.transform, "Open it", 14f, C_WHITE, C_BTN, OnTrayOpen, sizeDelta: new Vector2(160, 30)));
             HoldForms(btnTrayOpen, UIFactory.GetButtonText(btnTrayOpen), 16f, "Open it");
             btnTrayOpen.SetActive(false);
-            var cancel = UIFactory.CreateButton("PcBTrCancel", btns.transform, "Cancel", 14f, C_WHITE, C_BTN, OnTrayCancel, sizeDelta: new Vector2(120, 30));
+            var cancel = BoldBtn(UIFactory.CreateButton("PcBTrCancel", btns.transform, "Cancel", 14f, C_WHITE, C_BTN, OnTrayCancel, sizeDelta: new Vector2(120, 30)));
             HoldForms(cancel, UIFactory.GetButtonText(cancel), 16f, "Cancel");
             trayBox.SetActive(false);
         }
@@ -5879,9 +5899,9 @@ namespace CompetitiveRounds
             bdRT.anchorMin = Vector2.zero; bdRT.anchorMax = Vector2.one; bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
             var panel = UIFactory.CreatePanel("View", confirmGO.transform, C_PANEL);
             bool send = kind == BinderViewRules.ConfirmKind.Send;
-            var back = UIFactory.CreateButton("PcCfBack", confirmGO.transform, "Back", 16f, C_WHITE, C_BTN, OnConfirmBack, sizeDelta: new Vector2(200, 40));
+            var back = BoldBtn(UIFactory.CreateButton("PcCfBack", confirmGO.transform, "Back", 16f, C_WHITE, C_BTN, OnConfirmBack, sizeDelta: new Vector2(200, 40)));
             float backW = Mathf.Max(200f, HoldForms(back, UIFactory.GetButtonText(back), 24f, "Back"));
-            confirmYesBtn = UIFactory.CreateButton("PcCfYes", confirmGO.transform, "Send proposal", 16f, C_WHITE, C_BUY, OnConfirmYes, sizeDelta: new Vector2(300, 40));
+            confirmYesBtn = BoldBtn(UIFactory.CreateButton("PcCfYes", confirmGO.transform, "Send proposal", 16f, C_WHITE, C_BUY, OnConfirmYes, sizeDelta: new Vector2(300, 40)));
             confirmYesTxt = UIFactory.GetButtonText(confirmYesBtn);
             float yesW = Mathf.Max(300f, HoldForms(confirmYesBtn, confirmYesTxt, 24f, "Send proposal", "Accept", "Confirm accept"));
             if (!send) UIFactory.SetText(confirmYesTxt, "Accept");
@@ -5916,6 +5936,7 @@ namespace CompetitiveRounds
             for (int i = 0; i < cells.Length; i++)
             {
                 var t = CreateMiniTile(confirmGO.transform, name + i, ConfirmTileClick, false);
+                t.from = BinderViewRules.CardFrom.Confirm;   // L1: a viewer
                 foreach (var go in new[] { t.face, t.textBlock })
                 {
                     var h = go != null ? go.GetComponent<ClickHandler>() : null;
@@ -5931,7 +5952,7 @@ namespace CompetitiveRounds
 
         private static object ConfirmText(string name, string text, float size, Color c, BinderViewRules.Box4 b)
         {
-            var o = UIFactory.CreateText(name, confirmGO.transform, "", size, c, UIFactory.AlignMidLeft, sizeDelta: new Vector2(b.W, b.H));
+            var o = Bold(UIFactory.CreateText(name, confirmGO.transform, "", size, c, UIFactory.AlignMidLeft, sizeDelta: new Vector2(b.W, b.H)));
             UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false);
             UIFactory.SetTextRaw(o, text);
             var comp = o as Component;

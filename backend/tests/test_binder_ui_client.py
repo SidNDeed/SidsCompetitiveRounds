@@ -410,12 +410,12 @@ def test_b4_the_tray_shows_both_sides_the_name_the_warning_and_the_expiry():
                "BinderViewRules.TrayMaySend(composeGive.Count, composeGet.Count, composeTo)")
         built = _body(src[PC], BUILD_TRAY)
         # small cards whose click opens the card (no click of their own)
-        assert built.count("SIDE_TILES, null, false);") == 2
+        assert built.count("SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);") == 2
         rb = _body(src[PC], REFRESH_BINDER)
         _order(rb, "RefreshTray();", "FillTile(binderTiles[i], p, d, others);")
     _check(claim,
-           lambda s: _replace(s, PC, '"PcBTrGt", I18n.Tr("You get"), out trayGetMore, SIDE_TILES, null, false);',
-                              '"PcBTrGt", I18n.Tr("You get"), out trayGetMore, SIDE_TILES, t => OnTradeClick(t), false);'),
+           lambda s: _replace(s, PC, '"PcBTrGt", I18n.Tr("You get"), out trayGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);',
+                              '"PcBTrGt", I18n.Tr("You get"), out trayGetMore, SIDE_TILES, t => OnTradeClick(t), false, BinderViewRules.CardFrom.Tray);'),
            _comment_in(PC, "            if (composing) PruneCompose();"))
 
 
@@ -446,8 +446,8 @@ def test_b5_every_small_card_on_the_trades_sub_tab_opens_the_card():
             assert gone not in code, gone + " is still in the client"
         assert "CompetitiveUI.OpenPlayerSearch(" not in code, "the old player search modal still opens a trade"
     _check(claim,
-           lambda s: _replace(s, PC, '"PcBTrGv", I18n.Tr("You give"), out trayGiveMore, SIDE_TILES, null, false);',
-                              '"PcBTrGv", I18n.Tr("You give"), out trayGiveMore, SIDE_TILES, t => ToggleComposeCard(t, true), false);'),
+           lambda s: _replace(s, PC, '"PcBTrGv", I18n.Tr("You give"), out trayGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);',
+                              '"PcBTrGv", I18n.Tr("You give"), out trayGiveMore, SIDE_TILES, t => ToggleComposeCard(t, true), false, BinderViewRules.CardFrom.Tray);'),
            _comment_in(PC, '            if (withBadge) AddBadge(t, name + "_bd", MINI_W - 6f, 12f, 4f);'))
 
 
@@ -718,7 +718,7 @@ def _closes_back(src):
 def test_t2_2_the_trays_small_cards_open_the_large_card_and_close_back_to_the_tray():
     def claim(src):
         built = _body(src[PC], BUILD_TRAY)
-        assert built.count("SIDE_TILES, null, false);") == 2, "a tray card with a click of its own"
+        assert built.count("SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);") == 2, "a tray card with a click of its own"
         _order(_body(src[PC], TILE_CLICK), "if (t.click != null) { t.click(t); return; }", "ShowCard(t);")
         _closes_back(src)
     _check(claim,
@@ -730,8 +730,8 @@ def test_t2_2_the_trays_small_cards_open_the_large_card_and_close_back_to_the_tr
 def test_t2_2_a_trade_rows_small_cards_open_the_large_card_and_close_back_to_the_row():
     def claim(src):
         row = _body(src[PC], "private static TradeRow CreateTradeRow(Transform parent, string name, bool incoming)")
-        _in(row, 'r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false);',
-            'r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false);')
+        _in(row, 'r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);',
+            'r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);')
         _order(_body(src[PC], TILE_CLICK), "if (t.click != null) { t.click(t); return; }", "ShowCard(t);")
         _closes_back(src)
     _check(claim,
@@ -821,3 +821,102 @@ def test_t2_b5_nothing_new_goes_to_the_server():
            lambda s: _replace(s, "ApiClient.cs", 'PcTradeRules.CanonRead(steamId, "trades", "full"), "view=full");',
                               'PcTradeRules.CanonRead(steamId, "trades", "full"), "view=full&caps=trade2");'),
            _comment_in(PC, "            string key = PcTradeRules.TermsKey(composeTo, give, get);"))
+
+
+# -- TURN 2, ADD1 -------------------------------------------------------------
+# L1: the large card opened from a trade's card is a viewer. ONE rule
+# (BinderViewRules.CardOffers, executed by the harness) decides Offer in a
+# trade beside the large card; every opener reaches it through its tile's
+# `from`, and every place that makes a small card names its place.
+
+SHOW_CARD = "private static void ShowCard(Tile t)"
+SIDE_STRIP = ("private static Tile[] SideStrip(Transform parent, string name, string label, out object more, int count, "
+              "Action<Tile> click, bool withBadge, BinderViewRules.CardFrom from)")
+OPENER_CONTROL = "            if (p == null) return;\n            // T2 ADD1 L1:"
+
+
+def test_add1_l1_the_large_card_offers_by_one_rule_from_every_opener():
+    def claim(src):
+        code = _code(src[PC])
+        show = _body(src[PC], SHOW_CARD)
+        _order(show, "bool offers = BinderViewRules.CardOffers(t.from, ViewingTheirs, view == View.Trades || ConfirmOpen);",
+               "ShowCardText(p, offers);", "MaybeAddOfferButton(p, h, offers);")
+        assert len(re.findall(r"\bShowCardText\(", code)) == 5, "a caller of the text card that does not pass the rule"
+        assert len(re.findall(r"\bShowCardText\([^()]*, offers\)", code)) == 4
+        assert len(re.findall(r"\bMaybeAddOfferButton\(", code)) == 2 and len(re.findall(r"\bMaybeAddTextOfferButton\(", code)) == 2
+        _in(_body(src[PC], "private static void MaybeAddOfferButton(ApiClient.PcPrint p, float h, bool offers)"),
+            "if (cardPopupGO == null || !offers || !OfferAllowed(p)) return;")
+        _in(_body(src[PC], "private static void MaybeAddTextOfferButton(ApiClient.PcPrint p, bool offers)"),
+            "if (!offers || !OfferAllowed(p)) return;")
+        assert len(re.findall(r"\bAddOfferButton\(", code)) == 3, "Offer in a trade is added somewhere else"
+        # every opener of the large card, and the place each names
+        assert len(re.findall(r"\bShowCard\(", code)) == 6, "an opener of the large card that no claim holds"
+        _order(_body(src[PC], TILE_CLICK), "if (t.click != null) { t.click(t); return; }", "ShowCard(t);")
+        _in(_body(src[PC], CONFIRM_TILE), "ShowCard(t);")
+        news = re.findall(r"ShowCard\(new Tile \{[^}]*\}\)", code)
+        assert len(news) == 2
+        for m in news:
+            assert "from = BinderViewRules.CardFrom.Binder" in m, m
+        assert len(re.findall(r"\bCreateTile\(", code)) == 3 and len(re.findall(r"\bCreateMiniTile\(", code)) == 3
+        _in(code, 'revealTiles[i] = CreateTile(lastStrip.transform, "PcRv" + i, true, true); revealTiles[i].from = BinderViewRules.CardFrom.Reveal;',
+            "binderTiles[r * TILES_PER_ROW + k].from = BinderViewRules.CardFrom.Binder;")
+        _in(_body(src[PC], SIDE_STRIP), "tiles[i] = CreateMiniTile(strip.transform, name + i, click, withBadge); tiles[i].from = from;")
+        _in(_body(src[PC], BUILD_TRAY), 'out trayGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);',
+            'out trayGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);')
+        _in(_body(src[PC], "private static TradeRow CreateTradeRow(Transform parent, string name, bool incoming)"),
+            'out r.txtGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);',
+            'out r.txtGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);')
+        _in(_body(src[PC], CONFIRM_SIDE), "t.from = BinderViewRules.CardFrom.Confirm;")
+        rule = _body(src[RU], "internal static bool CardOffers(CardFrom from, bool theirs, bool tradeView)")
+        _in(rule, "if (theirs || tradeView) return false;", "return from == CardFrom.Binder || from == CardFrom.Reveal;")
+    ctl = _comment_in(PC, OPENER_CONTROL)
+    # one mutant per opener: each place named as the binder's own (the Offer button would come back there)
+    _check(claim, lambda s: _replace(s, PC, 'out trayGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);',
+                                     'out trayGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Binder);'), ctl)
+    _check(claim, lambda s: _replace(s, PC, 'out r.txtGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);',
+                                     'out r.txtGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Binder);'), ctl)
+    _check(claim, lambda s: _replace(s, PC, "t.from = BinderViewRules.CardFrom.Confirm;", "t.from = BinderViewRules.CardFrom.Binder;"), ctl)
+    _check(claim, lambda s: _replace(s, PC, " revealTiles[i].from = BinderViewRules.CardFrom.Reveal;", ""), ctl)
+    _check(claim, lambda s: _replace(s, PC, "                    binderTiles[r * TILES_PER_ROW + k].from = BinderViewRules.CardFrom.Binder;\n", ""), ctl)
+    _check(claim, lambda s: _replace(s, PC, "ShowCard(new Tile { print = p, from = BinderViewRules.CardFrom.Binder });",
+                                     "ShowCard(new Tile { print = p });"), ctl)
+    # the rule's own inputs at the opener, and the offer button without the rule
+    _check(claim, lambda s: _replace(s, PC, "CardOffers(t.from, ViewingTheirs, view == View.Trades || ConfirmOpen);",
+                                     "CardOffers(t.from, ViewingTheirs, ConfirmOpen);"), ctl)
+    _check(claim, lambda s: _replace(s, PC, "if (cardPopupGO == null || !offers || !OfferAllowed(p)) return;",
+                                     "if (cardPopupGO == null || !OfferAllowed(p)) return;"), ctl)
+
+
+# L2: every label this lane adds or changes is bold (the game's font drops
+# thin glyphs otherwise, #14): each is made through Bold(...) or BoldBtn(...),
+# which set the style, and none asks for less than the 12 pt floor; the
+# sides' pager (its hyphen) asks for 13.
+
+LANE_BUTTONS = ('"PcBOwn"', '"PcBOpts"', '"PcBPrev"', '"PcBNext"', '"PcBSort"', 'name + "_tr"', 'name + "_m"',
+                '"PcBTrSend"', '"PcBTrOpen"', '"PcBTrCancel"', '"PcCfBack"', '"PcCfYes"')
+LANE_TEXTS = ('"PcBPage"', '"PcTStart"', 'name + "_h", col.transform', '"PcBTrTo"', '"PcBTrWarn"', '"PcBTrExp"',
+              "name, confirmGO.transform")
+
+
+def test_add1_l2_every_label_of_the_lane_is_bold():
+    def claim(src):
+        code = _code(src[PC])
+        for n in LANE_BUTTONS:
+            assert code.count("BoldBtn(UIFactory.CreateButton(" + n) == 1, "not bold: " + n
+        for n in LANE_TEXTS:
+            assert code.count("Bold(UIFactory.CreateText(" + n) == 1, "not bold: " + n
+        assert code.count("BoldBtn(UIFactory.CreateButton(") == len(LANE_BUTTONS)
+        assert code.count("Bold(UIFactory.CreateText(") == len(LANE_TEXTS)
+        _in(code, "private static object Bold(object label) { UIFactory.SetBold(label, true); return label; }",
+            "private static GameObject BoldBtn(GameObject btn) { if (btn != null) UIFactory.SetBold(UIFactory.GetButtonText(btn), true); return btn; }")
+        for m in re.finditer(r"Bold(?:Btn)?\(UIFactory\.Create(?:Button|Text)\(([^;]*)", code):
+            sizes = re.findall(r",\s*(\d+(?:\.\d+)?)f\s*,", m.group(1))
+            assert not sizes or float(sizes[0]) >= 12, m.group(0)[:120]
+        _in(_body(src[PC], SIDE_STRIP), 'BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f,')
+    ctl = _comment_in(PC, OPENER_CONTROL)
+    _check(claim, lambda s: _replace(s, PC, 'pg.btn = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,',
+                                     'pg.btn = (UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,'), ctl)
+    _check(claim, lambda s: _replace(s, PC, 'UIFactory.CreateButton(name + "_m", strip.transform, "", 13f,',
+                                     'UIFactory.CreateButton(name + "_m", strip.transform, "", 12f,'), ctl)
+    _check(claim, lambda s: _replace(s, PC, "private static object Bold(object label) { UIFactory.SetBold(label, true); return label; }",
+                                     "private static object Bold(object label) { return label; }"), ctl)
