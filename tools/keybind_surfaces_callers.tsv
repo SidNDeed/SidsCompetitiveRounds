@@ -75,8 +75,8 @@ NativeUI.Keybinds.cs:KbDescInGameChat	NativeUI.cs:BuildSettingsTab	1	35c249015a2
 NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.Keybinds.cs:KbRefreshNamedDescs	1	c5f21af97f724f1e	display	re-sets the setting's description, the record field the Settings tab shows
 NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.cs:BuildSettingsTab	1	35c249015a22f27a	display	builds the setting with its description
 NativeUI.Keybinds.cs:KbMoveAndJumpFaces	NativeUI.Keybinds.cs:KbDescInputOverlay	1	8594568d04fc1e1e	pass	the input overlay setting's description
-NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	dd6424783d571f57	display	a shop row's description
-NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:BuildShopTab	1	d1eb33a724f46c1e	display	the shop tab's first description
+NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	2c713473b301d806	display	a shop row's description
+NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:BuildShopTab	1	77d8271c7a502c7c	display	the shop tab's first description
 NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:RefreshShop	1	706bdb104483db2f	display	the shop category's description
 NativeUI.Keybinds.cs:KeybindChangedToast	Keybinds.cs:OnRoundStart	1	9e044bb0ab3c4cd7	display	shows the binding-changed toast at the round start
 NativeUI.Keybinds.cs:KeybindFace	NativeUI.Keybinds.cs:KeybindRowFace	1	8ad08b4f28d18909	producer	a row's face
@@ -108,9 +108,9 @@ NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindOverlayCap	1	a02
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindPaintRow	1	d530dd4705735b97	display	the Controls row's key face
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindReadyPrompt	1	d6ed6b5d91337bfb	pass	the ready-up prompt's text
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindRenderPane	1	5c52385ad591cdba	display	the Controls pane's Currently line
-NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:BuildHomeTab	1	d0af768a8685ec83	display	the Home tab's chat header
+NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:BuildHomeTab	1	5117ee3aabb6811e	display	the Home tab's chat header
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:LangChatNoteText	1	70fe946c6fc4e401	pass	the Settings language note's text
-NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:RefreshChatLog	3	3b5e2bc0ec7d3713	display	the chat log's viewing and typing headers
+NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:RefreshChatLog	2	945561683acf6664	display	the chat log's viewing and typing headers
 NativeUI.Keybinds.cs:KeybindRowFace	TabStatsOverlay.cs:EnsureLocaleStrings	1	93fc783d6c55ee7a	display	the scoreboard overlay's hint, cached in a field the overlay draws; the derivation stops at the field (a disclosed limit)
 NativeUI.Keybinds.cs:KeybindSemanticCap	BroadcastHud.cs:DrawActionRow	5	678af5032a0311e6	display	the broadcast HUD's action-row cap labels
 NativeUI.cs:LangChatNoteText	NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue	1	0a4ff18e05f501c4	display	repaints the language note through its gate

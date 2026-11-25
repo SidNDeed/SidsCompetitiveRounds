@@ -76,6 +76,7 @@ a18f84a9578aa306	N	rule:N1	1v2 Series: Duo {0} - {1} Solo
 21632c13e41daeae	N	rule:N1	1v2 Series: You {0} - {1} Duo
 55d3549ba04984e1	N	rule:N1	1v2 as duo
 af0f53f17c39c17c	N	rule:N1	1v2 as solo
+3c3af4cd7b516479	N	rule:N1	1v2 board: #{0} of {1}
 254e5c235d478498	N	rule:N1	1v2 lobby never filled — returning to menu. Requeue when ready.
 54d0a493808ea0c5	N	rule:N1	1v2 match found, but you're in a game — removed from the 1v2 queue.
 14d9e8634fcda42d	N	rule:N1	1v2 series complete: {0}
@@ -349,7 +350,8 @@ f51730ea676e6268	N	rule:N1	<color=#B0FFB0>=  MAP COLORS  =</color>
 26bd357c92455bef	N	rule:N1	<color=#BBB>{0} players</color>
 b468a5e23643ed93	N	rule:N1	<color=#C0C0C0>2nd</color>
 eacf603f30c34bd7	N	rule:N1	<color=#C48CFF>FFA:</color> -
-70ae4797d016b4c6	N	rev:038f2f57ac60cdee W and L are the win and loss counts of a record, not keys	<color=#C48CFF>FFA:</color> {0}W / {1}L ({2:F0}% win)
+70ae4797d016b4c6	O	rule:O	<color=#C48CFF>FFA:</color> {0}W / {1}L ({2:F0}% win)
+2cdbda9d9e2677ea	N	rev:716a9de8946a0a7d the FFA record line of My Stats (NativeUI.RefreshMyStats, txtFfaRec): {0}W / {1}L are the FFA wins and the games not won, ({2}) the share; W and L name no key	<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})
 51932d71c2a90560	N	rule:N1	<color=#C8A0FF>=  PLAYER EFFECTS  =</color>
 35a24924fe75063b	N	rule:N1	<color=#CCC>Blocks vs successes</color>
 cf3d5ce1d2f0ce34	N	rule:N1	<color=#CCC>Dmg taken vs blocks</color>
@@ -413,7 +415,8 @@ af57de8670a28aee	N	rule:N1	<color=#FFAA55>Lobby browser unavailable right now �
 2f5b1a23c18d38b6	N	rule:N1	<color=#FFB0E0>=  NAME STYLES  =</color>
 e80eed1854086d8b	N	rule:N1	<color=#FFB347>1v2 lobby pending</color> — Leave to dissolve it if nothing happens.
 c0db3cd062a38f3c	N	rule:N1	<color=#FFB347>2v2 History</color>
-644c522f19a0e715	N	rev:80e2dc754d6caeb0 W and L are record counts and {n:F0} is a number format; names no key	<color=#FFB347>2v2:</color> {0}W / {1}L ({2})  <color=#888>Rating:</color> {3:F0}  <color=#888>Peak:
+9a6ae0e3aa2c9040	N	rev:333001941b85a56d the 2v2 record line of My Stats (NativeUI.RefreshMyStats, txtTeam2v2Rec): {0}W / {1}L are the team's series wins and losses, ({2}) their share; W and L name no key	<color=#FFB347>2v2:</color> {0}W / {1}L ({2})
+644c522f19a0e715	O	rule:O	<color=#FFB347>2v2:</color> {0}W / {1}L ({2})  <color=#888>Rating:</color> {3:F0}  <color=#888>Peak:
 7b102ce6e5857835	N	rev:a78f0e1f5053e67f W and L are the win and loss counts of a record, not keys	<color=#FFB347>2v2:</color> {0}W/{1}L
 e6712306e7d7cc9c	O	rule:O	<color=#FFB347><b>SOLO</b></color>
 f6e767f55c58a0e7	N	rule:N1	<color=#FFB347>Series held — waiting on the final result</color>  <color=#FF6688>{0}</color>  <color
@@ -1259,7 +1262,9 @@ f45f0a3752ff13d0	K	rule:K	Down Arrow
 3c5d9cd03387fb41	N	rule:N1	Duo
 872a0ac7105096e6	N	rule:N1	Duo -
 bd67e561431b21dc	N	rule:N1	Duo Leaderboard
-f9a96ae8d3343e98	N	rev:aabe8b1a8a02ce02 W and L are the win and loss counts of a record, not keys	Duo {0}W/{1}L
+b6709ef2cabf257f	N	rule:N1	Duo none
+bd8b233ebbe79f10	N	rev:552bafa79d835315 the 1v2 record head (NativeUI.OvtRecordHead: the My Stats record box and the Leaderboard detail panel's record line): {0}W / {1}L are the duo win and loss counts, ({2}) their share; W and L name no key	Duo {0}W / {1}L ({2})
+f9a96ae8d3343e98	N	rev:3bb12955e8cdfbc3 the 1v2 line of the session report (PostSessionReport.OvtLine): {0}W/{1}L are the duo win and loss counts; W and L name no key	Duo {0}W/{1}L
 1e2a44f50b0f6103	N	rule:N1	Dupes ({0})
 4db13aa08e06f68b	N	rule:N1	Dusk
 58f3cb1034a175e1	N	rule:N1	Dusky pink burning into crimson. Two-color gradient.
@@ -2416,7 +2421,8 @@ d6d2248bd5af439f	N	rev:5a9b9d5e43a942fd a control's name - a Controls row label,
 b6e9e715da3255e9	N	rule:N1	RAREpc.band_short.rare
 1042d6afbaa2562d	N	rule:N1	RATING
 fe46773c039547b3	N	rule:N1	RATINGpc.stat.rating
-585c9f8bfdd65b71	N	rev:a05e07d5d9f5c500 {n:F0} / {n:F1} is a .NET number format, not a function key	RD: {0:F0}    Peak: {1:F0}
+585c9f8bfdd65b71	O	rule:O	RD: {0:F0}    Peak: {1:F0}
+1a9e2c15390239a7	N	rule:N1	RD: {0:N0}    Peak: {1:N0}
 31355a28687d29fd	N	rule:N1	RECORD
 02076bcaaf199df9	N	rule:N1	RECORDpc.stat.record
 23e6c4be753d9d00	N	rule:N1	REDUCED
@@ -2870,7 +2876,9 @@ f1cd44e286b70679	N	rule:N1	Solo extra pick (host): OFF
 c90b3620b9c40f5f	N	rule:N1	Solo extra pick (host): ON
 9ae467b5d5e0a54b	O	rule:O	Solo extra pick: OFF
 11ac349e24b8d633	O	rule:O	Solo extra pick: ON
-ad4c0e8211de1e43	N	rev:f2be37d5ce60099a W and L are the win and loss counts of a record, not keys	Solo {0}W/{1}L
+e8f8b26ed596c303	N	rule:N1	Solo none
+f427ba4627d9eebb	N	rev:8cac352a1fa9c562 the 1v2 record head (NativeUI.OvtRecordHead: the My Stats record box and the Leaderboard detail panel's record line): {0}W / {1}L are the solo win and loss counts, ({2}) their share; W and L name no key	Solo {0}W / {1}L ({2})
+ad4c0e8211de1e43	N	rev:f3dda52624189ae8 the 1v2 line of the session report (PostSessionReport.OvtLine): {0}W/{1}L are the solo win and loss counts; W and L name no key	Solo {0}W/{1}L
 22959ede33b65d25	N	rule:N1	Sorry!
 8b335a234e4193e8	N	rule:N1	Sort:
 b4e3efeba10e84f7	N	rule:N1	Sound
@@ -4435,6 +4443,7 @@ eeb8efa38b04f779	N	rule:N1	your aura
 0e2aa9db2a51762c	N	rule:N1	your color
 0cb58f388e3dde80	N	rule:N1	your stake plus profit by the odds - short-odds wins are lightly taxed
 6287c791cf7634cf	N	rule:N1	your trail
+4231ce3cd0c1bc0d	N	rule:N1	{0:N0} / {1:N0} XP
 8fa729e9316bef96	N	rule:N1	{0:N0} XP
 f6150e902e7ef2d4	N	rule:N1	{0}  {1}%  ({2} picks)
 4200f18cc0ae98b1	N	rule:N1	{0} (already reported)
