@@ -492,7 +492,9 @@ def _fresh(clock) -> bool:
 async def shared_overview(make, *, wait_s: float = WAIT_S, clock=time.monotonic) -> dict:
     """The kept answer while it is younger than KEEP_S, else the answer of
     `make()`, built by one caller at a time; the others wait for it at most
-    `wait_s` (Unavailable past it). A failed build keeps nothing."""
+    `wait_s` (Unavailable past it). A build that fails clears the kept
+    answer and its time, so nothing is kept after it and the next call
+    builds."""
     if _fresh(clock):
         return _kept["body"]
     lock = _builder_lock()
@@ -504,7 +506,11 @@ async def shared_overview(make, *, wait_s: float = WAIT_S, clock=time.monotonic)
         if _fresh(clock):
             return _kept["body"]
         started = clock()
-        body = await make()
+        try:
+            body = await make()
+        except BaseException:
+            _kept["at"], _kept["body"] = None, None
+            raise
         _kept["at"], _kept["body"] = started, body
         return body
     finally:

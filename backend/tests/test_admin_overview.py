@@ -244,6 +244,50 @@ def test_a_failed_build_keeps_nothing_and_frees_the_builder():
     _run(go())
 
 
+def _failed_refresh_problems(shared) -> list:
+    """From a kept answer that has expired: a build that fails, then the next
+    call. Every way the kept answer and its time are not cleared, or the next
+    call does not build."""
+    clock, built, problems = _Clock(), [], []
+
+    async def make():
+        built.append(clock.t)
+        return {"n": len(built)}
+
+    async def bad():
+        raise OSError("gone")
+
+    async def go():
+        await shared(make, clock=clock)
+        clock.t += ao.KEEP_S + 1
+        with pytest.raises(OSError):
+            await shared(bad, clock=clock)
+        if (ao._kept["at"], ao._kept["body"]) != (None, None):
+            problems.append(f"kept after the failure: {ao._kept}")
+        if (await shared(make, clock=clock)) != {"n": 2} or len(built) != 2:
+            problems.append(f"the next call did not build: {built}")
+    _run(go())
+    return problems
+
+
+def test_a_failed_refresh_of_a_kept_expired_answer_clears_it_and_the_next_call_builds():
+    assert _failed_refresh_problems(ao.shared_overview) == []
+
+
+_CLEARING = '            _kept["at"], _kept["body"] = None, None\n            raise\n'
+
+
+def test_mutant_the_clearing_out_is_red():
+    """The failed build's clearing taken out: the expired answer and its time
+    stay kept. The unchanged copy clears them."""
+    problems = _failed_refresh_problems(_changed(ao.shared_overview, _CLEARING, "            raise\n"))
+    print("RED", problems)
+    assert len(problems) == 1 and problems[0].startswith("kept after the failure"), problems
+    for k in ("at", "body"):
+        ao._kept[k] = None
+    assert _failed_refresh_problems(_changed(ao.shared_overview, _CLEARING, _CLEARING)) == []
+
+
 def test_a_cancelled_builder_frees_the_place():
     async def slow():
         await asyncio.sleep(30)
