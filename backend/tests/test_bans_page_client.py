@@ -610,12 +610,13 @@ def test_control_the_read(name, old, new, want):
 # L5 (look 2026-11-24, LOW): the ban page's label "Message" was drawn in a
 # 20-high box and the message box began 20 below it, over the label's foot.
 # The label is as high as it measures (never under the Subject label's 22)
-# and the message box starts under it.
+# and the message box starts under it. Since L8 the case takes every label
+# of the window (the census below).
 BAN_PAGE = "internal static void DrawPage()"
 _MESSAGE_STEPS = ('stringmsgLabel=I18n.Tr("Message");',
                   "floatmsgH=Mathf.Max(22f,_pLabel.CalcHeight(newGUIContent(msgLabel),200f));",
                   "GUI.Label(newRect(x,cy,200,msgH),msgLabel,_pLabel);",
-                  "cy+=msgH+4f;",
+                  "cy+=Mathf.Max(msgH,bodyCountH)+4f;",
                   "_bodyScroll=GUI.BeginScrollView(newRect(x,cy,w,areaH),")
 
 
@@ -628,17 +629,146 @@ def _message_label_problems(src: dict) -> list:
 
 
 def test_l5_the_message_label_stands_clear_of_the_message_box():
-    assert _message_label_problems(_src()) == []
+    src = _src()
+    assert _message_label_problems(src) + _window_label_problems(src) == []
 
 
 @pytest.mark.parametrize("name, old, new", [
     ("BanUI.cs", "GUI.Label(new Rect(x, cy, 200, msgH), msgLabel, _pLabel);", "GUI.Label(new Rect(x, cy, 200, 20), msgLabel, _pLabel);"),
-    ("BanUI.cs", "cy += msgH + 4f;", "cy += 20;"),
+    ("BanUI.cs", "cy += Mathf.Max(msgH, bodyCountH) + 4f;", "cy += 20;"),
     ("BanUI.cs", "float msgH = Mathf.Max(22f, _pLabel.CalcHeight(new GUIContent(msgLabel), 200f));", "float msgH = 20f;"),
 ])
 def test_control_the_message_label(name, old, new):
     assert "the Message label is not drawn at its measured height above the message box" in _message_label_problems(
         _control(_src(), name, old, new))
+
+# L8 (look 2026-11-25, LOW, by class: the rule L5 gave the label "Message"):
+# the thread heading "Your messages to the admins" was drawn in a 20-high box
+# that cut the foot of its "g". L5's case takes every label of the ban page's
+# window (DrawPage, and DrawThread, which it calls). Each is drawn through
+# PageLabel, which draws it as high as LabelHeight measures it and returns
+# that height; or at a height measured in the same body from the label's own
+# style, text and width; or, for a thread message's body, at its item's
+# measured height less the measured lines above it. No other method of
+# BanUI.cs draws a label, but the band's.
+LABEL_HEIGHT = "private static float LabelHeight(GUIStyle style, string text, float width, float floor)"
+PAGE_LABEL = "private static float PageLabel(float x, float y, float width, float floor, string text, GUIStyle style)"
+DRAW_THREAD = "private static void DrawThread(Rect area)"
+DRAW_BAND = "internal static void DrawBand()"
+_MEASURED_HELPERS = {
+    LABEL_HEIGHT: '{returnMathf.Max(floor,style.CalcHeight(newGUIContent(text??""),width));}',
+    PAGE_LABEL: '{floathgt=LabelHeight(style,text,width,floor);GUI.Label(newRect(x,y,width,hgt),text??"",style);returnhgt;}',
+}
+# A message's body: its item's height, measured from the sender line, the
+# subject and the body that are drawn, less the lines drawn above it.
+_THREAD_BODY = ("hh-(sy-yy)-8f", 'it.Body??""', "_pReason")
+_THREAD_ITEM_STEPS = ("floathh=LabelHeight(_pSmall,SenderLine(it),iw,18f);",
+                      "if(!string.IsNullOrEmpty(it.Subject))hh+=_pSubject.CalcHeight(newGUIContent(it.Subject),iw);",
+                      'hh+=_pReason.CalcHeight(newGUIContent(it.Body??""),iw)+10f;',
+                      "floatsenderH=PageLabel(0,yy,iw,18f,SenderLine(it),_pSmall);",
+                      "floatsy=yy+senderH;",
+                      "floatsh=_pSubject.CalcHeight(newGUIContent(it.Subject),iw);",
+                      "sy+=sh;",
+                      'GUI.Label(newRect(0,sy,iw,hh-(sy-yy)-8f),it.Body??"",_pReason);')
+_OUTSIDE = "a label of BanUI.cs is drawn outside the window's census and the band"
+
+
+def _args(flat: str, at: int) -> tuple:
+    """The top-level arguments of the call whose '(' stands at `at` (strings
+    and nested calls kept whole), and the index after its ')'."""
+    out, cur, depth, quote, i = [], "", 0, None, at + 1
+    while i < len(flat):
+        c = flat[i]
+        if quote:
+            cur += c
+            if c == "\\" and i + 1 < len(flat):
+                cur += flat[i + 1]
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "\"'":
+            quote, cur = c, cur + c
+        elif c in "([{":
+            depth, cur = depth + 1, cur + c
+        elif c in ")]}":
+            if depth == 0:
+                out.append(cur)
+                return out, i + 1
+            depth, cur = depth - 1, cur + c
+        elif c == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += c
+        i += 1
+    return out, i
+
+
+def _num(s: str) -> str:
+    """A number's float suffix off: 22f reads as 22."""
+    return re.sub(r"(\d)f\b", r"\1", s)
+
+
+def _in_order(body: str, steps: tuple) -> bool:
+    at = [body.find(s) for s in steps]
+    return min(at) >= 0 and at == sorted(at)
+
+
+def _window_label_problems(src: dict) -> list:
+    out = []
+    for sig, want in _MEASURED_HELPERS.items():
+        if _body(src, "BanUI.cs", sig) != want:
+            out.append("PageLabel does not draw a label at its style's measure")
+    drawn = sum(_body(src, "BanUI.cs", sig).count("GUI.Label(") for sig in (BAN_PAGE, DRAW_THREAD, PAGE_LABEL, DRAW_BAND))
+    if _flat_code(src["BanUI.cs"]).count("GUI.Label(") != drawn:
+        out.append(_OUTSIDE)
+    for sig in (BAN_PAGE, DRAW_THREAD):
+        body = _body(src, "BanUI.cs", sig)
+        for m in re.finditer(r"GUI\.Label\(", body):
+            args, _ = _args(body, m.end() - 1)
+            rect = _args(args[0], len("newRect"))[0] if args and args[0].startswith("newRect(") else []
+            if len(args) != 3 or len(rect) != 4:
+                out.append("a label of the ban page's window is not read: " + ",".join(args)[:80])
+                continue
+            text, style, width, height = _num(args[1]), args[2], _num(rect[2]), rect[3]
+            measure = re.escape(style + ".CalcHeight(newGUIContent(" + text + ")," + width + ")")
+            forms = (measure, r"Mathf\.Max\([\d.]+," + measure + r"\)",
+                     re.escape("LabelHeight(" + style + "," + text + "," + width + ",") + r"[\d.]+\)")
+            rhs = re.findall(r"(?:^|[;{}])(?:float)?" + re.escape(height) + r"=([^;]*);", body) \
+                if re.fullmatch(r"[A-Za-z_]\w*", height) else []
+            measured = bool(rhs) and all(any(re.fullmatch(f, _num(v)) for f in forms) for v in rhs)
+            thread_body = (height, args[1], style) == _THREAD_BODY and _in_order(body, _THREAD_ITEM_STEPS)
+            if not (measured or thread_body):
+                out.append("the label %s of the ban page's window is not as high as its style measures it" % args[1])
+    return out
+
+
+@pytest.mark.parametrize("old, new, want", [
+    # the heading back in its 20-high box (the look's L8)
+    ('cy += PageLabel(x, cy, w, 20f, I18n.Tr("Your messages to the admins"), _pLabel) + 2f;',
+     'GUI.Label(new Rect(x, cy, w, 20), I18n.Tr("Your messages to the admins"), _pLabel);\n                cy += 22;',
+     "the label I18n.Tr(\"Yourmessagestotheadmins\") of the ban page's window is not as high as its style measures it"),
+    # PageLabel at its floor alone: every label drawn through it
+    ('return Mathf.Max(floor, style.CalcHeight(new GUIContent(text ?? ""), width));', "return floor;",
+     "PageLabel does not draw a label at its style's measure"),
+    # a height measured in another style than the label's
+    ("float msgH = Mathf.Max(22f, _pLabel.CalcHeight(new GUIContent(msgLabel), 200f));",
+     "float msgH = Mathf.Max(22f, _pSmall.CalcHeight(new GUIContent(msgLabel), 200f));",
+     "the label msgLabel of the ban page's window is not as high as its style measures it"),
+    # the sender line back in its 18-high box
+    ("float senderH = PageLabel(0, yy, iw, 18f, SenderLine(it), _pSmall);",
+     "float senderH = 18f;\n                    GUI.Label(new Rect(0, yy, iw, 18), SenderLine(it), _pSmall);",
+     "the label SenderLine(it) of the ban page's window is not as high as its style measures it"),
+    # an item measured from an 18-high sender line: its body loses what the line grew
+    ("float hh = LabelHeight(_pSmall, SenderLine(it), iw, 18f);", "float hh = 18f;",
+     'the label it.Body??"" of the ban page\'s window is not as high as its style measures it'),
+    # a label drawn by a method of its own
+    ("        private static string SenderLine(BanRules.AppealItem it)\n",
+     "        private static void Note(string t) { GUI.Label(new Rect(0, 0, 200, 20), t, _pSmall); }\n\n"
+     "        private static string SenderLine(BanRules.AppealItem it)\n", _OUTSIDE),
+])
+def test_control_the_window_labels(old, new, want):
+    assert want in _window_label_problems(_control(_src(), "BanUI.cs", old, new))
 
 
 # L7 (look 2026-11-24, LOW, judged: built): the lane's dates carried no year
