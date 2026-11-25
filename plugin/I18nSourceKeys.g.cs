@@ -885,6 +885,8 @@ namespace CompetitiveRounds
             "Chat overlay: NORMAL - messages fade out",
             "Chat overlay: PINNED - messages stay on screen",
             "Cheating or exploiting",
+            "Check every card before you accept",
+            "Check every card before you send",
             "Checking the secure connection...",
             "Checking whether {0} can rejoin",
             "Choose a game",

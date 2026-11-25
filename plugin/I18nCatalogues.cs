@@ -4220,6 +4220,9 @@ namespace CompetitiveRounds
             // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
             ["Your proposal to {0} is waiting"] = "Tu propuesta para {0} está esperando",
             ["Open it"] = "Abrirla",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Revisa cada carta antes de enviar",
+            ["Check every card before you accept"] = "Revisa cada carta antes de aceptar",
         };
 
         private static readonly Dictionary<string, string> RU = new Dictionary<string, string>
@@ -8402,6 +8405,9 @@ namespace CompetitiveRounds
             // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
             ["Your proposal to {0} is waiting"] = "Твоё предложение для {0} ждёт",
             ["Open it"] = "Открыть",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Проверь каждую карту перед отправкой",
+            ["Check every card before you accept"] = "Проверь каждую карту перед принятием",
         };
 
         private static readonly Dictionary<string, string> UK = new Dictionary<string, string>
@@ -12511,6 +12517,9 @@ namespace CompetitiveRounds
             // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
             ["Your proposal to {0} is waiting"] = "Ваша пропозиція для {0} чекає",
             ["Open it"] = "Відкрити",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Перевірте кожну картку перед надсиланням",
+            ["Check every card before you accept"] = "Перевірте кожну картку перед прийняттям",
         };
 
         private static readonly Dictionary<string, string> SV = new Dictionary<string, string>
@@ -16620,6 +16629,9 @@ namespace CompetitiveRounds
             // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
             ["Your proposal to {0} is waiting"] = "Ditt förslag till {0} väntar",
             ["Open it"] = "Öppna det",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Kontrollera varje kort innan du skickar",
+            ["Check every card before you accept"] = "Kontrollera varje kort innan du accepterar",
         };
     }
 }

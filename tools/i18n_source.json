@@ -879,6 +879,8 @@
   "Chat overlay: NORMAL - messages fade out",
   "Chat overlay: PINNED - messages stay on screen",
   "Cheating or exploiting",
+  "Check every card before you accept",
+  "Check every card before you send",
   "Checking the secure connection...",
   "Checking whether {0} can rejoin",
   "Choose a game",
@@ -6481,7 +6483,7 @@
   },
   "Accept": {
    "surface": "AdminMenuRules, NativeUI, PlayerCardsUI",
-   "location": "AdminMenuRules.Verdicts, BuildAdminQuarantineRow, CreateTradeRow +1",
+   "location": "AdminMenuRules.Verdicts, BuildAdminQuarantineRow, CreateTradeRow +3",
    "kind": "CreateButton, SetText, Tr +1"
   },
   "Account changed — message not sent.": {
@@ -7140,8 +7142,8 @@
    "kind": "shop"
   },
   "Back": {
-   "surface": "AvatarPresetPicker, CompetitiveUI, MailUI",
-   "location": "BuildReaderView, DrawConsentDeclineConfirm, Rebuild",
+   "surface": "AvatarPresetPicker, CompetitiveUI, MailUI +1",
+   "location": "BuildReaderView, DrawConsentDeclineConfirm, OpenConfirm +1",
    "kind": "CreateButton, Tr"
   },
   "Back in the Quick Match queue — searching for an opponent.": {
@@ -8284,6 +8286,16 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
+  "Check every card before you accept": {
+   "surface": "PlayerCardsUI",
+   "location": "OpenConfirm",
+   "kind": "Tr"
+  },
+  "Check every card before you send": {
+   "surface": "PlayerCardsUI",
+   "location": "OpenConfirm",
+   "kind": "Tr"
+  },
   "Checking the secure connection...": {
    "surface": "SecureRouteText",
    "location": "Checking",
@@ -8451,8 +8463,8 @@
   },
   "Click a card to view it": {
    "surface": "PlayerCardsUI",
-   "location": "ApplyBinderView, BuildBinderView",
-   "kind": "CreateText, SetText"
+   "location": "ApplyBinderView, BuildBinderView, RefreshConfirm",
+   "kind": "CreateText, SetText, Tr"
   },
   "Click a player": {
    "surface": "NativeUI",
@@ -8626,7 +8638,7 @@
   },
   "Confirm accept": {
    "surface": "PlayerCardsUI",
-   "location": "FillTradeRow",
+   "location": "RefreshConfirm",
    "kind": "SetText"
   },
   "Confirm — really delete": {
@@ -10746,7 +10758,7 @@
   },
   "From {0}": {
    "surface": "PlayerCardsUI",
-   "location": "FillTradeRow, RecentLine",
+   "location": "FillTradeRow, OpenConfirmAccept, RecentLine",
    "kind": "TrF"
   },
   "From:": {
@@ -16826,7 +16838,7 @@
   },
   "Send proposal": {
    "surface": "PlayerCardsUI",
-   "location": "BuildTray",
+   "location": "BuildTray, OpenConfirm",
    "kind": "CreateButton"
   },
   "Send report": {
@@ -19196,7 +19208,7 @@
   },
   "To {0}": {
    "surface": "PlayerCardsUI",
-   "location": "FillTradeRow, RecentLine, RefreshTray",
+   "location": "DevBinder, FillTradeRow, OnTraySendClick +2",
    "kind": "TrF"
   },
   "To: the admins": {
@@ -19741,7 +19753,7 @@
   },
   "Unnamed player": {
    "surface": "CompetitiveUI, PcLabels, PlayerCardsUI",
-   "location": "DrawBinderPlayerSearch, FillTradeRow, RecentLine +4",
+   "location": "DrawBinderPlayerSearch, FillTradeRow, OpenConfirmAccept +5",
    "kind": "Tr, TrC fallback"
   },
   "Unnamed player\u0004pc.unnamed": {
@@ -20796,12 +20808,12 @@
   },
   "You get": {
    "surface": "PlayerCardsUI",
-   "location": "BuildTray, CreateTradeRow, RecentLine",
+   "location": "BuildTray, CreateTradeRow, OpenConfirm +1",
    "kind": "Tr"
   },
   "You give": {
    "surface": "PlayerCardsUI",
-   "location": "BuildTray, CreateTradeRow, RecentLine",
+   "location": "BuildTray, CreateTradeRow, OpenConfirm +1",
    "kind": "Tr"
   },
   "You have made all the trades allowed today - try again after midnight UTC": {
