@@ -155,16 +155,18 @@ def _wrapped(code: str, at: int) -> bool:
 
 def _sanitised_locals(code: str) -> set:
     """Locals whose declaration's initialiser runs a sanitiser in this block
-    (ApplyBetRow's `name`, RefreshLeaderboard's `_lbName`, ApplyTeamBetRow's
-    `sideName`, a team colour name through FfaSafeRich)."""
+    (ApplyBetRow's `name`, RefreshLeaderboard's `_lbName` through BoardName,
+    which cuts the name Nm returns (rule A), ApplyTeamBetRow's `sideName`, a
+    team colour name through FfaSafeRich)."""
     return {m.group(1) for m in re.finditer(r"\bstring\s+(\w+)\s*=([^;]*);", code)
-            if "Nm(" in m.group(2) or "FfaSafeRich(" in m.group(2)}
+            if "Nm(" in m.group(2) or "FfaSafeRich(" in m.group(2) or "BoardName(" in m.group(2)}
 
 
 def findings(sources: dict) -> list:
     out = []
     native = sources[NATIVE]
-    # A. the chain: Nm -> UnicodeFallback.SafeName -> NameGlyphs.Safe; FfaSafeRich -> SafeGlyphs -> Glyphs.
+    # A. the chain: Nm -> UnicodeFallback.SafeName -> NameGlyphs.Safe; FfaSafeRich -> SafeGlyphs -> Glyphs;
+    # BoardName (UI pass 1, a board's name cut by measure) cuts the name Nm returns.
     try:
         nm = _code(native, "private static string Nm(string s,int max)")
         nm1 = _code(native, "private static string Nm(string s)")
@@ -173,6 +175,9 @@ def findings(sources: dict) -> list:
         rich = _code(native, "private static string FfaSafeRich(string value)")
         if "UnicodeFallback.SafeGlyphs(" not in rich:
             out.append("A: FfaSafeRich does not call UnicodeFallback.SafeGlyphs")
+        board = _code(native, "private static string BoardName(object cell,string name,string title,float width)")
+        if "string safe=Nm(name);" not in board or "CutAtEnd(safe," not in board:
+            out.append("A: BoardName does not cut the name Nm returns")
         fb = sources[FALLBACK]
         if "NameGlyphs.Safe(s, CanRender)" not in _code(fb, "internal static string SafeName(string s)"):
             out.append("A: UnicodeFallback.SafeName does not run NameGlyphs.Safe over CanRender")
@@ -228,7 +233,7 @@ MUTANTS = [
      "string wNameT=Trunc(wName,16), lNameT=Trunc(lName,16);", "B:"),
     ("recent_bettor_raw", NATIVE, 'Nm(b.bettor_name ?? "?", 14)', 'Trunc(b.bettor_name ?? "?", 14)', "B:"),
     ("multimode_labels_raw", NATIVE, "{Nm(leftFit)}", "{leftFit}", "B:"),
-    ("leaderboard_row_raw", NATIVE, "InactiveName(Nm(e.display_name,20),e.inactive)",
+    ("leaderboard_row_raw", NATIVE, "InactiveName(BoardName(row.txtName,e.display_name,e.title,lbFit.Name),e.inactive)",
      "(Trunc(e.display_name,20))", "B:"),
     ("bets_ledger_raw", NATIVE, "string sOnName = Nm(ServerTextRules.BetOnName(sArm, b.bet_on_name));",
      "string sOnName = ServerTextRules.BetOnName(sArm, b.bet_on_name);", "B:"),
@@ -239,6 +244,9 @@ MUTANTS = [
     ("nm_skips_the_sanitiser", NATIVE, "private static string Nm(string s,int max){return UnicodeFallback.SafeName(Trunc(s??\"\",max));}",
      "private static string Nm(string s,int max){return Trunc(s??\"\",max);}", "A:"),
     ("trunc_cuts_pairs", NATIVE, "if(char.IsHighSurrogate(s[cut-1]))cut--;", "", "A:"),
+    ("board_name_skips_the_sanitiser", NATIVE, "string safe=Nm(name);", "string safe=name;", "A:"),
+    ("board_name_cuts_the_raw_name", NATIVE, "TextFitRules.CutAtEnd(safe,BoardTextRules.NameRoom(",
+     "TextFitRules.CutAtEnd(name,BoardTextRules.NameRoom(", "A:"),
 ]
 
 

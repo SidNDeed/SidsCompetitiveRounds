@@ -1622,6 +1622,7 @@ FIX5_ENDS = [
     ('field-TeamHoldRules.cs', 'field:TeamHoldRules.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-TopStripBand.cs', 'field:TopStripBand.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-TrailRenderer.cs', 'field:TrailRenderer.cs:?', 'TrailRenderer.cs:EnsureSprite'),
+    ('field-UiAuditRules.cs', 'field:UiAuditRules.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('harmony-AvatarDefaults.cs-AvatarCreatePlayerPatch.Prefix-PlayerAssigner.CreatePlayer', 'harmony:AvatarDefaults.cs:AvatarCreatePlayerPatch.Prefix(PlayerAssigner.CreatePlayer)', 'AvatarDefaults.cs:Prefix'),
     ('harmony-AvatarDefaults.cs-AvatarLoadFacesPatch.Postfix-1-CharacterCreatorHandler.LoadFaces', 'harmony:AvatarDefaults.cs:AvatarLoadFacesPatch.Postfix#1(CharacterCreatorHandler.LoadFaces)', 'AvatarDefaults.cs:Postfix#1'),
     ('harmony-AvatarDefaults.cs-AvatarSelectFacePatch.Postfix-2-CharacterCreatorHandler.SelectFace', 'harmony:AvatarDefaults.cs:AvatarSelectFacePatch.Postfix#2(CharacterCreatorHandler.SelectFace)', 'AvatarDefaults.cs:Postfix#2'),
@@ -1952,7 +1953,8 @@ FIX5_ENDS = [
     ('reflection-CombatEvidenceCore.cs-TargetBounce', 'reflection:CombatEvidenceCore.cs:TargetBounce', 'CombatEvidenceCore.cs:TargetBounce'),
     ('reflection-Plugin.cs-OnJoinedRoom', 'reflection:Plugin.cs:OnJoinedRoom', 'Plugin.cs:OnJoinedRoom'),
     ('reflection-Plugin.cs-OnPlayerEnteredRoom', 'reflection:Plugin.cs:OnPlayerEnteredRoom', 'Plugin.cs:OnPlayerEnteredRoom'),
-    ('unity-AvatarPresetPicker.cs-AvatarPickerEscape.Update', 'unity:AvatarPresetPicker.cs:AvatarPickerEscape.Update', 'AvatarPresetPicker.cs:Update'),
+    ('unity-AvatarPresetPicker.cs-AvatarPickerEscape.Update-1', 'unity:AvatarPresetPicker.cs:AvatarPickerEscape.Update#1', 'AvatarPresetPicker.cs:Update#1'),
+    ('unity-AvatarPresetPicker.cs-AvatarPickerHover.Update-2', 'unity:AvatarPresetPicker.cs:AvatarPickerHover.Update#2', 'AvatarPresetPicker.cs:Update#2'),
     ('unity-AvatarPresetPicker.cs-AvatarPresetsMenuButton.LateUpdate', 'unity:AvatarPresetPicker.cs:AvatarPresetsMenuButton.LateUpdate', 'AvatarPresetPicker.cs:LateUpdate'),
     ('unity-AvatarPresetPicker.cs-AvatarPresetsMenuButton.OnDestroy', 'unity:AvatarPresetPicker.cs:AvatarPresetsMenuButton.OnDestroy', 'AvatarPresetPicker.cs:OnDestroy'),
     ('unity-DamageNumbers.cs-DamageNumberDriver.Update', 'unity:DamageNumbers.cs:DamageNumberDriver.Update', 'DamageNumbers.cs:Update'),
@@ -1972,6 +1974,8 @@ FIX5_ENDS = [
     ('unity-Plugin.cs-Plugin.Awake-1', 'unity:Plugin.cs:Plugin.Awake#1', 'Plugin.cs:Awake#1'),
     ('unity-Plugin.cs-QueueRoomJoiner.Update-1', 'unity:Plugin.cs:QueueRoomJoiner.Update#1', 'Plugin.cs:Update#1'),
     ('unity-TeamColorIdentity.cs-TeamColorNametagTint.Update', 'unity:TeamColorIdentity.cs:TeamColorNametagTint.Update', 'TeamColorIdentity.cs:Update'),
+    ('unity-UiAudit.cs-Runner.OnDestroy', 'unity:UiAudit.cs:Runner.OnDestroy', 'UiAudit.cs:OnDestroy'),
+    ('unity-UiAudit.cs-Runner.Update', 'unity:UiAudit.cs:Runner.Update', 'UiAudit.cs:Update'),
     ('unity-VanillaFixes.cs-PlayerNicknameLabelRefresher.OnEnable', 'unity:VanillaFixes.cs:PlayerNicknameLabelRefresher.OnEnable', 'VanillaFixes.cs:OnEnable'),
     ('unity-VanillaFixes.cs-PlayerNicknameRepairDriver.Update', 'unity:VanillaFixes.cs:PlayerNicknameRepairDriver.Update', 'VanillaFixes.cs:Update'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveScenario-d0', 'dispatch:NativeUI.SettingsDrive.cs:DriveScenario[d0]', 'NativeUI.SettingsDrive.cs:DriveD0'),
@@ -2042,7 +2046,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1240
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1244
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

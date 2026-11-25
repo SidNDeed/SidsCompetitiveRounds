@@ -427,17 +427,28 @@ def _p6(src):
     assert 'new GameObject("CR_AvatarPickerCanvas")' in b, "the picker does not own its canvas"
     m = re.search(r'CreatePanel\("BG", canvasGO\.transform, new Color\(([^)]*)\)\)', b)
     assert m, "the background panel is gone"
-    alpha = float(m.group(1).split(",")[-1].strip().rstrip("f"))
+    a = m.group(1).split(",")[-1].strip()
+    if a.startswith("PageBackdropRules."):  # UI pass 1 (U1): the page rule's alpha, read from the rule's constant
+        c = re.search(r"internal const float %s = ([0-9.]+)f;" % re.escape(a.split(".", 1)[1]), _code(src["PageBackdropRules.cs"]))
+        assert c, "the backdrop rule %s has no constant" % a
+        a = c.group(1)
+    alpha = float(a.rstrip("f"))
     assert alpha > 0, "a transparent background takes no raycast"
     cp = _body(src[NU], CREATE_PANEL)
     assert "pImgRaycastTarget?.SetValue(img,true)" in cp, "CreatePanel no longer makes its image a raycast target"
     assert "canvasGO.AddComponent(UIFactory.tGR)" in b, "the picker's canvas has no raycaster of its own"
 
 
+def _opaque_zero(s):
+    """UI pass 1 (U1): the page rule's constant made 0f in a copy; the claim follows the rule, not a number it assumes."""
+    return _replace(s, "PageBackdropRules.cs", "internal const float Opaque = 1f;", "internal const float Opaque = 0f;")
+
+
 def test_p6_the_overlay_canvas_sits_at_30000_over_a_raycast_background():
     _check(_p6,
            lambda s: _replace(s, PP, "if (so != null) so.SetValue(cv, 30000);", "if (so != null) so.SetValue(cv, 0);"),
            _control_comment(PP, ENSURE))
+    _check(_p6, _opaque_zero, _control_comment(PP, ENSURE))
 
 
 def _p7(src):
@@ -531,9 +542,10 @@ def _p10(src):
 
 
 def test_p10_get_item_is_the_only_part_source():
+    # UI pass 1's SampleIds fetches through the same call; the mutation is AddPart's.
     _check(_p10,
-           lambda s: _replace(s, PP, "try { item = loader.GetItem(id, type); } catch { }",
-                              "try { item = loader.eyes[id]; } catch { }"),
+           lambda s: _replace_within(s, PP, ADD_PART, "try { item = loader.GetItem(id, type); } catch { }",
+                                     "try { item = loader.eyes[id]; } catch { }"),
            _control_comment(PP, ADD_PART))
 
 
@@ -1044,6 +1056,7 @@ def test_b6_the_picker_canvas_keeps_its_raycaster():
     _check(_p6,
            lambda s: _replace(s, PP, "            if (UIFactory.tGR != null) canvasGO.AddComponent(UIFactory.tGR);\n", ""),
            _control_comment(PP, ENSURE))
+    _check(_p6, _opaque_zero, _control_comment(PP, ENSURE))
 
 
 def test_b7_no_raycaster_outside_the_picker_canvas():
@@ -1177,7 +1190,13 @@ def _m2(src):
     assert re.search(r"\.\s*onClick\s*=(?!=)", pp) is None, "the picker replaces a handler's callback"
     assert pp.count("bypassModalBlock") == 0 and pp.count("ActUnderModalBlock(") == 1, \
         "the picker sets bypassModalBlock outside Own"
-    assert _code(src[NU]).count(CLICK_GATE) == 2, "ClickHandler's press and Submit gates changed"
+    # UI pass 1 (U5): GateAt names a dead button's verdict from the same rule and gates nothing; the press and the
+    # Submit gates stand as they were, each with its own return form
+    assert "if (!ModalAllows()) return false;" in _body(src[NU], "private bool Eligible(Vector3 mp)"), "the press gate changed"
+    assert "if (!ModalAllows()) return;" in _body(src[NU], "private void SubmitActivate()"), "the Submit gate changed"
+    assert "if (!ModalAllows()) return GateBehind;" in _body(src[NU], "internal string GateAt(Vector3 mp)"), \
+        "GateAt's verdict no longer reads the modal rule"
+    assert _code(src[NU]).count(CLICK_GATE) == 3, "ClickHandler's press and Submit gates and GateAt's verdict changed"
 
 
 def test_m2_the_picker_buttons_act_under_its_own_block():

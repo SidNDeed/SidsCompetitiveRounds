@@ -519,7 +519,7 @@ def _h5(src):
 
 def test_h5_every_admin_button_width_comes_through_the_rule():
     _check(_h5,
-           lambda s: _replace_within(s, NU, BUILD, 'sizeDelta: AdminLauncherSize("Refresh")', "sizeDelta: new Vector2(90, 26)"),
+           lambda s: _replace_within(s, NU, BUILD, 'sizeDelta: AdminLauncherSize("Full Log...")', "sizeDelta: new Vector2(90, 26)"),
            _control_comment(NU, BUILD))
 
 

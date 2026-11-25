@@ -110,7 +110,8 @@ def _gate(src):
     assert ASKED in _body(src[NU], MODAL), "ModalAllows asks something else than the rule"
     assert "if (!ModalAllows()) return false;" in _body(src[NU], ELIGIBLE), "the press and the release do not ask ModalAllows"
     assert "if (!ModalAllows()) return;" in _body(src[NU], SUBMIT), "the Submit does not ask ModalAllows"
-    assert nu.count("ModalAllows()") == 3, "ModalAllows is asked elsewhere"
+    assert "if (!ModalAllows()) return GateBehind;" in _body(src[NU], "internal string GateAt(Vector3 mp)"), "GateAt's verdict does not ask ModalAllows"
+    assert nu.count("ModalAllows()") == 4, "ModalAllows is asked elsewhere"
     plugin = [(f, _code(t)) for f, t in src.items() if f.endswith(".cs") and "/" not in f]
     assert sum(t.count("InputSurfaceRules.Acts(") for _, t in plugin) == 1, "the rule is asked in a second place"
     assert not [f for f, t in plugin if re.search(r"bypassModalBlock\s*(\|\||&&)|!\s*bypassModalBlock|BypassSuspended\s*(\|\||&&|\))", t)], \

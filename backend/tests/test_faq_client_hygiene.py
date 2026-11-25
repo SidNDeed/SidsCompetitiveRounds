@@ -213,11 +213,13 @@ _ATTRIBUTION_SHAPES = (
 # found", the "Not" of "Not found", the generic noun in "User reported", the
 # update method a comment says it is called from ("(from Tick, ..."), the tab
 # a bug title names ("Bug #130: My Stats"), the article in an article's "A
-# saw's spinning loop" (the tool), and three words in capitals for emphasis:
-# "ARE wanted", and "NO" and "ONE" opening a bug title.
+# saw's spinning loop" (the tool), three words in capitals for emphasis:
+# "ARE wanted", and "NO" and "ONE" opening a bug title, and the label of the
+# 1v2 queue's side setting button, named in a comment on the width that
+# button's longest label needs (a setting, no person).
 _NOT_PEOPLE = frozenset([
     "CardInfo", "ClickHandler", "Component", "Transform", "Match", "Not", "User",
-    "Tick", "My", "A", "ARE", "NO", "ONE",
+    "Tick", "My", "A", "ARE", "NO", "ONE", "Side",
 ])
 
 _CATALOGUE_ENTRY = re.compile(r'^\s*\["((?:[^"\\]|\\.)*)"\]\s*=\s*"((?:[^"\\]|\\.)*)",?\s*$')
