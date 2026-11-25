@@ -1843,8 +1843,9 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # name. DeletionLineLines: the banned player's line per language (5) and its
 # control (1), with the Settings row's ban line (ruling 23:00:01Z, PART A).
 # 521 since the look's part B (ruling 2026-11-25T00:07:48Z): L2's case, the
-# picker's row of the longest name with its id.
-BAN_SUITE_FLOOR = 521
+# picker's row of the longest name with its id. 523: L3's two, the heading's
+# count and the list's read line.
+BAN_SUITE_FLOOR = 523
 
 
 @pytest.mark.parametrize("name", [
@@ -1929,6 +1930,12 @@ BAN_SUITE_FLOOR = 521
     "name: refused by the server keeps the text",
     "links: keys null leave their parts out",
     "links: a server without the route",
+    # L3 by class (the look of 2026-11-24): what the links window shows when
+    # its request fails, each case by name
+    "links: not JSON, and another object, are no answer",
+    "links: a refusal is the server's word",
+    "links: no answer",
+    "links: no active ban is the server's word, not a missing route",
     "links (ADD2): days null shows no number, for each family word",
     "links (ADD2): days absent shows no number",
     "links (ADD2): the rows stand in the server's order",
@@ -1940,6 +1947,8 @@ BAN_SUITE_FLOOR = 521
     "picker (L2): the row of the longest name keeps its id last, on a line its height holds",
     "credit (X9): the Banned tab shows the credit once a row draws a region",
     "credit (X9): no row draws a region, no credit",
+    "list (L3): the heading counts only a list that was read",
+    "list (L3): being read, read, could not be read, each with the time of the list shown",
     "contract: list keys",
     "contract: how",
     "contract: the connection class lan reads local network",

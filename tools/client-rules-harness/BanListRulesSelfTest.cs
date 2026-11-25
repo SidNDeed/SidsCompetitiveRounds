@@ -471,6 +471,15 @@ namespace CompetitiveRounds
                ListCreditLine(new[] { One(Eight), One(Eight + ",\"region\":\"Made Up Land\"") }), "Region data: DB-IP.com (CC BY 4.0)");
             Eq(r, "credit (X9): no row draws a region, no credit",
                ListCreditLine(new[] { One(Eight), One(Eight + ",\"region\":\"\",\"regions\":0") }) + "|" + ListCreditLine(new BanEntry[0]) + "|" + ListCreditLine(null), "||");
+            // L3 (the look of 2026-11-24): a count only for a list that was
+            // read, and the line under the heading tells the reads apart.
+            Eq(r, "list (L3): the heading counts only a list that was read",
+               ListHeading(true, 12) + "|" + ListHeading(true, 0) + "|" + ListHeading(false, 0), "Banned Players (12)|Banned Players (0)|Banned Players");
+            Eq(r, "list (L3): being read, read, could not be read, each with the time of the list shown",
+               ListReadText(true, false, "") + "|" + ListReadText(true, true, "14:05") + "|" + ListReadText(false, false, "14:05") + "|"
+               + ListReadText(false, true, "14:05") + "|" + ListReadText(false, true, "") + "|" + ListReadText(false, false, ""),
+               "Reading the list...|Reading the list again. The list shown was read at 14:05.|Read at 14:05.|"
+               + "The list could not be read. The list shown was read at 14:05.|The list could not be read.|The list was not read yet.");
         }
 
         private static void BanPicker(SelfTestResult r)
@@ -617,6 +626,9 @@ namespace CompetitiveRounds
             "Links", "Time left", "Time left now: {0}", "The ban ends after the change: {0}", "Copy", "Copied",
             "Too long: {0} of {1} characters.", "The name is too long: {0} of {1} characters.", "{0} of {1} characters", "Save", "Saving...",
             "Saved.", "The server did not confirm the save. Your text is still here.",
+            "Banned Players ({0})", "Banned Players", "Reading the list...", "Reading the list again. The list shown was read at {0}.",
+            "Read at {0}.", "The list could not be read.", "The list could not be read. The list shown was read at {0}.",
+            "The list was not read yet.", "Refresh",
             "The details are saved. This server does not record a name yet.", "This server does not record this yet.",
             "The server did not answer. Your text is still here.", "The server did not answer.", "The server refused: {0}",
             "The server's answer could not be read.",

@@ -673,13 +673,16 @@ def test_h8_the_four_relabels_hold_and_the_old_labels_are_gone():
 
 def _h9(src):
     body = _body(src[NU], REFRESH_BANNED)
-    assert 'UIFactory.SetText(txtAdminBansHdr, I18n.TrF("Banned Players ({0})", bans.Count));' in body
+    # The look of 2026-11-24, L3: the heading is BanRules.ListHeading's, which
+    # counts only a list that was read and translates the count's text.
+    assert "UIFactory.SetText(txtAdminBansHdr, BanRules.ListHeading(read, bans.Count));" in body
+    assert 'I18n.TrF("Banned Players ({0})", count)' in _code(src["BanListRules.cs"])
     assert "Banned Users" not in body
 
 
 def test_h9_the_banned_count_header_is_translated():
     _check(_h9,
-           lambda s: _replace_within(s, NU, REFRESH_BANNED, 'I18n.TrF("Banned Players ({0})", bans.Count)', '$"Banned Users ({bans.Count})"'),
+           lambda s: _replace_within(s, NU, REFRESH_BANNED, "BanRules.ListHeading(read, bans.Count)", '$"Banned Users ({bans.Count})"'),
            _control_comment(NU, REFRESH_BANNED))
 
 
@@ -933,7 +936,7 @@ def test_i3_the_adminmenu_suite_is_registered_and_its_files_compiled():
 
 CREATE_TEXT = "public static object CreateText(string name,Transform parent,string text,float fontSize,Color color,"
 VERDICT_SITE = re.compile(r'UIFactory\.CreateButton\(\$"A(QA|QD|FDT|BU|SB1|SB2|SB3)\{idx\}", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
-HEADER_SITE = re.compile(r'UIFactory\.CreateButton\("(ARefresh|ARev|AALFull|ABSearch)", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
+HEADER_SITE = re.compile(r'UIFactory\.CreateButton\("(ARefresh|ARev|AALFull|ABSearch|ABRefresh)", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
 
 
 def _h19(src):
@@ -954,7 +957,7 @@ def _h19(src):
     for sig in (BUILD, BANNED):
         for m in HEADER_SITE.finditer(_body(nu, sig)):
             headers[m.group(1)] = int(m.group(2))
-    assert sorted(headers) == ["AALFull", "ABSearch", "ARefresh", "ARev"], headers
+    assert sorted(headers) == ["AALFull", "ABRefresh", "ABSearch", "ARefresh", "ARev"], headers
     packed = re.findall(r"UIFactory\.CreateButton\(id, row, l\.Label, (\d+)f, C_WHITE,", _body(nu, LAUNCHER))
     assert len(packed) == 1, packed
     for name, asked in sorted(headers.items()) + [("packed", int(packed[0]))]:

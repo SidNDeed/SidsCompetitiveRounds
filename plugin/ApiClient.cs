@@ -7313,6 +7313,14 @@ namespace CompetitiveRounds
         // Cached lists, refreshed by FetchFlaggedMatches / FetchBannedUsers.
         public static List<FlaggedMatchEntry> CachedFlaggedMatches { get; private set; } = new List<FlaggedMatchEntry>();
         public static List<BannedUserEntry> CachedBannedUsers { get; private set; } = new List<BannedUserEntry>();
+        /// <summary>The banned list's read, for the Banned tab's heading (the
+        /// look of 2026-11-24, L3): the reads under way, the time (UTC) of the
+        /// list read last (the one CachedBannedUsers holds; null before the
+        /// first), and whether the last read to answer failed. Written only
+        /// by FetchBannedUsers and its answer.</summary>
+        public static int BannedUsersReading { get; private set; }
+        public static DateTime? BannedUsersReadAt { get; private set; }
+        public static bool BannedUsersReadFailed { get; private set; }
         public static List<QuarantineReportEntry> CachedQuarantineReports { get; private set; } = new List<QuarantineReportEntry>();
         public static bool IsAdminQuarantineLoading { get; private set; }
         public static bool AdminQuarantineLoaded { get; private set; }
@@ -8466,19 +8474,52 @@ namespace CompetitiveRounds
 
         public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)
         {
-            if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            // L3: a read that cannot be sent, or that fails, is said on the
+            // tab's heading; the list of the last good read stays, with its time.
+            if (string.IsNullOrEmpty(adminSteamId)) { BannedUsersReadFailed = true; NativeUI.MarkDirty(); callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_bans:");
             string url = $"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={adminSteamId}&hmac_signature={sig}";
+            BannedUsersReading++;
+            NativeUI.MarkDirty();
             Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[ADMIN] bans fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (BannedUsersReading > 0) BannedUsersReading--;
+                if (!ok)
+                {
+                    BannedUsersReadFailed = true;
+                    NativeUI.MarkDirty();
+                    Plugin.Log.LogWarning($"[ADMIN] bans fetch failed: {body}");
+                    callback?.Invoke(false);
+                    return;
+                }
                 // Aug 7 item 7: MarkDirty on success — on the dedicated Banned
                 // tab this is the ONLY fetch, so without it the list renders
                 // stale until something else dirties the UI (it used to be
                 // masked by FetchFlaggedMatches running alongside).
-                try { CachedBannedUsers = ParseBannedUsers(body); NativeUI.MarkDirty(); callback?.Invoke(true); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] bans parse: {ex.Message}"); callback?.Invoke(false); }
+                List<BannedUserEntry> read;
+                try { read = ParseBannedUsers(body); }
+                catch (Exception ex)
+                {
+                    BannedUsersReadFailed = true;
+                    NativeUI.MarkDirty();
+                    Plugin.Log.LogWarning($"[ADMIN] bans parse: {ex.Message}");
+                    callback?.Invoke(false);
+                    return;
+                }
+                CachedBannedUsers = read;
+                BannedUsersReadAt = DateTime.UtcNow;
+                BannedUsersReadFailed = false;
+                NativeUI.MarkDirty();
+                callback?.Invoke(true);
             }));
+        }
+
+        /// <summary>The Banned tab's Refresh (L3): one more read of the list,
+        /// none while a read of it is under way.</summary>
+        public static void ReadBannedUsersAgain(string adminSteamId)
+        {
+            if (BannedUsersReading > 0) return;
+            FetchBannedUsers(adminSteamId);
         }
 
         public static void FetchAdminQuarantine(string adminSteamId, Action<bool> callback = null)

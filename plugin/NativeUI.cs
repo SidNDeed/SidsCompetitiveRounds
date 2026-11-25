@@ -23505,7 +23505,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         // [Unban] button; three buttons opening an IMGUI prompt for Ban / Grant Achievement / Reverse Series.
         private static GameObject adminFlagsContainer;
         private static GameObject adminBansContainer;
-        private static object txtAdminFlagsHdr, txtAdminBansHdr, txtAdminBansCredit;
+        private static object txtAdminFlagsHdr, txtAdminBansHdr, txtAdminBansCredit, txtAdminBansRead;
         // Aug 7 item 7: in-panel Action Log (right column of ASplit).
         private static GameObject adminActLogContainer;
         private static object txtAdminActLogHdr;
@@ -24148,6 +24148,17 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var banSearchBtn = UIFactory.CreateButton("ABSearch", bansHdrRow.transform, "Find and Unban...", 13f, C_WHITE,
                 AdminToneColour(AdminMenuRules.Tone.Launcher), OpenBanSearchPicker, sizeDelta: AdminLauncherSize("Find and Unban..."));
             UIFactory.AddLE(banSearchBtn, prefW: AdminLauncherSize("Find and Unban...").x, prefH: 26, flexW: 0, flexH: 0);
+            // The look of 2026-11-24, L3: one control on the tab reads the list
+            // again, as the Admin page's Refresh does (an admin with an id), and
+            // never while a read of it is under way (ReadBannedListAgain).
+            var banRefreshBtn = UIFactory.CreateButton("ABRefresh", bansHdrRow.transform, "Refresh", 13f, C_WHITE,
+                AdminToneColour(AdminMenuRules.Tone.Launcher), ReadBannedListAgain, sizeDelta: AdminLauncherSize("Refresh"));
+            UIFactory.AddLE(banRefreshBtn, prefW: AdminLauncherSize("Refresh").x, prefH: 26, flexW: 0, flexH: 0);
+            // L3: what the list shown is: being read, read at a time, or not
+            // read (with the time of the list still shown). One line, at InkPt.
+            txtAdminBansRead = UIFactory.CreateText("ABRead", panel.transform, "", BanRules.InkPt, C_LABEL, UIFactory.AlignMidLeft,
+                sizeDelta: new Vector2(1200, (float)BanRules.LineHeight(BanRules.InkPt) + 2f));
+            UIFactory.FitOneLine(txtAdminBansRead);
             var banSV = UIFactory.CreateScrollView("ABSV", panel.transform, spacing: 2);
             UIFactory.AddLE(banSV.scrollGO, flexH: 1);
             adminBansContainer = banSV.content;
@@ -24169,7 +24180,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // but the authority resolves asynchronously — mirror RefreshAdmin.
             if (!ApiClient.IsAdmin) return;
             var bans = ApiClient.CachedBannedUsers ?? new List<ApiClient.BannedUserEntry>();
-            UIFactory.SetText(txtAdminBansHdr, I18n.TrF("Banned Players ({0})", bans.Count));
+            // L3: a count only for a list that was read; the line under the
+            // heading says whether the list is being read, when the list shown
+            // was read, or that the last read failed.
+            bool read = ApiClient.BannedUsersReadAt.HasValue;
+            UIFactory.SetText(txtAdminBansHdr, BanRules.ListHeading(read, bans.Count));
+            UIFactory.SetText(txtAdminBansRead, BanRules.ListReadText(ApiClient.BannedUsersReading > 0, ApiClient.BannedUsersReadFailed,
+                read ? ReadClock(ApiClient.BannedUsersReadAt.Value) : ""));
             for (int i = bans.Count; i < adminBanRowPool.Count; i++) adminBanRowPool[i].SetActive(false);
             for (int i = 0; i < bans.Count; i++)
             {
@@ -24185,6 +24202,25 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 creditGO.SetActive(credit.Length > 0);
                 if (credit.Length > 0) UIFactory.SetTextRaw(txtAdminBansCredit, credit);
             }
+        }
+
+        /// <summary>The Banned tab's Refresh (L3): the list is read again for
+        /// an admin with an id; ApiClient sends no second read while one is
+        /// under way.</summary>
+        private static void ReadBannedListAgain()
+        {
+            var sid = MatchTracker.LocalSteamId;
+            if (string.IsNullOrEmpty(sid) || !ApiClient.IsAdmin) return;
+            ApiClient.ReadBannedUsersAgain(sid);
+        }
+
+        /// <summary>The local time a list was read: "14:05", with the day in
+        /// front when it is not today's.</summary>
+        private static string ReadClock(DateTime utc)
+        {
+            DateTime t = utc.ToLocalTime();
+            string hm = t.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            return t.Date == DateTime.Now.Date ? hm : DateFmt.Short(t) + " " + hm;
         }
 
         private static void RefreshAdmin()
@@ -24709,6 +24745,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 {
                     Plugin.Log.LogInfo($"[ADMIN] unban {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
                     if (ok) { ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid); }
+                    // L3 by class: a failed unban is said, as a failed ban and a
+                    // failed length change are (it was a log line only).
+                    else ShowModerationRefusal(I18n.Tr("Unban"), resp);
                 });
             });
         }

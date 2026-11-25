@@ -960,6 +960,29 @@ namespace CompetitiveRounds
             return "";
         }
 
+        // ── the list's read (the look of 2026-11-24, L3) ────────────────────
+
+        /// <summary>The Banned tab's heading: a count only for a list that
+        /// was read.</summary>
+        internal static string ListHeading(bool read, int count)
+        {
+            return read ? I18n.TrF("Banned Players ({0})", count) : I18n.Tr("Banned Players");
+        }
+
+        /// <summary>The line under the heading: the list is being read, was
+        /// read (at its time), or could not be read (with the time of the
+        /// list still shown, when one is). `readAt` is the time of the list
+        /// shown, "" when no list was read.</summary>
+        internal static string ListReadText(bool reading, bool failed, string readAt)
+        {
+            bool shown = !string.IsNullOrEmpty(readAt);
+            if (reading)
+                return shown ? I18n.TrF("Reading the list again. The list shown was read at {0}.", readAt) : I18n.Tr("Reading the list...");
+            if (failed)
+                return shown ? I18n.TrF("The list could not be read. The list shown was read at {0}.", readAt) : I18n.Tr("The list could not be read.");
+            return shown ? I18n.TrF("Read at {0}.", readAt) : I18n.Tr("The list was not read yet.");
+        }
+
         internal static string LinksRefusal(string resp)
         {
             if (RouteMissing(resp)) return RouteMissingText();
