@@ -3555,3 +3555,22 @@ def test_tg_c4_a_fourth_print_while_the_generation_is_off(env):
         theirs = await _print(ctx, b, subject)
         return await propose(ctx, "p", a, b, give, [theirs])
     assert _err(scenario(env, body)) == (422, "bad_request")
+
+
+def test_tg_r1_a_second_generation_proposal_counts_toward_open_sent(env):
+    """ADD3 R1: the limits count both generations. With open_sent_max at 1, a
+    standing second-generation proposal refuses the proposer's next
+    first-generation one with today's cap_open_sent; the released client's
+    read does not show the standing one."""
+    async def body(ctx):
+        ctx.env.monkeypatch.setitem(_pc.PC_TRADE, "open_sent_max", 1)
+        (a, b, c), subject = await _gold_world(ctx, n=3)
+        give = [await _print(ctx, a, subject) for _ in range(4)]
+        theirs = await _print(ctx, b, subject)
+        status, t = await propose_gold(ctx, "p2", a, b, give, [theirs])
+        assert status == 200, t
+        mine, other = await _print(ctx, a, subject), await _print(ctx, c, subject)
+        assert _err(await propose(ctx, "p1", a, c, [mine], [other])) == (409, "cap_open_sent")
+        status, plain = await read_trades(ctx, "r", a, "full")
+        assert status == 200 and plain["sent_open"] == []
+    scenario(env, body)

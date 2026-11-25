@@ -678,3 +678,24 @@ def test_c6_the_prints_are_locked_in_one_ascending_order_whatever_the_sides():
     db = _LockDb()
     asyncio.run(m._pc_trade_lock_prints(db, list(reversed(a)) + b))
     assert db.order == sorted(a + b) and len(db.order) == 30
+
+
+# ------------------------- ADD3 R1: every enforced limit counts both generations
+
+@pytest.mark.parametrize("fn", ["_pc_trade_open_counts", "_pc_trade_executed_counts", "_pc_trade_gold_received"])
+def test_r1_the_enforced_counts_take_no_generation_filter(fn):
+    """open sent, open received, proposals a day, executed a day (party and
+    pair) and the gold received caps count every trade of both generations,
+    whatever the caller states: no generation term and no caller's word."""
+    src = _src(fn)
+    for term in ("_pc_trade_gen1_only_sql", "cardinality(", "a_gold = 0", "b_gold = 0", "gen2_caps",
+                 "TRADE_GEN2_CAPS", "no_gold"):
+        assert term not in src, (fn, term)
+
+
+def test_r1_the_read_filter_is_called_by_the_read_alone():
+    import inspect
+    full = inspect.getsource(_main())
+    assert full.count("_pc_trade_gen1_only_sql(") == 3      # its definition and the read's two forms
+    read = _src("_pc_trades_read_tx")
+    assert read.count("_pc_trade_gen1_only_sql(") == 2
