@@ -162,8 +162,7 @@ FILES = [
     # FfaReadmitEntryRules.cs is absent on purpose: pure rules, no text.
     "FfaReadmit.cs",
     # Item 19 (two default avatars by queue kind): the switch, unusable and
-    # recovery notices, the portrait-grid legend and the preset option
-    # labels, all at I18n.Tr/TrF sites. Its sibling AvatarDefaultRules.cs is
+    # recovery notices and the preset label, all at I18n.Tr/TrF sites. Its sibling AvatarDefaultRules.cs is
     # deliberately absent: pure decision code with no display text.
     "AvatarDefaults.cs",
     # Keybinds (item 17): the Controls page, the key names, the refusal
@@ -185,10 +184,11 @@ FILES = [
     # file the client rules harness executes). A ban reason is an admin's
     # text and never reaches a Tr site.
     "BanRules.cs", "BanState.cs", "BanUI.cs",
-    # Ask 5 (avatar presets chosen in the main menu): the row label, the
-    # picker title, the tile buttons and hints, through CreateText,
-    # CreateButton and SetText, and its I18n.Tr/TrF sites.
-    "AvatarPresetPicker.cs",
+    # Ask 5 (Sid's word of 25 Nov: the choices stand under the game's own
+    # preset grid): the three choices' words and the red ring's line, all
+    # I18n.Tr/TrF sites. Its sibling AvatarGridRules.cs is absent on purpose:
+    # pure rules, no display text (the tile's digit is an identity string).
+    "AvatarGridControls.cs",
 ]
 
 # call(...) sites and which ARGUMENT POSITIONS carry display text (wave-2

@@ -194,8 +194,9 @@
     <Compile Include="../../plugin/DamageNumberRules.cs" />
     <Compile Include="../../plugin/AvatarDefaultRules.cs" />
     <Compile Include="AvatarDefaultRulesSelfTest.cs" />
-    <Compile Include="../../plugin/AvatarPickerRules.cs" />
-    <Compile Include="AvatarPickerRulesSelfTest.cs" />
+    <Compile Include="../../plugin/AvatarGridRules.cs" />
+    <Compile Include="../../plugin/MainMenuRowRules.cs" />
+    <Compile Include="AvatarGridRulesSelfTest.cs" />
     <Compile Include="../../plugin/InputSurfaceRules.cs" />
     <Compile Include="InputSurfaceRulesSelfTest.cs" />
     <Compile Include="../../plugin/TextFitRules.cs" />
@@ -217,7 +218,6 @@
     <Compile Include="../../plugin/PlayerReportRules.cs" />
     <Compile Include="PlayerReportRulesSelfTest.cs" />
     <Compile Include="../../plugin/PageBackdropRules.cs" />
-    <Compile Include="../../plugin/AvatarPortraitRules.cs" />
     <Compile Include="../../plugin/ReadableColorRules.cs" />
     <Compile Include="../../plugin/BoardTextRules.cs" />
     <Compile Include="../../plugin/UiAuditRules.cs" />

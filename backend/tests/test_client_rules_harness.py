@@ -1578,59 +1578,54 @@ def test_each_avatar_claim_has_its_mutation_and_its_control(harness_run, cid):
             "the case printed no measurement: " + l)
 
 
-# -- ask 5: the avatar-preset picker's pure rules (suite avatarpicker) -------
+# -- ask 5, turn 2: the numbers on the game's own preset grid, the choices under it
+# and the main menu's rows (suite avatargrid) ----------------------------------
 #
-# AvatarPickerRules.cs decides a tile's label, ring and live buttons, what a
-# click does and where a composed face part sits; AvatarPickerRulesSelfTest.cs
-# executes it. Every case prints its measurement, so a wrong ring or rect is
-# red by its value (ask 5: each picker rule is judged by the value it prints).
-_PICKER_CASES = [
-    "tile: the eight labels count presets from one",
-    "tile: an absent or never-authored slot is empty, wears no ring and has no live button",
-    "tile: the modded choice wears the gold ring, the vanilla choice the blue, the others none",
-    "tile: a slot that is both choices wears both rings",
-    "tile: a slot with items an unmodded player cannot see wears the red ring, its vanilla button dead and its modded button live",
-    "tile: a dirty slot that is the modded choice keeps the gold ring over the red",
-    "click: modded on a fresh slot sets it, on the current choice clears it, on an empty slot is refused",
-    "click: vanilla on a clean slot sets it, on the current choice clears it, on a dirty or empty slot is refused",
-    "layout: calibration follows a live portrait's scale and background width, else the fallback",
-    "layout: a part's rect is vanilla's SpawnItem math, the face offset added to the item offset and everything scaled by k",
-    "layout: a bottom-pivoted sprite is shifted so its pivot, not its centre, sits on the part's point",
-    "layout: a left-pivoted sprite is shifted so its pivot, not its centre, sits on the part's point",
-    "layout: eight tiles fill four columns and two rows in slot order",
-    "gate: a nomination runs only in a confirmed menu state with no restoration owed; a room, an unreadable room state or a held home face refuses",
-    # fold fix 1: the main menu's rows, the list's padding, the press lever's grammar
-    "menu: the template is QUIT in every order of the rows while the mod's own rows carry QuitButton too",
+# Sid's word of 25 Nov: the separate avatar page went; AvatarGridRules.cs gives
+# the tile's number and the choice's number by one function, the step of a
+# choice, the write gate and the number's plate; MainMenuRowRules.cs finds the
+# QUIT row and reads the press lever's grammar. AvatarGridRulesSelfTest.cs
+# executes them. Every case prints its measurement, so a wrong number, step or
+# row is red by its value.
+_GRID_CASES = [
+    "number: the eight tiles read 1 to 8, the first slot 1, and the tile's digit is the choice's number",
+    "number: no slot (-1) has no number and no digit",
+    "step: from none a click steps 1 to 8, then none, then 1 again",
+    "step: a slot that is not allowed is never offered: from none 1, 3, 6, then none, then 1",
+    "step: a current slot that is no longer allowed steps on from where it stands",
+    "step: with no allowed slot the answer is none",
+    "gate: a choice is written only in a confirmed menu state with no restoration owed; a room, an unreadable room state or a held home face refuses",
+    "plate: the digit reads at 4.5 to 1 or more against its opaque plate",
+    "plate: the plate keeps its share of the tile at every size, its digit inside it, off the tile's middle",
+    "plate: a tile that cannot be measured gets the fallback side; a plate over the middle is refused",
+    "menu: the template is QUIT in every order of the rows while the mod's own row and a choice row carry QuitButton too",
     "menu: the anchor is never the template, whatever its name, in both orders",
-    "menu: a row by one of the mod's two names is never the QUIT row, each in both orders, without any anchor",
+    "menu: the mod's row and a choice row are never the QUIT row, each in both orders, without any anchor",
     "menu: without QUIT there is no template, the mod's rows carrying QuitButton and the text QUIT",
     "menu: the component decides before the text, and the text fallback never takes a row of the mod's",
     "menu: a QUIT row of another container is not the template",
-    "list: the pitch is the rows' own distance; a clone the layout has not placed yet and a left-out row do not change it; nothing measured is 0",
-    "list: five rows take no padding; six rows with it have their first row where five have it, half a pitch under where six stand without",
-    "list: the padding is added once while the row stands, never twice, taken back whole when the row is gone, and added again for a row placed again",
-    "list: what is taken back is what was added, whatever the pitch reads by then; another container starts from its own",
-    "list: a list that is not centred, and a pitch that was not measured, are left alone",
     "lever: menu: names a main-menu row, everything else a button as before, the nonce dropped",
+    "lever: avatar:page with or without a nonce opens the game's preset page; nothing else does",
 ]
 
 
-def test_the_avatar_picker_suite_ran_every_case_and_none_failed(harness_run):
+def test_the_avatar_grid_suite_ran_every_case_and_none_failed(harness_run):
     suites = _suites(harness_run)
-    assert "avatarpicker" in suites, "the AvatarPickerRules suite did not report"
-    run, fail, verdict = suites["avatarpicker"]
+    assert "avatargrid" in suites, "the AvatarGridRules suite did not report"
+    assert "avatarpicker" not in suites, "the removed page's suite still reports"
+    run, fail, verdict = suites["avatargrid"]
     assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
-    printed = len(re.findall(r"^\[avatarpicker\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    printed = len(re.findall(r"^\[avatargrid\] (PASS|FAIL) ", harness_run.stdout, re.M))
     assert printed == run, (
         "the suite declared run=%d but printed %d case lines" % (run, printed))
-    assert run == len(_PICKER_CASES), (
-        "the suite has %d cases, this pin names %d" % (run, len(_PICKER_CASES)))
+    assert run == len(_GRID_CASES), (
+        "the suite has %d cases, this pin names %d" % (run, len(_GRID_CASES)))
 
 
-@pytest.mark.parametrize("name", _PICKER_CASES)
-def test_each_avatar_picker_case_passes_with_a_measurement(harness_run, name):
-    line = _named_case(harness_run, name, "avatarpicker")
-    assert line.startswith("[avatarpicker] PASS"), line
+@pytest.mark.parametrize("name", _GRID_CASES)
+def test_each_avatar_grid_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "avatargrid")
+    assert line.startswith("[avatargrid] PASS"), line
     assert " | got=" in line and not line.rstrip().endswith("| got="), (
         "the case printed no measurement: " + line)
 
@@ -2151,11 +2146,6 @@ def test_each_cosmetic_carrier_case_passes_with_a_measurement(harness_run, name)
 
 _UIPASS_CASES = [
     "page: opaque with the main menu behind it and no online room, as before everywhere else",
-    "portrait: the scales of the chain multiply, a child's place is scaled by its parents",
-    "portrait: the game's own numbers give ten units a world unit, a body of 82 percent and 24.5 px a unit in a 196 px tile",
-    "portrait: a body, a background or a scale that was not read gives no share and no calibration (the caller then takes the fallback's 80 percent)",
-    "portrait: the body alone stands as it is; with a hat twice its height the whole is halved and moved to the tile's middle",
-    "portrait: nothing to show is drawn at its own scale, unmoved",
     "colour: each of the repository's rank colours reads at 4.5 to 1 and is left as it is",
     "colour: pure blue and Discord's dark blue are lifted to 4.5 to 1, no further than they must",
     "colour: black becomes a grey that reads, white stays white",
@@ -2176,9 +2166,6 @@ _UIPASS_CASES = [
     # UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the names of a line share its room
     "names (1B): every name keeps what it wants when all fit; else one under an even share keeps its own and the others share the rest evenly, never below nothing",
     "lever: audit:<word> and audit-all[:langs][:nonce] are audits, every other press is not",
-    "lever (1B): avatar:samples:1 and avatar:samples:0, each with a nonce or none, are the sample lever; every other press is not",
-    "samples (1B): eight faces from the lists' first ids, each different and none all zero; none past the lists' room",
-    "samples (1B): a tile that shows a sample keeps its ring and label, and both of its buttons are dead",
     "CUT: one pixel over its box in a mode that hides, by width or wrapped by height, or by the engine's own word; a mode that runs on is not cut, an unknown want neither",
     "OVERLAP: more than two pixels each way, two in one way are none",
     # UI pass 1 (1B, the look's OVERLAP class 1): the audit does not see a text under an opaque box
