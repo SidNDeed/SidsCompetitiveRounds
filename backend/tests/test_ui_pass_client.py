@@ -101,11 +101,14 @@ def test_u4_the_own_name_is_cut_by_measure_up_to_the_title_and_shown_whole_on_ho
     def claim(src):
         body = _body(src[NU], TOPNAME)
         _order(body, "float room = TopNameRoom();", "TextFitRules.CutAtEnd(", "CutTip.Note(txtTopLeftName, fits, safeNm, \"\");")
-        _in(_body(src[NU], "private static float TopNameRoom()"), "BoardTextRules.RoomBefore(", "txtPageTitle")
+        room = _body(src[NU], "private static float TopNameRoom()")
+        _in(room, "BoardTextRules.RoomBefore(", "var title = (txtPageTitle as Component)?.GetComponent<RectTransform>();",
+            "float w = UIFactory.MeasureTextWidth(txtPageTitle, UIFactory.GetTmpText(txtPageTitle));")
     # CLIENT-FOLD-4-FIX1 F10 sweep: the cut by measure and the room up to the title, each taken away
     for mutation in (lambda src: _replace(src, NU, "CutTip.Note(txtTopLeftName, fits, safeNm, \"\");", ""),
                      lambda src: _replace(src, NU, "float room = TopNameRoom();", "float room = 400f;"),
-                     lambda src: _replace_within(src, NU, "private static float TopNameRoom()", "txtPageTitle", "txtTopLeftName")):
+                     lambda src: _replace_within(src, NU, "private static float TopNameRoom()", "var title = (txtPageTitle as Component)",
+                                                 "var title = (txtTopLeftName as Component)")):
         _check(claim, mutation, _comment_in(NU, "                CutTip.Note(txtTopLeftName"))
 
 

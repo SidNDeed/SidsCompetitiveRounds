@@ -296,7 +296,7 @@ def _control_comment(fname, sig, within=None, indent="            "):
 # -- the spans the claims scope on -----------------------------------------
 
 BUILD = "private static GameObject BuildAdminTab(Transform parent)"
-APPLY = "private static void ApplyAdminPanelScope()"
+APPLY = "private static bool ApplyAdminPanelScope()"   # F6 (CLIENT-FOLD-4-FIX1): true when it built a page
 PAINT = "private static void PaintAdminPageBar(int page)"
 BUILD_PAGE = "private static GameObject BuildAdminPage(AdminMenuRules.Page page, bool full)"
 P_PLAYERS = "private static void BuildAdminPlayers(Transform body)"

@@ -46,7 +46,10 @@ PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
 # ApiClient.cs: the outbox coroutine, and the opponent check's answer handler
 # (the body of its `(success, response) =>` lambda).
 MAIN_OUTBOX_SHA = "54c2af65057cf6bde6cfcc64c327e98fc41d4dd60e8901444a9d2c35a440516b"
-MAIN_OPPONENT_HANDLER_SHA = "2a2e84451d9adcf2d040bc3327f408f85d628b4ac3ffd3815309bbc0ffc264ea"
+# The raw handler of main measured 2a2e84451d9adcf2d040bc3327f408f85d628b4ac3ffd3815309bbc0ffc264ea;
+# with each log call read as one mark (_LOG_MARKS, F3 of CLIENT-FOLD-4-FIX1) the same handler
+# measures the sha below, on the tree before F3 and on the tree after it alike.
+MAIN_OPPONENT_HANDLER_SHA = "291b14005acbde9cecc4b3285f518adbc9ded26b0ecf1d7e0eb32492ec10f6d3"
 
 # Names the fold's room flag and report hold used (fold tip 3279544c).
 FOLD_NAMES = ("FlagRoom", "RoomFlagged", "BanFlaggedRoom", "LeavingForBan", "BanRefusesDcReport",
@@ -367,9 +370,14 @@ OPPONENT_GATE = ("BanRules.OpponentCheckActs(askStay, askBegan, GameStateWatcher
                  "GameStateWatcher.BanIdInRoomNow(steamId), Time.realtimeSinceStartup)")
 OPPONENT_GATE_OPEN = ("if(data.banned){if(BanRules.OpponentCheckActs(askStay,askBegan,GameStateWatcher.BanStaySeqNow,answer,"
                       "GameStateWatcher.BanIdInRoomNow(steamId),Time.realtimeSinceStartup)){")
-OPPONENT_GATE_CLOSE = ('}elsePlugin.Log.LogInfo($"[BAN]Opponent{steamId}ismod-banned;'
+OPPONENT_GATE_CLOSE = ('}elsePlugin.Log.LogInfo("[BAN]theopponentismod-banned;'
                        'notafreshanswerofthestaythatasked,ortheopponenthasleft-noleave");'
                        'callback(false);return;}')
+# F3 (CLIENT-FOLD-4-FIX1): the log lines carry no account id and no answer body, so the
+# handler is compared to main's with each log call read as one mark (LOG;): every other
+# statement is main's. _LOG_MARKS off measures the raw handler.
+_LOG_CALL = re.compile(r'Plugin\.Log\.Log\w+\((?:\$?"(?:[^"\\]|\\.)*"|[^;"])*\);')
+_LOG_MARKS = True
 
 
 def _opponent_handler_sha(api: str) -> str:
@@ -381,6 +389,8 @@ def _opponent_handler_sha(api: str) -> str:
     assert body.count(OPPONENT_GATE_OPEN) == 1 and body.count(OPPONENT_GATE_CLOSE) == 1, \
         "the stay gate does not hold exactly the banned branch's leave, notice and log line"
     main = body.replace(OPPONENT_GATE_OPEN, "if(data.banned){", 1).replace(OPPONENT_GATE_CLOSE, "callback(false);return;}", 1)
+    if _LOG_MARKS:
+        main = _LOG_CALL.sub("LOG;", main)
     return _sha("{" + main)
 
 

@@ -156,16 +156,17 @@ def _c3(src):
     every = _everything(src)
     assert every.count("FetchAdminOverview(") == 2, "a second caller of the Overview's read"
     ask = _fold(_body(adm, ASK_OV))
-    assert ask.startswith("{ if (adminOvFlight) return;"), ask[:60]
-    assert 'if (string.IsNullOrEmpty(sid) || !ApiClient.IsAdmin) return; adminOvFlight = true; adminOvAsked = Time.unscaledTime;' in ask
-    assert "ApiClient.FetchAdminOverview(sid, (ok, code, body) => { adminOvFlight = false;" in ask
+    # F4 (CLIENT-FOLD-4-FIX1): one at a time by the in-flight mark, whose answer of an older generation changes nothing
+    assert ask.startswith("{ if (adminOvMark.Busy(FlightHost.Now)) return;"), ask[:60]
+    assert 'if (string.IsNullOrEmpty(sid) || !ApiClient.IsAdmin) return; int gen = adminOvMark.Begin(FlightHost.OfPlugin(), FlightHost.Now); adminOvAsked = Time.unscaledTime;' in ask
+    assert "ApiClient.FetchAdminOverview(sid, (ok, code, body) => { if (!adminOvMark.End(gen)) return;" in ask
     # its definition, the page's opening, the minute, and the bottom bar's Refresh
     # on the Server page (by a press alone)
     assert len(re.findall(r"AskAdminOverview\(\)", every)) == 4
     assert "AskAdminPage(); if (AdminMenuRules.ClampPage(adminPage, true) == AdminMenuRules.Page.Server) AskAdminOverview(); }" in _fold(_body(adm, REFRESH_DATA))
     assert '"Refresh"' not in _body(adm, T.P_SERVER), "one Refresh on the Server page: the bottom bar's"
     assert "case AdminMenuRules.Page.Overview: AskAdminOverview(); break;" in _body(adm, ASK_PAGE)
-    assert "if (AdminPageRules.OverviewDue(adminOvAsked, Time.unscaledTime, adminOvFlight)) AskAdminOverview();" in _body(adm, TICK_OV)
+    assert "if (AdminPageRules.OverviewDue(adminOvAsked, Time.unscaledTime, adminOvMark.Busy(FlightHost.Now))) AskAdminOverview();" in _body(adm, TICK_OV)
     assert re.search(r"case AdminMenuRules\.Page\.Overview: TickAdminOverview\(pointer\); break;", _fold(_body(adm, TICK)))
     assert "if (currentTab != 6 || !ApiClient.IsAdmin || adminShown < 0) return;" in _body(adm, TICK)
     assert "internal const double OverviewEverySeconds = 60.0;" in src[PR]
@@ -175,7 +176,7 @@ def _c3(src):
 
 
 def test_c3_the_overview_is_asked_one_at_a_time():
-    _check(_c3, lambda s: _replace_within(s, ADM, ASK_OV, "            if (adminOvFlight) return;\n", ""), _control_comment(ADM, ASK_OV))
+    _check(_c3, lambda s: _replace_within(s, ADM, ASK_OV, "            if (adminOvMark.Busy(FlightHost.Now)) return;\n", ""), _control_comment(ADM, ASK_OV))
 
 
 def test_c3_the_overview_is_asked_from_its_page_alone():
@@ -189,14 +190,17 @@ def _c4(src):
     ask = _body(adm, ASK_PAGE)
     role = ask.find("if (!ApiClient.IsAdmin) return;")
     assert 0 <= role < ask.index("switch ("), ask[:200]
-    assert "if (ApiClient.IsAdmin) AskAdminPage();" in _body(adm, OPENED)
+    # F6 (CLIENT-FOLD-4-FIX1): a page built under the admin flag asks its read where it is built;
+    # the opening asks only when nothing was built, and only for an admin
+    assert "if (!ApplyAdminPanelScope() && ApiClient.IsAdmin) AskAdminPage();" in _body(adm, OPENED)
+    assert "if (built && full) AskAdminPage();" in _body(adm, APPLY)
     data = _fold(_body(adm, REFRESH_DATA))
     assert "if (!ApiClient.IsAdmin) { if (ApiClient.IsChatModerator) ApiClient.FetchChatMutes(sid); return; } AskAdminPage();" in data
     assert "if (!ApiClient.IsAdmin || adminShown < 0) return;" in _body(adm, REFRESH)
     assert "if (!ApiClient.IsAdmin) return;" not in _body(adm, APPLY)
     for sig in (ASK_OV, ASK_LOG):
         assert "|| !ApiClient.IsAdmin) return;" in _body(adm, sig), sig
-    assert len(re.findall(r"AskAdminPage\(\)", _code(adm))) == 4   # its definition, opening the tab, a sub-tab, Refresh
+    assert len(re.findall(r"AskAdminPage\(\)", _code(adm))) == 5   # its definition, the build (F6), opening the tab, a sub-tab, Refresh
     assert "AskAdminPage" not in _code(src[NU])
     assert len(re.findall(r"AskAdminLockdown\(\)", _code(adm))) == 2
     # SwitchTab and RefreshData reach the pages by one call each
@@ -207,7 +211,10 @@ def _c4(src):
 
 
 def test_c4_a_moderators_opening_asks_nothing():
-    _check(_c4, lambda s: _replace_within(s, ADM, OPENED, "if (ApiClient.IsAdmin) AskAdminPage();", "AskAdminPage();"), _control_comment(ADM, OPENED))
+    _check(_c4, lambda s: _replace_within(s, ADM, OPENED, "if (!ApplyAdminPanelScope() && ApiClient.IsAdmin) AskAdminPage();",
+                                          "if (!ApplyAdminPanelScope()) AskAdminPage();"), _control_comment(ADM, OPENED))
+    _check(_c4, lambda s: _replace_within(s, ADM, APPLY, "if (built && full) AskAdminPage();", "if (built) AskAdminPage();"),
+           _control_comment(ADM, OPENED))
 
 
 def test_c4_a_page_is_asked_behind_the_role():
@@ -279,7 +286,7 @@ def _c6(src):
     vers = _body(src[ADM], FILL_VERS)
     assert "if (!there) { bars.SayNone(key, AdminNoneWord()); return; }" in vers and "AdminChartRules.Drawable(" in vers
     assert 'o.LastRows == null ? AdminNoneWord() : I18n.Tr("no moderator action is recorded")' in _body(src[ADM], FILL_LAST)
-    assert "if (adminLog == null || adminLog.Counts == null) { adminLogKinds.SayNone(key, AdminPageRules.NoneWord(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode)); return; }" in _body(src[ADM], FILL_LOG)
+    assert "if (adminLog == null || adminLog.Counts == null) { adminLogKinds.SayNone(key, AdminPageRules.NoneWord(adminLog != null, AdminLogBusy, adminLogFailed || AdminLogGaveUp, adminLogCode)); return; }" in _body(src[ADM], FILL_LOG)
     assert 'internal static string NotRecorded() { return I18n.Tr("not recorded yet"); }' in src[PR]
     server = _body(src[ADM], FILL_SERVER)
     assert "AdminPageRules.ForReview(adminOv, AdminNoneWord(), AdminOvRead(), AdminOvWhen())" in src[ADM]
@@ -405,7 +412,8 @@ def _c11(src):
     tick = _body(src[ADM], TICK_LOG)
     assert "Time.unscaledTime - adminLogTypedAt >= 0.6f" in tick
     ask = _fold(_body(src[ADM], ASK_LOG))
-    assert "int seq = ++adminLogSeq;" in ask and "if (seq != adminLogSeq) return;" in ask
+    # F4 (CLIENT-FOLD-4-FIX1): the in-flight mark's generation numbers the question
+    assert "int gen = adminLogMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);" in ask and "if (!adminLogMark.End(gen)) return;" in ask
     # Opening the Log at a record drops the answer held, asked under the filters it clears.
     assert "adminLogSpan = 3; adminLog = null;" in _fold(_body(src[ADM], LOG_AT))
     assert "AdminPageRules.LogQuery(adminLogPlayer, adminLogKind, adminLogActor, adminLogSearch, since, adminLogAfter, AdminPageRules.LogPage," in ask
@@ -413,7 +421,7 @@ def _c11(src):
 
 
 def test_c11_an_answer_to_a_replaced_question_is_dropped():
-    _check(_c11, lambda s: _replace_within(s, ADM, ASK_LOG, "if (seq != adminLogSeq) return;", "if (false) return;"), _control_comment(ADM, ASK_LOG))
+    _check(_c11, lambda s: _replace_within(s, ADM, ASK_LOG, "if (!adminLogMark.End(gen)) return;", "if (false) return;"), _control_comment(ADM, ASK_LOG))
 
 
 def test_c11_the_log_at_a_record_drops_the_answer_held():
@@ -539,12 +547,12 @@ def _c17(src):
     rd = _body(src[PR], READ_OF)
     first = "if (any) return failed ? ReadSays.Stale : ReadSays.Read;"
     assert first in rd and rd.index(first) < rd.index("if (failed && code == 404) return ReadSays.Missing;"), rd
-    assert "return AdminPageRules.ReadOf(adminOv != null, adminOvFlight, adminOvFailed, adminOvCode);" in _body(src[ADM], OV_READ)
+    assert "return AdminPageRules.ReadOf(adminOv != null, adminOvMark.Busy(now), adminOvFailed || adminOvMark.GaveUp(now), adminOvCode);" in _body(src[ADM], OV_READ)
     assert "AdminPageRules.OverviewLine(AdminOvRead(), AdminOvWhen())" in _body(src[ADM], FILL_OV)
     assert "AdminPageRules.ForReview(adminOv, AdminNoneWord(), AdminOvRead(), AdminOvWhen())" in _body(src[ADM], FILL_REVIEWS)
     assert "AdminPageRules.ServerLine(AdminOvRead(), AdminOvWhen())" in _body(src[ADM], FILL_SERVER)
-    assert "AdminPageRules.LogNote(adminLog != null, adminLogFlight, adminLogFailed, adminLogCode, " in _body(src[ADM], FILL_LOG)
-    assert "AdminPageRules.ReadOf(adminLockRead, adminLockFlight, adminLockFailed, adminLockCode)" in _body(src[ADM], FILL_CHAT)
+    assert "AdminPageRules.LogNote(adminLog != null, AdminLogBusy, adminLogFailed || AdminLogGaveUp, adminLogCode, " in _body(src[ADM], FILL_LOG)
+    assert "AdminPageRules.ReadOf(adminLockRead, adminLockMark.Busy(lockNow), adminLockFailed || adminLockMark.GaveUp(lockNow), adminLockCode)" in _body(src[ADM], FILL_CHAT)
     ov = _body(src[ADM], ASK_OV)
     assert "if (!adminOvFailed)" in ov and ov.count("adminOv = ") == 1 and "adminOv = o;" in ov, ov
     log = _body(src[ADM], ASK_LOG)

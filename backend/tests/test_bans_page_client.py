@@ -538,7 +538,10 @@ AGAIN = "public static void ReadBannedUsersAgain(string adminSteamId)"
 REFRESH_TAB = "private static void RefreshBannedTab()"
 READ_AGAIN = "private static void ReadBannedListAgain()"
 UNBAN = "private static void ConfirmUnban(string targetSteamId, string displayName)"
-_STATE_WRITE = r"BannedUsersReading(?:\+\+|--)|BannedUsersRead(?:At|Failed)="
+DROP = "internal static void DropAuthorityData()"
+# F4 (CLIENT-FOLD-4-FIX1): the read under way is the in-flight mark's; the read's state is written by the
+# read and by the authority drop (F1), nowhere else.
+_STATE_WRITE = r"BannedUsersMark\.(?:Begin|End|Clear)\(|BannedUsersRead(?:At|Failed)="
 
 
 def _read_problems(src: dict) -> list:
@@ -547,10 +550,11 @@ def _read_problems(src: dict) -> list:
     fetch = _body(src, "ApiClient.cs", FETCH)
     if "if(string.IsNullOrEmpty(adminSteamId)){BannedUsersReadFailed=true;" not in fetch:
         out.append("a read that cannot be sent is not marked")
-    sent, start = fetch.find("BannedUsersReading++;"), fetch.find("Plugin.Instance.StartCoroutine(GetRequest(url,")
+    sent = fetch.find("intgen=BannedUsersMark.Begin(FlightHost.OfPlugin(),FlightHost.Now);")
+    start = fetch.find("Plugin.Instance.StartCoroutine(GetRequest(url,")
     if sent < 0 or start < sent:
         out.append("a read is not counted when it is sent")
-    if "(ok,body)=>{if(BannedUsersReading>0)BannedUsersReading--;" not in fetch:
+    if "UnderSameAuthority((ok,body)=>{if(!BannedUsersMark.End(gen))return;" not in fetch:
         out.append("an answer does not end its read first")
     if "if(!ok){BannedUsersReadFailed=true;" not in fetch:
         out.append("a failed read is not marked")
@@ -558,15 +562,22 @@ def _read_problems(src: dict) -> list:
         out.append("a body that is not the list is not marked")
     if "CachedBannedUsers=read;BannedUsersReadAt=DateTime.UtcNow;BannedUsersReadFailed=false;" not in fetch:
         out.append("a good read does not set the list, its time and its state")
-    if len(re.findall(_STATE_WRITE, _flat_code(api))) != len(re.findall(_STATE_WRITE, fetch)):
+    drop = _body(src, "ApiClient.cs", DROP)
+    if "BannedUsersMark.Clear();BannedUsersReadAt=null;BannedUsersReadFailed=false;" not in drop:
+        out.append("the authority drop does not end the read")
+    if (len(re.findall(_STATE_WRITE, _flat_code(api)))
+            != len(re.findall(_STATE_WRITE, fetch)) + len(re.findall(_STATE_WRITE, drop))):
         out.append("the read's state is written outside FetchBannedUsers")
-    if _body(src, "ApiClient.cs", AGAIN) != "{if(BannedUsersReading>0)return;FetchBannedUsers(adminSteamId);}":
+    if _body(src, "ApiClient.cs", AGAIN) != "{if(BannedUsersBusy)return;FetchBannedUsers(adminSteamId);}":
         out.append("the Refresh reads while a read is under way")
     tab = _body(src, "NativeUI.cs", REFRESH_TAB)
-    if "boolread=ApiClient.BannedUsersReadAt.HasValue;UIFactory.SetText(txtAdminBansHdr,BanRules.ListHeading(read,bans.Count));" not in tab:
+    if ("boolread=ApiClient.BannedUsersReadAt.HasValue;boolbusy=ApiClient.BannedUsersBusy;"
+            "boolfailed=ApiClient.BannedUsersReadFailed||ApiClient.BannedUsersGaveUp;"
+            "stringwhen=read?ReadClock(ApiClient.BannedUsersReadAt.Value):\"\";") not in tab:
+        out.append("a read given up is not said as failed")
+    if "UIFactory.SetTextRaw(txtAdminBansHdr,BanRules.BansHead(read,failed,busy,bans.Count,when));" not in tab:
         out.append("the heading counts a list that was not read")
-    if ("UIFactory.SetText(txtAdminBansRead,BanRules.ListReadText(ApiClient.BannedUsersReading>0,ApiClient.BannedUsersReadFailed,"
-            "read?ReadClock(ApiClient.BannedUsersReadAt.Value):\"\"));") not in tab:
+    if "UIFactory.SetText(txtAdminBansRead,BanRules.ListReadText(busy,failed,when));" not in tab:
         out.append("the line under the heading does not say the list's read")
     built = _body(src, "NativeUI.cs", TAB)
     if ('UIFactory.CreateButton("ABRefresh",bansHdrRow.transform,"Refresh",' not in built
@@ -588,17 +599,23 @@ def test_l3_the_banned_tab_says_which_read_its_list_is_and_reads_it_again():
 
 
 @pytest.mark.parametrize("name, old, new, want", [
-    ("ApiClient.cs", 'BannedUsersReadFailed = true;\n                    NativeUI.MarkDirty();\n                    Plugin.Log.LogWarning($"[ADMIN] bans fetch failed',
-     'NativeUI.MarkDirty();\n                    Plugin.Log.LogWarning($"[ADMIN] bans fetch failed', "a failed read is not marked"),
+    ("ApiClient.cs", 'BannedUsersReadFailed = true;\n                    NativeUI.MarkDirty();\n                    Plugin.Log.LogWarning("[ADMIN] bans fetch "',
+     'NativeUI.MarkDirty();\n                    Plugin.Log.LogWarning("[ADMIN] bans fetch "', "a failed read is not marked"),
     ("ApiClient.cs", "BannedUsersReadAt = DateTime.UtcNow;", "", "a good read does not set the list, its time and its state"),
-    ("ApiClient.cs", "            if (BannedUsersReading > 0) return;\n            FetchBannedUsers(adminSteamId);",
+    ("ApiClient.cs", "            if (BannedUsersBusy) return;\n            FetchBannedUsers(adminSteamId);",
      "            FetchBannedUsers(adminSteamId);", "the Refresh reads while a read is under way"),
-    ("ApiClient.cs", "            if (BannedUsersReading > 0) return;\n            FetchBannedUsers(adminSteamId);",
-     "            if (BannedUsersReading > 0) return;\n            BannedUsersReadFailed = false;\n            FetchBannedUsers(adminSteamId);",
+    ("ApiClient.cs", "            if (BannedUsersBusy) return;\n            FetchBannedUsers(adminSteamId);",
+     "            if (BannedUsersBusy) return;\n            BannedUsersReadFailed = false;\n            FetchBannedUsers(adminSteamId);",
      "the read's state is written outside FetchBannedUsers"),
-    ("NativeUI.cs", "BanRules.ListHeading(read, bans.Count)", "BanRules.ListHeading(true, bans.Count)",
+    ("ApiClient.cs", "                if (!BannedUsersMark.End(gen)) return;", "", "an answer does not end its read first"),
+    ("ApiClient.cs", "            int gen = BannedUsersMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);\n", "            int gen = 0;\n",
+     "a read is not counted when it is sent"),
+    ("ApiClient.cs", "            BannedUsersMark.Clear();\n", "", "the authority drop does not end the read"),
+    ("NativeUI.cs", "BanRules.BansHead(read, failed, busy, bans.Count, when)", "BanRules.BansHead(true, failed, busy, bans.Count, when)",
      "the heading counts a list that was not read"),
-    ("NativeUI.cs", "ApiClient.BannedUsersReading > 0, ApiClient.BannedUsersReadFailed,", "false, false,",
+    ("NativeUI.cs", "ApiClient.BannedUsersReadFailed || ApiClient.BannedUsersGaveUp;", "ApiClient.BannedUsersReadFailed;",
+     "a read given up is not said as failed"),
+    ("NativeUI.cs", "BanRules.ListReadText(busy, failed, when)", "BanRules.ListReadText(false, false, when)",
      "the line under the heading does not say the list's read"),
     ("NativeUI.cs", "ReadBannedListAgain, sizeDelta:", "() => { }, sizeDelta:", "no control reads the list again"),
     ("NativeUI.cs", 'else ShowModerationRefusal(I18n.Tr("Unban"), resp);', "", "a failed unban is not said"),
