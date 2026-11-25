@@ -27,11 +27,11 @@ process's switch. This module imports nothing of main; what it needs of it is
 handed in by the handlers.
 
 new_players counts the live accounts by the UTC day of their sign-in stamp
-(players.steam_auth_seen_at), which the server writes once: at the first
-verified sign-in that finds the account's row, else at the first checked
-request after the row was made while a verified sign-in of the last seven days
-stands; an account whose row was made after its first sign-in is counted on
-the stamp's day.
+(players.steam_auth_seen_at). The server writes the stamp once, at a verified
+sign-in that finds the account's row. An account whose row is made after its
+sign-in has no stamp, and is in no day's count, until its next verified
+sign-in; for a request that proves no session the session check may write it
+earlier (main._check_steam_session says when).
 """
 from __future__ import annotations
 
@@ -153,13 +153,13 @@ _WAIT_KEYS = ("bug_reports", "held", "flagged", "mail_reports", "cosmetics")
 # The thirty days, one row per (key, day) with something in it. A game is
 # counted on the UTC day of its ended_at; a voided game (invalidated_at) is
 # none. A 1v1 row whose room is also in a team, 1v2 or FFA table is counted in
-# that mode's table, not here, so a game in two tables is counted once. New
-# players: the live accounts by the UTC day of their sign-in stamp (players.
-# steam_auth_seen_at), which the server writes once: at the first verified
-# sign-in that finds the account's row, else at the first checked request after
-# the row was made while a verified sign-in of the last seven days stands; an
-# account whose row was made after its first sign-in is counted on the stamp's
-# day.
+# that mode's table, not here, so a game in two tables is counted once.
+# new_players counts the live accounts by the UTC day of their sign-in stamp
+# (players.steam_auth_seen_at). The server writes the stamp once, at a
+# verified sign-in that finds the account's row. An account whose row is made
+# after its sign-in has no stamp, and is in no day's count, until its next
+# verified sign-in; for a request that proves no session the session check may
+# write it earlier (main._check_steam_session says when).
 # Disconnects: the rows that record one (dc_events, casual_dc_events, and the
 # 2v2 and 1v2 games that hold a disconnect); a leave from an FFA game has no
 # row of its own with a time. Moderator actions: an action recorded in parts

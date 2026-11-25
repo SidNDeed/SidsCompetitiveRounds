@@ -450,10 +450,12 @@ async def check_versions(db):
 
 
 async def check_new_player_counted_on_the_stamps_day(db):
-    """Erratum E4: an account whose row was made on one UTC day (23:30Z) and
-    stamped on the next (00:30Z; one day in the session's time zone,
-    America/New_York) is counted on the stamp's UTC day."""
+    """Errata E4 and E7: an account whose row was made on one UTC day (23:30Z)
+    and stamped on the next (00:30Z; one day in the session's time zone,
+    America/New_York) is counted on the stamp's UTC day; a second live
+    account, made on the first day and never stamped, is in no day's count."""
     await player(db, first_seen=day(20, hours=23, minutes=30), steam_auth_seen_at=day(21, minutes=30))
+    await player(db, first_seen=day(20, hours=10))
     a = await build(db)
     got = {i: n for i, n in enumerate(a["new_players"]) if n}
     assert got == {21: 1}, got
@@ -1022,6 +1024,9 @@ MUTANTS = [
     _m(check_new_player_counted_on_the_stamps_day, "SQL_DAYS", " AT TIME ZONE 'UTC' AS date)", " AS date)", 10),
     # E5: the account's own session of the seven days, not any account's
     _m(check_versions_and_removed_sessions, "SQL_VERSIONS", "s.steam_id = p.steam_id", "TRUE"),
+    # E7: an account never stamped is in no day's count, not counted on its row's day
+    _m(check_new_player_counted_on_the_stamps_day, "SQL_DAYS", "p.steam_auth_seen_at",
+       "COALESCE(p.steam_auth_seen_at, p.first_seen)", 3),
 ]
 
 
