@@ -1192,7 +1192,7 @@ def _file_block(statement):
         if statement.startswith(word + " "):
             return word.lower()
     tables = {main.AdminUser.__tablename__: "roster", "player_bans": "ban", main.RankRoleColor.__tablename__: "colours",
-              "admin_actions": "log page", "players": "names"}
+              "admin_actions": "log page", "players": "names", "deleted_steam_ids": "purged"}
     after = statement.split(" FROM ", 1)
     return tables.get(after[1].split(" ")[0] if len(after) == 2 else "", "other: " + statement[:60])
 
@@ -1203,31 +1203,74 @@ def _file_block(statement):
 FILE_WARM = ["timeout", "roster", "ban", "player", "numbers", "record", "timeout", "log page", "names"]
 FILE_COLD = ["timeout", "roster", "ban", "player", "numbers", "savepoint", "colours", "release savepoint", "usual",
              "record", "timeout", "log page", "names"]
+# The file's two other paths (the ruling of 2026-11-25T06:42:34Z, N15). player_file calls dc_share_usual for every
+# answer and rank_info for a live account alone: a deleted account whose row stands sends no numbers and no colours'
+# read; an id with a ban row and no account row sends the purged read (main._is_steam_id_purged, when
+# MATCH_HMAC_SECRET is set) after the player. From cold caches each adds SQL_USUAL.
+FILE_OTHER = {
+    "deleted": {"cold": ["timeout", "roster", "ban", "player", "usual", "record", "timeout", "log page", "names"],
+                "warm": ["timeout", "roster", "ban", "player", "record", "timeout", "log page", "names"]},
+    "ban row": {"cold": ["timeout", "roster", "ban", "player", "purged", "usual", "record", "timeout", "log page",
+                         "names"],
+                "warm": ["timeout", "roster", "ban", "player", "purged", "record", "timeout", "log page", "names"]}}
+
+
+def _file_keep(monkeypatch):
+    """The route's two secrets for the test (the purged read is sent when
+    MATCH_HMAC_SECRET is set), and the colours' cache put back after it."""
+    monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", "test-secret")
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "test-match-secret")
+    for k, v in list(main._rank_colors_cache.items()):
+        monkeypatch.setitem(main._rank_colors_cache, k, v)
+
+
+async def _file_twice(db, admin_sid, sid):
+    """The file of `sid` asked of its handler twice: from cold caches (the
+    rank colours and the usual share), then on the warm process the first
+    call left. Returns ({path: the block of every statement sent}, {path:
+    the answer})."""
+    s = hmac.new(b"test-secret", f"admin:{admin_sid}:player_file:{sid}".encode(), hashlib.sha256).hexdigest()
+    main._rank_colors_invalidate()
+    ao._usual["at"] = None
+    blocks, answers = {}, {}
+    for path in ("cold", "warm"):
+        sent = []
+        stop = _engine_sent(db, sent)
+        try:
+            answers[path] = await main.admin_player_file(admin_steam_id=admin_sid, target_steam_id=sid,
+                                                         hmac_signature=s, db=db)
+        finally:
+            stop()
+        blocks[path] = [_file_block(x) for x in sent]
+    return blocks, answers
 
 
 def _file_route_blocks(case, monkeypatch):
     """The blocks of every statement the file route sends for one live
     account: from cold caches (the rank colours and the usual share), then
     on the warm process the first call left."""
-    monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", "test-secret")
-    for k, v in list(main._rank_colors_cache.items()):
-        monkeypatch.setitem(main._rank_colors_cache, k, v)
+    _file_keep(monkeypatch)
     out = {}
 
     async def check(db):
         w = await _file_world(db)
-        s = hmac.new(b"test-secret", f"admin:{w['m']}:player_file:{w['sid']}".encode(), hashlib.sha256).hexdigest()
-        main._rank_colors_invalidate()
-        ao._usual["at"] = None
-        for path in ("cold", "warm"):
-            sent = []
-            stop = _engine_sent(db, sent)
-            try:
-                await main.admin_player_file(admin_steam_id=w["m"], target_steam_id=w["sid"], hmac_signature=s,
-                                             db=db)
-            finally:
-                stop()
-            out[path] = [_file_block(x) for x in sent]
+        out.update((await _file_twice(db, w["m"], w["sid"]))[0])
+    _go(case, check)
+    return out
+
+
+def _file_other_blocks(case, monkeypatch):
+    """The same for the file's two other paths, each of which answers: a
+    deleted account whose row stands, and an id with a ban row and no
+    account row."""
+    _file_keep(monkeypatch)
+    out = {}
+
+    async def check(db):
+        w = await _ended_world(db)
+        for path, sid, account in (("deleted", w["dele"], "deleted"), ("ban row", w["none"], "none")):
+            out[path], answers = await _file_twice(db, w["m1"], sid)
+            assert [a["account"] for a in answers.values()] == [account, account], (path, answers)
     _go(case, check)
     return out
 
@@ -1238,14 +1281,22 @@ def test_the_file_routes_statements_exact_warm_and_cold_by_the_engines_observer(
     process; 13 from cold caches, where the base function _rank_info adds
     the rank colours' read (a savepoint, its SELECT, the release) and
     dc_share_usual adds SQL_USUAL. The order's bound of twelve (O5) is the
-    warm process's."""
+    warm process's. The file's two other paths are exact the same way (the
+    ruling of 2026-11-25T06:42:34Z, N15): a deleted account whose row stands
+    sends 8 warm and 9 cold, an id with a ban row and no account row 9 and
+    10."""
     assert len({_first_words(s) for s in (ao.SQL_FILE_PLAYER, ao.SQL_FILE_NUMBERS, ao.SQL_USUAL,
                                           ao.SQL_FILE_RECORD)}) == 4
     out = _file_route_blocks(case, monkeypatch)
+    other = _file_other_blocks(case, monkeypatch)
     with capsys.disabled():
         print("\nFILE ROUTE", {k: len(v) for k, v in out.items()}, out)
+        print("FILE ROUTE, THE OTHER PATHS", {p: {k: len(v) for k, v in o.items()} for p, o in other.items()}, other)
     assert out == {"cold": FILE_COLD, "warm": FILE_WARM}, out
+    assert other == FILE_OTHER, other
     assert len(FILE_WARM) == 9 <= 12 and len(FILE_COLD) == 13
+    assert {p: (len(o["warm"]), len(o["cold"])) for p, o in FILE_OTHER.items()} == {"deleted": (8, 9),
+                                                                                    "ban row": (9, 10)}
 
 
 async def _no_colour_read(db):
@@ -1271,6 +1322,45 @@ def test_mutant_the_file_routes_exact_count_is_red_on_the_path_it_changes(case, 
         print("\nRED %s %s %d %s" % (attr, path, len(out[path]), out[path]))
     assert out[path] != want[path], out
     assert _file_route_blocks(case, monkeypatch) == want                # control after
+
+
+def _usual_for_a_live_account_alone():
+    """player_file with its call of dc_share_usual moved into the live
+    branch, defined in a copy of the module's namespace (the copy of the
+    mutant; admin_overview.py is not edited)."""
+    old = ('        held, reversed_ = int(n["held"]), int(n["reversed"])\n'
+           '    out.update(numbers)\n'
+           '    out["dc_share_usual"] = await dc_share_usual(db)\n')
+    new = ('        held, reversed_ = int(n["held"]), int(n["reversed"])\n'
+           '        out["dc_share_usual"] = await dc_share_usual(db)\n'
+           '    out.update(numbers)\n')
+    src = textwrap.dedent(inspect.getsource(ao.player_file))
+    assert src.count(old) == 1, src.count(old)
+    ns = dict(ao.__dict__)
+    exec(compile("from __future__ import annotations\n" + src.replace(old, new), "<mutant>", "exec"), ns)
+    return ns["player_file"]
+
+
+def test_mutant_the_usual_share_read_for_a_live_account_alone_is_red_at_the_two_cold_lists(case, monkeypatch,
+                                                                                         capsys):
+    """The call of dc_share_usual moved into player_file's live branch (the
+    ruling of 2026-11-25T06:42:34Z, N15): the exact lists of the file's two
+    other paths are red at their cold paths and only there, and the live
+    account's two are unchanged. The controls before and after are green."""
+    assert _file_other_blocks(case, monkeypatch) == FILE_OTHER                  # control before
+    mutant = _usual_for_a_live_account_alone()
+    assert mutant.__code__.co_filename == "<mutant>"
+    with monkeypatch.context() as mp:
+        mp.setattr(ao, "player_file", mutant)
+        out = _file_other_blocks(case, mp)
+        live = _file_route_blocks(case, mp)
+    with capsys.disabled():
+        print("\nRED usual-for-a-live-account-alone", {p: {k: len(v) for k, v in o.items()} for p, o in out.items()},
+              out)
+    assert live == {"cold": FILE_COLD, "warm": FILE_WARM}, live
+    assert [(p, k) for p in FILE_OTHER for k in FILE_OTHER[p] if out[p][k] != FILE_OTHER[p][k]] == [
+        ("deleted", "cold"), ("ban row", "cold")], out
+    assert _file_other_blocks(case, monkeypatch) == FILE_OTHER                  # control after
 
 
 def test_the_reads_answer_in_a_read_only_transaction_and_the_loops_write_is_refused(case):

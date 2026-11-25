@@ -619,8 +619,13 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
     SQL_FILE_NUMBERS, SQL_FILE_RECORD and the log's read (its timeout, its
     page, the names). From cold caches it sends 13: the base function
     main._rank_info adds the rank colours' read (a savepoint, its SELECT, the
-    savepoint's release) and dc_share_usual adds SQL_USUAL. The log's read
-    adds one more when its page holds a start record of a run."""
+    savepoint's release) and dc_share_usual adds SQL_USUAL. The file of a
+    deleted account whose row stands sends 8 on a warm process and 9 from
+    cold caches (no numbers and no rank: dc_share_usual is called for every
+    answer, rank_info for a live account alone), and the file of an id with a
+    ban row and no account row 9 and 10 (main._is_steam_id_purged's read
+    after SQL_FILE_PLAYER, sent when MATCH_HMAC_SECRET is set). The log's
+    read adds one more when its page holds a start record of a run."""
     p = (await db.execute(text(SQL_FILE_PLAYER), {"sid": sid, "fresh": fresh_s})).mappings().one()
     live = p["id"] is not None and p["deleted_at"] is None
     if not live and not p["has_ban"]:
