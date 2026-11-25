@@ -382,9 +382,15 @@ namespace CompetitiveRounds
                 string ns = GUI.TextField(new Rect(x + 90, cy, w - 180, 24), _subject ?? "", BanRules.AppealSubjectMax, _pField);
                 if (!string.Equals(ns, _subject, StringComparison.Ordinal)) { _subject = ns; _idem = null; }
                 cy += 28;
-                GUI.Label(new Rect(x, cy, 200, 20), I18n.Tr("Message"), _pLabel);
+                // The look of 2026-11-24, L5: the label is as high as it
+                // measures, never under the Subject label's 22 (a 20-high box
+                // let the message box below cut its foot), and the message box
+                // starts under it.
+                string msgLabel = I18n.Tr("Message");
+                float msgH = Mathf.Max(22f, _pLabel.CalcHeight(new GUIContent(msgLabel), 200f));
+                GUI.Label(new Rect(x, cy, 200, msgH), msgLabel, _pLabel);
                 GUI.Label(new Rect(x + w - 80, cy, 80, 20), (_body ?? "").Length + "/" + BanRules.AppealBodyMax, _pSmall);
-                cy += 20;
+                cy += msgH + 4f;
                 float areaH = 84f;
                 float innerH = Mathf.Max(areaH, BodyHeight(w - 20f) + 8f);
                 _bodyScroll = GUI.BeginScrollView(new Rect(x, cy, w, areaH), _bodyScroll, new Rect(0, 0, w - 20f, innerH));

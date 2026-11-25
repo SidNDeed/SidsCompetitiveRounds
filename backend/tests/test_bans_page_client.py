@@ -605,3 +605,37 @@ def test_l3_the_banned_tab_says_which_read_its_list_is_and_reads_it_again():
 ])
 def test_control_the_read(name, old, new, want):
     assert want in _read_problems(_control(_src(), name, old, new))
+
+
+# L5 (look 2026-11-24, LOW): the ban page's label "Message" was drawn in a
+# 20-high box and the message box began 20 below it, over the label's foot.
+# The label is as high as it measures (never under the Subject label's 22)
+# and the message box starts under it.
+BAN_PAGE = "internal static void DrawPage()"
+_MESSAGE_STEPS = ('stringmsgLabel=I18n.Tr("Message");',
+                  "floatmsgH=Mathf.Max(22f,_pLabel.CalcHeight(newGUIContent(msgLabel),200f));",
+                  "GUI.Label(newRect(x,cy,200,msgH),msgLabel,_pLabel);",
+                  "cy+=msgH+4f;",
+                  "_bodyScroll=GUI.BeginScrollView(newRect(x,cy,w,areaH),")
+
+
+def _message_label_problems(src: dict) -> list:
+    page = _body(src, "BanUI.cs", BAN_PAGE)
+    at = [page.find(s) for s in _MESSAGE_STEPS]
+    if min(at) < 0 or at != sorted(at):
+        return ["the Message label is not drawn at its measured height above the message box"]
+    return []
+
+
+def test_l5_the_message_label_stands_clear_of_the_message_box():
+    assert _message_label_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new", [
+    ("BanUI.cs", "GUI.Label(new Rect(x, cy, 200, msgH), msgLabel, _pLabel);", "GUI.Label(new Rect(x, cy, 200, 20), msgLabel, _pLabel);"),
+    ("BanUI.cs", "cy += msgH + 4f;", "cy += 20;"),
+    ("BanUI.cs", "float msgH = Mathf.Max(22f, _pLabel.CalcHeight(new GUIContent(msgLabel), 200f));", "float msgH = 20f;"),
+])
+def test_control_the_message_label(name, old, new):
+    assert "the Message label is not drawn at its measured height above the message box" in _message_label_problems(
+        _control(_src(), name, old, new))
