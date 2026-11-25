@@ -2399,8 +2399,11 @@
   "Reach 1700 rating in ranked (1v1 or 2v2)",
   "Reach 1980 rating in ranked (1v1 or 2v2)",
   "Reach 2330 rating in ranked (1v1 or 2v2)",
+  "Read at {0}.",
   "Read more",
   "Reading a card",
+  "Reading the list again. The list shown was read at {0}.",
+  "Reading the list...",
   "Ready Up",
   "Ready-up failed — retrying search",
   "Reason",
@@ -2971,6 +2974,9 @@
   "The host removed you from this lobby.",
   "The host reset the lobby settings to the defaults.",
   "The lead in rounds changed hands {0} times over the set",
+  "The list could not be read.",
+  "The list could not be read. The list shown was read at {0}.",
+  "The list was not read yet.",
   "The match could not be confirmed with the server. Please queue again.",
   "The match could not continue on your connection. Please queue again.",
   "The match could not start. Please queue again.",
@@ -7309,13 +7315,13 @@
    "kind": "Tr"
   },
   "Banned Players": {
-   "surface": "NativeUI",
-   "location": "BuildBannedTab",
-   "kind": "CreateText"
+   "surface": "BanListRules, NativeUI",
+   "location": "BuildBannedTab, ListHeading",
+   "kind": "CreateText, Tr"
   },
   "Banned Players ({0})": {
-   "surface": "NativeUI",
-   "location": "RefreshBannedTab",
+   "surface": "BanListRules",
+   "location": "ListHeading",
    "kind": "TrF"
   },
   "Banned by {0}": {
@@ -15948,6 +15954,11 @@
    "location": "AchievementDefs",
    "kind": "table"
   },
+  "Read at {0}.": {
+   "surface": "BanListRules",
+   "location": "ListReadText",
+   "kind": "TrF"
+  },
   "Read more": {
    "surface": "NativeUI.Settings",
    "location": "BuildSettingsChrome",
@@ -15956,6 +15967,16 @@
   "Reading a card": {
    "surface": "InfoLibrary",
    "location": "(file scope)",
+   "kind": "Tr"
+  },
+  "Reading the list again. The list shown was read at {0}.": {
+   "surface": "BanListRules",
+   "location": "ListReadText",
+   "kind": "TrF"
+  },
+  "Reading the list...": {
+   "surface": "BanListRules",
+   "location": "ListReadText",
    "kind": "Tr"
   },
   "Ready Up": {
@@ -16120,7 +16141,7 @@
   },
   "Refresh": {
    "surface": "AdminMenuRules, CompetitiveUI, InfoViz +3",
-   "location": "AdminMenuRules.HeaderLaunchers, BuildAdminTab, BuildPage +5",
+   "location": "AdminMenuRules.HeaderLaunchers, BuildAdminTab, BuildBannedTab +6",
    "kind": "CreateButton, Tr, shop +1"
   },
   "Refresh?": {
@@ -18808,6 +18829,21 @@
    "location": "BuildTotalsPages",
    "kind": "TrF"
   },
+  "The list could not be read.": {
+   "surface": "BanListRules",
+   "location": "ListReadText",
+   "kind": "Tr"
+  },
+  "The list could not be read. The list shown was read at {0}.": {
+   "surface": "BanListRules",
+   "location": "ListReadText",
+   "kind": "TrF"
+  },
+  "The list was not read yet.": {
+   "surface": "BanListRules",
+   "location": "ListReadText",
+   "kind": "Tr"
+  },
   "The match could not be confirmed with the server. Please queue again.": {
    "surface": "FfaAssembly",
    "location": "ExitToast",
@@ -19865,7 +19901,7 @@
   },
   "Unban": {
    "surface": "AdminMenuRules, NativeUI",
-   "location": "AdminMenuRules.Verdicts, BuildAdminBanRow",
+   "location": "AdminMenuRules.Verdicts, BuildAdminBanRow, ConfirmUnban",
    "kind": "CreateButton, Tr, table"
   },
   "Unblock": {
