@@ -473,8 +473,13 @@ namespace CompetitiveRounds
                ListCreditLine(new[] { One(Eight), One(Eight + ",\"region\":\"\",\"regions\":0") }) + "|" + ListCreditLine(new BanEntry[0]) + "|" + ListCreditLine(null), "||");
             // L3 (the look of 2026-11-24): a count only for a list that was
             // read, and the line under the heading tells the reads apart.
-            Eq(r, "list (L3): the heading counts only a list that was read",
-               ListHeading(true, 12) + "|" + ListHeading(true, 0) + "|" + ListHeading(false, 0), "Banned Players (12)|Banned Players (0)|Banned Players");
+            // F7: the three states of the heading, by value: never read, read, a failed read after a good one
+            Eq(r, "list (F7): the heading has no number before a read, the number after one, and none when the newest read failed",
+               BansHead(false, false, false, 0, "") + "|" + BansHead(true, false, false, 12, "14:05") + "|" + BansHead(true, true, false, 12, "14:05"),
+               "Banned Players: not read yet|Banned Players (12)|Banned Players (as read at 14:05; the last read failed)");
+            Eq(r, "list (F7): a list being read again keeps its number; an empty read list says none; a first read that failed says so",
+               BansHead(true, false, true, 12, "14:05") + "|" + BansHead(true, false, false, 0, "14:05") + "|" + BansHead(false, true, false, 0, ""),
+               "Banned Players (12)|Banned Players: none|Banned Players: the list could not be read. Refresh below tries again.");
             Eq(r, "list (L3): being read, read, could not be read, each with the time of the list shown",
                ListReadText(true, false, "") + "|" + ListReadText(true, true, "14:05") + "|" + ListReadText(false, false, "14:05") + "|"
                + ListReadText(false, true, "14:05") + "|" + ListReadText(false, true, "") + "|" + ListReadText(false, false, ""),
@@ -626,7 +631,7 @@ namespace CompetitiveRounds
             "Links", "Time left", "Time left now: {0}", "The ban ends after the change: {0}", "Copy", "Copied",
             "Too long: {0} of {1} characters.", "The name is too long: {0} of {1} characters.", "{0} of {1} characters", "Save", "Saving...",
             "Saved.", "The server did not confirm the save. Your text is still here.",
-            "Banned Players ({0})", "Banned Players", "Reading the list...", "Reading the list again. The list shown was read at {0}.",
+            "Banned Players", "Reading the list...", "Reading the list again. The list shown was read at {0}.",
             "Read at {0}.", "The list could not be read.", "The list could not be read. The list shown was read at {0}.",
             "The list was not read yet.", "Refresh",
             "The details are saved. This server does not record a name yet.", "This server does not record this yet.",

@@ -903,6 +903,30 @@ def test_f4_every_in_flight_mark_records_its_host_and_generation_and_expires_by_
                        lambda s: _replace(s, "FlightHost.cs", "return () => host == null;", "return () => false;")), ctl)
 
 
+# == F7: the Bans heading is the one list caption ====================================
+
+def _bans_head(src):
+    body = _body(src[NU], "private static void RefreshBannedTab()")
+    _order(body, "bool read = ApiClient.BannedUsersReadAt.HasValue;", "bool busy = ApiClient.BannedUsersBusy;",
+           "UIFactory.SetTextRaw(txtAdminBansHdr, BanRules.BansHead(read, failed, busy, bans.Count, when));",
+           "UIFactory.SetText(txtAdminBansRead, BanRules.ListReadText(busy, failed, when));")
+    assert body.count("txtAdminBansHdr") == 1, "the heading is written past the one caption"
+    writes = sum(len(re.findall(r"SetText(?:Raw)?\(txtAdminBansHdr,", _code(t))) for f, t in _plugin(src))
+    assert writes == 1, "the heading is written in %d places" % writes
+    head = _body(src["BanListRules.cs"], "internal static string BansHead(bool read, bool failed, bool underWay, int count, string when)")
+    _in(head, 'AdminPageRules.ListHead(I18n.Tr("Banned Players"), AdminPageRules.Says(read, failed, underWay, count),')
+    assert "ListHeading(" not in _code(src["BanListRules.cs"]), "the old heading stands"
+
+
+def test_f7_the_bans_heading_follows_the_shared_list_caption_in_its_three_states():
+    ctl = _comment_in(NU, "        private static void RefreshBannedTab()")
+    _check(_bans_head, _m("M-F7-s1 the heading taken off the shared function",
+                          lambda s: _replace(s, NU, "UIFactory.SetTextRaw(txtAdminBansHdr, BanRules.BansHead(read, failed, busy, bans.Count, when));",
+                                             'UIFactory.SetTextRaw(txtAdminBansHdr, I18n.Tr("Banned Players") + " (" + bans.Count + ")");')), ctl)
+    _check(_bans_head, _m("M-F7-s2 the failed arm removed from the heading",
+                          lambda s: _replace(s, NU, "BanRules.BansHead(read, failed, busy, bans.Count, when)", "BanRules.BansHead(read, false, busy, bans.Count, when)")), ctl)
+
+
 # == F6: a page built under authority reads ==========================================
 #
 # The read of a page is asked in one place, AskAdminPage, per page kind; the place that

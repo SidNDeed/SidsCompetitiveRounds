@@ -7323,11 +7323,16 @@ namespace CompetitiveRounds
         public static List<FlaggedMatchEntry> CachedFlaggedMatches { get; private set; } = new List<FlaggedMatchEntry>();
         public static List<BannedUserEntry> CachedBannedUsers { get; private set; } = new List<BannedUserEntry>();
         /// <summary>The banned list's read, for the Banned tab's heading (the
-        /// look of 2026-11-24, L3): the reads under way, the time (UTC) of the
-        /// list read last (the one CachedBannedUsers holds; null before the
-        /// first), and whether the last read to answer failed. Written only
-        /// by FetchBannedUsers and its answer.</summary>
-        public static int BannedUsersReading { get; private set; }
+        /// look of 2026-11-24, L3; F4 and F7 of CLIENT-FOLD-4-FIX1): the read
+        /// under way (one InFlightMark: each read is a new generation and only
+        /// the newest one's answer is taken; a read given up by its host or its
+        /// bound counts as failed), the time (UTC) of the list read last (the
+        /// one CachedBannedUsers holds; null before the first), and whether the
+        /// newest read failed. Written only by FetchBannedUsers, its answer and
+        /// the authority drop.</summary>
+        internal static readonly InFlightMark BannedUsersMark = new InFlightMark(InFlightMark.AdminReadSeconds);
+        public static bool BannedUsersBusy { get { return BannedUsersMark.Busy(FlightHost.Now); } }
+        public static bool BannedUsersGaveUp { get { return BannedUsersMark.GaveUp(FlightHost.Now); } }
         public static DateTime? BannedUsersReadAt { get; private set; }
         public static bool BannedUsersReadFailed { get; private set; }
         public static List<QuarantineReportEntry> CachedQuarantineReports { get; private set; } = new List<QuarantineReportEntry>();
@@ -8589,8 +8594,12 @@ namespace CompetitiveRounds
 
         public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)
         {
-            // L3: a read that cannot be sent, or that fails, is said on the
-            // tab's heading; the list of the last good read stays, with its time.
+            // F7: a read that cannot be sent, or that fails, takes the number off
+            // the tab's heading (BanRules.BansHead); the rows of the last good
+            // read stay, and the line under the heading says the read failed and
+            // when those rows were read. A new read is always sent (a ban or an
+            // unban asks for the list it changed); it replaces the one under way,
+            // whose answer is then not taken (F4).
             if (string.IsNullOrEmpty(adminSteamId)) { BannedUsersReadFailed = true; NativeUI.MarkDirty(); callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_bans:");
             string url = $"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={adminSteamId}&hmac_signature={sig}";

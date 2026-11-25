@@ -697,7 +697,6 @@ namespace CompetitiveRounds
             "Ban {0}",
             "Banned",
             "Banned Players",
-            "Banned Players ({0})",
             "Banned by {0}",
             "Banned from the mod's online features",
             "Banned from the mod's online features - {0} left",

@@ -962,11 +962,15 @@ namespace CompetitiveRounds
 
         // ── the list's read (the look of 2026-11-24, L3) ────────────────────
 
-        /// <summary>The Banned tab's heading: a count only for a list that
-        /// was read.</summary>
-        internal static string ListHeading(bool read, int count)
+        /// <summary>The Banned tab's heading (F7 of CLIENT-FOLD-4-FIX1): the
+        /// caption every admin list carries, AdminPageRules.ListHead. A list
+        /// never read has no number; a read list has its number; a list whose
+        /// newest read failed after a good one has no number, and the rows of
+        /// the good read stand below with its time, `when`.</summary>
+        internal static string BansHead(bool read, bool failed, bool underWay, int count, string when)
         {
-            return read ? I18n.TrF("Banned Players ({0})", count) : I18n.Tr("Banned Players");
+            return AdminPageRules.ListHead(I18n.Tr("Banned Players"), AdminPageRules.Says(read, failed, underWay, count),
+                                           count, I18n.Tr("none"), when);
         }
 
         /// <summary>The line under the heading: the list is being read, was

@@ -398,7 +398,7 @@ FENCED = {
 }
 
 NEW_KEYS = ("Chat", "Server", "Unmute Player...", "Admin Roster...",
-            "Find and Unban...", "Banned Players ({0})", "Win T1", "Win T2",
+            "Find and Unban...", "Banned Players", "Win T1", "Win T2",
             "Void Series", "Reverse", "Overview", "Reviews", "Log", "Bans", "Unmute", "Find Player...")
 OLD_LABELS = ("Chat Mutes...", "Admins...", "Search...", "Full log...", "Banned Users")
 MODERATOR_IDS = ("AMuteNew", "AMuteMsg", "AMutes", "AChatDel")
@@ -768,16 +768,16 @@ def test_h8_the_relabels_hold_and_the_old_labels_are_gone():
 
 def _h9(src):
     body = _body(src[NU], REFRESH_BANNED)
-    # The look of 2026-11-24, L3: the heading is BanRules.ListHeading's, which
-    # counts only a list that was read and translates the count's text.
-    assert "UIFactory.SetText(txtAdminBansHdr, BanRules.ListHeading(read, bans.Count));" in body
-    assert 'I18n.TrF("Banned Players ({0})", count)' in _code(src["BanListRules.cs"])
+    # CLIENT-FOLD-4-FIX1 F7: the heading is BanRules.BansHead's, the caption
+    # every admin list carries (AdminPageRules.ListHead over a translated name).
+    assert "UIFactory.SetTextRaw(txtAdminBansHdr, BanRules.BansHead(read, failed, busy, bans.Count, when));" in body
+    assert 'AdminPageRules.ListHead(I18n.Tr("Banned Players"), AdminPageRules.Says(read, failed, underWay, count),' in _code(src["BanListRules.cs"])
     assert "Banned Users" not in body
 
 
 def test_h9_the_banned_count_header_is_translated():
     _check(_h9,
-           lambda s: _replace_within(s, NU, REFRESH_BANNED, "BanRules.ListHeading(read, bans.Count)", '$"Banned Users ({bans.Count})"'),
+           lambda s: _replace_within(s, NU, REFRESH_BANNED, "BanRules.BansHead(read, failed, busy, bans.Count, when)", '$"Banned Users ({bans.Count})"'),
            _control_comment(NU, REFRESH_BANNED))
 
 

@@ -691,7 +691,6 @@
   "Ban {0}",
   "Banned",
   "Banned Players",
-  "Banned Players ({0})",
   "Banned by {0}",
   "Banned from the mod's online features",
   "Banned from the mod's online features - {0} left",
@@ -7618,13 +7617,8 @@
   },
   "Banned Players": {
    "surface": "BanListRules, NativeUI",
-   "location": "BuildBannedTab, ListHeading",
+   "location": "BansHead, BuildBannedTab",
    "kind": "CreateText, Tr"
-  },
-  "Banned Players ({0})": {
-   "surface": "BanListRules",
-   "location": "ListHeading",
-   "kind": "TrF"
   },
   "Banned by {0}": {
    "surface": "BanListRules",
@@ -23392,8 +23386,8 @@
    "kind": "Tr"
   },
   "none": {
-   "surface": "NativeUI.Admin",
-   "location": "FillAdminReviews, FillAdminServer, ShowAdminRosterEntry",
+   "surface": "BanListRules, NativeUI.Admin",
+   "location": "BansHead, FillAdminReviews, FillAdminServer +1",
    "kind": "SetText, Tr"
   },
   "none so far": {

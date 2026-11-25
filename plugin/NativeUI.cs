@@ -24092,13 +24092,18 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // Admin-only data, and the page is built when it is first opened.
             if (!ApiClient.IsAdmin || adminBansContainer == null) return;
             var bans = ApiClient.CachedBannedUsers ?? new List<ApiClient.BannedUserEntry>();
-            // L3: a count only for a list that was read; the line under the
-            // heading says whether the list is being read, when the list shown
-            // was read, or that the last read failed.
+            // F7: the heading is the one list caption every admin list uses
+            // (BanRules.BansHead over AdminPageRules.ListHead): never read, no
+            // number; read, the number; the newest read failed (or was given up,
+            // F4) after a good one, no number, while the rows of that good read
+            // stay below. The line under the heading says the read failed and
+            // when the rows shown were read.
             bool read = ApiClient.BannedUsersReadAt.HasValue;
-            UIFactory.SetText(txtAdminBansHdr, BanRules.ListHeading(read, bans.Count));
-            UIFactory.SetText(txtAdminBansRead, BanRules.ListReadText(ApiClient.BannedUsersReading > 0, ApiClient.BannedUsersReadFailed,
-                read ? ReadClock(ApiClient.BannedUsersReadAt.Value) : ""));
+            bool busy = ApiClient.BannedUsersBusy;
+            bool failed = ApiClient.BannedUsersReadFailed || ApiClient.BannedUsersGaveUp;
+            string when = read ? ReadClock(ApiClient.BannedUsersReadAt.Value) : "";
+            UIFactory.SetTextRaw(txtAdminBansHdr, BanRules.BansHead(read, failed, busy, bans.Count, when));
+            UIFactory.SetText(txtAdminBansRead, BanRules.ListReadText(busy, failed, when));
             for (int i = bans.Count; i < adminBanRowPool.Count; i++) adminBanRowPool[i].SetActive(false);
             for (int i = 0; i < bans.Count; i++)
             {
