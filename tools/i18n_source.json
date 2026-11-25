@@ -1517,6 +1517,7 @@
   "Hello!",
   "Help translate the mod - opens the web portal in your browser. An admin has to give you translator access before you can submit.",
   "Hide Gold",
+  "Hide Options",
   "Hide card art",
   "Hide your gold balance from everyone on the leaderboard. Toggle it on or off any time from the Other tab.",
   "Hides you from the Home tab's online and recently-online lists.",
@@ -1576,6 +1577,7 @@
   "In a game — no results yet",
   "In a trade",
   "In game",
+  "In trade",
   "In use",
   "In-combat particle aura around your character. Only visible to modded players.",
   "In-game chat overlay: <color=#88CCFF>PINNED</color>",
@@ -1738,6 +1740,7 @@
   "Loading your dances - try {0} again in a second.",
   "Loading your dances...",
   "Loading your packs...",
+  "Loading {0}'s binder...",
   "Loading...",
   "Locked",
   "Locks the map to ROUNDS' Gold palette (warm yellow).",
@@ -1889,6 +1892,7 @@
   "Mute the author of which message?",
   "Mutes game audio while the window is unfocused during online play. The menu stays audible; sound returns the moment you tab back in.",
   "My Stats",
+  "My binder",
   "My collection is public: <color=#888>...</color>",
   "My collection is public: <color=#88FF88>ON</color>",
   "My collection is public: <color=#FF9966>OFF</color>",
@@ -1919,7 +1923,6 @@
   "New here? The glowing Search Ranked button up top queues you for your first match.",
   "New mail from {0}: {1}",
   "New message",
-  "New trade",
   "New trade proposal",
   "New trade proposal from {0}",
   "Newer >",
@@ -1943,6 +1946,7 @@
   "No answer from the server - your pack will be checked again shortly",
   "No articles match your search.",
   "No blocked senders.",
+  "No card matches the search",
   "No cards yet - open a pack",
   "No data from the match server for {0}s - you may be dropped",
   "No games recorded for this session yet.",
@@ -1957,6 +1961,7 @@
   "No messages in this channel yet.",
   "No messages yet.",
   "No opponent has enough ranked series against this group yet.",
+  "No player found",
   "No preset is free of modded items yet.",
   "No ranked 1v1 series recorded for the selected players yet.",
   "No reason was given.",
@@ -2163,6 +2168,7 @@
   "Pick Your Start Times <color=#888>(multi-select, required to sign up)</color>  <color=#7FE8C3>best time: {0}/{1} agreed</color>",
   "Pick a card! (left/right + jump)",
   "Pick at least one start time first",
+  "Pick the other player with the player search",
   "Picks",
   "Pine",
   "Ping",
@@ -2551,7 +2557,6 @@
   "Search Random",
   "Search Ranked",
   "Search cards",
-  "Search for a player by name",
   "Search players",
   "Searching for ranked match...",
   "Searching... {0}m {1}s  +/-{2}",
@@ -2654,6 +2659,7 @@
   "Show Discord on leaderboard: <color=#88FF88>ON</color>",
   "Show Discord on leaderboard: <color=#FF9966>OFF</color>",
   "Show Gold",
+  "Show Options",
   "Show card art",
   "Show inactive players ({0}d+): <color=#88FF88>ON</color>",
   "Show inactive players ({0}d+): <color=#FF9966>OFF</color>",
@@ -2895,6 +2901,7 @@
   "That player declined your last proposal - wait before proposing to them again",
   "That player has card trading turned off",
   "That player has too many proposals waiting - try again later",
+  "That player was not found",
   "That player was not in that game.",
   "That player's binder is private - they can still propose a trade to you",
   "That preset has never been customised, so your avatar was not switched.",
@@ -3052,6 +3059,7 @@
   "Titles are the short labels that render beside your name across the mod - leaderboard rows, Recent Series, Records, Compare, and every T-chat message you send. You can own any number of them, but only one is active at a time: pick it in the Shop tab with <color=#7FD4FF>Set Active</color>.\n\n<color=#FFD94D><b>CURRENT RANK - FREE FOR EVERYONE</b></color>\n\n<color=#7FD4FF>Current Rank</color> costs 0 gold and sits in the shop for every player. It's dynamic: wherever it renders, it shows your live 1v1 rank name in that rank's color, resolved fresh at render time. Rank up and the title upgrades itself; rank down and it follows you there too. The ladder behind it runs 25 rungs, from Beginner I at 0 rating to Grand Master V at 2610.\n\n<color=#FFD94D><b>PODIUM TITLES</b></color>\n\nThere are three podium titles, one per ranked ladder: 1v1, 2v2 and FFA. Each is granted the moment you enter that board's visible top 3, and taken back the moment you fall out of it <color=#8A8A93>(the position check runs on a cached board, so both directions can trail the actual standings by a minute or two)</color>. A board only lists players who have at least one counted series - or, for FFA, one recorded game - so a fresh account can't hold a podium.\n\nThe rendering is the interesting part:\n\n- While you hold a podium spot, the title renders live as <color=#FFD700>1st Place</color>, <color=#C0C0C0>2nd Place</color> or <color=#CD7F32>3rd Place</color> in gold, silver or bronze - always your CURRENT position, with a 1v1, 2v2 or FFA prefix everywhere except that ladder's own board.\n- <color=#FF6666>Off the podium, the title leaves your inventory entirely</color> until you climb back into the top 3. You hold it exactly as long as you hold the spot.\n\nPodium titles never rotate on a schedule and can never be bought. The only way in is the top 3.\n\n<color=#FFD94D><b>SLAYER TITLES</b></color>\n\nTwo legendary trophies for beating the names on the door:\n\n<color=#7FD4FF>Sid Slayer</color> - win a completed ranked 1v1 series where Sid is the loser. Renders <color=#FF4655>red</color>.\n<color=#7FD4FF>Stan Slayer</color> - win a completed ranked 1v1 series where Stan is the loser. Renders <color=#00E5FF>cyan</color>.\n\nEach arrives attached to its achievement, which also pays <color=#7FE87F>1000 gold</color> (see <color=#7FD4FF>Achievement guide</color>). Taking a single game off them isn't enough - the series has to complete with you as the winner.\n\n<color=#FFD94D><b>TRANSLATOR TITLES</b></color>\n\nVerified translation work through the translation portal earns three tiers. The unit is a live string: an approved translation where you were the proposer or the reviewer - doing both jobs on the same string still counts once.\n\n<color=#7FD4FF>Rosetta</color> (rare) - 10 live strings. Pays 100 gold.\n<color=#7FD4FF>Dragoman</color> (epic) - 100 live strings. Pays 300 gold.\n<color=#7FD4FF>Babel</color> (legendary) - 1000 live strings. Pays 1000 gold.\n\n<color=#FFD94D><b>PURCHASED TITLES</b></color>\n\nRegular titles sit in the shop with a gold price and work like any other cosmetic: buy once, own forever, wear it whenever you feel like it.\n\n<color=#FFD94D><b>EQUIPPING AND WHERE TITLES SHOW</b></color>\n\n- Earned titles (podium, slayer, translator) are hidden from the public shop listing, but every one YOU own appears in your own shop view with its Set Active button. <color=#FF6666>Buying them is always refused</color> - earning the moment is the only currency they accept.\n- Equipping a new title replaces the old one; titles never stack.\n- Titles show on the mod's own surfaces: the leaderboard, Recent Series, Records, Compare, the stats panels, your T-chat messages (in the title's color), and the Discord chat bridge.\n- Titles do NOT appear on the overhead in-game nametag, and players without the mod never see them - every title surface lives in the mod's UI or on Discord.",
   "To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
   "To pick the best server region for a match, the mod measures your ping to each Photon region and sends the result to the server, where it is kept for at most one hour.",
+  "To start a trade, click Trade on a card in the Binder",
   "To {0}",
   "To: the admins",
   "To: {0}",
@@ -3091,6 +3099,7 @@
   "Toxic Spill",
   "Tracker",
   "Tracking & Fair Play",
+  "Trade",
   "Trade cancelled",
   "Trade completed",
   "Trade declined",
@@ -3420,6 +3429,7 @@
   "Your ping to the relay is high ({0} ms)",
   "Your placements:  <color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rdx{2}</color>  <color=#888>(played {3})</color>",
   "Your placements: <color=#888>no completed tournaments yet</color>",
+  "Your proposal is to {0}: send it or cancel it first",
   "Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's machine, and a pile of cards ride the block event. This page covers all of it.\n\n<color=#FFD94D><b>WHAT PRESSING BLOCK DOES</b></color>\n\nAn off-cooldown block press does three things at once, bullet or no bullet:\n\n- Runs every card effect that rides your block. Shield Charge fires before everything else, then the main chain - Empower charges here, block-heal cards heal here, and block-spawn cards (Frost Slam, Supernova, Teleport) place their effects here.\n- Starts the cooldown.\n- Arms the absorb window: <color=#7FE87F>your shield absorbs for exactly 0.3 seconds after the press</color>.\n\nActivating and absorbing are separate events. The press always happens; absorption only happens if a bullet reaches you inside the window.\n\n<color=#FFD94D><b>WHAT AN ABSORBED BULLET DOES</b></color>\n\n- It deals no damage, no knockback, no slow, and spawns none of its on-hit effects.\n- Its velocity is reversed - it flies straight back the way it came.\n- The shooter loses their immunity to it: <color=#7FE87F>a reflected bullet can hit its own shooter</color>.\n- Your 'on successful block' card effects fire - unless the bullet you blocked was one of your own.\n- A few special bullets are destroyed on block instead of reflected.\n\nThe same window negates almost everything else that can touch you: direct damage, knockback, bullet slow, explosion slow and silence, stun, and poison or burn ticks (see <color=#7FD4FF>Poison & damage over time</color>). A crate or saw that hits your shield is bounced away harder than it would be off your body. Even the arena edge respects it: flying off-screen while blocking costs no damage and launches you back in twice as hard (see <color=#7FD4FF>Movement & shield tech</color>).\n\n<color=#FFD94D><b>COOLDOWN</b></color>\n\n- Base cooldown is 4 seconds. Cards modify it by adding to it or multiplying it.\n- The timer runs on game time, so slow-motion moments stretch it in real time.\n- The recharge is announced: a reload particle and a sound play the moment your shield is ready again.\n- <color=#FF6666>Presses during cooldown do nothing at all</color> - no window, no card effects.\n\n<color=#FFD94D><b>ECHO BLOCKS</b></color>\n\nCards that grant additional blocks turn one press into a burst: the first block schedules the extras in quick succession, and each echo re-runs the full card chain and re-arms the 0.3 second absorb window <color=#7FE87F>without restarting the cooldown</color>. One press buys a longer stretch of near-continuous cover.\n\nTwo wrinkles: card effects can ignore specific block types, and Empower is the one that matters - it charges only from a real press, never from echoes or Shield Charge dashes, and the charge is spent on your next fired shot.\n\n<color=#FFD94D><b>I BLOCKED ON TIME AND STILL GOT HIT</b></color>\n\nThe absorb decision is not made on your machine. Every bullet is simulated separately on every player's PC, and the copy that counts is the shooter's. When their copy of the bullet reaches you, their game checks their copy of YOUR shield - and that copy only turns on once your press has crossed the network, about half your ping plus half theirs after you pressed. A bullet that reached you on their screen inside that gap is ruled unblocked, the damage is sent as a final number, and nothing on your machine can refuse it. Your shield being visibly up on your screen never enters the decision.\n\nThe flip side is symmetric: your bullets are judged on YOUR screen. If your shot connected on your machine, it connects. The full mechanism and the numbers live one article over (see <color=#7FD4FF>Netcode & Photon</color>).\n\n<color=#FFD94D><b>WHAT THE MOD REPAIRS</b></color>\n\nVanilla ROUNDS has a family of bugs where block dies silently between games: the rematch teardown can destroy card objects half-way, leaving dead 'zombie' hooks attached to your block. The next game your shield animates and starts its cooldown but absorbs nothing - or basic blocking works while a card effect like Shield Charge never fires again.\n\nThe mod sweeps those dead hooks out at every game start, on every rematch, and right before every block executes, and one broken card hook no longer cancels the rest of your block. These repairs run everywhere because they only remove provably dead leftovers - restoring the block vanilla meant you to have, never inventing a new rule. <color=#7FE87F>A non-modded player always gets pure vanilla gameplay</color> (see <color=#7FD4FF>Vanilla stays vanilla</color>). The complete repair list lives in <color=#7FD4FF>Bug fixes the mod ships</color>.",
   "Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.",
   "Your view starts at the next round - that is the first moment the score, cards and health can be shown correctly.",
@@ -3834,6 +3844,7 @@
   "{0} months ago",
   "{0} not shown",
   "{0} of {1} - {2} to go.",
+  "{0} of {1} cards",
   "{0} of {1} games timed",
   "{0} of {1} left",
   "{0} of {1} paid packs today - {2} cards each",
@@ -3866,6 +3877,10 @@
   "{0} wins in a row",
   "{0} wins the game!",
   "{0} years ago",
+  "{0}'s binder - no card matches the search",
+  "{0}'s binder - no cards yet",
+  "{0}'s binder - {1} cards",
+  "{0}'s binder - {1} of {2} cards",
   "{0}'s binder is private - they can still propose a trade to you",
   "{0}-card draw",
   "{0}-player FFA",
@@ -4949,12 +4964,12 @@
   },
   "<color=#7788AA><i>search cards...</i></color>": {
    "surface": "CompetitiveUI",
-   "location": "DrawCardStatsSearch, DrawCompareSearch",
+   "location": "DrawBinderSearch, DrawCardStatsSearch, DrawCompareSearch",
    "kind": "Tr"
   },
   "<color=#7788AA><i>search players...</i></color>": {
    "surface": "CompetitiveUI",
-   "location": "DrawCompareSearch, DrawHistorySearch, DrawLeaderboardSearch",
+   "location": "DrawBinderPlayerSearch, DrawCompareSearch, DrawHistorySearch +1",
    "kind": "Tr"
   },
   "<color=#7788AA><i>search...</i></color>": {
@@ -7123,8 +7138,8 @@
    "kind": "shop"
   },
   "Back": {
-   "surface": "AvatarPresetPicker, CompetitiveUI, MailUI +1",
-   "location": "BuildCompose, BuildReaderView, DrawConsentDeclineConfirm +1",
+   "surface": "AvatarPresetPicker, CompetitiveUI, MailUI",
+   "location": "BuildReaderView, DrawConsentDeclineConfirm, Rebuild",
    "kind": "CreateButton, Tr"
   },
   "Back in the Quick Match queue — searching for an opponent.": {
@@ -7889,7 +7904,7 @@
   },
   "Cancel": {
    "surface": "BanUI, CompetitiveUI, MailUI +5",
-   "location": "BuildRankedRow, BuildSettingsChrome, CreateTradeRow +13",
+   "location": "BuildRankedRow, BuildSettingsChrome, BuildTray +14",
    "kind": "CreateButton, SetText, Tr"
   },
   "Cannot spectate: {0}": {
@@ -8304,12 +8319,12 @@
   },
   "Choose up to {0} of their cards": {
    "surface": "PlayerCardsUI",
-   "location": "RefreshCompose, ToggleComposeCard",
+   "location": "ToggleComposeCard",
    "kind": "TrF"
   },
   "Choose up to {0} of your cards": {
    "surface": "PlayerCardsUI",
-   "location": "RefreshCompose, ToggleComposeCard",
+   "location": "ToggleComposeCard",
    "kind": "TrF"
   },
   "Chooses who may start a new mail thread with you: everyone, only players you have played, or nobody. Threads you already have are unaffected, and blocked senders never reach you.": {
@@ -8434,8 +8449,8 @@
   },
   "Click a card to view it": {
    "surface": "PlayerCardsUI",
-   "location": "BuildBinderView",
-   "kind": "CreateText"
+   "location": "ApplyBinderView, BuildBinderView",
+   "kind": "CreateText, SetText"
   },
   "Click a player": {
    "surface": "NativeUI",
@@ -10184,7 +10199,7 @@
   },
   "Expires in {0}": {
    "surface": "PlayerCardsUI",
-   "location": "FillTradeRow, RefreshCompose",
+   "location": "FillTradeRow, RefreshTray",
    "kind": "TrF"
   },
   "Export Tier List": {
@@ -11457,6 +11472,11 @@
    "location": "ApplyShopRow, cosmetic name/description",
    "kind": "SetText, shop"
   },
+  "Hide Options": {
+   "surface": "PlayerCardsUI",
+   "location": "ApplyBinderView",
+   "kind": "SetText"
+  },
   "Hide card art": {
    "surface": "SessionReportView",
    "location": "DrawBuilds",
@@ -11751,6 +11771,11 @@
    "surface": "SettingsDescriptors.g",
    "location": "SubTabLabelTr",
    "kind": "Tr"
+  },
+  "In trade": {
+   "surface": "PlayerCardsUI",
+   "location": "FillTile",
+   "kind": "SetText"
   },
   "In use": {
    "surface": "TitleLaddersUI",
@@ -12562,9 +12587,14 @@
    "location": "RefreshOpen",
    "kind": "Tr"
   },
+  "Loading {0}'s binder...": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "TrF"
+  },
   "Loading...": {
    "surface": "BanUI, MailUI, NativeUI +5",
-   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +29",
+   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +28",
    "kind": "CreateButton, CreateText, SetText +1"
   },
   "Locked": {
@@ -13317,6 +13347,11 @@
    "location": "(file scope)",
    "kind": "Tr"
   },
+  "My binder": {
+   "surface": "PlayerCardsUI",
+   "location": "BuildBinderView",
+   "kind": "CreateButton"
+  },
   "My collection is public: <color=#888>...</color>": {
    "surface": "PlayerCardsUI",
    "location": "PaintCollectionPublic",
@@ -13467,11 +13502,6 @@
    "location": "BuildComposerView, BuildHeader, PaintComposer",
    "kind": "CreateText, Tr"
   },
-  "New trade": {
-   "surface": "PlayerCardsUI",
-   "location": "BuildTradesView",
-   "kind": "CreateButton"
-  },
   "New trade proposal": {
    "surface": "PlayerCardsUI",
    "location": "NotifyNew",
@@ -13587,6 +13617,11 @@
    "location": "RefreshSettingsRow",
    "kind": "CreateText"
   },
+  "No card matches the search": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "Tr"
+  },
   "No cards yet - open a pack": {
    "surface": "PlayerCardsUI",
    "location": "RefreshBinder",
@@ -13655,6 +13690,11 @@
   "No opponent has enough ranked series against this group yet.": {
    "surface": "NativeUI",
    "location": "BuildCompareNemesisPanel",
+   "kind": "Tr"
+  },
+  "No player found": {
+   "surface": "CompetitiveUI",
+   "location": "DrawBinderPlayerSearch",
    "kind": "Tr"
   },
   "No preset is free of modded items yet.": {
@@ -14439,7 +14479,7 @@
   },
   "Page {0} of {1}": {
    "surface": "PlayerCardsUI",
-   "location": "PaintPicker, RefreshBinder",
+   "location": "RefreshBinder",
    "kind": "TrF"
   },
   "Page {0}/{1}": {
@@ -14686,6 +14726,11 @@
    "surface": "NativeUI",
    "location": "BuildTournamentsTab",
    "kind": "ShowNotification"
+  },
+  "Pick the other player with the player search": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshTray",
+   "kind": "Tr"
   },
   "Picks": {
    "surface": "NativeUI",
@@ -16627,11 +16672,6 @@
    "location": "RefreshCompare",
    "kind": "Tr"
   },
-  "Search for a player by name": {
-   "surface": "PlayerCardsUI",
-   "location": "StartTradeSearch",
-   "kind": "Tr"
-  },
   "Search players": {
    "surface": "NativeUI",
    "location": "BuildCompareTab, RefreshCompare",
@@ -16779,7 +16819,7 @@
   },
   "Send proposal": {
    "surface": "PlayerCardsUI",
-   "location": "BuildCompose",
+   "location": "BuildTray",
    "kind": "CreateButton"
   },
   "Send report": {
@@ -17141,6 +17181,11 @@
    "surface": "NativeUI",
    "location": "ApplyShopRow",
    "kind": "SetText"
+  },
+  "Show Options": {
+   "surface": "PlayerCardsUI",
+   "location": "ApplyBinderView, BuildBinderView",
+   "kind": "CreateButton, SetText"
   },
   "Show card art": {
    "surface": "SessionReportView",
@@ -18347,6 +18392,11 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
+  "That player was not found": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "Tr"
+  },
   "That player was not in that game.": {
    "surface": "PlayerReportRules",
    "location": "AnswerText",
@@ -18939,7 +18989,7 @@
   },
   "This is your only copy of this card": {
    "surface": "PlayerCardsUI",
-   "location": "RefreshCompose",
+   "location": "RefreshTray",
    "kind": "Tr"
   },
   "This item requires a newer mod version": {
@@ -19132,9 +19182,14 @@
    "location": "DrawConsentModal",
    "kind": "Tr"
   },
+  "To start a trade, click Trade on a card in the Binder": {
+   "surface": "PlayerCardsUI",
+   "location": "BuildTradesView",
+   "kind": "CreateText"
+  },
   "To {0}": {
    "surface": "PlayerCardsUI",
-   "location": "FillTradeRow, RecentLine, RefreshCompose",
+   "location": "FillTradeRow, RecentLine, RefreshTray",
    "kind": "TrF"
   },
   "To: the admins": {
@@ -19326,6 +19381,11 @@
    "surface": "InfoLibrary",
    "location": "(file scope)",
    "kind": "Tr"
+  },
+  "Trade": {
+   "surface": "PlayerCardsUI",
+   "location": "CreateTile, FillTile",
+   "kind": "CreateButton, SetText"
   },
   "Trade cancelled": {
    "surface": "PlayerCardsUI",
@@ -19673,8 +19733,8 @@
    "kind": "table"
   },
   "Unnamed player": {
-   "surface": "PcLabels, PlayerCardsUI",
-   "location": "FillTradeRow, RecentLine, RefreshCompose +2",
+   "surface": "CompetitiveUI, PcLabels, PlayerCardsUI",
+   "location": "DrawBinderPlayerSearch, FillTradeRow, RecentLine +4",
    "kind": "Tr, TrC fallback"
   },
   "Unnamed player\u0004pc.unnamed": {
@@ -20729,12 +20789,12 @@
   },
   "You get": {
    "surface": "PlayerCardsUI",
-   "location": "BuildCompose, CreateTradeRow, RecentLine",
+   "location": "BuildTray, CreateTradeRow, RecentLine",
    "kind": "Tr"
   },
   "You give": {
    "surface": "PlayerCardsUI",
-   "location": "BuildCompose, CreateTradeRow, RecentLine",
+   "location": "BuildTray, CreateTradeRow, RecentLine",
    "kind": "Tr"
   },
   "You have made all the trades allowed today - try again after midnight UTC": {
@@ -20971,6 +21031,11 @@
    "surface": "NativeUI",
    "location": "RefreshRecentTournamentPlacements",
    "kind": "Tr"
+  },
+  "Your proposal is to {0}: send it or cancel it first": {
+   "surface": "PlayerCardsUI",
+   "location": "OnTradeClick",
+   "kind": "TrF"
   },
   "Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's machine, and a pile of cards ride the block event. This page covers all of it.\n\n<color=#FFD94D><b>WHAT PRESSING BLOCK DOES</b></color>\n\nAn off-cooldown block press does three things at once, bullet or no bullet:\n\n- Runs every card effect that rides your block. Shield Charge fires before everything else, then the main chain - Empower charges here, block-heal cards heal here, and block-spawn cards (Frost Slam, Supernova, Teleport) place their effects here.\n- Starts the cooldown.\n- Arms the absorb window: <color=#7FE87F>your shield absorbs for exactly 0.3 seconds after the press</color>.\n\nActivating and absorbing are separate events. The press always happens; absorption only happens if a bullet reaches you inside the window.\n\n<color=#FFD94D><b>WHAT AN ABSORBED BULLET DOES</b></color>\n\n- It deals no damage, no knockback, no slow, and spawns none of its on-hit effects.\n- Its velocity is reversed - it flies straight back the way it came.\n- The shooter loses their immunity to it: <color=#7FE87F>a reflected bullet can hit its own shooter</color>.\n- Your 'on successful block' card effects fire - unless the bullet you blocked was one of your own.\n- A few special bullets are destroyed on block instead of reflected.\n\nThe same window negates almost everything else that can touch you: direct damage, knockback, bullet slow, explosion slow and silence, stun, and poison or burn ticks (see <color=#7FD4FF>Poison & damage over time</color>). A crate or saw that hits your shield is bounced away harder than it would be off your body. Even the arena edge respects it: flying off-screen while blocking costs no damage and launches you back in twice as hard (see <color=#7FD4FF>Movement & shield tech</color>).\n\n<color=#FFD94D><b>COOLDOWN</b></color>\n\n- Base cooldown is 4 seconds. Cards modify it by adding to it or multiplying it.\n- The timer runs on game time, so slow-motion moments stretch it in real time.\n- The recharge is announced: a reload particle and a sound play the moment your shield is ready again.\n- <color=#FF6666>Presses during cooldown do nothing at all</color> - no window, no card effects.\n\n<color=#FFD94D><b>ECHO BLOCKS</b></color>\n\nCards that grant additional blocks turn one press into a burst: the first block schedules the extras in quick succession, and each echo re-runs the full card chain and re-arms the 0.3 second absorb window <color=#7FE87F>without restarting the cooldown</color>. One press buys a longer stretch of near-continuous cover.\n\nTwo wrinkles: card effects can ignore specific block types, and Empower is the one that matters - it charges only from a real press, never from echoes or Shield Charge dashes, and the charge is spent on your next fired shot.\n\n<color=#FFD94D><b>I BLOCKED ON TIME AND STILL GOT HIT</b></color>\n\nThe absorb decision is not made on your machine. Every bullet is simulated separately on every player's PC, and the copy that counts is the shooter's. When their copy of the bullet reaches you, their game checks their copy of YOUR shield - and that copy only turns on once your press has crossed the network, about half your ping plus half theirs after you pressed. A bullet that reached you on their screen inside that gap is ruled unblocked, the damage is sent as a final number, and nothing on your machine can refuse it. Your shield being visibly up on your screen never enters the decision.\n\nThe flip side is symmetric: your bullets are judged on YOUR screen. If your shot connected on your machine, it connects. The full mechanism and the numbers live one article over (see <color=#7FD4FF>Netcode & Photon</color>).\n\n<color=#FFD94D><b>WHAT THE MOD REPAIRS</b></color>\n\nVanilla ROUNDS has a family of bugs where block dies silently between games: the rematch teardown can destroy card objects half-way, leaving dead 'zombie' hooks attached to your block. The next game your shield animates and starts its cooldown but absorbs nothing - or basic blocking works while a card effect like Shield Charge never fires again.\n\nThe mod sweeps those dead hooks out at every game start, on every rematch, and right before every block executes, and one broken card hook no longer cancels the rest of your block. These repairs run everywhere because they only remove provably dead leftovers - restoring the block vanilla meant you to have, never inventing a new rule. <color=#7FE87F>A non-modded player always gets pure vanilla gameplay</color> (see <color=#7FD4FF>Vanilla stays vanilla</color>). The complete repair list lives in <color=#7FD4FF>Bug fixes the mod ships</color>.": {
    "surface": "InfoLibrary",
@@ -23042,6 +23107,11 @@
    "location": "ProgressText",
    "kind": "TrF"
   },
+  "{0} of {1} cards": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "TrF"
+  },
   "{0} of {1} games timed": {
    "surface": "SessionReportModel",
    "location": "BuildTotalsPages",
@@ -23202,9 +23272,29 @@
    "location": "Ago",
    "kind": "TrF"
   },
+  "{0}'s binder - no card matches the search": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "TrF"
+  },
+  "{0}'s binder - no cards yet": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "TrF"
+  },
+  "{0}'s binder - {1} cards": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "TrF"
+  },
+  "{0}'s binder - {1} of {2} cards": {
+   "surface": "PlayerCardsUI",
+   "location": "RefreshBinder",
+   "kind": "TrF"
+  },
   "{0}'s binder is private - they can still propose a trade to you": {
    "surface": "PlayerCardsUI",
-   "location": "RefreshCompose",
+   "location": "RefreshBinder",
    "kind": "TrF"
   },
   "{0}-card draw": {
