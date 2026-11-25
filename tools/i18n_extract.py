@@ -190,7 +190,7 @@ FILES = [
     # (BanListRules, the rest of BanRules) and the two windows (BanAdminUI).
     # Names, reasons, details and regions never reach a Tr site.
     "BanListRules.cs", "BanAdminUI.cs",
-    # Ask 5 (Sid's word of 25 Nov: the choices stand under the game's own
+    # Ask 5 (the ask of 25 Nov: the choices stand under the game's own
     # preset grid): the three choices' words and the red ring's line, all
     # I18n.Tr/TrF sites. Its sibling AvatarGridRules.cs is absent on purpose:
     # pure rules, no display text (the tile's digit is an identity string).

@@ -329,7 +329,7 @@ def test_s7_s24_each_room_edge_evaluates_and_reds_only_its_own_row(edge, other):
 
 # S8 ------------------------------------------------------------------------
 
-# Ask 5, turn 2 (Sid's word of 25 Nov): the three settings rows left the
+# Ask 5, turn 2 (the ask of 25 Nov): the three settings rows left the
 # settings menu; the three choices under the game's own preset grid call the
 # same writers, each from its own case of AvatarGridControls.Step, and each
 # writer is still edge E8.

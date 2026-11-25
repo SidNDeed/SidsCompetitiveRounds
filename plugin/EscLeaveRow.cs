@@ -252,9 +252,13 @@ namespace CompetitiveRounds
                 // call is switched Off (RemoveAllListeners does not touch
                 // serialized calls, so an Options-template clone would still open
                 // Options without it), the runtime listeners are removed and
-                // OnRowClicked is added. A clone where any step failed is
-                // destroyed inactive and null comes back. Object.Destroy takes the
-                // stripped components off at the frame's end, so the row is shown
+                // OnRowClicked is added. A clone where any step failed is destroyed
+                // inactive and null comes back (null too, with no clone made, for a
+                // template that is a row of the mod). Object.Destroy takes the
+                // stripped components off at the
+                // frame's end, so MenuRowClone.Show refuses it in the frame it was
+                // made and while an inherited QuitButton or GoBack still reads live;
+                // the row is shown
                 // only on a later Reconcile, through MenuRowClone.Show.
                 clone = MenuRowClone.Make(template.gameObject, container, "CR_LeaveMatchRow",
                     go => OnRowClicked, "leave row");

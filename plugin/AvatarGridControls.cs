@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CompetitiveRounds
 {
-    /// <summary>Ask 5 as Sid worded it on 25 Nov: on the game's own preset grid of
+    /// <summary>Ask 5 as the ask of 25 Nov worded it: on the game's own preset grid of
     /// the main menu every tile shows its number, and item 19's three choices stand
     /// directly under that grid. No page of the mod's own: the grid, its tiles and
     /// the page are the game's. AvatarDefaults' ring painter calls Paint on the same
@@ -798,8 +798,10 @@ namespace CompetitiveRounds
     /// row, made by MenuRowClone.Make: the making call strips what the template
     /// carried and adds OnClick (the click through ClickGuard, 0.2 s per control);
     /// nothing is wired in Start. Its words are re-asserted five times a second
-    /// from a cached string, in bold (the game's ListMenuButton takes the bold
-    /// style off a row it deselects, and resets a row's text after a page change);
+    /// from a cached string whose bold is its own <b> tags, with rich text switched
+    /// on at Init (the game's ListMenuButton takes the bold style off a row it
+    /// deselects, which leaves the tags standing, and resets a row's text after a
+    /// page change, which the next re-assertion writes back within 0.2 s);
     /// no lookup runs per frame.</summary>
     internal sealed class AvatarChoiceRow : MonoBehaviour
     {

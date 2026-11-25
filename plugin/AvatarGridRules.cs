@@ -4,7 +4,7 @@ using System.Globalization;
 
 namespace CompetitiveRounds
 {
-    /// <summary>Ask 5 as Sid worded it on 25 Nov: the presets are numbered 1 to 8
+    /// <summary>Ask 5 as the ask of 25 Nov worded it: the presets are numbered 1 to 8
     /// where the game shows them (its own preset grid on the main menu), and item
     /// 19's two defaults and its auto-switch are chosen there, directly under that
     /// grid. The pure rules of that, Unity-free, executed by the client rules

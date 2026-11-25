@@ -1581,7 +1581,7 @@ def test_each_avatar_claim_has_its_mutation_and_its_control(harness_run, cid):
 # -- ask 5, turn 2: the numbers on the game's own preset grid, the choices under it
 # and the main menu's rows (suite avatargrid) ----------------------------------
 #
-# Sid's word of 25 Nov: the separate avatar page went; AvatarGridRules.cs gives
+# the ask of 25 Nov: the separate avatar page went; AvatarGridRules.cs gives
 # the tile's number and the choice's number by one function, the step of a
 # choice, the write gate and the number's plate; MainMenuRowRules.cs finds the
 # QUIT row and reads the press lever's grammar. AvatarGridRulesSelfTest.cs

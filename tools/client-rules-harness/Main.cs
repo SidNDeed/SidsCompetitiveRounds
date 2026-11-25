@@ -170,7 +170,7 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
-            // Ask 5 (Sid's word of 25 Nov): the numbers on the game's own preset
+            // Ask 5 (the ask of 25 Nov): the numbers on the game's own preset
             // grid, the choices under it and the main menu's rows, Unity-free.
             if (!RunSuite("avatargrid", quiet, ref totalRun, ref totalFail, ref suites,
                           () =>

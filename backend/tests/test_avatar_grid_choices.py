@@ -1,4 +1,4 @@
-"""Ask 5, turn 2 (Sid's word of 25 Nov): the separate avatar presets page went;
+"""Ask 5, turn 2 (the ask of 25 Nov): the separate avatar presets page went;
 the numbers 1 to 8 stand on the game's own preset grid of the main menu and the
 three choices stand directly under it (AvatarGridControls.cs). What the client's
 sources must say for it, each claim run three ways by _source_claims.py's

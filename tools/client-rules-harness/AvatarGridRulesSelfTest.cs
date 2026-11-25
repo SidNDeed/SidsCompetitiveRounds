@@ -4,7 +4,7 @@ using System.Text;
 
 namespace CompetitiveRounds
 {
-    /// <summary>Ask 5 (Sid's word of 25 Nov): the rules of the numbers on the game's
+    /// <summary>Ask 5 (the ask of 25 Nov): the rules of the numbers on the game's
     /// own preset grid, of the choices under it and of the main menu's rows,
     /// executed by the client harness as suite "avatargrid". Every case prints its
     /// measurement in got=, so a wrong number, a wrong step or a wrong row is red by

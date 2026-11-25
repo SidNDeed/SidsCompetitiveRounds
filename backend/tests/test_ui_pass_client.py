@@ -1,4 +1,4 @@
-"""UI pass 1 (Sid's pictures): what the client's sources must say for U1 to U6,
+"""UI pass 1 (the ask's pictures): what the client's sources must say for U1 to U6,
 each claim run three ways (the tree, a mutation that must red, a control edit
 that must stay green) by _source_claims.py's machinery. What the
 pure rules decide is executed by the client rules harness (suite "uipass").
