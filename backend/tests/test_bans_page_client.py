@@ -639,3 +639,47 @@ def test_l5_the_message_label_stands_clear_of_the_message_box():
 def test_control_the_message_label(name, old, new):
     assert "the Message label is not drawn at its measured height above the message box" in _message_label_problems(
         _control(_src(), name, old, new))
+
+
+# L7 (look 2026-11-24, LOW, judged: built): the lane's dates carried no year
+# ("Banned 11/20"); a ban may run a year, and one with no end can be older.
+# The lane draws its dates through three members: AdminDate (the row, the
+# picker, the details' time, the regions and the links), the length confirm's
+# end, and the list's read time (L3). Each draws its day through AdminDay,
+# which leaves the year off only for a date of this year.
+ADMIN_DATE = "internal static string AdminDate(string iso)"
+ADMIN_DAY = "private static string AdminDay(DateTime d)"
+LENGTH_CHANGE = "private static void StartBanLengthChange(ApiClient.BannedUserEntry e)"
+READ_CLOCK = "private static string ReadClock(DateTime utc)"
+
+
+def _year_problems(src: dict) -> list:
+    out = []
+    if _body(src, "NativeUI.cs", ADMIN_DAY) != "{returnd.Year==DateTime.Now.Year?DateFmt.Short(d):DateFmt.Full(d);}":
+        out.append("a date of another year is drawn without its year")
+    date = _body(src, "NativeUI.cs", ADMIN_DATE)
+    length = _body(src, "NativeUI.cs", LENGTH_CHANGE)
+    clock = _body(src, "NativeUI.cs", READ_CLOCK)
+    if (date.count("?AdminDay(d):") != 1 or date.count("?AdminDay(d.ToLocalTime()):") != 1
+            or 'returnAdminDay(l)+""+l.ToString("HH:mm",' not in length
+            or ':AdminDay(t)+""+hm;' not in clock
+            or any("DateFmt." in b for b in (date, length, clock))):
+        out.append("a date of the lane is drawn without AdminDay")
+    return out
+
+
+def test_l7_a_date_of_the_lane_takes_its_year_when_not_this_years():
+    assert _year_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("NativeUI.cs", "return d.Year == DateTime.Now.Year ? DateFmt.Short(d) : DateFmt.Full(d);", "return DateFmt.Short(d);",
+     "a date of another year is drawn without its year"),
+    ("NativeUI.cs", '? AdminDay(d.ToLocalTime()) : "";', '? DateFmt.Short(d.ToLocalTime()) : "";',
+     "a date of the lane is drawn without AdminDay"),
+    ("NativeUI.cs", 'return AdminDay(l) + " " + l.ToString(', 'return DateFmt.Short(l) + " " + l.ToString(',
+     "a date of the lane is drawn without AdminDay"),
+    ("NativeUI.cs", ': AdminDay(t) + " " + hm;', ': DateFmt.Short(t) + " " + hm;', "a date of the lane is drawn without AdminDay"),
+])
+def test_control_the_year(name, old, new, want):
+    assert want in _year_problems(_control(_src(), name, old, new))

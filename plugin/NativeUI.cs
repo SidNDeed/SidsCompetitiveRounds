@@ -24218,12 +24218,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         }
 
         /// <summary>The local time a list was read: "14:05", with the day in
-        /// front when it is not today's.</summary>
+        /// front when it is not today's (AdminDay: its year when not this
+        /// year's).</summary>
         private static string ReadClock(DateTime utc)
         {
             DateTime t = utc.ToLocalTime();
             string hm = t.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-            return t.Date == DateTime.Now.Date ? hm : DateFmt.Short(t) + " " + hm;
+            return t.Date == DateTime.Now.Date ? hm : AdminDay(t) + " " + hm;
         }
 
         private static void RefreshAdmin()
@@ -24657,10 +24658,20 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (string.IsNullOrEmpty(iso)) return "";
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             if (iso.Length <= 10)
-                return DateTime.TryParse(iso, inv, System.Globalization.DateTimeStyles.None, out d) ? DateFmt.Short(d) : "";
+                return DateTime.TryParse(iso, inv, System.Globalization.DateTimeStyles.None, out d) ? AdminDay(d) : "";
             return DateTime.TryParse(iso, inv,
                 System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out d)
-                ? DateFmt.Short(d.ToLocalTime()) : "";
+                ? AdminDay(d.ToLocalTime()) : "";
+        }
+
+        /// <summary>The day of a date the lane draws (AdminDate, the length
+        /// confirm's end, the list's read time): without its year when it is
+        /// this year's (11/20), with it otherwise (11/20/2025). The look of
+        /// 2026-11-24, L7: a ban may run a year, and one with no end can be
+        /// older.</summary>
+        private static string AdminDay(DateTime d)
+        {
+            return d.Year == DateTime.Now.Year ? DateFmt.Short(d) : DateFmt.Full(d);
         }
 
         private static readonly BanRules.CopyMark banCopy = new BanRules.CopyMark();
@@ -24895,7 +24906,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string after = BanRules.EndAfterChangeLine(
                     BanRules.EndAfterChange(e.banned_at, e.expires_at, BannedSecondsLeft(e), minutes),
                     BanRules.LatestEnd(e.banned_at),
-                    d => { var l = d.ToLocalTime(); return DateFmt.Short(l) + " " + l.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture); });
+                    d => { var l = d.ToLocalTime(); return AdminDay(l) + " " + l.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture); });
                 // The whole confirm in the admin's language, as the row is.
                 CompetitiveUI.OpenConfirm(
                     I18n.Tr("Change the length of this ban?") + "\n\n" + who + "\n" + target + "\n\n"
