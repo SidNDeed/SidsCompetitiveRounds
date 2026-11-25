@@ -14,7 +14,9 @@
 --
 -- DEPLOY ORDER: THIS FILE FIRST, then the api. The api's overview answers 503
 -- while the table is missing. Safe to apply twice: the table is made only when
--- it is missing and its columns are checked either way. Rollback:
+-- it is missing, and its columns, the default of updated_at and its primary key
+-- are checked either way; a table of the name that differs in any of them is
+-- refused, and nothing is applied. Rollback:
 -- rollback_432_activity_hourly.sql, after the code is rolled back.
 --
 -- BOUNDS, set right after BEGIN (learning #1072): lock_timeout ends any single
@@ -46,13 +48,15 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL synchronous_commit = local;
 
 -- ALL the work is this one statement (see BOUNDS): the table when it is
--- missing, its comment, then the check of its columns and of its primary key.
+-- missing, its comment, then the check of its columns, of the default of
+-- updated_at and of its primary key.
 DO $p432$
 DECLARE
   rel regclass;
   want text[] := ARRAY['hour:timestamp with time zone:t', 'online:integer:t',
                        'queue:integer:t', 'updated_at:timestamp with time zone:t'];
   got text[];
+  dflt text;
 BEGIN
   CREATE TABLE IF NOT EXISTS activity_hourly (
       hour       TIMESTAMPTZ PRIMARY KEY,
@@ -71,6 +75,13 @@ BEGIN
    WHERE a.attrelid = rel AND a.attnum > 0 AND NOT a.attisdropped;
   IF got IS DISTINCT FROM want THEN
     RAISE EXCEPTION '432: activity_hourly has the columns %, not %', got, want;
+  END IF;
+  SELECT pg_get_expr(d.adbin, d.adrelid) INTO dflt
+    FROM pg_attrdef d
+    JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+   WHERE d.adrelid = rel AND a.attname = 'updated_at';
+  IF dflt IS DISTINCT FROM 'now()' THEN
+    RAISE EXCEPTION '432: the default of activity_hourly.updated_at is %, not now()', COALESCE(dflt, 'none');
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_index i
                   WHERE i.indrelid = rel AND i.indisprimary AND i.indnkeyatts = 1

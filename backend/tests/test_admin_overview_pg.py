@@ -1503,7 +1503,9 @@ def test_432_applies_twice_and_its_rollback_twice(case):
     ("CREATE TABLE activity_hourly (hour TIMESTAMPTZ PRIMARY KEY, online INTEGER, queue INTEGER NOT NULL,"
      " updated_at TIMESTAMPTZ NOT NULL DEFAULT now())", "has the columns"),
     ("CREATE TABLE activity_hourly (hour TIMESTAMPTZ NOT NULL, online INTEGER NOT NULL, queue INTEGER NOT NULL,"
-     " updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (online))", "primary key")])
+     " updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (online))", "primary key"),
+    ("CREATE TABLE activity_hourly (hour TIMESTAMPTZ PRIMARY KEY, online INTEGER NOT NULL, queue INTEGER NOT NULL,"
+     " updated_at TIMESTAMPTZ NOT NULL)", "the default of activity_hourly.updated_at is none")])
 def test_432_refuses_the_name_with_another_shape(case, ddl, message):
     async def body(conn):
         await conn.execute(_sql(R432))
