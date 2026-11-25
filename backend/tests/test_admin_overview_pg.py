@@ -1232,8 +1232,8 @@ def test_the_file_routes_statements_exact_warm_and_cold_by_the_engines_observer(
     transaction's control included, exact on both paths: 9 on a warm
     process; 13 from cold caches, where the base function _rank_info adds
     the rank colours' read (a savepoint, its SELECT, the release) and
-    dc_share_usual adds SQL_USUAL. The contract's twelve at most is the warm
-    process's."""
+    dc_share_usual adds SQL_USUAL. The order's bound of twelve (O5) is the
+    warm process's."""
     assert len({_first_words(s) for s in (ao.SQL_FILE_PLAYER, ao.SQL_FILE_NUMBERS, ao.SQL_USUAL,
                                           ao.SQL_FILE_RECORD)}) == 4
     out = _file_route_blocks(case, monkeypatch)
