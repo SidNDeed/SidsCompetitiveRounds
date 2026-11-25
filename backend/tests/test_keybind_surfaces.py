@@ -1250,7 +1250,7 @@ FIX5_ENDS = [
     ('dispatch-PlayerCardsUI.cs-DevTrade-offer', 'dispatch:PlayerCardsUI.cs:DevTrade[offer]', 'PlayerCardsUI.cs:OpenTradeWith'),
     ('dispatch-PlayerCardsUI.cs-DevTrade-pick', 'dispatch:PlayerCardsUI.cs:DevTrade[pick]', 'PlayerCardsUI.cs:OpenTradeWith'),
     ('dispatch-PlayerCardsUI.cs-DevTrade-poll', 'dispatch:PlayerCardsUI.cs:DevTrade[poll]', 'PlayerCardsUI.cs:ReadTrades'),
-    ('dispatch-PlayerCardsUI.cs-DevTrade-send', 'dispatch:PlayerCardsUI.cs:DevTrade[send]', 'PlayerCardsUI.cs:SendProposal'),
+    ('dispatch-PlayerCardsUI.cs-DevTrade-send', 'dispatch:PlayerCardsUI.cs:DevTrade[send]', 'PlayerCardsUI.cs:OnTraySendClick'),
     ('dispatch-PlayerCardsUI.cs-FailShard-key_reused', 'dispatch:PlayerCardsUI.cs:FailShard[key_reused]', 'CombatEvidenceCore.cs:Add#1'),
     ('dispatch-PlayerCardsUI.cs-FailShard-not_owned', 'dispatch:PlayerCardsUI.cs:FailShard[not_owned]', 'CombatEvidenceCore.cs:Add#1'),
     ('dispatch-PlayerCardsUI.cs-FailShard-shard_batch_unavailable', 'dispatch:PlayerCardsUI.cs:FailShard[shard_batch_unavailable]', 'I18n.cs:Tr'),

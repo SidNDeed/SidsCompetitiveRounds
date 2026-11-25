@@ -950,6 +950,8 @@ ea95f55d84ec2572	N	rule:N1	Chat overlay: MUTED - hidden, and the room is told
 f960a3c53bbd484f	N	rule:N1	Chat overlay: NORMAL - messages fade out
 f8143ac3985dcfb6	N	rule:N1	Chat overlay: PINNED - messages stay on screen
 76061978254a7900	N	rule:N1	Cheating or exploiting
+83ba3da9f7c797e2	N	rule:N1	Check every card before you accept
+5b8701930569ec96	N	rule:N1	Check every card before you send
 5c05b0ae062af07a	N	rule:N1	Checking the secure connection...
 6ef502c0684ae18a	N	rule:N1	Checking whether {0} can rejoin
 6fa9f39381f6747a	N	rule:N1	Choose a game
@@ -983,7 +985,7 @@ b9a010b399b7896b	N	rule:N1	Clean white body color.
 e8ec5e2774fc7925	N	rev:241472198973ea33 the card pull tab's confirm line (item 18): a second click on the mod's own Shard dupes button shards the pack's duplicates; a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click Shard dupes again to shard {0} duplicates for {1} shards
 69594a6831d0b845	N	rev:f3ec3acc7dd6e0b0 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click Shard pack again to shard {0} cards for {1} shards
 3bae6a873aacd2f4	N	rev:3bd549a50f601217 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click Shard selected again to shard {0} cards for {1} shards
-cdd0bc23bbc50f96	N	rev:b620003c8fa5bba9 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click a card to view it
+cdd0bc23bbc50f96	N	rev:cea5f82f1013dbf0 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click a card to view it
 5821ae9e99fd1b23	N	rev:f2e7184df99ce5c4 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click a player
 6af3fdd7b6c6bd99	N	rev:555abb4292574022 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click again to forfeit
 b04f8c027f466662	N	rev:e4d16c7c5d680637 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click cards to select them for shards
