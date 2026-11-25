@@ -8203,6 +8203,8 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
                               pc_trading=await _pc_trading_word(db),
+                              pc_trade_gold_build=_PC_TRADE_GOLD_BUILD,
+                              pc_trade_gold=await _pc_trade_gold_word(db),
                               discord_fix=await _discord_fix_probe(db),
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
@@ -8282,6 +8284,8 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
                               pc_trading=_pc_trading_word_cached(),
+                              pc_trade_gold_build=_PC_TRADE_GOLD_BUILD,
+                              pc_trade_gold="off",
                               discord_fix=_DISCORD_FIX_LAST,
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
@@ -16270,9 +16274,13 @@ async def get_gold_sources(
            -- 'refund_tournament_forfeit' (Aug 22, lifecycle r1 find 12) return
            -- principal, as their siblings do; so does 'music_album_refund'
            -- (migration 413: a withdrawn album's price back to its buyer).
+           -- Gold received in a card trade (migration 434) is another
+           -- player's gold changing hands, not income, and its reversal
+           -- returns principal: neither is a source.
            AND gt.reason NOT IN ('refund_abandoned', 'team_bet_refund', 'ffa_bet_refund',
                                  'admin_reverse', 'lobby_bet_refund',
-                                 'refund_tournament_forfeit', 'music_album_refund')
+                                 'refund_tournament_forfeit', 'music_album_refund',
+                                 'trade_gold_received', 'trade_gold_reversal')
          GROUP BY 1 HAVING SUM(gt.amount) > 0
          ORDER BY SUM(gt.amount) DESC
     """), {"pid": pid})).mappings().all()

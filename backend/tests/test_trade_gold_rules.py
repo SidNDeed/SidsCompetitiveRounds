@@ -527,3 +527,39 @@ def test_the_deletion_removes_the_pause_and_the_marks():
     full = inspect.getsource(_main())
     assert "DELETE FROM pc_trade_gold_pauses WHERE player_id = CAST(:pid AS uuid)" in full
     assert "DELETE FROM pc_trade_review_marks WHERE player_id = CAST(:pid AS uuid)" in full
+
+
+# --------------------------------------- G10 health and G8 the gold readers
+
+def test_the_health_marker_and_word_in_both_arms():
+    m = _main()
+    assert m._PC_TRADE_GOLD_BUILD == "tg1-434"
+    src = _src("health_check")
+    assert src.count("pc_trade_gold_build=_PC_TRADE_GOLD_BUILD") == 2
+    assert src.count("pc_trade_gold=await _pc_trade_gold_word(db)") == 1
+    assert src.count('pc_trade_gold="off"') == 1
+    import schemas
+    fields = schemas.HealthResponse.model_fields
+    assert "pc_trade_gold_build" in fields and "pc_trade_gold" in fields
+
+
+def test_the_gold_word_reads_off_when_the_schema_is_not_found(monkeypatch):
+    m = _main()
+
+    async def _partial(db):
+        return "partial"
+    monkeypatch.setattr(m, "_pc_trade_schema", _partial)
+    assert asyncio.run(m._pc_trade_gold_word(_NoDb())) == "off"
+
+
+def test_the_income_pie_leaves_out_the_trade_reasons_and_no_other_reader_names_them():
+    """G8: trade_gold_received and trade_gold_reversal are another player's
+    gold changing hands, not income. No other reason-filtered reader names a
+    trade reason: only the writers (accept, reversal) and the pie do."""
+    import inspect
+    pie = _src("get_gold_sources")
+    assert "'trade_gold_received', 'trade_gold_reversal')" in pie
+    full = inspect.getsource(_main())
+    allowed = pie + _src("_pc_trade_gold_move") + _src("_pc_trade_gold_return")
+    for reason in ("trade_gold_paid", "trade_gold_received", "trade_gold_reversal"):
+        assert full.count("'%s'" % reason) == allowed.count("'%s'" % reason), reason

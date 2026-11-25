@@ -868,6 +868,12 @@ class HealthResponse(BaseModel):
     # degraded arm reads only this process's cache (broken, the word of a
     # found schema, else unknown). Absent on a build before trading.
     pc_trading: str | None = None
+    # pc_trade_gold_build: gold in a card trade (migration 434), the marker
+    # "tg1-434" that exists only to be probed (#306). pc_trade_gold: "on" or
+    # "off" and nothing else (main._pc_trade_gold_word; the degraded arm,
+    # with no database, reads "off"). Both absent on a build before 434.
+    pc_trade_gold_build: str | None = None
+    pc_trade_gold: str | None = None
     # ffa_hold_fences: which generation of the FFA readmission-hold fences this
     # build carries (main._FFA_HOLD_FENCES; 1 = migration 325's held_until /
     # held_lobby honoured by the janitor lapse sweep, the poll's 3-hour sweep
