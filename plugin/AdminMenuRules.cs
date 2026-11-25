@@ -20,7 +20,7 @@ namespace CompetitiveRounds
         /// Negative, Disabled); Nav and NavActive are the sub-tabs'.</summary>
         internal enum Tone { Nav, NavActive, Launcher, Positive, Negative, Disabled }
 
-        internal enum Group { Chat, Accounts, Server, Queues }   // Accounts is the group captioned "Players" (GroupCaptions); the kept-view census counts a member access named Players as a room-player consumer
+        internal enum Group { Chat, Accounts, Server, Queues }   // Accounts holds the launchers that act on a player's account or role (Grant Achievement and Ban on the Players page, the artist and translator roles on the Server page); no caption draws a group's name since the pages replaced the captions; the kept-view census counts a member access named Players as a room-player consumer
         /// <summary>The one row of sub-tabs, in display order.</summary>
         internal enum Page { Overview, Players, Bans, Chat, Reviews, Log, Server }
 

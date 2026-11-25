@@ -21,7 +21,7 @@ namespace CompetitiveRounds
             for (int i = 0; i < NUM_TABS; i++)
             {
                 if (tabPanels == null || i >= tabPanels.Length || tabPanels[i] == null) continue;
-                int subs = i == 4 ? SHOP_TAB_NAMES.Length : i == TAB_SETTINGS ? SETTINGS_TABS : i == 6 ? 2 : 0;
+                int subs = i == 4 ? SHOP_TAB_NAMES.Length : i == TAB_SETTINGS ? SETTINGS_TABS : i == 6 ? AdminMenuRules.PageLabels.Length : 0;
                 if (subs == 0) stops.Add(i.ToString(CultureInfo.InvariantCulture));
                 for (int s = 0; s < subs; s++) stops.Add(i.ToString(CultureInfo.InvariantCulture) + ":" + s.ToString(CultureInfo.InvariantCulture));
             }
@@ -39,7 +39,7 @@ namespace CompetitiveRounds
             int sub = int.Parse(parts[1], CultureInfo.InvariantCulture);
             if (tab == 4) DevSetShopCategory(sub);
             else if (tab == TAB_SETTINGS) DevSettingsDirective(parts[1]);
-            else if (tab == 6) SetAdminPage(sub);
+            else if (tab == 6) OpenAdminPage(sub);   // the admin tab's pages (ADMIN-UI-1), as its sub-tab press opens one
         }
 
         /// <summary>The page in another language, the setting as it is: the restored

@@ -2070,7 +2070,10 @@ def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     names = [n for i, n, m in FIX5_ENDS]
     # UI pass 1 turn 2: 1244 - 16 ends of the removed picker page and avatar settings rows + 1 (ExclusionReasonTr's
     # case group now opens with SPcPre)
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1229
+    # client fold 4: 1229 + 11 of BAN-CLIENT-1's 13 new ends + ADMIN-UI-1's 26, measured by the attach tool on the
+    # merged tree; of BAN-CLIENT-1's other two, InputSurface.OnEnable is already one of UI pass 1's and the
+    # AvatarPresetPicker.cs end is gone with the file UI pass 1 removed
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1266
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

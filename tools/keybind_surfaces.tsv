@@ -961,7 +961,7 @@ cebe54c7626cb1ce	N	rule:N1	Cat
 4f5aae5c8a8dbf9f	N	rule:N1	Cerberus
 64fbd995d3b6b156	N	rule:N1	Change
 72452a8c4fc87642	N	rule:N1	Change the length of this ban?
-4a063eaaa5feb246	N	rule:N1	Change the length of this ban?\n\n{0}\n{1}
+4a063eaaa5feb246	O	rule:O	Change the length of this ban?\n\n{0}\n{1}
 3d4180685df6fcbe	N	rule:N1	Change this in the menu, outside a game room
 c401ce5826bb2f72	N	rev:5e247bffe7b11d12 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace); names no key	Change view
 37765cd85528b28f	N	rule:N1	Changes the menu cursor's shape. Works alongside an equipped cursor color.
@@ -1255,7 +1255,6 @@ f74d81488d850d38	N	rule:N1	Delete this chat message?\n\n{0}\n\nIt disappears for
 e0a26141796cf26a	N	rule:N1	Delete this message?
 b1e8b124d332ad04	N	rule:N1	Deleted messages
 228247783e8f0505	N	rule:N1	Deleting your data opens again when the ban has ended.
-e16cac651b17ed9e	N	rule:N1	Deleting...
 3d44114e197112dc	N	rule:N1	Demolitionist
 a957d1b7bc867ae0	N	rule:N1	Demon Wings
 607586a5c7a6fab4	N	rule:N1	Demonic
@@ -2245,7 +2244,7 @@ a99bc13c4b8816be	N	rule:N1	Notes: {0}
 6fa60471c5d8a896	N	rule:N1	Nothing sent yet.
 182fb22139d51c8a	N	rule:N1	Now Playing: {0} - {1}
 22ad4e1e5ad8f9cc	N	rule:N1	Now spectating.
-a139bcc3d5707cd3	N	rule:N1	Now: {0}
+a139bcc3d5707cd3	O	rule:O	Now: {0}
 8114ab3a57601ffc	N	rule:N1	Nuclear glasses
 0d3a5b096d177ff2	N	rule:N1	Number of days (1-{0})
 7a967cbeea59c2f0	K	rule:K	Numlock

@@ -6,7 +6,7 @@ pure rules decide is executed by the client rules harness (suite "uipass").
 import colorsys
 import re
 
-from _source_claims import CsParseError, _body, _check, _code, _replace, _tree  # noqa: F401
+from _source_claims import CsParseError, _body, _check, _code, _replace, _replace_within, _tree  # noqa: F401
 
 NU, CU, PL, UA = "NativeUI.cs", "CompetitiveUI.cs", "Plugin.cs", "UiAudit.cs"
 COMMENT = "            /* control edit */\n"
@@ -233,17 +233,80 @@ def test_u6_the_one_refresh_button_fetches_the_open_tabs_data():
         assert re.search(r"RefreshData\(\);RefreshOpenTabData\(\);dirty=true;", code)
         assert "ARefresh" not in code
         body = _body(src[NU], "private static void RefreshOpenTabData()")
-        for tab in ("1", "4", "6", "7", "8", "9", "10", "11", "12", "TAB_HOME", "TAB_BANNED", "TAB_COLLECTION"):
+        for tab in ("1", "4", "7", "8", "9", "10", "11", "12", "TAB_HOME", "TAB_COLLECTION"):
             assert len(re.findall(r"case %s:" % tab, body)) == 1, tab
-        admin = body[body.index("case 6:"):body.index("case 7:")]
-        _order(admin, "if(!known)break;", "if(!ApiClient.IsAdmin){ApiClient.FetchChatMutes(id);break;}", "ApiClient.FetchFlaggedMatches(id)",
-               "ApiClient.FetchBannedUsers(id)", "ApiClient.FetchAdminQuarantine(id)", "ApiClient.FetchAdminActions(id,25,0,")
+        # CLIENT-FOLD-4 (ADMIN-UI-1's pages, ruling ADD2 (a)): the admin tab's open page is read by RefreshData's one
+        # call of RefreshAdminData, so RefreshOpenTabData reads nothing for tab 6 or the gone tab 14 (nothing twice)
+        assert "case 6:" not in body and "case TAB_BANNED:" not in body
+        data = _body(src[NU], "private static void RefreshData()")
+        assert data.count("if(currentTab==6)RefreshAdminData();") == 1
+        adm = src["NativeUI.Admin.cs"]
+        refresh = re.sub(r"\s+", " ", _body(adm, "private static void RefreshAdminData()"))
+        assert "AskAdminPage();" in refresh and "Fetch" not in refresh.replace("ApiClient.FetchChatMutes(sid);", ""), refresh
+        ask = re.sub(r"\s+", " ", _body(adm, "private static void AskAdminPage()"))
+        assert "switch (AdminMenuRules.ClampPage(adminPage, true))" in ask   # one page: the open one
+        bans = ask[ask.index("case AdminMenuRules.Page.Bans:"):]
+        bans = bans[:bans.index("break;")]
+        assert re.findall(r"\w+\(", bans) == ["FetchBannedUsers("], bans   # the Bans page reads its list and nothing else
     _check(claim,
            lambda src: _replace(src, NU, "RefreshData();RefreshOpenTabData();dirty=true;", "RefreshData();dirty=true;"),
            lambda src: _replace(src, NU, "RefreshData();RefreshOpenTabData();dirty=true;", "RefreshData();RefreshOpenTabData();dirty=true;/* control */"))
+    control = lambda src: _replace(src, NU, "RefreshData();RefreshOpenTabData();dirty=true;", "RefreshData();RefreshOpenTabData();dirty=true;/* control */")
+    # A's line taken out of RefreshData; a case 6 put back into RefreshOpenTabData; the Bans page's read taken out of
+    # RefreshAdminData (its call of the open page's reads)
+    _check(claim, lambda src: _replace(src, NU, "if(currentTab==6)RefreshAdminData();", ""), control)
+    _check(claim, lambda src: _replace(src, NU, "                case 7: ApiClient.FetchTournamentCurrent(",
+                                       "                case 6: if(known)ApiClient.FetchBannedUsers(id);break;\n                case 7: ApiClient.FetchTournamentCurrent("), control)
+    _check(claim, lambda src: _replace_within(src, "NativeUI.Admin.cs", "private static void RefreshAdminData()", "AskAdminPage();", "/* gone */"), control)
 
 
 # -- the integrator's own pictures (24 Nov) -------------------------------------
+
+# -- client fold 4, G5: ONE row of the mod on the game's main menu ------------
+# The row is made in one place (MainMenuInjector.DoInject: the clone of the QUIT
+# row, named ModRowName, given the one CompetitiveMenuButton), TryInject goes no
+# further while the row it made lives, and the row's click is wired in one place
+# (CompetitiveMenuButton.Start: every listener removed, then OnButtonClick added).
+
+INJECT = "public static void TryInject()"
+DO_INJECT = "private static void DoInject()"
+MENU_BUTTON = "public class CompetitiveMenuButton : MonoBehaviour"
+
+
+def _one_menu_row(src):
+    cs = [(f, _code(t)) for f, t in src.items() if f.endswith(".cs") and "/" not in f]
+    # OnButtonClick twice: its definition and the one action made of it
+    for needle, want in (("MainMenuRowRules.ModRowName", 1), ("AddComponent<CompetitiveMenuButton>()", 1),
+                         ("OnButtonClick", 2)):
+        where = {f: t.count(needle) for f, t in cs if needle in t}
+        assert where == {PL: want}, (needle, where)
+    gate = _body(src[PL], INJECT)
+    _order(gate, "if (injected && injectedButton != null) return;", "DoInject();")
+    assert gate.count("DoInject();") == 1
+    _order(_body(src[PL], DO_INJECT), "MainMenuRows.FindQuitRow(allButtons, null);",
+           "var clone = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);",
+           "clone.name = MainMenuRowRules.ModRowName;", "clone.AddComponent<CompetitiveMenuButton>();",
+           "injectedButton = clone;", "injected = true;")
+    start = _body(src[PL], "private void Start()", MENU_BUTTON)
+    _order(start, 'GetMethod("RemoveAllListeners")', "removeAll.Invoke(onClick, null);", 'GetMethod("AddListener")',
+           "addListener.Invoke(onClick, new object[] { action });")
+    assert start.count("addListener.Invoke(") == 1
+
+
+def test_g5_the_mods_menu_row_is_made_once_and_its_click_wired_once():
+    for mutation in (
+            lambda s: _replace(s, PL, "            if (injected && injectedButton != null) return;\n", ""),
+            lambda s: _replace(s, PL, "            injectedButton = clone;\n", ""),
+            lambda s: _replace(s, PL, "            clone.AddComponent<CompetitiveMenuButton>();\n",
+                               "            clone.AddComponent<CompetitiveMenuButton>();\n"
+                               "            var twin = UnityEngine.Object.Instantiate(clone, container);\n"
+                               "            twin.name = MainMenuRowRules.ModRowName;\n"),
+            lambda s: _replace(s, PL, "                                addListener.Invoke(onClick, new object[] { action });\n",
+                               "                                addListener.Invoke(onClick, new object[] { action });\n"
+                               "                                addListener.Invoke(onClick, new object[] { action });\n"),
+            lambda s: _replace(s, PL, "                            if (removeAll != null) removeAll.Invoke(onClick, null);\n", "")):
+        _check(_one_menu_row, mutation, _comment_in(PL, "            injectedButton = clone;\n"))
+
 
 def test_p_the_first_match_hint_stands_in_the_buttons_row_and_not_over_the_name():
     def claim(src):

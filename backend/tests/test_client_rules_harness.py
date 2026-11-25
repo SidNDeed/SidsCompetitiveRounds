@@ -56,7 +56,7 @@ def harness_run():
         pytest.skip("dotnet CLI not on this machine")
     proc = subprocess.run(
         [dotnet, "run", "--project", str(HARNESS), "-c", "Release", "--"],
-        cwd=str(REPO), capture_output=True, text=True, timeout=900,
+        cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", errors="strict", timeout=900,
     )
     return proc
 
