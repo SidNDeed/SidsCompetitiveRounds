@@ -83,7 +83,9 @@ the settings lane's together: attach there prints unresolved=1236;
 1148 with ask 14's player report form: PlayerReportRules.StatusText's three
 case labels and three file-scope field ends, on that lane's own tree;
 1238 at the client fold 2 tip, which holds all of them: attach there
-prints unresolved=1242).
+prints unresolved=1242; 1237 with BINDER-UI-1, whose DevTrade "new" lever
+shows one's own binder and so reaches no traced member: attach prints
+unresolved=1241).
 """
 from __future__ import annotations
 
@@ -1243,11 +1245,10 @@ FIX5_ENDS = [
     ('dispatch-PlayerCardsUI.cs-DevTrade-back', 'dispatch:PlayerCardsUI.cs:DevTrade[back]', 'PlayerCardsUI.cs:OnComposeBack'),
     ('dispatch-PlayerCardsUI.cs-DevTrade-cancel', 'dispatch:PlayerCardsUI.cs:DevTrade[cancel]', 'DamageNumberRules.cs:Count'),
     ('dispatch-PlayerCardsUI.cs-DevTrade-decline', 'dispatch:PlayerCardsUI.cs:DevTrade[decline]', 'DamageNumberRules.cs:Count'),
-    ('dispatch-PlayerCardsUI.cs-DevTrade-get', 'dispatch:PlayerCardsUI.cs:DevTrade[get]', 'PlayerCardsUI.cs:DevToggle'),
-    ('dispatch-PlayerCardsUI.cs-DevTrade-give', 'dispatch:PlayerCardsUI.cs:DevTrade[give]', 'PlayerCardsUI.cs:DevToggle'),
-    ('dispatch-PlayerCardsUI.cs-DevTrade-new', 'dispatch:PlayerCardsUI.cs:DevTrade[new]', 'PlayerCardsUI.cs:StartTradeSearch'),
-    ('dispatch-PlayerCardsUI.cs-DevTrade-offer', 'dispatch:PlayerCardsUI.cs:DevTrade[offer]', 'PlayerCardsUI.cs:StartCompose'),
-    ('dispatch-PlayerCardsUI.cs-DevTrade-pick', 'dispatch:PlayerCardsUI.cs:DevTrade[pick]', 'PlayerCardsUI.cs:StartCompose'),
+    ('dispatch-PlayerCardsUI.cs-DevTrade-get', 'dispatch:PlayerCardsUI.cs:DevTrade[get]', 'PlayerCardsUI.cs:DevTradeTile'),
+    ('dispatch-PlayerCardsUI.cs-DevTrade-give', 'dispatch:PlayerCardsUI.cs:DevTrade[give]', 'PlayerCardsUI.cs:DevTradeTile'),
+    ('dispatch-PlayerCardsUI.cs-DevTrade-offer', 'dispatch:PlayerCardsUI.cs:DevTrade[offer]', 'PlayerCardsUI.cs:OpenTradeWith'),
+    ('dispatch-PlayerCardsUI.cs-DevTrade-pick', 'dispatch:PlayerCardsUI.cs:DevTrade[pick]', 'PlayerCardsUI.cs:OpenTradeWith'),
     ('dispatch-PlayerCardsUI.cs-DevTrade-poll', 'dispatch:PlayerCardsUI.cs:DevTrade[poll]', 'PlayerCardsUI.cs:ReadTrades'),
     ('dispatch-PlayerCardsUI.cs-DevTrade-send', 'dispatch:PlayerCardsUI.cs:DevTrade[send]', 'PlayerCardsUI.cs:SendProposal'),
     ('dispatch-PlayerCardsUI.cs-FailShard-key_reused', 'dispatch:PlayerCardsUI.cs:FailShard[key_reused]', 'CombatEvidenceCore.cs:Add#1'),
@@ -2040,7 +2041,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1238
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1237
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
