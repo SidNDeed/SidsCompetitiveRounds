@@ -1670,6 +1670,11 @@ def _sql(path):
         return fh.read()
 
 
+# A table of the name with 432's columns and default whose primary key is deferrable.
+DEFERRABLE_KEY = ("CREATE TABLE activity_hourly (hour TIMESTAMPTZ PRIMARY KEY DEFERRABLE, online INTEGER NOT NULL,"
+                  " queue INTEGER NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+
+
 async def _shape(conn):
     return await conn.fetch(
         "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,"
@@ -1707,8 +1712,12 @@ def test_432_applies_twice_and_its_rollback_twice(case):
     ("CREATE TABLE activity_hourly (hour TIMESTAMPTZ NOT NULL, online INTEGER NOT NULL, queue INTEGER NOT NULL,"
      " updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (online))", "primary key"),
     ("CREATE TABLE activity_hourly (hour TIMESTAMPTZ PRIMARY KEY, online INTEGER NOT NULL, queue INTEGER NOT NULL,"
-     " updated_at TIMESTAMPTZ NOT NULL)", "the default of activity_hourly.updated_at is none")])
+     " updated_at TIMESTAMPTZ NOT NULL)", "the default of activity_hourly.updated_at is none"),
+    (DEFERRABLE_KEY, "the primary key of activity_hourly is deferrable")])
 def test_432_refuses_the_name_with_another_shape(case, ddl, message):
+    """Each table of the name that differs from 432's in what 432 checks is
+    refused with its own message, and nothing is applied: the table keeps no
+    comment of the file's DO block."""
     async def body(conn):
         await conn.execute(_sql(R432))
         try:
@@ -1717,6 +1726,34 @@ def test_432_refuses_the_name_with_another_shape(case, ddl, message):
                 await conn.execute(_sql(M432))
             assert message in str(e.value) and str(e.value).startswith("432:")
             await conn.execute("ROLLBACK")
+            assert await conn.fetchval("SELECT obj_description(to_regclass(format('%I.activity_hourly',"
+                                       " current_schema())), 'pg_class')") is None
+        finally:
+            await conn.execute("DROP TABLE IF EXISTS activity_hourly")
+            await conn.execute(_sql(M432))
+    _on(case, body)
+
+
+def test_the_engine_refuses_the_loops_statement_on_a_deferrable_key(case):
+    """The ground of 432's check of a deferrable key: on a table of the name
+    whose primary key is deferrable, the loop's statement SQL_READING (its ON
+    CONFLICT (hour) DO UPDATE) is refused by the engine itself, by the class of
+    its error (object_not_in_prerequisite_state, 55000). The control: on the
+    file's own table the same statement takes the reading."""
+    reading = ao.SQL_READING.replace("CAST(:online AS integer)", "CAST($1 AS integer)")
+    assert reading.count("$1") == 1 and ":online" not in reading
+
+    async def body(conn):
+        await conn.execute(_sql(R432))
+        try:
+            await conn.execute(DEFERRABLE_KEY)
+            with pytest.raises(asyncpg.exceptions.ObjectNotInPrerequisiteStateError) as e:
+                await conn.execute(reading, 3)
+            assert e.value.sqlstate == "55000", e.value
+            await conn.execute("DROP TABLE activity_hourly")
+            await conn.execute(_sql(M432))
+            await conn.execute(reading, 3)
+            assert await conn.fetchval("SELECT count(*) FROM activity_hourly") == 1
         finally:
             await conn.execute("DROP TABLE IF EXISTS activity_hourly")
             await conn.execute(_sql(M432))

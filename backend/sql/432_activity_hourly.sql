@@ -14,9 +14,11 @@
 --
 -- DEPLOY ORDER: THIS FILE FIRST, then the api. The api's overview answers 503
 -- while the table is missing. Safe to apply twice: the table is made only when
--- it is missing, and its columns, the default of updated_at and its primary key
--- are checked either way; a table of the name that differs in any of them is
--- refused, and nothing is applied. Rollback:
+-- it is missing, and either way these are checked: its columns (name, type,
+-- NOT NULL), the default of updated_at, and its primary key (hour alone, not
+-- deferrable). A table of the name that differs in any of these is refused,
+-- and nothing is applied. Not checked: another constraint, an index, a
+-- trigger, a rule, and the kind of the relation. Rollback:
 -- rollback_432_activity_hourly.sql, after the code is rolled back.
 --
 -- BOUNDS, set right after BEGIN (learning #1072): lock_timeout ends any single
@@ -48,8 +50,11 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL synchronous_commit = local;
 
 -- ALL the work is this one statement (see BOUNDS): the table when it is
--- missing, its comment, then the check of its columns, of the default of
--- updated_at and of its primary key.
+-- missing, its comment, then the checks: its columns (name, type, NOT NULL),
+-- the default of updated_at, and its primary key (hour alone, not
+-- deferrable: the loop's ON CONFLICT (hour) cannot use a deferrable key).
+-- Not checked: another constraint, an index, a trigger, a rule, and the kind
+-- of the relation.
 DO $p432$
 DECLARE
   rel regclass;
@@ -88,6 +93,12 @@ BEGIN
                     AND i.indkey[0] = (SELECT a.attnum FROM pg_attribute a
                                         WHERE a.attrelid = rel AND a.attname = 'hour')) THEN
     RAISE EXCEPTION '432: the primary key of activity_hourly is not hour';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_constraint c
+              WHERE c.conrelid = rel AND c.contype = 'p' AND c.condeferrable)
+     OR EXISTS (SELECT 1 FROM pg_index i
+                 WHERE i.indrelid = rel AND i.indisprimary AND NOT i.indimmediate) THEN
+    RAISE EXCEPTION '432: the primary key of activity_hourly is deferrable';
   END IF;
 END $p432$;
 
