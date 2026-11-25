@@ -489,7 +489,7 @@ async def build(db, *, online, maintenance: bool, log, fresh_s: int, now: dateti
     # the primary on 25 Nov 2026, 0.7 ms by EXPLAIN with this filter); the page
     # is taken by ix_admin_actions_created. The overview uses the page alone.
     answer = await log(db, _log_filter(LOG_ROWS))
-    out["last"] =[{"at": x["at"], "actor": x["actor_name"] or "", "action": x["action_label"],
+    out["last"] = [{"at": x["at"], "actor": x["actor_name"] or "", "action": x["action_label"],
                     "who": ", ".join(p["name"] for p in x["players"] if p["name"]),
                     "why": x["reason"] or ""} for x in answer["rows"]]
     return out
