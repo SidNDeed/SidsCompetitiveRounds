@@ -879,7 +879,7 @@ namespace CompetitiveRounds
             if (view == View.Inbox)
             {
                 string name = s.sender != null ? s.sender.name : "?";
-                string col = s.sender != null && IsHexColor(s.sender.titleColor) ? s.sender.titleColor : "#FFFFFF";
+                string col = s.sender != null && IsHexColor(s.sender.titleColor) ? ReadableColorRules.Hex(s.sender.titleColor, "#FFFFFF") : "#FFFFFF";
                 sb.Append("<color=").Append(col).Append('>').Append(San(Trunc(name, 22))).Append("</color>");
             }
             else
@@ -921,7 +921,7 @@ namespace CompetitiveRounds
             }
             var sb = new StringBuilder(256);
             string from = readerFromSent ? I18n.Tr("You") : (m.sender != null ? San(m.sender.name) : "?");
-            string fromCol = !readerFromSent && m.sender != null && IsHexColor(m.sender.titleColor) ? m.sender.titleColor : "#FFFFFF";
+            string fromCol = !readerFromSent && m.sender != null && IsHexColor(m.sender.titleColor) ? ReadableColorRules.Hex(m.sender.titleColor, "#FFFFFF") : "#FFFFFF";
             sb.Append(I18n.Tr("From:")).Append(" <color=").Append(fromCol).Append('>').Append(from).Append("</color>\n");
             sb.Append(I18n.Tr("To:")).Append(' ').Append(San(AddresseeNames(m.to, 8))).Append('\n');
             if (m.cc.Count > 0) sb.Append(I18n.Tr("Cc:")).Append(' ').Append(San(AddresseeNames(m.cc, 8))).Append('\n');

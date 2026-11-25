@@ -65,7 +65,7 @@ namespace CompetitiveRounds
 
         private static bool stylesReady;
         private static GUIStyle stTitle, stHeader, stBody, stSmall, stSmallR, stBtn, stBtnSmall, stCell, stCellHead, stCenter, stTiny, stChip, stTinyC, stHint;
-        private static readonly Color BACKDROP = new Color(0.04f, 0.05f, 0.08f, 0.95f);
+        private static readonly Color BACKDROP = new Color(0.04f, 0.05f, 0.08f, PageBackdropRules.Opaque);
         private static readonly Color PANEL = new Color(1f, 1f, 1f, 0.05f);
         private static readonly Color GRID = new Color(1f, 1f, 1f, 0.08f);
         private static readonly Color DIVIDER = new Color(1f, 1f, 1f, 0.40f);

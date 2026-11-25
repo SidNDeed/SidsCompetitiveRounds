@@ -765,7 +765,7 @@ namespace CompetitiveRounds
                 // Header: the name in the title colour, then title / tier / rating / level.
                 string name = GameStateWatcher.CleanPlayerName(d.displayName ?? "").Trim();
                 if (string.IsNullOrEmpty(name)) name = I18n.Tr("Unknown player");
-                UIFactory.SetColor(txtName, ParseHex(d.titleColor, Color.white));
+                UIFactory.SetColor(txtName, ParseHex(HexOr(d.titleColor, "#FFFFFF"), Color.white));
                 UIFactory.SetTextRaw(txtName, TmpOverlayPanel.FitOneLine(txtName, name, CardW - 2f * PAD));
                 var l2 = new StringBuilder(96);
                 string title = GameStateWatcher.StripRichText(d.title ?? "").Trim();
@@ -1004,7 +1004,8 @@ namespace CompetitiveRounds
         private static string HexOr(string hex, string fallback)
         {
             Color c;
-            return !string.IsNullOrEmpty(hex) && hex.Length <= 9 && ColorUtility.TryParseHtmlString(hex, out c) ? hex : fallback;
+            return !string.IsNullOrEmpty(hex) && hex.Length <= 9 && ColorUtility.TryParseHtmlString(hex, out c)
+                ? ReadableColorRules.Hex(hex, fallback) : fallback;   // UI pass 1 (U3): text only; the accent line keeps the colour as sent
         }
 
         private static Color ParseHex(string hex, Color fallback)

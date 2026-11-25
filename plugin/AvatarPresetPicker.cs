@@ -329,8 +329,8 @@ namespace CompetitiveRounds
         private static readonly List<GameObject> content = new List<GameObject>();
 
         private const float TileFace = 180f;
-        private static readonly Color PanelColor = new Color(0.07f, 0.07f, 0.09f, 0.98f);
-        private static readonly Color FaceColor = new Color(0.12f, 0.12f, 0.15f, 1f);
+        private static readonly Color PanelColor = new Color(0.07f, 0.07f, 0.09f, PageBackdropRules.Opaque);
+        private static readonly Color FaceColor = new Color(0.12f, 0.12f, 0.15f, 1f);   // only where no live portrait gives its own
         private static readonly Color ButtonColor = new Color(0.18f, 0.20f, 0.26f, 1f);
         private static readonly Color DeadColor = new Color(0.11f, 0.11f, 0.13f, 1f);
         private static readonly Color DeadText = new Color(0.45f, 0.45f, 0.48f, 1f);
@@ -338,7 +338,10 @@ namespace CompetitiveRounds
         private static readonly Color Blue = new Color(0.498f, 0.831f, 1f, 1f);    // #7FD4FF, its blue ring
         private static readonly Color Red = new Color(1f, 0.42f, 0.42f, 1f);       // #FF6B6B, its red ring
 
+        private static string shownLook = "";   // what the page's avatars were drawn from, for the one log line per open
         private static int openGeneration;   // the catalogue generation the open picker's text was built from (L1)
+        // UI pass 1 (1B, the look's broadcast-identity lever): TestPress avatar:samples:1 / :0 alone sets it; it lives in memory and nothing saves it.
+        private static bool samplesOn;
 
         internal static bool IsOpen { get { return canvasGO != null && canvasGO.activeSelf; } }
 
@@ -360,6 +363,7 @@ namespace CompetitiveRounds
                 if (canvasGO == null) return;
                 canvasGO.SetActive(true);
                 Rebuild();
+                Plugin.Log.LogInfo("[AVATARPICK] page open: " + shownLook);
             }
             catch (Exception ex) { Plugin.Log.LogWarning("[AVATARPICK] open failed: " + ex.Message); }
         }
@@ -426,7 +430,8 @@ namespace CompetitiveRounds
                 imgRaycastProp = UIFactory.tImage.GetProperty("raycastTarget", bf);
 
             // The background: CreatePanel gives its Image raycastTarget = true.
-            UIFactory.CreatePanel("BG", canvasGO.transform, new Color(0f, 0f, 0f, 0.86f));
+            // Opaque (UI pass 1, U1): neither the menu nor the chat reads through the page.
+            UIFactory.CreatePanel("BG", canvasGO.transform, new Color(0f, 0f, 0f, PageBackdropRules.Opaque));
 
             rootPanel = UIFactory.CreatePanel("Root", canvasGO.transform, PanelColor, new Vector2(1600f, 1000f));
             var rrt = rootPanel.GetComponent<RectTransform>();
@@ -455,8 +460,14 @@ namespace CompetitiveRounds
             ClearContent();
             var setting = AvatarDefaults.ReadSetting();
             var cch = CharacterCreatorHandler.instance;
-            var faces = cch != null ? cch.playerFaces : null;
-            float k = CalibrateK(TileFace);
+            // UI pass 1 (1B, the look's broadcast-identity lever): while the samples show, every tile reads the picker's own sample array, not cch.playerFaces (never written here).
+            string sampleNote = null;
+            PlayerFace[] samples = SamplesShown ? SampleFaces(out sampleNote) : null;
+            var faces = samples ?? (cch != null ? cch.playerFaces : null);
+            var look = ReadLook(TileFace);
+            shownLook = look.Source + ", tile " + F(TileFace) + ": " + F(look.K) + " px per world unit";
+            // UI pass 1 (1B, the look's broadcast-identity lever): the open's one log line says what the samples are.
+            if (sampleNote != null) shownLook += ", " + sampleNote;
 
             // Header row 1: title, the auto-switch, a spacer, Back at the right edge.
             var header = Panel("Header", rootPanel.transform, new Color(0f, 0f, 0f, 0f), 0f, 48f);
@@ -506,24 +517,29 @@ namespace CompetitiveRounds
                 PlayerFace face = faces != null && s < faces.Length ? faces[s] : null;
                 bool present = face != null;
                 bool authored = present && !(face.eyeID == 0 && face.mouthID == 0 && face.detailID == 0 && face.detail2ID == 0);
-                bool clean = authored && AvatarDefaults.VanillaUsable(s);
+                // UI pass 1 (1B, the look's broadcast-identity lever): a sample's ids resolve in the base lists (SampleIds), the test VanillaClean applies, so it is clean; VanillaUsable(s) reads the account's own slot.
+                bool clean = authored && (samples != null || AvatarDefaults.VanillaUsable(s));
                 var tile = AvatarPickerRules.Tile(s, present, authored, clean, setting.Modded, setting.Vanilla);
-                BuildTile(rows[AvatarPickerRules.Row(s)].transform, tile, face, k);
+                // UI pass 1 (1B, the look's broadcast-identity lever): a sample is shown, never chosen: both of its buttons are dead.
+                if (samples != null) tile = AvatarPickerRules.SampleTile(tile);
+                BuildTile(rows[AvatarPickerRules.Row(s)].transform, tile, face, look);
             }
         }
 
         private static GameObject Panel(string name, Transform parent, Color color, float w, float h)
         {
             var go = UIFactory.CreatePanel(name, parent, color);
-            UIFactory.AddLE(go, minH: h, prefH: h, prefW: w > 0f ? w : -1f, flexW: w > 0f ? -1f : 1f);
+            // flexH 0: a row with a horizontal group reports the group's own flexible height (1,
+            // it expands its children), and the column would hand its left-over height to it.
+            UIFactory.AddLE(go, minH: h, prefH: h, prefW: w > 0f ? w : -1f, flexW: w > 0f ? -1f : 1f, flexH: 0f);
             content.Add(go);
             return go;
         }
 
-        private static void BuildTile(Transform row, PickerTile tile, PlayerFace face, float k)
+        private static void BuildTile(Transform row, PickerTile tile, PlayerFace face, PortraitLook look)
         {
             var cell = UIFactory.CreatePanel("Tile" + tile.Label, row, new Color(0f, 0f, 0f, 0f));
-            UIFactory.AddLE(cell, minH: 372f, prefH: 372f, flexW: 1f);
+            UIFactory.AddLE(cell, minH: 372f, prefH: 372f, flexW: 1f, flexH: 0f);
             UIFactory.AddVLG(cell, spacing: 6, forceExpandW: false, forceExpandH: false);
             AlignChildrenCenter(cell);
 
@@ -541,20 +557,21 @@ namespace CompetitiveRounds
                 var c = tile.Ring == PickerRing.Gold ? Gold : tile.Ring == PickerRing.Blue ? Blue : Red;
                 faceParent = Box("Ring", faceParent, c, TileFace + 12f).transform;
             }
-            var area = Box("Face", faceParent, FaceColor, TileFace);
+            var area = Box("Face", faceParent, look.Background, TileFace);
             if (UIFactory.tRectMask2D != null) { try { area.AddComponent(UIFactory.tRectMask2D); } catch { } }
-            if (!tile.Empty) Compose(area, face, k);
+            if (!tile.Empty) Compose(area, face, look);
 
             // The digit is an identity string: set raw, never a translation key.
             var label = UIFactory.CreateText("Label", cell.transform, "", 28f, Color.white, UIFactory.AlignMidCenter, new Vector2(TileFace, 34f));
             UIFactory.SetTextRaw(label, "<b>" + tile.Label + "</b>");
             var hint = UIFactory.CreateText("Hint", cell.transform, "", 15f,
                 tile.Dirty ? Red : DeadText, UIFactory.AlignMidCenter, new Vector2(TileFace + 100f, 22f));
+            // The red ring's legend says what it means once for all tiles (UI pass 1, U2);
+            // the line under the number stays in its place and speaks on hover only.
             if (tile.Empty) UIFactory.SetText(hint, "Empty");
-            else if (tile.Dirty) UIFactory.SetText(hint, "Has modded items");
 
             var buttons = UIFactory.CreatePanel("Buttons", cell.transform, new Color(0f, 0f, 0f, 0f), new Vector2(TileFace + 100f, 44f));
-            UIFactory.AddLE(buttons, minW: TileFace + 100f, minH: 44f, prefW: TileFace + 100f, prefH: 44f);
+            UIFactory.AddLE(buttons, minW: TileFace + 100f, minH: 44f, prefW: TileFace + 100f, prefH: 44f, flexH: 0f);
             UIFactory.AddHLG(buttons, spacing: 10, forceExpandW: false, forceExpandH: true);
             var t = tile;
             // The tile is built once per paint and never written after (AvatarPickerRules.Tile), so
@@ -567,11 +584,12 @@ namespace CompetitiveRounds
             Own(UIFactory.CreateButton("Modded", buttons.transform, "Modded", 18f,
                 t.ModdedEnabled ? Color.white : DeadText,
                 t.ModdedEnabled ? (t.IsModded ? Gold * 0.6f : ButtonColor) : DeadColor,
-                t.ModdedEnabled ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(moddedAct, tSlot); }) : null, new Vector2(132f, 40f)));
-            Own(UIFactory.CreateButton("Vanilla", buttons.transform, "Vanilla", 18f,
+                t.ModdedEnabled ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(moddedAct, tSlot); }) : null, new Vector2(132f, 44f)));
+            var vanillaBtn = Own(UIFactory.CreateButton("Vanilla", buttons.transform, "Vanilla", 18f,
                 t.VanillaEnabled ? Color.white : DeadText,
                 t.VanillaEnabled ? (t.IsVanilla ? Blue * 0.6f : ButtonColor) : DeadColor,
-                t.VanillaEnabled ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(vanillaAct, tSlot); }) : null, new Vector2(132f, 40f)));
+                t.VanillaEnabled ? (UnityEngine.Events.UnityAction)(() => { if (Mine()) Apply(vanillaAct, tSlot); }) : null, new Vector2(132f, 44f)));
+            if (tile.Dirty) vanillaBtn.AddComponent<AvatarPickerHover>().Bind(hint, "<b>" + I18n.Tr("Has modded items") + "</b>");
         }
 
         /// <summary>Client fold fix 1 (M2): the picker's own buttons act while the
@@ -644,6 +662,8 @@ namespace CompetitiveRounds
 
         private static void ToggleAuto()
         {
+            // UI pass 1 (1B, the look's broadcast-identity lever): while the samples show, the auto toggle writes nothing.
+            if (SamplesRefused("auto toggle")) return;
             if (!WriteGateOpen("auto toggle")) { Close(); return; }
             AvatarDefaults.SetAuto(!AvatarDefaults.ReadSetting().Auto);
             Rebuild();
@@ -651,6 +671,8 @@ namespace CompetitiveRounds
 
         private static void Apply(PickerAction action, int slot)
         {
+            // UI pass 1 (1B, the look's broadcast-identity lever): while the samples show, a nomination writes nothing.
+            if (SamplesRefused("nomination")) return;
             if (!WriteGateOpen("nomination")) { Close(); return; }
             switch (action)
             {
@@ -663,6 +685,76 @@ namespace CompetitiveRounds
             Rebuild();
         }
 
+        // UI pass 1 (1B, the look's broadcast-identity lever): the samples show on the broadcast identity alone, while its lever holds them on.
+        private static bool SamplesShown { get { return samplesOn && BroadcastMode.IsBroadcastIdentity; } }
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): TestPress "avatar:samples:1[:nonce]" fills the tiles with built-in sample faces, "avatar:samples:0[:nonce]" gives the account's own back; an open picker is drawn again at once. False for any other press; the caller has asked the identity.
+        internal static bool SamplesLever(string want)
+        {
+            bool on;
+            if (!AvatarPickerRules.SamplesAsked(want, out on)) return false;
+            samplesOn = on;
+            if (IsOpen) Rebuild();
+            Plugin.Log.LogInfo("[AVATARPICK] sample faces " + (on ? "on" : "off")
+                + (IsOpen ? "; the open page is drawn again: " + shownLook : "; the picker is closed, its next open follows"));
+            return true;
+        }
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): true, with one log line, while the samples show: no setter runs, so the config and the worn face stay as they are.
+        private static bool SamplesRefused(string what)
+        {
+            if (!SamplesShown) return false;
+            Plugin.Log.LogInfo("[AVATARPICK] " + what + " refused: the sample faces show; nothing is written");
+            return true;
+        }
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): up to eight different sample faces from the first ids of the loader's own lists, made per paint and held by that paint alone (never cch.playerFaces, never saved).
+        private static PlayerFace[] SampleFaces(out string note)
+        {
+            note = "no sample faces: no item loader";
+            var loader = CharacterCreatorItemLoader.instance;
+            if (loader == null) return null;
+            var eyeIds = SampleIds(loader, loader.eyes != null ? loader.eyes.Length : 0, CharacterItemType.Eyes, true);
+            var mouthIds = SampleIds(loader, loader.mouths != null ? loader.mouths.Length : 0, CharacterItemType.Mouth, true);
+            var detailIds = SampleIds(loader, loader.accessories != null ? loader.accessories.Length : 0, CharacterItemType.Detail, false);
+            note = "no sample faces: the lists gave " + eyeIds.Count + " eyes, " + mouthIds.Count + " mouths, " + detailIds.Count + " details";
+            if (eyeIds.Count == 0 || mouthIds.Count == 0 || detailIds.Count == 0) return null;
+            var faces = new PlayerFace[AvatarPickerRules.Tiles];
+            string ids = "";
+            int made = 0;
+            for (int k = 0; k < faces.Length; k++)
+            {
+                int e, m, d;
+                if (!AvatarPickerRules.SampleSlot(k, eyeIds.Count, mouthIds.Count, detailIds.Count, out e, out m, out d)) continue;
+                faces[k] = PlayerFace.CreateFace(eyeIds[e], Vector2.zero, mouthIds[m], Vector2.zero, detailIds[d], Vector2.zero, detailIds[0], Vector2.zero);
+                ids += " " + eyeIds[e] + "/" + mouthIds[m] + "/" + detailIds[d] + "/" + detailIds[0];
+                made++;
+            }
+            if (made == 0) return null;
+            note = made + " of " + faces.Length + " tiles show sample faces, eye/mouth/detail/detail2:" + ids;
+            return faces;
+        }
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): the ids among one list's first SampleSpan, below its length, whose item GetItem resolves; an eye or a mouth also needs a sprite to draw.
+        private static List<int> SampleIds(CharacterCreatorItemLoader loader, int length, CharacterItemType type, bool drawn)
+        {
+            var ids = new List<int>(AvatarPickerRules.SampleSpan);
+            for (int id = 0; id < length && id < AvatarPickerRules.SampleSpan; id++)
+            {
+                CharacterItem item = null;
+                try { item = loader.GetItem(id, type); } catch { }
+                if (item == null) continue;
+                if (drawn && item.sprite == null)
+                {
+                    SpriteRenderer sr = null;
+                    try { sr = item.GetComponent<SpriteRenderer>(); } catch { }
+                    if (sr == null || sr.sprite == null) continue;
+                }
+                ids.Add(id);
+            }
+            return ids;
+        }
+
         // ---- the face, composed from the game's own sprites -----------------------
         private struct Part
         {
@@ -671,14 +763,29 @@ namespace CompetitiveRounds
             internal int Order;
             internal float Scale;
             internal Vector2 Offset, FaceOffset, Size, PivotFrac;
+            internal Rect Drawn;          // what the sprite's own mesh covers, in world units about its pivot
+        }
+
+        /// <summary>What a tile takes from a live menu portrait (ReadLook).</summary>
+        private struct PortraitLook
+        {
+            internal float K;             // tile pixels per world unit of a part
+            internal Sprite Body;         // null: no portrait answered, the parts alone are shown
+            internal Color BodyColor;
+            internal Vector2 BodySize;    // tile pixels
+            internal Vector2 BodyAt;      // tile pixels from the parts' origin
+            internal float Share;         // the body's share of the portrait: the whole avatar's share of a tile
+            internal Color Background;
+            internal string Source;       // the log line
         }
 
         /// <summary>Vanilla's CharacterCreatorItemEquipper.EquipFace, in UI: the
-        /// four parts through the one funnel CharacterCreatorItemLoader.GetItem
-        /// (the mod's ids >= 1000 resolve in its prefix), each an Image with the
-        /// prefab's sprite and colour, placed by AvatarPickerRules.PartRect and
-        /// ordered by the prefab's sorting order.</summary>
-        private static void Compose(GameObject area, PlayerFace face, float k)
+        /// body of the menu portrait, then the four parts through the one funnel
+        /// CharacterCreatorItemLoader.GetItem (the mod's ids >= 1000 resolve in its
+        /// prefix), each an Image with the prefab's sprite and colour, placed by
+        /// AvatarPickerRules.PartRect, ordered by the prefab's sorting order and
+        /// fitted as one whole (AvatarPortraitRules.Fit).</summary>
+        private static void Compose(GameObject area, PlayerFace face, PortraitLook look)
         {
             var loader = CharacterCreatorItemLoader.instance;
             if (loader == null || face == null) return;
@@ -688,21 +795,62 @@ namespace CompetitiveRounds
             AddPart(parts, loader, face.detailID, CharacterItemType.Detail, face.detailOffset);
             AddPart(parts, loader, face.detail2ID, CharacterItemType.Detail, face.detail2Offset);
             parts.Sort((p, q) => p.Order.CompareTo(q.Order));
-            int n = 0;
-            foreach (var p in parts)
+            var rects = new Rect[parts.Count];   // x, y: the Image's centre; tile pixels about the parts' origin
+            float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+            if (look.Body != null)
             {
+                minX = look.BodyAt.x - look.BodySize.x / 2f; maxX = look.BodyAt.x + look.BodySize.x / 2f;
+                minY = look.BodyAt.y - look.BodySize.y / 2f; maxY = look.BodyAt.y + look.BodySize.y / 2f;
+            }
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
                 float w, h, x, y;
                 AvatarPickerRules.PartRect(p.Size.x, p.Size.y, p.PivotFrac.x, p.PivotFrac.y, p.Scale,
-                                           p.Offset.x, p.Offset.y, p.FaceOffset.x, p.FaceOffset.y, k,
+                                           p.Offset.x, p.Offset.y, p.FaceOffset.x, p.FaceOffset.y, look.K,
                                            out w, out h, out x, out y);
-                var go = UIFactory.CreatePanel("Part" + n++, area.transform, p.Color);
-                UIFactory.SetImageSprite(go, p.Sprite);
-                SetRaycast(go, false);
-                var rt = go.GetComponent<RectTransform>();
-                rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.sizeDelta = new Vector2(w, h);
-                rt.anchoredPosition = new Vector2(x, y);
+                rects[i] = new Rect(x, y, w, h);
+                float ox = (p.Offset.x + p.FaceOffset.x) * look.K, oy = (p.Offset.y + p.FaceOffset.y) * look.K, pk = p.Scale * look.K;
+                minX = Mathf.Min(minX, ox + p.Drawn.xMin * pk); maxX = Mathf.Max(maxX, ox + p.Drawn.xMax * pk);
+                minY = Mathf.Min(minY, oy + p.Drawn.yMin * pk); maxY = Mathf.Max(maxY, oy + p.Drawn.yMax * pk);
             }
+            float fit, dx, dy;
+            AvatarPortraitRules.Fit(minX, maxX, minY, maxY, look.Share * TileFace, out fit, out dx, out dy);
+            if (look.Body != null)
+                Place(area, "Body", look.Body, look.BodyColor, new Rect(look.BodyAt.x, look.BodyAt.y, look.BodySize.x, look.BodySize.y), fit, dx, dy);
+            for (int i = 0; i < parts.Count; i++)
+                Place(area, "Part" + i, parts[i].Sprite, parts[i].Color, rects[i], fit, dx, dy);
+        }
+
+        private static void Place(GameObject area, string name, Sprite sprite, Color color, Rect at, float fit, float dx, float dy)
+        {
+            var go = UIFactory.CreatePanel(name, area.transform, color);
+            UIFactory.SetImageSprite(go, sprite);
+            SetRaycast(go, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(at.width * fit, at.height * fit);
+            rt.anchoredPosition = new Vector2(at.x * fit + dx, at.y * fit + dy);
+        }
+
+        /// <summary>What a sprite draws, in world units about its pivot: its mesh
+        /// (tight for the game's sprites and for the mod's own, so a large empty
+        /// border of a picture does not count), else its bounds.</summary>
+        private static Rect DrawnOf(Sprite sprite)
+        {
+            try
+            {
+                var v = sprite.vertices;
+                if (v != null && v.Length > 2)
+                {
+                    Vector2 lo = v[0], hi = v[0];
+                    for (int i = 1; i < v.Length; i++) { lo = Vector2.Min(lo, v[i]); hi = Vector2.Max(hi, v[i]); }
+                    if (hi.x > lo.x && hi.y > lo.y) return Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y);
+                }
+            }
+            catch { }
+            var b = sprite.bounds;
+            return Rect.MinMaxRect(b.min.x, b.min.y, b.max.x, b.max.y);
         }
 
         private static void AddPart(List<Part> parts, CharacterCreatorItemLoader loader, int id, CharacterItemType type, Vector2 faceOffset)
@@ -726,29 +874,97 @@ namespace CompetitiveRounds
                 FaceOffset = faceOffset,
                 Size = sprite.bounds.size,
                 PivotFrac = pivot,
+                Drawn = DrawnOf(sprite),
             });
         }
 
-        /// <summary>Tile pixels per world unit from a live main-menu portrait
-        /// (its equipper's scaleM and its BG width), else the fallback.</summary>
-        private static float CalibrateK(float tile)
+        /// <summary>What a live main-menu portrait shows, in a tile's pixels: the
+        /// scale of its parts (the equipper's scaleM under the parts' parent), its
+        /// body, its background (AvatarPortraitRules says where each stands). Without
+        /// a portrait the parts alone at the fallback scale.</summary>
+        private static PortraitLook ReadLook(float tile)
         {
-            float fallback = AvatarPickerRules.FallbackK(tile);
+            var look = new PortraitLook
+            {
+                K = AvatarPickerRules.FallbackK(tile),
+                Share = AvatarPortraitRules.FallbackShare,
+                Background = FaceColor,
+                Source = "no live portrait",
+            };
             try
             {
-                var portraits = AvatarDefaults.MenuPortraits();
-                foreach (var p in portraits)
+                foreach (var p in AvatarDefaults.MenuPortraits())
                 {
                     if (p == null) continue;
                     var eq = p.GetComponentInChildren<CharacterCreatorItemEquipper>(true);
                     var bg = p.transform.Find("BG");
                     var bgRt = bg != null ? bg.GetComponent<RectTransform>() : null;
                     float bgW = bgRt != null ? bgRt.rect.width : 0f;
-                    if (eq != null && bgW > 0f) return AvatarPickerRules.Calibration(eq.scaleM, bgW, tile, fallback);
+                    var parent = eq != null && eq.itemParent != null ? eq.itemParent.transform : null;
+                    if (parent == null || !(bgW > 0f)) continue;
+                    float partScale, px, py;
+                    Walk(parent, p.transform, out partScale, out px, out py);
+                    float units = AvatarPortraitRules.PartUnits(eq.scaleM, partScale);
+                    look.K = AvatarPickerRules.Calibration(units, bgW, tile, look.K);
+                    look.Source = "portrait " + p.gameObject.name + " (playerId " + p.playerId + "): scaleM " + F(eq.scaleM)
+                        + " x parts " + F(partScale) + " = " + F(units) + " units per world unit, BG " + F(bgW);
+                    object bgImg = UIFactory.tImage != null ? bg.GetComponent(UIFactory.tImage) : null;
+                    var colorProp = bgImg != null ? bgImg.GetType().GetProperty("color", BindingFlags.Public | BindingFlags.Instance) : null;
+                    if (colorProp != null)
+                    {
+                        var c = (Color)colorProp.GetValue(bgImg);
+                        look.Background = new Color(c.r, c.g, c.b, 1f);
+                    }
+                    var body = BodyOf(parent);
+                    if (body == null) break;
+                    float bodyScale, bx, by;
+                    Walk(body.transform, p.transform, out bodyScale, out bx, out by);
+                    Vector2 world = body.sprite.bounds.size;
+                    float perUnit = tile / bgW;
+                    look.Body = body.sprite;
+                    look.BodyColor = body.color;
+                    look.BodySize = world * (bodyScale * perUnit);
+                    look.BodyAt = new Vector2(bx - px, by - py) * perUnit;
+                    look.Share = AvatarPortraitRules.BodyShare(Mathf.Max(world.x, world.y), bodyScale, bgW);
+                    look.Source += ", body " + body.sprite.name + " " + F(world.x) + " x " + F(bodyScale) + " = share " + F(look.Share);
+                    break;
                 }
             }
-            catch { }
-            return fallback;
+            catch (Exception ex) { look.Source += " (" + ex.Message + ")"; }
+            return look;
+        }
+
+        private static string F(float v) { return v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture); }
+
+        /// <summary>The portrait's body: the sprite that stands beside the parts'
+        /// parent and is shown.</summary>
+        private static SpriteRenderer BodyOf(Transform parts)
+        {
+            var holder = parts.parent;
+            for (int i = 0; holder != null && i < holder.childCount; i++)
+            {
+                var ch = holder.GetChild(i);
+                if (ch == parts || !ch.gameObject.activeSelf) continue;
+                var sr = ch.GetComponent<SpriteRenderer>();
+                if (sr != null && sr.enabled && sr.sprite != null) return sr;
+            }
+            return null;
+        }
+
+        private static void Walk(Transform from, Transform ancestor, out float scale, out float x, out float y)
+        {
+            var chain = new List<Transform>(4);
+            for (var t = from; t != null && t != ancestor; t = t.parent) chain.Add(t);
+            var scales = new float[chain.Count];
+            var xs = new float[chain.Count];
+            var ys = new float[chain.Count];
+            for (int i = 0; i < chain.Count; i++)
+            {
+                scales[i] = chain[i].localScale.x;
+                xs[i] = chain[i].localPosition.x;
+                ys[i] = chain[i].localPosition.y;
+            }
+            AvatarPortraitRules.Chain(scales, xs, ys, out scale, out x, out y);
         }
 
         private static void SetRaycast(GameObject go, bool on)
@@ -868,6 +1084,30 @@ namespace CompetitiveRounds
             if (CompetitiveUI.InputOwnedBesidesAvatarPicker) { AvatarPresetPicker.Close(); return; }
             if (Input.GetKeyDown(KeyCode.Escape)) { AvatarPresetPicker.Close(); return; }
             AvatarPresetPicker.CloseIfStale();
+        }
+    }
+
+    /// <summary>UI pass 1 (U2): why a greyed Vanilla button is grey, said in the
+    /// tile's own line while the mouse is over the button. Per frame: one rectangle
+    /// test; the text is written on a change only.</summary>
+    internal sealed class AvatarPickerHover : MonoBehaviour
+    {
+        private object line;
+        private string reason;
+        private bool shown;
+
+        internal void Bind(object hintLine, string why)
+        {
+            line = hintLine;
+            reason = why;
+        }
+
+        private void Update()
+        {
+            bool over = NativeUI.PointerOverActive(gameObject);
+            if (over == shown) return;
+            shown = over;
+            UIFactory.SetTextRaw(line, over ? reason : "");
         }
     }
 }

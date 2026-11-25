@@ -581,10 +581,9 @@ namespace CompetitiveRounds
         }
 
         /// <summary>First-timer Search-Ranked callout (Spirit, Aug 27):
-        /// bouncing gold pointer ABOVE the rainbow-tinted button, its down-
-        /// caret aimed at it (r1 finding 9 moved it up — under the button it
-        /// sat squarely on the tab bar; above is the title/alert text strip,
-        /// label-only). IMGUI so it has ZERO layout footprint; anchor rect
+        /// bouncing gold pointer in the rainbow-tinted button's own row, after
+        /// its buttons (under it is the tab bar, over it the player's name; UI
+        /// pass 1). IMGUI so it has ZERO layout footprint; anchor rect
         /// read LIVE per draw (#143); display-only, raycast-free by nature.
         /// Geometry and font scale with the uGUI canvas's width-match factor
         /// (r2 nit: fixed pixels read ~half-size on ultrawide). It stands down
@@ -614,15 +613,16 @@ namespace CompetitiveRounds
                 rankedHintStyle.fontSize = Mathf.RoundToInt(14f * k);
                 float bounce = 4f * k * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3f));
                 float w = 300f * k, h = 24f * k;
-                float cx = anchor.x + anchor.width * 0.5f;
-                var r = new Rect(cx - w * 0.5f, anchor.y - h - 20f * k, w, h);
-                var caret = new Rect(cx - 10f * k, anchor.y - 18f * k + bounce, 20f * k, 16f * k);
+                float left = Mathf.Min(NativeUI.RankedHintLeft(anchor), Screen.width - w - 28f * k);
+                float top = anchor.y + (anchor.height - h) * 0.5f;
+                var r = new Rect(left + 24f * k, top, w, h);
+                var caret = new Rect(left + bounce, top, 20f * k, h);
                 var bg = new Color(0.08f, 0.07f, 0.02f, 0.85f);
                 var old = GUI.color;
                 GUI.color = bg; GUI.DrawTexture(r, Texture2D.whiteTexture);
                 GUI.color = new Color(1f, 0.85f, 0.35f, 1f);
                 GUI.Label(r, I18n.Tr("Play your first ranked match here"), rankedHintStyle);
-                GUI.Label(caret, "v", rankedHintStyle);
+                GUI.Label(caret, "<", rankedHintStyle);
                 GUI.color = old;
             }
             catch { }
@@ -972,12 +972,13 @@ namespace CompetitiveRounds
                 : new string(ffaHudNameBuffer, start, count - start);
         }
 
+        /// <summary>A player's skin colour as the colour of its name: the one rule
+        /// (UI pass 1, U3), on the row refresh (0.5 s).</summary>
         private static Color FfaHudReadableNameColor(Color raw)
         {
-            float max = Mathf.Max(raw.r, Mathf.Max(raw.g, raw.b));
-            float min = Mathf.Min(raw.r, Mathf.Min(raw.g, raw.b));
-            if (max <= 0.2f || min >= 0.82f) return Color.white;
-            return new Color(raw.r, raw.g, raw.b, 1f);
+            Color c;
+            return ColorUtility.TryParseHtmlString(
+                ReadableColorRules.Hex("#" + ColorUtility.ToHtmlStringRGB(raw), "#FFFFFF"), out c) ? c : Color.white;
         }
 
         private static int ffaHudLayoutTarget = -1;
@@ -2003,7 +2004,7 @@ namespace CompetitiveRounds
                 // Dim backdrop + eat stray clicks outside the box (IMGUI side).
                 GUI.color = new Color(0f, 0f, 0f, 0.55f);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
-                GUI.color = new Color(0.10f, 0.11f, 0.14f, 0.98f);
+                GUI.color = new Color(0.10f, 0.11f, 0.14f, PageBackdropRules.Opaque);
                 GUI.DrawTexture(new Rect(x, y, w, h), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.Label(new Rect(x, y + 6f, w, 22f),
@@ -2054,7 +2055,7 @@ namespace CompetitiveRounds
                 float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
                 GUI.color = new Color(0f, 0f, 0f, 0.55f);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
-                GUI.color = new Color(0.10f, 0.11f, 0.14f, 0.98f);
+                GUI.color = new Color(0.10f, 0.11f, 0.14f, PageBackdropRules.Opaque);
                 GUI.DrawTexture(new Rect(x, y, w, h), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.Label(new Rect(x, y + 6f, w, 22f),
@@ -3917,7 +3918,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.55f), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
-                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, 0.98f), 0, 0);
+                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, PageBackdropRules.Opaque), 0, 0);
 
             // #115 companion: bugTitleStyle is created by EnsureBugStyles(),
             // whose only other caller is the SUBMIT modal — so opening this
@@ -4662,7 +4663,7 @@ namespace CompetitiveRounds
              * tables. Display-only IMGUI (no input path), so #141/#200 are
              * moot; IMGUI paints above the uGUI page, and DrawUI order keeps
              * every modal painting above THIS. */
-            if (NativeUI.HomeChatPaneVisible) { ChatOverlayTmp.Hide(); return; }  // the Home tab chat pane covers this
+            if (NativeUI.HomeChatPaneVisible || AvatarPresetPicker.IsOpen) { ChatOverlayTmp.Hide(); return; }  // the Home tab chat pane covers this; the avatar page is a page of its own (UI pass 1, U2)
 
             NativeUI.CopyChatTail(_chatEntryScratch, 8);
             var entries = _chatEntryScratch;
@@ -4850,7 +4851,7 @@ namespace CompetitiveRounds
             float w = 540, h = 170;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.94f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), I18n.Tr("Confirm"),
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             GUI.Label(new Rect(x + 12, y + 42, w - 24, 70), confirmMessage,
@@ -4954,7 +4955,7 @@ namespace CompetitiveRounds
             float w = 540, h = 118f + listH;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.93f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             string countNote = string.IsNullOrEmpty(artistPickerNoun) ? ""
                 : $"  <color=#999>({n} {artistPickerNoun}{(n == 1 ? "" : "s")})</color>";
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), $"{artistPickerTitle}{countNote}",
@@ -5044,7 +5045,7 @@ namespace CompetitiveRounds
             float w = 560, h = 158f + listH;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.93f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), playerSearchTitle,
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             GUI.Label(new Rect(x + 12, y + 40, w - 24, 20), "Steam name", adminLabelStyle);
@@ -5399,7 +5400,7 @@ namespace CompetitiveRounds
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
                 Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
-                new Color(0, 0, 0, 0.96f), 0, 0);
+                new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26),
                 $"Placement preview: '{cosTestName}' ({cosTestSlot})",
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
@@ -5655,7 +5656,7 @@ namespace CompetitiveRounds
             float h = Mathf.Min(620f, Mathf.Max(500f, Screen.height - 24f));
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.94f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), "Cosmetic submissions",
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             if (GUI.Button(new Rect(x + w - 90, y + 10, 78, 26), "Close")) { CloseCosmeticReview(); return; }
@@ -5865,7 +5866,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(
                 new Rect(x - 8, y - 8, w + 16, h + 16),
                 Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
-                new Color(0, 0, 0, 0.96f), 0, 0);
+                new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(
                 new Rect(x + 12, y + 10, w - 118, 28),
                 "Approved cosmetics awaiting a client update",
@@ -6052,7 +6053,7 @@ namespace CompetitiveRounds
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
                 Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
-                new Color(0, 0, 0, 0.96f), 0, 0);
+                new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             var titleStyle = new GUIStyle(adminLabelStyle)
                 { fontSize = 17, fontStyle = FontStyle.Bold, richText = false };
             GUI.Label(new Rect(x + 12, y + 10, w - 112, 28),
@@ -6164,7 +6165,7 @@ namespace CompetitiveRounds
             float w = 520, h = 168;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.93f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), artistPromptTitle,
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             GUI.Label(new Rect(x + 12, y + 44, w - 24, 20), artistPromptLabel, adminLabelStyle);
@@ -6199,7 +6200,7 @@ namespace CompetitiveRounds
             float w = 560, h = 220;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.92f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
 
             string title = adminPromptMode switch
             {
@@ -6360,7 +6361,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.45f), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
-                            ScaleMode.StretchToFill, true, 0, new Color(0.07f, 0.08f, 0.11f, 0.97f), 0, 0);
+                            ScaleMode.StretchToFill, true, 0, new Color(0.07f, 0.08f, 0.11f, PageBackdropRules.Opaque), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, 1), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(1f, 1f, 1f, 0.4f), 0, 0);
 
@@ -6921,7 +6922,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.55f), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
-                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, 0.98f), 0, 0);
+                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, PageBackdropRules.Opaque), 0, 0);
 
             GUI.Label(new Rect(x, y, w, PlayerReportUI.LabelH(24f, bugLabelStyle ?? GUI.skin.label)), I18n.Tr("<b>Game logs (tail)</b> — included with your report when the box is checked."),
                       bugLabelStyle ?? GUI.skin.label);
@@ -8482,7 +8483,7 @@ namespace CompetitiveRounds
                 float x = Screen.width - w - 40f;
                 float y = (Screen.height - h) * 0.5f;
                 GUI.DrawTexture(new Rect(x, y, w, h), tex, ScaleMode.StretchToFill, true, 0,
-                    new Color(0.07f, 0.08f, 0.12f, 0.93f), 0, 0);
+                    new Color(0.07f, 0.08f, 0.12f, PageBackdropRules.Opaque), 0, 0);
                 GUI.Label(new Rect(x, y + 8f, w, 20f),
                     $"<color=#FFC8F0><b>{I18n.TrF("Preview: {0}", I18n.Tr(name))}</b></color>", qcHintStyle);
                 GUI.Label(new Rect(x, y + h - 26f, w, 20f),
@@ -8877,7 +8878,7 @@ namespace CompetitiveRounds
             float y = (Screen.height - h) / 2f;
 
             GUI.DrawTexture(new Rect(x, y, w, h), bg, ScaleMode.StretchToFill, true, 0,
-                new Color(0.10f, 0.11f, 0.16f, 0.97f), 0, 0);
+                new Color(0.10f, 0.11f, 0.16f, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x, y + 14, w, 30),
                 I18n.Tr("Competitive ROUNDS — Data Consent"), consentTitleStyle);
             GUI.Label(new Rect(x + 24, y + 50, w - 48, h - 122f - warnH), body, consentBodyStyle);
@@ -8919,7 +8920,7 @@ namespace CompetitiveRounds
             float y = (Screen.height - h) / 2f;
 
             GUI.DrawTexture(new Rect(x, y, w, h), bg, ScaleMode.StretchToFill, true, 0,
-                new Color(0.10f, 0.11f, 0.16f, 0.97f), 0, 0);
+                new Color(0.10f, 0.11f, 0.16f, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x, y + 14, w, 30),
                 I18n.Tr("Competitive ROUNDS — Data Consent"), consentTitleStyle);
             // Clamped to the screen like the first page: a question longer than the

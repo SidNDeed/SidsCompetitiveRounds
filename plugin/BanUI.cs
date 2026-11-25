@@ -346,7 +346,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.5f), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
-                            ScaleMode.StretchToFill, true, 0, new Color(0.08f, 0.06f, 0.07f, 0.98f), 0, 0);
+                            ScaleMode.StretchToFill, true, 0, new Color(0.08f, 0.06f, 0.07f, PageBackdropRules.Opaque), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, 2), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(1f, 0.35f, 0.35f, 0.9f), 0, 0);
 

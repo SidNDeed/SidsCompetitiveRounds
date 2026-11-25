@@ -3162,7 +3162,7 @@ namespace CompetitiveRounds
                 bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
                 if (!ok) return FALLBACK;
             }
-            return hex;
+            return ReadableColorRules.Hex(hex, FALLBACK);   // UI pass 1 (U3)
         }
 
         private static string Trunc(string s, int n)

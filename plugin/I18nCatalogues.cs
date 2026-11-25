@@ -36,6 +36,16 @@ namespace CompetitiveRounds
 
         private static readonly Dictionary<string, string> ES = new Dictionary<string, string>
         {
+            // UI pass 1 (U6)
+            ["{0:N0} / {1:N0} XP"] = "{0:N0} / {1:N0} XP",
+            ["Solo none"] = "Solo: nada",
+            ["Duo none"] = "Dúo: nada",
+            ["Solo {0}W / {1}L ({2})"] = "Solo {0}W / {1}L ({2})",
+            ["Duo {0}W / {1}L ({2})"] = "Dúo {0}W / {1}L ({2})",
+            ["1v2 board: #{0} of {1}"] = "Tabla 1v2: #{0} de {1}",
+            ["<color=#FFB347>2v2:</color> {0}W / {1}L ({2})"] = "<color=#FFB347>2v2:</color> {0}W / {1}L ({2})",
+            ["<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})"] = "<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})",
+            ["RD: {0:N0}    Peak: {1:N0}"] = "RD: {0:N0}    Pico: {1:N0}",
             // Title-ladder display names (server data: shop_items rows).
             // Registered for extraction in tools/shop_strings.json, not
             // harvested from a call site -- no plugin file carries them as
@@ -4203,6 +4213,16 @@ namespace CompetitiveRounds
 
         private static readonly Dictionary<string, string> RU = new Dictionary<string, string>
         {
+            // UI pass 1 (U6)
+            ["{0:N0} / {1:N0} XP"] = "{0:N0} / {1:N0} XP",
+            ["Solo none"] = "Соло: нет",
+            ["Duo none"] = "Дуо: нет",
+            ["Solo {0}W / {1}L ({2})"] = "Соло {0}W / {1}L ({2})",
+            ["Duo {0}W / {1}L ({2})"] = "Дуо {0}W / {1}L ({2})",
+            ["1v2 board: #{0} of {1}"] = "Таблица 1v2: #{0} из {1}",
+            ["<color=#FFB347>2v2:</color> {0}W / {1}L ({2})"] = "<color=#FFB347>2v2:</color> {0}W / {1}L ({2})",
+            ["<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})"] = "<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})",
+            ["RD: {0:N0}    Peak: {1:N0}"] = "RD: {0:N0}    Пик: {1:N0}",
             // Title-ladder display names (server data: shop_items rows).
             // Registered for extraction in tools/shop_strings.json, not
             // harvested from a call site -- no plugin file carries them as
@@ -8364,6 +8384,16 @@ namespace CompetitiveRounds
 
         private static readonly Dictionary<string, string> UK = new Dictionary<string, string>
         {
+            // UI pass 1 (U6)
+            ["{0:N0} / {1:N0} XP"] = "{0:N0} / {1:N0} XP",
+            ["Solo none"] = "Соло: немає",
+            ["Duo none"] = "Дуо: немає",
+            ["Solo {0}W / {1}L ({2})"] = "Соло {0}W / {1}L ({2})",
+            ["Duo {0}W / {1}L ({2})"] = "Дуо {0}W / {1}L ({2})",
+            ["1v2 board: #{0} of {1}"] = "Таблиця 1v2: #{0} з {1}",
+            ["<color=#FFB347>2v2:</color> {0}W / {1}L ({2})"] = "<color=#FFB347>2v2:</color> {0}W / {1}L ({2})",
+            ["<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})"] = "<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})",
+            ["RD: {0:N0}    Peak: {1:N0}"] = "RD: {0:N0}    Пік: {1:N0}",
             // Title-ladder display names (server data: shop_items rows).
             // Registered for extraction in tools/shop_strings.json, not
             // harvested from a call site -- no plugin file carries them as
@@ -9638,7 +9668,7 @@ namespace CompetitiveRounds
             ["Avg Game Length (minutes)"] = "Сер. тривалість гри (хв)",
             ["Avg Key Presses per Game"] = "Сер. натискань клавіш за гру",
             ["Avg Keystrokes per Second (in combat)"] = "Сер. натискань клавіш за секунду (у бою)",
-            ["Avg Mate Elo"] = "Сер. Elo союзн.",
+            ["Avg Mate Elo"] = "Elo союзн.",
             ["AvgPl"] = "Сер. місце",
             ["Avoid in Ranked Matchmaking"] = "Уникати в підборі Ranked",
             ["Azure Comet"] = "Лазурова комета",
@@ -12452,6 +12482,16 @@ namespace CompetitiveRounds
 
         private static readonly Dictionary<string, string> SV = new Dictionary<string, string>
         {
+            // UI pass 1 (U6)
+            ["{0:N0} / {1:N0} XP"] = "{0:N0} / {1:N0} XP",
+            ["Solo none"] = "Solo ingen",
+            ["Duo none"] = "Duo ingen",
+            ["Solo {0}W / {1}L ({2})"] = "Solo {0}W / {1}L ({2})",
+            ["Duo {0}W / {1}L ({2})"] = "Duo {0}W / {1}L ({2})",
+            ["1v2 board: #{0} of {1}"] = "1v2-tavlan: #{0} av {1}",
+            ["<color=#FFB347>2v2:</color> {0}W / {1}L ({2})"] = "<color=#FFB347>2v2:</color> {0}W / {1}L ({2})",
+            ["<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})"] = "<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})",
+            ["RD: {0:N0}    Peak: {1:N0}"] = "RD: {0:N0}    Topp: {1:N0}",
             // Title-ladder display names (server data: shop_items rows).
             // Registered for extraction in tools/shop_strings.json, not
             // harvested from a call site -- no plugin file carries them as
@@ -13726,7 +13766,7 @@ namespace CompetitiveRounds
             ["Avg Game Length (minutes)"] = "Snittmatchlängd (minuter)",
             ["Avg Key Presses per Game"] = "Tangenttryck per match i snitt",
             ["Avg Keystrokes per Second (in combat)"] = "Tangenttryck per sekund i snitt (i strid)",
-            ["Avg Mate Elo"] = "Snitt-Elo för lagkamrater",
+            ["Avg Mate Elo"] = "Elo lagkamr.",
             ["AvgPl"] = "Snittpl.",
             ["Avoid in Ranked Matchmaking"] = "Undvik i Ranked-matchning",
             ["Azure Comet"] = "Azurkomet",

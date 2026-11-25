@@ -942,7 +942,7 @@ namespace CompetitiveRounds
                 bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
                 if (!ok) return TITLE_FALLBACK_HEX;
             }
-            return hex;
+            return ReadableColorRules.Hex(hex, TITLE_FALLBACK_HEX);   // UI pass 1 (U3)
         }
 
         /// <summary>Title + elo decoration for a fighter, matched through the

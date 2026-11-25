@@ -307,6 +307,16 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // UI pass 1: the page's alpha, the portrait, readable colours, a name's
+            // room, the audit's judgement and the record lines.
+            if (!RunSuite("uipass", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = UiPassRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // The built mod DLL's bytes: the standalone variant marker in UTF-16LE,
             // no other variant's marker and no path text; the scanner is proven on
             // planted bytes first, and the case prints the hash of the file it read.

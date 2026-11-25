@@ -187,7 +187,7 @@ RESET = "internal static void Reset()"
 PLACE = "private static void PlaceRow(ListMenuButton anchor)"
 ENSURE = "private static void EnsureCanvas()"
 REBUILD = "private static void Rebuild()"
-COMPOSE = "private static void Compose(GameObject area, PlayerFace face, float k)"
+COMPOSE = "private static void Compose(GameObject area, PlayerFace face, PortraitLook look)"
 ADD_PART = ("private static void AddPart(List<Part> parts, CharacterCreatorItemLoader loader, "
             "int id, CharacterItemType type, Vector2 faceOffset)")
 APPLY = "private static void Apply(PickerAction action, int slot)"
@@ -560,7 +560,7 @@ def _p11(src):
     g = rf.find(GEN_GUARD)
     assert g != -1 and g < rf.find("Close();"), "the per-frame tick's staleness check closes without a catalogue change"
     code = _code(pp)
-    assert code.count("Compose(area, face, k)") == 1, "the face is composed from more than one site"
+    assert code.count("Compose(area, face, look)") == 1, "the face is composed from more than one site"
     assert "AvatarPickerRules.PartRect(" in _body(pp, COMPOSE), "the composition does not use the rules' rect"
 
 

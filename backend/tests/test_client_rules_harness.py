@@ -2147,6 +2147,56 @@ def test_each_cosmetic_carrier_case_passes_with_a_measurement(harness_run, name)
         "the case printed no measurement: " + line)
 
 
+# -- UI pass 1: what its rules decide (suite uipass) -------------------------
+
+_UIPASS_CASES = [
+    "page: opaque with the main menu behind it and no online room, as before everywhere else",
+    "portrait: the scales of the chain multiply, a child's place is scaled by its parents",
+    "portrait: the game's own numbers give ten units a world unit, a body of 82 percent and 24.5 px a unit in a 196 px tile",
+    "portrait: a body, a background or a scale that was not read gives no share and no calibration (the caller then takes the fallback's 80 percent)",
+    "portrait: the body alone stands as it is; with a hat twice its height the whole is halved and moved to the tile's middle",
+    "portrait: nothing to show is drawn at its own scale, unmoved",
+    "colour: each of the repository's rank colours reads at 4.5 to 1 and is left as it is",
+    "colour: pure blue and Discord's dark blue are lifted to 4.5 to 1, no further than they must",
+    "colour: black becomes a grey that reads, white stays white",
+    "colour: a missing or unreadable one gives the fallback, the fallback goes through the rule too, and without one it is white",
+    "colour: three digits, no hash and an alpha are read; the alpha is dropped",
+    "colour: over 4096 colours a readable one is never changed, every other is lifted, all read, and no channel overtakes another",
+    "colour: the contrast is WCAG's (white on black 21, #767676 on white 4.54)",
+    "board: the player column takes what its neighbours do not need, the row stays as wide, none grows and an unknown one stays as built",
+    "board: with nothing measured every column is as built",
+    "name: without a title the whole column, with one all the title leaves, never under 60 percent",
+    "name: at the top left it runs up to the title's text less the gap, and never has less than its own box",
+    "cut: a cell that shows its name and title whole has lost nothing; a cut name, a cut title and a dropped title are lost",
+    "lever: audit:<word> and audit-all[:langs][:nonce] are audits, every other press is not",
+    "CUT: one pixel over its box in a mode that hides, by width or wrapped by height, or by the engine's own word; a mode that runs on is not cut, an unknown want neither",
+    "OVERLAP: more than two pixels each way, two in one way are none",
+    "OUTSIDE: by how much a rectangle leaves its window in a way that does not scroll; one pixel is free",
+    "DOUBLE: two words or more make a key, spaces and lines alike; one word and bare numbers do not",
+    "FAINT: the colours a text is drawn in, the inner one where two stand, and none that colours nothing",
+    "FAINT: a colour over another by its alpha, the contrast by WCAG, the line at 3 to 1",
+    "line: the word, the surface, the kind, the path, the first 60 characters on one line, the numbers",
+    "record: a ratio is the share of wins in percent, and nothing where nothing was played",
+    "record: a number has its thousands separators",
+]
+
+
+def test_the_ui_pass_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "uipass" in suites, "the UI pass suite did not report"
+    run, fail, verdict = suites["uipass"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    assert run == len(_UIPASS_CASES), "the suite has %d cases, this pin names %d" % (run, len(_UIPASS_CASES))
+
+
+@pytest.mark.parametrize("name", _UIPASS_CASES)
+def test_each_ui_pass_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "uipass")
+    assert line.startswith("[uipass] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
 # -- ask 14: the player report form's rules (suite playerreport) --------
 #
 # PlayerReportRules.cs decides what a press on Send may send, what each of the

@@ -852,6 +852,23 @@ namespace CompetitiveRounds
             return LOCALE_EN;
         }
 
+        /// <summary>UI pass 1 (1B, the look's CUT class): every form of one English source: the source
+        /// itself, then its text in each installed catalogue (a catalogue without it adds nothing). A box
+        /// that holds the widest of these holds its text in every language (UIFactory.HoldLongest).</summary>
+        internal static List<string> AllForms(string english)
+        {
+            var forms = new List<string>();
+            if (string.IsNullOrEmpty(english)) return forms;
+            forms.Add(english);
+            string key = NormalizeLf(english);
+            foreach (var cat in _catalogues.Values)
+            {
+                string t;
+                if (cat.TryGetValue(key, out t) && !string.IsNullOrEmpty(t)) forms.Add(t);
+            }
+            return forms;
+        }
+
         public static void RegisterCatalogue(string locale, Dictionary<string, string> entries)
         {
             if (string.IsNullOrEmpty(locale) || entries == null) return;

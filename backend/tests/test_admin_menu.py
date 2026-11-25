@@ -331,7 +331,6 @@ _VERDICT = re.compile(r'new Verdict\(\s*"([^"]+)",\s*Kind\.(\w+)\s*\)')
 # recolours or relabels the button does not. A rebase onto a main that itself
 # changed one of these handlers re-pins the row after reading the change.
 BASE_HANDLERS = {
-    "ARefresh": (297, "1727c8089f1d8a31"),
     "ABan": (25, "62dc01d8587143cb"),
     "AGrant": (44, "8cbd42c130000f13"),
     "ARev": (29, "b18258cce4b7bef6"),
@@ -771,7 +770,7 @@ def test_h13_every_section_header_is_c_sub_and_bold():
 def _h14(src):
     nu = src[NU]
     build = _body(nu, BUILD)
-    assert 'UIFactory.CreateButton("ARefresh", hdrRow.transform,' in build
+    assert "ARefresh" not in build, "the bottom bar's Refresh fetches this tab's lists (UI pass 1, RefreshOpenTabData)"
     assert 'UIFactory.CreateButton("ARev", seriesHdrRow.transform,' in build
     assert 'UIFactory.CreateButton("AALFull", actHdrRow.transform,' in build
     assert "seriesHdrRow.transform.SetParent(adminPageQueues.transform, false);" in build
@@ -929,7 +928,7 @@ def test_i3_the_adminmenu_suite_is_registered_and_its_files_compiled():
 
 CREATE_TEXT = "public static object CreateText(string name,Transform parent,string text,float fontSize,Color color,"
 VERDICT_SITE = re.compile(r'UIFactory\.CreateButton\(\$"A(QA|QD|FDT|BU|SB1|SB2|SB3)\{idx\}", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
-HEADER_SITE = re.compile(r'UIFactory\.CreateButton\("(ARefresh|ARev|AALFull|ABSearch)", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
+HEADER_SITE = re.compile(r'UIFactory\.CreateButton\("(ARev|AALFull|ABSearch)", \w+\.transform, "[^"]*", (\d+)f, C_WHITE,')
 
 
 def _h19(src):
@@ -950,7 +949,7 @@ def _h19(src):
     for sig in (BUILD, BANNED):
         for m in HEADER_SITE.finditer(_body(nu, sig)):
             headers[m.group(1)] = int(m.group(2))
-    assert sorted(headers) == ["AALFull", "ABSearch", "ARefresh", "ARev"], headers
+    assert sorted(headers) == ["AALFull", "ABSearch", "ARev"], headers
     packed = re.findall(r"UIFactory\.CreateButton\(id, row, l\.Label, (\d+)f, C_WHITE,", _body(nu, LAUNCHER))
     assert len(packed) == 1, packed
     for name, asked in sorted(headers.items()) + [("packed", int(packed[0]))]:

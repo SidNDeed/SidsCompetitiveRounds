@@ -213,6 +213,46 @@ namespace CompetitiveRounds
             name = (colon >= 0 ? rest.Substring(0, colon) : rest).Trim();
             return menu;
         }
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): the press lever's word for the picker's sample faces.
+        internal const string SamplesWord = "avatar:samples:";
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): "avatar:samples:1[:nonce]" asks for the sample faces, any other word after the prefix ("0") for the account's own presets; true when the press is this lever.
+        internal static bool SamplesAsked(string want, out bool on)
+        {
+            on = false;
+            string rest = want ?? "";
+            if (!rest.StartsWith(SamplesWord, System.StringComparison.Ordinal)) return false;
+            rest = rest.Substring(SamplesWord.Length);
+            int colon = rest.IndexOf(':');
+            on = (colon >= 0 ? rest.Substring(0, colon) : rest).Trim() == "1";
+            return true;
+        }
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): the samples draw on id 0 and the next eight of each of the loader's three lists (the picker also stops at a list's length).
+        internal const int SampleSpan = Tiles + 1;
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): sample k's places in the usable eye, mouth and detail ids (each list ascending): k + 1 in mixed radix over the three counts, the mouth and the detail turned by the eye's digit. Different k give different faces and none is all zero; with SampleSpan ids in every list sample k takes index k + 1 of each, so any two samples differ in every part. False past the lists' room.
+        internal static bool SampleSlot(int k, int eyes, int mouths, int details, out int eye, out int mouth, out int detail)
+        {
+            eye = mouth = detail = 0;
+            if (k < 0 || eyes <= 0 || mouths <= 0 || details <= 0) return false;
+            long c = (long)k + 1;
+            if (c >= (long)eyes * mouths * details) return false;
+            int a = (int)(c % eyes), b = (int)(c / eyes % mouths), g = (int)(c / ((long)eyes * mouths) % details);
+            eye = a;
+            mouth = (a + b) % mouths;
+            detail = (a + g) % details;
+            return true;
+        }
+
+        // UI pass 1 (1B, the look's broadcast-identity lever): a tile that shows a sample is shown, never chosen: its rings stay the account's choices and both of its buttons are dead.
+        internal static PickerTile SampleTile(PickerTile t)
+        {
+            t.ModdedEnabled = false;
+            t.VanillaEnabled = false;
+            return t;
+        }
     }
 
     /// <summary>What the game says about one main-menu row (AvatarPresetPicker.cs

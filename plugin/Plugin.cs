@@ -1285,7 +1285,7 @@ namespace CompetitiveRounds
             );
             BroadcastTestPress = Config.Bind(
                 "Broadcast", "TestPress", "",
-                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). While the avatar picker is open the name is looked for there first. 'menu:ObjectName[:nonce]' presses the main-menu row of that name (e.g. menu:AvatarPresetsButton:1) while the overlay and the picker are closed. The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
+                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). While the avatar picker is open the name is looked for there first. 'menu:ObjectName[:nonce]' presses the main-menu row of that name (e.g. menu:AvatarPresetsButton:1) while the overlay and the picker are closed. 'audit:word' writes to the log what a player would see wrong on the open surfaces (cut, overlapping, outside, dead, double, faint); 'audit-all[:nonce]' opens each tab and sub-tab first, 'audit-all:langs' in each language. The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
             );
             BroadcastTestSecureUrl = Config.Bind(
                 "Broadcast", "TestSecureUrl", "",
@@ -2921,6 +2921,9 @@ namespace CompetitiveRounds
                 if (string.Equals(want, _testPressLast, StringComparison.Ordinal)) return;
                 _testPressLast = want;
                 if (want.Length == 0) return;
+                if (UiAudit.TryLever(want)) return;   // UI pass 1 (U5): audit:<word>, audit-all[:langs]
+                // UI pass 1 (1B, the look's broadcast-identity lever): avatar:samples:1 / avatar:samples:0 (each [:nonce]) shows or hides the avatar picker's sample faces.
+                if (AvatarPresetPicker.SamplesLever(want)) return;
                 string name;
                 bool menu = AvatarPickerRules.PressesMenuRow(want, out name);
                 string outcome = menu ? NativeUI.DevPressMenuRow(name) : NativeUI.DevPressButton(name);
