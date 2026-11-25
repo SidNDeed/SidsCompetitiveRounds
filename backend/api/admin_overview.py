@@ -541,16 +541,35 @@ async def ended_bans(db, *, limit: int, offset: int, search: str, closer: str, a
 # ── One player ───────────────────────────────────────────────────────────────
 
 _usual: dict = {"at": None, "value": None}
+_usual_guard: dict = {"loop": None, "lock": None}
+
+
+def _usual_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    if _usual_guard["loop"] is not loop:
+        _usual_guard["loop"], _usual_guard["lock"] = loop, asyncio.Lock()
+    return _usual_guard["lock"]
+
+
+def _usual_fresh(clock) -> bool:
+    return _usual["at"] is not None and clock() - _usual["at"] < USUAL_KEEP_S
 
 
 async def dc_share_usual(db, clock=time.monotonic):
     """The middle disconnect share (SQL_USUAL), kept USUAL_KEEP_S in the
-    process; None when no player has enough ranked games."""
-    if _usual["at"] is None or clock() - _usual["at"] >= USUAL_KEEP_S:
+    process; None when no player has enough ranked games. One caller at a
+    time refreshes it: a caller that finds it stale takes the lock and asks
+    the freshness again once it holds the lock, so a caller that waited gets
+    the value the refresh before it read and sends no statement."""
+    if _usual_fresh(clock):
+        return _usual["value"]
+    async with _usual_lock():
+        if _usual_fresh(clock):
+            return _usual["value"]
         started = clock()
         v = (await db.execute(text(SQL_USUAL), {"min_games": USUAL_MIN_GAMES})).scalar()
         _usual["at"], _usual["value"] = started, None if v is None else round(float(v), 4)
-    return _usual["value"]
+        return _usual["value"]
 
 
 async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default_rating: float, purged,

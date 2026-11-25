@@ -34,13 +34,18 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _kept_in_the_process():
+    return ((ao._kept, ("at", "body")), (ao._usual, ("at", "value")), (ao._builder, ("loop", "lock")),
+            (ao._usual_guard, ("loop", "lock")))
+
+
 @pytest.fixture(autouse=True)
 def _nothing_kept():
-    for d, keys in ((ao._kept, ("at", "body")), (ao._usual, ("at", "value")), (ao._builder, ("loop", "lock"))):
+    for d, keys in _kept_in_the_process():
         for k in keys:
             d[k] = None
     yield
-    for d, keys in ((ao._kept, ("at", "body")), (ao._usual, ("at", "value")), (ao._builder, ("loop", "lock"))):
+    for d, keys in _kept_in_the_process():
         for k in keys:
             d[k] = None
 
@@ -256,6 +261,48 @@ def test_a_cancelled_builder_frees_the_place():
     _run(go())
 
 
+# ── the usual share ──────────────────────────────────────────────────────────
+
+def _usual_reads(usual, callers=6):
+    """The statements that `callers` calls of `usual` send when they arrive at
+    once on a cold process, and what each call answers. The read takes a
+    while, so the others arrive while the first one runs."""
+    sent = []
+
+    class _Row:
+        def scalar(self):
+            return 0.25
+
+    class _UsualDb:
+        async def execute(self, stmt, params=None):
+            sent.append(str(stmt))
+            await asyncio.sleep(0.05)
+            return _Row()
+
+    async def go():
+        return await asyncio.gather(*(usual(_UsualDb()) for _ in range(callers)))
+    return sent, _run(go())
+
+
+def test_several_cold_calls_of_the_usual_share_at_once_send_its_statement_once():
+    sent, got = _usual_reads(ao.dc_share_usual)
+    assert sent == [ao.SQL_USUAL] and got == [0.25] * 6, (len(sent), got)
+
+
+_SECOND_QUESTION = '    async with _usual_lock():\n        if _usual_fresh(clock):\n            return _usual["value"]\n'
+
+
+def test_mutant_the_usual_shares_second_freshness_question_out_is_red():
+    """The freshness not asked again once the lock is held: every caller that
+    waited sends the statement itself. The unchanged copy sends it once."""
+    sent, got = _usual_reads(_changed(ao.dc_share_usual, _SECOND_QUESTION, "    async with _usual_lock():\n"))
+    print("RED", len(sent), "statements from six cold calls at once")
+    assert len(sent) == 6 and got == [0.25] * 6, (len(sent), got)
+    ao._usual["at"] = None
+    sent, _ = _usual_reads(_changed(ao.dc_share_usual, _SECOND_QUESTION, _SECOND_QUESTION))
+    assert len(sent) == 1, len(sent)
+
+
 # ── the three routes ─────────────────────────────────────────────────────────
 
 def _route(path):
@@ -349,12 +396,14 @@ def _gate_problems(handler, path, monkeypatch) -> list:
 
 
 def _changed(handler, old, new):
-    """The handler's own source with one change, defined in a copy of main's
-    namespace (the copy of the mutant; main.py is not edited)."""
+    """The function's own source with one change, defined in a copy of its
+    module's namespace (the copy of the mutant; the module's file is not
+    edited). The copy's names are the module's objects, so its kept state is
+    the module's."""
     src = textwrap.dedent(inspect.getsource(handler))
     src = src[src.index("async def "):]
     assert src.count(old) == 1, (old, src.count(old))
-    ns = dict(main.__dict__)
+    ns = dict(handler.__globals__)
     exec(compile(src.replace(old, new), "<mutant>", "exec"), ns)
     return ns[handler.__name__]
 
