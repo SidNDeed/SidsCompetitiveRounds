@@ -1794,14 +1794,12 @@
   "Lightning",
   "Lightspeed",
   "Lime",
-  "Limits: one message every 10 minutes and five a day.",
   "Link code: {0}",
   "Link codes are disabled on the broadcast seat.",
   "Link your Discord account first (Home tab) to use RLFP pings.",
   "Link your Discord first (Home tab)",
   "Link your Discord first: Home tab -> Get Link Code, then !link YOUR_CODE in Discord.",
   "Linked accounts",
-  "Linked accounts: {0}",
   "Links",
   "Links of the banned account: {0}",
   "Lists players who have not run the mod recently on every leaderboard, greyed and tagged (inactive).",
@@ -2542,7 +2540,7 @@
   "Regen",
   "Region Time",
   "Region distribution",
-  "Region: {0}",
+  "Region: {0}     Linked accounts: {1}",
   "Regions",
   "Regular",
   "Rejected Reports",
@@ -3241,7 +3239,7 @@
   "Too many messages - try again in {0} minutes.",
   "Too many messages - try again in {0} seconds.",
   "Too many messages - wait a minute and try again.",
-  "Too many messages to the admins.",
+  "Too many messages to the admins. {0} Limits: one message every 10 minutes and five a day.",
   "Too many recipients for one message.",
   "Too many requests at once - wait a few seconds and try again",
   "Top Dog",
@@ -3638,12 +3636,11 @@
   "account deleted",
   "actions, 30 UTC days",
   "admin {0}",
+  "account deleted, {0}",
   "advanced",
   "advisory",
   "after a handful of series",
   "also locks when any game is decided",
-  "also used by one other account",
-  "also used by {0} other accounts",
   "always earns x1.5 pay",
   "an empty slot - no crash, no fallback",
   "anim_fps must be 0.5-15",
@@ -3737,7 +3734,6 @@
   "face",
   "final 24h check-in",
   "finished series: result stands",
-  "first seen {0}",
   "first team to 2 games",
   "first to {0}",
   "follows the character you actually play",
@@ -3785,8 +3781,6 @@
   "kill boundary",
   "kills",
   "largest visible win in heavy firefights",
-  "last on {0}",
-  "last seen {0}",
   "leafy mushroom",
   "legendary",
   "lends its copy of the game to the banned account",
@@ -3824,6 +3818,7 @@
   "no - casual",
   "no - stop",
   "no build recorded for these games",
+  "name not known, {0}",
   "no card data",
   "no cards recorded",
   "no data",
@@ -3868,9 +3863,7 @@
   "off is crisper and slightly faster",
   "off is flat but faster",
   "off keeps lighting and drops the beams",
-  "on one day",
   "on the boards and in chat",
-  "on {0} days",
   "once Discord is linked, mail reaches you when the game is closed and you can reply from there",
   "one +24h extension",
   "one 0.3s block window",
@@ -3934,7 +3927,10 @@
   "recently online",
   "recordable setting?",
   "recorded once",
-  "region not known",
+  "region not known - {0}",
+  "region not known - {0}, first seen {1}",
+  "region not known - {0}, first seen {1}, last seen {2}",
+  "region not known - {0}, last seen {1}",
   "regular (converged)",
   "relay service",
   "removes allocation stutter",
@@ -4029,7 +4025,6 @@
   "unreadable PNG: {0}",
   "until {0}",
   "update mod",
-  "used by no other account",
   "utility",
   "via Discord",
   "voided",
@@ -4072,6 +4067,7 @@
   "{0} - cycle your equipped map skins",
   "{0} - move.  {1} - jump",
   "{0} - open / close the competitive menu",
+  "{0} ({1} different regions)",
   "{0} - open in-game chat",
   "{0} - refused",
   "{0} - shoot.  {1} - block",
@@ -4081,6 +4077,9 @@
   "{0} <b>won</b> {1}-{2}",
   "{0} Block Rate",
   "{0} Blocks",
+  "{0} - {1}, first seen {2}",
+  "{0} - {1}, first seen {2}, last seen {3}",
+  "{0} - {1}, last seen {2}",
   "{0} GOT A POINT",
   "{0} GOT HALF A POINT",
   "{0} Hit Rate",
@@ -4095,7 +4094,6 @@
   "{0} days left",
   "{0} did not return. The match ends as a disconnect.",
   "{0} did not return; seat released",
-  "{0} different regions",
   "{0} dps",
   "{0} elo",
   "{0} fewer than the 7-day mean of {1}",
@@ -4161,6 +4159,31 @@
   "{0}'s binder is private - they can still propose a trade to you",
   "{0}, the oldest from {1}",
   "{0}-card draw",
+  "{0}, also used by one other account",
+  "{0}, used by no other account",
+  "{0}, also used by {1} other accounts",
+  "{0}, last on {1}",
+  "{0}, last on {1}, also used by one other account",
+  "{0}, last on {1}, also used by {2} other accounts",
+  "{0}, last on {1}, used by no other account",
+  "{0}, last seen {1}",
+  "{0}, last seen {1} ({2} different regions)",
+  "{0}, on one day",
+  "{0}, on one day, also used by one other account",
+  "{0}, on one day, also used by {1} other accounts",
+  "{0}, on one day, last on {1}",
+  "{0}, on one day, last on {1}, also used by one other account",
+  "{0}, on one day, last on {1}, also used by {2} other accounts",
+  "{0}, on one day, last on {1}, used by no other account",
+  "{0}, on one day, used by no other account",
+  "{0}, on {1} days",
+  "{0}, on {1} days, also used by one other account",
+  "{0}, on {1} days, also used by {2} other accounts",
+  "{0}, on {1} days, last on {2}",
+  "{0}, on {1} days, last on {2}, also used by one other account",
+  "{0}, on {1} days, last on {2}, also used by {3} other accounts",
+  "{0}, on {1} days, last on {2}, used by no other account",
+  "{0}, on {1} days, used by no other account",
   "{0}-player FFA",
   "{0}-player FFA starting in 5 seconds!",
   "{0}: <color=#888>(not bound)</color>",
@@ -13135,11 +13158,6 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
-  "Limits: one message every 10 minutes and five a day.": {
-   "surface": "BanRules",
-   "location": "AppealRefusalText",
-   "kind": "Tr"
-  },
   "Link code: {0}": {
    "surface": "ApiClient",
    "location": "GenerateLinkCode",
@@ -13169,11 +13187,6 @@
    "surface": "BanAdminUI",
    "location": "LinksBody",
    "kind": "Tr"
-  },
-  "Linked accounts: {0}": {
-   "surface": "BanListRules",
-   "location": "RowText",
-   "kind": "TrF"
   },
   "Links": {
    "surface": "NativeUI",
@@ -16875,7 +16888,7 @@
    "location": "BuildComparePieChart",
    "kind": "Tr"
   },
-  "Region: {0}": {
+  "Region: {0}     Linked accounts: {1}": {
    "surface": "BanListRules",
    "location": "RowText",
    "kind": "TrF"
@@ -20370,10 +20383,10 @@
    "location": "RateLimitText",
    "kind": "Tr"
   },
-  "Too many messages to the admins.": {
+  "Too many messages to the admins. {0} Limits: one message every 10 minutes and five a day.": {
    "surface": "BanRules",
    "location": "AppealRefusalText",
-   "kind": "Tr"
+   "kind": "TrF"
   },
   "Too many recipients for one message.": {
    "surface": "MailClient",
@@ -22332,6 +22345,11 @@
   },
   "abandoned": {
    "surface": "AdminPageRules",
+  "account deleted, {0}": {
+   "surface": "BanListRules",
+   "location": "Who",
+   "kind": "TrF"
+  },
    "location": "SeriesStatus",
    "kind": "Tr"
   },
@@ -22374,16 +22392,6 @@
    "surface": "InfoViz",
    "location": "BuildBetWindow",
    "kind": "Tr"
-  },
-  "also used by one other account": {
-   "surface": "BanListRules",
-   "location": "LinkRowText",
-   "kind": "Tr"
-  },
-  "also used by {0} other accounts": {
-   "surface": "BanListRules",
-   "location": "LinkRowText",
-   "kind": "TrF"
   },
   "always earns x1.5 pay": {
    "surface": "InfoViz",
@@ -22850,11 +22858,6 @@
    "location": "BuildForfeitClock",
    "kind": "Tr"
   },
-  "first seen {0}": {
-   "surface": "BanListRules",
-   "location": "RegionRowText",
-   "kind": "TrF"
-  },
   "first team to 2 games": {
    "surface": "InfoViz",
    "location": "BuildTeamFormat",
@@ -23090,16 +23093,6 @@
    "location": "ReasonTr",
    "kind": "Tr"
   },
-  "last on {0}": {
-   "surface": "BanListRules",
-   "location": "LinkRowText",
-   "kind": "TrF"
-  },
-  "last seen {0}": {
-   "surface": "BanListRules",
-   "location": "RegionRowText, RegionText",
-   "kind": "TrF"
-  },
   "leafy mushroom": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -23262,6 +23255,11 @@
   },
   "nametag": {
    "surface": "NativeUI",
+  "name not known, {0}": {
+   "surface": "BanListRules",
+   "location": "Who",
+   "kind": "TrF"
+  },
    "location": "TrKindWord",
    "kind": "Tr"
   },
@@ -23505,20 +23503,10 @@
    "location": "ReasonTr",
    "kind": "Tr"
   },
-  "on one day": {
-   "surface": "BanListRules",
-   "location": "LinkRowText",
-   "kind": "Tr"
-  },
   "on the boards and in chat": {
    "surface": "InfoViz",
    "location": "BuildVisibilitySeats",
    "kind": "Tr"
-  },
-  "on {0} days": {
-   "surface": "BanListRules",
-   "location": "LinkRowText",
-   "kind": "TrF"
   },
   "once Discord is linked, mail reaches you when the game is closed and you can reply from there": {
    "surface": "SettingsDescriptors.g",
@@ -23835,10 +23823,25 @@
    "location": "BuildReportPipeline",
    "kind": "Tr"
   },
-  "region not known": {
+  "region not known - {0}": {
    "surface": "BanListRules",
    "location": "RegionRowText",
-   "kind": "Tr"
+   "kind": "TrF"
+  },
+  "region not known - {0}, first seen {1}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrF"
+  },
+  "region not known - {0}, first seen {1}, last seen {2}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrF"
+  },
+  "region not known - {0}, last seen {1}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrF"
   },
   "regular (converged)": {
    "surface": "InfoViz",
@@ -24310,11 +24313,6 @@
    "location": "RenderHostLobbySection",
    "kind": "Tr"
   },
-  "used by no other account": {
-   "surface": "BanListRules",
-   "location": "LinkRowText",
-   "kind": "Tr"
-  },
   "utility": {
    "surface": "NativeUI",
    "location": "TrKindWord",
@@ -24502,6 +24500,11 @@
   },
   "{0} + {1} more": {
    "surface": "SpectatorHud",
+  "{0} ({1} different regions)": {
+   "surface": "BanListRules",
+   "location": "RegionText",
+   "kind": "TrF"
+  },
    "location": "BuildTerminalLine",
    "kind": "TrF"
   },
@@ -24547,6 +24550,21 @@
   },
   "{0} - {1} games - {2} played": {
    "surface": "SessionReportModel",
+  "{0} - {1}, first seen {2}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrF"
+  },
+  "{0} - {1}, first seen {2}, last seen {3}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrF"
+  },
+  "{0} - {1}, last seen {2}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrF"
+  },
    "location": "Build",
    "kind": "TrF"
   },
@@ -24638,11 +24656,6 @@
   "{0} did not return; seat released": {
    "surface": "FfaReadmit",
    "location": "OnHoldsAnswer",
-   "kind": "TrF"
-  },
-  "{0} different regions": {
-   "surface": "BanListRules",
-   "location": "RegionText",
    "kind": "TrF"
   },
   "{0} dps": {
@@ -24947,6 +24960,131 @@
   },
   "{0} wins the game!": {
    "surface": "FfaMode",
+  "{0}, also used by one other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, also used by {1} other accounts": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, last on {1}": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, last on {1}, also used by one other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, last on {1}, also used by {2} other accounts": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, last on {1}, used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, last seen {1}": {
+   "surface": "BanListRules",
+   "location": "RegionText",
+   "kind": "TrF"
+  },
+  "{0}, last seen {1} ({2} different regions)": {
+   "surface": "BanListRules",
+   "location": "RegionText",
+   "kind": "TrF"
+  },
+  "{0}, on one day": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on one day, also used by one other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on one day, also used by {1} other accounts": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on one day, last on {1}": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on one day, last on {1}, also used by one other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on one day, last on {1}, also used by {2} other accounts": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on one day, last on {1}, used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on one day, used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days, also used by one other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days, also used by {2} other accounts": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days, last on {2}": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days, last on {2}, also used by one other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days, last on {2}, also used by {3} other accounts": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days, last on {2}, used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
+  "{0}, on {1} days, used by no other account": {
+   "surface": "BanListRules",
+   "location": "LinkRowText",
+   "kind": "TrF"
+  },
    "location": "SpectatorCheckGameOver",
    "kind": "TrF"
   },

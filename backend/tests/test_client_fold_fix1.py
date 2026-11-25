@@ -1004,6 +1004,68 @@ def test_f9_the_cut_text_line_shows_only_for_the_surface_that_owns_the_pointer()
 
 
 
+# == F11: each shown sentence of the ban and admin pages is one template ============
+#
+# In the class (BanListRules.cs, BanRules.cs, BanAdminUI.cs, NativeUI.Admin.cs,
+# AdminPageRules.cs and the Bans rows of NativeUI.cs) no statement joins a translated
+# part to another, or appends one to a text, with a separator that stands in code: a
+# string literal with no letter in it (", ", " - ", " (", "  "). A translated part is an
+# I18n call or a call of a function of the class that returns translated words. The
+# sentence forms themselves are held by value in the harness ("sentences (F11): ...",
+# suite ban), and every new key in each of the four catalogues ("catalogue <loc>: every
+# text of the page has a row").
+JOIN_FILES = ("BanListRules.cs", "BanRules.cs", BA, NA, "AdminPageRules.cs")
+BAN_ROWS = ("private static void FillAdminBanRow(GameObject row, ApiClient.BannedUserEntry e)", "private static void RefreshBannedTab()")
+TRANSLATED = re.compile(r"\bI18n\.Tr(?:F|C|CF)?\(|\b(?:HowText|ConnText|NameWord|NotRecorded|NoneSoFar|TimeLeftText|RegionText|LinksText"
+                        r"|RouteMissingText|RowTimeLeft|AdminOf|ListNone|NothingWaits|NoneWord|ServerWord)\(")
+LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+# The row's first line is three fields, each in its own colour (the name, its word, the time
+# left): a row of tags drawn side by side, not a sentence. It is the one place excused.
+JOIN_EXCUSED = ("t.Word", "t.Left")
+
+
+def _statements(orig, masked):
+    at = 0
+    for i, ch in enumerate(masked):
+        if ch in ";{}":
+            if i > at:
+                yield orig[at:i], masked[at:i]
+            at = i + 1
+
+
+def _joins(src):
+    spans = [(f, src[f]) for f in JOIN_FILES] + [(NU, _body(src[NU], sig)) for sig in BAN_ROWS]
+    hits, seen = [], 0
+    for f, text in spans:
+        masked = _masked_of(text)
+        for o, m in _statements(text, masked):
+            code = _code(o)
+            if "+" not in m or any(x in code for x in JOIN_EXCUSED):
+                continue
+            parts = len(TRANSLATED.findall(m))
+            seps = [s for s in LITERAL.findall(code) if s and not re.search(r"[A-Za-zÀ-￿{]", s)]
+            if not seps or parts == 0:
+                continue
+            seen += 1
+            if parts >= 2 or re.search(r"\+=", m):
+                hits.append("%s: %s" % (f, " ".join(code.split())[:150]))
+    assert not hits, "translated parts joined in code:\n  " + "\n  ".join(hits)
+    assert seen >= 1, "the rule saw no statement with a translated part and a separator: it finds nothing"
+
+
+def test_f11_no_shown_sentence_of_the_ban_and_admin_pages_joins_translated_parts():
+    ctl = _comment_in("BanListRules.cs", "        internal static string LinkRowText(BanLink l, Func<string, string> flat, Func<string, string> date)")
+    _check(_joins, _m("M-F11-s1 one join put back",
+                      lambda s: _replace(s, "BanListRules.cs", "            if (at.Length > 0) return I18n.TrF(\"{0}, last seen {1}\", region, at);\n",
+                                         "            if (at.Length > 0) return region + \", \" + I18n.TrF(\"last seen {0}\", at);\n")), ctl)
+    _check(_joins, _m("M-F11-s2 a two-part join in the links window",
+                      lambda s: _replace(s, "BanListRules.cs", "                default: return how;\n",
+                                         "                default: return how + \", \" + I18n.Tr(\"on one day\");\n")), ctl)
+    _check(_joins, _m("M-F11-s3 the label pair joined again",
+                      lambda s: _replace(s, "BanListRules.cs", "            t.Place = I18n.TrF(\"Region: {0}     Linked accounts: {1}\", RegionText(e, flat, date), LinksText(e));",
+                                         "            t.Place = I18n.TrF(\"Region: {0}\", RegionText(e, flat, date)) + \"     \" + I18n.TrF(\"Linked accounts: {0}\", LinksText(e));")), ctl)
+
+
 # == F6: a page built under authority reads ==========================================
 #
 # The read of a page is asked in one place, AskAdminPage, per page kind; the place that

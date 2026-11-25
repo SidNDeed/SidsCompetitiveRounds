@@ -153,7 +153,9 @@ namespace CompetitiveRounds
         {
             if (e == null) return "";
             string n = NameOf(e);
-            return n != null ? flat(n) : NameWord(e) + ", " + (e.SteamId ?? "");
+            if (n != null) return flat(n);
+            // F11: one template per form (CLIENT-FOLD-4-FIX1), the id in its place
+            return e.Account == AccountDeleted ? I18n.TrF("account deleted, {0}", e.SteamId ?? "") : I18n.TrF("name not known, {0}", e.SteamId ?? "");
         }
 
         /// <summary>The time left now, with its word; "" when the server sends
@@ -179,11 +181,14 @@ namespace CompetitiveRounds
             if (e == null) return "";
             if (Blank(e.Region))
                 return e.Regions.HasValue && e.Regions.Value <= 0 ? NoneSoFar() : NotRecorded();
-            string t = flat(e.Region);
+            string region = flat(e.Region);
             string at = Blank(e.RegionAt) ? "" : date(e.RegionAt);
-            if (at.Length > 0) t += ", " + I18n.TrF("last seen {0}", at);
-            if (e.Regions.HasValue && e.Regions.Value > 1) t += " (" + I18n.TrF("{0} different regions", e.Regions.Value) + ")";
-            return t;
+            bool many = e.Regions.HasValue && e.Regions.Value > 1;
+            // F11: one template per form (CLIENT-FOLD-4-FIX1)
+            if (at.Length > 0 && many) return I18n.TrF("{0}, last seen {1} ({2} different regions)", region, at, e.Regions.Value);
+            if (at.Length > 0) return I18n.TrF("{0}, last seen {1}", region, at);
+            if (many) return I18n.TrF("{0} ({1} different regions)", region, e.Regions.Value);
+            return region;
         }
 
         internal static string LinksText(BanEntry e)
@@ -231,8 +236,7 @@ namespace CompetitiveRounds
                 t.Details = who.Length > 0 ? I18n.TrF("Details ({0}): {1}", who, flat(e.Details))
                                            : I18n.TrF("Details: {0}", flat(e.Details));
             }
-            t.Place = I18n.TrF("Region: {0}", RegionText(e, flat, date)) + "     "
-                      + I18n.TrF("Linked accounts: {0}", LinksText(e));
+            t.Place = I18n.TrF("Region: {0}     Linked accounts: {1}", RegionText(e, flat, date), LinksText(e));   // F11: one template
             return t;
         }
 
@@ -885,12 +889,30 @@ namespace CompetitiveRounds
 
         internal static string RegionRowText(BanRegion g, Func<string, string> flat, Func<string, string> date)
         {
-            string t = (Blank(g.Region) ? I18n.Tr("region not known") : flat(g.Region)) + " - " + ConnText(g.ConnClass, flat);
+            // F11 (CLIENT-FOLD-4-FIX1): one template per form; the connection word and the days
+            // stand in its places. A known region with no day holds one translated part only.
+            string conn = ConnText(g.ConnClass, flat);
             string first = Blank(g.FirstAt) ? "" : date(g.FirstAt);
             string last = Blank(g.LastAt) ? "" : date(g.LastAt);
-            if (first.Length > 0) t += ", " + I18n.TrF("first seen {0}", first);
-            if (last.Length > 0) t += ", " + I18n.TrF("last seen {0}", last);
-            return t;
+            int f = (first.Length > 0 ? 1 : 0) + (last.Length > 0 ? 2 : 0);
+            if (Blank(g.Region))
+            {
+                switch (f)
+                {
+                    case 1: return I18n.TrF("region not known - {0}, first seen {1}", conn, first);
+                    case 2: return I18n.TrF("region not known - {0}, last seen {1}", conn, last);
+                    case 3: return I18n.TrF("region not known - {0}, first seen {1}, last seen {2}", conn, first, last);
+                    default: return I18n.TrF("region not known - {0}", conn);
+                }
+            }
+            string region = flat(g.Region);
+            switch (f)
+            {
+                case 1: return I18n.TrF("{0} - {1}, first seen {2}", region, conn, first);
+                case 2: return I18n.TrF("{0} - {1}, last seen {2}", region, conn, last);
+                case 3: return I18n.TrF("{0} - {1}, first seen {2}, last seen {3}", region, conn, first, last);
+                default: return region + " - " + conn;
+            }
         }
 
         internal static string LinkName(BanLink l, Func<string, string> flat)
@@ -903,16 +925,39 @@ namespace CompetitiveRounds
         /// null for the three family words, ADD2, 2: no number is shown).</summary>
         internal static string LinkRowText(BanLink l, Func<string, string> flat, Func<string, string> date)
         {
-            string t = HowText(l.How, flat);
-            if (l.Days.HasValue)
-                t += ", " + (l.Days.Value == 1 ? I18n.Tr("on one day") : I18n.TrF("on {0} days", l.Days.Value));
+            // F11 (CLIENT-FOLD-4-FIX1): one template per form: the days (none, one, several), a last
+            // day or none, and the other accounts (not sent, none, one, several).
+            string how = HowText(l.How, flat);
             string last = Blank(l.LastDay) ? "" : date(l.LastDay);
-            if (last.Length > 0) t += ", " + I18n.TrF("last on {0}", last);
-            if (l.Others.HasValue)
-                t += ", " + (l.Others.Value <= 0 ? I18n.Tr("used by no other account")
-                           : l.Others.Value == 1 ? I18n.Tr("also used by one other account")
-                           : I18n.TrF("also used by {0} other accounts", l.Others.Value));
-            return t;
+            int d = !l.Days.HasValue ? 0 : l.Days.Value == 1 ? 1 : 2;
+            int o = !l.Others.HasValue ? 0 : l.Others.Value <= 0 ? 1 : l.Others.Value == 1 ? 2 : 3;
+            switch (d * 8 + (last.Length > 0 ? 4 : 0) + o)
+            {
+                case 1: return I18n.TrF("{0}, used by no other account", how);
+                case 2: return I18n.TrF("{0}, also used by one other account", how);
+                case 3: return I18n.TrF("{0}, also used by {1} other accounts", how, l.Others.Value);
+                case 4: return I18n.TrF("{0}, last on {1}", how, last);
+                case 5: return I18n.TrF("{0}, last on {1}, used by no other account", how, last);
+                case 6: return I18n.TrF("{0}, last on {1}, also used by one other account", how, last);
+                case 7: return I18n.TrF("{0}, last on {1}, also used by {2} other accounts", how, last, l.Others.Value);
+                case 8: return I18n.TrF("{0}, on one day", how);
+                case 9: return I18n.TrF("{0}, on one day, used by no other account", how);
+                case 10: return I18n.TrF("{0}, on one day, also used by one other account", how);
+                case 11: return I18n.TrF("{0}, on one day, also used by {1} other accounts", how, l.Others.Value);
+                case 12: return I18n.TrF("{0}, on one day, last on {1}", how, last);
+                case 13: return I18n.TrF("{0}, on one day, last on {1}, used by no other account", how, last);
+                case 14: return I18n.TrF("{0}, on one day, last on {1}, also used by one other account", how, last);
+                case 15: return I18n.TrF("{0}, on one day, last on {1}, also used by {2} other accounts", how, last, l.Others.Value);
+                case 16: return I18n.TrF("{0}, on {1} days", how, l.Days.Value);
+                case 17: return I18n.TrF("{0}, on {1} days, used by no other account", how, l.Days.Value);
+                case 18: return I18n.TrF("{0}, on {1} days, also used by one other account", how, l.Days.Value);
+                case 19: return I18n.TrF("{0}, on {1} days, also used by {2} other accounts", how, l.Days.Value, l.Others.Value);
+                case 20: return I18n.TrF("{0}, on {1} days, last on {2}", how, l.Days.Value, last);
+                case 21: return I18n.TrF("{0}, on {1} days, last on {2}, used by no other account", how, l.Days.Value, last);
+                case 22: return I18n.TrF("{0}, on {1} days, last on {2}, also used by one other account", how, l.Days.Value, last);
+                case 23: return I18n.TrF("{0}, on {1} days, last on {2}, also used by {3} other accounts", how, l.Days.Value, last, l.Others.Value);
+                default: return how;
+            }
         }
 
         /// <summary>The line under an empty part of the window: "none so far"

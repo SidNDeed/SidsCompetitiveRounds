@@ -1522,8 +1522,7 @@ namespace CompetitiveRounds
                             : s >= 60 ? I18n.TrF("Try again in {0} minutes.", (s + 59) / 60)
                             : s > 0 ? I18n.TrF("Try again in {0} seconds.", s)
                             : I18n.Tr("Try again later.");
-                return I18n.Tr("Too many messages to the admins.") + " " + wait + " "
-                       + I18n.Tr("Limits: one message every 10 minutes and five a day.");
+                return I18n.TrF("Too many messages to the admins. {0} Limits: one message every 10 minutes and five a day.", wait);   // F11: one template (CLIENT-FOLD-4-FIX1)
             }
             if (code == "ban_session_required" || st == 401)
                 return I18n.Tr("Sign-in for mail to the admins is not ready yet - try again in a moment.");

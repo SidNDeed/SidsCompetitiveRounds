@@ -21,6 +21,7 @@ namespace CompetitiveRounds
             BanFieldCaps(r);
             BanNameField(r);
             BanLinksWindow(r);
+            BanSentenceForms(r);
             BanListCredit(r);
             BanPicker(r);
             BanTimeLeft(r);
@@ -596,6 +597,106 @@ namespace CompetitiveRounds
                                     new[] { "unknown", "connection type not known" }, new[] { "", "connection type not known" } })
                 Eq(r, "contract: the connection class " + (kv[0].Length == 0 ? "(empty)" : kv[0]) + " reads " + kv[1], ConnText(kv[0], BFlat), kv[1]);
         }
+        // ── F11: every sentence form of the rows and the links window, by value ──
+        private static void BanSentenceForms(SelfTestResult r)
+        {
+            var links = new[]
+            {
+                new BanLink { How = HowBlock, Days = null, LastDay = null, Others = null },
+                new BanLink { How = HowBlock, Days = null, LastDay = null, Others = 0 },
+                new BanLink { How = HowBlock, Days = null, LastDay = null, Others = 1 },
+                new BanLink { How = HowBlock, Days = null, LastDay = null, Others = 3 },
+                new BanLink { How = HowBlock, Days = null, LastDay = "2026-11-03T08:00:00Z", Others = null },
+                new BanLink { How = HowBlock, Days = null, LastDay = "2026-11-03T08:00:00Z", Others = 0 },
+                new BanLink { How = HowBlock, Days = null, LastDay = "2026-11-03T08:00:00Z", Others = 1 },
+                new BanLink { How = HowBlock, Days = null, LastDay = "2026-11-03T08:00:00Z", Others = 3 },
+                new BanLink { How = HowBlock, Days = 1, LastDay = null, Others = null },
+                new BanLink { How = HowBlock, Days = 1, LastDay = null, Others = 0 },
+                new BanLink { How = HowBlock, Days = 1, LastDay = null, Others = 1 },
+                new BanLink { How = HowBlock, Days = 1, LastDay = null, Others = 3 },
+                new BanLink { How = HowBlock, Days = 1, LastDay = "2026-11-03T08:00:00Z", Others = null },
+                new BanLink { How = HowBlock, Days = 1, LastDay = "2026-11-03T08:00:00Z", Others = 0 },
+                new BanLink { How = HowBlock, Days = 1, LastDay = "2026-11-03T08:00:00Z", Others = 1 },
+                new BanLink { How = HowBlock, Days = 1, LastDay = "2026-11-03T08:00:00Z", Others = 3 },
+                new BanLink { How = HowBlock, Days = 4, LastDay = null, Others = null },
+                new BanLink { How = HowBlock, Days = 4, LastDay = null, Others = 0 },
+                new BanLink { How = HowBlock, Days = 4, LastDay = null, Others = 1 },
+                new BanLink { How = HowBlock, Days = 4, LastDay = null, Others = 3 },
+                new BanLink { How = HowBlock, Days = 4, LastDay = "2026-11-03T08:00:00Z", Others = null },
+                new BanLink { How = HowBlock, Days = 4, LastDay = "2026-11-03T08:00:00Z", Others = 0 },
+                new BanLink { How = HowBlock, Days = 4, LastDay = "2026-11-03T08:00:00Z", Others = 1 },
+                new BanLink { How = HowBlock, Days = 4, LastDay = "2026-11-03T08:00:00Z", Others = 3 },
+            };
+            var got = new List<string>();
+            foreach (var l in links) got.Add(LinkRowText(l, BFlat, BDate));
+            Eq(r, "sentences (F11): an account's row for every number of days, a last day or none, and every number of other accounts",
+               string.Join("|", got.ToArray()),
+               "same network|same network, used by no other account|same network, also used by one other account|same network, also used by 3 other accounts|same network, last on 2026-11-03|same network, last on 2026-11-03, used by no other account|same network, last on 2026-11-03, also used by one other account|same network, last on 2026-11-03, also used by 3 other accounts|same network, on one day|same network, on one day, used by no other account|same network, on one day, also used by one other account|same network, on one day, also used by 3 other accounts|same network, on one day, last on 2026-11-03|same network, on one day, last on 2026-11-03, used by no other account|same network, on one day, last on 2026-11-03, also used by one other account|same network, on one day, last on 2026-11-03, also used by 3 other accounts|same network, on 4 days|same network, on 4 days, used by no other account|same network, on 4 days, also used by one other account|same network, on 4 days, also used by 3 other accounts|same network, on 4 days, last on 2026-11-03|same network, on 4 days, last on 2026-11-03, used by no other account|same network, on 4 days, last on 2026-11-03, also used by one other account|same network, on 4 days, last on 2026-11-03, also used by 3 other accounts");
+            var regions = new[]
+            {
+                new BanRegion { Region = null, ConnClass = "vpn", FirstAt = null, LastAt = null },
+                new BanRegion { Region = null, ConnClass = "vpn", FirstAt = "2026-11-01T08:00:00Z", LastAt = null },
+                new BanRegion { Region = null, ConnClass = "vpn", FirstAt = null, LastAt = "2026-11-02T08:00:00Z" },
+                new BanRegion { Region = null, ConnClass = "vpn", FirstAt = "2026-11-01T08:00:00Z", LastAt = "2026-11-02T08:00:00Z" },
+                new BanRegion { Region = "Made Up Land", ConnClass = "vpn", FirstAt = null, LastAt = null },
+                new BanRegion { Region = "Made Up Land", ConnClass = "vpn", FirstAt = "2026-11-01T08:00:00Z", LastAt = null },
+                new BanRegion { Region = "Made Up Land", ConnClass = "vpn", FirstAt = null, LastAt = "2026-11-02T08:00:00Z" },
+                new BanRegion { Region = "Made Up Land", ConnClass = "vpn", FirstAt = "2026-11-01T08:00:00Z", LastAt = "2026-11-02T08:00:00Z" },
+            };
+            got.Clear();
+            foreach (var g in regions) got.Add(RegionRowText(g, BFlat, BDate));
+            Eq(r, "sentences (F11): a region's row, known or not, with a first day, a last day, both or none",
+               string.Join("|", got.ToArray()),
+               "region not known - VPN|region not known - VPN, first seen 2026-11-01|region not known - VPN, last seen 2026-11-02|region not known - VPN, first seen 2026-11-01, last seen 2026-11-02|Made Up Land - VPN|Made Up Land - VPN, first seen 2026-11-01|Made Up Land - VPN, last seen 2026-11-02|Made Up Land - VPN, first seen 2026-11-01, last seen 2026-11-02");
+            I18nCatalogues.Install();
+            string was = I18n.HarnessLocale;
+            try
+            {
+                I18n.HarnessLocale = "sv";
+            // F11: the whole templates of the rows and the links window
+            "account deleted, {0}",
+            "name not known, {0}",
+            "{0}, last seen {1}",
+            "{0} ({1} different regions)",
+            "{0}, last seen {1} ({2} different regions)",
+            "Region: {0}     Linked accounts: {1}",
+            "region not known - {0}",
+            "region not known - {0}, first seen {1}",
+            "region not known - {0}, last seen {1}",
+            "region not known - {0}, first seen {1}, last seen {2}",
+            "{0} - {1}, first seen {2}",
+            "{0} - {1}, last seen {2}",
+            "{0} - {1}, first seen {2}, last seen {3}",
+            "{0}, used by no other account",
+            "{0}, also used by one other account",
+            "{0}, also used by {1} other accounts",
+            "{0}, last on {1}",
+            "{0}, last on {1}, used by no other account",
+            "{0}, last on {1}, also used by one other account",
+            "{0}, last on {1}, also used by {2} other accounts",
+            "{0}, on one day",
+            "{0}, on one day, used by no other account",
+            "{0}, on one day, also used by one other account",
+            "{0}, on one day, also used by {1} other accounts",
+            "{0}, on one day, last on {1}",
+            "{0}, on one day, last on {1}, used by no other account",
+            "{0}, on one day, last on {1}, also used by one other account",
+            "{0}, on one day, last on {1}, also used by {2} other accounts",
+            "{0}, on {1} days",
+            "{0}, on {1} days, used by no other account",
+            "{0}, on {1} days, also used by one other account",
+            "{0}, on {1} days, also used by {2} other accounts",
+            "{0}, on {1} days, last on {2}",
+            "{0}, on {1} days, last on {2}, used by no other account",
+            "{0}, on {1} days, last on {2}, also used by one other account",
+            "{0}, on {1} days, last on {2}, also used by {3} other accounts",
+                string sv = LinkRowText(links[23], BFlat, BDate) + "|" + RegionRowText(regions[3], BFlat, BDate);
+                Eq(r, "sentences (F11): a row in another language is that language's whole template",
+                   sv, "samma nätverk, på 4 dagar, senast 2026-11-03, används också av 3 andra konton|region okänd - VPN, först sedd 2026-11-01, senast sedd 2026-11-02");
+            }
+            finally { I18n.HarnessLocale = was; }
+        }
+
 
         // ── every text of this page has its row in the four catalogues ──────
         private static void BanCatalogues(SelfTestResult r)
@@ -626,8 +727,8 @@ namespace CompetitiveRounds
         private static readonly string[] PageKeys =
         {
             "account deleted", "name not known", "name kept with the ban", "{0} left", "admin {0}", "not recorded yet", "none so far",
-            "last seen {0}", "first seen {0}", "last on {0}", "{0} different regions", "Steam ID: {0}", "Banned {0} by {1}", "Banned {0}",
-            "Banned by {0}", "Details ({0}): {1}", "Details: {0}", "Region: {0}", "Linked accounts: {0}", "Linked accounts", "Regions",
+            "Steam ID: {0}", "Banned {0} by {1}", "Banned {0}",
+            "Banned by {0}", "Details ({0}): {1}", "Details: {0}", "Linked accounts", "Regions",
             "Links", "Time left", "Time left now: {0}", "The ban ends after the change: {0}", "Copy", "Copied",
             "Too long: {0} of {1} characters.", "The name is too long: {0} of {1} characters.", "{0} of {1} characters", "Save", "Saving...",
             "Saved.", "The server did not confirm the save. Your text is still here.",
@@ -639,9 +740,7 @@ namespace CompetitiveRounds
             "The server's answer could not be read.",
             "A link is a hint, not proof: people in one house, school or VPN share an address.", "ordinary connection", "local network",
             "hosting provider", "VPN", "relay service", "Tor network", "connection type not known", "same internet address", "same network",
-            "both borrow the same copy of the game", "lends its copy of the game to the banned account", "borrows the banned account's copy of the game", "Entries: {0}", "how it is linked is not known", "region not known", "on one day",
-            "on {0} days", "used by no other account", "also used by one other account", "also used by {0} other accounts",
-            "Recording is off on this server now; what is listed was recorded before.", "{0} of {1} entries are listed.",
+            "both borrow the same copy of the game", "lends its copy of the game to the banned account", "borrows the banned account's copy of the game", "Entries: {0}", "how it is linked is not known", "Recording is off on this server now; what is listed was recorded before.", "{0} of {1} entries are listed.",
             "Deleting your data opens again when the ban has ended.", "Details of the ban: {0}", "Links of the banned account: {0}",
             "This account has no live name. Write the name it is known by; it is kept with the ban.",
             "While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.",
