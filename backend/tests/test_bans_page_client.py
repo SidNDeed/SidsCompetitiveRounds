@@ -17,8 +17,9 @@ plugin source where those rules meet Unity:
   - the two windows are terms of both gates the page stands behind, are
     drawn and backed once inside one guard, close their scroll views in a
     finally, and measure their titles, notes and status line;
-  - the Banned tab draws the region credit; the banned player's line wraps
-    in the Settings cell and is measured on the ban page;
+  - the Banned tab draws the region credit; the banned player's line is
+    measured on the ban page (the Settings row has none: its page is never
+    open on a locked account);
   - the picker searches the details, and the consent text gained one sentence
     below its long key.
 
@@ -293,12 +294,7 @@ def _window_problems(src: dict) -> list:
     if "stringcredit=BanRules.ListCreditLine(recs);" not in refresh or "creditGO.SetActive(credit.Length>0);" not in refresh \
             or 'txtAdminBansCredit=UIFactory.CreateText("ABCredit",panel.transform,"",' not in _body(src, "NativeUI.cs", "private static GameObject BuildBannedTab(Transform parent)"):
         out.append("X9: the Banned tab does not draw the region credit")
-    # X6: the banned player's line wraps in the Settings cell and is measured
-    # on the ban page
-    paint = _body(src, "NativeUI.cs", "private static void PaintDeleteRow()")
-    if "UIFactory.SetWordWrap(txtDeleteBanned,true);" not in nu or "UIFactory.FitOneLine(txtDeleteBanned);" in nu \
-            or "BanRules.TextHeight(BanRules.DeletionLine(),BanRules.SettingsLinePt,BanRules.SettingsCellWidth)" not in paint:
-        out.append("X6: the Settings line does not wrap in its cell")
+    # X6: the banned player's line is measured on the ban page
     page = _body(src, "BanUI.cs", "internal static void DrawPage()")
     if "floatdeletionH=Mathf.Max(24f,_pLabel.CalcHeight(newGUIContent(deletion),w-124f));" not in page \
             or "GUI.Label(newRect(x,bottomRow+4,w-124,deletionH),deletion,_pLabel);" not in page:
@@ -342,7 +338,6 @@ def test_the_windows_stand_behind_both_gates():
     ("NativeUI.cs", "string disp = pickerSearchBans ? BanPickerSearch(key) :", "string disp = pickerSearchBans ? BanPickerLabel(key) :",
      "the picker does not search the details"),
     ("NativeUI.cs", "creditGO.SetActive(credit.Length > 0);", "creditGO.SetActive(false);", "X9: the Banned tab does not draw the region credit"),
-    ("NativeUI.cs", "UIFactory.SetWordWrap(txtDeleteBanned, true);", "UIFactory.FitOneLine(txtDeleteBanned);", "X6: the Settings line does not wrap in its cell"),
     ("BanUI.cs", "GUI.Label(new Rect(x, bottomRow + 4, w - 124, deletionH), deletion, _pLabel);",
      "GUI.Label(new Rect(x, bottomRow + 4, w - 124, 24), deletion, _pLabel);", "X6: the ban page's line is not drawn at its measured height"),
     ("CompetitiveUI.cs", 'I18n.Tr("While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.")', 'I18n.Tr("x")',
