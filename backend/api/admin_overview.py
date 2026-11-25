@@ -9,11 +9,13 @@ nothing else of them:
 and the loop that writes activity_hourly (migration 432), activity_loop().
 
 One block of keys is one statement, so the numbers of a block are of one
-moment. Every time bucket is UTC. Every statement is bounded by an index or
-by a small table, and runs under the caller's transaction-local
-statement_timeout. A key whose value is null is one this server does not
-measure; a bucket with nothing in it is 0, a measured zero. No answer of this
-module holds a network address.
+moment. Every time bucket is UTC. Every statement is bounded by an index, a
+limit, a window or a small table, the usual share's read of the ranked rows of
+matches apart (SQL_USUAL), and runs under the caller's transaction-local
+statement_timeout. A null is one of two things: not measured by this server
+(`online` on the standby, which holds no presence map), or measured and none
+(an active ban's end, an hour without a reading). A bucket with nothing in it
+is 0, a measured zero. No answer of this module holds a network address.
 
 Where the numbers come from: the tables, but `online` and the online half of
 `presence`, which are the presence map of the process that answers (the
@@ -286,10 +288,12 @@ SQL_FILE_NUMBERS = (
 )
 
 # The middle disconnect share of every live player with at least
-# USUAL_MIN_GAMES ranked 1v1 games: the share of SQL_FILE_NUMBERS, for all. It
-# reads the ranked rows of matches whole (6127 rows of 23.7 thousand on the
-# primary on 24 Nov 2026, 24 to 51 ms), because the number is one of all
-# players, and the answer is kept USUAL_KEEP_S.
+# USUAL_MIN_GAMES ranked 1v1 games: the share of SQL_FILE_NUMBERS, for all.
+# Because the number is one of all players, it reads matches whole for its
+# ranked rows (23794 rows read, 6159 of them ranked, on the primary on 25 Nov
+# 2026) and ranked_series whole (3103 rows that day), each twice in its one
+# statement, 23.7 to 23.8 ms by EXPLAIN in two runs; the answer is kept
+# USUAL_KEEP_S.
 SQL_USUAL = (
     "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x.share) AS usual FROM ("
     " SELECT CAST(COALESCE(p.ranked_dc_count, 0) AS double precision)"
