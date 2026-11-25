@@ -1602,6 +1602,8 @@ _GRID_CASES = [
     "block: look 2's block (rows at the nominal height) does not fit that room: the overlap seen",
     "block: a large room or no measured room keeps the nominal rows; a tight room never goes under the least",
     "block: the 4 px stay clear: a block that reaches the first row's top, or comes nearer than 4 px, does not fit",
+    "block: at look 4's room (92 units) the three rows and the answer line FIT, at least 4 px clear at 1920 x 1080 and at 2560 x 1440",
+    "block: look 4's own block (rows 22 units) is 91 of the room's 92 and does not fit: the 1 px seen",
     "block: the block's top stands under the rings, and under the digits by their height when they stand below",
     "red: only the chosen vanilla tile that is not usable is red: none chosen on eight empty presets is no red tile, an unusable choice its own tile, a usable one none",
     "red: the line's tiles are exactly the tiles the ring painter paints red, for every choice",

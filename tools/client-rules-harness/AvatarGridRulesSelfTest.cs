@@ -154,6 +154,10 @@ namespace CompetitiveRounds
         // gap's 6 to the block's top: 103.
         private const float Look2Room = 103f;
 
+        // The room look 4 measured (ADD 3): the mod's own log line at 1920 x 1080, "block 91 of room 92 units ...
+        // 1 px per unit ... clear 1 px -> DOES NOT FIT".
+        private const float Look4Room = 92f;
+
         private static void BlockCases(SelfTestResult r)
         {
             float font = AvatarGridRules.LineFont(80f);
@@ -184,6 +188,24 @@ namespace CompetitiveRounds
                 AvatarGridRules.BlockFits(exact + clear, font, least, clear) && !AvatarGridRules.BlockFits(exact + clear - 1f, font, least, clear)
                 && !AvatarGridRules.BlockFits(exact, font, least, clear),
                 "block " + F(exact) + " at rooms " + F(exact + clear) + ", " + F(exact + clear - 1f) + ", " + F(exact));
+
+            // Look 4 (ADD 3), the room measured on the game's page at 1920 x 1080: 92 units from the block's top to
+            // QUICK MATCH's bar, 1 px per unit, the font at its floor (18), the answer line shown. The same room
+            // at 2560 x 1440 under the game's ScaleWithScreenSize scaler: the same units at 4/3 px per unit.
+            float f4 = AvatarGridRules.LineMin;
+            float c1080 = AvatarGridRules.ClearPixels / 1f, c1440 = AvatarGridRules.ClearPixels / (4f / 3f);
+            float h1080 = AvatarGridRules.RowHeightFor(Look4Room, f4, c1080), h1440 = AvatarGridRules.RowHeightFor(Look4Room, f4, c1440);
+            float b1080 = AvatarGridRules.BlockHeight(h1080, f4), b1440 = AvatarGridRules.BlockHeight(h1440, f4);
+            Check(r, "block: at look 4's room (92 units) the three rows and the answer line FIT, at least 4 px clear at 1920 x 1080 and at 2560 x 1440",
+                AvatarGridRules.BlockFits(Look4Room, f4, h1080, c1080) && AvatarGridRules.BlockFits(Look4Room, f4, h1440, c1440)
+                && (Look4Room - b1080) * 1f >= AvatarGridRules.ClearPixels && (Look4Room - b1440) * (4f / 3f) >= AvatarGridRules.ClearPixels
+                && h1080 >= AvatarGridRules.RowHeightMin(f4) && h1440 >= AvatarGridRules.RowHeightMin(f4),
+                "1080: rows " + F(h1080) + " block " + F(b1080) + " clear " + F(Look4Room - b1080) + " px; 1440: rows " + F(h1440)
+                + " block " + F(b1440) + " clear " + F((Look4Room - b1440) * (4f / 3f)) + " px");
+            float look4Rows = 22f;
+            Check(r, "block: look 4's own block (rows 22 units) is 91 of the room's 92 and does not fit: the 1 px seen",
+                Near(AvatarGridRules.BlockHeight(look4Rows, f4), 91f) && !AvatarGridRules.BlockFits(Look4Room, f4, look4Rows, c1080),
+                "block " + F(AvatarGridRules.BlockHeight(look4Rows, f4)) + " + clear " + F(c1080) + " of room " + F(Look4Room));
 
             float topAbove = AvatarGridRules.BlockTop(0f, 0f, font, false);
             float topBelow = AvatarGridRules.BlockTop(0f, 0f, font, true);

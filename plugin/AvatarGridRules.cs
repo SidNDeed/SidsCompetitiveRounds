@@ -204,9 +204,15 @@ namespace CompetitiveRounds
         /// ClearPixels screen pixels above the page's first row. The rows take the
         /// height the room allows, between RowMinShare and RowShare of the font; the
         /// line's font is LineFontShare of it. The line's height is held whether it
-        /// shows or not, so nothing moves when it comes and goes.</summary>
+        /// shows or not, so nothing moves when it comes and goes.
+        /// The rows' least height is 1.1 of the font. Look 4 measured a room of 92 units at
+        /// 1920 x 1080 with the font at its floor of 18. At the earlier least of 1.2 (22 units)
+        /// the block took 91 units and stood 1 px from the first row. At 1.1 the room gives the
+        /// rows 21 units and the block ends 4 px clear. The rows draw the game's upper-case
+        /// menu text, whose letters stand within about 0.7 of the font, so a row of 1.1 of the
+        /// font still holds them whole. The font and the line under the rows keep their sizes.</summary>
         internal const float BlockGap = 6f, RowSpacing = 2f, ClearPixels = 4f;
-        internal const float RowShare = 1.6f, RowMinShare = 1.2f, LineFontShare = 0.8f, LineHeightShare = 1.3f;
+        internal const float RowShare = 1.6f, RowMinShare = 1.1f, LineFontShare = 0.8f, LineHeightShare = 1.3f;
 
         internal static float RowHeightNominal(float font) { return (float)Math.Ceiling(font * RowShare); }
 
