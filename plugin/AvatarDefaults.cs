@@ -480,12 +480,25 @@ namespace CompetitiveRounds
             return new AvatarRules().Usable(slot, AvatarFacing.Vanilla, ReadFaces(cch), ReadLoader());
         }
 
-        /// <summary>The slots the modded choice steps through: every authorable
-        /// preset slot (the old settings row offered each of them too).</summary>
+        /// <summary>Is this slot usable as the modded default right now (the same
+        /// derivation f uses: a never-authored preset is not).</summary>
+        internal static bool ModdedUsable(int slot)
+        {
+            var cch = CharacterCreatorHandler.instance;
+            if (cch == null) return false;
+            return new AvatarRules().Usable(slot, AvatarFacing.Modded, ReadFaces(cch), ReadLoader());
+        }
+
+        /// <summary>The slots the modded choice steps through: those usable as the
+        /// modded default (SetModded refuses any other). ADD 2, L4: the old settings
+        /// row, and this choice until then, offered every slot, a never-authored one
+        /// among them; f never applies such a nominee (AvatarDefaultRules.F, "unset,
+        /// out of domain, unauthored, not clean") and the room's case 2 announces it
+        /// as never customised, so offering it named a default that is never worn.</summary>
         internal static bool[] ModdedAllowed()
         {
             var a = new bool[Math.Max(0, PortraitRender.PresetSlotCount())];
-            for (int i = 0; i < a.Length; i++) a[i] = true;
+            for (int i = 0; i < a.Length; i++) a[i] = ModdedUsable(i);
             return a;
         }
 
@@ -510,6 +523,7 @@ namespace CompetitiveRounds
         internal static void SetModded(int slot)
         {
             if (Plugin.AvatarModdedPreset == null) return;
+            if (slot >= 0 && !ModdedUsable(slot)) return;                 // a never-authored slot is refused
             Plugin.AvatarModdedPreset.Value = slot < 0 ? -1 : slot;
             Evaluate("E8-modded");
         }
@@ -619,11 +633,23 @@ namespace CompetitiveRounds
             var faces = ReadFaces(cch);
             var loader = ReadLoader();
             var rules = new AvatarRules();
+            // ADD 2, L3: one truth for the tile and the words. Each slot's vanilla
+            // usability (and, if not usable, why) is read once; the ring below is red
+            // by AvatarGridRules.IsRed over it, and the line under the choices names
+            // the tiles AvatarGridRules.RedTiles finds by the same rule.
+            int slots = Math.Max(0, PortraitRender.PresetSlotCount());
+            var vanillaUsable = new bool[slots];
+            var vanillaWhy = new AvatarUnusable[slots];
+            for (int i = 0; i < slots; i++)
+            {
+                vanillaWhy[i] = rules.WhyUnusable(i, AvatarFacing.Vanilla, faces, loader);
+                vanillaUsable[i] = rules.Usable(i, AvatarFacing.Vanilla, faces, loader);
+            }
             foreach (var p in grid)
             {
                 int slot = p.transform.GetSiblingIndex();
                 bool isM = slot == s.Modded, isV = slot == s.Vanilla;
-                bool red = isV && !rules.Usable(slot, AvatarFacing.Vanilla, faces, loader);
+                bool red = AvatarGridRules.IsRed(slot, s.Vanilla, vanillaUsable);
                 Sprite spr = red ? ringRed : (isM && isV) ? ringBoth : isM ? ringGold : isV ? ringBlue : null;
                 var t = p.transform.Find(RingName);
                 if (spr == null) { if (t != null) t.gameObject.SetActive(false); continue; }
@@ -643,10 +669,7 @@ namespace CompetitiveRounds
                 ring.transform.SetAsLastSibling();
                 UIFactory.SetImageSprite(ring, spr);
             }
-            int slots = Math.Max(0, PortraitRender.PresetSlotCount());
-            var vanillaAllowed = new bool[slots];
-            for (int i = 0; i < slots; i++) vanillaAllowed[i] = rules.Usable(i, AvatarFacing.Vanilla, faces, loader);
-            AvatarGridControls.Paint(grid, s, vanillaAllowed);
+            AvatarGridControls.Paint(grid, s, vanillaUsable, vanillaWhy);
         }
 
         /// <summary>A choice was just written: the rings, the numbers and the

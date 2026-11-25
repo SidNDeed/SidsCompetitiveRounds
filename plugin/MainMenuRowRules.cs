@@ -58,19 +58,6 @@ namespace CompetitiveRounds
             name = (colon >= 0 ? rest.Substring(0, colon) : rest).Trim();
             return menu;
         }
-
-        /// <summary>The lever that opens the game's own preset page: the row of the
-        /// main page whose click opens the page the preset grid stands on is pressed
-        /// as a click on it would be. "avatar:page[:nonce]".</summary>
-        internal const string PresetPageWord = "avatar:page";
-
-        internal static bool OpensPresetPage(string want)
-        {
-            string rest = want ?? "";
-            if (!rest.StartsWith(PresetPageWord, System.StringComparison.Ordinal)) return false;
-            rest = rest.Substring(PresetPageWord.Length);
-            return rest.Length == 0 || rest[0] == ':';
-        }
     }
 
     /// <summary>What the game says about one main-menu row (MainMenuRows.cs

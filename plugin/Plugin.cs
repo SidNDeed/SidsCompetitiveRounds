@@ -1285,7 +1285,7 @@ namespace CompetitiveRounds
             );
             BroadcastTestPress = Config.Bind(
                 "Broadcast", "TestPress", "",
-                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). 'menu:ObjectName[:nonce]' presses the main-menu row of that name (e.g. menu:Quit:1) while the overlay is closed; 'avatar:page[:nonce]' presses the row that opens the game's own preset page. 'audit:word' writes to the log what a player would see wrong on the open surfaces (cut, overlapping, outside, dead, double, faint); 'audit-all[:nonce]' opens each tab and sub-tab first, 'audit-all:langs' in each language. The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
+                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). 'menu:ObjectName[:nonce]' presses the main-menu row of that name (e.g. menu:Quit:1) while the overlay is closed; menu:Online opens the game's own preset page. 'audit:word' writes to the log what a player would see wrong on the open surfaces (cut, overlapping, outside, dead, double, faint); 'audit-all[:nonce]' opens each tab and sub-tab first, 'audit-all:langs' in each language. The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
             );
             BroadcastTestSecureUrl = Config.Bind(
                 "Broadcast", "TestSecureUrl", "",
@@ -2907,8 +2907,7 @@ namespace CompetitiveRounds
         /// open F5 overlay through the ClickHandler a real click runs (#420:
         /// synthetic mouse input never reaches the overlay on this VM); with
         /// "menu:" a main-menu row (MainMenuRowRules.PressesMenuRow has the
-        /// grammar), and "avatar:page" the row that opens the game's own preset
-        /// page (MainMenuRows.DevOpenPresetPage). The
+        /// grammar; the game's preset page opens by "menu:Online"). The
         /// TestQuit grammar, except that every new value fires once rather than
         /// once per process. Broadcast identity only (the caller has already
         /// checked), after the same 2 s cfg reload.</summary>
@@ -2923,11 +2922,6 @@ namespace CompetitiveRounds
                 _testPressLast = want;
                 if (want.Length == 0) return;
                 if (UiAudit.TryLever(want)) return;   // UI pass 1 (U5): audit:<word>, audit-all[:langs]
-                if (MainMenuRowRules.OpensPresetPage(want))
-                {
-                    Plugin.Log.LogInfo($"[UI] TestPress -> {MainMenuRowRules.PresetPageWord}: {MainMenuRows.DevOpenPresetPage()}");
-                    return;
-                }
                 string name;
                 bool menu = MainMenuRowRules.PressesMenuRow(want, out name);
                 string outcome = menu ? NativeUI.DevPressMenuRow(name) : NativeUI.DevPressButton(name);

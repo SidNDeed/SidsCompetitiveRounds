@@ -1436,14 +1436,22 @@ def test_s35_the_production_evaluator_holds(prodprobe, pid):
 # carry es/ru/uk/sv drafts. Ask 5, turn 2: the 18 keys of the settings rows
 # (labels, help bodies, reasons, option labels) and of the grid's legend left
 # with them, no code draws them; the three choices' words under the game's own
-# grid joined. 25 - 18 + 3 = 10 ------------------------------------------------
+# grid joined. 25 - 18 + 3 = 10. ADD 2 (L3, L4): the red line's one key of
+# that turn (never released) gave way to two red-line keys, one per reason a
+# red tile's preset is not used, and four answers to a press that changes
+# nothing. 10 - 1 + 6 = 15 -------------------------------------------------------
 
 ITEM19_LITERALS = [
     "Avatar auto-switch: <color=#88FF88>ON</color>",
     "Avatar auto-switch: <color=#FF9966>OFF</color>",
     "Modded avatar, <color=#FFD94D>gold ring</color>: {0}",
     "Vanilla avatar, <color=#7FD4FF>blue ring</color>: {0}",
-    "<color=#FF6B6B>Red ring</color>: items an unmodded player cannot see, so not offered as your vanilla avatar: {0}",
+    "<color=#FF6B6B>Red ring</color> on preset {0}: it has items an unmodded player cannot see, so it is not used as your vanilla avatar",
+    "<color=#FF6B6B>Red ring</color> on preset {0}: it has never been customised, so it is not used as your vanilla avatar",
+    "Change this in the menu, outside a game room",
+    "Your own avatar is being put back first: try again in a moment",
+    "No preset has been customised yet: build one in the character menu first",
+    "No preset an unmodded player can see yet: build one from base-game items only",
     "Switched to your vanilla avatar for this room.",
     "Switched back to your modded avatar.",
     "Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.",
@@ -1477,7 +1485,7 @@ def test_i18n_every_item_19_literal_is_a_harvested_source_key():
         strings = set(json.load(fh)["strings"])
     missing = [k for k in ITEM19_LITERALS + [REUSED] if k not in strings]
     assert not missing, missing
-    assert len(set(ITEM19_LITERALS)) == 10
+    assert len(set(ITEM19_LITERALS)) == 15
 
 
 def test_i18n_part_3_every_key_carries_four_drafts():

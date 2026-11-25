@@ -24,7 +24,10 @@ namespace CompetitiveRounds
             NumberCases(r);
             StepCases(r);
             GateCases(r);
-            PlateCases(r);
+            DigitCases(r);
+            BlockCases(r);
+            RedCases(r);
+            RefusalCases(r);
             MenuCases(r);
             LeverCases(r);
             return r;
@@ -101,33 +104,167 @@ namespace CompetitiveRounds
                 "menu=" + g1 + " room=" + g2 + " unreadable=" + g3 + " heldHome=" + g4);
         }
 
-        // ---- the plate -----------------------------------------------------------------
+        // ---- L1: the digit outside its tile -----------------------------------------------
 
-        private static void PlateCases(SelfTestResult r)
+        private static void DigitCases(SelfTestResult r)
         {
-            double c = AvatarGridRules.DigitContrast();
-            Check(r, "plate: the digit reads at 4.5 to 1 or more against its opaque plate",
-                c >= ReadableColorRules.Minimum, c.ToString("0.00", CultureInfo.InvariantCulture));
-
             var got = new StringBuilder();
             bool ok = true;
-            foreach (float h in new[] { 60f, 100f, 150f, 200f, 300f })
+            foreach (float h in new[] { 40f, 60f, 80f, 100f, 150f, 200f, 300f })
             {
-                float side, font, inset;
-                AvatarGridRules.Plate(h, out side, out font, out inset);
-                bool off = AvatarGridRules.PlateOffMiddle(h, h, side, inset);
-                ok &= off && font > 0f && font < side && Near(side, h * AvatarGridRules.PlateShare);
-                got.Append(' ').Append(F(h)).Append(':').Append(F(side)).Append('/').Append(F(font)).Append(off ? "" : "!");
+                var tile = new AvatarBox(100f, 500f, 100f + h, 500f + h);
+                float font = AvatarGridRules.LineFont(h);
+                foreach (bool above in new[] { true, false })
+                {
+                    var d = AvatarGridRules.DigitBox(tile, font, above);
+                    bool clear = AvatarGridRules.DigitClear(tile, d) && !AvatarGridRules.Intersects(tile, d);
+                    bool side = above ? d.YMin >= tile.YMax + AvatarGridRules.RingOut : d.YMax <= tile.YMin - AvatarGridRules.RingOut;
+                    bool centred = Near(d.XMin, tile.XMin) && Near(d.XMax, tile.XMax);
+                    ok &= clear && side && centred && d.Height >= font;
+                    got.Append(' ').Append(F(h)).Append(above ? "^" : "v").Append(d).Append(clear ? "" : "!");
+                }
             }
-            Check(r, "plate: the plate keeps its share of the tile at every size, its digit inside it, off the tile's middle",
+            Check(r, "digit: above or below, the digit never meets its tile or the ring around it, centred on the tile, at least its font tall, at every tile size",
                 ok, got.ToString().Trim());
 
-            float fs, ff, fi;
-            AvatarGridRules.Plate(0f, out fs, out ff, out fi);
-            Check(r, "plate: a tile that cannot be measured gets the fallback side; a plate over the middle is refused",
-                Near(fs, AvatarGridRules.FallbackPlate) && ff > 0f
-                && !AvatarGridRules.PlateOffMiddle(100f, 100f, 50f, 4f) && !AvatarGridRules.PlateOffMiddle(0f, 100f, 10f, 1f),
-                "fallback=" + F(fs) + " over the middle=" + AvatarGridRules.PlateOffMiddle(100f, 100f, 50f, 4f));
+            var t80 = new AvatarBox(0f, 0f, 80f, 80f);
+            var plate = new AvatarBox(3.2f, 52.8f, 27.2f, 76.8f);   // the plate of look 2: 24 square, inset 3.2 from the top-left corner
+            var touching = new AvatarBox(0f, 82f, 80f, 100f);        // inside the ring's 4 units
+            Check(r, "digit: a digit on the tile (look 2's plate) or inside the ring is refused",
+                !AvatarGridRules.DigitClear(t80, plate) && !AvatarGridRules.DigitClear(t80, touching),
+                "plate clear=" + AvatarGridRules.DigitClear(t80, plate) + " in the ring clear=" + AvatarGridRules.DigitClear(t80, touching));
+
+            var fonts = new StringBuilder();
+            bool fok = true;
+            foreach (float h in new[] { 0f, 40f, 80f, 112.5f, 200f, 400f })
+            {
+                float f = AvatarGridRules.LineFont(h);
+                fok &= f >= AvatarGridRules.LineMin && f <= AvatarGridRules.LineMax;
+                fonts.Append(' ').Append(F(h)).Append(':').Append(F(f));
+            }
+            fok &= Near(AvatarGridRules.LineFont(80f), 18f) && Near(AvatarGridRules.LineFont(200f), 32f) && Near(AvatarGridRules.LineFont(0f), AvatarGridRules.LineFallback);
+            Check(r, "digit: the digit's font is the choice lines' font, 16 % of the tile, held between 18 and 40",
+                fok, fonts.ToString().Trim());
+        }
+
+        // ---- L2: the block under the grid ------------------------------------------------
+
+        // The room look 2 showed at 1920 x 1080 (tile 80 units): from the tiles' bottom to the top of QUICK
+        // MATCH's bar 113 units (163 of the picture's pixels at 1.4375 per unit), less the ring's 4 and the
+        // gap's 6 to the block's top: 103.
+        private const float Look2Room = 103f;
+
+        private static void BlockCases(SelfTestResult r)
+        {
+            float font = AvatarGridRules.LineFont(80f);
+            float clear = AvatarGridRules.ClearPixels;
+            float h = AvatarGridRules.RowHeightFor(Look2Room, font, clear);
+            float block = AvatarGridRules.BlockHeight(h, font);
+            Check(r, "block: at look 2's room the three rows and the line end at least 4 px above the first row, the rows between their least and their nominal height",
+                AvatarGridRules.BlockFits(Look2Room, font, h, clear) && h >= AvatarGridRules.RowHeightMin(font) && h <= AvatarGridRules.RowHeightNominal(font)
+                && block + clear <= Look2Room,
+                "rows " + F(h) + " line " + F(AvatarGridRules.FourthHeight(font)) + " block " + F(block) + " + clear " + F(clear) + " of room " + F(Look2Room));
+
+            float nominal = AvatarGridRules.RowHeightNominal(font);
+            Check(r, "block: look 2's block (rows at the nominal height) does not fit that room: the overlap seen",
+                !AvatarGridRules.BlockFits(Look2Room, font, nominal, clear),
+                "block " + F(AvatarGridRules.BlockHeight(nominal, font)) + " + clear " + F(clear) + " of room " + F(Look2Room));
+
+            float wide = AvatarGridRules.RowHeightFor(500f, font, clear);
+            float none = AvatarGridRules.RowHeightFor(0f, font, clear);
+            float tight = AvatarGridRules.RowHeightFor(40f, font, clear);
+            Check(r, "block: a large room or no measured room keeps the nominal rows; a tight room never goes under the least",
+                Near(wide, nominal) && Near(none, nominal) && Near(tight, AvatarGridRules.RowHeightMin(font))
+                && AvatarGridRules.BlockFits(0f, font, none, clear) && !AvatarGridRules.BlockFits(40f, font, tight, clear),
+                "wide " + F(wide) + " none " + F(none) + " tight " + F(tight));
+
+            float least = AvatarGridRules.RowHeightMin(font);
+            float exact = AvatarGridRules.BlockHeight(least, font);
+            Check(r, "block: the 4 px stay clear: a block that reaches the first row's top, or comes nearer than 4 px, does not fit",
+                AvatarGridRules.BlockFits(exact + clear, font, least, clear) && !AvatarGridRules.BlockFits(exact + clear - 1f, font, least, clear)
+                && !AvatarGridRules.BlockFits(exact, font, least, clear),
+                "block " + F(exact) + " at rooms " + F(exact + clear) + ", " + F(exact + clear - 1f) + ", " + F(exact));
+
+            float topAbove = AvatarGridRules.BlockTop(0f, 0f, font, false);
+            float topBelow = AvatarGridRules.BlockTop(0f, 0f, font, true);
+            Check(r, "block: the block's top stands under the rings, and under the digits by their height when they stand below",
+                Near(topAbove, -(AvatarGridRules.RingOut + AvatarGridRules.BlockGap))
+                && Near(topAbove - topBelow, AvatarGridRules.DigitGap + AvatarGridRules.DigitHeight(font)),
+                "above " + F(topAbove) + " below " + F(topBelow));
+        }
+
+        // ---- L3: the red ring: one truth for the tile and the words ------------------------
+
+        private static string Tiles(System.Collections.Generic.List<int> l)
+        {
+            var sb = new StringBuilder("[");
+            for (int i = 0; i < l.Count; i++) sb.Append(i == 0 ? "" : ",").Append(l[i].ToString(CultureInfo.InvariantCulture));
+            return sb.Append(']').ToString();
+        }
+
+        private static void RedCases(SelfTestResult r)
+        {
+            var none = new bool[8];                                        // eight never-authored presets
+            var some = new[] { true, false, true, true, false, true, true, true };
+            string a = Tiles(AvatarGridRules.RedTiles(8, -1, none));
+            string b = Tiles(AvatarGridRules.RedTiles(8, 1, some));
+            string c = Tiles(AvatarGridRules.RedTiles(8, 2, some));
+            string d = Tiles(AvatarGridRules.RedTiles(10, 9, some));
+            Check(r, "red: only the chosen vanilla tile that is not usable is red: none chosen on eight empty presets is no red tile, an unusable choice its own tile, a usable one none",
+                a == "[]" && b == "[1]" && c == "[]" && d == "[9]",
+                "empty seat " + a + " vanilla 2 unusable " + b + " vanilla 3 usable " + c + " vanilla 10 outside the list " + d);
+
+            bool ring = true;
+            for (int v = -1; v < 8; v++)
+                for (int s = 0; s < 8; s++)
+                    ring &= AvatarGridRules.IsRed(s, v, some) == AvatarGridRules.RedTiles(8, v, some).Contains(s);
+            Check(r, "red: the line's tiles are exactly the tiles the ring painter paints red, for every choice", ring, ring ? "equal" : "differ");
+
+            var f00 = AvatarGridRules.FourthLine(false, 0);
+            var f01 = AvatarGridRules.FourthLine(false, 1);
+            var f10 = AvatarGridRules.FourthLine(true, 0);
+            var f11 = AvatarGridRules.FourthLine(true, 1);
+            Check(r, "red: no red tile and no answer, no line; an answer goes before the red line",
+                f00 == AvatarFourthLine.None && f01 == AvatarFourthLine.Red && f10 == AvatarFourthLine.Answer && f11 == AvatarFourthLine.Answer,
+                f00 + " " + f01 + " " + f10 + " " + f11);
+        }
+
+        // ---- L4: the answer to a press that changes nothing ----------------------------------
+
+        private static void RefusalCases(SelfTestResult r)
+        {
+            var none = new bool[8];
+            var one = new bool[8]; one[4] = true;
+            var v1 = AvatarGridRules.Refusal(AvatarChoice.Vanilla, false, false, -1, -1, none);
+            var m1 = AvatarGridRules.Refusal(AvatarChoice.Modded, false, false, -1, -1, none);
+            var a1 = AvatarGridRules.Refusal(AvatarChoice.Auto, false, false, -1, -1, null);
+            var v2 = AvatarGridRules.Refusal(AvatarChoice.Vanilla, false, false, -1, -1, one);
+            var v3 = AvatarGridRules.Refusal(AvatarChoice.Vanilla, false, false, -1, 3, none);
+            var v4 = AvatarGridRules.Refusal(AvatarChoice.Vanilla, false, false, -1, 4, one);
+            Check(r, "refusal: at none with no preset to take, each preset line refuses with its own reason; with one to take, from a stale slot, or stepping on to none, nothing is refused",
+                v1 == AvatarRefusal.NoVanillaPreset && m1 == AvatarRefusal.NoModdedPreset && a1 == AvatarRefusal.None
+                && v2 == AvatarRefusal.None && v3 == AvatarRefusal.None && v4 == AvatarRefusal.None,
+                "vanilla " + v1 + " modded " + m1 + " auto " + a1 + " one allowed " + v2 + " stale " + v3 + " last " + v4);
+
+            var g1 = AvatarGridRules.Refusal(AvatarChoice.Auto, true, false, -1, -1, null);
+            var g2 = AvatarGridRules.Refusal(AvatarChoice.Modded, false, true, -1, -1, one);
+            var g3 = AvatarGridRules.Refusal(AvatarChoice.Vanilla, false, false, 2, -1, one);
+            bool same = true;
+            foreach (bool room in new[] { false, true })
+                foreach (bool unread in new[] { false, true })
+                    foreach (int home in new[] { -1, 2 })
+                    {
+                        var why = AvatarGridRules.Refusal(AvatarChoice.Auto, room, unread, home, -1, null);
+                        same &= (why == AvatarRefusal.None) == AvatarGridRules.WriteAllowed(room, unread, home);
+                    }
+            Check(r, "refusal: the write gate's refusals carry their reason (room, unreadable, a restoration owed) and agree with WriteAllowed in every state",
+                g1 == AvatarRefusal.InRoom && g2 == AvatarRefusal.RoomUnreadable && g3 == AvatarRefusal.RestorationOwed && same,
+                "room " + g1 + " unreadable " + g2 + " home " + g3 + " gate agrees " + same);
+
+            Check(r, "refusal: an answer stands for its seconds and no longer",
+                AvatarGridRules.AnswerLive(10f, 10f + AvatarGridRules.AnswerSeconds) && !AvatarGridRules.AnswerLive(15f, 15f) && !AvatarGridRules.AnswerLive(20f, -1f)
+                && AvatarGridRules.AnswerSeconds > 0f,
+                "seconds " + F(AvatarGridRules.AnswerSeconds));
         }
 
         // ---- the main menu's rows (moved with the QUIT row's rule) ---------------------
@@ -215,12 +352,6 @@ namespace CompetitiveRounds
             Check(r, "lever: menu: names a main-menu row, everything else a button as before, the nonce dropped",
                 got.ToString() == " button[Back] button[SPortal] row[Online] row[Quit] button[Menu] row[] button[menus] button[] button[]",
                 got.ToString().Trim());
-
-            var page = new StringBuilder();
-            foreach (string want in new[] { "avatar:page", "avatar:page:3", "avatar:pages", "avatar:samples:1", "menu:avatar:page", "", null })
-                page.Append(MainMenuRowRules.OpensPresetPage(want) ? " page" : " -");
-            Check(r, "lever: avatar:page with or without a nonce opens the game's preset page; nothing else does",
-                page.ToString() == " page page - - - - -", page.ToString().Trim());
         }
 
         private static bool Near(float a, float b) { return Math.Abs(a - b) < 0.0005f; }
