@@ -16,30 +16,52 @@
 -- while the table is missing. Safe to apply twice: the table is made only when
 -- it is missing and its columns are checked either way. Rollback:
 -- rollback_432_activity_hourly.sql, after the code is rolled back.
+--
+-- BOUNDS, set right after BEGIN (learning #1072): lock_timeout ends any single
+-- lock WAIT at 5 s (it applies per acquisition, so it bounds each wait, not
+-- their sum); statement_timeout gives EACH top-level statement its own 25 s;
+-- and idle_in_transaction_session_timeout ends the session, and the server
+-- rolls the transaction back, when the runner stops for 5 s between
+-- statements. The statement and idle budgets are separate and PostgreSQL 16
+-- has no transaction_timeout, so the longest this file can hold its locks
+-- before its COMMIT is their SUM, 30 s in all. The sum holds only because ALL
+-- the work below is ONE statement, a single DO block whose inner statements
+-- share its 25 s. Any timeout that fires aborts the whole file with nothing
+-- committed.
+-- THE COMMIT. PostgreSQL disables the statement timer before it commits, so
+-- the COMMIT's own work is outside every timeout above, and the locks are held
+-- until it ends. The fourth line, synchronous_commit = local, keeps that work
+-- LOCAL: it never waits for a standby's confirmation, whatever
+-- synchronous_standby_names says now or later.
+-- BOUNDED: everything before COMMIT, each lock wait (5 s, inside the DO
+-- block's 25 s) and the hold up to COMMIT (statement 25 s + idle 5 s = 30 s).
+-- NOT BOUNDED: the COMMIT's local completion (the WAL flush and the
+-- transaction-status write), which no PostgreSQL setting bounds. The hold is
+-- therefore 30 s plus the COMMIT's local completion.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL idle_in_transaction_session_timeout = '5s';
 SET LOCAL statement_timeout = '25s';
+SET LOCAL synchronous_commit = local;
 
-CREATE TABLE IF NOT EXISTS activity_hourly (
-    hour       TIMESTAMPTZ PRIMARY KEY,
-    online     INTEGER NOT NULL,
-    queue      INTEGER NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-COMMENT ON TABLE activity_hourly IS
-  'One row per whole UTC hour: the largest reading of players online and of players searching '
-  '(migration 432). Counts alone.';
-
+-- ALL the work is this one statement (see BOUNDS): the table when it is
+-- missing, its comment, then the check of its columns and of its primary key.
 DO $p432$
 DECLARE
-  rel regclass := to_regclass(format('%I.activity_hourly', current_schema()));
+  rel regclass;
   want text[] := ARRAY['hour:timestamp with time zone:t', 'online:integer:t',
                        'queue:integer:t', 'updated_at:timestamp with time zone:t'];
   got text[];
 BEGIN
+  CREATE TABLE IF NOT EXISTS activity_hourly (
+      hour       TIMESTAMPTZ PRIMARY KEY,
+      online     INTEGER NOT NULL,
+      queue      INTEGER NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  COMMENT ON TABLE activity_hourly IS 'One row per whole UTC hour: the largest reading of players online and of players searching (migration 432). Counts alone.';
+  rel := to_regclass(format('%I.activity_hourly', current_schema()));
   IF rel IS NULL THEN
     RAISE EXCEPTION '432: activity_hourly does not exist after its CREATE TABLE';
   END IF;
