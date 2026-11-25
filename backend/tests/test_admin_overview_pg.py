@@ -1380,22 +1380,64 @@ def _sweep_lines_and_problems(rows):
     return lines, problems, red
 
 
-def test_the_sweeps_walker_reads_each_kind_of_declared_input():
-    """The walker on a route made for it (a path, a query and an integer
-    parameter, a header declared by a dependency), then on the three routes."""
-    from fastapi import Depends, FastAPI, Header
+PROBE_INPUTS = [("path", "word"), ("query", "q"), ("header", "x-probe"), ("cookie", "c_probe")]
+
+
+def _probe_route():
+    """A route made for the walker: one text input of each kind it walks (a
+    path and a query parameter on the route, a header and a cookie declared
+    by its dependency) and an integer query parameter, which it leaves out."""
+    from fastapi import Cookie, Depends, FastAPI, Header
     probe_app = FastAPI()
 
-    async def needs(x_probe: str | None = Header(None)):
-        return x_probe
+    async def needs(x_probe: str | None = Header(None), c_probe: str | None = Cookie(None)):
+        return x_probe, c_probe
 
     @probe_app.get("/t/{word}")
     async def t(word: str, q: str = "", n: int = 0, h=Depends(needs)):
         return {}
-    assert _text_inputs(probe_app.routes[-1]) == [("path", "word"), ("query", "q"), ("header", "x-probe")]
+    return probe_app.routes[-1]
+
+
+def _check_the_walker(walk):
+    found = walk(_probe_route())
+    for kind, name in PROBE_INPUTS:
+        assert (kind, name) in found, f"the {kind} input {name} not found: {found}"
+    assert found == PROBE_INPUTS, found
+
+
+def test_the_sweeps_walker_reads_each_kind_of_declared_input():
+    """The walker on a route made for it, which declares one text input of
+    each kind the walker reads, each found; then on the three routes."""
+    _check_the_walker(_text_inputs)
     places = {p: _text_inputs(_sweep_route(p)) for p in SWEPT}
     print("\nSWEEP PLACES", places)
     assert all(places.values()) and all(k == "query" for v in places.values() for k, _ in v), places
+
+
+_WALKED = '("path", "query", "header", "cookie")'
+
+
+def _walker_changed(old, new):
+    """The walker's own source with one change, defined in a copy of this
+    module's namespace (the copy of the mutant; this file is not edited)."""
+    src = textwrap.dedent(inspect.getsource(_text_inputs))
+    assert src.count(old) == 1, (old, src.count(old))
+    ns = dict(globals())
+    exec(compile(src.replace(old, new), "<mutant>", "exec"), ns)
+    return ns["_text_inputs"]
+
+
+@pytest.mark.parametrize("kind", [k for k, _ in PROBE_INPUTS])
+def test_mutant_the_walker_without_one_kinds_walk_is_red(kind):
+    """That kind's walk taken out of the walker: the walker's own case is red
+    there, at that kind. The unchanged copy is green."""
+    rest = "(" + ", ".join('"%s"' % k for k, _ in PROBE_INPUTS if k != kind) + ")"
+    with pytest.raises(AssertionError) as red:
+        _check_the_walker(_walker_changed(_WALKED, rest))
+    print("RED", kind, red.value)
+    assert f"the {kind} input" in str(red.value), red.value
+    _check_the_walker(_walker_changed(_WALKED, _WALKED))
 
 
 def test_the_input_sweep(case, monkeypatch, capsys):
