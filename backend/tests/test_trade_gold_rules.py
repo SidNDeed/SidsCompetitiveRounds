@@ -313,3 +313,125 @@ def test_every_trade_statement_of_the_read_carries_the_filter():
     assert src.count('""" + t_no_gold + """') == 2
     assert src.count("FROM pc_trades") == 3          # the open ids and the two daily counts' table ...
     assert src.count("_PC_TRADE_ROW_SQL") == 2       # ... and the offers and the recent rows
+
+
+# ------------------------------------------------ G3b and G5: the accept
+
+def _accept(monkeypatch, action):
+    m = _main()
+    seen = {}
+
+    async def _noop(*a, **k):
+        return None
+
+    async def _actor(request, steam_id, sig, canon, db):
+        seen["canon"] = canon
+        raise AssertionError("stop at the signature")
+    monkeypatch.setattr(m, "_pc_trade_timeouts", _noop)
+    monkeypatch.setattr(m, "_pc_trade_word_gate", _noop)
+    monkeypatch.setattr(m, "_pc_verified_actor", _actor)
+    tid = "00000000-0000-4000-8000-00000000000b"
+    try:
+        asyncio.run(m._pc_trade_accept_tx(None, _NoDb(), S1, "x" * 64, "n" * 32, tid, "0" * 64, action))
+    except HTTPException as e:
+        return (e.status_code, e.detail["error"]), seen
+    except AssertionError:
+        return "signature", seen
+    return "passed", seen
+
+
+@pytest.mark.parametrize("action", ["acceptgold", "decline", "ACCEPT", "", "accept2x"])
+def test_accept_refuses_an_unknown_action_before_any_statement(monkeypatch, action):
+    assert _accept(monkeypatch, action)[0] == (422, "bad_request")
+
+
+@pytest.mark.parametrize("action,signed", [(None, "accept"), ("accept", "accept"),
+                                           (_pc.TRADE_GEN2_ACCEPT, _pc.TRADE_GEN2_ACCEPT)])
+def test_accept_signs_with_its_action(monkeypatch, action, signed):
+    got, seen = _accept(monkeypatch, action)
+    assert got == "signature"
+    tid = "00000000-0000-4000-8000-00000000000b"
+    assert seen["canon"] == _pc.canon_trade(S1, "n" * 32, signed, tid, "0" * 64)
+
+
+def _src(name):
+    import inspect
+    return inspect.getsource(getattr(_main(), name))
+
+
+def test_the_accept_orders_the_gold_terms():
+    """G3b before the first lock (A5); the money after the recheck (A10) and
+    before the move (A11)."""
+    src = _src("_pc_trade_accept_tx")
+    assert src.index('raise _pc_trade_refusal("outdated"') < src.index("# A5 (L1)")
+    a10, money, a11 = src.index("# A10\n"), src.index("_pc_trade_gold_move(db, t, actor, reason)"), src.index("# A11")
+    assert a10 < money < a11
+
+
+def test_the_money_is_a_conditional_debit_a_credit_two_ledger_rows_and_the_mark():
+    src = _src("_pc_trade_gold_move")
+    debit = src.index("SET gold_spent = COALESCE(gold_spent, 0) + CAST(:amt AS integer)")
+    assert ">= CAST(:amt AS integer)" in src[debit:debit + 300]
+    credit = src.index("SET gold_earned = COALESCE(gold_earned, 0) + CAST(:amt AS integer)")
+    ledger = src.index("'trade_gold_paid'")
+    assert "'trade_gold_received'" in src[ledger:ledger + 200]
+    mark = src.index("SET gold_moved_at = clock_timestamp()")
+    assert "status = 'executing'" in src[mark:mark + 120]
+    assert debit < credit < ledger < mark
+    assert src.count("UPDATE players") == 2 and src.count("INSERT INTO gold_transactions") == 1
+
+
+class _RowDb:
+    """Answers the accept's plain row read (A2) with `row`; any later
+    statement fails the test (it would be a lock)."""
+    def __init__(self, row):
+        self.row, self.n = row, 0
+
+    async def execute(self, *a, **k):
+        self.n += 1
+        if self.n > 1:
+            raise AssertionError("a statement ran after the row read")
+        row = self.row
+
+        class _R:
+            def mappings(self):
+                return self
+
+            def first(self):
+                return row
+        return _R()
+
+
+@pytest.mark.parametrize("a_gold,action,want", [
+    (5, "accept", (409, "outdated")),
+    (5, None, (409, "outdated")),
+    (5, _pc.TRADE_GEN2_ACCEPT, "lock"),
+    (0, "accept", "lock"),
+])
+def test_a_plain_accept_of_a_second_generation_trade_is_outdated_before_any_lock(monkeypatch, a_gold, action, want):
+    m = _main()
+
+    async def _noop(*a, **k):
+        return None
+
+    async def _actor(*a, **k):
+        from types import SimpleNamespace
+        return SimpleNamespace(id="00000000-0000-4000-8000-0000000000b2")
+    monkeypatch.setattr(m, "_pc_trade_timeouts", _noop)
+    monkeypatch.setattr(m, "_pc_trade_word_gate", _noop)
+    monkeypatch.setattr(m, "_pc_verified_actor", _actor)
+
+    async def _closed(*a, **k):
+        raise AssertionError("past the gate")
+    monkeypatch.setattr(m, "_pc_trade_closed_answer", _closed)
+    tid = "00000000-0000-4000-8000-00000000000b"
+    row = {"pair_lo": "00000000-0000-4000-8000-0000000000a1", "pair_hi": "00000000-0000-4000-8000-0000000000b2",
+           "proposer": "00000000-0000-4000-8000-0000000000a1", "digest": "0" * 64, "a_gold": a_gold, "b_gold": 0,
+           "a_prints": [], "b_prints": [VC]}
+    try:
+        asyncio.run(m._pc_trade_accept_tx(None, _RowDb(row), S2, "x" * 64, "n" * 32, tid, "0" * 64, action))
+    except HTTPException as e:
+        got = (e.status_code, e.detail["error"])
+    except AssertionError:
+        got = "lock"
+    assert got == want
