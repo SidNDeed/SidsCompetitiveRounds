@@ -88173,15 +88173,15 @@ async def admin_overview_read(admin_steam_id: str = Query(...),
     """The numbers of the admin pages (the contract of 24 Nov 2026), admins
     alone: the admin signature over admin:{admin}:overview: (target "").
 
-    Every number is read from the tables, but: `online`, the count every
-    player is shown (_presence_online_ids_shown), from the presence map of
-    the process that answers, null on the standby, which holds none; and
-    `maintenance`, that process's switch. new_players counts live accounts by
-    their first verified sign-in, so a deleted account leaves the count. dcs
-    counts the rows that record one disconnect (1v1 series, casual games, and
-    2v2 and 1v2 games that hold one); a leave from an FFA game has no such
-    row. The wait_player_reports pair is null until the player reports' table
-    is on this server.
+    Every number is read from the tables, but: `online`, the count every player is
+    shown (_presence_online_ids_shown), from the presence map of the process that
+    answers, null on the standby, which holds none; and `maintenance`, that
+    process's switch. new_players counts live accounts by the UTC day of their
+    sign-in stamp (SQL_DAYS's comment in admin_overview.py says when the server
+    writes that stamp), so a deleted account leaves the count. dcs counts the rows
+    that record one disconnect (1v1 series, casual games, and 2v2 and 1v2 games that
+    hold one); a leave from an FFA game has no such row. The wait_player_reports
+    pair is null until the player reports' table is on this server.
 
     One answer is kept 20 s in the process and shared; one request builds it
     and the others wait for it. A question that fails on the database is 503

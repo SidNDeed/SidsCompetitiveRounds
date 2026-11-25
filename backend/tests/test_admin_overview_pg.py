@@ -449,6 +449,20 @@ async def check_versions(db):
         (a["versions"], a["version_players"])
 
 
+async def check_new_player_counted_on_the_stamps_day(db):
+    """Erratum E4: an account whose row was made on one UTC day (23:30Z) and
+    stamped on the next (00:30Z; one day in the session's time zone,
+    America/New_York) is counted on the stamp's UTC day."""
+    await player(db, first_seen=day(20, hours=23, minutes=30), steam_auth_seen_at=day(21, minutes=30))
+    a = await build(db)
+    got = {i: n for i, n in enumerate(a["new_players"]) if n}
+    assert got == {21: 1}, got
+
+
+def test_an_account_made_on_one_utc_day_and_stamped_on_the_next_is_counted_on_the_stamps_day(case):
+    _go(case, check_new_player_counted_on_the_stamps_day)
+
+
 async def check_last(db):
     """The last ten records, newest first, the reads left out, as the log's
     page renders them."""
@@ -977,6 +991,10 @@ MUTANTS = [
     _m(check_prune, "SQL_PRUNE", "'9600 hours'", "'9599 hours'"),
     _m(check_prune, "SQL_PRUNE", "LIMIT CAST(:rows AS integer)", "LIMIT CAST(:rows AS integer) + 9"),
     _m(check_prune, "SQL_PRUNE", "ORDER BY ah.hour LIMIT", "ORDER BY ah.hour DESC LIMIT"),
+    # E4: the day is the sign-in stamp's, not the row's, and the UTC day (_DAY's AT TIME ZONE 'UTC', which SQL_DAYS
+    # holds once per arm: the session's own zone is America/New_York)
+    _m(check_new_player_counted_on_the_stamps_day, "SQL_DAYS", "p.steam_auth_seen_at", "p.first_seen", 3),
+    _m(check_new_player_counted_on_the_stamps_day, "SQL_DAYS", " AT TIME ZONE 'UTC' AS date)", " AS date)", 10),
 ]
 
 

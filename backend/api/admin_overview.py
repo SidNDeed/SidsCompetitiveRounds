@@ -20,6 +20,13 @@ Where the numbers come from: the tables, but `online` and the online half of
 primary's; null on the standby, which holds none), and `maintenance`, that
 process's switch. This module imports nothing of main; what it needs of it is
 handed in by the handlers.
+
+new_players counts the live accounts by the UTC day of their sign-in stamp
+(players.steam_auth_seen_at), which the server writes once: at the first
+verified sign-in that finds the account's row, else at the first checked
+request after the row was made while a verified sign-in of the last seven days
+stands; an account whose row was made after its first sign-in is counted on
+the stamp's day.
 """
 from __future__ import annotations
 
@@ -142,8 +149,12 @@ _WAIT_KEYS = ("bug_reports", "held", "flagged", "mail_reports", "cosmetics")
 # counted on the UTC day of its ended_at; a voided game (invalidated_at) is
 # none. A 1v1 row whose room is also in a team, 1v2 or FFA table is counted in
 # that mode's table, not here, so a game in two tables is counted once. New
-# players: live accounts by their first verified sign-in (players.
-# steam_auth_seen_at, set once); a deleted account leaves the count.
+# players: the live accounts by the UTC day of their sign-in stamp (players.
+# steam_auth_seen_at), which the server writes once: at the first verified
+# sign-in that finds the account's row, else at the first checked request after
+# the row was made while a verified sign-in of the last seven days stands; an
+# account whose row was made after its first sign-in is counted on the stamp's
+# day.
 # Disconnects: the rows that record one (dc_events, casual_dc_events, and the
 # 2v2 and 1v2 games that hold a disconnect); a leave from an FFA game has no
 # row of its own with a time. Moderator actions: an action recorded in parts
