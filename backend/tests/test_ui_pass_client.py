@@ -468,6 +468,8 @@ CUT_HOLDS = (
     ('UIFactory.HoldLongest(t.playBtn, UIFactory.GetButtonText(t.playBtn), 8f, "Play")', 1),
     ('UIFactory.HoldLongest((tdl as Component)?.gameObject, tdl, 0f, "Clock:")', 1),
     ('bw = Mathf.Max(bw, UIFactory.HoldLongest(tb, UIFactory.GetButtonText(tb), 8f, AXIS_EN[bi]));', 1),
+    # turn 2, step 3: the Leaderboard graph's axis row holds its labels as the compare graph's row does
+    ('own[bi] = Mathf.Max(56f, UIFactory.HoldLongest(tb, UIFactory.GetButtonText(tb), 8f, AXIS_EN[bi]));', 1),
 )
 FILTER_SPAN = ("float pf=Mathf.Floor((held-2f*2f)/3f);",
                "foreach(var le in cardFilterBtns[fi].GetComponents(UIFactory.tLE)){try{pw?.SetValue(le,pf);mw?.SetValue(le,pf);}catch{}}")
@@ -586,10 +588,59 @@ def test_1b_overlap_the_graph_axis_buttons_take_the_width_of_their_longest_label
         assert re.findall(r'"([^"]*)"', AXIS_EN) == want, "AXIS_EN is not Label's sources in Modes' order: %s" % want
         _order(_body(src[NU], "private static void DrawCompareAxisControls(string axisMode, float W, float padL, float padR)"),
                AXIS_HOLD, "for (int bi = 0; bi < axisBtns.Length; bi++)", "trt.sizeDelta = new Vector2(bw, bh);")
-        # the Leaderboard graph's axis row (GAx) is the same class; the look has no line of it: named in the hand-in, NOT RUN
     for mutation in (lambda src: _replace(src, NU, '{ "Updates", "Calendar", "Since first" }', '{ "Calendar", "Updates", "Since first" }'),
                      lambda src: _replace(src, NU, "                " + AXIS_HOLD + "\n", "")):
         _check(claim, mutation, _comment_in(NU, "            const float bh = 18f, gap = 4f;\n"))
+
+
+# UI pass 1, turn 2 (step 3, the integrator's layout ruling): the Leaderboard graph's axis row (GAx). The caption keeps
+# the band directly under the plot at the panel's width less its pads; the three buttons stand in a band of their own
+# under it, right-aligned to the right pad, at one common width (the longest label of the five languages, by
+# HoldLongest), each at its own longest when three at that width do not fit. The panel's height and the graph's are
+# ONE value (LbGraphHeight), larger by the band only where the rating graph shows its axis row; the plot keeps its 72.
+GRAPH = "private static void BuildFormGraph(List<float> ratingHistory, List<float> ratingTimes, List<string> form)"
+GAX_HOLD = "own[bi] = Mathf.Max(56f, UIFactory.HoldLongest(tb, UIFactory.GetButtonText(tb), 8f, AXIS_EN[bi]));"
+LB_HEIGHT = "private static float LbGraphHeight(bool axisRow) { return LB_GRAPH_H + (axisRow ? LB_GRAPH_AXIS_BAND : 0f); }"
+LB_BUILD = "UIFactory.AddLE(lbGraphPanel,prefH:LbGraphHeight(false),minH:LbGraphHeight(false),flexH:0);"
+GAX_CAP = "crt.anchoredPosition=new Vector2(padL,LB_GRAPH_AXIS_BAND+(LB_GRAPH_CAPTION_BAND-16f)/2f);crt.sizeDelta=new Vector2(room,16);"
+
+
+def _gax(src):
+    code = _code(src[NU])
+    _in(code, LB_HEIGHT)
+    assert code.count(LB_BUILD) == 1, "the panel's built height is not the one value"
+    assert len(re.findall(r"AddLE\(lbGraphPanel,", code)) == 1 and "LbGraphHeight(" in code
+    consts = dict((k, float(v)) for k, v in re.findall(r"(LB_GRAPH_\w+) = (\d+)f", code))
+    assert consts.get("LB_GRAPH_H") == 110.0, consts
+    body = _body(src[NU], GRAPH)
+    _order(body, "float graphH = LbGraphHeight(useElo);", "UIFactory.SetPrefH(lbGraphPanel, graphH);",
+           "UIFactory.SetMinH(lbGraphPanel, graphH);",
+           "float padL = 6f, padR = 44f, padT = 18f, padB = useElo ? LB_GRAPH_CAPTION_BAND + LB_GRAPH_AXIS_BAND : 6f;",
+           "float plotH = graphH - padT - padB;")
+    # the plot keeps its height: the band is added to the graph and to its bottom pad alike
+    plot_elo = consts["LB_GRAPH_H"] + consts["LB_GRAPH_AXIS_BAND"] - 18 - (consts["LB_GRAPH_CAPTION_BAND"] + consts["LB_GRAPH_AXIS_BAND"])
+    assert plot_elo == 72.0 and consts["LB_GRAPH_H"] - 18 - 6 == 86.0, plot_elo
+    a = body.index("if (useElo)\n") if "if (useElo)\n" in body else body.index("if (useElo)")
+    row = body[a:]
+    _order(row, "float room = panelW - padL - padR;", GAX_HOLD, "common = Mathf.Max(common, own[bi]);",
+           "bool same = axisBtns.Length * common + (axisBtns.Length - 1) * LB_GRAPH_AXIS_GAP <= room;",
+           "float bw = same ? common : own[bi];",
+           "trt.anchoredPosition = new Vector2(-padR - right, (LB_GRAPH_AXIS_BAND - abh) / 2f);",
+           "trt.sizeDelta = new Vector2(bw, abh);", "right += bw + LB_GRAPH_AXIS_GAP;",
+           "sizeDelta: new Vector2(room, 16));", GAX_CAP)
+    assert row.count("UIFactory.CreateButton($\"GAx{bi}\"") == 1
+
+
+def test_t2_the_graph_axis_row_holds_its_longest_labels_under_the_caption_and_the_panel_grows_by_its_band():
+    for mutation in (lambda src: _replace(src, NU, GAX_HOLD, "own[bi] = 56f;"),
+                     lambda src: _replace(src, NU, "float bw = same ? common : own[bi];", "float bw = own[bi];"),
+                     lambda src: _replace(src, NU, LB_BUILD, "UIFactory.AddLE(lbGraphPanel,prefH:110,minH:110,flexH:0);"),
+                     lambda src: _replace(src, NU, "float graphH = LbGraphHeight(useElo);", "float graphH = LbGraphHeight(false);"),
+                     lambda src: _replace(src, NU, "padB = useElo ? LB_GRAPH_CAPTION_BAND + LB_GRAPH_AXIS_BAND : 6f;",
+                                          "padB = useElo ? LB_GRAPH_CAPTION_BAND : 6f;"),
+                     lambda src: _replace(src, NU, "sizeDelta: new Vector2(room, 16));", "sizeDelta: new Vector2(230, 16));"),
+                     lambda src: _replace(src, NU, "new Vector2(-padR - right,", "new Vector2(-padR - 2f - right,")):
+        _check(_gax, mutation, _comment_in(NU, "                float room = panelW - padL - padR;\n"))
 
 
 # UI pass 1 (1B, Q7 ruled (a)): the 2v2 board sorts one way only; its sorted header draws no mark and is told apart by
