@@ -463,6 +463,31 @@ def test_an_account_made_on_one_utc_day_and_stamped_on_the_next_is_counted_on_th
     _go(case, check_new_player_counted_on_the_stamps_day)
 
 
+async def check_versions_and_removed_sessions(db):
+    """Erratum E5: an account that holds a sign-in of the last seven days in
+    the session table is counted by its row's version; the same account after
+    its session rows were removed, as a ban removes them, is not. Another
+    account's sign-in of the seven days stands throughout."""
+    async def signed(version):
+        _, sid = await player(db, mod_version=version)
+        at = NOW_AT - timedelta(days=1)
+        await ins(db, "steam_sessions", steam_id=sid, token_hash=hashlib.sha256(sid.encode()).hexdigest(),
+                  issued_at=at, expires_at=at + timedelta(days=30))
+        return sid
+    sid = await signed("1.41.0")
+    await signed("1.40.2")
+    a = await build(db)
+    before = dict(zip(a["versions"], a["version_players"]))
+    await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"), {"sid": sid})   # as a ban does
+    a = await build(db)
+    after = dict(zip(a["versions"], a["version_players"]))
+    assert (before, after) == ({"1.41.0": 1, "1.40.2": 1}, {"1.40.2": 1}), (before, after)
+
+
+def test_version_players_count_an_account_with_a_session_of_the_seven_days_and_not_once_its_sessions_are_removed(case):
+    _go(case, check_versions_and_removed_sessions)
+
+
 async def check_last(db):
     """The last ten records, newest first, the reads left out, as the log's
     page renders them."""
@@ -995,6 +1020,8 @@ MUTANTS = [
     # holds once per arm: the session's own zone is America/New_York)
     _m(check_new_player_counted_on_the_stamps_day, "SQL_DAYS", "p.steam_auth_seen_at", "p.first_seen", 3),
     _m(check_new_player_counted_on_the_stamps_day, "SQL_DAYS", " AT TIME ZONE 'UTC' AS date)", " AS date)", 10),
+    # E5: the account's own session of the seven days, not any account's
+    _m(check_versions_and_removed_sessions, "SQL_VERSIONS", "s.steam_id = p.steam_id", "TRUE"),
 ]
 
 

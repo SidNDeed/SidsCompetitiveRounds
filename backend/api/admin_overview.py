@@ -199,9 +199,11 @@ SQL_MONTHS = ("SELECT to_char(pb.banned_at AT TIME ZONE 'UTC', 'YYYY-MM') AS m, 
               "  FROM player_bans pb WHERE pb.banned_at >= CAST(:m0 AS timestamptz)"
               " GROUP BY 1")
 
-# The version a player's client last sent with a proven identity, for the live
-# players with a sign-in (a steam_sessions row: an account's newest one stays
-# until its next sign-in) in the last seven days.
+# The version on the account's row (the one its client last sent with a proven
+# identity), for the live accounts that hold a sign-in of the last seven days
+# in the server's session table (steam_sessions); a ban removes an account's
+# sessions, so an account banned in those days is not counted until its next
+# sign-in.
 SQL_VERSIONS = (
     "SELECT p.mod_version AS v, COUNT(*) AS n FROM players p"
     " WHERE p.deleted_at IS NULL AND p.mod_version IS NOT NULL AND p.mod_version <> ''"
