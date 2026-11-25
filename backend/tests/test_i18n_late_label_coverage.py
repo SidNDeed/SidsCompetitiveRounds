@@ -968,12 +968,16 @@ def test_team_queue_status_words_are_keys():
     assert native.count('$"<color=#88FF88>{q.status}</color>"') == 1   # an unknown status only
 
 
-def test_admin_rows_keep_raw_status_words():
-    # admin-only surfaces, exempt by design: the admin series list and the
-    # bug-report detail popup show the database's own status words
+def test_admin_rows_read_status_words_through_the_catalogue():
+    # the admin series list is a page of the admin panel: the states the client knows are read
+    # through the catalogue, any other as the server sent it (RULING-ADMIN-UI-LOOK1-T2-2114Z
+    # lines 26 to 27: every text of the seven pages that the client builds), counted inside
+    # FillAdminSeriesRow alone; the bug-report detail popup, admin-only and exempt by design,
+    # still shows the database's own status words
     native = _read("plugin/NativeUI.cs")
     admin = _member(native, "private static void FillAdminSeriesRow(GameObject row, ApiClient.AdminSeriesEntry e)")
-    assert "{e.status}" in admin
+    assert admin.count("{AdminPageRules.SeriesStatus(e.status)}") == 1
+    assert admin.count("{e.status}") == 0
     assert "<b>status:</b> {d.status}" in _read("plugin/CompetitiveUI.cs")
 
 
