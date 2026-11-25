@@ -1283,23 +1283,6 @@ namespace CompetitiveRounds
             return null;
         }
 
-        /// <summary>Drive-run A2: the highest preset slot among the row's
-        /// options (not "-1" or "none", and not v) that the vanilla avatar can
-        /// use (AvatarDefaults.VanillaUsable); null when there is none.</summary>
-        private static string DrvVanillaAway(SettingsRowRec r, string v)
-        {
-            var o = DrvOptions(r);
-            if (o == null) return null;
-            for (int i = o.Length - 1; i >= 0; i--)
-            {
-                int slot;
-                if (o[i] == "-1" || o[i] == "none" || o[i] == v) continue;
-                if (int.TryParse(o[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out slot) && AvatarDefaults.VanillaUsable(slot))
-                    return o[i];
-            }
-            return null;
-        }
-
         /// <summary>Drive-run A3: on the broadcast identity with
         /// BroadcastCustomMusic on, the custom album owns the music selection,
         /// so the menu-music mode T5-f and T5-g read is not the row's. The
@@ -2038,18 +2021,6 @@ namespace CompetitiveRounds
                 if (Array.IndexOf(DrvHandSetSkip, key) >= 0) { skipped.Add(key); continue; }
                 string rec = DrvOperand(SettingsDescriptorWriters.RecommendedOperand(key));
                 string away = rec != null ? DrvAway(DrvRec(key), rec) : null;
-                if (key == "SAvVan")
-                {
-                    // Drive-run A2: the vanilla avatar takes only a preset free
-                    // of modded items; the row's last option is not one here.
-                    away = rec != null ? DrvVanillaAway(DrvRec(key), rec) : null;
-                    if (away == null)
-                    {
-                        skipped.Add(key);
-                        DrvNote("T5-g no preset on this seat is free of modded items, so SAvVan cannot be set away");
-                        continue;
-                    }
-                }
                 if (away == null) { skipped.Add(key); continue; }
                 yield return DrvSetAndSettle(key, away, failed);
                 if (key == "SMailFrom") mailSetLast = MailClient.Last;

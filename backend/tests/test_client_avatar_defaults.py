@@ -329,26 +329,33 @@ def test_s7_s24_each_room_edge_evaluates_and_reds_only_its_own_row(edge, other):
 
 # S8 ------------------------------------------------------------------------
 
-ROWS = {"auto": ('"SAvAuto"', "avatarAutoTxt =", "AvatarDefaults.SetAuto(", "internal static void SetAuto(bool on)", 'Evaluate("E8-auto");'),
-        "mod": ('"SAvMod"', "avatarModTxt =", "AvatarDefaults.SetModded(", "internal static void SetModded(int slot)", 'Evaluate("E8-modded");'),
-        "van": ('"SAvVan"', "avatarVanTxt =", "AvatarDefaults.SetVanilla(", "internal static void SetVanilla(int slot)", 'Evaluate("E8-vanilla");')}
+# Ask 5, turn 2 (Sid's word of 25 Nov): the three settings rows left the
+# settings menu; the three choices under the game's own preset grid call the
+# same writers, each from its own case of AvatarGridControls.Step, and each
+# writer is still edge E8.
+GC = "AvatarGridControls.cs"
+STEP = "internal static bool Step(AvatarChoice kind)"
+ROWS = {"auto": ("case AvatarChoice.Auto:", "AvatarDefaults.SetAuto(", "internal static void SetAuto(bool on)", 'Evaluate("E8-auto");'),
+        "mod": ("case AvatarChoice.Modded:", "AvatarDefaults.SetModded(", "internal static void SetModded(int slot)", 'Evaluate("E8-modded");'),
+        "van": ("case AvatarChoice.Vanilla:", "AvatarDefaults.SetVanilla(", "internal static void SetVanilla(int slot)", 'Evaluate("E8-vanilla");')}
 
 
 def _s8(src, row):
-    key, end, setter, sig, _ = ROWS[row]
-    t = src[NU]
-    assert t.count(key + ", I18n.Tr(") == 1
-    i = t.index(key + ", I18n.Tr(")
-    j = t.index(end, i)
-    assert _code(t[i:j]).count(setter) == 1, "the %s row's callback does not call its writer" % row
+    case, setter, sig, _ = ROWS[row]
+    step = _body(src[GC], STEP)
+    assert step.count(case) == 1, "the %s choice has %d cases" % (row, step.count(case))
+    i = step.index(case)
+    j = step.index("break;", i)
+    assert step[i:j].count(setter) == 1, "the %s choice does not call its writer" % row
+    assert sum(_code(t).count(setter) for t in src.values()) == 1, "the %s writer has another caller" % row
     assert _body(src[AD], sig, "internal static class AvatarDefaults").count("Evaluate(") == 1
 
 
 @pytest.mark.parametrize("row,other", [("auto", "mod"), ("mod", "van"), ("van", "auto")])
-def test_s8_each_settings_row_is_edge_e8(row, other):
+def test_s8_each_choice_under_the_grid_is_edge_e8(row, other):
     _check(lambda s: _s8(s, row),
-           lambda s: _drop(s, AD, ROWS[row][4]),
-           lambda s: _drop(s, AD, ROWS[other][4]))
+           lambda s: _drop(s, AD, ROWS[row][3]),
+           lambda s: _drop(s, AD, ROWS[other][3]))
 
 
 # S9 / S10 / S13 / S25 (the apply) -------------------------------------------
@@ -1425,35 +1432,23 @@ def test_s35_the_production_evaluator_holds(prodprobe, pid):
     assert verdict == "PASS", "%s: %s" % (pid, detail)
 
 
-# i18n gate part 3 (design 2.10): 25 new keys (the two swap refusals are not on
-# this lane) plus the reused "Preset {0}" carry es/ru/uk/sv drafts -----------
+# i18n gate part 3 (design 2.10): item 19's keys plus the reused "Preset {0}"
+# carry es/ru/uk/sv drafts. Ask 5, turn 2: the 18 keys of the settings rows
+# (labels, help bodies, reasons, option labels) and of the grid's legend left
+# with them, no code draws them; the three choices' words under the game's own
+# grid joined. 25 - 18 + 3 = 10 ------------------------------------------------
 
 ITEM19_LITERALS = [
     "Avatar auto-switch: <color=#88FF88>ON</color>",
     "Avatar auto-switch: <color=#FF9966>OFF</color>",
-    "Modded avatar: <color=#88CCFF>{0}</color>",
-    "Vanilla avatar: <color=#88CCFF>{0}</color>",
-    "Modded avatar",
-    "Vanilla avatar",
-    "Not set",
-    "Preset {0} — has items an unmodded player cannot see",
-    "No preset is free of modded items yet.",
-    "Avatar defaults",
-    "Gold ring: your modded default",
-    "Blue ring: your vanilla default",
-    "Both rings: this preset is both of your defaults",
-    "Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default",
+    "Modded avatar, <color=#FFD94D>gold ring</color>: {0}",
+    "Vanilla avatar, <color=#7FD4FF>blue ring</color>: {0}",
+    "<color=#FF6B6B>Red ring</color>: items an unmodded player cannot see, so not offered as your vanilla avatar: {0}",
     "Switched to your vanilla avatar for this room.",
     "Switched back to your modded avatar.",
     "Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.",
     "That preset has never been customised, so your avatar was not switched.",
     "To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
-    "Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave.",
-    "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.",
-    "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
-    "keeps a modded avatar out of games where it renders with holes",
-    "any preset; this is the one you wear everywhere else",
-    "only presets an unmodded opponent's own loader can resolve are visible to them",
 ]
 REUSED = "Preset {0}"
 _ENTRY = re.compile(r'\[("(?:[^"\\]|\\.)*")\]\s*=\s*("(?:[^"\\]|\\.)*")')
@@ -1482,7 +1477,7 @@ def test_i18n_every_item_19_literal_is_a_harvested_source_key():
         strings = set(json.load(fh)["strings"])
     missing = [k for k in ITEM19_LITERALS + [REUSED] if k not in strings]
     assert not missing, missing
-    assert len(set(ITEM19_LITERALS)) == 25
+    assert len(set(ITEM19_LITERALS)) == 10
 
 
 def test_i18n_part_3_every_key_carries_four_drafts():
