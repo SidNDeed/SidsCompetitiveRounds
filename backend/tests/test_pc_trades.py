@@ -3244,9 +3244,9 @@ async def _ledger(trade_id):
 async def propose_gold(ctx, name, actor, to, give, get, *, give_gold=None, get_gold=None, nonce=None):
     nonce = nonce or _nonce()
     gold = None
-    if give_gold not in (None, "0"):
+    if give_gold not in (None, "0") and str(give_gold).isdigit():
         gold = (actor.steam, int(give_gold))
-    elif get_gold not in (None, "0"):
+    elif get_gold not in (None, "0") and str(get_gold).isdigit():
         gold = (to.steam, int(get_gold))
     try:
         digest = _pc.trade_digest(_pc.trade_items(actor.steam, give, to.steam, get, gold=gold))
@@ -3482,7 +3482,8 @@ def test_tg_g9_fires_marks_and_pauses(env):
     async def body(ctx):
         (a, b), subject = await _gold_world(ctx, doc=_LOUD_DOC)
         card = await _print(ctx, b, subject)
-        _s, t = await propose_gold(ctx, "p", a, b, [card], [], get_gold="100")
+        status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+        assert status == 200, t
         assert (await accept_gold(ctx, "acc", b, t))[0] == 200
         # A received a card for gold: net_in > 0 for A from B fires for A.
         assert await _val("SELECT count(*) FROM pc_trade_review_marks WHERE player_id = $1::uuid", a.pid) == 1

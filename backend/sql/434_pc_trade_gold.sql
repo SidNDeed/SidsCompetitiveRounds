@@ -133,11 +133,6 @@ BEGIN
        OR NEW.expires_at IS DISTINCT FROM OLD.expires_at THEN
         RAISE EXCEPTION 'pc_trades: the terms of a trade never change after the proposal';
     END IF;
-    IF NOT ((OLD.status || '->' || NEW.status) = ANY (ARRAY[
-            'proposed->executing', 'proposed->declined', 'proposed->cancelled', 'proposed->expired',
-            'proposed->void', 'executing->executed', 'executed->reversed'])) THEN
-        RAISE EXCEPTION 'pc_trades: % -> % is not a status transition', OLD.status, NEW.status;
-    END IF;
     IF (OLD.gold_moved_at IS NOT NULL AND NEW.gold_moved_at IS DISTINCT FROM OLD.gold_moved_at)
        OR (OLD.gold_returned_at IS NOT NULL AND NEW.gold_returned_at IS DISTINCT FROM OLD.gold_returned_at) THEN
         RAISE EXCEPTION 'pc_trades: a gold mark never changes once written';
@@ -147,6 +142,17 @@ BEGIN
     END IF;
     IF OLD.gold_returned_at IS NULL AND NEW.gold_returned_at IS NOT NULL AND OLD.status IS DISTINCT FROM 'executed' THEN
         RAISE EXCEPTION 'pc_trades: gold_returned_at is written only while the trade is executed';
+    END IF;
+    IF OLD.status = NEW.status
+       AND (NEW.gold_moved_at IS DISTINCT FROM OLD.gold_moved_at OR NEW.gold_returned_at IS DISTINCT FROM OLD.gold_returned_at)
+       AND ROW(NEW.closed_at, NEW.closed_by, NEW.close_nonce, NEW.void_reason, NEW.executed_at, NEW.reversed_at, NEW.reversed_by)
+           IS NOT DISTINCT FROM ROW(OLD.closed_at, OLD.closed_by, OLD.close_nonce, OLD.void_reason, OLD.executed_at, OLD.reversed_at, OLD.reversed_by) THEN
+        RETURN NEW;                              -- a gold mark alone, written in its own status (checked above)
+    END IF;
+    IF NOT ((OLD.status || '->' || NEW.status) = ANY (ARRAY[
+            'proposed->executing', 'proposed->declined', 'proposed->cancelled', 'proposed->expired',
+            'proposed->void', 'executing->executed', 'executed->reversed'])) THEN
+        RAISE EXCEPTION 'pc_trades: % -> % is not a status transition', OLD.status, NEW.status;
     END IF;
     IF (NEW.a_gold > 0 OR NEW.b_gold > 0) AND NEW.status = 'executed' AND OLD.status IS DISTINCT FROM 'executed'
        AND NEW.gold_moved_at IS NULL THEN

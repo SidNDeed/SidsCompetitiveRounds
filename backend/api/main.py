@@ -34859,8 +34859,10 @@ async def _pc_trade_accept_recheck(db: AsyncSession, t, actor: str, locked: dict
                                             stamped_generation=t["proposer_generation"]))
     other = hi if proposer == lo else lo
     give, get = (t["a_prints"], t["b_prints"]) if proposer == lo else (t["b_prints"], t["a_prints"])
+    terms = _pc_trade_gold_terms(t)                                                # the gold term, under the locks
+    gold = (parties[terms[0]]["steam_id"], terms[2]) if terms else None
     if _pc.trade_digest(_pc.trade_items(parties[proposer]["steam_id"], list(give),
-                                        parties[other]["steam_id"], list(get))) != t["digest"]:
+                                        parties[other]["steam_id"], list(get), gold=gold)) != t["digest"]:
         raise _pc_trade_refusal("bad_terms", permanent=True)
     _pc_trade_raise(_pc_trade_prints_refusal(((t["a_prints"], lo), (t["b_prints"], hi)), locked))
     frozen = await _pc_trade_freeze_left(db, list(t["a_prints"]) + list(t["b_prints"]))

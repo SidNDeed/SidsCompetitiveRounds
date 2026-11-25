@@ -141,7 +141,14 @@ def test_434s_guard_body_differs_from_353s_only_by_the_gold_lines():
         "AND NEW.gold_returned_at IS NULL THEN": 1,
         "RAISE EXCEPTION 'pc_trades: trade % holds gold and cannot execute before its gold moved', NEW.id;": 1,
         "RAISE EXCEPTION 'pc_trades: trade % holds gold and cannot be reversed before its gold returned', NEW.id;": 1,
-        "END IF;": 2 + 6,
+        # the mark is written by an UPDATE that keeps the status: allowed
+        # only for a mark alone, after the mark checks
+        "IF OLD.status = NEW.status": 1,
+        "AND (NEW.gold_moved_at IS DISTINCT FROM OLD.gold_moved_at OR NEW.gold_returned_at IS DISTINCT FROM OLD.gold_returned_at)": 1,
+        "AND ROW(NEW.closed_at, NEW.closed_by, NEW.close_nonce, NEW.void_reason, NEW.executed_at, NEW.reversed_at, NEW.reversed_by)": 1,
+        "IS NOT DISTINCT FROM ROW(OLD.closed_at, OLD.closed_by, OLD.close_nonce, OLD.void_reason, OLD.executed_at, OLD.reversed_at, OLD.reversed_by) THEN": 1,
+        "RETURN NEW;                              -- a gold mark alone, written in its own status (checked above)": 1,
+        "END IF;": 2 + 7,
     }, dict(new - old)
 
 
@@ -345,6 +352,7 @@ def test_the_rollback_refuses_a_gold_row_and_otherwise_restores_353(pg):
                 refused = None
             except asyncpg.PostgresError as e:
                 refused = str(e)
+                await conn.execute("ROLLBACK")      # the file's own BEGIN; is left open, aborted
             after_refusal = await _state(conn)
             await conn.execute("DELETE FROM pc_trades WHERE id = $1", tid)
             await conn.execute(_text(ROLLBACK))
