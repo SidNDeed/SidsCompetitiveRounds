@@ -17,22 +17,34 @@ UTC. Every player is a synthetic id and every name is invented.
 A mutant replaces one piece of one statement (a module attribute, never a
 file): the same check must fail on it by an assertion, which prints its red
 line, with the unchanged check green before and after it.
+
+The sweep of the three routes' declared text inputs sends each place a NUL, a
+lone surrogate and, for the signature, a letter outside ASCII, through the
+whole app, and holds each answer to its row (WANTED, SHARED).
 """
 import asyncio
+import collections
 import hashlib
 import hmac
+import inspect
 import io
 import itertools
 import os
 import sys
+import textwrap
+import traceback
+import typing
+import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import asyncpg
+import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.datastructures import QueryParams
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = os.path.normpath(os.path.join(HERE, "..", "api"))
@@ -41,7 +53,9 @@ for _p in (API, HERE):
         sys.path.insert(0, _p)
 
 import admin_overview as ao  # noqa: E402
+import database  # noqa: E402
 import main  # noqa: E402
+import read_gate  # noqa: E402
 import ladder_pg_harness as harness  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
 
@@ -1113,6 +1127,328 @@ def test_the_reads_answer_in_a_read_only_transaction_and_the_loops_write_is_refu
             await ao.take_reading(_NoCommit(db), online)
         assert "read-only transaction" in str(e.value)
     _go(case, check)
+
+
+# -- the sweep of the declared text inputs -------------------------------------------
+#
+# The integrator's order of 2026-11-25T01:24:35Z, by class from the round on
+# BAN-RECORD-1. THE PLACES are read from the route objects by code
+# (_text_inputs): every path, query, header and cookie parameter of text type
+# that a route, or a dependency it declares, names. THE PROBES, per place: a
+# NUL inside; a lone surrogate inside, as far as the transport carries one (its
+# bytes as UTF-8 would write them were surrogates allowed, percent-encoded; the
+# value the handler is called with is recorded); for the signature also one
+# letter outside ASCII. Every other input is valid, and the signature is made
+# over the values as they reach the handler, so a request passes the signature
+# check unless the signature is the probe. Each request goes through the whole
+# app (its middlewares, the read gate, the framework's checks) in a transaction
+# of its own that is rolled back, under an observer of every statement the
+# engine sends. THE RULE: no answer is a 500, each request reaches its handler,
+# and each answer is its row's in WANTED. The admin id and the signature are
+# read by the shared helpers (_is_admin_roster, _verify_admin_hmac), which
+# BAN-RECORD-1's fix repairs: this tree answers there as its base does, and
+# those rows stand apart in SHARED, each 5xx with the function it came from.
+
+OV, ENDED, FILE = "/api/v1/admin/overview", "/api/v1/admin/bans/ended", "/api/v1/admin/player-file"
+SWEPT = {OV: ("overview", None), ENDED: ("bans_ended", None), FILE: ("player_file", "target_steam_id")}
+SIGNATURE = "hmac_signature"
+VALID = {"admin_steam_id": lambda w: w["admin"], "target_steam_id": lambda w: w["player"],
+         "search": lambda w: "Probe"}
+PAGE0 = "page total 0 rows 0"
+WANTED = {
+    (OV, "", "none"): (200, "ok", None),
+    (ENDED, "", "none"): (200, "page total 1 rows 1", None),
+    (FILE, "", "none"): (200, "ok", None),
+    (ENDED, "search", "nul"): (200, PAGE0, 0),
+    (ENDED, "search", "surrogate"): (200, PAGE0, 1),      # what arrives is text that a bind carries
+    (FILE, "target_steam_id", "nul"): (404, "unknown_player", 0),
+    (FILE, "target_steam_id", "surrogate"): (404, "unknown_player", 0),
+}
+SHARED = {}
+for _p in SWEPT:
+    SHARED[(_p, "admin_steam_id", "nul")] = (
+        (503, "admin_overview_unavailable", 1) if _p == OV else (500, "DBAPIError at _is_admin_roster", 1))
+    SHARED[(_p, "admin_steam_id", "surrogate")] = (403, "Not an admin", 1)
+    SHARED[(_p, SIGNATURE, "nul")] = (403, "Bad admin signature", 0)
+    SHARED[(_p, SIGNATURE, "surrogate")] = (500, "TypeError at _verify_admin_hmac", 0)
+    SHARED[(_p, SIGNATURE, "letter")] = (500, "TypeError at _verify_admin_hmac", 0)
+
+
+def _sweep_route(path):
+    (r,) = [r for r in main.app.routes if getattr(r, "path", None) == path and "GET" in getattr(r, "methods", ())]
+    return r
+
+
+def _text_inputs(route):
+    """(kind, name as sent) of every declared input of text type: the path,
+    query, header and cookie parameters of the route and of each dependency
+    it declares, depth first, each once."""
+    out, todo = [], [route.dependant]
+    while todo:
+        d = todo.pop(0)
+        for kind in ("path", "query", "header", "cookie"):
+            for f in getattr(d, kind + "_params"):
+                ann = f.field_info.annotation
+                if (ann is str or str in typing.get_args(ann)) and (kind, f.alias) not in out:
+                    out.append((kind, f.alias))
+        todo = list(d.dependencies) + todo
+    return out
+
+
+def _sweep_rows():
+    """One valid request per route, then each place's probes."""
+    rows = []
+    for path in SWEPT:
+        rows.append((path, "", "none"))
+        for _, name in _text_inputs(_sweep_route(path)):
+            rows += [(path, name, p) for p in ("nul", "surrogate") + (("letter",) if name == SIGNATURE else ())]
+    return rows
+
+
+def _probe_value(value, probe):
+    """The valid value with the probe inside it: a NUL or a lone surrogate at
+    its middle; one letter outside ASCII in place of its first character."""
+    k = len(value) // 2
+    if probe == "nul":
+        return value[:k] + "\x00" + value[k:]
+    if probe == "surrogate":
+        return value[:k] + "\ud800" + value[k:]
+    assert probe == "letter", probe
+    return "é" + value[1:]
+
+
+def _wire(value):
+    """The value as the transport carries it: its UTF-8 bytes, percent-encoded.
+    A lone surrogate has no UTF-8 form: its bytes are written as UTF-8 would
+    write them were surrogates allowed, the most a client can send."""
+    return urllib.parse.quote(value.encode("utf-8", "surrogatepass"), safe="")
+
+
+def _inside(valid, arrived, probe):
+    """The part of the arrived value that stands where the probe was put."""
+    if probe == "letter":
+        return arrived[:1]
+    k = len(valid) // 2
+    return arrived[k:len(arrived) - (len(valid) - k)]
+
+
+def _answer_word(path, r):
+    try:
+        body = r.json()
+    except ValueError:
+        return r.text[:60]
+    if r.status_code == 200:
+        if path != ENDED:
+            return "ok"
+        word = "page total %s rows %d" % (body.get("total"), len(body.get("bans") or []))
+        return word if set(body) == {"bans", "total"} else word + " keys " + ",".join(sorted(body))
+    if isinstance(body, dict):
+        return str(body.get("detail", body.get("error", body)))
+    return str(body)[:60]
+
+
+def _raised(ex):
+    """A 500's cause: the error's type and the last function of backend/api
+    it passed through."""
+    while isinstance(ex, BaseExceptionGroup) and ex.exceptions:
+        ex = ex.exceptions[0]
+    where = "?"
+    for fr in traceback.extract_tb(ex.__traceback__):
+        if os.path.normcase(os.path.dirname(os.path.abspath(fr.filename))) == os.path.normcase(API):
+            where = fr.name
+    return "%s at %s" % (type(ex).__name__, where)
+
+
+def _carries(params, needle):
+    if isinstance(params, dict):
+        params = list(params.values())
+    if isinstance(params, (list, tuple)):
+        return any(_carries(p, needle) for p in params)
+    return isinstance(params, str) and needle in params
+
+
+def _sweep(case, monkeypatch, mutants=None):
+    """Every row of _sweep_rows() through the whole app (a mutant handler in
+    place of a route's own where `mutants` names one): [(row, answer)], the
+    answer {status, word, carried (the statements whose binds hold the value
+    that arrived at the row's place), reached, inside, arrived}."""
+    monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", "test-secret")
+    monkeypatch.setattr(main, "_in_maintenance", False)
+    monkeypatch.setattr(main, "_RL_BUCKETS", collections.defaultdict(collections.deque))
+
+    async def off(db=None):
+        return "off"
+    monkeypatch.setattr(read_gate, "current_mode", off)     # ADMIN_SIGNED: the gate refuses nothing in any stage
+    for k in ("at", "body"):
+        monkeypatch.setitem(ao._kept, k, None)
+    hold, called, wires = {}, [], []
+
+    async def session():
+        yield hold["db"]
+    monkeypatch.setitem(main.app.dependency_overrides, database.get_db, session)
+
+    def recorder(fn):
+        async def call(**kw):
+            called.append({k: v for k, v in kw.items() if k != "db"})
+            return await fn(**kw)
+        return call
+    for path in SWEPT:
+        d = _sweep_route(path).dependant
+        monkeypatch.setattr(d, "call", recorder((mutants or {}).get(path, d.call)))
+
+    async def app(scope, receive, send):
+        if scope["type"] == "http":
+            wires.append(scope["query_string"])
+        await main.app(scope, receive, send)
+
+    def one(path, place, probe):
+        async def check(db):
+            m = await admin(db, "Sweep Admin")
+            _, p = await player(db, display_name="Sweep Probe Person")
+            now = await db_now(db)
+            await ban(db, p, m, now - timedelta(days=9), now - timedelta(days=2))
+            action, target = SWEPT[path]
+            values = {}
+            for kind, name in _text_inputs(_sweep_route(path)):
+                if name != SIGNATURE:
+                    assert kind == "query", (path, kind, name, "a place of this kind has no sender here")
+                    assert name in VALID, (path, name, "a derived place with no valid value in VALID")
+                    values[name] = VALID[name]({"admin": m, "player": p})
+            valid = dict(values)
+            if place and place != SIGNATURE:
+                values[place] = _probe_value(values[place], probe)
+            wire = {k: _wire(v) for k, v in values.items()}
+            seen = QueryParams("&".join("%s=%s" % kv for kv in wire.items()).encode("ascii"))
+            sig = hmac.new(b"test-secret", main._admin_canonical(
+                seen["admin_steam_id"], action, seen[target] if target else "").encode("utf-8"),
+                hashlib.sha256).hexdigest()
+            valid[SIGNATURE] = sig
+            if place == SIGNATURE:
+                sig = _probe_value(sig, probe)
+            wire[SIGNATURE] = _wire(sig)
+            query = "&".join("%s=%s" % kv for kv in wire.items())
+            sent, eng = [], db.bind.sync_engine
+
+            def before(conn, cursor, statement, parameters, context, executemany):
+                sent.append(parameters)
+            ao._kept["at"] = ao._kept["body"] = None
+            hold["db"] = db
+            called.clear()
+            wires.clear()
+            event.listen(eng, "before_cursor_execute", before)
+            try:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+                    try:
+                        r = await c.get(path + "?" + query, headers={"X-Mod-Version": main.MIN_MOD_VERSION_EFFECTIVE})
+                        status, word = r.status_code, _answer_word(path, r)
+                    except Exception as ex:                     # the app's error: a 500 to the client
+                        status, word = 500, _raised(ex)
+            finally:
+                event.remove(eng, "before_cursor_execute", before)
+            assert len(wires) == 1 and list(QueryParams(wires[0]).multi_items()) == list(
+                QueryParams(query.encode("ascii")).multi_items()), (wires, query)
+            arrived = QueryParams(wires[0]).get(place) if place else None
+            got = {"status": status, "word": word, "reached": bool(called), "arrived": arrived,
+                   "carried": None if arrived is None else sum(1 for prm in sent if _carries(prm, arrived)),
+                   "inside": None if arrived is None else _inside(valid[place], arrived, probe)}
+            if called and place and called[0].get(place) != arrived:
+                got["reached"] = "with another value: %s" % ascii(called[0].get(place))
+            return got
+        return _go(case, check)
+    return [(row, one(*row)) for row in _sweep_rows()]
+
+
+def _sweep_lines_and_problems(rows):
+    """The table's lines, its problems, and the rows that are not the answer
+    their table names."""
+    keys = [row for row, _ in rows]
+    named = set(WANTED) | set(SHARED)
+    problems = ["no answer named for the derived row %s" % (k,) for k in keys if k not in named]
+    problems += ["a named row that no route declares: %s" % (k,) for k in sorted(named - set(keys))]
+    lines, red = [], []
+    for row, got in rows:
+        want = WANTED.get(row) or SHARED.get(row)
+        ok = want is not None and (got["status"], got["word"]) == want[:2] and want[2] in (None, got["carried"])
+        ok = ok and got["reached"] is True
+        lines.append("SWEEP %-6s %-25s %-15s %-9s inside=%-22s reached=%s -> %s %s carried=%s | want %s %s" % (
+            "SHARED" if row in SHARED else "LANE", row[0], row[1] or "-", row[2],
+            ascii(got["inside"]), got["reached"], got["status"], got["word"], got["carried"],
+            want and "%s %s carried=%s" % want, "ok" if ok else "RED"))
+        if not ok:
+            problems.append(lines[-1])
+            red.append(row)
+    return lines, problems, red
+
+
+def test_the_sweeps_walker_reads_each_kind_of_declared_input():
+    """The walker on a route made for it (a path, a query and an integer
+    parameter, a header declared by a dependency), then on the three routes."""
+    from fastapi import Depends, FastAPI, Header
+    probe_app = FastAPI()
+
+    async def needs(x_probe: str | None = Header(None)):
+        return x_probe
+
+    @probe_app.get("/t/{word}")
+    async def t(word: str, q: str = "", n: int = 0, h=Depends(needs)):
+        return {}
+    assert _text_inputs(probe_app.routes[-1]) == [("path", "word"), ("query", "q"), ("header", "x-probe")]
+    places = {p: _text_inputs(_sweep_route(p)) for p in SWEPT}
+    print("\nSWEEP PLACES", places)
+    assert all(places.values()) and all(k == "query" for v in places.values() for k, _ in v), places
+
+
+def test_the_input_sweep(case, monkeypatch, capsys):
+    rows = _sweep(case, monkeypatch)
+    lines, problems, _ = _sweep_lines_and_problems(rows)
+    with capsys.disabled():
+        print("\n" + "\n".join(lines))
+    assert problems == [], "\n".join(problems)
+
+
+# The two repairs, each in its handler once the signature check has passed and
+# before the first statement that binds the value: (path, the field, the test).
+REPAIRS = {ENDED: ("search", "if not _pg_text_ok(search):"),
+           FILE: ("target_steam_id", "if not _mod_target_ok(target_steam_id):")}
+
+
+def _handler_source(path):
+    src = textwrap.dedent(inspect.getsource(_sweep_route(path).endpoint))
+    return src[src.index("async def "):]
+
+
+def _repair_taken_out(path):
+    """The route's handler with its repair's test made False, defined in a
+    copy of main's namespace (the copy of the mutant; main.py is not edited)."""
+    _, check = REPAIRS[path]
+    src = _handler_source(path)
+    assert src.count(check) == 1, (path, check, src.count(check))
+    ns = dict(main.__dict__)
+    exec(compile(src.replace(check, "if False:"), "<mutant>", "exec"), ns)
+    return ns[_sweep_route(path).endpoint.__name__]
+
+
+@pytest.mark.parametrize("path", sorted(REPAIRS))
+def test_each_repair_stands_after_the_gate_and_before_the_read(path):
+    src = _handler_source(path)
+    _, check = REPAIRS[path]
+    assert src.count(check) == 1, (path, check)
+    assert src.index("await _require_admin(") < src.index(check) < src.index("await _admin_overview."), path
+    assert _repair_taken_out(path).__code__.co_filename == "<mutant>"
+
+
+@pytest.mark.parametrize("path", sorted(REPAIRS))
+def test_mutant_a_repair_taken_out_turns_its_fields_rows_red(case, monkeypatch, capsys, path):
+    """Each repair taken out: the sweep's rows of its field are red, and only
+    those (the surrogate of the search arrives as text a bind carries, so its
+    row is the same answer either way)."""
+    field, _ = REPAIRS[path]
+    _, problems, red = _sweep_lines_and_problems(_sweep(case, monkeypatch, {path: _repair_taken_out(path)}))
+    with capsys.disabled():
+        print("\nRED", path, field, *problems, sep="\n")
+    want = {ENDED: [(ENDED, "search", "nul")],
+            FILE: [(FILE, "target_steam_id", "nul"), (FILE, "target_steam_id", "surrogate")]}[path]
+    assert red == want, red
 
 
 # -- migration 432 as a file -------------------------------------------------------

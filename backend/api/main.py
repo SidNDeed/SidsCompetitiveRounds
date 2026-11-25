@@ -88216,11 +88216,16 @@ async def admin_bans_ended(admin_steam_id: str = Query(...),
     steam_id, display_name, reason, banned_at, banned_by_name, expires_at,
     ended_at, how, ended_by_name}], total}; how is ended (ran out), replaced
     (ran out, and the writer of the next ban closed the row) or lifted (an
-    admin ended it while it was active). Read from the tables alone. Not recorded."""
-    if not _pg_text_ok(search):
-        raise HTTPException(422, "search is not storable text")
+    admin ended it while it was active). Read from the tables alone. Not recorded.
+
+    A search that no text bind can carry (_pg_text_ok: one that holds a NUL,
+    or a character UTF-8 cannot write) is part of no stored text: once the
+    signature check has passed it is answered the empty page, bans [] and
+    total 0, for every limit and offset, and no statement binds it."""
     await db.execute(text("SET LOCAL statement_timeout = '5s'"))
     await _require_admin(db, admin_steam_id, "bans_ended", "", hmac_signature)
+    if not _pg_text_ok(search):
+        return {"bans": [], "total": 0}
     return await _admin_overview.ended_bans(
         db, limit=limit, offset=offset, search=search, closer=BAN_CLOSED_BY_EXPIRY,
         actor_name=_modlog_actor_name)
@@ -88245,11 +88250,16 @@ async def admin_player_file(admin_steam_id: str = Query(...),
     rosters, else online or offline from the presence map of the process that
     answers (the raw map: an account that appears offline to players, or is
     banned, is shown as it is), null on the standby. An id no live account
-    and no ban row holds is 404 unknown_player. Writes nothing, and is not
-    recorded."""
-    _mod_bindable_or_422(target_steam_id)
+    and no ban row holds is 404 unknown_player. So is a target outside the
+    moderation target's domain (_mod_target_ok: one to twenty ASCII digits,
+    the whole string), whatever rows name it: it is answered once the
+    signature check has passed, before any statement binds it. A restriction
+    refuses such a target (_mod_target_or_422), and migration 319's check
+    refuses an active ban row on one. Writes nothing, and is not recorded."""
     await db.execute(text("SET LOCAL statement_timeout = '5s'"))
     await _require_admin(db, admin_steam_id, "player_file", target_steam_id, hmac_signature)
+    if not _mod_target_ok(target_steam_id):
+        raise HTTPException(status_code=404, detail="unknown_player")
     body = await _admin_overview.player_file(
         db, target_steam_id, online=None if IS_REPLICA else target_steam_id in _presence_online_ids(),
         rank_info=_rank_info, level_from_xp=level_from_xp, default_rating=GLICKO2_DEFAULT_RATING,

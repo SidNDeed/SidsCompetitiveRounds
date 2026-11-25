@@ -484,23 +484,45 @@ async def _ids():
     return ["1", "2"]
 
 
-def test_an_unknown_player_is_404_and_a_text_no_bind_carries_is_422(monkeypatch):
-    async def ok(*a, **k):
+def test_an_unknown_player_is_404_and_a_value_no_read_can_match_is_answered_before_any_bind(monkeypatch):
+    """Once the gate has passed (a stub here) and before any statement binds
+    the value: the file's target outside the domain (main._mod_target_ok) is
+    404 unknown_player; the ended list's search that no text bind can carry
+    (main._pg_text_ok) is the empty page, the contract's two keys, with the
+    defaults and with limit 7 and offset 3. Each sends the timeout alone, and
+    the gate ran before the answer."""
+    gate = []
+
+    async def ok(d, admin, word, target, sig):
+        gate.append((word, list(d.seen)))
+
+    async def none(*a, **k):
         return None
+
+    async def unreached(*a, **k):
+        raise AssertionError("the read was called")
     monkeypatch.setattr(main, "_require_admin", ok)
-    monkeypatch.setattr(ao, "player_file", ok)
+    monkeypatch.setattr(ao, "player_file", none)
     with pytest.raises(HTTPException) as e:
         _handler_call(main.admin_player_file, PATHS[2], _Db())
     assert (e.value.status_code, e.value.detail) == (404, "unknown_player")
-    for bad in ("\x00", "\ud800"):
+    monkeypatch.setattr(ao, "player_file", unreached)
+    monkeypatch.setattr(ao, "ended_bans", unreached)
+    timeout = ["SET LOCAL statement_timeout = '5s'"]
+    for bad in ("", "\x00", "12\x0034", "\ud800", "1" * 21, "12a", " 12", "١"):
+        gate.clear()
         db = _Db()
         with pytest.raises(HTTPException) as e:
             _run(main.admin_player_file(admin_steam_id="A", target_steam_id=bad, hmac_signature="s", db=db))
-        assert e.value.status_code == 422 and db.seen == []
-        with pytest.raises(HTTPException) as e:
-            _run(main.admin_bans_ended(admin_steam_id="A", hmac_signature="s", limit=1, offset=0,
-                                       search=bad, db=db))
-        assert e.value.status_code == 422 and db.seen == []
+        assert (e.value.status_code, e.value.detail, db.seen) == (404, "unknown_player", timeout), ascii(bad)
+        assert gate == [("player_file", timeout)], ascii(bad)
+    for bad in ("\x00", "a\x00b", "\ud800"):
+        for page in ({"limit": 20, "offset": 0}, {"limit": 7, "offset": 3}):
+            gate.clear()
+            db = _Db()
+            got = _run(main.admin_bans_ended(admin_steam_id="A", hmac_signature="s", search=bad, db=db, **page))
+            assert (got, db.seen) == ({"bans": [], "total": 0}, timeout), (ascii(bad), page, got)
+            assert gate == [("bans_ended", timeout)], ascii(bad)
 
 
 def test_the_ended_bans_bounds_are_the_contracts():
