@@ -49,7 +49,8 @@ def test_u1_the_page_takes_its_alpha_from_the_rule_at_its_opening_and_while_it_i
 
 
 # UI pass 1 (1B, the look's OVERLAP class 1): NativeUI's seven popup boxes are opaque; UiAudit reads the rule (a text under such a box is not seen)
-OPAQUE = {CU: 17, NU: 7, UA: 1, "BanUI.cs": 1, "PlayerReportUI.cs": 1, "SessionReportView.cs": 1, "CutTip.cs": 1}
+OPAQUE = {CU: 17, NU: 7, UA: 1, "BanUI.cs": 1, "PlayerReportUI.cs": 1, "SessionReportView.cs": 1, "CutTip.cs": 1,
+          "BanAdminUI.cs": 1}   # CLIENT-FOLD-4-FIX1 F12 b: the two ban windows' one ground
 
 
 def test_u1_every_window_over_the_page_has_an_opaque_box():

@@ -365,3 +365,18 @@ def test_f5_escape_with_a_bans_window_open_closes_the_window_alone_by_the_one_ru
                lambda s: _replace(s, NU, "if(EscDown()){bool tookPrompt=false;try{tookPrompt=CompetitiveUI.ConsumePromptEscape();}catch{}",
                                   "if(EscDown()){bool tookPrompt=false;"))):
         _check(_escape, mutation, _comment_in(CU, "            return false;\n        }\n\n        private static void DrawConfirm()"))
+
+
+# -- F12 b: the Links window's ground is as opaque as the Details window's --------------
+
+def _opaque(src):
+    frame = _body(src[BA], "private static void Frame(float x, float y, float w, float h)")
+    _in(frame, "new Color(0.07f, 0.08f, 0.11f, PageBackdropRules.Opaque)")
+    _in(_body(src[BA], "private static void DrawLinks()"), "Frame(x, y, w, h);")
+    _in(_body(src[BA], "private static void DrawEditor()"), "Frame(x, y, w, h);")
+
+
+def test_f12b_both_ban_windows_stand_on_the_same_opaque_ground():
+    _check(_opaque, _m("M-F12-b1 the windows' ground back to 0.97",
+                       lambda s: _replace(s, BA, "new Color(0.07f, 0.08f, 0.11f, PageBackdropRules.Opaque)", "new Color(0.07f, 0.08f, 0.11f, 0.97f)")),
+           _comment_in(BA, "        private static void DrawLinks()"))
