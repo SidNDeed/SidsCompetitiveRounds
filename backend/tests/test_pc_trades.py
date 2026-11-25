@@ -71,6 +71,7 @@ runs one coroutine.
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import re
 import sys
@@ -132,6 +133,7 @@ REQ = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"),
 # The trading objects no statement of a route may name before its schema
 # gate has passed (M34-M40: "nothing read").
 TRADING_NAMES = ("pc_trades", "pc_trade_holds", "pc_trade_spent_nonces", "pc_trades_open",
+                 "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params",
                  "pc_trades_generation", "acquired_by_trade")
 
 
@@ -3190,3 +3192,287 @@ def test_the_orm_and_the_migrations_build_the_invite_pair_and_mail_send_receipts
         "columns": [["ended_at", "mail_message_id", "state"], ["ended_at", "mail_message_id", "state"]],
         "constraints": [["ck_lobby_invites_expiry"], []],
         "indexes": [["ix_lobby_invites_expires"], []]}, diff
+
+
+# ======================================================================
+# TRADE-GOLD-1 (migration 434): gold in a card trade
+# Every number below is invented for the test; the pattern check's
+# parameters are a document the test writes into the one parameters row.
+# ======================================================================
+
+GOLD_CLIENT = "9.0.0"
+# Never fires: the receiver term asks for more accounts than any test makes.
+_QUIET_DOC = {"version": 1, "window_hours": 24,
+              "account_terms": [{"measure": "trades", "op": ">=", "value": 1}],
+              "receiver_terms": [{"measure": "accounts", "op": ">=", "value": 1000}]}
+# Fires on the first account that sent the receiver more than it took back.
+_LOUD_DOC = {"version": 1, "window_hours": 24,
+             "account_terms": [{"measure": "net_in", "op": ">", "value": 0}],
+             "receiver_terms": [{"measure": "accounts", "op": ">=", "value": 1}]}
+
+
+async def _gold_on(ctx, doc=_QUIET_DOC, *players):
+    """Gold on: a first client version, the parameters row, and each named
+    player's recorded client version at it."""
+    ctx.env.monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", GOLD_CLIENT)
+    if doc is not None:
+        await _q("""INSERT INTO pc_trade_review_params (id, doc, digest, set_by)
+                    VALUES (1, $1::jsonb, $2, 'test')
+                    ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, digest = EXCLUDED.digest""",
+                 json.dumps(doc), _pc.review_params_digest(doc))
+    for p in players:
+        await _q("UPDATE players SET mod_version = $2 WHERE id = $1::uuid", p.pid, GOLD_CLIENT)
+
+
+async def _fund(player, earned, spent=0):
+    await _q("UPDATE players SET gold_earned = $2, gold_spent = $3 WHERE id = $1::uuid", player.pid, earned, spent)
+
+
+async def _balance(player):
+    return int(await _val("SELECT gold_earned - gold_spent FROM players WHERE id = $1::uuid", player.pid))
+
+
+async def _balances(*players):
+    return [await _balance(p) for p in players]
+
+
+async def _ledger(trade_id):
+    return [(str(r[0]), int(r[1]), r[2]) for r in await _q(
+        "SELECT player_id, amount, reason FROM gold_transactions WHERE reference_id = $1 ORDER BY id", trade_id)]
+
+
+async def propose_gold(ctx, name, actor, to, give, get, *, give_gold=None, get_gold=None, nonce=None):
+    nonce = nonce or _nonce()
+    gold = None
+    if give_gold not in (None, "0"):
+        gold = (actor.steam, int(give_gold))
+    elif get_gold not in (None, "0"):
+        gold = (to.steam, int(get_gold))
+    try:
+        digest = _pc.trade_digest(_pc.trade_items(actor.steam, give, to.steam, get, gold=gold))
+    except ValueError:
+        digest = _digest(actor.steam, give, to.steam, get)
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, "propose", to.steam, digest))
+    return await _call(ctx, name, main.pc_trade_propose, request=REQ, steam_id=actor.steam, sig=sig,
+                       nonce=nonce, to=to.steam, give=",".join(give), get=",".join(get), digest=digest,
+                       give_gold=give_gold, get_gold=get_gold)
+
+
+async def accept_gold(ctx, name, actor, trade, *, action=_pc.TRADE_GEN2_ACCEPT, nonce=None):
+    nonce = nonce or _nonce()
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, action, trade["trade_id"], trade["digest"]))
+    return await _call(ctx, name, main.pc_trade_accept, request=REQ, steam_id=actor.steam, sig=sig, nonce=nonce,
+                       trade_id=trade["trade_id"], digest=trade["digest"], action=action)
+
+
+async def read_caps(ctx, name, actor, view="full", caps=_pc.TRADE_GEN2_CAPS):
+    return await _call(ctx, name, main.pc_trades, request=REQ, steam_id=actor.steam,
+                       sig=_sign(_pc.canon_read(actor.steam, "trades", view)), view=view, caps=caps)
+
+
+async def _gold_world(ctx, doc=_QUIET_DOC, n=2, fund=3000):
+    traders, subject = await _world(ctx, n=n)
+    await _gold_on(ctx, doc, *traders)
+    for t in traders:
+        await _fund(t, fund)
+    return traders, subject
+
+
+def test_tg_money_invariant_accept(env):
+    """G5/G7: the sum of the two balances is the same before, after the
+    accept and after the reversal; the trade's ledger rows sum to zero at
+    each point; each money mark is written."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        before = await _balances(a, b)
+        status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="1500")
+        assert status == 200, t
+        assert (t["give_gold"], t["get_gold"]) == (1500, 0)
+        status, done = await accept_gold(ctx, "acc", b, t)
+        assert status == 200, done
+        after = await _balances(a, b)
+        assert after == [before[0] - 1500, before[1] + 1500]
+        assert sum(after) == sum(before)
+        led = await _ledger(t["trade_id"])
+        assert sorted(x[1] for x in led) == [-1500, 1500] and sum(x[1] for x in led) == 0
+        assert await _owner(card) == a.pid
+        assert await _val("SELECT gold_moved_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+    scenario(env, body)
+
+
+def test_tg_two_concurrent_accepts_against_one_payer(env):
+    """Two trades in which A pays 1000 each, A holding 1500: whichever order
+    the two accepts take, exactly one executes and the other answers
+    counterparty_insufficient_gold; the balance never goes below zero."""
+    async def body(ctx):
+        (a, b, c), subject = await _gold_world(ctx, n=3, fund=1500)
+        cb, cc = await _print(ctx, b, subject), await _print(ctx, c, subject)
+        _s, t1 = await propose_gold(ctx, "p1", a, b, [], [cb], give_gold="1000")
+        _s, t2 = await propose_gold(ctx, "p2", a, c, [], [cc], give_gold="1000")
+        r1, r2 = await asyncio.gather(_task(accept_gold(ctx, "acc1", b, t1), "acc1"),
+                                      _task(accept_gold(ctx, "acc2", c, t2), "acc2"))
+        codes = sorted([_err(r1)[0], _err(r2)[0]])
+        assert codes == [200, 409], (r1, r2)
+        loser = r1 if r1[0] == 409 else r2
+        assert _err(loser)[1] == "counterparty_insufficient_gold", loser
+        assert await _balance(a) == 500
+    scenario(env, body)
+
+
+def test_tg_two_concurrent_accepts_at_the_receive_cap(env):
+    """Receiver R may take 1500 a day (an invented cap); two payers offer
+    1000 each and R accepts both at once: one executes, the other answers
+    gold_receive_cap with a wait."""
+    async def body(ctx):
+        env.monkeypatch.setitem(_pc.PC_TRADE, "gold_received_day_max", 1500)
+        (r, a, b), subject = await _gold_world(ctx, n=3)
+        c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+        _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="1000")
+        _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+        r1, r2 = await asyncio.gather(_task(accept_gold(ctx, "acc1", r, t1), "acc1"),
+                                      _task(accept_gold(ctx, "acc2", r, t2), "acc2"))
+        assert sorted([r1[0], r2[0]]) == [200, 409], (r1, r2)
+        loser = r1 if r1[0] == 409 else r2
+        assert _err(loser)[1] == "gold_receive_cap", loser
+        assert 0 < loser[1]["retry_after"] <= 86400
+    scenario(env, body)
+
+
+@pytest.mark.parametrize("amount,want", [
+    ("0", 200), ("1", 200), ("2000", 200), ("2001", (422, "gold_over_cap")),
+    ("-1", (422, "bad_request")), ("ten", (422, "bad_request")),
+])
+def test_tg_number_bounds(env, amount, want):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        mine, theirs = await _print(ctx, a, subject), await _print(ctx, b, subject)
+        give = [mine] if amount == "0" else []
+        answer = await propose_gold(ctx, "p", a, b, give, [theirs], give_gold=amount)
+        if want == 200:
+            assert answer[0] == 200, answer
+        else:
+            assert _err(answer) == want, answer
+            assert await _val("SELECT count(*) FROM pc_trades") == 0
+    scenario(env, body)
+
+
+def test_tg_g3a_a_reader_without_caps_sees_no_gold_trade(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+        for view in ("summary", "full"):
+            status, plain = await read_trades(ctx, "r", b, view)
+            assert status == 200 and plain["received_open"] == [], plain
+            if view == "full":
+                assert plain["offers"] == [] and "gold_on" not in plain["bounds"]
+        status, full = await read_caps(ctx, "rc", b)
+        assert full["received_open"] == [t["trade_id"]]
+        row = full["offers"][0]
+        assert (row["give_gold"], row["get_gold"], row["gold_block"]) == (0, 10, None)
+        assert full["bounds"]["gold_on"] is True and full["bounds"]["gold_max"] == 2000
+    scenario(env, body)
+
+
+def test_tg_g3b_a_plain_accept_of_a_gold_trade_is_outdated_and_moves_nothing(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+        answer = await accept_gold(ctx, "acc", b, t, action="accept")
+        assert _err(answer) == (409, "outdated"), answer
+        assert await _status(t["trade_id"]) == "proposed"
+        assert await _owner(card) == b.pid and await _balances(a, b) == [3000, 3000]
+    scenario(env, body)
+
+
+def test_tg_g3c_an_outdated_counterparty_is_refused(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        await _q("UPDATE players SET mod_version = '8.9.9' WHERE id = $1::uuid", b.pid)
+        card = await _print(ctx, b, subject)
+        answer = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+        assert _err(answer) == (409, "counterparty_outdated"), answer
+    scenario(env, body)
+
+
+def test_tg_mutant_accept_without_the_money_is_refused_by_the_table(env):
+    """A1: with the money statements taken out of the accept, the table
+    refuses the status write and nothing moves."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+
+        async def _no_money(*_a, **_k):
+            return None
+        env.monkeypatch.setattr(main, "_pc_trade_gold_move", _no_money)
+        answer = await accept_gold(ctx, "acc", b, t)
+        assert answer[0] != 200, answer
+        assert await _status(t["trade_id"]) == "proposed"
+        assert await _owner(card) == b.pid and await _balances(a, b) == [3000, 3000]
+    scenario(env, body)
+
+
+def test_tg_money_invariant_accept_and_reversal(env):
+    """G5/G7: the sum of the two balances is the same before, after the
+    accept and after the reversal; the trade's ledger rows sum to zero at
+    each point; each money mark is written."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        before = await _balances(a, b)
+        status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="1500")
+        assert status == 200, t
+        assert (t["give_gold"], t["get_gold"]) == (1500, 0)
+        status, done = await accept_gold(ctx, "acc", b, t)
+        assert status == 200, done
+        after = await _balances(a, b)
+        assert after == [before[0] - 1500, before[1] + 1500]
+        assert sum(after) == sum(before)
+        led = await _ledger(t["trade_id"])
+        assert sorted(x[1] for x in led) == [-1500, 1500] and sum(x[1] for x in led) == 0
+        assert await _owner(card) == a.pid
+        assert await _val("SELECT gold_moved_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+        status, rev = await reverse(ctx, "rev", t["trade_id"])
+        assert status == 200, rev
+        assert rev["gold"] == {"payer_steam_id": a.steam, "amount": 1500}
+        assert await _balances(a, b) == before
+        led = await _ledger(t["trade_id"])
+        assert len(led) == 4 and sum(x[1] for x in led) == 0
+        assert await _owner(card) == b.pid
+        assert await _val("SELECT gold_returned_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+    scenario(env, body)
+
+
+def test_tg_reversal_may_take_the_receiver_below_zero(env):
+    """A7: the receiver spent the gold; the reversal still takes it back."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx, fund=2000)
+        card = await _print(ctx, b, subject)
+        await _fund(b, 0)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="2000")
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+        await _q("UPDATE players SET gold_spent = gold_spent + 2000 WHERE id = $1::uuid", b.pid)
+        status, rev = await reverse(ctx, "rev", t["trade_id"])
+        assert status == 200, rev
+        assert await _balances(a, b) == [2000, -2000]
+    scenario(env, body)
+
+
+def test_tg_mutant_reversal_without_the_money_is_refused_by_the_table(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+
+        async def _no_money(*_a, **_k):
+            return None
+        env.monkeypatch.setattr(main, "_pc_trade_gold_return", _no_money)
+        answer = await reverse(ctx, "rev", t["trade_id"])
+        assert answer[0] != 200, answer
+        assert await _status(t["trade_id"]) == "executed"
+        assert await _owner(card) == a.pid and await _balances(a, b) == [2900, 3100]
+    scenario(env, body)

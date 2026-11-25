@@ -34406,6 +34406,42 @@ async def _pc_trade_gold_move(db: AsyncSession, t, actor: str, reason: str) -> N
         raise _pc_trade_refusal("transfer_conflict")
 
 
+async def _pc_trade_gold_return(db: AsyncSession, t) -> dict | None:
+    """The reversal's money (G7, A1), after the reversal's locks and before
+    its claim: the payer's gold_spent - amount and the receiver's
+    gold_earned - amount (the receiver's balance may go below zero), the
+    two ledger rows trade_gold_reversal, then the money's own mark; the
+    table refuses the claim to reversed while a gold row's gold_returned_at
+    is NULL. Answers {payer_steam_id, amount} or None for a trade without
+    gold."""
+    terms = _pc_trade_gold_terms(t)
+    if terms is None:
+        return None
+    payer, receiver, amount = terms
+    await db.execute(text("""
+        UPDATE players SET gold_spent = COALESCE(gold_spent, 0) - CAST(:amt AS integer)
+         WHERE id = CAST(:pid AS uuid)
+    """), {"pid": payer, "amt": amount})
+    await db.execute(text("""
+        UPDATE players SET gold_earned = COALESCE(gold_earned, 0) - CAST(:amt AS integer)
+         WHERE id = CAST(:pid AS uuid)
+    """), {"pid": receiver, "amt": amount})
+    await db.execute(text("""
+        INSERT INTO gold_transactions (player_id, amount, reason, reference_id, created_at)
+        VALUES (CAST(:payer AS uuid), CAST(:amt AS integer), 'trade_gold_reversal', CAST(:t AS text), NOW()),
+               (CAST(:receiver AS uuid), -CAST(:amt AS integer), 'trade_gold_reversal', CAST(:t AS text), NOW())
+    """), {"payer": payer, "receiver": receiver, "amt": amount, "t": str(t["id"])})
+    marked = (await db.execute(text("""
+        UPDATE pc_trades SET gold_returned_at = clock_timestamp()
+         WHERE id = CAST(:t AS uuid) AND status = 'executed'
+        RETURNING id
+    """), {"t": str(t["id"])})).scalar_one_or_none()
+    if marked is None:
+        raise _pc_trade_refusal("transfer_conflict")
+    payer_steam = t["lo_steam_id"] if payer == str(t["pair_lo"]) else t["hi_steam_id"]
+    return {"payer_steam_id": payer_steam, "amount": amount}
+
+
 async def _pc_trade_propose_gold_gate(db: AsyncSession, actor: str, cp_pid: str, give_gold: int, get_gold: int):
     """P11's gold terms for a proposal holding gold, under the two players
     locks (L3), in this order: gold_off (G10); counterparty_outdated (G3c:
@@ -35037,6 +35073,7 @@ async def _admin_pc_trade_reverse_tx(db: AsyncSession, admin_steam_id: str, sig:
     if t is None:
         raise _pc_trade_refusal("not_found", 404, permanent=True)
     locked = await _pc_trade_reverse_lock(db, t)                                   # step 3
+    gold = await _pc_trade_gold_return(db, t)                                      # step 3b: the money (434)
     claimed = await _pc_trade_reverse_claim(db, tid, admin_steam_id)               # step 4
     if claimed is None:
         await db.rollback()
@@ -35057,7 +35094,8 @@ async def _admin_pc_trade_reverse_tx(db: AsyncSession, admin_steam_id: str, sig:
             raise _pc_trade_refusal("moved_on", permanent=True, state="executed")
         moved_back[key] = sorted(str(r[0]) for r in moved)
     details = {"trade_id": tid, "pair_lo_steam_id": t["lo_steam_id"], "pair_hi_steam_id": t["hi_steam_id"],
-               "moved_back": moved_back, "executed_at": _pc_iso(t["executed_at"]), "reason": reason}
+               "moved_back": moved_back, "executed_at": _pc_iso(t["executed_at"]), "reason": reason,
+               "gold": gold}
     await _modlog_write(db, actor=admin_steam_id, action="pc_trade_reverse", target_steam_id=tid,   # step 7
                         affected=[t["lo_steam_id"], t["hi_steam_id"]], reason=reason or None,
                         details=details)
@@ -35077,7 +35115,10 @@ async def admin_pc_trade_reverse(
     """Reverse an executed trade within reversal_window_minutes (3.10):
     admin HMAC over the admin canonical, action 'pc_trade_reverse', target
     the trade id. Every print goes back to its giver or nothing moves (409
-    moved_on); the moderator log record commits with the reversal."""
+    moved_on); the moderator log record commits with the reversal. A trade
+    holding gold (434) also moves its gold back in the same transaction (the
+    receiver's balance may go below zero); the answer's `gold` names the
+    payer and the amount, or is null."""
     return await _pc_trade_guarded(db, _admin_pc_trade_reverse_tx(db, admin_steam_id, sig, trade_id, reason))
 
 
@@ -35089,8 +35130,10 @@ async def _admin_pc_trade_list_tx(db: AsyncSession, admin_steam_id: str, sig: st
     await _require_admin(db, admin_steam_id, "pc_trade_list", steam_id, sig)
     rows = (await db.execute(text("""
         SELECT t.id, t.status, t.created_at, t.expires_at, t.closed_at, t.executed_at, t.reversed_at,
-               t.reversed_by, t.void_reason, t.a_prints, t.b_prints,
-               lo.steam_id AS lo_steam_id, hi.steam_id AS hi_steam_id, pr.steam_id AS proposer_steam_id
+               t.reversed_by, t.void_reason, t.a_prints, t.b_prints, t.a_gold, t.b_gold,
+               lo.steam_id AS lo_steam_id, hi.steam_id AS hi_steam_id, pr.steam_id AS proposer_steam_id,
+               (SELECT m.id FROM pc_trade_review_marks m
+                 WHERE m.trade_id = t.id ORDER BY m.id LIMIT 1) AS review_mark
           FROM pc_trades t
           JOIN players lo ON lo.id = t.pair_lo
           JOIN players hi ON hi.id = t.pair_hi
@@ -35099,10 +35142,21 @@ async def _admin_pc_trade_list_tx(db: AsyncSession, admin_steam_id: str, sig: st
            AND t.created_at > now() - INTERVAL '30 days'
          ORDER BY t.created_at DESC, t.id
     """), {"sid": steam_id})).mappings().all()
-    return {"steam_id": steam_id, "trades": [{
+    own = (await db.execute(text("""
+        SELECT EXISTS (SELECT 1 FROM pc_trade_gold_pauses g WHERE g.player_id = p.id) AS gold_paused,
+               (SELECT m.id FROM pc_trade_review_marks m
+                 WHERE m.player_id = p.id AND m.cleared_at IS NULL) AS open_mark
+          FROM players p WHERE p.steam_id = CAST(:sid AS text)
+    """), {"sid": steam_id})).mappings().first()
+    return {"steam_id": steam_id,
+            "gold_paused": bool(own["gold_paused"]) if own else False,
+            "open_mark": (int(own["open_mark"]) if own and own["open_mark"] is not None else None),
+            "trades": [{
         "trade_id": str(r["id"]), "state": r["status"], "proposer_steam_id": r["proposer_steam_id"],
         "pair_lo_steam_id": r["lo_steam_id"], "pair_hi_steam_id": r["hi_steam_id"],
         "a_prints": [str(p) for p in r["a_prints"]], "b_prints": [str(p) for p in r["b_prints"]],
+        "a_gold": int(r["a_gold"]), "b_gold": int(r["b_gold"]),
+        "review_mark": (int(r["review_mark"]) if r["review_mark"] is not None else None),
         "created_at": _pc_iso(r["created_at"]), "expires_at": _pc_iso(r["expires_at"]),
         "closed_at": _pc_iso(r["closed_at"]), "executed_at": _pc_iso(r["executed_at"]),
         "reversed_at": _pc_iso(r["reversed_at"]), "reversed_by": r["reversed_by"],

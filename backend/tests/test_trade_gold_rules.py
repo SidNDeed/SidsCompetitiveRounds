@@ -435,3 +435,30 @@ def test_a_plain_accept_of_a_second_generation_trade_is_outdated_before_any_lock
     except AssertionError:
         got = "lock"
     assert got == want
+
+
+# ---------------------------------------------- G7: the reversal's money
+
+def test_the_reversal_returns_the_money_after_its_locks_and_before_its_claim():
+    src = _src("_admin_pc_trade_reverse_tx")
+    lock, money, claim = (src.index("_pc_trade_reverse_lock(db, t)"), src.index("_pc_trade_gold_return(db, t)"),
+                          src.index("_pc_trade_reverse_claim(db, tid, admin_steam_id)"))
+    assert lock < money < claim
+    assert '"gold": gold' in src
+
+
+def test_the_reversal_money_moves_both_balances_two_rows_and_the_mark():
+    src = _src("_pc_trade_gold_return")
+    spent = src.index("SET gold_spent = COALESCE(gold_spent, 0) - CAST(:amt AS integer)")
+    earned = src.index("SET gold_earned = COALESCE(gold_earned, 0) - CAST(:amt AS integer)")
+    ledger = src.index("'trade_gold_reversal'")
+    mark = src.index("SET gold_returned_at = clock_timestamp()")
+    assert "status = 'executed'" in src[mark:mark + 120]
+    assert spent < earned < ledger < mark
+    assert src.count("'trade_gold_reversal'") == 2
+
+
+def test_the_admin_list_carries_the_gold_and_the_marks():
+    src = _src("_admin_pc_trade_list_tx")
+    for key in ('"a_gold"', '"b_gold"', '"review_mark"', '"gold_paused"', '"open_mark"'):
+        assert key in src, key
