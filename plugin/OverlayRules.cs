@@ -25,5 +25,15 @@ namespace CompetitiveRounds
             if (banWindow) return EscapeTarget.BanWindow;
             return EscapeTarget.None;
         }
+
+        /// <summary>F8: the cut-text line writes its text again when it shows another
+        /// cell, when it was hidden, or when the cell it shows now stands for another
+        /// text (the cell was filled again under the pointer). CutTip asks it at every
+        /// show and at every fill of the cell it shows.</summary>
+        internal static bool TipRewrite(bool sameCell, bool visible, string shown, string whole)
+        {
+            if (!sameCell || !visible) return true;
+            return !string.Equals(shown, whole, System.StringComparison.Ordinal);
+        }
     }
 }

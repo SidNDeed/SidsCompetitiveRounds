@@ -927,6 +927,83 @@ def test_f7_the_bans_heading_follows_the_shared_list_caption_in_its_three_states
                           lambda s: _replace(s, NU, "BanRules.BansHead(read, failed, busy, bans.Count, when)", "BanRules.BansHead(read, false, busy, bans.Count, when)")), ctl)
 
 
+# == F8, F9, F10 g and h: the cut-text line ============================================
+#
+# The line's text is written in one place (Say), which also records what it says. It is
+# written again whenever OverlayRules.TipRewrite says so (another cell, hidden, or a new
+# text: held by value in the harness, "tip: ..."), at every show and at every fill of the
+# cell it shows; a fill after which the cell shows all of its text hides the line. A cell
+# gets the line only while the surface that owns the pointer owns it (the click gate's
+# rule, ClickHandler.SurfaceOwns over InputSurfaceRules.Acts) and no profile card stands.
+CT = "CutTip.cs"
+TIP_SHOW = "private static void Show(object key, Cell c, Vector2 mouse)"
+TIP_NOTE = "internal static void Note(object tmp, string shownRich, string name, string title)"
+TIP_SAY = "private static void Say(string whole)"
+TIP_TICK = "internal static void Tick()"
+
+
+def _tip(src):
+    say = _body(src[CT], TIP_SAY)
+    _order(say, "shownText = whole;", 'UIFactory.SetTextRaw(line, "<b>" + whole.Replace("<", "(").Replace(">", ")") + "</b>");')
+    code = _code(src[CT])
+    assert code.count("SetTextRaw(") == 1 and code.count("Say(") == 3, "the line's text is written past Say"
+    show = _body(src[CT], TIP_SHOW)
+    _order(show, "if (OverlayRules.TipRewrite(ReferenceEquals(shownFor, key), panel.Visible, shownText, c.whole))", "shownFor = key;", "Say(c.whole);", "panel.Show();")
+    note = _body(src[CT], TIP_NOTE)
+    _order(note, "cells.Remove(tmp);", "if (ReferenceEquals(shownFor, tmp)) Hide();", "return;",
+           "c.whole = name + ", "if (ReferenceEquals(shownFor, tmp) && line != null && OverlayRules.TipRewrite(true, panel != null && panel.Visible, shownText, c.whole))",
+           "Say(c.whole);")
+    _in(_body(src[CT], "internal static void Hide()"), "shownFor = null;", "shownText = null;")
+
+
+def test_f8_the_cut_text_line_says_the_new_text_of_its_cell_at_once_or_hides():
+    ctl = _comment_in(CT, "        " + TIP_SHOW)
+    _check(_tip, _m("M-F10-g the line's text assignment removed",
+                    lambda s: _replace(s, CT, '            UIFactory.SetTextRaw(line, "<b>" + whole.Replace("<", "(").Replace(">", ")") + "</b>");\n', "")), ctl)
+    _check(_tip, _m("M-F10-h the line's content branch removed",
+                    lambda s: _replace(s, CT, "            if (OverlayRules.TipRewrite(ReferenceEquals(shownFor, key), panel.Visible, shownText, c.whole))\n            {\n                shownFor = key;\n                Say(c.whole);\n            }\n",
+                                       "            shownFor = key;\n")), ctl)
+    _check(_tip, _m("M-F8-s1 a fill that fits leaves the line standing",
+                    _drop(CT, "                if (ReferenceEquals(shownFor, tmp)) Hide();\n")), ctl)
+    _check(_tip, _m("M-F8-s2 a fill with a new text leaves the old text on the line",
+                    lambda s: _replace(s, CT, "            if (ReferenceEquals(shownFor, tmp) && line != null && OverlayRules.TipRewrite(true, panel != null && panel.Visible, shownText, c.whole))\n                Say(c.whole);\n", "")), ctl)
+    _check(_tip, _m("M-F8-s3 the line forgets what it says",
+                    lambda s: _replace(s, CT, "            shownText = whole;\n", "")), ctl)
+
+
+def _tip_gate(src):
+    tick = _body(src[CT], TIP_TICK)
+    _order(tick, "if (cells.Count == 0 || ProfileCard.IsOpen) { Hide(); return; }",
+           "if (!NativeUI.PointerOverActive(c.tmp.gameObject) || Masked(c.tmp.transform)) continue;",
+           "if (!ClickHandler.SurfaceOwns(c.tmp.transform)) continue;", "Show(kv.Key, c, mouse);")
+    owns = _body(src[NU], "internal static bool SurfaceOwns(Transform t)")
+    _in(owns, "return t != null && InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), false);")
+    modal = _body(src[NU], "private bool ModalAllows()")
+    _in(modal, "InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(transform), bypassModalBlock)")
+    # the IMGUI windows (the ban windows, the report windows) and the utility popup are in the gate's input
+    cu = _code(src[CU])
+    _in(cu, "ClickHandler.ModalBlockInput = KeyboardInputOwnedByModal || Keybinds.CaptureOwnsInput;",
+        "private static bool AnyModalOwnsInput => OtherModalOwnsInput || NativeUI.UtilityPopupOpen;")
+    other = cu[cu.index("internal static bool OtherModalOwnsInput =>"):]
+    assert other[:other.index(";")].split("=>", 1)[1].split()[0] == "BackdroplessModalOpen", "the backdrop-less windows are not in the gate's input"
+    back = cu[cu.index("private static bool BackdroplessModalOpen =>"):]
+    back = back[:back.index(";")]
+    for term in ("BanAdminUI.AnyOpen", "PlayerReportUI.AnyOpen", "logViewerOpen", "flagEvidenceOpen"):
+        assert re.search(r"\|\|\s*%s\b" % re.escape(term), back), term + " is not in the gate's input"
+
+
+def test_f9_the_cut_text_line_shows_only_for_the_surface_that_owns_the_pointer():
+    ctl = _comment_in(CT, "        " + TIP_TICK)
+    _check(_tip_gate, _m("M-F9-1 the gate's call removed", _drop(CT, "                if (!ClickHandler.SurfaceOwns(c.tmp.transform)) continue;\n")), ctl)
+    _check(_tip_gate, _m("M-F9-2 the gate answers yes for a cell under a window",
+                         lambda s: _replace(s, NU, "InputSurface.Under(t), false);", "InputSurface.Under(t), true);")), ctl)
+    _check(_tip_gate, _m("M-F9-3 the profile card's term removed",
+                         lambda s: _replace(s, CT, "if (cells.Count == 0 || ProfileCard.IsOpen) { Hide(); return; }", "if (cells.Count == 0) { Hide(); return; }")), ctl)
+    _check(_tip_gate, _m("M-F9-4 the ban windows out of the gate's input",
+                         lambda s: _replace(s, CU, "            || BanAdminUI.AnyOpen\n", "\n")), ctl)
+
+
+
 # == F6: a page built under authority reads ==========================================
 #
 # The read of a page is asked in one place, AskAdminPage, per page kind; the place that

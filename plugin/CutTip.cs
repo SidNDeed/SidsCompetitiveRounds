@@ -19,6 +19,7 @@ namespace CompetitiveRounds
         private static TmpOverlayPanel panel;
         private static object line;
         private static object shownFor;
+        private static string shownText;   // F8: the text the line says, for shownFor
 
         /// <summary>What a cell stands for, said at every fill with the text that was
         /// written into it.</summary>
@@ -28,10 +29,21 @@ namespace CompetitiveRounds
             if (comp == null) return;
             if (!BoardTextRules.Lost(GameStateWatcher.StripRichText(shownRich ?? ""), name, title))
             {
+                // F8 (CLIENT-FOLD-4-FIX1): the hovered cell now shows all of its text: the line goes at once
+                if (ReferenceEquals(shownFor, tmp)) Hide();
                 cells.Remove(tmp);
                 return;
             }
             Cell c;
+            // F8: the hovered cell was filled with another text: the line says the new one at once
+            if (ReferenceEquals(shownFor, tmp) && line != null && OverlayRules.TipRewrite(true, panel != null && panel.Visible, shownText, c.whole))
+                Say(c.whole);
+        }
+
+        private static void Say(string whole)
+        {
+            shownText = whole;
+            UIFactory.SetTextRaw(line, "<b>" + whole.Replace("<", "(").Replace(">", ")") + "</b>");
             if (!cells.TryGetValue(tmp, out c))
                 cells[tmp] = c = new Cell { tmp = comp };
             c.whole = name + (string.IsNullOrEmpty(title) ? "" : " [" + title + "]");
@@ -67,6 +79,7 @@ namespace CompetitiveRounds
                 if (p.gameObject.name == "Viewport" && !NativeUI.PointerOverActive(p.gameObject)) return true;
             return false;
         }
+                shownText = null;
 
         private static void Show(object key, Cell c, Vector2 mouse)
         {
@@ -80,10 +93,11 @@ namespace CompetitiveRounds
                 UIFactory.SetOverflowMode(line, 0);
                 shownFor = null;
             }
-            if (!ReferenceEquals(shownFor, key) || !panel.Visible)
+            if (OverlayRules.TipRewrite(ReferenceEquals(shownFor, key), panel.Visible, shownText, c.whole))
             {
                 shownFor = key;
-                UIFactory.SetTextRaw(line, "<b>" + c.whole.Replace("<", "(").Replace(">", ")") + "</b>");
+            shownText = null;
+                Say(c.whole);
             }
             float w = UIFactory.MeasureTextWidth(line, c.whole);
             w = (w > 0f ? w : c.whole.Length * 10f) + 2f * PAD + 4f;

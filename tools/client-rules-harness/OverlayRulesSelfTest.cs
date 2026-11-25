@@ -20,6 +20,21 @@ namespace CompetitiveRounds
             EscapeCases(r);
             AuditCases(r);
             FlightCases(r);
+            TipCases(r);
+        }
+
+        // ---- F8: the cut-text line follows the text of the cell it shows -----------------
+
+        private static void TipCases(SelfTestResult r)
+        {
+            bool same = OverlayRules.TipRewrite(true, true, "Name A", "Name A");
+            bool changed = OverlayRules.TipRewrite(true, true, "Name A", "Name B");
+            bool other = OverlayRules.TipRewrite(false, true, "Name A", "Name A");
+            bool hidden = OverlayRules.TipRewrite(true, false, "Name A", "Name A");
+            Check(r, "tip: the line keeps its text for the same cell and text, and writes it again for a new text, another cell or after a hide",
+                !same && changed && other && hidden, "same=" + same + " new text=" + changed + " other cell=" + other + " hidden=" + hidden);
+        }
+
             return r;
         // ---- F4: one in-flight mark, a host and a generation, expiry by a bound ----------
 

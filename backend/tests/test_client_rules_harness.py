@@ -2474,6 +2474,7 @@ _OVERLAY_CASES = [
     "flight: an older generation's answer changes nothing and releases nothing of its successor",
     "flight: after a clear no read is under way, none counts as given up, and the answer still on the wire is not taken",
     "flight: an admin read's bound is past its request's own time limit, by a margin",
+    "tip: the line keeps its text for the same cell and text, and writes it again for a new text, another cell or after a hide",
 ]
 
 
