@@ -18198,9 +18198,11 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
          * RefreshCompare nudges it when the supplied count changes. */
         private static Func<List<string>> pickerItemsFn;
         private static Func<string, string> pickerLabelFn;
-        // What the filter reads instead of the label, when a caller has more to
-        // search than one row shows.
-        private static Func<string, string> pickerSearchFn;
+        // The ban picker's filter reads BanPickerSearch instead of the label:
+        // each ban's kept name and details, which its row does not show. A
+        // flag, not a delegate, so the release that opens the picker passes
+        // no method (the click rule, G19).
+        private static bool pickerSearchBans;
         private static Func<string, Color> pickerColorFn;
         private static Func<string, bool> pickerSelectedFn;
         private static Action<string> pickerPickFn;
@@ -18252,12 +18254,12 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static void ShowPicker(string title, Func<List<string>> items,
                                       Func<string, string> label, Func<string, Color> color,
                                       Func<string, bool> isSelected, Action<string> onPick,
-                                      bool multiSelect, string note = null, Func<string, string> searchText = null)
+                                      bool multiSelect, string note = null, bool searchBans = false)
         {
             try
             {
                 HidePicker();
-                pickerSearchFn = searchText;
+                pickerSearchBans = searchBans;
                 EnsureOverlayCanvas();
                 pickerTitle = title ?? "";
                 pickerItemsFn = items;
@@ -18393,7 +18395,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 pickerSearch = "";
                 pickerItems.Clear();
                 pickerItemsFn = null;
-                pickerLabelFn = null; pickerSearchFn = null; pickerColorFn = null; pickerSelectedFn = null; pickerPickFn = null;
+                pickerLabelFn = null; pickerSearchBans = false; pickerColorFn = null; pickerSelectedFn = null; pickerPickFn = null;
                 dirty = true;
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] hide: {ex.Message}"); }
@@ -18427,7 +18429,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 {
                     // Filter on the TRANSLATED label — the user is reading and
                     // typing the displayed text, not the raw English switch key.
-                    string disp = pickerSearchFn != null ? pickerSearchFn(key) : pickerLabelFn != null ? pickerLabelFn(key) : key;
+                    string disp = pickerSearchBans ? BanPickerSearch(key) : pickerLabelFn != null ? pickerLabelFn(key) : key;
                     if (q.Length == 0 || (disp ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
                         || (key ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
                         shown.Add(key);
@@ -24653,6 +24655,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (!banCopy.Press(steamId, Time.realtimeSinceStartup, s => GUIUtility.systemCopyBuffer = s)) return;
             dirty = true;
             if (Plugin.Instance != null) Plugin.Instance.StartCoroutine(RepaintAfterCopy());
+            // The two windows read the ban through the entry `e` (a server
+            // record: its rec is set once, by the parse), never through a
+            // local the click rule cannot type.
         }
 
         private static IEnumerator RepaintAfterCopy()
@@ -24688,9 +24693,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 WireButton(copyBtn.gameObject, "bancopy|" + e.steam_id, () => CopyBannedId(e.steam_id));
             }
             var detailsBtn = row.transform.Find("ABD" + n);
-            if (detailsBtn != null) WireButton(detailsBtn.gameObject, "bandetails|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenDetails(b));
+            if (detailsBtn != null) WireButton(detailsBtn.gameObject, "bandetails|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenDetails(e.rec));
             var linksBtn = row.transform.Find("ABK" + n);
-            if (linksBtn != null) WireButton(linksBtn.gameObject, "banlinks|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenLinks(b));
+            if (linksBtn != null) WireButton(linksBtn.gameObject, "banlinks|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenLinks(e.rec));
             var lengthBtn = row.transform.Find("ABL" + n);
             if (lengthBtn != null)
             {
@@ -24969,7 +24974,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 _ => new Color(1f, 0.62f, 0.62f),
                 _ => false,                       // no persistent selection in this list
                 sid => { var e = FindBannedUser(sid); ConfirmUnban(sid, e?.display_name); },
-                multiSelect: false, searchText: BanPickerSearch);
+                multiSelect: false, searchBans: true);
         }
 
         private static ApiClient.BannedUserEntry FindBannedUser(string steamId)

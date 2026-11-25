@@ -5763,6 +5763,15 @@ G19_NEGATIVES = (
      lambda t: _sub(t, N, "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n",
                     "                        MusicEngine.PlayTrack(t.albumSku, Plugin.PendingFfaSlot);\n"),
      "Plugin.PendingFfaSlot"),
+    # BAN-CLIENT-1 turn 3 (the Bans page): the two forms its release callbacks
+    # left, each back once: the picker's search passed as a method, and a ban
+    # row's window opened through the `var` local the rule cannot type.
+    ("n14-ban-picker-search-method-group",
+     lambda t: _sub(t, N, "multiSelect: false, searchBans: true);", "multiSelect: false, searchText: BanPickerSearch);"),
+     "BanPickerSearch (a method passed as a delegate)"),
+    ("n15-ban-row-var-capture",
+     lambda t: _sub(t, N, "() => BanAdminUI.OpenDetails(e.rec)", "() => BanAdminUI.OpenDetails(b)"),
+     "b (a var capture the rule cannot type)"),
 )
 
 # SETTINGS-R7 H3: positive controls - the legitimate notice-only guard (a

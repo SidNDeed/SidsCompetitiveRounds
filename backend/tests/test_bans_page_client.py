@@ -100,8 +100,8 @@ def _row_problems(src: dict) -> list:
             out.append(name + " is not built and filled")
     if "idLine.transform" in build.split('CreateButton($"ABCP{idx}",idLine.transform', 1)[-1]:
         out.append("the id line holds more than the id and Copy")
-    for button, call in (("copyBtn", "CopyBannedId(e.steam_id)"), ("detailsBtn", "BanAdminUI.OpenDetails(b)"),
-                         ("linksBtn", "BanAdminUI.OpenLinks(b)"), ("lengthBtn", "StartBanLengthChange(e)"),
+    for button, call in (("copyBtn", "CopyBannedId(e.steam_id)"), ("detailsBtn", "BanAdminUI.OpenDetails(e.rec)"),
+                         ("linksBtn", "BanAdminUI.OpenLinks(e.rec)"), ("lengthBtn", "StartBanLengthChange(e)"),
                          ("unbanBtn", "ConfirmUnban(e.steam_id,e.display_name)")):
         if not re.search(r"WireButton\(" + button + r"\.gameObject,[^;]*,\(\)=>" + re.escape(call) + r"\);", fill):
             out.append(button + " is not wired to " + call)
@@ -128,8 +128,8 @@ def test_the_row_draws_every_text_whole_and_wires_its_buttons():
      'UIFactory.CreateText("ABM2", idLine.transform, "", BanRules.RowTextPt, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: Vector2.zero);\n'
      '            BanRowLine(col.transform, "ABM", BanRules.RowTextPt, C_LABEL);', "the id line holds more than the id and Copy"),
     ("NativeUI.cs", "() => CopyBannedId(e.steam_id)", "() => { }", "copyBtn is not wired to CopyBannedId(e.steam_id)"),
-    ("NativeUI.cs", "() => BanAdminUI.OpenDetails(b)", "() => { }", "detailsBtn is not wired to BanAdminUI.OpenDetails(b)"),
-    ("NativeUI.cs", "() => BanAdminUI.OpenLinks(b)", "() => { }", "linksBtn is not wired to BanAdminUI.OpenLinks(b)"),
+    ("NativeUI.cs", "() => BanAdminUI.OpenDetails(e.rec)", "() => { }", "detailsBtn is not wired to BanAdminUI.OpenDetails(e.rec)"),
+    ("NativeUI.cs", "() => BanAdminUI.OpenLinks(e.rec)", "() => { }", "linksBtn is not wired to BanAdminUI.OpenLinks(e.rec)"),
     ("NativeUI.cs", "() => StartBanLengthChange(e)", "() => { }", "lengthBtn is not wired to StartBanLengthChange(e)"),
     ("NativeUI.cs", "() => ConfirmUnban(e.steam_id, e.display_name)", "() => { }", "unbanBtn is not wired to ConfirmUnban(e.steam_id,e.display_name)"),
 ])
@@ -286,7 +286,7 @@ def _window_problems(src: dict) -> list:
     if "richText=true" in ui:
         out.append("a window draws other people's text as markup")
     nu = _flat(code_of(src["NativeUI.cs"]))
-    if "multiSelect:false,searchText:BanPickerSearch);" not in nu or "pickerSearchFn!=null?pickerSearchFn(key):" not in nu:
+    if "multiSelect:false,searchBans:true);" not in nu or "stringdisp=pickerSearchBans?BanPickerSearch(key):" not in nu:
         out.append("the picker does not search the details")
     # X9: the credit on the Banned sub-tab
     refresh = _body(src, "NativeUI.cs", "private static void RefreshBannedTab()")
@@ -338,7 +338,9 @@ def test_the_windows_stand_behind_both_gates():
      "X5: a window's title or note is not drawn at its measured height"),
     ("BanAdminUI.cs", "_buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 13 };", "_buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 13, richText = true };",
      "a window draws other people's text as markup"),
-    ("NativeUI.cs", "multiSelect: false, searchText: BanPickerSearch);", "multiSelect: false);", "the picker does not search the details"),
+    ("NativeUI.cs", "multiSelect: false, searchBans: true);", "multiSelect: false);", "the picker does not search the details"),
+    ("NativeUI.cs", "string disp = pickerSearchBans ? BanPickerSearch(key) :", "string disp = pickerSearchBans ? BanPickerLabel(key) :",
+     "the picker does not search the details"),
     ("NativeUI.cs", "creditGO.SetActive(credit.Length > 0);", "creditGO.SetActive(false);", "X9: the Banned tab does not draw the region credit"),
     ("NativeUI.cs", "UIFactory.SetWordWrap(txtDeleteBanned, true);", "UIFactory.FitOneLine(txtDeleteBanned);", "X6: the Settings line does not wrap in its cell"),
     ("BanUI.cs", "GUI.Label(new Rect(x, bottomRow + 4, w - 124, deletionH), deletion, _pLabel);",
