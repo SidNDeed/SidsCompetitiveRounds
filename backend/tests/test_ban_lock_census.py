@@ -1186,13 +1186,19 @@ def test_control_the_disarm_moved_or_gone_fails(old, new, want):
 # BanRules.IsBannedSignInRefusal, whose cases the ban suite holds: signin) as
 # the lock's own word, before the plain answer; the word is the lock's
 # (BanState.Refusal answers "banned"); and the Settings confirm writes
-# BanRules.DeletionLine() into the row's status text for that word.
+# BanRules.DeletionLine() into the row's status text for that word, in the
+# colour of that press's other failure, "Deletion failed: {0}" (the look of
+# 2026-11-24, L4: it was drawn plain).
 
 DELETE_SIG = "private static IEnumerator DoDelete(string url, Action<bool, string> callback)"
 ANSWER_409 = _norm('if (!success && BanRules.IsBannedSignInRefusal("HTTP " + request.responseCode + ": " + '
                    '(request.downloadHandler?.text ?? ""), out why)) { callback(false, DeleteRefusedBanned); yield break; }')
 STATUS_409 = _norm("else { if (txtDeleteStatus != null) UIFactory.SetTextRaw(txtDeleteStatus, "
-                   "msg == ApiClient.DeleteRefusedBanned ? BanRules.DeletionLine() :")
+                   "msg == ApiClient.DeleteRefusedBanned ?")
+# The two lines of the press's failure, read right after STATUS_409: the
+# refusal's sentence (wrapped in a colour, or plain) and the failure's line.
+LINES_409 = re.compile(r'(?:"<color=(#[0-9A-Fa-f]{6})>"\+BanRules\.DeletionLine\(\)\+"</color>"|BanRules\.DeletionLine\(\)):'
+                       r'I18n\.TrF\("<color=(#[0-9A-Fa-f]{6})>Deletion failed:\{0\}</color>",msg\)\);')
 
 
 def _refusal_problems(srcs: dict) -> list:
@@ -1206,8 +1212,11 @@ def _refusal_problems(srcs: dict) -> list:
     page = _norm(code_of(srcs["NativeUI.cs"], "private static GameObject BuildSettingsTab(Transform parent)"))
     cb = page.find("ApiClient.DeletePlayerData(id,(ok,msg)=>{")
     st = page.find(STATUS_409)
-    if page.count(STATUS_409) != 1 or cb < 0 or st < cb or "if(ok){" not in page[cb:st]:
+    lines = LINES_409.match(page, st + len(STATUS_409)) if st >= 0 else None
+    if page.count(STATUS_409) != 1 or cb < 0 or st < cb or "if(ok){" not in page[cb:st] or lines is None:
         out.append("the status text does not say when deletion opens after a 409")
+    elif lines.group(1) is None or lines.group(1).upper() != lines.group(2).upper():
+        out.append("the refusal of a deletion is not drawn in the colour of its press's other failure")
     return out
 
 
@@ -1220,7 +1229,16 @@ def test_v5_a_409_of_the_delete_gives_the_sentence_in_the_status_text():
      "a 409 of the delete does not answer with the lock's word"),
     ("ApiClient.cs", 'internal const string DeleteRefusedBanned = "banned";', 'internal const string DeleteRefusedBanned = "refused";',
      "the server's 409 and the lock do not answer the same word"),
-    ("NativeUI.cs", "? BanRules.DeletionLine()", "? msg", "the status text does not say when deletion opens after a 409"),
+    ("NativeUI.cs", '? "<color=#FF6666>" + BanRules.DeletionLine() + "</color>"', "? msg",
+     "the status text does not say when deletion opens after a 409"),
+    # L4: drawn plain (as the look saw it), in another colour, and the other
+    # failure's colour moved alone: each is red on the colour's own line
+    ("NativeUI.cs", '? "<color=#FF6666>" + BanRules.DeletionLine() + "</color>"', "? BanRules.DeletionLine()",
+     "the refusal of a deletion is not drawn in the colour of its press's other failure"),
+    ("NativeUI.cs", '"<color=#FF6666>" + BanRules.DeletionLine()', '"<color=#FFAA44>" + BanRules.DeletionLine()',
+     "the refusal of a deletion is not drawn in the colour of its press's other failure"),
+    ("NativeUI.cs", 'I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg)', 'I18n.TrF("<color=#FF4444>Deletion failed: {0}</color>", msg)',
+     "the refusal of a deletion is not drawn in the colour of its press's other failure"),
 ])
 def test_control_the_409_path_broken_fails(name, old, new, want):
     srcs = _plugin_sources()

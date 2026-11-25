@@ -15463,9 +15463,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         }
                         else
                         {
+                            // The look of 2026-11-24, L4: the server's refusal
+                            // reads as a refusal, in the colour of this press's
+                            // other failure.
                             if (txtDeleteStatus != null)
                                 UIFactory.SetTextRaw(txtDeleteStatus, msg == ApiClient.DeleteRefusedBanned
-                                    ? BanRules.DeletionLine()
+                                    ? "<color=#FF6666>" + BanRules.DeletionLine() + "</color>"
                                     : I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg));
                         }
                         dirty = true;
