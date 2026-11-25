@@ -24,7 +24,9 @@ plugin source where those rules meet Unity:
     below its long key;
   - every text the Banned tab makes is made where the game's font draws a
     hyphen (L1 of the look): at BanRules.InkPt or more, or it is a button
-    whose label has no hyphen in any language.
+    whose label has no hyphen in any language;
+  - a ban's row in the picker wraps and is drawn whole, its layout lines
+    before its text (L2: FOLD-FIX-1's order).
 
 Every check has a control: the same check on a copy with one change, which
 must make that check's own line appear. Where one check walks a list (the
@@ -464,3 +466,55 @@ def test_l1_every_text_of_the_banned_tab_is_made_where_a_hyphen_draws():
 ])
 def test_control_the_ink(name, old, new, want):
     assert want in _ink_problems(_control(_src(), name, old, new))
+
+
+# L2 (look 2026-11-24; Q1's answer: cut): the picker's ban rows were one line
+# cut with three dots, the merge 4684e901 having taken FOLD-FIX-1's fitted row
+# over the lane's wrapped one. The wrapped row returns in FOLD-FIX-1's order:
+# the layout lines first (the height measured from the text the row draws, the
+# wrap, the alignment, the pads), then the text, whole. The measure is taken at
+# the width the text draws in. The harness holds the row of the longest name
+# with its id ("picker (L2): ...").
+def _picker_row_problems(src: dict) -> list:
+    out = []
+    loop = _flat(_code(src["NativeUI.cs"], PICKER)).split("for(inti=0;i<shown.Count;i++)", 1)[-1]
+    at = {k: loop.find(v) for k, v in (
+        ("height", "floatrowH=pickerSearchBans?(float)BanRules.PickerRowHeight(disp):26f;"),
+        ("le", "UIFactory.AddLE(b,prefW:PICKER_ROW_W,minH:pickerSearchBans?rowH:-1f,prefH:rowH,flexW:0,flexH:0);"),
+        ("wrap", "if(pickerSearchBans)UIFactory.SetWordWrap(rowTxt,true);elseUIFactory.FitOneLine(rowTxt);"),
+        ("pads", "rowTxtRT.offsetMax=newVector2(-PICKER_ROW_PAD,0f);"),
+        ("whole", "if(pickerSearchBans){UIFactory.SetTextRaw(rowTxt,composed(disp));continue;}"),
+        ("cut", "TextFitRules.CutAtEnd("))}
+    if at["height"] < 0 or at["le"] < 0:
+        out.append("a ban's row is not as high as the text it draws")
+    if at["wrap"] < 0:
+        out.append("a ban's row does not wrap")
+    if at["whole"] < 0 or at["cut"] < at["whole"]:
+        out.append("a ban's row does not draw its text whole")
+    if loop.find("UIFactory.SetTextRaw(rowTxt,") < max(at["height"], at["le"], at["wrap"], at["pads"]):
+        out.append("a row's text is set before its layout lines")
+    m = re.search(r"PICKER_ROW_W = (\d+)f, PICKER_ROW_PAD = (\d+)f;", src["NativeUI.cs"])
+    w = re.search(r"internal const int PickerRowWidth = (\d+);", src["BanListRules.cs"])
+    d = re.search(r"TextHeight\(label, PickerPt, PickerRowWidth - (\d+)\)", src["BanListRules.cs"])
+    if not (m and w and d) or int(m.group(1)) - 2 * int(m.group(2)) != int(w.group(1)) - int(d.group(1)):
+        out.append("a ban's row is measured at another width than its text draws in")
+    return out
+
+
+def test_l2_a_bans_picker_row_wraps_whole_in_fold_fix_ones_order():
+    assert _picker_row_problems(_src()) == []
+
+
+@pytest.mark.parametrize("name, old, new, want", [
+    ("NativeUI.cs", "if (pickerSearchBans) { UIFactory.SetTextRaw(rowTxt, composed(disp)); continue; }", "",
+     "a ban's row does not draw its text whole"),
+    ("NativeUI.cs", "var rowTxt = UIFactory.GetButtonText(b);", "var rowTxt = UIFactory.GetButtonText(b); UIFactory.SetTextRaw(rowTxt, disp);",
+     "a row's text is set before its layout lines"),
+    ("NativeUI.cs", "(float)BanRules.PickerRowHeight(disp)", "(float)BanRules.PickerRowHeight(key)", "a ban's row is not as high as the text it draws"),
+    ("NativeUI.cs", "if (pickerSearchBans) UIFactory.SetWordWrap(rowTxt, true);\n                    else UIFactory.FitOneLine(rowTxt);",
+     "UIFactory.FitOneLine(rowTxt);", "a ban's row does not wrap"),
+    ("NativeUI.cs", "PICKER_ROW_W = 560f, PICKER_ROW_PAD = 10f;", "PICKER_ROW_W = 560f, PICKER_ROW_PAD = 14f;",
+     "a ban's row is measured at another width than its text draws in"),
+])
+def test_control_the_picker_row(name, old, new, want):
+    assert want in _picker_row_problems(_control(_src(), name, old, new))

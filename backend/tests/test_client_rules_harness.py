@@ -1842,7 +1842,9 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # height at the two screens (2); the X5 case keeps its wrap half under a new
 # name. DeletionLineLines: the banned player's line per language (5) and its
 # control (1), with the Settings row's ban line (ruling 23:00:01Z, PART A).
-BAN_SUITE_FLOOR = 520
+# 521 since the look's part B (ruling 2026-11-25T00:07:48Z): L2's case, the
+# picker's row of the longest name with its id.
+BAN_SUITE_FLOOR = 521
 
 
 @pytest.mark.parametrize("name", [
@@ -1935,6 +1937,7 @@ BAN_SUITE_FLOOR = 520
     "links (ADD2): no region drawn, no credit",
     "picker: never a row that is an id alone",
     "picker: the kept name and the details are searched",
+    "picker (L2): the row of the longest name keeps its id last, on a line its height holds",
     "credit (X9): the Banned tab shows the credit once a row draws a region",
     "credit (X9): no row draws a region, no credit",
     "contract: list keys",

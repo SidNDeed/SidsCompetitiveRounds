@@ -183,6 +183,15 @@ namespace CompetitiveRounds
             Eq(r, "height: a short picker row keeps the fold's height", PickerRowHeight("Made Up").ToString(System.Globalization.CultureInfo.InvariantCulture), "26");
             string words = string.Join(" ", Enumerable.Repeat("seventeen-letters", 30).ToArray()).Substring(0, 400);
             Eq(r, "height: a long picker row grows", (PickerRowHeight(words) > 26 * 3).ToString(), "True");
+            // L2 (the look's answer to Q1: cut): the picker's row of the longest
+            // name (64 W at 14.25: 37 to the line), a reason of 256 and the id
+            // wraps to 8 lines at 15 pt in 540; the id ends the eighth, and the
+            // row's height holds the eight.
+            var lg = One(Eight.Replace("Made Up", new string('W', NameMax)).Replace("made-up reason", new string('r', ReasonMax)));
+            string lgRow = PickerLabel(lg, "364d 0h 0m left", BFlat, BDate);
+            int lgLines = WrappedLines(lgRow, PickerPt, PickerRowWidth - 20);
+            Eq(r, "picker (L2): the row of the longest name keeps its id last, on a line its height holds",
+               lgRow.EndsWith("   " + lg.SteamId) + "|" + (PickerRowHeight(lgRow) >= lgLines * LineHeight(PickerPt)) + "|" + lgLines, "True|True|8");
         }
 
         // ── V3: the copy ────────────────────────────────────────────────────

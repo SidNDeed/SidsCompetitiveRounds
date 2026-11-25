@@ -18443,13 +18443,19 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                         },
                         sizeDelta: new Vector2(PICKER_ROW_W, 26));
                     // Explicit prefH: a scroll-view child with no preferred height
-                    // sizes to zero inside the viewport (#63).
-                    UIFactory.AddLE(b, prefW: PICKER_ROW_W, prefH: 26, flexW: 0, flexH: 0);
+                    // sizes to zero inside the viewport (#63). A ban's row (the
+                    // look of 2026-11-24, L2: Q1's one-line row was cut, its id
+                    // lost) is as high as the text it draws, wrapped at the row's
+                    // width (BanRules.PickerRowHeight; the list scrolls).
+                    float rowH = pickerSearchBans ? (float)BanRules.PickerRowHeight(disp) : 26f;
+                    UIFactory.AddLE(b, prefW: PICKER_ROW_W, minH: pickerSearchBans ? rowH : -1f, prefH: rowH, flexW: 0, flexH: 0);
                     // The row text is sized for the base font; a translated label
                     // in an OS-fallback script has taller metrics and the global
-                    // Truncate default would drop the whole line (#292/#297).
+                    // Truncate default would drop the whole line (#292/#297). A
+                    // ban's row wraps instead, inside the height measured for it.
                     var rowTxt = UIFactory.GetButtonText(b);
-                    UIFactory.FitOneLine(rowTxt);
+                    if (pickerSearchBans) UIFactory.SetWordWrap(rowTxt, true);
+                    else UIFactory.FitOneLine(rowTxt);
                     UIFactory.SetAlign(rowTxt, UIFactory.AlignMidLeft);
                     var rowTxtRT = (rowTxt as Component)?.GetComponent<RectTransform>();
                     if (rowTxtRT != null)
@@ -18459,6 +18465,9 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     }
                     string lead = $"{mark}<color=#{ColorToHex(col)}>";
                     Func<string, string> composed = t => lead + FfaSafeRich(t) + "</color>";
+                    // FOLD-FIX-1's order: the text is set after the layout lines
+                    // above. A ban's row draws its text whole: nothing is cut.
+                    if (pickerSearchBans) { UIFactory.SetTextRaw(rowTxt, composed(disp)); continue; }
                     bool cut;
                     string fits = TextFitRules.CutAtEnd(disp, PICKER_ROW_W - 2f * PICKER_ROW_PAD,
                         t => UIFactory.MeasureTextWidth(rowTxt, "<b>" + composed(t) + "</b>"), out cut);
