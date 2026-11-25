@@ -43,9 +43,11 @@ def test_u1_the_page_takes_its_alpha_from_the_rule_at_its_opening_and_while_it_i
         _order(opened, "SyncPageBackdrop();", "pageGO.SetActive(true)")
         _in(_body(src[NU], "public static void Tick()"), "SyncPageBackdrop();")
         assert _code(src[NU]).count("SyncPageBackdrop()") == 3
-    _check(claim,
-           lambda src: _replace(src, NU, "PageBackdropRules.PageAlpha(GameStateWatcher.IsInOnlineRoom, menu)", "PageBackdropRules.PageAlpha(true, menu)"),
-           _comment_in(NU, "            float want = PageBackdropRules.PageAlpha("))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: the opening and the open page each lose their sync
+    for mutation in (lambda src: _replace(src, NU, "PageBackdropRules.PageAlpha(GameStateWatcher.IsInOnlineRoom, menu)", "PageBackdropRules.PageAlpha(true, menu)"),
+                     lambda src: _replace_within(src, NU, "public static void Tick()", "SyncPageBackdrop();", ""),
+                     lambda src: _replace_within(src, NU, "public static void Open()", "SyncPageBackdrop();", "")):
+        _check(claim, mutation, _comment_in(NU, "            float want = PageBackdropRules.PageAlpha("))
 
 
 # UI pass 1 (1B, the look's OVERLAP class 1): NativeUI's seven popup boxes are opaque; UiAudit reads the rule (a text under such a box is not seen)
@@ -100,9 +102,11 @@ def test_u4_the_own_name_is_cut_by_measure_up_to_the_title_and_shown_whole_on_ho
         body = _body(src[NU], TOPNAME)
         _order(body, "float room = TopNameRoom();", "TextFitRules.CutAtEnd(", "CutTip.Note(txtTopLeftName, fits, safeNm, \"\");")
         _in(_body(src[NU], "private static float TopNameRoom()"), "BoardTextRules.RoomBefore(", "txtPageTitle")
-    _check(claim,
-           lambda src: _replace(src, NU, "CutTip.Note(txtTopLeftName, fits, safeNm, \"\");", ""),
-           _comment_in(NU, "                CutTip.Note(txtTopLeftName"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: the cut by measure and the room up to the title, each taken away
+    for mutation in (lambda src: _replace(src, NU, "CutTip.Note(txtTopLeftName, fits, safeNm, \"\");", ""),
+                     lambda src: _replace(src, NU, "float room = TopNameRoom();", "float room = 400f;"),
+                     lambda src: _replace_within(src, NU, "private static float TopNameRoom()", "txtPageTitle", "txtTopLeftName")):
+        _check(claim, mutation, _comment_in(NU, "                CutTip.Note(txtTopLeftName"))
 
 
 def test_u4_the_three_boards_give_the_player_column_the_room_and_say_what_is_cut():
@@ -115,9 +119,11 @@ def test_u4_the_three_boards_give_the_player_column_the_room_and_say_what_is_cut
         assert code.count("BoardTextRules.Columns(") == 1
         _in(_body(src[NU], "public static void Tick()"), "CutTip.Tick();")
         _in(_body(src[NU], "private static void TeardownOverlaySurfaces()"), "CutTip.Hide();")
-    _check(claim,
-           lambda src: _replace(src, NU, "CutTip.Hide();", ""),
-           _comment_in(NU, "        private static void SyncPageBackdrop()"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: one board no longer says what is cut; one board no longer fits its column
+    for mutation in (lambda src: _replace(src, NU, "CutTip.Hide();", ""),
+                     lambda src: _replace(src, NU, "CutTip.Note(row.txtName,nameDisplay,Nm(e.display_name),IsPodiumTitle(e.title)?PodiumTitleOnOwnBoard(e.title,\"FFA\"):e.title);", ""),
+                     lambda src: _replace(src, NU, "if(FitBoard(ffaLbFit,", "if(false&&FitBoard(ffaLbFit,")):
+        _check(claim, mutation, _comment_in(NU, "        private static void SyncPageBackdrop()"))
 
 
 def test_u4_each_boards_fit_is_made_after_the_widths_it_starts_from():
@@ -149,9 +155,10 @@ def test_u5_the_audit_reads_and_its_levers_run_before_any_press():
         press = _body(src[PL], "private void TickTestPress()")
         _order(press, "if (want.Length == 0) return;", "if (UiAudit.TryLever(want)) return;", "MainMenuRowRules.PressesMenuRow(")
         assert sum(_code(t).count("UiAudit.TryLever(") for f, t in src.items() if "/" not in f) == 1
-    _check(claim,
-           lambda src: _replace(src, UA, "        private static int CountTexts()\n        {\n", "        private static int CountTexts()\n        {\n            NativeUI.AuditPage.gameObject.SetActive(true);\n"),
-           _comment_in(UA, "        private static int CountTexts()"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: the lever no longer runs before the press
+    for mutation in (lambda src: _replace(src, UA, "        private static int CountTexts()\n        {\n", "        private static int CountTexts()\n        {\n            NativeUI.AuditPage.gameObject.SetActive(true);\n"),
+                     lambda src: _replace(src, PL, "if (UiAudit.TryLever(want)) return;", "")):
+        _check(claim, mutation, _comment_in(UA, "        private static int CountTexts()"))
 
 
 def test_u5_a_dead_button_is_judged_by_the_handlers_own_gate():
@@ -162,9 +169,10 @@ def test_u5_a_dead_button_is_judged_by_the_handlers_own_gate():
                "!ContainsScreenPoint(rt, mp) || !IsInsideAncestorMasks(mp)")
         assert "Invoke" not in gate and "pressed" not in gate
         _in(_code(src[UA]), "at => ch.GateAt(at)")
-    _check(claim,
-           lambda src: _replace(src, NU, "            if (Eligible(mp)) return null;\n", ""),
-           _comment_in(NU, "            if (Eligible(mp)) return null;\n"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: the gate's modal question taken out of the judgement
+    for mutation in (lambda src: _replace(src, NU, "            if (Eligible(mp)) return null;\n", ""),
+                     lambda src: _replace_within(src, NU, "internal string GateAt(Vector3 mp)", "if (!ModalAllows()) return GateBehind;", "")):
+        _check(claim, mutation, _comment_in(NU, "            if (Eligible(mp)) return null;\n"))
 
 
 def test_u5_the_run_over_the_tabs_waits_for_a_bounded_time_and_gives_the_language_back():
@@ -320,9 +328,10 @@ def test_p_the_first_match_hint_stands_in_the_buttons_row_and_not_over_the_name(
         _in(draw, "NativeUI.RankedHintLeft(anchor)", "float top = anchor.y + (anchor.height - h) * 0.5f;")
         assert "anchor.y - h" not in draw
         _in(_body(src[NU], "internal static float RankedHintLeft(Rect anchor)"), "txtQueueInfo", "MeasureTextWidth(txtQueueInfo, t) * rt.lossyScale.x")
-    _check(claim,
-           lambda src: _replace(src, CU, "float top = anchor.y + (anchor.height - h) * 0.5f;", "float top = anchor.y - h - 20f * k;"),
-           _comment_in(CU, "                float top = anchor.y + (anchor.height"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: the hint's left edge no longer measured past the row's text
+    for mutation in (lambda src: _replace(src, CU, "float top = anchor.y + (anchor.height - h) * 0.5f;", "float top = anchor.y - h - 20f * k;"),
+                     lambda src: _replace_within(src, NU, "internal static float RankedHintLeft(Rect anchor)", "MeasureTextWidth(txtQueueInfo, t) * rt.lossyScale.x", "0f")):
+        _check(claim, mutation, _comment_in(CU, "                float top = anchor.y + (anchor.height"))
 
 
 def test_p_the_compare_rows_take_the_column_and_cut_the_name_by_measure():
@@ -332,9 +341,10 @@ def test_p_the_compare_rows_take_the_column_and_cut_the_name_by_measure():
         assert "Vector2(168, 24)" not in code and "private const float COMPARE_ROW_W = 228f;" in code
         assert len(re.findall(r"= [^;]*ComparePickName\(comparePickerTexts\[i\]", code)) == 2
         assert len(re.findall(r"CutTip\.Note\(comparePickerTexts\[i\]", code)) == 2
-    _check(claim,
-           lambda src: _replace(src, NU, "private const float COMPARE_ROW_W = 228f;", "private const float COMPARE_ROW_W = 168f;"),
-           _comment_in(NU, "        private const float COMPARE_ROW_W"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: one picker row no longer says its cut name whole
+    for mutation in (lambda src: _replace(src, NU, "private const float COMPARE_ROW_W = 228f;", "private const float COMPARE_ROW_W = 168f;"),
+                     lambda src: _replace(src, NU, "CutTip.Note(comparePickerTexts[i], rowText, Nm(e.display_name), \"\");", "")):
+        _check(claim, mutation, _comment_in(NU, "        private const float COMPARE_ROW_W"))
 
 
 def test_p_the_histories_bar_has_its_word_before_a_row_is_filled():
@@ -342,18 +352,20 @@ def test_p_the_histories_bar_has_its_word_before_a_row_is_filled():
         code = _code(src[NU])
         for x in ("r", "c"):
             assert code.count("%sCardModeTxt=UIFactory.GetButtonText(%sCardModeBtn);UIFactory.SetTextRaw(%sCardModeTxt,HistoryCardModeLabel());" % (x, x, x)) == 1, x
-    _check(claim,
-           lambda src: _replace(src, NU, "UIFactory.SetTextRaw(cCardModeTxt,HistoryCardModeLabel());", ""),
-           _comment_in(NU, "        private static string HistoryCardModeLabel()"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: the other history's bar loses its word too
+    for mutation in (lambda src: _replace(src, NU, "UIFactory.SetTextRaw(cCardModeTxt,HistoryCardModeLabel());", ""),
+                     lambda src: _replace(src, NU, "UIFactory.SetTextRaw(rCardModeTxt,HistoryCardModeLabel());", "")):
+        _check(claim, mutation, _comment_in(NU, "        private static string HistoryCardModeLabel()"))
 
 
 def test_p_a_joined_line_of_the_release_notes_leaves_one_blank():
     def claim(src):
         body = _body(src[NU], "internal static string UnwrapHardBreaks(string body)")
         _order(body, "sb.Append(joined ? cur.Trim() : cur.TrimEnd());", 'sb.Append(joinable ? " " : "\\n");', "joined = joinable;")
-    _check(claim,
-           lambda src: _replace(src, NU, "joined = joinable;", ""),
-           _comment_in(NU, "                joined = joinable;"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: a joined line that leaves two blanks
+    for mutation in (lambda src: _replace(src, NU, "joined = joinable;", ""),
+                     lambda src: _replace(src, NU, 'sb.Append(joinable ? " " : "\\n");', 'sb.Append(joinable ? "  " : "\\n");')):
+        _check(claim, mutation, _comment_in(NU, "                joined = joinable;"))
 
 
 def test_p_the_home_chat_box_is_as_high_as_whole_lines():
@@ -361,9 +373,10 @@ def test_p_the_home_chat_box_is_as_high_as_whole_lines():
         body = _body(src[NU], "private static System.Collections.IEnumerator ScrollChatToBottomNextFrame()")
         _order(body, "BoardTextRules.WholeLines(240f, UIFactory.LineTopsFromTheEnd(txtChatLog))", "UIFactory.SetPrefH(chatScrollRect.gameObject, box);",
                "UIFactory.SetMinH(chatScrollRect.gameObject, box);", "p?.SetValue(chatScrollRect, 0f);")
-    _check(claim,
-           lambda src: _replace(src, NU, "UIFactory.SetMinH(chatScrollRect.gameObject, box);", ""),
-           _comment_in(NU, "                UIFactory.SetMinH(chatScrollRect"))
+    # CLIENT-FOLD-4-FIX1 F10 sweep: the box's height no longer whole lines
+    for mutation in (lambda src: _replace(src, NU, "UIFactory.SetMinH(chatScrollRect.gameObject, box);", ""),
+                     lambda src: _replace(src, NU, "BoardTextRules.WholeLines(240f, UIFactory.LineTopsFromTheEnd(txtChatLog))", "240f")):
+        _check(claim, mutation, _comment_in(NU, "                UIFactory.SetMinH(chatScrollRect"))
 
 
 # -- turn 1B: the integrator's look (24 Nov), class by class -------------------
