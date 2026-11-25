@@ -30,7 +30,41 @@ namespace CompetitiveRounds
             RefusalCases(r);
             MenuCases(r);
             LeverCases(r);
+            CloneCases(r);
             return r;
+        }
+
+        // ---- a clone of a game row: when it is shown; the mod's row: make or keep ------
+
+        private static void CloneCases(SelfTestResult r)
+        {
+            // made whole at frame 10, every inherited component gone
+            bool later = MainMenuRowRules.MayShowClone(true, 10, 11, 0);
+            bool same = MainMenuRowRules.MayShowClone(true, 10, 10, 0);
+            bool earlier = MainMenuRowRules.MayShowClone(true, 10, 9, 0);
+            Check(r, "clone: a whole clone is shown on a later frame, never in the frame it was made in",
+                later && !same && !earlier, "later=" + later + " same=" + same + " earlier=" + earlier);
+            bool left1 = MainMenuRowRules.MayShowClone(true, 10, 50, 1);
+            bool left2 = MainMenuRowRules.MayShowClone(true, 10, 50, 2);
+            Check(r, "clone: while an inherited QuitButton or GoBack reads live the clone is not shown, however late",
+                !left1 && !left2, "one left=" + left1 + " two left=" + left2);
+            bool broken = MainMenuRowRules.MayShowClone(false, 10, 50, 0);
+            bool brokenNow = MainMenuRowRules.MayShowClone(false, 10, 10, 0);
+            Check(r, "clone: a clone whose making failed at a step is never shown",
+                !broken && !brokenNow, "later=" + broken + " same frame=" + brokenNow);
+
+            var got = new StringBuilder();
+            foreach (bool held in new[] { true, false })
+                foreach (int standing in new[] { 0, 1, 2 })
+                    got.Append(' ').Append(held ? "held" : "none").Append('/').Append(standing).Append('=')
+                       .Append(MainMenuRowRules.RowAction(held, standing));
+            Check(r, "row: a held row is kept, a standing row of the mod is adopted, and a row is made only when none stands",
+                got.ToString() == " held/0=Keep held/1=Keep held/2=Keep none/0=Make none/1=Adopt none/2=Adopt", got.ToString().Trim());
+            // the host respawn's Reset drops the held row while it stands: the next tick adopts, a tick after keeps
+            var first = MainMenuRowRules.RowAction(false, 1);
+            var next = MainMenuRowRules.RowAction(true, 1);
+            Check(r, "row: after the host respawn's reset with the row standing, the ticks adopt it and then keep it; none makes a row",
+                first == MenuRowAction.Adopt && next == MenuRowAction.Keep, "reset tick=" + first + " next tick=" + next);
         }
 
         // ---- the numbers ---------------------------------------------------------------

@@ -275,6 +275,8 @@ namespace CompetitiveRounds
             if (watch == null) watch = choices.AddComponent<AvatarChoicesWatch>();
             watch.Grid = gridT;
             if (!choices.activeSelf) choices.SetActive(true);
+            for (int i = 0; i < rows.Length; i++)
+                if (rows[i] != null) MenuRowClone.Show(rows[i].gameObject);
             Layout(grid, gridT, host, font);
             if (rows[0] != null) rows[0].Show(AutoText(s.Auto));
             if (rows[1] != null) rows[1].Show(ModdedText(s.Modded));
@@ -449,17 +451,13 @@ namespace CompetitiveRounds
 
         private static AvatarChoiceRow Clone(ListMenuButton template, AvatarChoice kind)
         {
-            var clone = UnityEngine.Object.Instantiate(template.gameObject, choices.transform);
-            clone.name = MainMenuRowRules.ChoiceRowPrefix + kind;
-            if (clone.GetComponent<CompetitiveMenuButton>() != null)
-            {
-                Plugin.Log.LogWarning("[AVATAR] the clone carries the mod row's component; no choice row is made");
-                clone.SetActive(false);
-                UnityEngine.Object.Destroy(clone);
-                return null;
-            }
-            try { var quit = clone.GetComponent<QuitButton>(); if (quit != null) UnityEngine.Object.Destroy(quit); } catch { }
-            try { var back = clone.GetComponent<GoBack>(); if (back != null) UnityEngine.Object.Destroy(back); } catch { }
+            // MenuRowClone makes the row inactive, strips what it inherited and wires
+            // its click in this call; PaintChoices shows it on a later tick.
+            AvatarChoiceRow row = null;
+            var clone = MenuRowClone.Make(template.gameObject, choices.transform, MainMenuRowRules.ChoiceRowPrefix + kind,
+                go => { row = go.AddComponent<AvatarChoiceRow>(); row.Init(kind, rowFont); return row.OnClick; },
+                "avatar choice " + kind);
+            if (clone == null) return null;
             try
             {
                 var lmb = clone.GetComponent<ListMenuButton>();
@@ -469,8 +467,6 @@ namespace CompetitiveRounds
             UIFactory.AddLE(clone, minH: rowHeight, prefH: rowHeight, prefW: 600f);
             HoldHeight(clone, rowHeight);
             SetNavigationAutomatic(clone);
-            var row = clone.AddComponent<AvatarChoiceRow>();
-            row.Init(kind, rowFont);
             return row;
         }
 
@@ -799,12 +795,12 @@ namespace CompetitiveRounds
     }
 
     /// <summary>One choice row on the game's preset page: a clone of the game's QUIT
-    /// row. Its Button's click is cleared and re-wired by reflection once in Start
-    /// (every listener the template carried, runtime and persistent, switched off;
-    /// the click through ClickGuard, 0.2 s per control), and its words re-asserted
-    /// five times a second from a cached string, in bold (the game's ListMenuButton
-    /// takes the bold style off a row it deselects, and resets a row's text after a
-    /// page change); no lookup runs per frame.</summary>
+    /// row, made by MenuRowClone.Make: the making call strips what the template
+    /// carried and adds OnClick (the click through ClickGuard, 0.2 s per control);
+    /// nothing is wired in Start. Its words are re-asserted five times a second
+    /// from a cached string, in bold (the game's ListMenuButton takes the bold
+    /// style off a row it deselects, and resets a row's text after a page change);
+    /// no lookup runs per frame.</summary>
     internal sealed class AvatarChoiceRow : MonoBehaviour
     {
         internal AvatarChoice Kind;
@@ -813,7 +809,6 @@ namespace CompetitiveRounds
         private string label = "";
         private float enforceTimer;
         private float fontSize;
-        private bool wired;
 
         internal void Init(AvatarChoice kind, float font)
         {
@@ -853,34 +848,6 @@ namespace CompetitiveRounds
             return w > 0f ? Mathf.Ceil(w) + 2f : 0f;
         }
 
-        private void Start()
-        {
-            wired = TryWire();
-            if (!wired) Plugin.Log.LogWarning("[AVATAR] the " + Kind + " choice row could not be wired; it takes no click");
-        }
-
-        private bool TryWire()
-        {
-            try
-            {
-                var bt = UIFactory.tButton;
-                if (bt == null) return false;
-                var btn = GetComponent(bt);
-                if (btn == null) return false;
-                var onClick = bt.GetProperty("onClick", BindingFlags.Public | BindingFlags.Instance)?.GetValue(btn) as UnityEngine.Events.UnityEventBase;
-                if (onClick == null) return false;
-                onClick.RemoveAllListeners();
-                for (int i = 0; i < onClick.GetPersistentEventCount(); i++)
-                    onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
-                var add = onClick.GetType().GetMethod("AddListener");
-                if (add == null) return false;
-                UnityEngine.Events.UnityAction action = OnClick;
-                add.Invoke(onClick, new object[] { action });
-                return true;
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning("[AVATAR] choice row wiring failed: " + ex.Message); return false; }
-        }
-
         private void LateUpdate()
         {
             enforceTimer += Time.unscaledDeltaTime;
@@ -896,7 +863,7 @@ namespace CompetitiveRounds
             catch { }
         }
 
-        private void OnClick()
+        internal void OnClick()
         {
             if (!ClickGuard.Claim(this)) return;
             if (AvatarGridControls.Step(Kind)) return;

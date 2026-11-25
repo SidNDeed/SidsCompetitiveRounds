@@ -8784,8 +8784,9 @@ namespace CompetitiveRounds
         private static bool loggedBudgetExhausted = false;
 
         /// <summary>
-        /// Resets injector state — called when persistent object respawns
-        /// so the button gets re-injected on the new scene.
+        /// Resets injector state — called when persistent object respawns.
+        /// The row may still stand in the menu: TryInject's one decision
+        /// (MainMenuRowRules.RowAction) adopts it instead of making another.
         /// </summary>
         public static void Reset()
         {
@@ -8797,6 +8798,10 @@ namespace CompetitiveRounds
 
         public static void TryInject()
         {
+            // A row made on an earlier tick stands inactive until MenuRowClone's
+            // rule shows it (its inherited components gone, its making whole).
+            if (injectedButton != null && !injectedButton.activeSelf) MenuRowClone.Show(injectedButton);
+
             // Don't spam checks — once per second
             checkTimer += Time.deltaTime;
             if (checkTimer < 1f) return;
@@ -8830,8 +8835,22 @@ namespace CompetitiveRounds
                 loggedBudgetExhausted = false;
             }
 
-            // Already injected and button still exists
-            if (injected && injectedButton != null) return;
+            // The one decision (MainMenuRowRules.RowAction): the row the injector
+            // holds is kept; a row of the mod that stands while the injector holds
+            // none (the host respawn's Reset) is adopted; only then is one made.
+            List<GameObject> standing = injectedButton != null ? null : MainMenuRows.StandingModRows();
+            switch (MainMenuRowRules.RowAction(injectedButton != null, standing != null ? standing.Count : 0))
+            {
+                case MenuRowAction.Keep:
+                    return;
+                case MenuRowAction.Adopt:
+                    injectedButton = standing[0];
+                    injected = true;
+                    retryCount = 0;
+                    for (int i = 1; i < standing.Count; i++) { standing[i].SetActive(false); UnityEngine.Object.Destroy(standing[i]); }
+                    Plugin.Log.LogInfo("[MENU] the mod's row that stands is kept; no row is made");
+                    return;
+            }
 
             // Button was destroyed (scene change) — allow re-injection
             if (injected && injectedButton == null)
@@ -8922,8 +8941,14 @@ namespace CompetitiveRounds
                 Plugin.Log.LogInfo($"[MENU] Found QUIT button at {templateTransform.name}, parent: {container.name}");
 
             // Clone the QUIT button
-            var clone = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);
-            clone.name = MainMenuRowRules.ModRowName;
+            // MenuRowClone makes the row inactive, destroys its QuitButton and GoBack
+            // (#13: a click would quit the game), switches every persistent call of
+            // its Button off, removes the runtime listeners and adds the row's click,
+            // all in this call. ListMenuButton stays: it is the hover bar and the text
+            // colour only. TryInject shows the row on a later tick.
+            var clone = MenuRowClone.Make(templateTransform.gameObject, container, MainMenuRowRules.ModRowName,
+                go => go.AddComponent<CompetitiveMenuButton>().OnButtonClick, "main menu row");
+            if (clone == null) return;
 
             // Insert above QUIT — layout group will handle spacing automatically
             clone.transform.SetSiblingIndex(templateTransform.GetSiblingIndex());
@@ -8947,46 +8972,18 @@ namespace CompetitiveRounds
             if (!textSet)
                 Plugin.Log.LogWarning("[MENU] Could not set button text");
 
-            // ── FIX: Keep ListMenuButton for hover highlight ──
-            // ListMenuButton is purely visual — it handles text color, hover bar animation,
-            // font sizing. It has NO page/action fields (verified from Assembly-CSharp.dll).
-            // The actual click behavior comes from QuitButton, GoBack, and Button.onClick,
-            // which we remove/override below. Keeping ListMenuButton = orange hover bar works!
-
-            // CRITICAL: Remove QuitButton component — without this, clicking quits the game
-            try
-            {
-                var quitComp = clone.GetComponent<QuitButton>();
-                if (quitComp != null)
-                    UnityEngine.Object.Destroy(quitComp);
-            }
-            catch { }
-
-            // Also remove GoBack if present
-            try
-            {
-                var goBack = clone.GetComponent<GoBack>();
-                if (goBack != null)
-                    UnityEngine.Object.Destroy(goBack);
-            }
-            catch { }
-
-            // Add our click handler component
-            clone.AddComponent<CompetitiveMenuButton>();
-
             injectedButton = clone;
             injected = true;
-            if (!loggedFirstInjection)
-            {
-                Plugin.Log.LogInfo("[MENU] Competitive button injected into main menu!");
-                loggedFirstInjection = true;
-            }
+            loggedFirstInjection = true;
+            Plugin.Log.LogInfo("[MENU] Competitive button injected into main menu!");
+            Plugin.Log.LogInfo("[MENU] Button onClick wired successfully");
         }
     }
 
     /// <summary>
-    /// Simple MonoBehaviour attached to the injected menu button.
-    /// Detects pointer clicks and opens the overlay.
+    /// Simple MonoBehaviour attached to the injected menu button (MenuRowClone.Make
+    /// adds it and wires OnButtonClick as the row's click). It opens the overlay
+    /// and keeps the row's text.
     /// </summary>
     public class CompetitiveMenuButton : MonoBehaviour
     {
@@ -8997,50 +8994,10 @@ namespace CompetitiveRounds
 
         private void Start()
         {
-            // Cache the TMP component and text property for text enforcement
+            // Cache the TMP component and text property for text enforcement.
+            // The click was wired by MenuRowClone.Make in the making call; nothing
+            // is wired here.
             CacheTmpReferences();
-
-            // Try to wire into the Unity Button onClick via reflection
-            try
-            {
-                System.Type buttonType = null;
-                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    buttonType = asm.GetType("UnityEngine.UI.Button");
-                    if (buttonType != null) break;
-                }
-
-                if (buttonType != null)
-                {
-                    var btn = GetComponent(buttonType);
-                    if (btn != null)
-                    {
-                        // Clear existing listeners
-                        var onClickProp = buttonType.GetProperty("onClick",
-                            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-                        if (onClickProp != null)
-                        {
-                            var onClick = onClickProp.GetValue(btn);
-                            // RemoveAllListeners
-                            var removeAll = onClick.GetType().GetMethod("RemoveAllListeners");
-                            if (removeAll != null) removeAll.Invoke(onClick, null);
-
-                            // AddListener with our action
-                            var addListener = onClick.GetType().GetMethod("AddListener");
-                            if (addListener != null)
-                            {
-                                var action = (UnityEngine.Events.UnityAction)OnButtonClick;
-                                addListener.Invoke(onClick, new object[] { action });
-                                Plugin.Log.LogInfo("[MENU] Button onClick wired successfully");
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Plugin.Log.LogWarning($"[MENU] Button wiring failed: {ex.Message}");
-            }
         }
 
         private void CacheTmpReferences()
@@ -9085,7 +9042,7 @@ namespace CompetitiveRounds
             catch { }
         }
 
-        private void OnButtonClick()
+        internal void OnButtonClick()
         {
             Plugin.Log.LogInfo("[MENU] Competitive button clicked!");
             CompetitiveUI.ToggleOverlay();

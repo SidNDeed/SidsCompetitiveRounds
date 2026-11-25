@@ -1618,6 +1618,12 @@ _GRID_CASES = [
     "menu: the component decides before the text, and the text fallback never takes a row of the mod's",
     "menu: a QUIT row of another container is not the template",
     "lever: menu: names a main-menu row, everything else a button as before, the nonce dropped",
+    # CLIENT-FOLD-4-FIX1 F2 and F10 f: when a clone of a game row is shown; make the mod's row or keep it
+    "clone: a whole clone is shown on a later frame, never in the frame it was made in",
+    "clone: while an inherited QuitButton or GoBack reads live the clone is not shown, however late",
+    "clone: a clone whose making failed at a step is never shown",
+    "row: a held row is kept, a standing row of the mod is adopted, and a row is made only when none stands",
+    "row: after the host respawn's reset with the row standing, the ticks adopt it and then keep it; none makes a row",
 ]
 
 

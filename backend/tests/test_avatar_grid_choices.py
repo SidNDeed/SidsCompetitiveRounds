@@ -42,7 +42,7 @@ PAINT_RINGS = "private static void PaintRings()"
 MENU_PORTRAITS = "internal static List<CharacterCreatorPortrait> MenuPortraits()"
 ROW = "internal sealed class AvatarChoiceRow : MonoBehaviour"
 WATCH = "internal sealed class AvatarChoicesWatch : MonoBehaviour"
-ON_CLICK = "private void OnClick()"
+ON_CLICK = "internal void OnClick()"
 TICK_PRESS = "private void TickTestPress()"
 TICK_OPEN_TAB = "private void TickTestOpenTab()"
 FIND_QUIT = "internal static ListMenuButton FindQuitRow(ListMenuButton[] all, ListMenuButton anchor)"
@@ -335,11 +335,12 @@ def _house(src):
     code = _code(src[GC])
     for w in ("mainMenuGroup", "EventSystem", "GraphicRaycaster", "using UnityEngine.UI", "using TMPro", "TextMeshPro", "UnityEngine.UI."):
         assert w not in code, "a house rule is broken: " + w
+    # The clone is made, stripped and wired by MenuRowClone.Make (CLIENT-FOLD-4-FIX1 F2;
+    # its statements are held by test_client_fold_fix1.py): the row's click is the row's own.
     clone = _body(src[GC], CLONE, GRID)
-    _order(clone, "var clone = UnityEngine.Object.Instantiate(template.gameObject, choices.transform);",
-           "if (clone.GetComponent<CompetitiveMenuButton>() != null)",
-           "var quit = clone.GetComponent<QuitButton>(); if (quit != null) UnityEngine.Object.Destroy(quit);",
-           "SetNavigationAutomatic(clone);", "var row = clone.AddComponent<AvatarChoiceRow>();")
+    _order(clone, "var clone = MenuRowClone.Make(template.gameObject, choices.transform, MainMenuRowRules.ChoiceRowPrefix + kind,",
+           "go => { row = go.AddComponent<AvatarChoiceRow>(); row.Init(kind, rowFont); return row.OnClick; },",
+           "if (clone == null) return null;", "SetNavigationAutomatic(clone);", "return row;")
     click = _body(src[GC], ON_CLICK, ROW)
     _order(click, "if (!ClickGuard.Claim(this)) return;", "if (AvatarGridControls.Step(Kind)) return;", "lmb.Nope();")
     _in(_body(src[GC], "private void Assert()", ROW), "textProp.SetValue(tmp, label);")
@@ -348,7 +349,7 @@ def _house(src):
 
 
 def test_a3_the_choices_keep_the_house_rules():
-    for mutation in (lambda s: _replace(s, GC, "var quit = clone.GetComponent<QuitButton>(); if (quit != null) UnityEngine.Object.Destroy(quit);", ""),
+    for mutation in (lambda s: _replace(s, GC, "row.Init(kind, rowFont); return row.OnClick; },", "row.Init(kind, rowFont); return null; },"),
                      lambda s: _replace(s, GC, "            if (!ClickGuard.Claim(this)) return;\n", ""),
                      lambda s: _replace(s, GC, 'label = "<b>" + (words ?? "") + "</b>";', "label = words ?? \"\";")):
         _check(_house, mutation, _comment_in(GC, "            SetNavigationAutomatic(clone);"))

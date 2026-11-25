@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
@@ -36,6 +37,22 @@ namespace CompetitiveRounds
                 at = MainMenuRowRules.QuitRow(rows);
             }
             return at >= 0 ? all[at] : null;
+        }
+
+        /// <summary>Every row of the mod's main menu name that MenuRowClone made and
+        /// that stands in a loaded scene, shown or not (MainMenuRowRules.RowAction
+        /// counts them).</summary>
+        internal static List<GameObject> StandingModRows()
+        {
+            var found = new List<GameObject>();
+            foreach (var b in Resources.FindObjectsOfTypeAll<ListMenuButton>())
+            {
+                if (b == null || !b.gameObject.scene.IsValid()) continue;
+                if (b.gameObject.name != MainMenuRowRules.ModRowName) continue;
+                if (b.GetComponent<MenuRowClone.Made>() == null) continue;
+                found.Add(b.gameObject);
+            }
+            return found;
         }
 
         private static MenuRow Facts(ListMenuButton b, ListMenuButton anchor)

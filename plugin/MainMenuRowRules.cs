@@ -42,6 +42,31 @@ namespace CompetitiveRounds
             return row.SameParent && !row.IsAnchor && !IsModRow(row.Name);
         }
 
+        // ---- a clone of a game row: when it may be shown (MenuRowClone.Show) ----------
+
+        /// <summary>A clone of a game menu row may be set active only when its making
+        /// stood whole, on a frame after the one it was made in, and when no
+        /// inherited QuitButton or GoBack reads live on it any more.</summary>
+        internal static bool MayShowClone(bool madeWhole, int madeFrame, int nowFrame, int inheritedLeft)
+        {
+            if (!madeWhole) return false;
+            if (nowFrame <= madeFrame) return false;
+            return inheritedLeft == 0;
+        }
+
+        // ---- the mod's main menu row: make one, or keep the one that stands ----------
+
+        /// <summary>The injector's one decision. A row the injector holds is kept; a
+        /// row of the mod that stands in the menu while the injector holds none (a
+        /// host respawn reset the injector, or the reference was lost) is adopted;
+        /// only when neither stands is a row made.</summary>
+        internal static MenuRowAction RowAction(bool heldAlive, int standing)
+        {
+            if (heldAlive) return MenuRowAction.Keep;
+            if (standing > 0) return MenuRowAction.Adopt;
+            return MenuRowAction.Make;
+        }
+
         // ---- the broadcast seat's press lever ---------------------------------------
 
         internal const string MenuPress = "menu:";
@@ -59,6 +84,8 @@ namespace CompetitiveRounds
             return menu;
         }
     }
+
+    internal enum MenuRowAction { Keep, Adopt, Make }
 
     /// <summary>What the game says about one main-menu row (MainMenuRows.cs
     /// gathers it, MainMenuRowRules.QuitRow decides).</summary>

@@ -263,48 +263,53 @@ def test_u6_the_one_refresh_button_fetches_the_open_tabs_data():
 # -- the integrator's own pictures (24 Nov) -------------------------------------
 
 # -- client fold 4, G5: ONE row of the mod on the game's main menu ------------
-# The row is made in one place (MainMenuInjector.DoInject: the clone of the QUIT
-# row, named ModRowName, given the one CompetitiveMenuButton), TryInject goes no
-# further while the row it made lives, and the row's click is wired in one place
-# (CompetitiveMenuButton.Start: every listener removed, then OnButtonClick added).
+# The row is made in one place (MainMenuInjector.DoInject: MenuRowClone.Make
+# clones the QUIT row, names it ModRowName, gives it the one CompetitiveMenuButton
+# and wires its click in the making call: every listener removed, then
+# OnButtonClick added once), and TryInject makes none while the row it holds, or a
+# row of the mod that stands, lives (CLIENT-FOLD-4-FIX1 F2 and F10 f).
 
 INJECT = "public static void TryInject()"
 DO_INJECT = "private static void DoInject()"
 MENU_BUTTON = "public class CompetitiveMenuButton : MonoBehaviour"
+MRC = "MenuRowClone.cs"
+STRIP = "private static string Strip(GameObject clone, Func<GameObject, UnityEngine.Events.UnityAction> attach)"
 
 
 def _one_menu_row(src):
     cs = [(f, _code(t)) for f, t in src.items() if f.endswith(".cs") and "/" not in f]
     # OnButtonClick twice: its definition and the one action made of it
-    for needle, want in (("MainMenuRowRules.ModRowName", 1), ("AddComponent<CompetitiveMenuButton>()", 1),
-                         ("OnButtonClick", 2)):
+    for needle, want in (("MainMenuRowRules.ModRowName", {PL: 1, "MainMenuRows.cs": 1}),
+                         ("AddComponent<CompetitiveMenuButton>()", {PL: 1}), ("OnButtonClick", {PL: 2})):
         where = {f: t.count(needle) for f, t in cs if needle in t}
-        assert where == {PL: want}, (needle, where)
+        assert where == want, (needle, where)
     gate = _body(src[PL], INJECT)
-    _order(gate, "if (injected && injectedButton != null) return;", "DoInject();")
+    _order(gate, "switch (MainMenuRowRules.RowAction(injectedButton != null", "case MenuRowAction.Keep:", "return;",
+           "case MenuRowAction.Adopt:", "return;", "DoInject();")
     assert gate.count("DoInject();") == 1
     _order(_body(src[PL], DO_INJECT), "MainMenuRows.FindQuitRow(allButtons, null);",
-           "var clone = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);",
-           "clone.name = MainMenuRowRules.ModRowName;", "clone.AddComponent<CompetitiveMenuButton>();",
+           "var clone = MenuRowClone.Make(templateTransform.gameObject, container, MainMenuRowRules.ModRowName,",
+           "go => go.AddComponent<CompetitiveMenuButton>().OnButtonClick, \"main menu row\");",
            "injectedButton = clone;", "injected = true;")
+    strip = _body(src[MRC], STRIP)
+    _order(strip, "onClick.RemoveAllListeners();", "add.Invoke(onClick, new object[] { click });")
+    assert strip.count("add.Invoke(") == 1 and strip.count("onClick.RemoveAllListeners();") == 1
     start = _body(src[PL], "private void Start()", MENU_BUTTON)
-    _order(start, 'GetMethod("RemoveAllListeners")', "removeAll.Invoke(onClick, null);", 'GetMethod("AddListener")',
-           "addListener.Invoke(onClick, new object[] { action });")
-    assert start.count("addListener.Invoke(") == 1
+    assert "AddListener" not in start and "RemoveAllListeners" not in start, "the row's click is wired in Start"
 
 
 def test_g5_the_mods_menu_row_is_made_once_and_its_click_wired_once():
     for mutation in (
-            lambda s: _replace(s, PL, "            if (injected && injectedButton != null) return;\n", ""),
+            lambda s: _replace(s, PL, "                case MenuRowAction.Keep:\n                    return;\n", ""),
             lambda s: _replace(s, PL, "            injectedButton = clone;\n", ""),
-            lambda s: _replace(s, PL, "            clone.AddComponent<CompetitiveMenuButton>();\n",
-                               "            clone.AddComponent<CompetitiveMenuButton>();\n"
+            lambda s: _replace(s, PL, "                go => go.AddComponent<CompetitiveMenuButton>().OnButtonClick, \"main menu row\");\n",
+                               "                go => go.AddComponent<CompetitiveMenuButton>().OnButtonClick, \"main menu row\");\n"
                                "            var twin = UnityEngine.Object.Instantiate(clone, container);\n"
                                "            twin.name = MainMenuRowRules.ModRowName;\n"),
-            lambda s: _replace(s, PL, "                                addListener.Invoke(onClick, new object[] { action });\n",
-                               "                                addListener.Invoke(onClick, new object[] { action });\n"
-                               "                                addListener.Invoke(onClick, new object[] { action });\n"),
-            lambda s: _replace(s, PL, "                            if (removeAll != null) removeAll.Invoke(onClick, null);\n", "")):
+            lambda s: _replace(s, MRC, "            add.Invoke(onClick, new object[] { click });\n",
+                               "            add.Invoke(onClick, new object[] { click });\n"
+                               "            add.Invoke(onClick, new object[] { click });\n"),
+            lambda s: _replace(s, MRC, "            onClick.RemoveAllListeners();\n", "")):
         _check(_one_menu_row, mutation, _comment_in(PL, "            injectedButton = clone;\n"))
 
 
