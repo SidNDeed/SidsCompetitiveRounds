@@ -390,6 +390,7 @@ hop	ApiClient.cs:Get	2523d696a15a9a4d	NativeUI.cs:NowPlayingAlbumNote	ref[MusicA
 hop	ApiClient.cs:Get	256f47cde04a429f	MusicStreamProbe.cs:Start	ref>MusicStreamProbe.cs:Start
 hop	ApiClient.cs:Get	26a8c1446da02b4d	ApiClient.cs:DoFetchReleaseNotes	ref>ApiClient.cs:DoFetchReleaseNotes
 hop	ApiClient.cs:Get	388a63593a8f01db	SeatEvidenceCore.cs:Budget	ref>SeatEvidenceCore.cs:Budget
+hop	ApiClient.cs:Get	3e46e8c0f10af1f1	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
 hop	ApiClient.cs:Get	48f4c992576e446d	ApiClient.cs:DoFetchReleaseNotesOverlay	ref>ApiClient.cs:DoFetchReleaseNotesOverlay
 hop	ApiClient.cs:Get	4c34fb1b406cc2ca	ApiClient.cs:BuildRequest	ref>ApiClient.cs:BuildRequest
 hop	ApiClient.cs:Get	4eab707336eeb885	MusicEngine.cs:KickLoad	ref>MusicEngine.cs:KickLoad
@@ -415,7 +416,6 @@ hop	ApiClient.cs:Get	cfec38f71d53be19	IdentityClockCore.cs:Budget	ref>IdentityCl
 hop	ApiClient.cs:Get	d684f72d05439a6b	MusicEngine.cs:TsBegin	dispatch[case "album"]{album}>MusicEngine.cs:TsBegin
 hop	ApiClient.cs:Get	d8376060069d54f2	MusicStreamProbe.cs:PumpChurn	ref>MusicStreamProbe.cs:PumpChurn
 hop	ApiClient.cs:Get	dcfa7cadcc520af8	ApiClient.cs:ProbeSecureRoute	ref>ApiClient.cs:ProbeSecureRoute
-hop	ApiClient.cs:Get	e5d79a6b249bf021	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
 hop	ApiClient.cs:Get	f53d9a720f9beb93	MusicEngine.cs:ResolveTrackGain	ref>MusicEngine.cs:ResolveTrackGain
 hop	ApiClient.cs:GetBytes	117e0e6353905d78	ApiClient.cs:FetchBytes	ref[Plugin.Instance.StartCoroutine(#0)]>ApiClient.cs:FetchBytes
 hop	ApiClient.cs:GetMotionAtlas	83edaf78275e3627	ApiClient.cs:FetchMotionAtlas	ref[Plugin.Instance.StartCoroutine(#0)]>ApiClient.cs:FetchMotionAtlas
@@ -17075,6 +17075,7 @@ hop	I18n.cs:Tr	01f2d5bc87ec0e3f	BanUI.cs:DrawPage	ref[GUI.Button(#1)]>BanUI.cs:D
 hop	I18n.cs:Tr	0214c453a49e9e1f	SettingsDescriptors.g.cs:ReasonTr	dispatch[case "SPColor"]{SPColor}>SettingsDescriptors.g.cs:ReasonTr
 hop	I18n.cs:Tr	024a894a46b61034	SettingsDescriptors.g.cs:ReasonTr	dispatch[case "SFPSCap"]{SFPSCap}>SettingsDescriptors.g.cs:ReasonTr
 hop	I18n.cs:Tr	0258c6a2d412f73d	MailUI.cs:SendCurrent	delegate[=>{}/CompetitiveUI.ShowNotification(#0)]>MailUI.cs:SendCurrent
+hop	I18n.cs:Tr	02798450c06867e6	PlayerCardsUI.cs:BuildTray	ref[SideStrip(#2)]>PlayerCardsUI.cs:BuildTray
 hop	I18n.cs:Tr	027c9a171de3419b	NativeUI.cs:BuildHomeTab	ref[UIFactory.CreateText(#2)]>NativeUI.cs:BuildHomeTab
 hop	I18n.cs:Tr	02a74e232edcb4e3	NativeUI.Keybinds.cs:KeybindRowLabel	ref[case KeybindRules.MapSkinCycle]>NativeUI.Keybinds.cs:KeybindRowLabel
 hop	I18n.cs:Tr	02c04a61180f10a3	PlayerReportUI.cs:Draw	ref[GUI.Button(#1)]>PlayerReportUI.cs:Draw
@@ -17465,7 +17466,6 @@ hop	I18n.cs:Tr	4b2d88029be41f88	SettingsDescriptors.g.cs:ReasonTr	dispatch[case 
 hop	I18n.cs:Tr	4b2f3220c5b6bc58	SessionReportView.cs:DrawBuilds	ref[GUI.Button(#1)]>SessionReportView.cs:DrawBuilds
 hop	I18n.cs:Tr	4b37b862ef5b2261	NativeUI.cs:SHOP_TAB_NAMES	entry[[3]]>NativeUI.cs:SHOP_TAB_NAMES
 hop	I18n.cs:Tr	4b6cc03a3003e733	InfoLibrary.cs:Categories	entry[[5]/Category.Title=>]>InfoLibrary.cs:Categories
-hop	I18n.cs:Tr	4b8d040a44e58c13	PlayerCardsUI.cs:CreateTradeRow	ref[SideStrip(#2)]>PlayerCardsUI.cs:CreateTradeRow
 hop	I18n.cs:Tr	4b8fd4c5b101cbdb	NativeUI.cs:StartChatMuteFlow	ref[CompetitiveUI.OpenPlayerSearch(#0)]>NativeUI.cs:StartChatMuteFlow
 hop	I18n.cs:Tr	4bb6fd67d3977d05	InfoLibrary.cs:Rating	ref>InfoLibrary.cs:Rating
 hop	I18n.cs:Tr	4bdc449b6da2933a	SettingsDescriptors.g.cs:ExclusionReasonTr	dispatch[case "SAutoLog"]{SAutoLog}>SettingsDescriptors.g.cs:ExclusionReasonTr
@@ -17599,6 +17599,7 @@ hop	I18n.cs:Tr	61a1e2cd6a1719bb	NativeUI.cs:BuildFfaTab	entry[[1]]>NativeUI.cs:B
 hop	I18n.cs:Tr	61b4dba4dc137352	NativeUI.cs:RefreshFfaTab	entry[[3]]>NativeUI.cs:RefreshFfaTab
 hop	I18n.cs:Tr	61d19863f44cb452	PlayerCardsUI.cs:RarityLabel	dispatch[case "legendary"]{legendary}>PlayerCardsUI.cs:RarityLabel
 hop	I18n.cs:Tr	61e6e28036d41289	CompetitiveUI.cs:ShowNotificationCritical	ref>CompetitiveUI.cs:ShowNotificationCritical
+hop	I18n.cs:Tr	61f4678495526e65	PlayerCardsUI.cs:CreateTradeRow	ref[SideStrip(#2)]>PlayerCardsUI.cs:CreateTradeRow
 hop	I18n.cs:Tr	624eede87df25231	NativeUI.cs:StartChatMuteFlow	delegate[CompetitiveUI.OpenPlayerSearch(#1=>)/=>{}/CompetitiveUI.OpenArtistPicker(#3=>)/=>{}/CompetitiveUI.OpenArtistPicker(#4)]>NativeUI.cs:StartChatMuteFlow
 hop	I18n.cs:Tr	62660d04c9368b72	MailClient.cs:ErrorDetail	dispatch[case "insecure-transport"]{insecure-transport}>MailClient.cs:ErrorDetail
 hop	I18n.cs:Tr	628b64cfa1d17a67	NativeUI.cs:BuildCompareGraph	ref[UIFactory.CreateText(#2)]>NativeUI.cs:BuildCompareGraph
@@ -18442,7 +18443,6 @@ hop	I18n.cs:Tr	f5c7e57b1006a14f	InfoLibrary.cs:Categories	entry[[0]/Category.Art
 hop	I18n.cs:Tr	f6162c4ed0b2cb50	InfoLibrary.cs:DamageBuffsP2b	ref>InfoLibrary.cs:DamageBuffsP2b
 hop	I18n.cs:Tr	f645932d22a4b24b	NativeUI.cs:RefreshTournaments	dispatch[case "completed"]{completed}>NativeUI.cs:RefreshTournaments
 hop	I18n.cs:Tr	f66d36cfa40f654c	CompetitiveUI.cs:PaintScoreGraph	ref[GUI.Label(#1)]>CompetitiveUI.cs:PaintScoreGraph
-hop	I18n.cs:Tr	f68ddef00e696379	PlayerCardsUI.cs:BuildTray	ref[SideStrip(#2)]>PlayerCardsUI.cs:BuildTray
 hop	I18n.cs:Tr	f6a4e6b338d42098	MailUI.cs:SubmitReport	delegate[MailClient.Report(#2=>)/=>{}/CompetitiveUI.ShowNotification(#0)]>MailUI.cs:SubmitReport
 hop	I18n.cs:Tr	f6c0876ea2475b5f	NativeUI.Settings.cs:SettingsRenderResetPrompt	ref[sb.Append(#0)]>NativeUI.Settings.cs:SettingsRenderResetPrompt
 hop	I18n.cs:Tr	f71e1891561c9c64	PlayerCardsUI.cs:RefreshConfirm	ref[UIFactory.SetTextRaw(#1)]>PlayerCardsUI.cs:RefreshConfirm
@@ -29244,22 +29244,23 @@ hop	NativeUI.cs:CreateButton	021376c75fe99a11	NativeUI.cs:BuildCardStatsTab	ref>
 hop	NativeUI.cs:CreateButton	026e836f75c592ca	NativeUI.cs:ApplySpectateLiveRow	ref>NativeUI.cs:ApplySpectateLiveRow
 hop	NativeUI.cs:CreateButton	06122514408dea3e	NativeUI.cs:CreateMusicTrackRow	ref>NativeUI.cs:CreateMusicTrackRow
 hop	NativeUI.cs:CreateButton	1052cff6afaf73aa	NativeUI.cs:BuildPage	ref[AddFooterBtnIcon(#0)]>NativeUI.cs:BuildPage
+hop	NativeUI.cs:CreateButton	185bccaa6172ab06	PlayerCardsUI.cs:BuildBinderView	ref[BoldBtn(#0)]>PlayerCardsUI.cs:BuildBinderView
 hop	NativeUI.cs:CreateButton	1a0efd9c75257b42	MailUI.cs:Btn	ref>MailUI.cs:Btn
 hop	NativeUI.cs:CreateButton	1c604478e6d62c03	NativeUI.cs:BuildMyStatsTab	ref>NativeUI.cs:BuildMyStatsTab
 hop	NativeUI.cs:CreateButton	1cadee333ade9b82	AvatarPresetPicker.cs:Rebuild	ref[Own(#0)]>AvatarPresetPicker.cs:Rebuild
 hop	NativeUI.cs:CreateButton	24bf17d854106658	NativeUI.SettingsDrive.cs:DrvBtn	ref>NativeUI.SettingsDrive.cs:DrvBtn
 hop	NativeUI.cs:CreateButton	24f7317b428b6b51	NativeUI.cs:ShowPicker	ref>NativeUI.cs:ShowPicker
 hop	NativeUI.cs:CreateButton	253d63a634894907	NativeUI.cs:MaybeShowLanguagePrompt	delegate[=>{}]>NativeUI.cs:MaybeShowLanguagePrompt
+hop	NativeUI.cs:CreateButton	26d934131463befc	PlayerCardsUI.cs:BuildTray	ref[BoldBtn(#0)]>PlayerCardsUI.cs:BuildTray
 hop	NativeUI.cs:CreateButton	2a8c00b79bbebac3	NativeUI.cs:BuildAdminFlagRow	ref>NativeUI.cs:BuildAdminFlagRow
 hop	NativeUI.cs:CreateButton	2bdcf847ce1202d8	NativeUI.cs:BuildFfaTab	delegate[=>{}]>NativeUI.cs:BuildFfaTab
 hop	NativeUI.cs:CreateButton	2c6ba494f4e188c9	NativeUI.cs:RefreshCompareCardsTab	ref>NativeUI.cs:RefreshCompareCardsTab
-hop	NativeUI.cs:CreateButton	2c85b7bb4bdbe155	PlayerCardsUI.cs:SideStrip	ref>PlayerCardsUI.cs:SideStrip
 hop	NativeUI.cs:CreateButton	2d4af2cc78d06c45	NativeUI.cs:CreateHostLobbyBrowserRow	ref>NativeUI.cs:CreateHostLobbyBrowserRow
 hop	NativeUI.cs:CreateButton	2d9e92e5833f44d5	NativeUI.cs:BuildTournamentsTab	ref>NativeUI.cs:BuildTournamentsTab
 hop	NativeUI.cs:CreateButton	2ef10a195b3daaef	NativeUI.cs:RefreshCompare	ref>NativeUI.cs:RefreshCompare
 hop	NativeUI.cs:CreateButton	2f57314d6e483cd6	NativeUI.cs:BuildArtistTab	ref>NativeUI.cs:BuildArtistTab
 hop	NativeUI.cs:CreateButton	394a93513553b1d7	NativeUI.cs:CreateFfaBetPlayerRow	ref>NativeUI.cs:CreateFfaBetPlayerRow
-hop	NativeUI.cs:CreateButton	40cf5bb6eae9de4b	PlayerCardsUI.cs:BuildTray	ref>PlayerCardsUI.cs:BuildTray
+hop	NativeUI.cs:CreateButton	401e5cf17eaf1794	PlayerCardsUI.cs:OpenConfirm	ref[BoldBtn(#0)]>PlayerCardsUI.cs:OpenConfirm
 hop	NativeUI.cs:CreateButton	47ae11c94657ba0b	NativeUI.cs:BuildFfaTab	ref>NativeUI.cs:BuildFfaTab
 hop	NativeUI.cs:CreateButton	4c783daf5a1f6315	NativeUI.Settings.cs:SettingsSegmented	ref>NativeUI.Settings.cs:SettingsSegmented
 hop	NativeUI.cs:CreateButton	4e188fb47d2ecaa6	NativeUI.cs:SyncShopArtistFilterButtons	ref>NativeUI.cs:SyncShopArtistFilterButtons
@@ -29267,7 +29268,6 @@ hop	NativeUI.cs:CreateButton	50f4452f0b4e6343	AvatarPresetPicker.cs:BuildTile	re
 hop	NativeUI.cs:CreateButton	51129fbf8c71b8ef	NativeUI.Settings.cs:SettingsAction	ref>NativeUI.Settings.cs:SettingsAction
 hop	NativeUI.cs:CreateButton	5283a2e42200d1f8	NativeUI.Settings.cs:SettingsDisclosure	ref>NativeUI.Settings.cs:SettingsDisclosure
 hop	NativeUI.cs:CreateButton	52b81a3faea4ad13	NativeUI.cs:CreateFfaRecentMatchRow	ref>NativeUI.cs:CreateFfaRecentMatchRow
-hop	NativeUI.cs:CreateButton	539e9daff28804ef	PlayerCardsUI.cs:OpenConfirm	ref>PlayerCardsUI.cs:OpenConfirm
 hop	NativeUI.cs:CreateButton	54a579921ab9c57f	NativeUI.cs:BuildTabBar	ref>NativeUI.cs:BuildTabBar
 hop	NativeUI.cs:CreateButton	5832bf759c95f719	NativeUI.cs:GetOrCreateArtistRow	ref>NativeUI.cs:GetOrCreateArtistRow
 hop	NativeUI.cs:CreateButton	58f8a478069e75b3	PlayerCardsUI.cs:BuildOpenView	ref>PlayerCardsUI.cs:BuildOpenView
@@ -29277,7 +29277,6 @@ hop	NativeUI.cs:CreateButton	5b150148eb80c046	NativeUI.cs:CreateHistoryRow	ref>N
 hop	NativeUI.cs:CreateButton	5c35bd829115b474	NativeUI.cs:CreateShopRow	ref>NativeUI.cs:CreateShopRow
 hop	NativeUI.cs:CreateButton	5fd60c116a5a70d9	NativeUI.cs:BuildBannedTab	ref>NativeUI.cs:BuildBannedTab
 hop	NativeUI.cs:CreateButton	634e24da2eddd476	NativeUI.cs:CreateLobbyMemberRow	ref>NativeUI.cs:CreateLobbyMemberRow
-hop	NativeUI.cs:CreateButton	6418f755e4b62a60	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
 hop	NativeUI.cs:CreateButton	651a74c185da8ec5	NativeUI.cs:SortHeaderBtn	ref>NativeUI.cs:SortHeaderBtn
 hop	NativeUI.cs:CreateButton	659238cf9f8ac0ec	NativeUI.cs:CreateCardRow	ref>NativeUI.cs:CreateCardRow
 hop	NativeUI.cs:CreateButton	6bb5323e66f63d43	NativeUI.cs:DrawCompareAxisControls	ref>NativeUI.cs:DrawCompareAxisControls
@@ -29292,15 +29291,17 @@ hop	NativeUI.cs:CreateButton	85a735c3fce578d3	NativeUI.cs:ShowTournamentBetsPopu
 hop	NativeUI.cs:CreateButton	8da43a6efc9544be	NativeUI.cs:BuildOneVTwoTab	ref>NativeUI.cs:BuildOneVTwoTab
 hop	NativeUI.cs:CreateButton	8db1726919027ccf	NativeUI.cs:BuildCompareRecordsPanel	ref>NativeUI.cs:BuildCompareRecordsPanel
 hop	NativeUI.cs:CreateButton	8ef66c099d343db2	NativeUI.cs:BuildRankedRow	ref>NativeUI.cs:BuildRankedRow
-hop	NativeUI.cs:CreateButton	9115ff91a67ce79f	PlayerCardsUI.cs:CreateTile	ref>PlayerCardsUI.cs:CreateTile
 hop	NativeUI.cs:CreateButton	9373ba3325e40079	NativeUI.cs:BuildTeamTab	ref>NativeUI.cs:BuildTeamTab
+hop	NativeUI.cs:CreateButton	94227edae0a2e731	PlayerCardsUI.cs:CreateTile	ref>PlayerCardsUI.cs:CreateTile
 hop	NativeUI.cs:CreateButton	966c79786d1cabf8	NativeUI.cs:CreateTeamLiveRow	ref>NativeUI.cs:CreateTeamLiveRow
 hop	NativeUI.cs:CreateButton	97b05a042bf784df	PlayerCardsUI.cs:CreateTradeRow	ref>PlayerCardsUI.cs:CreateTradeRow
 hop	NativeUI.cs:CreateButton	98db5f815c808138	NativeUI.cs:BuildInfoTab	ref>NativeUI.cs:BuildInfoTab
+hop	NativeUI.cs:CreateButton	9a129e5cdc9ef154	PlayerCardsUI.cs:SideStrip	ref[BoldBtn(#0)]>PlayerCardsUI.cs:SideStrip
 hop	NativeUI.cs:CreateButton	9a82d972db5a08ac	NativeUI.cs:GetOrCreateArtistBlockRow	ref>NativeUI.cs:GetOrCreateArtistBlockRow
 hop	NativeUI.cs:CreateButton	9b4d9a8c800e1969	NativeUI.cs:BuildHomeTab	ref>NativeUI.cs:BuildHomeTab
 hop	NativeUI.cs:CreateButton	9f212f020269435e	NativeUI.Settings.cs:BuildSettingsChrome	ref>NativeUI.Settings.cs:BuildSettingsChrome
 hop	NativeUI.cs:CreateButton	a3b6c071d45f2116	MailUI.cs:PaintChips	ref>MailUI.cs:PaintChips
+hop	NativeUI.cs:CreateButton	a63adb2c77e600ce	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
 hop	NativeUI.cs:CreateButton	a6c76131b4e8d94c	NativeUI.cs:CreateFfaBetLobbyRow	ref>NativeUI.cs:CreateFfaBetLobbyRow
 hop	NativeUI.cs:CreateButton	a7ee2f7c2a024154	NativeUI.cs:BuildFormGraph	ref>NativeUI.cs:BuildFormGraph
 hop	NativeUI.cs:CreateButton	abbc916a95a6582d	PlayerCardsUI.cs:BuildInto	ref[ViewButton(#1)]>PlayerCardsUI.cs:BuildInto
@@ -29316,6 +29317,7 @@ hop	NativeUI.cs:CreateButton	b97033a02bb74981	NativeUI.cs:RefreshOvtRecent	ref>N
 hop	NativeUI.cs:CreateButton	b9beef006a842d36	NativeUI.cs:CreateFfaBrowserRow	ref>NativeUI.cs:CreateFfaBrowserRow
 hop	NativeUI.cs:CreateButton	c42be07ab84dbd53	NativeUI.cs:BuildShopTab	ref>NativeUI.cs:BuildShopTab
 hop	NativeUI.cs:CreateButton	cda428ba31413e14	NativeUI.cs:BuildAdminBanRow	ref>NativeUI.cs:BuildAdminBanRow
+hop	NativeUI.cs:CreateButton	d180df4d1436592a	PlayerCardsUI.cs:CreateTile	ref[BoldBtn(#0)]>PlayerCardsUI.cs:CreateTile
 hop	NativeUI.cs:CreateButton	d27270c537445ecc	NativeUI.cs:BuildAdminSeriesRow	ref>NativeUI.cs:BuildAdminSeriesRow
 hop	NativeUI.cs:CreateButton	d7605da6f18ce583	NativeUI.cs:AddCustomBetButton	ref>NativeUI.cs:AddCustomBetButton
 hop	NativeUI.cs:CreateButton	dfbacb034dc5146e	NativeUI.SettingsDrive.cs:DrvSyntheticButton	ref>NativeUI.SettingsDrive.cs:DrvSyntheticButton
@@ -29376,15 +29378,18 @@ hop	NativeUI.cs:CreateText	1d53b1a5c02bf9d0	NativeUI.cs:BuildAdminBanRow	ref>Nat
 hop	NativeUI.cs:CreateText	1f31919795d145f0	NativeUI.cs:BuildFfaTab	ref>NativeUI.cs:BuildFfaTab
 hop	NativeUI.cs:CreateText	20fc4cc54b35fff8	NativeUI.cs:BuildMusicTab	ref>NativeUI.cs:BuildMusicTab
 hop	NativeUI.cs:CreateText	243f2685e73bc95d	NativeUI.cs:BuildTournamentsTab	ref[UIFactory.FitOneLine(#0)]>NativeUI.cs:BuildTournamentsTab
+hop	NativeUI.cs:CreateText	2585f13d04e2882c	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
 hop	NativeUI.cs:CreateText	27a42686243303ec	NativeUI.cs:CreateTeamLBRow	ref>NativeUI.cs:CreateTeamLBRow
 hop	NativeUI.cs:CreateText	2e3a9e49794bcbb4	MailUI.cs:BuildReaderBody	ref>MailUI.cs:BuildReaderBody
 hop	NativeUI.cs:CreateText	3146b73e17fc0113	NativeUI.cs:CreateShopRow	ref>NativeUI.cs:CreateShopRow
 hop	NativeUI.cs:CreateText	318af0b9834ddf6a	NativeUI.cs:BuildLeaderboardTab	ref>NativeUI.cs:BuildLeaderboardTab
 hop	NativeUI.cs:CreateText	38f73cfd77bc46bc	NativeUI.cs:RebuildPickerList	ref>NativeUI.cs:RebuildPickerList
+hop	NativeUI.cs:CreateText	3900e31e27dcf1b0	PlayerCardsUI.cs:BuildTradesView	ref[Bold(#0)]>PlayerCardsUI.cs:BuildTradesView
 hop	NativeUI.cs:CreateText	3948eefb273ec77c	PlayerCardsUI.cs:AddBadge	ref>PlayerCardsUI.cs:AddBadge
 hop	NativeUI.cs:CreateText	3a97e88622a6e4a0	NativeUI.cs:CreateLBRow	ref>NativeUI.cs:CreateLBRow
 hop	NativeUI.cs:CreateText	3baf7b1f3bdb9295	NativeUI.Settings.cs:SettingsSwitch	ref>NativeUI.Settings.cs:SettingsSwitch
 hop	NativeUI.cs:CreateText	3d982a86e9675684	NativeUI.cs:GetOrCreateArtistRow	ref>NativeUI.cs:GetOrCreateArtistRow
+hop	NativeUI.cs:CreateText	42e82bb569ea8bd5	PlayerCardsUI.cs:ConfirmText	ref[Bold(#0)]>PlayerCardsUI.cs:ConfirmText
 hop	NativeUI.cs:CreateText	433c357c2aae5e1b	NativeUI.cs:AddRecentTournRow	ref>NativeUI.cs:AddRecentTournRow
 hop	NativeUI.cs:CreateText	4382fe794ef12709	NativeUI.cs:RefreshAdmin	ref>NativeUI.cs:RefreshAdmin
 hop	NativeUI.cs:CreateText	44f77e139e120787	NativeUI.cs:BuildPlayerReportBadge	ref>NativeUI.cs:BuildPlayerReportBadge
@@ -29403,7 +29408,6 @@ hop	NativeUI.cs:CreateText	5b4fa150b8a4635d	NativeUI.cs:BuildHomeTab	ref[UIFacto
 hop	NativeUI.cs:CreateText	5c945290e6e761d4	NativeUI.cs:WeightSelfTest	ref>NativeUI.cs:WeightSelfTest
 hop	NativeUI.cs:CreateText	5eba539423bc0034	NativeUI.cs:BuildOneVTwoTab	ref[UIFactory.FitOneLine(#0)]>NativeUI.cs:BuildOneVTwoTab
 hop	NativeUI.cs:CreateText	5edd2e0599021a4b	NativeUI.cs:BuildCompareTab	ref>NativeUI.cs:BuildCompareTab
-hop	NativeUI.cs:CreateText	60935df4719ba7df	PlayerCardsUI.cs:BuildTradesView	ref>PlayerCardsUI.cs:BuildTradesView
 hop	NativeUI.cs:CreateText	6152ebe176052c7e	NativeUI.cs:BuildUtilityPopup	ref>NativeUI.cs:BuildUtilityPopup
 hop	NativeUI.cs:CreateText	62c89d449b5c13cd	MailUI.cs:BuildReaderView	ref>MailUI.cs:BuildReaderView
 hop	NativeUI.cs:CreateText	6c3077e5269de2e6	NativeUI.Settings.cs:BuildSettingsChrome	ref>NativeUI.Settings.cs:BuildSettingsChrome
@@ -29411,6 +29415,7 @@ hop	NativeUI.cs:CreateText	6d0324937ce3a048	MailUI.cs:RefreshSettingsRow	ref>Mai
 hop	NativeUI.cs:CreateText	6d74250ab129c763	NativeUI.cs:MakeGraphLabel	ref>NativeUI.cs:MakeGraphLabel
 hop	NativeUI.cs:CreateText	74221010ea48e494	NativeUI.cs:CreateHistoryRow	ref>NativeUI.cs:CreateHistoryRow
 hop	NativeUI.cs:CreateText	74a6de07add3a999	PlayerCardsUI.cs:CreateTradeRow	ref>PlayerCardsUI.cs:CreateTradeRow
+hop	NativeUI.cs:CreateText	76c31523a98e4a7c	PlayerCardsUI.cs:SideStrip	ref[Bold(#0)]>PlayerCardsUI.cs:SideStrip
 hop	NativeUI.cs:CreateText	7817e84255872f2c	NativeUI.cs:BuildAdminQuarantineRow	ref>NativeUI.cs:BuildAdminQuarantineRow
 hop	NativeUI.cs:CreateText	7830cee237c6beef	NativeUI.cs:CreateFfaBrowserRow	ref>NativeUI.cs:CreateFfaBrowserRow
 hop	NativeUI.cs:CreateText	7f829c75382ffb4d	PlayerCardsUI.cs:RefreshTradeLists	ref>PlayerCardsUI.cs:RefreshTradeLists
@@ -29419,19 +29424,20 @@ hop	NativeUI.cs:CreateText	82b7ab5136cf2479	NativeUI.cs:CreateButton	ref>NativeU
 hop	NativeUI.cs:CreateText	82bc794e6eb1ca76	NativeUI.cs:BuildAchievementsTab	ref>NativeUI.cs:BuildAchievementsTab
 hop	NativeUI.cs:CreateText	82de6e1917fa68ef	PlayerCardsUI.cs:CreateTile	ref>PlayerCardsUI.cs:CreateTile
 hop	NativeUI.cs:CreateText	84232a2ec5d24c7b	AvatarPresetPicker.cs:BuildTile	ref>AvatarPresetPicker.cs:BuildTile
-hop	NativeUI.cs:CreateText	85808f063d9a4f42	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
 hop	NativeUI.cs:CreateText	86090c0fa63beeb5	NativeUI.cs:BuildPage	ref>NativeUI.cs:BuildPage
+hop	NativeUI.cs:CreateText	8707d203a69e7441	PlayerCardsUI.cs:BuildBinderView	ref[Bold(#0)]>PlayerCardsUI.cs:BuildBinderView
 hop	NativeUI.cs:CreateText	886afa2d0f0bacd2	NativeUI.cs:ShowRecentSeriesRows	ref>NativeUI.cs:ShowRecentSeriesRows
 hop	NativeUI.cs:CreateText	8875b14048e937a0	NativeUI.cs:BuildOneVTwoTab	ref>NativeUI.cs:BuildOneVTwoTab
 hop	NativeUI.cs:CreateText	8a6b3037c941980f	NativeUI.cs:CreateMusicTrackRow	ref>NativeUI.cs:CreateMusicTrackRow
 hop	NativeUI.cs:CreateText	8cae0a1ba2e10f9e	NativeUI.cs:ApplyTeamHeaderRow	ref>NativeUI.cs:ApplyTeamHeaderRow
 hop	NativeUI.cs:CreateText	9081eba71597b5af	InfoViz.cs:Lbl	ref>InfoViz.cs:Lbl
-hop	NativeUI.cs:CreateText	90e6cff5c44ffa32	PlayerCardsUI.cs:SideStrip	ref>PlayerCardsUI.cs:SideStrip
 hop	NativeUI.cs:CreateText	92178024089de8ad	NativeUI.cs:ShowTournamentBetsPopup	ref>NativeUI.cs:ShowTournamentBetsPopup
 hop	NativeUI.cs:CreateText	97b616a26444934c	NativeUI.cs:GetOrCreateArtistBlockRow	ref>NativeUI.cs:GetOrCreateArtistBlockRow
 hop	NativeUI.cs:CreateText	994347cb05399efa	AvatarDefaults.cs:PaintLegend	ref>AvatarDefaults.cs:PaintLegend
+hop	NativeUI.cs:CreateText	9c2110989db0cb2c	PlayerCardsUI.cs:BuildTray	ref[Bold(#0)]>PlayerCardsUI.cs:BuildTray
 hop	NativeUI.cs:CreateText	a158ee2a9a622bd0	NativeUI.cs:BuildSettingsPaneTexts	ref>NativeUI.cs:BuildSettingsPaneTexts
 hop	NativeUI.cs:CreateText	a1854ed934f8f155	MailUI.cs:PaintList	ref>MailUI.cs:PaintList
+hop	NativeUI.cs:CreateText	a31a844203d5d9b0	PlayerCardsUI.cs:BuildTradesView	ref>PlayerCardsUI.cs:BuildTradesView
 hop	NativeUI.cs:CreateText	a41727333aac94d5	NativeUI.cs:BuildFfaTab	ref[UIFactory.FitOneLine(#0)]>NativeUI.cs:BuildFfaTab
 hop	NativeUI.cs:CreateText	a6ac9f66db618944	TitleLaddersUI.cs:BuildDrop	ref>TitleLaddersUI.cs:BuildDrop
 hop	NativeUI.cs:CreateText	a9f2de67ddd515b8	NativeUI.cs:ShowCardPreview	ref>NativeUI.cs:ShowCardPreview
@@ -29448,7 +29454,6 @@ hop	NativeUI.cs:CreateText	c04ab372b75fcaf2	PlayerCardsUI.cs:BuildSettingsRows	r
 hop	NativeUI.cs:CreateText	c08ef4f0529357fe	NativeUI.cs:CreateCardRow	ref>NativeUI.cs:CreateCardRow
 hop	NativeUI.cs:CreateText	c252b9f79453fe78	NativeUI.cs:CreateTeamHistRow	ref>NativeUI.cs:CreateTeamHistRow
 hop	NativeUI.cs:CreateText	c7796dbe357338f3	NativeUI.Settings.cs:SettingsSlider	ref>NativeUI.Settings.cs:SettingsSlider
-hop	NativeUI.cs:CreateText	c84ed7106a5afbe4	PlayerCardsUI.cs:ConfirmText	ref>PlayerCardsUI.cs:ConfirmText
 hop	NativeUI.cs:CreateText	ca41a84485c11f56	NativeUI.cs:BuildCompareGraph	ref>NativeUI.cs:BuildCompareGraph
 hop	NativeUI.cs:CreateText	ca9b8655e659b2ab	NativeUI.SettingsDrive.cs:DrvText	ref>NativeUI.SettingsDrive.cs:DrvText
 hop	NativeUI.cs:CreateText	ce1bb30672d212f4	NativeUI.cs:ExportTierListCoroutine	ref>NativeUI.cs:ExportTierListCoroutine
@@ -29460,7 +29465,6 @@ hop	NativeUI.cs:CreateText	d748b0a4e5807587	NativeUI.cs:BuildAdminGroupRows	ref[
 hop	NativeUI.cs:CreateText	dabe4b13102a302e	NativeUI.cs:CreateSectionHeader	ref>NativeUI.cs:CreateSectionHeader
 hop	NativeUI.cs:CreateText	dd221c6ee8fe8a2b	NativeUI.cs:CreateFfaTextCell	ref>NativeUI.cs:CreateFfaTextCell
 hop	NativeUI.cs:CreateText	de09e84cfad20fdf	NativeUI.cs:BuildRankedRow	ref>NativeUI.cs:BuildRankedRow
-hop	NativeUI.cs:CreateText	deaa8fd6fee70352	PlayerCardsUI.cs:BuildTray	ref>PlayerCardsUI.cs:BuildTray
 hop	NativeUI.cs:CreateText	e044d024673825e3	TitleLaddersUI.cs:BuildEntry	ref>TitleLaddersUI.cs:BuildEntry
 hop	NativeUI.cs:CreateText	e0d4e16cba0132ca	NativeUI.cs:CreateFfaRecentPlayerRow	ref>NativeUI.cs:CreateFfaRecentPlayerRow
 hop	NativeUI.cs:CreateText	e0f277e0808af233	NativeUI.cs:BuildSettingsTab	ref>NativeUI.cs:BuildSettingsTab
@@ -29716,6 +29720,7 @@ hop	NativeUI.cs:GetButtonText	866da2329522ae4a	NativeUI.Settings.cs:BuildSetting
 hop	NativeUI.cs:GetButtonText	87bdeea84f94db79	NativeUI.cs:BuildCompareTab	ref>NativeUI.cs:BuildCompareTab
 hop	NativeUI.cs:GetButtonText	88d612c37beb3dc3	MailUI.cs:RefreshSettingsRow	ref[PaintMailRelay(#0)]>MailUI.cs:RefreshSettingsRow
 hop	NativeUI.cs:GetButtonText	8df966c935395f44	NativeUI.Keybinds.cs:SettingsKeybind	ref>NativeUI.Keybinds.cs:SettingsKeybind
+hop	NativeUI.cs:GetButtonText	8eaa61342f326da3	PlayerCardsUI.cs:BoldBtn	ref[UIFactory.SetBold(#0)]>PlayerCardsUI.cs:BoldBtn
 hop	NativeUI.cs:GetButtonText	90d60f1c3e1470c9	NativeUI.cs:BuildShopTab	ref>NativeUI.cs:BuildShopTab
 hop	NativeUI.cs:GetButtonText	98a339b5e5a2ba67	NativeUI.cs:BuildInfoTab	ref[infoNavTexts.Add(#0)]>NativeUI.cs:BuildInfoTab
 hop	NativeUI.cs:GetButtonText	9a5b267ea9701fbc	PlayerCardsUI.cs:CreateTradeRow	ref>PlayerCardsUI.cs:CreateTradeRow
@@ -33479,8 +33484,8 @@ hop	PlayerCardFaces.cs:Finish	0b29d950085e4f20	PlayerCardFaces.cs:OnAnswer	ref>P
 hop	PlayerCardFaces.cs:Finish	1daea8cbf27b4259	PlayerCardFaces.cs:Start	delegate[ApiClient.FetchBytes(#2=>)/=>{}]>PlayerCardFaces.cs:Start
 hop	PlayerCardFaces.cs:Finish	6b94d9846476dca9	PlayerCardFaces.cs:Retry	ref>PlayerCardFaces.cs:Retry
 hop	PlayerCardFaces.cs:Finish	cda8dc68e88e063f	PlayerCardFaces.cs:RetryCo	ref>PlayerCardFaces.cs:RetryCo
-hop	PlayerCardFaces.cs:Get	372bd66c050c2e2c	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
 hop	PlayerCardFaces.cs:Get	4ff6be5fc2d661c2	PlayerCardsUI.cs:BindFace	ref>PlayerCardsUI.cs:BindFace
+hop	PlayerCardFaces.cs:Get	8b5b14054752777e	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
 hop	PlayerCardFaces.cs:GoOutdated	fff8c2403a738e0b	PlayerCardFaces.cs:OnAnswer	ref>PlayerCardFaces.cs:OnAnswer
 hop	PlayerCardFaces.cs:OnAnswer	3862fab0d125f704	PlayerCardFaces.cs:Start	delegate[ApiClient.FetchBytes(#2=>)/=>{}]>PlayerCardFaces.cs:Start
 hop	PlayerCardFaces.cs:Pinned	49123895bafbd0bc	PlayerCardFaces.cs:Admit	ref>PlayerCardFaces.cs:Admit
@@ -37291,6 +37296,11 @@ hop	PlayerCardsUI.cs:BeginOpenHeld	d8a31cb432a9175d	PlayerCardsUI.cs:ClaimDaily	
 hop	PlayerCardsUI.cs:BeginTray	aa7d8f9c8741875a	PlayerCardsUI.cs:OnTradeClick	ref[case default]>PlayerCardsUI.cs:OnTradeClick
 hop	PlayerCardsUI.cs:BindFace	0673b739e985d051	PlayerCardsUI.cs:FillTile	ref>PlayerCardsUI.cs:FillTile
 hop	PlayerCardsUI.cs:BindFace	5c370f1e23a12ee9	PlayerCardsUI.cs:FillMiniTile	ref>PlayerCardsUI.cs:FillMiniTile
+hop	PlayerCardsUI.cs:BoldBtn	0beb472276b580a7	PlayerCardsUI.cs:BuildTray	ref>PlayerCardsUI.cs:BuildTray
+hop	PlayerCardsUI.cs:BoldBtn	1589a80911b1739b	PlayerCardsUI.cs:SideStrip	ref>PlayerCardsUI.cs:SideStrip
+hop	PlayerCardsUI.cs:BoldBtn	4fd30d9e64b33685	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
+hop	PlayerCardsUI.cs:BoldBtn	a4de7bce1921e600	PlayerCardsUI.cs:CreateTile	ref>PlayerCardsUI.cs:CreateTile
+hop	PlayerCardsUI.cs:BoldBtn	fa752f569b082857	PlayerCardsUI.cs:OpenConfirm	ref>PlayerCardsUI.cs:OpenConfirm
 hop	PlayerCardsUI.cs:BuildBinderView	d987d9b88b28acc3	PlayerCardsUI.cs:BuildInto	ref>PlayerCardsUI.cs:BuildInto
 hop	PlayerCardsUI.cs:BuildInfoView	3fb6d6b3f16e80d3	PlayerCardsUI.cs:BuildInto	ref>PlayerCardsUI.cs:BuildInto
 hop	PlayerCardsUI.cs:BuildInto	75491323a0132fe6	NativeUI.cs:BuildCollectionTab	ref>NativeUI.cs:BuildCollectionTab
@@ -37313,11 +37323,11 @@ hop	PlayerCardsUI.cs:ConfirmSide	a19d0e4a56d83421	PlayerCardsUI.cs:OpenConfirm	r
 hop	PlayerCardsUI.cs:ConfirmText	52d48f59f1ca26b4	PlayerCardsUI.cs:OpenConfirm	ref>PlayerCardsUI.cs:OpenConfirm
 hop	PlayerCardsUI.cs:ConfirmTileClick	86fb6dc7562b1700	PlayerCardsUI.cs:ConfirmSide	delegate[CreateMiniTile(#2)/&]>PlayerCardsUI.cs:ConfirmSide
 hop	PlayerCardsUI.cs:CreateMiniTile	3775d81c139fe1c2	PlayerCardsUI.cs:ConfirmSide	ref>PlayerCardsUI.cs:ConfirmSide
-hop	PlayerCardsUI.cs:CreateMiniTile	4c4d0d07462c53aa	PlayerCardsUI.cs:SideStrip	ref>PlayerCardsUI.cs:SideStrip
-hop	PlayerCardsUI.cs:CreateTile	8c132c808f095ff4	PlayerCardsUI.cs:BuildOpenView	ref>PlayerCardsUI.cs:BuildOpenView
-hop	PlayerCardsUI.cs:CreateTile	97638dd39e84734b	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
+hop	PlayerCardsUI.cs:CreateMiniTile	a7e2472cc129b148	PlayerCardsUI.cs:SideStrip	ref>PlayerCardsUI.cs:SideStrip
+hop	PlayerCardsUI.cs:CreateTile	c6e5a92b0e6cac59	PlayerCardsUI.cs:BuildBinderView	ref>PlayerCardsUI.cs:BuildBinderView
+hop	PlayerCardsUI.cs:CreateTile	e15bc14adcf05826	PlayerCardsUI.cs:BuildOpenView	ref>PlayerCardsUI.cs:BuildOpenView
 hop	PlayerCardsUI.cs:CreateTradeRow	ed484d356945de9b	PlayerCardsUI.cs:PaintRows	ref[rows.Add(#0)]>PlayerCardsUI.cs:PaintRows
-hop	PlayerCardsUI.cs:CycleSort	0e28b81ac69782bb	PlayerCardsUI.cs:BuildBinderView	delegate[UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildBinderView
+hop	PlayerCardsUI.cs:CycleSort	3e753bde9be20187	PlayerCardsUI.cs:BuildBinderView	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildBinderView
 hop	PlayerCardsUI.cs:CycleSort	b713977541c513f2	PlayerCardsUI.cs:DevMotionAct	dispatch[case "sort"]{sort}>PlayerCardsUI.cs:DevMotionAct
 hop	PlayerCardsUI.cs:DanceCurrentId	e712cd45371ad510	PlayerCardsUI.cs:BuildSettingsRows	delegate[NativeUI.SettingsDropdown(#4)/&]>PlayerCardsUI.cs:BuildSettingsRows
 hop	PlayerCardsUI.cs:DanceItemLabel	02746a9bf6825bfb	PlayerCardsUI.cs:DanceOptionLabel	ref>PlayerCardsUI.cs:DanceOptionLabel
@@ -37447,8 +37457,8 @@ hop	PlayerCardsUI.cs:LogBadges	ac2166dd1cca3e52	PlayerCardsUI.cs:RefreshBinder	r
 hop	PlayerCardsUI.cs:MarkLine	5cafb15f0a8b2710	PlayerCardsUI.cs:ShowCardText	ref>PlayerCardsUI.cs:ShowCardText
 hop	PlayerCardsUI.cs:MarkLine	ad89df998062e9f8	PlayerCardsUI.cs:FillMiniTile	ref[UIFactory.SetTextRaw(#1)]>PlayerCardsUI.cs:FillMiniTile
 hop	PlayerCardsUI.cs:MarkLine	edecda6c48fee809	PlayerCardsUI.cs:FillTile	ref>PlayerCardsUI.cs:FillTile
-hop	PlayerCardsUI.cs:MaybeAddOfferButton	221436b2ec1d386c	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
-hop	PlayerCardsUI.cs:MaybeAddTextOfferButton	cb63334dc12e4659	PlayerCardsUI.cs:ShowCardText	ref>PlayerCardsUI.cs:ShowCardText
+hop	PlayerCardsUI.cs:MaybeAddOfferButton	0570bf95aa59bf9f	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
+hop	PlayerCardsUI.cs:MaybeAddTextOfferButton	150991202ef938e0	PlayerCardsUI.cs:ShowCardText	ref>PlayerCardsUI.cs:ShowCardText
 hop	PlayerCardsUI.cs:MaybeRecover	15597316b67b0838	PlayerCardsUI.cs:MaybeTick	ref>PlayerCardsUI.cs:MaybeTick
 hop	PlayerCardsUI.cs:MaybeRecover	1fd682ec653b973e	PlayerCardsUI.cs:ClaimDaily	ref>PlayerCardsUI.cs:ClaimDaily
 hop	PlayerCardsUI.cs:MaybeRecover	97221d3566da8ba6	PlayerCardsUI.cs:BeginOpenHeld	ref>PlayerCardsUI.cs:BeginOpenHeld
@@ -37477,8 +37487,8 @@ hop	PlayerCardsUI.cs:NewNonce	dfcdb5b8a9f5b39d	PlayerCardsUI.cs:OnShardSelectedC
 hop	PlayerCardsUI.cs:NotifyNew	3534af52158e49a6	PlayerCardsUI.cs:TickTrades	ref>PlayerCardsUI.cs:TickTrades
 hop	PlayerCardsUI.cs:NotifyNew	85b505b2c135618c	PlayerCardsUI.cs:ProcessTradeAnswers	ref>PlayerCardsUI.cs:ProcessTradeAnswers
 hop	PlayerCardsUI.cs:NotifyNew	a4e9d631fd3e2f06	PlayerCardsUI.cs:TradeReadLanded	ref>PlayerCardsUI.cs:TradeReadLanded
-hop	PlayerCardsUI.cs:OfferAllowed	c94d2b1b53f827d7	PlayerCardsUI.cs:MaybeAddOfferButton	ref>PlayerCardsUI.cs:MaybeAddOfferButton
-hop	PlayerCardsUI.cs:OfferAllowed	ca866e4c51d9d07b	PlayerCardsUI.cs:MaybeAddTextOfferButton	ref>PlayerCardsUI.cs:MaybeAddTextOfferButton
+hop	PlayerCardsUI.cs:OfferAllowed	8068bf049957a9fe	PlayerCardsUI.cs:MaybeAddOfferButton	ref>PlayerCardsUI.cs:MaybeAddOfferButton
+hop	PlayerCardsUI.cs:OfferAllowed	83b7d4364b9e4546	PlayerCardsUI.cs:MaybeAddTextOfferButton	ref>PlayerCardsUI.cs:MaybeAddTextOfferButton
 hop	PlayerCardsUI.cs:OfferAllowed	e35e14a80fe88efe	PlayerCardsUI.cs:FillTile	ref>PlayerCardsUI.cs:FillTile
 hop	PlayerCardsUI.cs:OfferAllowed	fa34e35f336bec38	PlayerCardsUI.cs:OnTradeClick	ref[case default]>PlayerCardsUI.cs:OnTradeClick
 hop	PlayerCardsUI.cs:OfferFromCard	1135082703b7dc97	PlayerCardsUI.cs:AddOfferButton	delegate[UIFactory.CreateButton(#6=>)/=>{}]>PlayerCardsUI.cs:AddOfferButton
@@ -37492,14 +37502,14 @@ hop	PlayerCardsUI.cs:OnCloseClick	aa94ba61597c7171	PlayerCardsUI.cs:CreateTradeR
 hop	PlayerCardsUI.cs:OnComposeBack	3012a6c9e83a428e	PlayerCardsUI.cs:OnTrayCancel	ref>PlayerCardsUI.cs:OnTrayCancel
 hop	PlayerCardsUI.cs:OnComposeBack	7e5d5996dcf8f4b9	PlayerCardsUI.cs:DevTrade	dispatch[case "back"]{back}>PlayerCardsUI.cs:DevTrade
 hop	PlayerCardsUI.cs:OnConfirmBack	260d8b2458b61c8d	PlayerCardsUI.cs:DevBinder	ref>PlayerCardsUI.cs:DevBinder
-hop	PlayerCardsUI.cs:OnConfirmBack	c81c6bc9a6e7c66a	PlayerCardsUI.cs:OpenConfirm	delegate[UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:OpenConfirm
-hop	PlayerCardsUI.cs:OnConfirmYes	cb8171c838ad0616	PlayerCardsUI.cs:OpenConfirm	delegate[UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:OpenConfirm
+hop	PlayerCardsUI.cs:OnConfirmBack	5d9c0638f856f78b	PlayerCardsUI.cs:OpenConfirm	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:OpenConfirm
+hop	PlayerCardsUI.cs:OnConfirmYes	c76149336bae44ca	PlayerCardsUI.cs:OpenConfirm	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:OpenConfirm
 hop	PlayerCardsUI.cs:OnDiscardClick	04e9037266bc4f1f	PlayerCardsUI.cs:CreateTile	delegate[UIFactory.CreateButton(#6=>)]>PlayerCardsUI.cs:CreateTile
 hop	PlayerCardsUI.cs:OnHistoryFaceNotFound	89f4cbfa192df550	PlayerCardsUI.cs:HookHistorySignals	delegate[&]>PlayerCardsUI.cs:HookHistorySignals
 hop	PlayerCardsUI.cs:OnHistoryLocaleChanged	04d813d6c9e4a2fd	PlayerCardsUI.cs:HookHistorySignals	delegate[&]>PlayerCardsUI.cs:HookHistorySignals
 hop	PlayerCardsUI.cs:OnIdentityChanged	3602cf777dbf088b	GameStateWatcher.cs:NoteIdentityTransition	ref>GameStateWatcher.cs:NoteIdentityTransition
 hop	PlayerCardsUI.cs:OnIdentityChanged	7a65ded72f3bad60	ApiClient.cs:OnConsentChanged	ref>ApiClient.cs:OnConsentChanged
-hop	PlayerCardsUI.cs:OnOptionsClick	2202b8cf4b2ecb0d	PlayerCardsUI.cs:BuildBinderView	delegate[UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildBinderView
+hop	PlayerCardsUI.cs:OnOptionsClick	9b1139e385979f38	PlayerCardsUI.cs:BuildBinderView	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildBinderView
 hop	PlayerCardsUI.cs:OnOptionsClick	b81af75b7ef3d85c	PlayerCardsUI.cs:DevBinder	ref>PlayerCardsUI.cs:DevBinder
 hop	PlayerCardsUI.cs:OnOverlayClosed	b8ac65109b3e0caf	NativeUI.cs:TeardownOverlaySurfaces	ref>NativeUI.cs:TeardownOverlaySurfaces
 hop	PlayerCardsUI.cs:OnOverlayClosed	ff5f9f17964902a9	PlayerCardsUI.cs:DevMotionAct	dispatch[case "overlay-close"]{overlay-close}>PlayerCardsUI.cs:DevMotionAct
@@ -37514,16 +37524,16 @@ hop	PlayerCardsUI.cs:OnTabEntered	957fa037e8d7a356	PlayerCardsUI.cs:MaybeTick	re
 hop	PlayerCardsUI.cs:OnTileClick	50e9ba48860b1d95	PlayerCardsUI.cs:DevBinder	ref>PlayerCardsUI.cs:DevBinder
 hop	PlayerCardsUI.cs:OnTileClick	8b68c7dacc9f93b7	PlayerCardsUI.cs:CreateTile	delegate>PlayerCardsUI.cs:CreateTile
 hop	PlayerCardsUI.cs:OnTileClick	de8f22f0d9fb06d1	PlayerCardsUI.cs:CreateMiniTile	delegate>PlayerCardsUI.cs:CreateMiniTile
-hop	PlayerCardsUI.cs:OnTradeClick	0005541be065fc4e	PlayerCardsUI.cs:CreateTile	delegate[UIFactory.CreateButton(#6=>)]>PlayerCardsUI.cs:CreateTile
+hop	PlayerCardsUI.cs:OnTradeClick	248d49b164a6c914	PlayerCardsUI.cs:CreateTile	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6=>)]>PlayerCardsUI.cs:CreateTile
 hop	PlayerCardsUI.cs:OnTradeClick	2cb6bdcea6223541	PlayerCardsUI.cs:DevTradeTile	ref>PlayerCardsUI.cs:DevTradeTile
 hop	PlayerCardsUI.cs:OnTradeClick	8b9fcbdf7d0cc5b2	PlayerCardsUI.cs:OfferFromCard	ref>PlayerCardsUI.cs:OfferFromCard
 hop	PlayerCardsUI.cs:OnTradeClick	bd96f20b036b4ee6	PlayerCardsUI.cs:DevBinder	ref>PlayerCardsUI.cs:DevBinder
 hop	PlayerCardsUI.cs:OnTradesOpenToggled	55bb9827d8d573fa	PlayerCardsUI.cs:SetSetting	delegate[ApiClient.PcSetSetting(#5=>)/=>{}]>PlayerCardsUI.cs:SetSetting
-hop	PlayerCardsUI.cs:OnTrayCancel	908253574c4fa3c6	PlayerCardsUI.cs:BuildTray	delegate[UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildTray
-hop	PlayerCardsUI.cs:OnTrayOpen	3ab839c76a8a7c54	PlayerCardsUI.cs:BuildTray	delegate[UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildTray
+hop	PlayerCardsUI.cs:OnTrayCancel	fcbe4aa9358d0c76	PlayerCardsUI.cs:BuildTray	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildTray
+hop	PlayerCardsUI.cs:OnTrayOpen	dc7be97af9cf7c15	PlayerCardsUI.cs:BuildTray	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildTray
 hop	PlayerCardsUI.cs:OnTraySendClick	3920f87eef0c85d6	PlayerCardsUI.cs:DevBinder	ref>PlayerCardsUI.cs:DevBinder
-hop	PlayerCardsUI.cs:OnTraySendClick	4f5daa6410304720	PlayerCardsUI.cs:BuildTray	delegate[UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildTray
 hop	PlayerCardsUI.cs:OnTraySendClick	941978e0242e9110	PlayerCardsUI.cs:DevTrade	dispatch[case "send"]{send}>PlayerCardsUI.cs:DevTrade
+hop	PlayerCardsUI.cs:OnTraySendClick	956631fad58a6fa6	PlayerCardsUI.cs:BuildTray	delegate[BoldBtn(#0)/UIFactory.CreateButton(#6)/&]>PlayerCardsUI.cs:BuildTray
 hop	PlayerCardsUI.cs:OnlyCopyGiven	58fd5b799b9bb0f9	PlayerCardsUI.cs:RefreshTray	ref[UIFactory.SetTextRaw(#1)]>PlayerCardsUI.cs:RefreshTray
 hop	PlayerCardsUI.cs:OnlyCopyNote	126b127c94d5db6c	PlayerCardsUI.cs:OnShardPackClick	ref[Say(#0)]>PlayerCardsUI.cs:OnShardPackClick
 hop	PlayerCardsUI.cs:OnlyCopyNote	ba8a7a4894ed243b	PlayerCardsUI.cs:OnQuickShardClick	ref[Say(#0)]>PlayerCardsUI.cs:OnQuickShardClick
@@ -37721,11 +37731,11 @@ hop	PlayerCardsUI.cs:ShardTotal#2	e45ce85b69ee30ad	PlayerCardsUI.cs:OnShardSelec
 hop	PlayerCardsUI.cs:ShardValueOf	8b6225bfdaa0cfd0	PlayerCardsUI.cs:ShardTotal#2	ref>PlayerCardsUI.cs:ShardTotal#2
 hop	PlayerCardsUI.cs:ShowCard	29bfb88f1cac730f	PlayerCardsUI.cs:OnTileClick	ref>PlayerCardsUI.cs:OnTileClick
 hop	PlayerCardsUI.cs:ShowCard	38e80c6635417b5b	PlayerCardsUI.cs:ConfirmTileClick	ref>PlayerCardsUI.cs:ConfirmTileClick
-hop	PlayerCardsUI.cs:ShowCard	559b856aa3a40022	PlayerCardsUI.cs:DevSeedTiles	ref>PlayerCardsUI.cs:DevSeedTiles
+hop	PlayerCardsUI.cs:ShowCard	59d7d8b7429ec140	PlayerCardsUI.cs:DevMotionCard	ref>PlayerCardsUI.cs:DevMotionCard
 hop	PlayerCardsUI.cs:ShowCard	649af128d74272c3	PlayerCardsUI.cs:DevAct	ref>PlayerCardsUI.cs:DevAct
-hop	PlayerCardsUI.cs:ShowCard	8e203965a20d8eed	PlayerCardsUI.cs:DevMotionCard	ref>PlayerCardsUI.cs:DevMotionCard
-hop	PlayerCardsUI.cs:ShowCardText	829e3f5bc967ae1e	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
-hop	PlayerCardsUI.cs:ShowCardText	ae4e2065a024f67d	PlayerCardsUI.cs:ShowCard	delegate[PlayerCardFaces.Get(#4=>)/=>{}]>PlayerCardsUI.cs:ShowCard
+hop	PlayerCardsUI.cs:ShowCard	8bacf18998e2e3c5	PlayerCardsUI.cs:DevSeedTiles	ref>PlayerCardsUI.cs:DevSeedTiles
+hop	PlayerCardsUI.cs:ShowCardText	7f3c73041a41871a	PlayerCardsUI.cs:ShowCard	ref>PlayerCardsUI.cs:ShowCard
+hop	PlayerCardsUI.cs:ShowCardText	a598caf5f6990da5	PlayerCardsUI.cs:ShowCard	delegate[PlayerCardFaces.Get(#4=>)/=>{}]>PlayerCardsUI.cs:ShowCard
 hop	PlayerCardsUI.cs:ShowTileFace	0c769611151f5f03	PlayerCardsUI.cs:BindFace	delegate[PlayerCardFaces.Get(#4=>)/=>{}]>PlayerCardsUI.cs:BindFace
 hop	PlayerCardsUI.cs:ShowTileFace	224455ff5979ac48	PlayerCardsUI.cs:BindFace	ref>PlayerCardsUI.cs:BindFace
 hop	PlayerCardsUI.cs:ShowTileText	483c9fd70f5cb9b8	PlayerCardsUI.cs:FillMiniTile	ref>PlayerCardsUI.cs:FillMiniTile
@@ -37735,8 +37745,8 @@ hop	PlayerCardsUI.cs:ShownPack	0e3a535c7f49b89c	PlayerCardsUI.cs:OnShardDupesCli
 hop	PlayerCardsUI.cs:ShownPack	c3c4c968863212f8	PlayerCardsUI.cs:OnShardPackClick	ref>PlayerCardsUI.cs:OnShardPackClick
 hop	PlayerCardsUI.cs:SidePage	00208967dbc8e3e3	PlayerCardsUI.cs:FillSide	ref>PlayerCardsUI.cs:FillSide
 hop	PlayerCardsUI.cs:SidePage	77b9a13cceb52db3	PlayerCardsUI.cs:FillChosen	ref>PlayerCardsUI.cs:FillChosen
-hop	PlayerCardsUI.cs:SideStrip	9f1d66456532ff5e	PlayerCardsUI.cs:BuildTray	ref>PlayerCardsUI.cs:BuildTray
-hop	PlayerCardsUI.cs:SideStrip	b4659ddf7b3f85d7	PlayerCardsUI.cs:CreateTradeRow	ref>PlayerCardsUI.cs:CreateTradeRow
+hop	PlayerCardsUI.cs:SideStrip	6576f317e230d8bf	PlayerCardsUI.cs:BuildTray	ref>PlayerCardsUI.cs:BuildTray
+hop	PlayerCardsUI.cs:SideStrip	8a2faaa0c6db0bf1	PlayerCardsUI.cs:CreateTradeRow	ref>PlayerCardsUI.cs:CreateTradeRow
 hop	PlayerCardsUI.cs:SortKey	494a350c96a352c1	PlayerCardsUI.cs:CompareForBinder	ref[BinderSortRules.Compare(#0)]>PlayerCardsUI.cs:CompareForBinder
 hop	PlayerCardsUI.cs:SortKey	c1d83b3c94ad8136	PlayerCardsUI.cs:CompareForBinder	ref[BinderSortRules.Compare(#1)]>PlayerCardsUI.cs:CompareForBinder
 hop	PlayerCardsUI.cs:SortLabel	6e5fe45d03dcf649	PlayerCardsUI.cs:RefreshBinder	ref[UIFactory.SetTextRaw(#1)]>PlayerCardsUI.cs:RefreshBinder
@@ -73186,25 +73196,26 @@ member	PlayerCardsUI.cs:BeginBuy	0da2643cff239cf3
 member	PlayerCardsUI.cs:BeginOpenHeld	5697e3154553fec3
 member	PlayerCardsUI.cs:BeginTray	6e7585828a42f92e
 member	PlayerCardsUI.cs:BindFace	86f512ec650415b7
-member	PlayerCardsUI.cs:BuildBinderView	eb3099e8475c8846
+member	PlayerCardsUI.cs:BoldBtn	c030b88b504df9b3
+member	PlayerCardsUI.cs:BuildBinderView	110218be27cc30e7
 member	PlayerCardsUI.cs:BuildInfoView	b2cac258f6cd4281
 member	PlayerCardsUI.cs:BuildInto	573ce48219fd2fc5
-member	PlayerCardsUI.cs:BuildOpenView	87988174e64cb194
+member	PlayerCardsUI.cs:BuildOpenView	5041aa0394cc44c1
 member	PlayerCardsUI.cs:BuildSettingsPaneExtras	7b35b41b57d79ac4
 member	PlayerCardsUI.cs:BuildSettingsRows	a3d424199aab6e70
-member	PlayerCardsUI.cs:BuildTradesView	f0260d1639e51371
-member	PlayerCardsUI.cs:BuildTray	52ed5abab408a21f
+member	PlayerCardsUI.cs:BuildTradesView	f76078e0ab2f1176
+member	PlayerCardsUI.cs:BuildTray	2edb5b1bf91611ca
 member	PlayerCardsUI.cs:CardList	7f8f991fea3b2241
 member	PlayerCardsUI.cs:ClaimDaily	1f7067e3844a3c99
 member	PlayerCardsUI.cs:ClearIntent	3a86b435378cbb67
 member	PlayerCardsUI.cs:CompareForBinder	461d434ec7093315
 member	PlayerCardsUI.cs:ConfirmPasses	de856b585527a742
-member	PlayerCardsUI.cs:ConfirmSide	769097b5ba2248ea
-member	PlayerCardsUI.cs:ConfirmText	11ba64311a544345
+member	PlayerCardsUI.cs:ConfirmSide	09b662a4c3c522c9
+member	PlayerCardsUI.cs:ConfirmText	d5e05aff2183b816
 member	PlayerCardsUI.cs:ConfirmTileClick	ec5b261fcab91bc6
 member	PlayerCardsUI.cs:CreateMiniTile	571e8a5cf4f451d8
-member	PlayerCardsUI.cs:CreateTile	5edf8029e11eb614
-member	PlayerCardsUI.cs:CreateTradeRow	b9f4bcd48cedcea6
+member	PlayerCardsUI.cs:CreateTile	dd201f530dcf4935
+member	PlayerCardsUI.cs:CreateTradeRow	4fd169c76dc9bee4
 member	PlayerCardsUI.cs:CyclePreset	36c8a5fb164e992e
 member	PlayerCardsUI.cs:CycleSort	101bccf41453b0bd
 member	PlayerCardsUI.cs:DanceCurrentId	92fc25bb89b40b8c
@@ -73213,14 +73224,14 @@ member	PlayerCardsUI.cs:DanceOptionIds	8c06fac58dc6555e
 member	PlayerCardsUI.cs:DanceOptionLabel	d3cbe355c50893a2
 member	PlayerCardsUI.cs:DevAct	b45e208cd1772510
 member	PlayerCardsUI.cs:DevApplyLookFace	07a876aab8706af0
-member	PlayerCardsUI.cs:DevBinder	a9ea82bce0186285
+member	PlayerCardsUI.cs:DevBinder	bab85d7e3d570f1b
 member	PlayerCardsUI.cs:DevFaceSprite	fa7a861807fdd4ef
 member	PlayerCardsUI.cs:DevLookFaces	301b086eb9496c7c
 member	PlayerCardsUI.cs:DevMotionAct	8410268c2cf308a2
-member	PlayerCardsUI.cs:DevMotionCard	52bb4dfb0da94acc
+member	PlayerCardsUI.cs:DevMotionCard	b36ec92aa1389801
 member	PlayerCardsUI.cs:DevOwnAtLeast	be01efd34f3f60e2
 member	PlayerCardsUI.cs:DevSeedMotionPrints	7415d466a7ac93ff
-member	PlayerCardsUI.cs:DevSeedTiles	717f245c2bb8c1d0
+member	PlayerCardsUI.cs:DevSeedTiles	4cfe586dfd703b73
 member	PlayerCardsUI.cs:DevSprite	aba9a86179645e8f
 member	PlayerCardsUI.cs:DevTheirBinder	e91f4bb6d2c2667c
 member	PlayerCardsUI.cs:DevTrade	99203589b56f225b
@@ -73263,8 +73274,8 @@ member	PlayerCardsUI.cs:ListSection	1901cac97facf685
 member	PlayerCardsUI.cs:LoadHistoryPage	aa81983b7a48bed0
 member	PlayerCardsUI.cs:LogBadges	32f9742e95f4b427
 member	PlayerCardsUI.cs:MarkLine	837561b279a03a7a
-member	PlayerCardsUI.cs:MaybeAddOfferButton	694c0110c6833dd7
-member	PlayerCardsUI.cs:MaybeAddTextOfferButton	bddc67066cd03254
+member	PlayerCardsUI.cs:MaybeAddOfferButton	39809412a9d14936
+member	PlayerCardsUI.cs:MaybeAddTextOfferButton	46c9fa92106bdb9a
 member	PlayerCardsUI.cs:MaybeRecover	a82615dc3cbb4973
 member	PlayerCardsUI.cs:MaybeSendDance	2d91478ffaa41ad9
 member	PlayerCardsUI.cs:MaybeTick	c023f253db75da98
@@ -73304,7 +73315,7 @@ member	PlayerCardsUI.cs:OnTrayOpen	80b14b804eab3240
 member	PlayerCardsUI.cs:OnTraySendClick	7386c03d523ee942
 member	PlayerCardsUI.cs:OnlyCopyGiven	6cdc4cdbbea6e3c5
 member	PlayerCardsUI.cs:OnlyCopyNote	6588e46927e37295
-member	PlayerCardsUI.cs:OpenConfirm	2ac01f969d70d7cc
+member	PlayerCardsUI.cs:OpenConfirm	ab29d46f1c378d21
 member	PlayerCardsUI.cs:OpenConfirmAccept	c3fa3ddb8a9626b9
 member	PlayerCardsUI.cs:OpenIncoming	33aca4e6f7116be7
 member	PlayerCardsUI.cs:OpenTheirBinder	a4212176a0903764
@@ -73382,13 +73393,13 @@ member	PlayerCardsUI.cs:SettleFaceRefetches	606065365aef04b7
 member	PlayerCardsUI.cs:ShardTotal#1	ea22d79b1d1c2eca
 member	PlayerCardsUI.cs:ShardTotal#2	4c1c3903bb5bf1f2
 member	PlayerCardsUI.cs:ShardValueOf	e494224bb070cf31
-member	PlayerCardsUI.cs:ShowCard	1c646f7ecea91457
-member	PlayerCardsUI.cs:ShowCardText	af8b1d0187435b54
+member	PlayerCardsUI.cs:ShowCard	6dee12d2179bd5ad
+member	PlayerCardsUI.cs:ShowCardText	32f945255319be68
 member	PlayerCardsUI.cs:ShowTileFace	861a25a7fbc188aa
 member	PlayerCardsUI.cs:ShowTileText	be64fcb15c17666f
 member	PlayerCardsUI.cs:ShownPack	24959e6ec46104ea
 member	PlayerCardsUI.cs:SidePage	2fa8abec03e0674a
-member	PlayerCardsUI.cs:SideStrip	dcc210057eb9f65b
+member	PlayerCardsUI.cs:SideStrip	98395ccb78cb0b67
 member	PlayerCardsUI.cs:SortKey	12e3c63b1fdd6907
 member	PlayerCardsUI.cs:SortLabel	bf0a5970e4873b54
 member	PlayerCardsUI.cs:TickTrades	a8744a006b5d8fe4
@@ -75221,12 +75232,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	40150466825c85bc	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	10cbde1f8e0ecfdb	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	1b42b9bc35ebbabf	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	8c7ba200d21ff2d5	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	6335	61308	1c529c90d7799e8f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	6335	61308	1c529c90d7799e8f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	6335	61308	1c529c90d7799e8f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	6335	61308	1c529c90d7799e8f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	6335	61308	1c529c90d7799e8f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	6335	61308	1c529c90d7799e8f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	6336	61318	660075778e53f7e9	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	6336	61318	660075778e53f7e9	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	6336	61318	660075778e53f7e9	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	6336	61318	660075778e53f7e9	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	6336	61318	660075778e53f7e9	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	6336	61318	660075778e53f7e9	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	f2d45c5bb16104fa	attached	GameStateWatcher.cs:PollMatchState
@@ -75242,7 +75253,7 @@ sink	NativeUI.cs:BuildSettingsTab	2	1	aa43fb9cafc9e6f5	attached	NativeUI.cs:Buil
 sink	NativeUI.cs:BuildShopTab	2	1	b279ff9a140ca374	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	f58b9a07ddfdd929	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	fb6f7f26c239d2c8	attached	NativeUI.cs:RefreshCurrentTab
-sink	TabStatsOverlay.cs:EnsureLocaleStrings	66	107	f70c8a2e3ef36426	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
+sink	TabStatsOverlay.cs:EnsureLocaleStrings	66	107	e314bc4a49df7d3e	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
 unresolved	dispatch:ApiClient.cs:KickRefusalText[cannot_kick_yourself]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-cannot_kick_yourself]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[cannot_kick_yourself]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:ApiClient.cs:KickRefusalText[not_host]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-not_host]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[not_host]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:ApiClient.cs:KickRefusalText[target_is_admin]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-ApiClient.cs-KickRefusalText-target_is_admin]	a string-keyed dispatch at a switch that is not a declared dispatcher (ApiClient.cs:KickRefusalText[target_is_admin]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
