@@ -4327,7 +4327,7 @@ namespace CompetitiveRounds
             ["{0} days"] = "{0} días",
             ["{0} minutes"] = "{0} minutos",
             // ADMIN-UI-1: the admin pages (machine drafts, for a reviewer of the language)
-            ["(current)"] = "(actual)",
+            ["{0} (current)"] = "{0} (actual)",
             ["1v1 ranked"] = "1v1 Ranked",
             ["24 hours"] = "24 horas",
             ["30 days"] = "30 días",
@@ -8844,7 +8844,7 @@ namespace CompetitiveRounds
             ["{0} days"] = "{0} дн.",
             ["{0} minutes"] = "{0} мин.",
             // ADMIN-UI-1: the admin pages (machine drafts, for a reviewer of the language)
-            ["(current)"] = "(текущая)",
+            ["{0} (current)"] = "{0} (текущая)",
             ["1v1 ranked"] = "1v1 Рейтинг",
             ["24 hours"] = "24 часа",
             ["30 days"] = "30 дней",
@@ -13288,7 +13288,7 @@ namespace CompetitiveRounds
             ["{0} days"] = "{0} дн.",
             ["{0} minutes"] = "{0} хв.",
             // ADMIN-UI-1: the admin pages (machine drafts, for a reviewer of the language)
-            ["(current)"] = "(поточна)",
+            ["{0} (current)"] = "{0} (поточна)",
             ["1v1 ranked"] = "1v1 Ranked",
             ["24 hours"] = "24 години",
             ["30 days"] = "30 днів",
@@ -17734,7 +17734,7 @@ namespace CompetitiveRounds
             ["{0} days"] = "{0} dagar",
             ["{0} minutes"] = "{0} minuter",
             // ADMIN-UI-1: the admin pages (machine drafts, for a reviewer of the language)
-            ["(current)"] = "(aktuell)",
+            ["{0} (current)"] = "{0} (aktuell)",
             ["1v1 ranked"] = "1v1 Ranked",
             ["24 hours"] = "24 timmar",
             ["30 days"] = "30 dagar",

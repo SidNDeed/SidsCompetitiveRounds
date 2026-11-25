@@ -383,7 +383,7 @@ namespace CompetitiveRounds
         internal static string VersionWord(string version, bool current)
         {
             string v = version == "other" ? I18n.Tr("other") : version ?? "";
-            return current ? v + " " + I18n.Tr("(current)") : v;
+            return current ? I18n.TrF("{0} (current)", v) : v;   // F11: one template, no join
         }
 
         internal static int SumOf(int?[] values)

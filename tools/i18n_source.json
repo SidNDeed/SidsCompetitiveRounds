@@ -41,7 +41,6 @@
   "(AoE)",
   "(TBD)",
   "(click to change)",
-  "(current)",
   "(deleted player)",
   "(loading...)",
   "(menu only)",
@@ -4057,6 +4056,7 @@
   "{0}  {1}%  ({2} picks)",
   "{0} (already reported)",
   "{0} (away) got {1}",
+  "{0} (current)",
   "{0} (hold) - dance wheel; dancing locks your controls",
   "{0} (hold) - quick-chat wheel, release to send",
   "{0} (hold, in a lobby) - ready up / join",
@@ -4391,11 +4391,6 @@
   "(click to change)": {
    "surface": "NativeUI",
    "location": "RefreshCompare",
-   "kind": "Tr"
-  },
-  "(current)": {
-   "surface": "AdminPageRules",
-   "location": "VersionWord",
    "kind": "Tr"
   },
   "(deleted player)": {
@@ -24471,6 +24466,11 @@
   "{0} (away) got {1}": {
    "surface": "FfaMode",
    "location": "ApplyManifestPick",
+   "kind": "TrF"
+  },
+  "{0} (current)": {
+   "surface": "AdminPageRules",
+   "location": "VersionWord",
    "kind": "TrF"
   },
   "{0} (hold) - dance wheel; dancing locks your controls": {

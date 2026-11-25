@@ -977,9 +977,11 @@ def _tip_gate(src):
            "if (!NativeUI.PointerOverActive(c.tmp.gameObject) || Masked(c.tmp.transform)) continue;",
            "if (!ClickHandler.SurfaceOwns(c.tmp.transform)) continue;", "Show(kv.Key, c, mouse);")
     owns = _body(src[NU], "internal static bool SurfaceOwns(Transform t)")
-    _in(owns, "return t != null && InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), false);")
+    _in(owns, "return t != null && OwnerAllows(t, false);")
     modal = _body(src[NU], "private bool ModalAllows()")
-    _in(modal, "InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(transform), bypassModalBlock)")
+    _in(modal, "return OwnerAllows(transform, bypassModalBlock);")
+    _in(_body(src[NU], "private static bool OwnerAllows(Transform t, bool bypass)"),
+        "return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), bypass);")
     # the IMGUI windows (the ban windows, the report windows) and the utility popup are in the gate's input
     cu = _code(src[CU])
     _in(cu, "ClickHandler.ModalBlockInput = KeyboardInputOwnedByModal || Keybinds.CaptureOwnsInput;",
@@ -996,7 +998,7 @@ def test_f9_the_cut_text_line_shows_only_for_the_surface_that_owns_the_pointer()
     ctl = _comment_in(CT, "        " + TIP_TICK)
     _check(_tip_gate, _m("M-F9-1 the gate's call removed", _drop(CT, "                if (!ClickHandler.SurfaceOwns(c.tmp.transform)) continue;\n")), ctl)
     _check(_tip_gate, _m("M-F9-2 the gate answers yes for a cell under a window",
-                         lambda s: _replace(s, NU, "InputSurface.Under(t), false);", "InputSurface.Under(t), true);")), ctl)
+                         lambda s: _replace(s, NU, "return t != null && OwnerAllows(t, false);", "return t != null && OwnerAllows(t, true);")), ctl)
     _check(_tip_gate, _m("M-F9-3 the profile card's term removed",
                          lambda s: _replace(s, CT, "if (cells.Count == 0 || ProfileCard.IsOpen) { Hide(); return; }", "if (cells.Count == 0) { Hide(); return; }")), ctl)
     _check(_tip_gate, _m("M-F9-4 the ban windows out of the gate's input",
@@ -1019,9 +1021,16 @@ BAN_ROWS = ("private static void FillAdminBanRow(GameObject row, ApiClient.Banne
 TRANSLATED = re.compile(r"\bI18n\.Tr(?:F|C|CF)?\(|\b(?:HowText|ConnText|NameWord|NotRecorded|NoneSoFar|TimeLeftText|RegionText|LinksText"
                         r"|RouteMissingText|RowTimeLeft|AdminOf|ListNone|NothingWaits|NoneWord|ServerWord)\(")
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+LOCAL_TEXT = re.compile(r"\b(?:string|var)\s+(\w+)\s*=\s*([^;]*);")
+# A function's head (statements split at braces, so a head stands alone): the locals a
+# function holds are its own.
+FUNC_HEAD = re.compile(r"^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal|private|protected|static|override|sealed)\s+)+"
+                       r"[\w.<>\[\],? ]+?\s+\w+\s*\([^;]*\)\s*$")
 # The row's first line is three fields, each in its own colour (the name, its word, the time
 # left): a row of tags drawn side by side, not a sentence. It is the one place excused.
 JOIN_EXCUSED = ("t.Word", "t.Left")
+# Whole sentences one after another (". ") are not parts of one sentence.
+SENTENCE_GAP = ". "
 
 
 def _statements(orig, masked):
@@ -1038,12 +1047,22 @@ def _joins(src):
     hits, seen = [], 0
     for f, text in spans:
         masked = _masked_of(text)
+        # a local that holds a translated part counts as one where its function reads it
+        # (string how = HowText(...); ... how + ", " + I18n.Tr(...))
+        held = set()
         for o, m in _statements(text, masked):
             code = _code(o)
+            if FUNC_HEAD.match(code):
+                held = set()
+                continue
+            decl = LOCAL_TEXT.match(m.strip() + ";")
+            parts = len(TRANSLATED.findall(m)) + sum(len(re.findall(r"(?<![\w.])%s\b" % n, m)) for n in held
+                                                     if not (decl and decl.group(1) == n))
+            if decl and TRANSLATED.search(decl.group(2)):
+                held.add(decl.group(1))
             if "+" not in m or any(x in code for x in JOIN_EXCUSED):
                 continue
-            parts = len(TRANSLATED.findall(m))
-            seps = [s for s in LITERAL.findall(code) if s and not re.search(r"[A-Za-zÀ-￿{]", s)]
+            seps = [s for s in LITERAL.findall(code) if s and s != SENTENCE_GAP and not re.search(r"[A-Za-zÀ-￿{]", s)]
             if not seps or parts == 0:
                 continue
             seen += 1
@@ -1056,11 +1075,17 @@ def _joins(src):
 def test_f11_no_shown_sentence_of_the_ban_and_admin_pages_joins_translated_parts():
     ctl = _comment_in("BanListRules.cs", "        internal static string LinkRowText(BanLink l, Func<string, string> flat, Func<string, string> date)")
     _check(_joins, _m("M-F11-s1 one join put back",
-                      lambda s: _replace(s, "BanListRules.cs", "            if (at.Length > 0) return I18n.TrF(\"{0}, last seen {1}\", region, at);\n",
-                                         "            if (at.Length > 0) return region + \", \" + I18n.TrF(\"last seen {0}\", at);\n")), ctl)
+                      lambda s: _replace(s, "BanListRules.cs", "            if (at.Length > 0 && many) return I18n.TrF(\"{0}, last seen {1} ({2} different regions)\", region, at, e.Regions.Value);\n",
+                                         "            if (at.Length > 0 && many) return region + \", \" + I18n.TrF(\"last seen {0}\", at) + \" (\" + I18n.TrF(\"{0} different regions\", e.Regions.Value) + \")\";\n")), ctl)
     _check(_joins, _m("M-F11-s2 a two-part join in the links window",
                       lambda s: _replace(s, "BanListRules.cs", "                default: return how;\n",
                                          "                default: return how + \", \" + I18n.Tr(\"on one day\");\n")), ctl)
+    _check(_joins, _m("M-F11-s4 a join of two translated calls in one statement",
+                      lambda s: _replace(s, "BanListRules.cs", "                default: return how;\n",
+                                         "                default: return HowText(l.How, flat) + \", \" + I18n.Tr(\"on one day\");\n")), ctl)
+    _check(_joins, _m("M-F11-s5 the version's mark joined again",
+                      lambda s: _replace(s, "AdminPageRules.cs", "            return current ? I18n.TrF(\"{0} (current)\", v) : v;",
+                                         "            return current ? v + \" \" + I18n.Tr(\"(current)\") : v;")), ctl)
     _check(_joins, _m("M-F11-s3 the label pair joined again",
                       lambda s: _replace(s, "BanListRules.cs", "            t.Place = I18n.TrF(\"Region: {0}     Linked accounts: {1}\", RegionText(e, flat, date), LinksText(e));",
                                          "            t.Place = I18n.TrF(\"Region: {0}\", RegionText(e, flat, date)) + \"     \" + I18n.TrF(\"Linked accounts: {0}\", LinksText(e));")), ctl)
