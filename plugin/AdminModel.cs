@@ -244,24 +244,34 @@ namespace CompetitiveRounds
         /// answered, whether the last one failed, whether one is under way, and when
         /// the last good read answered (the rows it gave stand with that time after a
         /// failed one: RULING-ADMIN-UI-LOOK1 F5). The read itself reports both its
-        /// ends (ApiClient.AskList).</summary>
+        /// ends (ApiClient.AskList).
+        /// M3 (CLIENT-FOLD-4-FIX2): "under way" is the one in-flight helper's mark
+        /// (InFlightMark, lesson 508): it reads false once the request's host is gone
+        /// or its bound has passed, and an answer of an older read changes nothing.
+        /// A read given up so counts as a failed one (Says), never as "reading".</summary>
         internal sealed class ListState
         {
             internal bool Read, Failed;
             internal DateTime? At;
-            private int under;
-            internal bool UnderWay { get { return under > 0; } }
-            internal void Begin() { under++; }
-            internal void End(bool ok, DateTime now)
+            private readonly InFlightMark _mark = new InFlightMark(InFlightMark.AdminReadSeconds);
+            private readonly Func<double> _clock;
+            internal ListState(Func<double> clock) { _clock = clock; }
+            internal bool UnderWay { get { return _mark.Busy(_clock()); } }
+            internal bool GaveUp { get { return _mark.GaveUp(_clock()); } }
+            /// <summary>A read starts, driven by the host hostGone reads; its generation.</summary>
+            internal int Begin(Func<bool> hostGone) { return _mark.Begin(hostGone, _clock()); }
+            /// <summary>The answer of read g; false, and nothing changed, for an older read.</summary>
+            internal bool End(int g, bool ok, DateTime now)
             {
-                if (under > 0) under--;
+                if (!_mark.End(g)) return false;
                 if (ok) { Read = true; At = now; }
                 Failed = !ok;
+                return true;
             }
             /// <summary>Back to never read, with no read under way (F1: the identity
-            /// changed or a flag was lost; the reads still on the wire are dropped by
-            /// the authority epoch and never reach End).</summary>
-            internal void Clear() { Read = false; Failed = false; At = null; under = 0; }
+            /// changed or a flag was lost; an answer still on the wire is an older
+            /// generation and changes nothing).</summary>
+            internal void Clear() { Read = false; Failed = false; At = null; _mark.Clear(); }
         }
 
         // ---- typed reads ----------------------------------------------------------

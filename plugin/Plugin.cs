@@ -9372,7 +9372,7 @@ namespace CompetitiveRounds
             if (instance != null)
             {
                 instance.shouldFlash = true;
-                Plugin.Log.LogInfo($"[FLASH] Flash requested (focused={Application.isFocused}, handle={instance.gameWindowHandle})");
+                Plugin.Log.LogInfo("[FLASH] Flash requested (" + (Application.isFocused ? "focused" : "not focused") + ")");
             }
             else
             {

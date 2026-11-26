@@ -73,4 +73,28 @@ namespace CompetitiveRounds
             _gen++;
         }
     }
+
+    /// <summary>M3 (CLIENT-FOLD-4-FIX2): a page's busy mark (a button held while its
+    /// request is out, a list "reading") on the one helper above: On reads the mark at
+    /// the clock's now; Set starts a request with the host it is handed and returns its
+    /// generation; Release(g) ends that request alone; Clear forgets every request.</summary>
+    internal sealed class FlightFlag
+    {
+        private readonly InFlightMark _mark;
+        private readonly Func<double> _clock;
+        private readonly Func<Func<bool>> _host;
+
+        internal FlightFlag(double bound, Func<double> clock, Func<Func<bool>> host)
+        {
+            _mark = new InFlightMark(bound);
+            _clock = clock;
+            _host = host;
+        }
+
+        internal bool On { get { return _mark.Busy(_clock()); } }
+        internal bool GaveUp { get { return _mark.GaveUp(_clock()); } }
+        internal int Set() { return _mark.Begin(_host == null ? null : _host(), _clock()); }
+        internal bool Release(int g) { return _mark.End(g); }
+        internal void Clear() { _mark.Clear(); }
+    }
 }

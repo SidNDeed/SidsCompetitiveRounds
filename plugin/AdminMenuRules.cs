@@ -247,6 +247,16 @@ namespace CompetitiveRounds
         /// <summary>The row of sub-tabs shows only when there is a choice.</summary>
         internal static bool PageBarShown(bool isAdmin) { return VisiblePages(isAdmin) >= 2; }
 
+        /// <summary>M7 (CLIENT-FOLD-4-FIX2): whether an opening asks the reads of its page.
+        /// One opening of the overlay (`open`, its page generation) asks each page's reads
+        /// once, whichever of its paths (the build, the tab, the sub-tab, the rebuild after
+        /// a change of language) reaches the page first; a press of Refresh always asks.
+        /// `askedOpen` and `askedPage` are the opening and page of the last ask.</summary>
+        internal static bool AskOnOpen(bool press, int askedOpen, int askedPage, int open, int page)
+        {
+            return press || askedOpen != open || askedPage != page;
+        }
+
         /// <summary>The page a role may be on: a moderator is always on Chat, an
         /// admin on the page asked for, or on the Overview for a number that is no
         /// page. The wish is kept apart by the caller, so a role that resolves

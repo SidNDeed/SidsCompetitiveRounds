@@ -291,6 +291,15 @@ SHORT_WHOLE_LINES = frozenset({
     "payload_too_large",
     # the Recent Series FFA score cell ("#1 of 6"), the whole cell
     "#1 of {0}",
+    # CLIENT-FOLD-4-FIX2 M9: whole templates of the admin and ban pages whose only
+    # words stand in their places. Each is read through I18n.TrCF with its own
+    # context (a list caption, a chart column, a word list, a region row), so the
+    # punctuation is the catalogue's and every use has its own key.
+    "{0} ({1})",
+    "{0}: {1}",
+    "{0}, {1}",
+    "{0} {1}",
+    "{0} - {1}",
 })
 
 

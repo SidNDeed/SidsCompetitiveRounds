@@ -39,6 +39,29 @@ namespace CompetitiveRounds
                                 _pickedStyle, _selectStyle, _tickStyle, _rowStyle, _rowDimStyle, _logStyle;
 
         internal static bool AnyOpen { get { return _open || _adminOpen; } }
+        internal static bool FormOpen { get { return _open; } }
+        internal static bool ViewerOpen { get { return _adminOpen; } }
+
+        /// <summary>M5 (CLIENT-FOLD-4-FIX2): the form's Escape, which the overlay's one
+        /// rule gives it when nothing it opened stands over it
+        /// (CompetitiveUI.ConsumePromptEscape).</summary>
+        internal static void CloseForm()
+        {
+            _open = false;
+        }
+
+        /// <summary>M5 (CLIENT-FOLD-4-FIX2): one Escape in the viewer steps back once
+        /// (OverlayRules.ViewerEscapeStep): the log, then the question, then the
+        /// viewer. The overlay's one rule calls it (CompetitiveUI.ConsumePromptEscape).</summary>
+        internal static void EscapeStep()
+        {
+            switch (OverlayRules.ViewerEscapeStep(_logFor != null, _confirm.Length > 0))
+            {
+                case ViewerStep.Log: _logFor = null; _logLines = null; break;
+                case ViewerStep.Question: _confirm = ""; break;
+                default: _adminOpen = false; break;
+            }
+        }
 
         // ---- over the page (client fold fix 1, M4) -----------------------------------
         //
@@ -283,11 +306,13 @@ namespace CompetitiveRounds
             EnsureStyles();
             ClearPageFocus();
 
-            // A picker or the log preview is up: it owns Escape and the mouse.
+            // A picker or the log preview is up: it owns Escape and the mouse. A real
+            // Escape is decided in NativeUI.Tick by the overlay's one rule (M5), so
+            // this branch does nothing in a frame whose Escape was taken there.
             bool covered = CompetitiveUI.ArtistPromptOpen || CompetitiveUI.LogViewerOpen;
             var ev = Event.current;
-            if (!covered && ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
-            { _open = false; ev.Use(); return; }
+            if (!covered && ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
+            { CloseForm(); ev.Use(); return; }
 
             float w = 680, h = 470;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
@@ -523,9 +548,9 @@ namespace CompetitiveRounds
                 Plugin.Log.LogInfo("[PLAYER-REPORT] the report's request was stopped with its host; Send is free again");
                 Finish(0, "", false);
             }
-            if (_adminLoadOnHost.Lost()) _adminLoading = false;
-            if (_closeOnHost.Lost()) { _closing = false; _confirm = ""; }
-            if (_logOnHost.Lost()) { _logLoading = false; _logFor = null; }
+            if (_adminLoadOnHost.Lost()) _adminLoadFlight.Clear();
+            if (_closeOnHost.Lost()) { _closeFlight.Clear(); _confirm = ""; }
+            if (_logOnHost.Lost()) { _logFlight.Clear(); _logFor = null; }
         }
 
         /// <summary>The answer to a press (or the reason there was none): into
@@ -574,7 +599,12 @@ namespace CompetitiveRounds
 
         private static bool _adminOpen;
         private static bool _adminClosed;            // a refusal ended the viewer's requests for this run
-        private static bool _adminLoading, _closing, _logLoading;
+        // M3 (FIX2): each mark is the one in-flight helper's (host, bound, generation).
+        private static readonly FlightFlag _adminLoadFlight = FlightHost.AdminFlag(), _closeFlight = FlightHost.AdminFlag(),
+                                           _logFlight = FlightHost.AdminFlag();
+        private static bool _adminLoading => _adminLoadFlight.On;
+        private static bool _closing => _closeFlight.On;
+        private static bool _logLoading => _logFlight.On;
         private static int _adminLoad;
         private static int _badgeAsked, _badgeShown;     // the badge's reads, numbered as sent (NewerAnswer)
         private static string _adminFilter = "open";
@@ -613,21 +643,24 @@ namespace CompetitiveRounds
         /// <summary>F1 (CLIENT-FOLD-4-FIX1): the viewer's reports, its stored log and its
         /// requests' state belong to the identity they were read for; at a change of
         /// identity or the loss of a flag the viewer closes and holds nothing. Called by
-        /// ApiClient.DropAuthorityData alone; the answers still on the wire are dropped
-        /// by the authority epoch, and the numbered list read by the count below.</summary>
+        /// ApiClient.DropAuthorityData and by ClosePageSurfaces (H1, FIX2: every departure
+        /// from a page). At a change of identity the answers still on the wire are dropped
+        /// by the authority epoch; at either, the list read still on the wire is dropped
+        /// by the count below, and the three marks release nothing of a later request
+        /// (their generation, M3).</summary>
         internal static void DropAdminData()
         {
             _adminOpen = false;
             _adminClosed = false;
-            _adminLoading = false;
+            _adminLoadFlight.Clear();
             _adminLoad++;
             _adminStatus = "";
-            _closing = false;
+            _closeFlight.Clear();
             _confirm = "";
             _note = "";
             _logFor = null;
             _logLines = null;
-            _logLoading = false;
+            _logFlight.Clear();
             _reports = new List<PlayerReportRules.Report>();
             _selectedId = null;
             _countAsked = false;
@@ -636,20 +669,29 @@ namespace CompetitiveRounds
             _logOnHost.End();
         }
 
+        /// <summary>H1 (CLIENT-FOLD-4-FIX2): one closer of NativeUI.PageSurfaces. The
+        /// player report form and the admin report viewer close at every departure from
+        /// the page; the viewer goes with what it read (DropAdminData).</summary>
+        internal static void ClosePageSurfaces()
+        {
+            _open = false;
+            DropAdminData();
+        }
+
         /// <summary>Reads the list. <paramref name="said"/> is what the press
         /// that asked for it has to say once the list is in ("" for nothing).</summary>
         private static void LoadAdmin(string said = "")
         {
             if (_adminClosed || _adminLoading) return;
             if (!ApiClient.IsAdmin) { _adminStatus = I18n.Tr("Not allowed."); return; }
-            _adminLoading = true;
+            int alG = _adminLoadFlight.Set();
             int mine = ++_adminLoad;
             int ticket = ++_badgeAsked;
             _adminLoadOnHost.Begin();
             ApiClient.FetchPlayerReports(MatchTracker.LocalSteamId, _adminFilter, 100, (status, code, reports, openTotal) =>
             {
                 _adminLoadOnHost.End();
-                _adminLoading = false;
+                _adminLoadFlight.Release(alG);
                 AdminAnswered(status, code);
                 if (status != 200 || mine != _adminLoad) return;
                 if (!_adminClosed) _adminStatus = said;
@@ -688,12 +730,12 @@ namespace CompetitiveRounds
         private static void CloseReport(PlayerReportRules.Report r, string verdict)
         {
             if (_adminClosed || _closing || r == null) return;
-            _closing = true;
+            int clG = _closeFlight.Set();
             _closeOnHost.Begin();
             ApiClient.ClosePlayerReport(MatchTracker.LocalSteamId, r.Id, verdict, (_note ?? "").Trim(), (status, code) =>
             {
                 _closeOnHost.End();
-                _closing = false;
+                _closeFlight.Release(clG);
                 _confirm = "";
                 AdminAnswered(status, code);
                 if (status != 200) return;        // a refusal is shown; the admin presses Refresh
@@ -707,7 +749,7 @@ namespace CompetitiveRounds
         {
             if (_adminClosed || _logLoading || r == null || !r.HasLog) return;
             string id = r.Id;
-            _logFor = id; _logLines = null; _logLoading = true;
+            _logFor = id; _logLines = null; int lgG = _logFlight.Set();
             _logOnHost.Begin();
             ApiClient.FetchPlayerReportLog(MatchTracker.LocalSteamId, id, (status, code, text) =>
             {
@@ -718,7 +760,7 @@ namespace CompetitiveRounds
                                      () => new LogLines { ReportId = id, Lines = SplitLines(text) },
                                      ex => new LogLines { ReportId = id, Lines = new string[0] });
                 if (started) return;
-                _logLoading = false;
+                _logFlight.Release(lgG);
                 if (_logFor == id) _logFor = null;
             });
         }
@@ -745,10 +787,10 @@ namespace CompetitiveRounds
             LogLines r = _logJob.TakeFinished(out workerId);
             if (r == null)
             {
-                if (workerId != 0) { _logLoading = false; _logFor = null; }
+                if (workerId != 0) { _logFlight.Clear(); _logFor = null; }
                 return;
             }
-            _logLoading = false;
+            _logFlight.Clear();
             if (r.ReportId != _logFor) return;
             _logLines = r.Lines;
             _logScroll = Vector2.zero;
@@ -763,12 +805,12 @@ namespace CompetitiveRounds
             ClearPageFocus();
 
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            // Escape steps back once (EscapeStep). A real Escape is decided in
+            // NativeUI.Tick by the overlay's one rule (M5), so this branch does
+            // nothing in a frame whose Escape was taken there.
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             {
-                // Escape steps back once: the log, then the question, then the viewer.
-                if (_logFor != null) { _logFor = null; _logLines = null; }
-                else if (_confirm.Length > 0) _confirm = "";
-                else _adminOpen = false;
+                EscapeStep();
                 ev.Use();
                 return;
             }

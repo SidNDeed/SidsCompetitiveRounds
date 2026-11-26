@@ -1992,7 +1992,7 @@ namespace CompetitiveRounds
                 {
                     if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter)
                     { ev.Use(); NativeUI.SubmitCustomBet(); return; }
-                    if (ev.keyCode == KeyCode.Escape)
+                    if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
                     { ev.Use(); NativeUI.CancelCustomBet(); return; }
                 }
                 if (betPromptStyle == null)
@@ -2042,7 +2042,7 @@ namespace CompetitiveRounds
                 {
                     if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter)
                     { ev.Use(); NativeUI.SubmitLfpPing(); return; }
-                    if (ev.keyCode == KeyCode.Escape)
+                    if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
                     { ev.Use(); NativeUI.CancelLfpPing(); return; }
                 }
                 if (lfpFieldStyle == null)
@@ -3860,7 +3860,8 @@ namespace CompetitiveRounds
         private static bool bugAdminOpen = false;
         private static string bugAdminSelectedId = null;
         private static Vector2 bugAdminListScroll, bugAdminDetailScroll;
-        private static bool bugAdminLoading = false;
+        private static readonly FlightFlag bugAdminFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool bugAdminLoading => bugAdminFlight.On;
         private static GUIStyle bugAdminRowStyle, bugAdminDetailStyle, bugAdminTabStyle, bugAdminTabActiveStyle;
         // richText = FALSE: an attached game log contains real rich-text tags
         // and tag-shaped stack frames, so it must be drawn verbatim (#115).
@@ -3914,11 +3915,11 @@ namespace CompetitiveRounds
             bugAdminOpen = true;
             bugAdminSelectedId = null;
             ApiClient.CachedBugReportDetail = null;
-            bugAdminLoading = true;
+            int bugG = bugAdminFlight.Set();
             bugAdminCommentDraft = "";
             bugAdminActionStatus = "";
             string sid = MatchTracker.LocalSteamId;
-            ApiClient.FetchBugReports(sid, ok => { bugAdminLoading = false; });
+            ApiClient.FetchBugReports(sid, ok => { bugAdminFlight.Release(bugG); });
         }
 
         private static void DrawBugReportAdminViewer()
@@ -3927,7 +3928,7 @@ namespace CompetitiveRounds
             if (!NativeUI.IsOpen) { bugAdminOpen = false; return; }
 
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { bugAdminOpen = false; ev.Use(); return; }
 
             if (bugAdminRowStyle == null)
@@ -3962,9 +3963,9 @@ namespace CompetitiveRounds
             if (GUI.Button(new Rect(x + w - 100, y, 100, 26), "Close")) { bugAdminOpen = false; return; }
             if (GUI.Button(new Rect(x + w - 210, y, 100, 26), "Refresh"))
             {
-                bugAdminLoading = true;
+                int bugG = bugAdminFlight.Set();
                 string sid = MatchTracker.LocalSteamId;
-                ApiClient.FetchBugReports(sid, ok => { bugAdminLoading = false; });
+                ApiClient.FetchBugReports(sid, ok => { bugAdminFlight.Release(bugG); });
                 if (!string.IsNullOrEmpty(bugAdminSelectedId))
                     ApiClient.FetchBugReportDetail(sid, bugAdminSelectedId);
             }
@@ -4100,8 +4101,8 @@ namespace CompetitiveRounds
                                               : $"<color=#FF6666>fail: {(resp ?? "").Replace("\n", " ")}</color>";
                     if (ok)
                     {
-                        ApiClient.FetchBugReportDetail(sid, d.id);
-                        ApiClient.FetchBugReports(sid);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBugReportDetail(nowId, d.id));
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBugReports(nowId));
                     }
                 });
             }
@@ -4225,7 +4226,7 @@ namespace CompetitiveRounds
                     if (ok)
                     {
                         bugAdminCommentDraft = "";
-                        ApiClient.FetchBugReportDetail(sid, d.id);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBugReportDetail(nowId, d.id));
                     }
                 });
             }
@@ -4853,29 +4854,103 @@ namespace CompetitiveRounds
             confirmOpen = false; confirmOnYes = null;
             playerSearchOpen = false; playerSearchOnPick = null;
         }
-        /// <summary>NativeUI.Tick, Escape with a utility popup open: a confirm
-        /// answers No, the recipient picker cancels; true when one was consumed.
-        /// Runs in Update, before the IMGUI draw would see the same press.</summary>
+        /// <summary>The surfaces standing over the open page now, one bit each, for
+        /// the one Escape rule (OverlayRules.EscapeCloses).</summary>
+        private static EscapeTarget EscapeOpen()
+        {
+            return Esc(SessionReportView.Active, EscapeTarget.SessionReport)
+                 | Esc(MailUI.ModalOpen, EscapeTarget.MailReport)
+                 | Esc(Keybinds.KeybindCaptureActive, EscapeTarget.Capture)
+                 | Esc(artistPickerOpen, EscapeTarget.ArtistPicker)
+                 | Esc(confirmOpen, EscapeTarget.Confirm)
+                 | Esc(playerSearchOpen, EscapeTarget.PlayerSearch)
+                 | Esc(artistPromptOpen, EscapeTarget.ArtistInput)
+                 | Esc(BanAdminUI.AnyOpen, EscapeTarget.BanWindow)
+                 | Esc(adminPromptOpen, EscapeTarget.AdminPrompt)
+                 | Esc(NativeUI.CustomBetPromptOpen, EscapeTarget.CustomBetPrompt)
+                 | Esc(NativeUI.LfpPromptOpen, EscapeTarget.LfpPrompt)
+                 | Esc(logViewerOpen, EscapeTarget.LogViewer)
+                 | Esc(cosTestOpen, EscapeTarget.CosmeticTest)
+                 | Esc(cosReviewOpen, EscapeTarget.CosmeticReview)
+                 | Esc(cosReleaseOpen, EscapeTarget.ReleaseQueue)
+                 | Esc(flagEvidenceOpen, EscapeTarget.FlagEvidence)
+                 | Esc(bugAdminOpen, EscapeTarget.BugAdminViewer)
+                 | Esc(PlayerReportUI.ViewerOpen, EscapeTarget.ReportViewer)
+                 | Esc(PlayerReportUI.FormOpen, EscapeTarget.ReportForm)
+                 | Esc(bugModalOpen, EscapeTarget.BugReport)
+                 | Esc(chatInputOpen, EscapeTarget.ChatInput)
+                 | Esc(quickChatOpen, EscapeTarget.QuickChat)
+                 | Esc(danceWheelOpen, EscapeTarget.DanceWheel)
+                 | Esc(NativeUI.LangPromptOpen, EscapeTarget.LangPrompt)
+                 | Esc(NativeUI.CardPreviewOpen, EscapeTarget.CardPreview)
+                 | Esc(NativeUI.InfoPopupOpen, EscapeTarget.InfoPopup)
+                 | Esc(NativeUI.PickerOpen, EscapeTarget.ListPicker)
+                 | Esc(NativeUI.TournBetsPopupOpen, EscapeTarget.TournBetsPopup)
+                 | Esc(NativeUI.RecentTournPopupOpen, EscapeTarget.RecentTournPopup)
+                 | Esc(NativeUI.UtilityPopupOpen, EscapeTarget.UtilityPopup)
+                 | Esc(ProfileCard.IsPinned, EscapeTarget.ProfileCard);
+        }
+
+        private static EscapeTarget Esc(bool open, EscapeTarget one)
+        {
+            return open ? one : EscapeTarget.None;
+        }
+
+        /// <summary>NativeUI.Tick, every Escape while the page is open: the one rule
+        /// (OverlayRules.EscapeCloses) names the topmost surface over the page and
+        /// it closes alone (a step of the admin report viewer); true when a surface
+        /// took the press, false when none stands and the page closes. Runs in
+        /// Update, before the IMGUI draw would see the same press; every IMGUI
+        /// Escape branch of these surfaces does nothing in that frame
+        /// (OverlayInputGate.EscapeConsumedThisFrame).</summary>
         public static bool ConsumePromptEscape()
         {
-            // Item 13: FIRST, because the picker is backdrop-less IMGUI and so
-            // topmost by definition. Tick runs before OnGUI, so the picker's
-            // own Escape branch never sees a press consumed here; without this
-            // clause the page closed under an open dropdown.
-            // Item 17: an armed keybind capture is topmost of all - Escape cancels it
-            // and the page stays (without this the page closed under the capture).
+            // Item 13: the picker is backdrop-less IMGUI and so topmost by
+            // definition; without its clause the page closed under an open dropdown.
+            // Item 17: an armed keybind capture - Escape cancels it and the page stays.
             // CLIENT-FOLD-4-FIX1 F5: one rule decides (OverlayRules.EscapeCloses); a
-            // text input and the Bans page's two windows close alone too, and the
-            // page closes on the next press.
-            switch (OverlayRules.EscapeCloses(Keybinds.KeybindCaptureActive, artistPickerOpen, confirmOpen, playerSearchOpen,
-                                              artistPromptOpen, BanAdminUI.AnyOpen))
+            // text input and the Bans page's two windows close alone too.
+            // M5 (CLIENT-FOLD-4-FIX2): every surface over the page is in the same
+            // rule: the session report, the utility popup and its report modal,
+            // the pinned profile card (each once a branch of Tick of its own), the
+            // player report form, the admin report viewer, the admin windows, the
+            // prompts, the chat box, the two wheels and the overlay canvas's popups (the
+            // language prompt, the card preview, the info popup, the list picker, the
+            // tournament bets and recent tournaments). The page closes on the press
+            // that no surface takes.
+            switch (OverlayRules.EscapeCloses(EscapeOpen()))
             {
+                case EscapeTarget.SessionReport: SessionReportView.Close(); return true;
+                case EscapeTarget.MailReport: return MailUI.ConsumeEscape();
                 case EscapeTarget.Capture: Keybinds.CancelCapture("escape"); return true;
                 case EscapeTarget.ArtistPicker: artistPickerOpen = false; artistPickerOnPick = null; return true;
                 case EscapeTarget.Confirm: confirmOpen = false; confirmOnYes = null; return true;
                 case EscapeTarget.PlayerSearch: playerSearchOpen = false; playerSearchOnPick = null; return true;
                 case EscapeTarget.ArtistInput: artistPromptOpen = false; artistPromptOnSubmit = null; return true;
                 case EscapeTarget.BanWindow: BanAdminUI.CloseWindows(); return true;
+                case EscapeTarget.AdminPrompt: adminPromptOpen = false; return true;
+                case EscapeTarget.CustomBetPrompt: NativeUI.CancelCustomBet(); return true;
+                case EscapeTarget.LfpPrompt: NativeUI.CancelLfpPing(); return true;
+                case EscapeTarget.LogViewer: logViewerOpen = false; return true;
+                case EscapeTarget.CosmeticTest: CloseCosmeticTestPreview(false); return true;
+                case EscapeTarget.CosmeticReview: CloseCosmeticReview(); return true;
+                case EscapeTarget.ReleaseQueue: cosReleaseOpen = false; return true;
+                case EscapeTarget.FlagEvidence: CloseFlagEvidence(); return true;
+                case EscapeTarget.BugAdminViewer: bugAdminOpen = false; return true;
+                case EscapeTarget.ReportViewer: PlayerReportUI.EscapeStep(); return true;
+                case EscapeTarget.ReportForm: PlayerReportUI.CloseForm(); return true;
+                case EscapeTarget.BugReport: bugModalOpen = false; return true;
+                case EscapeTarget.ChatInput: CloseChatInput(discardDraft: false); return true;
+                case EscapeTarget.QuickChat: QcClose(); return true;
+                case EscapeTarget.DanceWheel: DwClose(); return true;
+                case EscapeTarget.LangPrompt: return true;   // the ask-once prompt is never dismissed without a choice: the press is taken and the page stays
+                case EscapeTarget.CardPreview: NativeUI.HideCardPreview(); return true;
+                case EscapeTarget.InfoPopup: NativeUI.HideInfoPopup(); return true;
+                case EscapeTarget.ListPicker: NativeUI.HidePicker(); return true;
+                case EscapeTarget.TournBetsPopup: NativeUI.HideTournamentBetsPopup(); return true;
+                case EscapeTarget.RecentTournPopup: NativeUI.HideRecentTournamentsPopup(); return true;
+                case EscapeTarget.UtilityPopup: NativeUI.CloseUtilityPopup(); return true;
+                case EscapeTarget.ProfileCard: return ProfileCard.ConsumeEscape();
             }
             return false;
         }
@@ -4886,7 +4961,7 @@ namespace CompetitiveRounds
             if (!NativeUI.IsOpen) { confirmOpen = false; confirmOnYes = null; return; }
             var ev = Event.current;
             bool yes = false, no = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { no = true; ev.Use(); }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { no = true; ev.Use(); }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
 
             float w = 540, h = 170;
@@ -4983,7 +5058,7 @@ namespace CompetitiveRounds
             if (!NativeUI.IsOpen) { artistPickerOpen = false; artistPickerOnPick = null; return; }
             var ev = Event.current;
             bool cancel = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { cancel = true; ev.Use(); }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { cancel = true; ev.Use(); }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             if (pickerRowStyle == null)
                 pickerRowStyle = new GUIStyle(GUI.skin.button)
@@ -5073,7 +5148,7 @@ namespace CompetitiveRounds
             if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, playerSearchOpen, SessionReportView.Active)) return;
             var ev = Event.current;
             bool cancel = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { cancel = true; ev.Use(); }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { cancel = true; ev.Use(); }
             if (adminFieldStyle == null) adminFieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 15 };
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             if (pickerRowStyle == null)
@@ -5353,13 +5428,13 @@ namespace CompetitiveRounds
                 // their load-bearing stored offset. Scale is the only number
                 // the modal actually edits.
                 try { cb(scale, initialOffset.x, initialOffset.y); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] preview submit: {ex.Message}"); }
+                catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] preview submit: " + ex.GetType().Name); }
             }
             if (cbAnim != null)
             {
                 // Animated submit: same placement contract + the edited fps.
                 try { cbAnim(scale, initialOffset.x, initialOffset.y, fpsOut); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] anim preview submit: {ex.Message}"); }
+                catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] anim preview submit: " + ex.GetType().Name); }
             }
         }
 
@@ -5432,7 +5507,7 @@ namespace CompetitiveRounds
             if (!cosTestOpen) return;
             if (!NativeUI.IsOpen) { CloseCosmeticTestPreview(false); return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { ev.Use(); CloseCosmeticTestPreview(false); return; }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
 
@@ -5550,7 +5625,8 @@ namespace CompetitiveRounds
         private static bool cosReviewOpen = false;
         private static List<ApiClient.CosmeticSubmission> cosReviewSubs = null;
         private static int cosReviewIdx = 0;
-        private static bool cosReviewBusy = false;
+        private static readonly FlightFlag cosReviewFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool cosReviewBusy => cosReviewFlight.On;
         private static string cosReviewStatus = "";
         private static string cosReviewDenialReason = "";
         private static bool cosReviewDragging = false;
@@ -5570,13 +5646,13 @@ namespace CompetitiveRounds
             cosReviewOpen = true;
             cosReviewSubs = null;
             cosReviewIdx = 0;
-            cosReviewBusy = true;
+            int crG = cosReviewFlight.Set();
             cosReviewStatus = "Loading pending submissions...";
             cosReviewDenialReason = "";
             cosReviewDragging = false;
             ApiClient.FetchCosmeticSubmissionsAdmin(MatchTracker.LocalSteamId, (ok, list) =>
             {
-                cosReviewBusy = false;
+                cosReviewFlight.Release(crG);
                 if (!cosReviewOpen) return;
                 if (!ok) { cosReviewStatus = "Fetch failed - are you an admin?"; return; }
                 cosReviewSubs = list;
@@ -5686,7 +5762,7 @@ namespace CompetitiveRounds
             if (!cosReviewOpen) return;
             if (!NativeUI.IsOpen) { CloseCosmeticReview(); return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { ev.Use(); CloseCosmeticReview(); return; }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { ev.Use(); CloseCosmeticReview(); return; }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             if (cosReviewReasonStyle == null)
                 cosReviewReasonStyle = new GUIStyle(GUI.skin.textArea) { fontSize = 13, wordWrap = true };
@@ -5805,13 +5881,13 @@ namespace CompetitiveRounds
 
             if (!cosReviewBusy && GUI.Button(new Rect(x + 12, by, 120, 32), "Approve"))
             {
-                cosReviewBusy = true;
+                int crG = cosReviewFlight.Set();
                 int sid = s.id; string nm = s.name;
                 ApiClient.AdminReviewCosmetic(
                     MatchTracker.LocalSteamId, sid, true, s.placement_revision,
                     s.render_scale, s.render_offset_x, s.render_offset_y, "", (ok, resp) =>  // stored proposal offset — the drag is never saved (item 5)
                 {
-                    cosReviewBusy = false;
+                    cosReviewFlight.Release(crG);
                     if (!cosReviewOpen) return;
                     if (ok) { ShowNotification($"Approved '{nm}'.", new Color(0.4f, 0.9f, 0.5f), 5f); RemoveCosReview(sid); }
                     else ShowNotification("Approve failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
@@ -5827,12 +5903,12 @@ namespace CompetitiveRounds
                 }
                 else
                 {
-                    cosReviewBusy = true;
+                    int crG = cosReviewFlight.Set();
                     ApiClient.AdminReviewCosmetic(
                         MatchTracker.LocalSteamId, sid, false, s.placement_revision,
                         s.render_scale, s.render_offset_x, s.render_offset_y, note, (ok, resp) =>  // stored proposal offset — the drag is never saved (item 5)
                     {
-                        cosReviewBusy = false;
+                        cosReviewFlight.Release(crG);
                         if (!cosReviewOpen) return;
                         if (ok) { ShowNotification($"Denied '{nm}'.", new Color(1f, 0.7f, 0.4f), 4f); RemoveCosReview(sid); }
                         else ShowNotification("Deny failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
@@ -5848,7 +5924,8 @@ namespace CompetitiveRounds
         }
 
         private static bool cosReleaseOpen = false;
-        private static bool cosReleaseBusy = false;
+        private static readonly FlightFlag cosReleaseFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool cosReleaseBusy => cosReleaseFlight.On;
         private static string cosReleaseStatus = "";
         private static Vector2 cosReleaseScroll = Vector2.zero;
         private static List<ApiClient.CosmeticReleaseCandidate> cosReleaseCandidates =
@@ -5858,14 +5935,14 @@ namespace CompetitiveRounds
         {
             if (cosReviewOpen) CloseCosmeticReview();
             cosReleaseOpen = true;
-            cosReleaseBusy = true;
+            int relG = cosReleaseFlight.Set();
             cosReleaseStatus = "Loading approved cosmetics...";
             cosReleaseScroll = Vector2.zero;
             cosReleaseCandidates.Clear();
             ApiClient.FetchCosmeticReleaseCandidatesAdmin(
                 MatchTracker.LocalSteamId, (ok, list, resp) =>
                 {
-                    cosReleaseBusy = false;
+                    cosReleaseFlight.Release(relG);
                     if (!cosReleaseOpen) return;
                     if (!ok)
                     {
@@ -5892,7 +5969,7 @@ namespace CompetitiveRounds
             if (!cosReleaseOpen) return;
             if (!NativeUI.IsOpen) { cosReleaseOpen = false; return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             {
                 ev.Use();
                 cosReleaseOpen = false;
@@ -5997,7 +6074,8 @@ namespace CompetitiveRounds
         }
 
         private static bool flagEvidenceOpen = false;
-        private static bool flagEvidenceBusy = false;
+        private static readonly FlightFlag flagEvidenceFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool flagEvidenceBusy => flagEvidenceFlight.On;
         private static bool flagRepairConfirm = false;
         private static ApiClient.FlaggedMatchEntry flagEvidenceEntry;
         private static Vector2 flagEvidenceScroll = Vector2.zero;
@@ -6007,7 +6085,7 @@ namespace CompetitiveRounds
             if (entry == null) return;
             flagEvidenceEntry = entry;
             flagEvidenceScroll = Vector2.zero;
-            flagEvidenceBusy = false;
+            flagEvidenceFlight.Clear();
             flagRepairConfirm = false;
             flagEvidenceOpen = true;
         }
@@ -6015,7 +6093,7 @@ namespace CompetitiveRounds
         private static void CloseFlagEvidence()
         {
             flagEvidenceOpen = false;
-            flagEvidenceBusy = false;
+            flagEvidenceFlight.Clear();
             flagRepairConfirm = false;
             flagEvidenceEntry = null;
         }
@@ -6023,13 +6101,14 @@ namespace CompetitiveRounds
         /// <summary>F1 (CLIENT-FOLD-4-FIX1): the admin windows of this file (the bug
         /// report viewer, the cosmetic review and release queue, the flag evidence)
         /// close and hold nothing at a change of identity or the loss of a flag.
-        /// Called by ApiClient.DropAuthorityData alone. One statement per field: the
+        /// Called by ApiClient.DropAuthorityData and by ClosePageSurfaces (H1, FIX2: every
+        /// departure from a page). One statement per field: the
         /// census test holds each one here.</summary>
         internal static void DropAdminData()
         {
             bugAdminOpen = false;
             bugAdminSelectedId = null;
-            bugAdminLoading = false;
+            bugAdminFlight.Clear();
             bugAdminActionStatus = "";
             bugAdminCommentDraft = "";
             bugAdminLookup = "";
@@ -6038,17 +6117,36 @@ namespace CompetitiveRounds
             cosReviewOpen = false;
             cosReviewSubs = null;
             cosReviewIdx = 0;
-            cosReviewBusy = false;
+            cosReviewFlight.Clear();
             cosReviewStatus = "";
             cosReviewDenialReason = "";
             cosReleaseOpen = false;
-            cosReleaseBusy = false;
+            cosReleaseFlight.Clear();
             cosReleaseStatus = "";
             cosReleaseCandidates.Clear();
             flagEvidenceOpen = false;
-            flagEvidenceBusy = false;
+            flagEvidenceFlight.Clear();
             flagRepairConfirm = false;
             flagEvidenceEntry = null;
+        }
+
+        /// <summary>H1 (CLIENT-FOLD-4-FIX2): one closer of NativeUI.PageSurfaces. The
+        /// prompts over a page (the admin prompt, the confirm, the text input, the list
+        /// picker of this class, the player search) close, emptied with what each was
+        /// opened with, and the admin windows close with their data (DropAdminData).</summary>
+        internal static void ClosePageSurfaces()
+        {
+            Keybinds.CancelCapture("page closed");
+            adminPromptOpen = false; adminPromptMode = ""; adminInputA = ""; adminInputB = "";
+            confirmOpen = false; confirmMessage = ""; confirmOnYes = null;
+            artistPromptOpen = false; artistPromptTitle = ""; artistPromptLabel = ""; artistPromptValue = ""; artistPromptOnSubmit = null;
+            artistPickerOpen = false; artistPickerTitle = ""; artistPickerNames = null; artistPickerIds = null; artistPickerIdx = 0; artistPickerOnPick = null;
+            artistPickerAction = "Assign"; artistPickerNoun = "artist";
+            if (cosTestOpen) CloseCosmeticTestPreview(false);
+            cosTestSubmitLabel = "Submit";
+            playerSearchOpen = false; playerSearchTitle = ""; playerSearchQuery = ""; playerSearchPrevQuery = ""; playerSearchLastFetched = null;
+            playerSearchStatus = ""; playerSearchResults.Clear(); playerSearchOnPick = null;
+            DropAdminData();
         }
 
         private static void SubmitFlagEvidenceVerdict(string action)
@@ -6056,12 +6154,12 @@ namespace CompetitiveRounds
             var entry = flagEvidenceEntry;
             string adminId = MatchTracker.LocalSteamId;
             if (entry == null || string.IsNullOrEmpty(entry.id) || string.IsNullOrEmpty(adminId)) return;
-            flagEvidenceBusy = true;
+            int feG = flagEvidenceFlight.Set();
             ApiClient.AdminReviewFlag(
                 adminId, entry.id, action, entry.discord_evidence_revision,
                 (ok, resp) =>
             {
-                flagEvidenceBusy = false;
+                flagEvidenceFlight.Release(feG);
                 if (!flagEvidenceOpen || flagEvidenceEntry != entry) return;
                 if (!ok)
                 {
@@ -6083,7 +6181,7 @@ namespace CompetitiveRounds
                         : new Color(0.45f, 0.9f, 0.55f),
                     restorationRequired ? 9f : 5f);
                 CloseFlagEvidence();
-                ApiClient.FetchFlaggedMatches(adminId);
+                ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
             });
         }
 
@@ -6093,10 +6191,10 @@ namespace CompetitiveRounds
             string adminId = MatchTracker.LocalSteamId;
             if (entry == null || !entry.restoration_required
                 || string.IsNullOrEmpty(entry.id) || string.IsNullOrEmpty(adminId)) return;
-            flagEvidenceBusy = true;
+            int feG = flagEvidenceFlight.Set();
             ApiClient.AdminResolveFlagRestoration(adminId, entry.id, (ok, resp) =>
             {
-                flagEvidenceBusy = false;
+                flagEvidenceFlight.Release(feG);
                 if (!flagEvidenceOpen || flagEvidenceEntry != entry) return;
                 if (!ok)
                 {
@@ -6107,7 +6205,7 @@ namespace CompetitiveRounds
                 ShowNotification("Manual restoration marked complete.",
                     new Color(0.45f, 0.9f, 0.55f), 5f);
                 CloseFlagEvidence();
-                ApiClient.FetchFlaggedMatches(adminId);
+                ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
             });
         }
 
@@ -6116,7 +6214,7 @@ namespace CompetitiveRounds
             if (!flagEvidenceOpen) return;
             if (!NativeUI.IsOpen || flagEvidenceEntry == null) { CloseFlagEvidence(); return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { ev.Use(); CloseFlagEvidence(); return; }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             var e = flagEvidenceEntry;
@@ -6228,7 +6326,7 @@ namespace CompetitiveRounds
             bool submit = false, cancel = false;
             if (ev != null && ev.type == EventType.KeyDown)
             {
-                if (ev.keyCode == KeyCode.Escape) { cancel = true; ev.Use(); }
+                if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { cancel = true; ev.Use(); }
                 else if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter) { submit = true; ev.Use(); }
             }
             if (adminFieldStyle == null) adminFieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 15 };
@@ -6263,7 +6361,7 @@ namespace CompetitiveRounds
 
             var ev = Event.current;
             bool submit = false, cancel = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { cancel = true; ev.Use(); }
 
             if (adminFieldStyle == null) adminFieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 15 };
@@ -6336,8 +6434,8 @@ namespace CompetitiveRounds
                 if (string.IsNullOrEmpty(a)) return;  // require primary id
                 Action<bool, string> done = (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] {adminPromptMode}: " + ApiClient.AnswerNote(ok, resp));
-                    if (ok) { ApiClient.FetchFlaggedMatches(sid); ApiClient.FetchBannedUsers(sid); }
+                    Plugin.Log.LogInfo("[ADMIN] the admin prompt's request: " + ApiClient.AnswerNote(ok, resp));
+                    if (ok) { ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); }
                 };
                 switch (adminPromptMode)
                 {
@@ -6424,7 +6522,7 @@ namespace CompetitiveRounds
             EnsureBugStyles();
 
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { bugModalOpen = false; ev.Use(); return; }
 
             float w = 680, h = 580;
@@ -6985,7 +7083,7 @@ namespace CompetitiveRounds
             }
 
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { logViewerOpen = false; ev.Use(); return; }
 
             float w = Mathf.Min(Screen.width - 60, 1100);
@@ -7954,7 +8052,7 @@ namespace CompetitiveRounds
                 {
                     submit = true; ev.Use();
                 }
-                else if (ev.keyCode == KeyCode.Escape)
+                else if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
                 {
                     cancel = true; ev.Use();
                 }
@@ -8405,7 +8503,7 @@ namespace CompetitiveRounds
             try { stillInRoom = Photon.Pun.PhotonNetwork.InRoom; } catch { }
             if (!stillInRoom && !DevDanceWheelPin) { DwClose(); return; }
             if (dwIds == null || dwIds.Length == 0 || !DanceEmotes.WindowOpen()) { DwClose(); return; }
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { DwClose(); ev.Use(); return; }
             if (dwClickMode && Keybinds.Matches(KeybindRules.DanceWheel, ev))
             { DwClose(); ev.Use(); return; }
@@ -8647,7 +8745,7 @@ namespace CompetitiveRounds
             }
             if (!inRoom && !DevWheelPin) { QcClose(); return; }
 
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { QcClose(); ev.Use(); return; }
             // Q pressed again while in a click-mode wheel = dismiss (the main
             // hold gesture closes on RELEASE below; a fresh KeyDown can only

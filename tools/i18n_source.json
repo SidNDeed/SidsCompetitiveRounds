@@ -79,6 +79,7 @@
   "1v1 Podium",
   "1v1 ranked",
   "1v1 record: series {0}W-{1}L ({2}%)   games {3}W-{4}L",
+  "1v1 {0}, 2v2 {1}, 1v2 {2}, FFA {3}",
   "1v1: your opponent can take the game under the disconnect rules; the series may stay open.",
   "1v2 - How It Works",
   "1v2 - UNRATED",
@@ -1410,6 +1411,8 @@
   "Follow my character",
   "For review: {0}",
   "For review: {0} (as read at {1}; the last read failed)",
+  "For review: {0}; {1}",
+  "For review: {0}; {1} (as read at {2}; the last read failed)",
   "For sale",
   "For the silly ones. Takes up the mouth slot",
   "For those who earned the right. Still costs a fortune.",
@@ -1885,13 +1888,13 @@
   "Marksman",
   "Maroon",
   "Master",
-  "Match",
   "Match canceled (disconnect)",
   "Match canceled — searching again...",
   "Match could not start — only {0} of {1} players connected. Leave to the menu to requeue.",
   "Match dissolved — searching again...",
   "Match interrupted - the connection to the match server was lost",
   "Match recorded",
+  "Match: {0}",
   "Matchmaking hiccup — putting you back in the Quick Match queue...",
   "Matchmaking keeps failing - returning to menu. Please try again in a minute.",
   "Max cards:",
@@ -3213,6 +3216,7 @@
   "Time served",
   "Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot",
   "Time's up - {0} picked automatically.",
+  "Time: {0}",
   "Timeline",
   "Times Offered",
   "Times Picked",
@@ -3312,6 +3316,7 @@
   "UNCOMMON\u0004pc.band.uncommon",
   "UP",
   "UTC day",
+  "UTC day: {0}",
   "Umber",
   "Unavailable",
   "Unban",
@@ -3414,6 +3419,7 @@
   "Waiting for {0} ({1:F0})...",
   "Waiting for {0} player(s) to connect: {1} s",
   "Waiting: {0}",
+  "Waiting: {0}; {1}",
   "Warlord",
   "Warm coral-orange body color.",
   "Warm cream + tan palette.",
@@ -3450,6 +3456,7 @@
   "What other players can and cannot see of your mod. The short version is a guarantee: <color=#7FE87F>the only things a non-modded opponent can ever see of the mod are your nametag styling and the quick-chat phrases you choose to send.</color> Quick chat is chat, not a cosmetic - it goes out through the game's own chat bubble, exactly like a typed message. Everything else either needs the mod on the viewer's side or never leaves your machine.\n\n<color=#FFD94D><b>WHAT A NON-MODDED OPPONENT SEES</b></color>\n\n<color=#7FD4FF>Nametag styling - visible, with two exceptions below.</color> Formatting (bold, italic, underline, strikethrough, float), solid and neon colors, sizes, caps and spacing transforms, rainbow and the gradients all render on a completely unmodded client. The mechanism: the mod writes the style into your Photon nickname as rich text, and vanilla's own name labels already render rich text - players were putting raw style tags in their Steam names long before this mod existed. That's why this one class is allowed to cross.\n\nTwo nametag styles are the exception and render mod-side only:\n\n- <color=#7FD4FF>Glows</color> - applied locally on modded screens. A vanilla opponent sees your name without the glow (any other styling you stacked still shows), and no leftover artifact.\n- <color=#7FD4FF>Typefaces</color> - a local font swap. A vanilla opponent sees your name in the default font.\n\nEverything else shows a non-modded player nothing:\n\n- <color=#7FD4FF>Face cosmetics</color> - the item ID travels over vanilla's own face channel, but a vanilla client doesn't know the ID and renders an EMPTY slot instead. No crash, no fallback item - that slot is bare on their screen, and any vanilla face parts you wear still show normally.\n- <color=#7FD4FF>Trails</color> - nothing.\n- <color=#7FD4FF>Body colors</color> - they see the default team orange/blue.\n- <color=#7FD4FF>Auras</color> - nothing.\n- <color=#7FD4FF>Titles, chat styling, Hide Gold</color> - these only exist on mod surfaces (the F5 overlay, T-chat, Discord). Vanilla has no place to show them.\n\n<color=#FFD94D><b>WHAT A MODDED OPPONENT SEES</b></color>\n\nThe whole catalog: your face cosmetics render fully (the art ships inside the mod), plus your trail, body color, aura, nametag glow and typeface, and your title on the boards and in chat.\n\nThree caveats:\n\n- Modded viewers can individually opt out of trails, body colors, and animated cosmetics in Settings - your cosmetic renders only for viewers who left those on.\n- A body color also becomes your team identity on modded screens: point announcements, the round-counter dots, and the FFA score strip use it. A viewer with that setting off sees plain vanilla teams.\n- Titles never appear over your head in-match, for anyone. They render on the F5 boards, in T-chat, and on Discord only.\n\n<color=#FFD94D><b>WHAT NEVER LEAVES YOUR MACHINE</b></color>\n\n- <color=#7FD4FF>Map skins</color> - never networked at all. Nobody sees your map skin, modded or not: every player sees their own equipped skin, or vanilla. Equipping one changes exactly one screen - yours.\n- <color=#7FD4FF>Cursor color and shape</color> - your own cursor, on your own screen.\n\n<color=#7FE87F>Your cosmetics never produce a broken visual, an empty rectangle, or a crash on a non-modded screen.</color> <color=#8A8A93>One early glow implementation did leak a visible rectangle to vanilla clients - it was removed for exactly that reason, and glows have rendered mod-side only ever since.</color>",
   "What unmodded players see",
   "What waits",
+  "What: {0}",
   "When a game counts",
   "When to press this: {0}",
   "Where their gold came from",
@@ -3466,10 +3473,13 @@
   "Who can mail me: <color=#FFD94D>People I have played</color>",
   "Who may send you in-game mail. Blocked senders never reach you.",
   "Who picks these cards the most",
+  "Who: {0}",
   "Whom",
+  "Whom: {0}",
   "Why",
   "Why are they being muted?",
   "Why is {0} being muted?",
+  "Why: {0}",
   "Win",
   "Win %",
   "Win 100 casual games in a row",
@@ -3651,7 +3661,6 @@
   "as DUO (w/ {0}) vs {1}",
   "as SOLO vs {0} + {1}",
   "as many as the 7-day mean of {0}",
-  "as read at {0}; the last read failed",
   "assigned by the server",
   "auto-inv",
   "avg {0}",
@@ -3991,6 +4000,7 @@
   "the menu stays audible either way",
   "the mod?",
   "the oldest from {0}",
+  "the oldest from {0}; {1}",
   "the one automatic penalty",
   "the request failed",
   "the server gave no reason",
@@ -4055,6 +4065,7 @@
   "{0:N0} XP",
   "{0}  {1}%  ({2} picks)",
   "{0} (already reported)",
+  "{0} (as read at {1}; the last read failed)",
   "{0} (away) got {1}",
   "{0} (current)",
   "{0} (hold) - dance wheel; dancing locks your controls",
@@ -4063,6 +4074,8 @@
   "{0} (hold, in a match) - live scoreboard",
   "{0} (tap, while typing in chat) - switch the chat language channel",
   "{0} ({1} different regions)",
+  "{0} ({1})",
+  "{0} ({1})\u0004admin list caption",
   "{0} + {1} more",
   "{0} - cycle the chat overlay mode",
   "{0} - cycle your equipped map skins",
@@ -4072,6 +4085,8 @@
   "{0} - refused",
   "{0} - shoot.  {1} - block",
   "{0} - top of the ladder.",
+  "{0} - {1}",
+  "{0} - {1}\u0004ban region row",
   "{0} - {1} games - {2} played",
   "{0} - {1}, first seen {2}",
   "{0} - {1}, first seen {2}, last seen {3}",
@@ -4156,6 +4171,8 @@
   "{0} wins in a row",
   "{0} wins the game!",
   "{0} years ago",
+  "{0} {1}",
+  "{0} {1}\u0004admin chart column item",
   "{0}'s binder is private - they can still propose a trade to you",
   "{0}, also used by one other account",
   "{0}, also used by {1} other accounts",
@@ -4183,11 +4200,17 @@
   "{0}, on {1} days, used by no other account",
   "{0}, the oldest from {1}",
   "{0}, used by no other account",
+  "{0}, {1}",
+  "{0}, {1}\u0004admin word list",
   "{0}-card draw",
   "{0}-player FFA",
   "{0}-player FFA starting in 5 seconds!",
   "{0}: <color=#888>(not bound)</color>",
   "{0}: <color=#FF9966>OFF</color>",
+  "{0}: {1}",
+  "{0}: {1}\u0004admin chart column",
+  "{0}: {1}\u0004admin list caption",
+  "{0}: {1} (as read at {2}; the last read failed)",
   "{0}d {1}h {2}m",
   "{0}h ago",
   "{0}ms opp (peer-reported)"
@@ -4581,6 +4604,11 @@
   "1v1 record: series {0}W-{1}L ({2}%)   games {3}W-{4}L": {
    "surface": "PostSessionReport",
    "location": "ComposePlayerPanel1v1",
+   "kind": "TrF"
+  },
+  "1v1 {0}, 2v2 {1}, 1v2 {2}, FFA {3}": {
+   "surface": "AdminPageRules",
+   "location": "TileNote",
    "kind": "TrF"
   },
   "1v1: your opponent can take the game under the disconnect rules; the series may stay open.": {
@@ -11238,6 +11266,16 @@
    "location": "ForReview",
    "kind": "TrF"
   },
+  "For review: {0}; {1}": {
+   "surface": "AdminPageRules",
+   "location": "ForReview",
+   "kind": "TrF"
+  },
+  "For review: {0}; {1} (as read at {2}; the last read failed)": {
+   "surface": "AdminPageRules",
+   "location": "ForReview",
+   "kind": "TrF"
+  },
   "For sale": {
    "surface": "NativeUI",
    "location": "BuildCompareShopSalesPanel",
@@ -13613,11 +13651,6 @@
    "location": "AchievementDefs, BuildRankLadder, PerfRowLabel",
    "kind": "Tr, table"
   },
-  "Match": {
-   "surface": "AdminPageRules",
-   "location": "Details",
-   "kind": "Tr"
-  },
   "Match canceled (disconnect)": {
    "surface": "GameStateWatcher",
    "location": "PollRoomState",
@@ -13647,6 +13680,11 @@
    "surface": "ApiClient",
    "location": "OutboxPass",
    "kind": "ShowNotification"
+  },
+  "Match: {0}": {
+   "surface": "AdminPageRules",
+   "location": "Details",
+   "kind": "TrF"
   },
   "Matchmaking hiccup — putting you back in the Quick Match queue...": {
    "surface": "GameStateWatcher",
@@ -17809,8 +17847,8 @@
    "kind": "Tr"
   },
   "Series": {
-   "surface": "AdminPageRules, NativeUI",
-   "location": "BuildCompareNemesisPanel, Details",
+   "surface": "NativeUI",
+   "location": "BuildCompareNemesisPanel",
    "kind": "Tr"
   },
   "Series ID (UUID)": {
@@ -17864,8 +17902,8 @@
    "kind": "TrF"
   },
   "Series: {0}": {
-   "surface": "ApiClient",
-   "location": "ReportMatch, ReportTeamMatch",
+   "surface": "AdminPageRules, ApiClient",
+   "location": "Details, ReportMatch, ReportTeamMatch",
    "kind": "TrF"
   },
   "Server": {
@@ -20214,8 +20252,8 @@
    "kind": "TrF"
   },
   "Time": {
-   "surface": "AdminPageRules, NativeUI.Admin",
-   "location": "BuildAdminLog, Details",
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminLog",
    "kind": "Tr"
   },
   "Time in lead": {
@@ -20251,6 +20289,11 @@
   "Time's up - {0} picked automatically.": {
    "surface": "FfaMode",
    "location": "FfaLocalPickUI",
+   "kind": "TrF"
+  },
+  "Time: {0}": {
+   "surface": "AdminPageRules",
+   "location": "Details",
    "kind": "TrF"
   },
   "Timeline": {
@@ -20747,6 +20790,11 @@
    "surface": "AdminPageRules",
    "location": "TileNote",
    "kind": "Tr"
+  },
+  "UTC day: {0}": {
+   "surface": "AdminPageRules",
+   "location": "TileNote",
+   "kind": "TrF"
   },
   "Umber": {
    "surface": "shop catalog",
@@ -21258,6 +21306,11 @@
    "location": "WaitLine",
    "kind": "TrF"
   },
+  "Waiting: {0}; {1}": {
+   "surface": "AdminPageRules",
+   "location": "WaitLine",
+   "kind": "TrF"
+  },
   "Warlord": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -21409,8 +21462,8 @@
    "kind": "shop"
   },
   "What": {
-   "surface": "AdminPageRules, NativeUI.Admin",
-   "location": "BuildAdminLog, Details",
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminLog",
    "kind": "Tr"
   },
   "What each vanilla bug fix does and where it applies. Gating rules are in <color=#7FD4FF>Vanilla stays vanilla</color>: crash guards run everywhere, gameplay changes only where everyone is modded and agreed.\n\n<color=#FFD94D><b>ALWAYS ON - CRASH AND STATE GUARDS</b></color>\n\nThese run in every game, quickplay included. None changes a rule: each replaces a crash or a broken state with what the game intended.\n\n<color=#7FD4FF>Frozen inputs, dead Escape</color> - vanilla's input toggle crashes on a half-spawned player, freezing your keys at match found or permanently killing Escape. The mod skips the half-wired player and carries on.\n\n<color=#7FD4FF>Can't ready up</color> - vanilla can try to spawn you before the connection has joined a room and leave you with no ready ring. The mod holds the spawn until the room is real; after 30 seconds it returns you to the menu.\n\n<color=#7FD4FF>Dead blocks, silent Shield Charge, invisible Empower</color> - between games, vanilla can tear cards down in the wrong order and leave dead handlers on your block and gun: a block that does nothing, a Shield Charge that never triggers again, an invisible double-damage Empower. The mod scrubs them before every block and at every game and rematch start.\n\n<color=#7FD4FF>Phoenix revive crash</color> - after an FFA leaver, vanilla's Phoenix looks its revive target up by list position, crashes, and leaves them invisible and unhittable on every screen, forever. The revive now resolves by player ID.\n\n<color=#7FD4FF>One-screen health desync</color> - a sound-engine crash during lifesteal could abort your client's ENTIRE incoming hit, and ROUNDS never re-syncs health - the two screens then disagreed about your HP forever. The sound failure is swallowed so the damage still lands.\n\n<color=#7FD4FF>Display and audio repairs</color> - a leaver emptying a team no longer freezes everyone on the victory screen; a failed Steam name lookup is retried (15 tries over half a minute) instead of naming you 'PlayerName' all room; Chase's card text drops its Health line (vanilla never applies that stat - the card itself is unchanged); leaked sound voices no longer muffle the session; looping sounds (map saws, Abyssal Countdown's charge) stop when their round ends; plus expiring a leaking radar visual, quieting crown errors, and silencing pure log-noise crashes.\n\n<color=#FFD94D><b>ANY GAME - LOCAL REPAIRS</b></color>\n\nThese run in every online room too. Each repairs your screen's bookkeeping toward what the bullet's owner already decided - no rule changes, no new disagreements.\n\n<color=#7FD4FF>Spray loses auto-fire</color> - one Demonic Pact poisons every later game in the room: vanilla copies its no-auto-fire flag onto the gun and never clears it, turning Spray click-per-shot. Cleared between games.\n\n<color=#7FD4FF>Invisible Drill bullets</color> - a point-blank Drill bullet could go invisible on the other screen (its effect registered before the bullet finished initializing). The mod snaps it to its true position and re-registers the missing pieces.\n\n<color=#7FD4FF>Poison that lands but does nothing</color> - the same race hit poison: the bullet visibly hits on your screen but no damage follows, because the poison never registered on the remote copy. Re-registered, with a dedupe so it can never register twice for double damage.\n\n<color=#7FD4FF>Round-end phantom kills</color> - poison and burn ticks during the round-won animation could kill mid-transition and award a phantom round. Modded clients ignore damage-over-time and deaths during the transition window; full room-wide protection needs the room's (usually modded) host seat too.\n\n<color=#7FD4FF>Leftover bullets after the point</color> - vanilla never clears mid-air bullets at a point boundary, so an end-of-round poison bullet could hit you AFTER respawn. Each client now despawns its own bullets at the boundary, via vanilla's own despawn call.": {
@@ -21437,6 +21490,11 @@
    "surface": "AdminPageRules",
    "location": "BlockTitle",
    "kind": "Tr"
+  },
+  "What: {0}": {
+   "surface": "AdminPageRules",
+   "location": "Details",
+   "kind": "TrF"
   },
   "When a game counts": {
    "surface": "InfoLibrary",
@@ -21484,8 +21542,8 @@
    "kind": "shop"
   },
   "Who": {
-   "surface": "AdminPageRules, NativeUI.Admin",
-   "location": "BuildAdminLog, Details",
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminLog",
    "kind": "Tr"
   },
   "Who acted - type to search": {
@@ -21518,14 +21576,24 @@
    "location": "BuildCompareCardPickers",
    "kind": "Tr"
   },
+  "Who: {0}": {
+   "surface": "AdminPageRules",
+   "location": "Details",
+   "kind": "TrF"
+  },
   "Whom": {
-   "surface": "AdminPageRules, NativeUI.Admin",
-   "location": "BuildAdminLog, Details",
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminLog",
    "kind": "Tr"
   },
+  "Whom: {0}": {
+   "surface": "AdminPageRules",
+   "location": "Details",
+   "kind": "TrF"
+  },
   "Why": {
-   "surface": "AdminPageRules, NativeUI.Admin",
-   "location": "BuildAdminLog, Details",
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminLog",
    "kind": "Tr"
   },
   "Why are they being muted?": {
@@ -21536,6 +21604,11 @@
   "Why is {0} being muted?": {
    "surface": "NativeUI",
    "location": "StartChatMuteFlow",
+   "kind": "TrF"
+  },
+  "Why: {0}": {
+   "surface": "AdminPageRules",
+   "location": "Details",
    "kind": "TrF"
   },
   "Win": {
@@ -22441,11 +22514,6 @@
   "as many as the 7-day mean of {0}": {
    "surface": "AdminPageRules",
    "location": "Against",
-   "kind": "TrF"
-  },
-  "as read at {0}; the last read failed": {
-   "surface": "AdminPageRules",
-   "location": "ListHead",
    "kind": "TrF"
   },
   "assigned by the server": {
@@ -24143,6 +24211,11 @@
    "location": "TileNote",
    "kind": "TrF"
   },
+  "the oldest from {0}; {1}": {
+   "surface": "AdminPageRules",
+   "location": "TileNote",
+   "kind": "TrF"
+  },
   "the one automatic penalty": {
    "surface": "InfoViz",
    "location": "BuildAnticheatPipeline",
@@ -24463,6 +24536,11 @@
    "location": "OtherLabel",
    "kind": "TrF"
   },
+  "{0} (as read at {1}; the last read failed)": {
+   "surface": "AdminPageRules",
+   "location": "ListHead",
+   "kind": "TrF"
+  },
   "{0} (away) got {1}": {
    "surface": "FfaMode",
    "location": "ApplyManifestPick",
@@ -24502,6 +24580,16 @@
    "surface": "BanListRules",
    "location": "RegionText",
    "kind": "TrF"
+  },
+  "{0} ({1})": {
+   "surface": "AdminPageRules",
+   "location": "ListHead",
+   "kind": "TrCF fallback"
+  },
+  "{0} ({1})\u0004admin list caption": {
+   "surface": "AdminPageRules",
+   "location": "ListHead",
+   "kind": "TrCF:admin list caption"
   },
   "{0} + {1} more": {
    "surface": "SpectatorHud",
@@ -24547,6 +24635,16 @@
    "surface": "TitleLaddersUI",
    "location": "ProgressText",
    "kind": "TrF"
+  },
+  "{0} - {1}": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrCF fallback"
+  },
+  "{0} - {1}\u0004ban region row": {
+   "surface": "BanListRules",
+   "location": "RegionRowText",
+   "kind": "TrCF:ban region row"
   },
   "{0} - {1} games - {2} played": {
    "surface": "SessionReportModel",
@@ -24968,6 +25066,16 @@
    "location": "Ago",
    "kind": "TrF"
   },
+  "{0} {1}": {
+   "surface": "AdminPageRules",
+   "location": "Column",
+   "kind": "TrCF fallback"
+  },
+  "{0} {1}\u0004admin chart column item": {
+   "surface": "AdminPageRules",
+   "location": "Column",
+   "kind": "TrCF:admin chart column item"
+  },
   "{0}'s binder is private - they can still propose a trade to you": {
    "surface": "PlayerCardsUI",
    "location": "RefreshCompose",
@@ -25103,6 +25211,16 @@
    "location": "LinkRowText",
    "kind": "TrF"
   },
+  "{0}, {1}": {
+   "surface": "AdminPageRules",
+   "location": "WordList",
+   "kind": "TrCF fallback"
+  },
+  "{0}, {1}\u0004admin word list": {
+   "surface": "AdminPageRules",
+   "location": "WordList",
+   "kind": "TrCF:admin word list"
+  },
   "{0}-card draw": {
    "surface": "NativeUI",
    "location": "FfaSettingsSummaryBits",
@@ -25126,6 +25244,26 @@
   "{0}: <color=#FF9966>OFF</color>": {
    "surface": "NativeUI",
    "location": "PaintPerfRow",
+   "kind": "TrF"
+  },
+  "{0}: {1}": {
+   "surface": "AdminPageRules",
+   "location": "Column, ListHead, One",
+   "kind": "TrCF fallback"
+  },
+  "{0}: {1}\u0004admin chart column": {
+   "surface": "AdminPageRules",
+   "location": "Column, One",
+   "kind": "TrCF:admin chart column"
+  },
+  "{0}: {1}\u0004admin list caption": {
+   "surface": "AdminPageRules",
+   "location": "ListHead",
+   "kind": "TrCF:admin list caption"
+  },
+  "{0}: {1} (as read at {2}; the last read failed)": {
+   "surface": "AdminPageRules",
+   "location": "ListHead",
    "kind": "TrF"
   },
   "{0}d {1}h {2}m": {

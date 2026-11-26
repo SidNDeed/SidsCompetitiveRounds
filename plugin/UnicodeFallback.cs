@@ -393,7 +393,8 @@ namespace CompetitiveRounds
         {
             if (_batchFailureLogged) return;
             _batchFailureLogged = true;
-            Plugin.Log.LogWarning("[FONT] glyph batch failed: " + UnwrapMessage(ex)
+            var cause = Unwrap(ex);   // M1 (FIX2): the exception's type, never its text
+            Plugin.Log.LogWarning("[FONT] glyph batch failed: " + cause.GetType().Name
                 + " (repeats are silent until the next locale switch)");
         }
 
@@ -555,16 +556,17 @@ namespace CompetitiveRounds
                 {
                     state.FaceLoadFailures++;
                     skippedFont = true;
+                    var cause = Unwrap(faceEx);   // M1 (FIX2): the exception's type, never its text
                     if (state.FaceLoadFailures >= MaxFaceLoadFailures)
                     {
                         state.Disabled = true;
-                        Plugin.Log.LogWarning("[FONT] fallback '" + state.Name + "' disabled after "
-                            + state.FaceLoadFailures + " face-load failures: " + UnwrapMessage(faceEx));
+                        Plugin.Log.LogWarning("[FONT] a fallback font is disabled after "
+                            + MaxFaceLoadFailures + " face-load failures: " + cause.GetType().Name);
                     }
                     else if (state.FaceLoadFailures == 1)
                     {
-                        Plugin.Log.LogWarning("[FONT] face load failed for '" + state.Name
-                            + "' — skipped this pass: " + UnwrapMessage(faceEx));
+                        Plugin.Log.LogWarning("[FONT] a fallback font's face load failed, skipped this pass: "
+                            + cause.GetType().Name);
                     }
                     continue;
                 }
@@ -1039,9 +1041,14 @@ namespace CompetitiveRounds
 
         private static string UnwrapMessage(Exception ex)
         {
+            return Unwrap(ex).Message;
+        }
+
+        private static Exception Unwrap(Exception ex)
+        {
             while (ex is TargetInvocationException && ex.InnerException != null)
                 ex = ex.InnerException;
-            return ex.Message;
+            return ex;
         }
 
         private sealed class FontState

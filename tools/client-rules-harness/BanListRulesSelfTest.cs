@@ -657,6 +657,11 @@ namespace CompetitiveRounds
                 string sv = LinkRowText(links[23], BFlat, BDate) + "|" + RegionRowText(regions[3], BFlat, BDate);
                 Eq(r, "sentences (F11): a row in another language is that language's whole template",
                    sv, "samma nätverk, på 4 dagar, senast 2026-11-03, används också av 3 andra konton|region okänd - VPN, först sedd 2026-11-01, senast sedd 2026-11-02");
+                // M9 (CLIENT-FOLD-4-FIX2): a known region with no day is a template too; under a
+                // catalogue whose template carries a mark of its own, the row shows that mark.
+                I18n.RegisterCatalogue("zz", new Dictionary<string, string> { ["{0} - {1}\u0004ban region row"] = "{0} ~ {1}" });
+                I18n.HarnessLocale = "zz";
+                Eq(r, "sentences (M9): a known region with no day is the catalogue's whole template", RegionRowText(regions[4], BFlat, BDate), "Made Up Land ~ VPN");
             }
             finally { I18n.HarnessLocale = was; }
         }
@@ -729,6 +734,7 @@ namespace CompetitiveRounds
             "{0} - {1}, first seen {2}",
             "{0} - {1}, last seen {2}",
             "{0} - {1}, first seen {2}, last seen {3}",
+            "{0} - {1}\u0004ban region row",
             "{0}, used by no other account",
             "{0}, also used by one other account",
             "{0}, also used by {1} other accounts",

@@ -17,5 +17,12 @@ namespace CompetitiveRounds
         }
 
         internal static double Now { get { return Time.realtimeSinceStartup; } }
+
+        /// <summary>M3 (CLIENT-FOLD-4-FIX2): a page's busy mark for an admin request: the
+        /// plugin's behaviour as its host, the real-time clock, the admin read's bound.</summary>
+        internal static FlightFlag AdminFlag()
+        {
+            return new FlightFlag(InFlightMark.AdminReadSeconds, () => Now, OfPlugin);
+        }
     }
 }

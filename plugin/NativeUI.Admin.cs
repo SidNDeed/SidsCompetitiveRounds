@@ -260,8 +260,11 @@ namespace CompetitiveRounds
         /// <summary>Forget every page body and what stands in it. The answers in
         /// hand stay while the identity and its flags stay: the pages are filled
         /// from them when they are built again. A change of identity or the loss of
-        /// a flag drops the answers too, through DropAdminData, which ApiClient's
-        /// one drop (DropAuthorityData) calls; nothing else drops them.</summary>
+        /// a flag drops every answer, through DropAdminData, which ApiClient's one
+        /// drop (DropAuthorityData) calls. The moderator log's answer is also
+        /// dropped by its own page: when it is opened at a record (OpenAdminLogAt,
+        /// whose filters it clears) and when a read for another question fails
+        /// in AskAdminLog (the rows held answer the question before it).</summary>
         private static void ClearAdminPages()
         {
             for (int p = 0; p < adminPages.Length; p++)
@@ -269,6 +272,7 @@ namespace CompetitiveRounds
                 if (adminPages[p] != null) UnityEngine.Object.Destroy(adminPages[p]);
                 adminPages[p] = null;
             }
+            adminAskedOpen = -1;   // M7: a page built again asks its reads again
             adminFlagRowPool.Clear(); adminBanRowPool.Clear(); adminSeriesRowPool.Clear();
             adminQuarantineRowPool.Clear();   // its bindings are written again by each row's next fill
             adminFlagsContainer = adminBansContainer = adminSeriesContainer = adminQuarantineContainer = null;
@@ -285,6 +289,8 @@ namespace CompetitiveRounds
         /// statement per field: the census test holds each one here.</summary>
         internal static void DropAdminData()
         {
+            ClosePageWindows();   // H1: every surface over the page closes, emptied, before the data goes
+            adminAskedOpen = -1;   // M7: the next opening of a page under the new identity asks its reads
             adminOv = null;
             adminOvAt = default(DateTime);
             adminOvSkew = TimeSpan.Zero;
@@ -424,12 +430,16 @@ namespace CompetitiveRounds
         /// <summary>The reads of the page that is open: asked when it is opened,
         /// and again by the bottom bar's Refresh. A moderator's opening asks
         /// nothing; their Refresh asks the mute list, as before.</summary>
-        private static void AskAdminPage()
+        private static void AskAdminPage(bool press = false)
         {
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
             if (!ApiClient.IsAdmin) return;
-            switch (AdminMenuRules.ClampPage(adminPage, true))
+            int shown = (int)AdminMenuRules.ClampPage(adminPage, true);
+            // M7 (FIX2): one opening asks each page's reads once, whichever path reaches it first.
+            if (!AdminMenuRules.AskOnOpen(press, adminAskedOpen, adminAskedPage, AdminOpening, shown)) return;
+            adminAskedOpen = AdminOpening; adminAskedPage = shown;
+            switch ((AdminMenuRules.Page)shown)
             {
                 case AdminMenuRules.Page.Overview: AskAdminOverview(); break;
                 case AdminMenuRules.Page.Bans: ApiClient.FetchBannedUsers(sid); break;
@@ -440,19 +450,23 @@ namespace CompetitiveRounds
             }
         }
 
-        /// <summary>The bottom bar's Refresh on this tab (RefreshData).</summary>
-        private static void RefreshAdminData()
+        /// <summary>The bottom bar's Refresh on this tab (RefreshData): `press` is true for
+        /// the button and false for the overlay's opening (Open calls RefreshData too).</summary>
+        private static void RefreshAdminData(bool press)
         {
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
             // Every other read here is admin-HMAC gated, so for a moderator it is a
             // guaranteed 403; the mute list is the only live data on their view.
             if (!ApiClient.IsAdmin) { if (ApiClient.IsChatModerator) ApiClient.FetchChatMutes(sid); return; }
-            AskAdminPage();
+            AskAdminPage(press);
             // On the Server page the press reads the overview as well (its opening
             // asks nothing of it).
-            if (AdminMenuRules.ClampPage(adminPage, true) == AdminMenuRules.Page.Server) AskAdminOverview();
+            if (press && AdminMenuRules.ClampPage(adminPage, true) == AdminMenuRules.Page.Server) AskAdminOverview();
         }
+
+        // M7 (FIX2): the opening and the page of the last ask (AskAdminPage).
+        private static int adminAskedOpen = -1, adminAskedPage = -1;
 
         private static void RefreshAdmin()
         {
@@ -478,7 +492,7 @@ namespace CompetitiveRounds
         internal static void AdminTickFailed(Exception ex)
         {
             if (adminShown >= 0) adminTickStopped |= 1 << adminShown;
-            Plugin.Log.LogWarning("[ADMIN] the pointer work of page " + adminShown + " stopped: " + ex);
+            Plugin.Log.LogWarning("[ADMIN] the pointer work of the shown admin page stopped: " + ex.GetType().Name);
         }
 
         /// <summary>One frame of the open panel (AdminTicker).</summary>
@@ -1417,8 +1431,10 @@ namespace CompetitiveRounds
             if (string.IsNullOrEmpty(sid)) return;
             if (adminLogActor.Length > 0) { SetAdminLogActor("", ""); return; }
             // The roster and whoever wrote a record of this page.
+            int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
             ApiClient.FetchAdminAdmins(sid, ok =>
             {
+                if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                 var labels = new Dictionary<string, string>(StringComparer.Ordinal);
                 var keys = new List<string>();
                 if (adminLog != null)
@@ -1706,10 +1722,13 @@ namespace CompetitiveRounds
                     (sid, pname) => { if (!string.IsNullOrEmpty(sid)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, sid, true,
                         (ok, resp) => ShowArtistResult(ok, ok ? I18n.TrF("Artist role granted to {0}.", pname) : resp)); }));
             AdminLauncher(slots, "AArtR", () =>
+            {
                 // Bug batch item 5: revoking should list the CURRENT artists, not
                 // ask for a raw Steam64.
+                int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                 ApiClient.FetchArtistsList(ok =>
                 {
+                    if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                     var roster = ApiClient.CachedAllArtists;
                     if (roster == null || roster.Count == 0)
                     {
@@ -1724,7 +1743,8 @@ namespace CompetitiveRounds
                         picked => { if (!string.IsNullOrEmpty(picked)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, picked, false,
                             (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Artist revoked.") : resp)); },
                         actionLabel: I18n.Tr("Revoke"), showClear: false);
-                }));
+                });
+            });
             BuildAdminTranslators(slots);
             FillAdminServer();
         }
@@ -1746,16 +1766,19 @@ namespace CompetitiveRounds
                             lang =>
                             {
                                 if (string.IsNullOrEmpty(lang)) return;
-                                ApiClient.AdminSetI18nGrant(MatchTracker.LocalSteamId, sid, lang, true,
+                                ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.AdminSetI18nGrant(nowId, sid, lang, true,
                                     (ok, resp) => ShowArtistResult(ok, ok
                                         ? I18n.TrF("{0} can now translate {1}.", pname, lang.ToUpperInvariant())
-                                        : resp));
+                                        : resp)));
                             },
                             actionLabel: I18n.Tr("Grant"), showClear: false, itemNoun: "");
                     }));
             AdminLauncher(slots, "ATrR", () =>
+            {
+                int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                 ApiClient.FetchI18nGrants(MatchTracker.LocalSteamId, ok =>
                 {
+                    if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                     var roster = ApiClient.CachedI18nGrants;
                     if (!ok || roster == null)
                     { ShowArtistResult(false, I18n.Tr("the translators could not be read")); return; }
@@ -1787,12 +1810,13 @@ namespace CompetitiveRounds
                             // separator is the only unambiguous one.
                             int bar = picked.LastIndexOf('|');
                             if (bar <= 0) return;
-                            ApiClient.AdminSetI18nGrant(MatchTracker.LocalSteamId,
+                            ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.AdminSetI18nGrant(nowId,
                                 picked.Substring(0, bar), picked.Substring(bar + 1), false,
-                                (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Translation role revoked.") : resp));
+                                (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Translation role revoked.") : resp)));
                         },
                         actionLabel: I18n.Tr("Revoke"), showClear: false, itemNoun: "");
-                }));
+                });
+            });
         }
 
         private static void AskAdminServer()

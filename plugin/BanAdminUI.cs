@@ -129,7 +129,7 @@ namespace CompetitiveRounds
                         if (row != null && row.rec != null && !ReferenceEquals(row.rec, entry) && row.steam_id == edit.SteamId)
                             BanRules.ApplySaved(row.rec, save, a);
                 NativeUI.MarkDirty();
-                ApiClient.FetchBannedUsers(sid);
+                ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId));
             });
         }
 
@@ -188,10 +188,11 @@ namespace CompetitiveRounds
             if (_clearFocus) { _clearFocus = false; GUIUtility.keyboardControl = 0; }
             // A real Escape is taken in NativeUI.Tick (Update, before this draw) by
             // the overlay's one rule (OverlayRules.EscapeCloses, through
-            // CompetitiveUI.ConsumePromptEscape), which closes these windows alone;
-            // this branch answers an Escape event that reaches the draw all the same.
+            // CompetitiveUI.ConsumePromptEscape), which closes the topmost surface
+            // alone; this branch does nothing in a frame whose Escape was taken there
+            // (M5), so a surface over these windows never closes them with it.
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { Close(); ev.Use(); return; }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { Close(); ev.Use(); return; }
             if (_edit != null) DrawEditor();
             else DrawLinks();
         }
@@ -208,7 +209,7 @@ namespace CompetitiveRounds
             if (_failLogged) return;
             _failLogged = true;
             Plugin.Log.LogWarning("[ADMIN] a ban window closed after an error: "
-                                  + (ex == null ? "(none)" : ex.GetType().Name + ": " + ex.Message));
+                                  + (ex == null ? "(none)" : ex.GetType().Name));   // M1 (FIX2): the type, never the text
         }
 
         /// <summary>The windows' IMGUI backdrop: a mouse or wheel event their

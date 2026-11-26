@@ -231,6 +231,21 @@ namespace CompetitiveRounds
                 }
                 Check(r, "i18n: every launcher, header-launcher, verdict and page key has a translation in es, ru, uk and sv (allowed to equal English: es Chat, sv Server)",
                     missing.Length == 0, missing.Length == 0 ? "keys=" + AllKeys().Count + " sameAsEnglish=" + sameCount : missing.ToString().TrimEnd());
+
+                // M7 (FIX2): one opening asks each page's reads once; a press always asks.
+                int askedOpen = -1, askedPage = -1, sent = 0;
+                Func<bool, int, int, bool> ask = (press, open, page) =>
+                {
+                    if (!AskOnOpen(press, askedOpen, askedPage, open, page)) return false;
+                    askedOpen = open; askedPage = page; sent++; return true;
+                };
+                // opening 7: the build asks, then the tab's path and the rebuild's switch reach the same page
+                string m7 = ask(false, 7, 1) + "," + ask(false, 7, 1) + "," + ask(false, 7, 1);
+                Check(r, "reads: one opening sends one read of its page whichever paths reach it",
+                    m7 == "True,False,False" && sent == 1, m7 + " sent=" + sent);
+                string m7b = ask(true, 7, 1) + "," + ask(false, 7, 2) + "," + ask(false, 8, 2);
+                Check(r, "reads: a press of Refresh asks again; another page or another opening asks once",
+                    m7b == "True,True,True" && sent == 4, m7b + " sent=" + sent);
             }
             finally { I18n.HarnessLocale = savedLocale; }
             return r;

@@ -890,7 +890,8 @@ namespace CompetitiveRounds
         internal static string RegionRowText(BanRegion g, Func<string, string> flat, Func<string, string> date)
         {
             // F11 (CLIENT-FOLD-4-FIX1): one template per form; the connection word and the days
-            // stand in its places. A known region with no day holds one translated part only.
+            // stand in its places. M9 (CLIENT-FOLD-4-FIX2): a known region with no day is the
+            // template "{0} - {1}" too.
             string conn = ConnText(g.ConnClass, flat);
             string first = Blank(g.FirstAt) ? "" : date(g.FirstAt);
             string last = Blank(g.LastAt) ? "" : date(g.LastAt);
@@ -911,7 +912,7 @@ namespace CompetitiveRounds
                 case 1: return I18n.TrF("{0} - {1}, first seen {2}", region, conn, first);
                 case 2: return I18n.TrF("{0} - {1}, last seen {2}", region, conn, last);
                 case 3: return I18n.TrF("{0} - {1}, first seen {2}, last seen {3}", region, conn, first, last);
-                default: return region + " - " + conn;
+                default: return I18n.TrCF("ban region row", "{0} - {1}", region, conn);
             }
         }
 

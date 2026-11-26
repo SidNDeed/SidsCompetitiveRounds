@@ -188,19 +188,22 @@ namespace CompetitiveRounds
         internal static string TileNote(int i, AdminModel.Overview o, DateTime now)
         {
             if (o == null) return "";
+            // M9 (CLIENT-FOLD-4-FIX2): each form is one template; the punctuation stands in it.
             switch (i)
             {
                 case 0: return o.LiveGames.Known ? I18n.TrF("Games running now: {0}", Num(o.LiveGames)) : o.LiveGames.State == AdminModel.Have.Null ? I18n.Tr("running games: not measured on this server") : "";
-                case 1: return QueueSum(o).Known ? "1v1 " + Num(o.Queue1v1) + ", 2v2 " + Num(o.Queue2v2) + ", 1v2 " + Num(o.Queue1v2) + ", FFA " + Num(o.QueueFfa) : "";
-                case 2: return o.GamesToday.Known ? I18n.Tr("UTC day") + (o.GamesAvg7.Known ? ": " + Against(o.GamesToday, o.GamesAvg7) : "") : "";
+                case 1: return QueueSum(o).Known ? I18n.TrF("1v1 {0}, 2v2 {1}, 1v2 {2}, FFA {3}", Num(o.Queue1v1), Num(o.Queue2v2), Num(o.Queue1v2), Num(o.QueueFfa)) : "";
+                case 2:
+                    if (!o.GamesToday.Known) return "";
+                    return o.GamesAvg7.Known ? I18n.TrF("UTC day: {0}", Against(o.GamesToday, o.GamesAvg7)) : I18n.Tr("UTC day");
                 case 3:
                     int? sum = AdminModel.WaitSum(o);
                     if (!sum.HasValue) return "";
                     string left = WaitLeftOut(o);
                     if (sum.Value == 0) return left.Length > 0 ? left : I18n.Tr("nothing waits");
                     string age = Age(AdminModel.WaitOldest(o), now);
-                    age = age.Length > 0 ? I18n.TrF("the oldest from {0}", age) : "";
-                    return left.Length == 0 ? age : age.Length == 0 ? left : age + "; " + left;
+                    if (age.Length == 0) return left;
+                    return left.Length == 0 ? I18n.TrF("the oldest from {0}", age) : I18n.TrF("the oldest from {0}; {1}", age, left);
                 default: return o.BansEnding.Known ? I18n.TrF("End within 7 days: {0}", Num(o.BansEnding)) : "";
             }
         }
@@ -211,10 +214,14 @@ namespace CompetitiveRounds
         {
             var l = AdminModel.WaitLeftOut(o);
             if (l.Count == 0) return "";
-            var sb = new StringBuilder();
-            for (int i = 0; i < l.Count; i++) sb.Append(i == 0 ? "" : ", ").Append(WaitWord(l[i]));
-            return I18n.TrF("not counted: {0}", sb.ToString());
+            string words = WaitWord(l[0]);
+            for (int i = 1; i < l.Count; i++) words = WordList(words, WaitWord(l[i]));
+            return I18n.TrF("not counted: {0}", words);
         }
+
+        /// <summary>A list of words, one more word at its end: the list's separator is
+        /// the catalogue's (M9), never code's.</summary>
+        internal static string WordList(string list, string word) { return I18n.TrCF("admin word list", "{0}, {1}", list, word); }
 
         /// <summary>Today against the mean of the seven full days before, with
         /// the difference in words.</summary>
@@ -303,22 +310,23 @@ namespace CompetitiveRounds
         /// that was not read says so.</summary>
         internal static string Column(string when, string[] words, int?[][] series, int i)
         {
-            var sb = new StringBuilder();
-            sb.Append(when).Append(": ");
+            // M9 (CLIENT-FOLD-4-FIX2): the column, each word with its number and the list are
+            // templates of the catalogue.
+            string list = "";
             for (int s = 0; s < words.Length; s++)
             {
-                if (s > 0) sb.Append(", ");
                 int? v = series != null && s < series.Length && series[s] != null && i >= 0 && i < series[s].Length ? series[s][i] : null;
-                sb.Append(words[s]).Append(' ').Append(v.HasValue ? N(v.Value) : I18n.Tr("no reading"));
+                string item = I18n.TrCF("admin chart column item", "{0} {1}", words[s], v.HasValue ? N(v.Value) : I18n.Tr("no reading"));
+                list = s == 0 ? item : WordList(list, item);
             }
-            return sb.ToString();
+            return I18n.TrCF("admin chart column", "{0}: {1}", when, list);
         }
 
         /// <summary>One column of one series: "2026-11: 14".</summary>
         internal static string One(string when, int?[] series, int i)
         {
             int? v = series != null && i >= 0 && i < series.Length ? series[i] : null;
-            return when + ": " + (v.HasValue ? N(v.Value) : I18n.Tr("no reading"));
+            return I18n.TrCF("admin chart column", "{0}: {1}", when, v.HasValue ? N(v.Value) : I18n.Tr("no reading"));
         }
 
         // ---- what waits ------------------------------------------------------------
@@ -355,9 +363,11 @@ namespace CompetitiveRounds
         {
             int? sum = AdminModel.WaitSum(o);
             if (!sum.HasValue) return I18n.TrF("For review: {0}", none);
-            string left = WaitLeftOut(o);
-            string v = N(sum.Value) + (left.Length > 0 ? "; " + left : "");
-            return read == ReadSays.Stale ? I18n.TrF("For review: {0} (as read at {1}; the last read failed)", v, when) : I18n.TrF("For review: {0}", v);
+            string left = WaitLeftOut(o), n = N(sum.Value);
+            if (read == ReadSays.Stale)
+                return left.Length > 0 ? I18n.TrF("For review: {0}; {1} (as read at {2}; the last read failed)", n, left, when)
+                                       : I18n.TrF("For review: {0} (as read at {1}; the last read failed)", n, when);
+            return left.Length > 0 ? I18n.TrF("For review: {0}; {1}", n, left) : I18n.TrF("For review: {0}", n);
         }
 
         internal static string WaitLine(AdminModel.Overview o)
@@ -365,7 +375,7 @@ namespace CompetitiveRounds
             int? sum = AdminModel.WaitSum(o);
             if (!sum.HasValue) return "";
             string left = WaitLeftOut(o);
-            if (left.Length > 0) return I18n.TrF("Waiting: {0}", N(sum.Value)) + "; " + left;
+            if (left.Length > 0) return I18n.TrF("Waiting: {0}; {1}", N(sum.Value), left);
             return sum.Value == 0 ? I18n.Tr("nothing waits") : I18n.TrF("Waiting: {0}", N(sum.Value));
         }
 
@@ -436,14 +446,17 @@ namespace CompetitiveRounds
 
         /// <summary>What a list may say. Before its own read answered it has no
         /// count and is not empty; a list whose newest read failed says so over
-        /// the rows it has.</summary>
+        /// the rows it has. M6 (CLIENT-FOLD-4-FIX2): after a failed read no number
+        /// shows until a read succeeds, a retry in flight included; a read under
+        /// way after a good one keeps the number. M3: a read given up (its host
+        /// gone or its bound passed) counts as failed.</summary>
         internal static ListSays Says(bool read, bool failed, bool underWay, int count)
         {
             if (!read) return underWay ? ListSays.Reading : failed ? ListSays.Failed : ListSays.NotAsked;
-            if (failed && !underWay) return ListSays.Stale;
+            if (failed) return ListSays.Stale;
             return count == 0 ? ListSays.None : ListSays.Count;
         }
-        internal static ListSays Says(AdminModel.ListState s, int count) { return Says(s.Read, s.Failed, s.UnderWay, count); }
+        internal static ListSays Says(AdminModel.ListState s, int count) { return Says(s.Read, s.Failed || s.GaveUp, s.UnderWay, count); }
 
         /// <summary>A list's caption: its name with its count, or with the words of
         /// its state. `none` is the list's own word for empty. A list whose newest
@@ -451,12 +464,15 @@ namespace CompetitiveRounds
         /// under its name with that read's time, `when`.</summary>
         internal static string ListHead(string name, ListSays s, int count, string none, string when)
         {
+            // M9 (CLIENT-FOLD-4-FIX2): each form is one template with the name in its place.
             switch (s)
             {
-                case ListSays.Count: return name + " (" + N(count) + ")";
-                case ListSays.None: return name + ": " + none;
-                case ListSays.Stale: return name + (count == 0 ? ": " + none : "") + " (" + I18n.TrF("as read at {0}; the last read failed", when) + ")";
-                default: return name + ": " + ListNone(s, none);
+                case ListSays.Count: return I18n.TrCF("admin list caption", "{0} ({1})", name, N(count));
+                case ListSays.None: return I18n.TrCF("admin list caption", "{0}: {1}", name, none);
+                case ListSays.Stale:
+                    return count == 0 ? I18n.TrF("{0}: {1} (as read at {2}; the last read failed)", name, none, when)
+                                      : I18n.TrF("{0} (as read at {1}; the last read failed)", name, when);
+                default: return I18n.TrCF("admin list caption", "{0}: {1}", name, ListNone(s, none));
             }
         }
 
@@ -625,26 +641,32 @@ namespace CompetitiveRounds
         internal static string Details(AdminModel.LogRow r, string when)
         {
             if (r == null) return "";
+            // M9 (CLIENT-FOLD-4-FIX2): each fact's line is one template, its label and colon in it.
             var sb = new StringBuilder();
-            Line(sb, I18n.Tr("Time"), when);
-            Line(sb, I18n.Tr("Who"), Who(r) + (r.Actor.Length > 0 && r.Actor != Who(r) ? " (" + r.Actor + ")" : ""));
-            Line(sb, I18n.Tr("What"), r.Label.Length > 0 ? r.Label : r.Action);
+            Line(sb, when, I18n.TrF("Time: {0}", when));
+            string who = Who(r) + (r.Actor.Length > 0 && r.Actor != Who(r) ? " (" + r.Actor + ")" : "");
+            Line(sb, who, I18n.TrF("Who: {0}", who));
+            string what = r.Label.Length > 0 ? r.Label : r.Action;
+            Line(sb, what, I18n.TrF("What: {0}", what));
             for (int i = 0; i < r.Players.Count; i++)
-                Line(sb, i == 0 ? I18n.Tr("Whom") : "", r.Players[i].Name.Length > 0 ? r.Players[i].Name + " (" + r.Players[i].SteamId + ")" : r.Players[i].SteamId);
-            if (r.Players.Count == 0) Line(sb, I18n.Tr("Whom"), r.TargetSteamId);
-            Line(sb, I18n.Tr("Match"), r.TargetMatchId);
-            Line(sb, I18n.Tr("Series"), r.TargetSeriesId);
-            Line(sb, I18n.Tr("Why"), r.Reason);
+            {
+                string whom = r.Players[i].Name.Length > 0 ? r.Players[i].Name + " (" + r.Players[i].SteamId + ")" : r.Players[i].SteamId;
+                Line(sb, whom, i == 0 ? I18n.TrF("Whom: {0}", whom) : "    " + whom);
+            }
+            if (r.Players.Count == 0) Line(sb, r.TargetSteamId, I18n.TrF("Whom: {0}", r.TargetSteamId));
+            Line(sb, r.TargetMatchId, I18n.TrF("Match: {0}", r.TargetMatchId));
+            Line(sb, r.TargetSeriesId, I18n.TrF("Series: {0}", r.TargetSeriesId));
+            Line(sb, r.Reason, I18n.TrF("Why: {0}", r.Reason));
             if (r.Sentence.Length > 0) sb.Append('\n').Append(r.Sentence).Append('\n');
             if (r.Details.Length > 0) sb.Append('\n').Append(r.Details).Append('\n');
             return sb.ToString().TrimEnd('\n');
         }
 
-        private static void Line(StringBuilder sb, string word, string value)
+        /// <summary>One fact's whole line, when the fact has a value.</summary>
+        private static void Line(StringBuilder sb, string value, string line)
         {
             if (string.IsNullOrEmpty(value)) return;
-            if (word.Length > 0) sb.Append(word).Append(": "); else sb.Append("    ");
-            sb.Append(value).Append('\n');
+            sb.Append(line).Append('\n');
         }
 
         /// <summary>The caption of the table: which records of how many.</summary>

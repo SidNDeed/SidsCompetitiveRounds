@@ -2231,6 +2231,8 @@ namespace CompetitiveRounds
         /// a deferred action armed against one page instance compares this so a
         /// rebuild back to the same tab, or a close/reopen, never replays it.</summary>
         internal static int PageGeneration;
+        /// <summary>M7 (CLIENT-FOLD-4-FIX2): counts the openings of the overlay (Open, before its build).</summary>
+        internal static int AdminOpening;
         private static Component listMenu;
         private static GameObject[] tabPanels;
         // (item 7 reorg) Two-row navigation: 9 top-level GROUP buttons + a sub-tab
@@ -2710,6 +2712,7 @@ namespace CompetitiveRounds
             /* Bug #46: use IsInOnlineRoom, not IsInRoom — Photon's OfflineMode (Sandbox)
              * counts as "in a room" and lingers at the main menu after leaving Sandbox,
              * which kept inGameMode=true and hid the ranked Disable button until relaunch. */
+            AdminOpening++;   // M7 (FIX2): one opening asks each admin page's reads once, whichever path reaches it
             bool inRoom=GameStateWatcher.IsInOnlineRoom;
             inGameMode=inRoom;
             // Always use our own overlay canvas - guarantees we render on top of all ROUNDS UI
@@ -2740,17 +2743,56 @@ namespace CompetitiveRounds
         /// bypassModalBlock and the IMGUI amount prompt renders independent
         /// of IsOpen — either surviving a close can stake real gold over
         /// live combat).</summary>
-        /// <summary>The windows that stand over ONE page of the overlay (CLIENT-FOLD-4-FIX1
-        /// F5): the Bans page's details editor and links window. ONE list, closed at
-        /// every departure from the page: a change of tab (SwitchTab, which the tab
-        /// buttons and both DevOpenTab levers reach), a change of admin page
-        /// (OpenAdminPage), and through TeardownOverlaySurfaces the overlay's close,
-        /// its rebuild after a change of language and its recovery after a host
-        /// respawn; the flags' loss drops them (ApiClient.DropAuthorityData). Add a
-        /// future window over a page HERE, never to one caller.</summary>
-        internal static void ClosePageWindows(){try{BanAdminUI.CloseWindows();}catch{}}
+        /// <summary>H1 (CLIENT-FOLD-4-FIX2): the surfaces that stand over a page of the
+        /// overlay, ONE list: the Bans page's details editor and links window, the list
+        /// picker, the info popup, CompetitiveUI's prompts and admin windows, and the
+        /// player report form and the admin report viewer. Each closer empties what its
+        /// surface was opened with. Add a future surface over a page HERE, never to one
+        /// caller.</summary>
+        internal static readonly SurfaceSet PageSurfaces = new SurfaceSet()
+            .Add("bans windows", BanAdminUI.CloseWindows)
+            .Add("list picker", HidePicker)
+            .Add("info popup", HideInfoPopup)
+            .Add("prompts and admin windows", CompetitiveUI.ClosePageSurfaces)
+            .Add("report surfaces", PlayerReportUI.ClosePageSurfaces)
+            .Add("trail preview", TrailPreview.Stop);
 
-        private static void TeardownOverlaySurfaces(){ClosePageWindows();CutTip.Hide();/* UI pass 1 (U4): it is ticked by the open page alone */try{ProfileCard.Teardown();}catch{}try{PlayerCardsUI.OnOverlayClosed();}catch{}/* Sept 12 (Player Cards): the full-screen card view is a persistent overlay child - it closes on EVERY close path (#369), and the next open counts as a tab visit */try{TitleLaddersUI.CollapseDropdown();}catch{}/* Five-tier ladders (board row 29): the ladder dropdown under its Shop entry closes on EVERY close path (#369), so the Shop never reopens on a ladder left open */try{PlayerCardFaces.Clear();}catch{}try{PlayerCardMotion.Clear();}catch{}/* dance cards S5.7: the playback's overlays, atlases and in-flight answers go with the faces *//* Sept 6 item a: the hover profile card, pinned or not, closes on every page close/recovery path (#369) */try{HideTournamentBetsPopup();}catch{}try{HideRecentTournamentsPopup();}catch{}try{CancelCustomBet();}catch{}try{TrailPreview.Stop();}catch{}try{PlayerEffectCosmetic.StopPreview();}catch{}try{DanceEmotes.StopPreview();}catch{}try{MusicEngine.StopPreviewAndRestore();}catch{}/* music preview restores the pre-preview owner (generation-fenced, safe always) - THE canonical call site, per the module contract */try{HideInfoPopup();}catch{}try{HideCardPreview();}catch{}/* Aug 6 review find 3: an Escape with the picker dropdown open left a full-screen raycast-blocking dim over live gameplay and PickerOpen stuck true forever. */try{HidePicker();}catch{}try{SessionReportView.Close();}catch{}/* Sept 6 item c: the session report closes on EVERY close path (#369) */try{CloseUtilityPopup();}catch{}/* Sept 7 item 1: the mail/music popup, its child prompts and the report modal close on EVERY close path (#369) */try{MailUI.OnOverlayClosed();}catch{}/* Sept 6 mail: composer text focus + report modal released on EVERY close path (design B-4) */SetClickBlocker(false);SetMenuFade(false);/* fade must never survive a close (an in-game bleed hunt on the second seat) */try{EventSystemGuard.OnCaptureEnd();}catch{}/* nav-submit ownership released on EVERY close path (Aug 30 r2 HIGH) */}
+        /// <summary>Closes PageSurfaces, every closer even when one throws. Called at
+        /// every departure from a page: a change of tab (SwitchTab, which the tab
+        /// buttons and both DevOpenTab levers reach), a change of admin page
+        /// (OpenAdminPage), and through TeardownOverlaySurfaces the overlay's close, its
+        /// rebuild after a change of language and its recovery after a host respawn;
+        /// and by DropAdminData at a change of identity or the loss of a flag. A
+        /// failure note names the exception's type alone (M1).</summary>
+        internal static void ClosePageWindows()
+        {
+            PageEpoch++;
+            PageSurfaces.CloseAll((name, ex) => Plugin.Log?.LogWarning("[NATIVE] a surface over the page did not close (" + ex.GetType().Name + ")"));
+        }
+
+        /// <summary>M4 (CLIENT-FOLD-4-FIX2): moves at every departure from a page
+        /// (ClosePageWindows), so a ticket taken before it is no longer due.</summary>
+        internal static int PageEpoch;
+        private static int surfaceAsked, surfacePageAt;
+
+        /// <summary>M4: taken by a request whose completion opens a window, picker or
+        /// prompt, before its send; the newest ticket and the page it was taken over.</summary>
+        internal static int SurfaceTicket()
+        {
+            surfaceAsked++;
+            surfacePageAt = PageEpoch;
+            return surfaceAsked;
+        }
+
+        /// <summary>M4: the completion's first statement. True only while the overlay is
+        /// open, the page the ticket was taken over is still the open page, and no newer
+        /// ticket was taken (OverlayRules.SurfaceDue).</summary>
+        internal static bool SurfaceDue(int ticket)
+        {
+            return OverlayRules.SurfaceDue(ticket, surfaceAsked, surfacePageAt, PageEpoch, isOpen);
+        }
+
+        private static void TeardownOverlaySurfaces(){ClosePageWindows();CutTip.Hide();/* UI pass 1 (U4): it is ticked by the open page alone */try{ProfileCard.Teardown();}catch{}try{PlayerCardsUI.OnOverlayClosed();}catch{}/* Sept 12 (Player Cards): the full-screen card view is a persistent overlay child - it closes on EVERY close path (#369), and the next open counts as a tab visit */try{TitleLaddersUI.CollapseDropdown();}catch{}/* Five-tier ladders (board row 29): the ladder dropdown under its Shop entry closes on EVERY close path (#369), so the Shop never reopens on a ladder left open */try{PlayerCardFaces.Clear();}catch{}try{PlayerCardMotion.Clear();}catch{}/* dance cards S5.7: the playback's overlays, atlases and in-flight answers go with the faces *//* Sept 6 item a: the hover profile card, pinned or not, closes on every page close/recovery path (#369) */try{HideTournamentBetsPopup();}catch{}try{HideRecentTournamentsPopup();}catch{}try{CancelCustomBet();}catch{}try{PlayerEffectCosmetic.StopPreview();}catch{}try{DanceEmotes.StopPreview();}catch{}try{MusicEngine.StopPreviewAndRestore();}catch{}/* music preview restores the pre-preview owner (generation-fenced, safe always) - THE canonical call site, per the module contract */try{HideCardPreview();}catch{}/* Aug 6 review find 3: an Escape with the picker dropdown open left a full-screen raycast-blocking dim over live gameplay and PickerOpen stuck true forever. *//* H1: the list picker and the info popup close in ClosePageWindows, the one list */try{SessionReportView.Close();}catch{}/* Sept 6 item c: the session report closes on EVERY close path (#369) */try{CloseUtilityPopup();}catch{}/* Sept 7 item 1: the mail/music popup, its child prompts and the report modal close on EVERY close path (#369) */try{MailUI.OnOverlayClosed();}catch{}/* Sept 6 mail: composer text focus + report modal released on EVERY close path (design B-4) */SetClickBlocker(false);SetMenuFade(false);/* fade must never survive a close (an in-game bleed hunt on the second seat) */try{EventSystemGuard.OnCaptureEnd();}catch{}/* nav-submit ownership released on EVERY close path (Aug 30 r2 HIGH) */}
 
         public static void Close(){showcaseOwned=false;pendingInfoScroll=-1f;PageGeneration++;/* any close — operator or automation — revokes showcase ownership (Aug 30) */if(pageGO!=null)pageGO.SetActive(false);isOpen=false;TeardownOverlaySurfaces();Plugin.Log.LogInfo("[NATIVE] Closed competitive page");}
 
@@ -2928,23 +2970,22 @@ namespace CompetitiveRounds
                 TeardownOverlaySurfaces();
                 return;
             }
-            // Item 13 round 2 (design T5-b): each Escape read below is EscDown() -
-            // the real key, or a press the settings driven-input harness made this frame.
-            // Sept 6 item c: an open session report owns Escape — one press closes
-            // the report, the next closes the page. Consumed here in Update so no
-            // OnGUI consumer sees the same press (the view itself is IMGUI).
-            if(SessionReportView.Active&&EscDown()){EscConsumedFrame=Time.frameCount;SessionReportView.Close();return;}
-            // Sept 7 item 1: a utility popup owns Escape — topmost surface first,
-            // one per press: the mail report modal, then a confirm / recipient
-            // picker, then the popup itself; the page closes on the NEXT press.
-            // (Guard first: a flag with no visible popup would hold every
-            // ClickHandler blocked, so it expires instead — #276/#430.)
+            // Sept 7 item 1: a utility popup flag with no visible popup would hold every
+            // ClickHandler blocked, so it expires instead (#276/#430), before the
+            // Escape rule below reads it.
             if(utilKind!=UtilKind.None&&(utilPopupGO==null||!utilPopupGO.activeSelf)){Plugin.Log.LogWarning("[UTIL-POPUP] flag set with no visible popup - closing");CloseUtilityPopup();}
-            if(UtilityPopupOpen&&EscDown()){EscConsumedFrame=Time.frameCount;bool took=false;try{took=MailUI.ConsumeEscape();}catch{}if(!took){try{took=CompetitiveUI.ConsumePromptEscape();}catch{}}if(!took)CloseUtilityPopup();return;}
-            // Item 13: an open prompt (the settings page's dropdown picker first) owns Escape before the page
-            // does - topmost surface first, one per press (CompetitiveUI.ConsumePromptEscape).
-            if(EscDown()){bool tookPrompt=false;try{tookPrompt=CompetitiveUI.ConsumePromptEscape();}catch{}if(tookPrompt){EscConsumedFrame=Time.frameCount;return;}}
-            if(EscDown()){EscConsumedFrame=Time.frameCount;/* Sept 6 item a: a PINNED profile card is the topmost surface — Escape unpins it and the page stays. */if(ProfileCard.ConsumeEscape())return;Close();return;}
+            // M5 (CLIENT-FOLD-4-FIX2): the page's one read of Escape. EscDown() is the
+            // real key, or a press the settings driven-input harness made this frame
+            // (item 13 round 2, design T5-b). One rule (OverlayRules.EscapeCloses,
+            // through CompetitiveUI.ConsumePromptEscape) names the topmost surface over
+            // the page - the session report, the utility popup and its report modal,
+            // a prompt, an admin window, the player report screens, the chat box, a
+            // pinned profile card (Sept 6 items a and c, Sept 7 item 1, items 13 and
+            // 17, F5) - and it closes alone; the page closes only on a press that no
+            // surface takes. Consumed here in Update and stamped (EscConsumedFrame),
+            // so no IMGUI Escape branch acts on the same press
+            // (OverlayInputGate.EscapeConsumedThisFrame).
+            if(EscDown()){EscConsumedFrame=Time.frameCount;bool took=false;try{took=CompetitiveUI.ConsumePromptEscape();}catch{}if(!took)Close();return;}
             try{ProfileCard.Tick();}catch(Exception ex){VanillaFixSupport.DiagLimited("ProfileCard","tick failed: "+ex.Message,5);}/* Sept 6 item a: name-hover dwell, open, follow, pin */
             try{CutTip.Tick();}catch(Exception ex){VanillaFixSupport.DiagLimited("CutTip","tick failed: "+ex.Message,5);}/* UI pass 1 (U4): a cut name shows whole under the mouse */
             // r8 find 1: a bet-row refresh deferred by the mid-click guard
@@ -3480,7 +3521,7 @@ namespace CompetitiveRounds
              * and reads the same in every catalogue. */
             UIFactory.CreateButton("ScrMod",bottom.transform,"scrmod.com",14f,Color.white,new Color(0.16f,0.42f,0.36f,0.92f),()=>{Application.OpenURL("https://scrmod.com/");},sizeDelta:new Vector2(110,26));
             var bSp=new GameObject("S");bSp.transform.SetParent(bottom.transform,false);bSp.AddComponent<RectTransform>();UIFactory.AddLE(bSp,flexW:1);
-            UIFactory.CreateButton("RefreshBtn",bottom.transform,"Refresh",15f,C_WHITE,C_BTN,()=>{if(Time.unscaledTime>=_nextManualRefreshAt){_nextManualRefreshAt=Time.unscaledTime+2f;RefreshData();RefreshOpenTabData();dirty=true;}else{CompetitiveUI.ShowNotification("Refreshing too fast - give it a sec",Color.yellow,1.5f);}},sizeDelta:new Vector2(85,26));
+            UIFactory.CreateButton("RefreshBtn",bottom.transform,"Refresh",15f,C_WHITE,C_BTN,()=>{if(Time.unscaledTime>=_nextManualRefreshAt){_nextManualRefreshAt=Time.unscaledTime+2f;RefreshData(true);RefreshOpenTabData();dirty=true;}else{CompetitiveUI.ShowNotification("Refreshing too fast - give it a sec",Color.yellow,1.5f);}},sizeDelta:new Vector2(85,26));
             SwitchTab(TAB_HOME);pageBuilt=true;Plugin.Log.LogInfo("[NATIVE] Competitive page built");
             }catch(Exception ex){Plugin.Log.LogError($"[NATIVE] BuildPage failed: {ex}");pageBuilt=false;}
         }
@@ -9893,6 +9934,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 HideInfoPopup();
                 EnsureOverlayCanvas();
                 infoPopupGO = new GameObject("CR_InfoPopup");
+                // M2 (FIX2): opened by a holder of a flag it may show admin data; the audit then writes no shown text of it
+                if (ApiClient.IsAdmin || ApiClient.IsChatModerator) infoPopupGO.AddComponent<AdminDataMark>();
                 infoPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 infoPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
                 infoPopupGO.AddComponent<InputSurface>();
@@ -9949,7 +9992,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 UIFactory.CreateText("IPHint", box.transform, "<color=#888>click anywhere to close</color>",
                     22f, C_DIM, UIFactory.AlignMidCenter, sizeDelta: new Vector2(900, 34));
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[INFO-POPUP] show: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[INFO-POPUP] show: " + ex.GetType().Name); }
         }
 
         public static void HideInfoPopup()
@@ -9962,7 +10005,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     infoPopupGO = null;
                 }
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[INFO-POPUP] destroy: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[INFO-POPUP] destroy: " + ex.GetType().Name); }
         }
 
         // Filters (0=All,1=Ranked,2=Casual) whose tier fetch has COMPLETED this
@@ -10551,8 +10594,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                         (ok, subId, resp) =>
                                     {
                                         if (!ok || subId <= 0) { ShowArtistResult(false, resp); return; }
+                                        int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                                         ApiClient.FetchCosmeticSubmissionPreview(sid, subId, (pOk, sub, _) =>
                                         {
+                                            if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                                             string png64 = pOk ? sub?.png_base64 : null;
                                             if (string.IsNullOrEmpty(png64))
                                             {
@@ -10724,9 +10769,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     int ticket = ++cosmeticPlacementLoadTicket;
                     CompetitiveUI.ShowNotification(
                         "Loading the reviewed cosmetic...", new Color(0.55f, 0.75f, 1f), 3f);
+                    int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                     ApiClient.FetchCosmeticSubmissionPreview(
                         MatchTracker.LocalSteamId, submissionId, (ok, sub, resp) =>
                         {
+                            if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                             if (ticket != cosmeticPlacementLoadTicket) return;
                             cosmeticPlacementLoading = false;
                             if (!ok || sub == null)
@@ -11131,7 +11178,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return artistBlockRows[idx];
         }
 
-        private static void RefreshData(){string id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchPlayerStats(id);ApiClient.FetchMatchHistory(id);ApiClient.FetchAchievements(id);ApiClient.FetchTeamStats(id);}if(currentTab==1){ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();}if(currentTab==8){ApiClient.FetchTeamLeaderboard(200,ApiClient.CachedTeamLeaderboardSort??"rating");/* 342 review M2 + r5 L1: manual refresh on the 2v2 board (tab 8) */}if(currentTab==2){ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);LoadCardTiersForCurrentFilter();}if(currentTab==6)RefreshAdminData();/* ADMIN-UI-1: the open admin page alone */}
+        private static void RefreshData(bool press=false){string id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchPlayerStats(id);ApiClient.FetchMatchHistory(id);ApiClient.FetchAchievements(id);ApiClient.FetchTeamStats(id);}if(currentTab==1){ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();}if(currentTab==8){ApiClient.FetchTeamLeaderboard(200,ApiClient.CachedTeamLeaderboardSort??"rating");/* 342 review M2 + r5 L1: manual refresh on the 2v2 board (tab 8) */}if(currentTab==2){ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);LoadCardTiersForCurrentFilter();}if(currentTab==6)RefreshAdminData(press);/* ADMIN-UI-1: the open admin page alone */}
 
         /// <summary>UI pass 1 (U6): the one Refresh button fetches what the OPEN tab
         /// shows (RefreshData has the player's own and the boards of 1, 2, 3 and 8).
@@ -12802,8 +12849,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         var rr = shopRows[captured];
                         if (rr == null || string.IsNullOrEmpty(rr.sku)) return;
                         string skuForPick = rr.sku;
+                        int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                         ApiClient.FetchArtistsList(ok =>
                         {
+                            if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                             var roster = ApiClient.CachedAllArtists;
                             if (roster == null || roster.Count == 0)
                             {
@@ -18679,6 +18728,8 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 pickerSearch = "";
 
                 pickerGO = new GameObject("CR_Picker");
+                // M2 (FIX2): opened by a holder of a flag it may show admin data; the audit then writes no shown text of it
+                if (ApiClient.IsAdmin || ApiClient.IsChatModerator) pickerGO.AddComponent<AdminDataMark>();
                 pickerGO.hideFlags = HideFlags.HideAndDontSave;
                 pickerGO.transform.SetParent(overlayCanvasGO.transform, false);
                 pickerGO.AddComponent<InputSurface>();
@@ -18773,7 +18824,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
 
                 RebuildPickerList();
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] show: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PICKER] show: " + ex.GetType().Name); }
         }
 
         /// <summary>True when the cursor is over the picker's box. The picker
@@ -18806,9 +18857,10 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 pickerItems.Clear();
                 pickerItemsFn = null;
                 pickerLabelFn = null; pickerSearchBans = false; pickerColorFn = null; pickerSelectedFn = null; pickerPickFn = null;
+                pickerTitle = ""; pickerMulti = false;   // H1: nothing the picker was opened with stays
                 dirty = true;
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] hide: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PICKER] hide: " + ex.GetType().Name); }
         }
 
         /// <summary>Rebuild the visible rows from pickerItems + the filter. Rows
@@ -18919,7 +18971,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     if (cut) pickerCutRows.Add(new KeyValuePair<RectTransform, string>(b.GetComponent<RectTransform>(), disp));
                 }
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] rebuild: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PICKER] rebuild: " + ex.GetType().Name); }
         }
 
         /// <summary>Fold fix 1 (F7): the whole text of the cut row under the pointer
@@ -24270,7 +24322,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         CompetitiveUI.ShowNotification(
                             accept ? I18n.Tr("Report approved for recovery - an ordered replay is still required.") : I18n.Tr("Report dismissed for good."),
                             new Color(0.45f, 0.9f, 0.5f), 4f);
-                        ApiClient.FetchAdminQuarantine(sid);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminQuarantine(nowId));
                     }
                     else
                     {
@@ -24597,7 +24649,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 ApiClient.AdminUnban(sid, targetSteamId, (ok, resp) =>
                 {
                     Plugin.Log.LogInfo("[ADMIN] unban: " + ApiClient.AnswerNote(ok, resp));
-                    if (ok) { ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid); }
+                    if (ok) { ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId)); }
                     // L3 by class: a failed unban is said, as a failed ban and a
                     // failed length change are (it was a log line only).
                     else ShowModerationRefusal(I18n.Tr("Unban"), resp);
@@ -24674,7 +24726,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (ok)
                     {
                         CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, false), new Color(0.4f, 1f, 0.5f), 8f);
-                        ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
                     }
                     // Aug 7 item 7: surface failures — the server's new
                     // ban-velocity 429 (5 bans / 5 min) was invisible while
@@ -24692,8 +24744,10 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// minutes, 1 to BanRules.DurationMinutesMax; a cancel never calls it.</summary>
         private static void PickBanLength(string who, string targetSteamId, Action<int> onPicked)
         {
+            int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
             ApiClient.ModCheckAsk(targetSteamId, answer =>
             {
+                if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                 var offer = BanRules.LengthOfferFor(answer);
                 if (offer.Note != null)
                     CompetitiveUI.ShowNotification(offer.Note, new Color(1f, 0.8f, 0.4f), 8f);
@@ -24758,7 +24812,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         if (ok)
                         {
                             CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);
-                            ApiClient.FetchBannedUsers(sid);
+                            ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId));
                         }
                         else ShowModerationRefusal(I18n.Tr("Time left"), resp);
                     }, minutes, lengthChange: true));
@@ -24803,8 +24857,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         + I18n.Tr("Undoes the ratings + gold and cancels the series."),
                         () => ApiClient.AdminReverseSeries(sid, seriesId, reason, (ok, resp) =>
                         {
-                            Plugin.Log.LogInfo($"[ADMIN] reverse {seriesId}: " + ApiClient.AnswerNote(ok, resp));
-                            if (ok) ApiClient.FetchAdminRecentSeries(sid);
+                            Plugin.Log.LogInfo("[ADMIN] reverse: " + ApiClient.AnswerNote(ok, resp));
+                            if (ok) ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminRecentSeries(nowId));
                         }));
                 });
             });
@@ -24932,7 +24986,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static void ShowModerationRefusal(string surface, string raw)
         {
             string text = ModerationFailure(raw);
-            Plugin.Log.LogWarning($"[CHAT-MOD] {surface} refused: {text}");
+            // M1 (FIX2): the log holds the outcome note only; the action's label and the server's words stay on screen
+            Plugin.Log.LogWarning("[CHAT-MOD] a moderation action was refused: " + ApiClient.AnswerNote(false, raw));
             if (IsOpen) ShowInfoPopupRaw(I18n.TrF("{0} - refused", surface), text);   // ADMIN-UI-1 F4: the title through the catalogue, the server's words as sent
             else CompetitiveUI.ShowNotification($"{surface}: {text}", new Color(1f, 0.45f, 0.35f), 8f);
             dirty = true;
@@ -24940,7 +24995,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static void ShowModerationOk(string message)
         {
-            Plugin.Log.LogInfo($"[CHAT-MOD] {message}");
+            Plugin.Log.LogInfo("[CHAT-MOD] a moderation action succeeded");   // M1 (FIX2): the message names the target; it is shown, never logged
             CompetitiveUI.ShowNotification(message, new Color(0.45f, 0.9f, 0.5f), 4f);
             dirty = true;
         }
@@ -25036,8 +25091,10 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
+            int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
             ApiClient.FetchChatMutes(sid, ok =>
             {
+                if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                 if (!ok) { ShowModerationRefusal(I18n.Tr("Chat mutes"), ApiClient.ChatMutesError); return; }
                 ShowPicker(I18n.Tr("Chat mutes - type to search"),
                     () =>
@@ -25550,8 +25607,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 ApiClient.AdminResolveTeamSeries(sid, e.series_id, action, winner, (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] resolve {action} T{winner} on {e.series_id}: " + ApiClient.AnswerNote(ok, resp));
-                    if (ok) ApiClient.FetchAdminRecentSeries(sid);
+                    Plugin.Log.LogInfo("[ADMIN] resolve: " + ApiClient.AnswerNote(ok, resp));
+                    if (ok) ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminRecentSeries(nowId));
                 });
             });
         }
@@ -25564,8 +25621,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 Action<bool, string> done = (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] reverse {e.series_id}: " + ApiClient.AnswerNote(ok, resp));
-                    if (ok) ApiClient.FetchAdminRecentSeries(sid);
+                    Plugin.Log.LogInfo("[ADMIN] reverse: " + ApiClient.AnswerNote(ok, resp));
+                    if (ok) ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminRecentSeries(nowId));
                 };
                 if (e.ladder == "2v2") ApiClient.AdminReverseTeamSeries(sid, e.series_id, "admin_reverse", done);
                 else ApiClient.AdminReverseSeries(sid, e.series_id, "admin_reverse", done);
@@ -25610,7 +25667,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 if (ch == null) ch = btn.AddComponent<ClickHandler>();
                 ch.onClick = () => { if (ClickGuard.Claim(btn)) onClick(); };
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] WireButton failed: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[ADMIN] WireButton failed: " + ex.GetType().Name); }
         }
 
 

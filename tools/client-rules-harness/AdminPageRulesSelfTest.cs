@@ -20,6 +20,40 @@ namespace CompetitiveRounds
         private static AdminModel.Overview With(string key, string value) { var p = AdminModel.FullPairs(); p[key] = value; return AdminModel.ParseOverview(AdminModel.Body(p)); }
         private static AdminModel.Overview None() { return AdminModel.ParseOverview("{}"); }
 
+        /// <summary>M9: the templates the admin page's helpers read (a context's key with U+0004).</summary>
+        private static readonly string[] M9Keys =
+        {
+            "1v1 {0}, 2v2 {1}, 1v2 {2}, FFA {3}", "UTC day: {0}", "the oldest from {0}; {1}", "For review: {0}; {1}",
+            "For review: {0}; {1} (as read at {2}; the last read failed)", "Waiting: {0}; {1}",
+            "{0} (as read at {1}; the last read failed)", "{0}: {1} (as read at {2}; the last read failed)",
+            "Time: {0}", "Who: {0}", "What: {0}", "Whom: {0}", "Match: {0}", "Series: {0}", "Why: {0}",
+            "{0} ({1})\u0004admin list caption", "{0}: {1}\u0004admin list caption", "{0}: {1}\u0004admin chart column",
+            "{0}, {1}\u0004admin word list", "{0} {1}\u0004admin chart column item",
+        };
+
+        /// <summary>M9: a harness catalogue whose templates carry marks no code writes.</summary>
+        private static Dictionary<string, string> M9Marks()
+        {
+            return new Dictionary<string, string>
+            {
+                ["1v1 {0}, 2v2 {1}, 1v2 {2}, FFA {3}"] = "1v1={0} 2v2={1} 1v2={2} FFA={3}",
+                ["UTC day: {0}"] = "UTC day ~ {0}",
+                ["the oldest from {0}; {1}"] = "the oldest from {0} ~ {1}",
+                ["Waiting: {0}; {1}"] = "Waiting: {0} ~ {1}",
+                ["For review: {0}; {1}"] = "For review: {0} ~ {1}",
+                ["For review: {0}; {1} (as read at {2}; the last read failed)"] = "For review: {0} ~ {1} @ {2}",
+                ["{0}, {1}\u0004admin word list"] = "{0} + {1}",
+                ["{0} ({1})\u0004admin list caption"] = "{0} [{1}]",
+                ["{0}: {1}\u0004admin list caption"] = "{0} = {1}",
+                ["{0}: {1} (as read at {2}; the last read failed)"] = "{0} = {1} @ {2}",
+                ["{0} (as read at {1}; the last read failed)"] = "{0} @ {1}",
+                ["{0} {1}\u0004admin chart column item"] = "{0}={1}",
+                ["{0}: {1}\u0004admin chart column"] = "{0} | {1}",
+                ["Time: {0}"] = "Time = {0}",
+                ["Who: {0}"] = "Who = {0}",
+            };
+        }
+
         internal static SelfTestResult SelfTest()
         {
             var r = new SelfTestResult();
@@ -51,9 +85,10 @@ namespace CompetitiveRounds
                     nw == "not recorded yet|not recorded yet|not read yet|reading...|reading...|could not be read", nw);
                 string fr = ForReview(o, "w", ReadSays.Read, "t") + "|" + ForReview(With("wait_player_reports", "null"), "w", ReadSays.Read, "t") + "|" + ForReview(none, "w", ReadSays.Read, "t") + "|" + ForReview(null, "w", ReadSays.NotAsked, "");
                 Check(r, "waits: the Reviews page's line is the sum, what it leaves out, or why there is none", fr == "For review: 21|For review: 20; not counted: Player reports|For review: w|For review: w", fr);
-                var ls = new AdminModel.ListState(); string st = Says(ls, 0) + ",";
-                ls.Begin(); st += Says(ls, 0) + ","; ls.End(false, Now); st += Says(ls, 0) + ","; ls.Begin(); st += Says(ls, 0) + ","; ls.End(true, Now); st += Says(ls, 0) + "," + Says(ls, 3) + ",";
-                ls.Begin(); st += Says(ls, 3) + ","; ls.End(false, Now); st += Says(ls, 3) + "," + Says(ls, 0) + ","; ls.Begin(); ls.Begin(); ls.End(true, Now); st += ls.UnderWay + ","; ls.End(true, Now); ls.End(true, Now); st += ls.UnderWay + "," + Says(ls, 0);
+                double clk = 0; Func<double> clock = () => clk;
+                var ls = new AdminModel.ListState(clock); string st = Says(ls, 0) + ",";
+                int g = ls.Begin(null); st += Says(ls, 0) + ","; ls.End(g, false, Now); st += Says(ls, 0) + ","; g = ls.Begin(null); st += Says(ls, 0) + ","; ls.End(g, true, Now); st += Says(ls, 0) + "," + Says(ls, 3) + ",";
+                g = ls.Begin(null); st += Says(ls, 3) + ","; ls.End(g, false, Now); st += Says(ls, 3) + "," + Says(ls, 0) + ","; int g1 = ls.Begin(null); int g2 = ls.Begin(null); ls.End(g1, true, Now); st += ls.UnderWay + ","; ls.End(g2, true, Now); ls.End(g2, true, Now); st += ls.UnderWay + "," + Says(ls, 0);
                 Check(r, "lists: being read, could not be read, or read: no count and no emptiness before the list's own read answered, and a failed refresh says so",
                     st == "NotAsked,Reading,Failed,Reading,None,Count,Count,Stale,Stale,True,False,None", st);
                 string lw = ""; foreach (ListSays s in Enum.GetValues(typeof(ListSays))) lw += ListHead("L", s, 2, "none", "t") + "/" + ListNone(s, "none") + "|";
@@ -71,10 +106,31 @@ namespace CompetitiveRounds
                     rd == "Stale,Stale,Read,Read,Missing,Missing,Failed,Reading,NotAsked" && timed && staleWords == "The last read failed; these numbers are from T9. Refresh tries again.|The last read failed; maintenance and versions are from T9. Refresh below tries again.|The last read failed; these records are from T9. Refresh tries again.|For review: 21 (as read at T9; the last read failed)|Chat is locked: nobody can write. Last changed T9 by M. The last read failed.",
                     rd + " " + staleWords);
                 // F5: a list whose newest read failed has no number; its earlier rows stand with their time.
-                var l5 = new AdminModel.ListState(); l5.Begin(); l5.End(true, Now); l5.Begin(); l5.End(false, Now.AddMinutes(5));
+                var l5 = new AdminModel.ListState(clock); int h5 = l5.Begin(null); l5.End(h5, true, Now); h5 = l5.Begin(null); l5.End(h5, false, Now.AddMinutes(5));
                 string f5 = Says(l5, 2) + "," + (l5.At.HasValue ? l5.At.Value.ToString("HH:mm", Inv) : "none") + "," + ListHead("L", Says(l5, 2), 2, "none", "12:00") + "," + ListHead("L", ListSays.Stale, 0, "none", "12:00");
                 Check(r, "lists: a list whose newest read failed shows no number; the rows of its last good read stand with that read's time",
                     f5 == "Stale,12:00,L (as read at 12:00; the last read failed),L: none (as read at 12:00; the last read failed)", f5);
+                // M6 (FIX2): after a failed read that follows a good one no number shows until a read succeeds.
+                var m6 = new AdminModel.ListState(clock); int k6 = m6.Begin(null); m6.End(k6, true, Now);
+                k6 = m6.Begin(null); string m6a = Says(m6, 4) + "," + ListHead("L", Says(m6, 4), 4, "none", "12:00");
+                Check(r, "lists: a good read then one under way keeps the number", m6a == "Count,L (4)", m6a);
+                m6.End(k6, false, Now); k6 = m6.Begin(null); string m6b = Says(m6, 4) + "," + ListHead("L", Says(m6, 4), 4, "none", "12:00");
+                Check(r, "lists: a failed read then one under way shows no number, and says the read failed and when the rows were read",
+                    m6b == "Stale,L (as read at 12:00; the last read failed)", m6b);
+                m6.End(k6, false, Now); string m6c = Says(m6, 4).ToString(); k6 = m6.Begin(null); m6c += "," + Says(m6, 4);
+                Check(r, "lists: failed, under way, failed again: no number, and none while the next retry is under way", m6c == "Stale,Stale", m6c);
+                m6.End(k6, true, Now.AddMinutes(2)); string m6d = Says(m6, 4) + "," + (m6.At.HasValue ? m6.At.Value.ToString("HH:mm", Inv) : "none");
+                Check(r, "lists: failed, under way, good: the number shows again with the good read's time", m6d == "Count,12:02", m6d);
+                // M3 (FIX2): a list says reading only for a read something still waits on.
+                bool hostGone = false; var m3 = new AdminModel.ListState(clock); int k3 = m3.Begin(() => hostGone);
+                string m3a = Says(m3, 0).ToString(); hostGone = true; m3a += "," + Says(m3, 0) + "," + m3.UnderWay;
+                Check(r, "lists: a read whose host is gone is not under way and reads as failed, never as reading", m3a == "Reading,Failed,False", m3a);
+                clk = 0; var m3b = new AdminModel.ListState(clock); int k3b = m3b.Begin(null); m3b.End(k3b, true, Now); k3b = m3b.Begin(null);
+                clk = InFlightMark.AdminReadSeconds + 1.0; string m3c = Says(m3b, 2) + "," + m3b.UnderWay;
+                Check(r, "lists: a read past its bound is not under way and shows the rows held as of their read, with no number", m3c == "Stale,False", m3c);
+                clk = 0; var m3d = new AdminModel.ListState(clock); int k3d = m3d.Begin(null); m3d.Clear(); bool took = m3d.End(k3d, true, Now);
+                string m3e = took + "," + m3d.Read + "," + Says(m3d, 0);
+                Check(r, "lists: after a clear the answer still on the wire changes nothing", m3e == "False,False,NotAsked", m3e);
                 // F6: a list's place is its rows; the next list follows it.
                 string f6 = F(RowsHeight(new List<float> { 30f, 30f, 0f, 52f }, 3f)) + "," + F(RowsHeight(null, 3f)) + "," + F(ListHeight(118f, 760f)) + "," + F(ListHeight(1000f, 760f)) + "," + F(ListHeight(1000f, 100f)) + "," + F(ListHeight(0f, 760f)) + "," + F(ListLeast(50f)) + "," + F(ListLeast(118f)) + "," + F(ListLeast(-1f));
                 Check(r, "lists: a list's place is as high as its rows (the next list follows with no band), at most its share of the page, at least its rows or 80 px",
@@ -228,6 +284,31 @@ namespace CompetitiveRounds
                 I18n.HarnessLocale = "en";
                 var red = new StringBuilder(); int one = 0; Fit(red, "en", new string('W', 60), TextPt, TileWidth, ref one);
                 Check(r, "fit: the measure says so of a text that is too wide", red.Length > 0, red.ToString());
+
+                // M9 (CLIENT-FOLD-4-FIX2): every sentence a helper builds is one template of the
+                // catalogue, its punctuation included: under a catalogue whose templates carry
+                // marks of their own, each form shows those marks and no code punctuation.
+                var m9 = new StringBuilder();
+                foreach (var loc in new[] { "es", "ru", "uk", "sv" })
+                    foreach (var key in M9Keys) if (!I18n.HasRow(loc, key)) m9.Append(loc).Append(':').Append(key.Replace("\u0004", "|")).Append("; ");
+                Check(r, "catalogue (M9): every template of the admin page's helpers has a row in the four catalogues", m9.Length == 0, m9.Length == 0 ? (4 * M9Keys.Length) + " rows" : m9.ToString().TrimEnd());
+                I18n.RegisterCatalogue("zz", M9Marks());
+                I18n.HarnessLocale = "zz";
+                var p9 = AdminModel.FullPairs(); p9[AdminModel.WaitKeys[0]] = "null"; p9[AdminModel.WaitKeys[1]] = "null";
+                var two = AdminModel.ParseOverview(AdminModel.Body(p9));
+                string z1 = TileNote(1, o, Now) + "|" + TileNote(2, o, Now) + "|" + TileNote(3, five, Now) + "|" + WaitLine(five) + "|" + WaitLeftOut(two)
+                          + "|" + ForReview(five, "w", ReadSays.Read, "t") + "|" + ForReview(five, "w", ReadSays.Stale, "t");
+                Check(r, "sentences (M9): the tiles' notes and the waiting lines are the catalogue's whole templates",
+                    z1 == "1v1=3 2v2=2 1v2=1 FFA=4|UTC day ~ 3.4 fewer than the 7-day mean of 91.4|the oldest from 3 days ago ~ not counted: Player reports|Waiting: 20 ~ not counted: Player reports"
+                        + "|not counted: Player reports + Bug reports|For review: 20 ~ not counted: Player reports|For review: 20 ~ not counted: Player reports @ t", z1);
+                string z2 = ListHead("L", ListSays.Count, 2, "none", "t") + "|" + ListHead("L", ListSays.None, 0, "none", "t") + "|" + ListHead("L", ListSays.Reading, 0, "none", "t")
+                          + "|" + ListHead("L", ListSays.Stale, 0, "none", "t") + "|" + ListHead("L", ListSays.Stale, 2, "none", "t");
+                Check(r, "sentences (M9): a list's caption in each state is the catalogue's whole template", z2 == "L [2]|L = none|L = reading the list...|L = none @ t|L @ t", z2);
+                var row9 = new AdminModel.LogRow { Actor = "765", ActorName = "Mod A", Reason = "r" };
+                string z3 = Column("12/24", new[] { "a", "b" }, new[] { new int?[] { 1 }, new int?[] { null } }, 0) + "|" + One("2026-11", new int?[] { 14 }, 0) + "|" + Details(row9, "t").Replace("\n", "/");
+                Check(r, "sentences (M9): a chart's column and a record's lines are the catalogue's whole templates",
+                    z3 == "12/24 | a=1 + b=no reading|2026-11 | 14|Time = t/Who = Mod A (765)/Why: r", z3);
+                I18n.HarnessLocale = "en";
             }
             finally { I18n.HarnessLocale = saved; }
             return r;

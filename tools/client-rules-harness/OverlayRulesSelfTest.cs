@@ -21,7 +21,65 @@ namespace CompetitiveRounds
             AuditCases(r);
             FlightCases(r);
             TipCases(r);
+            SurfaceCases(r);
+            AuthorityCases(r);
             return r;
+        }
+
+        // ---- H1 (FIX2): the one list of the surfaces over a page -------------------------
+
+        private static void SurfaceCases(SelfTestResult r)
+        {
+            // a picker opened over a page captures a title and rows; an identity change closes the list
+            bool pickerOpen = true; string pickerTitle = "Ban which player?"; string[] rows = { "row a", "row b" };
+            bool bansOpen = true, infoOpen = true;
+            var failedNames = new StringBuilder();
+            var set = new SurfaceSet()
+                .Add("bans windows", () => { bansOpen = false; })
+                .Add("broken", () => { throw new System.InvalidOperationException("x"); })
+                .Add("list picker", () => { pickerOpen = false; pickerTitle = ""; rows = null; })
+                .Add("info popup", () => { infoOpen = false; });
+            int bad = set.CloseAll((name, ex) => failedNames.Append(name).Append(':').Append(ex.GetType().Name));
+            Check(r, "surfaces: after an identity change no picker stands and nothing it captured is left",
+                  !pickerOpen && pickerTitle == "" && rows == null,
+                  "open=" + pickerOpen + " title=" + pickerTitle + " rows=" + (rows == null ? "null" : rows.Length.ToString()));
+            Check(r, "surfaces: a closer that throws stops none of the others, and its name alone is noted",
+                  bad == 1 && !bansOpen && !infoOpen && failedNames.ToString() == "broken:InvalidOperationException",
+                  "bad=" + bad + " bans=" + bansOpen + " info=" + infoOpen + " noted=" + failedNames);
+            int again = set.CloseAll(null);
+            Check(r, "surfaces: closing the list again with nothing open changes nothing and needs no failure note",
+                  again == 1 && !pickerOpen && set.Count == 4, "bad=" + again + " count=" + set.Count);
+        }
+
+        // ---- H2 (FIX2): a completion acts only under the authority it was sent under -------
+
+        private static void AuthorityCases(SelfTestResult r)
+        {
+            int epoch = 3; int acted = 0, dropped = 0; string note = "";
+            var cb = AuthorityRules.Under(() => epoch, 3, (ok, b) => acted++, (ok, b) => { dropped++; note = ok + ":" + b; });
+            cb(true, "first");
+            Check(r, "authority: an answer under the epoch it was sent under acts", acted == 1 && dropped == 0, "acted=" + acted + " dropped=" + dropped);
+            epoch = 4;
+            cb(true, "late");
+            Check(r, "authority: an answer after the epoch moved acts on nothing and writes only its outcome note",
+                  acted == 1 && dropped == 1 && note == "True:late", "acted=" + acted + " dropped=" + dropped + " note=" + note);
+            var quiet = AuthorityRules.Under(() => epoch, 3, (ok, b) => acted++, null);
+            quiet(false, "x");
+            Check(r, "authority: a dropped answer with no note to write still acts on nothing", acted == 1, "acted=" + acted);
+            string a = AuthorityRules.FollowUpId("7001", AuthorityNeed.Admin, true, false);
+            string b2 = AuthorityRules.FollowUpId("7001", AuthorityNeed.Admin, false, true);
+            string c = AuthorityRules.FollowUpId("7001", AuthorityNeed.Moderator, false, true);
+            string d = AuthorityRules.FollowUpId("unknown", AuthorityNeed.Identity, true, true);
+            string e = AuthorityRules.FollowUpId("7001", AuthorityNeed.Identity, false, false);
+            string f = AuthorityRules.FollowUpId("7001", AuthorityNeed.Moderator, false, false);
+            // M4: a completion opens its surface over the page it was asked from, newest first
+            string due = OverlayRules.SurfaceDue(3, 3, 9, 9, true) + "," + OverlayRules.SurfaceDue(3, 3, 9, 10, true) + ","
+                       + OverlayRules.SurfaceDue(2, 3, 9, 9, true) + "," + OverlayRules.SurfaceDue(3, 3, 9, 9, false);
+            Check(r, "surfaces: a completion opens over its page alone, never after a departure, a newer request or the overlay's close",
+                  due == "True,False,False,False", due);
+            Check(r, "authority: a follow-up goes as the identity current now and only with the flag its route needs",
+                  a == "7001" && b2 == null && c == "7001" && d == null && e == "7001" && f == null,
+                  "admin=" + a + " modOnAdmin=" + b2 + " mod=" + c + " unresolved=" + d + " plain=" + e + " none=" + f);
         }
 
         // ---- F8: the cut-text line follows the text of the cell it shows -----------------
@@ -79,6 +137,17 @@ namespace CompetitiveRounds
             string outside = UiAuditRules.Line("w", "page", "CUT", "Home/Title", "Welcome", "wants 1x1", UiAuditRules.UnderAny("Home/Title", marked));
             Check(r, "audit: a text under a surface that holds admin data is written as its length alone; one outside keeps its text",
                 inside.Contains("\"<11 chars>\"") && !inside.Contains("Reason") && outside.Contains("\"Welcome\""), inside + " / " + outside);
+            // M2 (FIX2): each category's line, the overlapped text and a DOUBLE pair with one marked place
+            var leaks = new System.Collections.Generic.List<string>();
+            foreach (string kind in new[] { "CUT", "OUTSIDE", "FAINT", "MARK", "OVERLAP", "DOUBLE", "DEAD" })
+            {
+                string at = kind == "DOUBLE" ? "Home/Title and CR_Picker/Row3" : kind == "OVERLAP" ? "CR_Picker/Row1 with CR_Picker/Row2" : "CR_Picker/Row1";
+                string over = kind == "OVERLAP" ? "1x1 over \"" + UiAuditRules.Said("Banned user name", true) + "\"" : "1x1";
+                string line = UiAuditRules.Line("w", "picker", kind, at, "Banned user name", over, UiAuditRules.UnderAny(at, new[] { "CR_Picker" }));
+                if (line.Contains("Banned") || !line.Contains("<16 chars>")) leaks.Add(kind + ": " + line);
+            }
+            Check(r, "audit: every category writes a text of a marked surface as its length alone, the overlapped text and a pair with one marked place too",
+                leaks.Count == 0, "kinds=7 leaks=" + leaks.Count + (leaks.Count > 0 ? " " + string.Join(" / ", leaks.ToArray()) : ""));
             bool pair = UiAuditRules.UnderAny("Home/Title with AdminPanel/APagesRoot/APage2/X", marked);
             bool near = UiAuditRules.UnderAny("AdminPanel/APagesRoot/APage20/X", marked);
             bool same = UiAuditRules.UnderAny("AdminPanel/APagesRoot/APage2", marked);
@@ -88,10 +157,81 @@ namespace CompetitiveRounds
 
         // ---- F5: what one Escape closes --------------------------------------------------
 
+        // M5 (FIX2): the rule reads the set of open surfaces; the six F5 surfaces keep
+        // their bits (Capture 1, ArtistPicker 2, Confirm 4, PlayerSearch 8,
+        // ArtistInput 16, BanWindow 32), so the F5 cases below read as before.
         private static string Esc(int bits)
         {
-            return OverlayRules.EscapeCloses((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0,
-                                             (bits & 16) != 0, (bits & 32) != 0).ToString();
+            return OverlayRules.EscapeCloses((EscapeTarget)bits).ToString();
+        }
+
+        // The order the rule must keep, topmost first, spelled here by name.
+        private static readonly string[] EscOrder =
+        {
+            "SessionReport", "MailReport", "Capture", "ArtistPicker", "Confirm", "PlayerSearch", "ArtistInput",
+            "BanWindow", "AdminPrompt", "CustomBetPrompt", "LfpPrompt", "LogViewer", "CosmeticTest",
+            "CosmeticReview", "ReleaseQueue", "FlagEvidence", "BugAdminViewer", "ReportViewer", "ReportForm",
+            "BugReport", "ChatInput", "QuickChat", "DanceWheel", "LangPrompt", "CardPreview", "InfoPopup", "ListPicker", "TournBetsPopup", "RecentTournPopup",
+            "UtilityPopup", "ProfileCard",
+        };
+
+        private static int Bit(string name)
+        {
+            return (int)(EscapeTarget)System.Enum.Parse(typeof(EscapeTarget), name);
+        }
+
+        private static void EscapeOrderCases(SelfTestResult r)
+        {
+            int n = EscOrder.Length, alone = 0, members = 0;
+            foreach (EscapeTarget t in System.Enum.GetValues(typeof(EscapeTarget))) if (t != EscapeTarget.None) members++;
+            foreach (string s in EscOrder) if (Esc(Bit(s)) == s) alone++;
+            Check(r, "escape: each surface over the page, open alone, closes alone",
+                alone == n && members == n, "closed alone=" + alone + " of " + n + " surfaces=" + members);
+
+            int pairs = 0, right = 0;
+            string firstWrong = "none";
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                {
+                    pairs++;
+                    string got = Esc(Bit(EscOrder[i]) | Bit(EscOrder[j]));
+                    if (got == EscOrder[i]) right++;
+                    else if (firstWrong == "none") firstWrong = EscOrder[i] + "+" + EscOrder[j] + "->" + got;
+                }
+            Check(r, "escape: of any two open surfaces the higher one closes first, the session report first and a pinned profile card last",
+                right == pairs, "pairs right=" + right + " of " + pairs + " first wrong=" + firstWrong);
+
+            // a fixed pseudo-random walk over sets of open surfaces
+            uint x = 2463534242u;
+            int sets = 0, topmost = 0, page = 0;
+            for (int k = 0; k < 4000; k++)
+            {
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                int set = (int)(x & ((1u << n) - 1u));
+                if (set == 0) continue;
+                sets++;
+                string want = null;
+                foreach (string s in EscOrder) if ((set & Bit(s)) != 0) { want = s; break; }
+                string got = Esc(set);
+                if (got == want) topmost++;
+                if (got == "None") page++;
+            }
+            Check(r, "escape: with any set of surfaces open the press closes the topmost of them and never the page",
+                sets > 3000 && topmost == sets && page == 0, "sets=" + sets + " topmost=" + topmost + " to the page=" + page);
+
+            int form = Bit("ReportForm");
+            string pick = Esc(form | Bit("ArtistPicker")), log = Esc(form | Bit("LogViewer")), alone1 = Esc(form), then = Esc(0);
+            Check(r, "escape: the report form's list picker and its log preview close before the form, then the form, then the page",
+                pick == "ArtistPicker" && log == "LogViewer" && alone1 == "ReportForm" && then == "None",
+                "picker=" + pick + " log=" + log + " form=" + alone1 + " then=" + then);
+
+            ViewerStep s1 = OverlayRules.ViewerEscapeStep(true, true), s2 = OverlayRules.ViewerEscapeStep(false, true),
+                       s3 = OverlayRules.ViewerEscapeStep(false, false), s4 = OverlayRules.ViewerEscapeStep(true, false);
+            string over = Esc(Bit("ReportViewer") | Bit("ReportForm"));
+            Check(r, "escape: the admin report viewer steps back one per press: the log, then the question, then the viewer",
+                s1 == ViewerStep.Log && s2 == ViewerStep.Question && s3 == ViewerStep.Viewer && s4 == ViewerStep.Log
+                    && over == "ReportViewer",
+                "steps=" + s1 + "," + s2 + "," + s3 + " log alone=" + s4 + " viewer over form=" + over);
         }
 
         private static void EscapeCases(SelfTestResult r)
@@ -113,6 +253,7 @@ namespace CompetitiveRounds
             for (int b = 1; b < 64; b++) if (Esc(b) == "None") seen++;
             Check(r, "escape: whatever stands open, the press closes one of the open surfaces and never the page",
                 seen == 0, "presses that went to the page with a surface open=" + seen);
+            EscapeOrderCases(r);
         }
 
         private static void Check(SelfTestResult r, string name, bool ok, string got)

@@ -267,7 +267,7 @@ namespace CompetitiveRounds
                     page = Mathf.Min(PageCount() - 1, page + 1); ev.Use(); break;
                 case KeyCode.Home: page = 0; ev.Use(); break;
                 case KeyCode.End: page = PageCount() - 1; ev.Use(); break;
-                case KeyCode.Escape: Close(); ev.Use(); break;
+                case KeyCode.Escape: if (!OverlayInputGate.EscapeConsumedThisFrame) Close(); ev.Use(); break;
             }
         }
 

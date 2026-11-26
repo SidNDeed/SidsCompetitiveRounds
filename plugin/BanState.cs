@@ -20,7 +20,7 @@ namespace CompetitiveRounds
     ///     unlocks, a 409 keeps the lock;
     ///   - every request path's local refusal check answers "banned" for
     ///     anything not on BanRules.AllowList (Refusal below; one
-    ///     "[BAN-LOCK] refused &lt;path&gt;" line per path), chat does not
+    ///     "[BAN-LOCK] refused" line per path, naming no path), chat does not
     ///     connect, and the mod menu opens the ban page (BanUI) instead of
     ///     its tabs.
     /// When an answer says the ban has ended (or sign-in succeeds again) the
@@ -161,7 +161,8 @@ namespace CompetitiveRounds
 
         /// <summary>The lock's half of ApiClient's local refusal check: null
         /// when `url` may be sent, else "banned". Each refused path is logged
-        /// once, as a template with no id in it.</summary>
+        /// once; the line names no path (M1, FIX2: a log line reachable from an
+        /// admin completion holds literals and outcome forms only).</summary>
         internal static string Refusal(string url)
         {
             if (!_locked) return null;
@@ -171,7 +172,7 @@ namespace CompetitiveRounds
             string path = BanRules.LogPath(url);
             bool first;
             lock (_logLock) first = _refusedLogged.Add(path);
-            if (first) Plugin.Log.LogInfo("[BAN-LOCK] refused " + path);
+            if (first) Plugin.Log.LogInfo("[BAN-LOCK] refused a request (said once per route)");
             return "banned";
         }
 
