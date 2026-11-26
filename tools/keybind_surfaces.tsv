@@ -79,6 +79,7 @@ bdb3ef244fabc642	N	rule:N1	1V2: ONE AGAINST TWO
 3f4bed95c640cfa3	N	rule:N1	1v1 Podium
 64e12e3bd4cbf0ab	N	rule:N1	1v1 ranked
 e5af4ce71a82113a	N	rev:853a9a37d8aed685 W and L are the win and loss counts of a record, not keys	1v1 record: series {0}W-{1}L ({2}%)   games {3}W-{4}L
+071330d2f0a78446	N	rule:N1	1v1 {0}, 2v2 {1}, 1v2 {2}, FFA {3}
 319dfc18c3c743c6	N	rule:N1	1v1: your opponent can take the game under the disconnect rules; the series may stay open.
 07ea834b31ed15ee	N	rule:N1	1v2 - How It Works
 74e647231db3f6b2	N	rule:N1	1v2 - UNRATED
@@ -1515,6 +1516,8 @@ b67fef8cb2f99487	N	rule:N1	Floating numbers above a player showing damage taken 
 08fcdd22fef005ba	N	rule:N1	Follow my character
 44da07ef9ea1dfba	N	rule:N1	For review: {0}
 f6a2650b3bd8ad40	N	rule:N1	For review: {0} (as read at {1}; the last read failed)
+03121a980fce092a	N	rule:N1	For review: {0}; {1}
+5d027ffa797fffee	N	rule:N1	For review: {0}; {1} (as read at {2}; the last read failed)
 8c2e0e1d55b89016	N	rule:N1	For sale
 95f3d46ddbd9f040	N	rule:N1	For the silly ones. Takes up the mouth slot
 c6b8dfc0f49980b4	N	rule:N1	For those who earned the right. Still costs a fortune.
@@ -2010,7 +2013,6 @@ bcece088df9e0ede	O	rule:O	Marked false positive. You still need to repair the re
 e7361836c8cf99f0	N	rule:N1	Marksman
 ca6ebdf49e3b17cc	N	rule:N1	Maroon
 78f3842f0201c993	N	rule:N1	Master
-0335207f5e840d81	N	rule:N1	Match
 6b674f19d542a98d	N	rule:N1	Match canceled (disconnect)
 e26c6bb791ba1abe	N	rule:N1	Match canceled — searching again...
 d8eaf3c527bbb407	O	rule:O	Match canceled — searching...
@@ -2018,6 +2020,7 @@ a4b0d5dbc856f49b	N	rule:N1	Match could not start — only {0} of {1} players con
 2f68bce432d93dec	N	rule:N1	Match dissolved — searching again...
 7db172eae8b52e7b	N	rule:N1	Match interrupted - the connection to the match server was lost
 f30dff73c6d29fd0	N	rule:N1	Match recorded
+9786ae2d1ba38955	N	rule:N1	Match: {0}
 8e5941f5a7de2046	N	rule:N1	Matchmaking hiccup — putting you back in the Quick Match queue...
 0fefb03e0915bf2e	N	rule:N1	Matchmaking keeps failing - returning to menu. Please try again in a minute.
 63168ee6a276883f	N	rule:N1	Max cards:
@@ -3398,6 +3401,7 @@ f52ef417a69ee2f6	N	rule:N1	Time left now: {0}
 93174570f1653625	N	rule:N1	Time served
 f54d4c1fe052a104	N	rule:N1	Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot
 698e542479926ac3	N	rule:N1	Time's up - {0} picked automatically.
+ef05d2d5e9a28b0f	N	rule:N1	Time: {0}
 018514a3d58aa083	N	rule:N1	Timeline
 eb04a56fc82f93be	N	rule:N1	Times Offered
 3ab26affbf74ac9c	N	rule:N1	Times Picked
@@ -3500,6 +3504,7 @@ be2aacc29e7b8ad4	P	rule:P	Typing: {0}  ({1} to change)
 68dd5059e44ffc61	N	rule:N1	UNCOMMONpc.band.uncommon
 11a66854c0ed7fd7	K	rule:K	UP
 da16e1a7c943c163	N	rule:N1	UTC day
+e383e92332cdd4a9	N	rule:N1	UTC day: {0}
 1255b7d12b59020b	N	rule:N1	Umber
 3c688a6b39eb7b8e	O	rule:O	Un-stacked, full flight. The mod pins every eligible Grow bullet to the same 240 FPS growth clock.
 2c9c1f79142df1b6	N	rule:N1	Unavailable
@@ -4091,6 +4096,7 @@ a0a017c5a0cbec55	N	rule:N1	Waiting for your Steam sign-in - Player Cards need it
 a5213556d4c72afd	N	rev:df580747139d821a {n:F0} / {n:F1} is a .NET number format, not a function key	Waiting for {0} ({1:F0})...
 b8890c8a0a9735b3	N	rule:N1	Waiting for {0} player(s) to connect: {1} s
 1a2b6d5e0d984b0e	N	rule:N1	Waiting: {0}
+f2c07a479b071b2c	N	rule:N1	Waiting: {0}; {1}
 545009b3d84c91b9	N	rule:N1	Warlord
 dbe4d86fb5135287	N	rule:N1	Warm coral-orange body color.
 4700ad8692d08573	N	rule:N1	Warm cream + tan palette.
@@ -4127,6 +4133,7 @@ dbfa8132673eda37	N	rule:N1	Wet teal-grey stone walls under an overcast slate sky
 667404cccb112645	F	rev:e0f2b2df112b4892 fixed:F5 F5 always opens the mod menu; 'T-chat' is the chat feature's name	What other players can and cannot see of your mod. The short version is a guarantee: <color=#7FE87F>
 bdc8edc8e6f87a74	N	rev:02a5d913a05e7c92 a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	What unmodded players see
 2cef245cfde517f3	N	rule:N1	What waits
+111748e3c47504b3	N	rule:N1	What: {0}
 82787788a58b2381	N	rev:c8c02f62ecb1d73c a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	When a game counts
 c9b599b1367f8a4a	N	rev:860106d059c3523c a click or press on one of the mod's own buttons, rows, tiles or links; names no key	When to press this: {0}
 b7333d5b1bdacbc3	N	rule:N1	Where their gold came from
@@ -4143,10 +4150,13 @@ b7333d5b1bdacbc3	N	rule:N1	Where their gold came from
 4c26a5fb4569b0f7	N	rule:N1	Who can mail me: <color=#FFD94D>People I have played</color>
 4efa38c1176679a1	N	rule:N1	Who may send you in-game mail. Blocked senders never reach you.
 7845471d1f67cb53	N	rule:N1	Who picks these cards the most
+f506009c9a833172	N	rule:N1	Who: {0}
 c7380e8993a6bc8a	N	rule:N1	Whom
+66a02e3c53e6e20f	N	rule:N1	Whom: {0}
 21e2caea4476d26a	N	rule:N1	Why
 f7684920539e9815	N	rule:N1	Why are they being muted?
 8f838a7b9a41c374	N	rule:N1	Why is {0} being muted?
+6b14be6dac65fa5b	N	rule:N1	Why: {0}
 4973f4c599d5f42c	N	rule:N1	Win
 a7c9d3c0a5e39ccb	N	rule:N1	Win %
 a62db852b1d4fd67	N	rule:N1	Win 100 casual games in a row
@@ -4331,7 +4341,6 @@ ec27f4e8a660e892	N	rule:N1	artist sets price + stock
 8833ad12d379ff3f	N	rule:N1	as DUO (w/ {0}) vs {1}
 1bd88366f34ba7f1	N	rule:N1	as SOLO vs {0} + {1}
 ef297842f763ce47	N	rule:N1	as many as the 7-day mean of {0}
-1f508a2e5f7d3c8a	N	rule:N1	as read at {0}; the last read failed
 8b665bae87464c9d	N	rule:N1	assigned by the server
 d4cf06f7e48d337b	N	rule:N1	auto-inv
 fae84bf977827e13	N	rule:N1	avg {0}
@@ -4684,6 +4693,7 @@ d1788f386fb5e576	N	rule:N1	the host
 2ae3c576b064f9ab	N	rule:N1	the menu stays audible either way
 dead726bfa96a471	N	rule:N1	the mod?
 bcc4f14edd389f80	N	rule:N1	the oldest from {0}
+b9ea5e0625a2a168	N	rule:N1	the oldest from {0}; {1}
 a9a4378b07fb2a7e	N	rule:N1	the one automatic penalty
 f81193dba23ed088	N	rule:N1	the request failed
 6c57af8a1dc405c6	N	rule:N1	the server gave no reason
@@ -4749,6 +4759,7 @@ eeb8efa38b04f779	N	rule:N1	your aura
 8fa729e9316bef96	N	rule:N1	{0:N0} XP
 f6150e902e7ef2d4	N	rule:N1	{0}  {1}%  ({2} picks)
 4200f18cc0ae98b1	N	rule:N1	{0} (already reported)
+7c04029f877064f9	N	rule:N1	{0} (as read at {1}; the last read failed)
 0afb928a9a1a63e4	N	rule:N1	{0} (away) got {1}
 732cce6e0186745c	N	rule:N1	{0} (current)
 a6bf4f2389295dfd	P	rule:P	{0} (hold) - dance wheel; dancing locks your controls
@@ -4758,6 +4769,8 @@ acf6ba0a98909fa0	P	rule:P	{0} (hold, in a match) - live scoreboard
 c19aa76eb50f3ad7	P	rule:P	{0} (tap, while typing in chat) - switch the chat language channel
 2f3ca2a3367a3d6d	N	rule:N1	{0} ({1} different regions)
 2e5c88d9dff1ac89	O	rule:O	{0} ({1} ratings, {2} listeners)
+4aec5d0a8b19ced8	N	rule:N1	{0} ({1})
+03daf3fc8bc94866	N	rule:N1	{0} ({1})admin list caption
 01af2476cdb74ff6	N	rule:N1	{0} + {1} more
 4b712bd125fc9151	P	rule:P	{0} - cycle the chat overlay mode
 1e395c4e58f63399	P	rule:P	{0} - cycle your equipped map skins
@@ -4767,6 +4780,8 @@ c19aa76eb50f3ad7	P	rule:P	{0} (tap, while typing in chat) - switch the chat lang
 8a18af5271dce573	N	rule:N1	{0} - refused
 741476a9c960d40f	P	rule:P	{0} - shoot.  {1} - block
 5946098a7e35ec22	N	rule:N1	{0} - top of the ladder.
+4399ec4140235475	N	rule:N1	{0} - {1}
+ea72bc0c0463d00a	N	rule:N1	{0} - {1}ban region row
 4d002c2ce0b90e49	N	rule:N1	{0} - {1} games - {2} played
 3ea8a55f951e6bf4	N	rule:N1	{0} - {1}, first seen {2}
 2f6721b8c5ec4b76	N	rule:N1	{0} - {1}, first seen {2}, last seen {3}
@@ -4858,6 +4873,8 @@ fdbd930f257ec2e3	N	rule:N1	{0} series played
 1fc94955b2afecae	N	rule:N1	{0} wins in a row
 9639517ce2b7fbbf	N	rule:N1	{0} wins the game!
 9a3274443563edf3	N	rule:N1	{0} years ago
+b245f58149930dbc	N	rule:N1	{0} {1}
+69fe75ea66cb0c87	N	rule:N1	{0} {1}admin chart column item
 b4be910bc862aeca	N	rule:N1	{0}'s binder is private - they can still propose a trade to you
 8425f2fb8804ce88	N	rule:N1	{0}, also used by one other account
 a15bc40d76849c9f	N	rule:N1	{0}, also used by {1} other accounts
@@ -4885,6 +4902,8 @@ fd56d66bc29156cb	N	rule:N1	{0}, on {1} days, last on {2}, used by no other accou
 1456781dccb4a1bc	N	rule:N1	{0}, on {1} days, used by no other account
 ef7c7587dfb2387c	N	rule:N1	{0}, the oldest from {1}
 efa44f94c83252bf	N	rule:N1	{0}, used by no other account
+2bebb63bde008e0e	N	rule:N1	{0}, {1}
+51d847479b027d06	N	rule:N1	{0}, {1}admin word list
 33279a7d64b9594e	N	rule:N1	{0}-card draw
 3794e1ee399ff587	N	rule:N1	{0}-player FFA
 06869a27250bbb2b	N	rule:N1	{0}-player FFA starting in 5 seconds!
@@ -4892,6 +4911,10 @@ efa44f94c83252bf	N	rule:N1	{0}, used by no other account
 22d79b7411b323a4	N	rule:N1	{0}: <color=#FF9966>OFF</color>
 dda3e8d0871cf0a2	O	rule:O	{0}: rating {1}
 6b488e114d476ea9	O	rule:O	{0}: rating {1} -> {2} ({3})
+4d3c418a83de54d7	N	rule:N1	{0}: {1}
+210262a19906dc02	N	rule:N1	{0}: {1}admin chart column
+13f8fca1471ee3f3	N	rule:N1	{0}: {1}admin list caption
+5ae002f7ca70982b	N	rule:N1	{0}: {1} (as read at {2}; the last read failed)
 69d21100feea50e4	O	rule:O	{0}: {1} gold
 e5f0de62e9b456cf	N	rule:N1	{0}d {1}h {2}m
 f7ce37d55c66b97c	N	rule:N1	{0}h ago

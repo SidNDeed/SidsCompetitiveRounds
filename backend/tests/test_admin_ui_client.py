@@ -56,10 +56,10 @@ ASK_OV = "private static void AskAdminOverview()"
 ASK_LOG = "private static void AskAdminLog()"
 LOG_AT = "private static void OpenAdminLogAt(long ticks, string action)"
 ASK_LOCK = "private static void AskAdminLockdown()"
-ASK_PAGE = "private static void AskAdminPage()"
+ASK_PAGE = "private static void AskAdminPage(bool press = false)"   # FIX2 M7: a press always asks
 ASK_SERVER = "private static void AskAdminServer()"
 OPENED = "private static void AdminTabOpened()"
-REFRESH_DATA = "private static void RefreshAdminData()"
+REFRESH_DATA = "private static void RefreshAdminData(bool press)"   # FIX2 M7: the press goes through
 REFRESH = "private static void RefreshAdmin()"
 TICK = "internal static void AdminTick()"
 TICK_OV = "private static void TickAdminOverview(bool pointer)"
@@ -163,7 +163,7 @@ def _c3(src):
     # its definition, the page's opening, the minute, and the bottom bar's Refresh
     # on the Server page (by a press alone)
     assert len(re.findall(r"AskAdminOverview\(\)", every)) == 4
-    assert "AskAdminPage(); if (AdminMenuRules.ClampPage(adminPage, true) == AdminMenuRules.Page.Server) AskAdminOverview(); }" in _fold(_body(adm, REFRESH_DATA))
+    assert "AskAdminPage(press); if (press && AdminMenuRules.ClampPage(adminPage, true) == AdminMenuRules.Page.Server) AskAdminOverview(); }" in _fold(_body(adm, REFRESH_DATA))
     assert '"Refresh"' not in _body(adm, T.P_SERVER), "one Refresh on the Server page: the bottom bar's"
     assert "case AdminMenuRules.Page.Overview: AskAdminOverview(); break;" in _body(adm, ASK_PAGE)
     assert "if (AdminPageRules.OverviewDue(adminOvAsked, Time.unscaledTime, adminOvMark.Busy(FlightHost.Now))) AskAdminOverview();" in _body(adm, TICK_OV)
@@ -195,18 +195,19 @@ def _c4(src):
     assert "if (!ApplyAdminPanelScope() && ApiClient.IsAdmin) AskAdminPage();" in _body(adm, OPENED)
     assert "if (built && full) AskAdminPage();" in _body(adm, APPLY)
     data = _fold(_body(adm, REFRESH_DATA))
-    assert "if (!ApiClient.IsAdmin) { if (ApiClient.IsChatModerator) ApiClient.FetchChatMutes(sid); return; } AskAdminPage();" in data
+    assert "if (!ApiClient.IsAdmin) { if (ApiClient.IsChatModerator) ApiClient.FetchChatMutes(sid); return; } AskAdminPage(press);" in data
     assert "if (!ApiClient.IsAdmin || adminShown < 0) return;" in _body(adm, REFRESH)
     assert "if (!ApiClient.IsAdmin) return;" not in _body(adm, APPLY)
     for sig in (ASK_OV, ASK_LOG):
         assert "|| !ApiClient.IsAdmin) return;" in _body(adm, sig), sig
-    assert len(re.findall(r"AskAdminPage\(\)", _code(adm))) == 5   # its definition, the build (F6), opening the tab, a sub-tab, Refresh
+    # FIX2 M7: the build (F6), opening the tab and a sub-tab ask as an opening; Refresh passes its press
+    assert len(re.findall(r"AskAdminPage\(\)", _code(adm))) == 3 and _code(adm).count("AskAdminPage(press);") == 1
     assert "AskAdminPage" not in _code(src[NU])
     assert len(re.findall(r"AskAdminLockdown\(\)", _code(adm))) == 2
     # SwitchTab and RefreshData reach the pages by one call each
     nu = _code(src[NU])
-    assert nu.count("if(idx==6)AdminTabOpened();") == 1 and nu.count("if(currentTab==6)RefreshAdminData();") == 1
-    assert _code(adm + src[NU]).count("AdminTabOpened()") == 2 and _code(adm + src[NU]).count("RefreshAdminData()") == 2
+    assert nu.count("if(idx==6)AdminTabOpened();") == 1 and nu.count("if(currentTab==6)RefreshAdminData(press);") == 1
+    assert _code(adm + src[NU]).count("AdminTabOpened()") == 2 and _code(adm + src[NU]).count("RefreshAdminData(press)") == 1
     assert "internal static bool AdminSearchShown => currentTab == 6 && ApiClient.IsAdmin && adminShown == (int)AdminMenuRules.Page.Log;" in adm
 
 
@@ -521,7 +522,7 @@ OV_READ = "private static AdminPageRules.ReadSays AdminOvRead()"
 FILL_CHAT = "private static void FillAdminChat()"
 BUILD_OV = "private static void BuildAdminOverview(Transform body)"
 LIST_HEAD = "private static string AdminListHead(string name, AdminModel.ListState st, int count, string none)"
-LIST_END = "internal void End(bool ok, DateTime now)"
+LIST_END = "internal bool End(int g, bool ok, DateTime now)"   # FIX2 M3: the read's generation (InFlightMark)
 SIZE_LIST = "private static void SizeAdminList(GameObject scroll, IList<GameObject> rows, int shown, float spacing)"
 SPLIT_REVIEWS = "private static void SplitAdminReviews(int series, int rejected, int flags)"
 CH_DRAW = "private void Draw()"
@@ -704,7 +705,7 @@ def _c21(src):
         assert one in rev, one
     end = _body(src[AM], LIST_END)
     assert "if (ok) { Read = true; At = now; }" in end and "Failed = !ok;" in end, end
-    assert "state.End(ok, DateTime.UtcNow);" in _code(src[AC])
+    assert "state.End(g, ok, DateTime.UtcNow);" in _code(src[AC])
 
 
 def test_c21_a_failed_refresh_shows_no_number():

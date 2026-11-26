@@ -1857,8 +1857,9 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # control (1), with the Settings row's ban line (ruling 23:00:01Z, PART A).
 # 521 since the look's part B (ruling 2026-11-25T00:07:48Z): L2's case, the
 # picker's row of the longest name with its id. 523: L3's two, the heading's
-# count and the list's read line.
-BAN_SUITE_FLOOR = 523
+# count and the list's read line. 524: M9 (CLIENT-FOLD-4-FIX2), a known region
+# with no day as the catalogue's whole template.
+BAN_SUITE_FLOOR = 524
 
 
 @pytest.mark.parametrize("name", [
@@ -1965,6 +1966,7 @@ BAN_SUITE_FLOOR = 523
     "sentences (F11): an account's row for every number of days, a last day or none, and every number of other accounts",
     "sentences (F11): a region's row, known or not, with a first day, a last day, both or none",
     "sentences (F11): a row in another language is that language's whole template",
+    "sentences (M9): a known region with no day is the catalogue's whole template",
     "list (L3): being read, read, could not be read, each with the time of the list shown",
     "contract: list keys",
     "contract: how",
@@ -2183,6 +2185,8 @@ _ADMIN_CASES = [
     'fit: the seven sub-tabs stand in one row and each label with its number fits its tab at 14 pt in every locale (text plus padding per locale printed)',
     'fit: in every locale the quarantine and series verdict widths stay at or under 140 px (quarantine/series per locale printed)',
     'i18n: every launcher, header-launcher, verdict and page key has a translation in es, ru, uk and sv (allowed to equal English: es Chat, sv Server)',
+    'reads: one opening sends one read of its page whichever paths reach it',
+    'reads: a press of Refresh asks again; another page or another opening asks once',
 ]
 def test_the_admin_menu_suite_ran_every_case_and_none_failed(harness_run):
     suites = _suites(harness_run)
@@ -2268,6 +2272,13 @@ _ADMIN_PAGE_CASES = {
         'lists: each state in its words',
         'read: after a good read a failed one, a 404 as well, leaves its numbers with their time on every page, never under words that say the server has none',
         "lists: a list whose newest read failed shows no number; the rows of its last good read stand with that read's time",
+        'lists: a good read then one under way keeps the number',
+        'lists: a failed read then one under way shows no number, and says the read failed and when the rows were read',
+        'lists: failed, under way, failed again: no number, and none while the next retry is under way',
+        "lists: failed, under way, good: the number shows again with the good read's time",
+        'lists: a read whose host is gone is not under way and reads as failed, never as reading',
+        'lists: a read past its bound is not under way and shows the rows held as of their read, with no number',
+        'lists: after a clear the answer still on the wire changes nothing',
         "lists: a list's place is as high as its rows (the next list follows with no band), at most its share of the page, at least its rows or 80 px",
         "tiles: a tile's words for a missing value stand in the value size on at most two lines of the tile, every tile in every language",
         'tiles: a queue that is not measured makes the sum not measured, not a smaller number; a null says not measured',
@@ -2294,6 +2305,11 @@ _ADMIN_PAGE_CASES = {
         'overview: asked again 60 s after it was last asked, never while an answer is awaited, never before the first',
         'fit: in every language each text of this list is within the width the rules give its place',
         'fit: the measure says so of a text that is too wide',
+        # M9 (CLIENT-FOLD-4-FIX2): each helper's sentence is one template of the catalogue
+        "catalogue (M9): every template of the admin page's helpers has a row in the four catalogues",
+        "sentences (M9): the tiles' notes and the waiting lines are the catalogue's whole templates",
+        "sentences (M9): a list's caption in each state is the catalogue's whole template",
+        "sentences (M9): a chart's column and a record's lines are the catalogue's whole templates",
     ],
 }
 
@@ -2471,7 +2487,14 @@ _OVERLAY_CASES = [
     "escape: a prompt over a Bans window closes before the window, the key capture first of all",
     "escape: one surface per press: a confirm over a window, then the window, then the page",
     "escape: whatever stands open, the press closes one of the open surfaces and never the page",
+    # M5 (FIX2): every surface over the page in the one rule
+    "escape: each surface over the page, open alone, closes alone",
+    "escape: of any two open surfaces the higher one closes first, the session report first and a pinned profile card last",
+    "escape: with any set of surfaces open the press closes the topmost of them and never the page",
+    "escape: the report form's list picker and its log preview close before the form, then the form, then the page",
+    "escape: the admin report viewer steps back one per press: the log, then the question, then the viewer",
     "audit: a text under a surface that holds admin data is written as its length alone; one outside keeps its text",
+    "audit: every category writes a text of a marked surface as its length alone, the overlapped text and a pair with one marked place too",
     "audit: either path of a pair counts; a sibling whose name only begins the same does not",
     "flight: a mark refuses a second read while its host stands; a host that reads gone refuses nothing and counts as given up",
     "flight: a mark older than its bound refuses nothing and counts as given up",
@@ -2479,6 +2502,14 @@ _OVERLAY_CASES = [
     "flight: after a clear no read is under way, none counts as given up, and the answer still on the wire is not taken",
     "flight: an admin read's bound is past its request's own time limit, by a margin",
     "tip: the line keeps its text for the same cell and text, and writes it again for a new text, another cell or after a hide",
+    "surfaces: after an identity change no picker stands and nothing it captured is left",
+    "surfaces: a closer that throws stops none of the others, and its name alone is noted",
+    "surfaces: closing the list again with nothing open changes nothing and needs no failure note",
+    "authority: an answer under the epoch it was sent under acts",
+    "authority: an answer after the epoch moved acts on nothing and writes only its outcome note",
+    "authority: a dropped answer with no note to write still acts on nothing",
+    "authority: a follow-up goes as the identity current now and only with the flag its route needs",
+    "surfaces: a completion opens over its page alone, never after a departure, a newer request or the overlay's close",
 ]
 
 

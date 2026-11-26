@@ -362,8 +362,8 @@ cycle	NativeUI.cs:MaybeShowLanguagePrompt	37ef9ec8544beb6f	NativeUI.cs:Open
 cycle	NativeUI.cs:Open	9b0493c9763b6d24	NativeUI.Settings.cs:SettingsRebuildPage
 cycle	NativeUI.cs:SetModLanguage	7c9b6a373db49643	NativeUI.cs:MaybeShowLanguagePrompt
 member	ApiClient.cs:AskAuthorityOnce	67efb9aed3733a36
-member	ApiClient.cs:CheckAdminStatus	a24193b847354bf7
-member	ApiClient.cs:DropAuthorityData	44c76388ee35e367
+member	ApiClient.cs:CheckAdminStatus	74d184be601b6b5a
+member	ApiClient.cs:DropAuthorityData	a38172eade9ce74f
 member	ApiClient.cs:OnLocalIdentityChanged	7904731817f2c47a
 member	ApiClient.cs:PresenceLoop	bc4a498490ca5420
 member	ApiClient.cs:SetAuthority	c0c01066e6fc6bfc
@@ -373,11 +373,11 @@ member	BroadcastHud.cs:DrawActionRow	a73be5178d9754d7
 member	BroadcastHud.cs:DrawPanel	9d3779edacaa87fb
 member	BroadcastHud.cs:DrawTeamPanels	6a7ad8d2d871a047
 member	BroadcastMode.cs:Step	8569001c483cc74f
-member	CompetitiveUI.cs:DrawChatInput	7776704a100b78f9
-member	CompetitiveUI.cs:DrawDanceWheel	da0cc6ce8a2144d3
+member	CompetitiveUI.cs:DrawChatInput	3ddebc1fd404e211
+member	CompetitiveUI.cs:DrawDanceWheel	a23fa103289d63cb
 member	CompetitiveUI.cs:DrawInfoSearch	cc096e826dbe093a
 member	CompetitiveUI.cs:DrawInputOverlay	955d45237f2bc8c8
-member	CompetitiveUI.cs:DrawQuickChat	fc83474f9c4191a4
+member	CompetitiveUI.cs:DrawQuickChat	2424910f88e6faeb
 member	CompetitiveUI.cs:DrawUI	d913a1cc265c9aa1
 member	CompetitiveUI.cs:Tick	d50b3986696194d0
 member	CompetitiveUI.cs:ToggleOverlay	9334aeb7d0d182d6
@@ -481,7 +481,7 @@ member	NativeUI.cs:BuildFfaRecentRowText	c3419bf0dba87d97
 member	NativeUI.cs:BuildHomeTab	44159d333ec2d456
 member	NativeUI.cs:BuildInfoTab	100fa99952aed276
 member	NativeUI.cs:BuildOvtRecentRowText	1b88ea570c91f080
-member	NativeUI.cs:BuildPage	22c6066fefac8cd6
+member	NativeUI.cs:BuildPage	3457df0e45005954
 member	NativeUI.cs:BuildSettingsPaneTexts	f0e35f09052ae157
 member	NativeUI.cs:BuildSettingsTab	31e07b007e2053ff
 member	NativeUI.cs:BuildShopTab	dba903c06d0b5279
@@ -496,7 +496,7 @@ member	NativeUI.cs:InfoArticleMatches	82c9e2462edcaf56
 member	NativeUI.cs:InfoSearch	62b28287201cbaf0
 member	NativeUI.cs:LinkifyInfoBody	a65ac188346d0fc9
 member	NativeUI.cs:MaybeShowLanguagePrompt	5a6b8f77f37e9cd0
-member	NativeUI.cs:Open	d8fd64aa37281ab2
+member	NativeUI.cs:Open	4050c0e27d78237e
 member	NativeUI.cs:RefreshChatLog	3a89b2dac9a585ed
 member	NativeUI.cs:RefreshCurrentTab	adbedcd15fb62a07
 member	NativeUI.cs:RefreshFfaTab	c0b9813f1da4f46c
@@ -513,7 +513,7 @@ member	NativeUI.cs:SetModLanguage	e40ad72a055926dc
 member	NativeUI.cs:SetUiHeavyFont	09fe8599b7c7ead3
 member	NativeUI.cs:SwitchTab	55edd32a01b43ef2
 member	NativeUI.cs:TeamColumnHasBuild	1cfc5b111ed46173
-member	NativeUI.cs:Tick	29e6e4b56bd825a6
+member	NativeUI.cs:Tick	413bd811aea5c016
 member	NativeUI.cs:Toggle	548bb5ea1519f58d
 member	NativeUI.cs:TryOpenForShowcase	4b96a57d7a28f783
 member	Plugin.cs:DoInitialize	4e447942d2b7e0d1
@@ -545,29 +545,29 @@ member	UiAudit.cs:OnDestroy	81dc6a468624b516
 member	UiAudit.cs:TryLever	7f1c29ea1cc15e6b
 member	UiAudit.cs:Update	c1dcc72b3bea2d71
 sink	BroadcastHud.cs:DrawActionRow	5	5	e3a6677ace59f9b3	attached	BroadcastHud.cs:Draw
-sink	CompetitiveUI.cs:DrawChatInput	2	1	286380e6194b6c09	attached	CompetitiveUI.cs:DrawUI
-sink	CompetitiveUI.cs:DrawDanceWheel	2	1	ac96365a0a7aea1f	attached	CompetitiveUI.cs:DrawUI
+sink	CompetitiveUI.cs:DrawChatInput	2	1	6c56a678e1e5a9af	attached	CompetitiveUI.cs:DrawUI
+sink	CompetitiveUI.cs:DrawDanceWheel	2	1	85c913953aa798b1	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	0a0f75dcf3dc1e2b	attached	CompetitiveUI.cs:DrawUI
-sink	CompetitiveUI.cs:DrawQuickChat	2	1	6b4a89ce30d19235	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	117	207	1cceab9ee359ccd8	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	117	207	ffe0da98d6aa70f2	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	117	206	cc5fffe3410fda33	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	117	206	d8d47f0737a78066	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	117	206	8f9c356aa9a774b2	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	120	209	2fed4864849c20c7	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	CompetitiveUI.cs:DrawQuickChat	2	1	ba569453e13a198c	attached	CompetitiveUI.cs:DrawUI
+sink	InfoLibrary.cs:ControlsOutro	117	207	54f48c5b4bdb22ee	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	117	207	6f8a1586203d81da	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	117	206	2ef8f37949d8758e	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	117	206	7621f61501642f74	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	117	206	76bfd2abbab77e59	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	120	209	9397229c4960d4f3	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	0cd1a831cd7633f5	attached	GameStateWatcher.cs:PollMatchState
 sink	Keybinds.cs:RefreshAll	2	1	fb6a0440324c0395	attached	Keybinds.cs:CommitRows
 sink	NativeUI.Keybinds.cs:KbRefreshNamedDescs	2	1	302cbc5aa531339f	attached	NativeUI.Keybinds.cs:KeybindPaintAll
 sink	NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue	2	1	9d99563b94be4109	attached	NativeUI.Settings.cs:SettingsShowExtras
-sink	NativeUI.Keybinds.cs:KeybindPaintRow	6	5	2c06f72904707ee8	attached	NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.cs:BuildPage
+sink	NativeUI.Keybinds.cs:KeybindPaintRow	6	5	6ee98b984a180e2b	attached	NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.cs:BuildPage
 sink	NativeUI.Keybinds.cs:KeybindRenderPane	2	1	dd0431d2983cdcca	attached	NativeUI.Settings.cs:SettingsRenderPane
 sink	NativeUI.cs:ApplyShopRow	3	2	39a49c45e30edcc6	attached	NativeUI.cs:RefreshCurrentTab
-sink	NativeUI.cs:BuildHomeTab	2	1	753e334050010f6b	attached	NativeUI.cs:BuildPage
-sink	NativeUI.cs:BuildSettingsPaneTexts	4	3	3487d77d20472579	attached	NativeUI.cs:BuildPage
-sink	NativeUI.cs:BuildSettingsTab	2	1	0f0a986936e4ba4c	attached	NativeUI.cs:BuildPage
-sink	NativeUI.cs:BuildShopTab	2	1	d40b7c16d86e09c3	attached	NativeUI.cs:BuildPage
+sink	NativeUI.cs:BuildHomeTab	2	1	8ff1bef11cdc578e	attached	NativeUI.cs:BuildPage
+sink	NativeUI.cs:BuildSettingsPaneTexts	4	3	e1c7723d2fc0eb19	attached	NativeUI.cs:BuildPage
+sink	NativeUI.cs:BuildSettingsTab	2	1	7293c0ebb86bef7a	attached	NativeUI.cs:BuildPage
+sink	NativeUI.cs:BuildShopTab	2	1	0d63fa00dedc29b6	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	8ff9bb49ddc6facb	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	6488d9235f99a639	attached	NativeUI.cs:RefreshCurrentTab
 sink	TabStatsOverlay.cs:EnsureLocaleStrings	70	113	a69d9106e7cd86f3	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab

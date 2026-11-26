@@ -502,7 +502,8 @@ def _r4(src):
     draw = _body(src[UI], DRAW)
     folded = _fold(draw)
     for needle in ("bool covered = CompetitiveUI.ArtistPromptOpen || CompetitiveUI.LogViewerOpen;",
-                   "if (!covered && ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)",
+                   "if (!covered && ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape"
+                   " && !OverlayInputGate.EscapeConsumedThisFrame)",   # CLIENT-FOLD-4-FIX2 M5
                    "bool loaded = _list == PlayerReportRules.ListState.Loaded;",
                    "bool free = !covered && !_sending;",
                    "PlayerReportRules.Block block = PlayerReportRules.Check(_state, _game, _other, _reason, _details, "
@@ -1462,6 +1463,9 @@ def _m3(src):
     code = _code(ui)
     busy = set(re.findall(r"\b(_\w+)\s*=\s*true;", code)) - {"_open", "_adminOpen", "_withLog", "_adminClosed",
                                                                 "_countAsked", "_statusGood", "_waiting", "_clearFocus"}
+    # FIX2 M3: the admin viewer's three marks are the in-flight helper's (FlightFlag): a flag that reads its mark
+    flights = dict(re.findall(r"private static bool (_\w+) => (_\w+)\.On;", code))
+    busy |= set(flights)
     assert busy == {f for f, *_r in M3_REQUESTS}, "the file's busy flags: %s" % sorted(busy)
     for flag, tracker, fn, call, answer in M3_REQUESTS:
         body = _flat_m3(_body(ui, fn))
@@ -1472,13 +1476,18 @@ def _m3(src):
             assert _flat_m3(_body(ui, answer)).startswith("{" + tracker + ".End();"), "%s does not end %s first" % (answer, tracker)
         else:
             assert re.search(r"=>\{" + re.escape(tracker) + r"\.End\(\);", body), "%s's callback does not end %s first" % (fn, tracker)
+        if flag in flights:   # FIX2 M3: the mark is set before the tracker begins and released by its own generation
+            fl = flights[flag]
+            mo = re.search(r"int(\w+)=" + re.escape(fl) + r"\.Set\(\);", body)
+            assert mo and mo.start() < begin, "%s: %s.Set() does not stand before %s.Begin()" % (fn, fl, tracker)
+            assert (fl + ".Release(" + mo.group(1) + ");") in body, "%s: the answer does not release %s by its generation" % (fn, fl)
         # F1 (CLIENT-FOLD-4-FIX1): the authority drop ends the admin viewer's three requests too
         dropped = tracker in ("_adminLoadOnHost", "_closeOnHost", "_logOnHost")
         assert (tracker + ".End();" in _flat_m3(_body(ui, DROP_ADMIN))) == dropped, "%s: the authority drop" % tracker
         assert _flat_m3(code).count(tracker + ".Begin();") == 1 and _flat_m3(code).count(tracker + ".End();") == 1 + dropped, tracker
     release = _flat_m3(_body(ui, RELEASE))
-    for want in ("if(_sendOnHost.Lost())", "Finish(0,\"\",false);", "if(_adminLoadOnHost.Lost())_adminLoading=false;",
-                 "if(_closeOnHost.Lost()){_closing=false;", "if(_logOnHost.Lost()){_logLoading=false;"):
+    for want in ("if(_sendOnHost.Lost())", "Finish(0,\"\",false);", "if(_adminLoadOnHost.Lost())_adminLoadFlight.Clear();",
+                 "if(_closeOnHost.Lost()){_closeFlight.Clear();", "if(_logOnHost.Lost()){_logFlight.Clear();"):
         assert want in release, "the clean-up lost %s" % want
     # The clean-up sends nothing: no request, and no function that makes one.
     for sends in ("ApiClient.", "Send(", "LoadAdmin(", "CloseReport(", "ViewLog(", "RefreshOpenCount("):
@@ -1496,14 +1505,14 @@ def test_m3_a_lost_send_frees_the_form():
 
 def test_m3_a_lost_verdict_frees_the_close_buttons():
     _check(_m3,
-           lambda s: _replace(s, UI, "            if (_closeOnHost.Lost()) { _closing = false; _confirm = \"\"; }\n", ""),
+           lambda s: _replace(s, UI, "            if (_closeOnHost.Lost()) { _closeFlight.Clear(); _confirm = \"\"; }\n", ""),
            _control_comment(UI, RELEASE))
 
 
 def test_m3_the_clean_up_sends_nothing():
     _check(_m3,
-           lambda s: _replace(s, UI, "            if (_adminLoadOnHost.Lost()) _adminLoading = false;\n",
-                              "            if (_adminLoadOnHost.Lost()) { _adminLoading = false; LoadAdmin(); }\n"),
+           lambda s: _replace(s, UI, "            if (_adminLoadOnHost.Lost()) _adminLoadFlight.Clear();\n",
+                              "            if (_adminLoadOnHost.Lost()) { _adminLoadFlight.Clear(); LoadAdmin(); }\n"),
            _control_comment(UI, RELEASE))
 
 

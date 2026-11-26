@@ -294,13 +294,16 @@ DEV_OPEN1 = "internal static void DevOpenTab(int idx)"
 CLOSE = "public static void Close()"
 TICK = "public static void Tick()"
 CONSUME = "public static bool ConsumePromptEscape()"
-ESC_RULE = "internal static EscapeTarget EscapeCloses(bool capture, bool picker, bool confirm, bool playerSearch,"
+ESC_RULE = "internal static EscapeTarget EscapeCloses(EscapeTarget open)"   # FIX2 M5: the set of open surfaces
+ESC_OPEN = "private static EscapeTarget EscapeOpen()"
 
 
 def _windows_close(src):
-    _once(_body(src[NU], CLOSE_WINDOWS), "BanAdminUI.CloseWindows();")
+    # FIX2 H1: the one list is NativeUI.PageSurfaces, which ClosePageWindows closes
+    _once(_body(src[NU], CLOSE_WINDOWS), "PageSurfaces.CloseAll(")
+    _once(_code(src[NU]), ".Add(\"bans windows\", BanAdminUI.CloseWindows)")
     calls = {f: _code(t).count("BanAdminUI.CloseWindows()") for f, t in _plugin(src) if "BanAdminUI.CloseWindows()" in _code(t)}
-    assert calls == {NU: 1, CU: 1}, "the windows are closed outside the one list: %r" % calls
+    assert calls == {CU: 1}, "the windows are closed outside the one list: %r" % calls
     assert _body(src[NU], TEARDOWN).lstrip("{ \n").startswith("ClosePageWindows();"), "the overlay's teardown does not close them"
     assert _code(_body(src[NU], SWITCH)).startswith("{if(idx!=currentTab){ClosePageWindows();"), "a change of tab leaves them"
     _order(_body(src[NA], OPEN_PAGE), "if (page != adminPage) ClosePageWindows();", "adminPage = page;")
@@ -334,7 +337,7 @@ def test_f5_the_bans_windows_close_at_every_departure_from_their_page():
                lambda s: _replace(s, NU, "                if(pageGO!=null){try{UnityEngine.Object.Destroy(pageGO);}catch{}pageGO=null;}\n                TeardownOverlaySurfaces();\n",
                                   "                if(pageGO!=null){try{UnityEngine.Object.Destroy(pageGO);}catch{}pageGO=null;}\n")),
             _m("M-F5-8 the one list no longer names the Bans windows",
-               lambda s: _replace(s, NU, "internal static void ClosePageWindows(){try{BanAdminUI.CloseWindows();}catch{}}", "internal static void ClosePageWindows(){}")),
+               lambda s: _replace(s, NU, "            .Add(\"bans windows\", BanAdminUI.CloseWindows)\n", "")),
             _m("M-F5-9 a caller with a list of its own", lambda s: _replace(s, NA, "            if (page != adminPage) ClosePageWindows();",
                                                                            "            if (page != adminPage) BanAdminUI.CloseWindows();"))):
         _check(_windows_close, mutation, _comment_in(NA, "            adminPage = page;"))
@@ -342,28 +345,35 @@ def test_f5_the_bans_windows_close_at_every_departure_from_their_page():
 
 def _escape(src):
     consume = _body(src[CU], CONSUME)
-    _order(consume, "switch (OverlayRules.EscapeCloses(Keybinds.KeybindCaptureActive, artistPickerOpen, confirmOpen, playerSearchOpen,",
-           "artistPromptOpen, BanAdminUI.AnyOpen))", "case EscapeTarget.Capture: Keybinds.CancelCapture(\"escape\"); return true;",
+    # FIX2 M5: the rule reads the set EscapeOpen builds; Tick reads Escape once
+    _order(consume, "switch (OverlayRules.EscapeCloses(EscapeOpen()))",
+           "case EscapeTarget.Capture: Keybinds.CancelCapture(\"escape\"); return true;",
            "case EscapeTarget.BanWindow: BanAdminUI.CloseWindows(); return true;", "return false;")
+    _order(_body(src[CU], ESC_OPEN), "Esc(Keybinds.KeybindCaptureActive, EscapeTarget.Capture)",
+           "Esc(artistPickerOpen, EscapeTarget.ArtistPicker)", "Esc(confirmOpen, EscapeTarget.Confirm)",
+           "Esc(playerSearchOpen, EscapeTarget.PlayerSearch)", "Esc(artistPromptOpen, EscapeTarget.ArtistInput)",
+           "Esc(BanAdminUI.AnyOpen, EscapeTarget.BanWindow)")
     for flag in ("artistPickerOpen", "confirmOpen", "playerSearchOpen", "artistPromptOpen"):
         assert len(re.findall(r"\bif\s*\(\s*%s\s*\)" % flag, consume)) == 0, "a branch of its own beside the rule: " + flag
     _once(consume, "OverlayRules.EscapeCloses(")
     tick = _body(src[NU], TICK)
-    _order(tick, "if(EscDown()){bool tookPrompt=false;try{tookPrompt=CompetitiveUI.ConsumePromptEscape();}catch{}if(tookPrompt){EscConsumedFrame=Time.frameCount;return;}}",
-           "if(EscDown()){EscConsumedFrame=Time.frameCount;", "Close();return;}")
+    _once(tick, "EscDown()")
+    _in(tick, "if(EscDown()){EscConsumedFrame=Time.frameCount;bool took=false;try{took=CompetitiveUI.ConsumePromptEscape();}catch{}"
+              "if(!took)Close();return;}")
     rule = _body(src[OR], ESC_RULE)
-    _order(rule, "if (capture) return EscapeTarget.Capture;", "if (banWindow) return EscapeTarget.BanWindow;", "return EscapeTarget.None;")
+    _order(rule, "if (On(open, EscapeTarget.Capture)) return EscapeTarget.Capture;",
+           "if (On(open, EscapeTarget.BanWindow)) return EscapeTarget.BanWindow;", "return EscapeTarget.None;")
 
 
 def test_f5_escape_with_a_bans_window_open_closes_the_window_alone_by_the_one_rule():
     for mutation in (
             _m("M-F5-10 the Escape rule no longer hears the Bans windows",
-               lambda s: _replace(s, CU, "artistPromptOpen, BanAdminUI.AnyOpen))", "artistPromptOpen, false))")),
+               lambda s: _replace(s, CU, "Esc(BanAdminUI.AnyOpen, EscapeTarget.BanWindow)", "Esc(false, EscapeTarget.BanWindow)")),
             _m("M-F5-11 the rule's answer for the windows closes nothing",
                lambda s: _replace(s, CU, "case EscapeTarget.BanWindow: BanAdminUI.CloseWindows(); return true;", "case EscapeTarget.BanWindow: return false;")),
             _m("M-F5-12 the page's Escape asks no prompt first",
-               lambda s: _replace(s, NU, "if(EscDown()){bool tookPrompt=false;try{tookPrompt=CompetitiveUI.ConsumePromptEscape();}catch{}",
-                                  "if(EscDown()){bool tookPrompt=false;"))):
+               lambda s: _replace(s, NU, "bool took=false;try{took=CompetitiveUI.ConsumePromptEscape();}catch{}if(!took)Close();",
+                                  "bool took=false;if(!took)Close();"))):
         _check(_escape, mutation, _comment_in(CU, "            return false;\n        }\n\n        private static void DrawConfirm()"))
 
 
@@ -570,7 +580,11 @@ def _census(src):
             calls[(f, name)] = len(re.findall(r"(?<![\w])(?:\w+\.)?" + re.escape(name) + r"\s*;", c)) if name in c else 0
     for name in ("DropAdminData()", "DropAll()"):
         where = {f: n for (f, nm), n in calls.items() if nm == name and n}
-        assert where == {AC: 3 if name == "DropAdminData()" else 1}, (name, where)
+        # FIX2 H1: CompetitiveUI and PlayerReportUI also drop at a departure from a page, from
+        # their own ClosePageSurfaces (a closer of NativeUI.PageSurfaces) and nowhere else
+        assert where == ({AC: 3, CU: 1, PRU: 1} if name == "DropAdminData()" else {AC: 1}), (name, where)
+    for f in (CU, PRU):
+        _once(_body(src[f], "internal static void ClosePageSurfaces()"), "DropAdminData();")
     assert {f: n for (f, nm), n in calls.items() if nm == "DropAuthorityData()" and n} == {AC: 2}, "DropAuthorityData has callers besides the two"
     _once(_body(src[AC], "internal static void OnLocalIdentityChanged()"), "DropAuthorityData();")
     _once(_body(src[AC], "private static void SetAuthority(bool admin, bool chatModerator)"), "if (lost) DropAuthorityData();")
@@ -649,7 +663,9 @@ def test_f1_the_status_is_asked_again_once_for_a_resolved_new_identity():
 
 def _epoch(src):
     w = _body(src[AC], "private static Action<bool, string> UnderSameAuthority(Action<bool, string> answer)")
-    _order(w, "int sent = _authorityEpoch;", "return (ok, body) => { if (sent == _authorityEpoch) answer(ok, body); };")
+    # FIX2 H2: the compare is the pure rule AuthorityRules.Under (OverlayRules.cs)
+    _order(w, "int sent = _authorityEpoch;", "return AuthorityRules.Under(() => _authorityEpoch, sent, answer,")
+    _in(_body(src["OverlayRules.cs"], "internal static Action<bool, string> Under("), "if (sent == current()) answer(ok, body);")
     _order(_drop_body(src, AC), "_authorityEpoch++;")
     _, reads = _requests(src)
     for name in sorted(reads):
@@ -669,7 +685,7 @@ def test_f1_every_admin_or_moderator_answer_is_taken_only_under_the_epoch_it_was
     src = _tree()
     _, reads = _requests(src)
     ctl = _comment_in(AC, "        private static Action<bool, string> UnderSameAuthority(Action<bool, string> answer)")
-    _check(_epoch, _m("M-F1-e0 the epoch compare removed", lambda s: _replace(s, AC, "if (sent == _authorityEpoch) answer(ok, body);", "answer(ok, body);")), ctl)
+    _check(_epoch, _m("M-F1-e0 the epoch compare removed", lambda s: _replace(s, "OverlayRules.cs", "if (sent == current()) answer(ok, body);", "answer(ok, body);")), ctl)
     _check(_epoch, _m("M-F1-e00 the drop advances no epoch", _drop(AC, "            _authorityEpoch++;\n")), ctl)
     for name in sorted(reads):
         sig = [ln.strip() for ln in src[AC].splitlines() if re.match(r"\s+(?:public|internal|private) static [^=;]*\b" + name + r"\s*\(", ln)]
@@ -1099,7 +1115,7 @@ def test_f11_no_shown_sentence_of_the_ban_and_admin_pages_joins_translated_parts
 # timer, which AskAdminOverview sets, with no press); the two openers ask it only when
 # the build did not.
 SCOPE = "private static bool ApplyAdminPanelScope()"
-ASK_PAGE = "private static void AskAdminPage()"
+ASK_PAGE = "private static void AskAdminPage(bool press = false)"   # FIX2 M7: a press always asks
 PAGE_READS = (("Overview", "AskAdminOverview();"), ("Bans", "ApiClient.FetchBannedUsers(sid);"),
               ("Chat", "ApiClient.FetchChatMutes(sid); AskAdminLockdown();"),
               ("Reviews", "ApiClient.FetchFlaggedMatches(sid); ApiClient.FetchAdminRecentSeries(sid); ApiClient.FetchAdminQuarantine(sid);"),
@@ -1117,7 +1133,9 @@ def _built_reads(src):
         _in(ask, "case AdminMenuRules.Page.%s: %s break;" % (page, read))
     _in(_body(src[NA], "private static void AskAdminOverview()"), "adminOvAsked = Time.unscaledTime;")
     asked = len(re.findall(r"\bAskAdminPage\(\);", _code(src[NA])))
-    assert asked == 4, "AskAdminPage is asked in %d places" % asked
+    # FIX2 M7: the build, the sub-tab and the tab ask as an opening; Refresh passes its press
+    assert asked == 3, "AskAdminPage is asked in %d places" % asked
+    _once(_body(src[NA], "private static void RefreshAdminData(bool press)"), "AskAdminPage(press);")
 
 
 def test_f6_a_page_built_under_authority_starts_its_first_read_with_no_press():
