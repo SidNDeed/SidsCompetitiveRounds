@@ -186,7 +186,7 @@ def _save_problems(src: dict) -> list:
     order = ["BanRules.DetailsSavesave=edit.BeginSave(Time.realtimeSinceStartup);", "if(save==null)return;",
              "ApiClient.SaveBanDetails(sid,edit.SteamId,save,(ok,resp)=>", "if(!edit.Takes(save))return;",
              "boolsaved=edit.Answer(ok,resp,save);", "if(!saved||!ApiClient.IsAdmin)return;", "BanRules.ApplySaved(entry,save,a);",
-             "ApiClient.FetchBannedUsers(sid);"]
+             "ApiClient.FollowUp(AuthorityNeed.Admin,nowId=>ApiClient.FetchBannedUsers(nowId));"]   # FIX2 H2
     at = [save.find(x) for x in order]
     if min(at) < 0 or at != sorted(at):
         out.append("V4: a save is not BeginSave, then one request, then its own answer, then the entry, then the list")
@@ -213,7 +213,7 @@ def _save_problems(src: dict) -> list:
     if ui.count("BanRules.FieldCap(BanRules.NameMax)") != 1 or ui.count("BanRules.FieldCap(BanRules.DetailsMax)") != 1 or "Max*2" in ui:
         out.append("X3: a field's cap is not the rule's")
     api = _body(src, "ApiClient.cs", "internal static void SaveBanDetails(string adminSteamId, string targetSteamId, BanRules.DetailsSave save,")
-    if "PostRequest(baseUrl+BanRules.PathDetails,BanRules.DetailsBody(adminSteamId,targetSteamId,save,sig),done)" not in api:
+    if "PostRequest(baseUrl+BanRules.PathDetails,BanRules.DetailsBody(adminSteamId,targetSteamId,save,sig),UnderSameAuthority(done))" not in api:   # FIX2 H2
         out.append("the save is not BanRules.DetailsBody on the contract's route")
     if '$"admin:{adminSteamId}:{BanRules.ActionDetails}:{targetSteamId}"' not in api:
         out.append("the save is signed another way")

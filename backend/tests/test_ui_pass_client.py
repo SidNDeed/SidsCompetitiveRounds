@@ -242,7 +242,7 @@ def test_u6_the_one_refresh_button_fetches_the_open_tabs_data():
     def claim(src):
         code = _code(src[NU])
         assert code.count("RefreshOpenTabData()") == 2, "the definition and one call"
-        assert re.search(r"RefreshData\(\);RefreshOpenTabData\(\);dirty=true;", code)
+        assert re.search(r"RefreshData\(true\);RefreshOpenTabData\(\);dirty=true;", code)   # FIX2 M7: the button is a press
         assert "ARefresh" not in code
         body = _body(src[NU], "private static void RefreshOpenTabData()")
         for tab in ("1", "4", "7", "8", "9", "10", "11", "12", "TAB_HOME", "TAB_COLLECTION"):
@@ -250,26 +250,27 @@ def test_u6_the_one_refresh_button_fetches_the_open_tabs_data():
         # CLIENT-FOLD-4 (ADMIN-UI-1's pages, ruling ADD2 (a)): the admin tab's open page is read by RefreshData's one
         # call of RefreshAdminData, so RefreshOpenTabData reads nothing for tab 6 or the gone tab 14 (nothing twice)
         assert "case 6:" not in body and "case TAB_BANNED:" not in body
-        data = _body(src[NU], "private static void RefreshData()")
-        assert data.count("if(currentTab==6)RefreshAdminData();") == 1
+        data = _body(src[NU], "private static void RefreshData(bool press=false)")
+        assert data.count("if(currentTab==6)RefreshAdminData(press);") == 1
         adm = src["NativeUI.Admin.cs"]
-        refresh = re.sub(r"\s+", " ", _body(adm, "private static void RefreshAdminData()"))
-        assert "AskAdminPage();" in refresh and "Fetch" not in refresh.replace("ApiClient.FetchChatMutes(sid);", ""), refresh
-        ask = re.sub(r"\s+", " ", _body(adm, "private static void AskAdminPage()"))
-        assert "switch (AdminMenuRules.ClampPage(adminPage, true))" in ask   # one page: the open one
+        refresh = re.sub(r"\s+", " ", _body(adm, "private static void RefreshAdminData(bool press)"))
+        assert "AskAdminPage(press);" in refresh and "Fetch" not in refresh.replace("ApiClient.FetchChatMutes(sid);", ""), refresh
+        ask = re.sub(r"\s+", " ", _body(adm, "private static void AskAdminPage(bool press = false)"))
+        # one page: the open one (FIX2 M7: the ask counts the clamped page it reads, then switches on it)
+    assert "int shown = (int)AdminMenuRules.ClampPage(adminPage, true);" in ask and "switch ((AdminMenuRules.Page)shown)" in ask
         bans = ask[ask.index("case AdminMenuRules.Page.Bans:"):]
         bans = bans[:bans.index("break;")]
         assert re.findall(r"\w+\(", bans) == ["FetchBannedUsers("], bans   # the Bans page reads its list and nothing else
     _check(claim,
-           lambda src: _replace(src, NU, "RefreshData();RefreshOpenTabData();dirty=true;", "RefreshData();dirty=true;"),
-           lambda src: _replace(src, NU, "RefreshData();RefreshOpenTabData();dirty=true;", "RefreshData();RefreshOpenTabData();dirty=true;/* control */"))
-    control = lambda src: _replace(src, NU, "RefreshData();RefreshOpenTabData();dirty=true;", "RefreshData();RefreshOpenTabData();dirty=true;/* control */")
+           lambda src: _replace(src, NU, "RefreshData(true);RefreshOpenTabData();dirty=true;", "RefreshData(true);dirty=true;"),
+           lambda src: _replace(src, NU, "RefreshData(true);RefreshOpenTabData();dirty=true;", "RefreshData(true);RefreshOpenTabData();dirty=true;/* control */"))
+    control = lambda src: _replace(src, NU, "RefreshData(true);RefreshOpenTabData();dirty=true;", "RefreshData(true);RefreshOpenTabData();dirty=true;/* control */")
     # A's line taken out of RefreshData; a case 6 put back into RefreshOpenTabData; the Bans page's read taken out of
     # RefreshAdminData (its call of the open page's reads)
-    _check(claim, lambda src: _replace(src, NU, "if(currentTab==6)RefreshAdminData();", ""), control)
+    _check(claim, lambda src: _replace(src, NU, "if(currentTab==6)RefreshAdminData(press);", ""), control)
     _check(claim, lambda src: _replace(src, NU, "                case 7: ApiClient.FetchTournamentCurrent(",
                                        "                case 6: if(known)ApiClient.FetchBannedUsers(id);break;\n                case 7: ApiClient.FetchTournamentCurrent("), control)
-    _check(claim, lambda src: _replace_within(src, "NativeUI.Admin.cs", "private static void RefreshAdminData()", "AskAdminPage();", "/* gone */"), control)
+    _check(claim, lambda src: _replace_within(src, "NativeUI.Admin.cs", "private static void RefreshAdminData(bool press)", "AskAdminPage(press);", "/* gone */"), control)
 
 
 # -- the integrator's own pictures (24 Nov) -------------------------------------

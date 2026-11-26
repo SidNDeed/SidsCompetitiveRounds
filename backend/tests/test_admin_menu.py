@@ -354,17 +354,20 @@ _VERDICT = re.compile(r'new Verdict\(\s*"([^"]+)",\s*Kind\.(\w+)\s*\)')
 # (the bottom bar's does it), Admin Roster, End Alert, Action Log and Full Log,
 # whose work the Server page's lists and the Log page do (_h3). Turn 2 (F4) re-pinned three
 # after reading the change: AArtG, AArtR and ATrR read their words through the catalogue
-# (I18n.Tr and I18n.TrF); what each click does is unchanged.
+# (I18n.Tr and I18n.TrF); what each click does is unchanged. CLIENT-FOLD-4-FIX2 re-pinned three
+# after reading the change: AArtR and ATrR take M4's surface ticket before their read and
+# their answer opens its picker only while it is due; ATrG's grant refetch is H2's follow-up
+# (ApiClient.FollowUp). What each click asks and opens is unchanged.
 BASE_HANDLERS = {
     "ABan": (25, "62dc01d8587143cb"),
     "AGrant": (44, "8cbd42c130000f13"),
     "ARev": (29, "b18258cce4b7bef6"),
     "ABugRpt": (46, "07ea5ed76e56e34a"),
     "AArtG": (301, "259fed7a167ea2ae"),
-    "AArtR": (715, "bfab993c53e17d40"),
+    "AArtR": (789, "936ce1c5b87e953b"),
     "ACosR": (40, "d9bfa1181201f900"),
-    "ATrG": (583, "2cf1abaf8e6e141b"),
-    "ATrR": (1172, "89a47a49915a65f2"),
+    "ATrG": (613, "19daad6134df0bf2"),
+    "ATrR": (1276, "dad832e18eb0cfff"),
     "ACosQ": (46, "e7139e9cf2e1f734"),
     "AAlertNew": (719, "8f84c2a12b590201"),
     "AMutes": (26, "916bfabbecf60a54"),
@@ -491,7 +494,7 @@ STANDS_IN = {
     "AAdmins": (ADM, "private static void FillAdminServer()",
                 "WireButton(adminRosterRows[i], steamId, () => ShowAdminRosterEntry(steamId));"),
     "AActions": (ADM, "private static void AskAdminLog()", "ApiClient.FetchModlog(sid, q, (ok, code, body) =>"),
-    "ARefresh": (NU, "private static void RefreshData()", "if(currentTab==6)RefreshAdminData();"),
+    "ARefresh": (NU, "private static void RefreshData(bool press=false)", "if(currentTab==6)RefreshAdminData(press);"),
     "AALFull": (ADM, P_LOG, '"ALogOld", head.transform, "Older", 13f, C_WHITE, tone, () => PageAdminLog(true)'),
 }
 BASE_ONLY = ("ARefresh", "AALFull")
