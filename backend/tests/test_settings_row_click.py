@@ -4461,6 +4461,8 @@ G19_REACH_REVIEWED = {
     ("LocalId", "MatchTracker.LocalSteamId"): "the local player's own id (a G19_W_STATIC row: set at sign-in)",
     ("ApiClient.AdminCreateAlert", "MatchTracker.LocalSteamId"): "the local player's own id, the request's actor",
     ("ApiClient.AdminRevokeAlert", "MatchTracker.LocalSteamId"): "the local player's own id, the request's actor",
+    ("ApiClient.FollowUp", "MatchTracker.LocalSteamId"):
+        "the local player's own id at the sending, the follow-up's actor (H2, CLIENT-FOLD-4-FIX2); never its target",
     ("ConfirmUnban", "MatchTracker.LocalSteamId"): "the local player's own id, the request's actor",
     ("ApiClient.FetchPcMe", "ApiClient._pcCacheEpoch"):
         "the identity epoch captured at the call for the answer's staleness check; it names no target",
