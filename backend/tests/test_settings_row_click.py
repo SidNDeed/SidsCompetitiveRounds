@@ -2928,7 +2928,8 @@ def _rewires(tree, sites, rej, memo):
     parameter other than the control: each run of that method retargets an
     existing control, so the method is a writer of that control and must be
     covered for it (or for a name its initializer reads, the row it was
-    found on) - else REJECTED as G13-bind. [(file, line, method, covered)]."""
+    found on) - else REJECTED as G13-bind. [(file, line, method, covered,
+    control text)]."""
     out = []
     for (n, p, encl, sp, origin) in sites:
         if origin not in ("WireButton", "onClick=") or encl is None or sp is None:
@@ -2954,7 +2955,7 @@ def _rewires(tree, sites, rej, memo):
             continue
         line = _line(code, p)
         ok = _covered(tree, encl, base, 6, memo)
-        out.append((n, line, encl[1], ok))
+        out.append((n, line, encl[1], ok, ctrl))
         if not ok:
             rej.append(("G13-bind", "%s:%d %s re-registers a callback on an existing control (%s) capturing %s, "
                                     "with no PoolBinding.Bind on that path" % (n, line, encl[1], ctrl, ", ".join(sorted(cap)))))
@@ -3304,48 +3305,48 @@ G19_W_STATIC.update({
 
 G19_K_CALL = {
     'CompetitiveUI.ShowNotification': ('CompetitiveUI.cs:43', 'queues a notice of its text', ()),
-    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4832', 'opens a confirm over its text and its callback', ()),
-    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4911', 'opens a text input over its arguments', ()),
-    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:4949', 'opens a picker over the labels and ids it is given', ()),
-    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5180', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10742', 'a notice of its two arguments', ()),
+    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4833', 'opens a confirm over its text and its callback', ()),
+    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:4995', 'opens a text input over its arguments', ()),
+    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:5033', 'opens a picker over the labels and ids it is given', ()),
+    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5264', 'opens a preview of the bytes it is given', ()),
+    'ShowArtistResult': ('NativeUI.cs:10809', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1031', 'writes its text to the label it is given', ()),
-    'NativeUI.MarkDirty': ('NativeUI.cs:2685', 'sets the repaint flag', ()),
-    'MarkDirty': ('NativeUI.cs:2685', 'sets the repaint flag', ()),
+    'NativeUI.MarkDirty': ('NativeUI.cs:2701', 'sets the repaint flag', ()),
+    'MarkDirty': ('NativeUI.cs:2701', 'sets the repaint flag', ()),
     'ShowView': ('MailUI.cs:1008', "switches the mail popup's own view", ()),
     'ResetComposer': ('MailUI.cs:1246', "clears the mail composer's own fields", ()),
     'SetComposeStatus': ('MailUI.cs:1396', "writes the composer's status line", ()),
     'RemoveId': ('MailUI.cs:1650', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:271', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24565', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:24642', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:2594', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
-    'ApiClient.ArtistSetName': ('ApiClient.cs:7542', 'posts its arguments', ()),
-    'ApiClient.ArtistSetDesc': ('ApiClient.cs:7554', 'posts its arguments', ()),
-    'ApiClient.ArtistSetPrice': ('ApiClient.cs:7530', 'posts its arguments', ()),
-    'ApiClient.ArtistSetStock': ('ApiClient.cs:7632', 'posts its arguments', ()),
-    'ApiClient.ArtistGift': ('ApiClient.cs:8325', 'posts its arguments', ()),
-    'ApiClient.ArtistBlock': ('ApiClient.cs:8337', 'posts its arguments', ()),
-    'ApiClient.ArtistStartCatalogPlacementRevision': ('ApiClient.cs:8207', 'posts its arguments', ()),
-    'ApiClient.ArtistUpdateCosmeticPlacement': ('ApiClient.cs:8181', 'posts its arguments', ()),
-    'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8447', 'posts its arguments', ()),
-    'ApiClient.AdminSetArtist': ('ApiClient.cs:8436', 'posts its arguments', ()),
-    'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8412', 'posts its arguments', ()),
-    'ApiClient.AdminCreateAlert': ('ApiClient.cs:15937', 'posts its arguments', ()),
-    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:15951', 'posts its arguments', ()),
-    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20618', 'posts its arguments', ()),
-    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20647', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
-    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23270', 'posts its arguments', ()),
-    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23264', 'posts its arguments', ()),
-    'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8159', 'fetches the submission id it is given', ()),
+    'ApiClient.ArtistSetName': ('ApiClient.cs:7664', 'posts its arguments', ()),
+    'ApiClient.ArtistSetDesc': ('ApiClient.cs:7676', 'posts its arguments', ()),
+    'ApiClient.ArtistSetPrice': ('ApiClient.cs:7652', 'posts its arguments', ()),
+    'ApiClient.ArtistSetStock': ('ApiClient.cs:7754', 'posts its arguments', ()),
+    'ApiClient.ArtistGift': ('ApiClient.cs:8448', 'posts its arguments', ()),
+    'ApiClient.ArtistBlock': ('ApiClient.cs:8460', 'posts its arguments', ()),
+    'ApiClient.ArtistStartCatalogPlacementRevision': ('ApiClient.cs:8330', 'posts its arguments', ()),
+    'ApiClient.ArtistUpdateCosmeticPlacement': ('ApiClient.cs:8304', 'posts its arguments', ()),
+    'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8579', 'posts its arguments', ()),
+    'ApiClient.AdminSetArtist': ('ApiClient.cs:8568', 'posts its arguments', ()),
+    'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8544', 'posts its arguments', ()),
+    'ApiClient.AdminCreateAlert': ('ApiClient.cs:16072', 'posts its arguments', ()),
+    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:16086', 'posts its arguments', ()),
+    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20756', 'posts its arguments', ()),
+    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20785', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
+    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23408', 'posts its arguments', ()),
+    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23402', 'posts its arguments', ()),
+    'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8282', 'fetches the submission id it is given', ()),
     'ApiClient.FetchActiveTeamSeries': ('ApiClient.cs:3840', 'a fetch', ()),
-    'ApiClient.FetchPlayerStats': ('ApiClient.cs:10613', 'a fetch of the id it is given', ('CachedPlayerStats',)),
+    'ApiClient.FetchPlayerStats': ('ApiClient.cs:10748', 'a fetch of the id it is given', ('CachedPlayerStats',)),
     'ApiClient.FetchActiveSeries': ('ApiClient.cs:3257', 'a fetch of the id it is given', ('CachedActiveSeries',)),
     'ApiClient.FetchMyBets': ('ApiClient.cs:3468', 'a fetch of the id it is given', ('CachedMyBets',)),
-    'ApiClient.FetchRecordsBoard': ('ApiClient.cs:11576', 'a fetch of the board it is given', ()),
-    'ApiClient.FetchPcMe': ('ApiClient.cs:4895', 'a fetch of the id it is given', ('CachedPcMe',)),
+    'ApiClient.FetchRecordsBoard': ('ApiClient.cs:11711', 'a fetch of the board it is given', ()),
+    'ApiClient.FetchPcMe': ('ApiClient.cs:4904', 'a fetch of the id it is given', ('CachedPcMe',)),
 }
 G19_K_SELF = {
     'NametagStyler.PublishToPhoton': ('NametagStyler.cs:407', "republishes the local player's nametag style from the local player's own stats"),
@@ -3359,7 +3360,7 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:268: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:10389: a test of the file name it is given',
+    'IsFrameFileName': 'NativeUI.cs:10452: a test of the file name it is given',
     'DupesShardSet': 'PlayerCardsUI.cs:3166: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3061: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
@@ -3368,23 +3369,23 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1582: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1595: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1354: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18344: translates the metric key it is given',
-    'ApiClient.PcErrorCode': 'ApiClient.cs:6861: parses the response it is given',
-    'ApiClient.PcStr': 'ApiClient.cs:6226: parses the response it is given',
-    'ApiClient.PcTopLevel': 'ApiClient.cs:6154: parses the response it is given',
+    'TrMetric': 'NativeUI.cs:18413: translates the metric key it is given',
+    'ApiClient.PcErrorCode': 'ApiClient.cs:6870: parses the response it is given',
+    'ApiClient.PcStr': 'ApiClient.cs:6235: parses the response it is given',
+    'ApiClient.PcTopLevel': 'ApiClient.cs:6163: parses the response it is given',
     'MailClient.RetryAfterSeconds': 'MailClient.cs:396: parses the response it is given',
     'MailClient.ErrorDetail': 'MailClient.cs:424: parses the response it is given',
 })
 G19_K_LOCAL.update({
     'LocalId': "PlayerCardsUI.cs:262: the local player's own steam id",
-    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:27807: this client's own Photon region",
+    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:27944: this client's own Photon region",
     'SettingsModel.SubTabHomes': "a static readonly table of the settings sub-tab homes (a field, SettingsModel.cs line 20)",
     'SettingsModel.ResetSet': "SettingsModel.cs:108: the keys of the settings home it is given (this client's own configuration)",
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:25678: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:3883: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'TFencedTournament': 'NativeUI.cs:25760: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:3948: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3029: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
@@ -3554,7 +3555,21 @@ G19_OWN_STATICS = {
     'uiEpoch': ('input',),
 }
 # ---- G19 GENERATED END
-_G19_LAM = re.compile(r"(\(\s*[^()]*\)|\b\w+)\s*=>|\bdelegate\s*(\([^()]*\))?\s*(?=\{)")
+# CLIENT-FOLD-4-FIX2, judged at their definitions: H2's follow-up sends the request it is
+# handed as the identity current at its sending, under its route's flag, and nothing else;
+# M4's surface ticket is a count of this client's own requests that open a surface, which
+# the completion compares before it opens one; it chooses no target and no argument.
+G19_K_CALL = dict(G19_K_CALL, **{
+    'ApiClient.FollowUp': ('ApiClient.cs:7448', "sends the request it is handed as the identity current now, under its route's flag", ()),
+})
+_G19_TICKET = "M4 (FIX2): the surface ticket, a count of this client's own requests that open a surface; it chooses no target"
+G19_SITE_ACCEPT = dict(G19_SITE_ACCEPT)
+G19_SITE_ACCEPT.update({
+    ('NativeUI.Admin.cs', 'BuildAdminServer', 'SurfaceTicket'): _G19_TICKET,
+    ('NativeUI.Admin.cs', 'BuildAdminTranslators', 'SurfaceTicket'): _G19_TICKET,
+    ('NativeUI.cs', 'CreateShopRow', 'SurfaceTicket'): _G19_TICKET,
+})
+_G19_LAM =re.compile(r"(\(\s*[^()]*\)|\b\w+)\s*=>|\bdelegate\s*(\([^()]*\))?\s*(?=\{)")
 _G19_DECL = re.compile(r"(?:\b(var|[A-Za-z_][\w.]*(?:<[^<>;=()]*(?:<[^<>;=()]*>)?[^<>;=()]*>)?(?:\[\])?\??)\s+(\w+)\s*(?==|;|\bin\b|\)|,))"
                        r"|\bout\s+(?:var|[\w.<>\[\]]+)\s+(\w+)|\bcatch\s*\(\s*[\w.]+\s+(\w+)")
 _G19_VALUE = re.compile(r"(==|!=|<=|>=|&&|\|\||\?\?|[=(,!?:+\-*/<>\[%&|^~]|\breturn|\bin|\bthrow)\s*$")
@@ -3757,7 +3772,7 @@ G19_NOTICE_ONLY = {
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
     "DrvOk": (r"DrvOk", True, "the settings drive's log line (the test seam)"),
     "DrvBad": (r"DrvBad", True, "the settings drive's log line (the test seam)"),
-    "FrozenInput": (r"FrozenInput", False, "PlayerCardsUI.cs:4630: one log line naming the refused input"),
+    "FrozenInput": (r"FrozenInput", False, "PlayerCardsUI.cs:4631: one log line naming the refused input"),
     "MarkDirty / NativeUI.MarkDirty": (r"(?:NativeUI\s*\.\s*)?MarkDirty", False, "the repaint flag"),
 }
 _G19_NOTICE = re.compile(r"(?<![\w.])(?:%s)\s*\(" % "|".join(v[0] for v in G19_NOTICE_ONLY.values() if v[1]))
@@ -3777,13 +3792,14 @@ G19_NOTICE_PURE = {
     "TradedNote": "PlayerCardsUI.cs: words the traded-copies note",
     "string.Join": "joins text",
     "San": "MailUI.cs:1572: escapes tags in text",
-    "Trunc": "MailUI.cs:1576: truncates text",
+    "Trunc": "MailUI.cs:1578: truncates text",
     "MailClient.ErrorDetail": "MailClient.cs:424: the localised wording of a response's error code",
-    "MailClient.RateLimitText": "MailClient.cs:406: the localised wording of a wait in seconds",
+    "MailClient.RateLimitText": "MailClient.cs:411: the localised wording of a wait in seconds",
     "TradeState": "PlayerCardsUI.cs:3952: the localised wording of the trading state",
     "Math.Ceiling": "arithmetic",
     ".ToArray": "copies a collection for string.Join",
     ".ToUpperInvariant": "upper-cases text",
+    ".GetType": "an exception's type, whose name alone the line writes (M1, FIX2)",
 }
 _G19_CALLEE = re.compile(r"(\bnew\s+)?(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
 _G19_CALL_KEYWORDS = {"if", "for", "foreach", "while", "switch", "return", "catch", "using", "lock"}
@@ -5316,7 +5332,7 @@ R4_MUTANTS = (
      lambda t: _sub(t, N, "oppBuildBody);row.root.SetActive(true)", "oppBuildBody);"),
      ["G16-lint"]),
     ("M61-leaderboard-reshow-removed-lbprev-left",
-     lambda t: _sub(t, N, "row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount", "}UIFactory.SetTextRaw(txtLBCount"),
+     lambda t: _sub(t, N, "row.root.SetActive(true);}if(FitBoard(lbFit,", "}if(FitBoard(lbFit,"),
      ["G16-lint"]),
     ("M62-cardstats-reshow-removed",
      lambda t: _sub(t, N, " + \"|\" + row.tier);\n                row.root.SetActive(true);}}",
@@ -5365,10 +5381,16 @@ def _bound_writers():
     for r in res["rows"]:
         for (wn, wname, h) in r[4]:
             keys.add((wn, h))
-    for (n_, line, mname, ok) in res["rewired"]:
+    for (n_, line, mname, ok, ctrl) in res["rewired"]:
         if ok:
             for t in tree.by_name.get(mname, ()):
-                if t[0] == n_:
+                # CLIENT-FOLD-4-FIX2: a re-registration whose control the
+                # method hands to a method that binds it (WireButton binds
+                # its button by its operation) or that the page build covers
+                # is not covered by the method's own Bind: removing that Bind
+                # leaves the control bound, so it is no bound writer here
+                # (WireButton's own binding is held red by M70)
+                if t[0] == n_ and not _binds_with(tree, t, ctrl) and not _page_root(tree, t):
                     keys.add((n_, t[6]))
     out = []
     for (wn, h) in sorted(keys):
