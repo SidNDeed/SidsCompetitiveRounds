@@ -40,7 +40,6 @@ bc253868db188d01	N	rule:N1	(AoE)
 5c57672a980af63e	N	rule:N1	(TBD)
 bb30f7c5455dcb90	O	rule:O	(click / use < >)
 7ac566c71a837d87	N	rev:b414fc4f61d514ca a click or press on one of the mod's own buttons, rows, tiles or links; names no key	(click to change)
-3d527c2491758a8d	N	rule:N1	(current)
 7e1fffab05eda7cd	N	rule:N1	(deleted player)
 f28e610419f1325a	N	rule:N1	(loading...)
 da41f778f7ed3ad1	N	rule:N1	(menu only)
@@ -763,7 +762,6 @@ c308ebd079a7f0ba	N	rule:N1	Ban this Steam ID?\n\n{0}\n\nLength: {1}\n\nReason: {
 eb7f64cd8b72a17b	N	rule:N1	Ban {0}
 c8cd83f62e9d6c90	N	rule:N1	Banned
 82dc4c9ba2d0d389	N	rule:N1	Banned Players
-0a7c863a8a6acb17	N	rule:N1	Banned Players ({0})
 f75523586309f829	N	rule:N1	Banned by {0}
 3333d3ba83f57f13	N	rule:N1	Banned from the mod's online features
 874c89e485b935e6	N	rule:N1	Banned from the mod's online features - {0} left
@@ -1918,14 +1916,12 @@ fef54a0228deda82	N	rule:N1	Lifetime totals for your account, from the live serve
 4504e5f0bfccb6e4	N	rule:N1	Lightning
 10c2ab251935320b	N	rule:N1	Lightspeed
 7e845d62d2ff3863	N	rule:N1	Lime
-439aaa791f8ff5ce	N	rule:N1	Limits: one message every 10 minutes and five a day.
 d5cc324443a8277d	N	rule:N1	Link code: {0}
 275b7baf4f13ac03	N	rule:N1	Link codes are disabled on the broadcast seat.
 9a079643ddf31581	N	rev:eb2b27235249e4b7 'tab' is a tab of the mod's menu; names no key	Link your Discord account first (Home tab) to use RLFP pings.
 f3168e1294a51faf	N	rev:e778eb014161858f 'tab' is a tab of the mod's menu; names no key	Link your Discord first (Home tab)
 5f4e4bf17d1089e0	N	rev:909db080af76fac2 'tab' is a tab of the mod's menu; names no key	Link your Discord first: Home tab -> Get Link Code, then !link YOUR_CODE in Discord.
 e7cfc16e378bdf79	N	rule:N1	Linked accounts
-53738aa0be1265c3	N	rule:N1	Linked accounts: {0}
 014bcd654c60d525	N	rule:N1	Links
 721be6ac35a93637	N	rule:N1	Links of the banned account: {0}
 8f080546a2a2bd13	O	rule:O	Lists players who have not run the mod for 90+ days on every leaderboard, greyed and tagged (inactiv
@@ -2698,7 +2694,7 @@ c3d2925a7bdb78bf	N	rule:N1	Refreshing too fast - give it a sec
 eb5c821caab94e7e	N	rev:0173c3492865ff83 a live-scoreboard stat label (TabStatsOverlay.EnsureLocaleStrings is binding-dependent: it names the scoreboard key through KeybindRowFace); names no key	Regen
 ad0e59467721c89f	N	rule:N1	Region Time
 d3c9dbb10b2776ca	N	rule:N1	Region distribution
-500f9d8b18b76dea	N	rule:N1	Region: {0}
+3c1750aef4dc28c3	N	rule:N1	Region: {0}     Linked accounts: {1}
 039711232507cd97	N	rule:N1	Regions
 8d4e4ef3ea5252ec	N	rule:N1	Regular
 89891d2edf2bd28e	N	rule:N1	Rejected Reports
@@ -3428,7 +3424,7 @@ fd7a242888698ca0	N	rule:N1	Too many messages - try again in {0} hours.
 b4add5d9c65f50ac	N	rule:N1	Too many messages - try again in {0} minutes.
 f7bc8ed90c03af92	N	rule:N1	Too many messages - try again in {0} seconds.
 3a10c33de5c861b4	N	rule:N1	Too many messages - wait a minute and try again.
-e598580a6b8ca003	N	rule:N1	Too many messages to the admins.
+b45d5d985aaa6ec9	N	rule:N1	Too many messages to the admins. {0} Limits: one message every 10 minutes and five a day.
 6f9591653d343912	N	rule:N1	Too many recipients for one message.
 27c832cb50f6c0ab	N	rule:N1	Too many requests at once - wait a few seconds and try again
 a77ff322dbbf723c	N	rule:N1	Top Dog
@@ -4316,14 +4312,13 @@ fc051e48bec64b6c	N	rule:N1	a pot scaled by lobby size, battles and opponent tier
 8f53ed0fec22d328	N	rule:N1	abandoned
 984d0e19218e75b6	N	rule:N1	absorbs everything
 24f5be9445c72d8b	N	rule:N1	account deleted
+22d20189ba091c44	N	rule:N1	account deleted, {0}
 e58cbe07556ca47d	N	rule:N1	actions, 30 UTC days
 574795d4dc04b459	N	rule:N1	admin {0}
 e62854369199d65b	N	rule:N1	advanced
 082ccb0d65fc9382	N	rule:N1	advisory
 47899b0bf8c2b9dd	N	rule:N1	after a handful of series
 d8010d74929ce9a0	N	rule:N1	also locks when any game is decided
-3fb1d9240e449d00	N	rule:N1	also used by one other account
-b88a7598ff344356	N	rule:N1	also used by {0} other accounts
 ca0de51d37da5248	N	rule:N1	always earns x1.5 pay
 9c22dec522b1a743	N	rule:N1	an empty slot - no crash, no fallback
 593f9a1d86c1818c	N	rule:N1	anim_fps must be 0.5-15
@@ -4419,7 +4414,6 @@ fce2cc01c3726466	N	rule:N1	expected_price_required
 49dc1cb094dffe3a	N	rule:N1	face
 9a9f207e68bab4a7	N	rule:N1	final 24h check-in
 538071b476b87fe1	N	rule:N1	finished series: result stands
-be8ddbe3eb6f1b7c	N	rule:N1	first seen {0}
 f48902bd433ae6ef	N	rule:N1	first team to 2 games
 3a47aeacaf0654f2	N	rule:N1	first to {0}
 2f08586943029465	N	rule:N1	follows the character you actually play
@@ -4469,8 +4463,6 @@ a7f8e7cc0d43d21e	N	rule:N1	just now
 4cbe09f6351f1f35	N	rule:N1	kill boundary
 4b11e02d76ac718f	N	rule:N1	kills
 6758adebb0322838	N	rule:N1	largest visible win in heavy firefights
-cbb3af07f01a6790	N	rule:N1	last on {0}
-3aed934c9b5ed634	N	rule:N1	last seen {0}
 d7c3ca35dc2b8189	N	rule:N1	leafy mushroom
 4c87891558ebeb3b	N	rule:N1	legendary
 d8f559ccdf308f5f	N	rule:N1	lends its copy of the game to the banned account
@@ -4503,6 +4495,7 @@ aa50bfd83ec8c810	N	rule:N1	mod-issued
 4448b532f041bf03	N	rule:N1	mutual forfeit
 a0623075859e58f6	N	rule:N1	name kept with the ban
 19c4e66534402ff3	N	rule:N1	name not known
+a7536eb27267ac54	N	rule:N1	name not known, {0}
 f517659313aa5eac	N	rule:N1	name too short (letters/numbers/spaces only)
 4a16571080b2d5ec	N	rule:N1	nametag
 0ff072dfdf511903	N	rule:N1	never active in a room or on match-found
@@ -4555,9 +4548,7 @@ ab72048da17149f9	N	rule:N1	not recorded (older block format)
 0f6398a20a4a0c7b	N	rule:N1	off is crisper and slightly faster
 6de678ac69b4a585	N	rule:N1	off is flat but faster
 d0b889affc17a0df	N	rule:N1	off keeps lighting and drops the beams
-20b2e7973138fd84	N	rule:N1	on one day
 c3f2d0282552cecc	N	rule:N1	on the boards and in chat
-6eb3ecdc1180bb75	N	rule:N1	on {0} days
 4e03cf1546b316d4	N	rule:N1	once Discord is linked, mail reaches you when the game is closed and you can reply from there
 0782adb78e6c9b99	N	rule:N1	one +24h extension
 286e61e5c91f2963	N	rule:N1	one 0.3s block window
@@ -4625,7 +4616,10 @@ dfd37792da8ddbd0	N	rule:N1	reading...
 9480ffe6b949b615	N	rule:N1	recently online
 758f79de372b7abe	N	rule:N1	recordable setting?
 75c4d27c742d1f6e	N	rule:N1	recorded once
-2749e448a8cdfee1	N	rule:N1	region not known
+00733486ff17b340	N	rule:N1	region not known - {0}
+5c07682120ede3f9	N	rule:N1	region not known - {0}, first seen {1}
+6074597036536ef5	N	rule:N1	region not known - {0}, first seen {1}, last seen {2}
+e4105cf4d72d3602	N	rule:N1	region not known - {0}, last seen {1}
 b1a78dcbad0d2834	N	rule:N1	regular (converged)
 2cebd2190882e365	N	rule:N1	relay service
 691b4f4f5291b737	N	rule:N1	removes allocation stutter
@@ -4724,7 +4718,6 @@ e1a6f0b6f73a57a8	N	rule:N1	unlimited
 0470b3bfc083fe0c	N	rule:N1	unreadable PNG: {0}
 23edd78cfd2f9473	N	rule:N1	until {0}
 5b4aa6fedb5fe06a	N	rule:N1	update mod
-b1f13c5c5641f5d3	N	rule:N1	used by no other account
 8884fd30d64e5cf9	N	rule:N1	utility
 673413af4b73dbbd	N	rule:N1	via Discord
 148ef4caebc9797e	N	rule:N1	voided
@@ -4757,11 +4750,13 @@ eeb8efa38b04f779	N	rule:N1	your aura
 f6150e902e7ef2d4	N	rule:N1	{0}  {1}%  ({2} picks)
 4200f18cc0ae98b1	N	rule:N1	{0} (already reported)
 0afb928a9a1a63e4	N	rule:N1	{0} (away) got {1}
+732cce6e0186745c	N	rule:N1	{0} (current)
 a6bf4f2389295dfd	P	rule:P	{0} (hold) - dance wheel; dancing locks your controls
 affafc49cfe48945	P	rule:P	{0} (hold) - quick-chat wheel, release to send
 383be83bbc34d04d	P	rule:P	{0} (hold, in a lobby) - ready up / join
 acf6ba0a98909fa0	P	rule:P	{0} (hold, in a match) - live scoreboard
 c19aa76eb50f3ad7	P	rule:P	{0} (tap, while typing in chat) - switch the chat language channel
+2f3ca2a3367a3d6d	N	rule:N1	{0} ({1} different regions)
 2e5c88d9dff1ac89	O	rule:O	{0} ({1} ratings, {2} listeners)
 01af2476cdb74ff6	N	rule:N1	{0} + {1} more
 4b712bd125fc9151	P	rule:P	{0} - cycle the chat overlay mode
@@ -4773,6 +4768,9 @@ c19aa76eb50f3ad7	P	rule:P	{0} (tap, while typing in chat) - switch the chat lang
 741476a9c960d40f	P	rule:P	{0} - shoot.  {1} - block
 5946098a7e35ec22	N	rule:N1	{0} - top of the ladder.
 4d002c2ce0b90e49	N	rule:N1	{0} - {1} games - {2} played
+3ea8a55f951e6bf4	N	rule:N1	{0} - {1}, first seen {2}
+2f6721b8c5ec4b76	N	rule:N1	{0} - {1}, first seen {2}, last seen {3}
+804340dc34041e35	N	rule:N1	{0} - {1}, last seen {2}
 f44e9fd85b7ae7b1	N	rule:N1	{0} / {1} unlocked
 6aefdf8cf3774a76	N	rule:N1	{0} <b>won</b> {1}-{2}
 66eabd902fbdcda1	N	rule:N1	{0} Block Rate
@@ -4791,7 +4789,6 @@ fbea931837908137	N	rule:N1	{0} Hit Rate
 5a316ee588aceaae	N	rule:N1	{0} days left
 7648b75aafbc51b1	N	rule:N1	{0} did not return. The match ends as a disconnect.
 dde36fb32699b8f4	N	rule:N1	{0} did not return; seat released
-b23e83538dd7ad56	N	rule:N1	{0} different regions
 f274e414cfaafd05	N	rule:N1	{0} dps
 5519c24b363f6799	N	rule:N1	{0} elo
 64ce352c12a675b1	N	rule:N1	{0} fewer than the 7-day mean of {1}
@@ -4862,7 +4859,32 @@ fdbd930f257ec2e3	N	rule:N1	{0} series played
 9639517ce2b7fbbf	N	rule:N1	{0} wins the game!
 9a3274443563edf3	N	rule:N1	{0} years ago
 b4be910bc862aeca	N	rule:N1	{0}'s binder is private - they can still propose a trade to you
+8425f2fb8804ce88	N	rule:N1	{0}, also used by one other account
+a15bc40d76849c9f	N	rule:N1	{0}, also used by {1} other accounts
+619b8946bc05bc17	N	rule:N1	{0}, last on {1}
+7cace06a8ff298bd	N	rule:N1	{0}, last on {1}, also used by one other account
+b0f4dbc75e7f4e50	N	rule:N1	{0}, last on {1}, also used by {2} other accounts
+6b45803de33baa16	N	rule:N1	{0}, last on {1}, used by no other account
+6491bd0cd51a2736	N	rule:N1	{0}, last seen {1}
+18cfadf65f46c25e	N	rule:N1	{0}, last seen {1} ({2} different regions)
+0dc461d08928ec70	N	rule:N1	{0}, on one day
+6f955b93dd8791d6	N	rule:N1	{0}, on one day, also used by one other account
+2b23ec806c6ccdb9	N	rule:N1	{0}, on one day, also used by {1} other accounts
+6d0976ef5c3c2430	N	rule:N1	{0}, on one day, last on {1}
+6939f0afd94a3d87	N	rule:N1	{0}, on one day, last on {1}, also used by one other account
+5291ef7e2e1bcfa9	N	rule:N1	{0}, on one day, last on {1}, also used by {2} other accounts
+5373cbb66fcd8878	N	rule:N1	{0}, on one day, last on {1}, used by no other account
+c2dd06dbd1207440	N	rule:N1	{0}, on one day, used by no other account
+a6b20c284f28831d	N	rule:N1	{0}, on {1} days
+8d55437cc24f59a3	N	rule:N1	{0}, on {1} days, also used by one other account
+8646670a07932e1e	N	rule:N1	{0}, on {1} days, also used by {2} other accounts
+d064dffecc47d88e	N	rule:N1	{0}, on {1} days, last on {2}
+1104c78b43a062ca	N	rule:N1	{0}, on {1} days, last on {2}, also used by one other account
+e8436659499540a3	N	rule:N1	{0}, on {1} days, last on {2}, also used by {3} other accounts
+fd56d66bc29156cb	N	rule:N1	{0}, on {1} days, last on {2}, used by no other account
+1456781dccb4a1bc	N	rule:N1	{0}, on {1} days, used by no other account
 ef7c7587dfb2387c	N	rule:N1	{0}, the oldest from {1}
+efa44f94c83252bf	N	rule:N1	{0}, used by no other account
 33279a7d64b9594e	N	rule:N1	{0}-card draw
 3794e1ee399ff587	N	rule:N1	{0}-player FFA
 06869a27250bbb2b	N	rule:N1	{0}-player FFA starting in 5 seconds!
