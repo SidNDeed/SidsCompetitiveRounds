@@ -257,7 +257,7 @@ def test_u6_the_one_refresh_button_fetches_the_open_tabs_data():
         assert "AskAdminPage(press);" in refresh and "Fetch" not in refresh.replace("ApiClient.FetchChatMutes(sid);", ""), refresh
         ask = re.sub(r"\s+", " ", _body(adm, "private static void AskAdminPage(bool press = false)"))
         # one page: the open one (FIX2 M7: the ask counts the clamped page it reads, then switches on it)
-    assert "int shown = (int)AdminMenuRules.ClampPage(adminPage, true);" in ask and "switch ((AdminMenuRules.Page)shown)" in ask
+        assert "int shown = (int)AdminMenuRules.ClampPage(adminPage, true);" in ask and "switch ((AdminMenuRules.Page)shown)" in ask
         bans = ask[ask.index("case AdminMenuRules.Page.Bans:"):]
         bans = bans[:bans.index("break;")]
         assert re.findall(r"\w+\(", bans) == ["FetchBannedUsers("], bans   # the Bans page reads its list and nothing else
