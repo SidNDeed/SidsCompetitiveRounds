@@ -449,3 +449,9 @@ VanillaFixes.cs	SawLiveTargetPatch	RestoreOrder	players	R	restores the raw list'
 VanillaFixes.cs	SawTargetSync	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	ApplyToAll	players	R	a per-boundary cooldown reset on every body vanilla holds; it chooses no target, point or report	
+AdminModel.cs	AdminModel	ParseModlog	RoomPlayers	N	the moderator log entry's own parsed list of the players it names (AdminModel.cs Row.Players), not the room's	
+AdminPageRules.cs	AdminPageRules	Whom	RoomPlayers	N	a moderator log entry's named players (AdminModel Row.Players) joined for its Whom cell, not the room's	
+AdminPageRules.cs	AdminPageRules	Details	RoomPlayers	N	a moderator log entry's named players (AdminModel Row.Players) listed in its details text, not the room's	
+NativeUI.Admin.cs	NativeUI	BuildAdminPage	RoomPlayers	N	the admin menu's page value AdminMenuRules.Page.Players (an enum member), not a player set	
+NativeUI.Admin.cs	NativeUI	BuildAdminPlayers	RoomPlayers	N	the admin menu's page value AdminMenuRules.Page.Players (an enum member), not a player set	
+AdminMenuRules.cs	AdminMenuRules	?	RoomPlayers	N	the launcher table's page value Page.Players (an enum member, a field initializer), not a player set	
