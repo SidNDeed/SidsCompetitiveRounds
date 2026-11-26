@@ -549,5 +549,7 @@ namespace CompetitiveRounds
     /// <summary>F3 (CLIENT-FOLD-4-FIX1): the mark "this surface holds admin data". It is
     /// added where the admin tab's panel and each admin page are built (NativeUI.Admin.cs:
     /// BuildAdminTab, BuildAdminPage); the audit writes no shown text under it.</summary>
-    internal sealed class AdminDataMark : MonoBehaviour { }
+    internal sealed class AdminDataMark : MonoBehaviour
+    {
+    }
 }
