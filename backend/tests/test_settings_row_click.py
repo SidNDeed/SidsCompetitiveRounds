@@ -1505,6 +1505,11 @@ def registrations(tree):
                     if target and not re.search(r"\bClickHandler\b", code) and \
                             any(t[0] == n for t in tree.by_name.get(target, ())):
                         regs.append((n, line, "V", target))
+                        continue
+                    via = _param_delegate_targets(tree, n, reg_encl, arg)
+                    if via:
+                        for cf, cl, tg in via:
+                            regs.append((cf, cl, "V", tg))
                     else:
                         rej.append(("G10-census", "%s:%d %s.Invoke registers %s, neither the gesture listener nor a "
                                                   "single-source method" % (n, line, name, norm(arg)[:60])))
@@ -1512,6 +1517,105 @@ def registrations(tree):
                 rej.append(("G10-census", "%s:%d adder %s used outside a lookup, alias, null test or Invoke" % (n, line, name)))
     tokens = sum(len(re.findall(r'"AddListener"', tree.lits[n])) for n in tree.code)
     return regs, rej, {"lookups": tokens, "adders": len(adders), "invokes": invokes}
+
+
+def _dparams(ptext):
+    """[(type, name)] of a parameter list, split at the top-level commas only
+    (a generic's own comma, as in Func<GameObject, UnityAction>, stays in its
+    type); whitespace removed from each type."""
+    parts, depth, start = [], 0, 0
+    for j, ch in enumerate(ptext):
+        if ch in "<([{":
+            depth += 1
+        elif ch in ">)]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(ptext[start:j])
+            start = j + 1
+    parts.append(ptext[start:])
+    out = []
+    for p in parts:
+        p = re.sub(r"=.*$", "", p).strip()
+        p = re.sub(r"^(?:this|ref|out|in|params)\s+", "", p)
+        m = re.match(r"^(.+?)\s+(\w+)$", p, re.S)
+        if m:
+            out.append((re.sub(r"\s+", "", m.group(1)), m.group(2)))
+    return out
+
+
+def _param_delegate_targets(tree, n, encl, arg):
+    """CLIENT-FOLD-4-FIX1 (F2's one helper for menu clones): a registration
+    whose listener is a local the enclosing method takes from one of its OWN
+    delegate parameters (`v = ... P(x) ...`, P typed Func<..., UnityAction>)
+    is resolved at every call of that method: each call's argument at P's
+    place must be a lambda whose one returned value names a method group of
+    the calling file (`go => M`, `go => a.B<T>().M`, or a block with exactly
+    one `return E;`), in a file whose code names no ClickHandler. One V row
+    per call, at the lambda's line. A call that does not resolve rejects the
+    whole registration (None), as every other unresolved shape does. A call
+    that hands the parameter on unchanged (its argument is a delegate
+    parameter of the calling method) is followed to that method's own calls,
+    at most three methods deep."""
+    if not encl or not re.match(r"^\w+$", arg):
+        return None
+    code = tree.code[n]
+    dm = None
+    for dm in re.finditer(r"\b%s\s*=(?![=>])\s*([^;]+);" % re.escape(arg), code[encl[4]:encl[5]]):
+        pass
+    if dm is None:
+        return None
+    idx = [i for i, (pt, pn) in enumerate(_dparams(encl[3]))
+           if pt.startswith("Func<") and pt.endswith("UnityAction>")
+           and re.search(r"(?<![\w.])%s\s*\(" % re.escape(pn), dm.group(1))]
+    if len(idx) != 1:
+        return None
+    return _lambda_sites(tree, n, encl, idx[0], 0)
+
+
+def _lambda_sites(tree, n, encl, idx, depth):
+    """The V rows of every call of the method encl (in file n) at its
+    delegate parameter idx: see _param_delegate_targets. None when any call
+    does not resolve, or when no call is found."""
+    if depth > 3:
+        return None
+    nparams = len(_dparams(encl[3]))
+    own = set(re.findall(r"\bclass\s+(\w+)", tree.code[n]))
+    out = []
+    for cf, cencl, off, _ in tree.callers(encl[1]):
+        c2 = tree.code[cf]
+        q = re.search(r"(\w+)\s*\.\s*$", c2[max(0, off - 80):off])
+        if q is None and cf != n or q is not None and q.group(1) not in own:
+            continue
+        spans = _arg_spans(c2, c2.index("(", off))
+        if len(spans) != nparams:
+            return None
+        a, b = _strip_span(c2, *spans[idx])
+        lam = c2[a:b]
+        if re.match(r"^\w+$", lam) and cencl is not None:
+            hand = [i for i, (pt, pn) in enumerate(_dparams(cencl[3]))
+                    if pn == lam and pt.startswith("Func<") and pt.endswith("UnityAction>")]
+            if len(hand) != 1:
+                return None
+            more = _lambda_sites(tree, cf, cencl, hand[0], depth + 1)
+            if more is None:
+                return None
+            out.extend(more)
+            continue
+        lm = _LAMBDA.match(lam)
+        if not lm:
+            return None
+        rest = lam[lm.end():].strip()
+        if rest.startswith("{"):
+            rets = re.findall(r"\breturn\s+([^;]+);", rest)
+            if len(rets) != 1:
+                return None
+            rest = rets[0].strip()
+        tm = re.search(r"(?<![\w])(\w+)$", rest)
+        if not tm or rest.endswith(")") or re.search(r"\bClickHandler\b", c2) \
+                or not any(t[0] == cf for t in tree.by_name.get(tm.group(1), ())):
+            return None
+        out.append((cf, _line(c2, a), tm.group(1)))
+    return out or None
 
 
 def _delegate_target(tree, n, encl, arg, depth=0):
@@ -5332,6 +5436,21 @@ def _arg_mutants():
         a = sum(len(x) + 1 for x in src.split("\n")[:line - 1])
         e = src.index("\n", a)
         m = re.compile(r"new\s+object\s*\[\s*\]\s*\{").search(src, a, e)
+        if m is None and cls == "V":
+            # CLIENT-FOLD-4-FIX1: a site of a helper's delegate parameter
+            # (_param_delegate_targets): the lambda that names the method
+            # returns a raw lambda instead
+            lm = re.compile(r"(?<![\w.])\w+\s*=>").search(src, a, e)
+            assert lm, (name, line)
+            j, depth = lm.end(), 0
+            while depth or src[j] not in ",)":
+                depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(src[j], 0)
+                j += 1
+            raw = " (UnityEngine.Events.UnityAction)(() => {})"
+            out.append(("A%02d-raw-listener-%s-%d" % (len(out) + 1, name, line),
+                        (lambda nm, s0, s1: lambda t: dict(t, **{nm: t[nm][:s0] + raw + t[nm][s1:]}))(name, lm.end(), j),
+                        ["G10-census"]))
+            continue
         assert m, (name, line)
         j, depth = m.end(), 1
         while depth:
@@ -5376,6 +5495,23 @@ def test_census_resolves_everything_on_this_tree():
 
 
 BIND_SITES = 46   # ADMIN-UI-1: + the mute row of the Chat page and the alert row of the Server page (44 before). Client fold 2: - the two custom-album bindings (a custom album's header and track rows in the Music tab), with the albums main withdrew (46 at the settings lane's tip). SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
+
+
+def test_census_follows_the_menu_clone_helpers_click_to_each_site_and_refuses_one_it_cannot_name():
+    """CLIENT-FOLD-4-FIX1: MenuRowClone.Make registers the click its caller's
+    lambda hands it; the census resolves that registration at each of the
+    three sites to the method the lambda names, and a site whose lambda
+    returns a raw lambda (no method of its file) is rejected (G10-census)."""
+    regs = registrations(tree_of(TEXTS))[0]
+    got = {(r[0], r[2], r[3]) for r in regs}
+    want = {("Plugin.cs", "V", "OnButtonClick"), ("AvatarGridControls.cs", "V", "OnClick"),
+            ("EscLeaveRow.cs", "V", "OnRowClicked")}
+    assert want <= got, sorted(got)
+    old = "go => go.AddComponent<CompetitiveMenuButton>().OnButtonClick"
+    assert TEXTS["Plugin.cs"].count(old) == 1
+    mt = dict(TEXTS)
+    mt["Plugin.cs"] = TEXTS["Plugin.cs"].replace(old, "go => () => { }")
+    assert "G10-census" in codes(check(mt))
 
 
 def test_census_that_skips_a_site_is_red():
