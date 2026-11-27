@@ -1786,7 +1786,7 @@
           ],
           "main",
           "ffa_lobby_create",
-          "d6cc7ca9475000171e5ee2ebc26d6d660f1608ca"
+          "2bc1ed829dc42575f51c3f20e10e672675d3f4dd"
         ],
         [
           "/api/v1/ffa/lobby/join",
@@ -1795,7 +1795,7 @@
           ],
           "main",
           "ffa_lobby_join",
-          "3ac86f18c45da050f6ef5e2776407141414e142f"
+          "897fa62b9da19239c4b41cc663de098f7ae88a32"
         ],
         [
           "/api/v1/ffa/lobby/kick",
@@ -1876,7 +1876,7 @@
           ],
           "main",
           "ffa_queue_join",
-          "4b164b29a1dae10eacd4a605973ebfab5426819d"
+          "02fcddf62fdb32f2fd497112cb43c155541bad6c"
         ],
         [
           "/api/v1/ffa/queue/leave",
@@ -1930,7 +1930,7 @@
           ],
           "main",
           "health_check",
-          "50665c34ada9d69a2d8ed48334dd8ffc101b7f70"
+          "7bfdefda5c93a092dc216c4426933c9786f0a45b"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2380,7 +2380,7 @@
           ],
           "main",
           "ovt_lobby_create",
-          "07d812087f08bc58ce39bfb9b55958301aa70cdb"
+          "1f813cd088b5801f39a880510ebd5d8dc8e9f151"
         ],
         [
           "/api/v1/ovt/lobby/join",
@@ -2389,7 +2389,7 @@
           ],
           "main",
           "ovt_lobby_join",
-          "b9c19f5f7bb7529502b85ff687467480c5f959fd"
+          "d51f4b5a583a3052ce54b891f3be5ec659fe34fe"
         ],
         [
           "/api/v1/ovt/lobby/kick",
@@ -2461,7 +2461,7 @@
           ],
           "main",
           "ovt_queue_join",
-          "d1e5480475f1a5b9785145402f22ba4ade54e22f"
+          "974d73e375061859d32e2b4249815ed4a6b36896"
         ],
         [
           "/api/v1/ovt/queue/leave",
@@ -2551,7 +2551,7 @@
           ],
           "main",
           "queue_join",
-          "0a3803c1892f8d4841776dfb1be8f95c9533283a"
+          "375be3a8d9e11bcb4a4ce4ebbdfa77c1f2930a93"
         ],
         [
           "/api/v1/queue/leave",
@@ -2776,7 +2776,7 @@
           ],
           "main",
           "team_lobby_create",
-          "54280eb96045e87570e5fff487fdd2756a2ada6b"
+          "9c8a74504653f91f1f8d652b1a49a841e08d040f"
         ],
         [
           "/api/v1/team/lobby/join",
@@ -2785,7 +2785,7 @@
           ],
           "main",
           "team_lobby_join",
-          "f56daa2f16f9955443e80b7342c48d653f6cead1"
+          "bb0bd6c2d34cd1be3f6e043c04911fa73e023b37"
         ],
         [
           "/api/v1/team/lobby/kick",
@@ -2866,7 +2866,7 @@
           ],
           "main",
           "team_queue_join",
-          "35efd83798dd777a12fbf90129c34db244e9b6b1"
+          "2bfc0735670f02c79beba897ae505d66cead71bf"
         ],
         [
           "/api/v1/team/queue/leave",
@@ -3386,7 +3386,7 @@
           ],
           "main",
           "pc_face_motion_read",
-          "26a1f402ba623033bec8564b71fadc3d493dfda0"
+          "de6163042551358c26d99df01540f342cb0f252c"
         ],
         [
           "/api/v1/pc-face/motion/{print_id}/{motion_rev}/{locale}/{size}.png",
@@ -3395,7 +3395,7 @@
           ],
           "main",
           "pc_face_motion_atlas",
-          "c226d9f2248aa8456b4937580fea2cba4a73866b"
+          "b2c0caf5cc84d5dbe03f4260499097842eef71b8"
         ],
         [
           "/api/v1/internal/pc/motion/preview/{player_ref}/{locale}.gif",
@@ -3404,7 +3404,7 @@
           ],
           "main",
           "internal_pc_motion_preview",
-          "8ea89a3197f25e37bd63541fbccb8b05d9fdfdf3"
+          "e5ea7620f5b4f99d5dc373c417647576f89b4a37"
         ],
         [
           "/api/v1/pc/trades",
@@ -4046,7 +4046,7 @@
           ],
           "main",
           "invite_send",
-          "a5d3fb15a23552d8cfbc73eddfb7e99500bac2df"
+          "83353387ae497245a6cc6aba96a971ae0700c203"
         ],
         [
           "/api/v1/invites/{invite_id}/accept",
@@ -4055,7 +4055,7 @@
           ],
           "main",
           "invite_accept",
-          "cad054cceb6aaf77286e606357b4ef076ec75d82"
+          "4b2a04f3a361870df106eb5f26531c33f36355e6"
         ],
         [
           "/api/v1/invites/{invite_id}/decline",
