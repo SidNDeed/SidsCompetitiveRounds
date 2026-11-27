@@ -653,6 +653,19 @@ def test_430_completes_a_state_with_one_object_marked_and_the_other_absent(live,
 
 # -- a database built from the models (RULING points 1, 2 and 7) ---------------------------------------------
 
+def _297_defaults():
+    """{column: default} of every NOT NULL ... DEFAULT column of 297's CREATE TABLE mail_messages, read from
+    the file. The models map created_at with a Python-side default only, so a create_all schema has none; the
+    api's two INSERTs into mail_messages name no created_at and leave it to 297's DEFAULT NOW(), which every
+    schema built by the files carries. The models-built case gives its schema the defaults the file owns."""
+    text = (SQL_DIR / "297_mail.sql").read_text(encoding="utf-8")
+    blocks = re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?mail_messages \((.*?)\r?\n\);", text, re.S)
+    assert len(blocks) == 1, len(blocks)
+    got = dict(re.findall(r"^\s*(\w+)\s+[^\n]*?\bNOT NULL\s+DEFAULT\s+([^,\r\n]+?)\s*,?\s*$", blocks[0], re.M))
+    assert "created_at" in got, got
+    return got
+
+
 def _left_out():
     """The tables a numbered file above 353 creates, which a build from the models leaves to the files: the
     reading test_pc_trades' build uses (_create_or_refuse_tables), not a list typed here."""
@@ -703,6 +716,12 @@ def test_a_database_built_from_the_models_reaches_430_and_the_apis_own_writes_su
             async with engine.begin() as c:
                 await c.run_sync(lambda sc: models.Base.metadata.create_all(sc, tables=tables))
             await conn.execute('SET search_path TO "%s"' % schema)
+            for col, expr in sorted(_297_defaults().items()):        # the defaults the files own (_297_defaults)
+                if await conn.fetchval("SELECT a.attnum FROM pg_attribute a LEFT JOIN pg_attrdef d"
+                                       " ON d.adrelid = a.attrelid AND d.adnum = a.attnum"
+                                       " WHERE a.attrelid = 'mail_messages'::regclass AND a.attname = $1"
+                                       " AND d.oid IS NULL", col):
+                    await conn.execute("ALTER TABLE mail_messages ALTER COLUMN %s SET DEFAULT %s" % (col, expr))
             built = await conn.fetchval(
                 "SELECT col_description('mail_messages'::regclass, a.attnum) FROM pg_attribute a"
                 " WHERE a.attrelid = 'mail_messages'::regclass AND a.attname = 'appeal_of'")
