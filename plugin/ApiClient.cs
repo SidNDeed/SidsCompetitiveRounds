@@ -727,6 +727,15 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(SteamAuthLoop());
             // Bug #65: replay match reports that failed in an earlier session.
             LoadOutbox();
+            // OVT-LEAVE-1 fix 2: the rooms this installation landed in, beside
+            // the outbox, read once before any poll can assemble a room.
+            try
+            {
+                RoomExitMarks.AttachRecord(RoomLandingRecord.OnDisk(
+                    Path.Combine(BepInEx.Paths.ConfigPath, RoomLandingRecord.FileName),
+                    line => Plugin.Log?.LogWarning(line)));
+            }
+            catch (Exception ex) { Plugin.Log?.LogWarning("[ROOM-LANDINGS] not attached: " + ex.GetType().Name); }
             // Aug 7 item 1: startup alerts fetch — covers the launch-time
             // window before the presence loop's first tick (15s) and players
             // launching mid-outage whose presence pings may never succeed.

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace CompetitiveRounds
 {
@@ -169,31 +170,44 @@ namespace CompetitiveRounds
     /// - the confirmed leave: set by CompetitiveExit.Request alone, for the room
     ///   it leaves; consumed by the exit that reads it and by any join;
     /// - a battle started: set where a battle starts in that room
-    ///   (GameStateWatcher.OnMatchStarted), and at the join of a room whose
-    ///   history this process does not know. Sticky: no game-over path and no
-    ///   exit clears it; only the join of ANOTHER room drops it, so a lost
+    ///   (GameStateWatcher.OnMatchStarted), and at a landing in a room whose
+    ///   history is not known to be empty. Sticky: no game-over path and no
+    ///   exit clears it; only a landing in ANOTHER room drops it, so a lost
     ///   connection and a return into the same room keep it.
-    /// A join of a covered room is "before any battle" only when it is the
-    /// first landing in this process of the room the mode's poll assembled
-    /// last (EveryRoomAssembled, fed by the team and 1v2 polls' ready_join).
-    /// Every other way in (the hold return of either mode, a readmission
-    /// after a relaunch, a second landing of a pending join, a spectator
-    /// join, a ready_join repeated for a room already joined) counts as after
-    /// a battle from its first moment, so a way back nobody listed also fails
-    /// toward keeping a played series (lessons 276, 283).
+    /// A landing in a covered room is "before any battle" only when the mode's
+    /// poll assembled that room last (EveryRoomAssembled, fed by the team and
+    /// 1v2 polls' ready_join), this process has not landed there, AND the
+    /// installation's record of landings (RoomLandingRecord, kept on disk)
+    /// does not hold it. The assembly alone shows only that a match answer
+    /// came: a recovery after the game is started again receives the same
+    /// answer for the room of its running series, and only the record knows
+    /// that this installation was there before. Every other way in (the hold
+    /// return of either mode, a recovery, a second landing of a pending join,
+    /// a ready_join repeated for a room already landed in) counts as after a
+    /// battle, so a way back nobody listed fails toward keeping a played
+    /// series (lessons 276, 283). A spectator's landing holds no seat: it
+    /// changes no mark and is not recorded (EveryRoomJoined's spectator flag).
+    /// What remains: the game started again on ANOTHER installation, or with
+    /// the record lost or unreadable, reads a played room fresh.
     /// The four places that feed the marks (CompetitiveExit.Request, the
-    /// start of a battle, the join of a room, the assembly) call the Every*
+    /// start of a battle, the landing in a room, the assembly) call the Every*
     /// helpers below, which feed every mode's marks, so a mode added to the
     /// list is fed by all four; each mode's room-exit branch takes only its
     /// own marks.
     /// </summary>
     internal sealed class RoomExitMarks
     {
+        /// <summary>The installation's record of landings the two static marks
+        /// read. Memory only until ApiClient.Initialize attaches the record on
+        /// disk (AttachRecord), which happens before any poll can assemble a
+        /// room.</summary>
+        private static RoomLandingRecord _installation = RoomLandingRecord.InMemory(() => DateTime.UtcNow);
+
         /// <summary>The 1v2 rooms' marks.</summary>
-        internal static readonly RoomExitMarks Ovt1v2 = new RoomExitMarks("ovt_");
+        internal static readonly RoomExitMarks Ovt1v2 = new RoomExitMarks("ovt_", null);
 
         /// <summary>The 2v2 rooms' marks.</summary>
-        internal static readonly RoomExitMarks Team2v2 = new RoomExitMarks("team_");
+        internal static readonly RoomExitMarks Team2v2 = new RoomExitMarks("team_", null);
 
         /// <summary>Every mode's marks; declared after them, so it holds both.</summary>
         private static readonly RoomExitMarks[] Every = { Ovt1v2, Team2v2 };
@@ -203,6 +217,15 @@ namespace CompetitiveRounds
         internal static bool Holds(RoomExitMarks marks)
         {
             return Array.IndexOf(Every, marks) >= 0;
+        }
+
+        /// <summary>The record the static marks read from now on; it is read
+        /// here, once, so the first landing of this process already sees it.</summary>
+        internal static void AttachRecord(RoomLandingRecord record)
+        {
+            if (record == null) return;
+            record.Load();
+            _installation = record;
         }
 
         /// <summary>CompetitiveExit.Request: the confirmed leave of this room.</summary>
@@ -217,26 +240,43 @@ namespace CompetitiveRounds
             foreach (var m in Every) m.NoteBattleStarted(room);
         }
 
-        /// <summary>The join of a room.</summary>
-        internal static void EveryRoomJoined(string room)
+        /// <summary>The landing in a room. A spectator's landing holds no seat,
+        /// so it shows nothing about one: no mark changes and nothing is
+        /// recorded (the broadcast seat lands in rooms all day).</summary>
+        internal static void EveryRoomJoined(string room, bool spectator)
         {
+            if (spectator) return;
             foreach (var m in Every) m.NoteRoomJoined(room);
         }
 
-        /// <summary>A mode's poll assembled this room in this process (its
-        /// ready_join), before the room is staged for the join.</summary>
+        /// <summary>A mode's poll assembled this room (its ready_join), before
+        /// the room is staged for the join.</summary>
         internal static void EveryRoomAssembled(string room)
         {
             foreach (var m in Every) m.NoteRoomAssembled(room);
         }
 
         private readonly string _prefix;
+        private readonly RoomLandingRecord _record;
         private string _confirmedRoom;
         private string _battleRoom;
         private string _assembledRoom;
         private readonly HashSet<string> _joined = new HashSet<string>(StringComparer.Ordinal);
 
-        internal RoomExitMarks(string prefix) { _prefix = prefix; }
+        /// <summary>Marks over a record of their own, empty and in memory (the
+        /// harness's single-process cases).</summary>
+        internal RoomExitMarks(string prefix) : this(prefix, RoomLandingRecord.InMemory(() => DateTime.UtcNow)) { }
+
+        /// <summary>Marks over a given record; null is the installation's
+        /// record (the two static marks). The harness builds a record over a
+        /// store it can rebuild, to stand for a process that ends.</summary>
+        internal RoomExitMarks(string prefix, RoomLandingRecord record)
+        {
+            _prefix = prefix;
+            _record = record;
+        }
+
+        private RoomLandingRecord Record { get { return _record ?? _installation; } }
 
         internal bool Covers(string room)
         {
@@ -258,35 +298,40 @@ namespace CompetitiveRounds
             if (Covers(room)) _assembledRoom = room;
         }
 
-        /// <summary>Whether a join of this room now would be its first landing
-        /// in this process after this mode assembled it.</summary>
+        /// <summary>Whether a landing in this room now would be fresh: this
+        /// mode assembled it last, this process has not landed there, and the
+        /// installation's record does not hold it. The record is the only
+        /// witness of what this installation did before this process began.</summary>
         internal bool IsFirstAssembledLanding(string room)
         {
             return Covers(room)
                    && string.Equals(_assembledRoom, room, StringComparison.Ordinal)
-                   && !_joined.Contains(room);
+                   && !_joined.Contains(room)
+                   && !Record.Holds(room);
+        }
+
+        /// <summary>Whether the battle fact of this room stands (a read only).</summary>
+        internal bool BattleStartedIn(string room)
+        {
+            return _battleRoom != null && string.Equals(_battleRoom, room, StringComparison.Ordinal);
         }
 
         /// <summary>A landing in room R, in this order of precedence:
-        /// (1) a standing battle fact of R stays, and no feed clears it (only
-        /// the landing in ANOTHER room drops it); (2) else the fresh case, the
-        /// first landing in this process of the room this mode assembled
-        /// last, leaves the fact unset; (3) else the fact is set: an unknown
-        /// history counts as a battle.
-        /// The fresh case rests on one claim: no battle can have started in R
-        /// before this seat first landed there. It holds for every first
-        /// landing, not only the assembly's own request: a 2v2 or 1v2 game
-        /// starts only with all its fighters present (Plugin.cs
-        /// playersNeededToStart 4 or 3, and the force start's counted >= need),
-        /// the server issues exactly that many fighter seats with this seat
-        /// among them, and spectators are admitted only once the match is live
-        /// and spawn no fighter. So the fresh case lives until a landing, and
-        /// any landing ends it, the landing in another room included (a
-        /// tournament, ranked or FFA room); it ends without a landing when the
-        /// mode assembles another room. An assembly
-        /// whose join never landed followed by a hold return into the same room
-        /// therefore reads fresh, which the same claim makes right: without
-        /// this seat's landing no battle could start there.</summary>
+        /// (1) a standing battle fact of R stays, and no feed clears it (only a
+        /// landing in ANOTHER room drops it); (2) else the fresh case
+        /// (IsFirstAssembledLanding: assembled last by this mode, not landed in
+        /// by this process, not on the installation's record) leaves the fact
+        /// unset; (3) else the fact is set: an unknown history counts as a
+        /// battle. The fresh case claims only this: this installation has not
+        /// been in R before. A game starts only with all its fighters present
+        /// (Plugin.cs playersNeededToStart 4 or 3, the force start's counted >=
+        /// need), so a room this seat was never in has had no battle with it.
+        /// The claim fails, and a played room reads fresh, when the game was
+        /// started again on another installation or the record was lost or
+        /// could not be read. The landing is written to the record here, before
+        /// this rule returns, so the next process reads it. Any landing ends
+        /// the fresh case (another room's included); another assembly of the
+        /// mode ends it without a landing.</summary>
         internal void NoteRoomJoined(string room)
         {
             _confirmedRoom = null;
@@ -297,16 +342,185 @@ namespace CompetitiveRounds
             // The unknown history fails toward "a battle started".
             if (!fresh) _battleRoom = room;
             _joined.Add(room);
+            Record.Note(room);
         }
 
-        /// <summary>The exit reads both facts. It consumes the confirmed leave
-        /// and never the battle fact: a lost connection followed by a return
-        /// into the same room must still read "a battle started".</summary>
+        /// <summary>The exit reads both facts. It consumes the confirmed-leave
+        /// mark and never the battle mark, in every cell, the confirmed leave's
+        /// included; the battle mark goes only with a landing in another room.</summary>
         internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave)
         {
             battleStarted = _battleRoom != null && string.Equals(_battleRoom, room, StringComparison.Ordinal);
             confirmedLeave = _confirmedRoom != null && string.Equals(_confirmedRoom, room, StringComparison.Ordinal);
             _confirmedRoom = null;
         }
+    }
+
+    /// <summary>
+    /// OVT-LEAVE-1 fix 2: the rooms this installation has landed in (covered
+    /// rooms only, the room's name and the time, nothing else), kept in the
+    /// mod's installation state folder beside the match-report outbox
+    /// (BepInEx config, FileName below), so a game started again still knows
+    /// where this seat was. At most MaxRooms rooms and nothing older than
+    /// MaxAge, pruned at each write. It is read once, when the record is
+    /// attached; each landing writes it whole (a temp file, then a replace).
+    /// FAILURE DIRECTIONS. A write that fails is logged once and changes
+    /// nothing in this process (the marks' own memory still knows the room);
+    /// the next process then lacks that room. A record that cannot be read or
+    /// parsed counts as empty and is logged once. Both fail toward "fresh":
+    /// a played room can read "before any battle", and a confirmed leave there
+    /// sends the untagged leave. The live route cancels on it only while the
+    /// series has no recorded game, the leave carries no in-room cause, the
+    /// server's start-up window is past and no game is positively live
+    /// (main.py 58058-58071 at a07b60b5).
+    /// </summary>
+    internal sealed class RoomLandingRecord
+    {
+        internal const string FileName = "CompetitiveRounds.room-landings.tsv";
+        internal const string Header = "# CompetitiveRounds room landings v1";
+        internal const int MaxRooms = 64;
+        internal static readonly TimeSpan MaxAge = TimeSpan.FromHours(24);
+
+        private readonly Func<string> _read;     // null: no record yet
+        private readonly Action<string> _write;
+        private readonly Func<DateTime> _clock;  // UTC
+        private readonly Action<string> _log;
+        private Dictionary<string, DateTime> _rooms;
+        private bool _readLogged, _writeLogged;
+
+        internal RoomLandingRecord(Func<string> read, Action<string> write, Func<DateTime> clock, Action<string> log)
+        {
+            _read = read; _write = write; _clock = clock; _log = log;
+        }
+
+        /// <summary>A record with no file behind it.</summary>
+        internal static RoomLandingRecord InMemory(Func<DateTime> clock)
+        {
+            return new RoomLandingRecord(() => null, s => { }, clock, s => { });
+        }
+
+        /// <summary>The record on disk at `path`.</summary>
+        internal static RoomLandingRecord OnDisk(string path, Action<string> log)
+        {
+            return new RoomLandingRecord(
+                () => File.Exists(path) ? File.ReadAllText(path) : null,
+                text =>
+                {
+                    string tmp = path + ".tmp";
+                    File.WriteAllText(tmp, text);
+                    if (File.Exists(path)) File.Replace(tmp, path, null);
+                    else File.Move(tmp, path);
+                },
+                () => DateTime.UtcNow, log);
+        }
+
+        /// <summary>Read the record once (later calls do nothing).</summary>
+        internal void Load()
+        {
+            if (_rooms != null) return;
+            string text = null;
+            try { text = _read(); }
+            catch (Exception ex)
+            {
+                _rooms = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+                Once(ref _readLogged, "[ROOM-LANDINGS] the record could not be read; it counts as empty (" + ex.GetType().Name + ")");
+                return;
+            }
+            Dictionary<string, DateTime> rooms;
+            if (text == null) rooms = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+            else if (!TryParse(text, out rooms))
+            {
+                rooms = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+                Once(ref _readLogged, "[ROOM-LANDINGS] the record could not be parsed; it counts as empty");
+            }
+            _rooms = rooms;
+        }
+
+        /// <summary>Whether this installation landed in `room` within MaxAge.</summary>
+        internal bool Holds(string room)
+        {
+            Load();
+            DateTime at;
+            return !string.IsNullOrEmpty(room) && _rooms.TryGetValue(room, out at) && _clock() - at <= MaxAge;
+        }
+
+        /// <summary>Record a landing in `room` now, prune, write the record whole.</summary>
+        internal void Note(string room)
+        {
+            if (string.IsNullOrEmpty(room)) return;
+            Load();
+            DateTime now = _clock();
+            _rooms[room] = now;
+            Prune(_rooms, now);
+            try { _write(Format(_rooms)); }
+            catch (Exception ex)
+            {
+                Once(ref _writeLogged, "[ROOM-LANDINGS] the record could not be written; this process still knows the room (" + ex.GetType().Name + ")");
+            }
+        }
+
+        internal int Count { get { Load(); return _rooms.Count; } }
+
+        private void Once(ref bool logged, string line)
+        {
+            if (logged) return;
+            logged = true;
+            try { _log(line); } catch { }
+        }
+
+        /// <summary>Drop rooms older than MaxAge, then the oldest beyond MaxRooms.</summary>
+        internal static void Prune(Dictionary<string, DateTime> rooms, DateTime now)
+        {
+            var old = new List<string>();
+            foreach (var kv in rooms) if (now - kv.Value > MaxAge) old.Add(kv.Key);
+            foreach (var k in old) rooms.Remove(k);
+            while (rooms.Count > MaxRooms)
+            {
+                string oldest = null;
+                DateTime at = DateTime.MaxValue;
+                foreach (var kv in rooms)
+                    if (kv.Value < at || (kv.Value == at && string.CompareOrdinal(kv.Key, oldest) < 0)) { oldest = kv.Key; at = kv.Value; }
+                rooms.Remove(oldest);
+            }
+        }
+
+        /// <summary>The header, then one line per room: name TAB unix seconds, oldest first.</summary>
+        internal static string Format(Dictionary<string, DateTime> rooms)
+        {
+            var list = new List<KeyValuePair<string, DateTime>>(rooms);
+            list.Sort((a, b) => a.Value != b.Value ? a.Value.CompareTo(b.Value) : string.CompareOrdinal(a.Key, b.Key));
+            var sb = new System.Text.StringBuilder();
+            sb.Append(Header).Append('\n');
+            foreach (var kv in list)
+            {
+                long s = (long)(kv.Value - Epoch).TotalSeconds;
+                sb.Append(kv.Key).Append('\t').Append(s.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>The whole text, or false: a first line other than the
+        /// header, or any line that is not a name, a TAB and whole seconds.</summary>
+        internal static bool TryParse(string text, out Dictionary<string, DateTime> rooms)
+        {
+            rooms = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            if (lines.Length == 0 || lines[0] != Header) return false;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string ln = lines[i];
+                if (ln.Length == 0) continue;
+                int tab = ln.IndexOf('\t');
+                long s;
+                if (tab <= 0 || ln.IndexOf('\t', tab + 1) >= 0
+                    || !long.TryParse(ln.Substring(tab + 1), System.Globalization.NumberStyles.None,
+                                      System.Globalization.CultureInfo.InvariantCulture, out s))
+                    return false;
+                rooms[ln.Substring(0, tab)] = Epoch.AddSeconds(s);
+            }
+            return true;
+        }
+
+        private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     }
 }

@@ -3547,11 +3547,14 @@ namespace CompetitiveRounds
             if (inRoom && !wasInRoom)
             {
                 photonRoomId = PhotonNetwork.CurrentRoom?.Name ?? "";
-                // OVT-LEAVE-1: a join clears the confirmed-leave mark, and the
-                // battle fact of any other room, in every mode's marks; a join
-                // that is not the first landing of the room this process
-                // assembled counts as after a battle (RoomExitMarks).
-                try { RoomExitMarks.EveryRoomJoined(photonRoomId); } catch { }
+                // OVT-LEAVE-1: a seat's landing clears the confirmed-leave mark,
+                // and the battle fact of any other room, in every mode's marks;
+                // it counts as after a battle unless the mode assembled the room
+                // last and neither this process nor the installation's record of
+                // landings has been there (RoomExitMarks), and it is written to
+                // that record. A spectator's landing holds no seat and changes
+                // nothing there.
+                try { RoomExitMarks.EveryRoomJoined(photonRoomId, RoomActors.LocalIsSpectator); } catch { }
                 photonRegion = PhotonNetwork.CloudRegion ?? "";
                 roomJoinTime = DateTime.UtcNow;
                 MintSessionUuid();   // Sept 6 item c: one opaque id per room occupancy
