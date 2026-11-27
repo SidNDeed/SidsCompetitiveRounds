@@ -1,11 +1,12 @@
 -- rollback_430_ban_sessions.sql
 --
--- Reverses migration 430: drops ban_sessions, and puts back the kind check of
--- 416 (three kinds) and the delivery check of 297 (two words, under the name
--- the server gave 297's inline check).
+-- Reverses migration 430: drops ban_sessions and mail_messages.appeal_of, and
+-- puts back the kind check of 416 (three kinds) and the delivery check of 297
+-- (two words, under the name the server gave 297's inline check).
 --
 -- ORDER: the api goes first. Deploy the previous api, which never names
--- ban_sessions and writes neither new word, and then apply this file.
+-- ban_sessions or appeal_of and writes neither new word, and then apply this
+-- file.
 --
 -- What it changes in rows, before the old checks return (they would refuse
 -- them):
@@ -18,16 +19,17 @@
 --     reserved space (version digit 0) no request can name, and its admins'
 --     copies stay delivered, as any direct mail's.
 -- What it loses: every ban_sessions row (each ban token stops opening the
--- ban routes, which the previous api does not have).
+-- ban routes, which the previous api does not have) and every appeal mark
+-- (appeal_of; the previous api reads none).
 --
--- Two transactions, as 430: the rows and the checks swapped NOT VALID in the
--- first, VALIDATE in the second. A run stopped between them is taken up by a
+-- Two transactions, as 430: the rows and the checks swapped NOT VALID and the
+-- column dropped in the first, VALIDATE in the second. A run stopped between them is taken up by a
 -- second run. A second run issues nothing.
 --
 -- HOLDING BOUND. As 430, per statement (statement_timeout 25 s) and per
 -- pause (idle_in_transaction_session_timeout 5 s): the first transaction
--- counts two DO blocks and three pauses (2 x 25 s + 3 x 5 s = 65 s), the
--- second two DO blocks and three pauses (65 s), each plus its COMMIT's own
+-- counts three DO blocks and four pauses (3 x 25 s + 4 x 5 s = 95 s), the
+-- second two DO blocks and three pauses (2 x 25 s + 3 x 5 s = 65 s), each plus its COMMIT's own
 -- flush; synchronous_commit = local keeps that flush on this server.
 
 BEGIN;
@@ -77,6 +79,19 @@ BEGIN
   END IF;
 END $r430undo$;
 
+-- mail_messages.appeal_of goes when it stands (a catalog change, no scan).
+DO $r430column$
+DECLARE
+  rel oid;
+BEGIN
+  SELECT c.oid INTO rel FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = current_schema() AND c.relname = 'mail_messages';
+  IF EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = rel AND a.attname = 'appeal_of'
+                AND a.attnum > 0 AND NOT a.attisdropped) THEN
+    ALTER TABLE mail_messages DROP COLUMN appeal_of;
+  END IF;
+END $r430column$;
+
 COMMIT;
 
 -- TRANSACTION 2: validate both checks, then the post-check.
@@ -117,7 +132,11 @@ BEGIN
        'mail_messages ck_mail_messages_kind CHECK ((kind = ANY (ARRAY[''direct''::text, ''system_broadcast''::text, '
        '''invite''::text]))); mail_recipients mail_recipients_delivery_check CHECK ((delivery = '
        'ANY (ARRAY[''delivered''::text, ''suppressed''::text])))'
-     OR to_regclass('ban_sessions') IS NOT NULL THEN
+     OR to_regclass('ban_sessions') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = current_schema() AND c.relname = 'mail_messages'
+                   AND a.attname = 'appeal_of' AND a.attnum > 0 AND NOT a.attisdropped) THEN
     RAISE EXCEPTION 'rollback 430: the schema differs from 416''s and 297''s (found: %)', found;
   END IF;
 END $r430check$;

@@ -843,7 +843,9 @@ class FakeDb:
                                   # Item 5: the send core binds it; the
                                   # broadcast insert does not, and takes the
                                   # column default exactly as the table does.
-                                  "via": params.get("via", "game")}
+                                  "via": params.get("via", "game"),
+                                  # migration 430: the parent's appeal mark, bound by the send core
+                                  "appeal_of": params.get("apo")}
             if self.receipt_trigger and kind in RECEIPT_TRIGGER_KINDS:
                 # migration 415's trigger, AFTER INSERT: a receipt with no
                 # request digest and the digest of the stored text. A receipt
@@ -1045,7 +1047,8 @@ class FakeDb:
             on = (("CAST(:reply_all AS boolean)" not in join or bool(params["reply_all"]))
                   and ("o.kind <> 'system_broadcast'" not in join or m["kind"] != "system_broadcast"))
             delivered_only = "e.delivery = 'delivered'" in join
-            base = {k: m[k] for k in ("id", "sender_id", "kind", "thread_id", "subject")}
+            base = dict({k: m[k] for k in ("id", "sender_id", "kind", "thread_id", "subject")},
+                        appeal_of=m.get("appeal_of"))
             envs = [(rid, e) for (mm, rid), e in self.recipients.items()
                     if on and mm == m["id"] and (not delivered_only or e["delivery"] == "delivered")]
             if not envs:

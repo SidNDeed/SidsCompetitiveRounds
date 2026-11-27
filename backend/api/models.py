@@ -1522,7 +1522,12 @@ class MailMessage(Base):
     audited, and bypasses preferences and blocks (B-12); kind 'invite' is an
     invite's mail row (LobbyInvite, migration 416), written by the invite
     routes under a reserved key and never read by its sender's mail routes;
-    everything else is 'direct'."""
+    kind 'ban_appeal' is a banned account's appeal (migration 430), its own
+    thread; everything else is 'direct'. appeal_of (migration 430) is the
+    players id of the account whose appeal opened the thread: the appeal
+    writes its sender's id, a reply copies its parent's, every other row
+    holds NULL; no foreign key, so it outlives the purge of any message
+    of the thread."""
     __tablename__ = "mail_messages"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1551,6 +1556,7 @@ class MailMessage(Base):
     # mapping exists precisely so that the day something does construct one,
     # the column is not sent as an explicit NULL against its own NOT NULL.
     via = Column(Text, nullable=False, server_default=FetchedValue())
+    appeal_of = Column(UUID(as_uuid=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint("kind IN ('direct', 'system_broadcast', 'invite', 'ban_appeal')", name="ck_mail_messages_kind"),

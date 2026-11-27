@@ -807,9 +807,11 @@ _EVERY_STATEMENT_GUARDED = {
         "temporary schema last in search_path for the transaction, one "
         "catalog-guarded block that creates ban_sessions and its index while "
         "the table is absent, one read-only block that refuses unless the "
-        "table has the migration's shape, and one block that replaces "
+        "table has the migration's shape, one block that replaces "
         "mail_messages' kind check and mail_recipients' delivery check NOT "
-        "VALID only while the wider checks are absent; the second: one block "
+        "VALID only while the wider checks are absent, and one block that adds "
+        "mail_messages.appeal_of while it is absent and refuses unless it has "
+        "the migration's shape; the second: one block "
         "that validates each check only while it is not validated, and a "
         "read-only post-check; each between BEGIN, the four SET LOCAL "
         "settings and COMMIT; a re-run issues no DDL",

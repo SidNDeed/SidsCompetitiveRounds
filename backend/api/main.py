@@ -48474,7 +48474,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # handler's last statement, _DELETE_CASE_SCRUB_SQL); a bulk grant
     # is live authority and dies with the account; the censor-hit ledger is
     # personal. Messages they SENT stay — the recipients' property, now
-    # pointing at the anonymised row.
+    # pointing at the anonymised row, as 430's appeal mark (appeal_of) on other senders' rows does.
     await db.execute(text("DELETE FROM mail_recipients WHERE recipient_id = :pid"), {"pid": pid})
     await db.execute(text("DELETE FROM mail_blocks WHERE blocker_id = :pid OR blocked_id = :pid"), {"pid": pid})
     await db.execute(text("DELETE FROM mail_bulk_grants WHERE steam_id = :sid"), {"sid": steam_id})
@@ -84868,7 +84868,7 @@ _MAIL_FANOUT_SQL = (
     "          WHEN a.forced THEN 'suppressed'"
     "          WHEN EXISTS (SELECT 1 FROM mail_blocks b"
     "                        WHERE b.blocker_id = p.id AND b.blocked_id = CAST(:sid AS uuid))"
-    "            THEN 'suppressed'" "          WHEN p.id = (SELECT rx.sender_id FROM mail_messages mx JOIN mail_messages rx ON rx.id = mx.thread_id WHERE mx.id = CAST(:mid AS uuid) AND rx.kind = 'ban_appeal') AND EXISTS (SELECT 1 FROM player_bans bp WHERE bp.steam_id = p.steam_id AND " + player_ban_active_sql("bp") + ") THEN 'ban_page'"  # BAN-MAIL-1: after the forced and block arms, before mail_from
+    "            THEN 'suppressed'" "          WHEN p.id = (SELECT mx.appeal_of FROM mail_messages mx WHERE mx.id = CAST(:mid AS uuid)) AND EXISTS (SELECT 1 FROM player_bans bp WHERE bp.steam_id = p.steam_id AND " + player_ban_active_sql("bp") + ") THEN 'ban_page'"  # BAN-MAIL-1: after the forced and block arms, before mail_from; the mark is the message's own (430's appeal_of), never its thread root's
     "          WHEN p.mail_from = 'nobody' THEN 'suppressed'"
     "          WHEN p.mail_from = 'played' AND NOT ("
     "                 EXISTS (SELECT 1 FROM matches mm"
@@ -85911,19 +85911,19 @@ async def _mail_spam_check(db: AsyncSession, sender: dict, message_id, subject: 
 
 async def _mail_write_message(db: AsyncSession, sender_id, *, kind: str, thread_id, in_reply_to,
                               subject: str, body: str, idempotency_key, via: str,
-                              addressees: list):
+                              addressees: list, appeal_of=None):
     """The message row and its ONE fan-out INSERT ... SELECT, which decides
     each addressee's delivery. Writes only: the caller holds the locks and
     writes whatever else the transaction needs before its own commit.
-    `addressees` is as for _mail_finish_send. Returns the new message's id
-    and the fan-out's result, whose rowcount is the number of envelopes
-    written."""
+    `addressees` is as for _mail_finish_send; `appeal_of` is the parent's mark
+    (migration 430), None outside an appeal's thread. Returns the new id
+    and the fan-out's result, whose rowcount counts the envelopes written."""
     mid = uuid.uuid4()
     await db.execute(text(
         "INSERT INTO mail_messages"
-        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via)"
-        " VALUES (:id, :sid, :kind, :tid, :irt, :subj, :body, :key, :via)"
-    ), {"id": mid, "sid": sender_id, "kind": kind, "tid": thread_id or mid, "irt": in_reply_to,
+        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via, appeal_of)"
+        " VALUES (:id, :sid, :kind, :tid, :irt, :subj, :body, :key, :via, CAST(:apo AS uuid))"
+    ), {"id": mid, "sid": sender_id, "kind": kind, "tid": thread_id or mid, "irt": in_reply_to, "apo": appeal_of,
         "subj": subject, "body": body, "key": idempotency_key,
         "via": via if via in ("game", "discord") else "game"})
     fanned = await db.execute(text(_MAIL_FANOUT_SQL), {
@@ -85935,7 +85935,7 @@ async def _mail_write_message(db: AsyncSession, sender_id, *, kind: str, thread_
 
 async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, body: str,
                             addressees: list, thread_id, in_reply_to, idempotency_key: UUID,
-                            request_fp: bytes, cap: int | None = None, via: str = "game") -> dict:
+                            request_fp: bytes, cap: int | None = None, via: str = "game", appeal_of=None) -> dict:
     """Second half of the send transaction, shared by POST /mail and
     /mail/{id}/reply: plain-text rules (judged on the RAW text, then
     trimmed), censor, cap, rate window, the message row, the ONE fan-out
@@ -85946,7 +85946,7 @@ async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, bod
     `addressees` = [(player_id, 'to'|'cc', forced)], canonical;
     `request_fp` is the request's digest (_mail_request_fp), stored on the
     receipt; `cap` is the caller's already-read grant when it checked the
-    list before resolving ids (one grant read per send)."""
+    list before resolving ids (one grant read per send); `appeal_of` the parent's mark (migration 430)."""
     subject = _mail_text_or_raise(subject, field="subject", subject=True)
     body = _mail_text_or_raise(body, field="body", subject=False)
     await _mail_censor_or_raise(db, sender, subject, body)
@@ -85960,7 +85960,7 @@ async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, bod
     mid, fanned = await _mail_write_message(
         db, sender["id"], kind="direct", thread_id=thread_id, in_reply_to=in_reply_to,
         subject=subject, body=body, idempotency_key=idempotency_key, via=via,
-        addressees=addressees)
+        addressees=addressees, appeal_of=appeal_of)
     await _mail_write_receipt(db, sender_id=sender["id"], key=idempotency_key, kind="direct",
                               request_fp=request_fp,
                               message_fp=_mail_message_fp("send" if thread_id is None else "reply",
@@ -86132,7 +86132,7 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
     rows = (await db.execute(text(
         _MAIL_CLOCK_CTE +
         " o AS MATERIALIZED ("
-        "  SELECT m.id, m.sender_id, m.kind, m.thread_id, m.subject"
+        "  SELECT m.id, m.sender_id, m.kind, m.thread_id, m.subject, m.appeal_of"
         "    FROM mail_messages m CROSS JOIN t"
         "   WHERE m.id = :mid"
         "     AND ((m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind NOT IN ('invite', 'ban_appeal')"
@@ -86140,7 +86140,7 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
         "          OR EXISTS (SELECT 1 FROM mail_recipients r"
         "                      WHERE r.message_id = m.id AND r.recipient_id = :me"
         "                        AND r.delivery = 'delivered' AND r.deleted_at IS NULL)))"
-        " SELECT o.id, o.sender_id, o.kind, o.thread_id, o.subject,"
+        " SELECT o.id, o.sender_id, o.kind, o.thread_id, o.subject, o.appeal_of,"
         "        e.recipient_id AS env_recipient_id, e.kind AS env_kind, e.delivery AS env_delivery"
         "   FROM o LEFT JOIN mail_recipients e"
         "     ON e.message_id = o.id AND CAST(:reply_all AS boolean) AND o.kind <> 'system_broadcast'"
@@ -86165,7 +86165,7 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
     return await _mail_finish_send(
         db, me, subject=subject, body=body, addressees=addressees,
         thread_id=orig["thread_id"], in_reply_to=orig["id"], idempotency_key=key,
-        request_fp=fp, via=via)
+        request_fp=fp, via=via, appeal_of=orig["appeal_of"])  # the mark of the row this statement admitted
 
 
 # Item 5 wiring. It lives HERE, immediately after the core it binds, rather
@@ -90250,18 +90250,21 @@ async def _ban_caller(request: Request, db: AsyncSession) -> dict:
 
 
 # The ban page's items (BAN-R7): every message of the caller's own appeal
-# threads (a thread whose root is kind ban_appeal and was sent by the caller)
+# threads, each known by its own mark (mail_messages.appeal_of, migration
+# 430: the appeal writes its sender's id, every reply copies its parent's),
 # that the caller sent, or that holds the caller's own copy with delivery
 # 'ban_page' or 'delivered' (the copy undeleted), within MAIL_RETENTION_DAYS.
-# A 'suppressed' copy is never shown. Read by GET /api/v1/ban/appeal (the
-# page) and GET /api/v1/ban/me (appeal_rev, the COUNT of the same rows).
+# No thread root is read: a root the retention purged takes only itself off
+# the page. A 'suppressed' copy is never shown. The candidates come through
+# the sender index and the recipient index. Read by GET /api/v1/ban/appeal
+# (the page) and GET /api/v1/ban/me (appeal_rev, the COUNT of the same rows).
 _BAN_APPEAL_ITEMS_FROM_SQL = (
-    " FROM mail_messages m JOIN mail_messages root ON root.id = m.thread_id"
-    " WHERE root.kind = 'ban_appeal' AND root.sender_id = :pid"
+    " FROM mail_messages m"
+    " WHERE m.appeal_of = :pid"
     "   AND m.created_at > NOW() - make_interval(days => CAST(:days AS integer))"
-    "   AND (m.sender_id = :pid OR EXISTS ("
-    "        SELECT 1 FROM mail_recipients r WHERE r.message_id = m.id AND r.recipient_id = :pid"
-    "           AND r.delivery IN ('ban_page', 'delivered') AND r.deleted_at IS NULL))")
+    "   AND m.id IN (SELECT x.id FROM mail_messages x WHERE x.sender_id = :pid"
+    "        UNION SELECT r.message_id FROM mail_recipients r WHERE r.recipient_id = :pid"
+    "           AND r.delivery IN ('ban_page', 'delivered') AND r.deleted_at IS NULL)")
 
 
 async def _ban_page_player(db: AsyncSession, steam_id: str):
@@ -90399,8 +90402,8 @@ async def ban_appeal_send(req: _BanAppealReq, request: Request, db: AsyncSession
     mid = uuid.uuid4()
     await db.execute(text(
         "INSERT INTO mail_messages"
-        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via)"
-        " VALUES (:id, :sid, 'ban_appeal', :id, NULL, :subj, :body, :key, 'game')"
+        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via, appeal_of)"
+        " VALUES (:id, :sid, 'ban_appeal', :id, NULL, :subj, :body, :key, 'game', :sid)"
     ), {"id": mid, "sid": pid, "subj": subject, "body": body, "key": derived})
     n = len((await db.execute(text(_BAN_APPEAL_FANOUT_SQL), {"mid": mid, "sid": pid})).fetchall())
     if n == 0:

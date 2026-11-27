@@ -146,3 +146,43 @@ def detail(r):
         return r.json().get("detail")
     except Exception:
         return None
+
+
+def route_mutant(env, method, path, old, new):
+    """A mutant of one route's handler: its source with `old` (standing once) replaced by `new`, compiled with
+    main's globals (so every stand-in set on main still applies), and set as the callable the route's dependant
+    calls for the rest of the case (env.mp restores it). Returns the mutant."""
+    import inspect
+    import textwrap
+    found = [r for r in main.app.routes
+             if getattr(r, "path", None) == path and method in (getattr(r, "methods", None) or ())]
+    assert len(found) == 1, (method, path, found)
+    fn = found[0].dependant.call
+    src = textwrap.dedent(inspect.getsource(fn))
+    assert src.count(old) == 1, (fn.__name__, old)
+    lines = src.replace(old, new).splitlines(True)
+    while lines and lines[0].lstrip().startswith("@"):
+        lines.pop(0)
+    ns = {}
+    exec(compile("".join(lines), "<mutant of %s>" % fn.__name__, "exec"), main.__dict__, ns)
+    env.mp.setattr(found[0].dependant, "call", ns[fn.__name__])
+    return ns[fn.__name__]
+
+
+async def copy_of(env, mid, pid):
+    return await env.conn.fetchval(
+        "SELECT delivery FROM mail_recipients WHERE message_id = $1::uuid AND recipient_id = $2", mid, pid)
+
+
+async def player_reads(c, p, ids):
+    """Every GET mail read of the route table (a sweep, not a list), with the player's session; each template
+    with {message_id} filled with each of `ids`. {path: (status, text)}."""
+    templates = sorted({r.path for r in main.app.routes if "GET" in (getattr(r, "methods", None) or ())
+                        and r.path.startswith("/api/v1/mail")})
+    paths = [t.replace("{message_id}", x) for t in templates for x in ids
+             if "{message_id}" in t] + [t for t in templates if "{" not in t]
+    reads = {}
+    for path in paths:
+        r = await c.get(path, headers=sh(p))
+        reads[path] = (r.status_code, r.text)
+    return templates, reads

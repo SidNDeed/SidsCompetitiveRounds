@@ -8,6 +8,9 @@ MAIL_ADMIN_CHANNEL_ID, holding the plain name and no id; a failing post leaves t
 
 CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
 """
+import ast
+import glob
+import json
 import os
 import sys
 
@@ -317,7 +320,7 @@ def test_the_page_pages_newest_first(monkeypatch):
 
 def _fanout_mutant(kind):
     src = main._MAIL_FANOUT_SQL
-    arm = src[src.index("          WHEN p.id = (SELECT rx.sender_id"):src.index(" THEN 'ban_page'") + len(" THEN 'ban_page'")]
+    arm = src[src.index("          WHEN p.id = (SELECT mx.appeal_of"):src.index(" THEN 'ban_page'") + len(" THEN 'ban_page'")]
     assert src.count(arm) == 1
     if kind == "before_block":
         block_at = src.index("          WHEN EXISTS (SELECT 1 FROM mail_blocks b")
@@ -381,3 +384,231 @@ def test_the_page_never_reads_a_suppressed_copy(monkeypatch, mutant):
             out["page"] = [i["body"] for i in (await K.thread(c, token)).json()["items"]]
     case(monkeypatch, body, prefix="bmail")
     assert ("Not for the page" in out["page"]) is mutant, (mutant, out["page"])
+
+
+# -- the appeal's mark (migration 430's mail_messages.appeal_of; FIX1 F1, ruling Q8) -------------------------
+
+_ROOT_ARM = ("(SELECT rx.sender_id FROM mail_messages mx JOIN mail_messages rx ON rx.id = mx.thread_id"
+             " WHERE mx.id = CAST(:mid AS uuid) AND rx.kind = 'ban_appeal')")
+_MARK_ARM = "(SELECT mx.appeal_of FROM mail_messages mx WHERE mx.id = CAST(:mid AS uuid))"
+# the page's reading by the thread root, as it stood at c5158e0d
+_ROOT_PAGE = (
+    " FROM mail_messages m JOIN mail_messages root ON root.id = m.thread_id"
+    " WHERE root.kind = 'ban_appeal' AND root.sender_id = :pid"
+    "   AND m.created_at > NOW() - make_interval(days => CAST(:days AS integer))"
+    "   AND (m.sender_id = :pid OR EXISTS ("
+    "        SELECT 1 FROM mail_recipients r WHERE r.message_id = m.id AND r.recipient_id = :pid"
+    "           AND r.delivery IN ('ban_page', 'delivered') AND r.deleted_at IS NULL))")
+
+
+def _root_fanout():
+    """_MAIL_FANOUT_SQL with its arm reading the thread root, as at c5158e0d."""
+    src = main._MAIL_FANOUT_SQL
+    assert src.count(_MARK_ARM) == 1
+    return src.replace(_MARK_ARM, _ROOT_ARM)
+
+
+async def _purge_root(env, root):
+    """The root past MAIL_RETENTION_DAYS, its copies read, and the janitor's real sweep: (a) expires the read
+    copies of a message past retention, (b) to (d) purge a message no live delivered copy holds. Returns
+    whether the root is gone and the sweep's counts."""
+    await env.conn.execute(
+        "UPDATE mail_messages SET created_at = NOW() - make_interval(days => $2) WHERE id = $1::uuid",
+        root, main.MAIL_RETENTION_DAYS + 1)
+    await env.conn.execute("UPDATE mail_recipients SET read_at = NOW() WHERE message_id = $1::uuid", root)
+    async with env.sm() as db:
+        counts = await main._mail_retention_sweep(db)
+        await db.commit()
+    gone = not await env.conn.fetchval("SELECT EXISTS (SELECT 1 FROM mail_messages WHERE id = $1::uuid)", root)
+    return gone, counts
+
+
+@pytest.mark.parametrize("mutant", [None, "arm_by_root", "page_by_root"])
+def test_a_purged_root_leaves_the_thread_on_the_page_and_out_of_every_other_read(monkeypatch, mutant):
+    """FIX1 section 2 a to c, ruling Q8 point 3. A one-year ban; the appeal R; admin A answers with reply all
+    (RA: the player and admin B); R is purged by the real retention sweep; B answers RA with reply all (RB: A
+    and the player). (a) The player's copy of RB, written during the ban, is 'ban_page' and A's 'delivered'.
+    (b) The page lists RB and RA, the root gone. (c) After the ban ends, no read of the player's session (every
+    GET mail read, the unread count and the revision) shows RA or RB or names an admin; then A answers RB with
+    reply all (RC), written after the ban: the player's copy is 'delivered', ordinary mail (E3), and the unread
+    count is 1. No answer carries the mark. MUTANTS: the arm reading the root again ('arm_by_root': RB reaches
+    the player 'delivered' and the reads after the ban show it); the page reading the root again
+    ('page_by_root': the page is empty)."""
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        if mutant == "arm_by_root":
+            env.mp.setattr(main, "_MAIL_FANOUT_SQL", _root_fanout())
+        if mutant == "page_by_root":
+            env.mp.setattr(main, "_BAN_APPEAL_ITEMS_FROM_SQL", _ROOT_PAGE)
+        a = await K.admin_with_session(env, "Admin Purge A")
+        b = await K.admin_with_session(env, "Admin Purge B")
+        raws = []
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a.sid, "Purged Root Account", duration_minutes=365 * 24 * 60)
+            root = (await K.appeal(c, token, subject="Old appeal", body="The appeal itself")).json()["id"]
+            r = await K.reply(c, a, root, body="A answers", all=True)
+            raws.append(r.text)
+            ra = r.json()["id"]
+            out["ra_copy"] = await K.copy_of(env, ra, p.id)
+            out["gone"], out["counts"] = await _purge_root(env, root)
+            out["ra_kept"] = await env.conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM mail_messages WHERE id = $1::uuid)", ra)
+            r = await K.reply(c, b, ra, body="B answers A", all=True)
+            raws.append(r.text)
+            out["rb_status"] = r.status_code
+            rb = r.json()["id"]
+            out["rb_copies"] = {"player": await K.copy_of(env, rb, p.id), "A": await K.copy_of(env, rb, a.id)}
+            r = await K.thread(c, token)
+            raws.append(r.text)
+            out["page"] = [(i["from"], i["body"]) for i in r.json()["items"]]
+            r = await c.get(K.ME, headers=K.bh(token))
+            raws.append(r.text)
+            out["rev"] = r.json()["appeal_rev"]
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
+            await K.session(env, p)
+            _t, reads = await K.player_reads(c, p, [root, ra, rb])
+            raws.extend(t for _s, t in reads.values())
+            out["leaks"] = sorted(path for path, (_s, t) in reads.items()
+                                  if any(w in t for w in (ra, rb, "A answers", "B answers A", "The appeal itself"))
+                                  or _no_admin_in(t, [a, b]))
+            out["status"] = json.loads(reads["/api/v1/mail/status"][1])
+            r = await K.reply(c, a, rb, body="A after the ban", all=True)
+            raws.append(r.text)
+            rc = r.json()["id"]
+            out["rc_copy"] = await K.copy_of(env, rc, p.id)
+            r = await c.get("/api/v1/mail/status", headers=K.sh(p))
+            out["status_after"] = r.json()["unread"]
+        out["mark_in_answers"] = [t[:200] for t in raws if "appeal_of" in t]
+    case(monkeypatch, body, prefix="bmail")
+    assert out["gone"] is True and out["ra_kept"] is True and out["counts"][1] >= 1, out
+    assert out["ra_copy"] == "ban_page" and out["rb_status"] == 200, out
+    assert out["mark_in_answers"] == [], out["mark_in_answers"]
+    if mutant == "arm_by_root":
+        assert out["rb_copies"]["player"] == "delivered" and out["leaks"] and out["status"]["unread"] == 1, out
+        return
+    if mutant == "page_by_root":
+        assert out["page"] == [] and out["rb_copies"]["player"] == "ban_page", out
+        return
+    assert out["rb_copies"] == {"player": "ban_page", "A": "delivered"}, out["rb_copies"]          # (a)
+    assert out["page"] == [("admin", "B answers A"), ("admin", "A answers")] and out["rev"] == 2, out   # (b)
+    assert out["leaks"] == [] and (out["status"]["unread"], out["status"]["revision"]) == (0, ""), out  # (c)
+    assert out["rc_copy"] == "delivered" and out["status_after"] == 1, out                             # E3
+
+
+@pytest.mark.parametrize("form", ["mark", "root_c5158e0d"])
+def test_the_mark_decides_no_other_recipients_copy(monkeypatch, form):
+    """Ruling Q8 point 4: for every other recipient of a reply in an appeal's thread (an admin with mail_from
+    nobody, an admin who received the appeal and was banned after it) the copy is what the fan-out of c5158e0d
+    gives (`root_c5158e0d`, its arm reading the root, which stands here), and the appealing player's copy is
+    'ban_page' under both forms."""
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        if form == "root_c5158e0d":
+            env.mp.setattr(main, "_MAIL_FANOUT_SQL", _root_fanout())
+        a = await K.admin_with_session(env, "Admin Mark A")
+        n = await K.admin_with_session(env, "Admin Mark Nobody")
+        q = await K.admin_with_session(env, "Admin Mark Banned")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a.sid, "Mark Account")
+            root = (await K.appeal(c, token)).json()["id"]
+            await env.conn.execute("UPDATE players SET mail_from = 'nobody' WHERE id = $1", n.id)
+            await env.conn.execute(
+                "INSERT INTO player_bans (id, steam_id, reason, banned_by_steam_id, banned_at, expires_at)"
+                " VALUES (gen_random_uuid(), $1, 'admin banned later', $2, NOW(), NOW() + INTERVAL '1 day')",
+                q.sid, a.sid)
+            ra = (await K.reply(c, a, root, body="A to everyone", all=True)).json()["id"]
+            out["copies"] = {who: await K.copy_of(env, ra, x.id) for who, x in (("player", p), ("nobody", n),
+                                                                                 ("banned_admin", q))}
+            out["marks"] = sorted((r["kind"], str(r["appeal_of"]) == str(p.id)) for r in await env.conn.fetch(
+                "SELECT kind, appeal_of FROM mail_messages WHERE id = ANY($1::uuid[])", [root, ra]))
+    case(monkeypatch, body, prefix="bmail")
+    assert out["copies"] == {"player": "ban_page", "nobody": "suppressed", "banned_admin": "delivered"}, out
+    assert out["marks"] == [("ban_appeal", True), ("direct", True)], out["marks"]
+
+
+# -- the readers of the mark (ruling Q8 point 2): a census of the source, no database ---------------------------
+
+API_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "api"))
+# every top-level holder of the word appeal_of in backend/api (code and SQL text; comments and docstrings are
+# not code), with what it does with the mark
+MARK_HOLDERS = {
+    ("main.py", "_MAIL_FANOUT_SQL"): "reads: the ban_page arm, the mark of the message being written",
+    ("main.py", "_mail_write_message"): "writes: the message row's mark, the value its caller passes",
+    ("main.py", "_mail_finish_send"): "passes the caller's value to _mail_write_message",
+    ("main.py", "_mail_reply_core"): "reads: the parent's mark in the statement that admits the parent",
+    ("main.py", "ban_appeal_send"): "writes: the appeal's own mark, its sender's id",
+    ("main.py", "_BAN_APPEAL_ITEMS_FROM_SQL"): "reads: the ban page's items and appeal_rev",
+    ("models.py", "MailMessage"): "the column's mapping",
+}
+# the readers of _BAN_APPEAL_ITEMS_FROM_SQL
+ITEMS_READERS = {"ban_appeal_thread", "_ban_appeal_rev"}
+
+
+def _docstrings(tree):
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Module)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                out.add(id(first.value))
+    return out
+
+
+def _holders(trees, word="appeal_of"):
+    """{(file, top-level name): count} of every top-level statement holding `word` in a string, a name, an
+    argument, an attribute or a keyword; docstrings and comments are not counted."""
+    found = {}
+    for fname, tree in trees.items():
+        docs = _docstrings(tree)
+        for top in tree.body:
+            names = [t.id for t in getattr(top, "targets", []) if isinstance(t, ast.Name)]
+            name = names[0] if names else getattr(top, "name", None)
+            for node in ast.walk(top):
+                hit = ((isinstance(node, ast.Constant) and isinstance(node.value, str) and word in node.value
+                        and id(node) not in docs)
+                       or (isinstance(node, ast.Name) and node.id == word)
+                       or (isinstance(node, ast.arg) and node.arg == word)
+                       or (isinstance(node, ast.keyword) and node.arg == word)
+                       or (isinstance(node, ast.Attribute) and node.attr == word))
+                if hit:
+                    found[(fname, name)] = found.get((fname, name), 0) + 1
+    return found
+
+
+_TREES = {}
+
+
+def _api_trees():
+    """Each backend/api module's tree, parsed once per process (main.py is about 90,000 lines)."""
+    if not _TREES:
+        for p in sorted(glob.glob(os.path.join(API_DIR, "*.py"))):
+            _TREES[os.path.basename(p)] = ast.parse(open(p, encoding="utf-8").read())
+    return _TREES
+
+
+@pytest.mark.parametrize("plant", [None, "reader", "answer"])
+def test_the_mark_has_its_readers_and_no_answer_carries_it(plant):
+    """The holders of appeal_of are MARK_HOLDERS exactly, the items constant is read by the page and appeal_rev
+    alone, and no route handler among the holders but the appeal (which writes it) names it; the ban page's
+    items are the five keys. PLANTS, each turning it red: a new statement reading the mark; a route answer
+    naming it."""
+    trees = _api_trees()
+    planted = {None: "", "reader": '_PLANTED_SQL = "SELECT appeal_of FROM mail_messages"\n',
+               "answer": '@app.get("/api/v1/planted")\nasync def planted_route():\n    return {"appeal_of": None}\n'}
+    extra = ast.parse(planted[plant])          # a statement added to main.py
+    held = set(_holders(trees)) | {("main.py", name) for (_f, name) in _holders({"main.py": extra})}
+    body = trees["main.py"].body + extra.body
+    routes = {f.name for f in body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+              and any(ast.unparse(d).startswith("app.") for d in f.decorator_list)}
+    items_readers = {f.name for top in body for f in ast.walk(top) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     for n in ast.walk(f) if isinstance(n, ast.Name) and n.id == "_BAN_APPEAL_ITEMS_FROM_SQL"}
+    route_holders = {name for (fname, name) in held if fname == "main.py" and name in routes}
+    ok = (held == set(MARK_HOLDERS) and items_readers == ITEMS_READERS and route_holders == {"ban_appeal_send"}
+          and K.ITEM_KEYS == ["id", "from", "subject", "body", "created_at"])
+    assert ok is (plant is None), (plant, sorted(held ^ set(MARK_HOLDERS)), items_readers, route_holders)

@@ -979,7 +979,7 @@
           ],
           "main",
           "delete_player_data",
-          "f6b3b2c452dee5926ab0b0ccfa19fdfe7952faa3"
+          "db2c97eb7b27170fa2c94765e4d26da6ec1a2334"
         ],
         [
           "/api/v1/players/{steam_id}/ffa-history",
@@ -1543,7 +1543,7 @@
           ],
           "main",
           "ban_appeal_thread",
-          "576a312272084b2121eb6e79a5596c3405951af1"
+          "280fa15e934b5c05d7064aea19b22d98d12d5ced"
         ],
         [
           "/api/v1/ban/appeal",
@@ -1552,7 +1552,7 @@
           ],
           "main",
           "ban_appeal_send",
-          "f867961c7a14a1f08494bb47e56efc27c33452f3"
+          "ffd819d1a79adefce51cf938d8ead366bfbde9b6"
         ],
         [
           "/api/v1/ban/me",
@@ -1561,7 +1561,7 @@
           ],
           "main",
           "ban_me",
-          "099a441d0f70d1da1fd58152720346cd002654dc"
+          "58034c6a990ccb19951a3f236d8aa44b0bfdb088"
         ],
         [
           "/api/v1/bets",
@@ -3125,7 +3125,7 @@
           ],
           "main",
           "mail_send",
-          "949d7973a20cf6d79b70ea803f0829d33cb4f9f9"
+          "49eeca08432583daffe6f0996bac907421002e6f"
         ],
         [
           "/api/v1/mail/blocks",
@@ -3233,7 +3233,7 @@
           ],
           "main",
           "mail_reply",
-          "9b468e51facbfb478528627072ec77bb3d6cd71c"
+          "c38df56ed5894634e5afff8eae013bb2bf043969"
         ],
         [
           "/api/v1/mail/{message_id}/report",
@@ -4046,7 +4046,7 @@
           ],
           "main",
           "invite_send",
-          "0e9a4009edf6500aac665487aafb208bb10e9b58"
+          "a5d3fb15a23552d8cfbc73eddfb7e99500bac2df"
         ],
         [
           "/api/v1/invites/{invite_id}/accept",

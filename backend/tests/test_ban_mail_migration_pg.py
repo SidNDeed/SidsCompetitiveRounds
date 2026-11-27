@@ -93,6 +93,11 @@ def test_the_models_carry_430s_two_checks_and_its_table():
         assert sql.count(line) == 1, line
     fk = list(t.c.ban_id.foreign_keys)
     assert len(fk) == 1 and fk[0].target_fullname == "player_bans.id" and fk[0].ondelete == "CASCADE"
+    # the appeal's mark (FIX1 F1): uuid, NULL, no default, no foreign key, as 430 adds it
+    mark = models.MailMessage.__table__.c.appeal_of
+    assert (str(mark.type), mark.nullable, mark.default, mark.server_default, list(mark.foreign_keys)) == (
+        "UUID", True, None, None, [])
+    assert sql.count("    ALTER TABLE mail_messages ADD COLUMN appeal_of UUID;\n") == 1
 
 
 def test_430_and_its_rollback_hold_the_house_bound_in_both_transactions():
@@ -148,7 +153,16 @@ class _Case(m427._Case):
         return await self.conn.fetchval(_CHECKS, self.schema)
 
     async def has_table(self):
-        return await self.conn.fetchval("SELECT to_regclass('ban_sessions') IS NOT NULL")
+        # by the case's schema, not by the path: a temporary table of the same name is not this one
+        return await self.conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = $1 AND c.relname = 'ban_sessions')", self.schema)
+
+    async def has_mark(self):
+        return await self.conn.fetchval(
+            "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid"
+            " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = 'mail_messages'"
+            " AND a.attname = 'appeal_of' AND NOT a.attisdropped", self.schema)
 
     async def xmins(self):
         return await self.conn.fetchval(_XMINS, self.schema)
@@ -159,7 +173,7 @@ def test_430_fresh_then_twice_the_second_run_changes_no_catalog_row(live):
         async with _Case() as c:
             assert await c.checks() == OLD
             assert await c.apply(_text(F430)) is None
-            assert await c.checks() == NEW and await c.has_table()
+            assert await c.checks() == NEW and await c.has_table() and await c.has_mark() == "uuid"
             before = await c.xmins()
             assert await c.apply(_text(F430)) is None
             assert await c.xmins() == before and await c.checks() == NEW
@@ -269,7 +283,7 @@ def test_the_rollback_with_a_ban_page_copy_an_appeal_and_a_session_standing(live
         async with _Case() as c:
             mid, ord_mid, player, admin = await setup(c)
             assert await c.apply(_text(R430)) is None
-            assert await c.checks() == OLD and not await c.has_table()
+            assert await c.checks() == OLD and not await c.has_table() and await c.has_mark() is None
             kinds = {r["id"]: r["kind"] for r in await c.conn.fetch("SELECT id, kind FROM mail_messages")}
             assert kinds == {mid: "direct", ord_mid: "direct"}
             rows = sorted((str(r["message_id"]), str(r["recipient_id"]), r["delivery"]) for r in await c.conn.fetch(

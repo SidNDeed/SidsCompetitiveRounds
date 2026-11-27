@@ -15,24 +15,41 @@
 --                                the old check carries the server's name and
 --                                is found by its definition). A 'ban_page'
 --                                copy is shown by GET /api/v1/ban/appeal only.
+--   mail_messages.appeal_of      NEW column, uuid, NULL, no default, no
+--                                foreign key: the players id of the account
+--                                whose appeal opened the message's thread.
+--                                The appeal writes its sender's id, a reply
+--                                copies its parent's, every other row holds
+--                                NULL. It decides which copy is a 'ban_page'
+--                                copy and what the ban page lists, so neither
+--                                reads a thread root the retention may purge.
+--                                No foreign key: the account deletion
+--                                anonymises a players row and never removes
+--                                it, so a key would have nothing to do, and it
+--                                would take a lock on the named row at every
+--                                insert. Nothing is backfilled: no appeal can
+--                                stand before this file, since the word
+--                                'ban_appeal' and the routes come with it, so
+--                                every older row rightly holds NULL.
 --
 -- DEPLOY ORDER: THIS FILE FIRST, THE API SECOND. The api of this build writes
--- ban_sessions rows, kind 'ban_appeal' and delivery 'ban_page'; against the
--- old schema its ban routes fail. The previous api runs on the migrated schema
--- unchanged: it never names ban_sessions and writes only words both checks
--- still admit.
+-- ban_sessions rows, kind 'ban_appeal', delivery 'ban_page', and names
+-- mail_messages.appeal_of in every mail write and in the fan-out; against the
+-- old schema its mail writes and its ban routes fail. The previous api runs
+-- on the migrated schema unchanged: it never names ban_sessions or appeal_of
+-- (its rows take NULL) and writes only words both checks still admit.
 --
--- TWO TRANSACTIONS. The first creates the table and swaps each check in ONE
--- ALTER TABLE (drop the old, add the new NOT VALID): ACCESS EXCLUSIVE on
--- mail_messages and on mail_recipients for a catalog change only, no scan;
--- rows written from then on are checked at once. `lock_timeout` (5 s) bounds
--- the wait to start behind a transaction already in flight (an open read
--- holds ACCESS SHARE, which conflicts); when it expires the first transaction
--- rolls back with nothing changed and the file is applied again. The second
--- transaction VALIDATEs both checks under SHARE UPDATE EXCLUSIVE: reads and
--- writes of both tables go on while the old rows are scanned. A run stopped
--- between the two leaves both new checks NOT VALID; a second run issues
--- nothing in its first transaction and validates in its second.
+-- TWO TRANSACTIONS. The first creates the table, adds the column and swaps
+-- each check in ONE ALTER TABLE (drop the old, add the new NOT VALID): ACCESS
+-- EXCLUSIVE on mail_messages and on mail_recipients for a catalog change only,
+-- no scan; rows written from then on are checked at once. `lock_timeout`
+-- (5 s) bounds the wait to start behind a transaction already in flight (an
+-- open read holds ACCESS SHARE, which conflicts); when it expires the first
+-- transaction rolls back with nothing changed and the file is applied again.
+-- The second transaction VALIDATEs both checks under SHARE UPDATE EXCLUSIVE:
+-- reads and writes of both tables go on while the old rows are scanned. A run
+-- stopped between the two leaves both new checks NOT VALID; a second run
+-- issues nothing in its first transaction and validates in its second.
 --
 -- CREATE OR REFUSE. ban_sessions is created when no relation of that name
 -- stands in the schema. When one stands, its columns, constraints and indexes
@@ -40,9 +57,9 @@
 --
 -- RE-RUNS. A check is swapped only when the schema holds no check of its
 -- name with this file's definition; VALIDATE is issued only for a check that
--- is NOT VALID. A second run issues no DDL. Re-running 416 after this file
--- stops at its ADD CONSTRAINT (the name ck_mail_messages_kind stands with
--- four kinds) and changes nothing.
+-- is NOT VALID; the column is added only when absent. A second run issues no
+-- DDL. Re-running 416 after this file stops at its ADD CONSTRAINT (the name
+-- ck_mail_messages_kind stands with four kinds) and changes nothing.
 --
 -- SEARCH PATH. As 416: the session's temporary schema goes last for this
 -- transaction, or the file refuses.
@@ -52,9 +69,9 @@
 -- took is bounded per statement and per pause: every statement by its own
 -- statement_timeout (25 s), every pause between two statements by
 -- idle_in_transaction_session_timeout (5 s). PostgreSQL 16 has no limit for
--- a whole transaction, and none is claimed. The first transaction counts four
--- DO blocks and five pauses from its last SET line to COMMIT (4 x 25 s +
--- 5 x 5 s = 125 s), the second two DO blocks and three pauses (2 x 25 s +
+-- a whole transaction, and none is claimed. The first transaction counts five
+-- DO blocks and six pauses from its last SET line to COMMIT (5 x 25 s +
+-- 6 x 5 s = 155 s), the second two DO blocks and three pauses (2 x 25 s +
 -- 3 x 5 s = 65 s), each plus its COMMIT's own flush, which no timeout covers;
 -- synchronous_commit = local keeps that flush on this server. If a setting
 -- expires, that transaction rolls back with nothing of it changed, and the
@@ -180,6 +197,37 @@ BEGIN
                    old_check);
   END IF;
 END $m430checks$;
+
+-- mail_messages.appeal_of: added when absent (a catalog change under the
+-- ALTER's ACCESS EXCLUSIVE, no scan: no default), then every attribute of the
+-- column standing is this file's, or the file refuses.
+DO $m430column$
+DECLARE
+  rel oid;
+  col text;
+BEGIN
+  SELECT c.oid INTO rel FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = current_schema() AND c.relname = 'mail_messages' AND c.relkind = 'r';
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = rel AND a.attname = 'appeal_of'
+                    AND a.attnum > 0 AND NOT a.attisdropped) THEN
+    ALTER TABLE mail_messages ADD COLUMN appeal_of UUID;
+  END IF;
+  SELECT format('%s %s %s default %s generated %s identity %s collation %s',
+                a.attname, format_type(a.atttypid, a.atttypmod),
+                CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END,
+                COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'),
+                CASE WHEN a.attgenerated = '' THEN '-' ELSE a.attgenerated::text END,
+                CASE WHEN a.attidentity = '' THEN '-' ELSE a.attidentity::text END,
+                COALESCE(co.collname::text, '-'))
+    INTO col
+    FROM pg_attribute a
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    LEFT JOIN pg_collation co ON co.oid = a.attcollation
+   WHERE a.attrelid = rel AND a.attname = 'appeal_of' AND a.attnum > 0 AND NOT a.attisdropped;
+  IF col IS DISTINCT FROM 'appeal_of uuid null default - generated - identity - collation -' THEN
+    RAISE EXCEPTION '430: mail_messages.appeal_of has another shape (found: %)', col;
+  END IF;
+END $m430column$;
 
 COMMIT;
 
