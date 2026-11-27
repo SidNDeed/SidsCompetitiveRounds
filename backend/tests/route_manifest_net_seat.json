@@ -781,7 +781,7 @@
           ],
           "main",
           "pc_discard_print",
-          "155b4feb82018c7e90ebead2996a569045558349"
+          "f3bc6a9a02eb7168521984527662432f357ee5c1"
         ],
         [
           "/api/v1/pc/settings",
@@ -1894,7 +1894,7 @@
           ],
           "main",
           "health_check",
-          "ec16b190e08001de4561aa11dfd5470a2e50d574"
+          "fa334a7110c2eaff36014ee2ee80c49ae47e79db"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2990,7 +2990,7 @@
           ],
           "main",
           "admin_pc_trades",
-          "7a4105fea99102c7ca0ddc44b60a271a965e2cab"
+          "e32aa22d59f72e986f4c96e779183d05501ee4d3"
         ],
         [
           "/api/v1/admin/pc/trades/reverse",
@@ -2999,7 +2999,7 @@
           ],
           "main",
           "admin_pc_trade_reverse",
-          "80f11cb22fd6063e20ac631d3a870b079ede9ce6"
+          "ad639046fdb698cab0f588c437ca856ef6685d25"
         ],
         [
           "/api/v1/admin/pc/trades/gold-pause",
@@ -3008,7 +3008,7 @@
           ],
           "main",
           "admin_pc_trade_gold_pause",
-          "339243d6e17c9b83810c7c0b9ea8e3ddc0c6ea70"
+          "fe9acab84fdb4932a9eae8baafd16ae966cc9a37"
         ],
         [
           "/api/v1/admin/pc/trades/review-params",
@@ -3017,7 +3017,7 @@
           ],
           "main",
           "admin_pc_trade_review_params",
-          "4853b3fd7cb9a9d91221611ecbc3fce5c4b34ec4"
+          "aeb11ed7a10eac2cd6fd5823be7cabed573f43c0"
         ],
         [
           "/api/v1/internal/moderation-cases/{case_id}/act",
@@ -3395,7 +3395,7 @@
           ],
           "main",
           "pc_trades",
-          "02a10cba279a182a26dd840f7aab76b9364fa0ef"
+          "579b808c40790bdf2922eca81651cf3c20eba484"
         ],
         [
           "/api/v1/pc/trades/accept",
@@ -3404,7 +3404,7 @@
           ],
           "main",
           "pc_trade_accept",
-          "ae8ed27823ead8c66119c8b58cbd274c3e1e9ad7"
+          "07dc3210f96b57e274236ff1c0c0476db7e0bf9a"
         ],
         [
           "/api/v1/pc/trades/cancel",
@@ -3413,7 +3413,7 @@
           ],
           "main",
           "pc_trade_cancel",
-          "b11bd521395d215163321ab44f01c9ac5805e6f8"
+          "41dfbe5769785966da8b5c173c79ecd3606c21a9"
         ],
         [
           "/api/v1/pc/trades/decline",
@@ -3422,7 +3422,7 @@
           ],
           "main",
           "pc_trade_decline",
-          "057867b3d3a6bf1caff20092fa793944ead60061"
+          "41245c328becedf190cae4afbcb8c66ce0597235"
         ],
         [
           "/api/v1/pc/trades/propose",
@@ -3431,7 +3431,7 @@
           ],
           "main",
           "pc_trade_propose",
-          "b07d30ffcfacb39857305451c60ce3acddbbcfe6"
+          "9f7176352410b4f4aedbf9b6b52582a0d769e139"
         ]
       ]
     },
@@ -3818,7 +3818,7 @@
           ],
           "main",
           "pc_discard_batch",
-          "60d9054d90d65783d173d24b744f9d936cd6e8cc"
+          "6b8b66ae908115b2c67e46d7f2d46d46458980e6"
         ],
         [
           "/api/v1/pc/face/preview",
@@ -4157,7 +4157,7 @@
       [
         "main",
         "lifespan",
-        "b4a40803b225bef67a19e5b0cc8e8bb983b51236"
+        "1b830f7ec42cb82a5471931872a965ba012f2085"
       ]
     ]
   },
