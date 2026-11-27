@@ -51,7 +51,10 @@ OVTPOLL = "public static void UpdateOvtQueuePoll(bool force)"
 TAKE = "internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave)"
 JOINED = "internal void NoteRoomJoined(string room)"
 HELD = "internal static bool TellsSeatHeld(Decision d)"
-THR = "TeamHoldReturn.cs"
+FFACAUSE = "internal static string FfaExitCause(bool gameStartedInRoom, bool readmittedIntoRoom, Func<string> inRoomCause)"
+RDM, THR = "FfaReadmit.cs", "TeamHoldReturn.cs"
+RDMACT = "private static void Act(string step, FfaReadmitEntryRules.RdmNext next, FfaReadmitEntryRules.RdmAnswer a)"
+FFA = 'if ((photonRoomId ?? "").StartsWith("ffa_"))'
 
 
 def _exit_block(src):
@@ -523,3 +526,50 @@ def test_f2_the_ffa_failure_comment_names_the_lease_taken_again_after_the_close(
                                "                        // no lease outlives 15 minutes (main.py 61910, 62115,\n")
     _check(claim, old_comment_back, _ctl_in_send)
 
+
+# -- fix 1, FQ2: the FFA exit reads the readmission's own state -------------------
+
+def _ffa_branch(src):
+    block = _exit_block(src)
+    code = _code(block)
+    assert code.count(FFA) == 1
+    at = code.index(FFA)
+    masked = mask_code(block)
+    ob = masked.index("{", at + len(FFA))
+    depth = 0
+    for i in range(ob, len(masked)):
+        if masked[i] == "{":
+            depth += 1
+        elif masked[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[ob:i + 1]
+    raise AssertionError("the ffa_ branch's braces do not balance")
+
+
+def test_fq2_the_ffa_exit_reads_the_game_start_or_the_readmission_claim_of_this_room():
+    def claim(src):
+        br = _ffa_branch(src)
+        _order(br, "rdmRoom = FfaReadmit.ClaimedRoomIs(photonRoomId);",
+               "ApiClient.FfaLeaveQueue(RoomExitLeaveRule.FfaExitCause(FfaMode.GameStartedInRoom, rdmRoom, ApiClient.FfaInRoomExitCause), label: \"room_exit\")",
+               "FfaMode.OnRoomLeft();")
+        assert _body(src[RR], FFACAUSE).count('return gameStartedInRoom || readmittedIntoRoom ? inRoomCause() : "";') == 1
+        rdm = _code(src[RDM])
+        assert rdm.count("_lastClaimedRoom =") == 1, "set once, never cleared"
+        act = _body(src[RDM], RDMACT)
+        _order(act, "case FfaReadmitEntryRules.RdmNext.JoinRoom:", "_lastClaimedRoom = State.Room;",
+               "case FfaReadmitEntryRules.RdmNext.BindAgain:")
+
+    def readmission_unread(src):
+        return _replace(src, GSW, "try { rdmRoom = FfaReadmit.ClaimedRoomIs(photonRoomId); } catch { }",
+                        "try { rdmRoom = false && FfaReadmit.ClaimedRoomIs(photonRoomId); } catch { }")
+
+    def or_dropped(src):
+        return _replace_within(src, RR, FFACAUSE, 'return gameStartedInRoom || readmittedIntoRoom ? inRoomCause() : "";',
+                               'return gameStartedInRoom ? inRoomCause() : "";')
+
+    def cleared_on_release(src):
+        return _replace(src, RDM, "            return FfaReadmitEntryRules.Abandon(State, identity, byRoom, all);\n",
+                        "            _lastClaimedRoom = null;\n            return FfaReadmitEntryRules.Abandon(State, identity, byRoom, all);\n")
+    for mutation in (readmission_unread, or_dropped, cleared_on_release):
+        _check(claim, mutation, _ctl_in_team)

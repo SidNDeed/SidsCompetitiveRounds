@@ -4127,7 +4127,16 @@ namespace CompetitiveRounds
                     try { asmReleased = FfaAssembly.ConsumeRelease(photonRoomId); } catch { }
                     if (!asmHandoff && !asmReleased)
                     {
-                        try { ApiClient.FfaLeaveQueue(FfaMode.GameStartedInRoom ? ApiClient.FfaInRoomExitCause() : "", label: "room_exit"); } catch { }
+                        // OVT-LEAVE-1 turn 2 fix 1: three reads. GameStartedInRoom
+                        // proves a game started here on this seat (or the late
+                        // entry seeded one); ClaimedRoomIs proves the seat came
+                        // back by a readmission claim, which the server issues
+                        // only into a lobby in play, so a return that exits
+                        // before the late entry seeds the game is still in-room;
+                        // FfaInRoomExitCause picks which in-room tag.
+                        bool rdmRoom = false;
+                        try { rdmRoom = FfaReadmit.ClaimedRoomIs(photonRoomId); } catch { }
+                        try { ApiClient.FfaLeaveQueue(RoomExitLeaveRule.FfaExitCause(FfaMode.GameStartedInRoom, rdmRoom, ApiClient.FfaInRoomExitCause), label: "room_exit"); } catch { }
                     }
                     if (!asmHandoff)
                     {

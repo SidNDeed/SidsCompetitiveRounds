@@ -2744,6 +2744,9 @@ _ROOMEXIT_TEAM_CASES = _roomexit_team_table_names() + [
     "every mode: 2v2, a room assembled, another room landed first, then the assembled room -> nothing (any landing ends the fresh case)",
     "every mode: the assembly helper reaches the team marks and the 1v2 marks",
     "2v2 held: the seat-held notice shows in the two confirmed cells after a battle and in no other cell",
+    "ffa exit: a readmitted seat leaving before its late entry seeds the game -> the in-room cause",
+    "ffa exit: control, a first entry before any game -> the untagged leave",
+    "ffa exit: a game started in the room -> the in-room cause, readmitted or not",
 ]
 
 

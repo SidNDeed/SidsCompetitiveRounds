@@ -136,6 +136,19 @@ namespace CompetitiveRounds
             return ClearsBelief(d) && !d.Send;
         }
 
+        /// <summary>The FFA room exit's cause. An in-room cause when a game
+        /// started in this room on this seat (gameStartedInRoom: the start, or
+        /// the late entry's seed) OR this seat came back into this room by a
+        /// readmission claim (readmittedIntoRoom: the server claims a seat back
+        /// only into a lobby whose game runs, so the exit is after a battle even
+        /// before the late entry seeds the game); the untagged leave otherwise,
+        /// which dissolves a lobby that never played. inRoomCause names which
+        /// in-room tag (ApiClient.FfaInRoomExitCause).</summary>
+        internal static string FfaExitCause(bool gameStartedInRoom, bool readmittedIntoRoom, Func<string> inRoomCause)
+        {
+            return gameStartedInRoom || readmittedIntoRoom ? inRoomCause() : "";
+        }
+
         private static Decision Cell(string cause, string phase, string why)
         {
             return cause == null ? new Decision(false, null, phase, why) : new Decision(true, cause, phase, why);

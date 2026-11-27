@@ -72,6 +72,7 @@ namespace CompetitiveRounds
             ShapeCases(r);
             ReturnCases(r);
             HeldCases(r);
+            FfaExitCases(r);
             // the static marks are left as a fresh seat holds them
             RoomExitMarks.EveryRoomJoined(null);
             return r;
@@ -199,6 +200,23 @@ namespace CompetitiveRounds
             RoomExitMarks.EveryRoomJoined(null);
             Check(r, "every mode: the assembly helper reaches the team marks and the 1v2 marks",
                   ta && oa, "team=" + YN(ta) + " 1v2=" + YN(oa));
+        }
+
+        // ---- fix 1, FQ2: the FFA exit reads the readmission as well as the game start --------
+
+        private static void FfaExitCases(SelfTestResult r)
+        {
+            Func<string> tag = () => TransportExit.InRoomExitTag;
+            string rdm = RoomExitLeaveRule.FfaExitCause(false, true, tag);
+            Check(r, "ffa exit: a readmitted seat leaving before its late entry seeds the game -> the in-room cause",
+                  rdm == TransportExit.InRoomExitTag, "cause=" + (rdm ?? "null"));
+            string first = RoomExitLeaveRule.FfaExitCause(false, false, tag);
+            Check(r, "ffa exit: control, a first entry before any game -> the untagged leave",
+                  first == "", "cause=" + (first ?? "null"));
+            string started = RoomExitLeaveRule.FfaExitCause(true, false, tag);
+            string both = RoomExitLeaveRule.FfaExitCause(true, true, tag);
+            Check(r, "ffa exit: a game started in the room -> the in-room cause, readmitted or not",
+                  started == TransportExit.InRoomExitTag && both == TransportExit.InRoomExitTag, "started=" + started + " both=" + both);
         }
 
         // ---- fix 1, F3: the confirmed exit after a battle tells the player the seat is held ----
