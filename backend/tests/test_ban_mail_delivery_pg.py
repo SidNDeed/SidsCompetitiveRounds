@@ -10,6 +10,7 @@ CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
 """
 import ast
 import glob
+import hashlib
 import json
 import os
 import sys
@@ -472,7 +473,9 @@ def test_a_purged_root_leaves_the_thread_on_the_page_and_out_of_every_other_read
         raws = []
         async with K._client(env) as c:
             p, token = await K.banned(env, c, a.sid, "Purged Root Account", duration_minutes=365 * 24 * 60)
-            root = (await K.appeal(c, token, subject="Old appeal", body="The appeal itself")).json()["id"]
+            r = await K.appeal(c, token, subject="Old appeal", body="The appeal itself")
+            raws.append(r.text)                  # the appeal send's own answer (round 2, K1)
+            root = r.json()["id"]
             r = await K.reply(c, a, root, body="A answers", all=True)
             raws.append(r.text)
             ra = r.json()["id"]
@@ -505,7 +508,9 @@ def test_a_purged_root_leaves_the_thread_on_the_page_and_out_of_every_other_read
             out["rc_copy"] = await K.copy_of(env, rc, p.id)
             r = await c.get("/api/v1/mail/status", headers=K.sh(p))
             out["status_after"] = r.json()["unread"]
-        out["mark_in_answers"] = [t[:200] for t in raws if "appeal_of" in t]
+        # every answer the case received, the appeal send's among them: neither the key nor the mark's value
+        # (the appealing account's players id, the value every message of the thread carries)
+        out["mark_in_answers"] = [t[:200] for t in raws if "appeal_of" in t or str(p.id) in t]
     case(monkeypatch, body, prefix="bmail")
     assert out["gone"] is True and out["ra_kept"] is True and out["counts"][1] >= 1, out
     assert out["ra_copy"] == "ban_page" and out["rb_status"] == 200, out
@@ -556,22 +561,73 @@ def test_the_mark_decides_no_other_recipients_copy(monkeypatch, form):
     assert out["marks"] == [("ban_appeal", True), ("direct", True)], out["marks"]
 
 
-# -- the readers of the mark (ruling Q8 point 2): a census of the source, no database ---------------------------
+_DELETE_SECRET = "bmail-deletion-secret"
+_DELETION_ANCHOR = '    await db.execute(text("DELETE FROM mail_inbox_rev WHERE recipient_id = :pid"), {"pid": pid})\n'
+
+
+@pytest.mark.parametrize("mutant", [None, "the deletion clears the marks naming the account"])
+def test_deleting_an_account_whose_messages_carry_marks_keeps_every_mark_and_no_answer_names_one(monkeypatch,
+                                                                                                    mutant):
+    """FIX2 section 3 (round 2, F1(e)): the banned account P appeals (R, P's own message, marked with P's id) and
+    admin A answers with reply all (RA, A's message, marked with P's id; copies to P and admin B). P's account is
+    then deleted by the real deletion path (DELETE /api/v1/players/{steam_id}/data, signed). Afterwards the other
+    sender's mark stands as before (RA's), and so does P's own message's; no answer of the case -- the appeal
+    send's, the reply's, the deletion's, and every GET mail read of A and of B -- holds the key appeal_of or P's id
+    (the marks' value). MUTANT: the deletion clearing appeal_of on every message naming the account (one UPDATE
+    added after its inbox-revision delete): the marks do not stand. Control: the deletion as written."""
+    out = {}
+
+    async def body(env):
+        import hmac
+        K.world(env)
+        K.steam(env), K.seen(env)
+        if mutant:
+            K.route_mutant(env, "DELETE", "/api/v1/players/{steam_id}/data", _DELETION_ANCHOR,
+                           _DELETION_ANCHOR + '    await db.execute(text("UPDATE mail_messages SET appeal_of = NULL'
+                           ' WHERE appeal_of = :pid"), {"pid": pid})\n')
+        a = await K.admin_with_session(env, "Admin Delete A")
+        b = await K.admin_with_session(env, "Admin Delete B")
+        raws = []
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a.sid, "Deleted Appeal Account")
+            r = await K.appeal(c, token, subject="An appeal", body="Before my deletion")
+            raws.append(r.text)
+            root = r.json()["id"]
+            r = await K.reply(c, a, root, body="A answers before the deletion", all=True)
+            raws.append(r.text)
+            ra = r.json()["id"]
+            marks = ("SELECT id::text, sender_id::text, appeal_of::text FROM mail_messages"
+                     " WHERE id = ANY($1::uuid[]) ORDER BY id")
+            out["before"] = [tuple(x) for x in await env.conn.fetch(marks, [root, ra])]
+            env.mp.setattr(main, "MATCH_HMAC_SECRET", _DELETE_SECRET)
+            env.mp.delenv("STEAM_WEB_API_KEY", raising=False)
+            sig = hmac.new(_DELETE_SECRET.encode(), ("delete:%s" % p.sid).encode(), hashlib.sha256).hexdigest()
+            r = await c.delete("/api/v1/players/%s/data" % p.sid, params={"sig": sig})
+            raws.append(r.text)
+            out["deleted"] = (r.status_code, r.json().get("status"))
+            out["after"] = [tuple(x) for x in await env.conn.fetch(marks, [root, ra])]
+            for admin in (a, b):
+                _t, reads = await K.player_reads(c, admin, [root, ra])
+                raws.extend(t for _s, t in reads.values())
+        out["pid"] = str(p.id)
+        out["named"] = [t[:200] for t in raws if "appeal_of" in t or str(p.id) in t]
+    case(monkeypatch, body, prefix="bmail")
+    assert out["deleted"] == (200, "anonymized"), out["deleted"]
+    assert out["named"] == [], out["named"]
+    assert len(out["before"]) == 2 and all(m == out["pid"] for _i, _s, m in out["before"]), out["before"]
+    if mutant:
+        assert out["after"] != out["before"], (out["before"], out["after"])
+        return
+    assert out["after"] == out["before"], (out["before"], out["after"])
+
+
+# -- the readers of the mark (ruling Q8 point 2; FIX2 section 3): a census of the source, no database ------------
 
 API_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "api"))
-# every top-level holder of the word appeal_of in backend/api (code and SQL text; comments and docstrings are
-# not code), with what it does with the mark
-MARK_HOLDERS = {
-    ("main.py", "_MAIL_FANOUT_SQL"): "reads: the ban_page arm, the mark of the message being written",
-    ("main.py", "_mail_write_message"): "writes: the message row's mark, the value its caller passes",
-    ("main.py", "_mail_finish_send"): "passes the caller's value to _mail_write_message",
-    ("main.py", "_mail_reply_core"): "reads: the parent's mark in the statement that admits the parent",
-    ("main.py", "ban_appeal_send"): "writes: the appeal's own mark, its sender's id",
-    ("main.py", "_BAN_APPEAL_ITEMS_FROM_SQL"): "reads: the ban page's items and appeal_rev",
-    ("models.py", "MailMessage"): "the column's mapping",
-}
-# the readers of _BAN_APPEAL_ITEMS_FROM_SQL
-ITEMS_READERS = {"ban_appeal_thread", "_ban_appeal_rev"}
+# @@CENSUS-START@@ (the census's own functions, from here to the END marker)
+_COMPOUND = tuple(getattr(ast, n) for n in ("If", "For", "AsyncFor", "While", "With", "AsyncWith", "Try", "TryStar",
+                                            "Match", "FunctionDef", "AsyncFunctionDef", "ClassDef") if hasattr(ast, n))
+_BLOCK_FIELDS = {"body", "orelse", "finalbody", "handlers", "cases"}
 
 
 def _docstrings(tree):
@@ -584,26 +640,205 @@ def _docstrings(tree):
     return out
 
 
-def _holders(trees, word="appeal_of"):
-    """{(file, top-level name): count} of every top-level statement holding `word` in a string, a name, an
-    argument, an attribute or a keyword; docstrings and comments are not counted."""
+def _hit(node, docs, word):
+    """`node` names `word`: a string holding it (not a docstring), a name, an argument, a keyword or an
+    attribute."""
+    return ((isinstance(node, ast.Constant) and isinstance(node.value, str) and word in node.value
+             and id(node) not in docs)
+            or (isinstance(node, ast.Name) and node.id == word)
+            or (isinstance(node, ast.arg) and node.arg == word)
+            or (isinstance(node, ast.keyword) and node.arg == word)
+            or (isinstance(node, ast.Attribute) and node.attr == word))
+
+
+def _norm(node):
+    return " ".join(ast.unparse(node).split())
+
+
+def _parents(top):
+    up = {}
+    for node in ast.walk(top):
+        for child in ast.iter_child_nodes(node):
+            up[child] = node
+    return up
+
+
+def _unit(node, up):
+    """The statement a hit stands in, as normalised text: the innermost simple statement whole; for a compound
+    one (a def, an if, a loop, a with, a try), the part of its header that holds the hit, named by its field; an
+    argument as "arg NAME of FUNCTION". A form outside these is the compound statement whole."""
+    stmt = node
+    while not isinstance(stmt, ast.stmt):
+        stmt = up[stmt]
+    if isinstance(node, ast.arg) and isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return "arg %s of %s" % (node.arg, stmt.name)
+    if not isinstance(stmt, _COMPOUND):
+        return _norm(stmt)
+    for field, value in ast.iter_fields(stmt):
+        if field in _BLOCK_FIELDS:
+            continue
+        for part in (value if isinstance(value, list) else [value]):
+            if isinstance(part, ast.AST) and any(n is node for n in ast.walk(part)):
+                return "%s.%s %s" % (type(stmt).__name__, field, _norm(part))
+    return "%s %s" % (type(stmt).__name__, _norm(stmt))
+
+
+def _digest(unit):
+    return hashlib.sha256(unit.encode("utf-8")).hexdigest()[:16]
+
+
+def _top_name(top):
+    names = [t.id for t in getattr(top, "targets", []) if isinstance(t, ast.Name)]
+    return names[0] if names else getattr(top, "name", None)
+
+
+def _mark_statements(trees, word="appeal_of"):
+    """{(file, top-level name): {digest: statement}} of every statement of backend/api that names `word`
+    (_hit), each by _unit; docstrings and comments are not code and are not read."""
     found = {}
     for fname, tree in trees.items():
         docs = _docstrings(tree)
         for top in tree.body:
-            names = [t.id for t in getattr(top, "targets", []) if isinstance(t, ast.Name)]
-            name = names[0] if names else getattr(top, "name", None)
+            up = None
             for node in ast.walk(top):
-                hit = ((isinstance(node, ast.Constant) and isinstance(node.value, str) and word in node.value
-                        and id(node) not in docs)
-                       or (isinstance(node, ast.Name) and node.id == word)
-                       or (isinstance(node, ast.arg) and node.arg == word)
-                       or (isinstance(node, ast.keyword) and node.arg == word)
-                       or (isinstance(node, ast.Attribute) and node.attr == word))
-                if hit:
-                    found[(fname, name)] = found.get((fname, name), 0) + 1
+                if _hit(node, docs, word):
+                    up = up or _parents(top)
+                    unit = _unit(node, up)
+                    found.setdefault((fname, _top_name(top)), {})[_digest(unit)] = unit
     return found
 
+
+def _called(call):
+    f = call.func
+    return f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else None)
+
+
+def _into_holder(node, up, fname, holders):
+    """`node` stands in the arguments of a call of a holder: the mark handed to a function this census judges
+    itself, not a value the statement reads (what that function returns is judged by its own answers)."""
+    n = node
+    while n in up:
+        p = up[n]
+        if isinstance(p, ast.Call) and n is not p.func and (fname, _called(p)) in holders:
+            return True
+        n = p
+    return False
+
+
+def _answer_defects(trees, holders, word="appeal_of"):
+    """Every place a holder function's answer could carry the mark, as "holder: text". An answer is the value of
+    each return, and each Response(...) or HTTPException(...) the function builds. Inside an answer: any hit
+    (_hit: a key or a string holding the word, a keyword, a name, an attribute) is a defect, and so is a name
+    BEARING the mark (bound by an assignment, a loop or a with whose value or target names it outside the
+    arguments of a call of a holder, a target of `name[...] = ` included, or bound from a bearing name) unless
+    it is only subscripted or read by attribute with another key. A return whose
+    value is a call of another function hands the answer to that function: allowed only when the callee is a
+    holder (it is judged here itself); a call of any other function with a hit or a bearing name inside is a
+    defect. LIMIT: a value of the column that reaches an answer through a function that is not a holder and a
+    parameter of another name is not seen here; the database cases search every answer they receive."""
+    out = []
+    for fname, tree in trees.items():
+        docs = _docstrings(tree)
+        for top in tree.body:
+            name = _top_name(top)
+            if (fname, name) not in holders or not isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            up = _parents(top)
+            bearing = set()
+            grew = True
+            while grew:
+                grew = False
+                for node in ast.walk(top):
+                    if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor,
+                                             ast.With, ast.AsyncWith)):
+                        continue
+                    if isinstance(node, (ast.For, ast.AsyncFor)):
+                        source, targets = node.iter, [node.target]
+                    elif isinstance(node, (ast.With, ast.AsyncWith)):
+                        pairs = [(i.context_expr, i.optional_vars) for i in node.items if i.optional_vars]
+                        source = ast.Tuple([p[0] for p in pairs], ast.Load())
+                        targets = [p[1] for p in pairs]
+                    else:
+                        source = node.value
+                        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    if source is None:
+                        continue
+                    scan = [n for part in [source] + list(targets) for n in ast.walk(part)]
+                    named = any(_hit(n, docs, word) and not _into_holder(n, up, fname, holders) for n in scan) or any(
+                        isinstance(n, ast.Name) and n.id in bearing and not _into_holder(n, up, fname, holders)
+                        for n in ast.walk(source))
+                    if not named:
+                        continue
+                    for t in targets:
+                        for n in ast.walk(t):
+                            base = n.value if isinstance(n, ast.Subscript) else n
+                            if isinstance(base, ast.Name) and base.id not in bearing:
+                                bearing.add(base.id)
+                                grew = True
+            answers = [r.value for r in ast.walk(top) if isinstance(r, ast.Return) and r.value is not None]
+            answers += [c for c in ast.walk(top) if isinstance(c, ast.Call)
+                        and (_called(c) or "").endswith(("Response", "HTTPException"))]
+            for ans in answers:
+                inner = ans.value if isinstance(ans, ast.Await) else ans
+                if isinstance(inner, ast.Call) and _called(inner) not in ("dict",) and not (
+                        _called(inner) or "").endswith(("Response", "HTTPException")):
+                    if (fname, _called(inner)) in holders:
+                        continue
+                for n in ast.walk(ans):
+                    if _hit(n, docs, word):
+                        out.append("%s: %s" % (name, _norm(ans)))
+                        break
+                    if isinstance(n, ast.Name) and n.id in bearing:
+                        p = up.get(n)
+                        keyed = (isinstance(p, ast.Subscript) and p.value is n and isinstance(p.slice, ast.Constant)
+                                 and p.slice.value != word) or (isinstance(p, ast.Attribute) and p.attr != word)
+                        if not keyed:
+                            out.append("%s: %s" % (name, _norm(ans)))
+                            break
+    return sorted(set(out))
+# @@CENSUS-END@@
+
+
+# Every statement of backend/api naming appeal_of (code and SQL text; comments and docstrings are not code), by
+# holder: {digest of the statement's normalised text: what it does with the mark}. A second statement inside an
+# allowed holder, or a changed one, moves a digest and turns the census red; a moved digest is re-pinned here
+# with its cause, never widened to let a row pass.
+MARK_STATEMENTS = {
+    ('main.py', '_BAN_APPEAL_ITEMS_FROM_SQL'): {
+        '372a34ea6bf003f0': "reads: the ban page's items and appeal_rev select by m.appeal_of = the caller",
+    },
+    ('main.py', '_MAIL_FANOUT_SQL'): {
+        '911c9456f7ef16a4': 'reads: the ban_page arm, the mark of the message being written',
+    },
+    ('main.py', '_mail_finish_send'): {
+        '9a1873c6a9e6ce8a': "the parameter: the caller's value, passed on",
+        'e9fe6d08b842c45f': "passes the caller's value to _mail_write_message",
+    },
+    ('main.py', '_mail_reply_core'): {
+        '1267f132b35bf042': "passes the parent's mark (orig) to _mail_finish_send",
+        '73bab39218621e6e': "reads: the parent's mark in the statement that admits the parent (and its envelopes)",
+    },
+    ('main.py', '_mail_write_message'): {
+        '441e5a37c414c512': "writes: the message row's mark, the value its caller passes",
+        'c09db0c643552965': "the parameter: the parent's mark, None outside an appeal's thread",
+    },
+    ('main.py', 'ban_appeal_send'): {
+        '0c178437fa5e0924': "writes: the appeal's own mark, its sender's id",
+    },
+    ('models.py', 'MailMessage'): {
+        '9a0ee466644e113b': "the column's mapping, its comment 430's column mark",
+    },
+}
+# the readers of _BAN_APPEAL_ITEMS_FROM_SQL
+ITEMS_READERS = {"ban_appeal_thread", "_ban_appeal_rev"}
+# The reads round 2 named under K2, each with what it reads, so each sentence stands in one place. Only
+# _mail_reply_core's parent read names the mark (pinned above); the others do not and are no holder:
+#   main.py _MAIL_ADDRESSEES_CTE (the addressees of each message of `src`): the addressees of messages the reader
+#     may already see, other recipients' envelopes among them, never a thread root;
+#   main.py _mail_reply_core's parent read: the envelopes of the parent the same statement admits;
+#   main.py _mail_retention_sweep (its three statements): expires or enumerates copies by their own message ids,
+#     never reads a thread root;
+#   main.py _ban_appeal_rev: the revision, by the mark (it reads _BAN_APPEAL_ITEMS_FROM_SQL).
 
 _TREES = {}
 
@@ -616,23 +851,64 @@ def _api_trees():
     return _TREES
 
 
-@pytest.mark.parametrize("plant", [None, "reader", "answer"])
+def _planted(trees, plant):
+    """The trees with `plant` made: each plant a copy of the one top-level statement it changes, or one added."""
+    import copy
+    if plant is None:
+        return trees
+    main_tree = trees["main.py"]
+    body = list(main_tree.body)
+    if plant == "a new holder":
+        body += ast.parse('_PLANTED_SQL = "SELECT appeal_of FROM mail_messages"\n').body
+    elif plant == "a new route answering the mark":
+        body += ast.parse('@app.get("/api/v1/planted")\nasync def planted_route():\n'
+                          '    return {"appeal_of": None}\n').body
+    else:
+        target = {"a read inside _mail_write_message": "_mail_write_message",
+                  "the appeal's answer carries the mark": "ban_appeal_send"}[plant]
+        i = [k for k, top in enumerate(body) if _top_name(top) == target]
+        assert len(i) == 1, target
+        fn = copy.deepcopy(body[i[0]])
+        if target == "_mail_write_message":
+            fn.body.insert(1, ast.parse('await db.execute(text("SELECT appeal_of FROM mail_messages"))').body[0])
+        else:
+            rets = [r for r in ast.walk(fn) if isinstance(r, ast.Return) and isinstance(r.value, ast.Dict)
+                    and any(isinstance(k, ast.Constant) and k.value == "accepted" for k in r.value.keys)]
+            assert rets, "ban_appeal_send has no answer with 'accepted'"
+            for r in rets:
+                r.value.keys.append(ast.Constant("appeal_of"))
+                r.value.values.append(ast.parse("str(pid)", mode="eval").body)
+        body[i[0]] = fn
+    return dict(trees, **{"main.py": ast.Module(body=body, type_ignores=[])})
+
+
+@pytest.mark.parametrize("plant", [None, "a new holder", "a new route answering the mark",
+                                   "a read inside _mail_write_message", "the appeal's answer carries the mark"])
 def test_the_mark_has_its_readers_and_no_answer_carries_it(plant):
-    """The holders of appeal_of are MARK_HOLDERS exactly, the items constant is read by the page and appeal_rev
-    alone, and no route handler among the holders but the appeal (which writes it) names it; the ban page's
-    items are the five keys. PLANTS, each turning it red: a new statement reading the mark; a route answer
-    naming it."""
-    trees = _api_trees()
-    planted = {None: "", "reader": '_PLANTED_SQL = "SELECT appeal_of FROM mail_messages"\n',
-               "answer": '@app.get("/api/v1/planted")\nasync def planted_route():\n    return {"appeal_of": None}\n'}
-    extra = ast.parse(planted[plant])          # a statement added to main.py
-    held = set(_holders(trees)) | {("main.py", name) for (_f, name) in _holders({"main.py": extra})}
-    body = trees["main.py"].body + extra.body
+    """The statements naming appeal_of are MARK_STATEMENTS exactly, holder by holder and statement by statement;
+    the items constant is read by the page and appeal_rev alone; no route handler among the holders but the appeal
+    (which writes it) names it; no holder's answer carries the mark or a value read from the column
+    (_answer_defects); the ban page's items are the five keys. PLANTS, each turning it red: fix 1's two (a new
+    top-level reader; a new route answering the key) and the round's two (a second read of the column inside
+    _mail_write_message, an allowed holder; the appeal's own answer given "appeal_of": str(pid)). The answer
+    plant is told apart by the answer check itself, the read plant by the statement census itself."""
+    trees = _planted(_api_trees(), plant)
+    held = _mark_statements(trees)
+    statements = {h: set(d) for h, d in held.items()}
+    want = {h: set(d) for h, d in MARK_STATEMENTS.items()}
+    body = trees["main.py"].body
     routes = {f.name for f in body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
               and any(ast.unparse(d).startswith("app.") for d in f.decorator_list)}
     items_readers = {f.name for top in body for f in ast.walk(top) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                      for n in ast.walk(f) if isinstance(n, ast.Name) and n.id == "_BAN_APPEAL_ITEMS_FROM_SQL"}
     route_holders = {name for (fname, name) in held if fname == "main.py" and name in routes}
-    ok = (held == set(MARK_HOLDERS) and items_readers == ITEMS_READERS and route_holders == {"ban_appeal_send"}
-          and K.ITEM_KEYS == ["id", "from", "subject", "body", "created_at"])
-    assert ok is (plant is None), (plant, sorted(held ^ set(MARK_HOLDERS)), items_readers, route_holders)
+    answers = _answer_defects(trees, set(held))
+    moved = {h: sorted(statements.get(h, set()) ^ want.get(h, set())) for h in set(statements) | set(want)
+             if statements.get(h) != want.get(h)}
+    ok = (statements == want and items_readers == ITEMS_READERS and route_holders == {"ban_appeal_send"}
+          and answers == [] and K.ITEM_KEYS == ["id", "from", "subject", "body", "created_at"])
+    assert ok is (plant is None), (plant, moved, items_readers, route_holders, answers)
+    if plant == "a read inside _mail_write_message":
+        assert list(moved) == [("main.py", "_mail_write_message")] and answers == [], (moved, answers)
+    if plant == "the appeal's answer carries the mark":
+        assert answers and all(a.startswith("ban_appeal_send:") for a in answers), answers
