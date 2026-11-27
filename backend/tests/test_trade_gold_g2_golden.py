@@ -72,6 +72,49 @@ async def _walk(ctx):
     return out
 
 
+# The walk above makes every digest a token, so it holds who is who but not
+# the bytes. The first generation's canonical text and digest are pinned
+# here as literals (fix 1, M9), computed once with main's player_cards
+# (a07b60b5, git show of backend/api/player_cards.py): the text a released
+# client signs, byte for byte. Invented steam ids and print ids.
+_A, _B = "76500000000000101", "76500000000000102"
+_P = ["00000000-0000-4000-8000-00000000000%d" % i for i in range(1, 7)]
+_PCTL1 = [
+    # (who gives, gives, to, gets, the text, its digest)
+    (_A, [_P[0]], _B, [_P[1]],
+     "pctl1|76500000000000101:00000000-0000-4000-8000-000000000001|76500000000000102:"
+     "00000000-0000-4000-8000-000000000002",
+     "7bb6c6eada45df60da3fd9da7d08ac1f1de797a1219dd4ba2659ddbd13bbeb38"),
+    # the other party's view of the same trade: the same text
+    (_B, [_P[1]], _A, [_P[0]],
+     "pctl1|76500000000000101:00000000-0000-4000-8000-000000000001|76500000000000102:"
+     "00000000-0000-4000-8000-000000000002",
+     "7bb6c6eada45df60da3fd9da7d08ac1f1de797a1219dd4ba2659ddbd13bbeb38"),
+    # three for one, given unsorted and one id in upper case
+    (_A, [_P[4].upper(), _P[2], _P[0]], _B, [_P[1]],
+     "pctl1|76500000000000101:00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000003,"
+     "00000000-0000-4000-8000-000000000005|76500000000000102:00000000-0000-4000-8000-000000000002",
+     "9331dee7c7abe4732b3e1e23bd431f9714f3d2afd14ad7c1326caada5f20a471"),
+    # two for three, from the higher steam id
+    (_B, [_P[5], _P[3]], _A, [_P[0], _P[2], _P[4]],
+     "pctl1|76500000000000101:00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000003,"
+     "00000000-0000-4000-8000-000000000005|76500000000000102:00000000-0000-4000-8000-000000000004,"
+     "00000000-0000-4000-8000-000000000006",
+     "d0a8806145de03a233a7eedc4791368cb7e14645e0a1cecb8e01487e62da7839"),
+]
+_PCTL1_CANON = ("pctrade:76500000000000101:g2nonce0001:propose:76500000000000102:"
+                "7bb6c6eada45df60da3fd9da7d08ac1f1de797a1219dd4ba2659ddbd13bbeb38")
+
+
+def test_g2_the_first_generations_text_and_digest_are_mains_byte_for_byte():
+    import player_cards as _pc
+    for steam, give, to, get, text, digest in _PCTL1:
+        got = _pc.trade_items(steam, give, to, get)
+        assert got == text, (steam, give, to, get, got)
+        assert _pc.trade_digest(got) == digest, got
+    assert _pc.canon_trade(_A, "g2nonce0001", "propose", _B, _PCTL1[0][5]) == _PCTL1_CANON
+
+
 def test_g2_the_released_clients_answers_equal_the_base_recording(env):
     answers = scenario(env, _walk)
     normal = _normal(json.loads(json.dumps(answers, default=str)), {})

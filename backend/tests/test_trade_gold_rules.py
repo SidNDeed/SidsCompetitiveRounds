@@ -602,19 +602,31 @@ def _ids(n, base):
     return ["%08x-0000-4000-8000-%012x" % (base, i) for i in range(1, n + 1)]
 
 
+# V4 and V5's literal outputs (fix 1, M11): the length and the SHA-256 of the
+# text, written here as literals (computed once by a hand-written build of
+# the text, not by either implementation above), and V5's whole text.
+_V4_LEN, _V4_DIGEST = 1160, "716cabc978a8c8568b201c1422dc4f770e242f56573685648568be00e49c8c5b"
+_V5_TEXT = ("pctl2|11111111111111111:000000d0-0000-4000-8000-000000000001|22222222222222222:"
+            "000000c0-0000-4000-8000-000000000001,000000c0-0000-4000-8000-000000000002,"
+            "000000c0-0000-4000-8000-000000000003,000000c0-0000-4000-8000-000000000004"
+            "|gold:22222222222222222:250")
+_V5_DIGEST = "ec66fc0efb7f2cf71a512e664f9eb94a80cc95b002edf9b5c9233ba1f9db1cca"
+
+
 def test_c5_vector_15_for_15_without_gold():
     give, get = _ids(15, 0xA0), _ids(15, 0xB0)
     t = _pc.trade_items(S1, give, S2, get)
     assert t == _items2_second(S1, give, S2, get, None, 0)
     assert t.startswith("pctl2|") and t.endswith("|gold:-:0")
-    assert _pc.trade_digest(t) == hashlib.sha256(t.encode("ascii")).hexdigest()
+    assert len(t) == _V4_LEN and _pc.trade_digest(t) == _V4_DIGEST
 
 
 def test_c5_vector_4_for_1_with_gold():
     give, get = _ids(4, 0xC0), _ids(1, 0xD0)
     t = _pc.trade_items(S2, give, S1, get, gold=(S2, 250))
     assert t == _items2_second(S2, give, S1, get, S2, 250)
-    assert t.endswith("|gold:%s:250" % S2)
+    assert t == _V5_TEXT
+    assert _pc.trade_digest(t) == _V5_DIGEST
 
 
 def test_c5_three_a_side_without_gold_stays_pctl1():

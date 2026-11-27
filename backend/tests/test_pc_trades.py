@@ -451,7 +451,16 @@ def _create_or_refuse_tables(sources=None):
     Fails when it derives nothing (a reading that can come back empty would
     leave nothing out for ever), when a file names a schema for the table,
     when models.py does not declare a table it derives, and when a table the
-    ORM build keeps has a foreign key to one it leaves out."""
+    ORM build keeps has a foreign key to one it leaves out.
+
+    What it does NOT see: a CREATE TABLE inside a string, and so inside an
+    EXECUTE format('CREATE TABLE %I....') of a DO body. 434 creates its three
+    tables (pc_trade_gold_pauses, pc_trade_review_marks,
+    pc_trade_review_params) that way; no model declares them, so the ORM
+    build never makes them and there is nothing to leave out. Their pins are
+    test_trade_gold_migration.py's test_no_model_declares_an_object_434_makes
+    (red the day a model declares one) and 434's own refusal of a table of
+    those names standing without its mark."""
     if sources is None:
         sources = [(p.name, p.read_text(encoding="utf-8")) for p in _numbered(above=MIGRATION_NUMBER)]
     found = {}
@@ -3062,9 +3071,13 @@ def test_f67_a_deletion_meets_the_r15_ruling_clause_by_clause(env):
 def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
     """The reading behind _build's left-out set (_create_or_refuse_tables), on
     the real files and on planted ones. The real files above 353 give 416's
-    two tables, 427's three and 431's two and nothing else (the words CREATE TABLE in
-    comments of 361, 384 and 397 give nothing). Planted: a CREATE TABLE in a line comment, a
-    nested block comment, a string, an escape string or a data literal gives
+    two tables, 427's three and 431's two, and no other table the reading
+    can see (the words CREATE TABLE in comments of 361, 384 and 397 give
+    nothing; 434's three tables, created inside EXECUTE format strings, are
+    not seen, and are pinned by test_no_model_declares_an_object_434_makes
+    of test_trade_gold_migration.py). Planted: a CREATE TABLE in a line comment, a
+    nested block comment, a string, an escape string, a data literal or an
+    EXECUTE format string of a DO body gives
     nothing, and so does IF NOT EXISTS; one in a DO body gives its table; a
     bare name is folded and a quoted one taken exactly. A reading that finds
     no table, a table models.py does not declare, a schema-qualified name, a
@@ -3077,7 +3090,15 @@ def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
                                           "conn_markers": "427_alt_signals.sql",
                                           "ban_regions": "431_ban_links.sql",
                                           "ban_link_notices": "431_ban_links.sql",
-                                          "ban_notice_days": "431_ban_links.sql"}
+                                          "ban_notice_days": "431_ban_links.sql"}, (
+        "the tables the reading sees; it does not see a CREATE TABLE inside an EXECUTE format string, "
+        "so 434's three tables are absent here and pinned by test_no_model_declares_an_object_434_makes")
+    # the form 434 uses: a CREATE TABLE inside an EXECUTE format string of a
+    # DO body gives nothing (so a lone such file derives nothing)
+    executed = ("DO $e$ BEGIN EXECUTE format('CREATE TABLE %I.pc_trade_gold_pauses (x int)', current_schema());"
+                " END $e$;\n")
+    with pytest.raises(AssertionError, match="derived nothing"):
+        _create_or_refuse_tables([("900_planted.sql", executed)])
     planted = (
         "-- CREATE TABLE players (x int);\n"
         "/* CREATE TABLE players ( /* nested */ x int); */\n"
@@ -3323,27 +3344,87 @@ async def _gold_world(ctx, doc=_QUIET_DOC, n=2, fund=3000):
     return traders, subject
 
 
+async def _tg_invariant_accept(ctx):
+    """The accept half of the money invariant (G5): the balances move by the
+    amount, their sum stands, the trade's two ledger rows sum to zero, the
+    card moved and the mark is written. Answers the parties, the trade, the
+    card and the balances before."""
+    (a, b), subject = await _gold_world(ctx)
+    card = await _print(ctx, b, subject)
+    before = await _balances(a, b)
+    status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="1500")
+    assert status == 200, t
+    assert (t["give_gold"], t["get_gold"]) == (1500, 0)
+    status, done = await accept_gold(ctx, "acc", b, t)
+    assert status == 200, done
+    after = await _balances(a, b)
+    assert after == [before[0] - 1500, before[1] + 1500], "money invariant: balances %r -> %r" % (before, after)
+    assert sum(after) == sum(before)
+    led = await _ledger(t["trade_id"])
+    assert sorted(x[1] for x in led) == [-1500, 1500] and sum(x[1] for x in led) == 0, \
+        "money invariant: ledger %r" % (led,)
+    assert await _owner(card) == a.pid
+    assert await _val("SELECT gold_moved_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+    return a, b, t, card, before
+
+
+async def _tg_invariant_reversal(ctx, a, b, t, card, before):
+    """The reversal half (G7): the balances are back, the four ledger rows
+    sum to zero, the card is back and the return mark is written."""
+    status, rev = await reverse(ctx, "rev", t["trade_id"])
+    assert status == 200, rev
+    assert rev["gold"] == {"payer_steam_id": a.steam, "amount": 1500}
+    back = await _balances(a, b)
+    assert back == before, "money invariant: balances after the reversal %r, before %r" % (back, before)
+    led = await _ledger(t["trade_id"])
+    assert len(led) == 4 and sum(x[1] for x in led) == 0, "money invariant: ledger %r" % (led,)
+    assert await _owner(card) == b.pid
+    assert await _val("SELECT gold_returned_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+
+
 def test_tg_money_invariant_accept(env):
-    """G5/G7: the sum of the two balances is the same before, after the
-    accept and after the reversal; the trade's ledger rows sum to zero at
-    each point; each money mark is written."""
+    """G5: the accept half of the money invariant."""
     async def body(ctx):
-        (a, b), subject = await _gold_world(ctx)
-        card = await _print(ctx, b, subject)
-        before = await _balances(a, b)
-        status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="1500")
-        assert status == 200, t
-        assert (t["give_gold"], t["get_gold"]) == (1500, 0)
-        status, done = await accept_gold(ctx, "acc", b, t)
-        assert status == 200, done
-        after = await _balances(a, b)
-        assert after == [before[0] - 1500, before[1] + 1500]
-        assert sum(after) == sum(before)
-        led = await _ledger(t["trade_id"])
-        assert sorted(x[1] for x in led) == [-1500, 1500] and sum(x[1] for x in led) == 0
-        assert await _owner(card) == a.pid
-        assert await _val("SELECT gold_moved_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+        await _tg_invariant_accept(ctx)
     scenario(env, body)
+
+
+# M8: the mutant that removes the money statements and keeps the mark. The
+# table checks the mark only, so it admits both writes; the invariant tests
+# above and below are the ones that turn red (asserted here by running their
+# bodies under the mutant).
+async def _mark_only_move(db, t, actor, reason):
+    if main._pc_trade_gold_terms(t) is None:
+        return
+    await db.execute(main.text("UPDATE pc_trades SET gold_moved_at = clock_timestamp()"
+                               " WHERE id = CAST(:t AS uuid) AND status = 'executing'"), {"t": str(t["id"])})
+
+
+async def _mark_only_return(db, t):
+    terms = main._pc_trade_gold_terms(t)
+    if terms is None:
+        return None
+    await db.execute(main.text("UPDATE pc_trades SET gold_returned_at = clock_timestamp()"
+                               " WHERE id = CAST(:t AS uuid) AND status = 'executed'"), {"t": str(t["id"])})
+    payer = terms[0]
+    return {"payer_steam_id": t["lo_steam_id"] if payer == str(t["pair_lo"]) else t["hi_steam_id"],
+            "amount": terms[2]}
+
+
+@pytest.mark.parametrize("half", ["accept", "reversal"])
+def test_tg_mutant_money_removed_mark_kept_turns_the_invariant_red(env, half):
+    """Under the mutant the accept (or the reversal) answers 200 and its
+    mark is written, and the invariant's balance assertion fails: the table
+    does not see it, the invariant tests do."""
+    async def body(ctx):
+        if half == "accept":
+            env.monkeypatch.setattr(main, "_pc_trade_gold_move", _mark_only_move)
+            await _tg_invariant_accept(ctx)
+        else:
+            env.monkeypatch.setattr(main, "_pc_trade_gold_return", _mark_only_return)
+            await _tg_invariant_reversal(ctx, *await _tg_invariant_accept(ctx))
+    with pytest.raises(AssertionError, match="money invariant: balances"):
+        scenario(env, body)
 
 
 def test_tg_two_concurrent_accepts_against_one_payer(env):
@@ -3442,9 +3523,28 @@ def test_tg_g3c_an_outdated_counterparty_is_refused(env):
     scenario(env, body)
 
 
-def test_tg_mutant_accept_without_the_money_is_refused_by_the_table(env):
-    """A1: with the money statements taken out of the accept, the table
-    refuses the status write and nothing moves."""
+def test_tg_g3c_a_cards_only_second_generation_proposal_is_refused_too(env):
+    """G3c tests the generation, not the gold: four prints for one, no gold,
+    to a player below PC_TRADE_GEN2_MIN_CLIENT answers counterparty_outdated
+    and stores nothing; three for one (first generation) is proposed."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        await _q("UPDATE players SET mod_version = '8.9.9' WHERE id = $1::uuid", b.pid)
+        mine = [await _print(ctx, a, subject) for _ in range(4)]
+        card = await _print(ctx, b, subject)
+        answer = await propose_gold(ctx, "p4", a, b, mine, [card])
+        assert _err(answer) == (409, "counterparty_outdated"), answer
+        assert await _val("SELECT count(*) FROM pc_trades") == 0
+        status, t = await propose_gold(ctx, "p3", a, b, mine[:3], [card])
+        assert status == 200, t
+    scenario(env, body)
+
+
+def test_tg_mutant_accept_without_the_money_or_its_mark_is_refused_by_the_table(env):
+    """A1: with the whole money helper taken out of the accept, the mark
+    included, the table refuses the status write and nothing moves. The
+    table enforces the mark only; the money itself is held by the invariant
+    tests (test_tg_mutant_money_removed_mark_kept_turns_the_invariant_red)."""
     async def body(ctx):
         (a, b), subject = await _gold_world(ctx)
         card = await _print(ctx, b, subject)
@@ -3465,29 +3565,7 @@ def test_tg_money_invariant_accept_and_reversal(env):
     accept and after the reversal; the trade's ledger rows sum to zero at
     each point; each money mark is written."""
     async def body(ctx):
-        (a, b), subject = await _gold_world(ctx)
-        card = await _print(ctx, b, subject)
-        before = await _balances(a, b)
-        status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="1500")
-        assert status == 200, t
-        assert (t["give_gold"], t["get_gold"]) == (1500, 0)
-        status, done = await accept_gold(ctx, "acc", b, t)
-        assert status == 200, done
-        after = await _balances(a, b)
-        assert after == [before[0] - 1500, before[1] + 1500]
-        assert sum(after) == sum(before)
-        led = await _ledger(t["trade_id"])
-        assert sorted(x[1] for x in led) == [-1500, 1500] and sum(x[1] for x in led) == 0
-        assert await _owner(card) == a.pid
-        assert await _val("SELECT gold_moved_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
-        status, rev = await reverse(ctx, "rev", t["trade_id"])
-        assert status == 200, rev
-        assert rev["gold"] == {"payer_steam_id": a.steam, "amount": 1500}
-        assert await _balances(a, b) == before
-        led = await _ledger(t["trade_id"])
-        assert len(led) == 4 and sum(x[1] for x in led) == 0
-        assert await _owner(card) == b.pid
-        assert await _val("SELECT gold_returned_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+        await _tg_invariant_reversal(ctx, *await _tg_invariant_accept(ctx))
     scenario(env, body)
 
 
@@ -3506,7 +3584,9 @@ def test_tg_reversal_may_take_the_receiver_below_zero(env):
     scenario(env, body)
 
 
-def test_tg_mutant_reversal_without_the_money_is_refused_by_the_table(env):
+def test_tg_mutant_reversal_without_the_money_or_its_mark_is_refused_by_the_table(env):
+    """A1: the reversal's whole money helper taken out, the mark included:
+    the table refuses the claim to reversed. It enforces the mark only."""
     async def body(ctx):
         (a, b), subject = await _gold_world(ctx)
         card = await _print(ctx, b, subject)
@@ -4075,7 +4155,9 @@ def test_tg_m6_mutant_the_helper_before_m6_raises_on_a_document_that_does_not_pa
 # is named by the first pattern below it matches, and an unnamed one fails.
 # The parts, in the order the accept sends them:
 #   AT 2 (the two SET LOCAL timeouts), L0 1 (the actor's own identity key,
-#   shared and blocking), the actor's players row 1, A2 the trade row 1, A5
+#   shared and blocking), the strict session check 3 (savepoint, the
+#   steam_sessions row, release: the accept runs main's own check against a
+#   session row the test writes), the actor's players row 1, A2 the trade row 1, A5
 #   the subjects 1, L1 one try-lock PER IDENTITY (the proposer and each
 #   distinct subject, the actor left out: 1 to 31 at 30 prints), A6 (L2) 1, A7
 #   the claim 1, L3 the two players rows 2, L4 ONE PER PRINT, A10 the recheck
@@ -4084,13 +4166,14 @@ def test_tg_m6_mutant_the_helper_before_m6_raises_on_a_document_that_does_not_pa
 #   7 (savepoint, the parameters row, per party one read of the standing
 #   trade rows and one of its own ledger's gold of trades whose row is gone,
 #   release), A14 the answer's two reads 2.
-# Fixed part: 27 without gold; with gold A10b adds 9 (the parameters row in
+# Fixed part: 30 without gold; with gold A10b adds 9 (the parameters row in
 # its own savepoint (3), the pauses, the amount and cap read from the
 # receiver's ledger, the debit, the credit, the ledger rows in one INSERT, the
-# mark): 36. Total = 27 (+9 with gold) + L1 + the prints.
+# mark): 39. Total = 30 (+9 with gold) + L1 + the prints.
 _C6_PARTS = (
     ("AT", r"SET LOCAL (lock|statement)_timeout "),
     ("L0", r"SELECT pg_advisory_xact_lock_shared\("),
+    ("session", r"SELECT steam_id, verified, expires_at FROM steam_sessions "),
     ("actor", r"SELECT players\.id, players\.steam_id, "),
     ("A6", r"SELECT t\.id, t\.pair_lo, .* FOR NO KEY UPDATE OF t$"),
     ("A2+A14 trade row", r"SELECT t\.id, t\.pair_lo, "),
@@ -4113,18 +4196,18 @@ _C6_PARTS = (
     ("A10b mark", r"UPDATE pc_trades SET gold_moved_at = "),
     ("A11", r"UPDATE pc_prints SET owner_player_id = "),
     ("A12", r"UPDATE pc_trades SET status = 'executed'"),
-    ("savepoints", r"(RELEASE )?SAVEPOINT \w+$"),          # A10b's and A12b's
+    ("savepoints", r"(RELEASE )?SAVEPOINT \w+$"),          # the session check's, A10b's and A12b's
     ("A12b legs", r"SELECT CASE WHEN t\.pair_lo = "),
     ("A12b ledger legs", r"SELECT g\.reference_id AS trade, "),
     ("A14 prints", r"SELECT pr\.id AS print_id, "),
 )
-_C6_FIXED = {"AT": 2, "L0": 1, "actor": 1, "A2+A14 trade row": 2, "A5": 1, "A6": 1, "A7": 1, "L3": 2,
+_C6_FIXED = {"AT": 2, "L0": 1, "session": 1, "actor": 1, "A2+A14 trade row": 2, "A5": 1, "A6": 1, "A7": 1, "L3": 2,
              "A10 parties": 1, "A10 freeze": 1, "A10 holds": 1, "A10 counts": 1, "A10 cool-down": 1,
-             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "savepoints": 2, "A12b legs": 2, "A12b ledger legs": 2,
+             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "savepoints": 4, "A12b legs": 2, "A12b ledger legs": 2,
              "A14 prints": 1}
 _C6_GOLD = {"savepoints": 2, "A10b+A12b parameters": 1, "A10b pauses": 1, "A10b amount": 1, "A10b debit": 1,
             "A10b credit": 1, "A10b ledger": 1, "A10b mark": 1}
-assert sum(_C6_FIXED.values()) == 27 and sum(_C6_GOLD.values()) == 9
+assert sum(_C6_FIXED.values()) == 30 and sum(_C6_GOLD.values()) == 9
 
 
 def _c6_parts(statements):
@@ -4151,18 +4234,20 @@ async def _c6_accept(ctx, a, b, subjects, n, gold, name):
     get = [await _print(ctx, b, subjects[(n + i) % len(subjects)]) for i in range(n)]
     status, t = await propose_gold(ctx, "p_" + name, a, b, give, get, give_gold="100" if gold else None)
     assert status == 200, t
-    status, done = await accept_gold(ctx, name, b, t)
+    # the real session path (M7): a token of b's verified session, main's own
+    # check reading it
+    status, done = await _accept_as(ctx, name, b, t, _pc.TRADE_GEN2_ACCEPT, await _signed_in(ctx, b))
     assert status == 200, done
     return ctx.statements(name)
 
 
 def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
-    """C6: one accept at 30 prints (15 for 15) sends 59 statements by its
-    cards alone with one subject (27 fixed, L1 2, L4 30), 68 with gold (36, 2,
-    30) and 97 with gold and 30 distinct subjects (36, 31, 30); at 2 prints
-    (1 for 1) 31 (27, 2, 2): the fixed part does not move with the prints, L1
-    moves with the distinct identities."""
-    cases = ((15, 1, False, 59), (15, 1, True, 68), (15, 30, True, 97), (1, 1, False, 31))
+    """C6: one accept at 30 prints (15 for 15), through the real session
+    check, sends 62 statements by its cards alone with one subject (30 fixed,
+    L1 2, L4 30), 71 with gold (39, 2, 30) and 100 with gold and 30 distinct
+    subjects (39, 31, 30); at 2 prints (1 for 1) 34 (30, 2, 2): the fixed part
+    does not move with the prints, L1 moves with the distinct identities."""
+    cases = ((15, 1, False, 62), (15, 1, True, 71), (15, 30, True, 100), (1, 1, False, 34))
 
     async def body(ctx):
         traders, subject = await _gold_world(ctx, n=2 * len(cases))
@@ -4178,4 +4263,4 @@ def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
         parts, unnamed = _c6_parts(statements)
         assert unnamed == [], unnamed
         assert parts == _c6_want(2 * n, 1 + distinct, gold), (n, distinct, gold, parts)
-        assert len(statements) == total == 27 + (9 if gold else 0) + (1 + distinct) + 2 * n
+        assert len(statements) == total == 30 + (9 if gold else 0) + (1 + distinct) + 2 * n
