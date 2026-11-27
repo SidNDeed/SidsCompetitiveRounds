@@ -8236,7 +8236,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               discord_fix=await _discord_fix_probe(db),
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
-                              pc_motion=_pc_motion_health_word(), motion_size_build=_MOTION_SIZE_BUILD,
+                              pc_motion=_pc_motion_health_word(), motion_size_build=1,
                               title_ladders=_title_ladders_health_word(),
                               janitor_selftest_build=_JANITOR_SELFTEST_BUILD,
                               janitor_selftest=_janitor_selftest_marker(),
@@ -8317,7 +8317,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               discord_fix=_DISCORD_FIX_LAST,
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
-                              pc_motion=_pc_motion_health_word(), motion_size_build=_MOTION_SIZE_BUILD,
+                              pc_motion=_pc_motion_health_word(), motion_size_build=1,
                               title_ladders=_title_ladders_health_word(),
                               janitor_selftest_build=_JANITOR_SELFTEST_BUILD,
                               janitor_selftest=_janitor_selftest_marker(),
@@ -90091,15 +90091,3 @@ async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
             failures += 1
             _alt_print("[ALT-BAN] notice pass FAILED (%d in a row): %s" % (failures, type(ex).__name__))
         await asyncio.sleep(max(0.0, started + _BAN_NOTICE_PERIOD_S - clock()))
-
-
-# -- COSMETIC-ANIM-1: the larger atlas sizes' build marker ----------------------
-# Release-train verification plumbing, not a design mechanism: 1 = in this build
-# the atlas route answers the larger size names of pc_motion's size table
-# (card384, tile144) beside the released pair, which answer byte for byte as
-# before, reported on /health as `motion_size_build`. It names build identity
-# only. A code constant, equal on both boxes by construction, probed by the
-# release train and read by nothing else (#306). Absent on any build before it.
-# Defined at the end of the module, so nothing above it in main.py moves; the
-# health route reads it at request time.
-_MOTION_SIZE_BUILD = 1

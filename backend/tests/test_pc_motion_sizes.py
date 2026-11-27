@@ -288,8 +288,8 @@ class _DownSession:
 
 
 def test_health_carries_the_build_marker_on_both_arms():
-    """motion_size_build: main._MOTION_SIZE_BUILD (1), bound once at the
-    module's end, on both health_check arms, required by the schema."""
+    """motion_size_build: the literal 1 on both health_check arms (a literal,
+    so the health route's closure gains no binding), required by the schema."""
     import main
     import schemas
     with open(main.__file__, encoding="utf-8") as fh:
@@ -300,11 +300,7 @@ def test_health_carries_the_build_marker_on_both_arms():
           if isinstance(k, ast.keyword) and k.arg == "motion_size_build"]
     down = [ast.unparse(k.value) for h in tried.handlers for k in ast.walk(h)
             if isinstance(k, ast.keyword) and k.arg == "motion_size_build"]
-    assert up == ["_MOTION_SIZE_BUILD"] and down == ["_MOTION_SIZE_BUILD"]
-    stores = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "_MOTION_SIZE_BUILD"
-              and isinstance(n.ctx, ast.Store)]
-    assert len(stores) == 1 and tree.body[-1].targets[0].id == "_MOTION_SIZE_BUILD"
-    assert ast.unparse(tree.body[-1].value) == "1"
+    assert up == ["1"] and down == ["1"]
     field = schemas.HealthResponse.model_fields.get("motion_size_build")
     assert field is not None and field.annotation is int and field.is_required()
     answer = asyncio.run(main.health_check(db=_DownSession())).model_dump()
