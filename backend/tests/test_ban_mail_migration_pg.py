@@ -521,18 +521,19 @@ def _refused_states():
 @pytest.mark.parametrize("state", sorted(_refused_states()))
 def test_430_refuses_each_standing_object_without_its_mark_and_changes_nothing(live, state):
     """RULING points 1, 2 and 7: each state refuses the file in its first transaction, with nothing changed (the
-    catalog rows of the module docstring, the four tables' row counts, the checks still 416's and 297's).
+    catalog rows of the module docstring, the four tables' row counts, the checks as they stood before the
+    file: 416's and 297's, and in the state "column: a check of its own" that column's check too).
     MUTANT, per state: the first transaction without the judgment that refuses it; the post-check refuses
     instead, after the first transaction committed, and the case tells that apart. Control: the file."""
     setup, words, judged = _refused_states()[state]
 
     async def outcome(sql):
         async with _Case(_SEED + setup) as c:
-            before, counts = await c.catalog(), await c.counts()
+            before, counts, checks = await c.catalog(), await c.counts(), await c.checks()
             got = await c.apply(sql)
             after = await c.catalog()
             ok = (got is not None and words in got and after == before and await c.counts() == counts
-                  and await c.checks() == OLD)
+                  and await c.checks() == checks)
             return ok, got, _moved(before, after)
 
     async def go():
@@ -626,8 +627,10 @@ def test_a_database_built_from_the_models_reaches_430_and_the_apis_own_writes_su
                 return built, err, None
             marks = await conn.fetchval(_MARKS, schema, _table_mark(), _column_mark())
             async with AsyncSession(engine, expire_on_commit=False) as db:
-                banned = models.Player(steam_id="9430001", display_name="m430 banned")
-                admin = models.Player(steam_id="9430002", display_name="m430 admin")
+                # mail_discord_relay is server_default=FetchedValue() in the models (the migrations own its
+                # default), so a create_all schema has none: the case's own rows carry it
+                banned = models.Player(steam_id="9430001", display_name="m430 banned", mail_discord_relay=False)
+                admin = models.Player(steam_id="9430002", display_name="m430 admin", mail_discord_relay=False)
                 db.add_all([banned, admin, models.AdminUser(steam_id="9430002")])
                 await db.flush()
                 ban = models.PlayerBan(steam_id=banned.steam_id, reason="m430", banned_by_steam_id=admin.steam_id)
