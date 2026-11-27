@@ -11,13 +11,27 @@ name's cache key alone. A sharpness measure that can fail: for a fixture frame
 with fine detail, the larger cell resized to the size it is drawn at on the
 1920 x 1080 reference is nearer to the face's own window at that size than the
 released cell is. And /health's motion_size_build on both arms.
+
+Fix 1 (the ruling of round 1): every bounded thing is counted by GROUP. The
+released group is card, tile and the preview GIF; the larger group is card384
+and tile144. Each group has its own two admission counters, its own store
+budget with its own order of deletion and its own refusal memo; the pump
+serves a waiting released job before any waiting larger job, and with no
+larger job the order of work is the base's, job for job (compared with the
+base scheduler's own code, kept below as the reference). The route is driven
+through main.py's own handler with its database, renderer gate and worker
+process stood in for (RouteEnv): no database is read.
 """
 import ast
 import asyncio
+import collections
+import contextlib
 import hashlib
 import io
 import os
+import random
 import sys
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = os.path.normpath(os.path.join(HERE, "..", "api"))
@@ -141,8 +155,10 @@ def test_size_table_rows():
 
 
 def test_atlas_dimensions_by_frame_count():
-    """The dimensions a client checks, for the frame counts the capture
-    makes (80 to 120): eight columns, ceil(frames / 8) rows of cells."""
+    """atlas_dims, the rule's own examples, for the frame counts the capture
+    makes (80 to 120): eight columns, ceil(frames / 8) rows of cells. That
+    the derivation allocates by this rule is
+    test_derivation_allocates_by_atlas_dims's."""
     want = {("card", 80): (2048, 2560), ("tile", 80): (768, 960), ("card384", 80): (3072, 3840),
             ("tile144", 80): (1152, 1440), ("card", 120): (2048, 3840), ("tile", 120): (768, 1440),
             ("card384", 120): (3072, 5760), ("tile144", 120): (1152, 2160), ("card384", 81): (3072, 4224),
@@ -150,6 +166,43 @@ def test_atlas_dimensions_by_frame_count():
     for (name, frames), dims in want.items():
         assert pcm.atlas_dims(name, frames) == dims, (name, frames)
     assert pcm.atlas_dims("card512", 80) is None and pcm.atlas_dims(None, 80) is None
+
+
+def body_of(count, monkeypatch):
+    """A container of `count` smooth fixture frames. The dance table's own
+    rows are 80 to 120 frames (dance_robot is 120); another count gets a test
+    row of its own for this test only."""
+    for dance, (_ms, frames) in pcm.MOTION_TABLE[pcm.MOTION_RECIPE].items():
+        if frames == count:
+            return fx.container(dance, fx.smooth_frames(count))
+    monkeypatch.setitem(pcm.MOTION_TABLE[pcm.MOTION_RECIPE], "dance_sizestest", (50, count))
+    return fx.container("dance_sizestest", fx.smooth_frames(count))
+
+
+def derive_all(body, render=fx.fake_render):
+    out = dict(zip(pcm.group_names("base"), pcm.derive_atlases(fx.spec(), {}, body, render=render)))
+    out.update(zip(pcm.group_names("larger"), pcm.derive_larger(fx.spec(), {}, body, render=render)))
+    return out
+
+
+def test_derivation_allocates_by_atlas_dims(monkeypatch):
+    """C2 through the derivation itself: for 1, 9 and 120 frames (120 is the
+    largest count of the dance table) every name's derived PNG has exactly
+    atlas_dims's size, which is 8 x cell by ceil(frames / 8) x cell. And the
+    derivation takes its size from atlas_dims, the one rule: with atlas_dims
+    made one cell row taller, every derived atlas follows. Mutations: the
+    derivation's own formula again; an allocation that differs at 120 frames."""
+    for count in (1, 9, 120):
+        for name, png in derive_all(body_of(count, monkeypatch)).items():
+            row = pcm.atlas_size(name)
+            want = (8 * row.cell, -(-count // 8) * row.cell)
+            assert png is not None and pcm.atlas_dims(name, count) == want, (name, count)
+            assert rgba(png).size == want, (name, count, rgba(png).size)
+    real = pcm.atlas_dims
+    monkeypatch.setattr(pcm, "atlas_dims", lambda name, frames: (real(name, frames)[0],
+                                                                 real(name, frames)[1] + pcm.atlas_size(name).cell))
+    for name, png in derive_all(body_of(9, monkeypatch)).items():
+        assert rgba(png).size == real(name, 9)[:1] + (3 * pcm.atlas_size(name).cell,), name
 
 
 def test_larger_atlases_layout():
@@ -171,9 +224,10 @@ def test_larger_atlases_layout():
 
 
 def test_larger_caps(monkeypatch):
-    """A larger atlas above its own cap is None (its key answers 404
-    motion_too_large) while the other larger size is still published, and the
-    released pair is not touched by a larger row's cap."""
+    """The derivation's half of C4: a larger atlas above its own row's cap is
+    None while the other larger size is still returned. What is published,
+    what the route answers and the released pair's state are
+    test_larger_over_cap_changes_nothing_released's."""
     body = fx.container("dance_bounce", fx.smooth_frames(80))
     card, tile = pcm.derive_larger(fx.spec(), {}, body, render=fx.fake_render)
     rows = list(pcm.LARGER_ATLAS_SIZES)
@@ -209,6 +263,43 @@ def test_fingerprint_input_is_todays(monkeypatch):
     assert {n: pcm.atlas_key(PID, REV, "en", n) for n in keys} == keys
 
 
+DIGEST_FIELDS = {
+    "name": ("name", "card385"),
+    "face": ("face", "tile"),
+    "window": ("window", (81, 150, 670, 740)),
+    "cell": ("cell", 385),
+    "columns": ("columns", 7),
+    "cap": ("cap", (27 << 20) + 1),
+}
+
+
+@pytest.mark.parametrize("field", sorted(DIGEST_FIELDS) + ["encoder"])
+def test_size_digest_moves_with(field, monkeypatch):
+    """C6, one case a field: the digest of the card384 row moves when that one
+    field moves -- name, face, window, cell, columns, cap -- and when the
+    encoder parameters it hashes move; the released names' keys stay. For
+    every field but the name (which is in the key's text as well) the
+    card384 key moves through the digest alone. Mutations: the digest without
+    each field, one at a time."""
+    row = pcm.atlas_size("card384")
+    before = pcm.size_digest(row)
+    released = {n: pcm.atlas_key(PID, REV, "en", n) for n in ("card", "tile")}
+    if field == "encoder":
+        real = pcm.encoder_params
+        monkeypatch.setattr(pcm, "encoder_params", lambda: real() + ";moved")
+        moved = row
+    else:
+        attr, value = DIGEST_FIELDS[field]
+        moved = row._replace(**{attr: value})
+    assert pcm.size_digest(moved) != before, field
+    if field != "name":
+        monkeypatch.setattr(pcm, "atlas_size", lambda name: moved if name == "card384" else pcm.atlas_table().get(name))
+        key = pcm.atlas_key(PID, REV, "en", "card384")
+        assert key == "atlas/%s/%s/en/card384-%s.png" % (PID, REV, pcm.size_digest(moved)), field
+        assert key != "atlas/%s/%s/en/card384-%s.png" % (PID, REV, before), field
+    assert {n: pcm.atlas_key(PID, REV, "en", n) for n in ("card", "tile")} == released, field
+
+
 def test_unknown_names_and_job_keys():
     """A name the table does not know has no key (the route's 404 before any
     read); the released pair's job key and call are today's, a larger name's
@@ -221,27 +312,169 @@ def test_unknown_names_and_job_keys():
     assert pcm.job_args("card") == () and pcm.job_args("tile") == () and pcm.job_args("card384") == ("larger",)
 
 
-def test_route_answers_an_unknown_name_as_before():
-    """The atlas route: a name the table does not know is 404 "Not found"
-    before any read (the base's answer to card384, measured); a larger name
-    passes the shape check (it reaches the next gate, which this run cannot
-    pass without a database)."""
-    import main
-    from fastapi import HTTPException
+# -- the route, driven through main.py's handler -------------------------------------------
 
-    def answer(name):
+F = 16                                   # frames of the route's print
+
+
+def pid(i):
+    return "%08d-0000-4000-8000-000000000000" % i
+
+
+class _Rows:
+    def __init__(self, row):
+        self.row = row
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self.row
+
+
+class _Db:
+    """A session whose every statement is the print row read, recorded."""
+
+    def __init__(self, row, log):
+        self.row, self.log = row, log
+
+    async def execute(self, *_a, **_k):
+        self.log.append("db")
+        return _Rows(self.row)
+
+    async def rollback(self):
+        pass
+
+
+class RouteEnv:
+    """main.pc_face_motion_atlas and its job, main._pc_motion_atlas_job, with
+    what this run cannot reach stood in for: the print row (its motion is F
+    smooth fixture frames, its revision REV), the renderer gate and context,
+    the fixture renderer in place of the real one, and the worker process run
+    in this process. The store, the scheduler and the refusal memo are fresh
+    and real. Every row read ("db"), store read ("read") and job submission
+    ("submit") is recorded in order."""
+
+    def __init__(self, monkeypatch, root, cap_bytes=pcm.MOTION_CACHE_CAP_BYTES,
+                 larger_cap_bytes=pcm.MOTION_LARGER_CACHE_CAP_BYTES):
+        import main
+        self.main = main
+        self.log = []
+        self.row = {"m_bytes": fx.container("dance_sizesroute", fx.smooth_frames(F))}
+        monkeypatch.setitem(pcm.MOTION_TABLE[pcm.MOTION_RECIPE], "dance_sizesroute", (50, F))
+        self.cache = pcm.MotionCache(root, cap_bytes=cap_bytes, larger_cap_bytes=larger_cap_bytes)
+        self.sched = pcm.MotionScheduler()
+        self.memo = pcm.GroupMemo()
+        read, submit = self.cache.read, self.sched.submit
+
+        def recorded_read(key):
+            self.log.append("read")
+            return read(key)
+
+        def recorded_submit(key, address, run):
+            self.log.append("submit")
+            return submit(key, address, run)
+
+        self.cache.read, self.sched.submit = recorded_read, recorded_submit
+        base, larger = pcm.derive_atlases, pcm.derive_larger
+
+        async def in_process(fn, *args):
+            return fn(*args)
+
+        async def face_ctx(_db, _locale):
+            return {"labels": {}, "renderer_fp": RFP}
+
+        @contextlib.asynccontextmanager
+        async def session():
+            yield _Db(self.row, self.log)
+
+        monkeypatch.setattr(main, "_pc_motion_cache", self.cache)
+        monkeypatch.setattr(main, "_pc_motion_jobs", self.sched)
+        monkeypatch.setattr(pcm, "TOO_LARGE", self.memo)
+        monkeypatch.setattr(pcm, "in_motion_pool", in_process)
+        monkeypatch.setattr(pcm, "derive_atlases", lambda s, lb, c, deadline=None: base(
+            s, lb, c, deadline=deadline, render=fx.fake_render))
+        monkeypatch.setattr(pcm, "derive_larger", lambda s, lb, c, deadline=None: larger(
+            s, lb, c, deadline=deadline, render=fx.fake_render))
+        monkeypatch.setattr(main, "_pc_require_renderer", lambda: None)
+        monkeypatch.setattr(main, "_pc_face_ctx", face_ctx)
+        monkeypatch.setattr(main, "_pc_motion_rev_of", lambda _row, _ctx: (fx.spec(), REV, REV))
+        monkeypatch.setattr(main, "_pc_motion_expect", lambda _row: ("expect",))
+        monkeypatch.setattr(main, "_pc_motion_sessions", lambda: session)
+
+    def call(self, name, address="10.0.0.1"):
+        """(status, body) of one atlas request: a 200's PNG bytes, or a
+        refusal's status and detail."""
+        from fastapi import HTTPException
+        request = types.SimpleNamespace(client=types.SimpleNamespace(host=address))
         try:
-            asyncio.run(main.pc_face_motion_atlas(None, PID, REV, "en", name, db=None))
+            resp = asyncio.run(self.main.pc_face_motion_atlas(request, PID, REV, "en", name,
+                                                               db=_Db(self.row, self.log)))
         except HTTPException as exc:
             return exc.status_code, exc.detail
-        except Exception as exc:  # past the shape check: a gate this run does not set up
-            return "past", type(exc).__name__
-        return "past", None
+        return resp.status_code, resp.body
 
-    for name in ("nosuch", "card512", "tile96"):
-        assert answer(name) == (404, "Not found"), name
-    for name in ("card384", "tile144", "card"):
-        assert answer(name) != (404, "Not found"), name
+
+def test_route_answers_an_unknown_name_as_before(monkeypatch, tmp_path):
+    """C3: a name the table does not know -- other sizes, case and space
+    variants, a larger name with a digest -- is 404 "Not found" with NO row
+    read, NO store read and NO job before it (the base's answer to card384,
+    measured). The four known names take the intended path: the row read
+    first, then the store, then their job, and a 200 PNG of their own
+    dimensions -- an exception is no pass. Mutation: a store read before the
+    shape check."""
+    env = RouteEnv(monkeypatch, str(tmp_path / "motion"))
+    for name in ("nosuch", "card512", "tile96", "CARD", "card384 ", "Tile144", "card384-0123456789abcdef"):
+        del env.log[:]
+        assert env.call(name) == (404, "Not found"), name
+        assert env.log == [], (name, env.log)
+    for name in ("card", "tile", "card384", "tile144"):
+        del env.log[:]
+        status, body = env.call(name)
+        assert status == 200, (name, status, body)
+        assert rgba(body).size == pcm.atlas_dims(name, F), name
+        assert env.log[:2] == ["db", "read"], (name, env.log)
+    assert [k for k, _a in env.sched.started] == [pcm.job_key(PID, REV, "en", "card"),
+                                                 pcm.job_key(PID, REV, "en", "card384")]
+
+
+def test_larger_over_cap_changes_nothing_released(monkeypatch, tmp_path):
+    """C4 and 3f through the route: with the released group's store full (its
+    files the oldest) and its refusal memo full (4096 keys), card384 over its
+    cap answers 404 motion_too_large -- at once and from memory the second
+    time -- its sibling tile144 is published and answers 200 with the derived
+    bytes, both in the LARGER group's budget and memo; every released file and
+    every released memo key is still there, and card and tile then answer 200
+    by their own job. Mutations: one store budget again; one memo again."""
+    monkeypatch.setitem(pcm.MOTION_TABLE[pcm.MOTION_RECIPE], "dance_sizesroute", (50, F))
+    body = fx.container("dance_sizesroute", fx.smooth_frames(F))
+    card, tile = pcm.derive_atlases(fx.spec(), {}, body, render=fx.fake_render)
+    card384, tile144 = pcm.derive_larger(fx.spec(), {}, body, render=fx.fake_render)
+    half = (len(card) + len(tile) + 1) // 2
+    # the released budget is exactly full; the larger budget holds tile144 and no byte more
+    env = RouteEnv(monkeypatch, str(tmp_path / "motion"), cap_bytes=2 * half, larger_cap_bytes=len(tile144))
+    rows = list(pcm.LARGER_ATLAS_SIZES)
+    monkeypatch.setattr(pcm, "LARGER_ATLAS_SIZES", (rows[0][:4] + (len(card384) - 1,), rows[1]))
+    stored = [pcm.atlas_key(pid(i), REV, "en", "card") for i in (1, 2)]
+    for key in stored:
+        env.cache.publish(key, b"r" * half)
+    refused = [pcm.atlas_key(pid(i), REV, "en", "tile") for i in range(10, 10 + 4096)]
+    for key in refused:
+        env.memo.add(key)
+    k384, k144 = (pcm.atlas_key(PID, REV, "en", n) for n in ("card384", "tile144"))
+
+    assert env.call("card384") == (404, {"error": "motion_too_large"})
+    assert k384 in env.memo.memos["larger"] and k384 not in env.memo.memos["base"]
+    assert env.cache.keys() == set(stored) | {k144}
+    assert env.cache.bytes_held("base") == 2 * half and env.cache.bytes_held("larger") == len(tile144)
+    assert all(key in env.memo for key in refused)
+    started = len(env.sched.started)
+    assert env.call("card384") == (404, {"error": "motion_too_large"}) and len(env.sched.started) == started
+    assert env.call("tile144") == (200, tile144) and len(env.sched.started) == started
+    assert env.cache.keys() == set(stored) | {k144} and all(key in env.memo for key in refused)
+    for name in ("card", "tile"):
+        status, body = env.call(name)
+        assert status == 200 and rgba(body).size == pcm.atlas_dims(name, F), name
 
 
 # -- the sharpness measure -----------------------------------------------------------------
@@ -308,3 +541,364 @@ def test_health_carries_the_build_marker_on_both_arms():
     answer.pop("motion_size_build")
     with pytest.raises(pydantic.ValidationError):
         schemas.HealthResponse(**answer)
+
+
+# -- fix 1: every bounded thing counted by group -----------------------------------------------
+
+def L(i):
+    return pcm.job_key(pid(i), REV, "en", "card384")
+
+
+def R(i):
+    return pcm.job_key(pid(i), REV, "en")
+
+
+async def settle(turns=20):
+    for _ in range(turns):
+        await asyncio.sleep(0)
+
+
+def gated(order, name, gate):
+    async def go():
+        order.append(name)
+        await gate.wait()
+        return name
+    return go
+
+
+def test_groups_of_keys():
+    """The group each key counts in: a larger name's job key and stored file
+    are "larger"; the released pair's, the preview GIF's and any other key
+    are "base". Every name of the table maps to its row's group."""
+    for name, row in pcm.atlas_table().items():
+        assert pcm.job_group(pcm.job_key(PID, REV, "en", name)) == row.group, name
+        assert pcm.cache_group(pcm.atlas_key(PID, REV, "en", name)) == row.group, name
+    preview = pcm.preview_key(PID, REV, "en")
+    assert pcm.job_group(preview) == "base" and pcm.cache_group(preview) == "base"
+    for key in ("gif/a/r/en/card.gif", "atlas/a/r/en/card.png", "k1", "", None):
+        assert pcm.job_group(key) == "base" and pcm.cache_group(key) == "base", key
+    assert pcm.ATLAS_GROUPS == ("base", "larger")
+
+
+def test_admission_counts_by_group():
+    """3a: the larger group has its own two counters. One address with two
+    larger jobs in flight still gets its two released jobs (the round's case
+    that answered 503 motion_busy), and the reverse; sixteen larger jobs in
+    all leave the released group its own sixteen, and the reverse. Each
+    group's seventeenth, and each group's third from one address, is refused.
+    Mutation: the permits shared again (admission counts both groups)."""
+    async def scenario(first, second):
+        sched = pcm.MotionScheduler()
+        gate = asyncio.Event()
+        order, futs = [], []
+        for make in (first, second):                 # one address, two of each group
+            futs += [sched.submit(make(0 + n), "A", gated(order, make(0 + n), gate)) for n in (0, 1)]
+            with pytest.raises(pcm.MotionBusy):
+                sched.submit(make(2), "A", gated(order, make(2), gate))
+        assert sched.held("A", "base") == 2 and sched.held("A", "larger") == 2
+        for make in (first, second):                 # every address: sixteen of each group
+            futs += [sched.submit(make(100 + i), "B%d" % (i // 2), gated(order, make(100 + i), gate))
+                     for i in range(14)]
+            with pytest.raises(pcm.MotionBusy):
+                sched.submit(make(200), "Z", gated(order, make(200), gate))
+        assert sched.total("base") == 16 and sched.total("larger") == 16 and sched.total() == 32
+        gate.set()
+        assert len(await asyncio.gather(*futs)) == 32
+        assert sched.total() == 0 and not sched._inflight
+    asyncio.run(scenario(L, R))
+    asyncio.run(scenario(R, L))
+
+
+def test_released_first_and_the_one_running_bound():
+    """3b and 3c: the one larger job that runs is never interrupted; when it
+    ends, a waiting released job starts before every waiting larger job, and
+    a released job that arrives while released work runs goes before them
+    too (E7: a larger job can wait while released jobs keep arriving). So a
+    released job waits for the one running larger job at most, never behind a
+    larger job that only waits. Mutation: released-first removed."""
+    async def scenario():
+        sched = pcm.MotionScheduler()
+        order, gates = [], {}
+
+        def job(name):
+            gate = gates[name] = asyncio.Event()
+
+            async def go():
+                order.append(name)
+                await gate.wait()
+                return name
+            return go
+
+        sched.submit(L(0), "A", job("L0"))
+        await settle()
+        sched.submit(L(1), "B", job("L1"))
+        sched.submit(L(2), "C", job("L2"))
+        sched.submit(R(0), "D", job("R0"))
+        await settle()
+        assert order == ["L0"]
+        gates["L0"].set()
+        await settle()
+        assert order == ["L0", "R0"]
+        sched.submit(R(1), "B", job("R1"))
+        gates["R0"].set()
+        await settle()
+        assert order == ["L0", "R0", "R1"]
+        for name in ("R1", "L1", "L2"):
+            gates[name].set()
+            await settle()
+        assert order == ["L0", "R0", "R1", "L1", "L2"] and sched.total() == 0
+    asyncio.run(scenario())
+
+
+def test_larger_job_stops_at_its_deadline():
+    """3c's bound: the larger job is the released job's derivation over the
+    larger rows, with the same deadline checked after every frame render and
+    encode step; a slow render stops it one step past JOB_DEADLINE_S at
+    most."""
+    clock = [1000.0]
+    renders = []
+
+    def slow(spec, labels, png, size):
+        renders.append(size)
+        clock[0] += 70.0
+        return fx.fake_render(spec, labels, png, size)
+
+    body = fx.container("dance_bounce", fx.smooth_frames(80))
+    with pytest.raises(pcm.MotionDeadline):
+        pcm.derive_larger(fx.spec(), {}, body, deadline=clock[0] + pcm.JOB_DEADLINE_S, clock=lambda: clock[0],
+                          render=slow)
+    assert renders == ["card", "tile"], renders
+
+
+class _BaseScheduler:
+    """The REFERENCE: MotionScheduler's admission and order of work as they
+    stood at the base a07b60b5 (submit, _drain and _finish, word for word but
+    for the failure memo and the cancel branch, which no case here reaches)."""
+
+    def __init__(self, jobs_max=16, per_address=2):
+        self.jobs_max, self.per_address = jobs_max, per_address
+        self._inflight, self._held, self._queues = {}, {}, {}
+        self._ring = collections.deque()
+        self._total = 0
+        self._pump = None
+
+    def total(self):
+        return self._total
+
+    def submit(self, key, address, run):
+        fut = self._inflight.get(key)
+        if fut is not None:
+            return fut
+        if self._total >= self.jobs_max or self._held.get(address, 0) >= self.per_address:
+            raise pcm.MotionBusy()
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self._inflight[key] = fut
+        self._held[address] = self._held.get(address, 0) + 1
+        self._total += 1
+        queue = self._queues.get(address)
+        if queue is None:
+            queue = self._queues[address] = collections.deque()
+            self._ring.append(address)
+        queue.append((key, run, fut))
+        if self._pump is None or self._pump.done():
+            self._pump = loop.create_task(self._drain())
+        return fut
+
+    async def _drain(self):
+        while self._ring:
+            address = self._ring.popleft()
+            queue = self._queues[address]
+            key, run, fut = queue.popleft()
+            if queue:
+                self._ring.append(address)
+            else:
+                del self._queues[address]
+            try:
+                outcome = await run()
+            except Exception as ex:
+                outcome = ("failed", type(ex).__name__)
+            self._inflight.pop(key, None)
+            self._total -= 1
+            left = self._held.get(address, 0) - 1
+            if left > 0:
+                self._held[address] = left
+            else:
+                self._held.pop(address, None)
+            if not fut.done():
+                fut.set_result(outcome)
+
+
+async def _drive(sched, ops):
+    """Apply `ops` -- ("submit", key, address) or ("end",), which lets the
+    running job finish -- then let every job finish. Returns (answers, the
+    order the jobs started in)."""
+    order, running, answers = [], [], []
+
+    def job(name):
+        gate = asyncio.Event()
+
+        async def go():
+            order.append(name)
+            running.append(gate)
+            await gate.wait()
+            return name
+        return go
+
+    for n, op in enumerate(ops):
+        if op[0] == "submit":
+            _, key, address = op
+            before = sched._inflight.get(key)
+            try:
+                fut = sched.submit(key, address, job("%s#%d" % (key, n)))
+                answers.append("join" if fut is before else "new")
+            except pcm.MotionBusy:
+                answers.append("busy")
+        elif running:
+            running.pop(0).set()
+        await settle()
+    for _ in range(len(ops) + 1):
+        if sched.total() == 0:
+            break
+        if running:
+            running.pop(0).set()
+        await settle()
+    assert sched.total() == 0
+    return answers, order
+
+
+def test_base_order_without_larger_jobs():
+    """3b's control: with no larger job waiting or running, the order of work
+    is the base's, job for job. Seeded runs of released submissions (joins,
+    refusals at both bounds, refills, several addresses) and job ends go to
+    the scheduler and to the base's own scheduler code (_BaseScheduler): the
+    answers (new, join, busy) and the order the jobs start in are equal. Then
+    the same after a larger job has come and gone. Mutation: an address with
+    more work served first (the ring's order)."""
+    for seed in range(6):
+        rnd = random.Random(seed)
+        ops = []
+        for _ in range(240):
+            if rnd.random() < 0.65:
+                ops.append(("submit", R(rnd.randrange(40)), "10.0.0.%d" % rnd.randrange(12)))
+            else:
+                ops.append(("end",))
+        want = asyncio.run(_drive(_BaseScheduler(), ops))
+        got = asyncio.run(_drive(pcm.MotionScheduler(), ops))
+        assert got == want, seed
+        assert want[0].count("busy") > 0 and want[0].count("join") > 0, seed
+
+    async def after_larger(ops):
+        sched = pcm.MotionScheduler()
+        gate = asyncio.Event()
+        gate.set()
+        assert await sched.submit(L(0), "10.0.0.1", gated([], "L0", gate)) == "L0"
+        assert sched.total() == 0
+        return await _drive(sched, ops)
+
+    ops = [("submit", R(i % 7), "10.0.0.%d" % (i % 3)) if i % 3 else ("end",) for i in range(60)]
+    assert asyncio.run(after_larger(ops)) == asyncio.run(_drive(_BaseScheduler(), ops))
+
+
+def test_store_budgets_by_group(tmp_path):
+    """3d: two budgets and two orders of deletion. Larger files over their own
+    budget delete the oldest LARGER files, never the released ones though
+    those are older; a released or preview publish deletes released files
+    alone, oldest first as at the base; a restart finds each file's group
+    again. The defaults: 1 GiB each, 2 GiB in all (E8). Mutation: one budget
+    again (one order of deletion over every file)."""
+    root = str(tmp_path / "motion")
+    cache = pcm.MotionCache(root, cap_bytes=3000, larger_cap_bytes=2000)
+    released = [pcm.atlas_key(pid(i), REV, "en", "card") for i in range(3)]
+    larger = [pcm.atlas_key(pid(i), REV, "en", "card384") for i in range(4)]
+    for key in released:
+        cache.publish(key, b"r" * 1000)
+    for key in larger:
+        cache.publish(key, b"l" * 1000)
+    assert cache.keys() == set(released) | set(larger[2:])
+    assert cache.bytes_held("base") == 3000 and cache.bytes_held("larger") == 2000 and cache.bytes_held() == 5000
+    cache.read(released[0])                                # released[0] is now the newest released file
+    cache.publish(pcm.preview_key(PID, REV, "en"), b"p" * 1000)
+    assert cache.keys() == {released[0], released[2], pcm.preview_key(PID, REV, "en")} | set(larger[2:])
+    assert not os.path.exists(cache.path(released[1])) and os.path.exists(cache.path(larger[2]))
+    again = pcm.MotionCache(root, cap_bytes=3000, larger_cap_bytes=2000)
+    assert again.bytes_held("base") == 3000 and again.bytes_held("larger") == 2000
+    assert pcm.MotionCache(root).caps == {"base": 1 << 30, "larger": 1 << 30}
+    assert pcm.MOTION_CACHE_CAP_BYTES + pcm.MOTION_LARGER_CACHE_CAP_BYTES == 2 << 30
+
+
+def test_a_failed_row_read_gives_its_group_permit_back(monkeypatch, tmp_path):
+    """Q2's case, for each group: a job whose row read raises (as the pool's
+    30 s wait for a connection ends in an exception) gives its group's permit
+    back, leaves the other group's counts as they were, and the next job of
+    each group runs; its key answers failed from memory. Through the route: a
+    larger request whose job's row read raises answers 503 motion_failed with
+    every count back at zero, and the released pair then answers 200.
+    Mutation: the permit kept on the failure path."""
+    async def scenario(fail, other, group, other_group):
+        sched = pcm.MotionScheduler()
+        order, gates = [], {}
+
+        def job(name, raises=False):
+            gate = gates[name] = asyncio.Event()
+
+            async def go():
+                order.append(name)
+                await gate.wait()
+                if raises:
+                    raise OSError("the row read: no pooled connection")
+                return name
+            return go
+
+        sched.submit(fail(0), "A", job("F", raises=True))
+        await settle()
+        assert order == ["F"] and sched.held("A", group) == 1
+        others = [sched.submit(other(i), "A", job("O%d" % i)) for i in (0, 1)]
+        assert sched.held("A", other_group) == 2 and sched.total(other_group) == 2
+        gates["F"].set()
+        await settle()
+        assert sched.held("A", group) == 0 and sched.total(group) == 0, "the failed job's permit"
+        assert sched.held("A", other_group) == 2 and sched.total(other_group) == 2, "the other group's counts"
+        assert sched.failed_for(fail(0)) > 0 and order == ["F", "O0"]
+        nxt = sched.submit(fail(1), "A", job("N"))              # the failed group's permits are free again
+        for name in ("O0", "O1", "N"):
+            gates[name].set()
+            await settle()
+        # the released group's next job goes first, as the order rule says
+        want = ["F", "O0", "N", "O1"] if group == "base" else ["F", "O0", "O1", "N"]
+        assert order == want and await nxt == "N" and len(await asyncio.gather(*others)) == 2
+        assert sched.total() == 0
+    asyncio.run(scenario(L, R, "larger", "base"))
+    asyncio.run(scenario(R, L, "base", "larger"))
+
+    env = RouteEnv(monkeypatch, str(tmp_path / "motion"))
+    good = env.main._pc_motion_sessions
+
+    def no_connection():
+        raise OSError("the row read: no pooled connection")
+    monkeypatch.setattr(env.main, "_pc_motion_sessions", lambda: no_connection)
+    status, detail = env.call("card384")
+    assert status == 503 and detail["error"] == "motion_failed", (status, detail)
+    assert env.sched.total() == 0 and env.sched.held("10.0.0.1", "larger") == 0
+    monkeypatch.setattr(env.main, "_pc_motion_sessions", good)
+    assert env.call("card")[0] == 200 and env.call("tile")[0] == 200
+
+
+def test_memo_by_group():
+    """3e: one refusal memo a group, each with the base's capacity (4096) and
+    rule (the oldest added goes first; a lookup does not renew). Larger keys
+    added past the larger memo's capacity remove larger keys alone: every one
+    of 4096 released keys stays. Mutation: one memo again."""
+    memo = pcm.GroupMemo()
+    assert sorted(memo.memos) == ["base", "larger"] and all(m.cap == 4096 for m in memo.memos.values())
+    released = [pcm.atlas_key(pid(i), REV, "en", "tile") for i in range(4096)]
+    for key in released:
+        memo.add(key)
+    larger = [pcm.atlas_key(pid(i), REV, "en", "tile144") for i in range(4100)]
+    for key in larger:
+        memo.add(key)
+    assert all(key in memo for key in released)
+    assert [key in memo for key in larger[:5]] == [False, False, False, False, True]
+    assert released[0] in memo                             # a lookup does not renew it ...
+    memo.add(pcm.preview_key(PID, REV, "en"))
+    assert released[0] not in memo and released[1] in memo  # ... the oldest added goes first

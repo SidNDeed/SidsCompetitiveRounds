@@ -1072,11 +1072,11 @@ class HealthResponse(BaseModel):
     # any build before that batch, which is how the old build reads.
     pc_motion: int
     # motion_size_build: release-train verification plumbing, not a design
-    # mechanism (main._MOTION_SIZE_BUILD; 1 = in this build the atlas route
-    # answers the larger size names of pc_motion's size table beside the
-    # released pair). Build identity only. A code constant, equal on both roles
-    # by construction. Probed by the release train and read by nothing else
-    # (#306). No default. Absent on any build before it.
+    # mechanism (1 = the atlas route answers the larger size names too). Build
+    # identity only: the literal 1 in each of main.health_check's two
+    # HealthResponse constructors (the answer with the database and the
+    # degraded answer), equal on both roles by construction. Probed by the
+    # release train, read by nothing else (#306). No default; absent before it.
     motion_size_build: int
     # title_ladders: how many ladders the catalogue this build serves holds
     # (main._title_ladders_health_word -> title_ladders.LADDERS): 32 on the
