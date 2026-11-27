@@ -21229,8 +21229,8 @@ async def queue_join(req: QueueJoinRequest, request: Request, db: AsyncSession =
     # family as the tournament block above.
     _other = await _locked_in_other_queue(db, player.id, "ranked_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
 
     # Get their current rating
     rating_result = await db.execute(
@@ -53461,8 +53461,8 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     # Cross-queue guard (Codex post-release find 1) — see /queue/join.
     _other = await _locked_in_other_queue(db, player.id, "team_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
     # SAME-mode guards. Codex r3 f2 (HIGH): the caller's row is LOCKED first
     # so the checks and the upsert below are one atomic step — the old
     # unlocked pre-check let a hosted Start convert the row to 'matched' in
@@ -53482,8 +53482,8 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     ), {"pid": player.id})).mappings().first()
     if _mine is not None and _mine["status"] in ("matched", "ready", "ready_join"):
         if await _lease_live_mode(db, player.id) is not None:
-            raise HTTPException(status_code=409,
-                                detail="You're locked into a 2v2 match - finish or leave it first")
+            raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+                db, player.id, "You're locked into a 2v2 match", " - finish or leave it first"))
     if _mine is not None and _mine["status"] == "lobby":
         # Open-lobby guard (Aug 6 item 9): _locked_in_other_queue cannot cover
         # this — the lease mode IS 'team', so it returns None for a 2v2
@@ -57905,8 +57905,8 @@ async def ovt_queue_join(req: _OvtQueueJoinReq, request: Request, db: AsyncSessi
     # not recreate a row the lock-time eviction removed — see /queue/join.
     _other = await _locked_in_other_queue(db, player.id, "ovt_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Same-mode husk clear as FFA (migration 174): the lease bounds the
     # CROSS-mode block, but 1v2's own upsert preserves a locked row's
     # lifecycle, so without this a player whose lease has lapsed stays
@@ -61792,8 +61792,8 @@ async def ffa_queue_join(req: _FfaQueueJoinReq, request: Request, db: AsyncSessi
     # not recreate a row the lock-time eviction removed — see /queue/join.
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Clear an unleased husk BEFORE the upsert (migration 174). The upsert
     # below deliberately preserves a LOCKED row's lifecycle, which is correct
     # for a live lobby and catastrophic for a dead one: the row survives, the
@@ -62210,8 +62210,8 @@ async def _lobby_enroll_caller(db: AsyncSession, mode: str, player, req, lobby_i
             return
         raise HTTPException(409, "Leave your current lobby first")
     if mine is not None and mine["status"] != "searching":
-        raise HTTPException(
-            409, f"You're locked into another {cfg['label']} game — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(
+            db, player.id, f"You're locked into another {cfg['label']} game", " — finish or leave it first"))
     # A1 r2 (derived commitment oracle): this function ENDS in a formation
     # lease acquisition, so it is a commitment point — and every check
     # above reads only THIS mode's queue table. A player whose row here is
@@ -62236,8 +62236,8 @@ async def _lobby_enroll_caller(db: AsyncSession, mode: str, player, req, lobby_i
     if _enrol_bad is not None:
         print(f"[LEASE] {cfg['label']} lobby enroll refused for {req.steam_id}: "
               f"{_enrol_bad[1]}")
-        raise HTTPException(
-            409, "You're already in another match — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(
+            db, player.id, "You're already in another match", " — finish or leave it first"))
     snap = await _lobby_snapshot_fields(db, mode, player.id)
     _pref_col = "preferred_team" if mode == "team" else "preferred_side"
     _pref_val = getattr(req, "preferred_team" if mode == "team" else "preferred_side", None)
@@ -62390,7 +62390,7 @@ async def _lobby_create_core(mode: str, req: _LobbyCreateReq, request: Request,
         raise HTTPException(409, "Your match is still running - rejoin it or wait for the hold to end")
     _other = await _locked_in_other_queue(db, player.id, cfg["queue"])
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     _pw = _lobby_password_hash(req.password)
     lobby_id = uuid.uuid4()
     # A brand-new row is invisible to every other transaction until commit, so
@@ -62444,7 +62444,7 @@ async def _lobby_join_core(mode: str, req: _LobbyJoinReq, request: Request,
         raise HTTPException(409, "Your match is still running - rejoin it or wait for the hold to end")
     _other = await _locked_in_other_queue(db, player.id, cfg["queue"])
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Lobby-first lock, then prune/count/enroll under it: without the lock two
     # joins at capacity-1 would both pass the count check.
     lrow = (await db.execute(text(
@@ -64079,7 +64079,7 @@ async def _ffa_lobby_enroll_caller(db: AsyncSession, player, req, lobby_id) -> N
             return
         raise HTTPException(409, "Leave your current lobby first")
     if mine is not None and mine["status"] not in ("searching",):
-        raise HTTPException(409, "You're locked into another FFA game — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're locked into another FFA game", " — finish or leave it first"))
     # A1 r2 (derived commitment oracle): this function ENDS in a formation
     # lease acquisition, so it is a commitment point — and every check
     # above reads only THIS mode's queue table. A player whose row here is
@@ -64104,8 +64104,8 @@ async def _ffa_lobby_enroll_caller(db: AsyncSession, player, req, lobby_id) -> N
     if _enrol_bad is not None:
         print(f"[LEASE] FFA lobby enroll refused for {req.steam_id}: "
               f"{_enrol_bad[1]}")
-        raise HTTPException(
-            409, "You're already in another match — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(
+            db, player.id, "You're already in another match", " — finish or leave it first"))
     snap = await _ffa_lobby_snapshot_fields(db, player.id)
     _enrolled = False
     if mine is None:
@@ -64194,7 +64194,7 @@ async def _ffa_lobby_create_core(req: _FfaLobbyCreateReq, request: Request,
         raise HTTPException(404, "Player not registered")
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     lobby_id = uuid.uuid4()
     # Brand-new row: invisible to every other transaction until commit, so
     # inserting it first IS the lobby-first order for the enroll below.
@@ -64243,7 +64243,7 @@ async def _ffa_lobby_join_core(req: _FfaLobbyJoinReq, request: Request,
         raise HTTPException(400, "Invalid lobby_id")
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Lobby-first lock, then prune/count/enroll under it (find 4: join must
     # revalidate open + capacity under the lobby lock, or two joins at 9/10
     # both pass and produce 11).
@@ -90475,3 +90475,78 @@ async def ban_appeal_thread(request: Request, cursor: str = Query(""),
     except HTTPException:
         _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
         raise
+
+
+# --- The wait a held-seat refusal names (bug reports 468 and 469) ----------
+#
+# A 409 raised because the caller's OWN live lease holds a seat (its own
+# locked queue row, its own lease of another group of the same mode, or its
+# live lease of another mode) used to tell the player only to "finish or
+# leave" the game. A player who left a 1v2 room during the first card picks
+# had left already: a client up to v1.41.0 sends no leave at that exit, and the
+# refusal stands until the lease lapses by itself (LEASE_TTL_ASSEMBLY from the
+# lock, or LEASE_TTL_INGAME from the last in_match renewal). Such a refusal
+# now also states, in whole minutes, how long the caller's own lease still
+# has, read in the transaction that refuses. The census of these sites is
+# backend/tests/test_held_seat_wait_text_pg.py.
+#
+# Which leases get the minutes. A lease is renewed only by: the presence ping
+# carrying in_match, for the seat its signed session names (a client up to
+# v1.41.0 sends in_match only from inside a competitive room during a
+# battle); an open-lobby member's own queue or lobby-state poll
+# (LEASE_TTL_POLLING), which a seated client sends from the menu every few
+# seconds; and, for ranked, the ranked poll's re-acquisition and either
+# player's signed game report. So the
+# minutes are named only for a lease of mode team, ovt or ffa whose window
+# (expires_at - renewed_at) is above LEASE_TTL_POLLING: a game lease, taken at
+# a lock or a continuation and renewed only from inside a room. A seat lease
+# and every ranked lease answer the site's base text unchanged.
+# Two writes can still re-take a game lease while its holder sits at the
+# menu, each once and each by another member's request: the 2v2 room issue
+# (team_queue_poll, only after all four have readied), and a continuation
+# opened while that member is still among the room's fighters.
+#
+# The one read below takes no lock and writes nothing; the refusal's other
+# statements are the base's. It runs inside a savepoint, as _lease_live_mode
+# reads the same table (#235), and a failure of it answers the base text with
+# one log line: the read can add words to a refusal, never change its status.
+# Each answer that names minutes prints one line, `[HELD-SEAT] wait mode=<mode>
+# minutes=<N>`, holding no account, name, room or series; an answer of the
+# base text prints none. Those lines are the count of refusals that named a wait.
+_HELD_SEAT_LEASE_SQL = (
+    "SELECT mode,"
+    "       EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) AS left_s,"
+    "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) AS window_s"
+    "  FROM queue_leases"
+    " WHERE player_id = :pid AND expires_at > clock_timestamp()")
+
+
+def _held_seat_minutes(left_seconds, window_seconds) -> int:
+    """Whole minutes until a lease lapses: rounded UP, never 0, and never
+    above the lease's own window (taken in whole seconds: the two clock
+    reads that set expires_at and renewed_at differ by microseconds)."""
+    n = max(1, math.ceil(float(left_seconds) / 60.0))
+    cap = max(1, math.ceil(round(float(window_seconds)) / 60.0))
+    return min(n, cap)
+
+
+async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:
+    """The detail of a 409 raised because the caller's own live lease holds a
+    seat. `first + tail` is the site's base text, answered unchanged unless
+    the caller's live lease is a game lease (see the block above); then
+    `first` and one sentence naming the minutes that lease still has. Never
+    raises: any failure answers the base text."""
+    try:
+        async with db.begin_nested():
+            row = (await db.execute(text(_HELD_SEAT_LEASE_SQL),
+                                    {"pid": player_id})).mappings().first()
+        game = (row is not None and row["mode"] in ("team", "ovt", "ffa")
+                and round(float(row["window_s"])) > LEASE_TTL_POLLING)
+        if not game:
+            return first + tail
+        n = _held_seat_minutes(row["left_s"], row["window_s"])
+        print(f"[HELD-SEAT] wait mode={row['mode']} minutes={n}")
+    except Exception as ex:
+        print(f"[LEASE] held-seat wait read failed (answering the base text): {ex}")
+        return first + tail
+    return f"{first}. If you already left it, this clears by itself in about {n} min."
