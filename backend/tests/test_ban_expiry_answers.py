@@ -251,8 +251,9 @@ def _walk_set(sources=None):
             trees[module] = ast.parse(src)
     walk = {}
     for (module, qual) in readers:
-        if qual == "<module>" or (module, qual) == ("models.py", "PlayerBan"):
-            continue   # module constants (no state of their own) and the model's __tablename__
+        if qual == "<module>" or (module, qual) in (("models.py", "PlayerBan"), ("models.py", "BanSession")):
+            continue   # module constants (no state of their own), the model's __tablename__, and BanSession's
+            # foreign key to player_bans.id (BAN-MAIL-1: a class body, no function, no state)
         fn = _functions(trees[module]).get(qual)
         assert fn is not None, (module, qual)
         walk[(module, qual)] = ("reader", fn)

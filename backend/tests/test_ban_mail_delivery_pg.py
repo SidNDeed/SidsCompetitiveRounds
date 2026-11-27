@@ -11,6 +11,8 @@ CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
 import os
 import sys
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = os.path.normpath(os.path.join(HERE, "..", "api"))
 for _p in (API, HERE):
@@ -171,7 +173,8 @@ def test_a_block_stops_the_reply_and_a_suppressed_copy_is_never_shown(monkeypatc
 def test_after_the_ban_a_reply_is_ordinary_mail_and_the_page_is_closed(monkeypatch):
     """A reply written after the ban's end is judged by the rules of any mail (delivered for mail_from
     everyone); the ban page answers 401; the ordinary inbox, detail, Sent and status of the player, read with
-    the player's session, hold no admin name or id beyond what ordinary mail carries for a mail written after
+    the player's session (every GET mail read of the route table), hold no admin name or id beyond what
+    ordinary mail carries for a mail written after
     the ban: the copies written DURING the ban ('ban_page') are in none of them."""
     out = {}
 
@@ -187,8 +190,14 @@ def test_after_the_ban_a_reply_is_ordinary_mail_and_the_page_is_closed(monkeypat
             await K.session(env, p)
             out["page"] = (await K.thread(c, token)).status_code
             reads = {}
-            for path in ("/api/v1/mail/inbox", "/api/v1/mail/sent", "/api/v1/mail/status",
-                         "/api/v1/mail/%s" % during, "/api/v1/mail/%s" % mid):
+            # every GET mail read of the route table (M3: a sweep, not a list), a message id filled with both
+            # the 'ban_page' copy and the player's own appeal
+            templates = sorted({r.path for r in main.app.routes if "GET" in (getattr(r, "methods", None) or ())
+                                and r.path.startswith("/api/v1/mail")})
+            out["templates"] = templates
+            paths = [t.replace("{message_id}", x) for t in templates for x in (during, mid)
+                     if "{message_id}" in t] + [t for t in templates if "{" not in t]
+            for path in paths:
                 r = await c.get(path, headers=K.sh(p))
                 reads[path] = (r.status_code, r.text)
             out["reads"] = reads
@@ -199,6 +208,12 @@ def test_after_the_ban_a_reply_is_ordinary_mail_and_the_page_is_closed(monkeypat
     case(monkeypatch, body, prefix="bmail")
     a1 = out["admin"]
     assert out["page"] == 401 and out["after"] == "delivered", out
+    # the sweep holds the five reads the note names, and every template is filled
+    assert {"/api/v1/mail/inbox", "/api/v1/mail/sent", "/api/v1/mail/status",
+            "/api/v1/mail/{message_id}"} <= set(out["templates"]), out["templates"]
+    assert all(t.count("{") == 0 or (t.count("{") == 1 and "{message_id}" in t) for t in out["templates"]), \
+        out["templates"]
+    assert all("{" not in path for path in out["reads"]), sorted(out["reads"])
     for path, (status, raw) in out["reads"].items():
         assert out["during"] not in raw and "Written during the ban" not in raw, (path, status, raw[:300])
         assert _no_admin_in(raw, [a1]) == [], (path, raw[:300])
