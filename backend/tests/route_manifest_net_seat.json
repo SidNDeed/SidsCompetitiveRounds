@@ -1894,7 +1894,7 @@
           ],
           "main",
           "health_check",
-          "6f7931ca73d140e93eada2f8e59dc704a44f8d2f"
+          "9f5e5bc62ad59ed2edee484990255e094ee05203"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3350,7 +3350,7 @@
           ],
           "main",
           "pc_face_motion_read",
-          "a687996b9dc8b37fed5d602133f9933e4bc3be9a"
+          "7d1c27df64c81910f69032bb1a7fa5c746576f1f"
         ],
         [
           "/api/v1/pc-face/motion/{print_id}/{motion_rev}/{locale}/{size}.png",
@@ -3359,7 +3359,7 @@
           ],
           "main",
           "pc_face_motion_atlas",
-          "1813a57b2c982f15297d739cf271f67ed546fa44"
+          "89a5965c01e59427aefccbb3c17c8131ab645062"
         ],
         [
           "/api/v1/internal/pc/motion/preview/{player_ref}/{locale}.gif",
@@ -3368,7 +3368,7 @@
           ],
           "main",
           "internal_pc_motion_preview",
-          "d4ad3bf71360dda8a50a4d6edadea1051bd20807"
+          "15ed509dce90266083794a9772ddbe909b3a9585"
         ],
         [
           "/api/v1/pc/trades",
