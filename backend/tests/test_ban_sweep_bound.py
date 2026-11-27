@@ -159,7 +159,11 @@ def _census_line(rows):
 # statements append the read's first-generation filter unless the caller states the second generation's capability);
 # bounded, judged and remaining stay. The main.py line keys of this file moved with the lane's code above them (22
 # keys, each carried by main.py's own diff from main's lines, in the same function, its line text equal at both ends).
-CENSUS_LINE = {"bounded": 31, "expanded": 125, "judged": 4, "read": 115, "remaining": 11}
+# TRADE-GOLD-1 fix 1 (2026-11-27), measured by _measure at 8519d017 (the line above) and at ab2aa81e: read 115 -> 116
+# by one new place, main._pc_trade_replay's read of the spent nonce's trade row (_PC_TRADE_ROW_SQL + its WHERE, H2: the
+# replay compares the row's digest and generation with the request's before it answers the stored projection, which
+# it then builds from that row). No place is gone; bounded, expanded, judged and remaining stay.
+CENSUS_LINE = {"bounded": 31, "expanded": 125, "judged": 4, "read": 116, "remaining": 11}
 
 
 def test_the_census_line_is_as_measured(base):

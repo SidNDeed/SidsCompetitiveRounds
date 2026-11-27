@@ -2024,7 +2024,15 @@ def test_the_helper_closure_stays_affordable():
     # measured value, for that reason and no other; the median (87) and p90
     # (232 against 239) bounds stay, and the whole closure's worst (952)
     # stays under 984.
-    assert code_worst <= 660, f"worst code closure {code_worst} of {total}"
+    # TRADE-GOLD-1 fix 1 (2026-11-27): 662 measured at GET /api/v1/health at
+    # ab2aa81e (660 at 8519d017, the same walk over each tree): +2 by name,
+    # both reached through _pc_trade_gold_state, M6's change: the class
+    # main._PcTradeParamsUnparsed (a document that does not parse reads
+    # params_invalid) and main._attach_error_is_database (only a database
+    # error reads params_unreadable). None removed, no other code binding of
+    # that closure is new. The bound moves to 662, the measured value, for
+    # that reason and no other.
+    assert code_worst <= 662, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
