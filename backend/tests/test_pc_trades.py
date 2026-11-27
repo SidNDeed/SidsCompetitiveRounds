@@ -3619,3 +3619,111 @@ def test_tg_r1_a_second_generation_proposal_counts_toward_open_sent(env):
         status, plain = await read_trades(ctx, "r", a, "full")
         assert status == 200 and plain["sent_open"] == []
     scenario(env, body)
+
+
+# C6, measured (ruling point 8): the statements one accept sends, counted on
+# the accepting client's own connection (Ctx's before_cursor_execute log; the
+# driver's BEGIN and COMMIT are not statements of that log). Every statement
+# is named by the first pattern below it matches, and an unnamed one fails.
+# The parts, in the order the accept sends them:
+#   AT 2 (the two SET LOCAL timeouts), L0 1 (the actor's own identity key,
+#   shared and blocking), the actor's players row 1, A2 the trade row 1, A5
+#   the subjects 1, L1 one try-lock PER IDENTITY (the proposer and each
+#   distinct subject, the actor left out: 1 to 31 at 30 prints), A6 (L2) 1, A7
+#   the claim 1, L3 the two players rows 2, L4 ONE PER PRINT, A10 the recheck
+#   5 (the parties, the freeze, the holds, the executed counts, the reversal
+#   cool-down), A11 the two moves 2, A12 the status 1, A12b the pattern check
+#   5 (savepoint, the parameters row, one legs read per party, release), A14
+#   the answer's two reads 2.
+# Fixed part: 25 without gold; with gold A10b adds 7 (the parameters row, the
+# pauses, the amount and cap read, the debit, the credit, the ledger rows in
+# one INSERT, the mark): 32. Total = 25 (+7 with gold) + L1 + the prints.
+_C6_PARTS = (
+    ("AT", r"SET LOCAL (lock|statement)_timeout "),
+    ("L0", r"SELECT pg_advisory_xact_lock_shared\("),
+    ("actor", r"SELECT players\.id, players\.steam_id, "),
+    ("A6", r"SELECT t\.id, t\.pair_lo, .* FOR NO KEY UPDATE OF t$"),
+    ("A2+A14 trade row", r"SELECT t\.id, t\.pair_lo, "),
+    ("A5", r"SELECT DISTINCT s\.steam_id FROM pc_prints "),
+    ("L1", r"SELECT pg_try_advisory_xact_lock_shared\("),
+    ("A7", r"UPDATE pc_trades SET status = 'executing'"),
+    ("L3", r"SELECT id FROM players WHERE id = CAST\(\$1 AS uuid\) FOR NO KEY UPDATE$"),
+    ("L4", r"SELECT pr\.id, pr\.owner_player_id, .*FOR NO KEY UPDATE OF pr$"),
+    ("A10 parties", r"SELECT p\.id, p\.steam_id, \(p\.deleted_at IS NULL\) AS live"),
+    ("A10 freeze", r"SELECT CEIL\(EXTRACT\(EPOCH FROM \(max\(x\.executed_at\)"),
+    ("A10 holds", r"SELECT 1 FROM pc_trade_holds "),
+    ("A10 counts", r"SELECT \(SELECT count\(\*\) FROM pc_trades WHERE status IN "),
+    ("A10 cool-down", r"SELECT CEIL\(EXTRACT\(EPOCH FROM \(max\(reversed_at\)"),
+    ("A10b+A12b parameters", r"SELECT doc, digest FROM pc_trade_review_params "),
+    ("A10b pauses", r"SELECT player_id FROM pc_trade_gold_pauses "),
+    ("A10b amount", r"SELECT CASE WHEN pair_hi = "),
+    ("A10b debit", r"UPDATE players SET gold_spent = "),
+    ("A10b credit", r"UPDATE players SET gold_earned = "),
+    ("A10b ledger", r"INSERT INTO gold_transactions "),
+    ("A10b mark", r"UPDATE pc_trades SET gold_moved_at = "),
+    ("A11", r"UPDATE pc_prints SET owner_player_id = "),
+    ("A12", r"UPDATE pc_trades SET status = 'executed'"),
+    ("A12b savepoint", r"(RELEASE )?SAVEPOINT \w+$"),
+    ("A12b legs", r"SELECT CASE WHEN t\.pair_lo = "),
+    ("A14 prints", r"SELECT pr\.id AS print_id, "),
+)
+_C6_FIXED = {"AT": 2, "L0": 1, "actor": 1, "A2+A14 trade row": 2, "A5": 1, "A6": 1, "A7": 1, "L3": 2,
+             "A10 parties": 1, "A10 freeze": 1, "A10 holds": 1, "A10 counts": 1, "A10 cool-down": 1,
+             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "A12b savepoint": 2, "A12b legs": 2, "A14 prints": 1}
+_C6_GOLD = {"A10b+A12b parameters": 1, "A10b pauses": 1, "A10b amount": 1, "A10b debit": 1, "A10b credit": 1,
+            "A10b ledger": 1, "A10b mark": 1}
+assert sum(_C6_FIXED.values()) == 25 and sum(_C6_GOLD.values()) == 7
+
+
+def _c6_parts(statements):
+    got, unnamed = {}, []
+    for s in statements:
+        flat = " ".join(s.split())
+        name = next((n for n, p in _C6_PARTS if re.match(p, flat)), None)
+        if name is None:
+            unnamed.append(flat[:160])
+        else:
+            got[name] = got.get(name, 0) + 1
+    return got, unnamed
+
+
+def _c6_want(prints, identities, gold):
+    want = dict(_C6_FIXED, L1=identities, L4=prints)
+    for k, v in (_C6_GOLD.items() if gold else ()):
+        want[k] = want.get(k, 0) + v
+    return want
+
+
+async def _c6_accept(ctx, a, b, subjects, n, gold, name):
+    give = [await _print(ctx, a, subjects[i % len(subjects)]) for i in range(n)]
+    get = [await _print(ctx, b, subjects[(n + i) % len(subjects)]) for i in range(n)]
+    status, t = await propose_gold(ctx, "p_" + name, a, b, give, get, give_gold="100" if gold else None)
+    assert status == 200, t
+    status, done = await accept_gold(ctx, name, b, t)
+    assert status == 200, done
+    return ctx.statements(name)
+
+
+def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
+    """C6: one accept at 30 prints (15 for 15) sends 57 statements by its
+    cards alone with one subject (25 fixed, L1 2, L4 30), 64 with gold (32, 2,
+    30) and 93 with gold and 30 distinct subjects (32, 31, 30); at 2 prints
+    (1 for 1) 29 (25, 2, 2): the fixed part does not move with the prints, L1
+    moves with the distinct identities."""
+    cases = ((15, 1, False, 57), (15, 1, True, 64), (15, 30, True, 93), (1, 1, False, 29))
+
+    async def body(ctx):
+        traders, subject = await _gold_world(ctx, n=2 * len(cases))
+        many = [subject] + [await _player(ctx, 160 + i, series=0) for i in range(29)]
+        out = []
+        for k, (n, distinct, gold, _total) in enumerate(cases):
+            subs = [subject] if distinct == 1 else many
+            out.append(await _c6_accept(ctx, traders[2 * k], traders[2 * k + 1], subs, n, gold,
+                                        "acc%d_%d_%d" % (k, n, distinct)))
+        return out
+    got = scenario(env, body)
+    for (n, distinct, gold, total), statements in zip(cases, got):
+        parts, unnamed = _c6_parts(statements)
+        assert unnamed == [], unnamed
+        assert parts == _c6_want(2 * n, 1 + distinct, gold), (n, distinct, gold, parts)
+        assert len(statements) == total == 25 + (7 if gold else 0) + (1 + distinct) + 2 * n
