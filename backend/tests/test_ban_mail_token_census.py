@@ -426,7 +426,10 @@ def test_no_other_route_answers_otherwise_with_a_ban_token(lane, client, monkeyp
     # every request is VALID: none is refused by validation, so each reaches the dependencies and, unless one
     # of them refuses it, its handler
     assert invalid == [], invalid
-    assert {p for _m, p in MUTANT_ROUTES} <= entered, sorted({p for _m, p in MUTANT_ROUTES} - entered)
+    # the mutant routes' handlers run; a mail read only outside enforce, where the read gate refuses a request
+    # without a player credential before routing
+    reached = {p for _m, p in MUTANT_ROUTES if mode != "enforce" or not p.startswith("/api/v1/mail/")}
+    assert reached <= entered, sorted(reached - entered)
     # positive control: the three readers answer otherwise with the ban token as X-Ban-Token
     control = {(m, p) for m, p, label, _b, _g in sweep(client, readers)[0] if label == "ban"}
     assert control == READERS, sorted(control)

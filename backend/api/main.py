@@ -90218,8 +90218,9 @@ async def steam_auth_banned(req: SteamAuthRequest, db: AsyncSession = Depends(ge
             await _ban_ticket_seen(db, request, req.steam_id, params)
         except Exception as ex:
             print("[BAN-SESSION] recording abandoned: %s" % type(ex).__name__)
-    if isinstance(outcome, HTTPException):
+    if isinstance(outcome, HTTPException) or outcome.status_code >= 400:  # raised, or the spacing's 429 answered
         _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+    if isinstance(outcome, HTTPException):
         raise outcome
     return outcome
 
@@ -90247,7 +90248,6 @@ async def _ban_caller(request: Request, db: AsyncSession) -> dict:
     if ban is not None and ban["id"] != row["ban_id"]:
         raise HTTPException(status_code=401, detail="ban_session_required")
     return {"steam_id": row["steam_id"], "ban": ban}
-
 
 
 # The ban page's items (BAN-R7): every message of the caller's own appeal
