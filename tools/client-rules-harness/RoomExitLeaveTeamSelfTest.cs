@@ -614,6 +614,7 @@ namespace CompetitiveRounds
                   Is(d, "", "confirmed"), Got(d));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             m.NoteConfirmedLeave(Room);
@@ -622,6 +623,7 @@ namespace CompetitiveRounds
                   Is(d, null, "confirmed"), Got(d));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             m.NoteConfirmedLeave(Room);
@@ -645,6 +647,7 @@ namespace CompetitiveRounds
                   Is(d, null, "transport"), Got(d));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             d = Exit(m, Fence, false, true);
@@ -659,6 +662,7 @@ namespace CompetitiveRounds
                   Is(d, null, "unclassified"), Got(d));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             d = Exit(m, Fence, false, false);

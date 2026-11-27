@@ -194,6 +194,7 @@ namespace CompetitiveRounds
             // game 1 started, game 1 over (isTracking is reset by OnGameOver, which never
             // touches the marks), the picks of game 2, then the player's own exit
             var m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             m.NoteConfirmedLeave(Room);
@@ -210,6 +211,7 @@ namespace CompetitiveRounds
                   Is(d, "", "confirmed"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             d = Exit(m, Fence, false);
@@ -224,6 +226,7 @@ namespace CompetitiveRounds
                   Is(d, null, "unclassified"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             d = Exit(m, Fence, true);
