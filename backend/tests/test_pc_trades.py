@@ -4235,8 +4235,14 @@ async def _c6_accept(ctx, a, b, subjects, n, gold, name):
     status, t = await propose_gold(ctx, "p_" + name, a, b, give, get, give_gold="100" if gold else None)
     assert status == 200, t
     # the real session path (M7): a token of b's verified session, main's own
-    # check reading it
-    status, done = await _accept_as(ctx, name, b, t, _pc.TRADE_GEN2_ACCEPT, await _signed_in(ctx, b))
+    # check reading it. The rank colour cache (main._rank_colors, at most one
+    # read of rank_role_colors per 5 minutes per process) is held fresh for the
+    # counted call, so whether it expired during a long run does not add a
+    # statement: the count is the accept's own.
+    request = await _signed_in(ctx, b)
+    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "ok", True)
+    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "at", time.monotonic())
+    status, done = await _accept_as(ctx, name, b, t, _pc.TRADE_GEN2_ACCEPT, request)
     assert status == 200, done
     return ctx.statements(name)
 
