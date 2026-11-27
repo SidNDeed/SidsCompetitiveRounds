@@ -31,7 +31,9 @@ cases run without it. Steam ids are inv_pg's fixture values.
 """
 
 import ast
+import builtins
 import collections
+import contextlib
 import inspect
 import os
 import re
@@ -320,6 +322,41 @@ class Stmts:
         event.remove(self.engine.sync_engine, "before_cursor_execute", self._before)
 
 
+HELD_LINE = "[HELD-SEAT] wait mode=%s minutes=%d"
+
+
+@contextlib.contextmanager
+def main_lines():
+    """Every line main.py prints while open (its module-level `print` is
+    replaced, so functions main defines, mutants included, are recorded);
+    each line is still printed."""
+    rows = []
+
+    def _print(*a, sep=" ", **kw):
+        rows.append(sep.join(str(x) for x in a))
+        builtins.print(*a, sep=sep, **kw)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(main, "print", _print, raising=False)
+        yield rows
+
+
+def _marked_name():
+    """A display name no other line can hold by chance."""
+    return "hsw" + uuid.uuid4().hex[:12]
+
+
+def no_identity(name, lines, p):
+    """No line names the player: not the account id, the Steam id or the
+    display name."""
+    for line in lines:
+        for v in (str(p.id), p.sid, p.name):
+            assert v not in line, (name, "a line names the player", line)
+
+
+def held_lines(lines):
+    return [l for l in lines if l.startswith("[HELD-SEAT]")]
+
+
 def _norm(sql):
     """A statement with its bind placeholders and savepoint names made
     dialect-neutral, so the helper's text compares with what was sent."""
@@ -377,39 +414,63 @@ async def refusal(env, name, call, base_text, expect):
                                [s for s in base_rows if s not in rest][:3])
 
 
-async def read_fails(env, name, call, base_text):
+async def read_fails(env, name, call, base_text, p):
     """The helper's read made to raise (its table renamed in the statement):
-    the answer is still 409 with the base's text byte for byte, and the rows
-    are unchanged."""
+    the answer is still 409 with the base's text byte for byte, the rows
+    are unchanged, the failed read's one line is printed, no [HELD-SEAT]
+    line is, and no line names the player. The engine hides bind
+    parameters in error text here as every engine database.py builds does
+    (test_every_api_engine_hides_bind_parameters)."""
     before = await env.snapshot()
-    with env.rewriting("FROM queue_leases", "FROM queue_leases_absent_ovts1",
-                       where="AS window_s") as hits:
-        try:
-            ans = await env.call(call)
-        except Exception as exc:                      # the fallback is gone
-            raise AssertionError((name, "raised", type(exc).__name__, str(exc)[:200]))
+    sync = env.engine.sync_engine
+    hidden = sync.hide_parameters
+    sync.hide_parameters = True
+    try:
+        with main_lines() as lines, env.rewriting(
+                "FROM queue_leases", "FROM queue_leases_absent_ovts1",
+                where="AS window_s") as hits:
+            try:
+                ans = await env.call(call)
+            except Exception as exc:                  # the fallback is gone
+                raise AssertionError((name, "raised", type(exc).__name__, str(exc)[:200]))
+    finally:
+        sync.hide_parameters = hidden
     assert hits, (name, "the read was never reached")
     assert ans.status == 409 and ans.body == base_text, (name, ans)
     assert await env.snapshot() == before, (name, "moved rows")
+    failed = [l for l in lines
+              if l.startswith("[LEASE] held-seat wait read failed (answering the base text): ")]
+    assert len(failed) == 1, (name, lines)
+    assert held_lines(lines) == [], (name, lines)
+    no_identity(name, lines, p)
 
 
 async def sc_read_fails_own_row(env):
-    p = await env.player()
+    p = await env.player(_marked_name())
     _, gid = await locked_row(env, "ovt", p, uuid.uuid4())
     await game_lease(env, p, "ovt", gid)
-    await read_fails(env, "62214 read fails", _lobby_create("ovt", p), locked_old("1v2"))
+    await read_fails(env, "62214 read fails", _lobby_create("ovt", p), locked_old("1v2"), p)
 
 
 async def sc_read_fails_elsewhere(env):
-    p = await env.player()
+    p = await env.player(_marked_name())
     await game_lease(env, p, "ffa", uuid.uuid4())
-    await read_fails(env, "64108 read fails", _lobby_create("ffa", p), ELSEWHERE_OLD)
+    await read_fails(env, "64108 read fails", _lobby_create("ffa", p), ELSEWHERE_OLD, p)
 
 
 async def sc_read_fails_cross(env):
-    p = await env.player()
+    p = await env.player(_marked_name())
     await game_lease(env, p, "ovt", uuid.uuid4())
-    await read_fails(env, "21233 read fails", _queue_join("ranked", p), OLD_CROSS)
+    await read_fails(env, "21233 read fails", _queue_join("ranked", p), OLD_CROSS, p)
+
+
+def test_every_api_engine_hides_bind_parameters():
+    """The failed read's line holds the driver's error text; with bind
+    parameters hidden it cannot hold the player's id. Every engine the api
+    uses comes from database.create_async_engine."""
+    import database
+    assert database.engine.sync_engine.hide_parameters is True
+    assert database.release_engine.sync_engine.hide_parameters is True
 
 
 def test_a_failed_read_keeps_the_409_and_the_base_text(monkeypatch):
@@ -594,27 +655,40 @@ def test_b1_b2_cross_mode_sites(monkeypatch):
 # The kind test, pinned by the code's own writers and constants.
 
 async def sc_seat_lease_answers_base(env, seat_mode="ovt", at=("team", "create")):
-    p = await env.player()
+    p = await env.player(_marked_name())
     lid = await env.create(seat_mode, p)       # the enrol's own LEASE_TTL_POLLING acquire
     async with env.sm() as db:                 # and the seat renewers' own call
         assert await main._lease_renew(db, p.id, seat_mode, lid, main.LEASE_TTL_POLLING,
                                        max_total_seconds=main.LEASE_MAX_LOBBY_SEAT)
         await db.commit()
     call = _lobby_create(at[0], p)
-    await refusal(env, "seat lease %s" % seat_mode, call, OLD_CROSS, OLD_CROSS)
+    name = "seat lease %s" % seat_mode
+    with main_lines() as lines:
+        await refusal(env, name, call, OLD_CROSS, OLD_CROSS)
+    assert held_lines(lines) == [], (name, lines)
+    no_identity(name, lines, p)
 
 
 async def sc_game_lease_names_minutes(env, mode, at):
-    p = await env.player()
+    """The minutes, and the one counted line: exactly once (the base twin's
+    run prints none), holding the mode and the minutes and nothing else."""
+    p = await env.player(_marked_name())
     await game_lease(env, p, mode, uuid.uuid4(), renew=True)    # acquire, then the in_match renewal
-    await refusal(env, "game lease %s" % mode, _lobby_create(at, p), OLD_CROSS, waits(CROSS, 15))
+    name = "game lease %s" % mode
+    with main_lines() as lines:
+        await refusal(env, name, _lobby_create(at, p), OLD_CROSS, waits(CROSS, 15))
+    assert held_lines(lines) == [HELD_LINE % (mode, 15)], (name, lines)
+    no_identity(name, lines, p)
 
 
 async def sc_ranked_lease_answers_base(env, gid):
-    p = await env.player()
+    p = await env.player(_marked_name())
     await game_lease(env, p, "ranked", gid,
                      main.LEASE_TTL_POLLING if gid is None else main.LEASE_TTL_INGAME)
-    await refusal(env, "ranked lease", _lobby_create("ovt", p), OLD_CROSS, OLD_CROSS)
+    with main_lines() as lines:
+        await refusal(env, "ranked lease", _lobby_create("ovt", p), OLD_CROSS, OLD_CROSS)
+    assert held_lines(lines) == [], ("ranked lease", lines)
+    no_identity("ranked lease", lines, p)
 
 
 def test_kind_test_by_the_code_s_own_writers(monkeypatch):
@@ -765,4 +839,13 @@ def test_mutants_each_red_with_control_green(monkeypatch):
             m.setattr(main, "_held_seat_refusal", nofall)
             assert await red(sc_read_fails_own_row, env), "M7 not red"
         await sc_read_fails_own_row(env)                         # control
+
+        # M8: the counted line removed (the minutes still named, no line).
+        noline = _mutant_fn("_held_seat_refusal",
+                            "print(f\"[HELD-SEAT] wait mode={row['mode']} minutes={n}\")",
+                            "pass")
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_held_seat_refusal", noline)
+            assert await red(sc_game_lease_names_minutes, env, "ovt", "team"), "M8 not red"
+        await sc_game_lease_names_minutes(env, "ovt", "team")    # control
     inv_pg.case(monkeypatch, body, prefix="hsw_mut")

@@ -90126,6 +90126,9 @@ async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
 # statements are the base's. It runs inside a savepoint, as _lease_live_mode
 # reads the same table (#235), and a failure of it answers the base text with
 # one log line: the read can add words to a refusal, never change its status.
+# Each answer that names minutes prints one line, `[HELD-SEAT] wait mode=<mode>
+# minutes=<N>`, holding no account, name, room or series; an answer of the
+# base text prints none. Those lines are the count of refusals that named a wait.
 _HELD_SEAT_LEASE_SQL = (
     "SELECT mode,"
     "       EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) AS left_s,"
@@ -90158,6 +90161,7 @@ async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str)
         if not game:
             return first + tail
         n = _held_seat_minutes(row["left_s"], row["window_s"])
+        print(f"[HELD-SEAT] wait mode={row['mode']} minutes={n}")
     except Exception as ex:
         print(f"[LEASE] held-seat wait read failed (answering the base text): {ex}")
         return first + tail
