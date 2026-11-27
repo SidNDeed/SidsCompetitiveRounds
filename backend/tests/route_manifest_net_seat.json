@@ -1537,6 +1537,15 @@
           "ac75edc0884e325c0fb3e445131b1f26253c235f"
         ],
         [
+          "/api/v1/ban/appeal",
+          [
+            "POST"
+          ],
+          "main",
+          "ban_appeal_send",
+          "f867961c7a14a1f08494bb47e56efc27c33452f3"
+        ],
+        [
           "/api/v1/ban/me",
           [
             "GET"
@@ -4604,6 +4613,7 @@
     "POST /api/v1/admin/ban/details -> main.admin_ban_details",
     "GET /api/v1/admin/bans/links -> main.admin_ban_links",
     "POST /api/v1/auth/steam/banned -> main.steam_auth_banned",
-    "GET /api/v1/ban/me -> main.ban_me"
+    "GET /api/v1/ban/me -> main.ban_me",
+    "POST /api/v1/ban/appeal -> main.ban_appeal_send"
   ]
 }

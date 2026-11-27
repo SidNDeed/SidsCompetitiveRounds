@@ -396,3 +396,88 @@ def test_ban_me_refuses_401_with_no_cache_mark(monkeypatch):
     assert out.pop("ok")[0] == 200                     # negative control: the ban token passes
     for label, got in out.items():
         assert got == (401, "ban_session_required", None), (label, got)
+
+
+# -- step 5: POST /api/v1/ban/appeal: its statuses -----------------------------------------------------------
+
+def test_the_appeal_answers_id_and_accepted_and_every_refusal_its_code(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        _steam(env), _seen(env)
+        admin = await _admin(env)
+        async with _client(env) as c:
+            p, token = await _banned(env, c, admin, "Appeal Statuses")
+            # a chat mute does not stop an appeal (doubt 5)
+            await env.conn.execute("INSERT INTO chat_mutes (steam_id, channel, expires_at) VALUES ($1, NULL, NOW() + INTERVAL '1 day')", p.sid)  # noqa: E501
+            r = await _appeal(c, token)
+            out["ok"] = (r.status_code, list(r.json()), r.json())
+            for label, kw in (("key_bad", {"key": "not-a-key"}),
+                              ("key_reserved", {"key": "00000000000000000000000000000001"}),
+                              ("subject_empty", {"subject": ""}), ("body_empty", {"body": ""}),
+                              ("subject_long", {"subject": "s" * (main.MAIL_SUBJECT_MAX + 1)}),
+                              ("body_long", {"body": "b" * (main.MAIL_BODY_MAX + 1)})):
+                r = await _appeal(c, token, **kw)
+                out[label] = (r.status_code, _detail(r))
+            env.mp.setattr(main, "_chat_censor_hit", lambda s: "word" if "CENSORME" in s else None)
+            r = await _appeal(c, token, body="CENSORME please")
+            out["censored"] = (r.status_code, _detail(r))
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
+            r = await _appeal(c, token)
+            out["not_banned"] = (r.status_code, _detail(r), "Banned" in r.text)
+            out["rows"] = await env.conn.fetchval("SELECT count(*) FROM mail_messages WHERE kind = 'ban_appeal'")
+    case(monkeypatch, body, prefix="bmail")
+    status, keys, answer = out["ok"]
+    assert status == 200 and keys == ["id", "accepted"] and answer["accepted"] is True, out["ok"]
+    assert out["key_bad"][0] == 400 and out["key_reserved"] == (400, "idempotency_key_invalid")
+    for label in ("subject_empty", "body_empty", "subject_long", "body_long"):
+        st, code = out[label]
+        assert st == 400 and str(code).startswith(label.split("_")[0] + "_"), (label, out[label])
+    assert out["censored"] == (400, "censored")
+    assert out["not_banned"] == (409, "not_banned", False)
+    assert out["rows"] == 1
+
+
+def test_an_account_with_no_live_row_is_400_and_no_admin_left_is_503(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        _steam(env), _seen(env)
+        admin = await _admin(env, "Only Admin")
+        async with _client(env) as c:
+            env.serial += 1
+            ghost = str(main_steam_base() + 900000 + env.serial)
+            await _ban(c, admin, ghost)                     # an id ban: no players row
+            r = await _mint(c, ghost)
+            out["ghost_mint"] = r.status_code
+            r = await _appeal(c, r.json()["ban_token"])
+            out["ghost"] = (r.status_code, _detail(r))
+            r = await c.get(ME, headers=bh((await _mint_after(env, c, ghost))))
+            out["ghost_me"] = (r.status_code, r.json().get("appeal_rev"))
+            p, token = await _banned(env, c, admin, "Lonely Account")
+            await env.conn.execute(
+                "INSERT INTO player_bans (id, steam_id, reason, banned_by_steam_id, banned_at, expires_at)"
+                " VALUES (gen_random_uuid(), $1, 'admin banned', $1, NOW(), NOW() + INTERVAL '1 day')", admin)
+            r = await _appeal(c, token)
+            out["no_admin"] = (r.status_code, _detail(r))
+            out["rows"] = await env.conn.fetchval("SELECT count(*) FROM mail_messages WHERE kind = 'ban_appeal'")
+            out["posts"] = await env.conn.fetchval("SELECT count(*) FROM pending_channel_posts")
+    case(monkeypatch, body, prefix="bmail")
+    assert out["ghost_mint"] == 200 and out["ghost"] == (400, "appeal_unavailable"), out
+    assert out["ghost_me"] == (200, 0)
+    assert out["no_admin"] == (503, "appeal_no_admin") and out["rows"] == 0 and out["posts"] == 0, out
+
+
+def main_steam_base():
+    from inv_pg import STEAM_BASE
+    return STEAM_BASE
+
+
+async def _mint_after(env, c, sid):
+    """A fresh mint past the spacing: the token of the newest row."""
+    await _age(env, sid)
+    r = await _mint(c, sid)
+    assert r.status_code == 200, r.text
+    return r.json()["ban_token"]

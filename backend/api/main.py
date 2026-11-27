@@ -90293,3 +90293,136 @@ async def ban_me(request: Request, db: AsyncSession = Depends(get_db)):
         return {"banned": False, "reason": None, "banned_at": None, "ban_expires_at": None,
                 "ban_seconds_left": None, "appeal_rev": rev}
     return {"banned": True, **_ban_facts(ban), "appeal_rev": rev}
+
+
+
+# The appeal (BAN-MAIL-1, BAN-R5): one message of kind ban_appeal, its own
+# thread, one delivered copy to each live admin (admin_users joined to a live
+# players row; not the sender; not an admin under an active ban), the admin's
+# blocks and preferences not applied. Limits on the sender's own ban_appeal
+# rows under the sender lock: one per BAN_APPEAL_SPACING_MIN minutes and
+# BAN_APPEAL_DAY_MAX per day. No send receipt (migration 415's receipts know
+# direct and system_broadcast only): the row's key is derived from the
+# request's (_ban_appeal_key) in the reserved space no mail request can name,
+# and a retried key finds its row by (sender_id, key) and compares the texts.
+BAN_APPEAL_SPACING_MIN = 10
+BAN_APPEAL_DAY_MAX = 5
+BAN_APPEAL_DISCORD_BODY = 300
+
+
+class _BanAppealReq(BaseModel):
+    subject: str = ""
+    body: str = ""
+    idempotency_key: str = ""
+
+
+def _ban_appeal_key(sender_id, key) -> UUID:
+    """sha256 of kind|sender|key as a UUID with the version digit (the 13th
+    hex digit) 0: the reserved space _mail_parse_key refuses, so no mail
+    request's key and no other sender's appeal can meet it."""
+    h = hashlib.sha256(("ban_appeal|%s|%s" % (sender_id, key)).encode()).hexdigest()[:32]
+    return UUID(h[:12] + "0" + h[13:])
+
+
+_BAN_APPEAL_FANOUT_SQL = (
+    "INSERT INTO mail_recipients (message_id, recipient_id, kind, delivery)"
+    " SELECT CAST(:mid AS uuid), p.id, 'to', 'delivered'"
+    "   FROM admin_users au JOIN players p ON p.steam_id = au.steam_id"
+    "  WHERE p.deleted_at IS NULL AND p.id <> CAST(:sid AS uuid)"
+    "    AND NOT EXISTS (SELECT 1 FROM player_bans ab WHERE ab.steam_id = au.steam_id AND "
+    + player_ban_active_sql("ab") + ")"
+    "    FOR KEY SHARE OF p"
+    " RETURNING 1")
+
+_BAN_APPEAL_RATE_SQL = (
+    "SELECT COUNT(*) AS per_day,"
+    "       CEIL(EXTRACT(EPOCH FROM (MAX(created_at)"
+    "            + make_interval(mins => CAST(:spacing AS integer)) - NOW()))) AS spacing_wait,"
+    "       CEIL(EXTRACT(EPOCH FROM (MIN(created_at) + make_interval(days => 1) - NOW()))) AS day_wait"
+    "  FROM mail_messages"
+    " WHERE sender_id = :sid AND kind = 'ban_appeal' AND created_at > NOW() - make_interval(days => 1)")
+
+
+async def _ban_appeal_rate_or_raise(db: AsyncSession, sender_id) -> None:
+    """429 {error: appeal_rate_limited, retry_after} with Retry-After, the
+    longest wait of the exhausted windows, by the database's clock."""
+    row = (await db.execute(text(_BAN_APPEAL_RATE_SQL),
+                            {"sid": sender_id, "spacing": BAN_APPEAL_SPACING_MIN})).mappings().first() or {}
+    waits = []
+    if row.get("spacing_wait") is not None and int(row["spacing_wait"]) > 0:
+        waits.append(int(row["spacing_wait"]))
+    if int(row.get("per_day") or 0) >= BAN_APPEAL_DAY_MAX and row.get("day_wait") is not None:
+        waits.append(max(1, int(row["day_wait"])))
+    if waits:
+        wait = max(waits)
+        raise HTTPException(status_code=429, detail={"error": "appeal_rate_limited", "retry_after": wait},
+                            headers={"Retry-After": str(wait)})
+
+
+@app.post("/api/v1/ban/appeal", tags=["Mod"])
+async def ban_appeal_send(req: _BanAppealReq, request: Request, db: AsyncSession = Depends(get_db)):
+    """An appeal to the admins from the ban session X-Ban-Token names
+    (BAN-MAIL-1). 401 ban_session_required (_ban_caller); 409 not_banned when
+    no ban stands, before the lock and again under it; 400 the mail text
+    codes, idempotency_key_invalid, idempotency_key_reused (the key's row
+    holds another text), censored, appeal_unavailable (no live players row);
+    429 appeal_rate_limited; 503 appeal_no_admin (no admin to address).
+    A chat mute does not stop it. Answers {id, accepted}."""
+    caller = await _ban_caller(request, db)
+    if caller["ban"] is None:
+        raise HTTPException(status_code=409, detail="not_banned")
+    key = _mail_parse_key(req.idempotency_key)
+    subject = _mail_text_or_raise(req.subject, field="subject", subject=True)
+    body = _mail_text_or_raise(req.body, field="body", subject=False)
+    sid = caller["steam_id"]
+    rows = await _mail_lock_identities(db, sid, missing={sid: (400, "appeal_unavailable")})
+    pid = rows[sid]["id"]
+    await _mail_lock_sender(db, pid)
+    ban = await _ban_session_ban(db, sid)
+    if ban is None:
+        raise HTTPException(status_code=409, detail="not_banned")
+    if ban["id"] != caller["ban"]["id"]:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    derived = _ban_appeal_key(pid, key)
+    prior = (await db.execute(text(
+        "SELECT id, subject, body FROM mail_messages WHERE sender_id = :sid AND idempotency_key = :k"
+    ), {"sid": pid, "k": derived})).mappings().first()
+    if prior is not None:
+        if prior["subject"] != subject or prior["body"] != body:
+            raise HTTPException(status_code=400, detail="idempotency_key_reused")
+        await db.rollback()
+        return {"id": str(prior["id"]), "accepted": True}
+    sender = dict((await db.execute(text(
+        "SELECT id, steam_id, display_name FROM players WHERE id = :pid"), {"pid": pid})).mappings().first())
+    await _mail_censor_or_raise(db, sender, subject, body)
+    await _ban_appeal_rate_or_raise(db, pid)
+    mid = uuid.uuid4()
+    await db.execute(text(
+        "INSERT INTO mail_messages"
+        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via)"
+        " VALUES (:id, :sid, 'ban_appeal', :id, NULL, :subj, :body, :key, 'game')"
+    ), {"id": mid, "sid": pid, "subj": subject, "body": body, "key": derived})
+    n = len((await db.execute(text(_BAN_APPEAL_FANOUT_SQL), {"mid": mid, "sid": pid})).fetchall())
+    if n == 0:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail="appeal_no_admin")
+    await db.execute(text(
+        "UPDATE mail_messages SET recipient_count = CAST(:n AS integer) WHERE id = :mid"), {"n": n, "mid": mid})
+    await db.execute(text(_MAIL_REV_BUMP_SQL), {"mid": mid})
+    # #scr-admin: the plain name (no id), the subject and the body's first
+    # characters, each through the outbox's mention-safe helpers; a failure
+    # is printed as a class name and swallowed.
+    try:
+        async with db.begin_nested():
+            await db.execute(text(
+                "INSERT INTO pending_channel_posts (channel_id, content) VALUES (:ch, :c)"
+            ), {"ch": MAIL_ADMIN_CHANNEL_ID,
+                "c": "**Ban appeal** from **%s**: %s\n%s" % (
+                    _dtext.escape_name(sender.get("display_name") or "?", 128),
+                    _mail_discord_safe(subject, MAIL_SUBJECT_MAX),
+                    _mail_discord_safe(body, BAN_APPEAL_DISCORD_BODY))})
+    except Exception as ex:
+        print("[BAN-APPEAL] channel post failed: %s" % type(ex).__name__)
+    await db.commit()
+    print("[BAN-APPEAL] sent")
+    return {"id": str(mid), "accepted": True}

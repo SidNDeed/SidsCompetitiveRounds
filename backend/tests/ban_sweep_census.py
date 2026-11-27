@@ -1281,6 +1281,10 @@ OPEN_ROUTES = {
         "the ban session's mint (BAN-MAIL-1, BAN-R1): open only to an account under an active ban (409"
         " not_banned otherwise, before Steam and again under the identity key); writes only the account's own"
         " ban_sessions row, which the three ban routes alone read"),
+    ("POST", "/api/v1/ban/appeal"): (
+        "the ban appeal (BAN-MAIL-1, BAN-R1): reached only through the ban session (_ban_caller), 409"
+        " not_banned once the ban has ended; writes one ban_appeal message from the account to the admins"
+        " and its Discord post, spaced and capped per day"),
     ("POST", "/api/v1/queue/leave"): "an exit (BAN-R4): removes the caller's own 1v1 queue row",
     ("POST", "/api/v1/queue/decline"): (
         "an exit (BAN-R17): the 1v1 decline; a mismatched pair writes nothing, and the ban removed"
