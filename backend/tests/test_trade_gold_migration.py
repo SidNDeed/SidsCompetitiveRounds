@@ -11,14 +11,19 @@ DATABASE (SCR_MIGRATION_TEST_PG_DSN, the migration suite's variable; each
 test in its own throwaway schema, dropped after): the prerequisite is
 353's own pc_trades statement and guard function, sliced from the file, over
 a players table of ids. 434 applies, a second run replaces no constraint,
-index or function body, writes no row and rewrites no catalog row (the row
-versions of every relation, column, constraint, trigger and function stand;
-the mutant that replaces the guard with its own identical body on every run
-is seen); a standing object of each kind in another shape (a relation of a
-new table's name, a nullable gold column, a gold column without a default, a
-same-named CHECK, a same-named function body, a same-named index, a disabled
-guard trigger) refuses the whole file, and the schema afterwards reads as it
-did before the run; the CHECKs admit the three shapes
+index or function body and writes no row of pg_class, pg_attribute,
+pg_attrdef, pg_constraint, pg_index, pg_depend, pg_description, pg_trigger
+or pg_proc belonging to the schema's objects (xmin and ctid; the mutant that
+replaces the guard with its own identical body on every run is seen); with
+none of its columns and tables standing it makes and marks each (the mutant
+that leaves one mark unwritten is seen); every state in which a column or a
+table of its names stands without its mark, or some stand and some do not,
+is refused with the catalog rows and the row counts as before the run, each
+case beside the mutant (the mark's test removed, or the refusals removed)
+under which it is not refused, and a control with nothing planted that
+applies under the file and every mutant; a function of the guard's name with
+a third definition is refused; the rollback refuses an unmarked column and
+an unmarked table; the CHECKs admit the three shapes
 (cards for cards, gold for cards, cards and gold for cards) at 1 and 2000
 and refuse 2001, a negative, gold on both sides, gold for nothing and an
 empty side without gold; the guard refuses a change of either gold column;
@@ -30,6 +35,7 @@ Without the DSN every database test FAILS by name; set
 SCR_MIGRATION_TEST_PG_OPTOUT=1 to waive the coverage deliberately.
 """
 import asyncio
+import hashlib
 import os
 import re
 import sys
@@ -259,38 +265,176 @@ def _p(k=1):
     return sorted(uuid.uuid4() for _ in range(k))
 
 
+_MARK_RE = re.compile(r"mark CONSTANT pg_catalog\.text := '(trade gold 434, DDL sha256 [0-9a-f]{64})';")
+
+
+def _ddl_digest(sql):
+    """The SHA-256 of the lines strictly between 434's DDL START and DDL END
+    lines, comment and blank lines dropped and each line trimmed."""
+    lines = sql.replace("\r\n", "\n").split("\n")
+    starts = [i for i, s in enumerate(lines) if s.strip() == "-- DDL START"]
+    ends = [i for i, s in enumerate(lines) if s.strip() == "-- DDL END"]
+    assert len(starts) == 1 and len(ends) == 1 and starts[0] < ends[0], (starts, ends)
+    keep = [s.strip() for s in lines[starts[0] + 1:ends[0]]]
+    return hashlib.sha256("\n".join(s for s in keep if s and not s.startswith("--")).encode("utf-8")).hexdigest()
+
+
+def _mark(name=MIGRATION):
+    found = _MARK_RE.findall(_text(name))
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_434s_mark_is_the_digest_of_its_ddl_and_the_rollbacks_mark_is_434s():
+    assert _mark() == "trade gold 434, DDL sha256 " + _ddl_digest(_text(MIGRATION))
+    assert _mark(ROLLBACK) == _mark()
+
+
+def test_no_model_declares_an_object_434_makes():
+    """No table of models.py is pc_trades or one of the three tables, so a
+    database built from the models makes none of 434's columns or tables
+    (the test builds of test_pc_trades.py make pc_trades from 353)."""
+    sys.path.insert(0, str(SQL_DIR.parent / "api"))
+    import models
+    declared = set(models.Base.metadata.tables)
+    assert not declared & ({"pc_trades"} | set(NEW_TABLES)), declared & ({"pc_trades"} | set(NEW_TABLES))
+
+
+def test_434_holds_353s_guard_body_exactly():
+    """434 replaces pc_trades_guard only while its definition is 353's; its
+    copy of 353's body is 353's text exactly."""
+    assert _body(_text(MIGRATION), "$g353$") == _body_353()
+
+
+# The catalogs a run of 434 could write, and the rows of each that belong to
+# this schema's objects: xmin and ctid of each row. Equal before and after
+# means no row of them was written (an UPDATE gives a row a new xmin and
+# ctid even when every value it writes is the one already there; an INSERT
+# or a DELETE adds or removes a row).
+_VERSIONS_SQL = """
+WITH ns AS (SELECT oid FROM pg_namespace WHERE nspname = current_schema()),
+rel AS (SELECT oid FROM pg_class WHERE relnamespace = (SELECT oid FROM ns)),
+con AS (SELECT oid FROM pg_constraint WHERE connamespace = (SELECT oid FROM ns)),
+fn AS (SELECT oid FROM pg_proc WHERE pronamespace = (SELECT oid FROM ns)),
+ty AS (SELECT oid FROM pg_type WHERE typnamespace = (SELECT oid FROM ns)),
+def AS (SELECT oid FROM pg_attrdef WHERE adrelid IN (SELECT oid FROM rel)),
+trg AS (SELECT oid FROM pg_trigger WHERE tgrelid IN (SELECT oid FROM rel)),
+obj AS (SELECT oid FROM rel UNION SELECT oid FROM con UNION SELECT oid FROM fn UNION SELECT oid FROM ty
+        UNION SELECT oid FROM def UNION SELECT oid FROM trg)
+SELECT 'pg_class ' || relname || ' ' || xmin::text || ' ' || ctid::text AS v FROM pg_class
+ WHERE oid IN (SELECT oid FROM rel)
+UNION ALL SELECT 'pg_attribute ' || attrelid::regclass::text || '.' || attname || ' ' || xmin::text || ' ' || ctid::text
+  FROM pg_attribute WHERE attrelid IN (SELECT oid FROM rel)
+UNION ALL SELECT 'pg_attrdef ' || adrelid::regclass::text || '.' || adnum || ' ' || xmin::text || ' ' || ctid::text
+  FROM pg_attrdef WHERE oid IN (SELECT oid FROM def)
+UNION ALL SELECT 'pg_constraint ' || conname || ' ' || xmin::text || ' ' || ctid::text
+  FROM pg_constraint WHERE oid IN (SELECT oid FROM con)
+UNION ALL SELECT 'pg_index ' || indexrelid::regclass::text || ' ' || xmin::text || ' ' || ctid::text
+  FROM pg_index WHERE indrelid IN (SELECT oid FROM rel)
+UNION ALL SELECT 'pg_depend ' || classid || '/' || objid || '/' || objsubid || '>' || refclassid || '/' || refobjid
+                 || '/' || refobjsubid || ' ' || xmin::text || ' ' || ctid::text
+  FROM pg_depend WHERE objid IN (SELECT oid FROM obj) OR refobjid IN (SELECT oid FROM obj)
+UNION ALL SELECT 'pg_description ' || classoid || '/' || objoid || '/' || objsubid || ' ' || xmin::text || ' '
+                 || ctid::text
+  FROM pg_description WHERE objoid IN (SELECT oid FROM obj)
+UNION ALL SELECT 'pg_trigger ' || tgname || ' ' || xmin::text || ' ' || ctid::text
+  FROM pg_trigger WHERE oid IN (SELECT oid FROM trg)
+UNION ALL SELECT 'pg_proc ' || proname || ' ' || xmin::text || ' ' || ctid::text
+  FROM pg_proc WHERE oid IN (SELECT oid FROM fn)
+ORDER BY 1"""
+
+
 async def _versions(conn):
-    """The row version (xmin) of every catalog row of this schema's objects:
-    each relation, column, constraint, trigger and function. A statement
-    that rewrites a catalog row gives it a new version even when every value
-    it writes is the one already there (CREATE OR REPLACE FUNCTION with an
-    identical body, an ALTER that changes nothing visible), so equal versions
-    mean that no DDL touched the object."""
-    rows = await conn.fetch("""
-        SELECT 'relation ' || c.relname || ' ' || c.xmin::text AS v FROM pg_class c
-         WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
-        UNION ALL
-        SELECT 'column ' || c.relname || '.' || a.attname || ' ' || a.xmin::text FROM pg_attribute a
-          JOIN pg_class c ON c.oid = a.attrelid
-         WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) AND a.attnum > 0
-        UNION ALL
-        SELECT 'constraint ' || x.conname || ' ' || x.xmin::text FROM pg_constraint x
-         WHERE x.connamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
-        UNION ALL
-        SELECT 'trigger ' || g.tgname || ' ' || g.xmin::text FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
-         WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
-        UNION ALL
-        SELECT 'function ' || p.proname || ' ' || p.xmin::text FROM pg_proc p
-         WHERE p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
-         ORDER BY 1""")
-    return [r["v"] for r in rows]
+    """The catalog rows' versions (above) and the row count of every table of
+    the schema 434 touches or makes."""
+    rows = [r["v"] for r in await conn.fetch(_VERSIONS_SQL)]
+    counts = []
+    for t in ("pc_trades",) + NEW_TABLES:
+        if await conn.fetchval("SELECT to_regclass($1) IS NOT NULL", t):
+            counts.append("%s %s" % (t, await conn.fetchval('SELECT count(*) FROM "%s"' % t)))
+    return rows, counts
 
 
-# The mutant of F10's form: the function step replaced unconditionally, with
-# the identical body, on every run.
-_ALWAYS_REPLACE = ("  -- 3b. the body as it stands after the step\n",
-                   "  EXECUTE pg_catalog.format('CREATE OR REPLACE FUNCTION %I.pc_trades_guard() RETURNS trigger"
-                   " LANGUAGE plpgsql AS %L', sch, guard_body);\n")
+async def _marks(conn):
+    """434's mark as the catalog reads it on each column and each table."""
+    cols = await conn.fetch("""
+        SELECT a.attname, col_description(a.attrelid, a.attnum) AS d FROM pg_attribute a
+         WHERE a.attrelid = 'pc_trades'::regclass AND a.attname = ANY($1::text[]) AND NOT a.attisdropped
+         ORDER BY 1""", list(GOLD_COLUMNS))
+    tabs = await conn.fetch("""
+        SELECT c.relname, obj_description(c.oid, 'pg_class') AS d FROM pg_class c
+         WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
+           AND c.relname = ANY($1::text[]) ORDER BY 1""", list(NEW_TABLES))
+    return {r[0]: r[1] for r in list(cols) + list(tabs)}
+
+
+def _mutant(sql, old, new, count=1):
+    assert sql.count(old) == count, (old, sql.count(old))
+    return sql.replace(old, new)
+
+
+# Mutants of 434, each the text edit named.
+_MUTANTS = {
+    # the mark's test removed: an unmarked column or table reads as marked
+    "mark test removed": [("THEN 'marked' ELSE 'unmarked' END", "THEN 'marked' ELSE 'marked' END", 2),
+                          ("    RAISE EXCEPTION '434: post-check: marked columns,",
+                           "    RAISE NOTICE '434: post-check: marked columns,", 1)],
+    # the refusals removed: a state neither all absent nor all marked runs on
+    "refusals removed": [
+        ("    RAISE EXCEPTION '434: the gold columns of pc_trades and the three tables are neither",
+         "    RAISE NOTICE '434: the gold columns of pc_trades and the three tables are neither", 1),
+        ("    RAISE EXCEPTION '434: post-check: marked columns,",
+         "    RAISE NOTICE '434: post-check: marked columns,", 1)],
+    # one mark not written
+    "a column mark dropped": [("    EXECUTE pg_catalog.format('COMMENT ON COLUMN %I.pc_trades.gold_returned_at IS %L', sch, mark);\n",
+                               "", 1),
+                              ("    RAISE EXCEPTION '434: post-check: marked columns,",
+                               "    RAISE NOTICE '434: post-check: marked columns,", 1)],
+    # the function step made unconditional, with the same body
+    "identical body replaced": [("  -- 3. the post-check:",
+                                 "  EXECUTE pg_catalog.format('CREATE OR REPLACE FUNCTION %I.pc_trades_guard() RETURNS trigger"
+                                 " LANGUAGE plpgsql AS %L', sch, guard_body);\n  -- 3. the post-check:", 1)],
+}
+
+
+def _sql(mutant=None):
+    sql = _text(MIGRATION)
+    for old, new, count in _MUTANTS.get(mutant, ()):
+        sql = _mutant(sql, old, new, count)
+    return sql
+
+
+async def _apply(conn, sql):
+    """Run a 434 text; None, or the refusal's text after rolling back the
+    file's own open transaction."""
+    try:
+        await conn.execute(sql)
+        return None
+    except asyncpg.PostgresError as e:
+        await conn.execute("ROLLBACK")
+        return str(e)
+
+
+def test_434_mutants_are_edits_of_the_file():
+    for name in _MUTANTS:
+        assert _sql(name) != _text(MIGRATION), name
+
+
+@pytest.mark.parametrize("mutant", [None, "a column mark dropped"])
+def test_434_makes_and_marks_every_column_and_table_when_none_stands(pg, mutant):
+    """None of 434's columns and tables stands: all are made and each carries
+    the mark. The mutant leaves one mark unwritten (and its post-check
+    quiet); the control is the file."""
+    async def go():
+        conn, schema = await _schema(pg)
+        try:
+            refused = await _apply(conn, _sql(mutant))
+            return refused, await _marks(conn)
+        finally:
+            await _drop(conn, schema)
+    refused, marks = _run(go())
+    ok = refused is None and marks == {n: _mark() for n in GOLD_COLUMNS + NEW_TABLES}
+    assert ok is (mutant is None), (mutant, refused, marks)
 
 
 def _twice(pg, sql):
@@ -312,9 +456,13 @@ def _twice(pg, sql):
 
 
 def test_434_applies_and_a_second_run_changes_nothing(pg):
-    first, second, v1, v2, gold, tables = _twice(pg, _text(MIGRATION))
+    """The second run writes no row of pg_class, pg_attribute, pg_attrdef,
+    pg_constraint, pg_index, pg_depend, pg_description, pg_trigger or
+    pg_proc that belongs to the schema's objects (xmin and ctid equal) and
+    no row of pc_trades or the three tables."""
+    first, second, v1, v2, gold, tables = _twice(pg, _sql())
     assert first == second, "the second run moved an object, a body or a row"
-    assert v1 == v2, "the second run rewrote a catalog row: %r" % sorted(set(v2) - set(v1))
+    assert v1 == v2, "the second run wrote a catalog row: %r" % sorted(set(v2[0]) ^ set(v1[0]))
     names = [c[0] for c in first[0]]
     for name in GOLD_CHECKS:
         assert name in names, name
@@ -329,102 +477,128 @@ def test_434_mutant_an_identical_body_replaced_on_every_run_is_seen(pg):
     unconditional (the same body written again) leaves every definition and
     every row as it was and still rewrites pg_proc's row, which the
     versions measure."""
-    sql = _text(MIGRATION)
-    assert sql.count(_ALWAYS_REPLACE[0]) == 1
-    first, second, v1, v2, _gold, _tables = _twice(pg, sql.replace(_ALWAYS_REPLACE[0], _ALWAYS_REPLACE[1], 1))
+    first, second, v1, v2, _gold, _tables = _twice(pg, _sql("identical body replaced"))
     assert first == second                           # the definitions and the body read the same
-    changed = sorted(set(v2) - set(v1))
-    assert changed and all(v.startswith("function pc_trades_guard ") for v in changed), changed
+    changed = sorted(set(v2[0]) - set(v1[0]))
+    assert changed and any(v.startswith("pg_proc pc_trades_guard ") for v in changed), changed
 
 
-async def _catalog(conn):
-    """Everything of this schema a 434 run could change: each relation with
-    its columns, every constraint and index definition, every trigger, every
-    function body, and 434's three tables by name."""
-    cols = await conn.fetch("""
-        SELECT c.relname, c.relkind::text, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
-               pg_get_expr(d.adbin, d.adrelid)
-          FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-          LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
-         WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
-         ORDER BY 1, 3""")
-    cons = await conn.fetch("""
-        SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
-         WHERE connamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) ORDER BY 1""")
-    idx = await conn.fetch("""
-        SELECT ic.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid
-         WHERE ic.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) ORDER BY 1""")
-    trg = await conn.fetch("""
-        SELECT g.tgname, pg_get_triggerdef(g.oid), g.tgenabled::text FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
-         WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) AND NOT g.tgisinternal
-         ORDER BY 1""")
-    fns = await conn.fetch("""
-        SELECT proname, prosrc FROM pg_proc
-         WHERE pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema()) ORDER BY 1""")
-    return [[tuple(r) for r in part] for part in (cols, cons, idx, trg, fns)]
+async def _plant_full_unmarked(conn):
+    """434's own statements without its marks: every object of exactly the
+    file's shape, none marked."""
+    sql = _text(MIGRATION)
+    for line in [l for l in sql.split("\n") if l.strip().startswith("EXECUTE pg_catalog.format('COMMENT ON ")]:
+        sql = _mutant(sql, line + "\n", "")
+    sql = _mutant(sql, "    RAISE EXCEPTION '434: post-check: marked columns,",
+                  "    RAISE NOTICE '434: post-check: marked columns,")
+    await conn.execute(sql)
 
 
-# Each case plants, after 353, one object that 434 would otherwise leave
-# alone, in a shape other than the one 434 creates (H3); the control plants
-# nothing. (name, planted SQL, a word of the refusal)
+async def _plant_then_unmark(conn, what):
+    await conn.execute(_text(MIGRATION))
+    if what in GOLD_COLUMNS:
+        await conn.execute("COMMENT ON COLUMN pc_trades.%s IS NULL" % what)
+    else:
+        await conn.execute("COMMENT ON TABLE %s IS NULL" % what)
+
+
+async def _plant_one_marked_table(conn):
+    await conn.execute("CREATE TABLE pc_trade_gold_pauses (player_id UUID PRIMARY KEY,"
+                       " paused_at TIMESTAMPTZ NOT NULL DEFAULT now(), paused_by TEXT NOT NULL, mark_id BIGINT NULL)")
+    await conn.execute("COMMENT ON TABLE pc_trade_gold_pauses IS '%s'" % _mark())
+
+
+async def _plant_collation(conn):
+    other = await conn.fetchval("SELECT current_schema()") + "_c"
+    await conn.execute('CREATE SCHEMA "%s"' % other)
+    await conn.execute('CREATE COLLATION "%s"."C" (locale = \'C\')' % other)
+    await conn.execute('CREATE TABLE pc_trade_gold_pauses (player_id UUID PRIMARY KEY,'
+                       ' paused_at TIMESTAMPTZ NOT NULL DEFAULT now(), paused_by TEXT COLLATE "%s"."C" NOT NULL,'
+                       ' mark_id BIGINT NULL)' % other)
+    return other
+
+
+def _sql_plant(stmt):
+    async def plant(conn):
+        await conn.execute(stmt)
+    return plant
+
+
+# Each case: (name, the planting, a word of the refusal, the mutant that
+# turns the refusal test red). Every planted object is unmarked by this
+# file, or the state is mixed.
+_NEITHER = "neither all absent nor all marked"
 _PLANTS = [
-    ("a relation of a new table's name", "CREATE TABLE pc_trade_gold_pauses (dummy integer)",
-     "pc_trade_gold_pauses has another shape"),
-    ("a nullable gold column", "ALTER TABLE pc_trades ADD COLUMN a_gold integer DEFAULT 0",
-     "the gold columns of pc_trades have another shape"),
-    ("a gold column without a default", "ALTER TABLE pc_trades ADD COLUMN b_gold integer NOT NULL",
-     "the gold columns of pc_trades have another shape"),
-    ("a CHECK of the same name with another definition",
-     "ALTER TABLE pc_trades ADD COLUMN a_gold INTEGER NOT NULL DEFAULT 0, ADD COLUMN b_gold INTEGER NOT NULL DEFAULT 0,"
-     " ADD CONSTRAINT pc_trades_gold_range CHECK (a_gold BETWEEN 0 AND 5000 AND b_gold BETWEEN 0 AND 5000)",
-     "the gold CHECKs of pc_trades have another definition"),
+    ("434's whole shape, unmarked", _plant_full_unmarked, _NEITHER, "mark test removed"),
+    ("an identical table without the mark beside marked objects",
+     lambda conn: _plant_then_unmark(conn, "pc_trade_review_params"), _NEITHER, "mark test removed"),
+    ("an identical column without the mark beside marked objects",
+     lambda conn: _plant_then_unmark(conn, "a_gold"), _NEITHER, "mark test removed"),
+    ("one table of the three standing, marked", _plant_one_marked_table, _NEITHER, "refusals removed"),
+    ("a relation of a new table's name", _sql_plant("CREATE TABLE pc_trade_gold_pauses (dummy integer)"),
+     _NEITHER, "refusals removed"),
+    ("a nullable gold column", _sql_plant("ALTER TABLE pc_trades ADD COLUMN a_gold integer DEFAULT 0"),
+     _NEITHER, "refusals removed"),
+    ("a gold column with a CHECK of its own",
+     _sql_plant("ALTER TABLE pc_trades ADD COLUMN a_gold INTEGER NOT NULL DEFAULT 0 CHECK (a_gold < 7)"),
+     _NEITHER, "refusals removed"),
+    ("a gold column with a unique index of its own",
+     _sql_plant("ALTER TABLE pc_trades ADD COLUMN b_gold INTEGER NULL; CREATE UNIQUE INDEX pct_b ON pc_trades (b_gold)"),
+     _NEITHER, "refusals removed"),
+    ("a gold column with a foreign key of its own",
+     _sql_plant("ALTER TABLE pc_trades ADD COLUMN gold_moved_at UUID NULL REFERENCES players (id)"),
+     _NEITHER, "refusals removed"),
+    ("a table whose column uses a collation of the same name from another schema", _plant_collation,
+     _NEITHER, "refusals removed"),
     ("a function of the same name with another body",
-     "CREATE OR REPLACE FUNCTION pc_trades_guard() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
-     "neither 353's nor this file's"),
-    ("an index of the same name with another definition",
-     "CREATE TABLE pc_trade_review_marks (id BIGSERIAL PRIMARY KEY, player_id UUID NOT NULL, trade_id UUID NULL,"
-     " params_digest TEXT NOT NULL, measures JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
-     " cleared_at TIMESTAMPTZ NULL, cleared_by TEXT NULL, CONSTRAINT pc_trade_review_marks_cleared"
-     " CHECK ((cleared_at IS NULL) = (cleared_by IS NULL)));"
-     " CREATE INDEX pc_trade_review_marks_one_open ON pc_trade_review_marks (player_id)",
-     "pc_trade_review_marks has another shape"),
-    ("the guard's trigger disabled", "ALTER TABLE pc_trades DISABLE TRIGGER pc_trades_guard",
-     "the triggers calling pc_trades_guard differ"),
-    ("nothing planted (the control)", "", None),
+     _sql_plant("CREATE OR REPLACE FUNCTION pc_trades_guard() RETURNS trigger LANGUAGE plpgsql"
+                " AS $$ BEGIN RETURN NEW; END $$"),
+     "neither 353's nor this file's", None),
 ]
 
 
+@pytest.mark.parametrize("mutant", [None, "mutant"])
 @pytest.mark.parametrize("case", _PLANTS, ids=[c[0] for c in _PLANTS])
-def test_434_refuses_a_standing_object_of_another_shape_and_nothing_of_it_stands(pg, case):
-    name, plant, word = case
+def test_434_refuses_a_standing_object_it_did_not_mark_and_changes_nothing(pg, case, mutant):
+    """Each planted state is refused, and the catalog rows (xmin and ctid,
+    the catalogs of _VERSIONS_SQL) and the row counts read afterwards as
+    before the run. Under the case's mutant the same state is not refused:
+    the test's refusal assertion turns red there (asserted inverted)."""
+    name, plant, word, mutant_name = case
+    if mutant and mutant_name is None:
+        pytest.skip("no mutant: the function step's refusal is the definition compare itself")
 
     async def go():
         conn, schema = await _schema(pg)
+        other = None
         try:
-            if plant:
-                await conn.execute(plant)
-            before = await _catalog(conn)
-            try:
-                await conn.execute(_text(MIGRATION))
-                refused = None
-            except asyncpg.PostgresError as e:
-                refused = str(e)
-                await conn.execute("ROLLBACK")      # the file's own BEGIN is left open, aborted
-            return before, await _catalog(conn), refused
+            other = await plant(conn)
+            before = await _versions(conn)
+            refused = await _apply(conn, _sql(mutant_name if mutant else None))
+            return before, await _versions(conn), refused
         finally:
+            if isinstance(other, str):
+                await conn.execute('DROP SCHEMA IF EXISTS "%s" CASCADE' % other)
             await _drop(conn, schema)
     before, after, refused = _run(go())
-    if word is None:
-        assert refused is None and after != before, refused
-        return
-    assert refused and word in refused, (name, refused)
-    assert after == before, "a refused 434 left something of itself standing (%s)" % name
+    held = bool(refused) and word in refused and after == before
+    assert held is (not mutant), (name, mutant, refused)
 
 
-def test_434_holds_353s_guard_body_exactly():
-    """434 replaces pc_trades_guard only while it holds 353's body; its copy
-    of that body is 353's text exactly."""
-    assert _body(_text(MIGRATION), "$g353$") == _body_353()
+def test_434_the_control_with_nothing_planted_applies_under_the_file_and_every_mutant(pg):
+    """The control of the refusal tests: with nothing planted the file and
+    each mutant apply, so a red mutant case above is the planted state's."""
+    async def go():
+        out = {}
+        for mutant in [None] + sorted(_MUTANTS):
+            conn, schema = await _schema(pg)
+            try:
+                out[mutant] = await _apply(conn, _sql(mutant))
+            finally:
+                await _drop(conn, schema)
+        return out
+    out = _run(go())
+    assert all(v is None for v in out.values()), out
 
 
 _SHAPES = [
@@ -571,3 +745,39 @@ def test_the_table_refuses_an_execution_or_reversal_of_gold_without_its_mark(pg)
     assert out["reverse_with_mark"] == "done", out
     assert "pc_trades_gold_marks" in out["plain_mark"], out
     assert out["plain_execute"] == "done", out
+
+
+# The rollback drops a column or a table only while it carries 434's mark.
+_RB_MUTANT = ("  IF unmarked IS NOT NULL THEN\n", "  IF false THEN\n")
+
+
+@pytest.mark.parametrize("mutant", [False, True])
+@pytest.mark.parametrize("what", ["pc_trade_review_marks", "gold_moved_at", None])
+def test_the_rollback_refuses_an_unmarked_table_or_column(pg, what, mutant):
+    """434 applied, then one of its tables or columns has its mark removed:
+    the rollback refuses with the catalog rows and row counts unchanged. The
+    mutant (the rollback's mark test removed) drops it; the control (what
+    None: every object marked) rolls back."""
+    rb = _text(ROLLBACK)
+    if mutant:
+        rb = _mutant(rb, *_RB_MUTANT)
+
+    async def go():
+        conn, schema = await _schema(pg)
+        try:
+            await conn.execute(_text(MIGRATION))
+            if what in GOLD_COLUMNS:
+                await conn.execute("COMMENT ON COLUMN pc_trades.%s IS NULL" % what)
+            elif what is not None:
+                await conn.execute("COMMENT ON TABLE %s IS NULL" % what)
+            before = await _versions(conn)
+            refused = await _apply(conn, rb)
+            return before, await _versions(conn), refused
+        finally:
+            await _drop(conn, schema)
+    before, after, refused = _run(go())
+    if what is None:
+        assert refused is None, refused
+        return
+    held = bool(refused) and "without 434's mark" in refused and after == before
+    assert held is (not mutant), (what, mutant, refused)

@@ -10,6 +10,11 @@
 -- ORDER: the api of the gold lane goes first (deploy the previous api, or
 -- every trade route fails on the missing columns).
 --
+-- REFUSES, with nothing changed, while a gold column of pc_trades or a table
+-- of the three names stands without 434's mark (a column or table 434 did
+-- not make is not this file's to drop; the mark is the one 434 writes, the
+-- same literal, which a test holds equal).
+--
 -- REFUSES, with nothing changed, while any pc_trades row holds gold or has
 -- an empty side: 353's CHECK cannot stand over such a row, and dropping the
 -- gold columns would erase what an executed trade paid. Such rows are a
@@ -39,6 +44,8 @@ DO $r434$
 DECLARE
   sch pg_catalog.name := pg_catalog.current_schema();
   tbl pg_catalog.oid := pg_catalog.to_regclass(pg_catalog.format('%I.pc_trades', sch))::pg_catalog.oid;
+  mark CONSTANT pg_catalog.text := 'trade gold 434, DDL sha256 d104806c981c64390decb81b1000c7a4858e4cc513264d6bec1e622f18053f9a';
+  unmarked pg_catalog.text;
   has_gold boolean;
   n_bad int8;
   guard_src text;
@@ -105,6 +112,26 @@ BEGIN
   END IF;
   has_gold := (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = tbl AND a.attname IN ('a_gold', 'b_gold')
                   AND a.attnum > 0 AND NOT a.attisdropped) = 2;
+
+  -- 0. the refusal: a gold column or a table of 434's names standing
+  --    without 434's mark (it was not made by 434)
+  unmarked := (SELECT pg_catalog.string_agg(x.name, ', ' ORDER BY x.name) FROM (
+                 SELECT a.attname::pg_catalog.text AS name FROM pg_catalog.pg_attribute a
+                  WHERE a.attrelid OPERATOR(pg_catalog.=) tbl AND a.attnum > 0 AND NOT a.attisdropped
+                    AND a.attname OPERATOR(pg_catalog.=) ANY (ARRAY['a_gold', 'b_gold', 'gold_moved_at',
+                                                                    'gold_returned_at']::pg_catalog.name[])
+                    AND pg_catalog.col_description(tbl, a.attnum) IS DISTINCT FROM mark
+                 UNION ALL
+                 SELECT c.relname::pg_catalog.text FROM pg_catalog.pg_class c
+                  WHERE c.relnamespace OPERATOR(pg_catalog.=) (SELECT t.relnamespace FROM pg_catalog.pg_class t
+                                                                WHERE t.oid OPERATOR(pg_catalog.=) tbl)
+                    AND c.relname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trade_gold_pauses', 'pc_trade_review_marks',
+                                                                    'pc_trade_review_params']::pg_catalog.name[])
+                    AND (c.relkind OPERATOR(pg_catalog.<>) 'r'::pg_catalog."char"
+                         OR pg_catalog.obj_description(c.oid, 'pg_class') IS DISTINCT FROM mark)) x);
+  IF unmarked IS NOT NULL THEN
+    RAISE EXCEPTION 'rollback 434: % stand(s) without 434''s mark; nothing changed', unmarked;
+  END IF;
 
   -- 1. the refusal: a row with gold or an empty side
   IF has_gold OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = tbl AND conname = 'pc_trades_two_sides') THEN

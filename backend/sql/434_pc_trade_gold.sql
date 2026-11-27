@@ -25,7 +25,7 @@
 --   CHECK pc_trades_two_sides_gold   each side gives a print or gold, and no
 --                    print is on both sides. It REPLACES 353's
 --                    pc_trades_two_sides (each side at least one print), which
---                    this file drops once the new one stands.
+--                    this file drops in the same statement.
 --   FUNCTION pc_trades_guard         353's trigger function, replaced: a side
 --                    may be empty (the gold payer's), and a_gold and b_gold
 --                    join the terms that never change after the proposal.
@@ -52,35 +52,51 @@
 -- setting covers; synchronous_commit = local keeps it from waiting on any
 -- standby. A setting that expires rolls the whole file back.
 --
--- CREATE OR REFUSE. Every object this file would otherwise leave alone is
--- compared with the shape this file creates, and the first difference raises
--- inside the DO block, so the whole transaction rolls back and nothing of this
--- file stands: the four columns (name, type with its modifier, not null,
--- default expression, generated and identity kind, collation); the five
--- CHECKs, each by name and definition, validated; the function
--- pc_trades_guard (exactly one of that name in the schema: no arguments,
--- returns trigger, plpgsql, a function, security invoker, volatile, not
--- strict, no settings of its own) and, after the step below, its body; the
--- trigger pc_trades_guard on pc_trades (the one trigger calling it, its whole
--- definition, enabled); each of the three tables (a permanent ordinary table,
--- row security off, no trigger or rule of its own, no inheritance either way,
--- no other table's constraint referencing it; every column as above; every
--- constraint by name and definition; every index by name and whole
--- definition, valid). The owner and the privileges are not compared: they
--- follow the role that applies the file. A missing pc_trades or
--- pc_trades_guard() refuses the same way.
+-- CREATE OR REFUSE, BY THIS FILE'S MARK. The four columns and the three
+-- tables are new and this file alone makes them, so it either makes them or
+-- finds them carrying its mark, and refuses every other state:
+--   - none of the four columns and none of the three tables stands: the file
+--     adds the columns with the five CHECKs (dropping 353's CHECK in the same
+--     statement), creates the three tables with their keys and index, and
+--     writes its mark on each column (COMMENT ON COLUMN) and each table
+--     (COMMENT ON TABLE). The mark holds the SHA-256 of the statements
+--     between the DDL START and DDL END lines (comment and blank lines
+--     dropped, each line trimmed), so those statements cannot change without
+--     the mark; a test recomputes it from this text. Before that it requires
+--     353's CHECK pc_trades_two_sides standing with 353's definition, whole,
+--     and refuses when a name the statements create already stands (one of
+--     the five CHECKs on pc_trades, a key, the index, the sequence, a table's
+--     row type);
+--   - all four columns and all three tables stand, ordinary tables, each
+--     carrying exactly this mark: the file's own committed work, and nothing
+--     is issued for them. 353's CHECK must then be absent and
+--     pc_trades_two_sides_gold must stand with this file's definition, whole;
+--   - anything else raises, so nothing of the file stands: some without the
+--     others, any one without the mark or marked otherwise (an object of
+--     exactly this file's shape without the mark too), a relation of a
+--     table's name that is not an ordinary table.
+-- A marked column or table shows one thing: it was made by this file. (No
+-- model of models.py declares pc_trades or the three tables, so a database
+-- built from the models makes none of them.) The file does not compare the
+-- shape of an object that carries its mark: what is done to an object after
+-- it was made is not this file's to know. The owner and the privileges
+-- follow the role that applies the file; it grants and revokes nothing.
 --
--- RERUN. A column, CHECK, table or index is created only while absent; 353's
--- CHECK is dropped only while it stands and once its replacement compared
--- equal; the function is replaced only while its body differs from this
--- file's. A second run therefore issues no DDL and writes no row. Re-applying
--- 353 after this file puts 353's guard body back (353 replaces its functions
--- unconditionally); apply this file again after it.
+-- THE GUARD FUNCTION, a changed object of 353: exactly one pc_trades_guard
+-- in the schema, its whole definition (pg_get_functiondef) compared. Equal to
+-- 353's: replaced by this file's body. Equal to this file's: nothing issued.
+-- Any third definition raises. After the step the definition is this file's.
+--
+-- RERUN. A second run finds every object marked and the function's
+-- definition this file's: it issues no DDL, writes no row and changes no
+-- catalog row. Re-applying 353 after this file puts 353's guard body back
+-- (353 replaces its functions unconditionally); apply this file again after
+-- it.
 --
 -- SEARCH PATH. The DO block sets the path for its transaction to
 -- pg_catalog, the table's schema, pg_temp (the temporary schema last), and
--- quote_all_identifiers off (the deparsed texts compared below read it); every
--- function it calls is written with its schema.
+-- quote_all_identifiers off (the deparsed definitions compared above read
+-- it); every function it calls is written with its schema.
 --
 -- DEPLOY ORDER: THIS FILE FIRST, then the api (primary first, then the
 -- standby). The api of this lane reads a_gold and b_gold in every trade
@@ -88,53 +104,29 @@
 -- exist. The api before this file stays safe after it: it never names the new
 -- columns or tables, its inserts take the defaults (0), and every trade it can
 -- propose has a print on each side.
+
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL idle_in_transaction_session_timeout = '5s';
 SET LOCAL statement_timeout = '25s';
 SET LOCAL synchronous_commit = local;
 
-
 DO $m434$
 DECLARE
   sch pg_catalog.name := pg_catalog.current_schema();
   tbl pg_catalog.oid := pg_catalog.to_regclass(pg_catalog.format('%I.pc_trades', sch))::pg_catalog.oid;
   nsp pg_catalog.oid;
-  rel pg_catalog.oid;
-  guard_oid pg_catalog.oid;
-  k pg_catalog.int4;
-  col pg_catalog.text;
+  mark CONSTANT pg_catalog.text := 'trade gold 434, DDL sha256 d104806c981c64390decb81b1000c7a4858e4cc513264d6bec1e622f18053f9a';
+  def_353 CONSTANT pg_catalog.text := 'CHECK (((cardinality(a_prints) >= 1) AND (cardinality(b_prints) >= 1) AND (NOT (a_prints && b_prints))))';
+  def_gold CONSTANT pg_catalog.text := 'CHECK ((((cardinality(a_prints) >= 1) OR (a_gold > 0)) AND ((cardinality(b_prints) >= 1) OR (b_gold > 0)) AND (NOT (a_prints && b_prints))))';
+  all_marked CONSTANT pg_catalog.text := 'a_gold marked, b_gold marked, gold_moved_at marked, gold_returned_at marked'
+                                         ' | pc_trade_gold_pauses marked, pc_trade_review_marks marked, pc_trade_review_params marked';
+  all_absent CONSTANT pg_catalog.text := 'a_gold absent, b_gold absent, gold_moved_at absent, gold_returned_at absent'
+                                         ' | pc_trade_gold_pauses absent, pc_trade_review_marks absent, pc_trade_review_params absent';
   found pg_catalog.text;
-  want pg_catalog.text;
-  guard_src pg_catalog.text;
-  shape_head pg_catalog.text := 'persistence p, row security false/false, own triggers 0, rules 0, inheritance 0, referenced by 0 | ';
-  shape_names pg_catalog.text[] := ARRAY['pc_trade_gold_pauses', 'pc_trade_review_marks', 'pc_trade_review_params'];
-  shape_wants pg_catalog.text[] := ARRAY[
-    'player_id uuid not null default - generated [] identity [] collation -, '
-    'paused_at timestamp with time zone not null default now() generated [] identity [] collation -, '
-    'paused_by text not null default - generated [] identity [] collation default, '
-    'mark_id bigint null default - generated [] identity [] collation -'
-    ' | pc_trade_gold_pauses_pkey PRIMARY KEY (player_id)'
-    ' | CREATE UNIQUE INDEX pc_trade_gold_pauses_pkey USING btree (player_id) valid true',
-    'id bigint not null default nextval(''pc_trade_review_marks_id_seq''::regclass) generated [] identity [] collation -, '
-    'player_id uuid not null default - generated [] identity [] collation -, '
-    'trade_id uuid null default - generated [] identity [] collation -, '
-    'params_digest text not null default - generated [] identity [] collation default, '
-    'measures jsonb not null default - generated [] identity [] collation -, '
-    'created_at timestamp with time zone not null default now() generated [] identity [] collation -, '
-    'cleared_at timestamp with time zone null default - generated [] identity [] collation -, '
-    'cleared_by text null default - generated [] identity [] collation default'
-    ' | pc_trade_review_marks_cleared CHECK (((cleared_at IS NULL) = (cleared_by IS NULL)));'
-    ' pc_trade_review_marks_pkey PRIMARY KEY (id)'
-    ' | CREATE UNIQUE INDEX pc_trade_review_marks_one_open USING btree (player_id) WHERE (cleared_at IS NULL) valid true;'
-    ' CREATE UNIQUE INDEX pc_trade_review_marks_pkey USING btree (id) valid true',
-    'id smallint not null default - generated [] identity [] collation -, '
-    'doc jsonb not null default - generated [] identity [] collation -, '
-    'digest text not null default - generated [] identity [] collation default, '
-    'set_by text not null default - generated [] identity [] collation default, '
-    'set_at timestamp with time zone not null default now() generated [] identity [] collation -'
-    ' | pc_trade_review_params_id_check CHECK ((id = 1)); pc_trade_review_params_pkey PRIMARY KEY (id)'
-    ' | CREATE UNIQUE INDEX pc_trade_review_params_pkey USING btree (id) valid true'];
+  taken pg_catalog.text;
+  guard_oid pg_catalog.oid;
+  guard_def pg_catalog.text;
   guard_body pg_catalog.text := $g434$
 DECLARE
     i integer;
@@ -273,6 +265,7 @@ BEGIN
     RETURN NEW;
 END
 $g353$;
+  def_head pg_catalog.text;
 BEGIN
   IF tbl IS NULL THEN
     RAISE EXCEPTION '434: no pc_trades in the current schema %; apply 353 first. Nothing applied', sch;
@@ -284,144 +277,75 @@ BEGIN
   END IF;
   nsp := (SELECT c.relnamespace FROM pg_catalog.pg_class c WHERE c.oid OPERATOR(pg_catalog.=) tbl);
 
-  -- 1. the four columns, each added while absent; then all four compared
-  FOREACH col IN ARRAY ARRAY['a_gold', 'b_gold']::pg_catalog.text[] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
-                    WHERE a.attrelid OPERATOR(pg_catalog.=) tbl AND a.attname OPERATOR(pg_catalog.=) col::pg_catalog.name
-                      AND a.attnum > 0 AND NOT a.attisdropped) THEN
-      EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD COLUMN %I INTEGER NOT NULL DEFAULT 0', sch, col);
-    END IF;
-  END LOOP;
-  FOREACH col IN ARRAY ARRAY['gold_moved_at', 'gold_returned_at']::pg_catalog.text[] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
-                    WHERE a.attrelid OPERATOR(pg_catalog.=) tbl AND a.attname OPERATOR(pg_catalog.=) col::pg_catalog.name
-                      AND a.attnum > 0 AND NOT a.attisdropped) THEN
-      EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD COLUMN %I TIMESTAMPTZ NULL', sch, col);
-    END IF;
-  END LOOP;
-  found := (SELECT pg_catalog.string_agg(pg_catalog.format(
-                     '%s %s %s default %s generated [%s] identity [%s] collation %s',
-                     a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
-                     CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END,
-                     COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), '-'),
-                     a.attgenerated::pg_catalog.text, a.attidentity::pg_catalog.text,
-                     COALESCE(co.collname::pg_catalog.text, '-')), ', ' ORDER BY a.attname)
-              FROM pg_catalog.pg_attribute a
-              LEFT JOIN pg_catalog.pg_attrdef d
-                     ON d.adrelid OPERATOR(pg_catalog.=) a.attrelid AND d.adnum OPERATOR(pg_catalog.=) a.attnum
-              LEFT JOIN pg_catalog.pg_collation co ON co.oid OPERATOR(pg_catalog.=) a.attcollation
-             WHERE a.attrelid OPERATOR(pg_catalog.=) tbl AND a.attnum > 0 AND NOT a.attisdropped
-               AND a.attname OPERATOR(pg_catalog.=) ANY (ARRAY['a_gold', 'b_gold', 'gold_moved_at',
-                                                               'gold_returned_at']::pg_catalog.name[]));
-  want := 'a_gold integer not null default 0 generated [] identity [] collation -, '
-          'b_gold integer not null default 0 generated [] identity [] collation -, '
-          'gold_moved_at timestamp with time zone null default - generated [] identity [] collation -, '
-          'gold_returned_at timestamp with time zone null default - generated [] identity [] collation -';
-  IF found IS DISTINCT FROM want THEN
-    RAISE EXCEPTION '434: the gold columns of pc_trades have another shape (found: %); nothing applied', found;
-  END IF;
+  -- 1. the four columns and the three tables: each absent, marked or unmarked
+  found := (SELECT pg_catalog.string_agg(pg_catalog.format('%s %s', w.name, COALESCE((
+                     SELECT CASE WHEN pg_catalog.col_description(tbl, a.attnum) OPERATOR(pg_catalog.=) mark
+                                 THEN 'marked' ELSE 'unmarked' END
+                       FROM pg_catalog.pg_attribute a
+                      WHERE a.attrelid OPERATOR(pg_catalog.=) tbl AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname OPERATOR(pg_catalog.=) w.name::pg_catalog.name), 'absent')),
+                   ', ' ORDER BY w.name)
+              FROM (VALUES ('a_gold'), ('b_gold'), ('gold_moved_at'), ('gold_returned_at')) AS w(name))
+           || ' | '
+           || (SELECT pg_catalog.string_agg(pg_catalog.format('%s %s', w.name, COALESCE((
+                     SELECT CASE WHEN c.relkind OPERATOR(pg_catalog.<>) 'r'::pg_catalog."char" THEN 'not a table'
+                                 WHEN pg_catalog.obj_description(c.oid, 'pg_class') OPERATOR(pg_catalog.=) mark
+                                 THEN 'marked' ELSE 'unmarked' END
+                       FROM pg_catalog.pg_class c
+                      WHERE c.relnamespace OPERATOR(pg_catalog.=) nsp
+                        AND c.relname OPERATOR(pg_catalog.=) w.name::pg_catalog.name), 'absent')),
+                   ', ' ORDER BY w.name)
+              FROM (VALUES ('pc_trade_gold_pauses'), ('pc_trade_review_marks'), ('pc_trade_review_params')) AS w(name));
 
-  -- 2. the five CHECKs, each added while absent; then all five compared
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid OPERATOR(pg_catalog.=) tbl
-                    AND conname OPERATOR(pg_catalog.=) 'pc_trades_gold_marks'::pg_catalog.name) THEN
-    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD CONSTRAINT pc_trades_gold_marks'
-      ' CHECK (a_gold > 0 OR b_gold > 0 OR (gold_moved_at IS NULL AND gold_returned_at IS NULL))', sch);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid OPERATOR(pg_catalog.=) tbl
-                    AND conname OPERATOR(pg_catalog.=) 'pc_trades_gold_range'::pg_catalog.name) THEN
-    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD CONSTRAINT pc_trades_gold_range'
-      ' CHECK (a_gold BETWEEN 0 AND 2000 AND b_gold BETWEEN 0 AND 2000)', sch);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid OPERATOR(pg_catalog.=) tbl
-                    AND conname OPERATOR(pg_catalog.=) 'pc_trades_gold_one_side'::pg_catalog.name) THEN
-    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD CONSTRAINT pc_trades_gold_one_side'
-      ' CHECK (a_gold = 0 OR b_gold = 0)', sch);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid OPERATOR(pg_catalog.=) tbl
-                    AND conname OPERATOR(pg_catalog.=) 'pc_trades_gold_for_cards'::pg_catalog.name) THEN
-    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD CONSTRAINT pc_trades_gold_for_cards'
-      ' CHECK ((a_gold = 0 OR cardinality(b_prints) >= 1) AND (b_gold = 0 OR cardinality(a_prints) >= 1))', sch);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid OPERATOR(pg_catalog.=) tbl
-                    AND conname OPERATOR(pg_catalog.=) 'pc_trades_two_sides_gold'::pg_catalog.name) THEN
-    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades ADD CONSTRAINT pc_trades_two_sides_gold'
+  IF found OPERATOR(pg_catalog.=) all_absent THEN
+    -- the create path: no name the statements below create may stand
+    taken := (SELECT pg_catalog.string_agg(x.name, ', ' ORDER BY x.name) FROM (
+                SELECT c.relname::pg_catalog.text AS name FROM pg_catalog.pg_class c
+                 WHERE c.relnamespace OPERATOR(pg_catalog.=) nsp
+                   AND c.relname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trade_gold_pauses_pkey',
+                         'pc_trade_review_marks_pkey', 'pc_trade_review_marks_id_seq', 'pc_trade_review_marks_one_open',
+                         'pc_trade_review_params_pkey']::pg_catalog.name[])
+                UNION ALL
+                SELECT t.typname::pg_catalog.text FROM pg_catalog.pg_type t
+                 WHERE t.typnamespace OPERATOR(pg_catalog.=) nsp
+                   AND t.typname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trade_gold_pauses', 'pc_trade_review_marks',
+                         'pc_trade_review_params', 'pc_trade_review_marks_id_seq']::pg_catalog.name[])
+                UNION ALL
+                SELECT x.conname::pg_catalog.text FROM pg_catalog.pg_constraint x
+                 WHERE x.conrelid OPERATOR(pg_catalog.=) tbl
+                   AND x.conname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trades_gold_marks', 'pc_trades_gold_range',
+                         'pc_trades_gold_one_side', 'pc_trades_gold_for_cards',
+                         'pc_trades_two_sides_gold']::pg_catalog.name[])) x);
+    IF taken IS NOT NULL THEN
+      RAISE EXCEPTION '434: a name this file creates already stands in schema % (found: %); nothing applied', sch, taken;
+    END IF;
+    found := (SELECT pg_catalog.pg_get_constraintdef(x.oid) FROM pg_catalog.pg_constraint x
+               WHERE x.conrelid OPERATOR(pg_catalog.=) tbl
+                 AND x.conname OPERATOR(pg_catalog.=) 'pc_trades_two_sides'::pg_catalog.name);
+    IF found IS DISTINCT FROM def_353 THEN
+      RAISE EXCEPTION '434: 353''s CHECK pc_trades_two_sides does not stand with 353''s definition (found: %); nothing applied', found;
+    END IF;
+    -- DDL START
+    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades'
+      ' ADD COLUMN a_gold INTEGER NOT NULL DEFAULT 0,'
+      ' ADD COLUMN b_gold INTEGER NOT NULL DEFAULT 0,'
+      ' ADD COLUMN gold_moved_at TIMESTAMPTZ NULL,'
+      ' ADD COLUMN gold_returned_at TIMESTAMPTZ NULL,'
+      ' ADD CONSTRAINT pc_trades_gold_marks'
+      ' CHECK (a_gold > 0 OR b_gold > 0 OR (gold_moved_at IS NULL AND gold_returned_at IS NULL)),'
+      ' ADD CONSTRAINT pc_trades_gold_range CHECK (a_gold BETWEEN 0 AND 2000 AND b_gold BETWEEN 0 AND 2000),'
+      ' ADD CONSTRAINT pc_trades_gold_one_side CHECK (a_gold = 0 OR b_gold = 0),'
+      ' ADD CONSTRAINT pc_trades_gold_for_cards'
+      ' CHECK ((a_gold = 0 OR cardinality(b_prints) >= 1) AND (b_gold = 0 OR cardinality(a_prints) >= 1)),'
+      ' ADD CONSTRAINT pc_trades_two_sides_gold'
       ' CHECK ((cardinality(a_prints) >= 1 OR a_gold > 0) AND (cardinality(b_prints) >= 1 OR b_gold > 0)'
-      ' AND NOT (a_prints && b_prints))', sch);
-  END IF;
-  found := (SELECT pg_catalog.string_agg(pg_catalog.format('%s %s', c.conname, pg_catalog.pg_get_constraintdef(c.oid)),
-                                         '; ' ORDER BY c.conname)
-              FROM pg_catalog.pg_constraint c
-             WHERE c.conrelid OPERATOR(pg_catalog.=) tbl
-               AND c.conname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trades_gold_marks', 'pc_trades_gold_range',
-                     'pc_trades_gold_one_side', 'pc_trades_gold_for_cards', 'pc_trades_two_sides_gold']::pg_catalog.name[]));
-  want := 'pc_trades_gold_for_cards CHECK ((((a_gold = 0) OR (cardinality(b_prints) >= 1)) AND ((b_gold = 0) OR (cardinality(a_prints) >= 1)))); '
-          'pc_trades_gold_marks CHECK (((a_gold > 0) OR (b_gold > 0) OR ((gold_moved_at IS NULL) AND (gold_returned_at IS NULL)))); '
-          'pc_trades_gold_one_side CHECK (((a_gold = 0) OR (b_gold = 0))); '
-          'pc_trades_gold_range CHECK ((((a_gold >= 0) AND (a_gold <= 2000)) AND ((b_gold >= 0) AND (b_gold <= 2000)))); '
-          'pc_trades_two_sides_gold CHECK ((((cardinality(a_prints) >= 1) OR (a_gold > 0)) AND ((cardinality(b_prints) >= 1) OR (b_gold > 0)) AND (NOT (a_prints && b_prints))))';
-  IF found IS DISTINCT FROM want THEN
-    RAISE EXCEPTION '434: the gold CHECKs of pc_trades have another definition (found: %); nothing applied', found;
-  END IF;
-  -- 353's CHECK goes only once its replacement stands and compared equal
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid OPERATOR(pg_catalog.=) tbl
-                AND conname OPERATOR(pg_catalog.=) 'pc_trades_two_sides'::pg_catalog.name) THEN
-    EXECUTE pg_catalog.format('ALTER TABLE %I.pc_trades DROP CONSTRAINT pc_trades_two_sides', sch);
-  END IF;
-
-  -- 3. the guard function: its signature compared; its body replaced while it
-  --    is 353's, left while it is this file's, refused otherwise; then the
-  --    body compared again; and the one trigger that calls it
-  found := (SELECT pg_catalog.string_agg(pg_catalog.format(
-                     'args %s returns %s language %s kind %s secdef %s volatile %s strict %s config %s',
-                     p.pronargs, pg_catalog.format_type(p.prorettype, NULL), l.lanname, p.prokind, p.prosecdef::pg_catalog.text,
-                     p.provolatile, p.proisstrict::pg_catalog.text, COALESCE(pg_catalog.array_to_string(p.proconfig, ','), '-')),
-                   '; ' ORDER BY p.oid)
-              FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid OPERATOR(pg_catalog.=) p.prolang
-             WHERE p.pronamespace OPERATOR(pg_catalog.=) nsp
-               AND p.proname OPERATOR(pg_catalog.=) 'pc_trades_guard'::pg_catalog.name);
-  IF found IS NULL THEN
-    RAISE EXCEPTION '434: no pc_trades_guard() in schema %; apply 353 first. Nothing applied', sch;
-  END IF;
-  IF found IS DISTINCT FROM 'args 0 returns trigger language plpgsql kind f secdef false volatile v strict false config -' THEN
-    RAISE EXCEPTION '434: pc_trades_guard has another signature (found: %); nothing applied', found;
-  END IF;
-  SELECT p.oid, p.prosrc INTO guard_oid, guard_src FROM pg_catalog.pg_proc p
-   WHERE p.pronamespace OPERATOR(pg_catalog.=) nsp AND p.proname OPERATOR(pg_catalog.=) 'pc_trades_guard'::pg_catalog.name;
-  IF guard_src IS NOT DISTINCT FROM guard_353 THEN
-    EXECUTE pg_catalog.format('CREATE OR REPLACE FUNCTION %I.pc_trades_guard() RETURNS trigger LANGUAGE plpgsql AS %L',
-                              sch, guard_body);
-  ELSIF guard_src IS DISTINCT FROM guard_body THEN
-    RAISE EXCEPTION '434: pc_trades_guard has a body that is neither 353''s nor this file''s; nothing applied';
-  END IF;
-  -- 3b. the body as it stands after the step
-  IF (SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid OPERATOR(pg_catalog.=) guard_oid) IS DISTINCT FROM guard_body THEN
-    RAISE EXCEPTION '434: pc_trades_guard''s body differs from this file''s after the step; nothing applied';
-  END IF;
-  -- pg_get_triggerdef names the table with its schema; that one prefix is
-  -- dropped, so a trigger of another table still reads differently
-  found := (SELECT pg_catalog.string_agg(pg_catalog.format('%s %s enabled %s', g.tgname,
-                                                           pg_catalog.replace(pg_catalog.pg_get_triggerdef(g.oid),
-                                                                              pg_catalog.format(' ON %I.pc_trades ', sch),
-                                                                              ' ON pc_trades '),
-                                                           g.tgenabled),
-                                         '; ' ORDER BY g.tgname)
-              FROM pg_catalog.pg_trigger g
-             WHERE g.tgfoid OPERATOR(pg_catalog.=) guard_oid AND NOT g.tgisinternal);
-  IF found IS DISTINCT FROM 'pc_trades_guard CREATE TRIGGER pc_trades_guard BEFORE INSERT OR UPDATE ON pc_trades'
-                            ' FOR EACH ROW EXECUTE FUNCTION pc_trades_guard() enabled O' THEN
-    RAISE EXCEPTION '434: the triggers calling pc_trades_guard differ (found: %); nothing applied', found;
-  END IF;
-
-  -- 4. the three tables and the one index, each created while absent; then
-  --    each table compared whole
-  IF pg_catalog.to_regclass(pg_catalog.format('%I.pc_trade_gold_pauses', sch)) IS NULL THEN
+      ' AND NOT (a_prints && b_prints)),'
+      ' DROP CONSTRAINT pc_trades_two_sides', sch);
     EXECUTE pg_catalog.format('CREATE TABLE %I.pc_trade_gold_pauses ('
       ' player_id UUID PRIMARY KEY,'
       ' paused_at TIMESTAMPTZ NOT NULL DEFAULT now(),'
       ' paused_by TEXT NOT NULL,'
       ' mark_id BIGINT NULL)', sch);
-  END IF;
-  IF pg_catalog.to_regclass(pg_catalog.format('%I.pc_trade_review_marks', sch)) IS NULL THEN
     EXECUTE pg_catalog.format('CREATE TABLE %I.pc_trade_review_marks ('
       ' id BIGSERIAL PRIMARY KEY,'
       ' player_id UUID NOT NULL,'
@@ -432,58 +356,81 @@ BEGIN
       ' cleared_at TIMESTAMPTZ NULL,'
       ' cleared_by TEXT NULL,'
       ' CONSTRAINT pc_trade_review_marks_cleared CHECK ((cleared_at IS NULL) = (cleared_by IS NULL)))', sch);
-  END IF;
-  IF pg_catalog.to_regclass(pg_catalog.format('%I.pc_trade_review_marks_one_open', sch)) IS NULL THEN
     EXECUTE pg_catalog.format('CREATE UNIQUE INDEX pc_trade_review_marks_one_open'
       ' ON %I.pc_trade_review_marks (player_id) WHERE cleared_at IS NULL', sch);
-  END IF;
-  IF pg_catalog.to_regclass(pg_catalog.format('%I.pc_trade_review_params', sch)) IS NULL THEN
     EXECUTE pg_catalog.format('CREATE TABLE %I.pc_trade_review_params ('
       ' id SMALLINT PRIMARY KEY CHECK (id = 1),'
       ' doc JSONB NOT NULL,'
       ' digest TEXT NOT NULL,'
       ' set_by TEXT NOT NULL,'
       ' set_at TIMESTAMPTZ NOT NULL DEFAULT now())', sch);
-  END IF;
-  FOR k IN 1 .. 3 LOOP
-    rel := NULL;
-    SELECT c.oid INTO rel FROM pg_catalog.pg_class c
-     WHERE c.relnamespace OPERATOR(pg_catalog.=) nsp AND c.relname OPERATOR(pg_catalog.=) shape_names[k]::pg_catalog.name
-       AND c.relkind OPERATOR(pg_catalog.=) 'r'::pg_catalog."char";
-    found := (SELECT pg_catalog.format('persistence %s, row security %s/%s, own triggers %s, rules %s, inheritance %s, referenced by %s',
-                       c.relpersistence, c.relrowsecurity::pg_catalog.text, c.relforcerowsecurity::pg_catalog.text,
-                       (SELECT pg_catalog.count(*) FROM pg_catalog.pg_trigger g
-                         WHERE g.tgrelid OPERATOR(pg_catalog.=) rel AND NOT g.tgisinternal),
-                       (SELECT pg_catalog.count(*) FROM pg_catalog.pg_rewrite w WHERE w.ev_class OPERATOR(pg_catalog.=) rel),
-                       (SELECT pg_catalog.count(*) FROM pg_catalog.pg_inherits h
-                         WHERE h.inhrelid OPERATOR(pg_catalog.=) rel OR h.inhparent OPERATOR(pg_catalog.=) rel),
-                       (SELECT pg_catalog.count(*) FROM pg_catalog.pg_constraint f
-                         WHERE f.confrelid OPERATOR(pg_catalog.=) rel AND f.conrelid OPERATOR(pg_catalog.<>) rel))
-                FROM pg_catalog.pg_class c WHERE c.oid OPERATOR(pg_catalog.=) rel)
-             || ' | ' || COALESCE((SELECT pg_catalog.string_agg(pg_catalog.format(
-                       '%s %s %s default %s generated [%s] identity [%s] collation %s',
-                       a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
-                       CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END,
-                       COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), '-'),
-                       a.attgenerated::pg_catalog.text, a.attidentity::pg_catalog.text,
-                       COALESCE(co.collname::pg_catalog.text, '-')), ', ' ORDER BY a.attnum)
-                FROM pg_catalog.pg_attribute a
-                LEFT JOIN pg_catalog.pg_attrdef d
-                       ON d.adrelid OPERATOR(pg_catalog.=) a.attrelid AND d.adnum OPERATOR(pg_catalog.=) a.attnum
-                LEFT JOIN pg_catalog.pg_collation co ON co.oid OPERATOR(pg_catalog.=) a.attcollation
-               WHERE a.attrelid OPERATOR(pg_catalog.=) rel AND a.attnum > 0 AND NOT a.attisdropped), '-')
-             || ' | ' || COALESCE((SELECT pg_catalog.string_agg(pg_catalog.format('%s %s', x.conname,
-                                                                pg_catalog.pg_get_constraintdef(x.oid)), '; ' ORDER BY x.conname)
-                FROM pg_catalog.pg_constraint x WHERE x.conrelid OPERATOR(pg_catalog.=) rel), '-')
-             || ' | ' || COALESCE((SELECT pg_catalog.string_agg(pg_catalog.format('%s valid %s',
-                       pg_catalog.regexp_replace(pg_catalog.pg_get_indexdef(i.indexrelid), ' ON \S+ USING ', ' USING '),
-                       (i.indisvalid AND i.indisready AND i.indislive)::pg_catalog.text), '; ' ORDER BY ic.relname)
-                FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class ic ON ic.oid OPERATOR(pg_catalog.=) i.indexrelid
-               WHERE i.indrelid OPERATOR(pg_catalog.=) rel), '-');
-    IF rel IS NULL OR found IS DISTINCT FROM shape_head || shape_wants[k] THEN
-      RAISE EXCEPTION '434: % has another shape (found: %); nothing applied', shape_names[k], found;
+    -- DDL END
+    EXECUTE pg_catalog.format('COMMENT ON COLUMN %I.pc_trades.a_gold IS %L', sch, mark);
+    EXECUTE pg_catalog.format('COMMENT ON COLUMN %I.pc_trades.b_gold IS %L', sch, mark);
+    EXECUTE pg_catalog.format('COMMENT ON COLUMN %I.pc_trades.gold_moved_at IS %L', sch, mark);
+    EXECUTE pg_catalog.format('COMMENT ON COLUMN %I.pc_trades.gold_returned_at IS %L', sch, mark);
+    EXECUTE pg_catalog.format('COMMENT ON TABLE %I.pc_trade_gold_pauses IS %L', sch, mark);
+    EXECUTE pg_catalog.format('COMMENT ON TABLE %I.pc_trade_review_marks IS %L', sch, mark);
+    EXECUTE pg_catalog.format('COMMENT ON TABLE %I.pc_trade_review_params IS %L', sch, mark);
+  ELSIF found OPERATOR(pg_catalog.=) all_marked THEN
+    -- the objects are this file's own work: nothing issued; the CHECK pair
+    -- as this file leaves it
+    found := (SELECT pg_catalog.string_agg(pg_catalog.format('%s %s', x.conname, pg_catalog.pg_get_constraintdef(x.oid)),
+                                           '; ' ORDER BY x.conname)
+                FROM pg_catalog.pg_constraint x
+               WHERE x.conrelid OPERATOR(pg_catalog.=) tbl
+                 AND x.conname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trades_two_sides',
+                       'pc_trades_two_sides_gold']::pg_catalog.name[]));
+    IF found IS DISTINCT FROM 'pc_trades_two_sides_gold ' || def_gold THEN
+      RAISE EXCEPTION '434: the two-sides CHECKs of pc_trades are not as this file leaves them (found: %); nothing applied', found;
     END IF;
-  END LOOP;
+  ELSE
+    RAISE EXCEPTION '434: the gold columns of pc_trades and the three tables are neither all absent nor all marked by this file (found: %); nothing applied', found;
+  END IF;
+
+  -- 2. the guard function: 353's definition replaced, this file's left, any
+  --    other refused; the whole definition compared
+  IF (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p
+       WHERE p.pronamespace OPERATOR(pg_catalog.=) nsp
+         AND p.proname OPERATOR(pg_catalog.=) 'pc_trades_guard'::pg_catalog.name) OPERATOR(pg_catalog.<>) 1 THEN
+    RAISE EXCEPTION '434: schema % does not hold exactly one pc_trades_guard; apply 353 first. Nothing applied', sch;
+  END IF;
+  guard_oid := (SELECT p.oid FROM pg_catalog.pg_proc p
+                 WHERE p.pronamespace OPERATOR(pg_catalog.=) nsp
+                   AND p.proname OPERATOR(pg_catalog.=) 'pc_trades_guard'::pg_catalog.name);
+  def_head := pg_catalog.format('CREATE OR REPLACE FUNCTION %s.pc_trades_guard()' || pg_catalog.chr(10)
+                                || ' RETURNS trigger' || pg_catalog.chr(10)
+                                || ' LANGUAGE plpgsql' || pg_catalog.chr(10)
+                                || 'AS $function$', pg_catalog.quote_ident(sch));
+  guard_def := pg_catalog.pg_get_functiondef(guard_oid);
+  IF guard_def OPERATOR(pg_catalog.=) def_head || guard_353 || '$function$' || pg_catalog.chr(10) THEN
+    EXECUTE pg_catalog.format('CREATE OR REPLACE FUNCTION %I.pc_trades_guard() RETURNS trigger LANGUAGE plpgsql AS %L',
+                              sch, guard_body);
+  ELSIF guard_def IS DISTINCT FROM def_head || guard_body || '$function$' || pg_catalog.chr(10) THEN
+    RAISE EXCEPTION '434: pc_trades_guard''s definition is neither 353''s nor this file''s (it begins: %); nothing applied',
+      pg_catalog.left(guard_def, 160);
+  END IF;
+  -- 3. the post-check: the definition is this file's, every object marked,
+  --    353's CHECK gone
+  IF pg_catalog.pg_get_functiondef(guard_oid) IS DISTINCT FROM def_head || guard_body || '$function$' || pg_catalog.chr(10) THEN
+    RAISE EXCEPTION '434: post-check: pc_trades_guard''s definition is not this file''s; nothing applied';
+  END IF;
+  found := (SELECT pg_catalog.count(*) FROM pg_catalog.pg_attribute a
+             WHERE a.attrelid OPERATOR(pg_catalog.=) tbl AND a.attnum > 0 AND NOT a.attisdropped
+               AND a.attname OPERATOR(pg_catalog.=) ANY (ARRAY['a_gold', 'b_gold', 'gold_moved_at',
+                                                               'gold_returned_at']::pg_catalog.name[])
+               AND pg_catalog.col_description(tbl, a.attnum) OPERATOR(pg_catalog.=) mark)::pg_catalog.text
+           || ' ' || (SELECT pg_catalog.count(*) FROM pg_catalog.pg_class c
+             WHERE c.relnamespace OPERATOR(pg_catalog.=) nsp AND c.relkind OPERATOR(pg_catalog.=) 'r'::pg_catalog."char"
+               AND c.relname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trade_gold_pauses', 'pc_trade_review_marks',
+                                                               'pc_trade_review_params']::pg_catalog.name[])
+               AND pg_catalog.obj_description(c.oid, 'pg_class') OPERATOR(pg_catalog.=) mark)::pg_catalog.text
+           || ' ' || (SELECT pg_catalog.count(*) FROM pg_catalog.pg_constraint x
+             WHERE x.conrelid OPERATOR(pg_catalog.=) tbl
+               AND x.conname OPERATOR(pg_catalog.=) 'pc_trades_two_sides'::pg_catalog.name)::pg_catalog.text;
+  IF found IS DISTINCT FROM '4 3 0' THEN
+    RAISE EXCEPTION '434: post-check: marked columns, marked tables, 353''s CHECK: % (want 4 3 0); nothing applied', found;
+  END IF;
   RAISE NOTICE '434: trade gold schema in place in schema %', sch;
 END
 $m434$;
