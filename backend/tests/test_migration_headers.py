@@ -802,6 +802,17 @@ _EVERY_STATEMENT_GUARDED = {
         "unless exactly one such row or one already revised row stands, and a "
         "read-only post-check of the three marks, between BEGIN, the four SET "
         "LOCAL settings and COMMIT; a re-run issues no DDL and writes no row",
+    "430_ban_sessions.sql":
+        "two transactions. The first: one block that puts the session's "
+        "temporary schema last in search_path for the transaction, one "
+        "catalog-guarded block that creates ban_sessions and its index while "
+        "the table is absent, one read-only block that refuses unless the "
+        "table has the migration's shape, and one block that replaces "
+        "mail_messages' kind check and mail_recipients' delivery check NOT "
+        "VALID only while the wider checks are absent; the second: one block "
+        "that validates each check only while it is not validated, and a "
+        "read-only post-check; each between BEGIN, the four SET LOCAL "
+        "settings and COMMIT; a re-run issues no DDL",
     "431_ban_links.sql":
         "one block that puts the session's temporary schema last in "
         "search_path for the transaction, "

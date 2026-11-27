@@ -310,6 +310,21 @@ def _faq_chain(files):
     return chain
 
 
+# The checks 430 widens, as the end state holds them and as 297 declared them
+# (inline, so under the server's names): (table, name, definition, the statement
+# that puts 297's back).
+_CHECK_CHAIN = (
+    ("mail_messages", "ck_mail_messages_kind",
+     "CHECK ((kind = ANY (ARRAY['direct'::text, 'system_broadcast'::text, 'invite'::text, 'ban_appeal'::text])))",
+     "ALTER TABLE mail_messages DROP CONSTRAINT ck_mail_messages_kind,"
+     " ADD CONSTRAINT mail_messages_kind_check CHECK (kind IN ('direct', 'system_broadcast'))"),
+    ("mail_recipients", "ck_mail_recipients_delivery",
+     "CHECK ((delivery = ANY (ARRAY['delivered'::text, 'suppressed'::text, 'ban_page'::text])))",
+     "ALTER TABLE mail_recipients DROP CONSTRAINT ck_mail_recipients_delivery,"
+     " ADD CONSTRAINT mail_recipients_delivery_check CHECK (delivery IN ('delivered', 'suppressed'))"),
+)
+
+
 def _stale_held_out():
     """The HELD_OUT names that are not a numbered migration in backend/sql. A
     renamed or removed file leaves a name that excludes nothing, and the list
@@ -2737,9 +2752,14 @@ def test_m53_later_migrations_keep_the_traded_value(env):
     design (431's header). So before the files run, the leg puts FAQ message
     1 back where production holds it before the first of them -- the first
     writer's earlier text, the revision less one per writer (_faq_chain) --
-    and the chain runs as production runs it."""
+    and the chain runs as production runs it. The two checks 430 widens are
+    a second chain (416 widens the kind check, 430 the kind and the delivery
+    check, and 416 run after 430 stops at its ADD CONSTRAINT by design, 430's
+    header): the leg puts both back as 297 declared them (_CHECK_CHAIN), so
+    416 and 430 each run as production runs them."""
     later = _numbered(above=MIGRATION_NUMBER)
     chain = _faq_chain(later)
+    checks = "430_ban_sessions.sql" in {path.name for path in later}
 
     async def body(ctx):
         (a, b), s = await _world(ctx)
@@ -2753,6 +2773,14 @@ def test_m53_later_migrations_keep_the_traded_value(env):
                     " WHERE channel_id = $3 AND sort_order = 1 AND content = $4 AND revision > $2",
                     chain[0][2], len(chain), chain[0][1], chain[-1][3])
                 assert back == "UPDATE 1", ("FAQ message 1 is not the last writer's text", back)
+            if checks:
+                for table, name, now, was in _CHECK_CHAIN:
+                    held = await conn.fetchval(
+                        "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
+                        " WHERE r.relname = $1 AND c.conname = $2 AND r.relnamespace = to_regnamespace(current_schema())",
+                        table, name)
+                    assert held == now, ("430's check is not the last writer's", table, held)
+                    await conn.execute(was)
             for path in later:
                 await conn.execute(path.read_text(encoding="utf-8"))
         finally:
@@ -3049,7 +3077,7 @@ def test_f67_a_deletion_meets_the_r15_ruling_clause_by_clause(env):
 def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
     """The reading behind _build's left-out set (_create_or_refuse_tables), on
     the real files and on planted ones. The real files above 353 give 416's
-    two tables, 427's three and 431's two and nothing else (the words CREATE TABLE in
+    two tables, 427's three, 430's one and 431's three and nothing else (the words CREATE TABLE in
     comments of 361, 384 and 397 give nothing). Planted: a CREATE TABLE in a line comment, a
     nested block comment, a string, an escape string or a data literal gives
     nothing, and so does IF NOT EXISTS; one in a DO body gives its table; a
@@ -3062,6 +3090,7 @@ def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
                                           "steam_signin_facts": "427_alt_signals.sql",
                                           "steam_family_shares": "427_alt_signals.sql",
                                           "conn_markers": "427_alt_signals.sql",
+                                          "ban_sessions": "430_ban_sessions.sql",
                                           "ban_regions": "431_ban_links.sql",
                                           "ban_link_notices": "431_ban_links.sql",
                                           "ban_notice_days": "431_ban_links.sql"}

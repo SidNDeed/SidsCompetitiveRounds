@@ -120,7 +120,8 @@ def _setup():
             % (_old_kind_check(), _old_delivery_column()))
 
 
-_CHECKS = ("SELECT string_agg(format('%s %s %s %s', r.relname, c.conname, c.convalidated, pg_get_constraintdef(c.oid)),"
+_CHECKS = ("SELECT string_agg(format('%s %s %s %s', r.relname, c.conname,"
+           " CASE WHEN c.convalidated THEN 'true' ELSE 'false' END, pg_get_constraintdef(c.oid)),"
            " '; ' ORDER BY r.relname, c.conname)"
            " FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace"
            " WHERE n.nspname = $1 AND c.contype = 'c' AND r.relname IN ('mail_messages', 'mail_recipients')")
