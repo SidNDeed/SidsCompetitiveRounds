@@ -208,6 +208,7 @@ hop	NativeUI.cs:DevOpenTab#1	a35cd7aec4d08abf	IdleShowcase.cs:StartView	ref[case
 hop	NativeUI.cs:DevOpenTab#1	aec0c419b0634ab4	IdleShowcase.cs:StartView	ref[case ShowcaseRules.KIND_COMPARE]>IdleShowcase.cs:StartView
 hop	NativeUI.cs:DevOpenTab#1	bbf6024ba5fbfeae	IdleShowcase.cs:StartView	ref[case ShowcaseRules.KIND_PROFILE]>IdleShowcase.cs:StartView
 hop	NativeUI.cs:DevOpenTab#1	bc897c20541ab77e	IdleShowcase.cs:StartView	ref[case ShowcaseRules.KIND_HOME]>IdleShowcase.cs:StartView
+hop	NativeUI.cs:DevOpenTab#1	db7fbb4dbc5f3269	PlayerCardsUI.cs:DevBinder	ref>PlayerCardsUI.cs:DevBinder
 hop	NativeUI.cs:DevOpenTab#1	f28f0f552ad5121c	NativeUI.SettingsDrive.cs:DriveT4	ref[case 1]>NativeUI.SettingsDrive.cs:DriveT4
 hop	NativeUI.cs:DevOpenTab#1	fbe6569fe82ce876	NativeUI.SettingsDrive.cs:DrvOpenSettings	ref>NativeUI.SettingsDrive.cs:DrvOpenSettings
 hop	NativeUI.cs:DevOpenTab#2	0403591c14221bff	NativeUI.SettingsDrive.cs:DrvOpenSettings	ref>NativeUI.SettingsDrive.cs:DrvOpenSettings
@@ -220,6 +221,7 @@ hop	NativeUI.cs:DevOpenTab#2	b99197eab641e629	IdleShowcase.cs:StartView	ref[case
 hop	NativeUI.cs:DevOpenTab#2	bbfca159347b1603	IdleShowcase.cs:StartView	ref[case ShowcaseRules.KIND_COMPARE]>IdleShowcase.cs:StartView
 hop	NativeUI.cs:DevOpenTab#2	c244f1fa887b14a7	NativeUI.SettingsDrive.cs:DriveT4	ref[case 1]>NativeUI.SettingsDrive.cs:DriveT4
 hop	NativeUI.cs:DevOpenTab#2	cfed16bf8a9d5e64	IdleShowcase.cs:StartView	ref[case ShowcaseRules.KIND_TEAM]>IdleShowcase.cs:StartView
+hop	NativeUI.cs:DevOpenTab#2	de76178576290ab9	PlayerCardsUI.cs:DevBinder	ref>PlayerCardsUI.cs:DevBinder
 hop	NativeUI.cs:DevOpenTab#2	fb92b8b59c05fb44	NativeUI.SettingsDrive.cs:DriveT4	ref[case 0]>NativeUI.SettingsDrive.cs:DriveT4
 hop	NativeUI.cs:FillRow	842ff3c0f7371982	NativeUI.cs:RefreshHistory	ref>NativeUI.cs:RefreshHistory
 hop	NativeUI.cs:InfoArticleMatches	14b9a78c008c9e75	NativeUI.cs:ApplyInfoNavFilter	ref>NativeUI.cs:ApplyInfoNavFilter
@@ -283,6 +285,8 @@ hop	NativeUI.cs:Tick	36648288764c64dc	CompetitiveUI.cs:Tick	ref>CompetitiveUI.cs
 hop	NativeUI.cs:Toggle	bcf3986a744843f5	CompetitiveUI.cs:ToggleOverlay	ref>CompetitiveUI.cs:ToggleOverlay
 hop	NativeUI.cs:Toggle	c4056764aa7c925f	NativeUI.cs:DevOpenTab#1	ref>NativeUI.cs:DevOpenTab#1
 hop	NativeUI.cs:TryOpenForShowcase	53af71f2c43f5ca3	IdleShowcase.cs:Tick	ref>IdleShowcase.cs:Tick
+hop	PlayerCardsUI.cs:DevAct	5796d12befc5d2dd	Plugin.cs:TickTestPlayerCards	ref>Plugin.cs:TickTestPlayerCards
+hop	PlayerCardsUI.cs:DevBinder	f7946209dc2feafb	PlayerCardsUI.cs:DevAct	ref>PlayerCardsUI.cs:DevAct
 hop	Plugin.cs:DoInitialize	1c10af94d5ad5c5a	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:DoInject	c4bb1ad06a9dedde	Plugin.cs:TryInject	ref>Plugin.cs:TryInject
 hop	Plugin.cs:InitWhenSteamReady	f802eb5065053bb9	Plugin.cs:DoInitialize	ref[Plugin.Instance.StartCoroutine(#0)]>Plugin.cs:DoInitialize
@@ -373,12 +377,12 @@ member	BroadcastHud.cs:DrawActionRow	a73be5178d9754d7
 member	BroadcastHud.cs:DrawPanel	9d3779edacaa87fb
 member	BroadcastHud.cs:DrawTeamPanels	6a7ad8d2d871a047
 member	BroadcastMode.cs:Step	8569001c483cc74f
-member	CompetitiveUI.cs:DrawChatInput	3ddebc1fd404e211
-member	CompetitiveUI.cs:DrawDanceWheel	a23fa103289d63cb
+member	CompetitiveUI.cs:DrawChatInput	18958ef041d319e3
+member	CompetitiveUI.cs:DrawDanceWheel	e332f93c16788277
 member	CompetitiveUI.cs:DrawInfoSearch	cc096e826dbe093a
 member	CompetitiveUI.cs:DrawInputOverlay	955d45237f2bc8c8
-member	CompetitiveUI.cs:DrawQuickChat	2424910f88e6faeb
-member	CompetitiveUI.cs:DrawUI	d913a1cc265c9aa1
+member	CompetitiveUI.cs:DrawQuickChat	8e2bba017f81a31b
+member	CompetitiveUI.cs:DrawUI	3e9bca4fffea7bee
 member	CompetitiveUI.cs:Tick	d50b3986696194d0
 member	CompetitiveUI.cs:ToggleOverlay	9334aeb7d0d182d6
 member	FfaMode.cs:FfaDoStartGame	8449bbd993dcadae
@@ -516,6 +520,8 @@ member	NativeUI.cs:TeamColumnHasBuild	1cfc5b111ed46173
 member	NativeUI.cs:Tick	413bd811aea5c016
 member	NativeUI.cs:Toggle	548bb5ea1519f58d
 member	NativeUI.cs:TryOpenForShowcase	4b96a57d7a28f783
+member	PlayerCardsUI.cs:DevAct	b45e208cd1772510
+member	PlayerCardsUI.cs:DevBinder	bab85d7e3d570f1b
 member	Plugin.cs:DoInitialize	4e447942d2b7e0d1
 member	Plugin.cs:DoInject	048b34b2ae4734f1
 member	Plugin.cs:InitWhenSteamReady	98c909895c07b6ec
@@ -545,16 +551,16 @@ member	UiAudit.cs:OnDestroy	81dc6a468624b516
 member	UiAudit.cs:TryLever	7f1c29ea1cc15e6b
 member	UiAudit.cs:Update	c1dcc72b3bea2d71
 sink	BroadcastHud.cs:DrawActionRow	5	5	e3a6677ace59f9b3	attached	BroadcastHud.cs:Draw
-sink	CompetitiveUI.cs:DrawChatInput	2	1	6c56a678e1e5a9af	attached	CompetitiveUI.cs:DrawUI
-sink	CompetitiveUI.cs:DrawDanceWheel	2	1	85c913953aa798b1	attached	CompetitiveUI.cs:DrawUI
-sink	CompetitiveUI.cs:DrawInputOverlay	2	1	0a0f75dcf3dc1e2b	attached	CompetitiveUI.cs:DrawUI
-sink	CompetitiveUI.cs:DrawQuickChat	2	1	ba569453e13a198c	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	117	207	b248b1adaedc652d	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	117	207	a54f9b9b38580f78	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	117	206	df6cf4de06d3b3d4	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	117	206	d2a48f5fec666ff5	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	117	206	dca97fb52346742d	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	120	209	93d379cef4a27ae0	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	CompetitiveUI.cs:DrawChatInput	2	1	3c47242c2b42593e	attached	CompetitiveUI.cs:DrawUI
+sink	CompetitiveUI.cs:DrawDanceWheel	2	1	a9e982f0aab1aaf6	attached	CompetitiveUI.cs:DrawUI
+sink	CompetitiveUI.cs:DrawInputOverlay	2	1	7868a9490d81eaf2	attached	CompetitiveUI.cs:DrawUI
+sink	CompetitiveUI.cs:DrawQuickChat	2	1	9ccadd39b56f5008	attached	CompetitiveUI.cs:DrawUI
+sink	InfoLibrary.cs:ControlsOutro	119	211	6836e0c3ed1f6827	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	119	211	5a7e380c2e03191d	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	119	210	a16a02b4deee84c2	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	119	210	9afe54aeecfe62dc	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	119	210	aa3abce47be98afb	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	122	213	ff7815f2d43b1f29	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	0a1d2ad1d7206144	attached	GameStateWatcher.cs:PollMatchState
@@ -570,7 +576,7 @@ sink	NativeUI.cs:BuildSettingsTab	2	1	7293c0ebb86bef7a	attached	NativeUI.cs:Buil
 sink	NativeUI.cs:BuildShopTab	2	1	0d63fa00dedc29b6	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	8ff9bb49ddc6facb	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	6488d9235f99a639	attached	NativeUI.cs:RefreshCurrentTab
-sink	TabStatsOverlay.cs:EnsureLocaleStrings	70	113	4ba5c6b9a1f88d69	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
+sink	TabStatsOverlay.cs:EnsureLocaleStrings	72	116	3658f29e2de97ead	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l2]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l2]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l2]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l3]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l3]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l3]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l6]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l6]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l6]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
