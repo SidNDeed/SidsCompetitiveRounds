@@ -34988,13 +34988,13 @@ class _PcTradeParamsUnparsed(Exception):
 
 async def _pc_trade_review_params(db: AsyncSession):
     """(document, digest) of the pattern check's one parameters row, or
-    (None, None). The document is never answered by any route. Any failure
-    of the parse of a stored document raises _PcTradeParamsUnparsed (fix 2,
-    N3): the parse is a pure step with no await, so what it raises (not
-    JSON text, nested deeper than the parser takes, too large) says only
-    that the document cannot be read."""
+    (None, None), never answered by any route. doc is read as text, so the
+    driver's jsonb codec decodes nothing; any failure of this function's own
+    parse raises _PcTradeParamsUnparsed (fix 2, N3): a pure step with no
+    await, so what it raises (not JSON text, nested deeper than the parser
+    takes, too large) says only that the document cannot be read."""
     row = (await db.execute(text(
-        "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
+        "SELECT CAST(doc AS text) AS doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
     if row is None:
         return None, None
     doc = row["doc"]

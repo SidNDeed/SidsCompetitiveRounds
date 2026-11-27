@@ -3953,7 +3953,25 @@ _N3_DEPTH = 5000
 
 
 async def _old_review_params(db):
-    """The mutant: the parse's catch narrowed back to ValueError."""
+    """The mutant: the parse's catch narrowed back to ValueError (the read as
+    main's, the document as text)."""
+    row = (await db.execute(main.text(
+        "SELECT CAST(doc AS text) AS doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
+    if row is None:
+        return None, None
+    doc = row["doc"]
+    if isinstance(doc, (str, bytes)):
+        try:
+            doc = json.loads(doc)
+        except ValueError as e:
+            raise main._PcTradeParamsUnparsed() from e
+    return doc, row["digest"]
+
+
+async def _decoded_review_params(db):
+    """The second mutant: main's catch, but the document read as jsonb, so the
+    driver's codec (SQLAlchemy's asyncpg dialect, json.loads) parses it inside
+    the statement, outside the catch."""
     row = (await db.execute(main.text(
         "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
     if row is None:
@@ -3962,7 +3980,7 @@ async def _old_review_params(db):
     if isinstance(doc, (str, bytes)):
         try:
             doc = json.loads(doc)
-        except ValueError as e:
+        except Exception as e:
             raise main._PcTradeParamsUnparsed() from e
     return doc, row["digest"]
 
@@ -3977,7 +3995,8 @@ async def _n3_case(ctx, mutant):
     await _q("UPDATE pc_trade_review_params SET doc = $1::jsonb WHERE id = 1", nested)
     assert await _val("SELECT jsonb_typeof(doc) FROM pc_trade_review_params WHERE id = 1") == "array"
     if mutant:
-        ctx.env.monkeypatch.setattr(main, "_pc_trade_review_params", _old_review_params)
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_review_params",
+                                    _decoded_review_params if mutant == "decoded" else _old_review_params)
     maker = await ctx.session("n3")
     async with maker() as db:
         try:
@@ -4021,6 +4040,17 @@ def test_tg_n3_mutant_the_catch_narrowed_to_valueerror_answers_500(env):
     parser's RecursionError reach the capable read, the accept and the
     proposal as 500s."""
     state, read, acc, prop, _cards, _balances_, _status_ = scenario(env, lambda ctx: _n3_case(ctx, mutant=True))
+    assert state == "RecursionError", state
+    for answer in (read, acc, prop):
+        assert answer[0] == 500 and str(answer[1]).startswith("RecursionError"), answer
+
+
+def test_tg_n3_mutant_the_document_read_as_jsonb_answers_500(env):
+    """The second negative control: every parse failure caught, but the read
+    selecting doc as jsonb, so the driver parses it inside the statement; its
+    RecursionError reaches the same three answers as 500s. The text read is
+    what puts the parse inside the catch."""
+    state, read, acc, prop, _cards, _balances_, _status_ = scenario(env, lambda ctx: _n3_case(ctx, mutant="decoded"))
     assert state == "RecursionError", state
     for answer in (read, acc, prop):
         assert answer[0] == 500 and str(answer[1]).startswith("RecursionError"), answer
@@ -4403,7 +4433,7 @@ _C6_PARTS = (
     ("A10 holds", r"SELECT 1 FROM pc_trade_holds "),
     ("A10 counts", r"SELECT \(SELECT count\(\*\) FROM pc_trades WHERE status IN "),
     ("A10 cool-down", r"SELECT CEIL\(EXTRACT\(EPOCH FROM \(max\(reversed_at\)"),
-    ("A10b+A12b parameters", r"SELECT doc, digest FROM pc_trade_review_params "),
+    ("A10b+A12b parameters", r"SELECT CAST\(doc AS text\) AS doc, digest FROM pc_trade_review_params "),
     ("A10b pauses", r"SELECT player_id FROM pc_trade_gold_pauses "),
     ("A10b amount", r"SELECT g\.amount \+ COALESCE\(\(SELECT sum\(x\.amount\) "),
     ("A10b debit", r"UPDATE players SET gold_spent = "),
@@ -4413,7 +4443,7 @@ _C6_PARTS = (
     ("A11", r"UPDATE pc_prints SET owner_player_id = "),
     ("A12", r"UPDATE pc_trades SET status = 'executed'"),
     ("savepoints", r"(RELEASE )?SAVEPOINT \w+$"),          # the session check's, A10b's and A12b's
-    ("A12b legs", r"SELECT CASE WHEN t\.pair_lo = "),
+    ("A12b legs", r"SELECT CAST\(t\.id AS text\) AS trade, CASE WHEN t\.pair_lo = "),
     ("A12b ledger legs", r"SELECT g\.reference_id AS trade, "),
     ("A14 prints", r"SELECT pr\.id AS print_id, "),
 )
