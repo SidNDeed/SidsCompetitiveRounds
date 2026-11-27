@@ -1071,6 +1071,13 @@ class HealthResponse(BaseModel):
     # without it raises instead of silently leaving the key out. Absent on
     # any build before that batch, which is how the old build reads.
     pc_motion: int
+    # motion_size_build: release-train verification plumbing, not a design
+    # mechanism (1 = the atlas route answers the larger size names too). Build
+    # identity only: the literal 1 in each of main.health_check's two
+    # HealthResponse constructors (the answer with the database and the
+    # degraded answer), equal on both roles by construction. Probed by the
+    # release train, read by nothing else (#306). No default; absent before it.
+    motion_size_build: int
     # title_ladders: how many ladders the catalogue this build serves holds
     # (main._title_ladders_health_word -> title_ladders.LADDERS): 32 on the
     # five-tier build (board row 29). DERIVED on every request from the list

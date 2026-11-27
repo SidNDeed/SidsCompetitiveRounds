@@ -8236,7 +8236,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               discord_fix=await _discord_fix_probe(db),
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
-                              pc_motion=_pc_motion_health_word(),
+                              pc_motion=_pc_motion_health_word(), motion_size_build=1,
                               title_ladders=_title_ladders_health_word(),
                               janitor_selftest_build=_JANITOR_SELFTEST_BUILD,
                               janitor_selftest=_janitor_selftest_marker(),
@@ -8317,7 +8317,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               discord_fix=_DISCORD_FIX_LAST,
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
-                              pc_motion=_pc_motion_health_word(),
+                              pc_motion=_pc_motion_health_word(), motion_size_build=1,
                               title_ladders=_title_ladders_health_word(),
                               janitor_selftest_build=_JANITOR_SELFTEST_BUILD,
                               janitor_selftest=_janitor_selftest_marker(),
@@ -38364,7 +38364,7 @@ def _pc_motion_sessions():
     return async_session
 
 
-async def _pc_motion_atlas_job(print_id: str, rev: str, locale: str, expect: tuple):
+async def _pc_motion_atlas_job(print_id: str, rev: str, locale: str, expect: tuple, group: str = "base"):
     """The print atlas job (S4.4), run by the motion scheduler when it STARTS.
     L5: the row is read again, container bytes included, and the job goes on
     only while S4.9 still holds, motion_rev still recomputes to the one it
@@ -38386,15 +38386,15 @@ async def _pc_motion_atlas_job(print_id: str, rev: str, locale: str, expect: tup
     # The derivation runs on the motion worker PROCESS (S2F14): the partial and
     # its arguments are pickled across, and the deadline -- a monotonic time,
     # a clock the worker shares -- is checked there. The publish stays here.
-    card, tile = await _pcm.in_motion_pool(_functools.partial(
-        _pcm.derive_atlases, spec, ctx["labels"], bytes(row["m_bytes"]), deadline=deadline))
-    for size, data in (("card", card), ("tile", tile)):
+    atlases = await _pcm.in_motion_pool(_functools.partial(_pcm.derive_atlases if group == "base" else _pcm.derive_larger,
+                                                           spec, ctx["labels"], bytes(row["m_bytes"]), deadline=deadline))
+    for size, data in zip(_pcm.group_names(group), atlases):
         key = _pcm.atlas_key(print_id, rev, locale, size)
         if data is None:
             _pcm.TOO_LARGE.add(key)
         else:
             await _pcm.in_motion_io(_pc_motion_cache.publish, key, data)
-    return ("done", card is not None, tile is not None)
+    return ("done",) + tuple(data is not None for data in atlases)
 
 
 @app.get("/api/v1/pc-face/motion", tags=["Player Cards"])
@@ -38446,7 +38446,7 @@ async def pc_face_motion_atlas(request: Request, print_id: str, motion_rev: str,
     (H1) -- awaited for at most 20 s (503 motion_pending; the job goes on). A
     key whose encoded atlas was over its cap answers 404 motion_too_large; a
     key whose job failed answers 503 for ten minutes, from memory (S4.10)."""
-    face_key = _pcp.face_key(print_id, motion_rev, locale, size)
+    face_key = (_pcm.atlas_key if _pcm is not None else _pcp.face_key)(print_id, motion_rev, locale, size)
     if face_key is None or (locale != "en" and locale not in _pc_served_locales()):
         raise HTTPException(status_code=404, detail="Not found")
     if _pcm is None:
@@ -38468,13 +38468,13 @@ async def pc_face_motion_atlas(request: Request, print_id: str, motion_rev: str,
     data = await asyncio.to_thread(_pc_motion_cache.read, key)
     if data is not None:
         return _pc_png_response(data, "public, max-age=31536000, immutable")
-    job = _pcm.job_key(print_id, motion_rev, locale)
+    job = _pcm.job_key(print_id, motion_rev, locale, size)
     left = _pc_motion_jobs.failed_for(job)
     if left:
         raise _pc_motion_refusal(503, {"error": "motion_failed", "retry_after": int(left) + 1})
     try:
         fut = _pc_motion_jobs.submit(job, _rl_client_address(request), _functools.partial(
-            _pc_motion_atlas_job, print_id, motion_rev, locale, expect))
+            _pc_motion_atlas_job, print_id, motion_rev, locale, expect, *_pcm.job_args(size)))
     except _pcm.MotionBusy:
         raise _pc_motion_refusal(503, {"error": "motion_busy", "retry_after": _PC_MOTION_RETRY_S})
     outcome = await _pcm.await_job(fut, _PC_MOTION_WAIT_S)
