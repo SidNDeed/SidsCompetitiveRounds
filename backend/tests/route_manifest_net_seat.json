@@ -979,7 +979,7 @@
           ],
           "main",
           "delete_player_data",
-          "238380b98cdf49ab8e2b2c3133fed5a3601d961e"
+          "f6b3b2c452dee5926ab0b0ccfa19fdfe7952faa3"
         ],
         [
           "/api/v1/players/{steam_id}/ffa-history",

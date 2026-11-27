@@ -48464,7 +48464,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # they commit before this sweep and are swept, or block and then fail
     # their post-lock rechecks.)
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"), {"sid": steam_id})
-    await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"), {"sid": steam_id})
+    await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"), {"sid": steam_id}); await db.execute(text("DELETE FROM ban_sessions WHERE steam_id = :sid"), {"sid": steam_id})  # BAN-MAIL-1: the ban session goes with the account
     await db.execute(text("DELETE FROM player_blocks WHERE blocker_id = :pid OR blocked_id = :pid"), {"pid": pid})
     # In-game mail (Sept 6 item b, B-8; migration 297). The player row is
     # ANONYMISED, so mail_blocks' ON DELETE CASCADE never fires (#437) — every
