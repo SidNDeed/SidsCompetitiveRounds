@@ -3246,8 +3246,8 @@ namespace CompetitiveRounds
              : new Color(0.15f, 0.15f, 0.2f, 0.01f);
         /// <summary>UI pass 1 (1B, the look's FAINT silver row): what a text on a board row stands on at the lightest,
         /// the row's tint laid over the page's lightest dark. A server colour on the row (the 1v1 rating's rank colour,
-        /// a title) is judged against it: judged against the bare page alone, a rank colour read 3.65 to 1 at worst on
-        /// the silver row (3.49 on the gold), the greyish lift of a dark colour on a grey tint.</summary>
+        /// a title) is judged against it: judged against the bare page alone, a rank colour lifted with white (the rule
+        /// before bug report 470) read 3.65 to 1 at worst on the silver row (3.49 on the gold).</summary>
         private static string RowBack(Color tint) => ReadableColorRules.TintedBackground(tint.r, tint.g, tint.b, tint.a);
         /// <summary>UI pass 1 (1B, the look's FAINT silver row): the 1v1 board's row tint, the one its highlight is
         /// painted with and its texts are judged against: the selection's blue, else the podium's.</summary>
