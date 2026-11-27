@@ -1127,11 +1127,11 @@ d8b430a9504b7a27	O	rule:O	Couldn't change that setting.
 f2620432cd78f370	N	rule:N1	Couldn't change the Same cards preference - try again
 63fff1fb9c0ae37f	N	rule:N1	Couldn't change the lobby settings.
 a2945647946c1f17	N	rule:N1	Couldn't change the spectator setting - try again
-b0f81efdd534d46c	N	rule:N1	Couldn't confirm 1v2 queue leave — the server will clear you shortly.
 68ec5a075ef70024	N	rule:N1	Couldn't confirm 2v2 queue leave — the server will clear you shortly.
 1cac419dc5eb6906	N	rule:N1	Couldn't confirm FFA leave — the server will clear you shortly.
 c3026e4015a9f4d6	N	rule:N1	Couldn't confirm queue leave — the server will clear you shortly.
 06222814ef4a2687	N	rule:N1	Couldn't confirm the {0} lobby leave — retrying in the background.
+82c6b48141b1ed7a	N	rule:N1	Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.
 926d99154ca5e358	O	rule:O	Couldn't find the installed mod file — opening the releases page
 81e4f95fa0ae1b31	N	rule:N1	Couldn't get a link code
 6deea8800284674b	N	rule:N1	Couldn't join that lobby.

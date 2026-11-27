@@ -19436,8 +19436,12 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm 1v2 queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1: the truth and nothing more. Nothing on
+                        // the server clears the seat early; its lease lapses
+                        // within 15 minutes of the lock or of the last
+                        // in-match ping, and then the seat frees itself.
+                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — the seat frees itself when its lease lapses, within 15 minutes");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     // F3/#249: series belief clears on the RESPONSE, both
                     // outcomes — guarded so a NEWER series adopted mid-leave

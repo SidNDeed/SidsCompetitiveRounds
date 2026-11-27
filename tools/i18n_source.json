@@ -1037,11 +1037,11 @@
   "Couldn't change the Same cards preference - try again",
   "Couldn't change the lobby settings.",
   "Couldn't change the spectator setting - try again",
-  "Couldn't confirm 1v2 queue leave — the server will clear you shortly.",
   "Couldn't confirm 2v2 queue leave — the server will clear you shortly.",
   "Couldn't confirm FFA leave — the server will clear you shortly.",
   "Couldn't confirm queue leave — the server will clear you shortly.",
   "Couldn't confirm the {0} lobby leave — retrying in the background.",
+  "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.",
   "Couldn't get a link code",
   "Couldn't join that lobby.",
   "Couldn't join the 1v2 match — left the queue. Please requeue.",
@@ -9396,11 +9396,6 @@
    "location": "BuildSettingsTab",
    "kind": "Tr"
   },
-  "Couldn't confirm 1v2 queue leave — the server will clear you shortly.": {
-   "surface": "ApiClient",
-   "location": "OvtLeaveQueue",
-   "kind": "ShowNotification"
-  },
   "Couldn't confirm 2v2 queue leave — the server will clear you shortly.": {
    "surface": "ApiClient",
    "location": "LeaveTeamQueue",
@@ -9420,6 +9415,11 @@
    "surface": "ApiClient",
    "location": "LeaveLobby",
    "kind": "TrF"
+  },
+  "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.": {
+   "surface": "ApiClient",
+   "location": "OvtLeaveQueue",
+   "kind": "ShowNotification"
   },
   "Couldn't get a link code": {
    "surface": "ApiClient",

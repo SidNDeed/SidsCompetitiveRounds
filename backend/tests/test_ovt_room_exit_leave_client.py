@@ -1,0 +1,245 @@
+"""OVT-LEAVE-1 turn 1: what the client's sources must say for the leave a seat
+sends when it leaves an ovt_ (1v2) room. Each claim runs three ways (the tree,
+a mutation that must red, a control edit that must stay green) by
+_source_claims.py's machinery; every scope is a brace-balanced span. What the
+rule decides is executed by the client rules harness (suite "roomexitleave").
+"""
+import io
+import os
+
+from _cs_structure import mask_code
+from _source_claims import REPO, _body, _check, _code, _replace, _replace_within, _span  # noqa: F401
+
+GSW, ESC, AC, CAT, KEYS = "GameStateWatcher.cs", "EscLeaveRow.cs", "ApiClient.cs", "I18nCatalogues.cs", "I18nSourceKeys.g.cs"
+POLL = "private static void PollRoomState()"
+EXIT = "if (!inRoom && wasInRoom)"
+JOIN = "if (inRoom && !wasInRoom)"
+OVT = 'if ((photonRoomId ?? "").StartsWith("ovt_"))'
+REQUEST = "internal static void Request(string context)"
+STARTED = "private static void OnMatchStarted()"
+GAMEOVER = "private static void OnGameOver(int winnerTeam)"
+RESET = "private static void ResetMatchState()"
+LEAVE = "public static void OvtLeaveQueue(string cause ="
+COMMENT = "                    // control edit\n"
+
+NEW_TEXT = "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes."
+OLD_TEXT = "Couldn't confirm 1v2 queue leave — the server will clear you shortly."
+
+
+def _ovt_branch(src):
+    """The ovt_ branch of the polled room exit, inside PollRoomState's exit block."""
+    t = src[GSW]
+    pa, pb = _span(t, POLL)
+    ea, eb = _span(t[pa:pb], EXIT)
+    ea, eb = pa + ea, pa + eb
+    # The branch's condition holds a string literal, which the span helper
+    # masks (every prefix branch then looks alike), so the condition is found
+    # in the comment-stripped text, once inside the exit block, and its block
+    # is brace-matched over the masked text: both keep offsets.
+    block = t[ea:eb]
+    code = _code(block)
+    assert code.count(OVT) == 1, "the ovt_ branch stands %d times in the exit block" % code.count(OVT)
+    at = code.index(OVT)
+    masked = mask_code(block)
+    ob = masked.index("{", at + len(OVT))
+    depth = 0
+    for i in range(ob, len(masked)):
+        if masked[i] == "{":
+            depth += 1
+        elif masked[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[ob:i + 1]
+    raise AssertionError("the ovt_ branch's braces do not balance")
+
+
+def _order(text, *needles):
+    at = -1
+    for n in needles:
+        i = text.find(n, at + 1)
+        assert i > at, "missing or out of order: " + n
+        at = i
+
+
+def _plugin_count(src, needle):
+    return sum(_code(t).count(needle) for f, t in src.items() if f.endswith(".cs") and "/" not in f)
+
+
+def _ctl_in_ovt(src):
+    s = dict(src)
+    t = s[GSW]
+    anchor = "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n"
+    assert t.count(anchor) == 1
+    s[GSW] = t.replace(anchor, COMMENT + anchor, 1)
+    return s
+
+
+# -- T2: the call stands inside the ovt_ exit branch, before the clear --------
+
+def test_t2_the_leave_is_decided_and_sent_inside_the_ovt_exit_branch_before_the_series_id_is_cleared():
+    def claim(src):
+        br = _ovt_branch(src)
+        for op in ("ApiClient.OvtLeaveQueue(", "RoomExitLeaveRule.Decide(", "RoomExitMarks.Ovt1v2.TakeAtExit(",
+                   "ApiClient.ActiveOvt1v2SeriesId = null;", "RoomExitLeaveRule.LogLine(\"1v2-EXIT\", ovtLeave)"):
+            assert br.count(op) == 1, (op, br.count(op))
+        _order(br, "string ovtFence = ApiClient.ActiveOvt1v2SeriesId;",
+               "bool ovtInFlight = ApiClient.OvtQueueStatus == \"leaving\";",
+               "RoomExitMarks.Ovt1v2.TakeAtExit(photonRoomId, out ovtBattle, out ovtConfirmed)",
+               "TransportExit.TryGetFreshInvoluntary(",
+               "RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Ovt1v2,",
+               "ovtFence, ovtInFlight, ovtBattle, ovtConfirmed, ovtTransport)",
+               "Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine(\"1v2-EXIT\", ovtLeave))",
+               "if (ovtLeave.Send)",
+               "ApiClient.OvtLeaveQueue(ovtLeave.Cause)",
+               "ApiClient.ActiveOvt1v2SeriesId = null;",
+               "Plugin.ClearPendingOvtSlot()")
+        # the one leave call of the whole exit block is this one
+        t = src[GSW]
+        pa, pb = _span(t, POLL)
+        assert _body(t[pa:pb], EXIT).count("OvtLeaveQueue(") == 1
+
+    def call_after_clear(src):
+        s = _replace(src, GSW, "                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { }\n", "")
+        return _replace(s, GSW, "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"ffa_\"))",
+                        "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                    if (ovtLeave.Send) { try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { } }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"ffa_\"))")
+    _check(claim, call_after_clear, _ctl_in_ovt)
+
+
+def test_t2_the_leave_copies_its_fence_at_entry_and_clears_the_id_in_its_response():
+    def claim(src):
+        body = _body(src[AC], LEAVE)
+        _order(body, "if (OvtQueueStatus == \"leaving\") return;",
+               "string fenceSeriesId = ActiveOvt1v2SeriesId;",
+               "OvtQueueStatus = \"leaving\";",
+               "&expected_series_id=",
+               "PostRequestWithRetry(")
+        head = body[:body.index("PostRequestWithRetry(")]
+        assert head.count("ActiveOvt1v2SeriesId = null;") == 1, "only the no-session reset may clear before the request"
+        _order(head, "if (string.IsNullOrEmpty(sid) || sid == \"unknown\")", "ActiveOvt1v2SeriesId = null;", "return;")
+
+    def eager_clear(src):
+        return _replace_within(src, AC, LEAVE, "            string fenceSeriesId = ActiveOvt1v2SeriesId;\n",
+                               "            ActiveOvt1v2SeriesId = null;\n            string fenceSeriesId = ActiveOvt1v2SeriesId;\n")
+    _check(claim, eager_clear, lambda s: _replace_within(s, AC, LEAVE, "            IsOvtQueuePolling = false; OvtQueueCount = 0;\n",
+                                                          "            // control edit\n            IsOvtQueuePolling = false; OvtQueueCount = 0;\n"))
+
+
+# -- T3: the sticky flag is set at a battle's start and no game-over path resets it
+
+def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_the_exit_and_a_join_clear_it():
+    def claim(src):
+        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.NoteBattleStarted(") == 1
+        started = _body(src[GSW], STARTED)
+        _order(started, "if (RoomActors.LocalIsSpectator) return;", "isTracking = true;",
+               "RoomExitMarks.Ovt1v2.NoteBattleStarted(photonRoomId)")
+        # the only two operations that clear it, each once, each where the rule says
+        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
+        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.NoteRoomJoined(") == 1
+        assert _ovt_branch(src).count("RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
+        t = src[GSW]
+        pa, pb = _span(t, POLL)
+        assert _body(t[pa:pb], JOIN).count("RoomExitMarks.Ovt1v2.NoteRoomJoined(photonRoomId)") == 1
+        for sig in (GAMEOVER, RESET):
+            assert "RoomExitMarks" not in _body(t, sig), sig
+        # the rule reads the sticky fact, never isTracking
+        assert "isTracking" not in _ovt_branch(src)
+
+    def is_tracking_for_the_flag(src):
+        return _replace(src, GSW, "ovtFence, ovtInFlight, ovtBattle, ovtConfirmed, ovtTransport",
+                        "ovtFence, ovtInFlight, isTracking, ovtConfirmed, ovtTransport")
+
+    def cleared_at_game_over(src):
+        return _replace_within(src, GSW, GAMEOVER, "\n            isTracking = false;\n",
+                               "\n            isTracking = false; RoomExitMarks.Ovt1v2.NoteRoomJoined(null);\n")
+
+    def set_nowhere(src):
+        return _replace(src, GSW, "            try { RoomExitMarks.Ovt1v2.NoteBattleStarted(photonRoomId); } catch { }\n", "")
+    for mutation in (is_tracking_for_the_flag, cleared_at_game_over, set_nowhere):
+        _check(claim, mutation, _ctl_in_ovt)
+
+
+# -- T4: the confirmed-leave mark: set by CompetitiveExit.Request alone ---------
+
+def test_t4_the_confirmed_leave_mark_is_set_by_competitive_exit_request_alone():
+    def claim(src):
+        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.NoteConfirmedLeave(") == 1
+        body = _body(src[ESC], REQUEST)
+        assert body.count("RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name)") == 1
+        _order(body, "RoomExitMarks.Ovt1v2.NoteConfirmedLeave(", "NetworkRestart()")
+
+    def set_at_every_exit(src):
+        return _replace(src, GSW, "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n",
+                        "                    RoomExitMarks.Ovt1v2.NoteConfirmedLeave(photonRoomId);\n"
+                        "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n")
+
+    def set_after_restart(src):
+        s = _replace(src, ESC, "            try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n", "")
+        return _replace(s, ESC, "            try { NetworkConnectionHandler.instance.NetworkRestart(); } catch { }\n",
+                        "            try { NetworkConnectionHandler.instance.NetworkRestart(); } catch { }\n"
+                        "            try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n")
+    for mutation in (set_at_every_exit, set_after_restart):
+        _check(claim, mutation, lambda s: _replace(s, ESC, "            try { EscMenuLeaveGuard.Disarm(); } catch { }\n",
+                                                   "            // control edit\n            try { EscMenuLeaveGuard.Disarm(); } catch { }\n"))
+
+
+def test_q2a_competitive_exit_request_writes_the_deliberate_exit_property_before_its_restart():
+    def claim(src):
+        body = _body(src[ESC], REQUEST)
+        assert body.count("TeamHoldRules.KEY_VLEAVE") == 1
+        assert body.count("PhotonNetwork.SendAllOutgoingCommands()") == 1
+        assert body.count("NetworkRestart()") == 1
+        _order(body, "SetCustomProperties(", "TeamHoldRules.KEY_VLEAVE", "PhotonNetwork.SendAllOutgoingCommands()",
+               "NetworkRestart()")
+
+    def restart_first(src):
+        s = _replace(src, ESC, "            try { NetworkConnectionHandler.instance.NetworkRestart(); } catch { }\n", "")
+        return _replace(s, ESC, "            // RJ Stage 2 (S1 step 4): a deliberate exit is never held. The\n",
+                        "            try { NetworkConnectionHandler.instance.NetworkRestart(); } catch { }\n"
+                        "            // RJ Stage 2 (S1 step 4): a deliberate exit is never held. The\n")
+    _check(claim, restart_first, lambda s: _replace(s, ESC, "            try { EscMenuLeaveGuard.Disarm(); } catch { }\n",
+                                                    "            // control edit\n            try { EscMenuLeaveGuard.Disarm(); } catch { }\n"))
+
+
+# -- T6: the failure text -------------------------------------------------------
+
+def _locale_values(cat_text, key):
+    """The value of every catalogue row of `key` (one per locale)."""
+    out = []
+    lead = '["' + key + '"] = "'
+    at = cat_text.find(lead)
+    while at != -1:
+        start = at + len(lead)
+        out.append(cat_text[start:cat_text.index('",', start)])
+        at = cat_text.find(lead, start)
+    return out
+
+
+def test_t6_the_failure_text_says_the_leave_was_not_confirmed_and_the_seat_frees_itself_within_15_minutes():
+    def claim(src):
+        body = _body(src[AC], LEAVE)
+        assert body.count('CompetitiveUI.ShowNotification("' + NEW_TEXT + '"') == 1
+        assert "will clear you" not in body and "will prune" not in body
+        for f, t in src.items():
+            if f.endswith(".cs") and "/" not in f:
+                assert OLD_TEXT not in t, f
+        vals = _locale_values(src[CAT], NEW_TEXT)
+        assert len(vals) == 4 and all(v and v != NEW_TEXT and "15" in v for v in vals), vals
+        assert _locale_values(src[CAT], OLD_TEXT) == []
+        assert src[KEYS].count('"' + NEW_TEXT + '",') == 1
+
+    def old_text_back(src):
+        return _replace_within(src, AC, LEAVE, NEW_TEXT, OLD_TEXT)
+
+    def one_locale_left_out(src):
+        vals = _locale_values(src[CAT], NEW_TEXT)
+        return _replace(src, CAT, '["' + NEW_TEXT + '"] = "' + vals[-1] + '",', '["' + OLD_TEXT + '"] = "' + vals[-1] + '",')
+    for mutation in (old_text_back, one_locale_left_out):
+        _check(claim, mutation, lambda s: _replace_within(s, AC, LEAVE, "            IsOvtQueuePolling = false; OvtQueueCount = 0;\n",
+                                                           "            // control edit\n            IsOvtQueuePolling = false; OvtQueueCount = 0;\n"))
+
+
+def test_t6_the_source_list_carries_the_new_text_and_not_the_old():
+    with io.open(os.path.join(REPO, "tools", "i18n_source.json"), encoding="utf-8") as fh:
+        js = fh.read()
+    assert js.count('"' + NEW_TEXT + '"') == 2, "the list entry and its context entry"
+    assert OLD_TEXT not in js

@@ -2597,6 +2597,80 @@ def test_each_overlay_case_passes_with_a_measurement(harness_run, name):
         "the case printed no measurement: " + line)
 
 
+# -- OVT-LEAVE-1 turn 1: the room-exit leave rule (suite roomexitleave) ---------
+#
+# RoomExitLeaveRule.cs decides whether a seat leaving an ovt_ room sends the 1v2
+# leave and with which cause; RoomExitLeaveRuleSelfTest.cs executes it. The 32
+# table cases are every combination of the rule's five inputs, each with its
+# expected cell written out in the C# table (OVT-LEAVE-T1 section 3c).
+def _roomexit_table_names():
+    names = []
+    yn = lambda b: "yes" if b else "no"
+    for fence in (False, True):
+        for flight in (False, True):
+            for battle in (False, True):
+                for confirmed in (False, True):
+                    for transport in (False, True):
+                        if not fence:
+                            cause, why = "nothing", "no fence"
+                        elif flight:
+                            cause, why = "nothing", "in flight"
+                        elif confirmed:
+                            cause, why = ("in_room_exit" if battle else '""'), "confirmed"
+                        elif transport:
+                            cause, why = "nothing", "transport"
+                        else:
+                            cause, why = "nothing", "unclassified"
+                        names.append("1v2 table: fence=%s in flight=%s battle=%s confirmed=%s transport=%s -> %s (%s)"
+                                     % ("set" if fence else "empty", yn(flight), yn(battle), yn(confirmed),
+                                        yn(transport), cause, why))
+    return names
+
+
+_ROOMEXIT_CASES = _roomexit_table_names() + [
+    "1v2 table: the written table holds each of the 32 combinations of the five inputs once",
+    "marks: the confirmed leave is read once at the exit and cleared there",
+    "marks: any room join clears the confirmed leave, the same room's join too",
+    "marks: the battle fact is read at the exit and cleared there",
+    "marks: a join of another room clears the battle fact of the first",
+    "marks: an exit reads only its own room's facts",
+    "marks: a room outside the marks' prefix is never marked",
+    "marks: an exit with no confirmed leave reads none, after a battle too",
+    "1v2 flow: game 1 over, the picks of game 2, the player's own exit -> the in-room tag",
+    "1v2 flow: the first picks, no battle yet, the player's own exit -> the untagged leave",
+    "1v2 flow: a way out with no confirmed leave and no transport cause sends nothing",
+    "1v2 flow: the first picks, a way out with no confirmed leave sends nothing",
+    "1v2 flow: a transport loss after a battle sends nothing",
+    "1v2 flow: a transport loss in the first picks sends nothing",
+    "1v2 flow: a confirmed leave with a transport cause also recorded -> the confirmed cell",
+    "fence: the reporter after the series completed (its id cleared) sends nothing",
+    "fence: a spectator (no series id ever adopted) sends nothing",
+    "fence: a leave already answered (its response cleared the id) sends nothing",
+    "fence: a leave still in flight (the stall bail's) is not sent twice",
+    "shape: the 1v2 table's in-room cell is TransportExit's in-room tag, inside the route's cause bound",
+    "shape: a second mode's table drives the same checks, each cell by its way out and phase",
+    "log: the line names the cause sent or none, the phase and why, and no id",
+]
+
+
+def test_the_roomexitleave_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "roomexitleave" in suites, "the roomexitleave suite did not report"
+    run, fail, verdict = suites["roomexitleave"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[roomexitleave\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, "the suite declared run=%d but printed %d case lines" % (run, printed)
+    assert run == len(_ROOMEXIT_CASES), "the suite has %d cases, this pin names %d" % (run, len(_ROOMEXIT_CASES))
+
+
+@pytest.mark.parametrize("name", _ROOMEXIT_CASES)
+def test_each_roomexitleave_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "roomexitleave")
+    assert line.startswith("[roomexitleave] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
 # -- ask 14: the player report form's rules (suite playerreport) --------
 #
 # PlayerReportRules.cs decides what a press on Send may send, what each of the

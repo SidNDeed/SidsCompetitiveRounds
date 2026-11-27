@@ -235,6 +235,9 @@
     <Compile Include="../../plugin/OverlayRules.cs" />
     <Compile Include="../../plugin/InFlightRules.cs" />
     <Compile Include="OverlayRulesSelfTest.cs" />
+    <Compile Include="../../plugin/TransportExit.cs" />
+    <Compile Include="../../plugin/RoomExitLeaveRule.cs" />
+    <Compile Include="RoomExitLeaveRuleSelfTest.cs" />
     <Compile Include="BuiltDllScanSelfTest.cs" />
   </ItemGroup>
 

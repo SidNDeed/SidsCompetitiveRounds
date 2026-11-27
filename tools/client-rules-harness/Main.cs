@@ -353,6 +353,16 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // OVT-LEAVE-1: the room-exit leave rule (what a seat sends when it
+            // leaves an ovt_ room), its 1v2 table and the room facts it reads.
+            if (!RunSuite("roomexitleave", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = RoomExitLeaveRuleCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // The built mod DLL's bytes: the standalone variant marker in UTF-16LE,
             // no other variant's marker and no path text; the scanner is proven on
             // planted bytes first, and the case prints the hash of the file it read.

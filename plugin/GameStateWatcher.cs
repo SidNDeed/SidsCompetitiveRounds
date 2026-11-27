@@ -3547,6 +3547,9 @@ namespace CompetitiveRounds
             if (inRoom && !wasInRoom)
             {
                 photonRoomId = PhotonNetwork.CurrentRoom?.Name ?? "";
+                // OVT-LEAVE-1: a join clears the confirmed-leave mark, and the
+                // battle fact of any other room.
+                try { RoomExitMarks.Ovt1v2.NoteRoomJoined(photonRoomId); } catch { }
                 photonRegion = PhotonNetwork.CloudRegion ?? "";
                 roomJoinTime = DateTime.UtcNow;
                 MintSessionUuid();   // Sept 6 item c: one opaque id per room occupancy
@@ -4033,6 +4036,23 @@ namespace CompetitiveRounds
                 // to the menu, where the tab reads them as a pending lock.
                 if ((photonRoomId ?? "").StartsWith("ovt_"))
                 {
+                    // OVT-LEAVE-1: the seat's own leave, decided BEFORE the
+                    // clear below, from copies taken first: the series id is
+                    // the leave's fence (OvtLeaveQueue copies it again at its
+                    // entry), and the two room facts are read once and cleared
+                    // here. RoomExitLeaveRule holds the table and its reasons.
+                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;
+                    bool ovtInFlight = ApiClient.OvtQueueStatus == "leaving";
+                    bool ovtBattle = false, ovtConfirmed = false, ovtTransport = false;
+                    try { RoomExitMarks.Ovt1v2.TakeAtExit(photonRoomId, out ovtBattle, out ovtConfirmed); } catch { }
+                    try { string tc; ovtTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
+                    var ovtLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Ovt1v2,
+                        ovtFence, ovtInFlight, ovtBattle, ovtConfirmed, ovtTransport);
+                    Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("1v2-EXIT", ovtLeave));
+                    if (ovtLeave.Send)
+                    {
+                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { }
+                    }
                     ApiClient.ActiveOvt1v2SeriesId = null;
                     try { Plugin.ClearPendingOvtSlot(); } catch { }
                 }
@@ -5772,6 +5792,9 @@ namespace CompetitiveRounds
             }
             catch { }
             isTracking = true;
+            // OVT-LEAVE-1: the sticky "a battle started in this room" fact the
+            // ovt_ room exit reads; no game-over path clears it.
+            try { RoomExitMarks.Ovt1v2.NoteBattleStarted(photonRoomId); } catch { }
             gameOverReported = false;
             macroEvidenceDispatched = false;
             // Bug 324: per-GAME cumulative live-point counters (rematches fire
