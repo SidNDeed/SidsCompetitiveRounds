@@ -3943,6 +3943,87 @@ def test_tg_n2_control_a_trade_whose_row_went_before_the_first_read_gives_its_le
     assert legs == [("trade:" + tid, 2000)], legs
 
 
+# FIX 2, N3: any failure of the parse of the stored parameters document reads
+# params_invalid. A document of nested arrays that PostgreSQL stores and
+# Python's parser refuses (RecursionError) is the case; its depth is set here
+# and both sides are asserted, the store by the row and the refusal by the
+# parser in this process.
+_N3_DEPTH = 5000
+
+
+async def _old_review_params(db):
+    """The mutant: the parse's catch narrowed back to ValueError."""
+    row = (await db.execute(main.text(
+        "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
+    if row is None:
+        return None, None
+    doc = row["doc"]
+    if isinstance(doc, (str, bytes)):
+        try:
+            doc = json.loads(doc)
+        except ValueError as e:
+            raise main._PcTradeParamsUnparsed() from e
+    return doc, row["digest"]
+
+
+async def _n3_case(ctx, mutant):
+    nested = "[" * _N3_DEPTH + "]" * _N3_DEPTH
+    (a, b), subject = await _gold_world(ctx)
+    card, card2 = await _print(ctx, b, subject), await _print(ctx, b, subject)
+    mine, theirs = await _print(ctx, a, subject), await _print(ctx, b, subject)
+    _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+    assert _s == 200, t
+    await _q("UPDATE pc_trade_review_params SET doc = $1::jsonb WHERE id = 1", nested)
+    assert await _val("SELECT jsonb_typeof(doc) FROM pc_trade_review_params WHERE id = 1") == "array"
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_review_params", _old_review_params)
+    maker = await ctx.session("n3")
+    async with maker() as db:
+        try:
+            state = (await main._pc_trade_gold_state(db))[0]
+        except Exception as e:
+            state = type(e).__name__
+    read = await read_caps(ctx, "read", b)
+    acc = await accept_gold(ctx, "acc", b, t)
+    prop = await propose_gold(ctx, "p2", a, b, [], [card2], give_gold="10")
+    _s, plain = await propose(ctx, "pc", a, b, [mine], [theirs])
+    assert _s == 200, plain
+    cards = await accept(ctx, "ac", b, plain)
+    return state, read, acc, prop, cards, await _balances(a, b), await _status(t["trade_id"])
+
+
+def test_tg_n3_the_parsers_limit_is_below_the_stored_depth():
+    """The premise, measured in this process: Python's parser refuses the
+    case's document (RecursionError) at a recursion limit below its depth."""
+    assert sys.getrecursionlimit() < _N3_DEPTH
+    with pytest.raises(RecursionError):
+        json.loads("[" * _N3_DEPTH + "]" * _N3_DEPTH)
+
+
+def test_tg_n3_a_document_the_parser_cannot_take_reads_params_invalid(env):
+    """Gold off by params_invalid: the capable read answers 200 with gold_on
+    false and the offer's gold_block gold_off, the gold accept and a new gold
+    proposal answer 409 gold_off, nothing moves, and a trade of cards
+    executes."""
+    state, read, acc, prop, cards, balances, status = scenario(env, lambda ctx: _n3_case(ctx, mutant=False))
+    assert state == "params_invalid", state
+    assert read[0] == 200 and read[1]["bounds"]["gold_on"] is False, read
+    assert [o.get("gold_block") for o in read[1]["offers"]] == ["gold_off"], read[1]["offers"]
+    assert _err(acc) == (409, "gold_off") and _err(prop) == (409, "gold_off"), (acc, prop)
+    assert cards[0] == 200, cards
+    assert balances == [3000, 3000] and status == "proposed"
+
+
+def test_tg_n3_mutant_the_catch_narrowed_to_valueerror_answers_500(env):
+    """The negative control: the catch of fix 1 (ValueError only) lets the
+    parser's RecursionError reach the capable read, the accept and the
+    proposal as 500s."""
+    state, read, acc, prop, _cards, _balances_, _status_ = scenario(env, lambda ctx: _n3_case(ctx, mutant=True))
+    assert state == "RecursionError", state
+    for answer in (read, acc, prop):
+        assert answer[0] == 500 and str(answer[1]).startswith("RecursionError"), answer
+
+
 # H2: (a) a spent propose nonce answers its stored trade only to a request of
 # the same terms and generation; (b) decline and cancel hand a
 # second-generation trade only to a caller that states the capability.

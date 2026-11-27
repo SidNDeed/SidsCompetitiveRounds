@@ -34988,8 +34988,11 @@ class _PcTradeParamsUnparsed(Exception):
 
 async def _pc_trade_review_params(db: AsyncSession):
     """(document, digest) of the pattern check's one parameters row, or
-    (None, None). The document is never answered by any route. A stored
-    document that does not parse raises _PcTradeParamsUnparsed."""
+    (None, None). The document is never answered by any route. Any failure
+    of the parse of a stored document raises _PcTradeParamsUnparsed (fix 2,
+    N3): the parse is a pure step with no await, so what it raises (not
+    JSON text, nested deeper than the parser takes, too large) says only
+    that the document cannot be read."""
     row = (await db.execute(text(
         "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
     if row is None:
@@ -34998,7 +35001,7 @@ async def _pc_trade_review_params(db: AsyncSession):
     if isinstance(doc, (str, bytes)):
         try:
             doc = _json.loads(doc)
-        except ValueError as e:
+        except Exception as e:
             raise _PcTradeParamsUnparsed() from e
     return doc, row["digest"]
 
@@ -35016,13 +35019,18 @@ async def _pc_trade_gold_state(db: AsyncSession):
     'params_missing', 'params_unreadable' or 'params_invalid'. The caller
     has passed the word gate (the schema stands).
 
-    Fails toward OFF (M6): the parameters row is read in a savepoint, so a
-    read failing with a database error (a lock or statement timeout among them; any other
-    exception passes on) rolls back to it and reads 'params_unreadable'; a stored document that
-    does not parse, is not an object, or whose check raises reads
-    'params_invalid'. Either way the caller's transaction goes on, a write
-    answers its gold_off refusal and a capable read gold_on false; neither
-    reaches _pc_trade_guarded's busy or a 500."""
+    Fails toward OFF (M6, fix 2 N3): the parameters row is read in a
+    savepoint. A read that fails with a database or connection error (what
+    _attach_error_is_database takes: a DBAPIError such as a lock or
+    statement timeout, a disconnect, a pool timeout, an OS-level connection
+    error, an asyncpg error) rolls back to it and reads 'params_unreadable'.
+    Any failure of the parse of the stored document, a document that is not
+    an object, and a check that raises read 'params_invalid'. In those cases
+    the caller's transaction goes on, a write answers its gold_off refusal
+    and a capable read gold_on false. Any other exception of the read passes
+    on unchanged: a cancellation (not an Exception) and an error of a
+    session that can no longer run a statement, after which the caller's
+    transaction cannot go on either."""
     doc = digest = None
     if not _pc.PC_TRADE["enabled"]:
         reason = "switch"
