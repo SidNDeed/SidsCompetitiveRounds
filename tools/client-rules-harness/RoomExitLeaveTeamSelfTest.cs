@@ -361,6 +361,56 @@ namespace CompetitiveRounds
                   stillFresh && specWrites == 0 && battleKept && !spectatedOnRecord && s.Writes == 1,
                   "fresh=" + YN(stillFresh) + " writes before the seat=" + specWrites + " battle kept=" + YN(battleKept) + " spectated recorded=" + YN(spectatedOnRecord));
 
+            // ADD 1, A1: seconds beyond a DateTime's range: the parse refuses them (no exception),
+            // the record counts as empty, logged once, and the next write is a whole record
+            s = new Store { Text = RoomLandingRecord.Header + "\n" + Room + "\t999999999999\n" };
+            bool refused, emptyAndLogged = false, wholeAfter = false;
+            try
+            {
+                System.Collections.Generic.Dictionary<string, DateTime> ignored;
+                refused = !RoomLandingRecord.TryParse(s.Text, out ignored);
+            }
+            catch (Exception) { refused = false; }
+            try
+            {
+                var big = Over(s);
+                emptyAndLogged = !big.Holds(Room) && big.Count == 0 && s.Logs.Count == 1;
+                big.Note(OtherRoom);
+                wholeAfter = Over(s).Holds(OtherRoom) && !s.Text.Contains("999999999999");
+            }
+            catch (Exception) { }
+            Check(r, "record: seconds beyond a DateTime's range are refused by the parse, the record counts as empty and is logged once, and the next write is a whole record that reads back",
+                  refused && emptyAndLogged && wholeAfter,
+                  "refused=" + YN(refused) + " empty and logged once=" + YN(emptyAndLogged) + " whole after=" + YN(wholeAfter));
+
+            // ADD 1, A1: the same file through AttachRecord: the attached record is the one over the
+            // store, and a landing after it writes the store
+            s = new Store { Text = RoomLandingRecord.Header + "\n" + Room + "\t999999999999\n" };
+            bool attachedWrites = false;
+            try
+            {
+                RoomExitMarks.AttachRecord(Over(s));
+                RoomExitMarks.EveryRoomAssembled("team_room-after-attach");
+                RoomExitMarks.EveryRoomJoined("team_room-after-attach", false);
+                attachedWrites = s.Writes == 1 && Over(s).Holds("team_room-after-attach");
+            }
+            catch (Exception) { }
+            RoomExitMarks.AttachRecord(RoomLandingRecord.InMemory(() => DateTime.UtcNow));
+            RoomExitMarks.EveryRoomJoined(null, false);
+            Check(r, "record: a record that cannot be parsed, attached to the static marks, is the record over the store and the next landing writes it",
+                  attachedWrites, "writes=" + s.Writes);
+
+            // ADD 1, A2: the writer writes only what the parser reads back
+            s = new Store();
+            var tm = new RoomExitMarks("team_", Over(s));
+            string tabbed = "team_room\tunder-test";
+            tm.NoteRoomAssembled(tabbed); tm.NoteRoomJoined(tabbed);
+            tm.NoteRoomAssembled(tabbed); tm.NoteRoomJoined(tabbed); tm.NoteConfirmedLeave(tabbed);
+            var dtab = ExitOf(tm, tabbed, team, false);
+            Check(r, "record: a name holding a TAB, CR or LF is left out of the file and logged once, and this process still knows the room",
+                  s.Text == null && s.Writes == 0 && s.Logs.Count == 1 && Is(dtab, null, "confirmed"),
+                  "writes=" + s.Writes + " logs=" + s.Logs.Count + " " + Got(dtab));
+
             // the file's own form: written, then read back the same
             var rooms = new System.Collections.Generic.Dictionary<string, DateTime>(StringComparer.Ordinal);
             rooms["team_a"] = new DateTime(2026, 11, 27, 1, 0, 0, DateTimeKind.Utc);

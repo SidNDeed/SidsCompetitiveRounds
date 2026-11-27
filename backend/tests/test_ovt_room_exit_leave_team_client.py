@@ -274,6 +274,7 @@ NOTE = "internal void Note(string room)"
 FIRST = "internal bool IsFirstAssembledLanding(string room)"
 EVERYJOIN = "internal static void EveryRoomJoined(string room, bool spectator)"
 ONDISK = "internal static RoomLandingRecord OnDisk(string path, Action<string> log)"
+PARSE = "internal static bool TryParse(string text, out Dictionary<string, DateTime> rooms)"
 INIT = "public static void Initialize("
 
 
@@ -285,6 +286,11 @@ def test_g1_the_record_is_read_once_when_attached_and_written_at_the_landing_bef
         _order(att, "if (record == null) return;", "record.Load();", "_installation = record;")
         load = _body(rr, LOAD)
         assert load.count("_read()") == 1, "the read, once, inside Load"
+        # ADD 1, A1: the parse fails toward empty, a refusal or an exception alike
+        _order(load, "try { parsed = TryParse(text, out rooms); }", "catch (Exception) { parsed = false; }",
+               "if (text == null || !parsed || rooms == null)", "_rooms = rooms;")
+        assert _body(rr, PARSE).count("|| s > MaxUnixSeconds)") == 1, "the parse refuses seconds a DateTime cannot hold"
+        _order(att, "try { record.Load(); } catch { }", "_installation = record;")
         _order(load, "if (_rooms != null) return;", "text = _read();", "TryParse(text, out rooms)", "_rooms = rooms;")
         first = _body(rr, FIRST)
         assert first.count("!Record.Holds(room)") == 1, "the fresh case consults the record"
@@ -297,6 +303,9 @@ def test_g1_the_record_is_read_once_when_attached_and_written_at_the_landing_bef
         assert "Record." not in _body(rr, TAKE), "the exit writes nothing"
         note = _body(rr, NOTE)
         assert note.count("_write(Format(_rooms))") == 1
+        # ADD 1, A2: the writer writes only what the parser reads back
+        _order(note, "if (room.IndexOfAny(Unwritable) >= 0)", "Load();", "_rooms[room] = now;")
+        assert _code(rr).count("private static readonly char[] Unwritable = { '\\t', '\\r', '\\n' };") == 1
         _order(note, "_rooms[room] = now;", "Prune(_rooms, now);", "_write(Format(_rooms))")
         disk = _body(rr, ONDISK)
         assert disk.count("File.ReadAllText(path)") == 1 and disk.count("File.WriteAllText(tmp, text)") == 1
@@ -331,7 +340,18 @@ def test_g1_the_record_is_read_once_when_attached_and_written_at_the_landing_bef
     def spectator_recorded(src):
         return _replace(src, RR, "            if (spectator) return;\n", "")
 
-    for mutation in (not_read, not_consulted, not_written, written_at_the_exit, never_attached, spectator_recorded):
+    def range_check_removed(src):
+        return _replace(src, RR, "out s)\n                    || s > MaxUnixSeconds)\n", "out s))\n")
+
+    def parse_catch_removed(src):
+        return _replace(src, RR, "                try { parsed = TryParse(text, out rooms); }\n                catch (Exception) { parsed = false; }\n",
+                        "                parsed = TryParse(text, out rooms);\n")
+
+    def name_gate_removed(src):
+        return _replace(src, RR, "            if (room.IndexOfAny(Unwritable) >= 0) { Once(ref _nameLogged, \"[ROOM-LANDINGS] a room name the record cannot hold was left out\"); return; }\n", "")
+
+    for mutation in (not_read, not_consulted, not_written, written_at_the_exit, never_attached, spectator_recorded,
+                     range_check_removed, parse_catch_removed, name_gate_removed):
         _check(claim, mutation, _ctl_in_team)
 
 

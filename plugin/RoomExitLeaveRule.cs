@@ -224,7 +224,10 @@ namespace CompetitiveRounds
         internal static void AttachRecord(RoomLandingRecord record)
         {
             if (record == null) return;
-            record.Load();
+            try { record.Load(); } catch { }
+            // the record over the store stands even if Load could not finish
+            // (it sets an empty record on every path; this is the backstop),
+            // never the one in memory
             _installation = record;
         }
 
@@ -369,16 +372,24 @@ namespace CompetitiveRounds
     /// the next process then lacks that room. A record that cannot be read or
     /// parsed counts as empty and is logged once. Both fail toward "fresh":
     /// a played room can read "before any battle", and a confirmed leave there
-    /// sends the untagged leave. The live route cancels on it only while the
-    /// series has no recorded game, the leave carries no in-room cause, the
-    /// server's start-up window is past and no game is positively live
-    /// (main.py 58058-58071 at a07b60b5).
+    /// sends the untagged leave. The live routes cancel on it only in these
+    /// states (main.py at a07b60b5): the 1v2 leave while the series is active
+    /// with no recorded game, the leave carries no in-room cause, the server's
+    /// start-up window is past and no game is positively live (58058-58071);
+    /// the 2v2 leave while the leaver's row is matched or ready with a series,
+    /// the series has no recorded team match and no game is positively live
+    /// (53616-53621, the cancel at 53628-53635; that route reads no cause).
+    /// A name the parser could not read back (a TAB, CR or LF in it) is left
+    /// out of the file and logged once; the marks' memory still knows it.
     /// </summary>
     internal sealed class RoomLandingRecord
     {
         internal const string FileName = "CompetitiveRounds.room-landings.tsv";
         internal const string Header = "# CompetitiveRounds room landings v1";
         internal const int MaxRooms = 64;
+        /// <summary>The largest unix second a DateTime holds (9999-12-31T23:59:59Z);
+        /// a line beyond it is refused by TryParse.</summary>
+        internal const long MaxUnixSeconds = 253402300799L;
         internal static readonly TimeSpan MaxAge = TimeSpan.FromHours(24);
 
         private readonly Func<string> _read;     // null: no record yet
@@ -386,7 +397,9 @@ namespace CompetitiveRounds
         private readonly Func<DateTime> _clock;  // UTC
         private readonly Action<string> _log;
         private Dictionary<string, DateTime> _rooms;
-        private bool _readLogged, _writeLogged;
+        private bool _readLogged, _writeLogged, _nameLogged;
+        /// <summary>What a name may not hold: the file's own separators.</summary>
+        private static readonly char[] Unwritable = { '\t', '\r', '\n' };
 
         internal RoomLandingRecord(Func<string> read, Action<string> write, Func<DateTime> clock, Action<string> log)
         {
@@ -426,12 +439,21 @@ namespace CompetitiveRounds
                 Once(ref _readLogged, "[ROOM-LANDINGS] the record could not be read; it counts as empty (" + ex.GetType().Name + ")");
                 return;
             }
-            Dictionary<string, DateTime> rooms;
-            if (text == null) rooms = new Dictionary<string, DateTime>(StringComparer.Ordinal);
-            else if (!TryParse(text, out rooms))
+            Dictionary<string, DateTime> rooms = null;
+            bool parsed = true;
+            if (text != null)
             {
+                // The parse is a pure step over a file this code may not have
+                // written: ANY failure of it, a refusal or an exception, counts
+                // as "cannot be parsed" (empty, logged once), and _rooms is set
+                // on every path, so the next landing writes a whole record.
+                try { parsed = TryParse(text, out rooms); }
+                catch (Exception) { parsed = false; }
+            }
+            if (text == null || !parsed || rooms == null)
+            {
+                if (text != null) Once(ref _readLogged, "[ROOM-LANDINGS] the record could not be parsed; it counts as empty");
                 rooms = new Dictionary<string, DateTime>(StringComparer.Ordinal);
-                Once(ref _readLogged, "[ROOM-LANDINGS] the record could not be parsed; it counts as empty");
             }
             _rooms = rooms;
         }
@@ -448,6 +470,7 @@ namespace CompetitiveRounds
         internal void Note(string room)
         {
             if (string.IsNullOrEmpty(room)) return;
+            if (room.IndexOfAny(Unwritable) >= 0) { Once(ref _nameLogged, "[ROOM-LANDINGS] a room name the record cannot hold was left out"); return; }
             Load();
             DateTime now = _clock();
             _rooms[room] = now;
@@ -514,7 +537,8 @@ namespace CompetitiveRounds
                 long s;
                 if (tab <= 0 || ln.IndexOf('\t', tab + 1) >= 0
                     || !long.TryParse(ln.Substring(tab + 1), System.Globalization.NumberStyles.None,
-                                      System.Globalization.CultureInfo.InvariantCulture, out s))
+                                      System.Globalization.CultureInfo.InvariantCulture, out s)
+                    || s > MaxUnixSeconds)
                     return false;
                 rooms[ln.Substring(0, tab)] = Epoch.AddSeconds(s);
             }

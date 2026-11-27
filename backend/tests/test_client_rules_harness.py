@@ -2760,6 +2760,9 @@ _ROOMEXIT_TEAM_CASES = _roomexit_team_table_names() + [
     "record: a write that fails is logged once and this process still knows the room",
     "record: a spectator's landing changes no mark (the fresh case and the seat room's battle fact stand) and is never recorded",
     "record: the file's form reads back what it wrote",
+    "record: seconds beyond a DateTime's range are refused by the parse, the record counts as empty and is logged once, and the next write is a whole record that reads back",
+    "record: a record that cannot be parsed, attached to the static marks, is the record over the store and the next landing writes it",
+    "record: a name holding a TAB, CR or LF is left out of the file and logged once, and this process still knows the room",
 ]
 
 
