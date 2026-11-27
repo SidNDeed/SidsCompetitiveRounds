@@ -10,7 +10,7 @@ import io
 import os
 
 from _cs_structure import mask_code
-from _source_claims import REPO, _body, _check, _code, _replace, _replace_within, _span  # noqa: F401
+from _source_claims import REPO, _body, _check, _code, _control_comment, _replace, _replace_within, _span  # noqa: F401
 
 GSW, ESC, AC, CAT, KEYS = "GameStateWatcher.cs", "EscLeaveRow.cs", "ApiClient.cs", "I18nCatalogues.cs", "I18nSourceKeys.g.cs"
 RR, UI, PLG = "RoomExitLeaveRule.cs", "CompetitiveUI.cs", "Plugin.cs"
@@ -33,12 +33,25 @@ COMMENT = "                    // control edit\n"
 S1 = "Couldn't confirm your queue leave with the server — your queue place frees itself in about 2 minutes (up to 17 if a match was already forming)."
 S2 = "Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming)."
 S2R = "Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes."
-S3A = "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes."
-S3B = "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes."
-NEW = [(RANKED, S1, "17"), (TEAMLEAVE, S2, "18"), (SEND, S2R, "15"), (FFALEAVE, S3A, "15"), (FFALEAVE, S3B, "15")]
+S3A = "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting)."
+S3B = "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting)."
+# fix 1, F3: the confirmed 2v2 exit after a battle sends nothing; this tells the player the seat is held
+S4 = "You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you."
+NEW = [(RANKED, S1, "17"), (TEAMLEAVE, S2, "18"), (SEND, S2R, "15"), (FFALEAVE, S3A, "17"), (FFALEAVE, S3B, "17")]
+TEXTS = [(text, n) for _sig, text, n in NEW] + [(S4, "15")]
 OLD = ["Couldn't confirm queue leave — the server will clear you shortly.",
        "Couldn't confirm 2v2 queue leave — the server will clear you shortly.",
-       "Couldn't confirm FFA leave — the server will clear you shortly."]
+       "Couldn't confirm FFA leave — the server will clear you shortly.",
+       # turn 2's FFA forms, before fix 1 gave them the lobby start's longer bound
+       "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes.",
+       "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes."]
+CAT_SIGS = tuple("private static readonly Dictionary<string, string> %s = " % c for c in ("ES", "RU", "UK", "SV"))
+TEAMPOLL = "private static void ParseTeamQueuePoll("
+OVTPOLL = "public static void UpdateOvtQueuePoll(bool force)"
+TAKE = "internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave)"
+JOINED = "internal void NoteRoomJoined(string room)"
+HELD = "internal static bool TellsSeatHeld(Decision d)"
+THR = "TeamHoldReturn.cs"
 
 
 def _exit_block(src):
@@ -126,10 +139,10 @@ def test_u2_the_team_leave_is_decided_and_sent_inside_the_team_exit_branch_befor
 
     def call_after_clear(src):
         s = _replace(src, GSW, "                        try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }\n", "")
-        return _replace(s, GSW, "                        ApiClient.ActiveTeamSeriesId = null;\n                }\n",
+        return _replace(s, GSW, "                        ApiClient.ActiveTeamSeriesId = null;\n                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))\n",
                         "                        ApiClient.ActiveTeamSeriesId = null;\n"
                         "                    if (teamLeave.Send) { try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { } }\n"
-                        "                }\n")
+                        "                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))\n")
 
     def eager_clear(src):
         return _replace(src, GSW, "                    string teamFence = ApiClient.ActiveTeamSeriesId;\n",
@@ -298,14 +311,56 @@ def _locale_values(cat_text, key):
     return out
 
 
+_CAT_SPANS = {}
+
+
+def _catalogue_spans(cat_text):
+    """Each catalogue's own brace-balanced initializer (es, ru, uk, sv), found
+    once per catalogue text."""
+    key = hash(cat_text)
+    if key not in _CAT_SPANS:
+        _CAT_SPANS[key] = [_span(cat_text, sig) for sig in CAT_SIGS]
+    return _CAT_SPANS[key]
+
+
+def _rows_per_catalogue(cat_text, key):
+    """The rows of `key` in each catalogue, each catalogue judged alone."""
+    return [_locale_values(cat_text[a:b], key) for a, b in _catalogue_spans(cat_text)]
+
+
+def _one_row_each(cat_text, key, n):
+    rows = _rows_per_catalogue(cat_text, key)
+    assert [len(r) for r in rows] == [1, 1, 1, 1], (key, [len(r) for r in rows])
+    assert all(r[0] and r[0] != key and n in r[0] for r in rows), (key, rows)
+
+
+def _moved_row(src, key):
+    """Mutation: the es row of `key` goes, and the ru row stands twice (four rows in all)."""
+    s = dict(src)
+    t = s[CAT]
+    (ea, eb), (ra, rb) = _catalogue_spans(t)[:2]
+    lead = '["' + key + '"] = "'
+    es_at = t.index(lead, ea, eb)
+    es_end = t.index('",', es_at) + 2
+    ru_at = t.index(lead, ra, rb)
+    ru_row = t[ru_at:t.index('",', ru_at) + 2]
+    t = t[:ru_at] + ru_row + "\n            " + t[ru_at:]
+    t = t[:es_at] + t[es_end:]
+    s[CAT] = t
+    assert sum(len(r) for r in _rows_per_catalogue(t, key)) == 4, "the mutation keeps the global count"
+    return s
+
+
 def test_u5_the_sister_sentences_say_the_leave_was_not_confirmed_and_their_real_bound_in_every_catalogue():
     def claim(src):
         for sig, text, n in NEW:
             body = _body(src[AC], sig)
             assert body.count('"' + text + '"') == 1, (sig, text)
-            vals = _locale_values(src[CAT], text)
-            assert len(vals) == 4 and all(v and v != text and n in v for v in vals), (text, vals)
+        for text, n in TEXTS:
+            _one_row_each(src[CAT], text, n)
             assert src[KEYS].count('"' + text + '",') == 1, text
+        for old in OLD:
+            assert sum(len(r) for r in _rows_per_catalogue(src[CAT], old)) == 0, old
         for sig in (RANKED, TEAMLEAVE, SEND, FFALEAVE):
             body = _body(src[AC], sig)
             assert "will clear you" not in body and "will prune" not in body and "2 hours" not in body, sig
@@ -327,14 +382,144 @@ def test_u5_the_sister_sentences_say_the_leave_was_not_confirmed_and_their_real_
 
     def ceiling_back(src):
         return _replace_within(src, AC, FFALEAVE, S3B, "Couldn't confirm your FFA leave with the server — your seat frees itself within 2 hours.")
-    for mutation in (old_text_back, one_locale_left_out, ceiling_back):
+
+    def es_row_moved_to_ru(src):
+        return _moved_row(src, S4)
+
+    def s3a_es_row_moved_to_ru(src):
+        return _moved_row(src, S3A)
+    for mutation in (old_text_back, one_locale_left_out, ceiling_back, es_row_moved_to_ru, s3a_es_row_moved_to_ru):
         _check(claim, mutation, _ctl_in_send)
 
 
-def test_u5_the_source_list_carries_the_new_sentences_and_not_the_old():
+def _source_list_claim(js_text, texts, olds):
+    """The source list's own `strings` members: each text exactly once, no old
+    text; a copy in `contexts` or anywhere else in the file does not count."""
+    import json
+    strings = json.loads(js_text)["strings"]
+    for text in texts:
+        assert strings.count(text) == 1, (text, strings.count(text))
+    for old in olds:
+        assert old not in strings, old
+
+
+def _source_list_check(texts, olds, drop):
+    """The three-way run on the list: the tree, `drop` taken out of `strings`
+    while its other copies stay (must red), an unrelated member added (green)."""
+    import json
     with io.open(os.path.join(REPO, "tools", "i18n_source.json"), encoding="utf-8") as fh:
         js = fh.read()
-    for _sig, text, _n in NEW:
-        assert js.count('"' + text + '"') >= 1, text
-    for old in OLD:
-        assert old not in js, old
+    _source_list_claim(js, texts, olds)
+    data = json.loads(js)
+    data["strings"] = [s for s in data["strings"] if s != drop]
+    data.setdefault("contexts", {})[drop] = data.get("contexts", {}).get(drop, "a copy outside strings")
+    mutant = json.dumps(data, ensure_ascii=False)
+    assert drop in mutant
+    try:
+        _source_list_claim(mutant, texts, olds)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("the mutation STAYED GREEN")
+    data = json.loads(js)
+    data["strings"].append("control edit, an unrelated member")
+    _source_list_claim(json.dumps(data, ensure_ascii=False), texts, olds)
+
+
+def test_u5_the_source_list_carries_the_new_sentences_and_not_the_old():
+    texts = [text for text, _n in TEXTS]
+    for drop in (S4, S3A):
+        _source_list_check(texts, OLD, drop)
+
+
+# -- fix 1, F1: one assembly feed; the exit keeps the battle fact ----------------
+
+def test_f1_the_two_polls_feed_the_assembly_and_no_way_back_does():
+    def claim(src):
+        hb = _body(src[RR], "internal static void EveryRoomAssembled(string room)")
+        assert hb.count("foreach (var m in Every) m.NoteRoomAssembled(room);") == 1
+        tp = _body(src[AC], TEAMPOLL)
+        assert tp.count("RoomExitMarks.EveryRoomAssembled(data.room_name);") == 1
+        _order(tp, "RoomExitMarks.EveryRoomAssembled(data.room_name);", "Plugin.SetPendingRoom(data.room_name,")
+        op = _body(src[AC], OVTPOLL)
+        assert op.count("RoomExitMarks.EveryRoomAssembled(room);") == 1
+        _order(op, "RoomExitMarks.EveryRoomAssembled(room);", "Plugin.SetPendingRoom(room, region,")
+        assert _plugin_count(src, "RoomExitMarks.EveryRoomAssembled(") == 2
+        assert _plugin_count(src, "NoteRoomAssembled(", skip=(RR,)) == 0
+        assert "RoomExitMarks" not in _code(src[THR]), "the hold return feeds nothing: its landing reads a battle"
+
+    def team_feed_removed(src):
+        return _replace(src, AC, "                    try { RoomExitMarks.EveryRoomAssembled(data.room_name); } catch { }\n", "")
+
+    def ovt_feed_removed(src):
+        return _replace(src, AC, "                        try { RoomExitMarks.EveryRoomAssembled(room); } catch { }\n", "")
+
+    def hold_return_fed(src):
+        return _replace(src, THR, "            Plugin.SetPendingRoom(a.Room, a.Region);\n",
+                        "            try { RoomExitMarks.EveryRoomAssembled(a.Room); } catch { }\n"
+                        "            Plugin.SetPendingRoom(a.Room, a.Region);\n")
+    for mutation in (team_feed_removed, ovt_feed_removed, hold_return_fed):
+        _check(claim, mutation, _ctl_in_team)
+
+
+def test_f1_the_exit_consumes_the_confirmed_leave_and_keeps_the_battle_fact():
+    def claim(src):
+        tb = _body(src[RR], TAKE)
+        assert tb.count("_confirmedRoom = null;") == 1
+        assert "_battleRoom =" not in tb, "the exit never writes the battle fact"
+        jb = _body(src[RR], JOINED)
+        _order(jb, "bool fresh = IsFirstAssembledLanding(room);", "_assembledRoom = null;",
+               "if (!string.Equals(_battleRoom, room, StringComparison.Ordinal)) _battleRoom = null;",
+               "if (!Covers(room)) return;", "if (!fresh) _battleRoom = room;", "_joined.Add(room);")
+        assert jb.count("_battleRoom = null;") == 1 and jb.count("_battleRoom = room;") == 1
+
+    def erase_back(src):
+        return _replace_within(src, RR, TAKE, "            _confirmedRoom = null;\n",
+                               "            _battleRoom = null;\n            _confirmedRoom = null;\n")
+
+    def default_fresh(src):
+        return _replace_within(src, RR, JOINED, "            if (!fresh) _battleRoom = room;\n", "")
+
+    def same_room_dropped(src):
+        return _replace_within(src, RR, JOINED,
+                               "            if (!string.Equals(_battleRoom, room, StringComparison.Ordinal)) _battleRoom = null;\n",
+                               "            _battleRoom = null;\n")
+    for mutation in (erase_back, default_fresh, same_room_dropped):
+        _check(claim, mutation, _control_comment(RR, TAKE))
+
+
+# -- fix 1, F3: the confirmed 2v2 exit after a battle tells the player -----------
+
+def test_f3_the_confirmed_team_exit_that_sends_nothing_tells_the_player_the_seat_is_held():
+    def claim(src):
+        assert _body(src[RR], HELD).count("return ClearsBelief(d) && !d.Send;") == 1
+        br = _team_branch(src)
+        _order(br, "if (RoomExitLeaveRule.ClearsBelief(teamLeave))\n                        ApiClient.ActiveTeamSeriesId = null;",
+               "if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))", 'CompetitiveUI.ShowNotification("' + S4 + '"')
+        assert br.count('"' + S4 + '"') == 1
+        assert _plugin_count(src, '"' + S4 + '"', skip=(CAT, KEYS)) == 1
+
+    def told_when_sent(src):
+        return _replace_within(src, RR, HELD, "return ClearsBelief(d) && !d.Send;", "return ClearsBelief(d);")
+
+    def told_never(src):
+        return _replace(src, GSW, "if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))", "if (false && RoomExitLeaveRule.TellsSeatHeld(teamLeave))")
+    for mutation in (told_when_sent, told_never):
+        _check(claim, mutation, _ctl_in_team)
+
+
+# -- fix 1, F2: the FFA failure comment holds in every state ----------------------
+
+def test_f2_the_ffa_failure_comment_names_the_lease_taken_again_after_the_close():
+    def claim(src):
+        fb = src[AC][slice(*_span(src[AC], FFALEAVE))]
+        assert "no lease\n                        // outlives" not in fb and "no lease outlives" not in fb
+        for term in ("counts as present for 75 s after its last poll", "15-minute assembly lease",
+                     "(main.py 61910, 62115,", '17 if the lobby was starting".'):
+            assert fb.count(term) == 1, term
+
+    def old_comment_back(src):
+        return _replace_within(src, AC, FFALEAVE, "                        // 15-minute assembly lease (main.py 61910, 62115,\n",
+                               "                        // no lease outlives 15 minutes (main.py 61910, 62115,\n")
+    _check(claim, old_comment_back, _ctl_in_send)
+

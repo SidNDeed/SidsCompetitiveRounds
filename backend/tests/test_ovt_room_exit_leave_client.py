@@ -24,6 +24,7 @@ COMMENT = "                    // control edit\n"
 
 NEW_TEXT = "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes."
 OLD_TEXT = "Couldn't confirm 1v2 queue leave — the server will clear you shortly."
+CAT_SIGS = tuple("private static readonly Dictionary<string, string> %s = " % c for c in ("ES", "RU", "UK", "SV"))
 
 
 def _ovt_branch(src):
@@ -126,13 +127,14 @@ def test_t2_the_leave_copies_its_fence_at_entry_and_clears_the_id_in_its_respons
 
 # -- T3: the sticky flag is set at a battle's start and no game-over path resets it
 
-def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_the_exit_and_a_join_clear_it():
+def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_a_join_of_another_room_clears_it():
     def claim(src):
         assert _plugin_count(src, "RoomExitMarks.EveryBattleStarted(") == 1
         started = _body(src[GSW], STARTED)
         _order(started, "if (RoomActors.LocalIsSpectator) return;", "isTracking = true;",
                "RoomExitMarks.EveryBattleStarted(photonRoomId)")
-        # the only two operations that clear it, each once, each where the rule says
+        # the exit reads it (it consumes only the confirmed leave, fix 1) and the
+        # join is the one operation that can drop it: each once, where the rule says
         assert _plugin_count(src, "RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
         assert _plugin_count(src, "RoomExitMarks.EveryRoomJoined(") == 1
         assert _ovt_branch(src).count("RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
@@ -215,6 +217,11 @@ def _locale_values(cat_text, key):
     return out
 
 
+def _rows_per_catalogue(cat_text, key):
+    """The rows of `key` in each catalogue (es, ru, uk, sv), each judged alone."""
+    return [_locale_values(cat_text[a:b], key) for a, b in (_span(cat_text, sig) for sig in CAT_SIGS)]
+
+
 def test_t6_the_failure_text_says_the_leave_was_not_confirmed_and_the_seat_frees_itself_within_15_minutes():
     def claim(src):
         body = _body(src[AC], LEAVE)
@@ -223,9 +230,10 @@ def test_t6_the_failure_text_says_the_leave_was_not_confirmed_and_the_seat_frees
         for f, t in src.items():
             if f.endswith(".cs") and "/" not in f:
                 assert OLD_TEXT not in t, f
-        vals = _locale_values(src[CAT], NEW_TEXT)
-        assert len(vals) == 4 and all(v and v != NEW_TEXT and "15" in v for v in vals), vals
-        assert _locale_values(src[CAT], OLD_TEXT) == []
+        rows = _rows_per_catalogue(src[CAT], NEW_TEXT)
+        assert [len(r) for r in rows] == [1, 1, 1, 1], [len(r) for r in rows]
+        assert all(r[0] and r[0] != NEW_TEXT and "15" in r[0] for r in rows), rows
+        assert sum(len(r) for r in _rows_per_catalogue(src[CAT], OLD_TEXT)) == 0
         assert src[KEYS].count('"' + NEW_TEXT + '",') == 1
 
     def old_text_back(src):
@@ -234,13 +242,52 @@ def test_t6_the_failure_text_says_the_leave_was_not_confirmed_and_the_seat_frees
     def one_locale_left_out(src):
         vals = _locale_values(src[CAT], NEW_TEXT)
         return _replace(src, CAT, '["' + NEW_TEXT + '"] = "' + vals[-1] + '",', '["' + OLD_TEXT + '"] = "' + vals[-1] + '",')
-    for mutation in (old_text_back, one_locale_left_out):
+    def es_row_moved_to_ru(src):
+        s = dict(src)
+        c = s[CAT]
+        (ea, eb), (ra, rb) = _span(c, CAT_SIGS[0]), _span(c, CAT_SIGS[1])
+        lead = '["' + NEW_TEXT + '"] = "'
+        es_at = c.index(lead, ea, eb)
+        es_end = c.index('",', es_at) + 2
+        ru_at = c.index(lead, ra, rb)
+        ru_row = c[ru_at:c.index('",', ru_at) + 2]
+        c = c[:ru_at] + ru_row + "\n            " + c[ru_at:]
+        s[CAT] = c[:es_at] + c[es_end:]
+        assert len(_locale_values(s[CAT], NEW_TEXT)) == 4, "the mutation keeps the global count"
+        return s
+    for mutation in (old_text_back, one_locale_left_out, es_row_moved_to_ru):
         _check(claim, mutation, lambda s: _replace_within(s, AC, LEAVE, "            IsOvtQueuePolling = false; OvtQueueCount = 0;\n",
                                                            "            // control edit\n            IsOvtQueuePolling = false; OvtQueueCount = 0;\n"))
 
 
+def _source_list_claim(js_text):
+    """The list's own `strings` members: the new text exactly once, the old not
+    at all; a copy in `contexts` does not count."""
+    import json
+    strings = json.loads(js_text)["strings"]
+    assert strings.count(NEW_TEXT) == 1, strings.count(NEW_TEXT)
+    assert OLD_TEXT not in strings
+
+
 def test_t6_the_source_list_carries_the_new_text_and_not_the_old():
+    import json
     with io.open(os.path.join(REPO, "tools", "i18n_source.json"), encoding="utf-8") as fh:
         js = fh.read()
-    assert js.count('"' + NEW_TEXT + '"') == 2, "the list entry and its context entry"
-    assert OLD_TEXT not in js
+    _source_list_claim(js)
+    # mutation: the member goes while its context entry stays (the old reading counted 2 -> 1 and
+    # would have caught this only by its total; the member reading names what is missing)
+    data = json.loads(js)
+    data["strings"] = [s for s in data["strings"] if s != NEW_TEXT]
+    data["contexts"][NEW_TEXT] = data["contexts"].get(NEW_TEXT, "a copy outside strings")
+    data["contexts"]["a second copy"] = NEW_TEXT
+    mutant = json.dumps(data, ensure_ascii=False)
+    try:
+        _source_list_claim(mutant)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("the mutation STAYED GREEN")
+    # control: an unrelated member added
+    data = json.loads(js)
+    data["strings"].append("control edit, an unrelated member")
+    _source_list_claim(json.dumps(data, ensure_ascii=False))

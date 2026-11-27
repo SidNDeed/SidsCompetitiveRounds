@@ -70,9 +70,154 @@ namespace CompetitiveRounds
             FlowCases(r);
             FenceCases(r);
             ShapeCases(r);
+            ReturnCases(r);
+            HeldCases(r);
             // the static marks are left as a fresh seat holds them
             RoomExitMarks.EveryRoomJoined(null);
             return r;
+        }
+
+        // ---- fix 1: the battle fact survives an exit, and an unknown history is a battle ------
+
+        private static RoomExitLeaveRule.Decision ExitOf(RoomExitMarks m, string room, RoomExitLeaveRule.LeaveTable t, bool transport)
+        {
+            bool b, c;
+            m.TakeAtExit(room, out b, out c);
+            return RoomExitLeaveRule.Decide(t, Fence, false, b, c, transport);
+        }
+
+        private static void ReturnCases(SelfTestResult r)
+        {
+            var team = RoomExitLeaveRule.LeaveTable.Team2v2;
+            var ovt = RoomExitLeaveRule.LeaveTable.Ovt1v2;
+            string tag = TransportExit.InRoomExitTag;
+
+            // battle, a lost connection's exit, the same room joined again, a confirmed leave
+            var m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room); m.NoteRoomJoined(Room); m.NoteBattleStarted(Room);
+            var lost = ExitOf(m, Room, team, true);
+            m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            var d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, a battle, a lost connection's exit, the same room joined again, a confirmed leave -> nothing (the battle fact stands)",
+                  Is(lost, null, "transport") && Is(d, null, "confirmed") && d.Phase == RoomExitLeaveRule.PhaseBattle, Got(d));
+
+            m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(OvtRoom); m.NoteRoomJoined(OvtRoom); m.NoteBattleStarted(OvtRoom);
+            lost = ExitOf(m, OvtRoom, ovt, true);
+            m.NoteRoomJoined(OvtRoom); m.NoteConfirmedLeave(OvtRoom);
+            d = ExitOf(m, OvtRoom, ovt, false);
+            Check(r, "every mode: 1v2, a battle, a lost connection's exit, the same room joined again, a confirmed leave -> the in-room tag (the battle fact stands)",
+                  Is(lost, null, "transport") && Is(d, tag, "confirmed"), Got(d));
+
+            // fresh marks (a relaunch), the hold return's join, a confirmed leave
+            m = new RoomExitMarks("team_");
+            m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, fresh marks (a relaunch), the hold return's join, a confirmed leave -> nothing (an unknown history counts as a battle)",
+                  Is(d, null, "confirmed") && d.Phase == RoomExitLeaveRule.PhaseBattle, Got(d));
+
+            m = new RoomExitMarks("ovt_");
+            m.NoteRoomJoined(OvtRoom); m.NoteConfirmedLeave(OvtRoom);
+            d = ExitOf(m, OvtRoom, ovt, false);
+            Check(r, "every mode: 1v2, fresh marks (a relaunch), the hold return's join, a confirmed leave -> the in-room tag (an unknown history counts as a battle)",
+                  Is(d, tag, "confirmed"), Got(d));
+
+            // an assembled room landed a second time in this process (a ready_join repeated, a
+            // pending join landing again), no battle seen, a confirmed leave
+            m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room); m.NoteRoomJoined(Room);
+            ExitOf(m, Room, team, true);
+            m.NoteRoomAssembled(Room); m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, the assembled room's second landing in this process, a confirmed leave -> nothing",
+                  Is(d, null, "confirmed"), Got(d));
+
+            // an assembly of one room makes no other room's join fresh
+            m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(OtherRoom); m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, one room assembled and another joined, a confirmed leave -> nothing",
+                  Is(d, null, "confirmed"), Got(d));
+
+            // control: a fresh assembly, its first landing, a confirmed leave before any battle
+            m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room); m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            var m1 = new RoomExitMarks("ovt_");
+            m1.NoteRoomAssembled(OvtRoom); m1.NoteRoomJoined(OvtRoom); m1.NoteConfirmedLeave(OvtRoom);
+            var d1 = ExitOf(m1, OvtRoom, ovt, false);
+            Check(r, "every mode: control, a fresh assembly's first landing and a confirmed leave before any battle -> the untagged leave in both modes",
+                  Is(d, "", "confirmed") && Is(d1, "", "confirmed"), Got(d) + " / " + Got(d1));
+
+            // another room joined (a fresh assembly) drops the first room's battle fact
+            m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room); m.NoteRoomJoined(Room); m.NoteBattleStarted(Room);
+            ExitOf(m, Room, team, false);
+            m.NoteRoomAssembled(OtherRoom); m.NoteRoomJoined(OtherRoom);
+            bool b, c;
+            m.TakeAtExit(Room, out b, out c);
+            m.NoteConfirmedLeave(OtherRoom);
+            d = ExitOf(m, OtherRoom, team, false);
+            Check(r, "every mode: 2v2, another room joined from a fresh assembly drops the first room's battle fact",
+                  !b && Is(d, "", "confirmed"), "first room battle=" + YN(b) + " next room " + Got(d));
+
+            // precedence (1): a standing battle fact of the room outlasts a would-be fresh landing
+            m = new RoomExitMarks("team_");
+            m.NoteBattleStarted(Room); m.NoteRoomAssembled(Room); m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, a standing battle fact of the room outlasts the assembly and the first landing of the same room",
+                  Is(d, null, "confirmed"), Got(d));
+
+            // the price of the default: a second landing with no battle seen reads after a battle
+            m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room); m.NoteRoomJoined(Room);
+            ExitOf(m, Room, team, false);
+            m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, a second landing of the same room with no battle seen, a confirmed leave -> nothing (after a battle)",
+                  Is(d, null, "confirmed") && d.Phase == RoomExitLeaveRule.PhaseBattle, Got(d));
+
+            // the life of the fresh case: another room assembled ends it before any landing
+            m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room); m.NoteRoomAssembled(OtherRoom); m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, a room assembled, then another assembled, then the first joined -> nothing (the fresh case ended)",
+                  Is(d, null, "confirmed"), Got(d));
+
+            // the life of the fresh case: any landing ends it, another room's included
+            m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room); m.NoteRoomJoined(OtherRoom); m.NoteRoomJoined(Room); m.NoteConfirmedLeave(Room);
+            d = ExitOf(m, Room, team, false);
+            Check(r, "every mode: 2v2, a room assembled, another room landed first, then the assembled room -> nothing (any landing ends the fresh case)",
+                  Is(d, null, "confirmed"), Got(d));
+
+            // the static helper reaches both modes' assembly
+            RoomExitMarks.EveryRoomAssembled("team_room-every-asm");
+            RoomExitMarks.EveryRoomAssembled("ovt_room-every-asm");
+            bool ta = RoomExitMarks.Team2v2.IsFirstAssembledLanding("team_room-every-asm");
+            bool oa = RoomExitMarks.Ovt1v2.IsFirstAssembledLanding("ovt_room-every-asm");
+            RoomExitMarks.EveryRoomJoined(null);
+            Check(r, "every mode: the assembly helper reaches the team marks and the 1v2 marks",
+                  ta && oa, "team=" + YN(ta) + " 1v2=" + YN(oa));
+        }
+
+        // ---- fix 1, F3: the confirmed exit after a battle tells the player the seat is held ----
+
+        private static void HeldCases(SelfTestResult r)
+        {
+            int tells = 0;
+            bool onlyAfterBattle = true;
+            var where = new StringBuilder();
+            for (int i = 0; i < 32; i++)
+            {
+                bool fence = (i & 16) != 0, flight = (i & 8) != 0, battle = (i & 4) != 0, confirmed = (i & 2) != 0, transport = (i & 1) != 0;
+                if (!RoomExitLeaveRule.TellsSeatHeld(Decide(fence, flight, battle, confirmed, transport))) continue;
+                tells++;
+                where.Append(i).Append(' ');
+                if (!(fence && !flight && battle && confirmed)) onlyAfterBattle = false;
+            }
+            Check(r, "2v2 held: the seat-held notice shows in the two confirmed cells after a battle and in no other cell",
+                  tells == 2 && onlyAfterBattle, "telling combinations=" + tells + " at " + where.ToString().Trim());
         }
 
         private static string YN(bool b) { return b ? "yes" : "no"; }
@@ -169,14 +314,15 @@ namespace CompetitiveRounds
         {
             bool b, c;
             var m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteConfirmedLeave(Room);
             m.NoteBattleStarted(Room);
             m.TakeAtExit(Room, out b, out c);
             bool fb = b, fc = c;
             m.TakeAtExit(Room, out b, out c);
-            Check(r, "2v2 marks: a team room's confirmed leave and battle fact are read once at its exit and cleared there",
-                  fb && fc && !b && !c, "first battle=" + YN(fb) + " confirmed=" + YN(fc) + " second battle=" + YN(b) + " confirmed=" + YN(c));
+            Check(r, "2v2 marks: a team room's exit consumes its confirmed leave and keeps its battle fact",
+                  fb && fc && b && !c, "first battle=" + YN(fb) + " confirmed=" + YN(fc) + " second battle=" + YN(b) + " confirmed=" + YN(c));
 
             m = new RoomExitMarks("team_");
             m.NoteConfirmedLeave(OvtRoom);
@@ -186,6 +332,7 @@ namespace CompetitiveRounds
                   !b && !c, "battle=" + YN(b) + " confirmed=" + YN(c));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             m.NoteRoomJoined(Room);
@@ -215,14 +362,21 @@ namespace CompetitiveRounds
             Check(r, "every mode: the confirmed-leave helper reaches the team marks and the 1v2 marks",
                   tc && oc, "team=" + YN(tc) + " 1v2=" + YN(oc));
 
-            RoomExitMarks.EveryRoomJoined(Room);
-            RoomExitMarks.EveryBattleStarted(Room);
-            RoomExitMarks.Team2v2.TakeAtExit(Room, out tb, out tc);
-            RoomExitMarks.EveryRoomJoined(OvtRoom);
-            RoomExitMarks.EveryBattleStarted(OvtRoom);
-            RoomExitMarks.Ovt1v2.TakeAtExit(OvtRoom, out ob, out oc);
+            // fresh assemblies (rooms this process never joined), so the battle
+            // fact can come from the battle-start helper alone
+            bool tb0, ob0;
+            RoomExitMarks.EveryRoomAssembled("team_room-every-battle");
+            RoomExitMarks.EveryRoomJoined("team_room-every-battle");
+            RoomExitMarks.Team2v2.TakeAtExit("team_room-every-battle", out tb0, out tc);
+            RoomExitMarks.EveryBattleStarted("team_room-every-battle");
+            RoomExitMarks.Team2v2.TakeAtExit("team_room-every-battle", out tb, out tc);
+            RoomExitMarks.EveryRoomAssembled("ovt_room-every-battle");
+            RoomExitMarks.EveryRoomJoined("ovt_room-every-battle");
+            RoomExitMarks.Ovt1v2.TakeAtExit("ovt_room-every-battle", out ob0, out oc);
+            RoomExitMarks.EveryBattleStarted("ovt_room-every-battle");
+            RoomExitMarks.Ovt1v2.TakeAtExit("ovt_room-every-battle", out ob, out oc);
             Check(r, "every mode: the battle-start helper reaches the team marks and the 1v2 marks",
-                  tb && ob, "team=" + YN(tb) + " 1v2=" + YN(ob));
+                  !tb0 && tb && !ob0 && ob, "team before=" + YN(tb0) + " after=" + YN(tb) + " 1v2 before=" + YN(ob0) + " after=" + YN(ob));
 
             RoomExitMarks.EveryRoomJoined(Room);
             RoomExitMarks.EveryConfirmedLeave(Room);
@@ -264,6 +418,7 @@ namespace CompetitiveRounds
         private static void FlowCases(SelfTestResult r)
         {
             var m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteConfirmedLeave(Room);
             var d = Exit(m, Fence, false, false);
@@ -287,6 +442,7 @@ namespace CompetitiveRounds
                   Is(d, null, "confirmed"), Got(d));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteConfirmedLeave(Room);
             d = Exit(m, Fence, false, true);
@@ -294,6 +450,7 @@ namespace CompetitiveRounds
                   Is(d, "", "confirmed"), Got(d));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             d = Exit(m, Fence, false, true);
             Check(r, "2v2 flow: a transport loss in the first picks sends nothing",
@@ -307,6 +464,7 @@ namespace CompetitiveRounds
                   Is(d, null, "transport"), Got(d));
 
             m = new RoomExitMarks("team_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             d = Exit(m, Fence, false, false);
             Check(r, "2v2 flow: a way out with no confirmed leave in the first picks sends nothing (a server cancel, a kick, the game's own button unguarded)",
