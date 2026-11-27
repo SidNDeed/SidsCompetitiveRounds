@@ -2016,7 +2016,14 @@ def test_the_helper_closure_stays_affordable():
     # health route reaches through file_word. No other code binding of that
     # closure is new. The bound moves to 647, the measured value, for that
     # reason and no other; the whole closure's worst (939) stays under 984.
-    assert code_worst <= 647, f"worst code closure {code_worst} of {total}"
+    # BAN-MAIL-1 (2026-11-27): 650 measured at GET /api/v1/health, of 6266
+    # indexed bindings: 649 at step 2's read gate (of 6241; +2 by name,
+    # read_gate.C_BAN and read_gate.BAN, which route_class reads) and +1 at
+    # step 3, main._BAN_MAIL_BUILD, the health word both arms carry. The
+    # bound moves to 650, the measured value, for those reasons and no other;
+    # the whole closure's worst (942) stays under 984, and the code p90 (230)
+    # under 239.
+    assert code_worst <= 650, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
