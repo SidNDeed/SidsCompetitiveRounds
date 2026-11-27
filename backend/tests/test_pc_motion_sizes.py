@@ -21,6 +21,14 @@ larger job the order of work is the base's, job for job (compared with the
 base scheduler's own code, kept below as the reference). The route is driven
 through main.py's own handler with its database, renderer gate and worker
 process stood in for (RouteEnv): no database is read.
+
+Fix 2 (the ruling of round 2): a case checks the whole of what it names.
+The derivation's two dimensions are moved one at a time; the order of work,
+a join's admission, a store read's recency and the deadline's checks are run
+for EACH group; a memo key added again is renewed in each group; and through
+main's route, a job that fails by its deadline or at its publication, and a
+request that goes away while its job runs, leave every count of its group as
+the rule says.
 """
 import ast
 import asyncio
@@ -31,6 +39,7 @@ import io
 import os
 import random
 import sys
+import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -189,9 +198,13 @@ def test_derivation_allocates_by_atlas_dims(monkeypatch):
     """C2 through the derivation itself: for 1, 9 and 120 frames (120 is the
     largest count of the dance table) every name's derived PNG has exactly
     atlas_dims's size, which is 8 x cell by ceil(frames / 8) x cell. And the
-    derivation takes its size from atlas_dims, the one rule: with atlas_dims
-    made one cell row taller, every derived atlas follows. Mutations: the
-    derivation's own formula again; an allocation that differs at 120 frames."""
+    derivation takes EACH of its two dimensions from atlas_dims, the one rule:
+    with atlas_dims made one cell column wider (its height as it was), every
+    derived atlas is one cell wider and no taller; with atlas_dims made one
+    cell row taller (its width as it was), every derived atlas is one cell
+    taller and no wider. Mutations: the derivation's own formula again; an
+    allocation that differs at 120 frames; the width alone from r.columns *
+    r.cell; the height alone from the row formula (fix 2, M1)."""
     for count in (1, 9, 120):
         for name, png in derive_all(body_of(count, monkeypatch)).items():
             row = pcm.atlas_size(name)
@@ -199,10 +212,16 @@ def test_derivation_allocates_by_atlas_dims(monkeypatch):
             assert png is not None and pcm.atlas_dims(name, count) == want, (name, count)
             assert rgba(png).size == want, (name, count, rgba(png).size)
     real = pcm.atlas_dims
-    monkeypatch.setattr(pcm, "atlas_dims", lambda name, frames: (real(name, frames)[0],
-                                                                 real(name, frames)[1] + pcm.atlas_size(name).cell))
-    for name, png in derive_all(body_of(9, monkeypatch)).items():
-        assert rgba(png).size == real(name, 9)[:1] + (3 * pcm.atlas_size(name).cell,), name
+
+    def moved(w, t):                               # atlas_dims with one dimension moved by one cell
+        return lambda name, frames: (real(name, frames)[0] + w * pcm.atlas_size(name).cell,
+                                     real(name, frames)[1] + t * pcm.atlas_size(name).cell)
+
+    for wider, taller in ((1, 0), (0, 1)):
+        monkeypatch.setattr(pcm, "atlas_dims", moved(wider, taller))
+        for name, png in derive_all(body_of(9, monkeypatch)).items():
+            cell = pcm.atlas_size(name).cell
+            assert rgba(png).size == ((8 + wider) * cell, (2 + taller) * cell), (name, "width" if wider else "height")
 
 
 def test_larger_atlases_layout():
@@ -353,7 +372,8 @@ class RouteEnv:
     the fixture renderer in place of the real one, and the worker process run
     in this process. The store, the scheduler and the refusal memo are fresh
     and real. Every row read ("db"), store read ("read") and job submission
-    ("submit") is recorded in order."""
+    ("submit") is recorded in order. The derivation's renderer and clock are
+    the attributes render and clock, so a case can stand in a slow render."""
 
     def __init__(self, monkeypatch, root, cap_bytes=pcm.MOTION_CACHE_CAP_BYTES,
                  larger_cap_bytes=pcm.MOTION_LARGER_CACHE_CAP_BYTES):
@@ -377,6 +397,7 @@ class RouteEnv:
 
         self.cache.read, self.sched.submit = recorded_read, recorded_submit
         base, larger = pcm.derive_atlases, pcm.derive_larger
+        self.render, self.clock = fx.fake_render, time.monotonic
 
         async def in_process(fn, *args):
             return fn(*args)
@@ -393,23 +414,26 @@ class RouteEnv:
         monkeypatch.setattr(pcm, "TOO_LARGE", self.memo)
         monkeypatch.setattr(pcm, "in_motion_pool", in_process)
         monkeypatch.setattr(pcm, "derive_atlases", lambda s, lb, c, deadline=None: base(
-            s, lb, c, deadline=deadline, render=fx.fake_render))
+            s, lb, c, deadline=deadline, clock=self.clock, render=self.render))
         monkeypatch.setattr(pcm, "derive_larger", lambda s, lb, c, deadline=None: larger(
-            s, lb, c, deadline=deadline, render=fx.fake_render))
+            s, lb, c, deadline=deadline, clock=self.clock, render=self.render))
         monkeypatch.setattr(main, "_pc_require_renderer", lambda: None)
         monkeypatch.setattr(main, "_pc_face_ctx", face_ctx)
         monkeypatch.setattr(main, "_pc_motion_rev_of", lambda _row, _ctx: (fx.spec(), REV, REV))
         monkeypatch.setattr(main, "_pc_motion_expect", lambda _row: ("expect",))
         monkeypatch.setattr(main, "_pc_motion_sessions", lambda: session)
 
-    def call(self, name, address="10.0.0.1"):
-        """(status, body) of one atlas request: a 200's PNG bytes, or a
-        refusal's status and detail."""
-        from fastapi import HTTPException
+    def handler(self, name, address="10.0.0.1", print_id=PID):
+        """The atlas handler's coroutine for one request."""
         request = types.SimpleNamespace(client=types.SimpleNamespace(host=address))
+        return self.main.pc_face_motion_atlas(request, print_id, REV, "en", name, db=_Db(self.row, self.log))
+
+    def call(self, name, address="10.0.0.1", print_id=PID):
+        """(status, body) of one atlas request, in an event loop of its own:
+        a 200's PNG bytes, or a refusal's status and detail."""
+        from fastapi import HTTPException
         try:
-            resp = asyncio.run(self.main.pc_face_motion_atlas(request, PID, REV, "en", name,
-                                                               db=_Db(self.row, self.log)))
+            resp = asyncio.run(self.handler(name, address, print_id))
         except HTTPException as exc:
             return exc.status_code, exc.detail
         return resp.status_code, resp.body
@@ -586,7 +610,10 @@ def test_admission_counts_by_group():
     that answered 503 motion_busy), and the reverse; sixteen larger jobs in
     all leave the released group its own sixteen, and the reverse. Each
     group's seventeenth, and each group's third from one address, is refused.
-    Mutation: the permits shared again (admission counts both groups)."""
+    A join of a key in flight takes no permit in EITHER group, from the
+    address at its bound and from another address. Mutations: the permits
+    shared again (admission counts both groups); a permit charged when a
+    larger key is joined (fix 2, (a))."""
     async def scenario(first, second):
         sched = pcm.MotionScheduler()
         gate = asyncio.Event()
@@ -595,6 +622,10 @@ def test_admission_counts_by_group():
             futs += [sched.submit(make(0 + n), "A", gated(order, make(0 + n), gate)) for n in (0, 1)]
             with pytest.raises(pcm.MotionBusy):
                 sched.submit(make(2), "A", gated(order, make(2), gate))
+            group = pcm.job_group(make(0))           # joins: the same future, no permit taken
+            assert sched.submit(make(0), "A", gated(order, "join", gate)) is futs[-2]
+            assert sched.submit(make(1), "J", gated(order, "join", gate)) is futs[-1]
+            assert sched.held("A", group) == 2 and sched.held("J", group) == 0 and sched.total(group) == 2, group
         assert sched.held("A", "base") == 2 and sched.held("A", "larger") == 2
         for make in (first, second):                 # every address: sixteen of each group
             futs += [sched.submit(make(100 + i), "B%d" % (i // 2), gated(order, make(100 + i), gate))
@@ -650,11 +681,19 @@ def test_released_first_and_the_one_running_bound():
     asyncio.run(scenario())
 
 
-def test_larger_job_stops_at_its_deadline():
-    """3c's bound: the larger job is the released job's derivation over the
-    larger rows, with the same deadline checked after every frame render and
-    encode step; a slow render stops it one step past JOB_DEADLINE_S at
-    most."""
+@pytest.mark.parametrize("group", pcm.ATLAS_GROUPS)
+def test_larger_job_stops_at_its_deadline(group, monkeypatch):
+    """3c's bound, run for EACH group's job: the larger job is the released
+    job's derivation over the larger rows, with the same deadline checked
+    after every frame render AND after every encode step. A slow render stops
+    the job one step past JOB_DEADLINE_S at most; an atlas encode that moves
+    the clock past the deadline stops the job at that encode's check, before
+    the next atlas is encoded (each frame's own portrait encode, in
+    frame_portrait, keeps its speed: the check after it is the render loop's).
+    That the route's job passes its deadline in is
+    test_route_failed_job_gives_its_group_permit_back's. Mutation: the encode
+    step's check removed (fix 2, (c))."""
+    derive = pcm.derive_atlases if group == "base" else pcm.derive_larger
     clock = [1000.0]
     renders = []
 
@@ -665,9 +704,24 @@ def test_larger_job_stops_at_its_deadline():
 
     body = fx.container("dance_bounce", fx.smooth_frames(80))
     with pytest.raises(pcm.MotionDeadline):
-        pcm.derive_larger(fx.spec(), {}, body, deadline=clock[0] + pcm.JOB_DEADLINE_S, clock=lambda: clock[0],
-                          render=slow)
+        derive(fx.spec(), {}, body, deadline=clock[0] + pcm.JOB_DEADLINE_S, clock=lambda: clock[0], render=slow)
     assert renders == ["card", "tile"], renders
+
+    encode, encoded = pc_face._encode_rgba, []
+    atlases = {pcm.atlas_dims(name, 1) for name in pcm.group_names(group)}
+
+    def slow_encode(image):                       # an atlas encode alone moves the clock past the deadline
+        if image.size in atlases:
+            encoded.append(image.size)
+            clock[0] += pcm.JOB_DEADLINE_S + 1.0
+        return encode(image)
+
+    monkeypatch.setattr(pc_face, "_encode_rgba", slow_encode)
+    clock[0] = 1000.0
+    with pytest.raises(pcm.MotionDeadline):
+        derive(fx.spec(), {}, body_of(1, monkeypatch), deadline=clock[0] + pcm.JOB_DEADLINE_S,
+               clock=lambda: clock[0], render=fx.fake_render)
+    assert encoded == [pcm.atlas_dims(pcm.group_names(group)[0], 1)], encoded
 
 
 class _BaseScheduler:
@@ -767,60 +821,78 @@ async def _drive(sched, ops):
     return answers, order
 
 
-def test_base_order_without_larger_jobs():
-    """3b's control: with no larger job waiting or running, the order of work
-    is the base's, job for job. Seeded runs of released submissions (joins,
-    refusals at both bounds, refills, several addresses) and job ends go to
-    the scheduler and to the base's own scheduler code (_BaseScheduler): the
-    answers (new, join, busy) and the order the jobs start in are equal. Then
-    the same after a larger job has come and gone. Mutation: an address with
-    more work served first (the ring's order)."""
+@pytest.mark.parametrize("group", pcm.ATLAS_GROUPS)
+def test_base_order_without_larger_jobs(group):
+    """3b's control, run for EACH group alone: with no job of the other group
+    waiting or running, the group's order of work is the base's, job for job.
+    Seeded runs of the group's submissions (joins, refusals at both bounds,
+    refills, several addresses) and job ends go to the scheduler and to the
+    base's own scheduler code (_BaseScheduler; the larger group's two limits
+    are the base's 16 and 2): the answers (new, join, busy) and the order the
+    jobs start in are equal. Then the same after a job of the other group has
+    come and gone. Mutations: an address with more work served first (the
+    ring's order); and, red for the larger group alone, a larger address put
+    back at the front of its ring and a permit charged when a larger key is
+    joined (fix 2, (b) and (a))."""
+    make, other = (R, L) if group == "base" else (L, R)
     for seed in range(6):
         rnd = random.Random(seed)
         ops = []
         for _ in range(240):
             if rnd.random() < 0.65:
-                ops.append(("submit", R(rnd.randrange(40)), "10.0.0.%d" % rnd.randrange(12)))
+                ops.append(("submit", make(rnd.randrange(40)), "10.0.0.%d" % rnd.randrange(12)))
             else:
                 ops.append(("end",))
         want = asyncio.run(_drive(_BaseScheduler(), ops))
         got = asyncio.run(_drive(pcm.MotionScheduler(), ops))
-        assert got == want, seed
-        assert want[0].count("busy") > 0 and want[0].count("join") > 0, seed
+        assert got == want, (group, seed)
+        assert want[0].count("busy") > 0 and want[0].count("join") > 0, (group, seed)
 
-    async def after_larger(ops):
+    async def after_other(ops):
         sched = pcm.MotionScheduler()
         gate = asyncio.Event()
         gate.set()
-        assert await sched.submit(L(0), "10.0.0.1", gated([], "L0", gate)) == "L0"
+        assert await sched.submit(other(0), "10.0.0.1", gated([], "O0", gate)) == "O0"
         assert sched.total() == 0
         return await _drive(sched, ops)
 
-    ops = [("submit", R(i % 7), "10.0.0.%d" % (i % 3)) if i % 3 else ("end",) for i in range(60)]
-    assert asyncio.run(after_larger(ops)) == asyncio.run(_drive(_BaseScheduler(), ops))
+    ops = [("submit", make(i % 7), "10.0.0.%d" % (i % 3)) if i % 3 else ("end",) for i in range(60)]
+    assert asyncio.run(after_other(ops)) == asyncio.run(_drive(_BaseScheduler(), ops)), group
 
 
-def test_store_budgets_by_group(tmp_path):
+@pytest.mark.parametrize("group", pcm.ATLAS_GROUPS)
+def test_store_budgets_by_group(group, tmp_path):
     """3d: two budgets and two orders of deletion. Larger files over their own
     budget delete the oldest LARGER files, never the released ones though
-    those are older; a released or preview publish deletes released files
-    alone, oldest first as at the base; a restart finds each file's group
-    again. The defaults: 1 GiB each, 2 GiB in all (E8). Mutation: one budget
-    again (one order of deletion over every file)."""
+    those are older; a publish deletes files of its own group alone, least
+    recently published or read first, as at the base. Run for EACH group: a
+    read renews that group's oldest file, so the group's next publish (a
+    preview GIF for the released group, a larger atlas for the larger group)
+    deletes the file after it, never the file read and never a file of the
+    other group; a restart finds each file's group again. The defaults: 1 GiB
+    each, 2 GiB in all (E8). Mutations: one budget again (one order of
+    deletion over every file); the recency update left out for larger reads
+    (fix 2, (d): red for the larger group alone)."""
     root = str(tmp_path / "motion")
     cache = pcm.MotionCache(root, cap_bytes=3000, larger_cap_bytes=2000)
     released = [pcm.atlas_key(pid(i), REV, "en", "card") for i in range(3)]
-    larger = [pcm.atlas_key(pid(i), REV, "en", "card384") for i in range(4)]
+    larger = [pcm.atlas_key(pid(i), REV, "en", "card384") for i in range(5)]
     for key in released:
         cache.publish(key, b"r" * 1000)
-    for key in larger:
+    for key in larger[:4]:
         cache.publish(key, b"l" * 1000)
-    assert cache.keys() == set(released) | set(larger[2:])
+    assert cache.keys() == set(released) | set(larger[2:4])
     assert cache.bytes_held("base") == 3000 and cache.bytes_held("larger") == 2000 and cache.bytes_held() == 5000
-    cache.read(released[0])                                # released[0] is now the newest released file
-    cache.publish(pcm.preview_key(PID, REV, "en"), b"p" * 1000)
-    assert cache.keys() == {released[0], released[2], pcm.preview_key(PID, REV, "en")} | set(larger[2:])
-    assert not os.path.exists(cache.path(released[1])) and os.path.exists(cache.path(larger[2]))
+    if group == "base":
+        cache.read(released[0])                            # released[0] is now the newest released file
+        cache.publish(pcm.preview_key(PID, REV, "en"), b"p" * 1000)
+        assert cache.keys() == {released[0], released[2], pcm.preview_key(PID, REV, "en")} | set(larger[2:4])
+        assert not os.path.exists(cache.path(released[1])) and os.path.exists(cache.path(larger[2]))
+    else:
+        cache.read(larger[2])                              # larger[2] is now the newest larger file
+        cache.publish(larger[4], b"l" * 1000)
+        assert cache.keys() == set(released) | {larger[2], larger[4]}
+        assert not os.path.exists(cache.path(larger[3])) and os.path.exists(cache.path(released[0]))
     again = pcm.MotionCache(root, cap_bytes=3000, larger_cap_bytes=2000)
     assert again.bytes_held("base") == 3000 and again.bytes_held("larger") == 2000
     assert pcm.MotionCache(root).caps == {"base": 1 << 30, "larger": 1 << 30}
@@ -886,9 +958,11 @@ def test_a_failed_row_read_gives_its_group_permit_back(monkeypatch, tmp_path):
 
 def test_memo_by_group():
     """3e: one refusal memo a group, each with the base's capacity (4096) and
-    rule (the oldest added goes first; a lookup does not renew). Larger keys
-    added past the larger memo's capacity remove larger keys alone: every one
-    of 4096 released keys stays. Mutation: one memo again."""
+    rule (the oldest added goes first; adding a key again renews it; a lookup
+    does not renew), the rule checked in EACH group's memo. Larger keys added
+    past the larger memo's capacity remove larger keys alone: every one of
+    4096 released keys stays. Mutations: one memo again; the renewal on a
+    repeated addition suppressed (fix 2, (e))."""
     memo = pcm.GroupMemo()
     assert sorted(memo.memos) == ["base", "larger"] and all(m.cap == 4096 for m in memo.memos.values())
     released = [pcm.atlas_key(pid(i), REV, "en", "tile") for i in range(4096)]
@@ -899,6 +973,112 @@ def test_memo_by_group():
         memo.add(key)
     assert all(key in memo for key in released)
     assert [key in memo for key in larger[:5]] == [False, False, False, False, True]
-    assert released[0] in memo                             # a lookup does not renew it ...
-    memo.add(pcm.preview_key(PID, REV, "en"))
-    assert released[0] not in memo and released[1] in memo  # ... the oldest added goes first
+    for keys, new in ((released, (pcm.preview_key(PID, REV, "en"), pcm.atlas_key(pid(5000), REV, "en", "tile"))),
+                      (larger[4:], tuple(pcm.atlas_key(pid(i), REV, "en", "tile144") for i in (5000, 5001)))):
+        assert keys[0] in memo                             # a lookup does not renew it ...
+        memo.add(new[0])
+        assert keys[0] not in memo and keys[1] in memo     # ... the oldest added goes first
+        memo.add(keys[1])                                  # adding a key again renews it
+        memo.add(new[1])
+        assert keys[1] in memo and keys[2] not in memo and keys[3] in memo, "the key added again"
+
+
+# -- fix 2: each exit and each departure through main's route, by its group's counts ----------------------------
+
+@pytest.mark.parametrize("exit,name", [("deadline", "card"), ("deadline", "card384"),
+                                       ("publish", "card"), ("publish", "card384")])
+def test_route_failed_job_gives_its_group_permit_back(exit, name, monkeypatch, tmp_path):
+    """(c) and (f) through main's route, for each group: a job that fails by
+    its deadline (a render that moves the derivation's clock 70 s, so the
+    job's own JOB_DEADLINE_S passes at its second render) or at its
+    publication (the store's rename is refused: a directory stands at the
+    file's path) answers 503 motion_failed, publishes nothing and gives its
+    group's permit back: every count of both groups is zero. Its key then
+    answers motion_failed from memory with no new job, and the next job of its
+    group (another print) and the other group's job answer 200. The deadline
+    exit shows that the route's job passes its deadline into the derivation
+    in both groups. Mutations: deadline=None passed for larger jobs; the
+    permit kept for a larger job that fails by its deadline; the permit kept
+    for a failure at publication."""
+    env = RouteEnv(monkeypatch, str(tmp_path / "motion"))
+    other = "card384" if pcm.atlas_size(name).group == "base" else "card"
+    renders = []
+    if exit == "deadline":
+        skew = [0.0]
+
+        def slow(spec, labels, png, size):
+            renders.append(size)
+            skew[0] += 70.0
+            return fx.fake_render(spec, labels, png, size)
+        env.render, env.clock = slow, lambda: time.monotonic() + skew[0]
+    else:
+        blocker = env.cache.path(pcm.atlas_key(PID, REV, "en", name))
+        os.makedirs(blocker)
+        open(os.path.join(blocker, "blocker.txt"), "w").close()   # a directory that is not empty
+    status, detail = env.call(name)
+    assert (status, detail) == (503, {"error": "motion_failed", "retry_after": int(pcm.FAILED_HOLD_S)}), (exit, name)
+    assert renders == (["card", "tile"] if exit == "deadline" else []), renders
+    assert env.sched.total() == 0 and env.sched._held == {}, (exit, name, env.sched._held)
+    assert env.cache.keys() == set(), env.cache.keys()
+    started = len(env.sched.started)
+    assert env.call(name)[0] == 503 and len(env.sched.started) == started
+    env.render, env.clock = fx.fake_render, time.monotonic
+    for n, print_id in ((name, pid(7)), (other, PID)):
+        status, body = env.call(n, print_id=print_id)
+        assert status == 200 and rgba(body).size == pcm.atlas_dims(n, F), (exit, n, status)
+    assert env.sched.total() == 0 and env.sched._held == {}
+
+
+@pytest.mark.parametrize("name", ["card", "card384"])
+def test_route_waiter_that_goes_away_leaves_its_job(name, monkeypatch, tmp_path):
+    """(f) through main's route, for each group, in one event loop: a request
+    that goes away while its job runs -- the client leaves (its task is
+    cancelled), or a joined request's wait ends (503 motion_pending) -- neither
+    ends the shared job nor changes a count: the job holds its group's one
+    permit while it runs and gives it back when it exits, its atlases are
+    published, and the next request answers 200 from the store with no new
+    job. Mutations: the permit kept when a larger request is cancelled; the
+    permit kept when a larger request's wait ends."""
+    from fastapi import HTTPException
+    env = RouteEnv(monkeypatch, str(tmp_path / "motion"))
+    group = pcm.atlas_size(name).group
+
+    def counts():
+        return (env.sched.total(group), env.sched.held("10.0.0.1", group), env.sched.held("10.0.0.2", group),
+                env.sched.total() - env.sched.total(group))
+
+    async def until(done):
+        for _ in range(500):
+            if done():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("not reached within 5 s")
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def gated_pool(fn, *args):
+            await gate.wait()
+            return fn(*args)
+        monkeypatch.setattr(pcm, "in_motion_pool", gated_pool)
+        first = asyncio.ensure_future(env.handler(name, "10.0.0.1"))
+        await until(lambda: len(env.sched.started) == 1)
+        assert counts() == (1, 1, 0, 0)
+        first.cancel()                                     # the client leaves
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        await settle()
+        assert counts() == (1, 1, 0, 0), counts()          # the job runs on and keeps its one permit
+        monkeypatch.setattr(env.main, "_PC_MOTION_WAIT_S", 0.05)
+        with pytest.raises(HTTPException) as refused:      # a joined request's wait ends
+            await env.handler(name, "10.0.0.2")
+        assert (refused.value.status_code, refused.value.detail["error"]) == (503, "motion_pending")
+        assert counts() == (1, 1, 0, 0), counts()          # the join took no permit and gave none back
+        gate.set()
+        await until(lambda: env.sched.total() == 0)
+        assert counts() == (0, 0, 0, 0) and env.sched._held == {}
+        assert env.cache.keys() == {pcm.atlas_key(PID, REV, "en", n) for n in pcm.group_names(group)}
+        resp = await env.handler(name, "10.0.0.2")
+        assert resp.status_code == 200 and rgba(resp.body).size == pcm.atlas_dims(name, F)
+        assert len(env.sched.started) == 1                 # from the store: no new job
+    asyncio.run(scenario())
