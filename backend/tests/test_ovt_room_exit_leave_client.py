@@ -20,10 +20,15 @@ STARTED = "private static void OnMatchStarted()"
 GAMEOVER = "private static void OnGameOver(int winnerTeam)"
 RESET = "private static void ResetMatchState()"
 LEAVE = "public static void OvtLeaveQueue(string cause ="
+GUARDED_CLEAR = ("if (string.Equals(ActiveOvt1v2SeriesId, fenceSeriesId, StringComparison.Ordinal))\n"
+                 "                        ActiveOvt1v2SeriesId = null;")
 COMMENT = "                    // control edit\n"
 
-NEW_TEXT = "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes."
+NEW_TEXT = "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes (later if the next series was being opened as you left)."
 OLD_TEXT = "Couldn't confirm 1v2 queue leave — the server will clear you shortly."
+# fix 1's form, before fix 2 named the next series' opening (G2)
+PRIOR_TEXT = "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes."
+OLD_TEXTS = (OLD_TEXT, PRIOR_TEXT)
 CAT_SIGS = tuple("private static readonly Dictionary<string, string> %s = " % c for c in ("ES", "RU", "UK", "SV"))
 
 
@@ -117,12 +122,37 @@ def test_t2_the_leave_copies_its_fence_at_entry_and_clears_the_id_in_its_respons
         head = body[:body.index("PostRequestWithRetry(")]
         assert head.count("ActiveOvt1v2SeriesId = null;") == 1, "only the no-session reset may clear before the request"
         _order(head, "if (string.IsNullOrEmpty(sid) || sid == \"unknown\")", "ActiveOvt1v2SeriesId = null;", "return;")
+        # fix 2, G4: the response callback clears the id, guarded by the fence it
+        # copied, once, after both outcomes' branches and before the status reset
+        cb = body[body.index("PostRequestWithRetry("):]
+        cb = cb[cb.index("(ok, resp) =>"):cb.index("maxRetries:")]
+        assert cb.count("ActiveOvt1v2SeriesId = null;") == 1, "the callback clears the id exactly once"
+        assert cb.count(GUARDED_CLEAR) == 1, "the callback's clear is the guarded one"
+        _order(cb, "if (gen != ovtGen) return;", "if (ok)", "else",
+               "CompetitiveUI.ShowNotification(", GUARDED_CLEAR, "if (OvtQueueStatus == \"leaving\") OvtQueueStatus = \"\";")
+        tail = cb[cb.index("CompetitiveUI.ShowNotification("):cb.index(GUARDED_CLEAR)]
+        assert tail.count("}") == 1 and tail.count("{") == 0, "the clear stands after the else branch closes, outside both outcomes"
 
     def eager_clear(src):
         return _replace_within(src, AC, LEAVE, "            string fenceSeriesId = ActiveOvt1v2SeriesId;\n",
                                "            ActiveOvt1v2SeriesId = null;\n            string fenceSeriesId = ActiveOvt1v2SeriesId;\n")
-    _check(claim, eager_clear, lambda s: _replace_within(s, AC, LEAVE, "            IsOvtQueuePolling = false; OvtQueueCount = 0;\n",
-                                                          "            // control edit\n            IsOvtQueuePolling = false; OvtQueueCount = 0;\n"))
+
+    def callback_clear_removed(src):
+        return _replace_within(src, AC, LEAVE, "                    " + GUARDED_CLEAR + "\n", "")
+
+    def callback_clear_unguarded(src):
+        return _replace_within(src, AC, LEAVE, "                    " + GUARDED_CLEAR + "\n",
+                               "                    ActiveOvt1v2SeriesId = null;\n")
+
+    def callback_clear_in_the_failure_branch_only(src):
+        s = _replace_within(src, AC, LEAVE, "                    " + GUARDED_CLEAR + "\n", "")
+        return _replace_within(s, AC, LEAVE, "new Color(1f, 0.6f, 0.2f), 5f);\n                    }\n",
+                               "new Color(1f, 0.6f, 0.2f), 5f);\n                        " + GUARDED_CLEAR.replace("\n", "\n    ") + "\n                    }\n")
+
+    control = lambda s: _replace_within(s, AC, LEAVE, "            IsOvtQueuePolling = false; OvtQueueCount = 0;\n",
+                                        "            // control edit\n            IsOvtQueuePolling = false; OvtQueueCount = 0;\n")
+    for mutant in (eager_clear, callback_clear_removed, callback_clear_unguarded, callback_clear_in_the_failure_branch_only):
+        _check(claim, mutant, control)
 
 
 # -- T3: the sticky flag is set at a battle's start and no game-over path resets it
@@ -140,7 +170,7 @@ def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_a_join_of_anot
         assert _ovt_branch(src).count("RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
         t = src[GSW]
         pa, pb = _span(t, POLL)
-        assert _body(t[pa:pb], JOIN).count("RoomExitMarks.EveryRoomJoined(photonRoomId)") == 1
+        assert _body(t[pa:pb], JOIN).count("RoomExitMarks.EveryRoomJoined(photonRoomId, RoomActors.LocalIsSpectator)") == 1
         for sig in (GAMEOVER, RESET):
             assert "RoomExitMarks" not in _body(t, sig), sig
         # the rule reads the sticky fact, never isTracking
@@ -229,11 +259,13 @@ def test_t6_the_failure_text_says_the_leave_was_not_confirmed_and_the_seat_frees
         assert "will clear you" not in body and "will prune" not in body
         for f, t in src.items():
             if f.endswith(".cs") and "/" not in f:
-                assert OLD_TEXT not in t, f
+                for old in OLD_TEXTS:
+                    assert old not in t, (f, old)
         rows = _rows_per_catalogue(src[CAT], NEW_TEXT)
         assert [len(r) for r in rows] == [1, 1, 1, 1], [len(r) for r in rows]
-        assert all(r[0] and r[0] != NEW_TEXT and "15" in r[0] for r in rows), rows
-        assert sum(len(r) for r in _rows_per_catalogue(src[CAT], OLD_TEXT)) == 0
+        assert all(r[0] and r[0] != NEW_TEXT and "15" in r[0] and "(" in r[0] and ")" in r[0] for r in rows), rows
+        for old in OLD_TEXTS:
+            assert [len(r) for r in _rows_per_catalogue(src[CAT], old)] == [0, 0, 0, 0], old
         assert src[KEYS].count('"' + NEW_TEXT + '",') == 1
 
     def old_text_back(src):
@@ -255,7 +287,13 @@ def test_t6_the_failure_text_says_the_leave_was_not_confirmed_and_the_seat_frees
         s[CAT] = c[:es_at] + c[es_end:]
         assert len(_locale_values(s[CAT], NEW_TEXT)) == 4, "the mutation keeps the global count"
         return s
-    for mutation in (old_text_back, one_locale_left_out, es_row_moved_to_ru):
+    def prior_form_back(src):
+        return _replace_within(src, AC, LEAVE, NEW_TEXT, PRIOR_TEXT)
+
+    def one_catalogue_keeps_the_prior_form(src):
+        vals = _locale_values(src[CAT], NEW_TEXT)
+        return _replace(src, CAT, '["' + NEW_TEXT + '"] = "' + vals[1] + '",', '["' + PRIOR_TEXT + '"] = "' + vals[1] + '",')
+    for mutation in (old_text_back, one_locale_left_out, es_row_moved_to_ru, prior_form_back, one_catalogue_keeps_the_prior_form):
         _check(claim, mutation, lambda s: _replace_within(s, AC, LEAVE, "            IsOvtQueuePolling = false; OvtQueueCount = 0;\n",
                                                            "            // control edit\n            IsOvtQueuePolling = false; OvtQueueCount = 0;\n"))
 
@@ -266,7 +304,8 @@ def _source_list_claim(js_text):
     import json
     strings = json.loads(js_text)["strings"]
     assert strings.count(NEW_TEXT) == 1, strings.count(NEW_TEXT)
-    assert OLD_TEXT not in strings
+    for old in OLD_TEXTS:
+        assert old not in strings, old
 
 
 def test_t6_the_source_list_carries_the_new_text_and_not_the_old():

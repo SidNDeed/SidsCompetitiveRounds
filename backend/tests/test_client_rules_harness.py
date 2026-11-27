@@ -2730,8 +2730,8 @@ _ROOMEXIT_TEAM_CASES = _roomexit_team_table_names() + [
     "2v2 shape: the team table sends the untagged leave in its one cell and nothing in the other three",
     "2v2 log: the line names the cause sent or none, the phase and why, and no id",
     # OVT-LEAVE-1 turn 2 fix 1: the battle fact survives an exit, an unknown history is a battle
-    "every mode: 2v2, a battle, a lost connection's exit, the same room joined again, a confirmed leave -> nothing (the battle fact stands)",
-    "every mode: 1v2, a battle, a lost connection's exit, the same room joined again, a confirmed leave -> the in-room tag (the battle fact stands)",
+    "every mode: 2v2, a battle, a lost connection's exit (the battle fact still stands after it), the same room joined again, a confirmed leave -> nothing",
+    "every mode: 1v2, a battle, a lost connection's exit (the battle fact still stands after it), the same room joined again, a confirmed leave -> the in-room tag",
     "every mode: 2v2, fresh marks (a relaunch), the hold return's join, a confirmed leave -> nothing (an unknown history counts as a battle)",
     "every mode: 1v2, fresh marks (a relaunch), the hold return's join, a confirmed leave -> the in-room tag (an unknown history counts as a battle)",
     "every mode: 2v2, the assembled room's second landing in this process, a confirmed leave -> nothing",
@@ -2747,6 +2747,19 @@ _ROOMEXIT_TEAM_CASES = _roomexit_team_table_names() + [
     "ffa exit: a readmitted seat leaving before its late entry seeds the game -> the in-room cause",
     "ffa exit: control, a first entry before any game -> the untagged leave",
     "ffa exit: a game started in the room -> the in-room cause, readmitted or not",
+    # OVT-LEAVE-1 turn 2 fix 2: the record of landings kept outside the process
+    "record: a battle, the game started again, the same room assembled and landed in, a confirmed leave -> the after-battle cell in both modes",
+    "record: no battle seen, the game started again, the same room assembled and landed in, a confirmed leave -> the after-battle cell in both modes (the unknown history)",
+    "record: control, a room not on the record, assembled and landed in, a confirmed leave before any battle -> the untagged leave in both modes",
+    "record: the landing is on the store when the landing's rule returns",
+    "record: at most 64 rooms, the oldest pruned at the write",
+    "record: nothing older than 24 hours, pruned at each write",
+    "record: a file that cannot be parsed counts as empty, is logged once, and the next write is a whole record",
+    "record: a line that is not a name, a TAB and whole seconds makes the file unparseable",
+    "record: a record that cannot be read counts as empty and is logged once",
+    "record: a write that fails is logged once and this process still knows the room",
+    "record: a spectator's landing changes no mark (the fresh case and the seat room's battle fact stand) and is never recorded",
+    "record: the file's form reads back what it wrote",
 ]
 
 

@@ -36,7 +36,7 @@ S2R = "Couldn't confirm your 2v2 leave with the server — your seat frees itsel
 S3A = "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting)."
 S3B = "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting)."
 # fix 1, F3: the confirmed 2v2 exit after a battle sends nothing; this tells the player the seat is held
-S4 = "You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you."
+S4 = "You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you."
 NEW = [(RANKED, S1, "17"), (TEAMLEAVE, S2, "18"), (SEND, S2R, "15"), (FFALEAVE, S3A, "17"), (FFALEAVE, S3B, "17")]
 TEXTS = [(text, n) for _sig, text, n in NEW] + [(S4, "15")]
 OLD = ["Couldn't confirm queue leave — the server will clear you shortly.",
@@ -44,7 +44,9 @@ OLD = ["Couldn't confirm queue leave — the server will clear you shortly.",
        "Couldn't confirm FFA leave — the server will clear you shortly.",
        # turn 2's FFA forms, before fix 1 gave them the lobby start's longer bound
        "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes.",
-       "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes."]
+       "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes.",
+       # fix 1's seat-held form, before fix 2 named the next series' opening (G2)
+       "You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you."]
 CAT_SIGS = tuple("private static readonly Dictionary<string, string> %s = " % c for c in ("ES", "RU", "UK", "SV"))
 TEAMPOLL = "private static void ParseTeamQueuePoll("
 OVTPOLL = "public static void UpdateOvtQueuePoll(bool force)"
@@ -226,12 +228,12 @@ def test_u3_each_feeding_place_reaches_every_modes_marks_through_one_helper():
         rr = _code(src[RR])
         assert rr.count("private static readonly RoomExitMarks[] Every = { Ovt1v2, Team2v2 };") == 1
         # the list is declared after both marks, so it holds both
-        _order(rr, "internal static readonly RoomExitMarks Ovt1v2 = new RoomExitMarks(\"ovt_\");",
-               "internal static readonly RoomExitMarks Team2v2 = new RoomExitMarks(\"team_\");",
+        _order(rr, "internal static readonly RoomExitMarks Ovt1v2 = new RoomExitMarks(\"ovt_\", null);",
+               "internal static readonly RoomExitMarks Team2v2 = new RoomExitMarks(\"team_\", null);",
                "private static readonly RoomExitMarks[] Every = { Ovt1v2, Team2v2 };")
         for helper, note in (("internal static void EveryConfirmedLeave(string room)", "m.NoteConfirmedLeave(room);"),
                              ("internal static void EveryBattleStarted(string room)", "m.NoteBattleStarted(room);"),
-                             ("internal static void EveryRoomJoined(string room)", "m.NoteRoomJoined(room);")):
+                             ("internal static void EveryRoomJoined(string room, bool spectator)", "m.NoteRoomJoined(room);")):
             hb = _body(src[RR], helper)
             assert hb.count("foreach (var m in Every) " + note) == 1, helper
         req = _body(src[ESC], REQUEST)
@@ -241,7 +243,7 @@ def test_u3_each_feeding_place_reaches_every_modes_marks_through_one_helper():
         _order(started, "isTracking = true;", "RoomExitMarks.EveryBattleStarted(photonRoomId)")
         t = src[GSW]
         pa, pb = _span(t, POLL)
-        assert _body(t[pa:pb], JOIN).count("RoomExitMarks.EveryRoomJoined(photonRoomId)") == 1
+        assert _body(t[pa:pb], JOIN).count("RoomExitMarks.EveryRoomJoined(photonRoomId, RoomActors.LocalIsSpectator)") == 1
         for helper in ("RoomExitMarks.EveryConfirmedLeave(", "RoomExitMarks.EveryBattleStarted(", "RoomExitMarks.EveryRoomJoined("):
             assert _plugin_count(src, helper) == 1, helper
         # no feeding place reaches one mode's marks directly
@@ -261,6 +263,75 @@ def test_u3_each_feeding_place_reaches_every_modes_marks_through_one_helper():
         return _replace(src, ESC, "            try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n",
                         "            try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n")
     for mutation in (team_left_out_of_the_battle_start, team_left_out_of_the_list, team_left_out_of_the_confirmed_leave):
+        _check(claim, mutation, _ctl_in_team)
+
+
+# -- fix 2, G1: the record of landings is read when the marks are built and written at the landing
+
+ATTACH = "internal static void AttachRecord(RoomLandingRecord record)"
+LOAD = "internal void Load()"
+NOTE = "internal void Note(string room)"
+FIRST = "internal bool IsFirstAssembledLanding(string room)"
+EVERYJOIN = "internal static void EveryRoomJoined(string room, bool spectator)"
+ONDISK = "internal static RoomLandingRecord OnDisk(string path, Action<string> log)"
+INIT = "public static void Initialize("
+
+
+def test_g1_the_record_is_read_once_when_attached_and_written_at_the_landing_before_its_rule_returns():
+    def claim(src):
+        rr = src[RR]
+        att = _body(rr, ATTACH)
+        assert att.count("record.Load();") == 1
+        _order(att, "if (record == null) return;", "record.Load();", "_installation = record;")
+        load = _body(rr, LOAD)
+        assert load.count("_read()") == 1, "the read, once, inside Load"
+        _order(load, "if (_rooms != null) return;", "text = _read();", "TryParse(text, out rooms)", "_rooms = rooms;")
+        first = _body(rr, FIRST)
+        assert first.count("!Record.Holds(room)") == 1, "the fresh case consults the record"
+        joined = _body(rr, JOINED)
+        assert joined.count("Record.Note(room);") == 1, "the write, once, inside the landing's rule"
+        _order(joined, "bool fresh = IsFirstAssembledLanding(room);", "if (!Covers(room)) return;",
+               "if (!fresh) _battleRoom = room;", "Record.Note(room);")
+        assert ";" not in joined[joined.index("Record.Note(room);") + len("Record.Note(room);"):], \
+            "the write is the rule's last statement, before its return"
+        assert "Record." not in _body(rr, TAKE), "the exit writes nothing"
+        note = _body(rr, NOTE)
+        assert note.count("_write(Format(_rooms))") == 1
+        _order(note, "_rooms[room] = now;", "Prune(_rooms, now);", "_write(Format(_rooms))")
+        disk = _body(rr, ONDISK)
+        assert disk.count("File.ReadAllText(path)") == 1 and disk.count("File.WriteAllText(tmp, text)") == 1
+        ej = _body(rr, EVERYJOIN)
+        _order(ej, "if (spectator) return;", "foreach (var m in Every) m.NoteRoomJoined(room);")
+        assert _plugin_count(src, "RoomExitMarks.AttachRecord(") == 1
+        init = _body(src[AC], INIT)
+        _order(init, "LoadOutbox();", "RoomExitMarks.AttachRecord(RoomLandingRecord.OnDisk(",
+               "Path.Combine(BepInEx.Paths.ConfigPath, RoomLandingRecord.FileName)")
+
+    def not_read(src):
+        return _replace(src, RR, "            try { text = _read(); }\n", "            try { text = null; }\n")
+
+    def not_consulted(src):
+        return _replace(src, RR, "                   && !_joined.Contains(room)\n                   && !Record.Holds(room);\n",
+                        "                   && !_joined.Contains(room);\n")
+
+    def not_written(src):
+        return _replace(src, RR, "            _joined.Add(room);\n            Record.Note(room);\n", "            _joined.Add(room);\n")
+
+    def written_at_the_exit(src):
+        s = not_written(src)
+        return _replace(s, RR, "            confirmedLeave = _confirmedRoom != null && string.Equals(_confirmedRoom, room, StringComparison.Ordinal);\n"
+                               "            _confirmedRoom = null;\n",
+                        "            confirmedLeave = _confirmedRoom != null && string.Equals(_confirmedRoom, room, StringComparison.Ordinal);\n"
+                        "            _confirmedRoom = null;\n            Record.Note(room);\n")
+
+    def never_attached(src):
+        return _replace(src, AC, "                RoomExitMarks.AttachRecord(RoomLandingRecord.OnDisk(\n",
+                        "                RoomExitMarks.Holds(null); (RoomLandingRecord.OnDisk(\n")
+
+    def spectator_recorded(src):
+        return _replace(src, RR, "            if (spectator) return;\n", "")
+
+    for mutation in (not_read, not_consulted, not_written, written_at_the_exit, never_attached, spectator_recorded):
         _check(claim, mutation, _ctl_in_team)
 
 
@@ -391,7 +462,16 @@ def test_u5_the_sister_sentences_say_the_leave_was_not_confirmed_and_their_real_
 
     def s3a_es_row_moved_to_ru(src):
         return _moved_row(src, S3A)
-    for mutation in (old_text_back, one_locale_left_out, ceiling_back, es_row_moved_to_ru, s3a_es_row_moved_to_ru):
+
+    # fix 2, G2: the seat-held sentence's fix 1 form back, in the source and in one catalogue
+    def s4_prior_form_back(src):
+        return _replace(src, GSW, '"' + S4 + '"', '"' + OLD[-1] + '"')
+
+    def s4_one_catalogue_keeps_the_prior_form(src):
+        vals = _locale_values(src[CAT], S4)
+        return _replace(src, CAT, '["' + S4 + '"] = "' + vals[2] + '",', '["' + OLD[-1] + '"] = "' + vals[2] + '",')
+    for mutation in (old_text_back, one_locale_left_out, ceiling_back, es_row_moved_to_ru, s3a_es_row_moved_to_ru,
+                     s4_prior_form_back, s4_one_catalogue_keeps_the_prior_form):
         _check(claim, mutation, _ctl_in_send)
 
 
