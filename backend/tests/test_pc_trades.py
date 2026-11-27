@@ -3851,11 +3851,12 @@ async def _n1_case(ctx, mutant):
     accounts, R's review legs keyed by trade, the count again)."""
     (r, a, b), subject = await _gold_world(ctx, n=3)
     c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    # both accepts before the reversal: a reversal starts the parties' cooldown
     _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="2000")
     assert (await accept_gold(ctx, "acc1", r, t1))[0] == 200
-    assert (await reverse(ctx, "rev1", t1["trade_id"]))[0] == 200
     _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
     assert (await accept_gold(ctx, "acc2", r, t2))[0] == 200
+    assert (await reverse(ctx, "rev1", t1["trade_id"]))[0] == 200
     await _q("""UPDATE gold_transactions SET created_at = (SELECT g.created_at FROM gold_transactions g
                  WHERE g.reason = 'trade_gold_received' AND g.reference_id = $1) - interval '1 second'
                 WHERE reason = 'trade_gold_reversal' AND reference_id = $1""", t1["trade_id"])
@@ -3968,9 +3969,9 @@ async def _old_review_params(db):
 
 async def _n3_case(ctx, mutant):
     nested = "[" * _N3_DEPTH + "]" * _N3_DEPTH
-    (a, b), subject = await _gold_world(ctx)
+    (a, b, c), subject = await _gold_world(ctx, n=3)
     card, card2 = await _print(ctx, b, subject), await _print(ctx, b, subject)
-    mine, theirs = await _print(ctx, a, subject), await _print(ctx, b, subject)
+    mine, theirs = await _print(ctx, c, subject), await _print(ctx, a, subject)
     _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
     assert _s == 200, t
     await _q("UPDATE pc_trade_review_params SET doc = $1::jsonb WHERE id = 1", nested)
@@ -3985,17 +3986,18 @@ async def _n3_case(ctx, mutant):
             state = type(e).__name__
     read = await read_caps(ctx, "read", b)
     acc = await accept_gold(ctx, "acc", b, t)
-    prop = await propose_gold(ctx, "p2", a, b, [], [card2], give_gold="10")
-    _s, plain = await propose(ctx, "pc", a, b, [mine], [theirs])
+    # the new proposals go from C: one open trade per pair, and t stands open
+    prop = await propose_gold(ctx, "p2", c, b, [], [card2], give_gold="10")
+    _s, plain = await propose(ctx, "pc", c, a, [mine], [theirs])
     assert _s == 200, plain
-    cards = await accept(ctx, "ac", b, plain)
+    cards = await accept(ctx, "ac", a, plain)
     return state, read, acc, prop, cards, await _balances(a, b), await _status(t["trade_id"])
 
 
 def test_tg_n3_the_parsers_limit_is_below_the_stored_depth():
     """The premise, measured in this process: Python's parser refuses the
-    case's document (RecursionError) at a recursion limit below its depth."""
-    assert sys.getrecursionlimit() < _N3_DEPTH
+    case's document (RecursionError). Measured on the VM seat's Python
+    3.12.10 (recursion limit 1000): depth 2997 parses, 2998 is refused."""
     with pytest.raises(RecursionError):
         json.loads("[" * _N3_DEPTH + "]" * _N3_DEPTH)
 
