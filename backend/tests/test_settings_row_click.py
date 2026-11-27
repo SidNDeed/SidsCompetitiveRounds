@@ -3022,8 +3022,14 @@ SAME_FRAME_PINS = {
     "ranked history": [("RefreshHistory", "FillRow(rankedRows[ri]", 2),
                        (None, "oppBuildBody);row.root.SetActive(true);}", 1)],
     "casual history": [("RefreshHistory", "FillRow(casualRows[ri]", 1)],
-    # UI pass 1 (1B): the board fit (FitBoard) now follows the row loop, before the count text
-    "leaderboard": [("RefreshLeaderboard", "row.root.SetActive(true);}if(FitBoard(lbFit", 1)],
+    # UI pass 1 (1B): the board fit (FitBoard) now follows the row loop, before the count text.
+    # CLIENT-FOLD-6 (WORD-5): the pin holds its left context, the row's tint statement, across the comment that stands
+    # between them (blank in the view the lint reads, so any whitespace), so the re-show counts only as the statement of
+    # the row loop and never inside a lambda put before it (N-S2, N-S2b). Bug report 470 part A cut the outline call
+    # that had been this context.
+    "leaderboard": [("RefreshLeaderboard",
+                     re.compile(r"UIFactory\.SetImageColor\(row\.hlWrap,LbRowTint\(e\.rank,sel\)\);\s*"
+                                r"row\.root\.SetActive\(true\);\}if\(FitBoard\(lbFit"), 1)],
     "card statistics": [(None, " + \"|\" + row.tier);\n                row.root.SetActive(true);}}", 1)],
     "live betting": [("RefreshLiveSeries", "ClickHandler.PressHeldUnder(", 1),
                      (None, "                UnityEngine.Object.Destroy(child);\n            }\n            row.SetActive(true);\n", 1)],
@@ -3070,7 +3076,8 @@ def same_frame_lint(tree):
                 out.append("family %s: %s yields, starts a coroutine or Invokes" % (fam, v[0][0]))
     for fam, pins in sorted(SAME_FRAME_PINS.items()):
         for meth, text, want in pins:
-            got = sum(b.count(text) for b in _nui_bodies(tree, meth)) if meth else tree.lits["NativeUI.cs"].count(text)
+            cnt = (lambda s: len(text.findall(s))) if hasattr(text, "findall") else (lambda s: s.count(text))   # a text or a pattern
+            got = sum(cnt(b) for b in _nui_bodies(tree, meth)) if meth else cnt(tree.lits["NativeUI.cs"])
             if got != want:
                 out.append("family %s: %s holds %d of %r, want %d" % (fam, meth or "NativeUI.cs", got, text, want))
     return hides, out
@@ -5660,7 +5667,7 @@ R5_OPERATION_NEGATIVES = (
 # SETTINGS-R5 H3's negatives, re-dispositioned by SETTINGS-R6 item 3 onto
 # G16-lint (the pinned re-show texts; drive sf5-sf7 and sf10 witness them): FillRow's sole re-show as an uninvoked block lambda
 # (both history lists stay hidden), the leaderboard's in an uninvoked
-# expression lambda, and the bracket's two reachable placeholder re-shows
+# expression lambda and in an uninvoked block lambda (N-S2b), and the bracket's two reachable placeholder re-shows
 # removed (only the `if (false)` legacy ones left: nothing shows the
 # placeholders in any state, so the exclusion that retires the hide's arm
 # is gone and the gate is red).
@@ -5672,6 +5679,12 @@ R5_SAMEFRAME_NEGATIVES = (
     ("N-S2-leaderboard-reshow-in-an-uninvoked-expression-lambda",
      lambda t: _sub(t, N, "row.root.SetActive(true);}if(FitBoard(lbFit",
                     "System.Action neverCalled = () => row.root.SetActive(true);}"
+                    "if(FitBoard(lbFit"),
+     ["G16-lint"]),
+    # CLIENT-FOLD-6 (WORD-5): the same re-show inside an uninvoked BLOCK lambda
+    ("N-S2b-leaderboard-reshow-in-an-uninvoked-block-lambda",
+     lambda t: _sub(t, N, "row.root.SetActive(true);}if(FitBoard(lbFit",
+                    "System.Action neverCalled = () => { row.root.SetActive(true); };}"
                     "if(FitBoard(lbFit"),
      ["G16-lint"]),
     ("N-S3-bracket-reachable-reshows-removed",
