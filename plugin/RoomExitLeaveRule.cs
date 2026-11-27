@@ -7,9 +7,9 @@ namespace CompetitiveRounds
     /// mode's queue leave, and with which cause. Free of Unity, Photon and
     /// BepInEx so the client rules harness executes it (suite "roomexitleave").
     /// The rule carries no mode: each mode that uses it hands it its own
-    /// LeaveTable, written from that mode's leave route. Today one mode does:
+    /// LeaveTable, written from that mode's leave route. Two modes do:
     /// GameStateWatcher's ovt_ room-exit branch, with LeaveTable.Ovt1v2, before
-    /// it clears the series id.
+    /// it clears the series id, and its team_ branch, with LeaveTable.Team2v2.
     ///
     /// The order of the checks, for every table:
     ///   fence empty                          -> nothing ("no fence")
@@ -61,6 +61,23 @@ namespace CompetitiveRounds
                 confirmedNoBattle: "",
                 transportBattle: null,
                 transportNoBattle: null);
+
+            /// <summary>The 2v2 table, from POST /api/v1/team/queue/leave
+            /// (main.py team_queue_leave). That route takes no cause and reads
+            /// every leave alike: on a series with no recorded game and no live
+            /// game evidence it cancels the series as a failed assembly
+            /// (pre_match_leaver), refunds its stakes and frees all four seats;
+            /// otherwise it takes only the leaver's row and lease. A game counts
+            /// as recorded only once its report lands, so after a battle an
+            /// untagged leave could cancel a series whose game was played and
+            /// whose report has not landed: once a battle started in the room,
+            /// nothing is sent. Transport sends nothing in both phases, for the
+            /// reason the 1v2 table gives.</summary>
+            internal static readonly LeaveTable Team2v2 = new LeaveTable(
+                confirmedBattle: null,
+                confirmedNoBattle: "",
+                transportBattle: null,
+                transportNoBattle: null);
         }
 
         internal readonly struct Decision
@@ -100,6 +117,16 @@ namespace CompetitiveRounds
             return new Decision(false, null, phase, WhyUnclassified);
         }
 
+        /// <summary>Whether a mode whose exit keeps its series belief otherwise
+        /// (the 2v2 branch) clears it after this decision: in both confirmed
+        /// cells, whatever the cell sends, and in no other. The player's own
+        /// confirmed leave ends the seat's belief; a transport loss or an
+        /// unclassified way out leaves it as before.</summary>
+        internal static bool ClearsBelief(Decision d)
+        {
+            return string.Equals(d.Why, WhyConfirmed, StringComparison.Ordinal);
+        }
+
         private static Decision Cell(string cause, string phase, string why)
         {
             return cause == null ? new Decision(false, null, phase, why) : new Decision(true, cause, phase, why);
@@ -124,11 +151,46 @@ namespace CompetitiveRounds
     ///   unlike isTracking, which each game's end resets.
     /// TakeAtExit reads both and clears both; a join of any room clears the
     /// mark, and the battle fact of any other room.
+    /// The three places that feed the marks (CompetitiveExit.Request, the
+    /// start of a battle, the join of a room) call the Every* helpers below,
+    /// which feed every mode's marks, so a mode added to the list is fed by
+    /// all three; each mode's room-exit branch takes only its own marks.
     /// </summary>
     internal sealed class RoomExitMarks
     {
         /// <summary>The 1v2 rooms' marks.</summary>
         internal static readonly RoomExitMarks Ovt1v2 = new RoomExitMarks("ovt_");
+
+        /// <summary>The 2v2 rooms' marks.</summary>
+        internal static readonly RoomExitMarks Team2v2 = new RoomExitMarks("team_");
+
+        /// <summary>Every mode's marks; declared after them, so it holds both.</summary>
+        private static readonly RoomExitMarks[] Every = { Ovt1v2, Team2v2 };
+
+        internal static int ModeCount { get { return Every.Length; } }
+
+        internal static bool Holds(RoomExitMarks marks)
+        {
+            return Array.IndexOf(Every, marks) >= 0;
+        }
+
+        /// <summary>CompetitiveExit.Request: the confirmed leave of this room.</summary>
+        internal static void EveryConfirmedLeave(string room)
+        {
+            foreach (var m in Every) m.NoteConfirmedLeave(room);
+        }
+
+        /// <summary>The start of a battle in this room.</summary>
+        internal static void EveryBattleStarted(string room)
+        {
+            foreach (var m in Every) m.NoteBattleStarted(room);
+        }
+
+        /// <summary>The join of a room.</summary>
+        internal static void EveryRoomJoined(string room)
+        {
+            foreach (var m in Every) m.NoteRoomJoined(room);
+        }
 
         private readonly string _prefix;
         private string _confirmedRoom;

@@ -2671,6 +2671,85 @@ def test_each_roomexitleave_case_passes_with_a_measurement(harness_run, name):
         "the case printed no measurement: " + line)
 
 
+# -- OVT-LEAVE-1 turn 2: the same rule with the 2v2 table (suite roomexitleave2v2)
+#
+# RoomExitLeaveTeamSelfTest.cs executes RoomExitLeaveRule.Decide with
+# LeaveTable.Team2v2: a confirmed leave before any battle sends the untagged
+# leave, every other combination sends nothing (the team route reads every leave
+# alike). The expected column below is written from that table, not from the C#.
+def _roomexit_team_table_names():
+    names = []
+    yn = lambda b: "yes" if b else "no"
+    for fence in (False, True):
+        for flight in (False, True):
+            for battle in (False, True):
+                for confirmed in (False, True):
+                    for transport in (False, True):
+                        if not fence:
+                            cause, why = "nothing", "no fence"
+                        elif flight:
+                            cause, why = "nothing", "in flight"
+                        elif confirmed:
+                            cause, why = ("nothing" if battle else '""'), "confirmed"
+                        elif transport:
+                            cause, why = "nothing", "transport"
+                        else:
+                            cause, why = "nothing", "unclassified"
+                        names.append("2v2 table: fence=%s in flight=%s battle=%s confirmed=%s transport=%s -> %s (%s)"
+                                     % ("set" if fence else "empty", yn(flight), yn(battle), yn(confirmed),
+                                        yn(transport), cause, why))
+    return names
+
+
+_ROOMEXIT_TEAM_CASES = _roomexit_team_table_names() + [
+    "2v2 table: the written table holds each of the 32 combinations of the five inputs once",
+    "2v2 table: only the confirmed leave before any battle sends, and it sends the untagged leave",
+    "2v2 integrity: no combination with a battle started sends anything",
+    "2v2 clear: the belief clears in both confirmed cells (before and after a battle) and in no transport, unclassified, in-flight or no-fence cell",
+    "2v2 marks: a team room's confirmed leave and battle fact are read once at its exit and cleared there",
+    "2v2 marks: a 1v2 room is never marked by the team marks",
+    "2v2 marks: a rejoin of the same team room keeps its battle fact",
+    "2v2 marks: the team marks cover the team_ prefix and no other mode's",
+    "every mode: the confirmed-leave helper reaches the team marks and the 1v2 marks",
+    "every mode: the battle-start helper reaches the team marks and the 1v2 marks",
+    "every mode: the room-join helper clears the team marks and the 1v2 marks",
+    "every mode: a team room's facts never reach the 1v2 marks",
+    "every mode: the helpers' list holds each mode's marks once",
+    "2v2 flow: the first picks, no battle yet, the player's own exit -> the untagged leave",
+    "2v2 flow: game 1 over, the picks of game 2, the player's own exit -> nothing (the route reads every leave alike)",
+    "2v2 flow: a confirmed leave after a battle with a transport cause also recorded -> nothing",
+    "2v2 flow: a confirmed leave in the first picks with a transport cause also recorded -> the untagged leave",
+    "2v2 flow: a transport loss in the first picks sends nothing",
+    "2v2 flow: a transport loss after a battle sends nothing",
+    "2v2 flow: a way out with no confirmed leave in the first picks sends nothing (a server cancel, a kick, the game's own button unguarded)",
+    "2v2 flow: a way out with no confirmed leave after a battle sends nothing",
+    "2v2 flow: a confirmed leave of one team room never reaches the exit of the next",
+    "2v2 fence: the reporter after the series completed (its id cleared) sends nothing",
+    "2v2 fence: a spectator (no series id ever adopted) sends nothing",
+    "2v2 fence: a leave in flight (the stall watchdog's abandon call or the menu's leave) is not sent twice",
+    "2v2 shape: the team table sends the untagged leave in its one cell and nothing in the other three",
+    "2v2 log: the line names the cause sent or none, the phase and why, and no id",
+]
+
+
+def test_the_roomexitleave2v2_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "roomexitleave2v2" in suites, "the roomexitleave2v2 suite did not report"
+    run, fail, verdict = suites["roomexitleave2v2"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[roomexitleave2v2\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, "the suite declared run=%d but printed %d case lines" % (run, printed)
+    assert run == len(_ROOMEXIT_TEAM_CASES), "the suite has %d cases, this pin names %d" % (run, len(_ROOMEXIT_TEAM_CASES))
+
+
+@pytest.mark.parametrize("name", _ROOMEXIT_TEAM_CASES)
+def test_each_roomexitleave2v2_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "roomexitleave2v2")
+    assert line.startswith("[roomexitleave2v2] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
 # -- ask 14: the player report form's rules (suite playerreport) --------
 #
 # PlayerReportRules.cs decides what a press on Send may send, what each of the

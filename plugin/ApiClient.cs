@@ -14684,7 +14684,10 @@ namespace CompetitiveRounds
             ));
         }
 
-        public static void LeaveQueue(string steamId)
+        /// <param name="showFailureNotice">False only for the clean-up call made
+        /// when a ranked room join lands (Plugin.cs): that player asked to leave
+        /// nothing and is in the match, so a failure is logged and not shown.</param>
+        public static void LeaveQueue(string steamId, bool showFailureNotice = true)
         {
             if (CurrentQueueState == QueueState.Leaving) return; // leave already in flight
             if (CurrentQueueState == QueueState.Idle && !IsQueuePolling) return; // Already idle
@@ -14714,8 +14717,14 @@ namespace CompetitiveRounds
                     {
                         // Can't fix the row from here — the queue janitor prunes
                         // non-polling rows, so surface it and release the UI.
-                        Plugin.Log.LogWarning($"[QUEUE] Leave failed after retries: {response} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. A
+                        // searching row goes 30 s after its last poll, on a
+                        // 60 s sweep (main.py queue_cleanup_loop): about 2
+                        // minutes. A matched seat's lease, or one a room issue
+                        // took before the row went, lapses 15 minutes on.
+                        Plugin.Log.LogWarning($"[QUEUE] Leave failed after retries: {response} — the queue place frees itself when the row and its lease lapse, within 17 minutes");
+                        if (showFailureNotice)
+                            CompetitiveUI.ShowNotification("Couldn't confirm your queue leave with the server — your queue place frees itself in about 2 minutes (up to 17 if a match was already forming).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     if (CurrentQueueState == QueueState.Leaving)
                         CurrentQueueState = QueueState.Idle;
@@ -16422,8 +16431,14 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        Plugin.Log.LogWarning($"[TEAM-QUEUE] Leave failed after retries: {response} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm 2v2 queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. A
+                        // searching row goes 30 s after its last poll, on a
+                        // 60 s sweep: about 2 minutes. A matched or ready row
+                        // goes at 90 s (about 150 s), and the lease (the
+                        // lock's, or one a teammate's room issue took before
+                        // the row went) lapses 15 minutes on.
+                        Plugin.Log.LogWarning($"[TEAM-QUEUE] Leave failed after retries: {response} — the place frees itself when the row and its lease lapse, within 18 minutes");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     // F3/#249: the series belief clears on the RESPONSE, both
                     // outcomes — failure keeps today's best-effort semantics
@@ -16451,6 +16466,9 @@ namespace CompetitiveRounds
         public static void AbandonTeamAssembly(string steamId)
         {
             string fenceSeriesId = ActiveTeamSeriesId;
+            // OVT-LEAVE-1 turn 2: noted in flight for the room exit that
+            // follows this call's restart, so that exit sends no second leave.
+            teamAbandonAt = Time.realtimeSinceStartup;
             IsTeamQueuePolling = false;
             LastTeamPollData = null;
             Plugin.ClearPending2v2Slot();
@@ -16473,6 +16491,77 @@ namespace CompetitiveRounds
                     {
                         Plugin.Log.LogWarning($"[QUEUE-STALL] 2v2 assembly leave failed after retries: {response} — the server prunes the stale row");
                     }
+                    teamAbandonAt = -999f;
+                    if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
+                        ActiveTeamSeriesId = null;
+                    NativeUI.MarkDirty();
+                },
+                maxRetries: 3, retryDelay: 2f
+            ));
+        }
+
+        // OVT-LEAVE-1 turn 2: the start times of the two team leaves that run
+        // outside the queue state machine (-999 = none). Each reads in flight
+        // for at most LEAVE_STUCK_TIMEOUT, so a response that never comes
+        // (its coroutine host gone) cannot hold the next exit's leave forever.
+        private static float teamAbandonAt = -999f;
+        private static float teamRoomExitLeaveAt = -999f;
+
+        /// <summary>A team leave reads in flight: the menu's (state Leaving),
+        /// the stall watchdog's abandon call, or the room exit's own.</summary>
+        internal static bool TeamLeaveInFlight
+        {
+            get
+            {
+                float now = Time.realtimeSinceStartup;
+                return CurrentTeamQueueState == TeamQueueState.Leaving
+                    || now - teamAbandonAt < LEAVE_STUCK_TIMEOUT
+                    || now - teamRoomExitLeaveAt < LEAVE_STUCK_TIMEOUT;
+            }
+        }
+
+        /// <summary>OVT-LEAVE-1 turn 2: the 2v2 room exit's own leave, sent by
+        /// GameStateWatcher's team_ branch only when RoomExitLeaveRule's 2v2
+        /// table says so (the player's confirmed leave before any battle). Not
+        /// the gated LeaveTeamQueue: the queue state machine reads Idle once a
+        /// room is assigned, and that call returns at Idle. It copies its fence
+        /// at entry and refuses an empty one (an unfenced leave would release
+        /// every lease the player holds) and a team leave already in flight; it
+        /// sends no cause parameter (the route takes none); the series belief
+        /// clears in the RESPONSE, both outcomes, only while it still equals
+        /// the fence (#249).</summary>
+        public static void TeamRoomExitLeave(string steamId)
+        {
+            string fenceSeriesId = ActiveTeamSeriesId;
+            if (string.IsNullOrEmpty(fenceSeriesId)) return;
+            if (TeamLeaveInFlight) return;
+            if (string.IsNullOrEmpty(steamId) || steamId == "unknown") return;
+            teamRoomExitLeaveAt = Time.realtimeSinceStartup;
+            string leaveUrl = $"{baseUrl}/api/v1/team/queue/leave?steam_id={Escape(steamId)}"
+                              + $"&expected_series_id={UnityWebRequest.EscapeURL(fenceSeriesId)}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry(
+                leaveUrl, "",
+                (success, response) =>
+                {
+                    teamRoomExitLeaveAt = -999f;
+                    if (success)
+                    {
+                        if (ExtractJsonBool(response ?? "", "stale"))
+                            Plugin.Log.LogInfo("[2v2-EXIT] fenced leave hit a newer incarnation — the old seat was already gone");
+                        else
+                            Plugin.Log.LogInfo("[2v2-EXIT] leave confirmed by the server");
+                    }
+                    else
+                    {
+                        // Sent only from a room before any battle: the lease is
+                        // the lock's or the room issue's, both taken before the
+                        // exit and renewed only by this seat's own in-match
+                        // ping, so it lapses within 15 minutes of the exit.
+                        Plugin.Log.LogWarning($"[2v2-EXIT] leave failed after retries: {response} — the seat frees itself when its lease lapses, within 15 minutes");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
+                    }
+                    // The exit branch already cleared the belief after its
+                    // copies; this guarded clear covers a caller that did not.
                     if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
                         ActiveTeamSeriesId = null;
                     NativeUI.MarkDirty();
@@ -21116,7 +21205,16 @@ namespace CompetitiveRounds
                         Plugin.Log.LogWarning($"[FFA] Leave failed after retries: {resp} — re-arming the poll to recover");
                         OpenFfaLobbyId = OpenFfaLobbyId ?? expectedLobby;
                         IsFfaQueuePolling = !string.IsNullOrEmpty(OpenFfaLobbyId);
-                        CompetitiveUI.ShowNotification("Couldn't confirm FFA leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. With
+                        // a lobby id the poll is re-armed above and retries the
+                        // leave while the seat stands; without one nothing is
+                        // retried. Once this client asks no more, no lease
+                        // outlives 15 minutes: an open seat's (5 min) is renewed
+                        // only by this client's polls, a locked seat's (15 min)
+                        // only by its own in-match ping.
+                        CompetitiveUI.ShowNotification(IsFfaQueuePolling
+                            ? "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes."
+                            : "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     if (FfaQueueStatus == "leaving") FfaQueueStatus = "";
                     UpdateFfaQueueList(force: true);

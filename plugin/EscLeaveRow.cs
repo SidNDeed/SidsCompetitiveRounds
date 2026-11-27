@@ -15,8 +15,9 @@ namespace CompetitiveRounds
         {
             try { Plugin.Log?.LogInfo("[LEAVE-ROW] confirmed leave (" + context + ")"); } catch { }
             // OVT-LEAVE-1: the player's own confirmed leave, marked for the
-            // room it leaves; the room-exit branch reads it once.
-            try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
+            // room it leaves in every mode's marks; that mode's room-exit
+            // branch reads it once.
+            try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
             // Same transaction as the guarded MAIN MENU click: restore the
             // vanilla esc wiring, then the codebase's one honest
             // abort-to-menu lever. Each step isolated so the leave is

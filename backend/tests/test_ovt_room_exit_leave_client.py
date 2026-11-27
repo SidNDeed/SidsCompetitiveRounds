@@ -100,8 +100,8 @@ def test_t2_the_leave_is_decided_and_sent_inside_the_ovt_exit_branch_before_the_
 
     def call_after_clear(src):
         s = _replace(src, GSW, "                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { }\n", "")
-        return _replace(s, GSW, "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"ffa_\"))",
-                        "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                    if (ovtLeave.Send) { try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { } }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"ffa_\"))")
+        return _replace(s, GSW, "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"team_\"))",
+                        "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                    if (ovtLeave.Send) { try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { } }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"team_\"))")
     _check(claim, call_after_clear, _ctl_in_ovt)
 
 
@@ -128,17 +128,17 @@ def test_t2_the_leave_copies_its_fence_at_entry_and_clears_the_id_in_its_respons
 
 def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_the_exit_and_a_join_clear_it():
     def claim(src):
-        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.NoteBattleStarted(") == 1
+        assert _plugin_count(src, "RoomExitMarks.EveryBattleStarted(") == 1
         started = _body(src[GSW], STARTED)
         _order(started, "if (RoomActors.LocalIsSpectator) return;", "isTracking = true;",
-               "RoomExitMarks.Ovt1v2.NoteBattleStarted(photonRoomId)")
+               "RoomExitMarks.EveryBattleStarted(photonRoomId)")
         # the only two operations that clear it, each once, each where the rule says
         assert _plugin_count(src, "RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
-        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.NoteRoomJoined(") == 1
+        assert _plugin_count(src, "RoomExitMarks.EveryRoomJoined(") == 1
         assert _ovt_branch(src).count("RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
         t = src[GSW]
         pa, pb = _span(t, POLL)
-        assert _body(t[pa:pb], JOIN).count("RoomExitMarks.Ovt1v2.NoteRoomJoined(photonRoomId)") == 1
+        assert _body(t[pa:pb], JOIN).count("RoomExitMarks.EveryRoomJoined(photonRoomId)") == 1
         for sig in (GAMEOVER, RESET):
             assert "RoomExitMarks" not in _body(t, sig), sig
         # the rule reads the sticky fact, never isTracking
@@ -153,7 +153,7 @@ def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_the_exit_and_a
                                "\n            isTracking = false; RoomExitMarks.Ovt1v2.NoteRoomJoined(null);\n")
 
     def set_nowhere(src):
-        return _replace(src, GSW, "            try { RoomExitMarks.Ovt1v2.NoteBattleStarted(photonRoomId); } catch { }\n", "")
+        return _replace(src, GSW, "            try { RoomExitMarks.EveryBattleStarted(photonRoomId); } catch { }\n", "")
     for mutation in (is_tracking_for_the_flag, cleared_at_game_over, set_nowhere):
         _check(claim, mutation, _ctl_in_ovt)
 
@@ -162,21 +162,22 @@ def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_the_exit_and_a
 
 def test_t4_the_confirmed_leave_mark_is_set_by_competitive_exit_request_alone():
     def claim(src):
-        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.NoteConfirmedLeave(") == 1
+        assert _plugin_count(src, "RoomExitMarks.EveryConfirmedLeave(") == 1
+        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.NoteConfirmedLeave(") == 0
         body = _body(src[ESC], REQUEST)
-        assert body.count("RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name)") == 1
-        _order(body, "RoomExitMarks.Ovt1v2.NoteConfirmedLeave(", "NetworkRestart()")
+        assert body.count("RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name)") == 1
+        _order(body, "RoomExitMarks.EveryConfirmedLeave(", "NetworkRestart()")
 
     def set_at_every_exit(src):
         return _replace(src, GSW, "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n",
-                        "                    RoomExitMarks.Ovt1v2.NoteConfirmedLeave(photonRoomId);\n"
+                        "                    RoomExitMarks.EveryConfirmedLeave(photonRoomId);\n"
                         "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n")
 
     def set_after_restart(src):
-        s = _replace(src, ESC, "            try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n", "")
+        s = _replace(src, ESC, "            try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n", "")
         return _replace(s, ESC, "            try { NetworkConnectionHandler.instance.NetworkRestart(); } catch { }\n",
                         "            try { NetworkConnectionHandler.instance.NetworkRestart(); } catch { }\n"
-                        "            try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n")
+                        "            try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n")
     for mutation in (set_at_every_exit, set_after_restart):
         _check(claim, mutation, lambda s: _replace(s, ESC, "            try { EscMenuLeaveGuard.Disarm(); } catch { }\n",
                                                    "            // control edit\n            try { EscMenuLeaveGuard.Disarm(); } catch { }\n"))

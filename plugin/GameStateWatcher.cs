@@ -3548,8 +3548,8 @@ namespace CompetitiveRounds
             {
                 photonRoomId = PhotonNetwork.CurrentRoom?.Name ?? "";
                 // OVT-LEAVE-1: a join clears the confirmed-leave mark, and the
-                // battle fact of any other room.
-                try { RoomExitMarks.Ovt1v2.NoteRoomJoined(photonRoomId); } catch { }
+                // battle fact of any other room, in every mode's marks.
+                try { RoomExitMarks.EveryRoomJoined(photonRoomId); } catch { }
                 photonRegion = PhotonNetwork.CloudRegion ?? "";
                 roomJoinTime = DateTime.UtcNow;
                 MintSessionUuid();   // Sept 6 item c: one opaque id per room occupancy
@@ -4055,6 +4055,37 @@ namespace CompetitiveRounds
                     }
                     ApiClient.ActiveOvt1v2SeriesId = null;
                     try { Plugin.ClearPendingOvtSlot(); } catch { }
+                }
+                if ((photonRoomId ?? "").StartsWith("team_"))
+                {
+                    // OVT-LEAVE-1 turn 2: the 2v2 seat's own leave, decided
+                    // from copies taken first: the series id is the leave's
+                    // fence (TeamRoomExitLeave copies it again at its entry
+                    // and clears it in its response), a team leave already in
+                    // flight (the menu's, the stall watchdog's or this one's),
+                    // the two room facts read once and cleared here, and the
+                    // transport cause. LeaveTable.Team2v2 sends only the
+                    // untagged leave for a confirmed leave before any battle.
+                    // In BOTH confirmed cells (before a battle and after one)
+                    // the series belief is then cleared, as the 1v2 branch
+                    // clears its own: the send holds its own copy of the
+                    // fence, and a belief left set would refuse the menu's
+                    // lobby actions locally with no end. The transport and
+                    // unclassified cells clear nothing, as before.
+                    string teamFence = ApiClient.ActiveTeamSeriesId;
+                    bool teamInFlight = ApiClient.TeamLeaveInFlight;
+                    bool teamBattle = false, teamConfirmed = false, teamTransport = false;
+                    try { RoomExitMarks.Team2v2.TakeAtExit(photonRoomId, out teamBattle, out teamConfirmed); } catch { }
+                    try { string tc; teamTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
+                    var teamLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Team2v2,
+                        teamFence, teamInFlight, teamBattle, teamConfirmed, teamTransport);
+                    Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("2v2-EXIT", teamLeave));
+                    if (teamLeave.Send)
+                    {
+                        try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }
+                    }
+                    if (RoomExitLeaveRule.ClearsBelief(teamLeave))
+                        ApiClient.ActiveTeamSeriesId = null;
                 }
                 if ((photonRoomId ?? "").StartsWith("ffa_"))
                 {
@@ -5793,8 +5824,9 @@ namespace CompetitiveRounds
             catch { }
             isTracking = true;
             // OVT-LEAVE-1: the sticky "a battle started in this room" fact the
-            // ovt_ room exit reads; no game-over path clears it.
-            try { RoomExitMarks.Ovt1v2.NoteBattleStarted(photonRoomId); } catch { }
+            // ovt_ and team_ room exits read, in every mode's marks; no
+            // game-over path clears it.
+            try { RoomExitMarks.EveryBattleStarted(photonRoomId); } catch { }
             gameOverReported = false;
             macroEvidenceDispatched = false;
             // Bug 324: per-GAME cumulative live-point counters (rematches fire
