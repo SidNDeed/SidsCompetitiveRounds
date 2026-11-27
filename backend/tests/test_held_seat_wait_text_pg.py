@@ -31,14 +31,27 @@ every lock, every write, the lease times.
       with the base's statements: the helper is never reached.
   B4  the kept sites answer the base's text byte for byte (source pins, and a
       database case for each kind of lease the helper declines).
-  B5  the censuses: every 409 of main.py raised because the caller's own lease
-      or locked row holds a seat (by the helper call, by the cross-mode
-      guard, and by its words) is in CENSUS, with its class, what ends it,
-      changed or kept, and how a client at tag v1.41.0 shows it; every
-      function of backend/api that can answer 409 is in STATUS_409 with its
-      count; every writer of queue_leases and every caller of the lease
-      functions is in LEASE_WRITERS, and every function that reaches one is
-      in LEASE_REACH.
+  B5  the censuses, each in two layers. THE READER: every 409 of main.py
+      raised because the caller's own lease or locked row holds a seat (by
+      the helper call, by the cross-mode guard, and by its words) is in
+      CENSUS, with its class, what ends it, changed or kept, and how a client
+      at tag v1.41.0 shows it; every function of backend/api that can answer
+      409 is in STATUS_409 with its count; every writer of queue_leases and
+      every reference to a lease function is in LEASE_WRITERS, and every
+      function (module and qualified name) that reaches one is in
+      LEASE_REACH. The reader (ApiTree) resolves names: imports under any
+      name, constants bound to 409, the status parameter's position read
+      from the pinned framework's signatures (FRAMEWORK_STATUS_POS); a name
+      it cannot resolve stands for every function of that simple name.
+      THE TRIPWIRE (TRIPWIRE_LEASE, TRIPWIRE_409) resolves nothing: the
+      tokens a lease writer or a 409 leaves, counted by file by tokenize,
+      comments left out; it refuses what the reader does not see. Both
+      layers are measured again by ai-collab/ovt-leave-1127/s1/
+      measure_censuses.py. WHAT NEITHER LAYER SEES: a status, a table name
+      or a lease function's name computed at run time so that it leaves
+      none of those tokens (int("409"), "queue_" + "leases",
+      getattr(main, "_lease_" + "acquire")); test_b5_what_neither_layer_sees
+      asserts that these are not seen.
   The kind test (which lease gets minutes) is pinned by leases the code's own
   acquire and renew functions build with the code's own constants.
   MUTANTS (test_mutants_* and the source tests' planted forms): each is red in
@@ -52,12 +65,16 @@ import ast
 import builtins
 import collections
 import contextlib
+import functools
+import importlib
 import inspect
+import io
 import json
 import os
 import re
 import sys
 import textwrap
+import tokenize
 import uuid
 
 import pytest
@@ -417,15 +434,26 @@ def test_b4_the_no_lock_check_refuses_every_lock_form():
         "WITH _w AS (UPDATE queue_leases SET renewed_at = renewed_at RETURNING 1) " + HELPER_SQL)
 
 
-# ── every 409 the api can answer, counted (source only) ──────────────────
+# ── the censuses' reader: every module of backend/api, names resolved ────
 #
-# A pattern cannot know a future refusal's words, so this census counts. For
-# every function of every module of backend/api: the calls whose status (the
-# first argument, or status_code=) is 409, spelled as the literal, a module
-# constant bound to 409, or a status.HTTP_409_* name. That covers a raised
-# HTTPException, a JSONResponse, and the api's own 409 refusals
-# (EvidenceRefused, _QapplyRefused, _aer_fail). A status computed at run time
-# is not seen.
+# The two censuses below (every 409 the api can answer; who takes or renews
+# a lease) each have TWO layers, and each claim names both.
+# THE READER (ApiTree) parses every module of backend/api and resolves what
+# a name means: a function or class by (module file, qualified name), a name
+# bound by any form of import (`import m`, `import m as x`, `from m import n`,
+# `from m import n as x`, at module level or inside a function) to what it
+# imports, a name bound to 409 (in the module or the function, or imported,
+# or the pinned framework's own constant) to its value, and the position of
+# a callee's status parameter, read for the framework from the signatures of
+# the version the api pins (FRAMEWORK_STATUS_POS) and for the api's own
+# functions and classes from their definitions. A name it cannot resolve
+# stands for EVERY function and class of that simple name: it may count too
+# much, never too little.
+# THE TRIPWIRE (tripwire_maps, further below) resolves nothing; it refuses
+# what the reader does not see.
+
+FRAMEWORK = ("fastapi", "starlette")
+
 
 def api_sources():
     out = {}
@@ -455,32 +483,349 @@ def own_nodes(tree):
     return out
 
 
-def answers_409(sources):
-    got = collections.Counter()
-    for rel, src in sources.items():
-        tree = ast.parse(src)
-        consts = set()
-        for n in tree.body:
-            targets = n.targets if isinstance(n, ast.Assign) else (
-                [n.target] if isinstance(n, ast.AnnAssign) and n.value is not None else [])
-            value = getattr(n, "value", None)
-            if isinstance(value, ast.Constant) and type(value.value) is int and value.value == 409:
-                consts |= {t.id for t in targets if isinstance(t, ast.Name)}
+def module_of(rel):
+    """The import name of a file of backend/api ("a/b.py" is "a.b")."""
+    mod = rel[:-3].replace("/", ".")
+    return mod[:-len(".__init__")] if mod.endswith(".__init__") else mod
 
-        def is409(v):
-            return ((isinstance(v, ast.Constant) and type(v.value) is int and v.value == 409)
-                    or (isinstance(v, ast.Name) and v.id in consts)
-                    or (isinstance(v, ast.Attribute) and v.attr.startswith("HTTP_409")))
-        for qual, n in own_nodes(tree):
+
+_DISK = {}
+_PARSED = {}
+
+
+def _parsed(rel, src):
+    """(own nodes, defs by qualified name) of one module; the parse of a file
+    as it stands on disk is kept for the session, a planted one is not."""
+    if not _DISK:
+        _DISK.update(api_sources())
+    hit = _PARSED.get(rel)
+    if hit is not None and hit[0] == src:
+        return hit[1]
+    tree = ast.parse(src)
+    defs = {}
+
+    def walk(node, qual):
+        for ch in ast.iter_child_nodes(node):
+            if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                defs[qual + (ch.name,)] = ch
+                walk(ch, qual + (ch.name,))
+            else:
+                walk(ch, qual)
+    walk(tree, ())
+    out = (own_nodes(tree), defs)
+    if src == _DISK.get(rel):
+        _PARSED[rel] = (src, out)
+    return out
+
+
+def _fw_object(path, name):
+    """The object `path.name` of the installed framework, or None (any
+    other package is never imported)."""
+    if path.split(".")[0] not in FRAMEWORK:
+        return None
+    parts = path.split(".") + [name]
+    for k in range(len(parts), 0, -1):
+        try:
+            obj = importlib.import_module(".".join(parts[:k]))
+        except ImportError:
+            continue
+        for p in parts[k:]:
+            if not hasattr(obj, p):
+                return None
+            obj = getattr(obj, p)
+        return obj
+    return None
+
+
+def _fw_value(path, name):
+    obj = _fw_object(path, name)
+    return obj if type(obj) is int else None
+
+
+@functools.lru_cache(maxsize=None)
+def _fw_status_pos_of(path, name):
+    """The position of the parameter named status_code among the positional
+    parameters of the framework's `path.name`, read from its signature."""
+    obj = _fw_object(path, name)
+    if obj is None or not callable(obj) or inspect.ismodule(obj):
+        return None
+    try:
+        params = list(inspect.signature(obj).parameters.values())
+    except (TypeError, ValueError):
+        return None
+    for i, p in enumerate(params):
+        if p.kind not in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD):
+            return None
+        if p.name == "status_code":
+            return i
+    return None
+
+
+def _def_status_pos(node, method):
+    """The same, read from an api function's definition (a method's first
+    parameter is its instance)."""
+    names = [a.arg for a in node.args.posonlyargs + node.args.args]
+    if method:
+        names = names[1:]
+    return names.index("status_code") if "status_code" in names else None
+
+
+class ApiTree:
+    """The reader's view of backend/api (see the section's comment)."""
+
+    def __init__(self, sources):
+        self.rel_of = {module_of(r): r for r in sources}
+        self.mods = {r: _parsed(r, s) for r, s in sources.items()}
+        self.by_name = collections.defaultdict(set)
+        self.binds = collections.defaultdict(lambda: collections.defaultdict(list))
+        self.fw_by_name = collections.defaultdict(set)
+        for rel, (owned, defs) in self.mods.items():
+            for q in defs:
+                self.by_name[q[-1]].add((rel, q))
+            for q, n in owned:
+                if isinstance(n, ast.Import):
+                    for a in n.names:
+                        if a.asname:
+                            self.binds[(rel, q)][a.asname].append(("mod", a.name))
+                        else:
+                            top = a.name.split(".")[0]
+                            self.binds[(rel, q)][top].append(("mod", top))
+                elif isinstance(n, ast.ImportFrom):
+                    mod = self._absolute(rel, n.module, n.level)
+                    for a in n.names:
+                        if a.name == "*":
+                            continue
+                        self.binds[(rel, q)][a.asname or a.name].append(("from", mod, a.name))
+                        if mod.split(".")[0] in FRAMEWORK:
+                            self.fw_by_name[a.asname or a.name].add((mod, a.name))
+                            self.fw_by_name[a.name].add((mod, a.name))
+        self._memo = {}
+        self.c409 = collections.defaultdict(set)
+        self._constants_409()
+
+    @staticmethod
+    def _absolute(rel, module, level):
+        if not level:
+            return module or ""
+        base = module_of(rel).split(".")
+        if not rel.endswith("__init__.py"):
+            base = base[:-1]
+        if level > 1:
+            base = base[:len(base) - (level - 1)]
+        return ".".join(base + ([module] if module else []))
+
+    def scopes(self, rel, qual):
+        """The scopes a name inside `qual` sees, innermost first (a class
+        body is seen from itself only, as Python reads it)."""
+        defs = self.mods[rel][1]
+        out = [qual]
+        for k in range(len(qual) - 1, -1, -1):
+            if k == 0 or not isinstance(defs[qual[:k]], ast.ClassDef):
+                out.append(qual[:k])
+        return out
+
+    def every(self, name):
+        """A name the reader cannot resolve: every function and class of
+        that simple name, in every module."""
+        return {("def", r, q) for r, q in self.by_name.get(name, ())}
+
+    def resolve_name(self, rel, qual, name, depth=0):
+        """What a name read inside `qual` of `rel` stands for: a set of
+        ("def", file, qualified name), ("mod", module) and ("ext", module, name)."""
+        key = (rel, qual, name)
+        hit = self._memo.get(key)
+        if hit is not None:
+            return hit
+        found = set()
+        defs = self.mods[rel][1]
+        for s in self.scopes(rel, qual):
+            for b in self.binds.get((rel, s), {}).get(name, ()):
+                found |= self._binding(b, depth)
+            if s + (name,) in defs:
+                found.add(("def", rel, s + (name,)))
+            if found:
+                break
+        if not found:
+            found = self.every(name)
+        found = frozenset(found)
+        self._memo[key] = found
+        return found
+
+    def _binding(self, b, depth):
+        if b[0] == "mod":
+            return {("mod", b[1])}
+        _, mod, name = b
+        r2 = self.rel_of.get(mod)
+        if r2 is None:
+            if mod + "." + name in self.rel_of:
+                return {("mod", mod + "." + name)}
+            return {("ext", mod, name)}
+        return self.member(r2, name, depth)
+
+    def member(self, r2, name, depth):
+        """What `module.name` stands for, for a module of the api."""
+        if (name,) in self.mods[r2][1]:
+            return {("def", r2, (name,))}
+        if depth < 8 and name in self.binds.get((r2, ()), {}):
+            return set(self.resolve_name(r2, (), name, depth + 1))
+        if module_of(r2) + "." + name in self.rel_of:
+            return {("mod", module_of(r2) + "." + name)}
+        return self.every(name)
+
+    def resolve_ref(self, rel, qual, node):
+        """What a Name or an Attribute stands for."""
+        if isinstance(node, ast.Name):
+            return self.resolve_name(rel, qual, node.id)
+        attr = node.attr
+        if not isinstance(node.value, ast.Name):
+            return frozenset(self.every(attr))
+        out = set()
+        for t in self.resolve_name(rel, qual, node.value.id):
+            if t[0] == "mod":
+                r2 = self.rel_of.get(t[1])
+                out |= self.member(r2, attr, 0) if r2 else {("ext", t[1], attr)}
+            elif t[0] == "ext":
+                out.add(("ext", t[1] + "." + t[2], attr))
+            elif isinstance(self.mods[t[1]][1][t[2]], ast.ClassDef) and t[2] + (attr,) in self.mods[t[1]][1]:
+                out.add(("def", t[1], t[2] + (attr,)))
+            else:
+                out |= self.every(attr)
+        return frozenset(out or self.every(attr))
+
+    # 409: names bound to it, and where a call's status stands
+
+    def _constants_409(self):
+        """Per scope, the names bound to 409; to a fixpoint, since a name
+        bound to such a name is one too."""
+        cands = []
+        for rel, (owned, defs) in self.mods.items():
+            for q, n in owned:
+                if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                    targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                    names = {t.id for t in targets if isinstance(t, ast.Name)}
+                    if names:
+                        cands.append((rel, q, names, n.value))
+        changed = True
+        while changed:
+            changed = False
+            for rel, q, names, v in cands:
+                if not names <= self.c409[(rel, q)] and self.is409(rel, q, v):
+                    self.c409[(rel, q)] |= names
+                    changed = True
+
+    def name_is_409(self, rel, qual, name, depth=0):
+        if name.startswith("HTTP_409"):
+            return True
+        if depth > 8:
+            return False
+        for s in self.scopes(rel, qual):
+            if name in self.c409.get((rel, s), ()):
+                return True
+            for b in self.binds.get((rel, s), {}).get(name, ()):
+                if b[0] != "from":
+                    continue
+                r2 = self.rel_of.get(b[1])
+                if r2 is not None and self.name_is_409(r2, (), b[2], depth + 1):
+                    return True
+                if r2 is None and _fw_value(b[1], b[2]) == 409:
+                    return True
+        return False
+
+    def is409(self, rel, qual, v, depth=0):
+        if isinstance(v, ast.Constant):
+            return type(v.value) is int and v.value == 409
+        if isinstance(v, ast.Name):
+            return self.name_is_409(rel, qual, v.id, depth)
+        if isinstance(v, ast.Attribute):
+            if v.attr.startswith("HTTP_409"):
+                return True
+            if isinstance(v.value, ast.Name):
+                for t in self.resolve_name(rel, qual, v.value.id):
+                    if t[0] == "mod":
+                        r2 = self.rel_of.get(t[1])
+                        if r2 is not None and self.name_is_409(r2, (), v.attr, depth + 1):
+                            return True
+                        if r2 is None and _fw_value(t[1], v.attr) == 409:
+                            return True
+                    elif t[0] == "ext" and _fw_value(t[1] + "." + t[2], v.attr) == 409:
+                        return True
+        return False
+
+    def status_positions(self, rel, qual, call):
+        """Where a call's status may stand among its positional arguments:
+        first for every call (the api's own refusals take it first), and the
+        position of a parameter named status_code in whatever the callee
+        resolves to, or in any framework name of the callee's simple name."""
+        pos = {0}
+        f = call.func
+        if isinstance(f, ast.Name):
+            simple, targets = f.id, self.resolve_name(rel, qual, f.id)
+        elif isinstance(f, ast.Attribute):
+            simple, targets = f.attr, self.resolve_ref(rel, qual, f)
+        else:
+            return pos
+        for m, n in self.fw_by_name.get(simple, ()):
+            pos.add(_fw_status_pos_of(m, n))
+        for t in targets:
+            pos |= self._target_positions(t, 0)
+        pos.discard(None)
+        return pos
+
+    def _target_positions(self, t, depth):
+        if t[0] == "ext":
+            return {_fw_status_pos_of(t[1], t[2])}
+        if t[0] != "def" or depth > 8:
+            return set()
+        rel, q = t[1], t[2]
+        defs = self.mods[rel][1]
+        d = defs[q]
+        if isinstance(d, ast.ClassDef):
+            if q + ("__init__",) in defs:
+                return {_def_status_pos(defs[q + ("__init__",)], True)}
+            out = set()
+            for base in d.bases:
+                if isinstance(base, (ast.Name, ast.Attribute)):
+                    for bt in self.resolve_ref(rel, q[:-1], base):
+                        out |= self._target_positions(bt, depth + 1)
+            return out
+        return {_def_status_pos(d, len(q) > 1 and isinstance(defs.get(q[:-1]), ast.ClassDef))}
+
+
+# ── every 409 the api can answer, counted (source only) ──────────────────
+#
+# A pattern cannot know a future refusal's words, so this census counts.
+# THE READER: for every function of every module of backend/api, the calls
+# whose status is 409: the argument at any position ApiTree.status_positions
+# gives, or status_code=; spelled as the literal or as any name the reader
+# resolves to 409. That covers a raised HTTPException, every response class
+# the api constructs, and the api's own 409 refusals (EvidenceRefused,
+# _QapplyRefused, _aer_fail). THE TRIPWIRE: TRIPWIRE_409, below.
+
+def answers_409(sources):
+    tree = ApiTree(sources)
+    got = collections.Counter()
+    for rel, (owned, defs) in tree.mods.items():
+        for qual, n in owned:
             if not isinstance(n, ast.Call):
                 continue
-            status = n.args[0] if n.args else None
-            for kw in n.keywords:
-                if kw.arg == "status_code":
-                    status = kw.value
-            if status is not None and is409(status):
+            cands = [n.args[i] for i in tree.status_positions(rel, qual, n) if i < len(n.args)]
+            cands += [kw.value for kw in n.keywords if kw.arg == "status_code"]
+            if any(not isinstance(c, ast.Starred) and tree.is409(rel, qual, c) for c in cands):
                 got["%s:%s" % (rel, ".".join(qual) or "<module>")] += 1
     return got
+
+
+def framework_status_positions(sources):
+    """{"module.Name": position} for every framework name the api imports
+    whose installed signature takes a positional status_code."""
+    tree = ApiTree(sources)
+    out = {}
+    for items in tree.fw_by_name.values():
+        for m, n in items:
+            p = _fw_status_pos_of(m, n)
+            if p is not None:
+                out["%s.%s" % (m, n)] = p
+    return out
 
 
 STATUS_409_HELP = (
@@ -500,24 +845,33 @@ def test_b5_every_409_of_the_api_is_counted():
     assert not problems, (STATUS_409_HELP, problems)
 
 
+def test_b5_status_positions_come_from_the_pinned_framework():
+    """The position of each framework class's status parameter is read from
+    the installed signatures, and the installed framework is the version
+    requirements.txt pins; the pin below turns red when either moves."""
+    import fastapi
+    with open(os.path.join(API_DIR, "requirements.txt"), encoding="utf-8") as fh:
+        pins = dict(line.strip().split("==", 1) for line in fh if "==" in line)
+    assert fastapi.__version__ == pins["fastapi"], (fastapi.__version__, pins["fastapi"])
+    assert framework_status_positions(api_sources()) == FRAMEWORK_STATUS_POS
+
+
 def test_b5_the_409_count_turns_red_on_a_new_refusal():
-    """The round's planted refusal in a new function, and each spelling."""
+    """The planted refusals of round ovt-s1-r1, each spelling in its own
+    function of a new module; and a second refusal in an existing function."""
     base = api_sources()
-    assert _409_problems(answers_409(base)) == []
-    plants = (
-        "async def _planted_refusal(db):\n    raise HTTPException(409, \"Leave this game first\")\n",
-        "async def _planted_refusal(db):\n    raise HTTPException(status_code=409, detail=\"x\")\n",
-        "_PLANTED_CONFLICT = 409\n\n\nasync def _planted_refusal(db):\n"
-        "    raise HTTPException(_PLANTED_CONFLICT, \"x\")\n",
-        "async def _planted_refusal(db):\n    raise HTTPException(status.HTTP_409_CONFLICT, \"x\")\n",
-        "async def _planted_refusal(db):\n    return JSONResponse(status_code=409, content={})\n",
-    )
-    for plant in plants:
-        planted = dict(base)
-        planted["main.py"] = base["main.py"] + "\n\n" + plant
-        got = _409_problems(answers_409(planted))
-        assert got == [("main.py:_planted_refusal", 0, 1)], (plant, got)
-    # A second refusal in an existing function moves its count.
+    planted = dict(base, **{"zz_planted.py": (
+        "from fastapi import HTTPException, status\n"
+        "from fastapi.responses import JSONResponse\n"
+        "_PLANTED_CONFLICT = 409\n\n\n"
+        "async def _planted_positional(db):\n    raise HTTPException(409, \"Leave this game first\")\n\n\n"
+        "async def _planted_keyword(db):\n    raise HTTPException(status_code=409, detail=\"x\")\n\n\n"
+        "async def _planted_constant(db):\n    raise HTTPException(_PLANTED_CONFLICT, \"x\")\n\n\n"
+        "async def _planted_attribute(db):\n    raise HTTPException(status.HTTP_409_CONFLICT, \"x\")\n\n\n"
+        "async def _planted_json(db):\n    return JSONResponse(status_code=409, content={})\n")})
+    assert _409_problems(answers_409(planted)) == [
+        ("zz_planted.py:_planted_%s" % f, 0, 1)
+        for f in ("attribute", "constant", "json", "keyword", "positional")]
     planted = dict(base)
     planted["main.py"] = base["main.py"].replace(
         "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:\n",
@@ -525,6 +879,55 @@ def test_b5_the_409_count_turns_red_on_a_new_refusal():
         "    if first is None:\n        raise HTTPException(409, \"x\")\n", 1)
     assert planted["main.py"] != base["main.py"]
     assert _409_problems(answers_409(planted)) == [("main.py:_held_seat_refusal", 0, 1)]
+
+
+def test_b5_409_reader_m3_an_imported_name_of_the_constant():
+    """Round ovt-s1-r2, M3: a refusal whose status is the directly imported
+    HTTP_409_CONFLICT; and its kin, each red by the reader: the name imported
+    under another name (its value read from the framework), the framework's
+    module under another name, a constant of another api module under a new
+    name, and a name bound to 409 inside the function."""
+    planted = dict(api_sources(), **{
+        "zz_codes.py": "LEAVE_CODE = 409\n",
+        "zz_planted.py": (
+            "from fastapi import HTTPException\n"
+            "from starlette.status import HTTP_409_CONFLICT\n"
+            "from fastapi.status import HTTP_409_CONFLICT as HELD\n"
+            "from fastapi import status as st\n"
+            "from zz_codes import LEAVE_CODE as GONE\n\n\n"
+            "async def _planted_import(db):\n"
+            "    raise HTTPException(HTTP_409_CONFLICT, \"Leave this game first\")\n\n\n"
+            "async def _planted_as(db):\n    raise HTTPException(HELD, \"x\")\n\n\n"
+            "async def _planted_module(db):\n    raise HTTPException(st.HTTP_409_CONFLICT, \"x\")\n\n\n"
+            "async def _planted_other_module(db):\n    raise HTTPException(GONE, \"x\")\n\n\n"
+            "async def _planted_local(db):\n    code = 409\n    raise HTTPException(code, \"x\")\n\n\n"
+            "async def _planted_not_409(db):\n    code = 400\n    raise HTTPException(code, \"x\")\n")})
+    assert _409_problems(answers_409(planted)) == [
+        ("zz_planted.py:_planted_%s" % f, 0, 1)
+        for f in ("as", "import", "local", "module", "other_module")]
+
+
+def test_b5_409_reader_m3b_a_status_given_by_position():
+    """Round ovt-s1-r2, M3b: JSONResponse({"detail": ...}, 409), the status
+    second; and each response class the api constructs, by its own name,
+    through the framework's module, and through a subclass the api defines.
+    Controls: a 200 in the same place, and 409 second to a callee with no
+    status parameter, are not counted."""
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "from fastapi.responses import JSONResponse, PlainTextResponse, Response\n"
+        "import fastapi.responses as fr\n\n\n"
+        "async def _planted_json(db):\n"
+        "    return JSONResponse({\"detail\": \"Leave this game first\"}, 409)\n\n\n"
+        "async def _planted_text(db):\n    return PlainTextResponse(\"x\", 409)\n\n\n"
+        "async def _planted_response(db):\n    return Response(b\"\", 409)\n\n\n"
+        "async def _planted_dotted(db):\n    return fr.HTMLResponse(\"x\", 409)\n\n\n"
+        "class _PlantedResponse(JSONResponse):\n    pass\n\n\n"
+        "async def _planted_subclass(db):\n    return _PlantedResponse({}, 409)\n\n\n"
+        "async def _planted_ok(db):\n    return JSONResponse({\"detail\": \"x\"}, 200)\n\n\n"
+        "async def _planted_no_status(db):\n    return max(1, 409)\n")})
+    assert _409_problems(answers_409(planted)) == [
+        ("zz_planted.py:_planted_%s" % f, 0, 1)
+        for f in ("dotted", "json", "response", "subclass", "text")]
 
 
 # The map as the tree counts it (generated by the census functions above at the
@@ -638,18 +1041,35 @@ STATUS_409 = {
     'tournaments.py:unsignup': 2,
 }
 
+# The positions of the status parameter as the pinned framework's signatures
+# give them (generated; test_b5_status_positions_come_from_the_pinned_framework).
+FRAMEWORK_STATUS_POS = {
+    'fastapi.HTTPException': 0,
+    'fastapi.responses.HTMLResponse': 1,
+    'fastapi.responses.JSONResponse': 1,
+    'fastapi.responses.PlainTextResponse': 1,
+    'fastapi.responses.Response': 1,
+}
+
 
 # ── who takes or renews a lease: the census (source only) ────────────────
 #
-# Every statement of backend/api that writes queue_leases (the two that set
-# expires_at: _lease_acquire's upsert and _lease_renew's update), every
-# reference to the lease functions, and every function that reaches a writer
-# through any chain of references (LEASE_REACH). Row: (count, the route or
-# job that reaches it, WHO causes it, FROM WHERE a client up to v1.41.0
-# sends it, its window, its class). The helper's comment in main.py is
-# written from these classes.
+# THE READER: every statement of backend/api that writes queue_leases (the
+# two that set expires_at: _lease_acquire's upsert and _lease_renew's update;
+# the table's name with or without a schema before it, quoted or not), every
+# reference that ApiTree resolves to one of the lease functions (under any
+# name it is imported by), and every function, as (module file, qualified
+# name), that reaches a writer through any chain of references (LEASE_REACH;
+# a name the reader cannot resolve joins every function of that simple name,
+# and a class reaches what its methods reach). Row: (count, the route or job
+# that reaches it, WHO causes it, FROM WHERE a client up to v1.41.0 sends it,
+# its window, its class). The helper's comment in main.py is written from
+# these classes. THE TRIPWIRE: TRIPWIRE_LEASE, below.
 LEASE_NAMES = ("_lease_acquire", "_lease_renew", "_lease_acquire_many", "_ranked_ingame_lease_renew")
-LEASE_WRITE_RX = re.compile(r"\b(?:UPDATE|INSERT\s+INTO|MERGE\s+INTO|COPY)\s+queue_leases\b", re.I)
+LEASE_DEFS = frozenset(("def", "main.py", (n,)) for n in LEASE_NAMES)
+LEASE_WRITE_RX = re.compile(
+    r'\b(?:UPDATE(?:\s+ONLY)?|INSERT\s+INTO|MERGE\s+INTO|COPY)\s+'
+    r'(?:(?:"[^"]+"|\w+)\s*\.\s*)?(?:"queue_leases"|queue_leases\b)', re.I)
 WRITES = "a statement that writes queue_leases"
 C_WRITER = "the writer"
 C_PING = "renewed from inside a room by the in-match ping"
@@ -748,49 +1168,66 @@ LEASE_WRITERS = {
         "inside a ranked room", "LEASE_TTL_INGAME", C_RANKED),
 }
 LEASE_REACH = frozenset({
-    '_asm_apply_decision', '_asm_assembly_work', '_asm_connect_work', '_asm_leave_after',
-    '_asm_leave_plan', '_asm_poll_step', '_asm_readmit_work', '_asm_reform',
-    '_asm_reform_formation', '_ffa_assembly_verdict', '_ffa_lobby_create_core',
-    '_ffa_lobby_enroll_caller', '_ffa_lobby_join_core', '_ffa_lock_roster', '_ffa_queue_poll_inner',
-    '_invite_challenge_core', '_invite_join_core', '_lease_acquire', '_lease_acquire_many',
-    '_lease_renew', '_lobby_create_core', '_lobby_create_impl', '_lobby_enroll_caller',
-    '_lobby_join_core', '_lobby_join_impl', '_lobby_state_impl', '_ranked_ingame_lease_renew',
-    '_rdm_claim', '_team_relock_existing_series', '_team_resolve_live_family', 'ffa_lobby_assembly',
-    'ffa_lobby_connect', 'ffa_lobby_create', 'ffa_lobby_join', 'ffa_lobby_readmit',
-    'ffa_lobby_start', 'ffa_queue_leave', 'ffa_queue_poll', 'invite_accept', 'invite_send',
-    'match_hold_claim', 'ovt_lobby_create', 'ovt_lobby_join', 'ovt_lobby_start', 'ovt_lobby_state',
-    'ovt_queue_poll', 'ovt_series_continuation', 'presence_ping', 'queue_poll', 'queue_ready',
-    'submit_match', 'team_lobby_create', 'team_lobby_join', 'team_lobby_start', 'team_lobby_state',
-    'team_queue_poll', 'team_series_continuation', 'update_live_points',
+    'main.py:_asm_apply_decision', 'main.py:_asm_assembly_work', 'main.py:_asm_connect_work',
+    'main.py:_asm_leave_after', 'main.py:_asm_leave_plan', 'main.py:_asm_poll_step',
+    'main.py:_asm_readmit_work', 'main.py:_asm_reform', 'main.py:_asm_reform_formation',
+    'main.py:_ffa_assembly_verdict', 'main.py:_ffa_lobby_create_core',
+    'main.py:_ffa_lobby_enroll_caller', 'main.py:_ffa_lobby_join_core', 'main.py:_ffa_lock_roster',
+    'main.py:_ffa_queue_poll_inner', 'main.py:_invite_challenge_core', 'main.py:_invite_join_core',
+    'main.py:_lease_acquire', 'main.py:_lease_acquire_many', 'main.py:_lease_renew',
+    'main.py:_lobby_create_core', 'main.py:_lobby_create_impl', 'main.py:_lobby_enroll_caller',
+    'main.py:_lobby_join_core', 'main.py:_lobby_join_impl', 'main.py:_lobby_state_impl',
+    'main.py:_ranked_ingame_lease_renew', 'main.py:_rdm_claim',
+    'main.py:_team_relock_existing_series', 'main.py:_team_resolve_live_family',
+    'main.py:ffa_lobby_assembly', 'main.py:ffa_lobby_connect', 'main.py:ffa_lobby_create',
+    'main.py:ffa_lobby_join', 'main.py:ffa_lobby_readmit', 'main.py:ffa_lobby_start',
+    'main.py:ffa_queue_leave', 'main.py:ffa_queue_poll', 'main.py:invite_accept',
+    'main.py:invite_send', 'main.py:ovt_lobby_create', 'main.py:ovt_lobby_join',
+    'main.py:ovt_lobby_start', 'main.py:ovt_lobby_state', 'main.py:ovt_queue_poll',
+    'main.py:ovt_series_continuation', 'main.py:presence_ping', 'main.py:queue_poll',
+    'main.py:queue_ready', 'main.py:submit_match', 'main.py:team_lobby_create',
+    'main.py:team_lobby_join', 'main.py:team_lobby_start', 'main.py:team_lobby_state',
+    'main.py:team_queue_poll', 'main.py:team_series_continuation', 'main.py:update_live_points',
+    'match_hold.py:match_hold_claim',
 })
 
 
 def lease_census(sources):
     """(rows, reach): rows counts (module, function, what) over the writers
-    and the references to LEASE_NAMES; reach is every function name from
-    which a writer is reached through references (a call, or a function
-    handed on as a value)."""
+    and the references the reader resolves to a lease function; reach is
+    every "module:qualified name" from which a writer is reached through
+    references (a call, or a function handed on as a value)."""
+    tree = ApiTree(sources)
     rows = collections.Counter()
-    refs = collections.defaultdict(set)
+    edges = collections.defaultdict(set)
     writers = set()
-    for rel, src in sources.items():
-        for qual, n in own_nodes(ast.parse(src)):
-            fn = qual[-1] if qual else ""
-            name = (n.id if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) else
-                    n.attr if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load) else None)
-            if name is not None:
-                refs[fn].add(name)
-                if name in LEASE_NAMES:
-                    rows[(rel, ".".join(qual) or "<module>", name)] += 1
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) and LEASE_WRITE_RX.search(n.value):
-                rows[(rel, ".".join(qual) or "<module>", WRITES)] += 1
-                writers.add(fn)
-    reach = set(writers) - {""}
-    while True:
-        more = {f for f, r in refs.items() if f and f not in reach and r & reach}
-        if not more:
-            return rows, reach
-        reach |= more
+    for rel, (owned, defs) in tree.mods.items():
+        for q, d in defs.items():
+            if len(q) > 1 and isinstance(defs[q[:-1]], ast.ClassDef):
+                edges[(rel, q[:-1])].add((rel, q))
+        for q, n in owned:
+            where = ".".join(q) or "<module>"
+            if isinstance(n, (ast.Name, ast.Attribute)) and isinstance(n.ctx, ast.Load):
+                targets = tree.resolve_ref(rel, q, n)
+                for t in targets & LEASE_DEFS:
+                    rows[(rel, where, t[2][0])] += 1
+                if q:
+                    edges[(rel, q)] |= {(t[1], t[2]) for t in targets if t[0] == "def"}
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str) and LEASE_WRITE_RX.search(n.value):
+                rows[(rel, where, WRITES)] += 1
+                if q:
+                    writers.add((rel, q))
+    back = collections.defaultdict(set)
+    for f, ts in edges.items():
+        for t in ts:
+            back[t].add(f)
+    reach, todo = set(writers), list(writers)
+    while todo:
+        for f in back.get(todo.pop(), ()):
+            if f not in reach:
+                reach.add(f)
+                todo.append(f)
+    return rows, frozenset("%s:%s" % (r, ".".join(q)) for r, q in reach)
 
 
 def _lease_problems(sources):
@@ -810,6 +1247,14 @@ LEASE_HELP = (
     "LEASE_REACH, and write the helper's comment in main.py again from the classes.")
 
 
+def _writes(*fns):
+    return [(("zz_planted.py", "_planted_" + f, WRITES), 1) for f in fns]
+
+
+def _reach(*fns):
+    return ["zz_planted.py:_planted_" + f for f in fns]
+
+
 def test_b5_every_lease_writer_and_caller_is_in_the_census():
     assert _lease_problems(api_sources()) == [], LEASE_HELP
     classes = {C_WRITER, C_PING, C_OWN, C_OTHER, C_LOCK, C_SEAT, C_RANKED}
@@ -818,28 +1263,226 @@ def test_b5_every_lease_writer_and_caller_is_in_the_census():
 
 
 def test_b5_the_lease_census_turns_red_on_a_new_taker():
+    """Round ovt-s1-r1's plants, each in its own function of a new module: a
+    new call of _lease_acquire, a new writer statement, a function handed on
+    as a value; and a new caller of a function that reaches a writer."""
     base = api_sources()
-    plants = (
-        # A new call of _lease_acquire in a new function (the order's mutant).
-        "async def _planted_take(db, pid):\n"
-        "    await _lease_acquire(db, pid, 'ovt', None, LEASE_TTL_INGAME)\n",
-        # A new writer statement.
-        "async def _planted_take(db, pid):\n"
+    planted = dict(base, **{"zz_planted.py": (
+        "async def _planted_call(db, pid):\n"
+        "    await _lease_acquire(db, pid, 'ovt', None, LEASE_TTL_INGAME)\n\n\n"
+        "async def _planted_write(db, pid):\n"
         "    await db.execute(text(\"UPDATE queue_leases SET expires_at = NOW() WHERE player_id = :p\"),"
-        " {'p': pid})\n",
-        # A function handed on as a value.
-        "async def _planted_take(db, pid):\n    return _lease_renew\n",
-    )
-    for plant in plants:
-        planted = dict(base)
-        planted["main.py"] = base["main.py"] + "\n\n" + plant
-        got = _lease_problems(planted)
-        assert got and any("_planted_take" in repr(p) for p in got), (plant, got)
-    # A new caller of a function that reaches a writer.
+        " {'p': pid})\n\n\n"
+        "async def _planted_value(db, pid):\n    return _lease_renew\n")})
+    assert _lease_problems(planted) == [
+        ("rows", [(("zz_planted.py", "_planted_call", "_lease_acquire"), 1),
+                  (("zz_planted.py", "_planted_value", "_lease_renew"), 1)] + _writes("write"), []),
+        ("reach", _reach("call", "value", "write"), [])]
     planted = dict(base)
     planted["match_hold.py"] = base["match_hold.py"] + (
         "\n\nasync def _planted_take(db, pid):\n    return await _lobby_enroll_caller(db, 'ovt', pid, None, None)\n")
-    assert _lease_problems(planted) == [("reach", ["_planted_take"], [])]
+    assert _lease_problems(planted) == [("reach", ["match_hold.py:_planted_take"], [])]
+
+
+def test_b5_lease_reader_m1_a_schema_before_the_table():
+    """Round ovt-s1-r2, M1: `UPDATE public.queue_leases SET expires_at=...`
+    in a new function; and its kin, each red by the reader: the names quoted,
+    an INSERT with a schema, UPDATE ONLY, and the order's form of the name
+    split over two adjacent literals (the parser joins them into one string,
+    so the reader sees it and the tripwire, by design, does not)."""
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "async def _planted_schema(db):\n"
+        "    await db.execute(text(\"UPDATE public.queue_leases SET expires_at=NOW() WHERE player_id = :p\"))\n\n\n"
+        "async def _planted_quoted(db):\n"
+        "    await db.execute(text('UPDATE \"public\".\"queue_leases\" SET expires_at = NOW()'))\n\n\n"
+        "async def _planted_insert(db):\n"
+        "    await db.execute(text(\"INSERT INTO public.queue_leases (player_id) VALUES (:p)\"))\n\n\n"
+        "async def _planted_only(db):\n"
+        "    await db.execute(text(\"UPDATE ONLY queue_leases SET expires_at = NOW()\"))\n\n\n"
+        "async def _planted_adjacent(db):\n"
+        "    await db.execute(text(\"UPDATE queue_\" \"leases SET expires_at = NOW()\"))\n")})
+    assert _lease_problems(planted) == [
+        ("rows", _writes("adjacent", "insert", "only", "quoted", "schema"), []),
+        ("reach", _reach("adjacent", "insert", "only", "quoted", "schema"), [])]
+    assert tripwire_maps(planted)[0]["zz_planted.py"] == 4
+
+
+def test_b5_lease_reader_m1b_a_lease_function_imported_under_another_name():
+    """Round ovt-s1-r2, M1b: `from main import _lease_acquire as take` in
+    another module and a call take(...); and its kin, each red by the reader:
+    the module imported under another name, and a function-level import
+    under another name."""
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "import main as _m\n"
+        "from main import _lease_acquire as take\n\n\n"
+        "async def _planted_alias(db, pid):\n    await take(db, pid, 'ovt', None, 900)\n\n\n"
+        "async def _planted_module(db, pid):\n    await _m._lease_renew(db, pid, 900)\n\n\n"
+        "async def _planted_local(db, pid):\n"
+        "    from main import _lease_acquire_many as grab\n"
+        "    await grab(db, [pid], 'ovt', None, 900)\n")})
+    assert _lease_problems(planted) == [
+        ("rows", [(("zz_planted.py", "_planted_alias", "_lease_acquire"), 1),
+                  (("zz_planted.py", "_planted_local", "_lease_acquire_many"), 1),
+                  (("zz_planted.py", "_planted_module", "_lease_renew"), 1)], []),
+        ("reach", _reach("alias", "local", "module"), [])]
+
+
+def test_b5_lease_reader_m2_a_new_function_of_an_existing_simple_name():
+    """Round ovt-s1-r2, M2: a new presence_ping in match_hold.py that calls
+    _lobby_enroll_caller; main.py's presence_ping already reaches a writer,
+    and the reach set's nodes are (module, qualified name), so the new one
+    is a node of its own; and its kin, a method of that simple name."""
+    base = api_sources()
+    planted = dict(base)
+    planted["match_hold.py"] = base["match_hold.py"] + (
+        "\n\nasync def presence_ping(db, pid):\n"
+        "    return await _lobby_enroll_caller(db, 'ovt', pid, None, None)\n\n\n"
+        "class _PlantedSeat:\n"
+        "    async def presence_ping(self, db, pid):\n"
+        "        return await _lobby_enroll_caller(db, 'ovt', pid, None, None)\n")
+    assert _lease_problems(planted) == [
+        ("reach", ["match_hold.py:_PlantedSeat", "match_hold.py:_PlantedSeat.presence_ping",
+                   "match_hold.py:presence_ping"], [])]
+
+
+# ── the tripwire under both censuses: tokens, counted by file ────────────
+#
+# It resolves nothing. Python's tokenize over every file of backend/api
+# (a comment is its own token and is left out; a docstring is a string and
+# counts). TRIPWIRE_LEASE: occurrences of queue_leases as a word in STRING
+# tokens (and an f-string's literal parts), and NAME tokens equal to a lease
+# function. TRIPWIRE_409: NUMBER tokens equal to 409, and NAME tokens that
+# hold 409 or CONFLICT. A new writer, call or 409 in ANY form that leaves such
+# a token moves a count, whether the reader sees it or not.
+#
+# WHAT NEITHER LAYER SEES: a status, a table name or a lease function's name
+# computed at run time so that it leaves none of those tokens, for example
+# int("409"), "queue_" + "leases", getattr(main, "_lease_" + "acquire").
+# test_b5_what_neither_layer_sees plants exactly these and asserts that they
+# are NOT seen, so this sentence stays as wide as the code.
+#
+# Measured again, with every literal of both censuses, by the tool
+# ai-collab/ovt-leave-1127/s1/measure_censuses.py (read-only on the tree; its
+# command line is in that folder's HANDBACK-OVT-LEAVE-S1-FIX2.md).
+LEASE_WORD = re.compile(r"\bqueue_leases\b")
+_STRING_TOKENS = {tokenize.STRING} | (
+    {tokenize.FSTRING_MIDDLE} if hasattr(tokenize, "FSTRING_MIDDLE") else set())
+
+
+def _number(s):
+    try:
+        v = ast.literal_eval(s)
+    except (ValueError, SyntaxError):
+        return None
+    return v if type(v) in (int, float) else None
+
+
+def tripwire_maps(sources):
+    """(lease, status): {file: count} each, files with none left out."""
+    lease, status = collections.Counter(), collections.Counter()
+    for rel, src in sources.items():
+        for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+            if tok.type in _STRING_TOKENS:
+                lease[rel] += len(LEASE_WORD.findall(tok.string))
+            elif tok.type == tokenize.NAME:
+                lease[rel] += tok.string in LEASE_NAMES
+                status[rel] += "409" in tok.string or "CONFLICT" in tok.string
+            elif tok.type == tokenize.NUMBER:
+                status[rel] += _number(tok.string) == 409
+    return dict(+lease), dict(+status)
+
+
+TRIPWIRE_HELP = (
+    "A token a lease writer or a 409 leaves moved in a file: (file, pinned, now) below. "
+    "Read the new occurrence and place it in the reader's census (LEASE_WRITERS and "
+    "LEASE_REACH, or STATUS_409; widen the reader if it does not see the form), then "
+    "measure both maps again with ai-collab/ovt-leave-1127/s1/measure_censuses.py and pin "
+    "them with the commit they were measured at.")
+
+
+def _moved(got, want):
+    return sorted((f, want.get(f, 0), got.get(f, 0)) for f in set(got) | set(want)
+                  if got.get(f, 0) != want.get(f, 0))
+
+
+TRIPWIRE_AT = 'cd94ca69f5594f78ff1b1517d88b91c7bb45327e (backend/api tree 015213b93e070ae0507a92557fdd7efa3c161410)'
+TRIPWIRE_LEASE = {
+    'main.py': 82,
+    'match_hold.py': 2,
+}
+TRIPWIRE_409 = {
+    'admin_evidence.py': 1,
+    'auto_logs.py': 1,
+    'card_evidence.py': 1,
+    'combat_evidence.py': 1,
+    'identity_clock_evidence.py': 1,
+    'main.py': 259,
+    'seat_evidence.py': 1,
+    'tournaments.py': 8,
+}
+
+
+def test_b5_the_tripwire_maps_read_as_pinned():
+    lease, status = tripwire_maps(api_sources())
+    assert _moved(lease, TRIPWIRE_LEASE) == [], (TRIPWIRE_HELP, "lease", _moved(lease, TRIPWIRE_LEASE))
+    assert _moved(status, TRIPWIRE_409) == [], (TRIPWIRE_HELP, "409", _moved(status, TRIPWIRE_409))
+
+
+def test_b5_a_comment_moves_neither_tripwire_map():
+    """Control: a comment naming the table, the number and the names, in an
+    existing module and in a new one, moves neither map."""
+    base = api_sources()
+    planted = dict(base, **{"zz_planted.py": "# UPDATE queue_leases SET 409 _lease_renew CONFLICT\n"})
+    planted["match_hold.py"] = base["match_hold.py"] + (
+        "\n# queue_leases 409 _lease_acquire HTTP_409_CONFLICT status_code=409\n")
+    assert tripwire_maps(planted) == (TRIPWIRE_LEASE, TRIPWIRE_409)
+
+
+def test_b5_lease_tripwire_alone_sees_a_writer_the_reader_does_not():
+    """The statement's verb and table in two literals joined by `+`: the
+    reader does not fold it, by design; the string that holds the table's
+    name moves TRIPWIRE_LEASE. (The order's form, two ADJACENT literals, is
+    joined by the parser and seen by the reader: see the M1 test.)"""
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "async def _planted_split(db, pid):\n"
+        "    await db.execute(text(\"UPDATE \" + \"queue_leases SET expires_at = NOW() WHERE player_id = :p\"),"
+        " {'p': pid})\n")})
+    assert _lease_problems(planted) == []
+    lease, status = tripwire_maps(planted)
+    assert _moved(lease, TRIPWIRE_LEASE) == [("zz_planted.py", 0, 1)]
+    assert status == TRIPWIRE_409
+
+
+def test_b5_409_tripwire_alone_sees_a_status_the_reader_does_not():
+    """A status read out of a mapping: the reader resolves names, not
+    subscripts, by design; the NUMBER token moves TRIPWIRE_409. (The order's
+    form, a constant of another module under a new name, is resolved by the
+    reader: see the M3 test.)"""
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "from fastapi import HTTPException\n"
+        "_PLANT_CODES = {\"held\": 409}\n\n\n"
+        "async def _planted_mapped(db):\n    raise HTTPException(_PLANT_CODES[\"held\"], \"x\")\n")})
+    assert _409_problems(answers_409(planted)) == []
+    lease, status = tripwire_maps(planted)
+    assert _moved(status, TRIPWIRE_409) == [("zz_planted.py", 0, 1)]
+    assert lease == TRIPWIRE_LEASE
+
+
+def test_b5_what_neither_layer_sees():
+    """The declared blind forms (see the tripwire's comment): a status, a
+    table name and a lease function's name computed at run time. Each is
+    asserted NOT seen by either layer."""
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "import main\n"
+        "from fastapi import HTTPException\n\n\n"
+        "async def _planted_status(db):\n    raise HTTPException(int(\"409\"), \"x\")\n\n\n"
+        "async def _planted_write(db):\n"
+        "    await db.execute(text(\"UPDATE \" + \"queue_\" + \"leases SET expires_at = NOW()\"))\n\n\n"
+        "async def _planted_call(db, pid):\n"
+        "    await getattr(main, \"_lease_\" + \"acquire\")(db, pid, 'ovt', None, 900)\n")})
+    assert _409_problems(answers_409(planted)) == []
+    assert _lease_problems(planted) == []
+    assert tripwire_maps(planted) == (TRIPWIRE_LEASE, TRIPWIRE_409)
 
 
 # ── PostgreSQL cases ─────────────────────────────────────────────────────
