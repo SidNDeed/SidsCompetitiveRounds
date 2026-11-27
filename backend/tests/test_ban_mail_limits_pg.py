@@ -12,10 +12,15 @@ minutes, the day's count unbounded, the send unserialised (the identity lock and
 out: the identity lock alone also serialises two sends of one account), the derived key drawn afresh on each
 send. Each turns its own case red.
 
+The rate statement's clock (FIX2 ADDITION 1): it reads clock_timestamp() once, when it runs under the sender's
+lock, never NOW() (the transaction's start). A fixed-order case on two connections: A begins, B writes an
+appeal and commits, A runs the statement; its mutant puts NOW() back.
+
 CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
 """
 import asyncio
 import os
+import re
 import sys
 
 import pytest
@@ -224,3 +229,59 @@ def test_each_limit_mutant_turns_its_case_red(monkeypatch, mutant):
             "retry": out["retry"] == ([200, 200], 1, 1)}
     # control (None): every case holds; a mutant: exactly its own cases are red
     assert {k for k, v in held.items() if not v} == MUTANT_RED[mutant], (mutant, out)
+
+
+# -- FIX2 ADDITION 1: the rate statement judges by the clock when it runs -------------------------------------
+
+def test_the_rate_statement_reads_the_clock_once_and_never_the_transactions_start():
+    """One clock_timestamp() reading for the three comparisons, no NOW(), no LATERAL, the spacing bind typed."""
+    sql = main._BAN_APPEAL_RATE_SQL
+    low = sql.lower()
+    assert sql.count("clock_timestamp()") == 1 and low.startswith("with c as materialized (select clock_timestamp()")
+    assert "now()" not in low and "current_timestamp" not in low and "lateral" not in low, sql
+    assert low.count("c.now") == 3 and "cast(:spacing as integer)" in low, sql
+
+
+def _for_asyncpg(sql):
+    return re.sub(r":spacing\b", "$2", re.sub(r":sid\b", "$1", sql))
+
+
+@pytest.mark.parametrize("mutant", [None, "the clock reading back to NOW()"])
+def test_a_send_that_began_first_and_counts_second_is_judged_by_the_clock_when_it_runs(monkeypatch, mutant):
+    """Two connections in a fixed order, no race: A (a second session) begins its transaction and reads its start;
+    50 ms later B (the route, through its own session) writes an appeal for the same sender and commits; A then
+    runs the rate statement, at spacing 0 and at the real spacing. The stored created_at is later than A's start
+    (the precondition, asserted). Control: at spacing 0 no wait, at the real spacing a wait within one second of
+    the spacing. MUTANT, the reading back to NOW() (A's start): a wait of 1 at spacing 0, and the spacing plus
+    one at the real spacing; both halves red."""
+    out = {}
+    sql = main._BAN_APPEAL_RATE_SQL if mutant is None else main._BAN_APPEAL_RATE_SQL.replace("clock_timestamp()",
+                                                                                               "NOW()")
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        admin = await K._admin(env)
+        a = await env.side()
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, admin, "Clock Account")
+            tr = a.transaction()
+            await tr.start()
+            try:
+                out["a_start"] = await a.fetchval("SELECT NOW()")
+                await asyncio.sleep(0.05)
+                out["b"] = (await K.appeal(c, token)).status_code
+                q = _for_asyncpg(sql)
+                out["zero"] = dict(await a.fetchrow(q, p.id, 0))
+                out["real"] = dict(await a.fetchrow(q, p.id, main.BAN_APPEAL_SPACING_MIN))
+                out["created"] = await a.fetchval(
+                    "SELECT created_at FROM mail_messages WHERE sender_id = $1 AND kind = 'ban_appeal'", p.id)
+            finally:
+                await tr.rollback()
+    case(monkeypatch, body, prefix="bmail")
+    assert out["b"] == 200 and out["created"] > out["a_start"], out
+    assert out["zero"]["per_day"] == out["real"]["per_day"] == 1, out
+    spacing_s = main.BAN_APPEAL_SPACING_MIN * 60
+    held = {"zero": int(out["zero"]["spacing_wait"]) <= 0,
+            "real": spacing_s - 1 < int(out["real"]["spacing_wait"]) <= spacing_s}
+    assert {k for k, v in held.items() if not v} == (set() if mutant is None else {"zero", "real"}), (mutant, out)
