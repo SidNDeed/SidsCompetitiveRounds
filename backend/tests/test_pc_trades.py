@@ -3810,6 +3810,94 @@ def test_tg_h1_mutant_the_review_without_the_ledger_legs_does_not_fire(env):
     assert scenario(env, lambda ctx: _h1_review_case(ctx, mutant=True)) == 0
 
 
+class _EditedDb:
+    """A session whose statements run as main sends them, but for `edits`
+    ((old, new) pairs applied to a statement's text where `old` occurs, once
+    each) and `params` (bound values replaced by name). `after(n)` runs
+    after the n-th statement returns. `edited` counts the statements an edit
+    changed, so a mutant proves it reached the statement it names."""
+    def __init__(self, db, edits=(), params=None, after=None):
+        self.db, self.edits, self.params, self.after = db, list(edits), dict(params or {}), after
+        self.n, self.edited = 0, 0
+
+    async def execute(self, clause, params=None, **kw):
+        sql = clause.text
+        for old, new in self.edits:
+            if old in sql:
+                assert sql.count(old) == 1, old
+                sql, self.edited = sql.replace(old, new), self.edited + 1
+        if params is not None:
+            params = {k: self.params.get(k, v) for k, v in params.items()}
+        result = await self.db.execute(main.text(sql), params, **kw)
+        self.n += 1
+        if self.after is not None:
+            await self.after(self.n)
+        return result
+
+
+# FIX 2, N1: a reversal is matched to its receipt by player, reason and trade
+# id alone. Both ledger rows carry their own transaction's start (NOW()), so a
+# reversal begun before the accept it reverses carries the earlier stamp. The
+# case writes a reversal through the route and then moves its two rows to one
+# second before the receipt, which is the stamp that interleaving writes.
+_N1_MATCH = "AND x.reference_id = g.reference_id)"
+_N1_TIMED = "AND x.reference_id = g.reference_id AND x.created_at >= g.created_at)"
+
+
+async def _n1_case(ctx, mutant):
+    """R receives 2000 from A (reversed, the reversal's rows moved earlier
+    than the receipt) and 1000 from B (not reversed). (R's receipts by
+    amount, the edited-statement count, then, after A and B delete their
+    accounts, R's review legs keyed by trade, the count again)."""
+    (r, a, b), subject = await _gold_world(ctx, n=3)
+    c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="2000")
+    assert (await accept_gold(ctx, "acc1", r, t1))[0] == 200
+    assert (await reverse(ctx, "rev1", t1["trade_id"]))[0] == 200
+    _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+    assert (await accept_gold(ctx, "acc2", r, t2))[0] == 200
+    await _q("""UPDATE gold_transactions SET created_at = (SELECT g.created_at FROM gold_transactions g
+                 WHERE g.reason = 'trade_gold_received' AND g.reference_id = $1) - interval '1 second'
+                WHERE reason = 'trade_gold_reversal' AND reference_id = $1""", t1["trade_id"])
+    assert await _val("""SELECT count(*) FROM gold_transactions x WHERE x.reason = 'trade_gold_reversal'
+                          AND x.reference_id = $1 AND x.created_at < (SELECT g.created_at FROM gold_transactions g
+                          WHERE g.reason = 'trade_gold_received' AND g.reference_id = $1)""", t1["trade_id"]) == 2
+    edits = [(_N1_MATCH, _N1_TIMED)] if mutant else []
+    maker = await ctx.session("n1")
+    async with maker() as db:
+        proxy = _EditedDb(db, edits)
+        receipts = [amount for amount, _age in await main._pc_trade_gold_received(proxy, r.pid)]
+        receipts_edited = proxy.edited
+    assert (await delete_data(ctx, "del-a", a))[0] == 200
+    assert (await delete_data(ctx, "del-b", b))[0] == 200
+    assert await _val("SELECT count(*) FROM pc_trades WHERE id = ANY($1::uuid[])",
+                      [t1["trade_id"], t2["trade_id"]]) == 0
+    async with maker() as db:
+        proxy = _EditedDb(db, edits)
+        legs = {leg[0]: leg[3] for leg in await main._pc_trade_review_legs(proxy, r.pid, 24)}
+        legs_edited = proxy.edited
+    return t1["trade_id"], t2["trade_id"], receipts, receipts_edited, legs, legs_edited
+
+
+def test_tg_n1_a_reversal_stamped_before_its_receipt_still_cancels_it(env):
+    """The receipt of the reversed trade counts 0 in the caps and gives no
+    review leg; the controls: B's receipt, with no reversal, counts whole,
+    and the reversal of A's trade changes nothing of B's."""
+    t1, t2, receipts, _re, legs, _le = scenario(env, lambda ctx: _n1_case(ctx, mutant=False))
+    assert receipts == [1000], receipts
+    assert legs == {"trade:" + t2: 1000}, (t1, legs)
+
+
+def test_tg_n1_mutant_the_time_condition_back_counts_the_reversed_gold(env):
+    """The negative control: fix 1's condition (the reversal's stamp not
+    earlier than the receipt's) put back into both statements of main; the
+    reversed 2000 counts in the caps and gives a review leg."""
+    t1, t2, receipts, receipts_edited, legs, legs_edited = scenario(env, lambda ctx: _n1_case(ctx, mutant=True))
+    assert (receipts_edited, legs_edited) == (1, 1)
+    assert receipts == [2000, 1000], receipts
+    assert legs == {"trade:" + t1: 2000, "trade:" + t2: 1000}, legs
+
+
 # H2: (a) a spent propose nonce answers its stored trade only to a request of
 # the same terms and generation; (b) decline and cancel hand a
 # second-generation trade only to a caller that states the capability.

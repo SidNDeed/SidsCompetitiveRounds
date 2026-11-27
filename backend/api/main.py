@@ -35083,18 +35083,22 @@ async def _pc_trade_gold_received(db: AsyncSession, pid: str) -> list:
     """(amount, age in seconds) of every gold receipt of `pid` through a
     trade in the last 7 days, oldest first, read from `pid`'s OWN ledger
     rows: each trade_gold_received row counts its amount less the same
-    trade's trade_gold_reversal rows on `pid`'s ledger (reference_id, the
-    trade id), so a reversed receipt counts 0 and is left out. An account
+    trade's trade_gold_reversal rows on `pid`'s ledger, matched by player,
+    reason and reference_id (the trade id) alone, whatever the two rows'
+    stamps (fix 2, N1: both are their transactions' starts, so a reversal
+    begun before the accept it reverses carries the earlier stamp). A trade
+    has one receipt and at most one reversal per receiver, so a reversed
+    receipt counts 0 and is left out. An account
     deletion anonymises the deleted player's row and removes the trade rows
     naming it, and it leaves every ledger row in place, so what `pid`
     received from a party that later deleted its account still counts. The
     accept writes the receipt row with NOW(), the time it writes as
-    executed_at. Ages read now(), the transaction's start."""
+    executed_at. Ages read now(), the transaction's start, so the caps'
+    windows compare two transaction starts: the reader's and the accept's."""
     rows = (await db.execute(text("""
         SELECT g.amount + COALESCE((SELECT sum(x.amount) FROM gold_transactions x
                                      WHERE x.player_id = g.player_id AND x.reason = 'trade_gold_reversal'
-                                       AND x.reference_id = g.reference_id
-                                       AND x.created_at >= g.created_at), 0) AS amount,
+                                       AND x.reference_id = g.reference_id), 0) AS amount,
                EXTRACT(EPOCH FROM (now() - g.created_at)) AS age
           FROM gold_transactions g
          WHERE g.player_id = CAST(:pid AS uuid) AND g.reason = 'trade_gold_received'
@@ -35287,7 +35291,7 @@ async def _pc_trade_review_legs(db: AsyncSession, receiver: str, window_hours: i
            AND g.created_at > now() - make_interval(hours => CAST(:h AS integer))
            AND NOT EXISTS (SELECT 1 FROM gold_transactions x
                             WHERE x.player_id = g.player_id AND x.reason = 'trade_gold_reversal'
-                              AND x.reference_id = g.reference_id AND x.created_at >= g.created_at)
+                              AND x.reference_id = g.reference_id)
            AND NOT EXISTS (SELECT 1 FROM pc_trades t
                             WHERE t.id = CASE WHEN g.reference_id ~ CAST(:uuid_re AS text)
                                               THEN CAST(g.reference_id AS uuid) END)
