@@ -25,6 +25,7 @@ namespace CompetitiveRounds
             ColourCases(r);
             LiftCases(r);
             TintCases(r);
+            CellCases(r);
             RoomCases(r);
             AuditCases(r);
             RecordCases(r);
@@ -661,6 +662,41 @@ namespace CompetitiveRounds
             Check(r, "tint (470) Q6: the three podium bands over the 1v1 board's ground at the shipped alphas are the pinned colours the next look measures against",
                 q6bad == 0, q6.ToString().Trim() + " differing=" + q6bad);
         }
+
+        // -- U3, bug report 470 (the top three rows): every text of a tinted row reads --------------------------
+        //
+        // The three boards' rows carry no outline: each cell colour of ReadableSurfaces' table is judged on the five
+        // row backgrounds of Tints() (the model, BacksOf) and on each tint over LookGround (the band the screen shows).
+
+        private static void CellCases(SelfTestResult r)
+        {
+            float[][] tints = Tints();
+            string[] names = BackNames(), backs = BacksOf(tints);
+            int checks = 0, under = 0, plain = 0; double low = 99;
+            string lowAt = "", first = "", plainFirst = "";
+            foreach (ReadableSurfaces.Cell cell in ReadableSurfaces.Cells)
+            {
+                var line = new StringBuilder();
+                for (int k = 1; k < backs.Length; k++)
+                {
+                    string band = On(LookGround, tints[k - 1]), shown = ReadableSurfaces.CellOn(cell, backs[k]);
+                    double cm = ConOn(shown, backs[k]), cb = ConOn(shown, band);
+                    line.Append(names[k]).Append(' ').Append(shown).Append(' ').Append(Two(cm)).Append('/').Append(Two(cb)).Append(' ');
+                    if (k == 1 && shown != cell.Hex) { plain++; if (plainFirst == "") plainFirst = cell.Name + " " + cell.Hex + ">" + shown; }
+                    checks += 2;
+                    if (cm < Minimum() || cb < Minimum()) { under++; if (first == "") first = cell.Name + " on " + names[k] + " " + shown; }
+                    if (Math.Min(cm, cb) < low) { low = Math.Min(cm, cb); lowAt = cell.Name + " on " + names[k] + " " + shown; }
+                }
+                r.Report.Append("CELL|").Append(cell.Name).Append('|').Append(cell.Boards).Append('|').Append(cell.Use).Append('|').Append(cell.Hex)
+                 .Append('|').Append(line.ToString().Trim()).Append('\n');
+            }
+            Check(r, "cell (470) R2: every cell colour of the three boards reads at 4.5 to 1 or more on each of the five row backgrounds, against the model and against the band over the 1v1 board's ground, and is as written on the plain row; no cell is left under 4.5 as written",
+                under == 0 && plain == 0 && ReadableSurfaces.Cells.Length == 17 && checks == 2 * (backs.Length - 1) * ReadableSurfaces.Cells.Length,
+                "cells=" + ReadableSurfaces.Cells.Length + " checks=" + checks + " under=" + under + (first != "" ? " first " + first : "")
+                + " lowest=" + Two(low) + " (" + lowAt + ") changed on the plain row=" + plain + (plainFirst != "" ? " first " + plainFirst : ""));
+        }
+
+        private static double Minimum() { return ReadableColorRules.Minimum; }
 
         private static double Con(string hex) { return ReadableColorRules.Contrast(hex, ReadableColorRules.Background); }
 

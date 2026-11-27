@@ -489,7 +489,7 @@ namespace CompetitiveRounds
                         /* And it must not be one of OUR OWN runtime clones. Every
                          * material this mod builds at runtime is HideAndDontSave
                          * (the heavy clone here, NametagGlowRenderer's per-SKU glow
-                         * and podium-outline clones); ROUNDS' own materials are
+                         * clones); ROUNDS' own materials are
                          * loaded assets and are not. Cloning a glow clone would
                          * bake somebody's coloured outline into every mod label —
                          * and the top-left nametag is on our font asset, so it
@@ -3188,54 +3188,13 @@ namespace CompetitiveRounds
         // pooled row that is currently inactive is harmless.
         private static readonly List<object[]> _podiumTeamRows = new List<object[]>();
         private static readonly List<object[]> _podiumFfaRows = new List<object[]>();
-        // Dark SDF outline on podium rows' cells so text stays readable over the
-        // gold/silver/bronze tints (Sid: the elo on a tinted row was hard to read). Original
-        // materials keyed by label; one outline clone per base material.
-        private static readonly Dictionary<object, Material> _lbOutlineOrig = new Dictionary<object, Material>();
-        private static readonly Dictionary<Material, Material> _lbOutlineCache = new Dictionary<Material, Material>();
-        private static void SetLbRowOutline(LBRow row, bool on)
-        {
-            if (row == null) return;
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRank,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtLv,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtName,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRating, on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtW,      on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtL,      on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWL,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtGold,   on, _lbOutlineOrig, _lbOutlineCache);
-        }
-        // Aug 12 item 2c: the same readability outline for the 2v2 and FFA
-        // boards. They now carry the same gold/silver/bronze row tint, so they
-        // inherit the same problem it was added for (an elo that is hard to
-        // read over the tint). Shares _lbOutlineOrig/_lbOutlineCache on
-        // purpose: the store is keyed by LABEL and the clone cache by BASE
-        // MATERIAL, and every board's cells come off the one Gravity SDF
-        // material, so all three boards want exactly one clone between them.
-        private static void SetTeamLbRowOutline(TeamLBRow row, bool on)
-        {
-            if (row == null) return;
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRank,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtName,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRating, on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWL,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWR,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtMate,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtGold,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtXp,     on, _lbOutlineOrig, _lbOutlineCache);
-        }
-        private static void SetFfaLbRowOutline(FfaLBRow row, bool on)
-        {
-            if (row == null) return;
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRank,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtName,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRating, on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtGames,  on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWins,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtTop3,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtAvgPl,  on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWR,     on, _lbOutlineOrig, _lbOutlineCache);
-        }
+        // Bug report 470 (the top three rows): the three boards' rows carry no
+        // outline. Every text of a row reads on the row's tint by the rule: its
+        // cell colour comes from ReadableSurfaces' cell table (CellColor below),
+        // shown as written where it reads on every row and lifted against the
+        // row's model (RowBack) where it does not; the rank and title colours
+        // go through ReadableColorRules.Hex against RowBack, and the name
+        // cell's colour tags through ReadableColorRules.Spans against it.
         // The podium tints, shared so the three boards cannot drift into three
         // slightly different golds. The alphas were halved from 0.22 ("read too
         // strong behind text") and, for bug report 470 (the top three rows),
@@ -3244,7 +3203,7 @@ namespace CompetitiveRounds
         // the bands over the 1v1 board's ground #0E1616 showed #5E5114, #434548
         // and #48301A on screen (build 6ec98b7e); at these alphas
         // ReadableColorRules.TintedOn gives #453C15, #313435 and #342518. These
-        // three alphas stand here alone; the client rules harness's Backs()
+        // three alphas stand here alone; the client rules harness's Tints()
         // carries the same five tints, and test_client_rules_harness.py refuses
         // the two when one number differs.
         private static Color PodiumRowTint(int rank)
@@ -3254,11 +3213,32 @@ namespace CompetitiveRounds
              : new Color(0.15f, 0.15f, 0.2f, 0.01f);
         /// <summary>Bug report 470 (the top three rows): what a text on a board row stands on at the lightest, the
         /// row's tint laid over the page's lightest dark in linear light (ReadableColorRules.TintedBackground), as the
-        /// canvas lays it. A server colour on the row (the 1v1 rating's rank colour, a title) is judged against it.
+        /// canvas lays it. Every text on the row is judged against it: a server colour (the 1v1 rating's rank colour, a
+        /// title), the name cell's colour tags, and the cells of ReadableSurfaces' table that are Lifted (CellColor).
         /// The bytes' own blend, the model before this, put the gold row at #333324 where linear light gives #615326
         /// at the old alpha; judged against the bytes' blend, 89 of the ladder's 130 results on the five rows read
         /// under 4.5 to 1 against the linear-light background, 2.66 at worst (Advanced IV on the gold row).</summary>
         private static string RowBack(Color tint) => ReadableColorRules.TintedBackground(tint.r, tint.g, tint.b, tint.a);
+        /// <summary>Bug report 470: a colour drawn as text on a surface whose model is <paramref name="back"/>
+        /// ("#RRGGBB"): the very colour given where ReadableColorRules.Hex keeps it there, else the colour Hex
+        /// lifts it to against that background.</summary>
+        internal static Color OnSurface(Color c, string back)
+        {
+            string hex = ReadableSurfaces.HexOf(c.r, c.g, c.b), shown = ReadableColorRules.Hex(hex, hex, back);
+            Color lifted;
+            return shown == hex || !ColorUtility.TryParseHtmlString(shown, out lifted) ? c : lifted;
+        }
+        /// <summary>Bug report 470 (the top three rows): a board cell's colour from ReadableSurfaces' cell table on a
+        /// row whose texts stand on <paramref name="back"/> (RowBack of the row's tint): ReadableSurfaces.CellOn, the
+        /// table's own channels where that keeps the cell as written.</summary>
+        private static Color CellColor(ReadableSurfaces.Cell cell, string back)
+        {
+            string shown = ReadableSurfaces.CellOn(cell, back);
+            Color lifted;
+            return shown == cell.Hex || !ColorUtility.TryParseHtmlString(shown, out lifted) ? CellColor(cell) : lifted;
+        }
+        /// <summary>A board cell's colour as the table writes it (a cell that is shown as written on every row).</summary>
+        private static Color CellColor(ReadableSurfaces.Cell cell) => new Color(cell.R, cell.G, cell.B);
         /// <summary>UI pass 1 (1B, the look's FAINT silver row): the 1v1 board's row tint, the one its highlight is
         /// painted with and its texts are judged against (in linear light, RowBack): the selection's blue, else the
         /// podium's.</summary>
@@ -3293,7 +3273,7 @@ namespace CompetitiveRounds
             for (int i = 0; i < title.Length; i++)
             {
                 bool glint = ((i + (int)tick) % 3) == 0;
-                sb.Append("<color=").Append(glint ? "#FFFFFF" : hex).Append(">")
+                sb.Append("<color=").Append(glint ? ReadableSurfaces.TitleGlint.Hex : hex).Append(">")
                   .Append(title[i]).Append("</color>");
             }
             sb.Append("<color=").Append(hex).Append(">]</color></b>");
@@ -4531,8 +4511,8 @@ namespace CompetitiveRounds
             UIFactory.AddLE(row.root,prefH:22,minH:22,flexH:0);
             // Aug 12 item 2c: podium row tint (the 1v1 board's hlWrap equivalent).
             AddRowBackground(row.root);
-            row.txtRank  =UIFactory.CreateText("r", row.root.transform,"",15f,C_GOLD, UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[0],22));
-            row.txtName  =UIFactory.CreateText("n", row.root.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[1],22));
+            row.txtRank  =UIFactory.CreateText("r", row.root.transform,"",15f,CellColor(ReadableSurfaces.RankBelow), UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[0],22));
+            row.txtName  =UIFactory.CreateText("n", row.root.transform,"",15f,CellColor(ReadableSurfaces.PlayerName),UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[1],22));
             // Truncate (mode 3), not the TMP default Overflow: a long
             // "name [title]" combo was painting straight into the Rating
             // column (galaxy ice report, July 29). Not Ellipsis — Gravity
@@ -4550,13 +4530,13 @@ namespace CompetitiveRounds
              * tight-cell threshold, so the fallback-metrics risk that justifies
              * Overflow elsewhere does not apply here. */
             UIFactory.SetWordWrap(row.txtName,false);
-            row.txtRating=UIFactory.CreateText("rt",row.root.transform,"",15f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[2],22));
+            row.txtRating=UIFactory.CreateText("rt",row.root.transform,"",15f,CellColor(ReadableSurfaces.Rating),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[2],22));
             UIFactory.SetBold(row.txtRating,true);
-            row.txtGames =UIFactory.CreateText("g", row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[3],22));
-            row.txtWins  =UIFactory.CreateText("w", row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[4],22));
-            row.txtTop3  =UIFactory.CreateText("t3",row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[5],22));
-            row.txtAvgPl =UIFactory.CreateText("ap",row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[6],22));
-            row.txtWR    =UIFactory.CreateText("wr",row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[7],22));
+            row.txtGames =UIFactory.CreateText("g", row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[3],22));
+            row.txtWins  =UIFactory.CreateText("w", row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[4],22));
+            row.txtTop3  =UIFactory.CreateText("t3",row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[5],22));
+            row.txtAvgPl =UIFactory.CreateText("ap",row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[6],22));
+            row.txtWR    =UIFactory.CreateText("wr",row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[7],22));
             row.root.SetActive(false);
             return row;
         }
@@ -5835,12 +5815,11 @@ namespace CompetitiveRounds
                 if(i>=lb.Count){row.root.SetActive(false);continue;}
                 var e=lb[i];
                 bool me=e.steam_id==MatchTracker.LocalSteamId;
+                string rowBack=RowBack(PodiumRowTint(e.rank));   // bug report 470: what every text of this row stands on
                 UIFactory.SetText(row.txtRank,$"#{e.rank}");
-                UIFactory.SetColor(row.txtRank,
-                    e.rank==1?new Color(1f,0.84f,0f):
-                    e.rank==2?new Color(0.75f,0.75f,0.75f):
-                    e.rank==3?new Color(0.8f,0.5f,0.2f):C_GOLD);
+                UIFactory.SetColor(row.txtRank,CellColor(ReadableSurfaces.RankCell(e.rank),rowBack));
                 string nameDisplay=(e.is_online?OnlineDot+" ":"")+InactiveName(BoardName(row.txtName,e.display_name,e.title,ffaLbFit.Name),e.inactive);   // bug 342 + item d; report 3's name sanitiser
+                nameDisplay=ReadableColorRules.Spans(nameDisplay,rowBack);   // bug report 470: the online dot and an inactive name's grey read on the row
                 if(!string.IsNullOrEmpty(e.title))
                 {
                     string col=ReadableColorRules.Hex(e.title_color,"#FFD94D",RowBack(PodiumRowTint(e.rank)));   // UI pass 1 (1B, the look's FAINT silver row): the title reads on the row's own tint
@@ -5859,18 +5838,17 @@ namespace CompetitiveRounds
                 }
                 CutTip.Note(row.txtName,nameDisplay,Nm(e.display_name),IsPodiumTitle(e.title)?PodiumTitleOnOwnBoard(e.title,"FFA"):e.title);
                 UIFactory.SetTextRaw(row.txtName,nameDisplay);
-                UIFactory.SetColor(row.txtName,me?C_GREEN:C_WHITE);
+                UIFactory.SetColor(row.txtName,CellColor(me?ReadableSurfaces.PlayerNameLocal:ReadableSurfaces.PlayerName));
                 ProfileCard.RegisterNameHover(row.txtName,e.steam_id);   // Sept 6 item a
-                if(e.rd>0)UIFactory.SetText(row.txtRating,$"{e.rating} <size=72%><color=#9AA0A6>~{e.rd}</color></size>");
+                if(e.rd>0)UIFactory.SetText(row.txtRating,$"{e.rating} <size=72%><color={ReadableSurfaces.CellOn(ReadableSurfaces.Deviation,rowBack)}>~{e.rd}</color></size>");
                 else UIFactory.SetText(row.txtRating,$"{e.rating}");
                 UIFactory.SetText(row.txtGames,$"{e.games_played}");
                 UIFactory.SetText(row.txtWins,$"{e.wins}");
                 UIFactory.SetText(row.txtTop3,$"{e.top3}");
                 UIFactory.SetText(row.txtAvgPl,e.avg_placement>0f?$"{e.avg_placement:F1}":"-");
                 UIFactory.SetText(row.txtWR,$"{e.win_rate*100f:F0}%");
-                // Aug 12 item 2c: podium tint + readability outline.
+                // Aug 12 item 2c: the podium tint.
                 UIFactory.SetImageColor(row.root,PodiumRowTint(e.rank));
-                SetFfaLbRowOutline(row,e.rank<=3);
                 row.root.SetActive(true);
             }
             if(FitBoard(ffaLbFit,ffaLbHeaderTexts,c=>ffaLbSortBtns[c]!=null?ffaLbSortBtns[c]:(ffaLbHeaderTexts[c] as Component)?.gameObject,
@@ -8347,7 +8325,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         ((Component)txtLBSteamId).gameObject.SetActive(false);
         return panel;}
 
-        private static LBRow CreateLBRow(Transform parent,string name,int rowIndex){var row=new LBRow();row.root=new GameObject(name);row.root.transform.SetParent(parent,false);row.root.AddComponent<RectTransform>();UIFactory.AddHLG(row.root,spacing:0,forceExpandH:true);UIFactory.AddLE(row.root,prefH:28);/* Round 4 item 4: no centering spacers — rows align flush with the header. */row.hlWrap=new GameObject("W");row.hlWrap.transform.SetParent(row.root.transform,false);row.hlWrap.AddComponent<RectTransform>();UIFactory.AddHLG(row.hlWrap,spacing:2,forceExpandH:true);if(UIFactory.tImage!=null){var img=row.hlWrap.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,new Color(0.15f,0.15f,0.2f,0.01f));UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,true);}row.txtRank=UIFactory.CreateText("r",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[0],25));row.txtLv=UIFactory.CreateText("l",row.hlWrap.transform,"",15f,C_BLUE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[1],25));row.txtName=UIFactory.CreateText("n",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(LB_COL_W[2],25));row.txtRating=UIFactory.CreateText("rt",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[3],25));UIFactory.SetBold(row.txtRating,true);row.txtW=UIFactory.CreateText("w",row.hlWrap.transform,"",15f,C_GREEN,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[4],25));row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,C_RED,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[5],25));row.txtWL=UIFactory.CreateText("wl",row.hlWrap.transform,"",15f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[6],25));row.txtGold=UIFactory.CreateText("gd",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[7],25));UIFactory.SetBold(row.txtGold,true);int idx=rowIndex;var ch=row.root.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(row.root)&&idx>=0&&idx<lbRows.Count&&!string.IsNullOrEmpty(lbRows[idx].steamId)){string sid=lbRows[idx].steamId;h2hSeriesPage=0;if(selectedSteamId==sid){selectedSteamId="";selectedStats=null;selectedViewHistory=null;}else{/* shared fenced transaction (Aug 30) — see SelectLeaderboardPlayerFenced */SelectLeaderboardPlayerFenced(sid);}dirty=true;}};row.root.SetActive(false);return row;}
+        private static LBRow CreateLBRow(Transform parent,string name,int rowIndex){var row=new LBRow();row.root=new GameObject(name);row.root.transform.SetParent(parent,false);row.root.AddComponent<RectTransform>();UIFactory.AddHLG(row.root,spacing:0,forceExpandH:true);UIFactory.AddLE(row.root,prefH:28);/* Round 4 item 4: no centering spacers — rows align flush with the header. */row.hlWrap=new GameObject("W");row.hlWrap.transform.SetParent(row.root.transform,false);row.hlWrap.AddComponent<RectTransform>();UIFactory.AddHLG(row.hlWrap,spacing:2,forceExpandH:true);if(UIFactory.tImage!=null){var img=row.hlWrap.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,new Color(0.15f,0.15f,0.2f,0.01f));UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,true);}row.txtRank=UIFactory.CreateText("r",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.RankBelow),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[0],25));row.txtLv=UIFactory.CreateText("l",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Level),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[1],25));row.txtName=UIFactory.CreateText("n",row.hlWrap.transform,"",16f,CellColor(ReadableSurfaces.PlayerName),UIFactory.AlignMidLeft,sizeDelta:new Vector2(LB_COL_W[2],25));row.txtRating=UIFactory.CreateText("rt",row.hlWrap.transform,"",16f,CellColor(ReadableSurfaces.Rating),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[3],25));UIFactory.SetBold(row.txtRating,true);row.txtW=UIFactory.CreateText("w",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Wins),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[4],25));row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Losses),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[5],25));row.txtWL=UIFactory.CreateText("wl",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[6],25));row.txtGold=UIFactory.CreateText("gd",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Gold),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[7],25));UIFactory.SetBold(row.txtGold,true);int idx=rowIndex;var ch=row.root.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(row.root)&&idx>=0&&idx<lbRows.Count&&!string.IsNullOrEmpty(lbRows[idx].steamId)){string sid=lbRows[idx].steamId;h2hSeriesPage=0;if(selectedSteamId==sid){selectedSteamId="";selectedStats=null;selectedViewHistory=null;}else{/* shared fenced transaction (Aug 30) — see SelectLeaderboardPlayerFenced */SelectLeaderboardPlayerFenced(sid);}dirty=true;}};row.root.SetActive(false);return row;}
 
         private static GameObject BuildCardStatsTab(Transform parent){var panel=new GameObject("CardStats");panel.transform.SetParent(parent,false);panel.AddComponent<RectTransform>();UIFactory.AddVLG(panel,spacing:4);UIFactory.AddLE(panel,flexH:1);/* v1.33 item 4: Card Stats is a My Stats sub-tab — anchor row up top (the
         panel is an unpadded VLG, so the bar lands at the standard position). */MakeSubTabAnchor(2,panel.transform,true);var fBar=new GameObject("Filt");fBar.transform.SetParent(panel.transform,false);fBar.AddComponent<RectTransform>();UIFactory.AddHLG(fBar,spacing:4,padL:12,forceExpandH:true);UIFactory.AddLE(fBar,prefH:34,minH:34,flexH:0);
@@ -18028,7 +18006,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             }
             return "";
         }
-        private static void RefreshLeaderboard(){_podiumLbRows.Clear();lbSelRenderAbsIdx=-1;/* Aug 31 showcase scroll-to-row: reset, re-recorded below when the selected row renders. *//* Item 1 (the "Oro v" bug): translate the base label FIRST, then append the arrow, and write Raw so the composed string is never re-looked-up. */string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};if(lbSortTexts!=null)for(int i=0;i<hK.Length&&i<lbSortTexts.Length;i++){if(lbSortTexts[i]==null)continue;string arrow=lbSort==hK[i]?(lbSortDesc?" v":" ^"):"";UIFactory.SetTextRaw(lbSortTexts[i],hL[i]+arrow);UIFactory.SetColor(lbSortTexts[i],lbSort==hK[i]?C_WHITE:C_LABEL);if(lbSortBtns!=null&&i<lbSortBtns.Length)UIFactory.SetImageColor(lbSortBtns[i],lbSort==hK[i]?C_TABACT:C_TAB);}var board=ApiClient.CachedLeaderboard;foreach(var r in lbRows)r.root.SetActive(false);if(board==null||board.entries==null||board.entries.Length==0){UIFactory.SetText(txtLBDetail,"No leaderboard data");UIFactory.SetText(txtLBDetailB,"");UIFactory.SetText(txtLBCount,"");return;}var entries=new List<ApiClient.LeaderboardEntry>(board.entries);switch(lbSort){case "rank":entries.Sort((a,b)=>lbSortDesc?b.rank.CompareTo(a.rank):a.rank.CompareTo(b.rank));break;case "level":entries.Sort((a,b)=>lbSortDesc?b.level.CompareTo(a.level):a.level.CompareTo(b.level));break;case "display_name":entries.Sort((a,b)=>lbSortDesc?string.Compare(b.display_name,a.display_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.display_name,b.display_name,StringComparison.OrdinalIgnoreCase));break;case "rating":entries.Sort((a,b)=>lbSortDesc?b.rating.CompareTo(a.rating):a.rating.CompareTo(b.rating));break;case "wins":entries.Sort((a,b)=>lbSortDesc?b.wins.CompareTo(a.wins):a.wins.CompareTo(b.wins));break;case "losses":entries.Sort((a,b)=>lbSortDesc?b.losses.CompareTo(a.losses):a.losses.CompareTo(b.losses));break;case "wl_ratio":entries.Sort((a,b)=>{float ra=a.losses>0?(float)a.wins/a.losses:a.wins*100f;float rb=b.losses>0?(float)b.wins/b.losses:b.wins*100f;return lbSortDesc?rb.CompareTo(ra):ra.CompareTo(rb);});break;case "gold":/* Aug 6 item 6: hide_gold players carry gold==-1 — treat as +infinity so they sit at the TOP of the default descending sort (they were sorting below 0-gold players). */entries.Sort((a,b)=>{int ga=a.gold<0?int.MaxValue:a.gold;int gb=b.gold<0?int.MaxValue:b.gold;return lbSortDesc?gb.CompareTo(ga):ga.CompareTo(gb);});break;}/* July 22 item 8: search filter (whole board is client-side; ~500 cap). Reset to page 0 when the query changes. */if(lbSearchField!=null)UIFactory.SetText(lbSearchField,"");string lbQ=(lbSearch??"").Trim();if(lbQ!=lbSearchLast){lbSearchLast=lbQ;lbPage=0;}if(lbQ.Length>0)entries.RemoveAll(e=>e.display_name==null||e.display_name.IndexOf(lbQ,StringComparison.OrdinalIgnoreCase)<0);int lbPP=100,lbTotalP=(entries.Count+lbPP-1)/lbPP;lbPage=Math.Max(0,Math.Min(lbPage,lbTotalP-1));int lbStart=lbPage*lbPP,lbEnd=Math.Min(lbStart+lbPP,entries.Count);for(int i=lbStart;i<lbEnd&&(i-lbStart)<lbRows.Count;i++){var e=entries[i];var row=lbRows[i-lbStart];row.steamId=e.steam_id;PoolBinding.Bind(row.root,e.steam_id);bool local=e.steam_id==MatchTracker.LocalSteamId;string ratio=e.losses>0?$"{(float)e.wins/e.losses:F1}":e.wins>0?$"{e.wins}:0":"0:0";UIFactory.SetText(row.txtRank,$"{e.rank}");UIFactory.SetColor(row.txtRank,e.rank==1?new Color(1f,0.84f,0f):e.rank==2?new Color(0.75f,0.75f,0.75f):e.rank==3?new Color(0.8f,0.5f,0.2f):C_GOLD);UIFactory.SetText(row.txtLv,$"{e.level}");string _lbName=(e.is_online?OnlineDot+" ":"")+InactiveName(BoardName(row.txtName,e.display_name,e.title,lbFit.Name),e.inactive);/* report 3: the one name sanitiser */if(!string.IsNullOrEmpty(e.title)){/* UI pass 1 (1B, the look's FAINT silver row): the title reads on the row's own tint */string _tc=ReadableColorRules.Hex(e.title_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));if(IsPodiumTitle(e.title)){/* Aug 31: the server now ships "1v1 1st Place"; on the 1v1 board itself the prefix says nothing — strip it exactly as the 2v2/FFA boards strip theirs (both the stored tick entry and the immediate span, or the first sparkle tick repaints the prefix back). */string _pt=PodiumTitleOnOwnBoard(e.title,"1v1");RowDigest.VolatileTint((row.txtName as Component)?.gameObject);/* SETTINGS-R7 H2: TickPodiumSparkle's colour tags */_podiumLbRows.Add(new object[]{row.txtName,_lbName,_pt,_tc});_lbName=$"{_lbName} {PodiumSparkleSpan(_pt,_tc,_podiumTick)}";}else{/* Five-tier ladders (board row 29): the name cell is the player column (300 px as built, lbFit); the title is measured WITH the name and elided to fit, never appended raw past the cell. */_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,lbFit.Name);}}CutTip.Note(row.txtName,_lbName,Nm(e.display_name),IsPodiumTitle(e.title)?PodiumTitleOnOwnBoard(e.title,"1v1"):e.title);/* SetTextRaw (find 15): a bare display name must never hit the translation catalogue — a player literally named "Done." would render as "Hecho.". */UIFactory.SetTextRaw(row.txtName,_lbName);UIFactory.SetColor(row.txtName,local?C_GREEN:C_WHITE);ProfileCard.RegisterNameHover(row.txtName,e.steam_id);/* Sept 6 item a *//* v1.29: rating cell carries the Discord rank-role color, so ranks read at a glance */string _rc=ReadableColorRules.Hex(e.rank_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));/* UI pass 1 (1B, the look's FAINT silver row): lifted for the bare page, a rank colour read 3.65 to 1 at worst on the silver row; now 4.5 on the row's tint */UIFactory.SetText(row.txtRating,$"<color={_rc}>{e.rating}</color>");UIFactory.SetText(row.txtW,$"{e.wins}");UIFactory.SetText(row.txtL,$"{e.losses}");UIFactory.SetText(row.txtWL,ratio);if(e.gold<0){UIFactory.SetText(row.txtGold,"<color=#888><i>Hidden</i></color>");}else{UIFactory.SetText(row.txtGold,e.gold>0?$"{e.gold}":"0");}bool sel=e.steam_id==selectedSteamId;if(sel)lbSelRenderAbsIdx=i;/* Aug 31: absolute index in the SORTED+FILTERED list, recorded AS RENDERED so the showcase scroll-to-row lever never has to re-derive the sort (#330 — one mechanism, not two copies). */ /* podium tint alphas halved on feedback — 0.22 read too strong behind text */UIFactory.SetImageColor(row.hlWrap,LbRowTint(e.rank,sel));/* UI pass 1 (1B, the look's FAINT silver row): the same tints, from the one place the row's texts are judged against */SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}if(FitBoard(lbFit,lbSortTexts,c=>lbSortBtns[c],Math.Min(lbEnd-lbStart,lbRows.Count),r=>LbCells(lbRows[r]))){foreach(var r in lbRows)SetBoardCells(LbCells(r),lbFit);dirty=true;}UIFactory.SetTextRaw(txtLBCount,lbQ.Length>0?I18n.TrF("{0} of {1} players",entries.Count,board.total_players):((Plugin.ShowInactiveOnBoards!=null&&Plugin.ShowInactiveOnBoards.Value)?I18n.TrF("{0} players ranked",board.total_players):(ApiClient.LeaderboardActiveDays>0?I18n.TrF("{0} active players ({1}d)",board.total_players,ApiClient.LeaderboardActiveDays):I18n.TrF("{0} active players",board.total_players))));lbPagePainted=lbPage;lbPrev.SetActive(lbPage>0);lbNext.SetActive(lbPage<lbTotalP-1);UIFactory.SetText(txtLBPage,lbTotalP>1?$"{lbPage+1}/{lbTotalP}":"");if(!string.IsNullOrEmpty(selectedSteamId)&&selectedStats!=null){var ps=selectedStats;UIFactory.SetTextRaw(txtLBPlayerName,$"{Nm(ps.display_name)}   <color=#66CCFF>{I18n.TrF("Level {0}",ps.level)}</color>");ProfileCard.RegisterNameHover(txtLBPlayerName,selectedSteamId);/* Sept 6 item a */string _rkLine=!string.IsNullOrEmpty(ps.rank_name)?I18n.TrF("Rank: <b><color={0}>{1}</color></b>",ReadableColorRules.Hex(ps.rank_color,"#FFFFFF"),ps.rank_name):"";string _modeBlock=ModeRatingBlock(ps);/* Every emitted mode row ends in a newline; one more creates exactly one empty line before the match summary. */string detail="\n"+(_rkLine.Length>0?_rkLine+"\n":"")+_modeBlock+(_modeBlock.Length>0?"\n":"")+I18n.TrF("{0} matches ({1}W / {2}L)  WR: {3}%",ps.total_matches,ps.wins,ps.losses,(ps.total_matches>0?ps.wins*100f/ps.total_matches:0f).ToString("F0",_INV))+"\n";if(ps.ranked_series_wins+ps.ranked_series_losses>0)detail+=I18n.TrF("<color=#FFD94D>Ranked (series): {0}W / {1}L</color>",ps.ranked_series_wins,ps.ranked_series_losses)+"\n";/* Leave % - denominator includes DCs as their own events */if(ps.ranked_dc_count>0||ps.ranked_series_wins+ps.ranked_series_losses>0){int totalRanked=ps.ranked_series_wins+ps.ranked_series_losses+ps.ranked_dc_count;int dc=ps.ranked_dc_count;if(totalRanked>0){float pct=(float)dc/totalRanked*100f;string dcCol=pct<5f?"#44AA44":pct<15f?"#DDAA33":"#FF4444";detail+=I18n.TrF("<color={0}>Leave: {1}/{2} ({3}%)</color>",dcCol,dc,totalRanked,pct.ToString("F0",_INV))+"\n";}}/* Hit% / Block% - lifetime counters driven by Harmony patches (Gun.Attack / HealthHandler.TakeDamage / Block.TryBlock / Block.DoBlock). Accumulates only when this player reported a match. Show a dash for players who haven't reported yet so the rows stay consistent with the My Stats Record section (instead of silently disappearing). */{string hitLine=ps.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.bullets_hit*100f/ps.bullets_fired).ToString("F1",_INV),ps.bullets_hit,ps.bullets_fired):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=ps.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.blocks_successful*100f/ps.blocks_activated).ToString("F1",_INV),ps.blocks_successful,ps.blocks_activated):I18n.Tr("<color=#99CCFF>Block:</color> -");detail+=$"{hitLine}\n{blkLine}\n";}/* Head to head — server-computed (full matches table) replaces the
+        private static void RefreshLeaderboard(){_podiumLbRows.Clear();lbSelRenderAbsIdx=-1;/* Aug 31 showcase scroll-to-row: reset, re-recorded below when the selected row renders. *//* Item 1 (the "Oro v" bug): translate the base label FIRST, then append the arrow, and write Raw so the composed string is never re-looked-up. */string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};if(lbSortTexts!=null)for(int i=0;i<hK.Length&&i<lbSortTexts.Length;i++){if(lbSortTexts[i]==null)continue;string arrow=lbSort==hK[i]?(lbSortDesc?" v":" ^"):"";UIFactory.SetTextRaw(lbSortTexts[i],hL[i]+arrow);UIFactory.SetColor(lbSortTexts[i],lbSort==hK[i]?C_WHITE:C_LABEL);if(lbSortBtns!=null&&i<lbSortBtns.Length)UIFactory.SetImageColor(lbSortBtns[i],lbSort==hK[i]?C_TABACT:C_TAB);}var board=ApiClient.CachedLeaderboard;foreach(var r in lbRows)r.root.SetActive(false);if(board==null||board.entries==null||board.entries.Length==0){UIFactory.SetText(txtLBDetail,"No leaderboard data");UIFactory.SetText(txtLBDetailB,"");UIFactory.SetText(txtLBCount,"");return;}var entries=new List<ApiClient.LeaderboardEntry>(board.entries);switch(lbSort){case "rank":entries.Sort((a,b)=>lbSortDesc?b.rank.CompareTo(a.rank):a.rank.CompareTo(b.rank));break;case "level":entries.Sort((a,b)=>lbSortDesc?b.level.CompareTo(a.level):a.level.CompareTo(b.level));break;case "display_name":entries.Sort((a,b)=>lbSortDesc?string.Compare(b.display_name,a.display_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.display_name,b.display_name,StringComparison.OrdinalIgnoreCase));break;case "rating":entries.Sort((a,b)=>lbSortDesc?b.rating.CompareTo(a.rating):a.rating.CompareTo(b.rating));break;case "wins":entries.Sort((a,b)=>lbSortDesc?b.wins.CompareTo(a.wins):a.wins.CompareTo(b.wins));break;case "losses":entries.Sort((a,b)=>lbSortDesc?b.losses.CompareTo(a.losses):a.losses.CompareTo(b.losses));break;case "wl_ratio":entries.Sort((a,b)=>{float ra=a.losses>0?(float)a.wins/a.losses:a.wins*100f;float rb=b.losses>0?(float)b.wins/b.losses:b.wins*100f;return lbSortDesc?rb.CompareTo(ra):ra.CompareTo(rb);});break;case "gold":/* Aug 6 item 6: hide_gold players carry gold==-1 — treat as +infinity so they sit at the TOP of the default descending sort (they were sorting below 0-gold players). */entries.Sort((a,b)=>{int ga=a.gold<0?int.MaxValue:a.gold;int gb=b.gold<0?int.MaxValue:b.gold;return lbSortDesc?gb.CompareTo(ga):ga.CompareTo(gb);});break;}/* July 22 item 8: search filter (whole board is client-side; ~500 cap). Reset to page 0 when the query changes. */if(lbSearchField!=null)UIFactory.SetText(lbSearchField,"");string lbQ=(lbSearch??"").Trim();if(lbQ!=lbSearchLast){lbSearchLast=lbQ;lbPage=0;}if(lbQ.Length>0)entries.RemoveAll(e=>e.display_name==null||e.display_name.IndexOf(lbQ,StringComparison.OrdinalIgnoreCase)<0);int lbPP=100,lbTotalP=(entries.Count+lbPP-1)/lbPP;lbPage=Math.Max(0,Math.Min(lbPage,lbTotalP-1));int lbStart=lbPage*lbPP,lbEnd=Math.Min(lbStart+lbPP,entries.Count);for(int i=lbStart;i<lbEnd&&(i-lbStart)<lbRows.Count;i++){var e=entries[i];var row=lbRows[i-lbStart];row.steamId=e.steam_id;PoolBinding.Bind(row.root,e.steam_id);bool local=e.steam_id==MatchTracker.LocalSteamId;string _back=RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId));/* bug report 470: what every text of this row stands on */string ratio=e.losses>0?$"{(float)e.wins/e.losses:F1}":e.wins>0?$"{e.wins}:0":"0:0";UIFactory.SetText(row.txtRank,$"{e.rank}");UIFactory.SetColor(row.txtRank,CellColor(ReadableSurfaces.RankCell(e.rank),_back));UIFactory.SetText(row.txtLv,$"{e.level}");string _lbName=(e.is_online?OnlineDot+" ":"")+InactiveName(BoardName(row.txtName,e.display_name,e.title,lbFit.Name),e.inactive);/* report 3: the one name sanitiser */_lbName=ReadableColorRules.Spans(_lbName,_back);/* bug report 470: the online dot and an inactive name's grey (ReadableSurfaces.OnlineDot, PlayerNameInactive) read on the row */if(!string.IsNullOrEmpty(e.title)){/* UI pass 1 (1B, the look's FAINT silver row): the title reads on the row's own tint */string _tc=ReadableColorRules.Hex(e.title_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));if(IsPodiumTitle(e.title)){/* Aug 31: the server now ships "1v1 1st Place"; on the 1v1 board itself the prefix says nothing — strip it exactly as the 2v2/FFA boards strip theirs (both the stored tick entry and the immediate span, or the first sparkle tick repaints the prefix back). */string _pt=PodiumTitleOnOwnBoard(e.title,"1v1");RowDigest.VolatileTint((row.txtName as Component)?.gameObject);/* SETTINGS-R7 H2: TickPodiumSparkle's colour tags */_podiumLbRows.Add(new object[]{row.txtName,_lbName,_pt,_tc});_lbName=$"{_lbName} {PodiumSparkleSpan(_pt,_tc,_podiumTick)}";}else{/* Five-tier ladders (board row 29): the name cell is the player column (300 px as built, lbFit); the title is measured WITH the name and elided to fit, never appended raw past the cell. */_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,lbFit.Name);}}CutTip.Note(row.txtName,_lbName,Nm(e.display_name),IsPodiumTitle(e.title)?PodiumTitleOnOwnBoard(e.title,"1v1"):e.title);/* SetTextRaw (find 15): a bare display name must never hit the translation catalogue — a player literally named "Done." would render as "Hecho.". */UIFactory.SetTextRaw(row.txtName,_lbName);UIFactory.SetColor(row.txtName,CellColor(local?ReadableSurfaces.PlayerNameLocal:ReadableSurfaces.PlayerName));ProfileCard.RegisterNameHover(row.txtName,e.steam_id);/* Sept 6 item a *//* v1.29: rating cell carries the Discord rank-role color, so ranks read at a glance */string _rc=ReadableColorRules.Hex(e.rank_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));/* UI pass 1 (1B, the look's FAINT silver row): lifted for the bare page, a rank colour read 3.65 to 1 at worst on the silver row; now 4.5 on the row's tint */UIFactory.SetText(row.txtRating,$"<color={_rc}>{e.rating}</color>");UIFactory.SetText(row.txtW,$"{e.wins}");UIFactory.SetText(row.txtL,$"{e.losses}");UIFactory.SetColor(row.txtL,CellColor(ReadableSurfaces.Losses,_back));UIFactory.SetText(row.txtWL,ratio);if(e.gold<0){UIFactory.SetTextRaw(row.txtGold,ReadableColorRules.Spans(I18n.Tr("<color=#888><i>Hidden</i></color>"),_back));}else{UIFactory.SetText(row.txtGold,e.gold>0?$"{e.gold}":"0");}bool sel=e.steam_id==selectedSteamId;if(sel)lbSelRenderAbsIdx=i;/* Aug 31: absolute index in the SORTED+FILTERED list, recorded AS RENDERED so the showcase scroll-to-row lever never has to re-derive the sort (#330 — one mechanism, not two copies). */ /* podium tint alphas halved on feedback — 0.22 read too strong behind text */UIFactory.SetImageColor(row.hlWrap,LbRowTint(e.rank,sel));/* UI pass 1 (1B, the look's FAINT silver row): the same tints, from the one place the row's texts are judged against */row.root.SetActive(true);}if(FitBoard(lbFit,lbSortTexts,c=>lbSortBtns[c],Math.Min(lbEnd-lbStart,lbRows.Count),r=>LbCells(lbRows[r]))){foreach(var r in lbRows)SetBoardCells(LbCells(r),lbFit);dirty=true;}UIFactory.SetTextRaw(txtLBCount,lbQ.Length>0?I18n.TrF("{0} of {1} players",entries.Count,board.total_players):((Plugin.ShowInactiveOnBoards!=null&&Plugin.ShowInactiveOnBoards.Value)?I18n.TrF("{0} players ranked",board.total_players):(ApiClient.LeaderboardActiveDays>0?I18n.TrF("{0} active players ({1}d)",board.total_players,ApiClient.LeaderboardActiveDays):I18n.TrF("{0} active players",board.total_players))));lbPagePainted=lbPage;lbPrev.SetActive(lbPage>0);lbNext.SetActive(lbPage<lbTotalP-1);UIFactory.SetText(txtLBPage,lbTotalP>1?$"{lbPage+1}/{lbTotalP}":"");if(!string.IsNullOrEmpty(selectedSteamId)&&selectedStats!=null){var ps=selectedStats;UIFactory.SetTextRaw(txtLBPlayerName,$"{Nm(ps.display_name)}   <color=#66CCFF>{I18n.TrF("Level {0}",ps.level)}</color>");ProfileCard.RegisterNameHover(txtLBPlayerName,selectedSteamId);/* Sept 6 item a */string _rkLine=!string.IsNullOrEmpty(ps.rank_name)?I18n.TrF("Rank: <b><color={0}>{1}</color></b>",ReadableColorRules.Hex(ps.rank_color,"#FFFFFF"),ps.rank_name):"";string _modeBlock=ModeRatingBlock(ps);/* Every emitted mode row ends in a newline; one more creates exactly one empty line before the match summary. */string detail="\n"+(_rkLine.Length>0?_rkLine+"\n":"")+_modeBlock+(_modeBlock.Length>0?"\n":"")+I18n.TrF("{0} matches ({1}W / {2}L)  WR: {3}%",ps.total_matches,ps.wins,ps.losses,(ps.total_matches>0?ps.wins*100f/ps.total_matches:0f).ToString("F0",_INV))+"\n";if(ps.ranked_series_wins+ps.ranked_series_losses>0)detail+=I18n.TrF("<color=#FFD94D>Ranked (series): {0}W / {1}L</color>",ps.ranked_series_wins,ps.ranked_series_losses)+"\n";/* Leave % - denominator includes DCs as their own events */if(ps.ranked_dc_count>0||ps.ranked_series_wins+ps.ranked_series_losses>0){int totalRanked=ps.ranked_series_wins+ps.ranked_series_losses+ps.ranked_dc_count;int dc=ps.ranked_dc_count;if(totalRanked>0){float pct=(float)dc/totalRanked*100f;string dcCol=pct<5f?"#44AA44":pct<15f?"#DDAA33":"#FF4444";detail+=I18n.TrF("<color={0}>Leave: {1}/{2} ({3}%)</color>",dcCol,dc,totalRanked,pct.ToString("F0",_INV))+"\n";}}/* Hit% / Block% - lifetime counters driven by Harmony patches (Gun.Attack / HealthHandler.TakeDamage / Block.TryBlock / Block.DoBlock). Accumulates only when this player reported a match. Show a dash for players who haven't reported yet so the rows stay consistent with the My Stats Record section (instead of silently disappearing). */{string hitLine=ps.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.bullets_hit*100f/ps.bullets_fired).ToString("F1",_INV),ps.bullets_hit,ps.bullets_fired):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=ps.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.blocks_successful*100f/ps.blocks_activated).ToString("F1",_INV),ps.blocks_successful,ps.blocks_activated):I18n.Tr("<color=#99CCFF>Block:</color> -");detail+=$"{hitLine}\n{blkLine}\n";}/* Head to head — server-computed (full matches table) replaces the
  * earlier client-side iteration over CachedMatchHistory which was
  * limited to the viewer's most-recent 500 matches and silently dropped
  * H2H rows for older opponents. */if(selectedSteamId!=MatchTracker.LocalSteamId){int h2hW=ps.h2h_ranked_wins,h2hL=ps.h2h_ranked_losses,h2hCW=ps.h2h_casual_wins,h2hCL=ps.h2h_casual_losses,h2hSW=ps.h2h_series_wins,h2hSL=ps.h2h_series_losses;int h2hAll=h2hW+h2hCW,h2hAllL=h2hL+h2hCL;if(h2hAll+h2hAllL>0){string h2hColor=h2hAll>h2hAllL?"#00FF00":h2hAll<h2hAllL?"#FF6666":"#AAAAAA";detail+="\n"+I18n.TrF("<b>vs You:</b> <color={0}>{1}W - {2}L ({3} games)</color>",h2hColor,h2hAll,h2hAllL,h2hAll+h2hAllL)+"\n";if(h2hSW+h2hSL>0)detail+="  "+I18n.TrF("Ranked Series: {0}W / {1}L",h2hSW,h2hSL)+"\n";if(h2hCW+h2hCL>0)detail+="  "+I18n.TrF("Casual: {0}W / {1}L",h2hCW,h2hCL)+"\n";}}/* Mod version this player was last seen running (X-Mod-Version
@@ -28647,21 +28625,21 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             UIFactory.AddLE(row.root, prefH: 22, minH: 22, flexH: 0);
             // Aug 12 item 2c: podium row tint (the 1v1 board's hlWrap equivalent).
             AddRowBackground(row.root);
-            row.txtRank   = UIFactory.CreateText("r",  row.root.transform, "", 15f, C_GOLD,  UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[0], 22));
-            row.txtName   = UIFactory.CreateText("n",  row.root.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[1], 22));
+            row.txtRank   = UIFactory.CreateText("r",  row.root.transform, "", 15f, CellColor(ReadableSurfaces.RankBelow),  UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[0], 22));
+            row.txtName   = UIFactory.CreateText("n",  row.root.transform, "", 15f, CellColor(ReadableSurfaces.PlayerName), UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[1], 22));
             /* Same as the FFA leaderboard's name cell: this inherits CreateText's
              * Truncate default but NOT no-wrap, so an over-long "name [title]"
              * wraps into a second line the 22px box cannot show and Truncate
              * drops that remainder, silently losing the [title]. Wrap off
              * restores a horizontal clip at the box edge instead. */
             UIFactory.SetWordWrap(row.txtName, false);
-            row.txtRating = UIFactory.CreateText("rt", row.root.transform, "", 15f, C_WHITE, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[2], 22));
+            row.txtRating = UIFactory.CreateText("rt", row.root.transform, "", 15f, CellColor(ReadableSurfaces.Rating), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[2], 22));
             UIFactory.SetBold(row.txtRating, true);
-            row.txtWL   = UIFactory.CreateText("wl",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[3], 22));
-            row.txtWR   = UIFactory.CreateText("wr",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[4], 22));
-            row.txtMate = UIFactory.CreateText("mt",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[5], 22));
-            row.txtGold = UIFactory.CreateText("g",    row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[6], 22));
-            row.txtXp   = UIFactory.CreateText("xp",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[7], 22));
+            row.txtWL   = UIFactory.CreateText("wl",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[3], 22));
+            row.txtWR   = UIFactory.CreateText("wr",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[4], 22));
+            row.txtMate = UIFactory.CreateText("mt",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[5], 22));
+            row.txtGold = UIFactory.CreateText("g",    row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[6], 22));
+            row.txtXp   = UIFactory.CreateText("xp",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[7], 22));
             row.root.SetActive(false);
             return row;
         }
@@ -29135,14 +29113,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 if (i >= lb.Count) { row.root.SetActive(false); continue; }
                 var e = lb[i];
                 bool me = e.steam_id == MatchTracker.LocalSteamId;
+                string rowBack = RowBack(PodiumRowTint(e.rank));   // bug report 470: what every text of this row stands on
                 UIFactory.SetText(row.txtRank, $"#{e.rank}");
                 // v1.32 item 1: podium rank numbers read gold/silver/bronze here too.
-                UIFactory.SetColor(row.txtRank,
-                    e.rank == 1 ? new Color(1f, 0.84f, 0f) :
-                    e.rank == 2 ? new Color(0.75f, 0.75f, 0.75f) :
-                    e.rank == 3 ? new Color(0.8f, 0.5f, 0.2f) : C_GOLD);
+                UIFactory.SetColor(row.txtRank, CellColor(ReadableSurfaces.RankCell(e.rank), rowBack));
                 // Title goes AFTER the name in [brackets] (matches 1v1 lb).
                 string nameDisplay = (e.is_online ? OnlineDot + " " : "") + InactiveName(BoardName(row.txtName, e.display_name, e.title, teamLbFit.Name), e.inactive);   // bug 342 + item d
+                nameDisplay = ReadableColorRules.Spans(nameDisplay, rowBack);   // bug report 470: the online dot and an inactive name's grey read on the row
                 if (!string.IsNullOrEmpty(e.title))
                 {
                     string col = ReadableColorRules.Hex(e.title_color,"#FFD94D",RowBack(PodiumRowTint(e.rank)));   // UI pass 1 (1B, the look's FAINT silver row): the title reads on the row's own tint
@@ -29161,13 +29138,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 }
                 CutTip.Note(row.txtName, nameDisplay, Nm(e.display_name), IsPodiumTitle(e.title) ? PodiumTitleOnOwnBoard(e.title, "2v2") : e.title);
                 UIFactory.SetTextRaw(row.txtName, nameDisplay);
-                UIFactory.SetColor(row.txtName, me ? C_GREEN : C_WHITE);
+                UIFactory.SetColor(row.txtName, CellColor(me ? ReadableSurfaces.PlayerNameLocal : ReadableSurfaces.PlayerName));
                 ProfileCard.RegisterNameHover(row.txtName, e.steam_id);   // Sept 6 item a
                 // Show 2v2 elo WITH rating deviation (±RD) so confidence is visible.
                 // Lower RD = more settled rating. Dim/smaller so it doesn't crowd
                 // the headline number. rd defaults to 0 if the server omitted it.
                 if (e.rd > 0)
-                    UIFactory.SetText(row.txtRating, $"{e.rating} <size=72%><color=#9AA0A6>±{e.rd}</color></size>");
+                    UIFactory.SetText(row.txtRating, $"{e.rating} <size=72%><color={ReadableSurfaces.CellOn(ReadableSurfaces.Deviation, rowBack)}>±{e.rd}</color></size>");
                 else
                     UIFactory.SetText(row.txtRating, $"{e.rating}");
                 UIFactory.SetText(row.txtWL, $"{e.series_wins}-{e.series_losses}");
@@ -29175,12 +29152,10 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 UIFactory.SetText(row.txtMate, e.avg_teammate_elo > 0 ? $"{e.avg_teammate_elo}" : "—");
                 UIFactory.SetText(row.txtGold, $"{e.team_gold_earned}");
                 UIFactory.SetText(row.txtXp,   $"{e.team_xp_earned}");
-                // Aug 12 item 2c: podium tint + the readability outline that
-                // has to come with it. No selection branch — unlike the 1v1
+                // Aug 12 item 2c: the podium tint. No selection branch — unlike the 1v1
                 // board these rows are not clickable, so there is no selected
                 // state to paint.
                 UIFactory.SetImageColor(row.root, PodiumRowTint(e.rank));
-                SetTeamLbRowOutline(row, e.rank <= 3);
                 row.root.SetActive(true);
             }
             if (FitBoard(teamLbFit, teamLBHeaderTexts, c => teamLBSortBtns[c] != null ? teamLBSortBtns[c] : (teamLBHeaderTexts[c] as Component)?.gameObject,

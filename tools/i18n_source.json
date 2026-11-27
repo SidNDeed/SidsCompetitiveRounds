@@ -5494,7 +5494,7 @@
   "<color=#888><i>Hidden</i></color>": {
    "surface": "NativeUI",
    "location": "RefreshLeaderboard",
-   "kind": "SetText"
+   "kind": "Tr"
   },
   "<color=#888><i>Loading match history...</i></color>": {
    "surface": "NativeUI",

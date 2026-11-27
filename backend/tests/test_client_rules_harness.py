@@ -2457,6 +2457,8 @@ _UIPASS_CASES = [
     "tint (470) Q4: the ladder's 26 results on gold, on silver and on bronze at the shipped alphas are the pinned tables",
     "tint (470) Q5: for each of the five tints at its alpha the model over the page is not darker than the band over the 1v1 board's ground",
     "tint (470) Q6: the three podium bands over the 1v1 board's ground at the shipped alphas are the pinned colours the next look measures against",
+    # Bug report 470 (the top three rows): the boards' rows carry no outline; every cell colour reads by one table
+    "cell (470) R2: every cell colour of the three boards reads at 4.5 to 1 or more on each of the five row backgrounds, against the model and against the band over the 1v1 board's ground, and is as written on the plain row; no cell is left under 4.5 as written",
     "board: the player column takes what its neighbours do not need, the row stays as wide, none grows and an unknown one stays as built",
     "board: with nothing measured every column is as built",
     "name: without a title the whole column, with one all the title leaves, never under 60 percent",

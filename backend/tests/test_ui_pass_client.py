@@ -71,7 +71,7 @@ def test_u1_every_window_over_the_page_has_an_opaque_box():
 
 # -- U3: readable server colours ---------------------------------------------
 
-READERS = {NU: 19, CU: 1, "MailUI.cs": 2, "PostSessionReport.cs": 1, "ProfileCard.cs": 1, "SpectatorHud.cs": 1}
+READERS = {NU: 20, CU: 1, "MailUI.cs": 2, "PostSessionReport.cs": 1, "ProfileCard.cs": 1, "SpectatorHud.cs": 1, "ReadableSurfaces.cs": 1}
 
 
 def test_u3_every_reader_of_a_server_colour_goes_through_the_rule():
@@ -852,3 +852,68 @@ def test_1b_a_row_with_a_button_at_its_end_fits_its_line_beside_the_button():
     for mutation in (lambda src: _replace(src, NU, "            " + BESIDE_END[2][1] + "\n", ""),
                      lambda src: _replace(src, NU, "pLEFlexW.SetValue(le,1f,null);", "pLEFlexW.SetValue(le,0f,null);")):
         _check(claim, mutation, _comment_in(NU, "        " + FILL_SIG + "\n"))
+
+
+# -- bug report 470 (the top three rows): the boards' rows carry no outline, and every cell reads by one table ---
+#
+# The three boards (1v1 RefreshLeaderboard, 2v2 RefreshTeamTab, FFA RefreshFfaTab, and their row builders) laid a
+# dark TMP outline on rows 1 to 3; it darkened the letters the rule had lifted. It is gone, and every cell colour of
+# those rows comes from ReadableSurfaces' cell table (CellColor, CellOn); the client rules harness judges the table
+# ("cell (470) R2").
+
+BOARD_FILLS = ("private static void RefreshLeaderboard()", "private static void RefreshTeamTab()", "private static void RefreshFfaTab()")
+BOARD_ROWS = ("private static LBRow CreateLBRow(", "private static TeamLBRow CreateTeamLBRow(", "private static FfaLBRow CreateFfaLBRow(")
+OUTLINE_OPS = ("LbRowOutline(", "ApplyOutlineToLabel(", "BuildDarkOutlineMaterial(", "_OutlineWidth", "_OutlineColor")
+CELL_FIELDS = r"txt(?:Rank|Lv|Name|Rating|W|L|WL|Gold|Games|Wins|Top3|AvgPl|WR|Mate|Xp)"
+
+
+def test_470_r1_no_outline_is_laid_on_the_three_boards_rows_and_the_name_tags_keep_theirs():
+    def claim(src):
+        for sig in BOARD_FILLS + BOARD_ROWS:
+            body = _body(src[NU], sig)
+            for op in OUTLINE_OPS:
+                assert body.count(op) == 0, (sig, op)
+        code = _code(src[NU])
+        for op in OUTLINE_OPS:
+            assert code.count(op) == 0, ("NativeUI.cs", op)
+        glow = _code(src["NametagGlowRenderer.cs"])
+        assert glow.count("ApplyOutlineToLabel(") == 0 and glow.count("BuildDarkOutlineMaterial(") == 0
+        # the name tags' own: the glow material's rim and the four labels that take it
+        assert glow.count('clone.SetFloat("_OutlineWidth", 0.15f);') == 1
+        assert code.count("NametagGlowRenderer.ApplyGlowToLabel(") == 4
+    _check(claim,
+           lambda src: _replace(src, NU, "                UIFactory.SetImageColor(row.root,PodiumRowTint(e.rank));\n",
+                                "                UIFactory.SetImageColor(row.root,PodiumRowTint(e.rank));\n"
+                                "                NametagGlowRenderer.ApplyOutlineToLabel(row.txtRating,e.rank<=3,null,null);\n"),
+           _comment_in(NU, "        private static string RowBack(Color tint)"))
+
+
+def test_470_r2_the_three_boards_cells_take_their_colours_from_the_one_table():
+    def claim(src):
+        for sig in BOARD_ROWS:
+            body = _body(src[NU], sig)
+            made = re.findall(r"row\.(%s)\s*=\s*UIFactory\.CreateText\([^;]*?,\s*\d+f,\s*([^,]+)," % CELL_FIELDS, body)
+            assert made, sig
+            for field, colour in made:
+                assert colour.startswith("CellColor(ReadableSurfaces."), (sig, field, colour)
+        for sig in BOARD_FILLS:
+            body = _body(src[NU], sig)
+            set_ = re.findall(r"UIFactory\.SetColor\(row\.(%s),\s*([^;]*)\);" % CELL_FIELDS, body)
+            assert set_, sig
+            for field, colour in set_:
+                assert colour.startswith("CellColor("), (sig, field, colour)
+            assert "#9AA0A6" not in body and "0.84f" not in body, sig
+            assert body.count("ReadableColorRules.Spans(") == (2 if sig == BOARD_FILLS[0] else 1), (sig, "the name cell's tags, and the 1v1 board's hidden gold, against the row")
+        assert _body(src[NU], BOARD_FILLS[0]).count("UIFactory.SetColor(row.txtL,CellColor(ReadableSurfaces.Losses,_back));") == 1
+        assert _code(src[NU]).count("glint ? ReadableSurfaces.TitleGlint.Hex : hex") == 1
+        # the three literals that stand outside the table hold the table's colours
+        rs = _code(src["ReadableSurfaces.cs"])
+        code = _code(src[NU])
+        assert 'internal const string InactiveGrey="#8A8A96";' in code and '"#8A8A96", Use.Lifted)' in rs
+        assert 'internal const string OnlineDot="<color=#66FF88>' in code and '"#66FF88", Use.Shown)' in rs
+        assert 'ReadableColorRules.Spans(I18n.Tr("<color=#888><i>Hidden</i></color>"),_back)' in _body(src[NU], BOARD_FILLS[0]) and '"#888888", Use.Lifted)' in rs
+    for mutation in (lambda src: _replace(src, NU, 'row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Losses),',
+                                          'row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,C_RED,'),
+                     lambda src: _replace(src, NU, "UIFactory.SetColor(row.txtL,CellColor(ReadableSurfaces.Losses,_back));", ""),
+                     lambda src: _replace(src, "ReadableSurfaces.cs", '"#8A8A96", Use.Lifted)', '"#8A8A97", Use.Lifted)')):
+        _check(claim, mutation, _comment_in(NU, "        private static string RowBack(Color tint)"))

@@ -3023,7 +3023,7 @@ SAME_FRAME_PINS = {
                        (None, "oppBuildBody);row.root.SetActive(true);}", 1)],
     "casual history": [("RefreshHistory", "FillRow(casualRows[ri]", 1)],
     # UI pass 1 (1B): the board fit (FitBoard) now follows the row loop, before the count text
-    "leaderboard": [("RefreshLeaderboard", "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}if(FitBoard(lbFit", 1)],
+    "leaderboard": [("RefreshLeaderboard", "row.root.SetActive(true);}if(FitBoard(lbFit", 1)],
     "card statistics": [(None, " + \"|\" + row.tier);\n                row.root.SetActive(true);}}", 1)],
     "live betting": [("RefreshLiveSeries", "ClickHandler.PressHeldUnder(", 1),
                      (None, "                UnityEngine.Object.Destroy(child);\n            }\n            row.SetActive(true);\n", 1)],
@@ -5661,8 +5661,8 @@ R5_SAMEFRAME_NEGATIVES = (
                     "oppBuildBody);System.Action neverCalled = () => { row.root.SetActive(true); };}"),
      ["G16-lint"]),
     ("N-S2-leaderboard-reshow-in-an-uninvoked-expression-lambda",
-     lambda t: _sub(t, N, "SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}if(FitBoard(lbFit",
-                    "SetLbRowOutline(row,e.rank<=3);System.Action neverCalled = () => row.root.SetActive(true);}"
+     lambda t: _sub(t, N, "row.root.SetActive(true);}if(FitBoard(lbFit",
+                    "System.Action neverCalled = () => row.root.SetActive(true);}"
                     "if(FitBoard(lbFit"),
      ["G16-lint"]),
     ("N-S3-bracket-reachable-reshows-removed",

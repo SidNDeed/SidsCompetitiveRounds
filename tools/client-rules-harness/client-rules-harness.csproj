@@ -227,6 +227,7 @@
     <Compile Include="PlayerReportRulesSelfTest.cs" />
     <Compile Include="../../plugin/PageBackdropRules.cs" />
     <Compile Include="../../plugin/ReadableColorRules.cs" />
+    <Compile Include="../../plugin/ReadableSurfaces.cs" />
     <Compile Include="../../plugin/BoardTextRules.cs" />
     <Compile Include="../../plugin/UiAuditRules.cs" />
     <Compile Include="../../plugin/RecordLineRules.cs" />
