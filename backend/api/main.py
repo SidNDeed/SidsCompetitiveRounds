@@ -90246,3 +90246,50 @@ async def _ban_caller(request: Request, db: AsyncSession) -> dict:
     if ban is not None and ban["id"] != row["ban_id"]:
         raise HTTPException(status_code=401, detail="ban_session_required")
     return {"steam_id": row["steam_id"], "ban": ban}
+
+
+
+# The ban page's items (BAN-R7): every message of the caller's own appeal
+# threads (a thread whose root is kind ban_appeal and was sent by the caller)
+# that the caller sent, or that holds the caller's own copy with delivery
+# 'ban_page' or 'delivered' (the copy undeleted), within MAIL_RETENTION_DAYS.
+# A 'suppressed' copy is never shown. Read by GET /api/v1/ban/appeal (the
+# page) and GET /api/v1/ban/me (appeal_rev, the COUNT of the same rows).
+_BAN_APPEAL_ITEMS_FROM_SQL = (
+    " FROM mail_messages m JOIN mail_messages root ON root.id = m.thread_id"
+    " WHERE root.kind = 'ban_appeal' AND root.sender_id = :pid"
+    "   AND m.created_at > NOW() - make_interval(days => CAST(:days AS integer))"
+    "   AND (m.sender_id = :pid OR EXISTS ("
+    "        SELECT 1 FROM mail_recipients r WHERE r.message_id = m.id AND r.recipient_id = :pid"
+    "           AND r.delivery IN ('ban_page', 'delivered') AND r.deleted_at IS NULL))")
+
+
+async def _ban_page_player(db: AsyncSession, steam_id: str):
+    """The live players row's id of the ban session's account, or None (an
+    id ban with no row, a deleted account): such a caller has no items."""
+    return (await db.execute(text(
+        "SELECT id FROM players WHERE steam_id = CAST(:sid AS text) AND deleted_at IS NULL"
+    ), {"sid": steam_id})).scalar()
+
+
+async def _ban_appeal_rev(db: AsyncSession, pid) -> int:
+    if pid is None:
+        return 0
+    return int((await db.execute(text("SELECT COUNT(*)" + _BAN_APPEAL_ITEMS_FROM_SQL),
+                                 {"pid": pid, "days": MAIL_RETENTION_DAYS})).scalar() or 0)
+
+
+@app.get("/api/v1/ban/me", tags=["Mod"])
+async def ban_me(request: Request, db: AsyncSession = Depends(get_db)):
+    """The ban page's state (BAN-MAIL-1), for the ban session X-Ban-Token
+    names (_ban_caller; 401 ban_session_required otherwise): banned, reason,
+    banned_at, ban_expires_at, ban_seconds_left, appeal_rev. After the ban's
+    end, banned false and the four facts null. appeal_rev is the count of
+    the items GET /api/v1/ban/appeal shows. Writes nothing."""
+    caller = await _ban_caller(request, db)
+    ban = caller["ban"]
+    rev = await _ban_appeal_rev(db, await _ban_page_player(db, caller["steam_id"]))
+    if ban is None:
+        return {"banned": False, "reason": None, "banned_at": None, "ban_expires_at": None,
+                "ban_seconds_left": None, "appeal_rev": rev}
+    return {"banned": True, **_ban_facts(ban), "appeal_rev": rev}

@@ -341,3 +341,58 @@ def test_ban_caller_reads_one_header_and_one_table():
     assert names(src) == {"X-Ban-Token", "ban_sessions"}, names(src)
     mutant = src.replace("FROM ban_sessions WHERE", "FROM steam_sessions WHERE")
     assert mutant != src and names(mutant) != {"X-Ban-Token", "ban_sessions"}
+
+
+# -- step 4: GET /api/v1/ban/me ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_ban_me_answers_the_six_keys_while_banned_and_banned_false_after(monkeypatch, enforce):
+    out = {}
+
+    async def body(env):
+        _world(env, enforce=enforce)
+        _steam(env), _seen(env)
+        admin = await _admin(env)
+        async with _client(env) as c:
+            p, token = await _banned(env, c, admin, "Me Account", reason="me-reason", duration_minutes=90)
+            r = await c.get(ME, headers=bh(token))
+            out["during"] = (r.status_code, list(r.json()), r.json())
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
+            r = await c.get(ME, headers=bh(token))
+            out["after"] = (r.status_code, list(r.json()), r.json())
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NULL, expires_at = NOW() - INTERVAL '1 s'"
+                                   " WHERE steam_id = $1", p.sid)
+            r = await c.get(ME, headers=bh(token))
+            out["ended"] = (r.status_code, r.json())
+    case(monkeypatch, body, prefix="bmail")
+    status, keys, answer = out["during"]
+    assert status == 200 and keys == ME_KEYS, out["during"]
+    assert answer["banned"] is True and answer["reason"] == "me-reason" and answer["appeal_rev"] == 0
+    assert answer["banned_at"].endswith("Z") and answer["ban_expires_at"].endswith("Z")
+    assert 0 < answer["ban_seconds_left"] <= 90 * 60
+    for name in ("after", "ended"):
+        got = out[name][-1]
+        assert out[name][0] == 200 and got == {"banned": False, "reason": None, "banned_at": None,
+                                               "ban_expires_at": None, "ban_seconds_left": None,
+                                               "appeal_rev": 0}, (name, got)
+    assert out["after"][1] == ME_KEYS
+
+
+def test_ban_me_refuses_401_with_no_cache_mark(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        _steam(env), _seen(env)
+        admin = await _admin(env)
+        async with _client(env) as c:
+            p, token = await _banned(env, c, admin, "Me Refused")
+            stoken = await session(env, p)
+            for label, headers in (("none", {}), ("unknown", bh("not-a-ban-token")), ("session", bh(stoken)),
+                                   ("as_session", sh(token)), ("ok", bh(token))):
+                r = await c.get(ME, headers=headers)
+                out[label] = (r.status_code, _detail(r), r.headers.get("cache-control"))
+    case(monkeypatch, body, prefix="bmail")
+    assert out.pop("ok")[0] == 200                     # negative control: the ban token passes
+    for label, got in out.items():
+        assert got == (401, "ban_session_required", None), (label, got)
