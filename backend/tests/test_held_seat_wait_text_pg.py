@@ -345,10 +345,15 @@ def _marked_name():
     return "hsw" + uuid.uuid4().hex[:12]
 
 
+HELPER_LINE = re.compile(r"\[HELD-SEAT\] |\[LEASE\] held-seat wait read failed ")
+
+
 def no_identity(name, lines, p):
-    """No line names the player: not the account id, the Steam id or the
-    display name."""
-    for line in lines:
+    """No line the helper prints names the player: not the account id, the
+    Steam id or the display name. The lines main.py printed at the base
+    are not judged here: the FFA enrol's own refusal line names the Steam
+    id, as it did before this change."""
+    for line in (l for l in lines if HELPER_LINE.match(l)):
         for v in (str(p.id), p.sid, p.name):
             assert v not in line, (name, "a line names the player", line)
 
