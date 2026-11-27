@@ -3898,6 +3898,51 @@ def test_tg_n1_mutant_the_time_condition_back_counts_the_reversed_gold(env):
     assert legs == {"trade:" + t1: 2000, "trade:" + t2: 1000}, legs
 
 
+# FIX 2, N2: the review gives each trade at most one leg whatever commits
+# between its two reads. The case removes the trade row on another connection
+# after the first read returns and before the second runs, as a third
+# account's deletion can.
+
+async def _n2_case(ctx, mutant, gone_first):
+    (r, a), subject = await _gold_world(ctx, n=2)
+    card = await _print(ctx, r, subject)
+    _s, t = await propose_gold(ctx, "p", a, r, [], [card], give_gold="2000")
+    assert (await accept_gold(ctx, "acc", r, t))[0] == 200
+    tid = t["trade_id"]
+
+    async def remove():
+        await _q("DELETE FROM pc_trades WHERE id = $1::uuid", tid)
+        assert await _val("SELECT count(*) FROM pc_trades WHERE id = $1::uuid", tid) == 0
+
+    async def after(n):
+        if n == 1 and not gone_first:
+            await remove()
+    if gone_first:
+        await remove()
+    maker = await ctx.session("n2")
+    async with maker() as db:
+        proxy = _EditedDb(db, params={"seen": []} if mutant else None, after=after)
+        legs = [(leg[0], leg[3]) for leg in await main._pc_trade_review_legs(proxy, r.pid, 24)]
+    return tid, a.pid, legs
+
+
+def test_tg_n2_a_trade_whose_row_goes_between_the_two_reads_gives_one_leg(env):
+    tid, other, legs = scenario(env, lambda ctx: _n2_case(ctx, mutant=False, gone_first=False))
+    assert legs == [(other, 2000)], (tid, legs)
+
+
+def test_tg_n2_mutant_without_the_exclusion_the_trade_gives_two_legs(env):
+    """The negative control: the second read's list of trades the first
+    returned emptied; the trade gives its row's leg and its ledger leg."""
+    tid, other, legs = scenario(env, lambda ctx: _n2_case(ctx, mutant=True, gone_first=False))
+    assert sorted(legs) == sorted([(other, 2000), ("trade:" + tid, 2000)]), legs
+
+
+def test_tg_n2_control_a_trade_whose_row_went_before_the_first_read_gives_its_ledger_leg_once(env):
+    tid, _other, legs = scenario(env, lambda ctx: _n2_case(ctx, mutant=False, gone_first=True))
+    assert legs == [("trade:" + tid, 2000)], legs
+
+
 # H2: (a) a spent propose nonce answers its stored trade only to a request of
 # the same terms and generation; (b) decline and cancel hand a
 # second-generation trade only to a caller that states the capability.

@@ -35256,9 +35256,19 @@ async def _pc_trade_review_legs(db: AsyncSession, receiver: str, window_hours: i
     account, value received, value given, gold received, gold given), a card
     at the public shard value of its print's rarity, gold at face. A trade
     row that stands gives its leg; a gold trade whose row an account
-    deletion removed gives its gold leg from the receiver's ledger (below)."""
+    deletion removed gives its gold leg from the receiver's ledger (below).
+
+    Each trade gives at most ONE leg whatever commits between the two
+    statements (fix 2, N2): the second leaves out every trade the first
+    returned. The one caller, the accept's G9, holds its own trade row
+    (L2), the pair's players rows (L3), its prints (L4) and the shared
+    identity keys of its parties and subjects (L1); none of these is taken
+    by the deletion of a third account, whose DELETE of the trade rows
+    naming it (delete_player_data) removes a trade of that account and
+    `receiver` without waiting on them."""
     rows = (await db.execute(text("""
-        SELECT CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.pair_hi ELSE t.pair_lo END AS other,
+        SELECT CAST(t.id AS text) AS trade,
+               CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.pair_hi ELSE t.pair_lo END AS other,
                COALESCE((SELECT array_agg(p.rarity::text) FROM pc_prints p
                           WHERE p.id = ANY(CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.b_prints ELSE t.a_prints END)),
                         CAST('{}' AS text[])) AS rarities_in,
@@ -35278,9 +35288,12 @@ async def _pc_trade_review_legs(db: AsyncSession, receiver: str, window_hours: i
     # The gold of a trade whose row no longer stands (an account deletion
     # removes every trade row naming the deleted party), from the receiver's
     # OWN ledger rows, which the deletion leaves in place: one leg per such
-    # trade, not reversed, its gold at face. The other account is not
+    # trade, not reversed (its reversal matched by player, reason and trade
+    # id alone, as in _pc_trade_gold_received), its gold at face, and not a
+    # trade the statement above returned. The other account is not
     # carried: each such trade is its own unnamed account (keyed by the
     # trade id), and its cards are not known (they left with the row).
+    seen = [str(x["trade"]) for x in rows]
     for x in (await db.execute(text("""
         SELECT g.reference_id AS trade,
                sum(CASE WHEN g.reason = 'trade_gold_received' THEN g.amount ELSE 0 END) AS gold_in,
@@ -35295,9 +35308,11 @@ async def _pc_trade_review_legs(db: AsyncSession, receiver: str, window_hours: i
            AND NOT EXISTS (SELECT 1 FROM pc_trades t
                             WHERE t.id = CASE WHEN g.reference_id ~ CAST(:uuid_re AS text)
                                               THEN CAST(g.reference_id AS uuid) END)
+           AND g.reference_id <> ALL(CAST(:seen AS text[]))
          GROUP BY g.reference_id
          ORDER BY g.reference_id
-    """), {"r": receiver, "h": int(window_hours), "uuid_re": _PC_TRADE_LEDGER_REF_RE})).mappings().all():
+    """), {"r": receiver, "h": int(window_hours), "uuid_re": _PC_TRADE_LEDGER_REF_RE,
+           "seen": seen})).mappings().all():
         legs.append(("trade:" + str(x["trade"]), int(x["gold_in"]), int(x["gold_out"]),
                      int(x["gold_in"]), int(x["gold_out"])))
     return legs
