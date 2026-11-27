@@ -112,7 +112,7 @@ namespace CompetitiveRounds
             string got = sb.ToString();
             Case(r, "the answer table",
                  got == "200/=Sent>Choice;400/=NotAccepted>Same;401/=SignIn>Auth;403/=NotAccepted>Run;"
-                      + "404/game_not_found=GameGone>Game;404/=Unavailable>Run;409/=AlreadyReported>Choice;"
+                      + "404/game_not_found=GameGone>Game;404/=Unavailable>Run;409/already_reported=AlreadyReported>Choice;"
                       + "413/=TooLarge>Same;422/player_not_in_game=NotInGame>Choice;422/=NotAccepted>Same;426/=NeedsUpdate>Run;"
                       + "429/report_limit=DailyLimit>Run;429/=Unavailable>Run;503/player_reports_off=TurnedOff>Run;"
                       + "503/=Unavailable>Run", got);
@@ -218,6 +218,7 @@ namespace CompetitiveRounds
             After(r, 404, "game_not_found", Exp("GameGone", GG, GG, GG, GG, N, GG));
             After(r, 404, "", ExpAll("Unavailable", "RunClosed(Unavailable)"));
             After(r, 409, "already_reported", Exp("AlreadyReported", AR, AR, AR, N, N, AR));
+            After(r, 409, "", Exp("NotAccepted", RNA, N, N, N, N, RNA));       // a 409 without rule 8's code (the ban gate's): not accepted, the choice stays open
             After(r, 413, "body_too_large", Exp("TooLarge", RTL, N, N, N, N, RTL));
             After(r, 422, "player_not_in_game", Exp("NotInGame", NIG, NIG, NIG, N, N, NIG));
             After(r, 422, "bad_reason", Exp("NotAccepted", RNA, N, N, N, N, RNA));

@@ -175,9 +175,9 @@ namespace CompetitiveRounds
             { Status = status; Code = code; Outcome = outcome; Closes = closes; }
         }
 
-        /// <summary>One row per answer the submit can get. A status with no row
-        /// (a 500, a 502) is NoAnswerRow: the request was not judged, so
-        /// nothing closes and nothing is sent again without a press.</summary>
+        /// <summary>One row per answer the form names; a row with a code is met by that code only.
+        /// An answer no row meets is OtherRefusalRow for a 4xx, and NoAnswerRow otherwise (a 500, a 502):
+        /// that request was not judged, so nothing closes and nothing is sent again without a press.</summary>
         internal static readonly AnswerRow[] Answers =
         {
             new AnswerRow(200, "",                   Outcome.Sent,            Closes.Choice),
@@ -186,7 +186,7 @@ namespace CompetitiveRounds
             new AnswerRow(403, "",                   Outcome.NotAccepted,     Closes.Run),
             new AnswerRow(404, "game_not_found",     Outcome.GameGone,        Closes.Game),
             new AnswerRow(404, "",                   Outcome.Unavailable,     Closes.Run),
-            new AnswerRow(409, "",                   Outcome.AlreadyReported, Closes.Choice),
+            new AnswerRow(409, "already_reported",   Outcome.AlreadyReported, Closes.Choice),
             new AnswerRow(413, "",                   Outcome.TooLarge,        Closes.Same),
             new AnswerRow(422, "player_not_in_game", Outcome.NotInGame,       Closes.Choice),
             new AnswerRow(422, "",                   Outcome.NotAccepted,     Closes.Same),
@@ -197,9 +197,9 @@ namespace CompetitiveRounds
             new AnswerRow(503, "",                   Outcome.Unavailable,     Closes.Run),
         };
         internal static readonly AnswerRow NoAnswerRow = new AnswerRow(0, "", Outcome.NotSent, Closes.Nothing);
-        /// <summary>A 4xx the table does not name (a proxy's own refusal): the
-        /// identical request is not sent again, and the form says it was not
-        /// accepted. No answer is dropped without a line on screen.</summary>
+        /// <summary>A 4xx no row meets (a proxy's own refusal; a 409 without rule 8's
+        /// already_reported, such as the ban gate's): the identical request is not sent
+        /// again, and the form says it was not accepted. No answer is dropped without a line on screen.</summary>
         internal static readonly AnswerRow OtherRefusalRow = new AnswerRow(0, "", Outcome.NotAccepted, Closes.Same);
 
         internal static AnswerRow FindAnswer(int status, string code)

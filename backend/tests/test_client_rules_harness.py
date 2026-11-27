@@ -2733,6 +2733,7 @@ _PLAYER_REPORT_CASES = [
     'after 404 game_not_found',
     'after 404',
     'after 409 already_reported',
+    'after 409',
     'after 413 body_too_large',
     'after 422 player_not_in_game',
     'after 422 bad_reason',
