@@ -133,7 +133,7 @@ def failures(texts, consts=None):
         bad.append("the client asks %s" % sorted(asked))
     for call in sorted(asked - routes):
         bad.append("no route %s %s" % call)
-    for path in sorted(set(re.findall(r'"(/api/v1/ban/[a-z_/]+)"', rules))):
+    for path in sorted(set(re.findall(r'"(/api/v1/ban/[^"?{]*)"', rules))):
         if not any(p == path for _m, p in routes):
             bad.append("BanRules names %s, no route" % path)
     # the header: StampVersionHeader, the excerpt's text before its first request method
@@ -164,8 +164,13 @@ def failures(texts, consts=None):
         if len(m) != 1 or float(m[0]) != float(consts[key]):
             bad.append("%s is %s, the server's %s" % (const, m, consts[key]))
     # words
+    # every string literal of the two copies that is one token starting with a lower-case letter (digits, capitals
+    # after the first, hyphens and one letter included). Not seen here: a literal that starts otherwise or holds
+    # a space (display text). The keys the parsers read are judged in every form by _cs_keys (answer_failures),
+    # which fails on a read it does not know; this sweep adds every other quoted word of that form.
     words = server_words()
-    quoted = set(re.findall(r'"([a-z][a-z_]{1,40})"', rules)) | set(re.findall(r'"([a-z][a-z_]{1,40})"', state))
+    token = r'"([a-z][A-Za-z0-9_\-]*)"'
+    quoted = set(re.findall(token, rules)) | set(re.findall(token, state))
     for w in sorted(quoted - words - set(OTHER)):
         bad.append("the client quotes %r, which no ban route writes" % w)
     fallback = _consts(main.check_player_registered)
@@ -426,9 +431,25 @@ def _cs_method(text, name):
     return m[0]
 
 
+_CS_READERS = ("Str", "Long", "Raw", "Bool")
+_CS_METHODS = ("ContainsKey", "TryGetValue")
+
+
 def _cs_keys(body, var):
-    return (set(re.findall(r'(?:Str|Long|Raw|Bool)\(%s, "([a-z_]+)"\)' % var, body))
-            | set(re.findall(r'\b%s\.(?:ContainsKey|TryGetValue)\("([a-z_]+)"' % var, body)))
+    """The keys a C# body reads off the dictionary `var`: Str|Long|Raw|Bool(var, "k"), var.ContainsKey("k"),
+    var.TryGetValue("k", ...) and var["k"], any key text. Any other read of `var` -- another accessor taking
+    it first, a key that is not a literal, another method, an indexer by a non-literal -- fails, naming the
+    form (FIX2 section 4); `out var` and `var == null` are no read of a key."""
+    v = re.escape(var)
+    keys = set(re.findall(r'\b(?:%s)\(%s, "([^"]+)"' % ("|".join(_CS_READERS), v), body))
+    keys |= set(re.findall(r'\b%s\.(?:%s)\("([^"]+)"' % (v, "|".join(_CS_METHODS)), body))
+    keys |= set(re.findall(r'\b%s\["([^"]+)"\]' % v, body))
+    unknown = [m.group(0) for m in re.finditer(r'\b(\w+)\(%s,\s*(?!["\s])' % v, body)]
+    unknown += [m.group(0) for m in re.finditer(r'\b(\w+)\(%s, "' % v, body) if m.group(1) not in _CS_READERS]
+    unknown += [m.group(0) for m in re.finditer(r'(?<![\w.])%s\.(\w+)' % v, body) if m.group(1) not in _CS_METHODS]
+    unknown += [m.group(0) for m in re.finditer(r'\b%s\[(?!")' % v, body)]
+    assert not unknown, ("_cs_keys: %s is read in a form this reader does not know" % var, unknown)
+    return keys
 
 
 def _route_query_bound(path, name):
@@ -478,11 +499,13 @@ def answer_failures(texts, srcs):
         bad.append("the page's items emit %s, the client parses %s" % (items, sorted(item_keys)))
     # 2. the sender word: the caller's own is a word the client takes as its own, every other is not
     own = set(re.findall(r'string\.Equals\(From, "([a-z]+)"', rules))
+    # every IfExp with a string arm counts (a nested or one-sided choice of the word is then refused, not passed)
     words = [n for n in ast.walk(_fn(srcs, "ban_appeal_thread")) if isinstance(n, ast.IfExp)
-             and isinstance(n.body, ast.Constant) and isinstance(n.orelse, ast.Constant)]
-    if len(words) != 1 or words[0].body.value not in own or words[0].orelse.value in own:
+             and any(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in (n.body, n.orelse))]
+    if len(words) != 1 or not all(isinstance(a, ast.Constant) for a in (words[0].body, words[0].orelse)) \
+            or words[0].body.value not in own or words[0].orelse.value in own:
         bad.append("the page's from words %s, the client's own words %s"
-                   % ([(w.body.value, w.orelse.value) for w in words], sorted(own)))
+                   % ([ast.unparse(w) for w in words], sorted(own)))
     # 3. the (status, code) pairs the client compares: every emission of that status is that code
     for method, funcs in CODE_READERS.items():
         body = _cs_method(rules, method)
@@ -636,3 +659,17 @@ def test_an_answer_form_the_readers_do_not_know_fails_naming_it(plant):
     with pytest.raises(AssertionError) as e:
         answer_failures(texts, srcs)
     assert "a form this reader does not know" in str(e.value) and named in str(e.value), str(e.value)
+
+
+@pytest.mark.parametrize("plant", [("Str(m, \"reason\")", "Int(m, \"reason\")"),
+                                   ("Str(m, \"reason\")", "Str(m, key)"),
+                                   ("m.ContainsKey(\"detail\")", "m.Has(\"detail\")")],
+                         ids=["another accessor", "a key that is no literal", "another method"])
+def test_a_client_read_the_key_reader_does_not_know_fails_naming_it(plant):
+    """FIX2 section 4: _cs_keys fails on a read of the answer it does not know (the first of each in BanRules)."""
+    texts = load()
+    old, new = plant
+    assert old in texts["BanRules.cs"], old
+    texts = dict(texts, **{"BanRules.cs": texts["BanRules.cs"].replace(old, new, 1)})
+    with pytest.raises(AssertionError, match="a form this reader does not know"):
+        answer_failures(texts, emitter_sources())

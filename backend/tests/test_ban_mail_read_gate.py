@@ -48,20 +48,30 @@ def _scratch_first(app, path):
 
 
 def _pass_branches():
-    """The class tuples of read_gate()'s `if cls in (...):` branches that end in a bare return after only
-    census_add calls (the branch that counts and admits)."""
+    """The class tuples of read_gate()'s `if cls in (A, B, ...):` branches that end in a bare return (the
+    branch that admits). Every `if` whose test names `cls` and whose body ends in a return of no value or of
+    None is read: one testing `cls` in another form (==, a set, a named tuple, an attribute element) fails,
+    naming it (FIX2 section 4). Each tuple element is a Name of read_gate."""
     import ast
     import inspect
     import textwrap
     tree = ast.parse(textwrap.dedent(inspect.getsource(read_gate.read_gate)))
     out = []
     for node in ast.walk(tree):
-        if (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
-                and isinstance(node.test.left, ast.Name) and node.test.left.id == "cls"
-                and isinstance(node.test.ops[0], ast.In) and isinstance(node.test.comparators[0], ast.Tuple)
-                and isinstance(node.body[-1], ast.Return) and node.body[-1].value is None
-                and len(node.test.comparators[0].elts) > 2):
-            out.append([getattr(read_gate, e.id) for e in node.test.comparators[0].elts if isinstance(e, ast.Name)])
+        if not (isinstance(node, ast.If) and node.body and isinstance(node.body[-1], ast.Return)
+                and (node.body[-1].value is None or (isinstance(node.body[-1].value, ast.Constant)
+                                                     and node.body[-1].value.value is None))):
+            continue
+        if not any(isinstance(n, ast.Name) and n.id == "cls" for n in ast.walk(node.test)):
+            continue
+        t = node.test
+        ok = (isinstance(t, ast.Compare) and isinstance(t.left, ast.Name) and t.left.id == "cls"
+              and len(t.ops) == 1 and isinstance(t.ops[0], ast.In) and isinstance(t.comparators[0], ast.Tuple)
+              and all(isinstance(e, ast.Name) for e in t.comparators[0].elts)
+              and node.body[-1].value is None)
+        assert ok, ("_pass_branches: an admitting branch tests cls in a form this reader does not know",
+                    ast.unparse(t))
+        out.append([getattr(read_gate, e.id) for e in t.comparators[0].elts])
     return out
 
 
@@ -70,10 +80,13 @@ def test_the_two_templates_are_class_ban_and_ungated():
     for t in BAN_GETS:
         assert read_gate.route_class(t) == read_gate.C_BAN, t
     assert read_gate.C_BAN in read_gate.UNGATED_CLASSES
-    # the pass itself: read_gate()'s one branch that admits a class without reading the stage's refusal; the
+    # the pass itself: the one branch of read_gate() that admits the ban class without reading the stage's
+    # refusal; the
     # tuples UNGATED_CLASSES (the advert) and _UNKNOWN_EXEMPT (read by no function) do not decide it
+    # every admitting branch is read (FIX2 section 4: the reader no longer drops a tuple of two, which hid
+    # (OPEN, WRITE_ON_GET)); the ban class stands in exactly one of them
     passes = _pass_branches()
-    assert len(passes) == 1 and read_gate.C_BAN in passes[0], passes
+    assert len(passes) >= 1 and [read_gate.C_BAN in p for p in passes].count(True) == 1, passes
     assert read_gate.C_BAN not in read_gate._NO_OPERATOR_VERSION_EXEMPTION
     # no other named list holds them
     for name in ("OPEN", "WRITE_ON_GET", "ADMIN_SIGNED", "PORTAL", "INTERNAL_NAMED", "BOT_ONLY", "PLAYER", "PROBE"):
