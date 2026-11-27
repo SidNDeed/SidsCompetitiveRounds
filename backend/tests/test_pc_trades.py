@@ -3730,6 +3730,100 @@ def test_tg_h1_mutant_the_review_without_the_ledger_legs_does_not_fire(env):
     assert scenario(env, lambda ctx: _h1_review_case(ctx, mutant=True)) == 0
 
 
+# H2: (a) a spent propose nonce answers its stored trade only to a request of
+# the same terms and generation; (b) decline and cancel hand a
+# second-generation trade only to a caller that states the capability.
+
+async def _old_replay(db, request, actor_pid, nonce, digest, gen2):
+    """The replay before H2 (the negative control): the stored trade for any
+    request under the spent nonce, whatever its terms."""
+    spent = (await db.execute(main.text("""
+        SELECT trade_id FROM pc_trade_spent_nonces
+         WHERE proposer = CAST(:actor AS uuid) AND propose_nonce = CAST(:nonce AS text)
+    """), {"actor": actor_pid, "nonce": nonce})).scalar_one_or_none()
+    if spent is None:
+        return None
+    view = await main._pc_trade_projection(db, request, str(spent), actor_pid)
+    if view is None:
+        raise main._pc_trade_refusal("already_processed", permanent=True)
+    return {**view, "replayed": True}
+
+
+async def _h2_replay_case(ctx, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_replay", _old_replay)
+    (a, b), subject = await _gold_world(ctx)
+    mine, theirs, other = await _print(ctx, a, subject), await _print(ctx, b, subject), await _print(ctx, b, subject)
+    nonce = _nonce()
+    status, first = await propose(ctx, "p", a, b, [mine], [theirs], nonce=nonce)
+    assert status == 200 and first["replayed"] is False, first
+    same = await propose(ctx, "same", a, b, [mine], [theirs], nonce=nonce)
+    terms = await propose(ctx, "terms", a, b, [mine], [other], nonce=nonce)
+    gen = await propose_gold(ctx, "gen", a, b, [mine], [theirs], give_gold="10", nonce=nonce)
+    rows = await _val("SELECT count(*) FROM pc_trades")
+    return first, same, terms, gen, rows
+
+
+def test_tg_h2_a_spent_propose_nonce_answers_only_the_same_terms(env):
+    first, same, terms, gen, rows = scenario(env, lambda ctx: _h2_replay_case(ctx, mutant=False))
+    assert same[0] == 200 and same[1]["replayed"] is True and same[1]["trade_id"] == first["trade_id"], same
+    assert _err(terms) == (409, "already_processed"), terms
+    assert _err(gen) == (409, "already_processed"), gen
+    assert rows == 1
+
+
+def test_tg_h2_mutant_the_replay_without_the_terms_answers_the_stored_trade(env):
+    """The negative control: the replay before H2 answers the first trade to
+    the request of other terms and to the second-generation request."""
+    first, same, terms, gen, rows = scenario(env, lambda ctx: _h2_replay_case(ctx, mutant=True))
+    assert terms[0] == 200 and terms[1]["trade_id"] == first["trade_id"], terms
+    assert gen[0] == 200 and gen[1]["trade_id"] == first["trade_id"], gen
+
+
+async def _close_caps(ctx, name, fn, action, actor, trade, caps):
+    nonce = _nonce()
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, action, trade["trade_id"], trade["digest"]))
+    kw = {} if caps is None else {"caps": caps}
+    return await _call(ctx, name, fn, request=REQ, steam_id=actor.steam, sig=sig, nonce=nonce,
+                       trade_id=trade["trade_id"], digest=trade["digest"], **kw)
+
+
+async def _h2_close_case(ctx, action, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_caps", lambda caps: True)
+    fn = main.pc_trade_decline if action == "decline" else main.pc_trade_cancel
+    (a, b, c), subject = await _gold_world(ctx, n=3)
+    card = await _print(ctx, b, subject)
+    _s, gold = await propose_gold(ctx, "p2", a, b, [], [card], give_gold="10")
+    mine, theirs = await _print(ctx, a, subject), await _print(ctx, c, subject)
+    _s, first = await propose(ctx, "p1", a, c, [mine], [theirs])       # another pair: no cooldown between
+    plain = await _close_caps(ctx, "plain", fn, action, b if action == "decline" else a, gold, None)
+    row = await _q("SELECT status, closed_at, closed_by, close_nonce FROM pc_trades WHERE id = $1::uuid",
+                   gold["trade_id"])
+    capable = await _close_caps(ctx, "capable", fn, action, b if action == "decline" else a, gold,
+                                _pc.TRADE_GEN2_CAPS)
+    gen1 = await _close_caps(ctx, "gen1", fn, action, c if action == "decline" else a, first, None)
+    return plain, tuple(row[0]), capable, gen1
+
+
+@pytest.mark.parametrize("action", ["decline", "cancel"])
+def test_tg_h2_a_close_hands_a_second_generation_trade_only_to_a_capable_caller(env, action):
+    plain, row, capable, gen1 = scenario(env, lambda ctx: _h2_close_case(ctx, action, mutant=False))
+    assert _err(plain) == (409, "outdated"), plain
+    assert row == ("proposed", None, None, None), row                 # nothing written
+    state = "declined" if action == "decline" else "cancelled"
+    assert capable[0] == 200 and capable[1]["state"] == state and capable[1]["give_gold"] in (0, 10), capable
+    assert gen1[0] == 200 and gen1[1]["state"] == state and "give_gold" not in gen1[1], gen1
+
+
+@pytest.mark.parametrize("action", ["decline", "cancel"])
+def test_tg_h2_mutant_a_close_without_the_capability_gate_hands_the_body(env, action):
+    """The negative control: with the capability check passing for every
+    caller, the caller without the word receives the trade with its gold."""
+    plain, _row, _capable, _gen1 = scenario(env, lambda ctx: _h2_close_case(ctx, action, mutant=True))
+    assert plain[0] == 200 and "give_gold" in plain[1], plain
+
+
 # C6, measured (ruling point 8): the statements one accept sends, counted on
 # the accepting client's own connection (Ctx's before_cursor_execute log; the
 # driver's BEGIN and COMMIT are not statements of that log). Every statement

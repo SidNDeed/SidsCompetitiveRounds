@@ -34721,11 +34721,13 @@ def _pc_trade_view_base(t, viewer_pid: str, prints: dict, ctx, slim: bool = Fals
     }
 
 
-async def _pc_trade_projection(db: AsyncSession, request, trade_id: str, viewer_pid: str) -> dict | None:
+async def _pc_trade_projection(db: AsyncSession, request, trade_id: str, viewer_pid: str,
+                               row=None) -> dict | None:
     """The stored projection of one trade from its viewer's side, or None
-    when retention or a data deletion has removed the row."""
-    t = (await db.execute(text(_PC_TRADE_ROW_SQL + " WHERE t.id = CAST(:t AS uuid)"),
-                          {"t": trade_id})).mappings().first()
+    when retention or a data deletion has removed the row. `row`: the
+    trade's _PC_TRADE_ROW_SQL row when the caller has just read it."""
+    t = row if row is not None else (await db.execute(text(_PC_TRADE_ROW_SQL + " WHERE t.id = CAST(:t AS uuid)"),
+                                                      {"t": trade_id})).mappings().first()
     if t is None:
         return None
     ctx = await _pc_face_ctx(db, _pc_locale(request))
@@ -34747,19 +34749,26 @@ async def _pc_trade_word_gate(db: AsyncSession, need_ready: bool) -> None:
         raise _pc_trade_refusal("trading_unavailable", 503, retry_after=60)
 
 
-async def _pc_trade_replay(db: AsyncSession, request, actor_pid: str, nonce: str):
+async def _pc_trade_replay(db: AsyncSession, request, actor_pid: str, nonce: str, digest: str, gen2: bool):
     """P4 / P9: a spent (proposer, nonce) answers the stored projection with
-    replayed: true, or, once retention has deleted the trade row, 409
-    already_processed; None when the nonce is unspent. No write."""
+    replayed: true only when the stored trade has the request's terms: its
+    digest is the request's `digest` (the digest of the canonical item list,
+    the generation word included, which P3 held equal to the request's
+    terms) and its generation is the request's (`gen2`). A spent nonce whose
+    trade has other terms or another generation, or whose row retention or a
+    data deletion has removed, answers 409 already_processed (permanent).
+    None when the nonce is unspent. No write."""
     spent = (await db.execute(text("""
         SELECT trade_id FROM pc_trade_spent_nonces
          WHERE proposer = CAST(:actor AS uuid) AND propose_nonce = CAST(:nonce AS text)
     """), {"actor": actor_pid, "nonce": nonce})).scalar_one_or_none()
     if spent is None:
         return None
-    view = await _pc_trade_projection(db, request, str(spent), actor_pid)
-    if view is None:
+    t = (await db.execute(text(_PC_TRADE_ROW_SQL + " WHERE t.id = CAST(:t AS uuid)"),
+                          {"t": str(spent)})).mappings().first()
+    if t is None or t["digest"] != digest or _pc_trade_gen2(t) != bool(gen2):
         raise _pc_trade_refusal("already_processed", permanent=True)
+    view = await _pc_trade_projection(db, request, str(spent), actor_pid, row=t)
     return {**view, "replayed": True}
 
 
@@ -35385,7 +35394,8 @@ async def _pc_trade_propose_tx(request, db: AsyncSession, steam_id: str, sig: st
     actor = str(player.id)
     if _pc.trade_digest(_pc.trade_items(steam_id, give_ids, to, get_ids, gold=gold)) != digest:   # P3
         raise _pc_trade_refusal("bad_terms", permanent=True)
-    replay = await _pc_trade_replay(db, request, actor, nonce)                     # P4
+    gen2 = gold is not None or max(len(give_ids), len(get_ids)) > int(_pc.PC_TRADE["prints_per_side_max"])
+    replay = await _pc_trade_replay(db, request, actor, nonce, digest, gen2)       # P4
     if replay is not None:
         return replay
     cp = (await db.execute(text("""
@@ -35401,7 +35411,7 @@ async def _pc_trade_propose_tx(request, db: AsyncSession, steam_id: str, sig: st
     if not await _pc_trade_try_identities(db, [to, *subjects], actor=steam_id):
         raise _pc_trade_refusal("busy", retry_after=3)
     await _pc_trade_lock_players(db, [actor, cp_pid])                              # P8 (L3)
-    replay = await _pc_trade_replay(db, request, actor, nonce)                     # P9
+    replay = await _pc_trade_replay(db, request, actor, nonce, digest, gen2)       # P9
     if replay is not None:
         return replay
     locked = await _pc_trade_lock_prints(db, give_ids + get_ids)                   # P10 (L4)
@@ -35444,7 +35454,7 @@ async def _pc_trade_propose_tx(request, db: AsyncSession, steam_id: str, sig: st
     if claimed is None:
         await db.rollback()
         await _pc_trade_timeouts(db)
-        replay = await _pc_trade_replay(db, request, actor, nonce)
+        replay = await _pc_trade_replay(db, request, actor, nonce, digest, gen2)
         if replay is not None:
             return replay
         raise _pc_trade_refusal("busy", retry_after=1)
@@ -35693,7 +35703,7 @@ def _pc_trade_close_replay(t, actor: str, nonce: str):
 
 
 async def _pc_trade_close_tx(request, db: AsyncSession, action: str, steam_id: str, sig: str,
-                             nonce: str, trade_id: str, digest: str):
+                             nonce: str, trade_id: str, digest: str, caps=None):
     await _pc_trade_timeouts(db)                                                   # DT
     await _pc_trade_word_gate(db, need_ready=False)                                # D0 (no kill switch)
     tid = _pc_trade_uuid(trade_id)
@@ -35710,6 +35720,8 @@ async def _pc_trade_close_tx(request, db: AsyncSession, action: str, steam_id: s
         raise _pc_trade_refusal("wrong_party", permanent=True)
     if t["digest"] != digest:
         raise _pc_trade_refusal("bad_terms", permanent=True)
+    if _pc_trade_gen2(t) and not _pc_trade_caps(caps):                             # G3c: before any lock
+        raise _pc_trade_refusal("outdated", permanent=False)
     if _pc_trade_close_replay(t, actor, nonce):                                    # D2
         view = await _pc_trade_projection(db, request, tid, actor)
         return {**view, "replayed": True}
@@ -35741,13 +35753,16 @@ async def pc_trade_decline(
     nonce: str = Query(..., max_length=64),
     trade_id: str = Query(..., max_length=64),
     digest: str = Query(..., max_length=64),
+    caps: str | None = Query(None, max_length=64),
     db: AsyncSession = Depends(get_db),
 ):
     """Decline a trade proposed to `steam_id` (3.6): HMAC over
     pctrade:{steam}:{nonce}:decline:{trade_id}:{digest}, strict session.
-    Works while trading is switched off; moves nothing."""
+    Works while trading is switched off; moves nothing. A second-generation
+    trade (434) answers 409 outdated, before any lock and with nothing
+    written, unless `caps` (unsigned) names player_cards.TRADE_GEN2_CAPS."""
     return await _pc_trade_guarded(db, _pc_trade_close_tx(
-        request, db, "decline", steam_id, sig, nonce, trade_id, digest))
+        request, db, "decline", steam_id, sig, nonce, trade_id, digest, caps))
 
 
 @app.post("/api/v1/pc/trades/cancel", tags=["Player Cards"])
@@ -35758,13 +35773,16 @@ async def pc_trade_cancel(
     nonce: str = Query(..., max_length=64),
     trade_id: str = Query(..., max_length=64),
     digest: str = Query(..., max_length=64),
+    caps: str | None = Query(None, max_length=64),
     db: AsyncSession = Depends(get_db),
 ):
     """Cancel a trade `steam_id` proposed (3.6): HMAC over
     pctrade:{steam}:{nonce}:cancel:{trade_id}:{digest}, strict session.
-    Works while trading is switched off; moves nothing."""
+    Works while trading is switched off; moves nothing. A second-generation
+    trade (434) answers 409 outdated, before any lock and with nothing
+    written, unless `caps` (unsigned) names player_cards.TRADE_GEN2_CAPS."""
     return await _pc_trade_guarded(db, _pc_trade_close_tx(
-        request, db, "cancel", steam_id, sig, nonce, trade_id, digest))
+        request, db, "cancel", steam_id, sig, nonce, trade_id, digest, caps))
 
 
 # ---- reads (3.7): never write -- no void, no expiry, no touch ----
