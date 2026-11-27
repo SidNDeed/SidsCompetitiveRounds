@@ -1528,6 +1528,15 @@
           "f26687de9d0457b52bef6b840e8982b64dbb06fd"
         ],
         [
+          "/api/v1/auth/steam/banned",
+          [
+            "POST"
+          ],
+          "main",
+          "steam_auth_banned",
+          "ac75edc0884e325c0fb3e445131b1f26253c235f"
+        ],
+        [
           "/api/v1/bets",
           [
             "POST"
@@ -1894,7 +1903,7 @@
           ],
           "main",
           "health_check",
-          "adda3331b1e86e718bf7047f527ef485c0eac381"
+          "50665c34ada9d69a2d8ed48334dd8ffc101b7f70"
         ],
         [
           "/api/v1/i18n/approved",
@@ -4584,6 +4593,7 @@
     "GET /api/v1/admin/read-census -> main.admin_read_census",
     "GET /api/v1/read-gate/probe -> main.read_gate_probe",
     "POST /api/v1/admin/ban/details -> main.admin_ban_details",
-    "GET /api/v1/admin/bans/links -> main.admin_ban_links"
+    "GET /api/v1/admin/bans/links -> main.admin_ban_links",
+    "POST /api/v1/auth/steam/banned -> main.steam_auth_banned"
   ]
 }

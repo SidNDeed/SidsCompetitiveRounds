@@ -1,0 +1,343 @@
+"""BAN-MAIL-1 on PostgreSQL: the ban session's routes, their statuses and keys (RULING-BAN-MAIL-T0 section 5, M1).
+
+Through main.app (its middlewares included, the database dependency bound to the case schema of inv_pg), with
+real admin signatures for the bans. Steam is a stand-in for main._steam_ticket_check (ALT-BAN-1's helper, which
+the mint calls for its verification), and ALT-BAN-1's recording, main._ban_ticket_seen, a recorder.
+
+Step 3, the mint, POST /api/v1/auth/steam/banned:
+  200 ban_token, expires_in, reason, banned_at, ban_expires_at, ban_seconds_left in that order, no-store; the
+      token stored as its sha256 only, bound to the ban's id, one row per account; expires_in bounded by the
+      ban's seconds left; with STEAM_AUTH_ENFORCE on and off.
+  400 bad_ticket, 503 ban_session_unavailable (no Steam key, also when the helper says no_key), 409 not_banned
+      (before Steam, and again under the identity key), 429 within 60 s of the last mint (before Steam, and again
+      under the key), 401 ticket_verification_failed, 410 account_deleted.
+  _ban_ticket_seen: one call site, in the route, after _ban_mint; called with no transaction open, after the
+      verification only, on 200 and 410 (and the outcomes after the key); a stand-in that raises leaves 200 and
+      410 as they were.
+  _ban_caller: no header, an unknown token, an expired one, one bound to an earlier ban: 401
+      ban_session_required with no Cache-Control mark; a session token is not a ban token.
+Every mutant has its negative control in the same test.
+
+CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
+"""
+
+import ast
+import contextlib
+import hashlib
+import inspect
+import os
+import sys
+import textwrap
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+API = os.path.normpath(os.path.join(HERE, "..", "api"))
+for _p in (API, HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from inv_pg import case  # noqa: E402
+
+import main  # noqa: E402
+from test_ban_record_pg import _admin, _ban, _client  # noqa: E402
+
+from ban_mail_kit import (MINT_KEYS, ME, ME_KEYS, APPEAL, appeal as _appeal, bh, sh, session,  # noqa: E402
+                          admin_with_session, banned as _banned)
+from ban_mail_kit import steam as _steam, seen as _seen, world as _world, mint as _mint, detail as _detail  # noqa: E402
+
+
+async def _row(env, sid):
+    return await env.conn.fetchrow("SELECT * FROM ban_sessions WHERE steam_id = $1", sid)
+
+
+async def _age(env, sid, seconds=61):
+    await env.conn.execute("UPDATE ban_sessions SET issued_at = issued_at - make_interval(secs => $2)"
+                           " WHERE steam_id = $1", sid, float(seconds))
+
+
+# -- the 200 --------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_the_mint_answers_the_contracts_keys_in_order_and_stores_the_hash_alone(monkeypatch, enforce):
+    out = {}
+
+    async def body(env):
+        _world(env, enforce=enforce)
+        steam, seen = _steam(env), _seen(env)
+        admin = await _admin(env)
+        p = await env.player("Mint Account")
+        async with _client(env) as c:
+            ban = await _ban(c, admin, p.sid, reason="mint-reason", duration_minutes=600)
+            r = await _mint(c, p.sid)
+            out["r"] = (r.status_code, list(r.json()), r.json(), r.headers.get("cache-control"))
+            out["row"] = dict(await _row(env, p.sid))
+            out["ban_id"] = await env.conn.fetchval(
+                "SELECT id FROM player_bans WHERE steam_id = $1 AND unbanned_at IS NULL", p.sid)
+            out["steam"], out["seen"], out["ban"] = list(steam), list(seen), ban
+            out["sid"] = p.sid
+    case(monkeypatch, body, prefix="bmail")
+    status, keys, answer, cc = out["r"]
+    assert status == 200 and keys == MINT_KEYS and cc == "no-store", out["r"]
+    assert answer["reason"] == "mint-reason" and answer["banned_at"].endswith("Z")
+    assert answer["ban_expires_at"].endswith("Z") and 0 < answer["ban_seconds_left"] <= 600 * 60
+    assert answer["expires_in"] == answer["ban_seconds_left"], answer      # under 86400: the ban's seconds left
+    row = out["row"]
+    assert row["token_hash"] == hashlib.sha256(answer["ban_token"].encode()).hexdigest()
+    assert answer["ban_token"] not in str(row) and row["ban_id"] == out["ban_id"]
+    assert out["steam"] == [out["sid"]] and [(s, o) for s, o, _p in out["seen"]] == [(out["sid"], False)]
+    assert out["seen"][0][2]["result"] == "OK"
+
+
+def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_old_token(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        _steam(env), _seen(env)
+        admin = await _admin(env)
+        p = await env.player("Mint Twice")
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            first = (await _mint(c, p.sid)).json()
+            out["early"] = await _mint(c, p.sid)
+            await _age(env, p.sid)
+            second = (await _mint(c, p.sid)).json()
+            out["rows"] = await env.conn.fetchval("SELECT count(*) FROM ban_sessions WHERE steam_id = $1", p.sid)
+            out["hash"] = (await _row(env, p.sid))["token_hash"]
+            out["first"], out["second"] = first, second
+    case(monkeypatch, body, prefix="bmail")
+    assert out["first"]["expires_in"] == 86400 and out["second"]["expires_in"] == 86400
+    r = out["early"]
+    assert r.status_code == 429 and r.json()["error"] == "rate_limited", (r.status_code, r.text)
+    assert 0 < r.json()["retry_after"] <= 60 and r.headers.get("retry-after") == str(r.json()["retry_after"])
+    assert out["rows"] == 1 and out["first"]["ban_token"] != out["second"]["ban_token"]
+    assert out["hash"] == hashlib.sha256(out["second"]["ban_token"].encode()).hexdigest()
+
+
+# -- the refusals before Steam ---------------------------------------------------------------------------------
+
+def test_the_refusals_before_steam(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        steam, seen = _steam(env), _seen(env)
+        admin = await _admin(env)
+        p = await env.player("Mint Refused")
+        q = await env.player("Mint Not Banned")
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            out["hex"] = await _mint(c, p.sid, ticket="zz-not-hex")
+            out["not_banned"] = await _mint(c, q.sid)
+            _world(env, key=False)
+            out["no_key"] = await _mint(c, p.sid)
+            _world(env)
+            _steam(env, verdict="no_key")
+            out["helper_no_key"] = await _mint(c, p.sid)
+            out["steam"], out["seen"] = list(steam), list(seen)
+            out["rows"] = await env.conn.fetchval("SELECT count(*) FROM ban_sessions")
+    case(monkeypatch, body, prefix="bmail")
+    for name, status, detail in (("hex", 400, "bad_ticket"), ("not_banned", 409, "not_banned"),
+                                 ("no_key", 503, "ban_session_unavailable"),
+                                 ("helper_no_key", 503, "ban_session_unavailable")):
+        r = out[name]
+        assert (r.status_code, _detail(r)) == (status, detail), (name, r.status_code, r.text)
+        assert "Banned" not in r.text, (name, r.text)
+    assert out["steam"] == [] and out["seen"] == [] and out["rows"] == 0, out
+
+
+def test_steam_not_ok_is_401_and_records_nothing(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        admin = await _admin(env)
+        p = await env.player("Mint Steam No")
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            seen = _seen(env)
+            out["words"] = {}
+            for word in ("not_ok", "bad_ticket", "busy", "TimeoutError"):
+                _steam(env, verdict=word)
+                r = await _mint(c, p.sid)
+                out["words"][word] = (r.status_code, _detail(r), r.headers.get("cache-control"))
+            out["seen"], out["rows"] = list(seen), await env.conn.fetchval("SELECT count(*) FROM ban_sessions")
+    case(monkeypatch, body, prefix="bmail")
+    for word, got in out["words"].items():
+        assert got == (401, "ticket_verification_failed", None), (word, got)
+    assert out["seen"] == [] and out["rows"] == 0
+
+
+# -- the refusals under the identity key -------------------------------------------------------------------------
+
+def test_a_ban_lifted_during_the_wait_is_409_under_the_key_and_the_recording_still_runs(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        admin = await _admin(env)
+        p = await env.player("Mint Lifted")
+
+        async def lift():
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            _steam(env, during=lift)
+            seen = _seen(env)
+            r = await _mint(c, p.sid)
+            out["r"] = (r.status_code, _detail(r))
+            out["seen"], out["rows"] = list(seen), await env.conn.fetchval("SELECT count(*) FROM ban_sessions")
+    case(monkeypatch, body, prefix="bmail")
+    assert out["r"] == (409, "not_banned") and out["rows"] == 0
+    assert [(s, o) for s, o, _p in out["seen"]] and all(o is False for _s, o, _p in out["seen"]), out["seen"]
+
+
+def test_a_mint_landing_during_the_wait_is_429_under_the_key(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        admin = await _admin(env)
+        p = await env.player("Mint Raced")
+        ban_id = {}
+
+        async def other_mint():
+            await env.conn.execute(
+                "INSERT INTO ban_sessions (steam_id, token_hash, ban_id, issued_at, expires_at)"
+                " VALUES ($1, $2, $3, NOW(), NOW() + INTERVAL '1 day')", p.sid, "0" * 64, ban_id["id"])
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            ban_id["id"] = await env.conn.fetchval("SELECT id FROM player_bans WHERE steam_id = $1", p.sid)
+            _steam(env, during=other_mint)
+            seen = _seen(env)
+            r = await _mint(c, p.sid)
+            out["r"] = (r.status_code, r.json(), r.headers.get("retry-after"))
+            out["hash"] = (await _row(env, p.sid))["token_hash"]
+            out["seen"] = list(seen)
+    case(monkeypatch, body, prefix="bmail")
+    status, answer, ra = out["r"]
+    assert status == 429 and answer["error"] == "rate_limited" and ra == str(answer["retry_after"]), out["r"]
+    assert out["hash"] == "0" * 64 and len(out["seen"]) == 1
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_deleted_account_under_an_active_ban_is_410_and_recorded(monkeypatch, raises):
+    """The 410 and the 200, each with the recording a recorder (raises=False) and a stand-in that raises
+    (raises=True): the same statuses and the same 200 keys both ways."""
+    out = {}
+
+    async def body(env):
+        _world(env)
+        _steam(env)
+        seen = _seen(env, raises=raises)
+        admin = await _admin(env)
+        p = await env.player("Mint Deleted")
+        live = await env.player("Mint Kept")
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            await _ban(c, admin, live.sid)
+            await env.conn.execute("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES ($1)",
+                                   main._hash_steam_id(p.sid))
+            r = await _mint(c, p.sid)
+            out["gone"] = (r.status_code, _detail(r))
+            r = await _mint(c, live.sid)
+            out["ok"] = (r.status_code, list(r.json()))
+            out["seen"] = [(s, o) for s, o, _p in seen]
+            out["rows"] = sorted(x["steam_id"] for x in await env.conn.fetch("SELECT steam_id FROM ban_sessions"))
+            out["sids"] = (p.sid, live.sid)
+    case(monkeypatch, body, prefix="bmail")
+    gone_sid, live_sid = out["sids"]
+    assert out["gone"] == (410, "account_deleted") and out["ok"] == (200, MINT_KEYS), out
+    assert out["seen"] == [(gone_sid, False), (live_sid, False)] and out["rows"] == [live_sid], out
+
+
+# -- the one call site of the recording ----------------------------------------------------------------------------
+
+def _calls_in(fn, name):
+    tree = ast.parse(textwrap.dedent(inspect.getsource(inspect.unwrap(fn))))
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+            and ast.unparse(n.func) in (name, "main." + name)]
+
+
+def test_the_recording_has_one_call_site_in_the_route_after_the_mint():
+    src = open(main.__file__, encoding="utf-8").read()
+    tree = ast.parse(src)
+    callers = sorted({f.name for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                      for n in ast.walk(f) if isinstance(n, ast.Call) and ast.unparse(n.func) == "_ban_ticket_seen"})
+    assert callers == ["_alt_ban_refused", "steam_auth_banned"], callers
+    (route,) = [f for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef) and f.name == "steam_auth_banned"]
+    order = [ast.unparse(n.func) for n in ast.walk(route) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) in ("_ban_mint", "_ban_ticket_seen")]
+    lines = {ast.unparse(n.func): n.lineno for n in ast.walk(route) if isinstance(n, ast.Call)}
+    assert sorted(order) == ["_ban_mint", "_ban_ticket_seen"] and lines["_ban_mint"] < lines["_ban_ticket_seen"]
+    assert _calls_in(main._ban_mint, "_ban_ticket_seen") == [] and len(_calls_in(main._ban_mint, "_steam_ticket_check")) == 1
+
+
+# -- _ban_caller ---------------------------------------------------------------------------------------------
+
+class _Req:
+    def __init__(self, headers):
+        self.headers = headers
+
+
+def test_ban_caller_refuses_every_token_but_the_live_one_of_the_ban_that_stands(monkeypatch):
+    out = {}
+
+    async def body(env):
+        _world(env)
+        _steam(env), _seen(env)
+        admin = await _admin(env)
+        p = await env.player("Caller Account")
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            token = (await _mint(c, p.sid)).json()["ban_token"]
+        session_token = "a-session-token-of-the-account"
+        await env.conn.execute(
+            "INSERT INTO steam_sessions (steam_id, token_hash, verified, issued_at, expires_at)"
+            " VALUES ($1, $2, TRUE, NOW(), NOW() + INTERVAL '1 day')",
+            p.sid, hashlib.sha256(session_token.encode()).hexdigest())
+
+        async def ask(headers):
+            async with env.sm() as db:
+                try:
+                    got = await main._ban_caller(_Req(headers), db)
+                    return ("ok", got["steam_id"], got["ban"] is not None)
+                except main.HTTPException as ex:
+                    return (ex.status_code, ex.detail, getattr(ex, "headers", None))
+        out["live"] = await ask({"X-Ban-Token": token})
+        out["none"] = await ask({})
+        out["empty"] = await ask({"X-Ban-Token": ""})
+        out["unknown"] = await ask({"X-Ban-Token": "not-a-token"})
+        out["session_as_ban"] = await ask({"X-Ban-Token": session_token})
+        out["ban_as_session"] = await ask({"X-Session-Token": token})
+        await env.conn.execute("UPDATE ban_sessions SET expires_at = NOW() - INTERVAL '1 second'")
+        out["expired"] = await ask({"X-Ban-Token": token})
+        await env.conn.execute("UPDATE ban_sessions SET expires_at = NOW() + INTERVAL '1 day'")
+        out["again"] = await ask({"X-Ban-Token": token})
+        await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
+        out["lifted"] = await ask({"X-Ban-Token": token})
+        await env.conn.execute(
+            "INSERT INTO player_bans (id, steam_id, reason, banned_by_steam_id, banned_at, expires_at)"
+            " VALUES (gen_random_uuid(), $1, 'a later ban', $2, NOW(), NOW() + INTERVAL '1 day')", p.sid, admin)
+        out["new_ban"] = await ask({"X-Ban-Token": token})
+        out["sid"] = p.sid
+    case(monkeypatch, body, prefix="bmail")
+    refused = (401, "ban_session_required", None)
+    assert out["live"] == ("ok", out["sid"], True) and out["again"] == out["live"], out
+    assert out["lifted"] == ("ok", out["sid"], False), out["lifted"]      # no ban stands: the caller, no ban
+    for name in ("none", "empty", "unknown", "session_as_ban", "ban_as_session", "expired", "new_ban"):
+        assert out[name] == refused, (name, out[name])
+
+
+def test_ban_caller_reads_one_header_and_one_table():
+    """MUTANT with its control: the source of _ban_caller names X-Ban-Token and ban_sessions and no other
+    credential (X-Session-Token, steam_sessions, _strict_steam_session_ok, _check_steam_session); a copy reading
+    steam_sessions is told apart by the same reading."""
+    def names(src):
+        return {w for w in ("X-Ban-Token", "ban_sessions", "X-Session-Token", "steam_sessions",
+                            "_strict_steam_session_ok", "_check_steam_session") if w in src}
+    src = inspect.getsource(main._ban_caller)
+    assert names(src) == {"X-Ban-Token", "ban_sessions"}, names(src)
+    mutant = src.replace("FROM ban_sessions WHERE", "FROM steam_sessions WHERE")
+    assert mutant != src and names(mutant) != {"X-Ban-Token", "ban_sessions"}

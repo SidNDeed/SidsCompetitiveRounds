@@ -123,6 +123,7 @@ CENSUS = {
     ('GET', '/api/v1/artist/{steam_id}/sales'): (NOT, 'read', ()),  # main.artist_sales
     ('GET', '/api/v1/artists'): (NOT, 'read', ()),  # main.list_artists
     ('POST', '/api/v1/auth/steam'): (NOT, 'own', ()),  # main.steam_auth
+    ('POST', '/api/v1/auth/steam/banned'): (NOT, 'own', ()),  # main.steam_auth_banned
     ('POST', '/api/v1/bets'): (NOT, 'gameplay', ()),  # main.place_bet
     ('GET', '/api/v1/broadcast/report-status'): (NOT, 'read', ()),  # main.broadcast_report_status
     ('GET', '/api/v1/broadcast/target'): (NOT, 'read_upkeep', ()),  # main.broadcast_target

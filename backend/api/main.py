@@ -8228,7 +8228,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               review_rules=_review_rules.health_word(),
                               identity_clock_evidence=_identity_clock_health_word(),
                               conn_ranges=_conn_ranges.ranges_health_word(),
-                              alt_signals_build=_ALT_SIGNALS_BUILD, alt_ban_build=_ALT_BAN_BUILD,
+                              alt_signals_build=_ALT_SIGNALS_BUILD, alt_ban_build=_ALT_BAN_BUILD, ban_mail_build=_BAN_MAIL_BUILD,
                               alt_signals_key=_alt_signals.key_word(), ban_region_file=await _ban_region_word(),
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
@@ -8309,7 +8309,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               review_rules=_review_rules.health_word(),
                               identity_clock_evidence=_identity_clock_health_word(),
                               conn_ranges=_conn_ranges.ranges_health_word(),
-                              alt_signals_build=_ALT_SIGNALS_BUILD, alt_ban_build=_ALT_BAN_BUILD,
+                              alt_signals_build=_ALT_SIGNALS_BUILD, alt_ban_build=_ALT_BAN_BUILD, ban_mail_build=_BAN_MAIL_BUILD,
                               alt_signals_key=_alt_signals.key_word(), ban_region_file=await _ban_region_word(),
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
@@ -90091,3 +90091,158 @@ async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
             failures += 1
             _alt_print("[ALT-BAN] notice pass FAILED (%d in a row): %s" % (failures, type(ex).__name__))
         await asyncio.sleep(max(0.0, started + _BAN_NOTICE_PERIOD_S - clock()))
+
+
+
+# -- BAN-MAIL-1: the ban session of an account under an active ban (migration 430, BAN-R1) --
+# A ban ends the account's sessions (steam_sessions) and refuses its sign-in,
+# so the ban page's reads and the appeal hold a credential of their own: a
+# ban token, minted by POST /api/v1/auth/steam/banned after Steam verifies
+# the ticket, stored as its sha256 in ban_sessions (one row per account,
+# bound to the ban's id), sent as X-Ban-Token and read by _ban_caller alone.
+# A ban token opens no other route, and a session token opens none of these.
+# reported on /health as `ban_mail_build` (release-train plumbing, #306).
+_BAN_MAIL_BUILD = 1
+BAN_SESSION_TTL_SECONDS = 86400
+BAN_MINT_SPACING_S = 60
+
+# The account's ACTIVE ban (models.player_ban_active_sql, the one definition)
+# with the facts the ban page shows; the newest when two stand.
+_BAN_SESSION_BAN_SQL = (
+    "SELECT pb.id, pb.reason, pb.banned_at, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+    "FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND " + player_ban_active_sql("pb") + " "
+    "ORDER BY pb.banned_at DESC LIMIT 1")
+# Whole seconds until the account's next mint may run (60 s from the last
+# successful mint's issued_at, by the database's clock); no row: no row.
+_BAN_MINT_WAIT_SQL = (
+    "SELECT CAST(CEIL(EXTRACT(EPOCH FROM (bs.issued_at + make_interval(secs => CAST(:spacing AS double precision))"
+    " - NOW()))) AS BIGINT) AS wait FROM ban_sessions bs WHERE bs.steam_id = CAST(:sid AS text)")
+
+
+async def _ban_session_ban(db: AsyncSession, steam_id: str):
+    """The account's active ban as a mapping (id, reason, banned_at,
+    expires_at, seconds_left), or None."""
+    return (await db.execute(text(_BAN_SESSION_BAN_SQL), {"sid": steam_id})).mappings().first()
+
+
+def _ban_facts(ban) -> dict:
+    """The four ban facts every ban answer carries, from one row."""
+    return {"reason": ban["reason"], "banned_at": _ban_end_iso(ban["banned_at"]),
+            "ban_expires_at": _ban_end_iso(ban["expires_at"]), "ban_seconds_left": ban["seconds_left"]}
+
+
+async def _ban_mint_wait(db: AsyncSession, steam_id: str) -> int:
+    wait = (await db.execute(text(_BAN_MINT_WAIT_SQL),
+                             {"sid": steam_id, "spacing": BAN_MINT_SPACING_S})).scalar()
+    return int(wait) if wait is not None and wait > 0 else 0
+
+
+def _ban_mint_spaced(wait: int):
+    return JSONResponse(status_code=429, content={"error": "rate_limited", "retry_after": int(wait)},
+                        headers={"Retry-After": str(int(wait))})
+
+
+async def _ban_mint(db: AsyncSession, req: SteamAuthRequest):
+    """The mint's work, returning (outcome, params) instead of raising:
+    outcome is the answer or the HTTPException to raise, params Steam's
+    params once the ticket is verified (else None). In order: 400 bad_ticket
+    (not hex); 503 ban_session_unavailable (STEAM_WEB_API_KEY unset: no
+    unverified ban token is ever issued); the ban read, no lock: 409
+    not_banned; the spacing: 429; the read's transaction ended; Steam
+    (main._steam_ticket_check): 401 ticket_verification_failed; the
+    account's identity key EXCLUSIVE, the ban read again under it: 409
+    not_banned; the deletion's tombstone (MATCH_HMAC_SECRET set): 410
+    account_deleted; the spacing again: 429; the upsert, the commit, 200.
+    Every refusal after the key rolls back. No line names the account."""
+    if not _re.fullmatch(r"[0-9a-fA-F]+", req.ticket_hex):
+        return HTTPException(status_code=400, detail="bad_ticket"), None
+    if not os.getenv("STEAM_WEB_API_KEY", ""):
+        return HTTPException(status_code=503, detail="ban_session_unavailable"), None
+    if await _ban_session_ban(db, req.steam_id) is None:
+        await db.rollback()
+        return HTTPException(status_code=409, detail="not_banned"), None
+    wait = await _ban_mint_wait(db, req.steam_id)
+    await db.rollback()
+    if wait:
+        return _ban_mint_spaced(wait), None
+    params, word = await _steam_ticket_check(req.ticket_hex, req.steam_id)
+    if word == "no_key":
+        return HTTPException(status_code=503, detail="ban_session_unavailable"), None
+    if word != "OK":
+        print("[BAN-SESSION] not verified: %s" % word)
+        return HTTPException(status_code=401, detail="ticket_verification_failed"), None
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text)))"), {"sid": req.steam_id})
+    ban = await _ban_session_ban(db, req.steam_id)
+    if ban is None:
+        await db.rollback()
+        return HTTPException(status_code=409, detail="not_banned"), params
+    if MATCH_HMAC_SECRET and (await db.execute(text(
+            "SELECT 1 FROM deleted_steam_ids WHERE steam_id_hash = :h"),
+            {"h": _hash_steam_id(req.steam_id)})).scalar():
+        await db.rollback()
+        return HTTPException(status_code=410, detail="account_deleted"), params
+    wait = await _ban_mint_wait(db, req.steam_id)
+    if wait:
+        await db.rollback()
+        return _ban_mint_spaced(wait), params
+    token = secrets.token_urlsafe(32)
+    await db.execute(text(
+        "INSERT INTO ban_sessions (steam_id, token_hash, ban_id, issued_at, expires_at)"
+        " VALUES (CAST(:sid AS text), :th, :bid, NOW(), NOW() + make_interval(secs => CAST(:ttl AS double precision)))"
+        " ON CONFLICT (steam_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, ban_id = EXCLUDED.ban_id,"
+        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at"),
+        {"sid": req.steam_id, "th": hashlib.sha256(token.encode()).hexdigest(), "bid": ban["id"],
+         "ttl": BAN_SESSION_TTL_SECONDS})
+    await db.commit()
+    left = ban["seconds_left"]
+    expires_in = BAN_SESSION_TTL_SECONDS if left is None else max(1, min(BAN_SESSION_TTL_SECONDS, int(left)))
+    print("[BAN-SESSION] minted")
+    return JSONResponse({"ban_token": token, "expires_in": expires_in, **_ban_facts(ban)},
+                        headers={"Cache-Control": "no-store"}), params
+
+
+@app.post("/api/v1/auth/steam/banned", tags=["Mod"])
+async def steam_auth_banned(req: SteamAuthRequest, db: AsyncSession = Depends(get_db),
+                            request: Request = None):
+    """The ban session's mint (BAN-MAIL-1): for an account under an active ban
+    whose ticket Steam verifies, a ban token bound to that ban. Answers
+    ban_token, expires_in (at most 86400, at most the ban's seconds left, at
+    least 1), reason, banned_at, ban_expires_at, ban_seconds_left; 200 with
+    Cache-Control: no-store. The work is _ban_mint's; once the ticket is
+    verified and the mint's own transaction has ended, ALT-BAN-1's recording
+    (_ban_ticket_seen) runs, the one call, and whatever it raises the outcome
+    stands."""
+    outcome, params = await _ban_mint(db, req)
+    if params is not None:
+        try:
+            await _ban_ticket_seen(db, request, req.steam_id, params)
+        except Exception as ex:
+            print("[BAN-SESSION] recording abandoned: %s" % type(ex).__name__)
+    if isinstance(outcome, HTTPException):
+        raise outcome
+    return outcome
+
+
+async def _ban_caller(request: Request, db: AsyncSession) -> dict:
+    """The one reader of X-Ban-Token (BAN-MAIL-1): the ban session the token
+    names, unexpired, by its sha256. Returns {steam_id, ban}: ban is the
+    account's active ban (_ban_session_ban) or None when none stands. 401
+    ban_session_required, with no Cache-Control mark, for no header, an
+    unknown or expired token, or a token bound to another ban than the one
+    that stands. It reads no other credential."""
+    token = None
+    try:
+        token = request.headers.get("X-Ban-Token") if request is not None else None
+    except Exception:
+        token = None
+    if not token:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    row = (await db.execute(text(
+        "SELECT steam_id, ban_id FROM ban_sessions WHERE token_hash = :th AND expires_at > NOW()"
+    ), {"th": hashlib.sha256(token.encode()).hexdigest()})).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    ban = await _ban_session_ban(db, row["steam_id"])
+    if ban is not None and ban["id"] != row["ban_id"]:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    return {"steam_id": row["steam_id"], "ban": ban}

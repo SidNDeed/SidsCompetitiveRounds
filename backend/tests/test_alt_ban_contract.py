@@ -102,7 +102,7 @@ def test_who_reaches_the_reader_and_the_recording_functions():
     assert _callers("alt_relations") == {"admin_ban_links"}
     assert _callers("_alt_store") == {"_alt_record", "_ban_ticket_seen"}
     assert _callers("_alt_record") == {"steam_auth"}
-    assert _callers("_ban_ticket_seen") == {"_alt_ban_refused"}
+    assert _callers("_ban_ticket_seen") == {"_alt_ban_refused", "steam_auth_banned"}   # BAN-MAIL-1: the mint, after its own transaction
     assert _callers("_ban_list_alt") == {"admin_list_bans"}
     assert _callers("_ban_links_rows") == {"admin_ban_links"}
     assert _callers("_ban_notice_pair_tx") == {"ban_link_notice_pass"}

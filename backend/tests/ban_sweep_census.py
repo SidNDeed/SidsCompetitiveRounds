@@ -822,6 +822,7 @@ SINGLE_KEY_TAKERS = {
     ("main", "admin_pc_portrait_clear"): _ONE,
     ("main", "music_rate"): _ONE,
     ("main", "delete_player_data"): _ONE,
+    ("main", "_ban_mint"): _ONE,   # BAN-MAIL-1: the ban session's mint
     ("main", "_grant_translator_achievements"): _ONE,
     ("main", "_apply_ban_core"): _ONE,
     ("main", "ffa_readmit_offer"): _ONE,
@@ -1276,6 +1277,10 @@ BY_HAND: dict = {
 # Routes open to an actively banned account, one reason each. An entry no
 # route matches fails the census, and so does a route classed otherwise.
 OPEN_ROUTES = {
+    ("POST", "/api/v1/auth/steam/banned"): (
+        "the ban session's mint (BAN-MAIL-1, BAN-R1): open only to an account under an active ban (409"
+        " not_banned otherwise, before Steam and again under the identity key); writes only the account's own"
+        " ban_sessions row, which the three ban routes alone read"),
     ("POST", "/api/v1/queue/leave"): "an exit (BAN-R4): removes the caller's own 1v1 queue row",
     ("POST", "/api/v1/queue/decline"): (
         "an exit (BAN-R17): the 1v1 decline; a mismatched pair writes nothing, and the ban removed"
