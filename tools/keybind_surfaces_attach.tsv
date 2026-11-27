@@ -389,11 +389,11 @@ member	GameStateWatcher.cs:IdentifyLocalPlayer	68e7fee413b92356
 member	GameStateWatcher.cs:Initialize	2d1a6f6174d0678e
 member	GameStateWatcher.cs:NoteIdentityTransition	bae0ed9379cf5b3f
 member	GameStateWatcher.cs:OnFfaMatchStarted	ec1dbc31bfeddaa9
-member	GameStateWatcher.cs:OnMatchStarted	93b4dd8645884f3f
+member	GameStateWatcher.cs:OnMatchStarted	d5409a63750b2155
 member	GameStateWatcher.cs:OnUnityLog	b2961d854dc1f323
 member	GameStateWatcher.cs:Poll	490062338180f342
 member	GameStateWatcher.cs:PollMatchState	3464b4be1afc5846
-member	GameStateWatcher.cs:PollRoomState	7ad6f0224825cd77
+member	GameStateWatcher.cs:PollRoomState	d6cdfd3816014214
 member	GameStateWatcher.cs:RegisterLogListener	301ade8829df5907
 member	GameStateWatcher.cs:UnregisterLogListener	b27b02516b8cbd6f
 member	IdleShowcase.cs:Advance	cfc5e0529ce0a8b9
@@ -475,9 +475,9 @@ member	NativeUI.SettingsDrive.cs:DrvPromptRoute	7e1339f0dfc7be1d
 member	NativeUI.SettingsDrive.cs:DrvSameFrame	c2e6f49a6e825ffb
 member	NativeUI.SettingsDrive.cs:SettingsDriveStart	ed83480159d5af73
 member	NativeUI.cs:ApplyInfoNavFilter	1e44e18a1a9e37ca
-member	NativeUI.cs:ApplyShopRow	0abb5df9c401b498
+member	NativeUI.cs:ApplyShopRow	50dfc4c6797f3522
 member	NativeUI.cs:BuildFfaCardsText	4c010cac64be768a
-member	NativeUI.cs:BuildFfaRecentRowText	c3419bf0dba87d97
+member	NativeUI.cs:BuildFfaRecentRowText	d53c9f6465f7bee3
 member	NativeUI.cs:BuildHomeTab	44159d333ec2d456
 member	NativeUI.cs:BuildInfoTab	100fa99952aed276
 member	NativeUI.cs:BuildOvtRecentRowText	1b88ea570c91f080
@@ -499,14 +499,14 @@ member	NativeUI.cs:MaybeShowLanguagePrompt	5a6b8f77f37e9cd0
 member	NativeUI.cs:Open	4050c0e27d78237e
 member	NativeUI.cs:RefreshChatLog	3a89b2dac9a585ed
 member	NativeUI.cs:RefreshCurrentTab	adbedcd15fb62a07
-member	NativeUI.cs:RefreshFfaTab	c0b9813f1da4f46c
+member	NativeUI.cs:RefreshFfaTab	adc221e48b4a1a23
 member	NativeUI.cs:RefreshHistory	25f86aa5f61bc07e
 member	NativeUI.cs:RefreshHomeTab	47022a149d63421a
 member	NativeUI.cs:RefreshMyStats	7afea422ad17eaae
 member	NativeUI.cs:RefreshOneVTwoTab	2ee01a5fd712de50
 member	NativeUI.cs:RefreshOvtRecent	60d44b7544c7ae75
 member	NativeUI.cs:RefreshShop	355fd6aa758192e1
-member	NativeUI.cs:RefreshTeamTab	24158be27b141e69
+member	NativeUI.cs:RefreshTeamTab	060b1731e895e7b3
 member	NativeUI.cs:RenderInfoBody	4e7c3f1941a49671
 member	NativeUI.cs:SelectInfoArticle	ad95092c638e9f74
 member	NativeUI.cs:SetModLanguage	e40ad72a055926dc
@@ -549,28 +549,28 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	6c56a678e1e5a9af	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	85c913953aa798b1	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	0a0f75dcf3dc1e2b	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	ba569453e13a198c	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	117	207	54f48c5b4bdb22ee	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	117	207	6f8a1586203d81da	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	117	206	2ef8f37949d8758e	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	117	206	7621f61501642f74	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	117	206	76bfd2abbab77e59	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	120	209	9397229c4960d4f3	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	117	207	b248b1adaedc652d	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	117	207	a54f9b9b38580f78	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	117	206	df6cf4de06d3b3d4	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	117	206	d2a48f5fec666ff5	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	117	206	dca97fb52346742d	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	120	209	93d379cef4a27ae0	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
-sink	Keybinds.cs:OnRoundStart	9	9	0cd1a831cd7633f5	attached	GameStateWatcher.cs:PollMatchState
+sink	Keybinds.cs:OnRoundStart	9	9	0a1d2ad1d7206144	attached	GameStateWatcher.cs:PollMatchState
 sink	Keybinds.cs:RefreshAll	2	1	fb6a0440324c0395	attached	Keybinds.cs:CommitRows
 sink	NativeUI.Keybinds.cs:KbRefreshNamedDescs	2	1	302cbc5aa531339f	attached	NativeUI.Keybinds.cs:KeybindPaintAll
 sink	NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue	2	1	9d99563b94be4109	attached	NativeUI.Settings.cs:SettingsShowExtras
 sink	NativeUI.Keybinds.cs:KeybindPaintRow	6	5	6ee98b984a180e2b	attached	NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.cs:BuildPage
 sink	NativeUI.Keybinds.cs:KeybindRenderPane	2	1	dd0431d2983cdcca	attached	NativeUI.Settings.cs:SettingsRenderPane
-sink	NativeUI.cs:ApplyShopRow	3	2	39a49c45e30edcc6	attached	NativeUI.cs:RefreshCurrentTab
+sink	NativeUI.cs:ApplyShopRow	3	2	0c6b13767a272a28	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:BuildHomeTab	2	1	8ff1bef11cdc578e	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:BuildSettingsPaneTexts	4	3	e1c7723d2fc0eb19	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:BuildSettingsTab	2	1	7293c0ebb86bef7a	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:BuildShopTab	2	1	0d63fa00dedc29b6	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	8ff9bb49ddc6facb	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	6488d9235f99a639	attached	NativeUI.cs:RefreshCurrentTab
-sink	TabStatsOverlay.cs:EnsureLocaleStrings	70	113	a69d9106e7cd86f3	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
+sink	TabStatsOverlay.cs:EnsureLocaleStrings	70	113	4ba5c6b9a1f88d69	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l2]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l2]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l2]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l3]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l3]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l3]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l6]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l6]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l6]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
