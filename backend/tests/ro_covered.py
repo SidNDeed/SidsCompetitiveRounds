@@ -1002,6 +1002,15 @@ COMPILED_LANGUAGES = ("c", "internal")
 # f281402a3dc72dac8fcd58a0472f941a at 3fe2cf5b, the md5 the census passed
 # with there, and 46a1730c3d1cc6720884e63e37cccde2 at 34cb136b, whose
 # superseded key was still derived from the two message ids.
+#
+# Migration 434's change of pc_trades_guard() adds a fifth, measured on
+# seat-3 at 258b48f6 (TRADE-GOLD-1 fix 1, where this census failed naming
+# it): a plpgsql trigger function of the case schema, matched by the word
+# 'execute' only, a word of one RAISE EXCEPTION message ("cannot execute
+# before its gold moved"); the body sets no setting and has no SET
+# attribute. Its md5 is that of the body as committed (the text between the
+# $g434$ delimiters, which is what prosrc holds), the same at 8519d017.
+# 353's body, which rollback_434 restores, carries none of the words.
 PROC_SIDES = {
     "<case>.mail_inbox_rev_bump() f": (
         "0b3bc33098b25519ea53ceb4ed4ac618", "neither",
@@ -1014,6 +1023,9 @@ PROC_SIDES = {
     "<case>.pc_prints_immutable() f": (
         "5a8f3ad588521922f61573a3c5b5785f", "neither",
         "'set' is a word of a RAISE EXCEPTION message (353_pc_trades.sql)"),
+    "<case>.pc_trades_guard() f": (
+        "a165805e601c33cb667a1686a7020a1b", "neither",
+        "'execute' is a word of a RAISE EXCEPTION message (434_pc_trade_gold.sql)"),
     "<case>.stamp_shop_item_catalog_release() f": (
         "48387b17bcc54ebe16c7d446c24385fe", "neither",
         "SET is an UPDATE ... SET clause"
