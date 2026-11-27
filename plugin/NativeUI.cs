@@ -3236,21 +3236,32 @@ namespace CompetitiveRounds
             NametagGlowRenderer.ApplyOutlineToLabel(row.txtAvgPl,  on, _lbOutlineOrig, _lbOutlineCache);
             NametagGlowRenderer.ApplyOutlineToLabel(row.txtWR,     on, _lbOutlineOrig, _lbOutlineCache);
         }
-        // The 1v1 podium tints, verbatim (alphas already halved once — 0.22
-        // "read too strong behind text"). Shared so the three boards cannot
-        // drift into three slightly different golds.
+        // The podium tints, shared so the three boards cannot drift into three
+        // slightly different golds. The alphas were halved from 0.22 ("read too
+        // strong behind text") and, for bug report 470 (the top three rows),
+        // halved again: gold 0.11 to 0.055, silver and bronze 0.10 to 0.05. The
+        // canvas lays a translucent image in linear light, so at the old alphas
+        // the bands over the 1v1 board's ground #0E1616 showed #5E5114, #434548
+        // and #48301A on screen (build 6ec98b7e); at these alphas
+        // ReadableColorRules.TintedOn gives #453C15, #313435 and #342518. These
+        // three alphas stand here alone; the client rules harness's Backs()
+        // carries the same five tints, and test_client_rules_harness.py refuses
+        // the two when one number differs.
         private static Color PodiumRowTint(int rank)
-            => rank == 1 ? new Color(1f, 0.84f, 0f, 0.11f)
-             : rank == 2 ? new Color(0.75f, 0.75f, 0.78f, 0.10f)
-             : rank == 3 ? new Color(0.8f, 0.5f, 0.2f, 0.10f)
+            => rank == 1 ? new Color(1f, 0.84f, 0f, 0.055f)
+             : rank == 2 ? new Color(0.75f, 0.75f, 0.78f, 0.05f)
+             : rank == 3 ? new Color(0.8f, 0.5f, 0.2f, 0.05f)
              : new Color(0.15f, 0.15f, 0.2f, 0.01f);
-        /// <summary>UI pass 1 (1B, the look's FAINT silver row): what a text on a board row stands on at the lightest,
-        /// the row's tint laid over the page's lightest dark. A server colour on the row (the 1v1 rating's rank colour,
-        /// a title) is judged against it: judged against the bare page alone, a rank colour lifted with white (the rule
-        /// before bug report 470) read 3.65 to 1 at worst on the silver row (3.49 on the gold).</summary>
+        /// <summary>Bug report 470 (the top three rows): what a text on a board row stands on at the lightest, the
+        /// row's tint laid over the page's lightest dark in linear light (ReadableColorRules.TintedBackground), as the
+        /// canvas lays it. A server colour on the row (the 1v1 rating's rank colour, a title) is judged against it.
+        /// The bytes' own blend, the model before this, put the gold row at #333324 where linear light gives #615326
+        /// at the old alpha; judged against the bytes' blend, 89 of the ladder's 130 results on the five rows read
+        /// under 4.5 to 1 against the linear-light background, 2.66 at worst (Advanced IV on the gold row).</summary>
         private static string RowBack(Color tint) => ReadableColorRules.TintedBackground(tint.r, tint.g, tint.b, tint.a);
         /// <summary>UI pass 1 (1B, the look's FAINT silver row): the 1v1 board's row tint, the one its highlight is
-        /// painted with and its texts are judged against: the selection's blue, else the podium's.</summary>
+        /// painted with and its texts are judged against (in linear light, RowBack): the selection's blue, else the
+        /// podium's.</summary>
         private static Color LbRowTint(int rank, bool selected) => selected ? new Color(0.2f, 0.25f, 0.4f, 0.4f) : PodiumRowTint(rank);
         /// <summary>Give a pooled board row the background Image the tint is
         /// written to. Painted on the row ROOT rather than an inserted wrapper

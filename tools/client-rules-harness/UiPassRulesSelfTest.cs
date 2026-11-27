@@ -24,6 +24,7 @@ namespace CompetitiveRounds
             PageCases(r);
             ColourCases(r);
             LiftCases(r);
+            TintCases(r);
             RoomCases(r);
             AuditCases(r);
             RecordCases(r);
@@ -94,12 +95,13 @@ namespace CompetitiveRounds
             double reference = ReadableColorRules.Contrast("#FFFFFF", "#000000"), mid = ReadableColorRules.Contrast("#767676", "#FFFFFF");
             Check(r, "colour: the contrast is WCAG's (white on black 21, #767676 on white 4.54)",
                 Math.Abs(reference - 21.0) < 0.001 && Math.Abs(mid - 4.54) < 0.005, Two(reference) + " " + Two(mid));
-            // UI pass 1 (1B, the look's FAINT silver row and shop previews): the rule on a background of its own, a tint over the page, every colour tag of a rich text
+            // UI pass 1 (1B, the look's FAINT silver row and shop previews): the rule on a background of its own, a tint over the page, every colour tag of a rich text;
+            // bug report 470 (the top three rows): the tint is laid in linear light, so silver at 0.10 is #46484E (the bytes' blend gave #2B2F39)
             string row = ReadableColorRules.TintedBackground(0.75, 0.75, 0.78, 0.10);
             string t0 = ReadableColorRules.TintedBackground(1.0, 1.0, 1.0, 0.0), t1 = ReadableColorRules.TintedBackground(1.0, 1.0, 1.0, 1.0),
                    t2 = ReadableColorRules.TintedBackground(0.0, 0.0, 0.0, 2.0), t3 = ReadableColorRules.TintedBackground(0.0, 0.0, 0.0, -1.0);
-            Check(r, "colour (1B): a row's tint lies over the page's lightest dark by its alpha, the alpha held between 0 and 1",
-                row == "#2B2F39" && t0 == ReadableColorRules.Background && t1 == "#FFFFFF" && t2 == "#000000" && t3 == ReadableColorRules.Background,
+            Check(r, "colour (470): a row's tint lies over the page's lightest dark by its alpha in linear light, the alpha held between 0 and 1",
+                row == "#46484E" && t0 == ReadableColorRules.Background && t1 == "#FFFFFF" && t2 == "#000000" && t3 == ReadableColorRules.Background,
                 row + " " + t0 + " " + t1 + " " + t2 + " " + t3);
             string page = ReadableColorRules.Hex("#3355AA", "#FFFFFF"), onRow = ReadableColorRules.Hex("#3355AA", "#FFFFFF", row),
                    viaFallback = ReadableColorRules.Hex(null, "#3355AA", row), stays = ReadableColorRules.Hex("#FFD94D", null, row),
@@ -121,8 +123,9 @@ namespace CompetitiveRounds
         //
         // The inputs: the rank steps' colours and the Beta title's (public colours of the game's ranks), the grid
         // of ColourCases and eight edge colours. The backgrounds: the page's, and each the 1v1 board's rows stand on
-        // (NativeUI's PodiumRowTint and LbRowTint over the page, by TintedBackground; test_client_rules_harness.py
-        // holds the tints here equal to NativeUI's).
+        // (NativeUI's PodiumRowTint and LbRowTint over the page in linear light, by TintedBackground; Tints() below
+        // carries the five tints, and test_client_rules_harness.py refuses Tints() and NativeUI's when one number
+        // differs).
 
         private static readonly string[] LadderNames = {
             "Beginner I", "Beginner II", "Beginner III", "Beginner IV", "Beginner V",
@@ -153,15 +156,39 @@ namespace CompetitiveRounds
 
         private static string[] BackNames() { return new[] { "page", "row", "gold", "silver", "bronze", "selected" }; }
 
-        private static string[] Backs()
+        /// <summary>The five row tints of the 1v1 board, as NativeUI paints them (r, g, b, alpha), in the order of
+        /// BackNames() after the page: PodiumRowTint below the podium, PodiumRowTint 1, 2 and 3 (bug report 470: the
+        /// alphas at half of 0.11, 0.10 and 0.10), LbRowTint's selected row.</summary>
+        private static float[][] Tints()
         {
             return new[] {
-                ReadableColorRules.Background,
-                ReadableColorRules.TintedBackground(0.15f, 0.15f, 0.2f, 0.01f),   // PodiumRowTint below the podium
-                ReadableColorRules.TintedBackground(1f, 0.84f, 0f, 0.11f),        // PodiumRowTint 1
-                ReadableColorRules.TintedBackground(0.75f, 0.75f, 0.78f, 0.10f),  // PodiumRowTint 2
-                ReadableColorRules.TintedBackground(0.8f, 0.5f, 0.2f, 0.10f),     // PodiumRowTint 3
-                ReadableColorRules.TintedBackground(0.2f, 0.25f, 0.4f, 0.4f) };   // LbRowTint, the selected row
+                new[] { 0.15f, 0.15f, 0.2f, 0.01f },
+                new[] { 1f, 0.84f, 0f, 0.055f },
+                new[] { 0.75f, 0.75f, 0.78f, 0.05f },
+                new[] { 0.8f, 0.5f, 0.2f, 0.05f },
+                new[] { 0.2f, 0.25f, 0.4f, 0.4f } };
+        }
+
+        /// <summary>The podium's alphas before bug report 470's halving (gold, silver, bronze): the screen case's
+        /// alphas, and the other choice, printed as bands-full.</summary>
+        private static readonly float[] FullAlphas = { 0.11f, 0.10f, 0.10f };
+
+        /// <summary>Tints() with the podium's three alphas at FullAlphas.</summary>
+        private static float[][] FullTints()
+        {
+            float[][] t = Tints();
+            for (int i = 0; i < 3; i++) t[i + 1][3] = FullAlphas[i];
+            return t;
+        }
+
+        private static string[] Backs() { return BacksOf(Tints()); }
+
+        private static string[] BacksOf(float[][] tints)
+        {
+            var b = new string[tints.Length + 1];
+            b[0] = ReadableColorRules.Background;
+            for (int i = 0; i < tints.Length; i++) b[i + 1] = ReadableColorRules.TintedBackground(tints[i][0], tints[i][1], tints[i][2], tints[i][3]);
+            return b;
         }
 
         private static List<string> LiftInputs()
@@ -437,6 +464,202 @@ namespace CompetitiveRounds
             Check(r, "lift (470) P9: the ladder's 26 results on the page are the pinned table",
                 pinBad == 0, "differing=" + pinBad + (pinFirst != "" ? " first " + pinFirst : "") + " e.g. " + LadderNames[19] + " " + shown[0, 19]
                 + " " + LadderNames[14] + " " + shown[0, 14] + " " + LadderNames[25] + " " + shown[0, 25]);
+        }
+
+        // -- U3, bug report 470 (the top three rows): a row's tint is laid in linear light --------------------------
+        //
+        // The look of build 6ec98b7e (27 Nov, 1920 by 1080) measured, on the 1v1 board, the ground under a plain row and
+        // the three podium bands at the alphas before the halving. Those four colours of this client's own screen stand
+        // here as that measurement: the model is held against the screen, not against itself.
+
+        private const string LookGround = "#0E1616";
+        private static readonly string[] LookBands = { "#5E5114", "#434548", "#48301A" };
+
+        /// <summary>The five row backgrounds at Tints() (row, gold, silver, bronze, selected), pinned.</summary>
+        private static readonly string[] BacksPinned = { "#1A1F29", "#483F28", "#35383F", "#382B2A", "#262F49" };
+
+        /// <summary>The three podium bands over LookGround at Tints()'s alphas, pinned: what the next look measures.</summary>
+        private static readonly string[] BandsPinned = { "#453C15", "#313435", "#342518" };
+
+        /// <summary>The ladder's 26 results on gold, on silver and on bronze at Tints()'s alphas, pinned.</summary>
+        private static readonly string[][] BandLadderPinned = {
+            new[] { "#CD91FF", "#C993FF", "#C993FF", "#C695FF", "#C794FF", "#FDC777", "#ECA946", "#E99A2C", "#EF971B", "#EC990D",
+                    "#82AAFF", "#87A9FF", "#8AA8FF", "#8EA7FF", "#92A6FF", "#55D846", "#51C245", "#5CC051", "#50C242", "#44C335",
+                    "#F789AB", "#FF84A8", "#FF869A", "#FF8790", "#FF8888", "#7DABFF" },
+            new[] { "#C882FE", "#C384FF", "#C484FF", "#BF86FF", "#C185FF", "#FDC777", "#ECA946", "#DC9029", "#E18E19", "#DF8F0C",
+                    "#77A3FC", "#749EFF", "#799DFF", "#7D9CFF", "#829BFF", "#55D846", "#4CB640", "#56B54C", "#4AB63D", "#40B832",
+                    "#F487A9", "#FF719E", "#FF748C", "#FF7581", "#FF7575", "#69A1FF" },
+            new[] { "#BB79EE", "#BD71FF", "#BE72FF", "#B974FF", "#BB72FF", "#FDC777", "#ECA946", "#D88E28", "#D18316", "#CE850A",
+                    "#77A3FC", "#5C92FF", "#6391FF", "#698FFF", "#6F8EFF", "#55D846", "#49B03E", "#50A846", "#44A938", "#3BAA2D",
+                    "#F487A9", "#F65F91", "#FF597B", "#FF5B6C", "#FF5D5D", "#4895FF" } };
+
+        /// <summary>The model at 6ec98b7e, kept as the reference: the tint blended on the BYTES over <paramref name="basis"/>.</summary>
+        private static string BytesOn(string basis, float[] t)
+        {
+            double br, bg, bb;
+            ReadableColorRules.Parse(basis, out br, out bg, out bb);
+            double a = Math.Max(0.0, Math.Min(1.0, (double)t[3]));
+            return Bytes(br + (t[0] - br) * a, bg + (t[1] - bg) * a, bb + (t[2] - bb) * a);
+        }
+
+        private static string On(string basis, float[] t) { return ReadableColorRules.TintedOn(basis, t[0], t[1], t[2], t[3]); }
+
+        private static double LumOf(string hex)
+        {
+            double r, g, b;
+            ReadableColorRules.Parse(hex, out r, out g, out b);
+            return ReadableColorRules.Luminance(r, g, b);
+        }
+
+        private static int MaxDiff(string one, string two)
+        {
+            int m = 0;
+            for (int i = 0; i < 3; i++) m = Math.Max(m, Math.Abs(Part(one, i) - Part(two, i)));
+            return m;
+        }
+
+        /// <summary>FIX3's result (the rule at 6ec98b7e) for <paramref name="hex"/> on row <paramref name="k"/> of
+        /// BackNames(): the page's on the page, else Hex against the bytes' blend at the podium's full alphas.</summary>
+        private static string Fix3Shown(string hex, int k)
+        {
+            return k == 0 ? ReadableColorRules.Hex(hex, "#FFFFFF") : ReadableColorRules.Hex(hex, "#FFFFFF", BytesOn(ReadableColorRules.Background, FullTints()[k - 1]));
+        }
+
+        /// <summary>The band tables of one choice of alphas, into the report: each row background (the model over the
+        /// page, the bytes' blend at 6ec98b7e, the band over LookGround, both luminances), then the ladder's 26 on each
+        /// row: FIX3's result and its contrast against the model, the result now and its contrasts against the model and
+        /// against the band over LookGround.</summary>
+        private static void BandTables(SelfTestResult r, string set, float[][] tints)
+        {
+            string[] names = BackNames(), backs = BacksOf(tints);
+            int under = 0, all = 0; double low = 99; string lowAt = "";
+            for (int k = 1; k < backs.Length; k++)
+            {
+                string band = On(LookGround, tints[k - 1]);
+                r.Report.Append("BANDBG|").Append(set).Append('|').Append(names[k]).Append('|').Append(tints[k - 1][3].ToString("0.000", CultureInfo.InvariantCulture))
+                 .Append('|').Append(backs[k]).Append('|').Append(BytesOn(ReadableColorRules.Background, tints[k - 1])).Append('|').Append(band)
+                 .Append('|').Append(LumOf(backs[k]).ToString("0.0000", CultureInfo.InvariantCulture)).Append('|')
+                 .Append(LumOf(band).ToString("0.0000", CultureInfo.InvariantCulture)).Append('\n');
+                for (int i = 0; i < LadderSent.Length; i++)
+                {
+                    string s = LadderSent[i], old = Fix3Shown(s, k), now = ReadableColorRules.Hex(s, "#FFFFFF", backs[k]);
+                    double co = ConOn(old, backs[k]);
+                    all++;
+                    if (co < 4.5) under++;
+                    if (co < low) { low = co; lowAt = names[k] + " " + LadderNames[i] + " " + old; }
+                    r.Report.Append("BAND|").Append(set).Append('|').Append(names[k]).Append('|').Append(LadderNames[i]).Append('|').Append(s).Append('|')
+                     .Append(old).Append('|').Append(Two(co)).Append('|').Append(now).Append('|').Append(Two(ConOn(now, backs[k]))).Append('|')
+                     .Append(Two(ConOn(now, band))).Append('\n');
+                }
+            }
+            r.Report.Append("BANDSUM|").Append(set).Append("|FIX3's results under 4.5 against the model=").Append(under).Append(" of ").Append(all)
+             .Append(" lowest=").Append(Two(low)).Append(" (").Append(lowAt).Append(")\n");
+        }
+
+        private static void TintCases(SelfTestResult r)
+        {
+            float[][] half = Tints(), full = FullTints();
+            string[] names = BackNames(), backs = BacksOf(half);
+
+            // Q1
+            var q1 = new StringBuilder(); int q1max = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                string got = On(LookGround, full[i + 1]);
+                q1max = Math.Max(q1max, MaxDiff(got, LookBands[i]));
+                q1.Append(names[i + 2]).Append(' ').Append(got).Append(" measured ").Append(LookBands[i]).Append(" bytes ").Append(BytesOn(LookGround, full[i + 1])).Append("; ");
+            }
+            Check(r, "tint (470) Q1: over the 1v1 board's ground measured on screen the three podium tints at their full alphas give the bands measured there, within one unit a channel (the look of build 6ec98b7e, 27 Nov)",
+                q1max <= 1, q1.ToString().Trim() + " largest difference " + q1max);
+
+            // Q2
+            string[] bases = { "#000000", LookGround, ReadableColorRules.Background, "#808080", "#FFFFFF", "#123456", "#F0A030" };
+            double[][] grid = { new[] { 0.0, 0.0, 0.0 }, new[] { 1.0, 1.0, 1.0 }, new[] { 1.0, 0.84, 0.0 }, new[] { 0.75, 0.75, 0.78 },
+                                new[] { 0.8, 0.5, 0.2 }, new[] { 0.2, 0.25, 0.4 }, new[] { 0.15, 0.15, 0.2 }, new[] { 0.6, 0.1, 0.9 } };
+            int q2 = 0, zero = 0, one = 0, held = 0, past = 0, same = 0, viaPage = 0, unread = 0; string q2first = "";
+            foreach (string basis in bases)
+            {
+                double pr, pg, pb;
+                ReadableColorRules.Parse(basis, out pr, out pg, out pb);
+                string norm = Bytes(pr, pg, pb);
+                foreach (double[] t in grid)
+                {
+                    string atZero = ReadableColorRules.TintedOn(basis, t[0], t[1], t[2], 0.0), atOne = ReadableColorRules.TintedOn(basis, t[0], t[1], t[2], 1.0);
+                    if (atZero != norm) { zero++; if (q2first == "") q2first = "alpha 0 on " + basis + " " + atZero; }
+                    for (int c = 0; c < 3; c++)
+                        if (Math.Abs(Part(atOne, c) - t[c] * 255.0) > 0.5 + 1e-9) { one++; if (q2first == "") q2first = "alpha 1 on " + basis + " " + atOne; break; }
+                    if (ReadableColorRules.TintedOn(basis, t[0], t[1], t[2], -0.5) != atZero || ReadableColorRules.TintedOn(basis, t[0], t[1], t[2], 1.5) != atOne) held++;
+                    string prev = norm;
+                    for (int k = 1; k <= 20; k++)
+                    {
+                        double a = k / 20.0;
+                        string now = ReadableColorRules.TintedOn(basis, t[0], t[1], t[2], a);
+                        for (int c = 0; c < 3; c++)
+                        {
+                            int s = Part(norm, c), e = Part(atOne, c), p = Part(prev, c), v = Part(now, c);
+                            if (!(e >= s ? v >= p && v <= e : v <= p && v >= e)) { past++; if (q2first == "") q2first = "step on " + basis + " to " + atOne + " at " + F((float)a) + " " + prev + ">" + now; }
+                        }
+                        prev = now;
+                        q2++;
+                        if (ReadableColorRules.TintedBackground(t[0], t[1], t[2], a) != ReadableColorRules.TintedOn(ReadableColorRules.Background, t[0], t[1], t[2], a)) viaPage++;
+                    }
+                }
+                for (int k = 0; k <= 20; k++)
+                    if (ReadableColorRules.TintedOn(basis, pr, pg, pb, k / 20.0) != norm) same++;
+            }
+            for (int k = 0; k <= 20; k++)
+                foreach (string bad in new[] { null, "", "nope", "#12345" })
+                    if (ReadableColorRules.TintedOn(bad, 1.0, 0.84, 0.0, k / 20.0) != ReadableColorRules.TintedOn(ReadableColorRules.Background, 1.0, 0.84, 0.0, k / 20.0)) unread++;
+            Check(r, "tint (470) Q2: alpha 0 gives the basis and alpha 1 the tint, an alpha outside 0 to 1 is held, each channel moves from the basis toward the tint and never past it as alpha rises, a tint equal to its basis gives the basis, an unreadable basis is the page's, and TintedBackground is TintedOn of the page",
+                zero == 0 && one == 0 && held == 0 && past == 0 && same == 0 && viaPage == 0 && unread == 0 && q2 == bases.Length * grid.Length * 20,
+                "steps=" + q2 + " alpha 0 not the basis=" + zero + " alpha 1 not the tint=" + one + " not held=" + held + " past or back=" + past
+                + " tint as basis moved=" + same + " TintedBackground differing=" + viaPage + " unreadable basis differing=" + unread + (q2first != "" ? " first " + q2first : ""));
+
+            // Q4
+            var q4 = new StringBuilder(); int q4bg = 0;
+            for (int k = 1; k < backs.Length; k++)
+            {
+                if (backs[k] != BacksPinned[k - 1]) q4bg++;
+                q4.Append(names[k]).Append('=').Append(backs[k]).Append(' ');
+            }
+            Check(r, "tint (470) Q4: the five row backgrounds at the shipped alphas are the pinned table",
+                q4bg == 0 && backs[0] == ReadableColorRules.Background, q4.ToString() + "differing=" + q4bg);
+            int q4bad = 0, q4n = 0; string q4first = "";
+            for (int p = 0; p < 3; p++)
+                for (int i = 0; i < LadderSent.Length; i++)
+                {
+                    q4n++;
+                    string now = ReadableColorRules.Hex(LadderSent[i], "#FFFFFF", backs[p + 2]);
+                    if (now != BandLadderPinned[p][i]) { q4bad++; if (q4first == "") q4first = names[p + 2] + " " + LadderNames[i] + " " + now + " pinned " + BandLadderPinned[p][i]; }
+                }
+            Check(r, "tint (470) Q4: the ladder's 26 results on gold, on silver and on bronze at the shipped alphas are the pinned tables",
+                q4bad == 0 && q4n == 78, "results=" + q4n + " differing=" + q4bad + (q4first != "" ? " first " + q4first : "")
+                + " e.g. gold " + LadderNames[14] + " " + ReadableColorRules.Hex(LadderSent[14], "#FFFFFF", backs[2]) + " was " + Fix3Shown(LadderSent[14], 2));
+            BandTables(r, "half", half);
+            BandTables(r, "full", full);
+
+            // Q5
+            var q5 = new StringBuilder(); int q5bad = 0;
+            for (int k = 0; k < half.Length; k++)
+            {
+                string model = On(ReadableColorRules.Background, half[k]), band = On(LookGround, half[k]);
+                if (LumOf(model) < LumOf(band)) q5bad++;
+                q5.Append(names[k + 1]).Append(' ').Append(model).Append(' ').Append(LumOf(model).ToString("0.0000", CultureInfo.InvariantCulture))
+                  .Append(" >= ").Append(band).Append(' ').Append(LumOf(band).ToString("0.0000", CultureInfo.InvariantCulture)).Append("; ");
+            }
+            Check(r, "tint (470) Q5: for each of the five tints at its alpha the model over the page is not darker than the band over the 1v1 board's ground",
+                q5bad == 0, q5.ToString().Trim() + " darker=" + q5bad);
+
+            // Q6
+            var q6 = new StringBuilder(); int q6bad = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                string band = On(LookGround, half[i + 1]);
+                if (band != BandsPinned[i]) q6bad++;
+                q6.Append(names[i + 2]).Append(' ').Append(F(half[i + 1][3])).Append(' ').Append(band).Append("; ");
+            }
+            Check(r, "tint (470) Q6: the three podium bands over the 1v1 board's ground at the shipped alphas are the pinned colours the next look measures against",
+                q6bad == 0, q6.ToString().Trim() + " differing=" + q6bad);
         }
 
         private static double Con(string hex) { return ReadableColorRules.Contrast(hex, ReadableColorRules.Background); }

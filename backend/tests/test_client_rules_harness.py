@@ -2435,7 +2435,7 @@ _UIPASS_CASES = [
     "colour: over 4096 colours a readable one is never changed, every other is lifted, all read, and no channel overtakes another",
     "colour: the contrast is WCAG's (white on black 21, #767676 on white 4.54)",
     # UI pass 1 (1B, the look's FAINT silver row and shop previews): the rule on a background of its own
-    "colour (1B): a row's tint lies over the page's lightest dark by its alpha, the alpha held between 0 and 1",
+    "colour (470): a row's tint lies over the page's lightest dark by its alpha in linear light, the alpha held between 0 and 1",
     "colour (1B): against a lighter background a colour is lifted until it reads there, no further than it must; one that reads there is kept; an unreadable background is the page's",
     "colour (1B): every colour tag of a rich text goes through the rule; a readable one stays as written, the text, the other tags and a named colour are untouched",
     # Bug report 470: the lift brightens by one factor in linear light, and adds white only after the last factor
@@ -2450,6 +2450,13 @@ _UIPASS_CASES = [
     "lift (470) P8: the same input gives the same result on a second call and again after both caches are emptied",
     "lift (470) P9: the ladder's 26 colours read on every background, never less saturated than the white-only lift, more saturated on the page for each lifted one",
     "lift (470) P9: the ladder's 26 results on the page are the pinned table",
+    # Bug report 470 (the top three rows): a row's tint is laid in linear light, held against the screen
+    "tint (470) Q1: over the 1v1 board's ground measured on screen the three podium tints at their full alphas give the bands measured there, within one unit a channel (the look of build 6ec98b7e, 27 Nov)",
+    "tint (470) Q2: alpha 0 gives the basis and alpha 1 the tint, an alpha outside 0 to 1 is held, each channel moves from the basis toward the tint and never past it as alpha rises, a tint equal to its basis gives the basis, an unreadable basis is the page's, and TintedBackground is TintedOn of the page",
+    "tint (470) Q4: the five row backgrounds at the shipped alphas are the pinned table",
+    "tint (470) Q4: the ladder's 26 results on gold, on silver and on bronze at the shipped alphas are the pinned tables",
+    "tint (470) Q5: for each of the five tints at its alpha the model over the page is not darker than the band over the 1v1 board's ground",
+    "tint (470) Q6: the three podium bands over the 1v1 board's ground at the shipped alphas are the pinned colours the next look measures against",
     "board: the player column takes what its neighbours do not need, the row stays as wide, none grows and an unknown one stays as built",
     "board: with nothing measured every column is as built",
     "name: without a title the whole column, with one all the title leaves, never under 60 percent",
@@ -2493,27 +2500,30 @@ def test_each_ui_pass_case_passes_with_a_measurement(harness_run, name):
 _TINT = re.compile(r"new Color\(([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f\)")
 
 
-def _tints_of(text):
-    return sorted(tuple(float(v) for v in m.groups()) for m in _TINT.finditer(text))
+def _tints_in_order(text):
+    return [tuple(float(v) for v in m.groups()) for m in _TINT.finditer(text)]
 
 
 def test_the_lift_cases_judge_on_the_1v1_board_rows_own_tints():
-    """Bug report 470: the lift cases' row backgrounds are TintedBackground of the tints NativeUI paints the 1v1
-    board's rows with (PodiumRowTint's four and LbRowTint's selected row); a tint changed there and not in the
-    harness refuses here."""
+    """Bug report 470: the lift and tint cases' row backgrounds are TintedBackground of the tints NativeUI paints the
+    1v1 board's rows with, row by row: Tints() in the harness holds PodiumRowTint below the podium, PodiumRowTint 1,
+    2 and 3, and LbRowTint's selected row, in that order. A tint whose one number differs between NativeUI and the
+    harness, or a tint on another row, refuses here; the podium's three alphas stand in NativeUI alone."""
     nu = (REPO / "plugin" / "NativeUI.cs").read_text(encoding="utf-8").replace("\r\n", "\n")
     a = nu.index("private static Color PodiumRowTint(int rank)")
-    podium = nu[a:nu.index(";", a)]
+    podium = _tints_in_order(nu[a:nu.index(";", a)])
     b = nu.index("private static Color LbRowTint(int rank, bool selected)")
-    selected = nu[b:nu.index(";", b)]
-    want = _tints_of(podium) + _tints_of(selected)
-    assert len(want) == 5, want
+    selected = _tints_in_order(nu[b:nu.index(";", b)])
+    assert len(podium) == 4 and len(selected) == 1, (podium, selected)
+    want = [podium[3], podium[0], podium[1], podium[2], selected[0]]
     cases = (REPO / "tools" / "client-rules-harness" / "UiPassRulesSelfTest.cs").read_text(encoding="utf-8").replace("\r\n", "\n")
-    c = cases.index("private static string[] Backs()")
-    body = cases[c:cases.index("}", cases.index("};", c))]
+    c = cases.index("private static float[][] Tints()")
+    body = cases[c:cases.index("};", c)]
     got = [tuple(float(v) for v in m.groups()) for m in
-           re.finditer(r"TintedBackground\(([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f\)", body)]
-    assert sorted(got) == sorted(want), (got, want)
+           re.finditer(r"new\[\] \{ ([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f \}", body)]
+    assert got == want, (got, want)
+    assert "ReadableColorRules.TintedBackground(tints[i][0], tints[i][1], tints[i][2], tints[i][3])" in cases, \
+        "the harness's row backgrounds are no longer TintedBackground of Tints()"
 
 
 # -- CLIENT-FOLD-4-FIX1: the overlay's pure decisions (suite overlay) ----------

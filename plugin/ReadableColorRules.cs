@@ -56,15 +56,34 @@ namespace CompetitiveRounds
         private static readonly System.Collections.Generic.Dictionary<string, string> seenOn =
             new System.Collections.Generic.Dictionary<string, string>();
 
-        /// <summary>UI pass 1 (1B, the look's FAINT silver row): a row's tint (0 to 1, with its alpha, held between
-        /// 0 and 1) laid over Background, as "#RRGGBB": what a text on that row stands on at the lightest. A colour
-        /// that reads on it reads on the same row over every darker page.</summary>
+        /// <summary>Bug report 470 (the top three rows): a row's tint (0 to 1, with its alpha, held between 0 and 1)
+        /// laid over Background, as "#RRGGBB": what a text on that row stands on at the lightest; TintedOn of
+        /// Background. A colour that reads on it reads on the same row over every darker page.</summary>
         internal static string TintedBackground(double r, double g, double b, double a)
         {
+            return TintedOn(Background, r, g, b, a);
+        }
+
+        /// <summary>Bug report 470 (the top three rows): a tint (its channels 0 to 1 and its alpha, each held between
+        /// 0 and 1) laid over <paramref name="basis"/> ("#RRGGBB"; one that cannot be read is Background) as the
+        /// game's canvas lays a translucent image, in LINEAR light, per channel
+        /// Gamma(Linear(basis) + (Linear(tint) - Linear(basis)) * alpha), written as bytes. Over the 1v1 board's
+        /// ground #0E1616 this gives the podium bands the screen showed (build 6ec98b7e) within one unit per channel;
+        /// the bytes' own blend gave bands far darker than the screen's.</summary>
+        internal static string TintedOn(string basis, double r, double g, double b, double a)
+        {
             double br, bg, bb;
-            Parse(Background, out br, out bg, out bb);
+            if (!Parse(basis, out br, out bg, out bb)) Parse(Background, out br, out bg, out bb);
             a = Math.Max(0.0, Math.Min(1.0, a));
-            return Write(br + (r - br) * a, bg + (g - bg) * a, bb + (b - bb) * a);
+            return Write(Over(br, r, a), Over(bg, g, a), Over(bb, b, a));
+        }
+
+        /// <summary>One channel of TintedOn: the tint's channel (held between 0 and 1) over the basis's, by the
+        /// alpha, in linear light.</summary>
+        private static double Over(double basis, double tint, double a)
+        {
+            double lb = Linear(basis);
+            return Gamma(lb + (Linear(Math.Max(0.0, Math.Min(1.0, tint))) - lb) * a);
         }
 
         /// <summary>UI pass 1 (1B, the look's FAINT shop previews): every colour tag of a rich text ("&lt;color=#..&gt;",
