@@ -11,7 +11,9 @@ detail's type (a plain string), every lock, every write, the lease times.
   B2  each changed site: the queue, lobby and lease rows are equal before and
       after the refusal, and its statements are the base's (main's own code
       with the helper answering the base text without a read) plus the one
-      read _HELD_SEAT_LEASE_SQL, which takes no lock and writes nothing.
+      read _HELD_SEAT_LEASE_SQL in its savepoint, which takes no lock and
+      writes nothing; and a failure of that read still answers 409 with the
+      base's text (one case per family).
   B3  a lapsed lease still lets the request through (the husk is cleared),
       with the base's statements: the helper is never reached.
   B4  the kept sites answer the base's text byte for byte (source pins, and a
@@ -19,7 +21,7 @@ detail's type (a plain string), every lock, every write, the lease times.
   B5  the census: every 409 of main.py raised because the caller's own lease
       or locked row holds a seat (by the helper call, by the cross-mode
       guard, and by its words) is in CENSUS, with its class, what ends it,
-      changed or kept, and how the released client shows it.
+      changed or kept, and how a client at tag v1.41.0 shows it.
   The kind test (which lease gets minutes) is pinned by leases the code's own
   acquire and renew functions build with the code's own constants.
   MUTANTS (test_mutants_*): each is red in a named case whose control is green.
@@ -346,7 +348,8 @@ async def recorded(env, call):
 async def refusal(env, name, call, base_text, expect):
     """B1 + B2 for one site: the base twin answers `base_text`, the code
     answers `expect`; rows equal before and after both; the code's
-    statements are the twin's plus exactly the one helper read."""
+    statements are the twin's plus exactly the one helper read, in its own
+    savepoint (SAVEPOINT, the read, RELEASE SAVEPOINT)."""
     before = await env.snapshot()
     with pytest.MonkeyPatch.context() as m:
         m.setattr(main, "_held_seat_refusal", _base_twin)
@@ -360,10 +363,56 @@ async def refusal(env, name, call, base_text, expect):
     assert await env.snapshot() == before, (name, "refusal moved rows")
     reads = [s for s in rows if "AS window_s" in s]
     assert reads == [_helper_compiled()], (name, reads)
-    rest = list(rows)
-    rest.remove(_helper_compiled())
+    i = rows.index(_helper_compiled())
+    assert 0 < i < len(rows) - 1, (name, i)
+    assert rows[i - 1] == "SAVEPOINT sa_savepoint_N", (name, rows[i - 1])
+    assert rows[i + 1] == "RELEASE SAVEPOINT sa_savepoint_N", (name, rows[i + 1])
+    rest = rows[:i - 1] + rows[i + 2:]
     assert rest == base_rows, (name, [s for s in rest if s not in base_rows][:3],
                                [s for s in base_rows if s not in rest][:3])
+
+
+async def read_fails(env, name, call, base_text):
+    """The helper's read made to raise (its table renamed in the statement):
+    the answer is still 409 with the base's text byte for byte, and the rows
+    are unchanged."""
+    before = await env.snapshot()
+    with env.rewriting("FROM queue_leases", "FROM queue_leases_absent_ovts1",
+                       where="AS window_s") as hits:
+        try:
+            ans = await env.call(call)
+        except Exception as exc:                      # the fallback is gone
+            raise AssertionError((name, "raised", type(exc).__name__, str(exc)[:200]))
+    assert hits, (name, "the read was never reached")
+    assert ans.status == 409 and ans.body == base_text, (name, ans)
+    assert await env.snapshot() == before, (name, "moved rows")
+
+
+async def sc_read_fails_own_row(env):
+    p = await env.player()
+    _, gid = await locked_row(env, "ovt", p, uuid.uuid4())
+    await game_lease(env, p, "ovt", gid)
+    await read_fails(env, "62214 read fails", _lobby_create("ovt", p), locked_old("1v2"))
+
+
+async def sc_read_fails_elsewhere(env):
+    p = await env.player()
+    await game_lease(env, p, "ffa", uuid.uuid4())
+    await read_fails(env, "64108 read fails", _lobby_create("ffa", p), ELSEWHERE_OLD)
+
+
+async def sc_read_fails_cross(env):
+    p = await env.player()
+    await game_lease(env, p, "ovt", uuid.uuid4())
+    await read_fails(env, "21233 read fails", _queue_join("ranked", p), OLD_CROSS)
+
+
+def test_a_failed_read_keeps_the_409_and_the_base_text(monkeypatch):
+    async def body(env):
+        await sc_read_fails_own_row(env)
+        await sc_read_fails_elsewhere(env)
+        await sc_read_fails_cross(env)
+    inv_pg.case(monkeypatch, body, prefix="hsw_fail")
 
 
 async def game_lease(env, p, mode, gid, ttl=None, *, shift=0, renew=False):
@@ -695,11 +744,20 @@ def test_mutants_each_red_with_control_green(monkeypatch):
         # M6: the kind test removed (a seat lease would name minutes).
         nokind = _mutant_fn(
             "_held_seat_refusal",
-            'if (row is None or row["mode"] not in ("team", "ovt", "ffa")\n'
-            '            or round(float(row["window_s"])) <= LEASE_TTL_POLLING):',
-            'if row is None:')
+            'game = (row is not None and row["mode"] in ("team", "ovt", "ffa")\n'
+            '                and round(float(row["window_s"])) > LEASE_TTL_POLLING)',
+            'game = row is not None')
         with pytest.MonkeyPatch.context() as m:
             m.setattr(main, "_held_seat_refusal", nokind)
             assert await red(sc_seat_lease_answers_base, env), "M6 not red"
         await sc_seat_lease_answers_base(env)                    # control
+
+        # M7: the fallback removed (a failed read would end the request
+        # without its 409).
+        nofall = _mutant_fn("_held_seat_refusal", "except Exception as ex:",
+                            "except ZeroDivisionError as ex:")
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_held_seat_refusal", nofall)
+            assert await red(sc_read_fails_own_row, env), "M7 not red"
+        await sc_read_fails_own_row(env)                         # control
     inv_pg.case(monkeypatch, body, prefix="hsw_mut")

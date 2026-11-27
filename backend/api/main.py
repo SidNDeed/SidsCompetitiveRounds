@@ -90099,7 +90099,7 @@ async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
 # locked queue row, its own lease of another group of the same mode, or its
 # live lease of another mode) used to tell the player only to "finish or
 # leave" the game. A player who left a 1v2 room during the first card picks
-# had left already: the released client sends no leave at that exit, and the
+# had left already: a client up to v1.41.0 sends no leave at that exit, and the
 # refusal stands until the lease lapses by itself (LEASE_TTL_ASSEMBLY from the
 # lock, or LEASE_TTL_INGAME from the last in_match renewal). Such a refusal
 # now also states, in whole minutes, how long the caller's own lease still
@@ -90107,11 +90107,12 @@ async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
 # backend/tests/test_held_seat_wait_text_pg.py.
 #
 # Which leases get the minutes. A lease is renewed only by: the presence ping
-# carrying in_match, for the seat its signed session names, which a released
-# client sends only from inside a competitive room during a battle; an
-# open-lobby member's own queue or lobby-state poll (LEASE_TTL_POLLING), which
-# a seated client sends from the menu every few seconds; and, for ranked, the
-# ranked poll's re-acquisition and either player's signed game report. So the
+# carrying in_match, for the seat its signed session names (a client up to
+# v1.41.0 sends in_match only from inside a competitive room during a
+# battle); an open-lobby member's own queue or lobby-state poll
+# (LEASE_TTL_POLLING), which a seated client sends from the menu every few
+# seconds; and, for ranked, the ranked poll's re-acquisition and either
+# player's signed game report. So the
 # minutes are named only for a lease of mode team, ovt or ffa whose window
 # (expires_at - renewed_at) is above LEASE_TTL_POLLING: a game lease, taken at
 # a lock or a continuation and renewed only from inside a room. A seat lease
@@ -90122,7 +90123,9 @@ async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
 # opened while that member is still among the room's fighters.
 #
 # The one read below takes no lock and writes nothing; the refusal's other
-# statements are the base's.
+# statements are the base's. It runs inside a savepoint, as _lease_live_mode
+# reads the same table (#235), and a failure of it answers the base text with
+# one log line: the read can add words to a refusal, never change its status.
 _HELD_SEAT_LEASE_SQL = (
     "SELECT mode,"
     "       EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) AS left_s,"
@@ -90144,11 +90147,18 @@ async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str)
     """The detail of a 409 raised because the caller's own live lease holds a
     seat. `first + tail` is the site's base text, answered unchanged unless
     the caller's live lease is a game lease (see the block above); then
-    `first` and one sentence naming the minutes that lease still has."""
-    row = (await db.execute(text(_HELD_SEAT_LEASE_SQL),
-                            {"pid": player_id})).mappings().first()
-    if (row is None or row["mode"] not in ("team", "ovt", "ffa")
-            or round(float(row["window_s"])) <= LEASE_TTL_POLLING):
+    `first` and one sentence naming the minutes that lease still has. Never
+    raises: any failure answers the base text."""
+    try:
+        async with db.begin_nested():
+            row = (await db.execute(text(_HELD_SEAT_LEASE_SQL),
+                                    {"pid": player_id})).mappings().first()
+        game = (row is not None and row["mode"] in ("team", "ovt", "ffa")
+                and round(float(row["window_s"])) > LEASE_TTL_POLLING)
+        if not game:
+            return first + tail
+        n = _held_seat_minutes(row["left_s"], row["window_s"])
+    except Exception as ex:
+        print(f"[LEASE] held-seat wait read failed (answering the base text): {ex}")
         return first + tail
-    n = _held_seat_minutes(row["left_s"], row["window_s"])
     return f"{first}. If you already left it, this clears by itself in about {n} min."
