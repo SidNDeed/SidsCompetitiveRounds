@@ -35,23 +35,27 @@ every lock, every write, the lease times.
       raised because the caller's own lease or locked row holds a seat (by
       the helper call, by the cross-mode guard, and by its words) is in
       CENSUS, with its class, what ends it, changed or kept, and how a client
-      at tag v1.41.0 shows it; every function of backend/api that can answer
-      409 is in STATUS_409 with its count; every writer of queue_leases and
-      every reference to a lease function is in LEASE_WRITERS, and every
-      function (module and qualified name) that reaches one is in
-      LEASE_REACH. The reader (ApiTree) resolves names: imports under any
-      name, constants bound to 409, the status parameter's position read
-      from the pinned framework's signatures (FRAMEWORK_STATUS_POS); a name
-      it cannot resolve stands for every function of that simple name.
+      at tag v1.41.0 shows it; every function of backend/api that answers
+      409 by a call or by setting status_code is in STATUS_409 with its count
+      (a call that leaves a helper's status parameter at its default of 409
+      is counted at the caller); every function whose own parameter gives a
+      409's words is in WORDS_409 with its call sites; every writer of
+      queue_leases and every reference to a lease function is in
+      LEASE_WRITERS, and every function (module and qualified name) that
+      reaches one is in LEASE_REACH. The reader (ApiTree) resolves names:
+      imports under any name, constants bound to 409, the status parameter's
+      position read from the pinned framework's signatures
+      (FRAMEWORK_STATUS_POS) and the api's own status parameters; a name it
+      cannot resolve stands for every function of that simple name.
       THE TRIPWIRE (TRIPWIRE_LEASE, TRIPWIRE_409) resolves nothing: the
       tokens a lease writer or a 409 leaves, counted by file by tokenize,
       comments left out; it refuses what the reader does not see. Both
       layers are measured again by ai-collab/ovt-leave-1127/s1/
-      measure_censuses.py. WHAT NEITHER LAYER SEES: a status, a table name
-      or a lease function's name computed at run time so that it leaves
-      none of those tokens (int("409"), "queue_" + "leases",
-      getattr(main, "_lease_" + "acquire")); test_b5_what_neither_layer_sees
-      asserts that these are not seen.
+      measure_censuses.py. WHAT NEITHER LAYER SEES is listed in the
+      tripwire's comment (values computed at run time, a status through
+      **kwargs or out of a mapping, a new call of a helper whose status
+      reaches its place through another name); test_b5_what_neither_layer_sees
+      plants each and asserts that it is not seen.
   The kind test (which lease gets minutes) is pinned by leases the code's own
   acquire and renew functions build with the code's own constants.
   MUTANTS (test_mutants_* and the source tests' planted forms): each is red in
@@ -446,7 +450,10 @@ def test_b4_the_no_lock_check_refuses_every_lock_form():
 # or the pinned framework's own constant) to its value, and the position of
 # a callee's status parameter, read for the framework from the signatures of
 # the version the api pins (FRAMEWORK_STATUS_POS) and for the api's own
-# functions and classes from their definitions. A name it cannot resolve
+# functions and classes from their definitions (a parameter named
+# status_code, and every parameter that reaches a status place of a call
+# inside its function, found to a fixpoint: ApiTree.callee_specs, with its
+# position, its keyword and its default). A name it cannot resolve
 # stands for EVERY function and class of that simple name: it may count too
 # much, never too little.
 # THE TRIPWIRE (tripwire_maps, further below) resolves nothing; it refuses
@@ -600,6 +607,10 @@ class ApiTree:
                             self.fw_by_name[a.asname or a.name].add((mod, a.name))
                             self.fw_by_name[a.name].add((mod, a.name))
         self._memo = {}
+        self._params = {}
+        self._call_rows = None
+        self._specs = {}
+        self.sparams = None
         self.c409 = collections.defaultdict(set)
         self._constants_409()
 
@@ -751,26 +762,6 @@ class ApiTree:
                         return True
         return False
 
-    def status_positions(self, rel, qual, call):
-        """Where a call's status may stand among its positional arguments:
-        first for every call (the api's own refusals take it first), and the
-        position of a parameter named status_code in whatever the callee
-        resolves to, or in any framework name of the callee's simple name."""
-        pos = {0}
-        f = call.func
-        if isinstance(f, ast.Name):
-            simple, targets = f.id, self.resolve_name(rel, qual, f.id)
-        elif isinstance(f, ast.Attribute):
-            simple, targets = f.attr, self.resolve_ref(rel, qual, f)
-        else:
-            return pos
-        for m, n in self.fw_by_name.get(simple, ()):
-            pos.add(_fw_status_pos_of(m, n))
-        for t in targets:
-            pos |= self._target_positions(t, 0)
-        pos.discard(None)
-        return pos
-
     def _target_positions(self, t, depth):
         if t[0] == "ext":
             return {_fw_status_pos_of(t[1], t[2])}
@@ -790,29 +781,204 @@ class ApiTree:
             return out
         return {_def_status_pos(d, len(q) > 1 and isinstance(defs.get(q[:-1]), ast.ClassDef))}
 
+    # status parameters (ADD 1 A): a parameter of a function that reaches a
+    # status position of a call inside it, to a fixpoint, whatever its name
+
+    def params(self, rel, q):
+        """(name, position or None, default or None) of each parameter of a
+        function; a method's first parameter (its instance) is left out."""
+        hit = self._params.get((rel, q))
+        if hit is not None:
+            return hit
+        defs = self.mods[rel][1]
+        a = defs[q].args
+        pos = a.posonlyargs + a.args
+        method = len(q) > 1 and isinstance(defs.get(q[:-1]), ast.ClassDef)
+        dflt = [None] * (len(pos) - len(a.defaults)) + list(a.defaults)
+        out = [(p.arg, i - method, dv) for i, (p, dv) in enumerate(zip(pos, dflt)) if not (method and i == 0)]
+        out += [(p.arg, None, dv) for p, dv in zip(a.kwonlyargs, a.kw_defaults)]
+        self._params[(rel, q)] = out
+        return out
+
+    def param_owner(self, rel, q, name):
+        """The function (file, qualified name) whose parameter a name read
+        inside `q` is, or None."""
+        defs = self.mods[rel][1]
+        for s in self.scopes(rel, q):
+            if s and not isinstance(defs[s], ast.ClassDef) and any(p[0] == name for p in self.params(rel, s)):
+                return (rel, s)
+        return None
+
+    def calls(self):
+        """Every call of the api, once: (file, scope, call, the positions its
+        status may stand at by the callee's kind (first always), the same
+        for finding status parameters (first only for a class of the api),
+        the functions and classes it resolves to)."""
+        if self._call_rows is None:
+            rows = []
+            for rel, (owned, defs) in self.mods.items():
+                for q, n in owned:
+                    if not isinstance(n, ast.Call):
+                        continue
+                    f = n.func
+                    if isinstance(f, ast.Name):
+                        simple, targets = f.id, self.resolve_name(rel, q, f.id)
+                    elif isinstance(f, ast.Attribute):
+                        simple, targets = f.attr, self.resolve_ref(rel, q, f)
+                    else:
+                        simple, targets = None, frozenset()
+                    kind = set()
+                    for m, nm in (self.fw_by_name.get(simple, ()) if simple else ()):
+                        kind.add(_fw_status_pos_of(m, nm))
+                    for t in targets:
+                        kind |= self._target_positions(t, 0)
+                    kind.discard(None)
+                    dts = frozenset(t for t in targets if t[0] == "def")
+                    first = {0} if any(isinstance(self.mods[t[1]][1][t[2]], ast.ClassDef) for t in dts) else set()
+                    rows.append((rel, q, n, frozenset(kind | {0}), frozenset(kind | first), dts))
+            self._call_rows = rows
+        return self._call_rows
+
+    def callee_specs(self, t, depth=0):
+        """(name, position or None, default, default's file, default's scope)
+        of each status parameter of the function or class `t` names."""
+        hit = self._specs.get(t)
+        if hit is not None:
+            return hit
+        rel, q = t[1], t[2]
+        defs = self.mods[rel][1]
+        out = []
+        if isinstance(defs[q], ast.ClassDef):
+            if q + ("__init__",) in defs:
+                out = self.callee_specs(("def", rel, q + ("__init__",)), depth)
+            elif depth < 8:
+                for base in defs[q].bases:
+                    if isinstance(base, (ast.Name, ast.Attribute)):
+                        for bt in self.resolve_ref(rel, q[:-1], base):
+                            if bt[0] == "def" and bt != t:
+                                out = out + self.callee_specs(bt, depth + 1)
+        else:
+            names = self.sparams.get((rel, q), ())
+            out = [(nm, pos, dv, rel, q[:-1]) for nm, pos, dv in self.params(rel, q) if nm in names]
+        self._specs[t] = out
+        return out
+
+    def status_values(self, rel, q, call, positions, dts, defaults=True):
+        """(value, its file, its scope) of each place the call's status may
+        stand: the positions given, status_code=, and each status parameter
+        of the callee by position, by keyword, or left at its default."""
+        args = call.args
+        kws = {kw.arg: kw.value for kw in call.keywords if kw.arg}
+        out = [(args[i], rel, q) for i in positions if i < len(args)]
+        if "status_code" in kws:
+            out.append((kws["status_code"], rel, q))
+        for t in dts:
+            for nm, pos, dv, drel, dscope in self.callee_specs(t):
+                if pos is not None and pos < len(args):
+                    out.append((args[pos], rel, q))
+                elif nm in kws:
+                    out.append((kws[nm], rel, q))
+                elif defaults and dv is not None:
+                    out.append((dv, drel, dscope))
+        return out
+
+    def _find_status_params(self):
+        sp = collections.defaultdict(set)
+        for rel, (owned, defs) in self.mods.items():
+            for q, d in defs.items():
+                if not isinstance(d, ast.ClassDef):
+                    sp[(rel, q)] |= {nm for nm, _, _ in self.params(rel, q) if nm == "status_code"}
+        self.sparams = sp
+        changed = True
+        while changed:
+            changed = False
+            self._specs = {}
+            for rel, q, call, kind, det, dts in self.calls():
+                if not q:
+                    continue
+                for v, _, _ in self.status_values(rel, q, call, det, dts, defaults=False):
+                    if isinstance(v, ast.Name):
+                        owner = self.param_owner(rel, q, v.id)
+                        if owner is not None and v.id not in sp[owner]:
+                            sp[owner].add(v.id)
+                            changed = True
+        self._specs = {}
+
+    def answers(self):
+        """(answers, words). answers: Counter of "file:scope" over the calls
+        whose status is 409 by any place status_values gives (so a call that
+        leaves a helper's status at its default of 409 is the CALLER's
+        answer), and over the assignments `x.status_code = <409>`. words: the
+        functions (file, qualified name) whose own parameter is read in an
+        argument of one of those calls inside them."""
+        if self.sparams is None:
+            self._find_status_params()
+        got = collections.Counter()
+        words = set()
+        for rel, q, call, kind, det, dts in self.calls():
+            vals = self.status_values(rel, q, call, kind, dts)
+            if not any(not isinstance(v, ast.Starred) and self.is409(vr, vs, v) for v, vr, vs in vals):
+                continue
+            got["%s:%s" % (rel, ".".join(q) or "<module>")] += 1
+            if q:
+                for a in list(call.args) + [kw.value for kw in call.keywords]:
+                    for x in ast.walk(a):
+                        if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load):
+                            owner = self.param_owner(rel, q, x.id)
+                            if owner is not None:
+                                words.add(owner)
+        for rel, (owned, defs) in self.mods.items():
+            for q, n in owned:
+                if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+                    targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                    if any(isinstance(t, ast.Attribute) and t.attr == "status_code" for t in targets) \
+                            and self.is409(rel, q, n.value):
+                        got["%s:%s" % (rel, ".".join(q) or "<module>")] += 1
+        return got, words
+
 
 # ── every 409 the api can answer, counted (source only) ──────────────────
 #
 # A pattern cannot know a future refusal's words, so this census counts.
-# THE READER: for every function of every module of backend/api, the calls
-# whose status is 409: the argument at any position ApiTree.status_positions
-# gives, or status_code=; spelled as the literal or as any name the reader
-# resolves to 409. That covers a raised HTTPException, every response class
-# the api constructs, and the api's own 409 refusals (EvidenceRefused,
-# _QapplyRefused, _aer_fail). THE TRIPWIRE: TRIPWIRE_409, below.
+# THE READER (ApiTree.answers), for every function of every module of
+# backend/api:
+#   - the calls whose status is 409: the argument at a position the callee's
+#     kind gives (the first for every call; a framework class's status
+#     parameter, read from its signature; a parameter named status_code),
+#     status_code=, or a STATUS PARAMETER of the api function the call
+#     resolves to (a parameter that reaches a status place of a call inside
+#     that function, to a fixpoint, whatever its name) given by position or
+#     by keyword or LEFT AT ITS DEFAULT: a call that leaves a helper's status
+#     at a default of 409 is a 409 answer of the CALLER, counted there;
+#   - the assignments of 409 to an attribute named status_code;
+#   spelled as the literal or as any name the reader resolves to 409.
+#   That covers a raised HTTPException, every response class the api
+#   constructs, the api's own 409 refusals (EvidenceRefused, _QapplyRefused,
+#   _aer_fail) and its status helpers (_pc_trade_refusal, _pc_trade_raise,
+#   _ffa_record_and_refuse). Not seen by the reader: a status reaching its
+#   place through another name inside the helper (`s = status`), through
+#   **kwargs, out of a mapping or a subscript, or computed.
+# WORDS_409: the functions whose own parameter is read in the arguments of
+#   one of their 409 answers (their words come from their callers), each
+#   with the number of call sites the reader resolves to it; a new such
+#   function or a new call site of one is red, and its words are classed at
+#   the call site. It counts too many functions, by design.
+# THE TRIPWIRE: TRIPWIRE_409, below.
+
+def census_409(sources):
+    """(STATUS_409's map, WORDS_409's map) of the sources, from one reading."""
+    tree = ApiTree(sources)
+    got, words = tree.answers()
+    sites = collections.Counter()
+    for rel, q, call, kind, det, dts in tree.calls():
+        for t in dts:
+            if (t[1], t[2]) in words:
+                sites[(t[1], t[2])] += 1
+    return got, {"%s:%s" % (r, ".".join(q)): sites.get((r, q), 0) for r, q in words}
+
 
 def answers_409(sources):
-    tree = ApiTree(sources)
-    got = collections.Counter()
-    for rel, (owned, defs) in tree.mods.items():
-        for qual, n in owned:
-            if not isinstance(n, ast.Call):
-                continue
-            cands = [n.args[i] for i in tree.status_positions(rel, qual, n) if i < len(n.args)]
-            cands += [kw.value for kw in n.keywords if kw.arg == "status_code"]
-            if any(not isinstance(c, ast.Starred) and tree.is409(rel, qual, c) for c in cands):
-                got["%s:%s" % (rel, ".".join(qual) or "<module>")] += 1
-    return got
+    return census_409(sources)[0]
 
 
 def framework_status_positions(sources):
@@ -930,6 +1096,90 @@ def test_b5_409_reader_m3b_a_status_given_by_position():
         for f in ("dotted", "json", "response", "subclass", "text")]
 
 
+WORDS_409_HELP = (
+    "A function whose own parameter gives the words of a 409 it answers moved, or the number "
+    "of its call sites did: (function, pinned call sites, now). Its words are classed at the "
+    "call site: read each new call's words; a refusal raised because the caller's own lease "
+    "or locked row holds a seat goes into CENSUS. Then measure again with measure_censuses.py.")
+
+
+def _words_problems(words):
+    return sorted((k, WORDS_409.get(k), words.get(k)) for k in set(WORDS_409) | set(words)
+                  if WORDS_409.get(k) != words.get(k))
+
+
+def test_b5_every_409_whose_words_come_from_the_caller_is_pinned():
+    assert _words_problems(census_409(api_sources())[1]) == [], WORDS_409_HELP
+
+
+def test_b5_409_reader_add1_a_the_status_from_the_callee():
+    """ADD 1 A: a call that leaves a helper's status at its default of 409,
+    or gives 409 for it by position or by keyword, is a 409 of the CALLER:
+    the trade helper's default left out, 409 by position, by keyword; the FFA
+    report helper's keyword-only status left out; a helper of the plant's
+    own with a default of 409; a helper that hands its status on to another.
+    Controls: 422 by position, status=400, a default of 400 left out."""
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "from fastapi import HTTPException\n\n\n"
+        "def _planted_refuse(code, status: int = 409):\n"
+        "    raise HTTPException(status_code=status, detail=code)\n\n\n"
+        "def _planted_hand_on(code, status: int = 409):\n    _planted_refuse(code, status)\n\n\n"
+        "def _planted_refuse_400(code, status: int = 400):\n"
+        "    raise HTTPException(status_code=status, detail=code)\n\n\n"
+        "async def _planted_default(db):\n    raise _pc_trade_refusal(\"planted_code\")\n\n\n"
+        "async def _planted_position(db):\n    raise _pc_trade_refusal(\"planted_code\", 409)\n\n\n"
+        "async def _planted_keyword(db):\n    raise _pc_trade_refusal(\"planted_code\", status=409)\n\n\n"
+        "async def _planted_kwonly(db):\n"
+        "    await _ffa_record_and_refuse(None, report=None, lobby_uuid=None, id_by_steam={},\n"
+        "                                 reason=\"r\", why=\"w\", detail=\"Leave this game first\",\n"
+        "                                 progress={})\n\n\n"
+        "async def _planted_own(db):\n    _planted_refuse(\"x\")\n\n\n"
+        "async def _planted_handed(db):\n    _planted_hand_on(\"x\")\n\n\n"
+        "async def _planted_422(db):\n    raise _pc_trade_refusal(\"planted_code\", 422)\n\n\n"
+        "async def _planted_400(db):\n    raise _pc_trade_refusal(\"planted_code\", status=400)\n\n\n"
+        "async def _planted_default_400(db):\n    _planted_refuse_400(\"x\")\n")})
+    got, words = census_409(planted)
+    assert _409_problems(got) == [
+        ("zz_planted.py:_planted_%s" % f, 0, 1)
+        for f in ("default", "handed", "keyword", "kwonly", "own", "position")]
+    assert _words_problems(words) == []
+
+
+def test_b5_409_reader_add1_b_the_words_from_the_caller():
+    """ADD 1 B: a new helper `(detail)` that raises 409 with it, and one
+    caller; a new call site of a function WORDS_409 holds. Control: a new
+    caller of a function that answers 409 with fixed words
+    (auto_logs.run_auto_log_prune)."""
+    sites = WORDS_409["main.py:_invite_refuse_ended"]
+    planted = dict(api_sources(), **{"zz_planted.py": (
+        "from fastapi import HTTPException\n\n\n"
+        "def _planted_helper(detail):\n    raise HTTPException(409, detail)\n\n\n"
+        "async def _planted_caller(db):\n    _planted_helper(\"Leave this game first\")\n\n\n"
+        "async def _planted_site(db):\n    _invite_refuse_ended(None, void_as_answered=False)\n\n\n"
+        "async def _planted_fixed(db):\n    return await run_auto_log_prune(None)\n")})
+    got, words = census_409(planted)
+    assert _409_problems(got) == [("zz_planted.py:_planted_helper", 0, 1)]
+    assert _words_problems(words) == [
+        ("main.py:_invite_refuse_ended", sites, sites + 1), ("zz_planted.py:_planted_helper", None, 1)]
+
+
+def test_b5_409_reader_add1_c_the_status_set_on_a_response():
+    """ADD 1 C: `x.status_code = <409>` is an answer of its function: the
+    literal, the framework's constant imported under another name, a
+    constant of another api module. Control: 200."""
+    planted = dict(api_sources(), **{
+        "zz_codes.py": "LEAVE_CODE = 409\n",
+        "zz_planted.py": (
+            "from starlette.status import HTTP_409_CONFLICT as HELD\n"
+            "from zz_codes import LEAVE_CODE\n\n\n"
+            "async def _planted_literal(r):\n    r.status_code = 409\n    return r\n\n\n"
+            "async def _planted_imported(r):\n    r.status_code = HELD\n    return r\n\n\n"
+            "async def _planted_other(r):\n    r.status_code = LEAVE_CODE\n    return r\n\n\n"
+            "async def _planted_200(r):\n    r.status_code = 200\n    return r\n")})
+    assert _409_problems(answers_409(planted)) == [
+        ("zz_planted.py:_planted_%s" % f, 0, 1) for f in ("imported", "literal", "other")]
+
+
 # The map as the tree counts it (generated by the census functions above at the
 # lane's tip; a change of it is a decision, see STATUS_409_HELP).
 STATUS_409 = {
@@ -941,8 +1191,10 @@ STATUS_409 = {
     'main.py:_InviteJoinHook.recheck': 1,
     'main.py:_acquire_tournament_report_action_gate': 1,
     'main.py:_admin_cosmetic_review_impl': 2,
+    'main.py:_admin_pc_trade_reverse_tx': 3,
     'main.py:_apply_mute_for_row': 4,
     'main.py:_asm_release_work': 1,
+    'main.py:_asm_report_rules': 3,
     'main.py:_assert_tournament_report_match_open': 1,
     'main.py:_ban_gate_any_or_raise': 2,
     'main.py:_ban_gate_or_raise': 1,
@@ -952,6 +1204,7 @@ STATUS_409 = {
     'main.py:_ffa_lobby_create_core': 1,
     'main.py:_ffa_lobby_enroll_caller': 6,
     'main.py:_ffa_lobby_join_core': 2,
+    'main.py:_ffa_replay_echo': 3,
     'main.py:_invite_accept_repeat': 1,
     'main.py:_invite_invitee_or_raise': 1,
     'main.py:_invite_lobby_gates': 5,
@@ -971,6 +1224,16 @@ STATUS_409 = {
     'main.py:_pc_clear_portrait_unit': 1,
     'main.py:_pc_open_for': 3,
     'main.py:_pc_open_for._reject': 1,
+    'main.py:_pc_trade_accept_recheck': 9,
+    'main.py:_pc_trade_accept_tx': 6,
+    'main.py:_pc_trade_close_replay': 1,
+    'main.py:_pc_trade_close_tx': 3,
+    'main.py:_pc_trade_closed_answer': 2,
+    'main.py:_pc_trade_guarded': 1,
+    'main.py:_pc_trade_propose_tx': 16,
+    'main.py:_pc_trade_replay': 1,
+    'main.py:_pc_trade_reverse_lock': 1,
+    'main.py:_pc_trade_reverse_refusal': 2,
     'main.py:_qapply_claim': 1,
     'main.py:_qapply_credit': 15,
     'main.py:_qapply_finish': 1,
@@ -1023,7 +1286,7 @@ STATUS_409 = {
     'main.py:submit_card_evidence': 1,
     'main.py:submit_combat_evidence': 1,
     'main.py:submit_compat_outcome': 1,
-    'main.py:submit_ffa_match': 5,
+    'main.py:submit_ffa_match': 12,
     'main.py:submit_identity_clock_evidence': 1,
     'main.py:submit_macro_evidence': 2,
     'main.py:submit_match': 2,
@@ -1049,6 +1312,33 @@ FRAMEWORK_STATUS_POS = {
     'fastapi.responses.JSONResponse': 1,
     'fastapi.responses.PlainTextResponse': 1,
     'fastapi.responses.Response': 1,
+}
+
+# The functions whose own parameter gives the words of a 409 they answer, each
+# with its call sites (generated; see WORDS_409_HELP).
+WORDS_409 = {
+    'main.py:_asm_report_rules': 2,
+    'main.py:_ffa_lobby_create_core': 2,
+    'main.py:_ffa_lobby_enroll_caller': 3,
+    'main.py:_ffa_lobby_join_core': 2,
+    'main.py:_ffa_replay_echo': 2,
+    'main.py:_invite_refuse_ended': 4,
+    'main.py:_lobby_create_core': 2,
+    'main.py:_lobby_enroll_caller': 3,
+    'main.py:_lobby_join_core': 2,
+    'main.py:_lobby_leave_impl': 2,
+    'main.py:_pc_open_for._reject': 7,
+    'main.py:_pc_trade_accept_recheck': 1,
+    'main.py:_pc_trade_close_replay': 2,
+    'main.py:_pc_trade_closed_answer': 2,
+    'main.py:_qapply_gate': 3,
+    'main.py:_sev_refusal': 8,
+    'main.py:ffa_queue_join': 0,
+    'main.py:ovt_queue_join': 0,
+    'main.py:place_ffa_bet': 1,
+    'main.py:queue_join': 0,
+    'main.py:submit_ffa_match': 2,
+    'main.py:team_queue_join': 0,
 }
 
 
@@ -1349,22 +1639,31 @@ def test_b5_lease_reader_m2_a_new_function_of_an_existing_simple_name():
 #
 # It resolves nothing. Python's tokenize over every file of backend/api
 # (a comment is its own token and is left out; a docstring is a string and
-# counts). TRIPWIRE_LEASE: occurrences of queue_leases as a word in STRING
-# tokens (and an f-string's literal parts), and NAME tokens equal to a lease
-# function. TRIPWIRE_409: NUMBER tokens equal to 409, and NAME tokens that
-# hold 409 or CONFLICT. A new writer, call or 409 in ANY form that leaves such
-# a token moves a count, whether the reader sees it or not.
+# counts). TRIPWIRE_LEASE: in STRING tokens (and an f-string's literal
+# parts), occurrences as a word of queue_leases and of each lease function's
+# name; and NAME tokens equal to a lease function. TRIPWIRE_409: NUMBER
+# tokens equal to 409, and NAME tokens that hold 409 or CONFLICT. A new
+# writer, call or 409 that leaves such a token in its own lines moves a
+# count, whether the reader sees it or not.
 #
-# WHAT NEITHER LAYER SEES: a status, a table name or a lease function's name
-# computed at run time so that it leaves none of those tokens, for example
-# int("409"), "queue_" + "leases", getattr(main, "_lease_" + "acquire").
-# test_b5_what_neither_layer_sees plants exactly these and asserts that they
-# are NOT seen, so this sentence stays as wide as the code.
+# WHAT NEITHER LAYER SEES (each planted in test_b5_what_neither_layer_sees
+# and asserted NOT seen, so these sentences stay as wide as the code):
+#   - a status, a table name or a lease function's name computed at run time
+#     so that it leaves none of those tokens: int("409"),
+#     "queue_" + "leases", getattr(main, "_lease_" + "acquire");
+#   - such a status handed in through **kwargs or out of a mapping;
+#   - a new call of a helper whose default of 409 reaches its status place
+#     only through another name inside it (`s = status`): the helper's own
+#     409 token is already counted, the new call leaves none.
+# A statement built from a NAME that holds the lease table's name leaves the
+# table's token once, where the name is bound (no name holds it today): see
+# TRIPWIRE_HELP.
 #
 # Measured again, with every literal of both censuses, by the tool
 # ai-collab/ovt-leave-1127/s1/measure_censuses.py (read-only on the tree; its
-# command line is in that folder's HANDBACK-OVT-LEAVE-S1-FIX2.md).
+# command line is in that folder's hand-backs).
 LEASE_WORD = re.compile(r"\bqueue_leases\b")
+LEASE_NAME_WORD = re.compile(r"\b(?:%s)\b" % "|".join(LEASE_NAMES))
 _STRING_TOKENS = {tokenize.STRING} | (
     {tokenize.FSTRING_MIDDLE} if hasattr(tokenize, "FSTRING_MIDDLE") else set())
 
@@ -1383,7 +1682,7 @@ def tripwire_maps(sources):
     for rel, src in sources.items():
         for tok in tokenize.generate_tokens(io.StringIO(src).readline):
             if tok.type in _STRING_TOKENS:
-                lease[rel] += len(LEASE_WORD.findall(tok.string))
+                lease[rel] += len(LEASE_WORD.findall(tok.string)) + len(LEASE_NAME_WORD.findall(tok.string))
             elif tok.type == tokenize.NAME:
                 lease[rel] += tok.string in LEASE_NAMES
                 status[rel] += "409" in tok.string or "CONFLICT" in tok.string
@@ -1395,8 +1694,10 @@ def tripwire_maps(sources):
 TRIPWIRE_HELP = (
     "A token a lease writer or a 409 leaves moved in a file: (file, pinned, now) below. "
     "Read the new occurrence and place it in the reader's census (LEASE_WRITERS and "
-    "LEASE_REACH, or STATUS_409; widen the reader if it does not see the form), then "
-    "measure both maps again with ai-collab/ovt-leave-1127/s1/measure_censuses.py and pin "
+    "LEASE_REACH, or STATUS_409 and WORDS_409; widen the reader if it does not see the form). "
+    "When the new occurrence is a NAME bound to the lease table's name, every statement built "
+    "from that name is a writer the reader will not see: count each by hand in LEASE_WRITERS. "
+    "Then measure both maps again with ai-collab/ovt-leave-1127/s1/measure_censuses.py and pin "
     "them with the commit they were measured at.")
 
 
@@ -1405,9 +1706,9 @@ def _moved(got, want):
                   if got.get(f, 0) != want.get(f, 0))
 
 
-TRIPWIRE_AT = 'cd94ca69f5594f78ff1b1517d88b91c7bb45327e (backend/api tree 015213b93e070ae0507a92557fdd7efa3c161410)'
+TRIPWIRE_AT = '00d055bba1d6727ffc3f75ddb887c7fdec6b60b5 (backend/api tree 015213b93e070ae0507a92557fdd7efa3c161410)'
 TRIPWIRE_LEASE = {
-    'main.py': 82,
+    'main.py': 84,
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
@@ -1468,21 +1769,50 @@ def test_b5_409_tripwire_alone_sees_a_status_the_reader_does_not():
     assert lease == TRIPWIRE_LEASE
 
 
-def test_b5_what_neither_layer_sees():
-    """The declared blind forms (see the tripwire's comment): a status, a
-    table name and a lease function's name computed at run time. Each is
-    asserted NOT seen by either layer."""
+def test_b5_lease_tripwire_sees_a_lease_function_named_in_a_string():
+    """ADD 1 D: a lookup by the whole name in a string: the reader does not
+    resolve it, by design; the string moves TRIPWIRE_LEASE by one."""
     planted = dict(api_sources(), **{"zz_planted.py": (
+        "import main\n\n\n"
+        "async def _planted_lookup(db, pid):\n"
+        "    await getattr(main, \"_lease_acquire\")(db, pid, 'ovt', None, 900)\n")})
+    assert _lease_problems(planted) == []
+    lease, status = tripwire_maps(planted)
+    assert _moved(lease, TRIPWIRE_LEASE) == [("zz_planted.py", 0, 1)]
+    assert status == TRIPWIRE_409
+
+
+def test_b5_what_neither_layer_sees():
+    """The declared blind forms (see the tripwire's comment), each asserted
+    NOT seen by either layer: a status, a table name and a lease function's
+    name computed at run time; such a status through **kwargs and out of a
+    mapping; a new call of a helper whose default of 409 reaches its status
+    only through another name (the helper planted first as the base, so its
+    own 409 token is already counted)."""
+    base = api_sources()
+    planted = dict(base, **{"zz_planted.py": (
         "import main\n"
         "from fastapi import HTTPException\n\n\n"
         "async def _planted_status(db):\n    raise HTTPException(int(\"409\"), \"x\")\n\n\n"
+        "async def _planted_kwargs(db):\n    raise HTTPException(**{\"status_code\": int(\"409\")})\n\n\n"
+        "async def _planted_mapping(db, codes):\n"
+        "    raise HTTPException(codes[\"held\"], \"x\")\n\n\n"
         "async def _planted_write(db):\n"
         "    await db.execute(text(\"UPDATE \" + \"queue_\" + \"leases SET expires_at = NOW()\"))\n\n\n"
         "async def _planted_call(db, pid):\n"
         "    await getattr(main, \"_lease_\" + \"acquire\")(db, pid, 'ovt', None, 900)\n")})
-    assert _409_problems(answers_409(planted)) == []
+    assert census_409(planted) == census_409(base)
     assert _lease_problems(planted) == []
     assert tripwire_maps(planted) == (TRIPWIRE_LEASE, TRIPWIRE_409)
+    helper = dict(base, **{"zz_helper.py": (
+        "from fastapi import HTTPException\n\n\n"
+        "def _planted_indirect(code, status: int = 409):\n"
+        "    s = status\n    raise HTTPException(s, code)\n")})
+    caller = dict(helper, **{"zz_planted.py": (
+        "from zz_helper import _planted_indirect\n\n\n"
+        "async def _planted_new_call(db):\n    _planted_indirect(\"Leave this game first\")\n")})
+    assert census_409(caller) == census_409(helper)
+    assert tripwire_maps(caller) == tripwire_maps(helper)
 
 
 # ── PostgreSQL cases ─────────────────────────────────────────────────────
