@@ -946,7 +946,7 @@ async def refusal(env, name, call, base_text, expect):
         return await _record_base(env, name, call, base_text, before)
     with pytest.MonkeyPatch.context() as m:
         m.setattr(main, "_held_seat_refusal", _base_twin)
-        base_ans, base_rows = await recorded(env, call)
+        base_ans, _ = await recorded(env, call)
     assert base_ans.status == 409 and base_ans.body == base_text, (name, "base", base_ans)
     assert await env.snapshot() == before, (name, "base moved rows")
     ans, rows = await recorded(env, call)
@@ -961,7 +961,7 @@ async def refusal(env, name, call, base_text, expect):
     assert rows[i - 1] == "SAVEPOINT sa_savepoint_N", (name, rows[i - 1])
     assert rows[i + 1] == "RELEASE SAVEPOINT sa_savepoint_N", (name, rows[i + 1])
     rest = rows[:i - 1] + rows[i + 2:]
-    base = base_rows     # COMMIT-1 FORM: the record of a07b60b5 replaces it in the next commit
+    base = b2_base_rows(name)
     if rest != base:
         k = next((j for j, (a, b) in enumerate(zip(rest, base)) if a != b), min(len(rest), len(base)))
         raise AssertionError((B2_MISMATCH, name, "first difference at", k,
@@ -985,8 +985,59 @@ async def _record_base(env, name, call, base_text, before):
 
 
 B2_BASE_COMMIT = "a07b60b595b4c3b1fabe66a90731fd2139ebaa86"
-B2_BASE_STMTS = ()     # GENERATED BELOW
-B2_BASE_SITES = {}     # GENERATED BELOW
+# The record run: commit B (never on a branch) = this lane's tree with backend/api/main.py from
+# B2_BASE_COMMIT, so backend/api is the base's; test_b2_record_the_base ran there on a seat and
+# printed these (normalised by _norm, as recorded() records).
+B2_BASE_STMTS = (
+    "SELECT pg_advisory_xact_lock(hashtext(?))",
+    "SELECT reason FROM player_bans WHERE steam_id = ? AND (player_bans.unbanned_at IS NULL AND (player_bans.expires_at IS NULL OR player_bans.expires_at > NOW())) ORDER BY banned_at DESC LIMIT 1",
+    "SELECT players.id, players.steam_id, players.display_name, players.ranked_enabled, players.total_xp, players.ranked_dc_count, players.discord_id, players.discord_username, players.discord_display_name, players.show_discord, players.pref_same_cards, players.allow_spectators, players.deleted_at, players.gold_earned, players.team_gold_earned, players.team_xp_earned, players.gold_spent, players.hide_gold, players.pc_opted_out_at, players.pc_collection_public, players.pc_announce, players.pc_settings_revision, players.pc_shards, players.appear_offline, players.mail_from, players.mail_discord_relay, players.bullets_fired, players.bullets_hit, players.blocks_activated, players.blocks_successful, players.keys_pressed_total, players.active_seconds_total, players.consecutive_sweeps, players.casual_win_streak, players.record_max_single_hit, players.record_max_health, players.record_bounce_kill, players.casual_dc_count, players.active_title_id, players.active_trail_id, players.active_color_id, players.active_player_color_id, players.active_cursor_color_id, players.active_player_effect_id, players.active_color_ids, players.nametag_style_ids, players.first_seen, players.last_seen, players.mod_seen_at, players.mod_version, players.steam_auth_seen_at \nFROM players \nWHERE players.steam_id = ?::VARCHAR",
+    "UPDATE players SET last_seen=?::TIMESTAMP WITH TIME ZONE WHERE players.id = ?::UUID",
+    "SAVEPOINT sa_savepoint_N",
+    "SELECT id FROM shop_items WHERE sku = ? LIMIT 1",
+    "RELEASE SAVEPOINT sa_savepoint_N",
+    "\n        SELECT m.id\n        FROM tournament_matches m\n        JOIN tournaments t ON t.id = m.tournament_id\n        JOIN tournament_signups s\n          ON (s.id = m.p1_signup_id OR s.id = m.p2_signup_id)\n        WHERE t.status = 'running' AND t.kind = 'sync'\n          AND m.status IN ('scheduled', 'ready')\n          AND s.player_id = ?\n        LIMIT 1",
+    "UPDATE players SET ranked_enabled=?::BOOLEAN WHERE players.id = ?::UUID",
+    "SELECT mode FROM queue_leases WHERE player_id = ? AND expires_at > clock_timestamp()",
+    "SELECT status, series_id FROM team_queue WHERE player_id = ? FOR UPDATE",
+    "SELECT status, series_id FROM ffa_queue WHERE player_id = ?",
+    "SELECT EXISTS (SELECT 1 FROM match_seat_holds _h WHERE _h.player_id = CAST(? AS uuid) AND _h.closed_at IS NULL   AND _h.held_until > clock_timestamp())",
+    "\n        INSERT INTO ovt_lobbies (id, status, player_count, member_ids,\n                                      host_player_id, created_at, password_hash)\n        VALUES (?, 'open', 0, '{}', ?, NOW(), ?)\n    ",
+    "SELECT status, series_id FROM ovt_queue WHERE player_id = ? FOR UPDATE",
+    "SELECT id, status, password_hash, kicked_steam_ids, friendly_fire, same_cards  FROM team_lobbies WHERE id = ? FOR UPDATE",
+    "\n        DELETE FROM team_queue\n         WHERE series_id = ? AND status = 'lobby'\n           AND NOT (last_polled > clock_timestamp() - INTERVAL '75 seconds')\n        RETURNING player_id\n    ",
+    "\n        SELECT player_id, steam_id, display_name, rating, rating_deviation,\n               completed_series, fallback_rating, region, joined_at,\n               mod_version, seen_settings_version,\n               preferred_team\n          FROM team_queue\n         WHERE series_id = ? AND status = 'lobby'\n           AND last_polled > clock_timestamp() - INTERVAL '75 seconds'\n         ORDER BY joined_at, player_id::text\n    ",
+    "\n                    SELECT id::text FROM players\n                     WHERE steam_id = ANY(CAST(? AS text[]))\n                ",
+    "SELECT mode, group_id FROM queue_leases WHERE player_id = ? AND expires_at > clock_timestamp()",
+    "\n        INSERT INTO ffa_lobbies (id, status, player_count, member_ids, host_player_id,\n                                 created_at, password_hash)\n        VALUES (?, 'open', 0, '{}', ?, NOW(), ?)\n    ",
+    "SELECT status, series_id FROM ffa_queue WHERE player_id = ? FOR UPDATE",
+    "SELECT id, status, password_hash, kicked_steam_ids FROM ffa_lobbies WHERE id = ? FOR UPDATE",
+    "\n        DELETE FROM ffa_queue\n         WHERE series_id = ? AND status = 'lobby'\n           AND NOT (last_polled > clock_timestamp() - INTERVAL '75 seconds')\n        RETURNING player_id\n    ",
+    "\n        SELECT player_id, steam_id, display_name, rating, games_played,\n               fallback_rating, region, joined_at\n          FROM ffa_queue\n         WHERE series_id = ? AND status = 'lobby'\n           AND last_polled > clock_timestamp() - INTERVAL '75 seconds'\n         ORDER BY joined_at, player_id::text\n    ",
+)
+B2_BASE_SITES = {
+    "21233 queue join": (0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 9, 6),
+    "53465 team queue join": (0, 1, 2, 3, 4, 5, 6, 8, 4, 9, 6),
+    "53486 team queue join": (0, 1, 2, 3, 4, 5, 6, 8, 4, 9, 6, 10, 4, 9, 6),
+    "57909 ovt queue join": (0, 1, 2, 4, 9, 6),
+    "61796 ffa queue join": (0, 1, 2, 11, 4, 9, 6),
+    "62214 ovt create": (0, 1, 2, 12, 4, 9, 6, 13, 14, 4, 9, 6),
+    "62214 team join": (0, 1, 2, 12, 4, 9, 6, 15, 16, 17, 4, 18, 6, 10, 4, 9, 6),
+    "62240 ovt create": (0, 1, 2, 12, 4, 9, 6, 13, 14, 19),
+    "62393 team create": (0, 1, 2, 12, 4, 9, 6),
+    "62447 ovt join": (0, 1, 2, 12, 4, 9, 6),
+    "64082 ffa create": (0, 1, 2, 4, 9, 6, 20, 21, 4, 9, 6),
+    "64108 ffa join": (0, 1, 2, 4, 9, 6, 22, 23, 24, 4, 18, 6, 21, 19),
+    "64197 ffa create": (0, 1, 2, 4, 9, 6),
+    "64246 ffa join": (0, 1, 2, 4, 9, 6),
+    "game lease ffa": (0, 1, 2, 12, 4, 9, 6),
+    "game lease ovt": (0, 1, 2, 12, 4, 9, 6),
+    "game lease team": (0, 1, 2, 12, 4, 9, 6),
+    "ranked lease": (0, 1, 2, 12, 4, 9, 6),
+    "seat lease ffa": (0, 1, 2, 12, 4, 9, 6),
+    "seat lease ovt": (0, 1, 2, 12, 4, 9, 6),
+    "seat lease team": (0, 1, 2, 4, 9, 6),
+}
 
 
 def b2_base_rows(name):
@@ -1603,4 +1654,20 @@ def test_mutants_each_red_with_control_green(monkeypatch):
             m.setattr(main, "_held_seat_text", typed)
             assert await red(sc_ping_commits_after_the_read, env), "M11 not red"
         await sc_ping_commits_after_the_read(env)                # control
+
+        # M12: the round's no-op lease UPDATE planted before a changed
+        # refusal (the 1v2 lobby's own row). Both runs of refusal() take
+        # it, so only the record of the base can see it.
+        planted = _mutant_fn(
+            "_lobby_enroll_caller",
+            'raise HTTPException(409, await _held_seat_refusal(\n'
+            '            db, player.id, f"You\'re locked into another {cfg[\'label\']} game"',
+            'await db.execute(text("UPDATE queue_leases SET renewed_at = renewed_at"\n'
+            '                         " WHERE player_id = :p"), {"p": player.id})\n'
+            '        raise HTTPException(409, await _held_seat_refusal(\n'
+            '            db, player.id, f"You\'re locked into another {cfg[\'label\']} game"')
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_lobby_enroll_caller", planted)
+            assert await red_because(B2_MISMATCH, sc_ovt_create_locked, env), "M12 not red by B2"
+        await sc_ovt_create_locked(env)                          # control
     inv_pg.case(monkeypatch, body, prefix="hsw_mut")
