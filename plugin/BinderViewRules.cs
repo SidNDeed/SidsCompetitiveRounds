@@ -271,11 +271,11 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The page after this one; after the last, the first again.</summary>
-        internal static int SideNext(int count, int perPage, int offset)
+        internal static int SideNext(int held, int perPage, int offset)
         {
-            if (perPage <= 0 || count <= perPage) return 0;
-            int o = SideOffset(count, perPage, offset) + perPage;
-            return o >= count ? 0 : o;
+            if (perPage <= 0 || held <= perPage) return 0;
+            int o = SideOffset(held, perPage, offset) + perPage;
+            return o >= held ? 0 : o;
         }
 
         /// <summary>The pager's label: "4-6/15 >" (numbers only, nothing to

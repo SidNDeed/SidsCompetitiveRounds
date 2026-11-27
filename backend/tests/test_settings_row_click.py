@@ -3275,6 +3275,12 @@ G19_W_FETCH = {"ApiClient.FetchArtistsList": "ApiClient.CachedAllArtists",
 # never an operation's input). The ModeInfoText members are therefore no
 # K-PURE entry at all.
 G19_DISPLAY_ARGS = {"ShowPicker": (1, 2, 3, 4), "ShowInfoPopup": (0, 1)}
+# CLIENT-FOLD-6: the trade's confirm view. OpenConfirm's title (1) and its two card lists (2, 3) are what the view
+# paints; the operation is its key (4), made of composeTo, composeGive and composeGet. The view's Yes sends only terms
+# whose key is the key the view was opened with (SendProposal: ConfirmPasses against confirmKey), and terms that move
+# under the open view close it (RefreshConfirm). test_binder_ui_client.py
+# test_g19_the_confirm_view_sends_the_key_it_was_opened_with pins both, each with its mutant.
+G19_DISPLAY_ARGS["OpenConfirm"] = (1, 2, 3)
 
 
 G19_RENDER_RX = r"^(?:Refresh|Render|Fill|Paint|Hydrate|Show|Update|Rebuild|Build|Draw|Layout|Set\w*Visual)"
@@ -3364,6 +3370,8 @@ G19_K_PURE.update({
     'DupesShardSet': 'PlayerCardsUI.cs:3585: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3480: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
+    'BinderViewRules.KeepsHiddenState': 'BinderViewRules.cs:80: whether the view kept after a toggle is the one with the options',
+    'BinderViewRules.SideNext': "BinderViewRules.cs:274: the next first card of a side from the three numbers it is given",
     'BinderSortRules.NameOf': 'BinderSortRules.cs:183: the name of the sort it is given',
     'San': 'MailUI.cs:1574: sanitises the text it is given',
     'CleanSubject': 'MailUI.cs:1584: trims the subject it is given',
@@ -3473,6 +3481,7 @@ G19_OWN_STATICS = {
     'achEarnersPage': ('render',),
     'achSort': ('render',),
     'achSortDesc': ('render',),
+    'binderOptions': ('input',),
     'binderSort': ('render',),
     'cBody': ('render',),
     'cCc': ('input',),
@@ -3493,8 +3502,8 @@ G19_OWN_STATICS = {
     'compareSubTab': ('render',),
     'composeGet': ('input',),
     'composeGive': ('input',),
-    'composeSeq': ('input',),
     'composeTo': ('input',),
+    'confirmKind': ('input',),
     'discordRevealed': ('render',),
     'ffaRankedPainted': ('render',),
     'ffaRecentCasPageReq': ('render',),

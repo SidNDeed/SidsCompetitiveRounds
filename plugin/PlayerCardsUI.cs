@@ -1007,13 +1007,16 @@ namespace CompetitiveRounds
         /// <summary>B1: Show Options / Hide Options. Hiding the options ends
         /// Select mode and drops an armed Discard or Dupes
         /// (BinderViewRules.KeepsHiddenState), so in the clean view a click on
-        /// a card always opens it and no hidden arm acts later.</summary>
+        /// a card always opens it and no hidden arm acts later. While a Shard
+        /// request is in flight the button waits for its answer: the selection
+        /// it was sent with stays as it was, and the press changes nothing.</summary>
         private static void OnOptionsClick()
         {
+            if (shardInFlight) return;
             binderOptions = !binderOptions;
             if (!BinderViewRules.KeepsHiddenState(binderOptions))
             {
-                if (selecting && !shardInFlight) { selecting = false; selectedIds.Clear(); armedShard = null; }
+                if (selecting) { selecting = false; selectedIds.Clear(); armedShard = null; }
                 armedPrintId = null; armedDupes = false; armedOpKey = null;
             }
             Plugin.Log.LogInfo("[PC] binder options " + (binderOptions ? "shown" : "hidden"));
@@ -1149,10 +1152,14 @@ namespace CompetitiveRounds
             FetchViewed(LocalId(), viewSeq);
         }
 
-        /// <summary>The name a their-binder line shows, cut as SafeName cuts.</summary>
+        /// <summary>The name a their-binder line shows, cut as SafeName cuts: the
+        /// binder's own name, else the proposal's when the binder is of the player
+        /// the proposal is to (the tray's Open passes no name), else "Unnamed player".</summary>
         private static string ViewedName()
         {
-            string n = !string.IsNullOrEmpty(viewSubjectName) ? viewSubjectName : I18n.Tr("Unnamed player");
+            string n = !string.IsNullOrEmpty(viewSubjectName) ? viewSubjectName
+                     : (viewSubject != null && viewSubject == composeTo && !string.IsNullOrEmpty(composeToName) ? composeToName
+                     : I18n.Tr("Unnamed player"));
             return n.Length > 24 ? n.Substring(0, 24) : n;
         }
 
@@ -4835,13 +4842,13 @@ namespace CompetitiveRounds
             // T2 ADD1 L2: 13 pt and bold, as every label of this lane (its
             // hyphen did not draw at 12 pt on a trade row)
             var pg = new SidePager();
-            pg.btn = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,
-                () => { pg.offset = BinderViewRules.SideNext(pg.count, count, pg.offset); NativeUI.MarkDirty(); },
+            pg.root = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,
+                () => { pg.sideFirst = BinderViewRules.SideNext(pg.sideHeld, count, pg.sideFirst); NativeUI.MarkDirty(); },
                 sizeDelta: new Vector2(SIDE_PAGER_W, 22)));
-            UIFactory.AddLE(pg.btn, prefW: SIDE_PAGER_W, minW: SIDE_PAGER_W, prefH: 22, minH: 22, flexW: 0, flexH: 0);
-            more = UIFactory.GetButtonText(pg.btn);
+            UIFactory.AddLE(pg.root, prefW: SIDE_PAGER_W, minW: SIDE_PAGER_W, prefH: 22, minH: 22, flexW: 0, flexH: 0);
+            more = UIFactory.GetButtonText(pg.root);
             if (more != null) { UIFactory.SetOverflowMode(more, 2); UIFactory.SetWordWrap(more, false); sidePagers[more] = pg; }
-            pg.btn.SetActive(false);
+            pg.root.SetActive(false);
             return tiles;
         }
 
@@ -4855,29 +4862,44 @@ namespace CompetitiveRounds
         private static GameObject BoldBtn(GameObject btn) { if (btn != null) UIFactory.SetBold(UIFactory.GetButtonText(btn), true); return btn; }
         private static float SideWidth(int count) { return count * (MINI_W + 4f) + SIDE_PAGER_W + 6f; }
 
-        private sealed class SidePager { public GameObject btn; public int offset, count; }
+        /// <summary>A side's pager, a row of its own: root is the pager's button;
+        /// sideFirst the first card it shows, sideHeld the cards the side holds.</summary>
+        private sealed class SidePager { public GameObject root; public int sideFirst, sideHeld; }
         private static readonly Dictionary<object, SidePager> sidePagers = new Dictionary<object, SidePager>();
 
-        /// <summary>The first index a side draws, after the pager's offset is
-        /// fitted to the side's count now; the pager's label and visibility.</summary>
-        private static int SidePage(object more, int perPage, int n)
+        /// <summary>The first index a side draws, after the pager's first card is
+        /// fitted to the side's count now; the pager's label and visibility. The
+        /// pager is bound to what its press pages: the side's owner (a trade's id
+        /// and its side, or the tray's side) with the side's count and first card
+        /// as they now stand. A press made while it paged another owner's side, or
+        /// a side whose cards moved, does nothing at its release; a repaint of the
+        /// same side binds the same identity again (SideOffset keeps a fitted first
+        /// card), so it voids no press.</summary>
+        private static int SidePage(object more, int perPage, int n, object owner)
         {
             SidePager pg;
             if (more == null || !sidePagers.TryGetValue(more, out pg)) return 0;
-            pg.count = n;
-            pg.offset = BinderViewRules.SideOffset(n, perPage, pg.offset);
-            string label = BinderViewRules.SideLabel(n, perPage, pg.offset);
+            pg.sideHeld = n;
+            pg.sideFirst = BinderViewRules.SideOffset(n, perPage, pg.sideFirst);
+            PoolBinding.Bind(pg.root, owner + "|" + pg.sideHeld + "|" + pg.sideFirst);
+            string label = BinderViewRules.SideLabel(n, perPage, pg.sideFirst);
             UIFactory.SetTextRaw(more, label);
             bool on = label.Length > 0;
-            if (pg.btn != null && pg.btn.activeSelf != on) pg.btn.SetActive(on);
-            return pg.offset;
+            if (pg.root != null && pg.root.activeSelf != on) pg.root.SetActive(on);
+            return pg.sideFirst;
         }
 
-        private static void SidePageReset(object more)
+        /// <summary>A pooled trade row's side starts over for another trade: the
+        /// pager's first card goes back to 0 and it is bound to that trade's side
+        /// (the fill that follows binds it with the side's count too).</summary>
+        private static void SidePageReset(object more, object owner)
         {
             SidePager pg;
-            if (more != null && sidePagers.TryGetValue(more, out pg)) pg.offset = 0;
+            if (more != null && sidePagers.TryGetValue(more, out pg)) { pg.sideFirst = 0; PoolBinding.Bind(pg.root, owner + "|" + pg.sideHeld + "|" + pg.sideFirst); }
         }
+
+        /// <summary>The owner a trade row's side is bound by: the trade's id and the side.</summary>
+        private static string TradeSideOwner(string tradeId, bool give) { return (tradeId ?? "") + (give ? "|give" : "|get"); }
 
         /// <summary>A small card: the server face through the existing face
         /// cache (PlayerCardFaces, the "tile" size scaled down), or the name and
@@ -4998,10 +5020,10 @@ namespace CompetitiveRounds
             PaintTileBadge(t, p);
         }
 
-        private static void FillSide(Tile[] tiles, object more, List<ApiClient.PcPrint> prints)
+        private static void FillSide(Tile[] tiles, object more, List<ApiClient.PcPrint> prints, object owner)
         {
             int n = prints != null ? prints.Count : 0;
-            int o = SidePage(more, tiles.Length, n);
+            int o = SidePage(more, tiles.Length, n, owner);
             for (int i = 0; i < tiles.Length; i++) FillMiniTile(tiles[i], o + i < n ? prints[o + i] : null, false);
         }
 
@@ -5122,7 +5144,7 @@ namespace CompetitiveRounds
             // refused the click. Now each small card (bound by FillMiniTile) is
             // judged on its own tile and each button on itself.
             string tid = t != null ? t.trade_id : null;
-            if (r.trade == null || r.trade.trade_id != tid) { SidePageReset(r.txtGiveMore); SidePageReset(r.txtGetMore); }   // a pooled row's pages start over for another trade
+            if (r.trade == null || r.trade.trade_id != tid) { SidePageReset(r.txtGiveMore, TradeSideOwner(tid, true)); SidePageReset(r.txtGetMore, TradeSideOwner(tid, false)); }   // a pooled row's pages start over for another trade
             r.trade = t;
             if (r.btnA != null) PoolBinding.Bind(r.btnA, tid);
             if (r.btnB != null) PoolBinding.Bind(r.btnB, tid);
@@ -5145,8 +5167,8 @@ namespace CompetitiveRounds
                 UIFactory.SetColor(r.txtWhen, C_LABEL);
             }
             UIFactory.SetTextRaw(r.txtNote, incoming ? "" : I18n.Tr("Waiting for their answer"));
-            FillSide(r.give, r.txtGiveMore, t.give);
-            FillSide(r.get, r.txtGetMore, t.get);
+            FillSide(r.give, r.txtGiveMore, t.give, TradeSideOwner(tid, true));
+            FillSide(r.get, r.txtGetMore, t.get, TradeSideOwner(tid, false));
             if (incoming)
             {
                 // A row that is no longer possible, or trading paused: no Accept (V8 1.4, 6.9)
@@ -5409,7 +5431,7 @@ namespace CompetitiveRounds
         /// proposal is to (its Cancel is the tray's own).</summary>
         private static void OnTrayOpen()
         {
-            if (!string.IsNullOrEmpty(composeTo)) OpenTheirBinder(composeTo, TrayName());
+            if (!string.IsNullOrEmpty(composeTo)) OpenTheirBinder(composeTo, null);   // the binder's line names the proposal's player (ViewedName)
         }
         private static Tile[] trayGiveTiles, trayGetTiles;
         private static object trayGiveMore, trayGetMore, txtTrayTo, txtTrayWarn, txtTrayExpiry;
@@ -5548,8 +5570,8 @@ namespace CompetitiveRounds
             }
             var own = ApiClient.CachedPcCollection;
             var full = ApiClient.CachedPcTrades;
-            FillChosen(trayGiveTiles, trayGiveMore, composeGive, own != null ? own.prints : null);
-            FillChosen(trayGetTiles, trayGetMore, composeGet, composeTheirs != null ? composeTheirs.prints : null);
+            FillChosen(trayGiveTiles, trayGiveMore, composeGive, own != null ? own.prints : null, "tray|give");   // the tray's sides: one owner each
+            FillChosen(trayGetTiles, trayGetMore, composeGet, composeTheirs != null ? composeTheirs.prints : null, "tray|get");
             UIFactory.SetTextRaw(txtTrayTo, string.IsNullOrEmpty(composeTo)
                 ? I18n.Tr("Pick the other player with the player search")
                 : I18n.TrF("To {0}", TrayName()));
@@ -5690,10 +5712,10 @@ namespace CompetitiveRounds
             if (composeTheirs != null) composeGet.RemoveAll(pid => !composeTheirs.prints.Exists(p => p.print_id == pid && !p.discarded));
         }
 
-        private static void FillChosen(Tile[] tiles, object more, List<string> ids, List<ApiClient.PcPrint> pool)
+        private static void FillChosen(Tile[] tiles, object more, List<string> ids, List<ApiClient.PcPrint> pool, object owner)
         {
             if (tiles == null) return;
-            int o = SidePage(more, tiles.Length, ids.Count);
+            int o = SidePage(more, tiles.Length, ids.Count, owner);
             for (int i = 0; i < tiles.Length; i++)
             {
                 ApiClient.PcPrint p = null;
@@ -5849,9 +5871,13 @@ namespace CompetitiveRounds
             if (tradeActInFlight || !BinderViewRules.TrayMaySend(composeGive.Count, composeGet.Count, composeTo)) return;
             var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
             var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
-            var own = ApiClient.CachedPcCollection;
+            // The view paints the cards as the stores hold them now (arguments 1-3, what
+            // it draws); what it acts on is the key (argument 4): Yes sends only terms of
+            // that key whose every card the view drew (SendProposal, ConfirmPasses), and
+            // terms that move under the open view close it (RefreshConfirm).
             OpenConfirm(BinderViewRules.ConfirmKind.Send, I18n.TrF("To {0}", TrayName()),
-                        Resolve(composeGive, own != null ? own.prints : null), Resolve(composeGet, composeTheirs != null ? composeTheirs.prints : null),
+                        Resolve(composeGive, ApiClient.CachedPcCollection != null ? ApiClient.CachedPcCollection.prints : null),
+                        Resolve(composeGet, composeTheirs != null ? composeTheirs.prints : null),
                         PcTradeRules.TermsKey(composeTo, give, get), null);
         }
 

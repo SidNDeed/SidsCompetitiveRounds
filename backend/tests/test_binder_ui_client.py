@@ -497,8 +497,8 @@ def test_add1_the_match_list_shows_no_row_whose_id_is_not_a_steam_id():
            _comment_in(PC, "                    playerMatches.Clear();"))
 
 
-FILL_SIDE = "private static void FillSide(Tile[] tiles, object more, List<ApiClient.PcPrint> prints)"
-FILL_CHOSEN = "private static void FillChosen(Tile[] tiles, object more, List<string> ids, List<ApiClient.PcPrint> pool)"
+FILL_SIDE = "private static void FillSide(Tile[] tiles, object more, List<ApiClient.PcPrint> prints, object owner)"
+FILL_CHOSEN = "private static void FillChosen(Tile[] tiles, object more, List<string> ids, List<ApiClient.PcPrint> pool, object owner)"
 
 
 def test_b4_b5_every_card_of_a_side_is_reached_by_the_sides_pager():
@@ -508,20 +508,50 @@ def test_b4_b5_every_card_of_a_side_is_reached_by_the_sides_pager():
     pager's press moves to the next page; no "+n" leaves cards out of reach."""
     def claim(src):
         side = _body(src[PC], FILL_SIDE)
-        _order(side, "int o = SidePage(more, tiles.Length, n);", "FillMiniTile(tiles[i], o + i < n ? prints[o + i] : null, false);")
+        _order(side, "int o = SidePage(more, tiles.Length, n, owner);", "FillMiniTile(tiles[i], o + i < n ? prints[o + i] : null, false);")
         chosen = _body(src[PC], FILL_CHOSEN)
-        _order(chosen, "int o = SidePage(more, tiles.Length, ids.Count);", "string want = ids[o + i];")
-        page = _body(src[PC], "private static int SidePage(object more, int perPage, int n)")
-        _order(page, "pg.offset = BinderViewRules.SideOffset(n, perPage, pg.offset);", "BinderViewRules.SideLabel(n, perPage, pg.offset);")
+        _order(chosen, "int o = SidePage(more, tiles.Length, ids.Count, owner);", "string want = ids[o + i];")
+        page = _body(src[PC], "private static int SidePage(object more, int perPage, int n, object owner)")
+        _order(page, "pg.sideFirst = BinderViewRules.SideOffset(n, perPage, pg.sideFirst);", "BinderViewRules.SideLabel(n, perPage, pg.sideFirst);")
         strip = _body(src[PC], "private static Tile[] SideStrip(")
-        _in(strip, "() => { pg.offset = BinderViewRules.SideNext(pg.count, count, pg.offset); NativeUI.MarkDirty(); }", "sidePagers[more] = pg;")
+        _in(strip, "() => { pg.sideFirst = BinderViewRules.SideNext(pg.sideHeld, count, pg.sideFirst); NativeUI.MarkDirty(); }", "sidePagers[more] = pg;")
         assert '"+" + (' not in _code(src[PC]), "a side counts the cards it leaves out again"
     _check(claim,
            lambda s: _replace(s, PC, "FillMiniTile(tiles[i], o + i < n ? prints[o + i] : null, false);", "FillMiniTile(tiles[i], i < n ? prints[i] : null, false);"),
-           _comment_in(PC, "            int o = SidePage(more, tiles.Length, n);"))
+           _comment_in(PC, "            int o = SidePage(more, tiles.Length, n, owner);"))
     _check(claim,
            lambda s: _replace(s, PC, "string want = ids[o + i];", "string want = ids[i];"),
-           _comment_in(PC, "            int o = SidePage(more, tiles.Length, ids.Count);"))
+           _comment_in(PC, "            int o = SidePage(more, tiles.Length, ids.Count, owner);"))
+
+
+def test_g13_the_sides_pager_is_bound_to_what_its_press_pages():
+    """CLIENT-FOLD-6 (the row-click contract's G13-bind and G18-target): a
+    side's pager is a row of its own (root, sideFirst, sideHeld) and is bound,
+    after the writes its press reads, to the side's owner with the side's count
+    and first card: a trade's id and its side on a trade row, a fixed word per
+    side in the tray. A press made over another trade's side, or over a side
+    whose cards moved, does nothing at its release."""
+    def claim(src):
+        code = _code(src[PC])
+        _in(code, "private sealed class SidePager { public GameObject root; public int sideFirst, sideHeld; }")
+        page = _body(src[PC], "private static int SidePage(object more, int perPage, int n, object owner)")
+        _order(page, "pg.sideHeld = n;", "pg.sideFirst = BinderViewRules.SideOffset(n, perPage, pg.sideFirst);",
+               'PoolBinding.Bind(pg.root, owner + "|" + pg.sideHeld + "|" + pg.sideFirst);')
+        reset = _body(src[PC], "private static void SidePageReset(object more, object owner)")
+        _order(reset, "pg.sideFirst = 0;", 'PoolBinding.Bind(pg.root, owner + "|" + pg.sideHeld + "|" + pg.sideFirst);')
+        _in(code, "FillSide(r.give, r.txtGiveMore, t.give, TradeSideOwner(tid, true));",
+            "FillSide(r.get, r.txtGetMore, t.get, TradeSideOwner(tid, false));",
+            "SidePageReset(r.txtGiveMore, TradeSideOwner(tid, true)); SidePageReset(r.txtGetMore, TradeSideOwner(tid, false));",
+            '"tray|give");', ', "tray|get");')
+        assert code.count("TradeSideOwner(tid, true)") == 2 and code.count("TradeSideOwner(tid, false)") == 2
+    ctl = _comment_in(PC, "            pg.sideHeld = n;")
+    _check(claim,
+           lambda s: _replace(s, PC, '            PoolBinding.Bind(pg.root, owner + "|" + pg.sideHeld + "|" + pg.sideFirst);\n', ""),
+           ctl)
+    _check(claim,
+           lambda s: _replace(s, PC, "FillSide(r.get, r.txtGetMore, t.get, TradeSideOwner(tid, false));",
+                              "FillSide(r.get, r.txtGetMore, t.get, TradeSideOwner(tid, true));"),
+           ctl)
 
 
 def test_add2_e3_no_card_stands_under_the_tray():
@@ -617,6 +647,54 @@ def test_t2_1_no_path_sends_without_the_confirm_view():
     _check(claim,
            lambda s: _replace(s, PC, "if (!ConfirmPasses(BinderViewRules.ConfirmKind.Send, key, give, get))\n", "if (key == null)\n"),
            _comment_in(PC, "            string key = PcTradeRules.TermsKey(composeTo, give, get);"))
+
+
+TRAY_SEND = "private static void OnTraySendClick()"
+
+
+def test_g19_the_confirm_view_sends_the_key_it_was_opened_with():
+    """CLIENT-FOLD-6 (the G19 rule's G19_DISPLAY_ARGS row for OpenConfirm):
+    the tray's Send opens the view with the key of the compose terms as they
+    stand at the release (argument 4); the stores the view's cards are drawn
+    from are arguments 1-3 only. (i) Yes sends only terms whose key, made
+    again from the same state, is the key the view was opened with
+    (SendProposal, ConfirmPasses: BinderViewRules.ConfirmMayAct, executed by
+    the harness). (ii) terms that move under the open view close it
+    (RefreshConfirm's Send branch)."""
+    def claim(src):
+        tray = _body(src[PC], TRAY_SEND)
+        _order(tray, "var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);",
+               "var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);",
+               "OpenConfirm(BinderViewRules.ConfirmKind.Send, I18n.TrF(\"To {0}\", TrayName()),",
+               "PcTradeRules.TermsKey(composeTo, give, get), null);")
+        assert "Cached" not in tray.split("PcTradeRules.TermsKey(composeTo, give, get), null);")[1], "a store read after the view's key"
+        send = _body(src[PC], SEND)
+        _order(send, "var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);",
+               "var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);",
+               "string key = PcTradeRules.TermsKey(composeTo, give, get);",
+               "if (!ConfirmPasses(BinderViewRules.ConfirmKind.Send, key, give, get))")
+        rc = _body(src[PC], REFRESH_CONFIRM)
+        _order(rc, "if (confirmKind == BinderViewRules.ConfirmKind.Send)",
+               "var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);",
+               "var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);",
+               "if (!composing || PcTradeRules.TermsKey(composeTo, give, get) != confirmKey) { HideConfirm();",
+               "may = ConfirmPasses(BinderViewRules.ConfirmKind.Send, confirmKey, give, get);")
+    ctl = _comment_in(PC, "            var own = ApiClient.CachedPcCollection;\n            var full = ApiClient.CachedPcTrades;")
+    # (ii) the view stays open over terms that moved
+    _check(claim,
+           lambda s: _replace(s, PC, "PcTradeRules.TermsKey(composeTo, give, get) != confirmKey) { HideConfirm();",
+                              "PcTradeRules.TermsKey(composeTo, give, get) != confirmKey) {"),
+           ctl)
+    # (i) Yes signs the key the view holds, not the terms as they stand
+    _check(claim,
+           lambda s: _replace(s, PC, "            string key = PcTradeRules.TermsKey(composeTo, give, get);\n            // T2-1",
+                              "            string key = confirmKey;\n            // T2-1"),
+           ctl)
+    # the view opened with a key of something other than the terms
+    _check(claim,
+           lambda s: _replace(s, PC, "composeTheirs.prints : null),\n                        PcTradeRules.TermsKey(composeTo, give, get), null);",
+                              "composeTheirs.prints : null),\n                        PcTradeRules.TermsKey(composeTo, get, give), null);"),
+           ctl)
 
 
 def test_t2_1_no_path_accepts_without_the_confirm_view():
@@ -914,8 +992,8 @@ def test_add1_l2_every_label_of_the_lane_is_bold():
             assert not sizes or float(sizes[0]) >= 12, m.group(0)[:120]
         _in(_body(src[PC], SIDE_STRIP), 'BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f,')
     ctl = _comment_in(PC, OPENER_CONTROL)
-    _check(claim, lambda s: _replace(s, PC, 'pg.btn = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,',
-                                     'pg.btn = (UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,'), ctl)
+    _check(claim, lambda s: _replace(s, PC, 'pg.root = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,',
+                                     'pg.root = (UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,'), ctl)
     _check(claim, lambda s: _replace(s, PC, 'UIFactory.CreateButton(name + "_m", strip.transform, "", 13f,',
                                      'UIFactory.CreateButton(name + "_m", strip.transform, "", 12f,'), ctl)
     _check(claim, lambda s: _replace(s, PC, "private static object Bold(object label) { UIFactory.SetBold(label, true); return label; }",
