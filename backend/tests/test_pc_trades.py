@@ -3824,6 +3824,78 @@ def test_tg_h2_mutant_a_close_without_the_capability_gate_hands_the_body(env, ac
     assert plain[0] == 200 and "give_gold" in plain[1], plain
 
 
+# M4: propose through the request path (the framework's validation and the
+# middlewares), so the request bound of give and get is what it measures.
+
+async def _http_propose(ctx, name, actor, to, give, get):
+    import httpx
+    maker = await ctx.session(name)
+
+    async def override():
+        async with maker() as db:
+            yield db
+    nonce = _nonce()
+    try:
+        digest = _pc.trade_digest(_pc.trade_items(actor.steam, give, to.steam, get))
+    except ValueError:
+        digest = _digest(actor.steam, give, to.steam, get)
+    params = {"steam_id": actor.steam, "nonce": nonce, "to": to.steam, "give": ",".join(give),
+              "get": ",".join(get), "digest": digest,
+              "sig": _sign(_pc.canon_trade(actor.steam, nonce, "propose", to.steam, digest))}
+    main.app.dependency_overrides[main.get_db] = override
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app, raise_app_exceptions=False),
+                                     base_url="http://trade-gold",
+                                     headers={"X-Mod-Version": main.INVITE_FLOOR_VERSION}) as c:
+            r = await c.post("/api/v1/pc/trades/propose", params=params)
+    finally:
+        main.app.dependency_overrides.pop(main.get_db, None)
+    return r.status_code, r.json()
+
+
+def test_tg_m4_the_side_field_bound_is_derived_from_the_setting():
+    assert main._PC_TRADE_SIDE_FIELD_MAX == _pc.PC_TRADE["prints_per_side_max_gen2"] * 37 - 1 == 554
+
+
+@pytest.mark.parametrize("n", [15, 16])
+def test_tg_m4_fifteen_prints_a_side_through_the_request_path(env, n):
+    """At the bound (15 a side) the proposal is admitted and stored; above it
+    (16) the framework refuses the field before the route runs, nothing
+    stored."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(n)]
+        get = [await _print(ctx, b, subject) for _ in range(n)]
+        answer = await _http_propose(ctx, "p", a, b, give, get)
+        return answer, await _val("SELECT count(*) FROM pc_trades")
+    (status, out), rows = scenario(env, body)
+    if n == 15:
+        assert status == 200 and len(out["give"]) == 15 and len(out["get"]) == 15, (status, out)
+        assert rows == 1
+    else:
+        assert status == 422 and out["detail"][0]["type"] == "string_too_long", (status, out)
+        assert out["detail"][0]["ctx"]["max_length"] == 554 and rows == 0
+
+
+@pytest.mark.parametrize("n", [3, 4, 6])
+def test_tg_m4_a_released_clients_request_receives_mains_answer(env, n):
+    """The generation off (as it lands): 3 a side is admitted with main's key
+    set; 4 (a list within main's field bound) answers main's 422 bad_request;
+    6 (beyond main's field bound of 200, which answered the framework's 422)
+    now answers the route's 422 bad_request. A released client sends at most
+    3 a side."""
+    async def body(ctx):
+        (a, b), subject = await _world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(n)]
+        get = [await _print(ctx, b, subject) for _ in range(min(n, 3))]
+        return await _http_propose(ctx, "p", a, b, give, get)
+    status, out = scenario(env, body)
+    if n == 3:
+        assert status == 200 and "give_gold" not in out and out["replayed"] is False, (status, out)
+    else:
+        assert status == 422 and out["detail"]["error"] == "bad_request", (status, out)
+
+
 # C6, measured (ruling point 8): the statements one accept sends, counted on
 # the accepting client's own connection (Ctx's before_cursor_execute log; the
 # driver's BEGIN and COMMIT are not statements of that log). Every statement

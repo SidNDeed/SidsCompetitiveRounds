@@ -35497,6 +35497,15 @@ async def _pc_trade_propose_tx(request, db: AsyncSession, steam_id: str, sig: st
     return {**view, "replayed": False}
 
 
+# The request bound of propose's give and get: the longest side the route can
+# admit, the second generation's prints_per_side_max_gen2 canonical print ids
+# joined by commas (M4). Derived from the setting, so it moves with it; a
+# longer field answers the framework's 422 before the route runs, and a
+# shorter one too long for the generation in force answers the route's own
+# 422 bad_request (_pc_trade_side).
+_PC_TRADE_SIDE_FIELD_MAX = int(_pc.PC_TRADE["prints_per_side_max_gen2"]) * (len(str(uuid.UUID(int=0))) + 1) - 1
+
+
 @app.post("/api/v1/pc/trades/propose", tags=["Player Cards"])
 async def pc_trade_propose(
     request: Request,
@@ -35504,8 +35513,8 @@ async def pc_trade_propose(
     sig: str = Query(..., max_length=128),
     nonce: str = Query(..., max_length=64),
     to: str = Query(..., max_length=32),
-    give: str = Query(..., max_length=200),
-    get: str = Query(..., max_length=200),
+    give: str = Query(..., max_length=_PC_TRADE_SIDE_FIELD_MAX),
+    get: str = Query(..., max_length=_PC_TRADE_SIDE_FIELD_MAX),
     digest: str = Query(..., max_length=64),
     give_gold: str | None = Query(None, max_length=32),
     get_gold: str | None = Query(None, max_length=32),
