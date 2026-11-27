@@ -408,6 +408,7 @@ def servable(row, steam_id, auto_owned):
 
 
 # -- derivation: the fingerprint, the revisions and the jobs (S4.2-S4.5) -------
+import collections as _pcm_collections
 import functools as _pcm_functools
 import os as _pcm_os
 
@@ -421,7 +422,17 @@ CARD_WINDOW = (80, 150, 670, 740)
 TILE_WINDOW = (40, 75, 335, 370)
 CARD_ATLAS_MAX_BYTES = 12 << 20      # an encoded atlas above its cap is not published;
 TILE_ATLAS_MAX_BYTES = 6 << 20       # its key answers 404 motion_too_large
-GIF_COLOURS = 255                    # one fixed palette by median cut, plus one transparent index
+# COSMETIC-ANIM-1: the larger atlas sizes, derived from the stored frames by
+# the same steps as the two released ones (render_face at the row's face
+# size, its window LANCZOS-resized into one cell). Each row: (name, face size,
+# cell, columns, encoded cap). A name is its face size and its cell and every
+# row has ATLAS_COLUMNS columns (test_pc_motion_sizes), so a change that moves
+# an atlas's pixels moves its name. The released client never asks for them.
+LARGER_ATLAS_SIZES = (
+    ("card384", "card", 384, 8, 27 << 20),
+    ("tile144", "tile", 144, 8, 27 << 19),
+)
+GIF_COLOURS = 255                   # one fixed palette by median cut, plus one transparent index
 GIF_ALPHA_THRESHOLD = 128            # a pixel under this alpha is the transparent index
 # M5: ONE 4 MiB card-GIF ceiling end to end -- the bot's face cap
 # (_PC_FACE_MAX_BYTES) and the face route's card ceiling. Above it the tile
@@ -514,39 +525,113 @@ def _check_deadline(deadline, clock):
         raise MotionDeadline()
 
 
-def atlas_rows(count):
-    return (count + ATLAS_COLUMNS - 1) // ATLAS_COLUMNS
+def atlas_rows(count, columns=None):
+    columns = ATLAS_COLUMNS if columns is None else columns
+    return (count + columns - 1) // columns
 
 
-def derive_atlases(spec, labels, container, *, deadline=None, clock=_time.monotonic, render=None):
-    """The print atlas job, both sizes in one job (S4.4): for every frame k,
-    R_k = render_face(spec, labels, U_k, size) at card and at tile, its
-    window LANCZOS-resized into cell k of an eight-column, row-major atlas;
-    each atlas encoded as canonical PNG. Returns (card PNG or None, tile PNG
-    or None): None where the encoded atlas is above its cap -- that key
-    answers 404 motion_too_large. The deadline is checked after every frame
-    render and every encode step (MotionDeadline)."""
+class AtlasSize(_pcm_collections.namedtuple("AtlasSize", "name face window cell columns cap group")):
+    """One row of the atlas size table (COSMETIC-ANIM-1): a size name gives
+    the face size it is cut from, that face's portrait window, its cell, its
+    columns a row, its encoded byte cap and its job group."""
+
+
+ATLAS_GROUPS = ("base", "larger")    # one derivation job per group; "base" is the released pair
+
+
+def atlas_table():
+    """The size table, built at call time from the module's values (so a test
+    that sets CARD_CELL or a cap sees the table follow): the two released
+    names first, exactly as S4.4 has them, then LARGER_ATLAS_SIZES."""
+    rows = [AtlasSize("card", "card", CARD_WINDOW, CARD_CELL, ATLAS_COLUMNS, CARD_ATLAS_MAX_BYTES, "base"),
+            AtlasSize("tile", "tile", TILE_WINDOW, TILE_CELL, ATLAS_COLUMNS, TILE_ATLAS_MAX_BYTES, "base")]
+    for name, face, cell, columns, cap in LARGER_ATLAS_SIZES:
+        rows.append(AtlasSize(name, face, CARD_WINDOW if face == "card" else TILE_WINDOW, cell, columns, cap,
+                              "larger"))
+    return _pcm_collections.OrderedDict((r.name, r) for r in rows)
+
+
+def atlas_size(name):
+    """The table's row for a size name, or None for a name it does not know."""
+    return atlas_table().get(name) if isinstance(name, str) else None
+
+
+def atlas_dims(name, frames):
+    """(width, height) of the atlas of `frames` frames at a size name: its
+    columns times its cell, by ceil(frames / columns) cells. None for a name
+    the table does not know."""
+    row = atlas_size(name)
+    if row is None:
+        return None
+    return row.columns * row.cell, atlas_rows(frames, row.columns) * row.cell
+
+
+def group_names(group):
+    """The size names one job of `group` derives, in the table's order."""
+    return tuple(r.name for r in atlas_table().values() if r.group == group)
+
+
+def atlas_group(size):
+    """The job group of a size name; "base" for a name the table does not
+    know (the route refuses such a name before it asks)."""
+    row = atlas_size(size)
+    return "base" if row is None else row.group
+
+
+def size_digest(row):
+    """The digest of one larger row: h16 over the row and encoder_params(),
+    so a change of the row's values moves that name's cache key alone."""
+    return _pcm_portrait.h16("motion_size", row.name, row.face, ",".join(str(v) for v in row.window),
+                             str(row.cell), str(row.columns), str(row.cap), encoder_params())
+
+
+def _derive(names, spec, labels, container, deadline, clock, render):
+    """The atlases of `names` from one container (S4.4): for every frame k,
+    R_k = render_face(spec, labels, U_k, face) once per face size, its window
+    LANCZOS-resized into cell k of each row's row-major atlas; each atlas
+    encoded as canonical PNG, None where it is above its row's cap. The
+    deadline is checked after every frame render and every encode step."""
     render = _face.render_face if render is None else render
+    table = atlas_table()
+    sizes = [table[n] for n in names]
     _header, frames = parse_container(container)
-    rows = atlas_rows(len(frames))
-    card = _Image.new("RGBA", (ATLAS_COLUMNS * CARD_CELL, rows * CARD_CELL), (0, 0, 0, 0))
-    tile = _Image.new("RGBA", (ATLAS_COLUMNS * TILE_CELL, rows * TILE_CELL), (0, 0, 0, 0))
+    atlases = [_Image.new("RGBA", (r.columns * r.cell, atlas_rows(len(frames), r.columns) * r.cell), (0, 0, 0, 0))
+               for r in sizes]
     for k, png in enumerate(frames):
         portrait = frame_portrait(png)
         _check_deadline(deadline, clock)
-        col, row = k % ATLAS_COLUMNS, k // ATLAS_COLUMNS
-        for size, window, cell, atlas in (("card", CARD_WINDOW, CARD_CELL, card),
-                                          ("tile", TILE_WINDOW, TILE_CELL, tile)):
-            face = _motion_rgba(render(spec, labels, portrait, size))
-            _check_deadline(deadline, clock)
-            atlas.paste(face.crop(window).resize((cell, cell), _Image.Resampling.LANCZOS),
-                        (col * cell, row * cell))
-    card_png = _face._encode_rgba(card)
-    _check_deadline(deadline, clock)
-    tile_png = _face._encode_rgba(tile)
-    _check_deadline(deadline, clock)
-    return (card_png if len(card_png) <= CARD_ATLAS_MAX_BYTES else None,
-            tile_png if len(tile_png) <= TILE_ATLAS_MAX_BYTES else None)
+        faces = {}
+        for r, atlas in zip(sizes, atlases):
+            if r.face not in faces:
+                faces[r.face] = _motion_rgba(render(spec, labels, portrait, r.face))
+                _check_deadline(deadline, clock)
+            col, row = k % r.columns, k // r.columns
+            atlas.paste(faces[r.face].crop(r.window).resize((r.cell, r.cell), _Image.Resampling.LANCZOS),
+                        (col * r.cell, row * r.cell))
+    out = []
+    for r, atlas in zip(sizes, atlases):
+        data = _face._encode_rgba(atlas)
+        _check_deadline(deadline, clock)
+        out.append(data if len(data) <= r.cap else None)
+    return tuple(out)
+
+
+def derive_atlases(spec, labels, container, *, deadline=None, clock=_time.monotonic, render=None):
+    """The print atlas job of the released pair, both sizes in one job
+    (S4.4): for every frame k, R_k = render_face(spec, labels, U_k, size) at
+    card and at tile, its window LANCZOS-resized into cell k of an
+    eight-column, row-major atlas; each atlas encoded as canonical PNG.
+    Returns (card PNG or None, tile PNG or None): None where the encoded
+    atlas is above its cap -- that key answers 404 motion_too_large. The
+    deadline is checked after every frame render and every encode step
+    (MotionDeadline)."""
+    return _derive(group_names("base"), spec, labels, container, deadline, clock, render)
+
+
+def derive_larger(spec, labels, container, *, deadline=None, clock=_time.monotonic, render=None):
+    """The larger sizes' job (COSMETIC-ANIM-1), derive_atlases's steps over
+    the group "larger": (card384 PNG or None, tile144 PNG or None)."""
+    return _derive(group_names("larger"), spec, labels, container, deadline, clock, render)
 
 
 def _fast_png(image):
@@ -659,7 +744,6 @@ def derive_preview_gif(spec, labels, still, container, *, deadline=None, clock=_
 
 
 # -- the pool, admission and the cache (S4.6, S4.7; H1, L8) ---------------------
-import collections as _pcm_collections
 import multiprocessing as _pcm_mp
 from concurrent.futures.process import BrokenProcessPool as _BrokenProcessPool
 
@@ -875,14 +959,33 @@ TOO_LARGE = KeyMemo()
 
 # Cache keys (S4.7): the atlas route's shape, validated before any read or
 # render; any other shape is a 404 with no cache entry (S4.8 step 1).
+# A size name the table does not know is such a shape: None (COSMETIC-ANIM-1).
 def atlas_key(print_id, rev, locale, size):
-    key = _pcm_portrait.face_key(print_id, rev, locale, size)
-    return None if key is None else "atlas/" + key
+    row = atlas_size(size)
+    if row is None:
+        return None
+    key = _pcm_portrait.face_key(print_id, rev, locale, row.face)
+    if key is None:
+        return None
+    if row.group == "base":
+        return "atlas/" + key
+    return "atlas/%s/%s/%s/%s-%s.png" % (print_id, rev, locale, row.name, size_digest(row))
 
 
-def job_key(print_id, rev, locale):
-    """The single-flight key of one print atlas job: both sizes."""
-    return "atlas/%s/%s/%s" % (print_id, rev, locale)
+def job_key(print_id, rev, locale, size=None):
+    """The single-flight key of one print atlas job: the sizes of one group.
+    The released pair's key is the one S4.7 gives; a larger name's is that
+    key and its group."""
+    key = "atlas/%s/%s/%s" % (print_id, rev, locale)
+    group = atlas_group(size)
+    return key if group == "base" else key + "/" + group
+
+
+def job_args(size):
+    """The job's extra arguments for a size name: none for the released pair
+    (the job is called as before), (group,) for a larger name."""
+    group = atlas_group(size)
+    return () if group == "base" else (group,)
 
 
 def preview_key(player_ref, rev, locale):
