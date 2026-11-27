@@ -16,8 +16,9 @@ Step 3, the mint, POST /api/v1/auth/steam/banned:
       410 as they were.
   _ban_caller: no header, an unknown token, an expired one, one bound to an earlier ban: 401
       ban_session_required with no Cache-Control mark; a session token is not a ban token.
-Every case that builds its world runs with STEAM_AUTH_ENFORCE on and off. Every refusal class of the four routes
-writes the one line `[BAN-GATE] refused route=<template>` and names no account, token, ticket or player.
+Every case that builds its world runs with STEAM_AUTH_ENFORCE on and off. Each refusal a handler of the four routes
+decides writes the one line `[BAN-GATE] refused route=<template>` and names no account, token, ticket or player;
+the framework's 422 before the handler and a middleware's refusal before routing write none.
 Every mutant has its negative control in the same test.
 
 CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
@@ -537,10 +538,11 @@ _GATE_PREFIX = "[BAN-GATE] "
 @pytest.mark.parametrize("enforce", [False, True])
 @pytest.mark.parametrize("mutant", [False, True])
 def test_every_refusal_class_of_the_four_routes_writes_the_one_gate_line(monkeypatch, capsys, enforce, mutant):
-    """Each refusal class of the four routes (its status, route by route) writes exactly one line
+    """Each refusal a handler of the four routes decides (its status, route by route) writes exactly one line
     `[BAN-GATE] refused route=<template>`, and no line of that request names the account, the token, the ticket
-    or the player's name; a 200 writes no such line (control). MUTANT: main._ban_gate_refused a no-op turns every
-    refusal case red, and no 200 case."""
+    or the player's name; a 200 writes no such line (control). Outside the bound, and asserted: the framework's
+    422 before the handler (a mint whose body lacks ticket_hex) writes none; a middleware's refusal before routing
+    writes none either. MUTANT: main._ban_gate_refused a no-op turns every refusal case red, and no 200 case."""
     out = {}
 
     async def body(env):
@@ -566,6 +568,7 @@ def test_every_refusal_class_of_the_four_routes_writes_the_one_gate_line(monkeyp
         async with _client(env) as c:
             await _ban(c, admin, p.sid)
             await _ban(c, admin, d.sid)
+            await ask("mint 422", mint_t, c.post(mint_t, json={"steam_id": p.sid}))   # no ticket_hex: no handler
             await ask("mint 400", mint_t, _mint(c, p.sid, ticket="zz-not-hex"))
             await ask("mint 409", mint_t, _mint(c, q.sid))
             ok = await ask("mint 200", mint_t, _mint(c, p.sid))
@@ -610,6 +613,8 @@ def test_every_refusal_class_of_the_four_routes_writes_the_one_gate_line(monkeyp
         out["got"] = got
     case(monkeypatch, body, prefix="bmail")
     got = out["got"]
+    shape = got.pop("mint 422")
+    assert (shape[0], shape[2], shape[3]) == (422, [], []), shape     # the framework's refusal: no gate line
     for label, (status, _t, _g, _n) in got.items():
         assert status == int(label.split()[1]), (label, status)      # each case reached its class
     assert {(label.split()[0], int(label.split()[1])) for label in got if not label.endswith(" 200")} == {
