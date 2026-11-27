@@ -38,7 +38,9 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # signals: three tables and their indexes, and FAQ message 1's revision,
 # every step inside a guard) likewise. 431 (records kept for an account
 # under an active ban: two tables and their indexes, and FAQ message 1's
-# next revision, every step inside a guard) likewise.
+# next revision, every step inside a guard) likewise. 430 (ban sessions: a
+# table and its index, and the kind and delivery checks of mail, every step
+# inside a guard, in two transactions) likewise.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -51,6 +53,7 @@ OWNED = ("331_animal_title_ladders.sql",
          "421_oct3b_credit_held_ffa_games.sql",
          "426_ffa_game_claims.sql",
          "427_alt_signals.sql",
+         "430_ban_sessions.sql",
          "431_ban_links.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
