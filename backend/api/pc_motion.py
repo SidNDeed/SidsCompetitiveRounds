@@ -813,9 +813,12 @@ class MotionScheduler:
     other could take. Each group has its own address queues and ring, served
     as above; when the pump takes its next job, a waiting job of the released
     group goes before any waiting larger job. The ONE worker stays: a released
-    job can wait for the one larger job already running (at most its
-    deadline), never behind a larger job that only waits. With no larger job
-    waiting or running the order of work is the one above, job for job."""
+    job can wait for the one larger job already running, never behind a larger
+    job that only waits. That job's run has three parts (E9): its reads before
+    the derivation are not bounded by the deadline; its derivation is bounded
+    by the deadline plus the step in progress; its publication is not bounded
+    by it. With no larger job waiting or running the order of work is the one
+    above, job for job."""
 
     def __init__(self, jobs_max=JOBS_MAX, per_address=JOBS_PER_ADDRESS, clock=_time.monotonic,
                  larger_jobs_max=LARGER_JOBS_MAX, larger_per_address=LARGER_JOBS_PER_ADDRESS):
