@@ -1035,6 +1035,10 @@ N8_ANSWERS = {
     ("GET", "/api/v1/team/series/{series_id}/state"): (200, "canceled"),
     ("GET", "/api/v1/mod/check/{steam_id}"): (200, "banned=True"),
     ("GET", "/api/v1/internal/recent-bans"): (200, "bans"),
+    # BAN-MAIL-1's two routes open to a banned account: the mint (Steam's check a stand-in that verifies the
+    # ticket) answers the ban session and the ban's facts; the appeal, sent with that session, answers its id
+    ("POST", "/api/v1/auth/steam/banned"): (200, "keys:ban_expires_at,ban_seconds_left,ban_token,banned_at"),
+    ("POST", "/api/v1/ban/appeal"): (200, "keys:accepted,id"),
 }
 
 
@@ -1082,6 +1086,9 @@ def _n8_requests(p, ids):
         ("GET", "/api/v1/mod/check/{steam_id}"): ("/api/v1/mod/check/%s" % sid, {}),
         ("GET", "/api/v1/internal/recent-bans"): (
             "/api/v1/internal/recent-bans", {"headers": {"X-Internal-Key": INTERNAL_KEY}}),
+        ("POST", "/api/v1/auth/steam/banned"): (
+            "/api/v1/auth/steam/banned", {"json": {"steam_id": sid, "ticket_hex": "00"}}),
+        ("POST", "/api/v1/ban/appeal"): "appeal",   # sent with the ban session the mint (sorted first) answered
     }
 
 
@@ -1095,6 +1102,10 @@ def test_v5_no_answer_to_the_banned_account_holds_either_text(monkeypatch):
         _open(env)
         _armed(env)
         env.mp.setattr(main, "_check_steam_session", _REAL_SESSION_CHECK)
+
+        async def verified(ticket_hex, steam_id, socket_s=6.0, wait_s=None):
+            return {"result": "OK", "steamid": steam_id, "ownersteamid": steam_id}, "OK"
+        env.mp.setattr(main, "_steam_ticket_check", verified)   # nothing leaves the process
         admin = await _admin(env)
         p = await _account(env)
         opponent = await env.player("N8 Opponent")
@@ -1120,12 +1131,19 @@ def test_v5_no_answer_to_the_banned_account_holds_either_text(monkeypatch):
                 " VALUES ($1, $2, $3, $4, $5, 'canceled', NOW())", series, p.id, *[s.id for s in seats])
             ids = {"tournament": str(tid), "lease": str(uuid.uuid4()), "opponent": opponent.sid,
                    "series": str(series)}
+            ban_token = None
             for (method, path), req in sorted(_n8_requests(p, ids).items()):
                 assert (method, path) in known, (method, path)
                 if req is None:
                     r = await asyncio.wait_for(_delete(c, p, token=TOKEN), BOUND)
+                elif req == "appeal":
+                    r = await c.post(path, json={"subject": "N8 appeal", "body": "N8 appeal body",
+                                                 "idempotency_key": uuid.uuid4().hex},
+                                     headers={"X-Ban-Token": ban_token or "none"})
                 else:
                     r = await c.request(method, req[0], **req[1])
+                if path == "/api/v1/auth/steam/banned":
+                    ban_token = (r.json() if r.status_code == 200 else {}).get("ban_token")
                 answers.append((method, path, r.status_code, _n8_word(r), r.text))
         return answers
     out = {}
