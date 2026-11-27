@@ -6,11 +6,19 @@ account at once: one message (the sender lock). A retried key sends once (the de
 compared); the same key with another text is 400 idempotency_key_reused; one account's key is not another's.
 The mint: 60 s from the last successful mint (test_ban_mail_contract_pg).
 
+Mutants, each in memory and each with its control (the unmutated case, parameter None): the spacing at 0
+minutes, the day's count unbounded, the send unserialised (the identity lock and the sender lock both taken
+out: the identity lock alone also serialises two sends of one account), the derived key drawn afresh on each
+send. Each turns its own case red.
+
 CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
 """
 import asyncio
 import os
 import sys
+
+import pytest
+from sqlalchemy import text as sa_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = os.path.normpath(os.path.join(HERE, "..", "api"))
@@ -59,7 +67,8 @@ def test_ten_minutes_then_five_a_day(monkeypatch):
 
 
 def test_two_sends_at_once_write_one_message(monkeypatch):
-    """Two appeals of one account with two keys, on two connections at once: the sender lock serialises them,
+    """Two appeals of one account with two keys, on two connections at once: the identity lock and the sender
+    lock serialise them,
     the second counts the first, one 200 and one 429. With one key: one message and both answers its id."""
     out = {}
 
@@ -111,3 +120,106 @@ def test_a_retried_key_sends_once_and_another_text_under_it_is_refused(monkeypat
     assert (s3, d3) == (400, "idempotency_key_reused") and s4 == 200 and id4 != id1, out["answers"]
     assert out["n"] == (1, 1) and out["posts"] == 2, out
     assert len(set(out["keys"])) == 2 and all(k[12] == "0" for k in out["keys"]), out["keys"]   # the reserved space
+
+
+# -- mutants, each with its control ---------------------------------------------------------------------------
+
+REAL_RATE = main._ban_appeal_rate_or_raise
+REAL_KEY = main._ban_appeal_key
+REAL_IDENTITIES = main._mail_lock_identities
+REAL_SENDER_LOCK = main._mail_lock_sender
+
+
+def _paired_rate(arrived):
+    """The rate check, then a bounded wait for the other send to pass the same check. Under the account's locks
+    the other send waits at the identity lock, the wait runs out and the first send writes before the other
+    counts; without them both count before either writes. The wait is 1 s shorter than the identity lock's own
+    bound (FORMATION_LOCK_TIMEOUT_MS, 2500 ms, then 503), so the waiting send still gets its lock."""
+    wait_s = main.FORMATION_LOCK_TIMEOUT_MS / 1000.0 - 1.0
+
+    async def rate(db, sender_id):
+        await REAL_RATE(db, sender_id)
+        arrived.append(sender_id)
+        for _ in range(max(1, int(wait_s / 0.05))):
+            if len(arrived) >= 2:
+                return
+            await asyncio.sleep(0.05)
+    return rate
+
+
+async def _no_lock(db, sender_id):
+    return None
+
+
+async def _unlocked_identities(db, *steam_ids, **_):
+    """The identity rows read with no advisory lock and no row lock."""
+    out = {}
+    for sid in steam_ids:
+        row = (await db.execute(sa_text("SELECT id, steam_id, deleted_at FROM players WHERE steam_id = :sid"),
+                                {"sid": sid})).mappings().first()
+        out[sid] = dict(row)
+    return out
+
+
+# The cases each mutant turns red, and no other: at 0 minutes the second of two sends at once is also let through.
+MUTANT_RED = {None: set(), "no_spacing": {"spacing", "race"}, "no_day_max": {"day"}, "unserialised": {"race"},
+              "fresh_key": {"retry"}}
+
+
+@pytest.mark.parametrize("mutant", [None, "no_spacing", "no_day_max", "unserialised", "fresh_key"])
+def test_each_limit_mutant_turns_its_case_red(monkeypatch, mutant):
+    """Four cases, each on its own banned account: two sends in a row (200 then 429), a sixth send within the
+    day (429), two sends at once past the rate check (one 200, one 429, one row), a retried key (200 twice, one
+    id). Control (None): all four hold. Each mutant turns exactly the cases MUTANT_RED names red."""
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        arrived = []
+        env.mp.setattr(main, "_ban_appeal_rate_or_raise", _paired_rate(arrived))
+        if mutant == "no_spacing":
+            env.mp.setattr(main, "BAN_APPEAL_SPACING_MIN", 0)
+        elif mutant == "no_day_max":
+            env.mp.setattr(main, "BAN_APPEAL_DAY_MAX", 10 ** 6)
+        elif mutant == "fresh_key":
+            env.mp.setattr(main, "_ban_appeal_key", lambda sender_id, key: REAL_KEY(sender_id, K.new_key()))
+        admin = await K._admin(env)
+        async with K._client(env) as c:
+            main._RL_BUCKETS.clear()
+            p, token = await K.banned(env, c, admin, "Mutant Spacing")
+            arrived.append(None)                                   # one send at a time: no wait
+            out["spacing"] = [(await K.appeal(c, token)).status_code for _ in range(2)]
+            main._RL_BUCKETS.clear()
+            p, token = await K.banned(env, c, admin, "Mutant Day")
+            sixth = []
+            for n in range(6):
+                if n:
+                    await K.age_appeals(env, p.id, 11)
+                sixth.append((await K.appeal(c, token)).status_code)
+            out["day"] = sixth
+            main._RL_BUCKETS.clear()
+            p, token = await K.banned(env, c, admin, "Mutant Race")
+            if mutant == "unserialised":                           # the two appeals only, not the ban routes
+                env.mp.setattr(main, "_mail_lock_identities", _unlocked_identities)
+                env.mp.setattr(main, "_mail_lock_sender", _no_lock)
+            arrived.clear()
+            two = await asyncio.gather(K.appeal(c, token, body="first text"), K.appeal(c, token, body="other text"))
+            out["race"] = (sorted(r.status_code for r in two), await _count(env, p.id))
+            out["race_detail"] = [K.detail(r) for r in two]               # for the message only
+            env.mp.setattr(main, "_mail_lock_identities", REAL_IDENTITIES)
+            env.mp.setattr(main, "_mail_lock_sender", REAL_SENDER_LOCK)
+            arrived.append(None)
+            main._RL_BUCKETS.clear()
+            p, token = await K.banned(env, c, admin, "Mutant Retry")
+            key = K.new_key()
+            again = [await K.appeal(c, token, key=key) for _ in range(2)]
+            out["retry"] = ([r.status_code for r in again], len({r.json().get("id") for r in again}),
+                            await _count(env, p.id))
+    case(monkeypatch, body, prefix="bmail")
+    held = {"spacing": out["spacing"] == [200, 429],
+            "day": out["day"] == [200] * 5 + [429],
+            "race": out["race"] == ([200, 429], 1),
+            "retry": out["retry"] == ([200, 200], 1, 1)}
+    # control (None): every case holds; a mutant: exactly its own cases are red
+    assert {k for k, v in held.items() if not v} == MUTANT_RED[mutant], (mutant, out)
