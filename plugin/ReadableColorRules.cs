@@ -16,10 +16,13 @@ namespace CompetitiveRounds
     {
         internal const double Minimum = 4.5;
 
-        /// <summary>What the readers' text stands on: every one of them draws on a
+        /// <summary>What a reader's text stands on where no lighter surface is named: a
         /// dark background between black and this one, the lightest at rest (the box
         /// of a popup, 0.10, 0.12, 0.16, over the page; the page's panels and the
-        /// IMGUI windows are darker). What reads on it reads on every darker one.</summary>
+        /// IMGUI windows are darker). What reads on it reads on every darker one. A
+        /// text on a lighter surface (a board row's tint, a surface of
+        /// ReadableSurfaces.Surfaces) is judged by Hex against that surface's
+        /// model.</summary>
         internal const string Background = "#1A1F29";
 
         /// <summary>The colour to write into a colour tag: "#RRGGBB", or the fallback

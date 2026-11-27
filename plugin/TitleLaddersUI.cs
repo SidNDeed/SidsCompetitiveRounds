@@ -794,12 +794,17 @@ namespace CompetitiveRounds
             // Name line: the Shop row's own shape - the name in its colour, a
             // grey parenthetical after it. Composed, so every part is
             // translated on its own and the whole is set raw (#298c).
-            string col = held != null ? NativeUI.ReadableNameColor(held.preview_color) : Hex(C_DIM);
+            // Bug report 470: the entry's texts are judged against the surface they stand on: the open
+            // entry's tint (its rung's colour times 0.35, ReadableSurfaces.LadderOpen), else the shop's row.
+            Color rung = RungColor(held);
+            string back = open ? ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, rung.r, rung.g, rung.b)
+                               : ReadableSurfaces.Model(ReadableSurfaces.ShopRow);
+            string col = held != null ? ReadableColorRules.Hex(held.preview_color, "#FFFFFF", back) : ReadableColorRules.Hex(Hex(C_DIM), null, back);
             int tiers = ln.max_tier;
             for (int i = 0; i < rungs.Count; i++) if (rungs[i].Tier > tiers) tiers = rungs[i].Tier;
             string hint = open ? I18n.Tr("click to close") : I18n.TrF("{0} tiers - click to see them all", tiers);
-            UIFactory.SetTextRaw(e.txtName,
-                $"<color={col}>{LadderName(ln.name ?? ln.line)}</color>  <color=#888>({hint})</color>");
+            UIFactory.SetTextRaw(e.txtName, ReadableColorRules.Spans(
+                $"<color={col}>{LadderName(ln.name ?? ln.line)}</color>  <color=#888>({hint})</color>", back));
 
             // Description line: the tier held (or none), then why the button
             // is disabled, or where the ladder stands at the top.
@@ -810,7 +815,7 @@ namespace CompetitiveRounds
                 ? I18n.Tr("Top of the ladder.")
                 : ReasonText(d, ln.unit);
             UIFactory.SetTextRaw(e.txtDesc, string.IsNullOrEmpty(detail) ? heldTxt : heldTxt + "  -  " + detail);
-            UIFactory.SetColor(e.txtDesc, d.Enabled || d.Label == TitleLadderRules.Label.Maxed ? C_LABEL : C_DIM);
+            UIFactory.SetColor(e.txtDesc, NativeUI.OnSurface(d.Enabled || d.Label == TitleLadderRules.Label.Maxed ? C_LABEL : C_DIM, back));
 
             // Price cell: the next tier's price where it is sold; where it is
             // earned instead, the count toward it; nothing at the top.
@@ -819,12 +824,12 @@ namespace CompetitiveRounds
             else if (d.Reason == TitleLadderRules.Reason.EarnedByPlay)
             {
                 UIFactory.SetTextRaw(e.txtPrice, $"{ln.games}/{d.Threshold}");
-                UIFactory.SetColor(e.txtPrice, C_LABEL);
+                UIFactory.SetColor(e.txtPrice, NativeUI.OnSurface(C_LABEL, back));
             }
             else
             {
                 UIFactory.SetTextRaw(e.txtPrice, $"{d.Price}g");
-                UIFactory.SetColor(e.txtPrice, d.Enabled ? C_GOLD : C_DIM);
+                UIFactory.SetColor(e.txtPrice, NativeUI.OnSurface(d.Enabled ? C_GOLD : C_DIM, back));
             }
             UIFactory.SetImageColor(e.root, open ? Dimmed(RungColor(held), 0.35f) : C_PANEL);
 

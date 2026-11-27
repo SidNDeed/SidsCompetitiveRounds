@@ -78,6 +78,81 @@ namespace CompetitiveRounds
             return cell.Use == Use.Lifted ? ReadableColorRules.Hex(hex, hex, back) : hex;
         }
 
+        // -- bug report 470: the surfaces lighter than the page that a text the rule lifts stands on ---------------
+
+        /// <summary>What lies beneath a surface that lies on the page itself: ReadableColorRules.Background, the
+        /// lightest dark the page shows, so a model is never darker than the screen.</summary>
+        internal const string Page = "page";
+        internal const string MailRow = "mail row";
+        internal const string MailUnreadRow = "mail unread row";
+        internal const string FfaRecentRow = "FFA recent row";
+        internal const string ShopRow = "shop row";
+        internal const string ShopSelectedRow = "shop selected row";
+        internal const string AchievementEarners = "achievement earners";
+        internal const string LadderOpen = "title ladder entry, open";
+
+        /// <summary>One surface: its name, its tint as the image is painted (r, g, b and alpha, 0 to 1) and the name of
+        /// what it lies on.</summary>
+        internal sealed class Surface
+        {
+            internal readonly string Name, Beneath;
+            internal readonly float R, G, B, A;
+
+            internal Surface(string name, float r, float g, float b, float a, string beneath)
+            {
+                Name = name; R = r; G = g; B = b; A = a; Beneath = beneath;
+            }
+        }
+
+        /// <summary>The table of surfaces, in one order: the mail list's read and unread rows (MailUI.C_ROW,
+        /// C_ROWUNREAD), the FFA tab's recent match row (CreateFfaRecentMatchRow's panel), the shop's row and selected
+        /// row (NativeUI.C_PANEL, C_ROWSEL), the achievement earners panel, and the title ladder's open entry (its
+        /// rung's colour times 0.35 at alpha 0.95; this row is a white rung, the lightest). Each lies on the page. The
+        /// same numbers stand beside the images in the code; test_ui_pass_client.py refuses the two, row by row, when
+        /// one number differs.</summary>
+        internal static readonly Surface[] Surfaces = {
+            new Surface(MailRow, 0.14f, 0.15f, 0.19f, 0.92f, Page),
+            new Surface(MailUnreadRow, 0.17f, 0.21f, 0.30f, 0.95f, Page),
+            new Surface(FfaRecentRow, 0.13f, 0.14f, 0.18f, 0.88f, Page),
+            new Surface(ShopRow, 0.10f, 0.11f, 0.14f, 0.92f, Page),
+            new Surface(ShopSelectedRow, 0.20f, 0.32f, 0.47f, 0.95f, Page),
+            new Surface(AchievementEarners, 0.10f, 0.12f, 0.17f, 0.95f, Page),
+            new Surface(LadderOpen, 0.35f, 0.35f, 0.35f, 0.95f, Page) };
+
+        /// <summary>A surface's model, "#RRGGBB": its tint laid over the model of what it lies on, in linear light
+        /// (ReadableColorRules.TintedOn), on the lighter side: where the tinted surface is darker than what it lies on
+        /// (the shop's row on the page), the model is that of what it lies on, so a colour that reads on the model
+        /// reads on both. The page's model is ReadableColorRules.Background. A name the table does not hold is the
+        /// page's.</summary>
+        internal static string Model(string name)
+        {
+            return ModelOf(name, 1.0, 1.0, 1.0);
+        }
+
+        /// <summary>Model, with the surface's tint channels multiplied by <paramref name="r"/>, <paramref name="g"/>
+        /// and <paramref name="b"/> (each held between 0 and 1): the title ladder's open entry, painted with its rung's
+        /// colour times the table's 0.35.</summary>
+        internal static string ModelOf(string name, double r, double g, double b)
+        {
+            if (name == Page) return ReadableColorRules.Background;
+            foreach (Surface s in Surfaces)
+                if (s.Name == name)
+                {
+                    string beneath = Model(s.Beneath), tinted = ReadableColorRules.TintedOn(beneath, s.R * Held(r), s.G * Held(g), s.B * Held(b), s.A);
+                    return Lum(tinted) >= Lum(beneath) ? tinted : beneath;
+                }
+            return ReadableColorRules.Background;
+        }
+
+        private static double Lum(string hex)
+        {
+            double r, g, b;
+            ReadableColorRules.Parse(hex, out r, out g, out b);
+            return ReadableColorRules.Luminance(r, g, b);
+        }
+
+        private static double Held(double v) { return Math.Max(0.0, Math.Min(1.0, v)); }
+
         /// <summary>Channels 0 to 1 as "#RRGGBB", each rounded to the nearest byte (as ReadableColorRules writes).</summary>
         internal static string HexOf(double r, double g, double b)
         {

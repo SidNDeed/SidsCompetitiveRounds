@@ -4687,7 +4687,7 @@ namespace CompetitiveRounds
             line.AddComponent<RectTransform>();
             UIFactory.AddHLG(line,spacing:4,forceExpandH:false);
             UIFactory.AddLE(line,prefH:25,minH:25,flexH:0);
-            row.txtPlacement=CreateFfaTextCell("Place",line.transform,36,UIFactory.AlignMidLeft,16f,C_DIM);
+            row.txtPlacement=CreateFfaTextCell("Place",line.transform,36,UIFactory.AlignMidLeft,16f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));   // bug report 470: on the FFA recent row
             row.txtIdentity=CreateFfaTextCell("Identity",line.transform,260,UIFactory.AlignMidLeft,16f,C_WHITE,true,150);
             // Truncate long name+title combos at the cell edge instead of
             // painting over the score dots (same fix as the FFA leaderboard).
@@ -4712,7 +4712,7 @@ namespace CompetitiveRounds
             row.halfDotsGO.AddComponent<RectTransform>();
             UIFactory.AddHLG(row.halfDotsGO,spacing:2,padT:7,padB:7,forceExpandH:false);
             UIFactory.AddLE(row.halfDotsGO,prefW:0,prefH:25,flexW:0,flexH:0);
-            row.txtHalfOverflow=CreateFfaTextCell("HalfMore",line.transform,32,UIFactory.AlignMidLeft,14f,C_DIM);
+            row.txtHalfOverflow=CreateFfaTextCell("HalfMore",line.transform,32,UIFactory.AlignMidLeft,14f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
             row.halfOverflowGO=(row.txtHalfOverflow as Component)?.gameObject;
             row.txtHalves=CreateFfaTextCell("Halves",line.transform,50,UIFactory.AlignMidLeft,15f,C_LABEL);
             row.txtKills=CreateFfaTextCell("Kills",line.transform,42,UIFactory.AlignMidLeft,15f,C_LABEL);
@@ -4728,7 +4728,7 @@ namespace CompetitiveRounds
             UIFactory.AddHLG(stats,spacing:6,forceExpandH:false);
             // UI pass 1 (1B, the look's OVERLAP class 2): the row is as high as its 25 px cells; at 19 they reached into the Cards line under it
             UIFactory.AddLE(stats,prefH:25,minH:25,flexH:0);
-            CreateFfaTextCell("StatsPad",stats.transform,34,UIFactory.AlignMidLeft,13f,C_DIM);
+            CreateFfaTextCell("StatsPad",stats.transform,34,UIFactory.AlignMidLeft,13f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
             row.txtHit=CreateFfaTextCell("Hit",stats.transform,104,UIFactory.AlignMidLeft,13f,C_LABEL);
             row.txtBlock=CreateFfaTextCell("Block",stats.transform,112,UIFactory.AlignMidLeft,13f,C_LABEL);
             row.txtFps=CreateFfaTextCell("Fps",stats.transform,74,UIFactory.AlignMidLeft,13f,C_LABEL);
@@ -4740,7 +4740,7 @@ namespace CompetitiveRounds
             UIFactory.HoldLongest((row.txtHit as Component)?.gameObject,row.txtHit,Mathf.Max(0f,UIFactory.MeasureTextWidth(row.txtHit,"100")-UIFactory.MeasureTextWidth(row.txtHit,"{0}")),"<color=#FF9988>Hit</color> {0}%");
             row.statsGO=stats;
 
-            row.txtCards=UIFactory.CreateText("Cards",row.root.transform,"",15f,new Color(0.4f,0.47f,0.55f),
+            row.txtCards=UIFactory.CreateText("Cards",row.root.transform,"",15f,OnSurface(new Color(0.4f,0.47f,0.55f),ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)),
                 UIFactory.AlignTopLeft,sizeDelta:new Vector2(0,20));
             UIFactory.SetWordWrap(row.txtCards,true);
             UIFactory.SetTextAutoHeight(row.txtCards,20);
@@ -4850,9 +4850,10 @@ namespace CompetitiveRounds
             return Mathf.Max(0f,line.rect.width-taken);
         }
 
+        /// <summary>A title on the FFA tab's recent match row, judged against that row (bug report 470).</summary>
         private static string FfaTitleHex(string value)
         {
-            return ReadableColorRules.Hex(value,"#FFD94D");
+            return ReadableColorRules.Hex(value,"#FFD94D",ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow));
         }
 
         private static int FfaGameNumber(string room)
@@ -4868,7 +4869,9 @@ namespace CompetitiveRounds
         /// <summary>UI pass 1 (1B, the look's FAINT FFA cards): the cards line's two greys read on its row (#1F222B): the
         /// hint #556270 (2.56 to 1) becomes #7A8DA0 (4.65) and the label #667788 (3.45) #7E93A8 (5.01), each raised in
         /// value with its hue and saturation kept, the label still over the hint and under the cards (#8FA0B0, 5.92).
-        /// Both colours stand inside catalogue keys, so they change after the lookup, in every language.</summary>
+        /// Both colours stand inside catalogue keys, so they change after the lookup, in every language. Bug report 470:
+        /// ReadableSurfaces models the row as #20232D (its tint over the page in linear light), where the two read 4.59
+        /// and 4.95 and the cards 5.84; the line is then passed through the rule against that row where it is shown.</summary>
         private static string FfaCardsReadable(string line)
             => string.IsNullOrEmpty(line) ? line
              : line.Replace("<color=#556270>", "<color=#7A8DA0>").Replace("<color=#667788>", "<color=#7E93A8>");
@@ -5094,10 +5097,11 @@ namespace CompetitiveRounds
             string gameText=game>0?I18n.TrF("Game {0}",game):I18n.Tr("Game ?");
             string hover=!string.IsNullOrEmpty(match.timeline)
                 ?"  "+I18n.Tr("<color=#777>(hover for score graph)</color>"):"";
-            UIFactory.SetTextRaw(row.txtHeader,
+            // Bug report 470: every colour of the header reads on the recent match row.
+            UIFactory.SetTextRaw(row.txtHeader,ReadableColorRules.Spans(
                 I18n.TrF("<color=#DDDDDD>{0}</color> <color=#777>-</color> {1} players <color=#777>-</color> <color=#8FA3B8>{2}</color> <color=#777>-</color> {3}",
                     date,playerCount,duration,gameText)
-                +FfaSettingsSummary(match)+hover);
+                +FfaSettingsSummary(match)+hover,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
 
             var players=new List<ApiClient.FfaRecentPlayer>(match.players??new List<ApiClient.FfaRecentPlayer>());
             players.Sort((a,b)=>(a?.placement>0?a.placement:99).CompareTo(b?.placement>0?b.placement:99));
@@ -5125,7 +5129,7 @@ namespace CompetitiveRounds
                 // Aug 11 review find: dots keep the RAW stamp (graph/dot
                 // identity match), but TEXT gets the lightness floor —
                 // Charcoal/Obsidian stamps were near-invisible as text.
-                string stampTextHex=stampHex!=null?ReadableNameColor(stampHex):null;
+                string stampTextHex=stampHex!=null?ReadableNameColor(stampHex,ReadableSurfaces.FfaRecentRow):null;
                 UIFactory.SetText(ui.txtPlacement,placement>0?$"#{placement}":"#?");
                 // Name first, THEN the title — every other surface renders
                 // "name [title]" (leaderboards, chat); this row was the one
@@ -5140,9 +5144,9 @@ namespace CompetitiveRounds
                    the wording the report was about. A row the server did not
                    mark stays exactly as it was. */
                 string left=player.left_early
-                    ?I18n.Tr(player.left_early_involuntary
+                    ?ReadableColorRules.Spans(I18n.Tr(player.left_early_involuntary
                              ?" <color=#888888>(disconnected)</color>"
-                             :" <color=#888888>(left)</color>")
+                             :" <color=#888888>(left)</color>"),ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))   // bug report 470: on the recent match row
                     :"";
                 int points=Math.Max(0,player.rounds_won);
                 int leftover=Math.Max(0,player.points_total-points*2);
@@ -5254,7 +5258,7 @@ namespace CompetitiveRounds
                 string cards=FfaCardsReadable(BuildFfaCardsText(player,out string cardsHover));
                 ui.cardsHoverText=cardsHover;
                 if(ui.cardsGO!=null)ui.cardsGO.SetActive(!string.IsNullOrEmpty(cards));
-                if(!string.IsNullOrEmpty(cards))UIFactory.SetText(ui.txtCards,cards);
+                if(!string.IsNullOrEmpty(cards))UIFactory.SetText(ui.txtCards,ReadableColorRules.Spans(cards,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
                 ui.root.SetActive(true);
                 FillFfaIdentity(ui,player,nameColor,left);   // UI pass 1 (U4): last, its neighbours say how much is left
             }
@@ -10239,10 +10243,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     var en=es[e];string rt=en.rating>=0?en.rating.ToString():"--";string d="";
                                     if(!string.IsNullOrEmpty(en.unlocked_at)&&en.unlocked_at!="null"){try{d=DateFmt.Full(DateTime.Parse(en.unlocked_at));}catch{}}
                                     string ttl="";
-                                    if(!string.IsNullOrEmpty(en.title)){string tc=ReadableColorRules.Hex(en.title_color,"#CCCCCC");ttl=$" <b><color={tc}>[{en.title}]</color></b>";}
+                                    if(!string.IsNullOrEmpty(en.title)){string tc=ReadableColorRules.Hex(en.title_color,"#CCCCCC",ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners));ttl=$" <b><color={tc}>[{en.title}]</color></b>";}
                                     sb.Append($"<color=#889>{e+1}.</color> {Nm(en.display_name,24)}{ttl}  <color=#66CCFF>{rt}</color>  <color=#667>{d}</color>\n");
                                 }
-                                UIFactory.SetText(achEarnersBody,sb.ToString());
+                                UIFactory.SetText(achEarnersBody,ReadableColorRules.Spans(sb.ToString(),ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners)));   // bug report 470: on the earners panel
                             }
                             bool pag=totalPages>1;
                             if(achEarnPager!=null)achEarnPager.SetActive(pag);
@@ -13353,6 +13357,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         {
             return ReadableColorRules.Hex(hex, "#FFFFFF");
         }
+        /// <summary>Bug report 470: ReadableNameColor against the surface the name stands on (a name of
+        /// ReadableSurfaces' table), where that is lighter than the page.</summary>
+        internal static string ReadableNameColor(string hex, string surface)
+        {
+            return ReadableColorRules.Hex(hex, "#FFFFFF", ReadableSurfaces.Model(surface));
+        }
 
         // Visible-character budget for a shop row's name cell — see the note at
         // the SetTextRaw below for how ~52 falls out of the column's width.
@@ -13527,11 +13537,16 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             r.itemName = it.name; r.itemColor = it.preview_color;   // SETTINGS-R5 H1: as the stats carry them
             // Click-to-highlight: tint the whole row while selected. Rows are
             // pooled, so both states must be asserted on every fill.
-            UIFactory.SetImageColor(r.root, (!string.IsNullOrEmpty(shopSelectedSku) && shopSelectedSku == it.sku) ? C_ROWSEL : C_PANEL);
+            bool rowSel = !string.IsNullOrEmpty(shopSelectedSku) && shopSelectedSku == it.sku;
+            UIFactory.SetImageColor(r.root, rowSel ? C_ROWSEL : C_PANEL);
+            // Bug report 470: every text of the row is judged against the surface it stands on, the row or the
+            // selected row (ReadableSurfaces' table), each pooled label again on every fill.
+            string rowSurface = rowSel ? ReadableSurfaces.ShopSelectedRow : ReadableSurfaces.ShopRow;
+            string rowModel = ReadableSurfaces.Model(rowSurface);
             // Bug #63: dark preview colors made some NAMES unreadable on
             // the dark panel — floor the name color's lightness (swatches/art
             // elsewhere keep the true color).
-            string col = ReadableNameColor(it.preview_color);
+            string col = ReadableNameColor(it.preview_color, rowSurface);
             // Item 9: artist credit inline — makes the by-artist grouping legible.
             // Aug 15 item 1 (Kyltist): names go through Tr for ALL items now —
             // the old "artist-authored stays raw" split (design Q4, reversed by
@@ -13561,7 +13576,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         4 + rarityDisp.Length + (artistRaw.Length > 0 ? 5 : 0), 0,
                         out nameDisp, out artistDisp);
             string artistTag = artistDisp.Length > 0 ? "  " + I18n.TrF("<color=#7FE8C3>by {0}</color>", artistDisp) : "";
-            UIFactory.SetTextRaw(r.txtName, $"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>{artistTag}");
+            UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>{artistTag}", rowModel));
 
             // Item 1 previews. Face items: the actual PNG art. Map skins: the
             // designed color scheme as primary/secondary/background swatches.
@@ -13678,8 +13693,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 string previewName = s?.display_name;
                 if (string.IsNullOrEmpty(previewName)) previewName = MatchTracker.LocalDisplayName;
                 if (string.IsNullOrEmpty(previewName)) previewName = "Sid";
-                // UI pass 1 (1B, the look's FAINT shop previews): a gradient's dark end read 1.40 to 2.60 on #191B23; every colour of the preview goes through the one rule (4.5 or more on the page's lightest dark, 4.68 or more there)
-                string wrapped = ReadableColorRules.Spans(NametagStyler.WrapForSku(previewName, it.sku), ReadableColorRules.Background);
+                // UI pass 1 (1B, the look's FAINT shop previews): a gradient's dark end read 1.40 to 2.60 on #191B23; every colour of the preview goes through the one rule (4.5 or more on the page's lightest dark, 4.68 or more there); bug report 470: against the row it stands on (rowModel: the shop's row, whose model is the page's, or the selected row)
+                string wrapped = ReadableColorRules.Spans(NametagStyler.WrapForSku(previewName, it.sku), rowModel);
                 // Bold-specific emphasis: extra-large + pure white so the bold preview reads
                 // as visually heavier than the surrounding bold-grey description text.
                 // NO inline <size=> upscaling (Sid: "previews aren't showing anything
@@ -13700,7 +13715,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     : sub == "size"  ? I18n.Tr("one size at a time")
                     : sub == "typeface" ? I18n.Tr("one typeface at a time - modded players only")
                     : I18n.Tr("one font at a time");
-                UIFactory.SetTextRaw(r.txtDesc, I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint));
+                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel));
                 // ORDER IS LOAD-BEARING: typeface first, glow second. Setting TMP_Text.font
                 // resets fontMaterial to the new font asset's default - if we applied glow
                 // first, that swap would wipe the glow material. Apply font first, THEN layer
@@ -13746,7 +13761,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // SetTextRaw stays deliberate: the COMPOSED string (desc +
                 // stock/editor suffixes) can never be a whole-string catalogue
                 // key — every part was translated individually above (#298c).
-                UIFactory.SetTextRaw(r.txtDesc, desc);
+                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));
                 // Recycled row - if it was previously showing a glow / typeface preview,
                 // restore the originals in the same order as apply (font first, glow second).
                 NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);
@@ -13759,7 +13774,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             bool soldOut = !ownsThis && it.stock_limit > 0 && it.stock_sold >= it.stock_limit;
             if (ownsThis) UIFactory.SetColor(r.txtPrice, C_GREEN);
             else if (canAfford) UIFactory.SetColor(r.txtPrice, C_GOLD);
-            else UIFactory.SetColor(r.txtPrice, C_DIM);
+            else UIFactory.SetColor(r.txtPrice, OnSurface(C_DIM, rowModel));
+            UIFactory.SetColor(r.txtDesc, OnSurface(C_DIM, rowModel));   // bug report 470: the description's grey on this row
 
             r.buyBtn.SetActive(!ownsThis);
             if (r.buyBtnTxt != null)

@@ -23,9 +23,10 @@ namespace CompetitiveRounds
             var r = new SelfTestResult();
             PageCases(r);
             ColourCases(r);
-            LiftCases(r);
+            LiftCases(r, "lift (470)", Backs(), BackNames(), true);
             TintCases(r);
             CellCases(r);
+            SurfaceCases(r);
             RoomCases(r);
             AuditCases(r);
             RecordCases(r);
@@ -314,9 +315,11 @@ namespace CompetitiveRounds
 
         private static string Three(double v) { return v.ToString("0.000", CultureInfo.InvariantCulture); }
 
-        private static void LiftCases(SelfTestResult r)
+        /// <summary>P1 to P9 over <paramref name="backs"/> (the page first, then each background a text stands on), each
+        /// case named <paramref name="tag"/> and its words; <paramref name="rows"/>: the board rows' run, which also prints
+        /// the ladder's lines and the near black's case.</summary>
+        private static void LiftCases(SelfTestResult r, string tag, string[] backs, string[] names, bool rows)
         {
-            string[] backs = Backs(), names = BackNames();
             List<string> inputs = LiftInputs();
             int n = inputs.Count;
             var shown = new string[backs.Length, n];
@@ -325,7 +328,7 @@ namespace CompetitiveRounds
                     shown[k, i] = Shown(inputs[i], k, backs);
             var bg = new StringBuilder();
             for (int k = 0; k < backs.Length; k++) bg.Append(names[k]).Append('=').Append(backs[k]).Append(' ');
-            r.Report.Append("BACKGROUNDS | ").Append(bg.ToString().Trim()).Append('\n');
+            r.Report.Append(rows ? "BACKGROUNDS | " : "SURFACES | ").Append(bg.ToString().Trim()).Append('\n');
 
             // P1
             int p1 = 0, p1bad = 0; double p1min = 99; string p1worst = "";
@@ -337,7 +340,7 @@ namespace CompetitiveRounds
                     if (c < 4.5) p1bad++;
                     if (c < p1min) { p1min = c; p1worst = names[k] + " " + inputs[i] + ">" + shown[k, i]; }
                 }
-            Check(r, "lift (470) P1: every result reads, at least 4.5 to 1 against the background it stands on",
+            Check(r, tag + " P1: every result reads, at least 4.5 to 1 against the background it stands on",
                 p1bad == 0 && p1 == backs.Length * n && n == 26 + 4096 + 8,
                 "results=" + p1 + " under=" + p1bad + " lowest=" + Two(p1min) + " (" + p1worst + ")");
 
@@ -346,7 +349,7 @@ namespace CompetitiveRounds
             for (int k = 0; k < backs.Length; k++)
                 for (int i = 0; i < n; i++)
                     if (ConOn(inputs[i], backs[k]) >= 4.5) { p2++; if (shown[k, i] != inputs[i]) p2bad++; }
-            Check(r, "lift (470) P2: a colour that reads on its background comes back as written",
+            Check(r, tag + " P2: a colour that reads on its background comes back as written",
                 p2bad == 0 && p2 > 1000, "reading=" + p2 + " changed=" + p2bad);
 
             // P3 to P6, over every lifted colour: the colour Lift is given does not read on that background
@@ -384,13 +387,13 @@ namespace CompetitiveRounds
                         else if (p5ex == "") p5ex = names[k] + " " + given + ">" + got + " at last " + AtLast(given);
                     }
                 }
-            Check(r, "lift (470) P3: a lifted colour goes no further than it must, under 4.7 to 1 on its background",
+            Check(r, tag + " P3: a lifted colour goes no further than it must, under 4.7 to 1 on its background",
                 p3bad == 0 && lifted > 1000, "lifted=" + lifted + " at or over 4.7=" + p3bad + " highest=" + Three(p3max) + " (" + p3worst + ")");
-            Check(r, "lift (470) P4: while the factor alone is used, the result is the given colour's linear channels times ONE factor between 1 and the last, each rounded to a byte",
+            Check(r, tag + " P4: while the factor alone is used, the result is the given colour's linear channels times ONE factor between 1 and the last, each rounded to a byte",
                 p4bad == 0 && p4 > 500, "by factor=" + p4 + " no one factor=" + p4bad + (p4first != "" ? " first " + p4first : "") + " on a row " + p4ex);
-            Check(r, "lift (470) P5: white is added only where the colour at the last factor does not read, to that colour, and its largest channel is FF",
+            Check(r, tag + " P5: white is added only where the colour at the last factor does not read, to that colour, and its largest channel is FF",
                 p5bad == 0 && p5 > 100, "with white=" + p5 + " wrong=" + p5bad + (p5first != "" ? " first " + p5first : "") + " e.g. " + p5ex);
-            Check(r, "lift (470) P6: a colour whose largest channel is FF takes the white-only lift's result, byte for byte",
+            Check(r, tag + " P6: a colour whose largest channel is FF takes the white-only lift's result, byte for byte",
                 p6bad == 0 && p6 > 100, "FF given=" + p6 + " differing=" + p6bad + (p6first != "" ? " first " + p6first : "") + " e.g. " + p6ex);
 
             // P7 and 2c
@@ -407,10 +410,10 @@ namespace CompetitiveRounds
                 p7.Append(names[k]).Append(": black ").Append(black).Append(" white ").Append(white).Append(" fallback ").Append(viaFallback)
                   .Append(' ').Append(unreadable).Append(' ').Append(none).Append("; ");
             }
-            Check(r, "lift (470) P7: black gives a grey that reads, white stays white, a missing or unreadable colour takes the fallback through the rule, on every background",
+            Check(r, tag + " P7: black gives a grey that reads, white stays white, a missing or unreadable colour takes the fallback through the rule, on every background",
                 p7ok, p7.ToString().Trim());
             string near = ReadableColorRules.Hex("#010203", "#FFFFFF");
-            Check(r, "lift (470) 2c: a near black with unequal channels is brightened along its own proportions, a grey blue",
+            if (rows) Check(r, tag + " 2c: a near black with unequal channels is brightened along its own proportions, a grey blue",
                 near == "#648AA6" && OneFactor("#010203", near) && Part(near, 2) > Part(near, 1) && Part(near, 1) > Part(near, 0) && Con(near) >= 4.5,
                 "#010203>" + near + " " + Two(Con(near)) + " sat " + Two(Sat(near)));
 
@@ -431,7 +434,7 @@ namespace CompetitiveRounds
                     for (int i = 0; i < n; i++)
                         if (Shown(inputs[i], k, backs) != shown[k, i]) p8bad++;
             }
-            Check(r, "lift (470) P8: the same input gives the same result on a second call and again after both caches are emptied",
+            Check(r, tag + " P8: the same input gives the same result on a second call and again after both caches are emptied",
                 p8bad == 0 && cleared == 0, "calls=" + (2 * backs.Length * n) + " differing on the second=" + again + " after emptying=" + (p8bad - again)
                 + " caches found and emptied=" + (cleared == 0));
 
@@ -448,7 +451,7 @@ namespace CompetitiveRounds
                     if (k == 0 && ConOn(s, backs[0]) < 4.5) { p9page++; if (!(sn > st)) bad = true; else p9up++; }
                     if (bad) { p9bad++; if (p9first == "") p9first = names[k] + " " + LadderNames[i]; }
                     if (k == 0 && now != LadderPinned[i]) { pinBad++; if (pinFirst == "") pinFirst = LadderNames[i] + " " + now + " pinned " + LadderPinned[i]; }
-                    r.Report.Append("LADDER|").Append(names[k]).Append('|').Append(LadderNames[i]).Append('|').Append(s).Append('|')
+                    if (rows) r.Report.Append("LADDER|").Append(names[k]).Append('|').Append(LadderNames[i]).Append('|').Append(s).Append('|')
                      .Append(today).Append('|').Append(Two(ct)).Append('|').Append(now).Append('|').Append(Two(cn)).Append('|')
                      .Append(Two(ss)).Append('|').Append(Two(st)).Append('|').Append(Two(sn)).Append('\n');
                 }
@@ -456,13 +459,13 @@ namespace CompetitiveRounds
                 foreach (string e in EdgeInputs)
                 {
                     string now = Shown(e, k, backs);
-                    r.Report.Append("EDGE|").Append(names[k]).Append('|').Append(e).Append('|').Append(WhiteOnlyShown(e, k, backs)).Append('|')
+                    if (rows) r.Report.Append("EDGE|").Append(names[k]).Append('|').Append(e).Append('|').Append(WhiteOnlyShown(e, k, backs)).Append('|')
                      .Append(now).Append('|').Append(Two(ConOn(now, backs[k]))).Append('\n');
                 }
-            Check(r, "lift (470) P9: the ladder's 26 colours read on every background, never less saturated than the white-only lift, more saturated on the page for each lifted one",
+            Check(r, tag + " P9: the ladder's 26 colours read on every background, never less saturated than the white-only lift, more saturated on the page for each lifted one",
                 p9bad == 0 && p9page == 16 && p9up == 16,
                 "rows=" + (backs.Length * LadderSent.Length) + " wrong=" + p9bad + (p9first != "" ? " first " + p9first : "") + " lifted on the page=" + p9page + " more saturated=" + p9up);
-            Check(r, "lift (470) P9: the ladder's 26 results on the page are the pinned table",
+            Check(r, tag + " P9: the ladder's 26 results on the page are the pinned table",
                 pinBad == 0, "differing=" + pinBad + (pinFirst != "" ? " first " + pinFirst : "") + " e.g. " + LadderNames[19] + " " + shown[0, 19]
                 + " " + LadderNames[14] + " " + shown[0, 14] + " " + LadderNames[25] + " " + shown[0, 25]);
         }
@@ -697,6 +700,150 @@ namespace CompetitiveRounds
         }
 
         private static double Minimum() { return ReadableColorRules.Minimum; }
+
+        // -- U3, bug report 470: the surfaces lighter than the page (ReadableSurfaces.Surfaces) ----------------------
+        //
+        // A text the rule lifts is judged against the surface it stands on. The table's models are pinned here by name
+        // and in order; P1 to P9 run over the page and every surface's model.
+
+        /// <summary>The models of ReadableSurfaces.Surfaces, in its order, pinned by name.</summary>
+        private static readonly string[][] SurfacesPinned = {
+            new[] { "mail row", "#232630" },
+            new[] { "mail unread row", "#2B354B" },
+            new[] { "FFA recent row", "#20232D" },
+            new[] { "shop row", "#1A1F29" },   // its tint over the page is #1A1C24, darker: the page's, the lighter side
+            new[] { "shop selected row", "#325075" },
+            new[] { "achievement earners", "#1A1F2B" },
+            new[] { "title ladder entry, open", "#575758" } };
+
+        /// <summary>The page's own dark (NativeUI's C_BG, 0.06, 0.07, 0.09), beneath the page's panels.</summary>
+        private const string PageDark = "#0F1217";
+
+        private static string[] SurfaceNames()
+        {
+            var n = new List<string> { "page" };
+            foreach (ReadableSurfaces.Surface s in ReadableSurfaces.Surfaces) n.Add(s.Name);
+            return n.ToArray();
+        }
+
+        private static string[] SurfaceBacks()
+        {
+            var b = new List<string> { ReadableColorRules.Background };
+            foreach (ReadableSurfaces.Surface s in ReadableSurfaces.Surfaces) b.Add(ReadableSurfaces.Model(s.Name));
+            return b.ToArray();
+        }
+
+        private static void SurfaceCases(SelfTestResult r)
+        {
+            ReadableSurfaces.Surface[] all = ReadableSurfaces.Surfaces;
+            int bad = 0; string first = "";
+            var got = new StringBuilder();
+            for (int i = 0; i < Math.Max(all.Length, SurfacesPinned.Length); i++)
+            {
+                string name = i < all.Length ? all[i].Name : "(none)", model = i < all.Length ? ReadableSurfaces.Model(all[i].Name) : "";
+                string pn = i < SurfacesPinned.Length ? SurfacesPinned[i][0] : "(none)", pm = i < SurfacesPinned.Length ? SurfacesPinned[i][1] : "";
+                if (name != pn || model != pm) { bad++; if (first == "") first = name + " " + model + " pinned " + pn + " " + pm; }
+                got.Append(name).Append('=').Append(model).Append("; ");
+            }
+            Check(r, "surface (470) R3: the table's surfaces, in their order, have the pinned models, each tint over the page in linear light, on the lighter side",
+                bad == 0 && all.Length == SurfacesPinned.Length && all.Length == 7, got.ToString() + "differing=" + bad + (first != "" ? " first " + first : ""));
+
+            int darker = 0;
+            var q = new StringBuilder();
+            foreach (ReadableSurfaces.Surface s in all)
+            {
+                string model = ReadableSurfaces.Model(s.Name);
+                string onDark = ReadableColorRules.TintedOn(PageDark, s.R, s.G, s.B, s.A), onGround = ReadableColorRules.TintedOn(LookGround, s.R, s.G, s.B, s.A);
+                if (LumOf(model) < LumOf(onDark) || LumOf(model) < LumOf(onGround)) darker++;
+                q.Append(s.Name).Append(' ').Append(model).Append(" >= ").Append(onDark).Append(' ').Append(onGround).Append("; ");
+            }
+            Check(r, "surface (470) Q5: each surface's model is not darker than the same tint over the page's own dark or over the 1v1 board's ground",
+                darker == 0 && all.Length > 0, q.ToString().Trim() + " darker=" + darker);
+
+            string[] passed = { ReadableSurfaces.MailRow, ReadableSurfaces.MailUnreadRow, ReadableSurfaces.FfaRecentRow, ReadableSurfaces.ShopRow,
+                                ReadableSurfaces.ShopSelectedRow, ReadableSurfaces.AchievementEarners, ReadableSurfaces.LadderOpen };
+            int notOnce = 0, beneath = 0;
+            foreach (string n in passed)
+            {
+                int c = 0;
+                foreach (ReadableSurfaces.Surface s in all) if (s.Name == n) c++;
+                if (c != 1) notOnce++;
+            }
+            foreach (ReadableSurfaces.Surface s in all) if (s.Beneath != ReadableSurfaces.Page) beneath++;
+            string open = ReadableSurfaces.Model(ReadableSurfaces.LadderOpen), white = ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, 1.0, 1.0, 1.0),
+                   rung = ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, 0.45, 0.47, 0.55),
+                   rungWant = ReadableColorRules.TintedOn(ReadableColorRules.Background, 0.35f * 0.45, 0.35f * 0.47, 0.35f * 0.55, 0.95f);
+            bool page = ReadableSurfaces.Model(ReadableSurfaces.Page) == ReadableColorRules.Background
+                        && ReadableSurfaces.Model("no such surface") == ReadableColorRules.Background;
+            Check(r, "surface (470): every surface name the code passes stands in the table once and lies on the page; the page is Background, an unknown name the page's",
+                notOnce == 0 && beneath == 0 && page,
+                "names=" + passed.Length + " not once=" + notOnce + " not on the page=" + beneath + " page=" + page);
+            // Q1 (ruled): the open entry's surface is a rule, not one row: its model comes from the rung's own colour.
+            Check(r, "surface (470) Q1: the open ladder entry's model is its rung's colour times its row's tint; the lightest (white) rung and the default rung give two models",
+                open == white && open == "#575758" && rung == rungWant && rung == "#282931" && rung != open,
+                "white rung " + open + " default rung " + rung + " want " + rungWant);
+
+            // Q4 (ruled): (a) a composed line whose grey reads on the page comes back byte for byte there and on the
+            // shop's plain row (its model is the page's), so no plain surface changes; a grey that does not read even
+            // on the page stands in the changed calls only on surfaces lighter than the page. (b) each fixed colour that
+            // changes on a surface, before and after (TAG lines).
+            string[] greys = { "#777", "#888888", "#888", "#FF6666", "#667" };
+            string[] lighterOnly = { ReadableSurfaces.MailRow, ReadableSurfaces.MailUnreadRow, ReadableSurfaces.FfaRecentRow, ReadableSurfaces.AchievementEarners };
+            int same = 0, moved = 0, notPage = 0, plainBelow = 0; var qa = new StringBuilder();
+            foreach (string g in greys)
+            {
+                string line = "a <color=" + g + ">(b)</color> c", onPage = ReadableColorRules.Spans(line, ReadableColorRules.Background),
+                       onShop = ReadableColorRules.Spans(line, ReadableSurfaces.Model(ReadableSurfaces.ShopRow));
+                double c = Con(g);
+                qa.Append(g).Append(' ').Append(Two(c)).Append(' ');
+                if (c >= Minimum()) { if (onPage == line && onShop == line) same++; else moved++; }
+                else notPage++;
+            }
+            foreach (string s in lighterOnly) if (LumOf(ReadableSurfaces.Model(s)) <= LumOf(ReadableColorRules.Background)) plainBelow++;
+            Check(r, "surface (470) Q4a: a composed line whose grey reads on the page comes back byte for byte on the page and on the shop's plain row; the two greys under 4.5 there stand only on surfaces lighter than the page",
+                same == 3 && moved == 0 && notPage == 2 && plainBelow == 0,
+                qa.ToString().Trim() + " same=" + same + " moved=" + moved + " under on the page=" + notPage + " lighter-only surfaces not lighter=" + plainBelow);
+            int tags = 0;
+            foreach (string[] t in TagRows())
+            {
+                string back = t[0] == "ladder default rung" ? ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, 0.45, 0.47, 0.55) : ReadableSurfaces.Model(t[0]);
+                for (int i = 1; i < t.Length; i++)
+                {
+                    string before = t[i], after = ReadableColorRules.Hex(before, null, back);
+                    double cb = ConOn(Full(before), back);
+                    if (after == Full(before)) continue;
+                    tags++;
+                    r.Report.Append("TAG|").Append(t[0]).Append('|').Append(back).Append('|').Append(before).Append(' ').Append(Two(cb))
+                     .Append(" > ").Append(after).Append(' ').Append(Two(ConOn(after, back))).Append('\n');
+                }
+            }
+            r.Report.Append("TAGS changed=").Append(tags).Append('\n');
+
+            LiftCases(r, "surface (470)", SurfaceBacks(), SurfaceNames(), false);
+        }
+
+        /// <summary>"#RGB" written out as "#RRGGBB".</summary>
+        private static string Full(string hex)
+        {
+            double r, g, b;
+            return ReadableColorRules.Parse(hex, out r, out g, out b) ? ReadableSurfaces.HexOf(r, g, b) : hex;
+        }
+
+        /// <summary>The fixed text colours of each surface (a surface name, then its colours): calc6's list.</summary>
+        private static string[][] TagRows()
+        {
+            string dim = ReadableSurfaces.HexOf(0.5, 0.5, 0.55), cards = ReadableSurfaces.HexOf(0.4, 0.47, 0.55),
+                   label = ReadableSurfaces.HexOf(0.7, 0.7, 0.75), tdim = ReadableSurfaces.HexOf(0.45, 0.45, 0.5), gold = ReadableSurfaces.HexOf(1, 0.85, 0.3);
+            return new[] {
+                new[] { ReadableSurfaces.MailRow, "#FFD94D", "#DDDDDD", "#AAAAAA", "#777777" },
+                new[] { ReadableSurfaces.MailUnreadRow, "#FFD94D", "#DDDDDD", "#AAAAAA", "#777777" },
+                new[] { ReadableSurfaces.FfaRecentRow, "#DDDDDD", "#777", "#8FA3B8", "#888888", dim, cards, "#7A8DA0", "#7E93A8" },
+                new[] { ReadableSurfaces.ShopRow, "#888", "#7FE8C3", "#FF6666", "#FFD94D", "#E0C8D8", "#FFFFFF", dim, tdim, label, gold },
+                new[] { ReadableSurfaces.ShopSelectedRow, "#888", "#7FE8C3", "#FF6666", "#FFD94D", "#E0C8D8", "#FFFFFF", dim },
+                new[] { ReadableSurfaces.AchievementEarners, "#889", "#66CCFF", "#667" },
+                new[] { ReadableSurfaces.LadderOpen, "#888", label, tdim, gold },
+                new[] { "ladder default rung", "#888", label, tdim, gold } };
+        }
 
         private static double Con(string hex) { return ReadableColorRules.Contrast(hex, ReadableColorRules.Background); }
 

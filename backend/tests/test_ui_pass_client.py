@@ -71,7 +71,8 @@ def test_u1_every_window_over_the_page_has_an_opaque_box():
 
 # -- U3: readable server colours ---------------------------------------------
 
-READERS = {NU: 20, CU: 1, "MailUI.cs": 2, "PostSessionReport.cs": 1, "ProfileCard.cs": 1, "SpectatorHud.cs": 1, "ReadableSurfaces.cs": 1}
+READERS = {NU: 21, CU: 1, "MailUI.cs": 2, "PostSessionReport.cs": 1, "ProfileCard.cs": 1, "SpectatorHud.cs": 1, "ReadableSurfaces.cs": 1,
+           "TitleLaddersUI.cs": 2}
 
 
 def test_u3_every_reader_of_a_server_colour_goes_through_the_rule():
@@ -489,7 +490,7 @@ FAINT_FIXED = (
 )
 FAINT_RULED = (
     "string cards=FfaCardsReadable(BuildFfaCardsText(player,out string cardsHover));",
-    "string wrapped = ReadableColorRules.Spans(NametagStyler.WrapForSku(previewName, it.sku), ReadableColorRules.Background);",
+    "string wrapped = ReadableColorRules.Spans(NametagStyler.WrapForSku(previewName, it.sku), rowModel);",
     'ReadableColorRules.Spans(I18n.Tr("<color=#666><i>Hide yourself here:',
     'string _tc=ReadableColorRules.Hex(e.title_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));',
     'string _rc=ReadableColorRules.Hex(e.rank_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));',
@@ -917,3 +918,116 @@ def test_470_r2_the_three_boards_cells_take_their_colours_from_the_one_table():
                      lambda src: _replace(src, NU, "UIFactory.SetColor(row.txtL,CellColor(ReadableSurfaces.Losses,_back));", ""),
                      lambda src: _replace(src, "ReadableSurfaces.cs", '"#8A8A96", Use.Lifted)', '"#8A8A97", Use.Lifted)')):
         _check(claim, mutation, _comment_in(NU, "        private static string RowBack(Color tint)"))
+
+
+# -- bug report 470: the surfaces lighter than the page, in ONE table (ReadableSurfaces.Surfaces) -----------------
+#
+# A text the rule lifts is judged against the surface it stands on. The table names each surface, its tint and what
+# it lies on; the code paints the images with the same numbers beside them, and every lifting call on such a surface
+# names it. The client rules harness runs the lift's P1 to P9 over every surface's model ("surface (470)").
+
+TL, MU, RS = "TitleLaddersUI.cs", "MailUI.cs", "ReadableSurfaces.cs"
+_F4 = r"([0-9.]+)f,\s*([0-9.]+)f,\s*([0-9.]+)f,\s*([0-9.]+)f"
+_TABLE_ROW = re.compile(r"new Surface\((\w+), " + _F4 + r", (\w+)\)")
+
+
+def _floats(m, at=1):
+    return tuple(float(m.group(at + i)) for i in range(4))
+
+
+def _surfaces_in_code(src):
+    """Each surface's tint as the code paints its image, in the table's order."""
+    def one(text, pattern):
+        found = re.findall(pattern, text)
+        assert len(found) == 1, (pattern, len(found))
+        return tuple(float(v) for v in found[0])
+    nu, mail, tl = _code(src[NU]), _code(src[MU]), _code(src[TL])
+    ffa = _body(src[NU], "private static FfaRecentMatchRow CreateFfaRecentMatchRow(Transform parent,string name,RectTransform listViewport)")
+    ach = _body(src[NU], "private static GameObject BuildAchievementsTab(Transform parent)")
+    scale = re.findall(r"UIFactory\.SetImageColor\(e\.root, open \? Dimmed\(RungColor\(held\), ([0-9.]+)f\) : C_PANEL\);", tl)
+    alpha = re.findall(r"return new Color\(c\.r \* f, c\.g \* f, c\.b \* f, ([0-9.]+)f\);", tl)
+    assert len(scale) == 1 and len(alpha) == 1, (scale, alpha)
+    return [
+        ("MailRow", one(mail, r"Color C_ROW = new Color\(" + _F4 + r"\);")),
+        ("MailUnreadRow", one(mail, r"Color C_ROWUNREAD = new Color\(" + _F4 + r"\);")),
+        ("FfaRecentRow", one(ffa, r"row\.root=UIFactory\.CreatePanel\(name,parent,new Color\(" + _F4 + r"\)\);")),
+        ("ShopRow", one(nu, r",C_PANEL=new Color\(" + _F4 + r"\);")),
+        ("ShopSelectedRow", one(nu, r"Color C_ROWSEL = new Color\(" + _F4 + r"\);")),
+        ("AchievementEarners", one(ach, r'achEarnersPanel=UIFactory\.CreatePanel\("AchEarn",achEarnersStash\.transform,new Color\(' + _F4 + r"\)\);")),
+        ("LadderOpen", (float(scale[0]),) * 3 + (float(alpha[0]),)),
+    ]
+
+
+def test_470_r3_the_table_of_surfaces_is_the_code_constants_row_by_row():
+    def claim(src):
+        table = [(m.group(1), _floats(m, 2), m.group(6)) for m in _TABLE_ROW.finditer(_code(src[RS]))]
+        code = _surfaces_in_code(src)
+        assert [(n, t) for n, t, _ in table] == code, (table, code)
+        assert all(b == "Page" for _, _, b in table), table
+        # the title ladder's closed entry is the shop's row
+        assert re.findall(r"Color C_PANEL = new Color\(" + _F4 + r"\);", _code(src[TL])) == \
+            [tuple(str(v) for v in m) for m in re.findall(r",C_PANEL=new Color\(" + _F4 + r"\);", _code(src[NU]))]
+    for mutation in (lambda src: _replace(src, MU, "Color C_ROW = new Color(0.14f, 0.15f, 0.19f, 0.92f);", "Color C_ROW = new Color(0.14f, 0.15f, 0.19f, 0.82f);"),
+                     lambda src: _replace(src, RS, "            new Surface(MailRow, 0.14f, 0.15f, 0.19f, 0.92f, Page),\n            new Surface(MailUnreadRow, 0.17f, 0.21f, 0.30f, 0.95f, Page),\n",
+                                          "            new Surface(MailUnreadRow, 0.17f, 0.21f, 0.30f, 0.95f, Page),\n            new Surface(MailRow, 0.14f, 0.15f, 0.19f, 0.92f, Page),\n")):
+        _check(claim, mutation, _comment_in(MU, "        private static string RowLabel(MailClient.Summary s, bool unread)"))
+
+
+SURFACE_CALLS = (
+    (MU, "private static string RowLabel(MailClient.Summary s, bool unread)",
+     ("string surface = unread ? ReadableSurfaces.MailUnreadRow : ReadableSurfaces.MailRow;",
+      'ReadableColorRules.Hex(s.sender.titleColor, "#FFFFFF", ReadableSurfaces.Model(surface))',
+      "return ReadableColorRules.Spans(sb.ToString(), ReadableSurfaces.Model(surface));")),
+    (NU, "internal static string ReadableNameColor(string hex, string surface)",
+     ('ReadableColorRules.Hex(hex, "#FFFFFF", ReadableSurfaces.Model(surface))',)),
+    (NU, "private static string FfaTitleHex(string value)",
+     ('ReadableColorRules.Hex(value,"#FFD94D",ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))',)),
+    (NU, "private static void BuildFfaRecentRowText(ApiClient.FfaRecentMatch match,FfaRecentMatchRow row)",
+     ("ReadableNameColor(stampHex,ReadableSurfaces.FfaRecentRow)",
+      "UIFactory.SetTextRaw(row.txtHeader,ReadableColorRules.Spans(",
+      '" <color=#888888>(left)</color>"),ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))',
+      "UIFactory.SetText(ui.txtCards,ReadableColorRules.Spans(cards,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));")),
+    (NU, "private static FfaRecentPlayerRow CreateFfaRecentPlayerRow(Transform parent,string name)",
+     ("16f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))",
+      "14f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))",
+      "13f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))",
+      "OnSurface(new Color(0.4f,0.47f,0.55f),ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))")),
+    (NU, "private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)",
+     ("string rowSurface = rowSel ? ReadableSurfaces.ShopSelectedRow : ReadableSurfaces.ShopRow;",
+      "string rowModel = ReadableSurfaces.Model(rowSurface);",
+      "UIFactory.SetImageColor(r.root, rowSel ? C_ROWSEL : C_PANEL);",
+      "string col = ReadableNameColor(it.preview_color, rowSurface);",
+      "NametagStyler.WrapForSku(previewName, it.sku), rowModel);",
+      "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));",
+      "UIFactory.SetColor(r.txtPrice, OnSurface(C_DIM, rowModel));",
+      "UIFactory.SetColor(r.txtDesc, OnSurface(C_DIM, rowModel));")),
+    (NU, "private static void RefreshAchievements()",
+     ('ReadableColorRules.Hex(en.title_color,"#CCCCCC",ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners))',
+      "UIFactory.SetText(achEarnersBody,ReadableColorRules.Spans(sb.ToString(),ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners)));")),
+    (TL, "private static void PaintEntry(Entry e, ApiClient.TitleLadderLine ln)",
+     ("string back = open ? ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, rung.r, rung.g, rung.b)",
+      ": ReadableSurfaces.Model(ReadableSurfaces.ShopRow);",
+      'ReadableColorRules.Hex(held.preview_color, "#FFFFFF", back)',
+      "<color=#888>({hint})</color>\", back));",
+      "UIFactory.SetColor(e.txtPrice, NativeUI.OnSurface(C_LABEL, back));")),
+)
+
+
+def test_470_r5_each_lifting_call_on_a_lighter_surface_names_its_surface():
+    def claim(src):
+        for f, sig, calls in SURFACE_CALLS:
+            body = _body(src[f], sig)
+            for call in calls:
+                assert body.count(call) == 1, (sig, call, body.count(call))
+            # no call there lifts against the page alone
+            assert not re.search(r'ReadableColorRules\.Hex\([^;()]*(?:\([^;()]*\))?[^;()]*,\s*"#[0-9A-F]+"\)', body), (sig, "Hex against the page")
+            assert not re.search(r"ReadableNameColor\([^,;()]*\)", body), (sig, "ReadableNameColor against the page")
+            assert "ReadableColorRules.Background" not in body, (sig, "Background")
+    for mutation in (lambda src: _replace(src, NU, 'ReadableColorRules.Hex(value,"#FFD94D",ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))', 'ReadableColorRules.Hex(value,"#FFD94D")'),
+                     lambda src: _replace(src, NU, "string col = ReadableNameColor(it.preview_color, rowSurface);", "string col = ReadableNameColor(it.preview_color);"),
+                     # Q1 (ruled): the open ladder entry passing a fixed colour instead of its rung's
+                     lambda src: _replace(src, TL, "ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, rung.r, rung.g, rung.b)",
+                                          "ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, 1f, 1f, 1f)"),
+                     lambda src: _replace(src, MU, 'ReadableColorRules.Hex(s.sender.titleColor, "#FFFFFF", ReadableSurfaces.Model(surface))',
+                                          'ReadableColorRules.Hex(s.sender.titleColor, "#FFFFFF", ReadableColorRules.Background)')):
+        _check(claim, mutation, _comment_in(MU, "        private static string RowLabel(MailClient.Summary s, bool unread)"))

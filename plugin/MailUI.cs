@@ -872,6 +872,8 @@ namespace CompetitiveRounds
         private static string RowLabel(MailClient.Summary s, bool unread)
         {
             var sb = new StringBuilder(160);
+            // Bug report 470: the row's texts stand on the read or the unread row (ReadableSurfaces' table).
+            string surface = unread ? ReadableSurfaces.MailUnreadRow : ReadableSurfaces.MailRow;
             if (unread) sb.Append("<color=#FFD94D>*</color> ");
             if (s.IsBroadcast) sb.Append("<color=#FFD94D>[").Append(I18n.Tr("Announcement")).Append("]</color> ");
             // The ban lane (B6): a banned player's mail to the admins.
@@ -879,7 +881,7 @@ namespace CompetitiveRounds
             if (view == View.Inbox)
             {
                 string name = s.sender != null ? s.sender.name : "?";
-                string col = s.sender != null && IsHexColor(s.sender.titleColor) ? ReadableColorRules.Hex(s.sender.titleColor, "#FFFFFF") : "#FFFFFF";
+                string col = s.sender != null && IsHexColor(s.sender.titleColor) ? ReadableColorRules.Hex(s.sender.titleColor, "#FFFFFF", ReadableSurfaces.Model(surface)) : "#FFFFFF";
                 sb.Append("<color=").Append(col).Append('>').Append(San(Trunc(name, 22))).Append("</color>");
             }
             else
@@ -890,7 +892,7 @@ namespace CompetitiveRounds
             if (unread) sb.Append(San(Trunc(OneLine(s.subject), 70)));
             else sb.Append("<color=#AAAAAA>").Append(San(Trunc(OneLine(s.subject), 70))).Append("</color>");
             sb.Append("   <color=#777777>").Append(FmtTime(s.createdAt)).Append("</color>");
-            return sb.ToString();
+            return ReadableColorRules.Spans(sb.ToString(), ReadableSurfaces.Model(surface));
         }
 
         private static void PaintReader()
