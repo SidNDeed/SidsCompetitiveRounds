@@ -32191,9 +32191,9 @@ async def _pc_trade_schema(db: AsyncSession) -> str:
     (a probe that ran to completion found none of them -- the never-installed
     reading, the only one a legacy branch may act on), 'partial' (some but not
     all) or 'unknown' (no found schema cached and this probe raised instead
-    of completing). Never raises. The probe runs in a savepoint: under
-    asyncpg a caught statement error otherwise aborts the caller's
-    transaction (#235)."""
+    of completing). Raises only a cancellation and the deletion signals
+    (only inside a deletion); in a savepoint, as under asyncpg a caught
+    statement error otherwise aborts the caller's transaction (#235)."""
     global _PC_TRADE_SCHEMA_FOUND
     if _PC_TRADE_SCHEMA_FOUND:
         return "found"
@@ -35063,9 +35063,9 @@ async def _pc_trade_gold_state(db: AsyncSession):
 
 
 async def _pc_trade_gold_word(db: AsyncSession) -> str:
-    """The /health word pc_trade_gold: 'on' or 'off' and nothing else. Never
-    raises: a schema not found or a read that fails reads 'off' (in a
-    savepoint, #235)."""
+    """The /health word pc_trade_gold: 'on' or 'off' and nothing else. Any
+    Exception but the deletion signals (only inside a deletion) reads 'off',
+    as does a schema not found (in a savepoint, #235); a cancellation passes."""
     try:
         if await _pc_trade_schema(db) != "found":
             _pc_trade_gold_note("schema")
