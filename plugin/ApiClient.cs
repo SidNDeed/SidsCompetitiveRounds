@@ -19531,9 +19531,17 @@ namespace CompetitiveRounds
                         // OVT-LEAVE-1: the truth and nothing more. Nothing on
                         // the server clears the seat early; its lease lapses
                         // within 15 minutes of the lock or of the last
-                        // in-match ping, and then the seat frees itself.
-                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — the seat frees itself when its lease lapses, within 15 minutes");
-                        CompetitiveUI.ShowNotification("Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // in-match ping, and then the seat frees itself. The
+                        // longer case (fix 2): the reporter's request for the
+                        // next series, sent while this seat was still in the
+                        // room, keeps its roster through its retries, and its
+                        // success takes a new 900-second lease for this seat
+                        // from that moment (main.py 58776 at a07b60b5, no
+                        // leave check there); the code shows no latest moment
+                        // for that success, so the sentence names the state
+                        // and no number.
+                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — the seat frees itself when its lease lapses, within 15 minutes, later if the next series was being opened");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes (later if the next series was being opened as you left).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     // F3/#249: series belief clears on the RESPONSE, both
                     // outcomes — guarded so a NEWER series adopted mid-leave

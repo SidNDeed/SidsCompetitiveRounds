@@ -1128,7 +1128,7 @@ f2620432cd78f370	N	rule:N1	Couldn't change the Same cards preference - try again
 63fff1fb9c0ae37f	N	rule:N1	Couldn't change the lobby settings.
 a2945647946c1f17	N	rule:N1	Couldn't change the spectator setting - try again
 06222814ef4a2687	N	rule:N1	Couldn't confirm the {0} lobby leave — retrying in the background.
-82c6b48141b1ed7a	N	rule:N1	Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.
+131c12ad1749b0e1	N	rule:N1	Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes (later if the next series was being opened as you left).
 fd86f19052017d6d	N	rule:N1	Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming).
 59c49f4787b73714	N	rule:N1	Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.
 00446a7ad94989e9	N	rule:N1	Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting).
@@ -4264,7 +4264,7 @@ dbd97be8021c962e	N	rule:N1	You have no recent games to report.
 3744760206c9232c	N	rule:N1	You have too many proposals waiting - cancel one first
 628d45b2a5677a7d	N	rule:N1	You joined the match in progress. This game is unrated for you.
 58e59499aca516fd	N	rule:N1	You left that match
-a58309aae40b57f0	N	rule:N1	You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you.
+daac278dfc5c1c80	N	rule:N1	You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you.
 908c526215debbd4	N	rule:N1	You should join Competitive Rounds, it's a discord community
 bfcb6f0bdfeaee7d	N	rule:N1	You show up.
 a3c31f7b1830ce22	N	rule:N1	You two have made all the trades allowed today - try again after midnight UTC

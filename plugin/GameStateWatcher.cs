@@ -4096,7 +4096,15 @@ namespace CompetitiveRounds
                         ApiClient.ActiveTeamSeriesId = null;
                     if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))
                     {
-                        try { CompetitiveUI.ShowNotification("You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you.", new Color(1f, 0.6f, 0.2f), 8f); } catch { }
+                        // Fix 2, G2: the usual case is the in-game lease's 15
+                        // minutes from the last ping; a request for the next
+                        // series sent while this seat was still here keeps its
+                        // roster of four through its retries (TryRequestContinuationSeries,
+                        // ApiClient PostRequestWithRetry) and its success takes
+                        // a new 900-second lease from that moment (main.py
+                        // 57493 at a07b60b5), with no latest moment in the
+                        // code, so that case is named without a number.
+                        try { CompetitiveUI.ShowNotification("You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you.", new Color(1f, 0.6f, 0.2f), 8f); } catch { }
                     }
                 }
                 if ((photonRoomId ?? "").StartsWith("ffa_"))
