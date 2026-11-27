@@ -11,9 +11,10 @@ each turn the census red; the census of the tree as it stands is the control.
 
 Live sweep, on the read gate's production-shaped schema (read_gate_pg_harness): every route of app.routes but
 the three readers, called with a valid ban token as X-Ban-Token, and again with it as X-Session-Token, answers
-as it does with no header (status and body), with STEAM_AUTH_ENFORCE on and off and the read gate in off, log
-and enforce. A route whose two plain answers differ (its own clock or counter) is held to its status. The
-three readers, swept the same way, are the positive control: each answers otherwise with the token.
+as it does with a never-minted token of the same shape in that same header (status and body), with
+STEAM_AUTH_ENFORCE on and off and the read gate in off, log and enforce. Each ask starts from empty rate
+buckets. A route whose two decoy answers differ (its own clock or counter) is held to its status. The three
+readers, swept the same way, are the positive control: each answers otherwise with the token.
 Identities are synthetic.
 """
 from __future__ import annotations
@@ -148,6 +149,10 @@ def test_each_plant_turns_the_census_red(plant):
 BANNED_ID = "76561190000004391"      # synthetic
 ADMIN_ID = "76561190000004392"       # synthetic
 TOKEN = "bmail-census-ban-token-" + "c" * 24
+# the same shape, never minted: each arm sets the live token against this one in the SAME header, so the
+# sweep measures what the token's being a live ban token changes, not what any token in that header changes
+# (an unknown session token is 401 with its own detail on every session route, whatever its value)
+DECOY = "bmail-census-ban-token-" + "d" * 24
 _FILL_STEAM = "76561190000004393"    # synthetic
 _FILL_UUID = "00000000-0000-4000-8000-0000000004aa"
 # the appeal's body passes validation, so the token decides its answer (an empty body is 422 either way)
@@ -175,21 +180,29 @@ def _calls(routes):
     return sorted(set(out))
 
 
+def _fresh_buckets():
+    # each ask starts from empty rate buckets and motion latches: a bucket spent by an earlier ask (the sweep
+    # sends four per route, a parametrised run six times over) answers 429 or 503 for a reason of its own
+    main._RL_BUCKETS.clear()
+    main._RL_MOTION_LATCH.clear()
+
+
 def sweep(client, calls):
-    """The calls whose answer with the ban token (as X-Ban-Token, or as X-Session-Token) is not the plain one."""
+    """The calls whose answer with the ban token (as X-Ban-Token, or as X-Session-Token) is not the answer with
+    a never-minted token of the same shape in the same header."""
     moved = []
     for method, path in calls:
         url = _url(path)
         js = _BODY.get(path, {}) if method in ("POST", "PUT", "PATCH") else None
 
         def ask(extra):
+            _fresh_buckets()
             r = client.request(method, url, json=js, headers=K.headers(**extra))
             return r.status_code, r.content
-        before = ask({})
-        with_ban = ask({"X-Ban-Token": TOKEN})
-        as_session = ask({"X-Session-Token": TOKEN})
-        after = ask({})
-        for label, got in (("ban", with_ban), ("session", as_session)):
+        for label, header in (("ban", "X-Ban-Token"), ("session", "X-Session-Token")):
+            before = ask({header: DECOY})
+            got = ask({header: TOKEN})
+            after = ask({header: DECOY})
             if before == after:
                 if got != before:
                     moved.append((method, path, label, before[0], got[0]))
