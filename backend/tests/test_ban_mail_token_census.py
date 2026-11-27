@@ -82,14 +82,33 @@ def _owner_of(stmt):
 
 
 def census(sources):
-    """(header owners, table owners, callers of _ban_caller, whether _ban_caller names steam_sessions)."""
+    """(header owners, table owners, callers of _ban_caller, whether _ban_caller names steam_sessions), over
+    the modules of `sources` (backend/api/*.py: the census's scope; no other module serves a route). Any other
+    reference to _ban_caller -- an alias import, or its name as a string (getattr) -- and either word split
+    across a concatenation or an f-string fails, naming it (FIX2 section 4)."""
     header, table, callers, steam = set(), set(), set(), False
+    odd = []
     for mod, src in sources.items():
         tree = ast.parse(src)
         docs = _docstrings(tree)
         for stmt in tree.body:
             owner = _owner_of(stmt)
             for node in ast.walk(stmt):
+                if isinstance(node, ast.alias) and node.name.split(".")[-1] == "_ban_caller":
+                    odd.append("%s %s: an import of _ban_caller" % (mod, owner))
+                if isinstance(node, ast.Constant) and node.value == "_ban_caller":
+                    odd.append("%s %s: the string '_ban_caller'" % (mod, owner))
+                parts = None
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+                    parts = [x.value for x in (node.left, node.right) if isinstance(x, ast.Constant)
+                             and isinstance(x.value, str)]
+                elif isinstance(node, ast.JoinedStr):
+                    parts = [x.value for x in node.values if isinstance(x, ast.Constant) and isinstance(x.value, str)]
+                if parts and len(parts) > 1:
+                    joined = "".join(parts)
+                    if (_HEADER.search(joined) or _TABLE.search(joined)) and not any(
+                            _HEADER.search(p) or _TABLE.search(p) for p in parts):
+                        odd.append("%s %s: a word split across %s" % (mod, owner, type(node).__name__))
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
                     if _HEADER.search(node.value):
                         header.add((mod, owner))
@@ -101,6 +120,7 @@ def census(sources):
                     callers.add((mod, owner))
                 if isinstance(node, ast.Attribute) and node.attr == "_ban_caller":
                     callers.add((mod, owner))
+    assert not odd, ("the census meets a form it does not read", odd)
     return header, table, callers, steam
 
 
@@ -148,6 +168,24 @@ def test_each_plant_turns_the_census_red(plant):
         assert src["main"].count(old) == 1
         src["main"] = src["main"].replace(old, old[:-1] + ' AND EXISTS (SELECT 1 FROM steam_sessions)"')
     assert census_failures(src), plant
+
+
+_UNREAD = {"an alias import": "\nfrom main import _ban_caller as _bc\n",
+           "the reader's name as a string": "\n_X = getattr(object, '_ban_caller', None)\n",
+           "the table's word split": "\n_Y = 'ban_' + 'sessions'\n",
+           "the header's word in an f-string": "\n_Z = f'X-Ban{_e}-Token'\n"}
+
+
+@pytest.mark.parametrize("plant", [None] + sorted(_UNREAD))
+def test_a_reference_the_census_does_not_read_fails_naming_it(plant):
+    """FIX2 section 4: each plant is a form the census does not read; it fails naming the form. Control: none."""
+    src = _sources()
+    if plant is None:
+        assert census(src)
+        return
+    src["auto_logs"] = src.get("auto_logs", "") + _UNREAD[plant]
+    with pytest.raises(AssertionError, match="a form it does not read"):
+        census(src)
 
 
 # -- the live sweep ---------------------------------------------------------------------------------------------

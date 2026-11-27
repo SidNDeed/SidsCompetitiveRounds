@@ -805,16 +805,17 @@ _EVERY_STATEMENT_GUARDED = {
     "430_ban_sessions.sql":
         "two transactions. The first: one block that sets search_path for the "
         "transaction to the current schema and the temporary schema last, one "
-        "catalog-guarded block that creates ban_sessions and its index while "
-        "the table is absent, one read-only block that refuses unless the "
-        "table has the migration's shape, one block that replaces "
+        "catalog-guarded block that creates ban_sessions and its index and "
+        "marks the table while it is absent, or else refuses unless it carries "
+        "the mark, one block that replaces "
         "mail_messages' kind check and mail_recipients' delivery check NOT "
         "VALID only while the wider checks are absent, and one block that adds "
-        "mail_messages.appeal_of while it is absent and refuses unless it has "
-        "the migration's shape; the second: the same path block, one block "
-        "that validates each check only while it is not validated, and a "
-        "read-only post-check; each between BEGIN, the four SET LOCAL "
-        "settings and COMMIT; a re-run issues no DDL",
+        "mail_messages.appeal_of and marks it while it is absent, or else "
+        "refuses unless it carries the mark; the second: the same path block, "
+        "one block that validates each check only while it is not validated, "
+        "and a read-only post-check of the checks and the two marks; each "
+        "between BEGIN, the four SET LOCAL settings and COMMIT; a re-run "
+        "issues no DDL and writes no comment",
     "431_ban_links.sql":
         "one block that puts the session's temporary schema last in "
         "search_path for the transaction, "

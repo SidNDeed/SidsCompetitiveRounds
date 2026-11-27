@@ -1556,7 +1556,12 @@ class MailMessage(Base):
     # mapping exists precisely so that the day something does construct one,
     # the column is not sent as an explicit NULL against its own NOT NULL.
     via = Column(Text, nullable=False, server_default=FetchedValue())
-    appeal_of = Column(UUID(as_uuid=True), nullable=True)
+    # The comment is migration 430's mark on the column, the literal 430
+    # writes when it adds it: a database built from these models holds the
+    # column marked, so 430 run on it finds the column its own and goes on
+    # (430's CREATE OR REFUSE). test_ban_mail_migration_pg requires the two
+    # literals equal.
+    appeal_of = Column(UUID(as_uuid=True), nullable=True, comment="ban mail appeal mark, migration 430")
 
     __table_args__ = (
         CheckConstraint("kind IN ('direct', 'system_broadcast', 'invite', 'ban_appeal')", name="ck_mail_messages_kind"),

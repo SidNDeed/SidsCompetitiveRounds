@@ -29,6 +29,7 @@ import contextlib
 import hashlib
 import inspect
 import os
+import re
 import sys
 import textwrap
 
@@ -92,8 +93,16 @@ def test_the_mint_answers_the_contracts_keys_in_order_and_stores_the_hash_alone(
     assert out["seen"][0][2]["result"] == "OK"
 
 
+_TOKEN_READ = re.compile(r"FROM ban_sessions WHERE token_hash = (\$\d+|%\(th\)s|:th) AND expires_at > NOW\(\)")
+
+
+@pytest.mark.parametrize("mutant", [None, "the token's hash compared always true"])
 @pytest.mark.parametrize("enforce", [False, True])
-def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_old_token(monkeypatch, enforce):
+def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_old_token(monkeypatch, enforce,
+                                                                                          mutant):
+    """FIX2 section 5 (MEDIUM 4): after the second mint the FIRST token is presented to GET /api/v1/ban/me and
+    is refused (401 ban_session_required); the second token, in the same case, answers 200. MUTANT: _ban_caller's
+    `token_hash = :th` made always true (a statement rewrite): the first token is admitted, the case red."""
     out = {}
 
     async def body(env):
@@ -110,7 +119,21 @@ def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_o
             out["rows"] = await env.conn.fetchval("SELECT count(*) FROM ban_sessions WHERE steam_id = $1", p.sid)
             out["hash"] = (await _row(env, p.sid))["token_hash"]
             out["first"], out["second"] = first, second
+            with contextlib.ExitStack() as stack:
+                hits = []
+                if mutant:
+                    hits = stack.enter_context(env.rewriting(
+                        _TOKEN_READ, r"FROM ban_sessions WHERE (token_hash = \1 OR TRUE) AND expires_at > NOW()"))
+                r = await c.get(ME, headers=bh(first["ban_token"]))
+                out["old"] = (r.status_code, _detail(r))
+                out["new"] = (await c.get(ME, headers=bh(second["ban_token"]))).status_code
+                out["hits"] = len(hits)
     case(monkeypatch, body, prefix="bmail")
+    assert out["new"] == 200, out
+    if mutant:
+        assert out["hits"] >= 1 and out["old"][0] == 200, out    # the mutant reached the statement: red
+        return
+    assert out["old"] == (401, "ban_session_required"), out["old"]
     assert out["first"]["expires_in"] == 86400 and out["second"]["expires_in"] == 86400
     r = out["early"]
     assert r.status_code == 429 and r.json()["error"] == "rate_limited", (r.status_code, r.text)
@@ -264,9 +287,16 @@ def test_a_deleted_account_under_an_active_ban_is_410_and_recorded(monkeypatch, 
 # -- the one call site of the recording ----------------------------------------------------------------------------
 
 def _calls_in(fn, name):
+    """The calls of `name` (or main.name) in fn's source. Any other reference to the name -- passed uncalled,
+    through partial or to_thread, a getattr by its string, an alias import -- fails, naming it (FIX2 section 4)."""
     tree = ast.parse(textwrap.dedent(inspect.getsource(inspect.unwrap(fn))))
-    return [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-            and ast.unparse(n.func) in (name, "main." + name)]
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) in (name, "main." + name)]
+    funcs = {id(c.func) for c in calls} | {id(c.func.value) for c in calls if isinstance(c.func, ast.Attribute)}
+    other = [ast.unparse(n) for n in ast.walk(tree) if id(n) not in funcs and (
+        (isinstance(n, ast.Name) and n.id == name) or (isinstance(n, ast.Attribute) and n.attr == name)
+        or (isinstance(n, ast.Constant) and n.value == name) or (isinstance(n, ast.alias) and n.name == name))]
+    assert not other, ("_calls_in: %s is named other than by a call" % name, other)
+    return calls
 
 
 def test_the_recording_has_one_call_site_in_the_route_after_the_mint():
@@ -412,7 +442,10 @@ def test_ban_me_refuses_401_with_no_cache_mark(monkeypatch, enforce):
 # -- step 5: POST /api/v1/ban/appeal: its statuses -----------------------------------------------------------
 
 @pytest.mark.parametrize("enforce", [False, True])
-def test_the_appeal_answers_id_and_accepted_and_every_refusal_its_code(monkeypatch, enforce):
+def test_the_appeal_answers_id_and_accepted_and_each_refusal_of_its_request_its_code(monkeypatch, enforce):
+    """FIX2 section 5: the name states what this case judges: the key, subject, body, censored and not_banned
+    refusals of the request. 401 (test_the_three_routes_refuse_...), 429 (test_ban_mail_limits_pg) and 400
+    appeal_unavailable / 503 (test_an_account_with_no_live_row_...) are judged in their own cases."""
     out = {}
 
     async def body(env):

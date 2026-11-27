@@ -90342,18 +90342,30 @@ _BAN_APPEAL_FANOUT_SQL = (
     "    FOR KEY SHARE OF p"
     " RETURNING 1")
 
+# The appeal's two windows, judged by ONE reading of the clock taken when the
+# statement runs (c.now, clock_timestamp() in a materialized one-row CTE),
+# for all three comparisons. Not NOW(): that is the transaction's START, and
+# this statement runs after the sender's lock (_mail_lock_sender), so a send
+# that began first and took the lock second would compare the other send's
+# row, written later, with an earlier "now" (lesson 560). An appeal's
+# created_at is the column's default, NOW() of the transaction that wrote it
+# (297; the INSERT names no created_at): that transaction held the same lock
+# until its commit, so its created_at is never later than this reading.
 _BAN_APPEAL_RATE_SQL = (
-    "SELECT COUNT(*) AS per_day,"
-    "       CEIL(EXTRACT(EPOCH FROM (MAX(created_at)"
-    "            + make_interval(mins => CAST(:spacing AS integer)) - NOW()))) AS spacing_wait,"
-    "       CEIL(EXTRACT(EPOCH FROM (MIN(created_at) + make_interval(days => 1) - NOW()))) AS day_wait"
-    "  FROM mail_messages"
-    " WHERE sender_id = :sid AND kind = 'ban_appeal' AND created_at > NOW() - make_interval(days => 1)")
+    "WITH c AS MATERIALIZED (SELECT clock_timestamp() AS now)"
+    " SELECT COUNT(m.id) AS per_day,"
+    "       CEIL(EXTRACT(EPOCH FROM (MAX(m.created_at)"
+    "            + make_interval(mins => CAST(:spacing AS integer)) - MAX(c.now)))) AS spacing_wait,"
+    "       CEIL(EXTRACT(EPOCH FROM (MIN(m.created_at) + make_interval(days => 1) - MAX(c.now)))) AS day_wait"
+    "  FROM c LEFT JOIN mail_messages m"
+    "    ON m.sender_id = :sid AND m.kind = 'ban_appeal' AND m.created_at > c.now - make_interval(days => 1)")
 
 
 async def _ban_appeal_rate_or_raise(db: AsyncSession, sender_id) -> None:
     """429 {error: appeal_rate_limited, retry_after} with Retry-After, the
-    longest wait of the exhausted windows, by the database's clock."""
+    longest wait of the exhausted windows, by the database's clock when the
+    rate statement runs under the sender's lock (_BAN_APPEAL_RATE_SQL: one
+    clock_timestamp() reading, never the transaction's start)."""
     row = (await db.execute(text(_BAN_APPEAL_RATE_SQL),
                             {"sid": sender_id, "spacing": BAN_APPEAL_SPACING_MIN})).mappings().first() or {}
     waits = []
