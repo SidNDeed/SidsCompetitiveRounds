@@ -34982,16 +34982,24 @@ def _pc_trade_gold_terms(t):
     return None
 
 
+class _PcTradeParamsUnparsed(Exception):
+    """The stored parameters document is not JSON text (M6)."""
+
+
 async def _pc_trade_review_params(db: AsyncSession):
     """(document, digest) of the pattern check's one parameters row, or
-    (None, None). The document is never answered by any route."""
+    (None, None). The document is never answered by any route. A stored
+    document that does not parse raises _PcTradeParamsUnparsed."""
     row = (await db.execute(text(
         "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
     if row is None:
         return None, None
     doc = row["doc"]
     if isinstance(doc, (str, bytes)):
-        doc = _json.loads(doc)
+        try:
+            doc = _json.loads(doc)
+        except ValueError as e:
+            raise _PcTradeParamsUnparsed() from e
     return doc, row["digest"]
 
 
@@ -35005,21 +35013,43 @@ def _pc_trade_gold_note(reason: str) -> None:
 async def _pc_trade_gold_state(db: AsyncSession):
     """(reason, document, digest). reason is 'on', or why gold is off:
     'switch' (trading off), 'version' (no first client version set),
-    'params_missing' or 'params_invalid'. The caller has passed the word
-    gate (the schema stands)."""
+    'params_missing', 'params_unreadable' or 'params_invalid'. The caller
+    has passed the word gate (the schema stands).
+
+    Fails toward OFF (M6): the parameters row is read in a savepoint, so a
+    read that does not complete (a lock or statement timeout, any error)
+    rolls back to it and reads 'params_unreadable'; a stored document that
+    does not parse, is not an object, or whose check raises reads
+    'params_invalid'. Either way the caller's transaction goes on, a write
+    answers its gold_off refusal and a capable read gold_on false; neither
+    reaches _pc_trade_guarded's busy or a 500."""
     doc = digest = None
     if not _pc.PC_TRADE["enabled"]:
         reason = "switch"
     elif _pc.PC_TRADE_GEN2_MIN_CLIENT is None:
         reason = "version"
     else:
-        doc, digest = await _pc_trade_review_params(db)
-        if doc is None:
-            reason = "params_missing"
-        elif _pc.review_params_problem(doc) is not None:
-            reason, doc = "params_invalid", None
+        try:
+            async with db.begin_nested():
+                doc, digest = await _pc_trade_review_params(db)
+        except (_DeletionRowHeld, _DeletionPastDeadline):
+            raise
+        except _PcTradeParamsUnparsed:
+            reason, doc, digest = "params_invalid", None, None
+        except Exception as e:
+            print(f"[PC-TRADE-GOLD] parameters read did not complete: {type(e).__name__}")
+            reason, doc, digest = "params_unreadable", None, None
         else:
-            reason = "on"
+            try:
+                problem = _pc.review_params_problem(doc) if isinstance(doc, dict) else "not an object"
+            except Exception:
+                problem = "unreadable"
+            if doc is None:
+                reason = "params_missing"
+            elif problem is not None:
+                reason, doc = "params_invalid", None
+            else:
+                reason = "on"
     _pc_trade_gold_note(reason)
     return reason, doc, digest
 
@@ -35572,7 +35602,7 @@ async def _pc_trade_accept_tx(request, db: AsyncSession, steam_id: str, sig: str
         raise _pc_trade_refusal("wrong_party", permanent=True)
     if t["digest"] != digest:                                                      # A3
         raise _pc_trade_refusal("bad_terms", permanent=True)
-    if _pc_trade_gen2(t) and action != _pc.TRADE_GEN2_ACCEPT:                           # G3b: before any lock
+    if _pc_trade_gen2(t) and action != _pc.TRADE_GEN2_ACCEPT:                           # G3b: after L0, before L1
         raise _pc_trade_refusal("outdated", permanent=False)
     answer = await _pc_trade_closed_answer(db, request, t, actor)                  # A4
     if answer is not None:
@@ -35729,7 +35759,7 @@ async def _pc_trade_close_tx(request, db: AsyncSession, action: str, steam_id: s
         raise _pc_trade_refusal("wrong_party", permanent=True)
     if t["digest"] != digest:
         raise _pc_trade_refusal("bad_terms", permanent=True)
-    if _pc_trade_gen2(t) and not _pc_trade_caps(caps):                             # G3c: before any lock
+    if _pc_trade_gen2(t) and not _pc_trade_caps(caps):                             # G3d: after L0, before L2
         raise _pc_trade_refusal("outdated", permanent=False)
     if _pc_trade_close_replay(t, actor, nonce):                                    # D2
         view = await _pc_trade_projection(db, request, tid, actor)
@@ -35768,7 +35798,8 @@ async def pc_trade_decline(
     """Decline a trade proposed to `steam_id` (3.6): HMAC over
     pctrade:{steam}:{nonce}:decline:{trade_id}:{digest}, strict session.
     Works while trading is switched off; moves nothing. A second-generation
-    trade (434) answers 409 outdated, before any lock and with nothing
+    trade (434) answers 409 outdated, after the sign-in (L0) and the plain
+    read of the trade row, before L2 and L3, with nothing
     written, unless `caps` (unsigned) names player_cards.TRADE_GEN2_CAPS."""
     return await _pc_trade_guarded(db, _pc_trade_close_tx(
         request, db, "decline", steam_id, sig, nonce, trade_id, digest, caps))
@@ -35788,7 +35819,8 @@ async def pc_trade_cancel(
     """Cancel a trade `steam_id` proposed (3.6): HMAC over
     pctrade:{steam}:{nonce}:cancel:{trade_id}:{digest}, strict session.
     Works while trading is switched off; moves nothing. A second-generation
-    trade (434) answers 409 outdated, before any lock and with nothing
+    trade (434) answers 409 outdated, after the sign-in (L0) and the plain
+    read of the trade row, before L2 and L3, with nothing
     written, unless `caps` (unsigned) names player_cards.TRADE_GEN2_CAPS."""
     return await _pc_trade_guarded(db, _pc_trade_close_tx(
         request, db, "cancel", steam_id, sig, nonce, trade_id, digest, caps))

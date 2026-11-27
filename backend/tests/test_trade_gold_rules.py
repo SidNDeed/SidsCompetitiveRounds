@@ -373,8 +373,8 @@ def _src(name):
 
 
 def test_the_accept_orders_the_gold_terms():
-    """G3b before the first lock (A5); the money after the recheck (A10) and
-    before the move (A11)."""
+    """G3b before L1 (A5), after the sign-in's L0; the money after the
+    recheck (A10) and before the move (A11)."""
     src = _src("_pc_trade_accept_tx")
     assert src.index('raise _pc_trade_refusal("outdated"') < src.index("# A5 (L1)")
     a10, money, a11 = src.index("# A10\n"), src.index("_pc_trade_gold_move(db, t, actor, reason)"), src.index("# A11")
@@ -421,7 +421,11 @@ class _RowDb:
     (5, _pc.TRADE_GEN2_ACCEPT, "lock"),
     (0, "accept", "lock"),
 ])
-def test_a_plain_accept_of_a_second_generation_trade_is_outdated_before_any_lock(monkeypatch, a_gold, action, want):
+def test_a_plain_accept_of_a_second_generation_trade_is_outdated_after_the_row_read_before_l1(
+        monkeypatch, a_gold, action, want):
+    """G3b's place: after the sign-in (_pc_verified_actor, which takes L0;
+    replaced here) and A2's plain row read, before any further statement.
+    The database test test_tg_m5_* runs the sign-in itself."""
     m = _main()
 
     async def _noop(*a, **k):

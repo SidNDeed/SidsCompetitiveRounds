@@ -3896,6 +3896,179 @@ def test_tg_m4_a_released_clients_request_receives_mains_answer(env, n):
         assert status == 422 and out["detail"]["error"] == "bad_request", (status, out)
 
 
+# M5: the real sign-in check. The env fixture replaces main's strict session
+# check for every call; a call below that carries a session token runs main's
+# own function instead (captured here, at import, before any fixture runs),
+# against a steam_sessions row the test writes. Calls without a token (the
+# setup's proposals) keep the fixture's replacement.
+_REAL_STRICT_SESSION = main._strict_steam_session_ok
+
+
+async def _strict_by_token(request, steam_id, db):
+    if request is not None and request.headers.get("X-Session-Token"):
+        return await _REAL_STRICT_SESSION(request, steam_id, db)
+    return True
+
+
+async def _signed_in(ctx, player, verified=True):
+    """A request carrying a session token of `player`, its row written."""
+    ctx.env.monkeypatch.setattr(main, "_strict_steam_session_ok", _strict_by_token)
+    token = "tg-session-%s-%s" % (player.pid, _nonce())
+    await _q("""INSERT INTO steam_sessions (steam_id, token_hash, verified, issued_at, expires_at)
+                VALUES ($1, $2, $3, now(), now() + interval '1 hour')""",
+             player.steam, hashlib.sha256(token.encode()).hexdigest(), verified)
+    return SimpleNamespace(headers={"X-Session-Token": token}, client=SimpleNamespace(host="127.0.0.1"),
+                           query_params={}, url=SimpleNamespace(path="/"))
+
+
+async def _accept_as(ctx, name, actor, trade, action, request):
+    nonce = _nonce()
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, action, trade["trade_id"], trade["digest"]))
+    return await _call(ctx, name, main.pc_trade_accept, request=request, steam_id=actor.steam, sig=sig,
+                       nonce=nonce, trade_id=trade["trade_id"], digest=trade["digest"], action=action)
+
+
+_LOCKS_AFTER_L0 = (r"SELECT pg_try_advisory_xact_lock", r".*FOR NO KEY UPDATE", r"UPDATE ", r"INSERT ", r"DELETE ")
+
+
+async def _m5_case(ctx, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_gen2", lambda t: False)
+    (a, b), subject = await _gold_world(ctx)
+    card = await _print(ctx, b, subject)
+    _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+    unverified = await _accept_as(ctx, "unverified", b, t, "accept", await _signed_in(ctx, b, verified=False))
+    plain = await _accept_as(ctx, "plain", b, t, "accept", await _signed_in(ctx, b))
+    flat = [" ".join(s.split()) for s in ctx.statements("plain")]
+    return unverified, plain, flat, await _status(t["trade_id"])
+
+
+def test_tg_m5_a_plain_accept_of_a_gold_trade_is_outdated_after_the_sign_in_and_before_l1(env):
+    """The sign-in runs main's own check: an unverified session is refused
+    with 401; a verified one reaches the generation check, which answers 409
+    outdated after L0, the session read and the trade row's plain read, and
+    before L1: no try-lock, no row lock, no write."""
+    unverified, plain, flat, status = scenario(env, lambda ctx: _m5_case(ctx, mutant=False))
+    assert unverified[0] == 401 and unverified[1] == "session_required", unverified
+    assert _err(plain) == (409, "outdated"), plain
+    assert any(s.startswith("SELECT pg_advisory_xact_lock_shared(") for s in flat), flat
+    assert any(s.startswith("SELECT steam_id, verified, expires_at FROM steam_sessions ") for s in flat), flat
+    assert [s for s in flat if any(re.match(p, s) for p in _LOCKS_AFTER_L0)] == [], flat
+    assert status == "proposed"
+
+
+def test_tg_m5_mutant_without_the_generation_check_the_plain_accept_locks(env):
+    """The negative control: with the generation check reading every trade
+    as first-generation, the plain accept takes L1 and the row locks."""
+    _unverified, plain, flat, _status_ = scenario(env, lambda ctx: _m5_case(ctx, mutant=True))
+    assert [s for s in flat if any(re.match(p, s) for p in _LOCKS_AFTER_L0)] != [], (plain, flat)
+
+
+# M6: the gold-state helper fails toward off. `_old_gold_state` is the helper
+# before M6 (the negative control).
+
+async def _old_gold_state(db):
+    doc = digest = None
+    if not _pc.PC_TRADE["enabled"]:
+        reason = "switch"
+    elif _pc.PC_TRADE_GEN2_MIN_CLIENT is None:
+        reason = "version"
+    else:
+        row = (await db.execute(main.text(
+            "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
+        if row is not None:
+            doc, digest = row["doc"], row["digest"]
+            if isinstance(doc, (str, bytes)):
+                doc = json.loads(doc)
+        if doc is None:
+            reason = "params_missing"
+        elif _pc.review_params_problem(doc) is not None:
+            reason, doc = "params_invalid", None
+        else:
+            reason = "on"
+    return reason, doc, digest
+
+
+async def _m6_unreadable_case(ctx, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_gold_state", _old_gold_state)
+    (a, b), subject = await _gold_world(ctx)
+    card, other = await _print(ctx, b, subject), await _print(ctx, b, subject)
+    _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+    await read_caps(ctx, "warm", b)
+    holder = await _connect("m6_holder")
+    try:
+        tx = holder.transaction()
+        await tx.start()
+        await holder.execute("LOCK TABLE pc_trade_review_params IN ACCESS EXCLUSIVE MODE")
+        read = await read_caps(ctx, "read", b)
+        acc = await accept_gold(ctx, "acc", b, t)
+        prop = await propose_gold(ctx, "p2", a, b, [], [other], give_gold="10")
+        await tx.rollback()
+    finally:
+        await holder.close()
+    return read, acc, prop, await _balances(a, b), await _status(t["trade_id"])
+
+
+def test_tg_m6_an_unreadable_parameters_read_turns_gold_off(env):
+    """The parameters row held by another transaction past lock_timeout: the
+    capable read answers 200 with gold_on false and the open gold offer's
+    gold_block gold_off; the accept and a new gold proposal answer 409
+    gold_off; nothing moves."""
+    read, acc, prop, balances, status = scenario(env, lambda ctx: _m6_unreadable_case(ctx, mutant=False))
+    assert read[0] == 200 and read[1]["bounds"]["gold_on"] is False, read
+    assert [o.get("gold_block") for o in read[1]["offers"]] == ["gold_off"], read[1]["offers"]
+    assert _err(acc) == (409, "gold_off") and _err(prop) == (409, "gold_off"), (acc, prop)
+    assert balances == [3000, 3000] and status == "proposed"
+
+
+def test_tg_m6_mutant_the_unguarded_read_answers_busy(env):
+    read, acc, prop, _balances_, _status_ = scenario(env, lambda ctx: _m6_unreadable_case(ctx, mutant=True))
+    assert _err(read) == (409, "busy") and _err(acc) == (409, "busy") and _err(prop) == (409, "busy"), (read, acc, prop)
+
+
+class _DecodedDb:
+    """A session whose parameters read answers a document a decoding driver
+    hands back for a stored JSON string ('{bad', not JSON text)."""
+    def __init__(self, doc):
+        self.doc = doc
+
+    def begin_nested(self):
+        class _Nested:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+        return _Nested()
+
+    async def execute(self, *a, **k):
+        doc = self.doc
+
+        class _R:
+            def mappings(self):
+                return self
+
+            def first(self):
+                return {"doc": doc, "digest": "d" * 64}
+        return _R()
+
+
+@pytest.mark.parametrize("doc", ["{bad", '"{bad"', "[1, 2]", "7"])
+def test_tg_m6_a_document_that_does_not_parse_reads_params_invalid(monkeypatch, doc):
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", GOLD_CLIENT)
+    monkeypatch.setitem(_pc.PC_TRADE, "enabled", True)
+    reason, got, _digest = asyncio.run(main._pc_trade_gold_state(_DecodedDb(doc)))
+    assert (reason, got) == ("params_invalid", None)
+
+
+def test_tg_m6_mutant_the_helper_before_m6_raises_on_a_document_that_does_not_parse(monkeypatch):
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", GOLD_CLIENT)
+    monkeypatch.setitem(_pc.PC_TRADE, "enabled", True)
+    with pytest.raises(ValueError):
+        asyncio.run(_old_gold_state(_DecodedDb("{bad")))
+
+
 # C6, measured (ruling point 8): the statements one accept sends, counted on
 # the accepting client's own connection (Ctx's before_cursor_execute log; the
 # driver's BEGIN and COMMIT are not statements of that log). Every statement
@@ -3911,10 +4084,10 @@ def test_tg_m4_a_released_clients_request_receives_mains_answer(env, n):
 #   7 (savepoint, the parameters row, per party one read of the standing
 #   trade rows and one of its own ledger's gold of trades whose row is gone,
 #   release), A14 the answer's two reads 2.
-# Fixed part: 27 without gold; with gold A10b adds 7 (the parameters row, the
-# pauses, the amount and cap read from the receiver's ledger, the debit, the
-# credit, the ledger rows in one INSERT, the mark): 34. Total = 27 (+7 with
-# gold) + L1 + the prints.
+# Fixed part: 27 without gold; with gold A10b adds 9 (the parameters row in
+# its own savepoint (3), the pauses, the amount and cap read from the
+# receiver's ledger, the debit, the credit, the ledger rows in one INSERT, the
+# mark): 36. Total = 27 (+9 with gold) + L1 + the prints.
 _C6_PARTS = (
     ("AT", r"SET LOCAL (lock|statement)_timeout "),
     ("L0", r"SELECT pg_advisory_xact_lock_shared\("),
@@ -3940,18 +4113,18 @@ _C6_PARTS = (
     ("A10b mark", r"UPDATE pc_trades SET gold_moved_at = "),
     ("A11", r"UPDATE pc_prints SET owner_player_id = "),
     ("A12", r"UPDATE pc_trades SET status = 'executed'"),
-    ("A12b savepoint", r"(RELEASE )?SAVEPOINT \w+$"),
+    ("savepoints", r"(RELEASE )?SAVEPOINT \w+$"),          # A10b's and A12b's
     ("A12b legs", r"SELECT CASE WHEN t\.pair_lo = "),
     ("A12b ledger legs", r"SELECT g\.reference_id AS trade, "),
     ("A14 prints", r"SELECT pr\.id AS print_id, "),
 )
 _C6_FIXED = {"AT": 2, "L0": 1, "actor": 1, "A2+A14 trade row": 2, "A5": 1, "A6": 1, "A7": 1, "L3": 2,
              "A10 parties": 1, "A10 freeze": 1, "A10 holds": 1, "A10 counts": 1, "A10 cool-down": 1,
-             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "A12b savepoint": 2, "A12b legs": 2, "A12b ledger legs": 2,
+             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "savepoints": 2, "A12b legs": 2, "A12b ledger legs": 2,
              "A14 prints": 1}
-_C6_GOLD = {"A10b+A12b parameters": 1, "A10b pauses": 1, "A10b amount": 1, "A10b debit": 1, "A10b credit": 1,
-            "A10b ledger": 1, "A10b mark": 1}
-assert sum(_C6_FIXED.values()) == 27 and sum(_C6_GOLD.values()) == 7
+_C6_GOLD = {"savepoints": 2, "A10b+A12b parameters": 1, "A10b pauses": 1, "A10b amount": 1, "A10b debit": 1,
+            "A10b credit": 1, "A10b ledger": 1, "A10b mark": 1}
+assert sum(_C6_FIXED.values()) == 27 and sum(_C6_GOLD.values()) == 9
 
 
 def _c6_parts(statements):
@@ -3985,11 +4158,11 @@ async def _c6_accept(ctx, a, b, subjects, n, gold, name):
 
 def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
     """C6: one accept at 30 prints (15 for 15) sends 59 statements by its
-    cards alone with one subject (27 fixed, L1 2, L4 30), 66 with gold (34, 2,
-    30) and 95 with gold and 30 distinct subjects (34, 31, 30); at 2 prints
+    cards alone with one subject (27 fixed, L1 2, L4 30), 68 with gold (36, 2,
+    30) and 97 with gold and 30 distinct subjects (36, 31, 30); at 2 prints
     (1 for 1) 31 (27, 2, 2): the fixed part does not move with the prints, L1
     moves with the distinct identities."""
-    cases = ((15, 1, False, 59), (15, 1, True, 66), (15, 30, True, 95), (1, 1, False, 31))
+    cases = ((15, 1, False, 59), (15, 1, True, 68), (15, 30, True, 97), (1, 1, False, 31))
 
     async def body(ctx):
         traders, subject = await _gold_world(ctx, n=2 * len(cases))
@@ -4005,4 +4178,4 @@ def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
         parts, unnamed = _c6_parts(statements)
         assert unnamed == [], unnamed
         assert parts == _c6_want(2 * n, 1 + distinct, gold), (n, distinct, gold, parts)
-        assert len(statements) == total == 27 + (7 if gold else 0) + (1 + distinct) + 2 * n
+        assert len(statements) == total == 27 + (9 if gold else 0) + (1 + distinct) + 2 * n
