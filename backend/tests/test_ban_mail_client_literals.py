@@ -269,18 +269,78 @@ def _fn(srcs, name):
     return ast.parse(srcs[name]).body[0]
 
 
-def _answer(node):
-    """(status, dict node) of a returned value: a dict (200), JSONResponse(dict or content=dict, status_code=N),
-    the first element of a tuple; (None, None) for anything else."""
+def _unknown(name, what, node):
+    """The reader refuses a form it does not know, naming the function and the form (FIX2 section 4)."""
+    raise AssertionError("_returned: %s %s a form this reader does not know: %s"
+                         % (name, what, ast.unparse(node)[:160]))
+
+
+def _literal_status(name, call, kw, default):
+    st = kw.get("status_code", default)
+    if st is None:
+        _unknown(name, "builds", call)
+    if isinstance(st, ast.AST):
+        if not (isinstance(st, ast.Constant) and type(st.value) is int):
+            _unknown(name, "builds", call)
+        st = st.value
+    return st
+
+
+def _answer(srcs, name, node, seen):
+    """[(status, dict node or None, the function the dict stands in)] of one returned value of `name`. Known
+    forms: a dict (200); JSONResponse(a dict, or content=a dict; status_code a literal int, or absent: 200);
+    HTTPException(status_code=a literal int) (that status, no dict: a refusal, which _refusals reads); a tuple,
+    by its first element (_ban_mint answers (answer, params)); a call of another function of `srcs`, by that
+    function's own answers (each read the same way). Any other form fails, naming it."""
     if isinstance(node, ast.Tuple) and node.elts:
-        node = node.elts[0]
+        return _answer(srcs, name, node.elts[0], seen)
     if isinstance(node, ast.Dict):
-        return 200, node
-    if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "JSONResponse":
+        return [(200, node, name)]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        callee = node.func.id
         kw = {k.arg: k.value for k in node.keywords}
-        status = kw["status_code"].value if isinstance(kw.get("status_code"), ast.Constant) else 200
-        return status, (node.args[0] if node.args else kw.get("content"))
-    return None, None
+        if callee == "HTTPException":
+            return [(_literal_status(name, node, kw, None), None, name)]
+        if callee == "JSONResponse":
+            body = node.args[0] if node.args else kw.get("content")
+            if not isinstance(body, ast.Dict) or None in kw:
+                _unknown(name, "builds", node)
+            return [(_literal_status(name, node, kw, 200), body, name)]
+        if callee in srcs and callee not in seen:
+            return _branches(srcs, callee, seen)
+    _unknown(name, "returns", node)
+
+
+def _own_nodes(name, fn):
+    """The nodes of `fn`'s own body; a nested function, lambda or class fails (its returns are not fn's)."""
+    stack = list(fn.body)
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            _unknown(name, "holds", n)
+        yield n
+        stack.extend(ast.iter_child_nodes(n))
+
+
+def _branches(srcs, name, seen=()):
+    """Every answer `name` gives, each return statement's value and each raised answer, as _answer's triples.
+    A raise is HTTPException(status_code=a literal int) (a refusal) or a bare `raise` (it re-raises what the
+    body raised, each judged where it is raised); a bare `return`, or a raise or a return of any other form,
+    fails naming it."""
+    fn = _fn(srcs, name)
+    seen = tuple(seen) + (name,)
+    out = []
+    for n in _own_nodes(name, fn):
+        if isinstance(n, ast.Return):
+            if n.value is None:
+                _unknown(name, "returns", n)
+            out.extend(_answer(srcs, name, n.value, seen))
+        elif isinstance(n, ast.Raise) and n.exc is not None:
+            exc = n.exc
+            if not (isinstance(exc, ast.Call) and getattr(exc.func, "id", None) == "HTTPException"):
+                _unknown(name, "raises", n)
+            out.append((_literal_status(name, exc, {k.arg: k.value for k in exc.keywords}, None), None, name))
+    return out
 
 
 def _keys(d, fn, srcs):
@@ -303,14 +363,16 @@ def _keys(d, fn, srcs):
 
 
 def _returned(srcs, name, status=200):
-    """The key set of every branch of `name` that returns an answer of `status`."""
-    fn = _fn(srcs, name)
+    """The key set of every branch of `name` that answers `status`. Every return statement and every raised
+    answer is read (_branches); a form the reader does not know fails, naming it, and so does an answer of
+    `status` that carries no dict."""
     out = []
-    for r in ast.walk(fn):
-        if isinstance(r, ast.Return) and r.value is not None:
-            st, d = _answer(r.value)
-            if st == status and isinstance(d, ast.Dict):
-                out.append(_keys(d, fn, srcs))
+    for st, d, where in _branches(srcs, name):
+        if st != status:
+            continue
+        if d is None:
+            raise AssertionError("_returned: %s answers %s with no body this reader can read" % (where, st))
+        out.append(_keys(d, _fn(srcs, where), srcs))
     return out
 
 
@@ -322,25 +384,37 @@ def _items(srcs):
 
 
 def _refusals(srcs, name):
-    """(status, code, headers) of every HTTPException(...) and JSONResponse(status_code>=400) in `name`: the
-    code is a string detail, detail's 'error', or the content's 'error'; headers the header names it sets."""
+    """(status, code, keys, header names, kind) of every HTTPException(...) in `name` and every JSONResponse(...)
+    that names a status_code: the code is a string detail, detail's 'error', or the content's 'error'; keys the
+    body's literal keys; header names the literal names it sets. A JSONResponse without status_code is a 200
+    answer (_returned reads it). A status that is not a literal int, a body that is neither a string literal
+    nor a dict, or headers that are not a dict literal fail, naming the form (FIX2 section 4)."""
     out = []
     for c in ast.walk(_fn(srcs, name)):
         if not isinstance(c, ast.Call) or getattr(c.func, "id", None) not in ("HTTPException", "JSONResponse"):
             continue
         kw = {k.arg: k.value for k in c.keywords}
-        if not isinstance(kw.get("status_code"), ast.Constant):
+        if c.func.id == "JSONResponse" and "status_code" not in kw:
             continue
+        st = kw.get("status_code")
+        if not (isinstance(st, ast.Constant) and type(st.value) is int):
+            _unknown(name, "builds", c)
         body = kw.get("detail") if c.func.id == "HTTPException" else kw.get("content")
+        if body is None and c.func.id == "JSONResponse" and c.args:
+            body = c.args[0]
         code, keys = None, frozenset()
-        if isinstance(body, ast.Constant):
+        if isinstance(body, ast.Constant) and isinstance(body.value, str):
             code = body.value
         elif isinstance(body, ast.Dict):
             pairs = {k.value: v for k, v in zip(body.keys, body.values) if isinstance(k, ast.Constant)}
             keys = frozenset(pairs)
             code = pairs["error"].value if isinstance(pairs.get("error"), ast.Constant) else None
+        else:
+            _unknown(name, "builds", c)
         heads = kw.get("headers")
-        names = frozenset(k.value for k in heads.keys if isinstance(k, ast.Constant)) if isinstance(heads, ast.Dict) \
+        if heads is not None and not isinstance(heads, ast.Dict):
+            _unknown(name, "builds", c)
+        names = frozenset(k.value for k in heads.keys if isinstance(k, ast.Constant)) if heads is not None \
             else frozenset()
         out.append((kw["status_code"].value, code, keys, names, c.func.id))
     return out
@@ -531,3 +605,34 @@ def test_each_renamed_emitted_key_turns_the_answer_check_red(mutant):
         assert texts["BanRules.cs"].count(old) == 1, old
         texts = dict(texts, **{"BanRules.cs": texts["BanRules.cs"].replace(old, new)})
     assert answer_failures(texts, srcs), mutant
+
+
+# FIX2 section 4: the answer readers refuse a form they do not know, naming it, rather than pass over it.
+UNKNOWN_FORMS = {
+    "an early dict(...) return in ban_me": (
+        "ban_me", '        ban = caller["ban"]\n',
+        '        ban = caller["ban"]\n        return dict(banned=True, appeal_rev=rev)\n',
+        "dict(banned=True, appeal_rev=rev)"),
+    "a JSONResponse with a status read from a name": (
+        "_ban_mint_spaced", "status_code=429", "status_code=_ban_status", "status_code=_ban_status"),
+    "a bare return in the page": (
+        "ban_appeal_thread", '        caller = await _ban_caller(request, db)\n',
+        '        caller = await _ban_caller(request, db)\n        return\n', "return"),
+}
+
+
+@pytest.mark.parametrize("plant", [None] + sorted(UNKNOWN_FORMS))
+def test_an_answer_form_the_readers_do_not_know_fails_naming_it(plant):
+    """Control (None): the real sources read clean. Each plant is a form _branches and _refusals do not know;
+    the check fails with an AssertionError that names the planted form (before FIX2 the first was skipped)."""
+    texts = load()
+    srcs = emitter_sources()
+    if plant is None:
+        assert answer_failures(texts, srcs) == []
+        return
+    name, old, new, named = UNKNOWN_FORMS[plant]
+    assert srcs[name].count(old) == 1, (name, old)
+    srcs = dict(srcs, **{name: srcs[name].replace(old, new)})
+    with pytest.raises(AssertionError) as e:
+        answer_failures(texts, srcs)
+    assert "a form this reader does not know" in str(e.value) and named in str(e.value), str(e.value)
