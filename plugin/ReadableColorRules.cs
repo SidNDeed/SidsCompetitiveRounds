@@ -6,10 +6,12 @@ namespace CompetitiveRounds
     /// <summary>UI pass 1 (U3): the one rule for a colour that comes from the
     /// server (a rank, a title, a name, a shop preview, a body colour stamped on a
     /// game) and is drawn as TEXT. A colour whose contrast against the dark
-    /// background it stands on is under 4.5 to 1 (WCAG 2) is lifted: mixed with
-    /// white in linear light until it reads, which keeps its hue; a colour that
-    /// already reads is never changed. Unity-free, executed by the client rules
-    /// harness (suite "uipass").</summary>
+    /// background it stands on is under 4.5 to 1 (WCAG 2) is lifted (Lift): its
+    /// channels multiplied by one factor in linear light until it reads, which
+    /// keeps its hue and its saturation up to the rounding to bytes, and mixed
+    /// with white only where the factor that takes its largest channel to 1 still
+    /// does not read; a colour that already reads is never changed. Unity-free,
+    /// executed by the client rules harness (suite "uipass").</summary>
     internal static class ReadableColorRules
     {
         internal const double Minimum = 4.5;
@@ -36,7 +38,7 @@ namespace CompetitiveRounds
 
         /// <summary>UI pass 1 (1B, the look's FAINT silver row): Hex against the background the text is shown on
         /// ("#RRGGBB", a tinted row from TintedBackground) where that is lighter than the page's own dark: the colour
-        /// Hex gives is kept where it reads there, and lifted on with white, as before, until it does. A background
+        /// Hex gives is kept where it reads there, and lifted on by the same rule (Lift) until it does. A background
         /// that cannot be read is the page's (Hex as it was).</summary>
         internal static string Hex(string server, string fallback, string background)
         {
@@ -134,28 +136,61 @@ namespace CompetitiveRounds
             return Luminance(r, g, b);
         }
 
-        /// <summary>The smallest share of white (in linear light) that reads, so the
-        /// colour moves no further than it must. Rounded to a byte it must still
-        /// read: the next share up is taken until it does.</summary>
+        /// <summary>Lift against the page's background (Hex without a background).</summary>
         private static string Lift(double r, double g, double b)
         {
             return Lift(r, g, b, BackgroundLuminance());
         }
 
-        /// <summary>UI pass 1 (1B, the look's FAINT silver row): the same against a background of luminance
-        /// <paramref name="back"/> (Hex with a background).</summary>
+        /// <summary>Bug report 470: the colour brightened, not paled. Its three channels are multiplied by ONE factor
+        /// in linear light, which keeps its hue and its saturation up to the rounding to bytes; the factor is the
+        /// smallest at which the colour, rounded to bytes, reads against a background of luminance
+        /// <paramref name="back"/>, found by bisection between 1 and the last factor, the one that takes the largest
+        /// channel to 1 (each byte rises with the factor). Only where the colour at the last factor still does not
+        /// read is white added, in linear light, to that colour before its rounding: the first share of 1/200 to
+        /// 200/200 whose bytes read. A colour with no channel above zero has no factor and takes the white shares
+        /// alone, a grey; where the largest channel is already 1 the last factor is 1 and the white is added to the
+        /// colour as given.</summary>
         private static string Lift(double r, double g, double b, double back)
         {
             double lr = Linear(r), lg = Linear(g), lb = Linear(b);
+            double top = Math.Max(lr, Math.Max(lg, lb));
+            if (top > 0.0)
+            {
+                double last = 1.0 / top;
+                if (ReadsOn(Scaled(lr, lg, lb, last), back))
+                {
+                    double lo = 1.0, hi = last;   // at lo the colour does not read, at hi it does
+                    for (int i = 0; i < 64 && hi - lo > 1e-12; i++)
+                    {
+                        double mid = (lo + hi) / 2.0;
+                        if (ReadsOn(Scaled(lr, lg, lb, mid), back)) hi = mid; else lo = mid;
+                    }
+                    return Scaled(lr, lg, lb, hi);
+                }
+                lr *= last; lg *= last; lb *= last;
+            }
             for (int step = 1; step <= 200; step++)
             {
                 double t = step / 200.0;
                 string hex = Write(Gamma(lr + (1.0 - lr) * t), Gamma(lg + (1.0 - lg) * t), Gamma(lb + (1.0 - lb) * t));
-                double hr, hg, hb;
-                Parse(hex, out hr, out hg, out hb);
-                if (Ratio(Luminance(hr, hg, hb), back) >= Minimum) return hex;
+                if (ReadsOn(hex, back)) return hex;
             }
             return "#FFFFFF";
+        }
+
+        /// <summary>Linear channels times one factor, written as bytes.</summary>
+        private static string Scaled(double lr, double lg, double lb, double factor)
+        {
+            return Write(Gamma(lr * factor), Gamma(lg * factor), Gamma(lb * factor));
+        }
+
+        /// <summary>Whether a colour written as bytes reads against a background of luminance <paramref name="back"/>.</summary>
+        private static bool ReadsOn(string hex, double back)
+        {
+            double hr, hg, hb;
+            Parse(hex, out hr, out hg, out hb);
+            return Ratio(Luminance(hr, hg, hb), back) >= Minimum;
         }
 
         internal static double Linear(double c)

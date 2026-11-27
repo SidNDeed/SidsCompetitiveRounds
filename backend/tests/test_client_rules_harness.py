@@ -2438,6 +2438,18 @@ _UIPASS_CASES = [
     "colour (1B): a row's tint lies over the page's lightest dark by its alpha, the alpha held between 0 and 1",
     "colour (1B): against a lighter background a colour is lifted until it reads there, no further than it must; one that reads there is kept; an unreadable background is the page's",
     "colour (1B): every colour tag of a rich text goes through the rule; a readable one stays as written, the text, the other tags and a named colour are untouched",
+    # Bug report 470: the lift brightens by one factor in linear light, and adds white only after the last factor
+    "lift (470) P1: every result reads, at least 4.5 to 1 against the background it stands on",
+    "lift (470) P2: a colour that reads on its background comes back as written",
+    "lift (470) P3: a lifted colour goes no further than it must, under 4.7 to 1 on its background",
+    "lift (470) P4: while the factor alone is used, the result is the given colour's linear channels times ONE factor between 1 and the last, each rounded to a byte",
+    "lift (470) P5: white is added only where the colour at the last factor does not read, to that colour, and its largest channel is FF",
+    "lift (470) P6: a colour whose largest channel is FF takes the white-only lift's result, byte for byte",
+    "lift (470) P7: black gives a grey that reads, white stays white, a missing or unreadable colour takes the fallback through the rule, on every background",
+    "lift (470) 2c: a near black with unequal channels is brightened along its own proportions, a grey blue",
+    "lift (470) P8: the same input gives the same result on a second call and again after both caches are emptied",
+    "lift (470) P9: the ladder's 26 colours read on every background, never less saturated than the white-only lift, more saturated on the page for each lifted one",
+    "lift (470) P9: the ladder's 26 results on the page are the pinned table",
     "board: the player column takes what its neighbours do not need, the row stays as wide, none grows and an unknown one stays as built",
     "board: with nothing measured every column is as built",
     "name: without a title the whole column, with one all the title leaves, never under 60 percent",
@@ -2476,6 +2488,32 @@ def test_each_ui_pass_case_passes_with_a_measurement(harness_run, name):
     assert line.startswith("[uipass] PASS"), line
     assert " | got=" in line and not line.rstrip().endswith("| got="), (
         "the case printed no measurement: " + line)
+
+
+_TINT = re.compile(r"new Color\(([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f\)")
+
+
+def _tints_of(text):
+    return sorted(tuple(float(v) for v in m.groups()) for m in _TINT.finditer(text))
+
+
+def test_the_lift_cases_judge_on_the_1v1_board_rows_own_tints():
+    """Bug report 470: the lift cases' row backgrounds are TintedBackground of the tints NativeUI paints the 1v1
+    board's rows with (PodiumRowTint's four and LbRowTint's selected row); a tint changed there and not in the
+    harness refuses here."""
+    nu = (REPO / "plugin" / "NativeUI.cs").read_text(encoding="utf-8").replace("\r\n", "\n")
+    a = nu.index("private static Color PodiumRowTint(int rank)")
+    podium = nu[a:nu.index(";", a)]
+    b = nu.index("private static Color LbRowTint(int rank, bool selected)")
+    selected = nu[b:nu.index(";", b)]
+    want = _tints_of(podium) + _tints_of(selected)
+    assert len(want) == 5, want
+    cases = (REPO / "tools" / "client-rules-harness" / "UiPassRulesSelfTest.cs").read_text(encoding="utf-8").replace("\r\n", "\n")
+    c = cases.index("private static string[] Backs()")
+    body = cases[c:cases.index("}", cases.index("};", c))]
+    got = [tuple(float(v) for v in m.groups()) for m in
+           re.finditer(r"TintedBackground\(([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f\)", body)]
+    assert sorted(got) == sorted(want), (got, want)
 
 
 # -- CLIENT-FOLD-4-FIX1: the overlay's pure decisions (suite overlay) ----------

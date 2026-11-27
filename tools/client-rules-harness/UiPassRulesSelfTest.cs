@@ -23,6 +23,7 @@ namespace CompetitiveRounds
             var r = new SelfTestResult();
             PageCases(r);
             ColourCases(r);
+            LiftCases(r);
             RoomCases(r);
             AuditCases(r);
             RecordCases(r);
@@ -114,6 +115,328 @@ namespace CompetitiveRounds
                 spans == "<b>Ab</b> <color=" + onRow + ">cd</color> <color=" + onRow + ">e</color> <" + onRow + ">f</color> <color=#FFD94D80>g</color> <color=red>h</color> <size=80%>i</size> 2 < 3"
                 && ReadableColorRules.Spans(null, row) == null && ReadableColorRules.Spans("", row) == "" && ReadableColorRules.Spans("plain", row) == "plain",
                 spans);
+        }
+
+        // -- U3, bug report 470: the lift brightens by one factor, white only after --------------------------
+        //
+        // The inputs: the rank steps' colours and the Beta title's (public colours of the game's ranks), the grid
+        // of ColourCases and eight edge colours. The backgrounds: the page's, and each the 1v1 board's rows stand on
+        // (NativeUI's PodiumRowTint and LbRowTint over the page, by TintedBackground; test_client_rules_harness.py
+        // holds the tints here equal to NativeUI's).
+
+        private static readonly string[] LadderNames = {
+            "Beginner I", "Beginner II", "Beginner III", "Beginner IV", "Beginner V",
+            "Intermediate I", "Intermediate II", "Intermediate III", "Intermediate IV", "Intermediate V",
+            "Advanced I", "Advanced II", "Advanced III", "Advanced IV", "Advanced V",
+            "Master I", "Master II", "Master III", "Master IV", "Master V",
+            "Grand Master I", "Grand Master II", "Grand Master III", "Grand Master IV", "Grand Master V",
+            "Beta title" };
+
+        private static readonly string[] LadderSent = {
+            "#BB79EE", "#A958EA", "#8F3BCC", "#6B24A3", "#4D1376",
+            "#FDC777", "#ECA946", "#D88E28", "#C97E15", "#B07007",
+            "#77A3FC", "#4F7FE1", "#2B54A6", "#123478", "#04225E",
+            "#55D846", "#49B03E", "#3E8536", "#235E1C", "#13450D",
+            "#F487A9", "#EA5A8A", "#E83F66", "#E52745", "#C50D0F",
+            "#2A66B5" };
+
+        /// <summary>The 26 results on the page's background, pinned: a change of the rule shows as a changed row.</summary>
+        private static readonly string[] LadderPinned = {
+            "#BB79EE", "#B15DF5", "#B655FF", "#B15BFF", "#B358FF",
+            "#FDC777", "#ECA946", "#D88E28", "#C97E15", "#BA7708",
+            "#77A3FC", "#5183E7", "#4581F8", "#497FFF", "#527EFF",
+            "#55D846", "#49B03E", "#47973E", "#3D9832", "#349928",
+            "#F487A9", "#EA5A8A", "#F1426A", "#FF2D4E", "#FF3233",
+            "#3986EA" };
+
+        private static readonly string[] EdgeInputs = { "#0000FF", "#206694", "#FF0000", "#800000", "#000080", "#010203", "#000000", "#FFFFFF" };
+
+        private static string[] BackNames() { return new[] { "page", "row", "gold", "silver", "bronze", "selected" }; }
+
+        private static string[] Backs()
+        {
+            return new[] {
+                ReadableColorRules.Background,
+                ReadableColorRules.TintedBackground(0.15f, 0.15f, 0.2f, 0.01f),   // PodiumRowTint below the podium
+                ReadableColorRules.TintedBackground(1f, 0.84f, 0f, 0.11f),        // PodiumRowTint 1
+                ReadableColorRules.TintedBackground(0.75f, 0.75f, 0.78f, 0.10f),  // PodiumRowTint 2
+                ReadableColorRules.TintedBackground(0.8f, 0.5f, 0.2f, 0.10f),     // PodiumRowTint 3
+                ReadableColorRules.TintedBackground(0.2f, 0.25f, 0.4f, 0.4f) };   // LbRowTint, the selected row
+        }
+
+        private static List<string> LiftInputs()
+        {
+            var all = new List<string>(LadderSent);
+            for (int a = 0; a < 256; a += 17)
+                for (int b = 0; b < 256; b += 17)
+                    for (int c = 0; c < 256; c += 17)
+                        all.Add("#" + a.ToString("X2") + b.ToString("X2") + c.ToString("X2"));
+            all.AddRange(EdgeInputs);
+            return all;
+        }
+
+        /// <summary>What the rule gives for <paramref name="hex"/> on background <paramref name="k"/> of Backs():
+        /// Hex alone on the page, Hex with the row's background on a row.</summary>
+        private static string Shown(string hex, int k, string[] backs)
+        {
+            return k == 0 ? ReadableColorRules.Hex(hex, "#FFFFFF") : ReadableColorRules.Hex(hex, "#FFFFFF", backs[k]);
+        }
+
+        /// <summary>The colour Lift is GIVEN for <paramref name="hex"/> on background <paramref name="k"/>: the
+        /// source on the page, the page's result on a row (Hex with a background, two calls).</summary>
+        private static string Given(string hex, int k) { return k == 0 ? hex : ReadableColorRules.Hex(hex, "#FFFFFF"); }
+
+        private static double ConOn(string hex, string back) { return ReadableColorRules.Contrast(hex, back); }
+
+        private static double Lin(string hex, int i) { return ReadableColorRules.Linear(Part(hex, i) / 255.0); }
+
+        private static double Top(string hex) { return Math.Max(Lin(hex, 0), Math.Max(Lin(hex, 1), Lin(hex, 2))); }
+
+        /// <summary>SATURATION in linear light: one minus the smallest channel over the largest (0 for black).</summary>
+        private static double Sat(string hex)
+        {
+            double hi = Top(hex), lo = Math.Min(Lin(hex, 0), Math.Min(Lin(hex, 1), Lin(hex, 2)));
+            return hi <= 0.0 ? 0.0 : 1.0 - lo / hi;
+        }
+
+        private static int MaxByte(string hex) { return Math.Max(Part(hex, 0), Math.Max(Part(hex, 1), Part(hex, 2))); }
+
+        private static string Bytes(double r, double g, double b) { return "#" + ByteOf(r) + ByteOf(g) + ByteOf(b); }
+
+        private static string ByteOf(double c)
+        {
+            int v = (int)Math.Floor(Math.Max(0.0, Math.Min(1.0, c)) * 255.0 + 0.5);
+            return v.ToString("X2", CultureInfo.InvariantCulture);
+        }
+
+        private static double GammaOf(double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.Pow(c, 1.0 / 2.4) - 0.055; }
+
+        /// <summary>The given colour at the LAST factor, the one that takes its largest linear channel to 1.</summary>
+        private static string AtLast(string hex)
+        {
+            double top = Top(hex);
+            return Bytes(GammaOf(Lin(hex, 0) / top), GammaOf(Lin(hex, 1) / top), GammaOf(Lin(hex, 2) / top));
+        }
+
+        /// <summary>The linear range [lo, hi) that rounds to byte <paramref name="v"/>.</summary>
+        private static void ByteRange(int v, out double lo, out double hi)
+        {
+            lo = v == 0 ? double.NegativeInfinity : ReadableColorRules.Linear((v - 0.5) / 255.0);
+            hi = v == 255 ? double.PositiveInfinity : ReadableColorRules.Linear((v + 0.5) / 255.0);
+        }
+
+        /// <summary>P4: whether ONE factor f between 1 and the last factor exists such that each of the given colour's
+        /// linear channels times f rounds to the result's byte.</summary>
+        private static bool OneFactor(string given, string shown)
+        {
+            double top = Top(given), lo = 1.0 - 1e-9, hi = 1.0 / top + 1e-9;
+            for (int i = 0; i < 3; i++)
+            {
+                double l = Lin(given, i), a, b;
+                ByteRange(Part(shown, i), out a, out b);
+                if (l <= 0.0) { if (Part(shown, i) != 0) return false; continue; }
+                lo = Math.Max(lo, a / l - 1e-12);
+                hi = Math.Min(hi, b / l + 1e-12);
+            }
+            return lo <= hi;
+        }
+
+        /// <summary>P5: whether one share k/200 (k from 1 to 200) of white added in linear light to the given colour at
+        /// the last factor rounds to the result's bytes.</summary>
+        private static bool OneWhiteShare(string given, string shown)
+        {
+            double top = Top(given);
+            for (int k = 1; k <= 200; k++)
+            {
+                double t = k / 200.0;
+                bool all = true;
+                for (int i = 0; i < 3 && all; i++)
+                {
+                    double c = Lin(given, i) / top, a, b;
+                    ByteRange(Part(shown, i), out a, out b);
+                    double v = c + (1.0 - c) * t;
+                    all = v >= a - 1e-12 && v < b + 1e-12;
+                }
+                if (all) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Today's lift before bug report 470, kept as the reference of P6 and P9: white alone, in linear
+        /// light, the first share of 1/200 to 200/200 whose bytes read.</summary>
+        private static string WhiteOnlyLift(string hex, string back)
+        {
+            double lr = Lin(hex, 0), lg = Lin(hex, 1), lb = Lin(hex, 2);
+            for (int step = 1; step <= 200; step++)
+            {
+                double t = step / 200.0;
+                string h = Bytes(GammaOf(lr + (1.0 - lr) * t), GammaOf(lg + (1.0 - lg) * t), GammaOf(lb + (1.0 - lb) * t));
+                if (ConOn(h, back) >= 4.5) return h;
+            }
+            return "#FFFFFF";
+        }
+
+        /// <summary>Today's rule before bug report 470 on background <paramref name="k"/>: the page's result first,
+        /// lifted on the row where it does not read there.</summary>
+        private static string WhiteOnlyShown(string hex, int k, string[] backs)
+        {
+            string page = ConOn(hex, backs[0]) >= 4.5 ? hex : WhiteOnlyLift(hex, backs[0]);
+            return k == 0 || ConOn(page, backs[k]) >= 4.5 ? page : WhiteOnlyLift(page, backs[k]);
+        }
+
+        private static string Three(double v) { return v.ToString("0.000", CultureInfo.InvariantCulture); }
+
+        private static void LiftCases(SelfTestResult r)
+        {
+            string[] backs = Backs(), names = BackNames();
+            List<string> inputs = LiftInputs();
+            int n = inputs.Count;
+            var shown = new string[backs.Length, n];
+            for (int k = 0; k < backs.Length; k++)
+                for (int i = 0; i < n; i++)
+                    shown[k, i] = Shown(inputs[i], k, backs);
+            var bg = new StringBuilder();
+            for (int k = 0; k < backs.Length; k++) bg.Append(names[k]).Append('=').Append(backs[k]).Append(' ');
+            r.Report.Append("BACKGROUNDS | ").Append(bg.ToString().Trim()).Append('\n');
+
+            // P1
+            int p1 = 0, p1bad = 0; double p1min = 99; string p1worst = "";
+            for (int k = 0; k < backs.Length; k++)
+                for (int i = 0; i < n; i++)
+                {
+                    p1++;
+                    double c = ConOn(shown[k, i], backs[k]);
+                    if (c < 4.5) p1bad++;
+                    if (c < p1min) { p1min = c; p1worst = names[k] + " " + inputs[i] + ">" + shown[k, i]; }
+                }
+            Check(r, "lift (470) P1: every result reads, at least 4.5 to 1 against the background it stands on",
+                p1bad == 0 && p1 == backs.Length * n && n == 26 + 4096 + 8,
+                "results=" + p1 + " under=" + p1bad + " lowest=" + Two(p1min) + " (" + p1worst + ")");
+
+            // P2
+            int p2 = 0, p2bad = 0;
+            for (int k = 0; k < backs.Length; k++)
+                for (int i = 0; i < n; i++)
+                    if (ConOn(inputs[i], backs[k]) >= 4.5) { p2++; if (shown[k, i] != inputs[i]) p2bad++; }
+            Check(r, "lift (470) P2: a colour that reads on its background comes back as written",
+                p2bad == 0 && p2 > 1000, "reading=" + p2 + " changed=" + p2bad);
+
+            // P3 to P6, over every lifted colour: the colour Lift is given does not read on that background
+            int lifted = 0, p3bad = 0, p4 = 0, p4bad = 0, p5 = 0, p5bad = 0, p6 = 0, p6bad = 0, grey = 0;
+            double p3max = 0; string p3worst = "", p4ex = "", p5ex = "", p6ex = "", p4first = "", p5first = "", p6first = "";
+            for (int k = 0; k < backs.Length; k++)
+                for (int i = 0; i < n; i++)
+                {
+                    string given = Given(inputs[i], k), got = shown[k, i];
+                    if (ConOn(given, backs[k]) >= 4.5) continue;
+                    lifted++;
+                    double c = ConOn(got, backs[k]);
+                    if (c >= 4.7) p3bad++;
+                    if (c > p3max) { p3max = c; p3worst = names[k] + " " + given + ">" + got; }
+                    if (MaxByte(given) == 255)
+                    {
+                        p6++;
+                        string old = WhiteOnlyLift(given, backs[k]);
+                        if (got != old) { p6bad++; if (p6first == "") p6first = names[k] + " " + given + ">" + got + " white-only " + old; }
+                        else if (p6ex == "") p6ex = names[k] + " " + given + ">" + got;
+                    }
+                    if (Top(given) <= 0.0) { grey++; continue; }   // no hue: P7
+                    bool lastReads = ConOn(AtLast(given), backs[k]) >= 4.5, factor = OneFactor(given, got);
+                    if (lastReads)
+                    {
+                        p4++;
+                        if (!factor) { p4bad++; if (p4first == "") p4first = names[k] + " " + given + ">" + got; }
+                        else if (p4ex == "" && given != inputs[i]) p4ex = names[k] + " " + inputs[i] + ">" + given + ">" + got;
+                    }
+                    if (!lastReads || !factor)
+                    {
+                        p5++;
+                        bool ok = !lastReads && MaxByte(got) == 255 && OneWhiteShare(given, got);
+                        if (!ok) { p5bad++; if (p5first == "") p5first = names[k] + " " + given + ">" + got + " at last " + AtLast(given); }
+                        else if (p5ex == "") p5ex = names[k] + " " + given + ">" + got + " at last " + AtLast(given);
+                    }
+                }
+            Check(r, "lift (470) P3: a lifted colour goes no further than it must, under 4.7 to 1 on its background",
+                p3bad == 0 && lifted > 1000, "lifted=" + lifted + " at or over 4.7=" + p3bad + " highest=" + Three(p3max) + " (" + p3worst + ")");
+            Check(r, "lift (470) P4: while the factor alone is used, the result is the given colour's linear channels times ONE factor between 1 and the last, each rounded to a byte",
+                p4bad == 0 && p4 > 500, "by factor=" + p4 + " no one factor=" + p4bad + (p4first != "" ? " first " + p4first : "") + " on a row " + p4ex);
+            Check(r, "lift (470) P5: white is added only where the colour at the last factor does not read, to that colour, and its largest channel is FF",
+                p5bad == 0 && p5 > 100, "with white=" + p5 + " wrong=" + p5bad + (p5first != "" ? " first " + p5first : "") + " e.g. " + p5ex);
+            Check(r, "lift (470) P6: a colour whose largest channel is FF takes the white-only lift's result, byte for byte",
+                p6bad == 0 && p6 > 100, "FF given=" + p6 + " differing=" + p6bad + (p6first != "" ? " first " + p6first : "") + " e.g. " + p6ex);
+
+            // P7 and 2c
+            var p7 = new StringBuilder(); bool p7ok = grey > 0;
+            for (int k = 0; k < backs.Length; k++)
+            {
+                string black = Shown("#000000", k, backs), white = Shown("#FFFFFF", k, backs);
+                string viaFallback = k == 0 ? ReadableColorRules.Hex(null, "#000080") : ReadableColorRules.Hex(null, "#000080", backs[k]);
+                string unreadable = k == 0 ? ReadableColorRules.Hex("><b>", "#13450D") : ReadableColorRules.Hex("><b>", "#13450D", backs[k]);
+                string none = k == 0 ? ReadableColorRules.Hex("#12345", null) : ReadableColorRules.Hex("#12345", null, backs[k]);
+                p7ok &= ConOn(black, backs[k]) >= 4.5 && Part(black, 0) == Part(black, 1) && Part(black, 1) == Part(black, 2)
+                        && white == "#FFFFFF" && viaFallback == Shown("#000080", k, backs) && ConOn(viaFallback, backs[k]) >= 4.5
+                        && unreadable == Shown("#13450D", k, backs) && none == "#FFFFFF";
+                p7.Append(names[k]).Append(": black ").Append(black).Append(" white ").Append(white).Append(" fallback ").Append(viaFallback)
+                  .Append(' ').Append(unreadable).Append(' ').Append(none).Append("; ");
+            }
+            Check(r, "lift (470) P7: black gives a grey that reads, white stays white, a missing or unreadable colour takes the fallback through the rule, on every background",
+                p7ok, p7.ToString().Trim());
+            string near = ReadableColorRules.Hex("#010203", "#FFFFFF");
+            Check(r, "lift (470) 2c: a near black with unequal channels is brightened along its own proportions, a grey blue",
+                near == "#648AA6" && OneFactor("#010203", near) && Part(near, 2) > Part(near, 1) && Part(near, 1) > Part(near, 0) && Con(near) >= 4.5,
+                "#010203>" + near + " " + Two(Con(near)) + " sat " + Two(Sat(near)));
+
+            // P8
+            int p8bad = 0, cleared = -1;
+            for (int k = 0; k < backs.Length; k++)
+                for (int i = 0; i < n; i++)
+                    if (Shown(inputs[i], k, backs) != shown[k, i]) p8bad++;
+            int again = p8bad;
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            var seen = typeof(ReadableColorRules).GetField("seen", flags)?.GetValue(null) as Dictionary<string, string>;
+            var seenOn = typeof(ReadableColorRules).GetField("seenOn", flags)?.GetValue(null) as Dictionary<string, string>;
+            if (seen != null && seenOn != null)
+            {
+                seen.Clear(); seenOn.Clear();
+                cleared = seen.Count + seenOn.Count;
+                for (int k = 0; k < backs.Length; k++)
+                    for (int i = 0; i < n; i++)
+                        if (Shown(inputs[i], k, backs) != shown[k, i]) p8bad++;
+            }
+            Check(r, "lift (470) P8: the same input gives the same result on a second call and again after both caches are emptied",
+                p8bad == 0 && cleared == 0, "calls=" + (2 * backs.Length * n) + " differing on the second=" + again + " after emptying=" + (p8bad - again)
+                + " caches found and emptied=" + (cleared == 0));
+
+            // P9: the ladder
+            int p9bad = 0, p9up = 0, p9page = 0, pinBad = 0;
+            string p9first = "", pinFirst = "";
+            for (int k = 0; k < backs.Length; k++)
+                for (int i = 0; i < LadderSent.Length; i++)
+                {
+                    string s = LadderSent[i], today = WhiteOnlyShown(s, k, backs), now = shown[k, i];
+                    double ct = ConOn(today, backs[k]), cn = ConOn(now, backs[k]);
+                    double ss = Sat(s), st = Sat(today), sn = Sat(now);
+                    bool bad = cn < 4.5 || sn < st;
+                    if (k == 0 && ConOn(s, backs[0]) < 4.5) { p9page++; if (!(sn > st)) bad = true; else p9up++; }
+                    if (bad) { p9bad++; if (p9first == "") p9first = names[k] + " " + LadderNames[i]; }
+                    if (k == 0 && now != LadderPinned[i]) { pinBad++; if (pinFirst == "") pinFirst = LadderNames[i] + " " + now + " pinned " + LadderPinned[i]; }
+                    r.Report.Append("LADDER|").Append(names[k]).Append('|').Append(LadderNames[i]).Append('|').Append(s).Append('|')
+                     .Append(today).Append('|').Append(Two(ct)).Append('|').Append(now).Append('|').Append(Two(cn)).Append('|')
+                     .Append(Two(ss)).Append('|').Append(Two(st)).Append('|').Append(Two(sn)).Append('\n');
+                }
+            for (int k = 0; k < backs.Length; k++)
+                foreach (string e in EdgeInputs)
+                {
+                    string now = Shown(e, k, backs);
+                    r.Report.Append("EDGE|").Append(names[k]).Append('|').Append(e).Append('|').Append(WhiteOnlyShown(e, k, backs)).Append('|')
+                     .Append(now).Append('|').Append(Two(ConOn(now, backs[k]))).Append('\n');
+                }
+            Check(r, "lift (470) P9: the ladder's 26 colours read on every background, never less saturated than the white-only lift, more saturated on the page for each lifted one",
+                p9bad == 0 && p9page == 16 && p9up == 16,
+                "rows=" + (backs.Length * LadderSent.Length) + " wrong=" + p9bad + (p9first != "" ? " first " + p9first : "") + " lifted on the page=" + p9page + " more saturated=" + p9up);
+            Check(r, "lift (470) P9: the ladder's 26 results on the page are the pinned table",
+                pinBad == 0, "differing=" + pinBad + (pinFirst != "" ? " first " + pinFirst : "") + " e.g. " + LadderNames[19] + " " + shown[0, 19]
+                + " " + LadderNames[14] + " " + shown[0, 14] + " " + LadderNames[25] + " " + shown[0, 25]);
         }
 
         private static double Con(string hex) { return ReadableColorRules.Contrast(hex, ReadableColorRules.Background); }
