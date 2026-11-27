@@ -345,10 +345,18 @@ def _marked_name():
     return "hsw" + uuid.uuid4().hex[:12]
 
 
+HELPER_LINE = re.compile(r"\[HELD-SEAT\] |\[LEASE\] held-seat wait read failed ")
+
+
 def no_identity(name, lines, p):
-    """No line names the player: not the account id, the Steam id or the
-    display name."""
-    for line in lines:
+    """No line the helper prints names the player: not the account id, the
+    Steam id or the display name. The lines main.py printed at the base
+    are not judged here: the FFA enrol's own refusal line names the Steam
+    id, as it did before this change. At least one helper line must have
+    been printed, or the check would judge nothing."""
+    helper = [l for l in lines if HELPER_LINE.match(l)]
+    assert helper, (name, "no helper line was printed", lines)
+    for line in helper:
         for v in (str(p.id), p.sid, p.name):
             assert v not in line, (name, "a line names the player", line)
 
@@ -440,7 +448,7 @@ async def read_fails(env, name, call, base_text, p):
     assert await env.snapshot() == before, (name, "moved rows")
     failed = [l for l in lines
               if l.startswith("[LEASE] held-seat wait read failed (answering the base text): ")]
-    assert len(failed) == 1, (name, lines)
+    assert len(failed) == 1, (name, lines)                     # the existence count
     assert held_lines(lines) == [], (name, lines)
     no_identity(name, lines, p)
 
@@ -665,8 +673,8 @@ async def sc_seat_lease_answers_base(env, seat_mode="ovt", at=("team", "create")
     name = "seat lease %s" % seat_mode
     with main_lines() as lines:
         await refusal(env, name, call, OLD_CROSS, OLD_CROSS)
-    assert held_lines(lines) == [], (name, lines)
-    no_identity(name, lines, p)
+    # The helper prints nothing here, so no helper line can name the player.
+    assert [l for l in lines if HELPER_LINE.match(l)] == [], (name, lines)
 
 
 async def sc_game_lease_names_minutes(env, mode, at):
@@ -677,8 +685,9 @@ async def sc_game_lease_names_minutes(env, mode, at):
     name = "game lease %s" % mode
     with main_lines() as lines:
         await refusal(env, name, _lobby_create(at, p), OLD_CROSS, waits(CROSS, 15))
-    assert held_lines(lines) == [HELD_LINE % (mode, 15)], (name, lines)
+    assert len(held_lines(lines)) == 1, (name, lines)          # the existence count
     no_identity(name, lines, p)
+    assert held_lines(lines) == [HELD_LINE % (mode, 15)], (name, lines)
 
 
 async def sc_ranked_lease_answers_base(env, gid):
@@ -687,8 +696,8 @@ async def sc_ranked_lease_answers_base(env, gid):
                      main.LEASE_TTL_POLLING if gid is None else main.LEASE_TTL_INGAME)
     with main_lines() as lines:
         await refusal(env, "ranked lease", _lobby_create("ovt", p), OLD_CROSS, OLD_CROSS)
-    assert held_lines(lines) == [], ("ranked lease", lines)
-    no_identity("ranked lease", lines, p)
+    # The helper prints nothing here, so no helper line can name the player.
+    assert [l for l in lines if HELPER_LINE.match(l)] == [], ("ranked lease", lines)
 
 
 def test_kind_test_by_the_code_s_own_writers(monkeypatch):
@@ -771,6 +780,33 @@ async def red(scenario, *a):
     return False
 
 
+async def red_because(needle, scenario, *a):
+    """Red, and by the named check: its message holds `needle`."""
+    try:
+        await scenario(*a)
+    except AssertionError as exc:
+        return needle in str(exc)
+    return False
+
+
+def test_no_identity_judges_something_and_turns_red_on_a_name():
+    """The check itself, on planted lines: a helper line holding the display
+    name, the Steam id or the account id is red; no helper line at all is
+    red; a clean helper line is green (the control). A base line naming the
+    Steam id is not judged."""
+    p = inv_pg.P(uuid.uuid4(), str(inv_pg.STEAM_BASE + 4242), _marked_name())
+    clean = HELD_LINE % ("ovt", 9)
+    base = "[LEASE] FFA lobby enroll refused for %s: lease_held_elsewhere" % p.sid
+    no_identity("control", [base, clean], p)
+    for v in (p.name, p.sid, str(p.id)):
+        with pytest.raises(AssertionError, match="a line names the player"):
+            no_identity("planted", [clean + " " + v], p)
+        with pytest.raises(AssertionError, match="a line names the player"):
+            no_identity("planted", ["[LEASE] held-seat wait read failed (answering the base text): " + v], p)
+    with pytest.raises(AssertionError, match="no helper line was printed"):
+        no_identity("empty", [base], p)
+
+
 def test_mutants_each_red_with_control_green(monkeypatch):
     async def body(env):
         # M1: the minutes read from another player's lease. Another player
@@ -848,4 +884,15 @@ def test_mutants_each_red_with_control_green(monkeypatch):
             m.setattr(main, "_held_seat_refusal", noline)
             assert await red(sc_game_lease_names_minutes, env, "ovt", "team"), "M8 not red"
         await sc_game_lease_names_minutes(env, "ovt", "team")    # control
+
+        # M9: the counted line names the player (its account id); red by
+        # the no-identity check itself, not by the exact-line one after it.
+        named = _mutant_fn("_held_seat_refusal",
+                           "minutes={n}\")",
+                           "minutes={n} {player_id}\")")
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_held_seat_refusal", named)
+            assert await red_because("a line names the player", sc_game_lease_names_minutes,
+                                     env, "ffa", "ovt"), "M9 not red by the check"
+        await sc_game_lease_names_minutes(env, "ffa", "ovt")     # control
     inv_pg.case(monkeypatch, body, prefix="hsw_mut")
