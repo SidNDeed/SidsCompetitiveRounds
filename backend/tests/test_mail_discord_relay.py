@@ -3400,7 +3400,9 @@ def test_a_reply_to_a_thread_whose_mail_is_gone_is_told_it_was_deleted(monkeypat
 #
 # main._MAIL_FANOUT_SQL runs here for real, because its FOR KEY SHARE OF p is
 # the lock the relay-off gate waits on. To plan, it needs players' mail_from
-# and deleted_at, the block table and the four "played together" sources;
+# and deleted_at, the block table and the four "played together" sources
+# (and, for the ban_page arm, mail_messages.thread_id and kind and a
+# player_bans table, all empty here so the arm never takes a row);
 # empty stubs suffice, since every recipient here is passed forced = false
 # (migration 415's flag) and is 'delivered' through the ELSE branch. steam_sessions (and mod_seen_at) let the in-game settings
 # route resolve its caller as it does in production.
@@ -3411,6 +3413,10 @@ _RACE_SCHEMA = (
     "  ADD COLUMN IF NOT EXISTS mail_from TEXT NOT NULL DEFAULT 'everyone',"
     "  ADD COLUMN IF NOT EXISTS mod_seen_at TIMESTAMPTZ,"
     "  ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;"
+    " ALTER TABLE mail_messages ADD COLUMN IF NOT EXISTS thread_id UUID,"
+    "  ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'mail';"
+    " CREATE TABLE IF NOT EXISTS player_bans (steam_id VARCHAR(20),"
+    "   banned_at TIMESTAMPTZ, unbanned_at TIMESTAMPTZ, expires_at TIMESTAMPTZ);"
     " DROP TABLE IF EXISTS " + ", ".join(_RACE_TABLES) + ";"
     " CREATE TABLE mail_blocks (blocker_id UUID, blocked_id UUID);"
     " CREATE TABLE matches (player1_id UUID, player2_id UUID);"

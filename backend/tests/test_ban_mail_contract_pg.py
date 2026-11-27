@@ -504,6 +504,7 @@ def test_the_three_routes_refuse_401_with_no_cache_mark_and_no_route_takes_the_o
                     r = await c.request(method, path, json=js, headers=headers)
                     out[(label, method, path)] = (r.status_code, _detail(r), r.headers.get("cache-control"))
             _steam(env, verdict="not_ok")
+            await _age(env, p.sid)       # past the spacing, so the ticket decides
             r = await _mint(c, p.sid)
             out["mint401"] = (r.status_code, r.headers.get("cache-control"))
     case(monkeypatch, body, prefix="bmail")

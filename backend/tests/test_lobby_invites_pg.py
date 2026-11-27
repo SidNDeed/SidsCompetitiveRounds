@@ -297,7 +297,8 @@ def test_an_invites_mail_rows_hold_reserved_keys_and_no_mail_receipt(monkeypatch
 MAIN_PY = os.path.join(HERE, "..", "api", "main.py")
 # The functions that take the per-sender mail lock themselves. A new taker
 # fails the test, so its place in the lock order is looked at before it lands.
-MAIL_LOCK_TAKERS = {"mail_send", "_mail_reply_core", "admin_mail_broadcast", "invite_send"}
+MAIL_LOCK_TAKERS = {"mail_send", "_mail_reply_core", "admin_mail_broadcast", "invite_send",
+                    "ban_appeal_send"}  # BAN-MAIL-1: the appeal sends under the sender's mail lock
 _ROW_LOCK = re.compile(r"FOR (NO KEY )?UPDATE")
 _LOBBY_ROW = re.compile(r"\b(team|ovt|ffa)_lobbies\b|_INVITE_LOBBY_TABLES|\[.lobbies.\]")
 # A line as ast numbers lines: it ends at \r\n, \r or \n and at nothing else (str.splitlines
