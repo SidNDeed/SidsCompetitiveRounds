@@ -1276,7 +1276,17 @@ def test_the_helper_closure_stays_affordable():
     # GET /api/v1/read-gate/probe, position 219 of 438, the same route and
     # value as on main e36c1dcb. The bound goes back to 87, main's bound, for
     # that reason and no other; the move to 98 stays in the history.
-    assert code_median <= 87, f"median code closure {code_median} of {total}"
+    # BAN-MAIL-1 step 2 (the read gate's BAN class): the same walk with the
+    # same route seeds over the lane's tree, 440 routes: 87 measured at
+    # GET /api/v1/tournaments/players/{steam_id}/tournaments of 6239 indexed
+    # bindings with step 1's read_gate.py, 89 at
+    # GET /api/v1/tournaments/internal/watch of 6241 with step 2's, the rank
+    # position 220 on both. +2 on every GET route: the gate's two new names,
+    # C_BAN and the set BAN, which route_class runs on every GET (and
+    # _presence_class and read_gate test). Executed, not folded by a shared
+    # name. The bound moves to 93, ~5% over the measurement, for that reason
+    # and no other.
+    assert code_median <= 93, f"median code closure {code_median} of {total}"
     # Discord collection landing (2026-09-26): the p90 moved for measured
     # growth. The same walk with the same route seeds over each tree:
     #
