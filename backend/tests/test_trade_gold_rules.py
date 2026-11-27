@@ -568,12 +568,15 @@ def test_the_gold_word_reads_off_when_the_schema_is_not_found(monkeypatch):
 def test_the_income_pie_leaves_out_the_trade_reasons_and_no_other_reader_names_them():
     """G8: trade_gold_received and trade_gold_reversal are another player's
     gold changing hands, not income. No other reason-filtered reader names a
-    trade reason: only the writers (accept, reversal) and the pie do."""
+    trade reason: only the writers (accept, reversal), the pie, and the
+    trade's own receive caps and review legs (H1: they read the receiver's
+    ledger) do."""
     import inspect
     pie = _src("get_gold_sources")
     assert "'trade_gold_received', 'trade_gold_reversal')" in pie
     full = inspect.getsource(_main())
-    allowed = pie + _src("_pc_trade_gold_move") + _src("_pc_trade_gold_return")
+    allowed = (pie + _src("_pc_trade_gold_move") + _src("_pc_trade_gold_return")
+               + _src("_pc_trade_gold_received") + _src("_pc_trade_review_legs"))
     for reason in ("trade_gold_paid", "trade_gold_received", "trade_gold_reversal"):
         assert full.count("'%s'" % reason) == allowed.count("'%s'" % reason), reason
 

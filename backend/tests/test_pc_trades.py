@@ -3621,6 +3621,115 @@ def test_tg_r1_a_second_generation_proposal_counts_toward_open_sent(env):
     scenario(env, body)
 
 
+# H1: what a player received inside a receive cap's window counts after the
+# other party of that trade deleted its account. The caps and the review's
+# gold legs read the receiver's own ledger rows, which the deletion leaves in
+# place; the trade rows naming the deleted party are gone.
+
+async def _old_gold_received(db, pid):
+    """The mutant: the cap's evidence read from the executed trade rows
+    (the form before H1)."""
+    return [(int(r[0]), float(r[1])) for r in (await db.execute(main.text("""
+        SELECT CASE WHEN pair_hi = CAST(:pid AS uuid) THEN a_gold ELSE b_gold END AS amount,
+               EXTRACT(EPOCH FROM (now() - executed_at)) AS age
+          FROM pc_trades
+         WHERE status = 'executed'
+           AND ((pair_hi = CAST(:pid AS uuid) AND a_gold > 0) OR (pair_lo = CAST(:pid AS uuid) AND b_gold > 0))
+           AND executed_at > now() - make_interval(days => 7)
+         ORDER BY executed_at, id
+    """), {"pid": pid})).all()]
+
+
+async def _h1_cap_case(ctx, key, mutant):
+    """R receives 2000 from A; A deletes its account (its trade row goes,
+    R's ledger rows stay); B offers R 1500 under a cap of 3000 on `key` (the
+    other cap set out of reach). (read bounds before B's accept, B's accept)."""
+    other = "gold_received_week_max" if key == "gold_received_day_max" else "gold_received_day_max"
+    ctx.env.monkeypatch.setitem(_pc.PC_TRADE, key, 3000)
+    ctx.env.monkeypatch.setitem(_pc.PC_TRADE, other, 100000)
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_gold_received", _old_gold_received)
+    (r, a, b), subject = await _gold_world(ctx, n=3)
+    c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    status, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="2000")
+    assert status == 200, t1
+    assert (await accept_gold(ctx, "acc1", r, t1))[0] == 200
+    assert (await delete_data(ctx, "del", a))[0] == 200
+    assert await _val("SELECT count(*) FROM pc_trades WHERE id = $1::uuid", t1["trade_id"]) == 0
+    assert await _val("SELECT count(*) FROM gold_transactions WHERE player_id = $1::uuid"
+                      " AND reason = 'trade_gold_received'", r.pid) == 1
+    status, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1500")
+    assert status == 200, t2
+    status, seen = await read_caps(ctx, "rr", r)
+    assert status == 200, seen
+    return seen["bounds"], await accept_gold(ctx, "acc2", r, t2)
+
+
+@pytest.mark.parametrize("key", ["gold_received_day_max", "gold_received_week_max"])
+def test_tg_h1_a_receipt_counts_after_the_other_party_deleted_its_account(env, key):
+    bounds, answer = scenario(env, lambda ctx: _h1_cap_case(ctx, key, mutant=False))
+    assert (bounds["gold_received_day"], bounds["gold_received_week"]) == (2000, 2000), bounds
+    assert _err(answer) == (409, "gold_receive_cap"), answer
+    assert 0 < answer[1]["retry_after"] <= 7 * 86400
+
+
+@pytest.mark.parametrize("key", ["gold_received_day_max", "gold_received_week_max"])
+def test_tg_h1_mutant_the_trade_row_evidence_lets_the_second_receipt_through(env, key):
+    """The negative control: with the cap's evidence read from the trade rows
+    (the form before H1), the deleted party's receipt is gone and B's accept
+    passes, so the test above turns red."""
+    bounds, answer = scenario(env, lambda ctx: _h1_cap_case(ctx, key, mutant=True))
+    assert bounds["gold_received_day"] == 0 and answer[0] == 200, (bounds, answer)
+
+
+async def _old_review_legs(db, receiver, window_hours):
+    """The mutant: the review's legs read from the standing trade rows alone."""
+    rows = (await db.execute(main.text("""
+        SELECT CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.pair_hi ELSE t.pair_lo END AS other,
+               CAST('{}' AS text[]) AS rarities_in, CAST('{}' AS text[]) AS rarities_out,
+               CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.b_gold ELSE t.a_gold END AS gold_in,
+               CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.a_gold ELSE t.b_gold END AS gold_out
+          FROM pc_trades t
+         WHERE (t.pair_lo = CAST(:r AS uuid) OR t.pair_hi = CAST(:r AS uuid))
+           AND t.status = 'executed'
+           AND t.executed_at > now() - make_interval(hours => CAST(:h AS integer))
+    """), {"r": receiver, "h": int(window_hours)})).mappings().all()
+    return [(str(x["other"]), int(x["gold_in"]), int(x["gold_out"]), int(x["gold_in"]), int(x["gold_out"]))
+            for x in rows]
+
+
+# Fires when the accounts that sent gold sent the receiver 2500 or more in all.
+_GOLD_SUM_DOC = {"version": 1, "window_hours": 24,
+                 "account_terms": [{"measure": "gold_in", "op": ">=", "value": 1}],
+                 "receiver_terms": [{"measure": "gold_in_sum", "op": ">=", "value": 2500}]}
+
+
+async def _h1_review_case(ctx, mutant):
+    """R receives 2000 from A (below the document's sum); A deletes its
+    account; R receives 1000 from B. R's marks after B's accept."""
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_review_legs", _old_review_legs)
+    (r, a, b), subject = await _gold_world(ctx, doc=_GOLD_SUM_DOC, n=3)
+    c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="2000")
+    assert (await accept_gold(ctx, "acc1", r, t1))[0] == 200
+    assert await _val("SELECT count(*) FROM pc_trade_review_marks") == 0
+    assert (await delete_data(ctx, "del", a))[0] == 200
+    _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+    assert (await accept_gold(ctx, "acc2", r, t2))[0] == 200
+    return await _val("SELECT count(*) FROM pc_trade_review_marks WHERE player_id = $1::uuid", r.pid)
+
+
+def test_tg_h1_the_review_counts_the_gold_of_a_deleted_party(env):
+    assert scenario(env, lambda ctx: _h1_review_case(ctx, mutant=False)) == 1
+
+
+def test_tg_h1_mutant_the_review_without_the_ledger_legs_does_not_fire(env):
+    """The negative control of the test above: legs from the standing trade
+    rows alone lose A's 2000, and the check does not fire."""
+    assert scenario(env, lambda ctx: _h1_review_case(ctx, mutant=True)) == 0
+
+
 # C6, measured (ruling point 8): the statements one accept sends, counted on
 # the accepting client's own connection (Ctx's before_cursor_execute log; the
 # driver's BEGIN and COMMIT are not statements of that log). Every statement
@@ -3633,11 +3742,13 @@ def test_tg_r1_a_second_generation_proposal_counts_toward_open_sent(env):
 #   the claim 1, L3 the two players rows 2, L4 ONE PER PRINT, A10 the recheck
 #   5 (the parties, the freeze, the holds, the executed counts, the reversal
 #   cool-down), A11 the two moves 2, A12 the status 1, A12b the pattern check
-#   5 (savepoint, the parameters row, one legs read per party, release), A14
-#   the answer's two reads 2.
-# Fixed part: 25 without gold; with gold A10b adds 7 (the parameters row, the
-# pauses, the amount and cap read, the debit, the credit, the ledger rows in
-# one INSERT, the mark): 32. Total = 25 (+7 with gold) + L1 + the prints.
+#   7 (savepoint, the parameters row, per party one read of the standing
+#   trade rows and one of its own ledger's gold of trades whose row is gone,
+#   release), A14 the answer's two reads 2.
+# Fixed part: 27 without gold; with gold A10b adds 7 (the parameters row, the
+# pauses, the amount and cap read from the receiver's ledger, the debit, the
+# credit, the ledger rows in one INSERT, the mark): 34. Total = 27 (+7 with
+# gold) + L1 + the prints.
 _C6_PARTS = (
     ("AT", r"SET LOCAL (lock|statement)_timeout "),
     ("L0", r"SELECT pg_advisory_xact_lock_shared\("),
@@ -3656,7 +3767,7 @@ _C6_PARTS = (
     ("A10 cool-down", r"SELECT CEIL\(EXTRACT\(EPOCH FROM \(max\(reversed_at\)"),
     ("A10b+A12b parameters", r"SELECT doc, digest FROM pc_trade_review_params "),
     ("A10b pauses", r"SELECT player_id FROM pc_trade_gold_pauses "),
-    ("A10b amount", r"SELECT CASE WHEN pair_hi = "),
+    ("A10b amount", r"SELECT g\.amount \+ COALESCE\(\(SELECT sum\(x\.amount\) "),
     ("A10b debit", r"UPDATE players SET gold_spent = "),
     ("A10b credit", r"UPDATE players SET gold_earned = "),
     ("A10b ledger", r"INSERT INTO gold_transactions "),
@@ -3665,14 +3776,16 @@ _C6_PARTS = (
     ("A12", r"UPDATE pc_trades SET status = 'executed'"),
     ("A12b savepoint", r"(RELEASE )?SAVEPOINT \w+$"),
     ("A12b legs", r"SELECT CASE WHEN t\.pair_lo = "),
+    ("A12b ledger legs", r"SELECT g\.reference_id AS trade, "),
     ("A14 prints", r"SELECT pr\.id AS print_id, "),
 )
 _C6_FIXED = {"AT": 2, "L0": 1, "actor": 1, "A2+A14 trade row": 2, "A5": 1, "A6": 1, "A7": 1, "L3": 2,
              "A10 parties": 1, "A10 freeze": 1, "A10 holds": 1, "A10 counts": 1, "A10 cool-down": 1,
-             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "A12b savepoint": 2, "A12b legs": 2, "A14 prints": 1}
+             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "A12b savepoint": 2, "A12b legs": 2, "A12b ledger legs": 2,
+             "A14 prints": 1}
 _C6_GOLD = {"A10b+A12b parameters": 1, "A10b pauses": 1, "A10b amount": 1, "A10b debit": 1, "A10b credit": 1,
             "A10b ledger": 1, "A10b mark": 1}
-assert sum(_C6_FIXED.values()) == 25 and sum(_C6_GOLD.values()) == 7
+assert sum(_C6_FIXED.values()) == 27 and sum(_C6_GOLD.values()) == 7
 
 
 def _c6_parts(statements):
@@ -3705,12 +3818,12 @@ async def _c6_accept(ctx, a, b, subjects, n, gold, name):
 
 
 def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
-    """C6: one accept at 30 prints (15 for 15) sends 57 statements by its
-    cards alone with one subject (25 fixed, L1 2, L4 30), 64 with gold (32, 2,
-    30) and 93 with gold and 30 distinct subjects (32, 31, 30); at 2 prints
-    (1 for 1) 29 (25, 2, 2): the fixed part does not move with the prints, L1
+    """C6: one accept at 30 prints (15 for 15) sends 59 statements by its
+    cards alone with one subject (27 fixed, L1 2, L4 30), 66 with gold (34, 2,
+    30) and 95 with gold and 30 distinct subjects (34, 31, 30); at 2 prints
+    (1 for 1) 31 (27, 2, 2): the fixed part does not move with the prints, L1
     moves with the distinct identities."""
-    cases = ((15, 1, False, 57), (15, 1, True, 64), (15, 30, True, 93), (1, 1, False, 29))
+    cases = ((15, 1, False, 59), (15, 1, True, 66), (15, 30, True, 95), (1, 1, False, 31))
 
     async def body(ctx):
         traders, subject = await _gold_world(ctx, n=2 * len(cases))
@@ -3726,4 +3839,4 @@ def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
         parts, unnamed = _c6_parts(statements)
         assert unnamed == [], unnamed
         assert parts == _c6_want(2 * n, 1 + distinct, gold), (n, distinct, gold, parts)
-        assert len(statements) == total == 25 + (7 if gold else 0) + (1 + distinct) + 2 * n
+        assert len(statements) == total == 27 + (7 if gold else 0) + (1 + distinct) + 2 * n

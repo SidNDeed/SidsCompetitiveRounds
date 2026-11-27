@@ -35041,18 +35041,28 @@ async def _pc_trade_gold_paused(db: AsyncSession, pids) -> set:
 
 
 async def _pc_trade_gold_received(db: AsyncSession, pid: str) -> list:
-    """(amount, age in seconds) of every gold receipt of `pid` through an
-    EXECUTED trade (a reversed one does not count) in the last 7 days,
-    oldest first. Ages read now(), the transaction's start."""
-    return [(int(r[0]), float(r[1])) for r in (await db.execute(text("""
-        SELECT CASE WHEN pair_hi = CAST(:pid AS uuid) THEN a_gold ELSE b_gold END AS amount,
-               EXTRACT(EPOCH FROM (now() - executed_at)) AS age
-          FROM pc_trades
-         WHERE status = 'executed'
-           AND ((pair_hi = CAST(:pid AS uuid) AND a_gold > 0) OR (pair_lo = CAST(:pid AS uuid) AND b_gold > 0))
-           AND executed_at > now() - make_interval(days => 7)
-         ORDER BY executed_at, id
-    """), {"pid": pid})).all()]
+    """(amount, age in seconds) of every gold receipt of `pid` through a
+    trade in the last 7 days, oldest first, read from `pid`'s OWN ledger
+    rows: each trade_gold_received row counts its amount less the same
+    trade's trade_gold_reversal rows on `pid`'s ledger (reference_id, the
+    trade id), so a reversed receipt counts 0 and is left out. An account
+    deletion anonymises the deleted player's row and removes the trade rows
+    naming it, and it leaves every ledger row in place, so what `pid`
+    received from a party that later deleted its account still counts. The
+    accept writes the receipt row with NOW(), the time it writes as
+    executed_at. Ages read now(), the transaction's start."""
+    rows = (await db.execute(text("""
+        SELECT g.amount + COALESCE((SELECT sum(x.amount) FROM gold_transactions x
+                                     WHERE x.player_id = g.player_id AND x.reason = 'trade_gold_reversal'
+                                       AND x.reference_id = g.reference_id
+                                       AND x.created_at >= g.created_at), 0) AS amount,
+               EXTRACT(EPOCH FROM (now() - g.created_at)) AS age
+          FROM gold_transactions g
+         WHERE g.player_id = CAST(:pid AS uuid) AND g.reason = 'trade_gold_received'
+           AND g.created_at > now() - make_interval(days => 7)
+         ORDER BY g.created_at, g.id
+    """), {"pid": pid})).all()
+    return [(int(r[0]), float(r[1])) for r in rows if int(r[0]) > 0]
 
 
 def _pc_trade_gold_window(receipts, window_s: float, cap: int, amount: int):
@@ -35201,7 +35211,9 @@ async def _pc_trade_gold_return(db: AsyncSession, t) -> dict | None:
 async def _pc_trade_review_legs(db: AsyncSession, receiver: str, window_hours: int) -> list:
     """One leg per executed trade of `receiver` in the window: (other
     account, value received, value given, gold received, gold given), a card
-    at the public shard value of its print's rarity, gold at face."""
+    at the public shard value of its print's rarity, gold at face. A trade
+    row that stands gives its leg; a gold trade whose row an account
+    deletion removed gives its gold leg from the receiver's ledger (below)."""
     rows = (await db.execute(text("""
         SELECT CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.pair_hi ELSE t.pair_lo END AS other,
                COALESCE((SELECT array_agg(p.rarity::text) FROM pc_prints p
@@ -35217,9 +35229,40 @@ async def _pc_trade_review_legs(db: AsyncSession, receiver: str, window_hours: i
            AND t.status = 'executed'
            AND t.executed_at > now() - make_interval(hours => CAST(:h AS integer))
     """), {"r": receiver, "h": int(window_hours)})).mappings().all()
-    return [(str(x["other"]),
+    legs = [(str(x["other"]),
              _pc.trade_value(x["rarities_in"], x["gold_in"]), _pc.trade_value(x["rarities_out"], x["gold_out"]),
              int(x["gold_in"]), int(x["gold_out"])) for x in rows]
+    # The gold of a trade whose row no longer stands (an account deletion
+    # removes every trade row naming the deleted party), from the receiver's
+    # OWN ledger rows, which the deletion leaves in place: one leg per such
+    # trade, not reversed, its gold at face. The other account is not
+    # carried: each such trade is its own unnamed account (keyed by the
+    # trade id), and its cards are not known (they left with the row).
+    for x in (await db.execute(text("""
+        SELECT g.reference_id AS trade,
+               sum(CASE WHEN g.reason = 'trade_gold_received' THEN g.amount ELSE 0 END) AS gold_in,
+               sum(CASE WHEN g.reason = 'trade_gold_paid' THEN -g.amount ELSE 0 END) AS gold_out
+          FROM gold_transactions g
+         WHERE g.player_id = CAST(:r AS uuid)
+           AND g.reason IN ('trade_gold_received', 'trade_gold_paid')
+           AND g.created_at > now() - make_interval(hours => CAST(:h AS integer))
+           AND NOT EXISTS (SELECT 1 FROM gold_transactions x
+                            WHERE x.player_id = g.player_id AND x.reason = 'trade_gold_reversal'
+                              AND x.reference_id = g.reference_id AND x.created_at >= g.created_at)
+           AND NOT EXISTS (SELECT 1 FROM pc_trades t
+                            WHERE t.id = CASE WHEN g.reference_id ~ CAST(:uuid_re AS text)
+                                              THEN CAST(g.reference_id AS uuid) END)
+         GROUP BY g.reference_id
+         ORDER BY g.reference_id
+    """), {"r": receiver, "h": int(window_hours), "uuid_re": _PC_TRADE_LEDGER_REF_RE})).mappings().all():
+        legs.append(("trade:" + str(x["trade"]), int(x["gold_in"]), int(x["gold_out"]),
+                     int(x["gold_in"]), int(x["gold_out"])))
+    return legs
+
+
+# A trade's ledger rows carry its id as reference_id, the lowercase
+# 8-4-4-4-12 text the accept writes (str of the row's uuid).
+_PC_TRADE_LEDGER_REF_RE = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 
 async def _pc_trade_review_mark(db: AsyncSession, receiver: str, t, digest: str, summary: dict) -> None:
