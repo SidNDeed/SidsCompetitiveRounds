@@ -2945,3 +2945,81 @@ def test_the_dll_scan_is_compiled_into_the_harness_and_never_ships():
     assert not (REPO / "plugin" / "BuiltDllScanSelfTest.cs").exists()
     main = MAIN_CS.read_text(encoding="utf-8")
     assert 'RunSuite("dllscan"' in main and "BuiltDllScan.SelfTest()" in main
+
+
+# -- BINDER-UI-1: the binder's view, its searches and the trade tray (suite binderview) --
+#
+# BinderViewRules.cs decides which parts of the binder page stand in the clean
+# view and with the options shown, which buttons a card carries, whether a
+# click picks or opens, the card search's narrowing, the player search's clock
+# and the tray's one-player rule; BinderViewRulesSelfTest.cs executes them.
+
+_BINDER_VIEW_CASES = (
+    "clean: Frame goes", "clean: ActionButtons goes", "clean: Badge goes", "clean: Sort goes",
+    "clean: Select goes", "clean: ShardSelected goes", "clean: Hints goes",
+    "clean: Cards stands", "clean: CardSearch stands", "clean: PlayerSearch stands", "clean: OptionsButton stands",
+    "clean: an own card carries no button", "clean: the frame shows no colour",
+    "options: an own card carries Discard, Dupes and Trade",
+    "box: the tile's width in both views", "box: the tile's height in both views",
+    "box: the button row's height in both views", "box: the face's height in both views",
+    "clean: a click in Select mode opens the card", "hiding the options ends Select and drops an arm",
+    "search: every copy of a kept face stays with it", "search: a copy's own name does not split its face",
+    "search: a changed search goes back to page 1",
+    "match: a deleted account's id form is left out",
+    "clock: an answer still out when the text is cleared is dropped",
+    "side: fifteen cards, each drawn on exactly one page", "side: fifteen cards, five pages round",
+    # turn 2, T2-1 (B2 of the bar): the confirm view's geometry, 15 a side at both sizes, and its gate
+    "confirm 1920x1080: the canvas is 1920 x 1080 units", "confirm 2560x1440: the canvas is 1920 x 1080 units",
+    "confirm 1920x1080: fifteen cards a side are laid out", "confirm 2560x1440: fifteen cards a side are laid out",
+    "confirm 1920x1080: thirty cards whole, none over another or over a part, all inside the view",
+    "confirm 2560x1440: thirty cards whole, none over another or over a part, all inside the view",
+    "confirm 1920x1080: no card outside the view", "confirm 2560x1440: no card outside the view",
+    "confirm 1920x1080: every card keeps the face's shape", "confirm 2560x1440: every card keeps the face's shape",
+    "confirm 1920x1080: the gold line stands under each head, above the cards",
+    "confirm: three for fifteen stands whole", "confirm: a canvas with no room for a card is never whole",
+    "confirm: a card drawn over another is not whole", "confirm: a card over the view's edge is not whole",
+    "confirm: the yes button over a card is not whole",
+    "gate: the view open for Send, every card drawn, the same terms: Send acts",
+    "gate: no view open: nothing acts (Send from the tray)", "gate: no view open: nothing acts (Accept from the row)",
+    "gate: terms that moved under the view do not act", "gate: fifteen a side, the eighth not drawn: no act",
+    "accept key: another digest is another key",
+    # T2-4: the binder's box fitted to the page
+    "fit: a little short shrinks the box to fit", "fit: the shrunk box keeps the card's shape",
+    "fit: more than 5 per cent short keeps the full box and the scroll",
+    # T2 ADD1 L1: the large card offers only from one's own binder or the reveal
+    "offer: one's own binder card outside a trade view offers", "offer: a card from the tray is only viewed",
+    "offer: a card from a trade row is only viewed", "offer: a card from a trade row on the Trades sub tab is only viewed",
+    "offer: a card from the confirm view is only viewed", "offer: a binder card inside a trade view never offers",
+)
+_BINDER_VIEW_FLOOR = 150
+
+
+def test_the_binder_view_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "binderview" in suites, "the BinderViewRules suite did not report"
+    run, fail, verdict = suites["binderview"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[binderview\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, "the suite declared run=%d but printed %d case lines" % (run, printed)
+    assert run >= _BINDER_VIEW_FLOOR, "the suite ran %d cases, fewer than %d" % (run, _BINDER_VIEW_FLOOR)
+
+
+@pytest.mark.parametrize("name", _BINDER_VIEW_CASES)
+def test_each_named_binder_view_case_passes(harness_run, name):
+    line = _named_case(harness_run, name, "binderview")
+    assert line.startswith("[binderview] PASS"), line
+
+
+def test_the_binder_view_rules_are_compiled_into_the_harness_and_their_cases_never_ship():
+    csproj = HARNESS.read_text(encoding="utf-8")
+    included = re.findall(r'<Compile Include="([^"]+)"', csproj)
+    assert any(p.endswith("plugin/BinderViewRules.cs") for p in included), included
+    assert "BinderViewRulesSelfTest.cs" in included
+    plugin_proj = (REPO / "plugin" / "CompetitiveRounds.csproj").read_text(encoding="utf-8")
+    assert "BinderViewRulesSelfTest" not in plugin_proj
+    assert not (REPO / "plugin" / "BinderViewRulesSelfTest.cs").exists()
+    rules = (REPO / "plugin" / "BinderViewRules.cs").read_text(encoding="utf-8")
+    assert "using UnityEngine" not in rules and "UnityEngine." not in rules, "the rules file must build without Unity"
+    assert "I18n." not in rules, "the rules file must build without the catalogue"
+    main = MAIN_CS.read_text(encoding="utf-8")
+    assert 'RunSuite("binderview"' in main and "BinderViewRules.SelfTest()" in main

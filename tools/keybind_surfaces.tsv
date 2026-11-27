@@ -1005,6 +1005,8 @@ f960a3c53bbd484f	N	rule:N1	Chat overlay: NORMAL - messages fade out
 f8143ac3985dcfb6	N	rule:N1	Chat overlay: PINNED - messages stay on screen
 ff31a5d13c793b79	N	rule:N1	Chat unlocked.
 76061978254a7900	N	rule:N1	Cheating or exploiting
+83ba3da9f7c797e2	N	rule:N1	Check every card before you accept
+5b8701930569ec96	N	rule:N1	Check every card before you send
 5c05b0ae062af07a	N	rule:N1	Checking the secure connection...
 6ef502c0684ae18a	N	rule:N1	Checking whether {0} can rejoin
 6fa9f39381f6747a	N	rule:N1	Choose a game
@@ -1039,7 +1041,7 @@ b9a010b399b7896b	N	rule:N1	Clean white body color.
 e8ec5e2774fc7925	N	rev:241472198973ea33 the card pull tab's confirm line (item 18): a second click on the mod's own Shard dupes button shards the pack's duplicates; a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click Shard dupes again to shard {0} duplicates for {1} shards
 69594a6831d0b845	N	rev:f3ec3acc7dd6e0b0 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click Shard pack again to shard {0} cards for {1} shards
 3bae6a873aacd2f4	N	rev:3bd549a50f601217 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click Shard selected again to shard {0} cards for {1} shards
-cdd0bc23bbc50f96	N	rev:bbca28b99f8a38b9 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click a card to view it
+cdd0bc23bbc50f96	N	rev:cea5f82f1013dbf0 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click a card to view it
 5821ae9e99fd1b23	N	rev:f2e7184df99ce5c4 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click a player
 6af3fdd7b6c6bd99	N	rev:555abb4292574022 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click again to forfeit
 b04f8c027f466662	N	rev:e4d16c7c5d680637 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click cards to select them for shards
@@ -1703,6 +1705,7 @@ d1a8bbfa7d6b6795	N	rule:N1	Held by the top 3 on the FFA leaderboard
 69342c5c39e5ae5f	N	rule:N1	Hello!
 665bfd72831ac982	N	rule:N1	Help translate the mod - opens the web portal in your browser. An admin has to give you translator a
 d393cc8c5a9dfa38	N	rule:N1	Hide Gold
+ef20e1f788e3df96	N	rule:N1	Hide Options
 3a21eb74304a11cb	N	rule:N1	Hide card art
 a14b11926312cad5	N	rev:347a428372d0026c 'tab' is a tab of the mod's menu; names no key	Hide your gold balance from everyone on the leaderboard. Toggle it on or off any time from the Other
 391e23160a547aa2	N	rev:232000dd72ed6e81 'tab' is a tab of the mod's menu; names no key	Hides you from the Home tab's online and recently-online lists.
@@ -1765,6 +1768,7 @@ b3c71efa1b2e2068	N	rule:N1	If no earlier rule settles it, score, check-in, no-sh
 b0a871ccc29d0875	N	rule:N1	In a trade
 e02cd1a21b408720	N	rule:N1	In game
 51adfee189c61026	O	rule:O	In the Shop - {0} g
+bb7bad039b684857	N	rule:N1	In trade
 20716e9262a74a73	N	rule:N1	In use
 1c15dd7ddb9d813d	N	rule:N1	In-combat particle aura around your character. Only visible to modded players.
 2e65e9918478d0fd	N	rule:N1	In-game chat overlay: <color=#88CCFF>PINNED</color>
@@ -1943,6 +1947,7 @@ cbda8c4ca3faccb0	N	rule:N1	Loading your card...
 1ee7469705bf8cf5	P	rule:P	Loading your dances - try {0} again in a second.
 13c6b6b00c3614b6	N	rule:N1	Loading your dances...
 06763d5bb728c2a4	N	rule:N1	Loading your packs...
+3396dcded4f0bc8f	N	rule:N1	Loading {0}'s binder...
 b04ba49f848624bb	N	rev:362ef27a7adcd037 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace) and the ban page's message-thread status (BanUI), and, since ask 14, the loading line of the player report form and of the admins' report viewer (PlayerReportRules.ListText; PlayerReportUI.DrawAdmin and DrawLog), and, since 24 Nov, the Bans page's Links window while its answer loads (BanAdminUI.OpenLinks); names no key	Loading...
 1bffbca557714841	N	rule:N1	Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat relay all pause; Twitch chat g
 8ba04349b45eb22d	N	rule:N1	Lockdown
@@ -2124,6 +2129,7 @@ b9e78ced88a4641f	N	rule:N1	Muted
 360892dce48c53bf	N	rule:N1	Mutes
 d8eb5564ef93ac1a	N	rev:a3741b25e575c60e alt-tab / tab back in is the operating system's window switch, not a game binding	Mutes game audio while the window is unfocused during online play. The menu stays audible; sound ret
 0cb450ece94fd1c0	N	rule:N1	My Stats
+500765ca0c4e1fc9	N	rule:N1	My binder
 1482c1ba20771775	N	rule:N1	My collection is public: <color=#888>...</color>
 d1d8a98d0f659e0f	N	rule:N1	My collection is public: <color=#88FF88>ON</color>
 71b0e4c59c8f9bf1	N	rule:N1	My collection is public: <color=#FF9966>OFF</color>
@@ -2158,7 +2164,7 @@ dd931b72e5591c2e	N	rule:N1	New length: {0}, counted from now.
 1ed2e7b50fa1dbbf	N	rule:N1	New message
 46d3800e66896500	N	rule:N1	New players
 a8202894efd4f2a5	N	rule:N1	New players and disconnects per day
-dde6927c02b8a2d7	N	rule:N1	New trade
+dde6927c02b8a2d7	O	rule:O	New trade
 614a418a7a8d54ed	N	rule:N1	New trade proposal
 4f33d2733b5169f2	N	rule:N1	New trade proposal from {0}
 56b079aca818c219	N	rule:N1	Newer
@@ -2184,6 +2190,7 @@ fc2e29c7618f28f1	N	rule:N1	No answer from the server - try again in a moment
 494c6d166274a4ee	N	rule:N1	No answer from the server - your pack will be checked again shortly
 a56da30dfbe68320	N	rule:N1	No articles match your search.
 0e60f4e5c3500fc1	N	rule:N1	No blocked senders.
+ad6613bdcd9690b8	N	rule:N1	No card matches the search
 4aea10176daf3462	N	rule:N1	No cards yet - open a pack
 dd08cb0724fcf19d	N	rule:N1	No data from the match server for {0}s - you may be dropped
 36b2d3606e2ae66c	N	rule:N1	No games recorded for this session yet.
@@ -2199,6 +2206,7 @@ d5204921aec730c6	N	rule:N1	No mail yet.
 21c960d176f4b50c	N	rev:4ae2243ab4c0ea86 the chat box's own status text (DrawChatInput and RefreshChatLog are binding-dependent: they name the chat keys through KeybindRowFace); names no key	No messages in this channel yet.
 048dda89e153e722	N	rule:N1	No messages yet.
 d1a321b6ff6c3937	N	rule:N1	No opponent has enough ranked series against this group yet.
+a68002f4272381f7	N	rule:N1	No player found
 331ec1e40fa4cf9b	N	rule:N1	No preset an unmodded player can see yet: build one from base-game items only
 2ee09ef84efab77d	N	rule:N1	No preset has been customised yet: build one in the character menu first
 6043e614319ca2a3	O	rule:O	No preset is free of modded items yet.
@@ -2290,6 +2298,7 @@ cf9b77061f7b3126	N	rule:N1	Open
 d2104ca3045504ca	N	rule:N1	Open chat
 e5850c4c7089ff14	N	rule:N1	Open for {0} gold
 01767e2914ca8270	N	rule:N1	Open for {0} shards
+8c00f9130260156b	N	rule:N1	Open it
 24ecf950cbf20b50	N	rule:N1	Open the Info library
 d473263c91c2576d	O	rule:O	Open the Shop
 3f8398a2ea8d76f6	N	rule:N1	Open the mod menu to write to the admins.
@@ -2422,6 +2431,7 @@ fc6602044fa66d3a	O	rule:O	Pick Your Start Times <color=#888>(multi-select, requi
 a1b97d981b566c29	N	rule:N1	Pick Your Start Times <color=#888>(multi-select, required to sign up)</color>  <color=#7FE8C3>best t
 875ac7dcd6f646d6	N	rule:N1	Pick a card! (left/right + jump)
 f9177c4826c3a708	N	rule:N1	Pick at least one start time first
+a366aedb5a465d1f	N	rule:N1	Pick the other player with the player search
 f5f61efb04cc0bde	N	rule:N1	Picks
 456e097f4ceb1980	N	rule:N1	Pine
 6b68e97973994116	N	rule:N1	Ping
@@ -2854,7 +2864,7 @@ d2ad76935ab2f3bb	N	rule:N1	Screen shake: <color={0}>{1}</color>
 fb043b0389a26d7a	N	rule:N1	Search Random
 903dc15e26d8934a	N	rule:N1	Search Ranked
 580d82bb1d98c79f	N	rule:N1	Search cards
-d8c04e56c607e25c	N	rule:N1	Search for a player by name
+d8c04e56c607e25c	O	rule:O	Search for a player by name
 e3799504761fb5e5	N	rule:N1	Search players
 6d7a30a931a35ef0	O	rule:O	Search...
 98cc363c0119e35d	N	rule:N1	Searching
@@ -2964,6 +2974,7 @@ da679c68be32dbac	N	rule:N1	Show Discord on leaderboard: <color=#888>link Discord
 0b42ec74cc3cc659	N	rule:N1	Show Discord on leaderboard: <color=#88FF88>ON</color>
 4d9856099b56f185	N	rule:N1	Show Discord on leaderboard: <color=#FF9966>OFF</color>
 b76e070645519586	N	rule:N1	Show Gold
+3514142e673b4aea	N	rule:N1	Show Options
 a1aab0e4d99ebaec	N	rule:N1	Show card art
 41743cdddfa06dda	N	rule:N1	Show inactive players ({0}d+): <color=#88FF88>ON</color>
 3957743fc4987882	N	rule:N1	Show inactive players ({0}d+): <color=#FF9966>OFF</color>
@@ -3222,6 +3233,7 @@ a844ef80805e9e2d	N	rule:N1	That player could not be found.
 dc7165ddbbc4df8b	N	rule:N1	That player declined your last proposal - wait before proposing to them again
 4e0dde2bc3badc04	N	rule:N1	That player has card trading turned off
 42a8864092d52b31	N	rule:N1	That player has too many proposals waiting - try again later
+944b72522ed3b141	N	rule:N1	That player was not found
 82bbe59a8371fec7	N	rule:N1	That player was not in that game.
 570b6a22ef8b60e4	N	rule:N1	That player's binder is private - they can still propose a trade to you
 229053b95f5d9a16	N	rule:N1	That preset has never been customised, so your avatar was not switched.
@@ -3416,6 +3428,7 @@ a116f7255e19431f	N	rev:421590b16f48f162 a page or section title of the info libr
 98eb77f46816e71d	O	rule:O	Titles are the short labels that render beside your name across the mod - leaderboard rows, Recent S
 05e759d3a5611e8a	N	rule:N1	To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and 
 56506086c6aef291	N	rule:N1	To pick the best server region for a match, the mod measures your ping to each Photon region and sen
+00c67036a5e29dc6	N	rev:26b6db8df99c441b a click or press on one of the mod's own buttons, rows, tiles or links; names no key	To start a trade, click Trade on a card in the Binder
 a201e92f6e7c9226	N	rule:N1	To {0}
 91dee8c86b97a03b	N	rule:N1	To: the admins
 a88aedfc4f2bb81f	N	rule:N1	To: {0}
@@ -3458,6 +3471,7 @@ a667fae512b63902	N	rule:N1	Toxic Cloud
 1660bad3f82d6d49	N	rule:N1	Toxic Spill
 c15771fc77a45dae	N	rule:N1	Tracker
 c42e9abf5a38ab33	N	rev:358feff206862b47 a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	Tracking & Fair Play
+b0811e470d6bf4c9	N	rule:N1	Trade
 ab2bd89b5042ab4c	N	rule:N1	Trade cancelled
 ff1234bf462e063b	N	rule:N1	Trade completed
 5c493c829514b1b9	N	rule:N1	Trade declined
@@ -4304,6 +4318,8 @@ f8acd4ea8b53c8e6	N	rule:N1	Your picks
 4c19162ad3fa67a9	N	rule:N1	Your ping to the relay is high ({0} ms)
 07165fcd109bbf91	N	rule:N1	Your placements:  <color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rd
 a1a912243dc59524	N	rule:N1	Your placements: <color=#888>no completed tournaments yet</color>
+a864cd8d188c41cc	N	rule:N1	Your proposal is to {0}: send it or cancel it first
+772d130344e5def0	N	rule:N1	Your proposal to {0} is waiting
 f1a69beeabd980c7	N	rev:56455244dc4f092a rules prose: its input words are actions (press block, hold jump), the mod's own buttons and tabs, possession (hold a rung) or articles, numerals and variables; it names no rebindable key	Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's 
 534f9d46bafc6711	N	rule:N1	Your unsaved text was kept.
 307824db5a062f3c	N	rule:N1	Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.
@@ -4833,6 +4849,7 @@ a99cdd5600a04d5e	N	rule:N1	{0} min left
 f8e76b1a3ae5fb12	N	rule:N1	{0} more than the 7-day mean of {1}
 85a9a4bcdeb72a56	N	rule:N1	{0} not shown
 af84949b68ff2cac	N	rule:N1	{0} of {1} - {2} to go.
+b3f19c8d689d6d64	N	rule:N1	{0} of {1} cards
 94c222fcb7e9dab6	N	rule:N1	{0} of {1} characters
 34a29e66b8dab03b	N	rule:N1	{0} of {1} entries are listed.
 f485646d5daaedec	N	rule:N1	{0} of {1} games timed
@@ -4875,6 +4892,10 @@ fdbd930f257ec2e3	N	rule:N1	{0} series played
 9a3274443563edf3	N	rule:N1	{0} years ago
 b245f58149930dbc	N	rule:N1	{0} {1}
 69fe75ea66cb0c87	N	rule:N1	{0} {1}admin chart column item
+3a810ea2ebfe41bd	N	rule:N1	{0}'s binder - no card matches the search
+ede603596bcc748d	N	rule:N1	{0}'s binder - no cards yet
+4cd9d3aecdc15091	N	rule:N1	{0}'s binder - {1} cards
+bf6f301e2a351e01	N	rule:N1	{0}'s binder - {1} of {2} cards
 b4be910bc862aeca	N	rule:N1	{0}'s binder is private - they can still propose a trade to you
 8425f2fb8804ce88	N	rule:N1	{0}, also used by one other account
 a15bc40d76849c9f	N	rule:N1	{0}, also used by {1} other accounts

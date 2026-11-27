@@ -4579,6 +4579,30 @@ namespace CompetitiveRounds
             ["2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?"] = "Serie 2v2 #{0}\n\n¿ANULAR esta serie (sin resultado, sin rating/oro)?",
             ["2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?"] = "Serie 2v2 #{0}\n\n¿dar la victoria al Equipo {1} ({2}) — aplica Glicko + oro ahora?",
             ["Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series."] = "¿Revertir la serie {0} #{1}?\n\nDeshace el rating + oro y cancela la serie.",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Show Options"] = "Mostrar opciones",
+            ["Hide Options"] = "Ocultar opciones",
+            ["My binder"] = "Mi álbum",
+            ["Trade"] = "Intercambiar",
+            ["In trade"] = "En el intercambio",
+            ["No card matches the search"] = "Ninguna carta coincide con la búsqueda",
+            ["{0} of {1} cards"] = "{0} de {1} cartas",
+            ["That player was not found"] = "No se encontró a ese jugador",
+            ["Loading {0}'s binder..."] = "Cargando el álbum de {0}...",
+            ["{0}'s binder - no cards yet"] = "Álbum de {0} - aún sin cartas",
+            ["{0}'s binder - no card matches the search"] = "Álbum de {0} - ninguna carta coincide con la búsqueda",
+            ["{0}'s binder - {1} of {2} cards"] = "Álbum de {0} - {1} de {2} cartas",
+            ["{0}'s binder - {1} cards"] = "Álbum de {0} - {1} cartas",
+            ["No player found"] = "No se encontró ningún jugador",
+            ["Your proposal is to {0}: send it or cancel it first"] = "Tu propuesta es para {0}: envíala o cancélala primero",
+            ["Pick the other player with the player search"] = "Elige al otro jugador con la búsqueda de jugadores",
+            ["To start a trade, click Trade on a card in the Binder"] = "Para empezar un intercambio, pulsa Intercambiar en una carta del álbum",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Tu propuesta para {0} está esperando",
+            ["Open it"] = "Abrirla",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Revisa cada carta antes de enviar",
+            ["Check every card before you accept"] = "Revisa cada carta antes de aceptar",
         };
 
         private static readonly Dictionary<string, string> RU = new Dictionary<string, string>
@@ -9120,6 +9144,30 @@ namespace CompetitiveRounds
             ["2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?"] = "Серия 2v2 #{0}\n\nАННУЛИРОВАТЬ эту серию (без результата, без рейтинга/золота)?",
             ["2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?"] = "Серия 2v2 #{0}\n\nприсудить победу команде {1} ({2}) — Glicko + золото применяются сразу?",
             ["Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series."] = "Отменить серию {0} #{1}?\n\nОткатывает рейтинг + золото и отменяет серию.",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Show Options"] = "Показать настройки",
+            ["Hide Options"] = "Скрыть настройки",
+            ["My binder"] = "Мой альбом",
+            ["Trade"] = "Обменять",
+            ["In trade"] = "В обмене",
+            ["No card matches the search"] = "Ни одна карта не подходит под поиск",
+            ["{0} of {1} cards"] = "{0} из {1} карт",
+            ["That player was not found"] = "Этот игрок не найден",
+            ["Loading {0}'s binder..."] = "Загрузка альбома {0}...",
+            ["{0}'s binder - no cards yet"] = "Альбом {0} - пока нет карт",
+            ["{0}'s binder - no card matches the search"] = "Альбом {0} - ни одна карта не подходит под поиск",
+            ["{0}'s binder - {1} of {2} cards"] = "Альбом {0} - {1} из {2} карт",
+            ["{0}'s binder - {1} cards"] = "Альбом {0} - карт: {1}",
+            ["No player found"] = "Игрок не найден",
+            ["Your proposal is to {0}: send it or cancel it first"] = "Твоё предложение для {0}: сначала отправь или отмени его",
+            ["Pick the other player with the player search"] = "Выбери другого игрока через поиск игроков",
+            ["To start a trade, click Trade on a card in the Binder"] = "Чтобы начать обмен, нажми «Обменять» на карте в альбоме",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Твоё предложение для {0} ждёт",
+            ["Open it"] = "Открыть",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Проверь каждую карту перед отправкой",
+            ["Check every card before you accept"] = "Проверь каждую карту перед принятием",
         };
 
         private static readonly Dictionary<string, string> UK = new Dictionary<string, string>
@@ -13590,6 +13638,30 @@ namespace CompetitiveRounds
             ["2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?"] = "Серія 2v2 #{0}\n\nАНУЛЮВАТИ цю серію (без результату, без рейтингу/золота)?",
             ["2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?"] = "Серія 2v2 #{0}\n\nприсудити перемогу команді {1} ({2}) — Glicko + золото застосовуються одразу?",
             ["Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series."] = "Відкотити серію {0} #{1}?\n\nВідкочує рейтинг + золото та скасовує серію.",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Show Options"] = "Показати налаштування",
+            ["Hide Options"] = "Сховати налаштування",
+            ["My binder"] = "Мій альбом",
+            ["Trade"] = "Обміняти",
+            ["In trade"] = "В обміні",
+            ["No card matches the search"] = "Жодна картка не відповідає пошуку",
+            ["{0} of {1} cards"] = "{0} з {1} карток",
+            ["That player was not found"] = "Цього гравця не знайдено",
+            ["Loading {0}'s binder..."] = "Завантаження альбому {0}...",
+            ["{0}'s binder - no cards yet"] = "Альбом {0} - ще немає карток",
+            ["{0}'s binder - no card matches the search"] = "Альбом {0} - жодна картка не відповідає пошуку",
+            ["{0}'s binder - {1} of {2} cards"] = "Альбом {0} - {1} з {2} карток",
+            ["{0}'s binder - {1} cards"] = "Альбом {0} - карток: {1}",
+            ["No player found"] = "Гравця не знайдено",
+            ["Your proposal is to {0}: send it or cancel it first"] = "Ваша пропозиція для {0}: спершу надішліть або скасуйте її",
+            ["Pick the other player with the player search"] = "Оберіть іншого гравця через пошук гравців",
+            ["To start a trade, click Trade on a card in the Binder"] = "Щоб почати обмін, натисніть «Обміняти» на картці в альбомі",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Ваша пропозиція для {0} чекає",
+            ["Open it"] = "Відкрити",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Перевірте кожну картку перед надсиланням",
+            ["Check every card before you accept"] = "Перевірте кожну картку перед прийняттям",
         };
 
         private static readonly Dictionary<string, string> SV = new Dictionary<string, string>
@@ -18060,6 +18132,30 @@ namespace CompetitiveRounds
             ["2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?"] = "2v2-serie #{0}\n\nANNULLERA denna serie (inget resultat, ingen rating/guld)?",
             ["2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?"] = "2v2-serie #{0}\n\nge vinsten till lag {1} ({2}) — tillämpar Glicko + guld nu?",
             ["Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series."] = "Ångra {0}-serien #{1}?\n\nÅngrar rating + guld och avbryter serien.",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Show Options"] = "Visa alternativ",
+            ["Hide Options"] = "Dölj alternativ",
+            ["My binder"] = "Min pärm",
+            ["Trade"] = "Byt",
+            ["In trade"] = "I bytet",
+            ["No card matches the search"] = "Inget kort matchar sökningen",
+            ["{0} of {1} cards"] = "{0} av {1} kort",
+            ["That player was not found"] = "Den spelaren hittades inte",
+            ["Loading {0}'s binder..."] = "Laddar {0}s pärm...",
+            ["{0}'s binder - no cards yet"] = "{0}s pärm - inga kort ännu",
+            ["{0}'s binder - no card matches the search"] = "{0}s pärm - inget kort matchar sökningen",
+            ["{0}'s binder - {1} of {2} cards"] = "{0}s pärm - {1} av {2} kort",
+            ["{0}'s binder - {1} cards"] = "{0}s pärm - {1} kort",
+            ["No player found"] = "Ingen spelare hittades",
+            ["Your proposal is to {0}: send it or cancel it first"] = "Ditt förslag gäller {0}: skicka eller avbryt det först",
+            ["Pick the other player with the player search"] = "Välj den andra spelaren med spelarsökningen",
+            ["To start a trade, click Trade on a card in the Binder"] = "För att börja ett byte, klicka på Byt på ett kort i pärmen",
+            // BINDER-UI-1 (the binder's view, searches, tray and Trades sub tab)
+            ["Your proposal to {0} is waiting"] = "Ditt förslag till {0} väntar",
+            ["Open it"] = "Öppna det",
+            // BINDER-UI-1 turn 2 (the trade's confirm view)
+            ["Check every card before you send"] = "Kontrollera varje kort innan du skickar",
+            ["Check every card before you accept"] = "Kontrollera varje kort innan du accepterar",
         };
     }
 }

@@ -83,7 +83,9 @@ the settings lane's together: attach there prints unresolved=1236;
 1148 with ask 14's player report form: PlayerReportRules.StatusText's three
 case labels and three file-scope field ends, on that lane's own tree;
 1238 at the client fold 2 tip, which holds all of them: attach there
-prints unresolved=1242).
+prints unresolved=1242; 1237 with BINDER-UI-1, whose DevTrade "new" lever
+shows one's own binder and so reaches no traced member: attach prints
+unresolved=1241).
 """
 from __future__ import annotations
 
