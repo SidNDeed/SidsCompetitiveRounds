@@ -23,13 +23,16 @@
 -- (appeal_of; the previous api reads none).
 --
 -- Two transactions, as 430: the rows and the checks swapped NOT VALID and the
--- column dropped in the first, VALIDATE in the second. A run stopped between them is taken up by a
--- second run. A second run issues nothing.
+-- column dropped in the first, VALIDATE in the second. Each transaction's
+-- first block sets its own path (the session's current schema, then pg_temp
+-- last) and quote_all_identifiers off, as 430's do, so a temporary table of a
+-- name this file uses is never the one a statement names. A run stopped
+-- between them is taken up by a second run. A second run issues nothing.
 --
 -- HOLDING BOUND. As 430, per statement (statement_timeout 25 s) and per
 -- pause (idle_in_transaction_session_timeout 5 s): the first transaction
 -- counts three DO blocks and four pauses (3 x 25 s + 4 x 5 s = 95 s), the
--- second two DO blocks and three pauses (2 x 25 s + 3 x 5 s = 65 s), each plus its COMMIT's own
+-- second three DO blocks and four pauses (95 s), each plus its COMMIT's own
 -- flush; synchronous_commit = local keeps that flush on this server.
 
 BEGIN;
@@ -41,14 +44,17 @@ SET LOCAL synchronous_commit = local;
 DO $r430path$
 DECLARE
   new_path text;
+  quoting text;
 BEGIN
-  IF current_schema() IS NULL THEN
-    RAISE EXCEPTION 'rollback 430: search_path names no schema (found: %)', current_setting('search_path');
+  IF pg_catalog.current_schema() IS NULL THEN
+    RAISE EXCEPTION 'rollback 430: search_path names no schema (found: %)', pg_catalog.current_setting('search_path');
   END IF;
-  IF position('pg_temp' IN lower(current_setting('search_path'))) > 0 THEN
-    RAISE EXCEPTION 'rollback 430: search_path names pg_temp (found: %)', current_setting('search_path');
+  IF pg_catalog.strpos(pg_catalog.lower(pg_catalog.current_setting('search_path')), 'pg_temp') > 0 THEN
+    RAISE EXCEPTION 'rollback 430: search_path names pg_temp (found: %)', pg_catalog.current_setting('search_path');
   END IF;
-  new_path := set_config('search_path', current_setting('search_path') || ', pg_temp', true);
+  new_path := pg_catalog.set_config('search_path',
+                pg_catalog.format('%I, pg_temp', pg_catalog.current_schema()), true);
+  quoting := pg_catalog.set_config('quote_all_identifiers', 'off', true);
 END $r430path$;
 
 DO $r430undo$
@@ -94,12 +100,28 @@ END $r430column$;
 
 COMMIT;
 
--- TRANSACTION 2: validate both checks, then the post-check.
+-- TRANSACTION 2: the path again, validate both checks, then the post-check.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL idle_in_transaction_session_timeout = '5s';
 SET LOCAL statement_timeout = '25s';
 SET LOCAL synchronous_commit = local;
+
+DO $r430path2$
+DECLARE
+  new_path text;
+  quoting text;
+BEGIN
+  IF pg_catalog.current_schema() IS NULL THEN
+    RAISE EXCEPTION 'rollback 430: search_path names no schema (found: %)', pg_catalog.current_setting('search_path');
+  END IF;
+  IF pg_catalog.strpos(pg_catalog.lower(pg_catalog.current_setting('search_path')), 'pg_temp') > 0 THEN
+    RAISE EXCEPTION 'rollback 430: search_path names pg_temp (found: %)', pg_catalog.current_setting('search_path');
+  END IF;
+  new_path := pg_catalog.set_config('search_path',
+                pg_catalog.format('%I, pg_temp', pg_catalog.current_schema()), true);
+  quoting := pg_catalog.set_config('quote_all_identifiers', 'off', true);
+END $r430path2$;
 
 DO $r430validate$
 BEGIN
@@ -117,6 +139,8 @@ BEGIN
   END IF;
 END $r430validate$;
 
+-- POST-CHECK: 416's and 297's checks, validated; no ban_sessions and no
+-- appeal_of in the schema.
 DO $r430check$
 DECLARE
   found text;
@@ -132,7 +156,8 @@ BEGIN
        'mail_messages ck_mail_messages_kind CHECK ((kind = ANY (ARRAY[''direct''::text, ''system_broadcast''::text, '
        '''invite''::text]))); mail_recipients mail_recipients_delivery_check CHECK ((delivery = '
        'ANY (ARRAY[''delivered''::text, ''suppressed''::text])))'
-     OR to_regclass('ban_sessions') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = current_schema() AND c.relname = 'ban_sessions')
      OR EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
                   JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE n.nspname = current_schema() AND c.relname = 'mail_messages'

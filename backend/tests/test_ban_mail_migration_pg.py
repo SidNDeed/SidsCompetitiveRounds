@@ -303,3 +303,143 @@ def test_the_rollback_with_a_ban_page_copy_an_appeal_and_a_session_standing(live
             assert got is not None and "violated" in got, ("the rollback without its UPDATE did not refuse", got)
             assert await c.conn.fetchval("SELECT count(*) FROM mail_recipients WHERE delivery = 'ban_page'") == 1
     _run(go())
+
+
+# -- FIX1 F2: every attribute the comparison reads, each refused with nothing changed -------------------------
+
+def _own_shape():
+    own = re.findall(r"(CREATE TABLE ban_sessions \(.*?\n    \);)\n    (CREATE INDEX [^;]*;)", _text(F430), re.S)
+    assert len(own) == 1
+    return own[0]
+
+
+def _other_shapes():
+    """One ban_sessions per attribute the shape comparison reads, each the file's own but for that attribute.
+    Not among them: an identity column, which PostgreSQL admits only on an integer type, so no column of this
+    table's types can carry one; the comparison reads attidentity all the same."""
+    table, index = _own_shape()
+
+    def col(old, new):
+        assert table.count(old) == 1, old
+        return table.replace(old, new) + index
+    return {
+        "type modifier": col("token_hash  VARCHAR(64) NOT NULL", "token_hash  VARCHAR(65) NOT NULL"),
+        "not null": col("token_hash  VARCHAR(64) NOT NULL", "token_hash  VARCHAR(64)"),
+        "default": col("issued_at   TIMESTAMPTZ NOT NULL", "issued_at   TIMESTAMPTZ NOT NULL DEFAULT now()"),
+        "generated": col("token_hash  VARCHAR(64) NOT NULL",
+                         "token_hash  VARCHAR(64) GENERATED ALWAYS AS (repeat('a', 64)) STORED NOT NULL"),
+        "collation": col("steam_id    VARCHAR(20) NOT NULL", 'steam_id    VARCHAR(20) COLLATE "C" NOT NULL'),
+        "constraint": col("ON DELETE CASCADE", "ON DELETE RESTRICT"),
+        "unique index": table + index.replace("CREATE INDEX", "CREATE UNIQUE INDEX"),
+        "index predicate": table + index.replace("(ban_id);", "(ban_id) WHERE ban_id IS NOT NULL;"),
+        "index columns": table + index.replace("(ban_id);", "(ban_id, steam_id);"),
+        "index order": table + index.replace("(ban_id);", "(ban_id DESC);"),
+        "unlogged": table.replace("CREATE TABLE ban_sessions", "CREATE UNLOGGED TABLE ban_sessions") + index,
+        "row security": table + index + "ALTER TABLE ban_sessions ENABLE ROW LEVEL SECURITY;",
+        "trigger": (table + index + "CREATE FUNCTION bs_t430() RETURNS trigger LANGUAGE plpgsql"
+                    " AS $f$BEGIN RETURN NEW; END$f$;"
+                    "CREATE TRIGGER bs_t430 BEFORE INSERT ON ban_sessions FOR EACH ROW EXECUTE FUNCTION bs_t430();"),
+        "rule": table + index + "CREATE RULE bs_r430 AS ON UPDATE TO ban_sessions DO ALSO NOTIFY bs430;",
+        "inheritance": "CREATE TABLE bs_parent430 ();" + table + index + "ALTER TABLE ban_sessions INHERIT bs_parent430;",
+        "referenced": table + index + "CREATE TABLE bs_ref430 (s VARCHAR(20) REFERENCES ban_sessions (steam_id));",
+    }
+
+
+@pytest.mark.parametrize("attribute", sorted(_other_shapes()) + ["own (control)"])
+def test_430_refuses_each_attribute_of_another_shape_and_changes_nothing(live, attribute):
+    """Each attribute alone refuses the file, and no catalog row of the schema moves (the xmins of every
+    constraint and relation before and after are equal); the checks stay 416's and 297's. Control: the file's
+    own shape, standing before the file, passes."""
+    shape = "".join(_own_shape()) if attribute == "own (control)" else _other_shapes()[attribute]
+
+    async def go():
+        async with _Case(shape) as c:
+            before = await c.xmins()
+            got = await c.apply(_text(F430))
+            if attribute == "own (control)":
+                assert got is None and await c.checks() == NEW, got
+                return
+            assert got is not None and "ban_sessions has another shape" in got, (attribute, got)
+            assert await c.xmins() == before and await c.checks() == OLD, attribute
+    _run(go())
+
+
+_MARK_SHAPES = {
+    "type": "appeal_of text",
+    "not null": "appeal_of uuid NOT NULL",
+    "default": "appeal_of uuid DEFAULT gen_random_uuid()",
+    "generated": "appeal_of uuid GENERATED ALWAYS AS (id) STORED",
+}
+
+
+@pytest.mark.parametrize("attribute", sorted(_MARK_SHAPES) + ["own (control)"])
+def test_430_refuses_a_mark_column_of_another_shape_and_changes_nothing(live, attribute):
+    """mail_messages.appeal_of standing before the file with one attribute not the file's refuses it with
+    nothing changed (a uuid has no collation, an identity needs an integer type: neither can differ here).
+    Control: a column of the file's own shape passes, and the file adds no second one."""
+    col = "appeal_of uuid" if attribute == "own (control)" else _MARK_SHAPES[attribute]
+
+    async def go():
+        async with _Case("ALTER TABLE mail_messages ADD COLUMN %s;" % col) as c:
+            before = await c.xmins()
+            got = await c.apply(_text(F430))
+            if attribute == "own (control)":
+                assert got is None and await c.checks() == NEW and await c.has_mark() == "uuid", got
+                return
+            assert got is not None and "appeal_of has another shape" in got, (attribute, got)
+            assert await c.xmins() == before and await c.checks() == OLD and not await c.has_table(), attribute
+    _run(go())
+
+
+# -- FIX1 F6: a temporary table of a name the files use, in both transactions of both files ---------------------
+
+_SHADOWS = ("CREATE TEMP TABLE mail_messages (id uuid, kind text);"
+            "CREATE TEMP TABLE mail_recipients (message_id uuid, delivery text);"
+            "CREATE TEMP TABLE player_bans (id uuid PRIMARY KEY);"
+            "CREATE TEMP TABLE ban_sessions (x int);")
+_TEMP = ("SELECT string_agg(format('%s %s', c.relname, (SELECT string_agg(a.attname, ',' ORDER BY a.attnum)"
+         " FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)), '; '"
+         " ORDER BY c.relname) || ' / ' || COALESCE((SELECT string_agg(x.conname, ',' ORDER BY x.conname)"
+         " FROM pg_constraint x JOIN pg_class r ON r.oid = x.conrelid WHERE r.relnamespace = pg_my_temp_schema()),"
+         " '-') FROM pg_class c WHERE c.relnamespace = pg_my_temp_schema() AND c.relkind = 'r'")
+
+
+def _without(text, tag):
+    """The file without its DO block `tag` (a mutant)."""
+    got = re.findall(r"DO \$%s\$.*?END \$%s\$;\n" % (tag, tag), text, re.S)
+    assert len(got) == 1, tag
+    return text.replace(got[0], "")
+
+
+@pytest.mark.parametrize("mutant", [None, "430 m430path", "430 m430path2", "rollback r430path",
+                                    "rollback r430path2"])
+def test_a_temporary_table_of_the_same_name_is_never_the_one_named(live, mutant):
+    """With temporary tables named mail_messages, mail_recipients, player_bans and ban_sessions in the session:
+    430's first transaction alone, then the whole file, then the whole file again, then the rollback twice, each
+    completes on the case's own tables, and the temporary tables are as they were. MUTANTS: each file without
+    the path block of one of its transactions fails that transaction (a statement reaches a temporary table)."""
+    f430, r430 = _text(F430), _text(R430)
+    if mutant:
+        which, tag = mutant.split()
+        if which == "430":
+            f430 = _without(f430, tag)
+        else:
+            r430 = _without(r430, tag)
+
+    async def go():
+        async with _Case() as c:
+            await c.conn.execute(_SHADOWS)
+            temp = await c.conn.fetchval(_TEMP)
+            steps = [("430 first", _first_txn(f430), HALF), ("430", f430, NEW), ("430 again", f430, NEW),
+                     ("rollback", r430, OLD), ("rollback again", r430, OLD)]
+            got = []
+            for label, sql, want in steps:
+                err = await c.apply(sql)
+                got.append((label, err is None, await c.checks() == want, await c.conn.fetchval(_TEMP) == temp))
+            return got
+    got = _run(go())
+    failed = [label for label, ok, state, kept in got if not (ok and state and kept)]
+    if mutant is None:
+        assert failed == [], got
+    else:
+        assert failed != [], (mutant, got)

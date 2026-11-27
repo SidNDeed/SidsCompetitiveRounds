@@ -803,15 +803,15 @@ _EVERY_STATEMENT_GUARDED = {
         "read-only post-check of the three marks, between BEGIN, the four SET "
         "LOCAL settings and COMMIT; a re-run issues no DDL and writes no row",
     "430_ban_sessions.sql":
-        "two transactions. The first: one block that puts the session's "
-        "temporary schema last in search_path for the transaction, one "
+        "two transactions. The first: one block that sets search_path for the "
+        "transaction to the current schema and the temporary schema last, one "
         "catalog-guarded block that creates ban_sessions and its index while "
         "the table is absent, one read-only block that refuses unless the "
         "table has the migration's shape, one block that replaces "
         "mail_messages' kind check and mail_recipients' delivery check NOT "
         "VALID only while the wider checks are absent, and one block that adds "
         "mail_messages.appeal_of while it is absent and refuses unless it has "
-        "the migration's shape; the second: one block "
+        "the migration's shape; the second: the same path block, one block "
         "that validates each check only while it is not validated, and a "
         "read-only post-check; each between BEGIN, the four SET LOCAL "
         "settings and COMMIT; a re-run issues no DDL",
