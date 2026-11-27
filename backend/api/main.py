@@ -35017,8 +35017,8 @@ async def _pc_trade_gold_state(db: AsyncSession):
     has passed the word gate (the schema stands).
 
     Fails toward OFF (M6): the parameters row is read in a savepoint, so a
-    read that does not complete (a lock or statement timeout, any error)
-    rolls back to it and reads 'params_unreadable'; a stored document that
+    read failing with a database error (a lock or statement timeout among them; any other
+    exception passes on) rolls back to it and reads 'params_unreadable'; a stored document that
     does not parse, is not an object, or whose check raises reads
     'params_invalid'. Either way the caller's transaction goes on, a write
     answers its gold_off refusal and a capable read gold_on false; neither
@@ -35032,11 +35032,11 @@ async def _pc_trade_gold_state(db: AsyncSession):
         try:
             async with db.begin_nested():
                 doc, digest = await _pc_trade_review_params(db)
-        except (_DeletionRowHeld, _DeletionPastDeadline):
-            raise
         except _PcTradeParamsUnparsed:
             reason, doc, digest = "params_invalid", None, None
         except Exception as e:
+            if not _attach_error_is_database(e):      # only the database's own errors read unreadable
+                raise
             print(f"[PC-TRADE-GOLD] parameters read did not complete: {type(e).__name__}")
             reason, doc, digest = "params_unreadable", None, None
         else:
