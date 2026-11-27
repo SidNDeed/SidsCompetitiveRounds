@@ -137,6 +137,16 @@ namespace DanceCardsClientTests
             Add("read_parse", ReadParse);
             Add("atlas_shape", AtlasShapeCase);
             Add("atlas_ihdr", AtlasIhdr);
+            // COSMETIC-ANIM-1: the size table, the fallback and the cache's cap
+            Add("size_table", SizeTable);
+            Add("size_caps", SizeCaps);
+            Add("atlas_ihdr_by_name", AtlasIhdrByName);
+            Add("fallback_unknown_name", () => FallbackOnce("http"));
+            Add("fallback_too_large", () => FallbackOnce("motion_too_large"));            Add("fallback_old_server", FallbackOldServer);
+            Add("fallback_no_loop", FallbackNoLoop);
+            Add("fallback_not_for_other_refusals", FallbackNotForOtherRefusals);
+            Add("cache_cap_sizes", CacheCapSizes);
+            Add("cache_large_cycles", CacheLargeCycles);
             Add("t39_truth_table", T39);
             Add("t41_low_fps", () => T41(10.0));
             Add("t41_high_fps", () => T41(60.0));
@@ -875,6 +885,255 @@ namespace DanceCardsClientTests
             var big = new byte[PlayerCardMotionCore.TILE_ATLAS_MAX_BYTES + 1];
             Buffer.BlockCopy(png, 0, big, 0, 33);
             Check(!PlayerCardMotionCore.AtlasHeaderOk(big, 8, "tile"), "an atlas above its byte cap");
+        }
+
+        // ====================================== COSMETIC-ANIM-1: sizes and fallback
+
+        private static long AtlasBytes(string size, int frames)
+        {
+            int c, w, h;
+            Check(PlayerCardMotionCore.AtlasShape(frames, size, out c, out w, out h), "no shape for " + size + " at " + frames);
+            return (long)w * h * 4;
+        }
+
+        /// <summary>The size table as CONTRACT-MOTION-SIZES gives it: each name's
+        /// cell and its dimensions for a frame count; the larger names asked
+        /// first, each falling back to its released name; nothing else is a size.</summary>
+        private static void SizeTable()
+        {
+            int c, w, h;
+            Check(PlayerCardMotionCore.AtlasShape(80, "card384", out c, out w, out h) && c == 384 && w == 3072 && h == 3840, "card384 80");
+            Check(PlayerCardMotionCore.AtlasShape(120, "card384", out c, out w, out h) && w == 3072 && h == 5760, "card384 120");
+            Check(PlayerCardMotionCore.AtlasShape(80, "tile144", out c, out w, out h) && c == 144 && w == 1152 && h == 1440, "tile144 80");
+            Check(PlayerCardMotionCore.AtlasShape(120, "tile144", out c, out w, out h) && w == 1152 && h == 2160, "tile144 120");
+            Check(PlayerCardMotionCore.AtlasShape(81, "card384", out c, out w, out h) && h == 11 * 384, "card384 81");
+            Check(PlayerCardMotionCore.AtlasShape(80, "card", out c, out w, out h) && c == 256 && w == 2048 && h == 2560, "card 80");
+            Check(PlayerCardMotionCore.AtlasShape(120, "tile", out c, out w, out h) && c == 96 && w == 768 && h == 1440, "tile 120");
+            foreach (var bad in new[] { "card512", "tile128", "CARD384", "", null, "card384 " })
+                Check(!PlayerCardMotionCore.AtlasShape(80, bad, out c, out w, out h), "a name outside the table: " + (bad ?? "null"));
+            Check(!PlayerCardMotionCore.AtlasShape(121, "card384", out c, out w, out h), "121 frames");
+            Check(PlayerCardMotionCore.Preferred(true) == "card384" && PlayerCardMotionCore.Preferred(false) == "tile144", "asked first");
+            Check(PlayerCardMotionCore.Released("card384") == "card" && PlayerCardMotionCore.Released("tile144") == "tile", "falls back to");
+            Check(PlayerCardMotionCore.Released("card") == null && PlayerCardMotionCore.Released("tile") == null && PlayerCardMotionCore.Released("x") == null, "a released name falls back to nothing");
+        }
+
+        /// <summary>Each name's encoded byte cap, the server's (CONTRACT-MOTION-SIZES).</summary>
+        private static void SizeCaps()
+        {
+            Check(PlayerCardMotionCore.AtlasByteCap("card") == 12582912, "card cap");
+            Check(PlayerCardMotionCore.AtlasByteCap("tile") == 6291456, "tile cap");
+            Check(PlayerCardMotionCore.AtlasByteCap("card384") == 28311552, "card384 cap " + PlayerCardMotionCore.AtlasByteCap("card384"));
+            Check(PlayerCardMotionCore.AtlasByteCap("tile144") == 14155776, "tile144 cap " + PlayerCardMotionCore.AtlasByteCap("tile144"));
+            Check(PlayerCardMotionCore.AtlasByteCap("gif") == 0, "an unknown name has no cap");
+        }
+
+        /// <summary>The exact-dimension check holds for each name by the table.</summary>
+        private static void AtlasIhdrByName()
+        {
+            var card = ScrPng.EncodeRgba(new byte[3072 * 384 * 4], 3072, 384, false);
+            Check(PlayerCardMotionCore.AtlasHeaderOk(card, 8, "card384"), "an 8-frame card384 atlas");
+            Check(!PlayerCardMotionCore.AtlasHeaderOk(card, 9, "card384"), "the height of 8 frames for 9");
+            Check(!PlayerCardMotionCore.AtlasHeaderOk(card, 8, "card"), "a card384 atlas as a card");
+            var tile = ScrPng.EncodeRgba(new byte[1152 * 144 * 4], 1152, 144, false);
+            Check(PlayerCardMotionCore.AtlasHeaderOk(tile, 8, "tile144"), "an 8-frame tile144 atlas");
+            Check(!PlayerCardMotionCore.AtlasHeaderOk(tile, 8, "tile"), "a tile144 atlas as a tile");
+            Check(!PlayerCardMotionCore.AtlasHeaderOk(tile, 8, "card384"), "a tile144 atlas as a card384");
+            var old = ScrPng.EncodeRgba(new byte[2048 * 256 * 4], 2048, 256, false);
+            Check(PlayerCardMotionCore.AtlasHeaderOk(old, 8, "card"), "a released card atlas");
+            Check(!PlayerCardMotionCore.AtlasHeaderOk(old, 8, "card384"), "a released card atlas as a card384");
+            var big = new byte[PlayerCardMotionCore.TILE_LARGE_MAX_BYTES + 1];
+            Buffer.BlockCopy(tile, 0, big, 0, 33);
+            Check(!PlayerCardMotionCore.AtlasHeaderOk(big, 8, "tile144"), "a tile144 atlas above its byte cap");
+            var fits = new byte[PlayerCardMotionCore.TILE_ATLAS_MAX_BYTES + 1];
+            Buffer.BlockCopy(tile, 0, fits, 0, 33);
+            Check(PlayerCardMotionCore.AtlasHeaderOk(fits, 8, "tile144"), "a tile144 atlas above the released tile's cap but under its own");
+        }
+
+        /// <summary>One address through the client's own order of asking, against
+        /// a stand-in server (status by size name; a refusal's error code is
+        /// `err404` for a 404, motion_pending for a 503, rate_limited for a 429,
+        /// "http" otherwise): the size picked, the request, then SizeFallback.Route
+        /// (the product's order: the fallback, else the gate); a size refused in
+        /// this visit is not asked again in it (PlayerCardMotion keeps it Failed).
+        /// Returns the names asked.</summary>
+        private static List<string> AskAddress(SizeFallback fb, MotionRequestGate gate, int serial, string addr, bool card,
+                                               Func<string, int> server, HashSet<string> failed, out string ready, string err404 = "http")
+        {
+            var asked = new List<string>();
+            ready = null;
+            for (int step = 0; step < 8; step++)
+            {
+                if (!gate.Allowed(serial, 100.0)) break;
+                string size = fb.Pick(addr, card);
+                if (failed.Contains(addr + "/" + size)) break;
+                asked.Add(size);
+                int st = server(size);
+                if (st == 200) { ready = size; break; }
+                string err = st == 404 ? err404 : st == 503 ? "motion_pending" : st == 429 ? "rate_limited" : "http";
+                double at;
+                MotionRequestGate.Next next;
+                if (SizeFallback.Route(fb, gate, addr, size, serial, 100.0, st, err, 1, addr + "/" + size, out next, out at)) continue;
+                if (next != MotionRequestGate.Next.Retry) { failed.Add(addr + "/" + size); break; }
+            }
+            return asked;
+        }
+
+        /// <summary>A 404 on the larger name -- the server's unknown-name answer
+        /// (plain "Not found", read as "http") or its over-the-cap answer
+        /// (motion_too_large): `err` -- moves the address to the released name,
+        /// which is then used; the gate is not told, and the next visit asks the
+        /// released name alone.</summary>
+        private static void FallbackOnce(string err)
+        {
+            foreach (bool card in new[] { true, false })
+            {
+                var fb = new SizeFallback(); var gate = new MotionRequestGate();
+                string large = card ? "card384" : "tile144", small = card ? "card" : "tile";
+                Func<string, int> server = s => s == large ? 404 : 200;
+                string ready;
+                var asked = AskAddress(fb, gate, 1, "p/r/en", card, server, new HashSet<string>(), out ready, err);
+                Check(string.Join(",", asked) == large + "," + small && ready == small, "first visit " + string.Join(",", asked) + " ready " + ready + " (" + err + ")");
+                Check(gate.Allowed(1, 100.0), "the larger name's 404 reached the gate (" + err + ")");
+                asked = AskAddress(fb, gate, 2, "p/r/en", card, server, new HashSet<string>(), out ready, err);
+                Check(string.Join(",", asked) == small && ready == small, "next visit " + string.Join(",", asked));
+                asked = AskAddress(fb, gate, 2, "q/r/en", card, server, new HashSet<string>(), out ready, err);
+                Check(string.Join(",", asked) == large + "," + small, "another address falls back on its own");
+            }
+        }
+
+        /// <summary>An older server (it answers 404 "Not found" to the larger
+        /// names and serves the released ones): a page of ten tiles and the full
+        /// card play at the released sizes; two requests an address the first
+        /// visit, one the next, never more.</summary>
+        private static void FallbackOldServer()
+        {
+            var fb = new SizeFallback(); var gate = new MotionRequestGate();
+            Func<string, int> server = s => s == "card" || s == "tile" ? 200 : 404;
+            for (int visit = 1; visit <= 3; visit++)
+            {
+                int requests = 0;
+                var failed = new HashSet<string>();
+                for (int i = 0; i < 11; i++)
+                {
+                    bool card = i == 10;
+                    string ready;
+                    var asked = AskAddress(fb, gate, visit, "p" + i + "/r/en", card, server, failed, out ready);
+                    requests += asked.Count;
+                    Check(ready == (card ? "card" : "tile"), "visit " + visit + " address " + i + ": ready " + ready);
+                }
+                Check(requests == (visit == 1 ? 22 : 11), "visit " + visit + ": " + requests + " requests");
+            }
+        }
+
+        /// <summary>Both names refused (404 and 404): the larger name falls back,
+        /// the released name's refusal ends the visit's requests through the gate;
+        /// no third request in the visit, and the next visit asks the released
+        /// name alone.</summary>
+        private static void FallbackNoLoop()
+        {
+            var fb = new SizeFallback(); var gate = new MotionRequestGate();
+            Func<string, int> server = s => 404;
+            string ready;
+            var failed = new HashSet<string>();
+            var asked = AskAddress(fb, gate, 1, "p/r/en", true, server, failed, out ready);
+            Check(string.Join(",", asked) == "card384,card" && ready == null, "first visit " + string.Join(",", asked));
+            Check(!gate.Allowed(1, 100.0), "the released name's refusal did not end the visit");
+            asked = AskAddress(fb, gate, 1, "p/r/en", true, server, failed, out ready);
+            Check(asked.Count == 0, "asked again in the same visit: " + string.Join(",", asked));
+            asked = AskAddress(fb, gate, 1, "q/r/en", false, server, failed, out ready);
+            Check(asked.Count == 0, "another address asked after the visit ended: " + string.Join(",", asked));
+            asked = AskAddress(fb, gate, 2, "p/r/en", true, server, new HashSet<string>(), out ready);
+            Check(string.Join(",", asked) == "card", "next visit " + string.Join(",", asked));
+        }
+
+        /// <summary>Only the atlas route's two 404 answers on a larger name fall
+        /// back: a 503 motion_pending is the gate's one retry, a 429 its cooldown,
+        /// a 500 its stop; a 404 with another error code, and any 404 on a
+        /// released name, are the gate's.</summary>
+        private static void FallbackNotForOtherRefusals()
+        {
+            var fb = new SizeFallback();
+            foreach (int st in new[] { 503, 429, 500, 410, 200 })
+                foreach (string err in new[] { "http", "motion_too_large", "motion_pending" })
+                    Check(!fb.OnRefusal("p/r/en", "card384", st, err), "status " + st + " " + err + " fell back");
+            Check(!fb.OnRefusal("p/r/en", "card384", 404, "not_owned") && !fb.OnRefusal("p/r/en", "tile144", 404, "transport"), "a 404 with another code fell back");
+            foreach (string err in new[] { "http", "motion_too_large" })
+                Check(!fb.OnRefusal("p/r/en", "card", 404, err) && !fb.OnRefusal("p/r/en", "tile", 404, err), "a released name fell back (" + err + ")");
+            Check(fb.Pick("p/r/en", true) == "card384" && fb.Pick("p/r/en", false) == "tile144" && fb.Count == 0, "the address moved");
+            var gate = new MotionRequestGate();
+            string ready;
+            int calls = 0;
+            Func<string, int> server = s => { calls++; return s == "card384" && calls == 1 ? 503 : 200; };
+            var asked = AskAddress(fb, gate, 1, "p/r/en", true, server, new HashSet<string>(), out ready);
+            Check(string.Join(",", asked) == "card384,card384" && ready == "card384", "pending then served: " + string.Join(",", asked));
+            Check(fb.OnRefusal("p/r/en", "card384", 404, "http") && !fb.OnRefusal("p/r/en", "card384", 404, "motion_too_large"), "once an address");
+        }
+
+        /// <summary>The decoded cache's cap is one card384 atlas of 120 frames and
+        /// four tile144 atlases of 120 frames; they fit with no eviction, a fifth
+        /// tile atlas evicts the least recently used one that is not pinned, and
+        /// with everything pinned the cap is exceeded rather than a face blanked.</summary>
+        private static void CacheCapSizes()
+        {
+            long card = AtlasBytes("card384", 120), tile = AtlasBytes("tile144", 120);
+            Check(card == 70778880 && tile == 9953280, "atlas bytes " + card + " " + tile);
+            Check(PlayerCardMotionCore.CACHE_CAP_BYTES == card + 4 * tile, "cap " + PlayerCardMotionCore.CACHE_CAP_BYTES);
+            var b = new AtlasBudget();
+            var released = new List<string>();
+            Action<string> rel = k => released.Add(k);
+            var pins = new HashSet<string> { "c" };
+            b.SetPinned(pins);
+            b.Admit("c", card, 1.0, rel);
+            for (int i = 0; i < 4; i++) b.Admit("t" + i, tile, 2.0 + i, rel);
+            Check(b.Total == b.Cap && b.Evictions == 0 && released.Count == 0, "one card and four tiles: " + b.Total + " held, " + b.Evictions + " evicted");
+            b.Touch("t0", 10.0);
+            b.Admit("t4", tile, 11.0, rel);
+            Check(b.Evictions == 1 && released.Count == 1 && released[0] == "t1" && !b.Contains("t1") && b.Contains("t0") && b.Contains("c"),
+                  "a fifth tile evicted " + string.Join(",", released));
+            pins = new HashSet<string> { "c", "t0", "t2", "t3", "t4" };
+            b.SetPinned(pins);
+            b.Admit("t5", tile, 12.0, rel);
+            Check(b.Contains("t5") && b.Total > b.Cap && b.Evictions == 1, "everything pinned: " + b.Total + " held, " + b.Evictions + " evicted");
+        }
+
+        /// <summary>T40's arithmetic at the larger sizes: 100 page and popup
+        /// cycles of ten tile144 atlases and one card384 atlas of 80 to 120
+        /// frames. With the popup up only its card is pinned and the budget
+        /// holds at or under the cap; every evicted atlas is released; nothing
+        /// is live after the last Clear.</summary>
+        private static void CacheLargeCycles()
+        {
+            var b = new AtlasBudget();
+            var live = new Dictionary<string, long>();
+            Action<string> release = k => live.Remove(k);
+            var r = new Random(9);
+            double now = 0;
+            for (int cyc = 0; cyc < 100; cyc++)
+            {
+                var pins = new HashSet<string>();
+                for (int i = 0; i < 10; i++)
+                {
+                    string key = "p" + (cyc * 10 + i) + ":rev:tile144";
+                    long bytes = AtlasBytes("tile144", 80 + r.Next(41));
+                    now += 0.1;
+                    b.Admit(key, bytes, now, release);
+                    live[key] = bytes;
+                    pins.Add(key); b.SetPinned(pins);
+                }
+                Check(b.Total <= b.Cap, "cycle " + cyc + ": a page of ten tile144 atlases holds " + b.Total);
+                pins.Clear(); b.SetPinned(pins);
+                string ck = "p" + (cyc * 10) + ":rev:card384";
+                now += 0.1;
+                b.Admit(ck, AtlasBytes("card384", 80 + r.Next(41)), now, release);
+                live[ck] = 1;
+                pins.Add(ck); b.SetPinned(pins);
+                Check(b.Total <= b.Cap, "cycle " + cyc + ": " + b.Total + " held with the card pinned");
+                long sum = 0; foreach (var kv in live) if (b.Contains(kv.Key)) sum++;
+                Check(sum == b.Count && live.Count == b.Count, "cycle " + cyc + ": released " + (live.Count - b.Count) + " short");
+            }
+            b.Clear(release);
+            Check(live.Count == 0 && b.Total == 0 && b.Count == 0, "live after the last clear: " + live.Count);
+            Console.WriteLine("  cache_large_cycles evictions=" + b.Evictions);
         }
 
         /// <summary>T39 playback truth table (S5.3): a clip that ran to DONE in
