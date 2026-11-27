@@ -90102,25 +90102,45 @@ async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
 # had left already: a client up to v1.41.0 sends no leave at that exit, and the
 # refusal stands until the lease lapses by itself (LEASE_TTL_ASSEMBLY from the
 # lock, or LEASE_TTL_INGAME from the last in_match renewal). Such a refusal
-# now also states, in whole minutes, how long the caller's own lease still
-# has, read in the transaction that refuses. The census of these sites is
+# now also names a number of minutes, N. The census of these sites is
 # backend/tests/test_held_seat_wait_text_pg.py.
 #
-# Which leases get the minutes. A lease is renewed only by: the presence ping
-# carrying in_match, for the seat its signed session names (a client up to
-# v1.41.0 sends in_match only from inside a competitive room during a
-# battle); an open-lobby member's own queue or lobby-state poll
-# (LEASE_TTL_POLLING), which a seated client sends from the menu every few
-# seconds; and, for ranked, the ranked poll's re-acquisition and either
-# player's signed game report. So the
-# minutes are named only for a lease of mode team, ovt or ffa whose window
-# (expires_at - renewed_at) is above LEASE_TTL_POLLING: a game lease, taken at
-# a lock or a continuation and renewed only from inside a room. A seat lease
-# and every ranked lease answer the site's base text unchanged.
-# Two writes can still re-take a game lease while its holder sits at the
-# menu, each once and each by another member's request: the 2v2 room issue
-# (team_queue_poll, only after all four have readied), and a continuation
-# opened while that member is still among the room's fighters.
+# What N is, and no more: the remaining time of the caller's lease as the
+# refusing transaction read it, rounded up to whole minutes, never 0 and
+# never above the lease's own window. One event can lengthen the lease after
+# that read with no new act of the player: an in-match ping his client sent
+# from inside the room before he left, which commits after the read; the
+# lease then lasts the in-game window (LEASE_TTL_INGAME) from that ping. When
+# such a ping commits is not the server's to bound, so the sentence says
+# "about", and when N is two or more minutes below the in-game window it
+# names that case in the player's words (_held_seat_text).
+#
+# Who takes or renews a lease, by class (the census of every statement that
+# sets queue_leases.expires_at and of every function that reaches one is
+# LEASE_WRITERS and LEASE_REACH in that test file):
+#  - renewed from inside a room by the in-match ping: presence_ping, for the
+#    seat its signed session names (a client up to v1.41.0 sends in_match
+#    only from inside a competitive room during a battle);
+#  - taken again at the menu by the holder's OWN act to return: the held
+#    seat's claim (match_hold.py, the Rejoin of a team or 1v2 hold); the FFA
+#    readmission claim (_rdm_claim), again each time the player answers Yes,
+#    also after a claim whose answer was lost; and the 2v2 re-lock onto the
+#    live series when the same four queue again (_team_relock_existing_series,
+#    carried out by any of the four's queue poll);
+#  - taken again by ANOTHER member's request: the 2v2 room issue
+#    (team_queue_poll, after all four have readied), a continuation opened
+#    while that member is still among the room's fighters, and an FFA reform,
+#    which carries only the seats its assembly counts READY or SPAWNING;
+#  - taken at a lock that starts a game (a queue poll's formation, a host's
+#    start), for players the admission gate admits;
+#  - the menu's polls renew a seat lease (LEASE_TTL_POLLING), never a game
+#    lease, and an enrolment takes one;
+#  - every ranked lease: the ranked poll and ready, and a signed game report.
+# A player who presses Rejoin or answers Yes has not left the game for good,
+# and a later refusal reads the lease as it then stands.
+# So the minutes are named only for a lease of mode team, ovt or ffa whose
+# window (expires_at - renewed_at) is above LEASE_TTL_POLLING: a game lease.
+# A seat lease and every ranked lease answer the site's base text unchanged.
 #
 # The one read below takes no lock and writes nothing; the refusal's other
 # statements are the base's. It runs inside a savepoint, as _lease_live_mode
@@ -90138,20 +90158,32 @@ _HELD_SEAT_LEASE_SQL = (
 
 
 def _held_seat_minutes(left_seconds, window_seconds) -> int:
-    """Whole minutes until a lease lapses: rounded UP, never 0, and never
-    above the lease's own window (taken in whole seconds: the two clock
+    """Whole minutes until a lease lapses as read: rounded UP, never 0, and
+    never above the lease's own window (taken in whole seconds: the two clock
     reads that set expires_at and renewed_at differ by microseconds)."""
     n = max(1, math.ceil(float(left_seconds) / 60.0))
     cap = max(1, math.ceil(round(float(window_seconds)) / 60.0))
     return min(n, cap)
 
 
+def _held_seat_text(first: str, n: int) -> str:
+    """The detail that names N minutes. M is the in-game window in whole
+    minutes, from LEASE_TTL_INGAME; when N is M - 2 or less the sentence
+    also names the one case that lengthens the lease after the read (an
+    in-match ping sent before the player left)."""
+    m = max(1, math.ceil(LEASE_TTL_INGAME / 60))
+    words = f"{first}. If you already left it, this clears by itself in about {n} min"
+    if n <= m - 2:
+        words += f" (about {m} if a round had just started when you left)"
+    return words + "."
+
+
 async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:
     """The detail of a 409 raised because the caller's own live lease holds a
     seat. `first + tail` is the site's base text, answered unchanged unless
     the caller's live lease is a game lease (see the block above); then
-    `first` and one sentence naming the minutes that lease still has. Never
-    raises: any failure answers the base text."""
+    _held_seat_text with N, the minutes that lease had left as this
+    transaction read it. Never raises: any failure answers the base text."""
     try:
         async with db.begin_nested():
             row = (await db.execute(text(_HELD_SEAT_LEASE_SQL),
@@ -90165,4 +90197,4 @@ async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str)
     except Exception as ex:
         print(f"[LEASE] held-seat wait read failed (answering the base text): {ex}")
         return first + tail
-    return f"{first}. If you already left it, this clears by itself in about {n} min."
+    return _held_seat_text(first, n)
