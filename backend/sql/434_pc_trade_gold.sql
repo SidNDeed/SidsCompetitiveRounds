@@ -381,7 +381,7 @@ BEGIN
                WHERE x.conrelid OPERATOR(pg_catalog.=) tbl
                  AND x.conname OPERATOR(pg_catalog.=) ANY (ARRAY['pc_trades_two_sides',
                        'pc_trades_two_sides_gold']::pg_catalog.name[]));
-    IF found IS DISTINCT FROM 'pc_trades_two_sides_gold ' || def_gold THEN
+    IF found IS DISTINCT FROM ('pc_trades_two_sides_gold ' || def_gold) THEN
       RAISE EXCEPTION '434: the two-sides CHECKs of pc_trades are not as this file leaves them (found: %); nothing applied', found;
     END IF;
   ELSE
@@ -403,16 +403,16 @@ BEGIN
                                 || ' LANGUAGE plpgsql' || pg_catalog.chr(10)
                                 || 'AS $function$', pg_catalog.quote_ident(sch));
   guard_def := pg_catalog.pg_get_functiondef(guard_oid);
-  IF guard_def OPERATOR(pg_catalog.=) def_head || guard_353 || '$function$' || pg_catalog.chr(10) THEN
+  IF guard_def OPERATOR(pg_catalog.=) (def_head || guard_353 || '$function$' || pg_catalog.chr(10)) THEN
     EXECUTE pg_catalog.format('CREATE OR REPLACE FUNCTION %I.pc_trades_guard() RETURNS trigger LANGUAGE plpgsql AS %L',
                               sch, guard_body);
-  ELSIF guard_def IS DISTINCT FROM def_head || guard_body || '$function$' || pg_catalog.chr(10) THEN
+  ELSIF guard_def IS DISTINCT FROM (def_head || guard_body || '$function$' || pg_catalog.chr(10)) THEN
     RAISE EXCEPTION '434: pc_trades_guard''s definition is neither 353''s nor this file''s (it begins: %); nothing applied',
       pg_catalog.left(guard_def, 160);
   END IF;
   -- 3. the post-check: the definition is this file's, every object marked,
   --    353's CHECK gone
-  IF pg_catalog.pg_get_functiondef(guard_oid) IS DISTINCT FROM def_head || guard_body || '$function$' || pg_catalog.chr(10) THEN
+  IF pg_catalog.pg_get_functiondef(guard_oid) IS DISTINCT FROM (def_head || guard_body || '$function$' || pg_catalog.chr(10)) THEN
     RAISE EXCEPTION '434: post-check: pc_trades_guard''s definition is not this file''s; nothing applied';
   END IF;
   found := (SELECT pg_catalog.count(*) FROM pg_catalog.pg_attribute a
