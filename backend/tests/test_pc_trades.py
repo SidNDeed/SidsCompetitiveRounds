@@ -109,7 +109,7 @@ OPTOUT = os.environ.get(OPTOUT_VAR) == "1"
 
 SCHEMA = "pc_trades_t"
 HARNESS_TABLE = "pc_trades_harness"
-HARNESS_VERSION = "4"
+HARNESS_VERSION = "5"  # 5: _orm_columns writes a mapped column's comment (430's mark on appeal_of)
 SQL_DIR = BACKEND / "sql"
 MIGRATION = SQL_DIR / "353_pc_trades.sql"
 MIGRATION_NUMBER = 353
@@ -694,8 +694,13 @@ def _353_added_columns():
 
 async def _orm_columns(c, left):
     """The mapped columns the tables lack, added, except 353's own and the
-    columns of `left` (tables the replay above 353 has not made yet)."""
-    from sqlalchemy.schema import CreateColumn
+    columns of `left` (tables the replay above 353 has not made yet). A
+    mapped column's comment is written with it, as create_all writes it: a
+    column made from the models carries the models' comment, and 430 judges
+    mail_messages.appeal_of by that comment, its mark (430's CREATE OR
+    REFUSE): without it the replay above 353 hands 430 an unmarked column,
+    which 430 refuses."""
+    from sqlalchemy.schema import CreateColumn, SetColumnComment
     added, skip = [], _353_added_columns()
     for table in models.Base.metadata.sorted_tables:
         if table.name in left:
@@ -707,6 +712,9 @@ async def _orm_columns(c, left):
             if col.name not in have and (table.name, col.name) not in skip:
                 ddl = str(CreateColumn(col).compile(dialect=c.dialect))
                 await c.exec_driver_sql('ALTER TABLE "%s"."%s" ADD COLUMN %s' % (SCHEMA, table.name, ddl))
+                if col.comment is not None:
+                    # the table is reached through the connection's path, which _orm binds to SCHEMA
+                    await c.exec_driver_sql(str(SetColumnComment(col).compile(dialect=c.dialect)))
                 added.append("%s.%s" % (table.name, col.name))
     return added
 
@@ -3113,6 +3121,56 @@ def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
             (pair + "SELECT 'unterminated;", "does not lex")):
         with pytest.raises(AssertionError, match=words):
             _create_or_refuse_tables([("900_planted.sql", src)])
+
+
+def test_the_orm_columns_step_writes_a_mapped_columns_comment(monkeypatch):
+    """_orm_columns, on a connection whose mail_messages lacks appeal_of and
+    whose every other table has every mapped column, adds that one column and
+    writes its comment, the models' literal, which is 430's mark: the replay
+    above 353 then hands 430 a marked column (430's CREATE OR REFUSE).
+    Negative control: with the models' comment taken off the column, the
+    same step writes no comment, so the assertion reads the comment."""
+    from sqlalchemy.dialects import postgresql
+
+    class _Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def all(self):
+            return self.rows
+
+    class _Conn:
+        dialect = postgresql.dialect()
+
+        def __init__(self):
+            self.sent = []
+
+        async def exec_driver_sql(self, sql):
+            self.sent.append(sql)
+            m = re.search(r"to_regclass\('\"[^\"]+\"\.\"([^\"]+)\"'\)", sql)
+            if not m:
+                return _Rows([])
+            table = models.Base.metadata.tables[m.group(1)]
+            return _Rows([(c.name,) for c in table.columns if (table.name, c.name) != ("mail_messages", "appeal_of")])
+
+    def run():
+        c = _Conn()
+        loop = asyncio.new_event_loop()
+        try:
+            added = loop.run_until_complete(_orm_columns(c, {}))
+        finally:
+            loop.close()
+        return added, [s for s in c.sent if not s.startswith("SELECT attname")]
+
+    mark = models.MailMessage.__table__.c.appeal_of.comment
+    assert mark == "ban mail appeal mark, migration 430"
+    added, ddl = run()
+    assert added == ["mail_messages.appeal_of"], added
+    assert ddl == ['ALTER TABLE "%s"."mail_messages" ADD COLUMN appeal_of UUID' % SCHEMA,
+                   "COMMENT ON COLUMN mail_messages.appeal_of IS '%s'" % mark], ddl
+    monkeypatch.setattr(models.MailMessage.__table__.c.appeal_of, "comment", None)
+    added, ddl = run()
+    assert added == ["mail_messages.appeal_of"] and not [s for s in ddl if s.startswith("COMMENT")], ddl
 
 
 def _m416_tables_block():

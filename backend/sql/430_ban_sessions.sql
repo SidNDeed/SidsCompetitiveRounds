@@ -30,17 +30,24 @@
 --                                insert. Nothing is backfilled: no appeal can
 --                                stand before this file, since the word
 --                                'ban_appeal' and the routes come with it, so
---                                every older row rightly holds NULL.
+--                                every older row rightly holds NULL. The
+--                                column carries this file's mark (CREATE OR
+--                                REFUSE below).
 --
 -- DEPLOY ORDER: THIS FILE FIRST, THE API SECOND. The api of this build writes
 -- ban_sessions rows, kind 'ban_appeal', delivery 'ban_page', and names
--- mail_messages.appeal_of in every mail write and in the fan-out; against the
--- old schema its mail writes and its ban routes fail. The previous api runs
--- on the migrated schema unchanged: it never names ban_sessions or appeal_of
--- (its rows take NULL) and writes only words both checks still admit.
+-- mail_messages.appeal_of at exactly two INSERT sites: _mail_write_message
+-- (its INSERT and the fan-out it runs; the mail send, the mail reply and the
+-- invite send write through it) and ban_appeal_send; the reply's read of its
+-- parent and the ban page's reads name it too. Against the old schema those
+-- writes, those reads and the ban routes fail. admin_mail_broadcast's INSERT
+-- does not name the column and writes on either schema. The previous api
+-- runs on the migrated schema unchanged: it never names ban_sessions or
+-- appeal_of (its rows take NULL) and writes only words both checks still
+-- admit.
 --
--- TWO TRANSACTIONS. The first creates the table, adds the column and swaps
--- each check in ONE ALTER TABLE (drop the old, add the new NOT VALID): ACCESS
+-- TWO TRANSACTIONS. The first creates the table and adds the column, each
+-- with its mark, and swaps each check in ONE ALTER TABLE (drop the old, add the new NOT VALID): ACCESS
 -- EXCLUSIVE on mail_messages and on mail_recipients for a catalog change only,
 -- no scan; rows written from then on are checked at once. `lock_timeout`
 -- (5 s) bounds the wait to start behind a transaction already in flight (an
@@ -51,28 +58,55 @@
 -- stopped between the two leaves both new checks NOT VALID; a second run
 -- issues nothing in its first transaction and validates in its second.
 --
--- CREATE OR REFUSE. ban_sessions is created when no relation of that name
--- stands in the schema. When one stands, it must be exactly this file's, or
--- the file raises with nothing changed: each column's name, place, type with
--- its modifier, not null, default expression, generated and identity kind and
--- collation; every constraint by name and definition; every index by name and
--- whole definition (unique, method, columns in order, predicate) and its
--- validity; a permanent, ordinary table with row security off, no trigger of
--- its own, no rule, no inheritance either way, and no constraint of another
--- table that references it. The same holds for mail_messages.appeal_of: added
--- when absent, and when it stands every attribute above must be this file's.
--- The owner and the privileges are not compared: they follow the role that
--- applies the file, not the file.
+-- CREATE OR REFUSE, BY THE FILE'S MARK. The file never builds on an object
+-- of its own name that it did not make. Each new object carries the file's
+-- mark, or the file refuses:
+--   - ban_sessions. No relation of that name stands in the schema: the file
+--     creates the table and its index and writes its mark, a table comment
+--     holding the SHA-256 of the statements between the DDL START and DDL
+--     END lines (comment and blank lines dropped, each line trimmed; 427's
+--     method). A name those statements create that already stands (a key's
+--     index, the index, the table's row type) refuses the run before any of
+--     them. ban_sessions stands as an ordinary table carrying exactly that
+--     mark: the step is done and nothing is written. Anything else refuses:
+--     a ban_sessions without the mark, whatever its shape (an identical one
+--     too), with another mark, or not an ordinary table.
+--   - mail_messages.appeal_of. Absent: the file adds it and writes its mark
+--     on the column (COMMENT ON COLUMN, in the block that adds it and nowhere
+--     else). Standing with exactly that mark: done, nothing written.
+--     Standing without it, whatever its shape (an identical one too): the
+--     file refuses.
+-- The two are judged each on its own. A test database built from this
+-- code's models holds appeal_of with the mark (models.py declares the same
+-- text as the column's comment) and no ban_sessions (the builds leave the
+-- file's table out), and the file runs to its end on it.
+-- WHAT A MARK SHOWS. A marked ban_sessions was made by this file. A marked
+-- appeal_of was made by this file, or by this code's own models in a test
+-- build. Nothing else is claimed: the file does not compare the shape of an
+-- object that carries its mark, and what is done to an object after it was
+-- made is not the file's to know. The owner and the privileges follow the
+-- role that applies the file; the file grants and revokes nothing.
+-- A refusal is a RAISE inside the first transaction, so the transaction ends
+-- with nothing of it changed.
+-- The two widened checks are objects of main: each standing definition is
+-- 416's (or 297's) old one, which the file swaps, or this file's, and then
+-- nothing is written; any third definition is refused.
 --
 -- RE-RUNS. A check is swapped only when the schema holds no check of its
 -- name with this file's definition; VALIDATE is issued only for a check that
--- is NOT VALID; the column is added only when absent. A second run issues no
--- DDL. Re-running 416 after this file stops at its ADD CONSTRAINT (the name
+-- is NOT VALID; the table and the column are found marked and nothing is
+-- issued for them. A second run issues no DDL and writes no comment.
+-- Re-running 416 after this file stops at its ADD CONSTRAINT (the name
 -- ck_mail_messages_kind stands with four kinds) and changes nothing.
+--
+-- POST-CHECK. The second transaction's last block reads back the two
+-- checks (exactly one names kind and exactly one names delivery, each this
+-- file's, validated) and the two marks; anything else aborts it, naming what
+-- it found.
 --
 -- SEARCH PATH. Each transaction's first block sets the path for that
 -- transaction to the session's current schema and then pg_temp, last, and
--- quote_all_identifiers off (the deparsed texts compared below read it), or
+-- quote_all_identifiers off (the deparsed check texts compared below read it), or
 -- the file refuses when the session names pg_temp. A setting made with
 -- `true` ends at its transaction's COMMIT, so the second transaction sets it
 -- again: a temporary table of the same name as a table of this file is never
@@ -83,9 +117,9 @@
 -- took is bounded per statement and per pause: every statement by its own
 -- statement_timeout (25 s), every pause between two statements by
 -- idle_in_transaction_session_timeout (5 s). PostgreSQL 16 has no limit for
--- a whole transaction, and none is claimed. The first transaction counts five
--- DO blocks and six pauses from its last SET line to COMMIT (5 x 25 s +
--- 6 x 5 s = 155 s), the second three DO blocks and four pauses (3 x 25 s +
+-- a whole transaction, and none is claimed. The first transaction counts four
+-- DO blocks and five pauses from its last SET line to COMMIT (4 x 25 s +
+-- 5 x 5 s = 125 s), the second three DO blocks and four pauses (3 x 25 s +
 -- 4 x 5 s = 95 s), each plus its COMMIT's own flush, which no timeout covers;
 -- synchronous_commit = local keeps that flush on this server. If a setting
 -- expires, that transaction rolls back with nothing of it changed, and the
@@ -118,10 +152,30 @@ BEGIN
   quoting := pg_catalog.set_config('quote_all_identifiers', 'off', true);
 END $m430path$;
 
+-- ban_sessions: created and marked, or found marked, or refused (CREATE OR
+-- REFUSE above).
 DO $m430table$
+DECLARE
+  mark CONSTANT text := 'ban sessions, DDL sha256 3a18517e9eec153562ed7fdadcc26affc4f067478dbd75572da0f0471dcf2f35';
+  taken text;
+  found text;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                   WHERE n.nspname = current_schema() AND c.relname = 'ban_sessions') THEN
+    SELECT string_agg(x.name, ', ' ORDER BY x.name) INTO taken
+      FROM (SELECT c.relname::text AS name
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = current_schema()
+               AND c.relname IN ('pk_ban_sessions', 'uq_ban_sessions_token_hash', 'ix_ban_sessions_ban')
+            UNION ALL
+            SELECT t.typname::text
+              FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+             WHERE n.nspname = current_schema() AND t.typname = 'ban_sessions') x;
+    IF taken IS NOT NULL THEN
+      RAISE EXCEPTION '430: a name this file creates already stands in schema % (found: %)',
+        current_schema(), taken;
+    END IF;
+    -- DDL START
     CREATE TABLE ban_sessions (
       steam_id    VARCHAR(20) NOT NULL,
       token_hash  VARCHAR(64) NOT NULL,
@@ -133,61 +187,20 @@ BEGIN
       CONSTRAINT fk_ban_sessions_ban FOREIGN KEY (ban_id) REFERENCES player_bans (id) ON DELETE CASCADE
     );
     CREATE INDEX ix_ban_sessions_ban ON ban_sessions (ban_id);
+    -- DDL END
+    EXECUTE format('COMMENT ON TABLE ban_sessions IS %L', mark);
+  ELSE
+    SELECT CASE WHEN c.relkind <> 'r' THEN 'not a table'
+                WHEN obj_description(c.oid, 'pg_class') = mark THEN 'marked'
+                ELSE 'unmarked' END
+      INTO found
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = current_schema() AND c.relname = 'ban_sessions';
+    IF found IS DISTINCT FROM 'marked' THEN
+      RAISE EXCEPTION '430: ban_sessions stands and is not marked by this file (found: %)', found;
+    END IF;
   END IF;
 END $m430table$;
-
--- The shape of ban_sessions, exactly (CREATE OR REFUSE). Read only.
-DO $m430shape$
-DECLARE
-  t oid;
-  tbl text;
-  cols text;
-  cons text;
-  idx text;
-BEGIN
-  SELECT c.oid INTO t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE n.nspname = current_schema() AND c.relname = 'ban_sessions' AND c.relkind = 'r';
-  SELECT format('persistence %s, row security %s/%s, own triggers %s, rules %s, inheritance %s, referenced by %s',
-                c.relpersistence, c.relrowsecurity::text, c.relforcerowsecurity::text,
-                (SELECT count(*) FROM pg_trigger g WHERE g.tgrelid = t AND NOT g.tgisinternal),
-                (SELECT count(*) FROM pg_rewrite w WHERE w.ev_class = t),
-                (SELECT count(*) FROM pg_inherits h WHERE h.inhrelid = t OR h.inhparent = t),
-                (SELECT count(*) FROM pg_constraint f WHERE f.confrelid = t AND f.conrelid <> t))
-    INTO tbl FROM pg_class c WHERE c.oid = t;
-  SELECT string_agg(format('%s %s %s default %s generated %s identity %s collation %s',
-                           a.attname, format_type(a.atttypid, a.atttypmod),
-                           CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END,
-                           COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'),
-                           CASE WHEN a.attgenerated = '' THEN '-' ELSE a.attgenerated::text END,
-                           CASE WHEN a.attidentity = '' THEN '-' ELSE a.attidentity::text END,
-                           COALESCE(co.collname::text, '-')), ', ' ORDER BY a.attnum)
-    INTO cols
-    FROM pg_attribute a
-    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-    LEFT JOIN pg_collation co ON co.oid = a.attcollation
-   WHERE a.attrelid = t AND a.attnum > 0 AND NOT a.attisdropped;
-  SELECT string_agg(format('%s %s', x.conname, pg_get_constraintdef(x.oid)), '; ' ORDER BY x.conname)
-    INTO cons FROM pg_constraint x WHERE x.conrelid = t;
-  SELECT string_agg(format('%s valid %s', regexp_replace(pg_get_indexdef(i.indexrelid), ' ON \S+ USING ', ' USING '),
-                           (i.indisvalid AND i.indisready AND i.indislive)::text), '; ' ORDER BY ic.relname)
-    INTO idx FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid WHERE i.indrelid = t;
-  IF t IS NULL
-     OR tbl IS DISTINCT FROM 'persistence p, row security false/false, own triggers 0, rules 0, inheritance 0, referenced by 0'
-     OR cols IS DISTINCT FROM
-          'steam_id character varying(20) not null default - generated - identity - collation default, '
-          'token_hash character varying(64) not null default - generated - identity - collation default, '
-          'ban_id uuid not null default - generated - identity - collation -, '
-          'issued_at timestamp with time zone not null default - generated - identity - collation -, '
-          'expires_at timestamp with time zone not null default - generated - identity - collation -'
-     OR cons IS DISTINCT FROM 'fk_ban_sessions_ban FOREIGN KEY (ban_id) REFERENCES player_bans(id) ON DELETE CASCADE; '
-                              'pk_ban_sessions PRIMARY KEY (steam_id); uq_ban_sessions_token_hash UNIQUE (token_hash)'
-     OR idx IS DISTINCT FROM 'CREATE INDEX ix_ban_sessions_ban USING btree (ban_id) valid true; '
-                             'CREATE UNIQUE INDEX pk_ban_sessions USING btree (steam_id) valid true; '
-                             'CREATE UNIQUE INDEX uq_ban_sessions_token_hash USING btree (token_hash) valid true' THEN
-    RAISE EXCEPTION '430: ban_sessions has another shape (table: %; columns: %; constraints: %; indexes: %)',
-      tbl, cols, cons, idx;
-  END IF;
-END $m430shape$;
 
 -- mail_messages.kind admits 'ban_appeal'; mail_recipients.delivery admits
 -- 'ban_page'. Each old check is found by its definition (416's, 297's) and
@@ -236,40 +249,39 @@ BEGIN
   END IF;
 END $m430checks$;
 
--- mail_messages.appeal_of: added when absent (a catalog change under the
--- ALTER's ACCESS EXCLUSIVE, no scan: no default), then every attribute of the
--- column standing is this file's, or the file refuses.
+-- mail_messages.appeal_of: added and marked (a catalog change under the
+-- ALTER's ACCESS EXCLUSIVE, no scan: no default), or found marked, or
+-- refused (CREATE OR REFUSE above).
 DO $m430column$
 DECLARE
+  mark CONSTANT text := 'ban mail appeal mark, migration 430';
   rel oid;
-  col text;
+  found text;
 BEGIN
   SELECT c.oid INTO rel FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname = current_schema() AND c.relname = 'mail_messages' AND c.relkind = 'r';
+  IF rel IS NULL THEN
+    RAISE EXCEPTION '430: mail_messages is not a table of schema %', current_schema();
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = rel AND a.attname = 'appeal_of'
                     AND a.attnum > 0 AND NOT a.attisdropped) THEN
     ALTER TABLE mail_messages ADD COLUMN appeal_of UUID;
-  END IF;
-  SELECT format('%s %s %s default %s generated %s identity %s collation %s',
-                a.attname, format_type(a.atttypid, a.atttypmod),
-                CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END,
-                COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'),
-                CASE WHEN a.attgenerated = '' THEN '-' ELSE a.attgenerated::text END,
-                CASE WHEN a.attidentity = '' THEN '-' ELSE a.attidentity::text END,
-                COALESCE(co.collname::text, '-'))
-    INTO col
-    FROM pg_attribute a
-    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-    LEFT JOIN pg_collation co ON co.oid = a.attcollation
-   WHERE a.attrelid = rel AND a.attname = 'appeal_of' AND a.attnum > 0 AND NOT a.attisdropped;
-  IF col IS DISTINCT FROM 'appeal_of uuid null default - generated - identity - collation -' THEN
-    RAISE EXCEPTION '430: mail_messages.appeal_of has another shape (found: %)', col;
+    EXECUTE format('COMMENT ON COLUMN mail_messages.appeal_of IS %L', mark);
+  ELSE
+    SELECT CASE WHEN col_description(rel, a.attnum) = mark THEN 'marked' ELSE 'unmarked' END
+      INTO found
+      FROM pg_attribute a
+     WHERE a.attrelid = rel AND a.attname = 'appeal_of' AND a.attnum > 0 AND NOT a.attisdropped;
+    IF found IS DISTINCT FROM 'marked' THEN
+      RAISE EXCEPTION '430: mail_messages.appeal_of stands and is not marked by this file (found: %)', found;
+    END IF;
   END IF;
 END $m430column$;
 
 COMMIT;
 
--- TRANSACTION 2: the path again, validate both checks (SHARE UPDATE EXCLUSIVE), then the post-check.
+-- TRANSACTION 2: the path again, validate both checks (SHARE UPDATE EXCLUSIVE), then the post-check of
+-- the checks and the marks.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL idle_in_transaction_session_timeout = '5s';
@@ -309,11 +321,30 @@ BEGIN
 END $m430validate$;
 
 -- POST-CHECK: exactly one check names kind and exactly one names delivery,
--- each this file's, validated.
+-- each this file's, validated; ban_sessions and mail_messages.appeal_of each
+-- carry this file's mark.
 DO $m430check$
 DECLARE
+  table_mark CONSTANT text := 'ban sessions, DDL sha256 3a18517e9eec153562ed7fdadcc26affc4f067478dbd75572da0f0471dcf2f35';
+  column_mark CONSTANT text := 'ban mail appeal mark, migration 430';
   found text;
+  marks text;
 BEGIN
+  SELECT format('ban_sessions %s, appeal_of %s',
+                COALESCE((SELECT CASE WHEN c.relkind = 'r' AND obj_description(c.oid, 'pg_class') = table_mark
+                                      THEN 'marked' ELSE 'unmarked' END
+                            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                           WHERE n.nspname = current_schema() AND c.relname = 'ban_sessions'), 'absent'),
+                COALESCE((SELECT CASE WHEN col_description(a.attrelid, a.attnum) = column_mark
+                                      THEN 'marked' ELSE 'unmarked' END
+                            FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                            JOIN pg_namespace n ON n.oid = c.relnamespace
+                           WHERE n.nspname = current_schema() AND c.relname = 'mail_messages'
+                             AND a.attname = 'appeal_of' AND a.attnum > 0 AND NOT a.attisdropped), 'absent'))
+    INTO marks;
+  IF marks IS DISTINCT FROM 'ban_sessions marked, appeal_of marked' THEN
+    RAISE EXCEPTION '430: post-check: the table and the column are not both marked by this file (found: %)', marks;
+  END IF;
   SELECT string_agg(format('%s %s %s', r.relname, c.conname, pg_get_constraintdef(c.oid)), '; '
                     ORDER BY r.relname, c.conname)
     INTO found

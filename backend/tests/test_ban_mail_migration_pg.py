@@ -1,26 +1,44 @@
 """Migration 430 (ban sessions; the kind ban_appeal; the delivery word
-ban_page) and its rollback (BAN-MAIL-1, bar row M5).
+ban_page; the appeal mark mail_messages.appeal_of) and its rollback
+(BAN-MAIL-1, bar row M5; fix 2: the file's own objects carry its mark, or
+the file refuses -- RULING-MIGRATION-OWN-OBJECTS).
 
 The pure cases read the files and models.py: the new checks' texts are the
 models', the old checks' texts are 416's and 297's (read from those files),
-the table is the model's column for column, and both files hold the house
-holding bound.
+the table is the model's column for column, the table's mark is the SHA-256
+of 430's DDL block, the column's mark is the models' comment, and both files
+hold the house holding bound.
 
 The live cases apply the files to a throwaway schema on a PostgreSQL cluster
 through the harness of 427's own test (SCR_MIGRATION_TEST_PG_DSN; the live
-cases FAIL without it, SCR_MIGRATION_TEST_PG_OPTOUT=1 waives them): fresh,
-twice (the second run changes no catalog row), stopped between its two
-transactions, over another shape (refused, nothing changed), under an open
-read (the first transaction waits out its lock_timeout and changes nothing;
-the second validates while the read stays open), and the rollback with a
-'ban_page' copy, an appeal and a ban session standing. Each case that can
-only pass for one reason carries a mutant of the file text as its negative
-control.
+cases FAIL without it, SCR_MIGRATION_TEST_PG_OPTOUT=1 waives them): fresh
+(every object made and marked), twice (the second run writes no row of the
+named catalogs), stopped between its two transactions, over each standing
+object without the mark and in each mixed state (refused, nothing changed),
+on a schema built from the models (runs to its end, and the api's own
+writes then succeed), under an open read (the first transaction waits out
+its lock_timeout and changes nothing; the second validates while the read
+stays open), and the rollback with a 'ban_page' copy, an appeal and a ban
+session standing, and over an unmarked table or column (refused, nothing
+changed). Each case that can only pass for one reason carries a mutant of
+the file text, or of the model, as its negative control.
+
+WHAT "NOTHING CHANGED" AND "WRITES NO ROW" MEASURE, and no wider claim: the
+xmin and ctid of every row of pg_class, pg_attribute, pg_attrdef,
+pg_constraint, pg_index, pg_depend, pg_description, pg_trigger and pg_proc
+that belongs to a relation of the case's schema, to a constraint, default,
+trigger or function of it, or (pg_depend, pg_description) names one of
+those; after a refusal also the row counts of the four tables the file
+touches. A row rewritten in place (an ANALYZE's statistics) keeps both, and
+no other catalog is read.
 """
-import asyncio
+import ast
+import hashlib
+import inspect
 import os
 import re
 import sys
+import textwrap
 import uuid
 from pathlib import Path
 
@@ -41,6 +59,7 @@ R430 = SQL_DIR / "rollback_430_ban_sessions.sql"
 F416 = SQL_DIR / "416_lobby_invites.sql"
 F297 = SQL_DIR / "297_mail.sql"
 SPLIT = "-- TRANSACTION 2"
+_TABLE_MARK = re.compile(r"'(ban sessions, DDL sha256 [0-9a-f]{64})'")
 
 
 def _text(path):
@@ -50,6 +69,31 @@ def _text(path):
 def _first_txn(text):
     assert text.count(SPLIT) == 1
     return text.split(SPLIT, 1)[0]
+
+
+def _block(text, tag):
+    got = re.findall(r"DO \$%s\$.*?END \$%s\$;\n" % (tag, tag), text, re.S)
+    assert len(got) == 1, tag
+    return got[0]
+
+
+def _without(text, tag):
+    """The file without its DO block `tag` (a mutant)."""
+    return text.replace(_block(text, tag), "")
+
+
+def _table_mark():
+    """The mark 430's table block writes: read from the file, never typed here."""
+    got = re.findall(r"mark CONSTANT text := '([^']*)';", _block(_text(F430), "m430table"))
+    assert len(got) == 1, got
+    return got[0]
+
+
+def _column_mark():
+    """The mark 430's column block writes: read from the file, never typed here."""
+    got = re.findall(r"mark CONSTANT text := '([^']*)';", _block(_text(F430), "m430column"))
+    assert len(got) == 1, got
+    return got[0]
 
 
 def _old_kind_check():
@@ -100,6 +144,43 @@ def test_the_models_carry_430s_two_checks_and_its_table():
     assert sql.count("    ALTER TABLE mail_messages ADD COLUMN appeal_of UUID;\n") == 1
 
 
+def test_the_models_column_comment_is_430s_column_mark():
+    """RULING point 2: models.py declares 430's column mark as appeal_of's comment, so a column made from the
+    models carries it. The two literals are equal; the rollback carries the same one. Mutant: one letter of
+    the model's comment changed is told apart."""
+    import models
+    model = models.MailMessage.__table__.c.appeal_of.comment
+    assert model == _column_mark()
+    for path, n in ((F430, 2), (R430, 1)):        # 430: the column block and the post-check; the rollback once
+        assert _text(path).count("'%s'" % _column_mark()) == n, path.name
+    assert model.replace("mark", "marc") != _column_mark()
+
+
+def test_430s_table_mark_is_the_digest_of_its_ddl_and_each_mark_is_written_once_where_it_is_made():
+    """The table's mark is the SHA-256 of 430's DDL block (427's method), in 430's table block and post-check
+    and in the rollback, so the statements cannot change without the mark. Each mark is written by exactly one
+    statement, inside the block that makes its object (COMMENT ON TABLE in $m430table$, COMMENT ON COLUMN in
+    $m430column$) and nowhere else in either file. Negative control: one changed DDL token fails; a comment line
+    inside the block does not."""
+    real = _text(F430)
+    want = "ban sessions, DDL sha256 %s" % m427._ddl_digest(real)
+    assert _table_mark() == want
+    assert _TABLE_MARK.findall(real) == [want, want]
+    assert _TABLE_MARK.findall(_text(R430)) == [want]
+    for old, new in (("token_hash  VARCHAR(64) NOT NULL", "token_hash  VARCHAR(65) NOT NULL"),
+                     ("ON DELETE CASCADE", "ON DELETE RESTRICT"),
+                     ("ON ban_sessions (ban_id);", "ON ban_sessions (ban_id, steam_id);")):
+        assert real.count(old) == 1, old
+        assert "ban sessions, DDL sha256 %s" % m427._ddl_digest(real.replace(old, new)) != want, old
+    inert = real.replace("    -- DDL END", "    -- a comment line inside the block\n    -- DDL END")
+    assert inert != real and "ban sessions, DDL sha256 %s" % m427._ddl_digest(inert) == want
+    for stmt, tag in (("COMMENT ON TABLE ban_sessions IS %L", "m430table"),
+                      ("COMMENT ON COLUMN mail_messages.appeal_of IS %L", "m430column")):
+        assert real.count(stmt) == 1 and stmt in _block(real, tag), stmt
+    assert real.count("EXECUTE format('COMMENT ON") == 2 and not re.findall(r"^\s*COMMENT ON", real, re.M)
+    assert "EXECUTE format('COMMENT" not in _text(R430) and not re.findall(r"^\s*COMMENT ON", _text(R430), re.M)
+
+
 def test_430_and_its_rollback_hold_the_house_bound_in_both_transactions():
     for path in (F430, R430):
         text = _text(path)
@@ -108,6 +189,13 @@ def test_430_and_its_rollback_hold_the_house_bound_in_both_transactions():
                          "SET LOCAL statement_timeout = '25s';", "SET LOCAL synchronous_commit = local;"):
                 assert half.count(line) == 1, (path.name, line)
         assert text.count("BEGIN;") == 2 and text.count("COMMIT;") == 2, path.name
+    # the header's counts are the file's: four DO blocks in 430's first transaction, three in its second and in
+    # each of the rollback's
+    for path, counts in ((F430, (4, 3)), (R430, (3, 3))):
+        halves = _text(path).split(SPLIT)
+        assert tuple(len(re.findall(r"^DO \$\w+\$$", h, re.M)) for h in halves) == counts, path.name
+    assert "four\n-- DO blocks and five pauses from its last SET line to COMMIT (4 x 25 s +\n-- 5 x 5 s = 125 s)" \
+        in _text(F430)
 
 
 # -- live ------------------------------------------------------------------------------------------
@@ -130,11 +218,53 @@ _CHECKS = ("SELECT string_agg(format('%s %s %s %s', r.relname, c.conname,"
            " '; ' ORDER BY r.relname, c.conname)"
            " FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace"
            " WHERE n.nspname = $1 AND c.contype = 'c' AND r.relname IN ('mail_messages', 'mail_recipients')")
-_XMINS = ("SELECT string_agg(format('%s %s', x.n, x.x), '; ' ORDER BY x.n) FROM ("
-          " SELECT c.conname::text AS n, c.xmin::text AS x FROM pg_constraint c JOIN pg_namespace s"
-          "   ON s.oid = c.connamespace WHERE s.nspname = $1"
-          " UNION ALL SELECT r.relname::text, r.xmin::text FROM pg_class r JOIN pg_namespace s"
-          "   ON s.oid = r.relnamespace WHERE s.nspname = $1) x")
+# The rows of the nine catalogs the claim names (module docstring), each as "catalog key xmin ctid".
+_CATALOG = """
+WITH ns AS (SELECT oid FROM pg_namespace WHERE nspname = $1),
+rel AS (SELECT c.oid FROM pg_class c WHERE c.relnamespace IN (SELECT oid FROM ns)),
+obj AS (
+  SELECT 'pg_class'::regclass::oid AS cls, oid FROM rel
+  UNION ALL SELECT 'pg_constraint'::regclass::oid, x.oid FROM pg_constraint x
+             WHERE x.conrelid IN (SELECT oid FROM rel) OR x.connamespace IN (SELECT oid FROM ns)
+  UNION ALL SELECT 'pg_attrdef'::regclass::oid, d.oid FROM pg_attrdef d WHERE d.adrelid IN (SELECT oid FROM rel)
+  UNION ALL SELECT 'pg_trigger'::regclass::oid, g.oid FROM pg_trigger g WHERE g.tgrelid IN (SELECT oid FROM rel)
+  UNION ALL SELECT 'pg_proc'::regclass::oid, p.oid FROM pg_proc p WHERE p.pronamespace IN (SELECT oid FROM ns))
+SELECT r FROM (
+  SELECT 'pg_class ' || c.oid::text || ' ' || c.xmin::text || ' ' || c.ctid::text AS r
+    FROM pg_class c WHERE c.oid IN (SELECT oid FROM rel)
+  UNION ALL SELECT 'pg_attribute ' || a.attrelid::text || '.' || a.attnum::text || ' ' || a.xmin::text || ' '
+                   || a.ctid::text FROM pg_attribute a WHERE a.attrelid IN (SELECT oid FROM rel)
+  UNION ALL SELECT 'pg_attrdef ' || d.oid::text || ' ' || d.xmin::text || ' ' || d.ctid::text
+    FROM pg_attrdef d WHERE d.adrelid IN (SELECT oid FROM rel)
+  UNION ALL SELECT 'pg_constraint ' || x.oid::text || ' ' || x.xmin::text || ' ' || x.ctid::text
+    FROM pg_constraint x WHERE x.oid IN (SELECT oid FROM obj WHERE cls = 'pg_constraint'::regclass::oid)
+  UNION ALL SELECT 'pg_index ' || i.indexrelid::text || ' ' || i.xmin::text || ' ' || i.ctid::text
+    FROM pg_index i WHERE i.indrelid IN (SELECT oid FROM rel)
+  UNION ALL SELECT 'pg_depend ' || dp.classid::text || '/' || dp.objid::text || '/' || dp.objsubid::text || '>'
+                   || dp.refclassid::text || '/' || dp.refobjid::text || '/' || dp.refobjsubid::text || ' '
+                   || dp.deptype::text || ' ' || dp.xmin::text || ' ' || dp.ctid::text
+    FROM pg_depend dp WHERE (dp.classid, dp.objid) IN (SELECT cls, oid FROM obj)
+                         OR (dp.refclassid, dp.refobjid) IN (SELECT cls, oid FROM obj)
+  UNION ALL SELECT 'pg_description ' || ds.classoid::text || '/' || ds.objoid::text || '/' || ds.objsubid::text
+                   || ' ' || ds.xmin::text || ' ' || ds.ctid::text
+    FROM pg_description ds WHERE (ds.classoid, ds.objoid) IN (SELECT cls, oid FROM obj)
+  UNION ALL SELECT 'pg_trigger ' || g.oid::text || ' ' || g.xmin::text || ' ' || g.ctid::text
+    FROM pg_trigger g WHERE g.tgrelid IN (SELECT oid FROM rel)
+  UNION ALL SELECT 'pg_proc ' || p.oid::text || ' ' || p.xmin::text || ' ' || p.ctid::text
+    FROM pg_proc p WHERE p.pronamespace IN (SELECT oid FROM ns)) t
+ORDER BY r
+"""
+_MARKS = """
+SELECT format('ban_sessions %s, appeal_of %s',
+  COALESCE((SELECT CASE WHEN c.relkind <> 'r' THEN 'not a table'
+                        WHEN obj_description(c.oid, 'pg_class') = $2 THEN 'marked' ELSE 'unmarked' END
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relname = 'ban_sessions'), 'absent'),
+  COALESCE((SELECT CASE WHEN col_description(a.attrelid, a.attnum) = $3 THEN 'marked' ELSE 'unmarked' END
+              FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relname = 'mail_messages' AND a.attname = 'appeal_of' AND a.attnum > 0
+               AND NOT a.attisdropped), 'absent'))
+"""
 OLD = ("mail_messages ck_mail_messages_kind true CHECK ((kind = ANY (ARRAY['direct'::text, 'system_broadcast'::text, "
        "'invite'::text]))); mail_recipients mail_recipients_delivery_check true CHECK ((delivery = ANY "
        "(ARRAY['delivered'::text, 'suppressed'::text])))")
@@ -142,12 +272,14 @@ NEW = ("mail_messages ck_mail_messages_kind true CHECK ((kind = ANY (ARRAY['dire
        "'invite'::text, 'ban_appeal'::text]))); mail_recipients ck_mail_recipients_delivery true CHECK ((delivery = ANY "
        "(ARRAY['delivered'::text, 'suppressed'::text, 'ban_page'::text])))")
 HALF = NEW.replace(" true CHECK", " false CHECK").replace("text])))", "text]))) NOT VALID")
+BOTH_MARKED = "ban_sessions marked, appeal_of marked"
 
 
 class _Case(m427._Case):
     def __init__(self, setup=""):
         super().__init__([], setup=_setup() + setup)
         self.schema = "m430_%s" % uuid.uuid4().hex[:10]
+        self.setup = self.setup.replace("@SCHEMA@", self.schema)
 
     async def checks(self):
         return await self.conn.fetchval(_CHECKS, self.schema)
@@ -164,42 +296,92 @@ class _Case(m427._Case):
             " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = 'mail_messages'"
             " AND a.attname = 'appeal_of' AND NOT a.attisdropped", self.schema)
 
-    async def xmins(self):
-        return await self.conn.fetchval(_XMINS, self.schema)
+    async def marks(self):
+        return await self.conn.fetchval(_MARKS, self.schema, _table_mark(), _column_mark())
+
+    async def catalog(self):
+        return [r[0] for r in await self.conn.fetch(_CATALOG, self.schema)]
+
+    async def counts(self):
+        out = {}
+        for t in ("player_bans", "mail_messages", "mail_recipients", "ban_sessions"):
+            if await self.conn.fetchval("SELECT to_regclass($1) IS NOT NULL", '"%s".%s' % (self.schema, t)):
+                out[t] = await self.conn.fetchval('SELECT count(*) FROM "%s".%s' % (self.schema, t))
+        return out
 
 
-def test_430_fresh_then_twice_the_second_run_changes_no_catalog_row(live):
+def _moved(before, after):
+    """The rows of the catalog snapshot that differ, for a failure message."""
+    return sorted(set(before) ^ set(after))[:12]
+
+
+def _before_last_commit(text, sql):
+    head, sep, tail = text.rpartition("COMMIT;")
+    assert sep
+    return head + sql + "\n" + sep + tail
+
+
+def _mutant_fresh(name):
+    text = _text(F430)
+    if name is None:
+        return text
+    if name == "the column's mark written again before the last COMMIT":
+        return _before_last_commit(text, "COMMENT ON COLUMN mail_messages.appeal_of IS '%s';" % _column_mark())
+    line = {"the table's mark not written": "    EXECUTE format('COMMENT ON TABLE ban_sessions IS %L', mark);\n",
+            "the column's mark not written":
+                "    EXECUTE format('COMMENT ON COLUMN mail_messages.appeal_of IS %L', mark);\n"}[name]
+    assert text.count(line) == 1, name
+    return text.replace(line, "")
+
+
+@pytest.mark.parametrize("mutant", [None, "the table's mark not written", "the column's mark not written",
+                                    "the column's mark written again before the last COMMIT"])
+def test_430_fresh_makes_and_marks_every_object_and_its_second_run_writes_no_catalog_row(live, mutant):
+    """None stands: the file makes ban_sessions and appeal_of and marks each, widens both checks, and a second
+    run writes no row of the nine catalogs (module docstring). MUTANTS: either mark not written (the post-check
+    refuses the file); the column's mark written again in the second transaction (a pg_description row
+    rewritten: the second run moves it). Control: the file."""
+    sql = _mutant_fresh(mutant)
+
     async def go():
         async with _Case() as c:
             assert await c.checks() == OLD
-            assert await c.apply(_text(F430)) is None
-            assert await c.checks() == NEW and await c.has_table() and await c.has_mark() == "uuid"
-            before = await c.xmins()
-            assert await c.apply(_text(F430)) is None
-            assert await c.xmins() == before and await c.checks() == NEW
-            # the new words are admitted, any other is refused
-            mid, bid = uuid.uuid4(), uuid.uuid4()
-            await c.conn.execute("INSERT INTO mail_messages (id, kind) VALUES ($1, 'ban_appeal')", mid)
-            await c.conn.execute("INSERT INTO mail_recipients (message_id, recipient_id, delivery)"
-                                 " VALUES ($1, $2, 'ban_page')", mid, uuid.uuid4())
-            await c.conn.execute("INSERT INTO player_bans (id, steam_id) VALUES ($1, '1')", bid)
-            await c.conn.execute("INSERT INTO ban_sessions VALUES ('1', repeat('a', 64), $1, now(), now())", bid)
-            for bad in ("INSERT INTO mail_messages (id, kind) VALUES (gen_random_uuid(), 'other')",
-                        "INSERT INTO mail_recipients (message_id, recipient_id, delivery)"
-                        " VALUES ('%s', gen_random_uuid(), 'other')" % mid):
-                with pytest.raises(asyncpg.CheckViolationError):
-                    await c.conn.execute(bad)
+            first = await c.apply(sql)
+            made = first is None and await c.checks() == NEW and await c.marks() == BOTH_MARKED
+            before = await c.catalog()
+            second = await c.apply(sql)
+            after = await c.catalog()
+            quiet = second is None and after == before and await c.checks() == NEW
+            if mutant is None:
+                assert made and quiet, (first, second, _moved(before, after))
+                # the new words are admitted, any other is refused
+                mid, bid = uuid.uuid4(), uuid.uuid4()
+                await c.conn.execute("INSERT INTO mail_messages (id, kind) VALUES ($1, 'ban_appeal')", mid)
+                await c.conn.execute("INSERT INTO mail_recipients (message_id, recipient_id, delivery)"
+                                     " VALUES ($1, $2, 'ban_page')", mid, uuid.uuid4())
+                await c.conn.execute("INSERT INTO player_bans (id, steam_id) VALUES ($1, '1')", bid)
+                await c.conn.execute("INSERT INTO ban_sessions VALUES ('1', repeat('a', 64), $1, now(), now())", bid)
+                for bad in ("INSERT INTO mail_messages (id, kind) VALUES (gen_random_uuid(), 'other')",
+                            "INSERT INTO mail_recipients (message_id, recipient_id, delivery)"
+                            " VALUES ('%s', gen_random_uuid(), 'other')" % mid):
+                    with pytest.raises(asyncpg.CheckViolationError):
+                        await c.conn.execute(bad)
+            else:
+                assert not (made and quiet), (mutant, "the mutant left the case green")
+                if mutant.endswith("COMMIT"):
+                    assert made and second is None and [r for r in _moved(before, after)
+                                                         if r.startswith("pg_description")], _moved(before, after)
     _run(go())
 
 
 def test_430_stopped_between_its_two_transactions_is_taken_up_by_a_second_run(live):
-    """The first transaction alone leaves both new checks NOT VALID; the whole
-    file then validates them. Mutant: the first transaction without NOT VALID
-    validates at once, and the half state is not reached."""
+    """The first transaction alone leaves both new checks NOT VALID and both objects marked; the whole file
+    then validates the checks. Mutant: the first transaction without NOT VALID validates at once, and the half
+    state is not reached."""
     async def go():
         async with _Case() as c:
             assert await c.apply(_first_txn(_text(F430))) is None
-            assert await c.checks() == HALF and await c.has_table()
+            assert await c.checks() == HALF and await c.has_table() and await c.marks() == BOTH_MARKED
             assert await c.apply(_text(F430)) is None
             assert await c.checks() == NEW
         async with _Case() as c:
@@ -210,25 +392,279 @@ def test_430_stopped_between_its_two_transactions_is_taken_up_by_a_second_run(li
     _run(go())
 
 
-def test_430_over_another_shape_refuses_and_changes_nothing(live):
-    """A ban_sessions of another shape refuses the file: the checks stay 416's
-    and 297's. Negative control: the file's own shape passes the same check."""
+# -- standing objects without the mark, and the mixed states: refused, nothing changed ----------------------
+
+def _own_shape():
+    own = re.findall(r"(CREATE TABLE ban_sessions \(.*?\n    \);)\n    (CREATE INDEX [^;]*;)", _text(F430), re.S)
+    assert len(own) == 1
+    return own[0]
+
+
+def _unmarked_tables():
+    """A ban_sessions standing without the mark: fix 1's sixteen planted shapes (each the file's own but for one
+    attribute), the file's own shape exactly, three of turn 1 (a text key, the key alone, a view), and the round's
+    collation named "default" of another schema (the case's own) on token_hash. Under the mark each is one case:
+    an unmarked standing table, refused whatever its shape."""
+    table, index = _own_shape()
+
+    def col(old, new):
+        assert table.count(old) == 1, old
+        return table.replace(old, new) + index
+    return {
+        "type modifier": col("token_hash  VARCHAR(64) NOT NULL", "token_hash  VARCHAR(65) NOT NULL"),
+        "not null": col("token_hash  VARCHAR(64) NOT NULL", "token_hash  VARCHAR(64)"),
+        "default": col("issued_at   TIMESTAMPTZ NOT NULL", "issued_at   TIMESTAMPTZ NOT NULL DEFAULT now()"),
+        "generated": col("token_hash  VARCHAR(64) NOT NULL",
+                         "token_hash  VARCHAR(64) GENERATED ALWAYS AS (repeat('a', 64)) STORED NOT NULL"),
+        "collation": col("steam_id    VARCHAR(20) NOT NULL", 'steam_id    VARCHAR(20) COLLATE "C" NOT NULL'),
+        "constraint": col("ON DELETE CASCADE", "ON DELETE RESTRICT"),
+        "unique index": table + index.replace("CREATE INDEX", "CREATE UNIQUE INDEX"),
+        "index predicate": table + index.replace("(ban_id);", "(ban_id) WHERE ban_id IS NOT NULL;"),
+        "index columns": table + index.replace("(ban_id);", "(ban_id, steam_id);"),
+        "index order": table + index.replace("(ban_id);", "(ban_id DESC);"),
+        "unlogged": table.replace("CREATE TABLE ban_sessions", "CREATE UNLOGGED TABLE ban_sessions") + index,
+        "row security": table + index + "ALTER TABLE ban_sessions ENABLE ROW LEVEL SECURITY;",
+        "trigger": (table + index + "CREATE FUNCTION bs_t430() RETURNS trigger LANGUAGE plpgsql"
+                    " AS $f$BEGIN RETURN NEW; END$f$;"
+                    "CREATE TRIGGER bs_t430 BEFORE INSERT ON ban_sessions FOR EACH ROW EXECUTE FUNCTION bs_t430();"),
+        "rule": table + index + "CREATE RULE bs_r430 AS ON UPDATE TO ban_sessions DO ALSO NOTIFY bs430;",
+        "inheritance": "CREATE TABLE bs_parent430 ();" + table + index + "ALTER TABLE ban_sessions INHERIT bs_parent430;",
+        "referenced": table + index + "CREATE TABLE bs_ref430 (s VARCHAR(20) REFERENCES ban_sessions (steam_id));",
+        "own shape, identical": table + index,
+        "a text key": "CREATE TABLE ban_sessions (steam_id text PRIMARY KEY);",
+        "the key alone": ("CREATE TABLE ban_sessions (steam_id VARCHAR(20) NOT NULL, token_hash VARCHAR(64) NOT NULL,"
+                          " ban_id UUID NOT NULL, issued_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,"
+                          " CONSTRAINT pk_ban_sessions PRIMARY KEY (steam_id));"),
+        "a view": "CREATE VIEW ban_sessions AS SELECT 1 AS x;",
+        "a collation named default of another schema":
+            ('CREATE COLLATION "@SCHEMA@"."default" (provider = libc, locale = \'C\');'
+             + col("token_hash  VARCHAR(64) NOT NULL", 'token_hash  VARCHAR(64) COLLATE "@SCHEMA@"."default" NOT NULL')),
+    }
+
+
+def _unmarked_columns():
+    """A mail_messages.appeal_of standing without the mark: fix 1's four planted shapes, the round's three (a
+    check, a unique index, a foreign key of its own), and the file's own shape exactly. The case's seed row
+    stands before each, so a NOT NULL one is filled before it is set."""
+    return {
+        "type": "ALTER TABLE mail_messages ADD COLUMN appeal_of text;",
+        "not null": ("ALTER TABLE mail_messages ADD COLUMN appeal_of uuid; UPDATE mail_messages SET appeal_of ="
+                     " gen_random_uuid(); ALTER TABLE mail_messages ALTER COLUMN appeal_of SET NOT NULL;"),
+        "default": "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid DEFAULT gen_random_uuid();",
+        "generated": "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid GENERATED ALWAYS AS (id) STORED;",
+        "a check of its own": "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid CHECK (appeal_of IS NULL);",
+        "a unique index of its own": ("ALTER TABLE mail_messages ADD COLUMN appeal_of uuid;"
+                                      " CREATE UNIQUE INDEX ux_m430_appeal_of ON mail_messages (appeal_of);"),
+        "a foreign key of its own": "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid REFERENCES player_bans (id);",
+        "own shape, identical": "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid;",
+    }
+
+
+_SEED = ("INSERT INTO player_bans (id, steam_id) VALUES (gen_random_uuid(), '1');"
+         "INSERT INTO mail_messages (id, kind) VALUES ('00000000-0000-4000-8000-000000000430', 'direct');"
+         "INSERT INTO mail_recipients (message_id, recipient_id, delivery)"
+         " VALUES ('00000000-0000-4000-8000-000000000430', gen_random_uuid(), 'delivered');")
+_TABLE_JUDGED = ("    IF found IS DISTINCT FROM 'marked' THEN\n"
+                 "      RAISE EXCEPTION '430: ban_sessions stands and is not marked by this file (found: %)', found;\n"
+                 "    END IF;\n")
+_COLUMN_JUDGED = ("    IF found IS DISTINCT FROM 'marked' THEN\n"
+                  "      RAISE EXCEPTION '430: mail_messages.appeal_of stands and is not marked by this file"
+                  " (found: %)', found;\n"
+                  "    END IF;\n")
+_NAMES_JUDGED = ("    IF taken IS NOT NULL THEN\n"
+                 "      RAISE EXCEPTION '430: a name this file creates already stands in schema % (found: %)',\n"
+                 "        current_schema(), taken;\n"
+                 "    END IF;\n")
+
+
+def _cut(line):
+    text = _text(F430)
+    assert text.count(line) == 1, line
+    return text.replace(line, "")
+
+
+def _marked_table():
+    return "".join(_own_shape()) + "COMMENT ON TABLE ban_sessions IS '%s';" % _table_mark()
+
+
+def _marked_column():
+    return ("ALTER TABLE mail_messages ADD COLUMN appeal_of uuid;"
+            " COMMENT ON COLUMN mail_messages.appeal_of IS '%s';" % _column_mark())
+
+
+def _refused_states():
+    """{name: (setup, the refusal's words, the judgment the mutant takes out)}. Every state is refused by the
+    first transaction; the mutant takes that judgment out of the first transaction, so the post-check refuses in
+    the second, after the first committed: a refusal that changed things, which the case tells apart."""
+    out = {}
+    for name, shape in _unmarked_tables().items():
+        out["table: " + name] = (shape, "ban_sessions stands and is not marked by this file", _TABLE_JUDGED)
+    for name, shape in _unmarked_columns().items():
+        out["column: " + name] = (shape, "appeal_of stands and is not marked by this file", _COLUMN_JUDGED)
+    out["mixed: a marked table beside an unmarked column"] = (
+        _marked_table() + "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid;",
+        "appeal_of stands and is not marked by this file", _COLUMN_JUDGED)
+    out["mixed: an unmarked table beside a marked column"] = (
+        "".join(_own_shape()) + _marked_column(), "ban_sessions stands and is not marked by this file", _TABLE_JUDGED)
+    out["mixed: a table of another mark"] = (
+        "".join(_own_shape()) + "COMMENT ON TABLE ban_sessions IS 'ban sessions, DDL sha256 %s';" % ("0" * 64),
+        "ban_sessions stands and is not marked by this file", _TABLE_JUDGED)
+    out["mixed: a column of another mark"] = (
+        "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid; COMMENT ON COLUMN mail_messages.appeal_of IS 'other';",
+        "appeal_of stands and is not marked by this file", _COLUMN_JUDGED)
+    out["mixed: no table, a name it creates standing"] = (
+        "CREATE TABLE bs_other430 (x uuid); CREATE INDEX ix_ban_sessions_ban ON bs_other430 (x);",
+        "a name this file creates already stands", _NAMES_JUDGED)
+    return out
+
+
+@pytest.mark.parametrize("state", sorted(_refused_states()))
+def test_430_refuses_each_standing_object_without_its_mark_and_changes_nothing(live, state):
+    """RULING points 1, 2 and 7: each state refuses the file in its first transaction, with nothing changed (the
+    catalog rows of the module docstring, the four tables' row counts, the checks still 416's and 297's).
+    MUTANT, per state: the first transaction without the judgment that refuses it; the post-check refuses
+    instead, after the first transaction committed, and the case tells that apart. Control: the file."""
+    setup, words, judged = _refused_states()[state]
+
+    async def outcome(sql):
+        async with _Case(_SEED + setup) as c:
+            before, counts = await c.catalog(), await c.counts()
+            got = await c.apply(sql)
+            after = await c.catalog()
+            ok = (got is not None and words in got and after == before and await c.counts() == counts
+                  and await c.checks() == OLD)
+            return ok, got, _moved(before, after)
+
     async def go():
-        for other in ("CREATE TABLE ban_sessions (steam_id text PRIMARY KEY);",
-                      "CREATE TABLE ban_sessions (steam_id VARCHAR(20) NOT NULL, token_hash VARCHAR(64) NOT NULL,"
-                      " ban_id UUID NOT NULL, issued_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,"
-                      " CONSTRAINT pk_ban_sessions PRIMARY KEY (steam_id));",
-                      "CREATE VIEW ban_sessions AS SELECT 1 AS x;"):
-            async with _Case(other) as c:
-                got = await c.apply(_text(F430))
-                assert got is not None and ("another shape" in got or "already exists" in got), (other, got)
-                assert await c.checks() == OLD, other
-        own = re.findall(r"(CREATE TABLE ban_sessions \(.*?\n    \);)\n    (CREATE INDEX [^;]*;)", _text(F430), re.S)
-        assert len(own) == 1
-        async with _Case(own[0][0] + own[0][1]) as c:
+        real = await outcome(_text(F430))
+        mutant = await outcome(_cut(judged))
+        return real, mutant
+    real, mutant = _run(go())
+    assert real[0], (state, real)
+    assert not mutant[0], (state, "the mutant left the case green", mutant)
+
+
+def test_430_runs_to_its_end_over_its_own_marked_objects(live):
+    """The control of the states above: a ban_sessions and an appeal_of each carrying this file's mark, as the
+    first transaction leaves them, with the old checks: the file issues nothing for either, widens the checks and
+    ends. Mutant: the table's mark of another digest is refused (the mark is read, not its presence)."""
+    async def go():
+        async with _Case(_marked_table() + _marked_column()) as c:
+            before = [r for r in await c.catalog() if r.startswith("pg_description")]
             assert await c.apply(_text(F430)) is None
-            assert await c.checks() == NEW
+            assert await c.checks() == NEW and await c.marks() == BOTH_MARKED
+            assert [r for r in await c.catalog() if r.startswith("pg_description")] == before
+        async with _Case(_marked_table().replace(_table_mark(), _table_mark()[:-1] + "0") + _marked_column()) as c:
+            got = await c.apply(_text(F430))
+            assert got is not None and "ban_sessions stands and is not marked" in got, got
     _run(go())
+
+
+# -- a database built from the models (RULING points 1, 2 and 7) ---------------------------------------------
+
+def _left_out():
+    """The tables a numbered file above 353 creates, which a build from the models leaves to the files: the
+    reading test_pc_trades' build uses (_create_or_refuse_tables), not a list typed here."""
+    import test_pc_trades
+    left = test_pc_trades._create_or_refuse_tables()
+    assert left.get("ban_sessions") == "430_ban_sessions.sql", left
+    return left
+
+
+def _source_text(fn, head):
+    """The one text(...) literal of `fn`'s source that holds `head`: the api's own statement."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    got = [n.args[0].value for n in ast.walk(tree)
+           if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "text" and n.args
+           and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str) and head in n.args[0].value]
+    assert len(got) == 1, (fn.__name__, head, len(got))
+    return got[0]
+
+
+@pytest.mark.parametrize("mutant", [None, "the models' comment taken off appeal_of"])
+def test_a_database_built_from_the_models_reaches_430_and_the_apis_own_writes_succeed(live, monkeypatch, mutant):
+    """Every mapped table but the ones the files above 353 create (ban_sessions among them) is built by
+    create_all; the build writes appeal_of's comment (col_description is 430's column mark). 430 then runs to its
+    end on it: ban_sessions made and marked, the column found marked. The api's own writes then succeed: the
+    mint's INSERT into ban_sessions (its text, read from _ban_mint), the appeal's INSERT and its fan-out (read
+    from ban_appeal_send; _BAN_APPEAL_FANOUT_SQL: the one admin's copy), and an admin's reply through _mail_write_message, whose
+    fan-out writes the banned author's copy as 'ban_page'. MUTANT: the models' comment taken off the column:
+    the build writes none and 430 refuses the column. Control: the models."""
+    import models
+    import main
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    if mutant:
+        monkeypatch.setattr(models.MailMessage.__table__.c.appeal_of, "comment", None)
+    left = _left_out()
+    tables = [t for t in models.Base.metadata.sorted_tables if t.name not in left]
+    schema = "m430m_%s" % uuid.uuid4().hex[:10]
+    url = m427.DSN.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    async def go():
+        conn = await asyncpg.connect(m427.DSN)
+        await conn.execute('CREATE SCHEMA "%s"' % schema)
+        engine = create_async_engine(url, poolclass=NullPool, connect_args={"server_settings": {
+            "search_path": '"%s"' % schema}})
+        try:
+            async with engine.begin() as c:
+                await c.run_sync(lambda sc: models.Base.metadata.create_all(sc, tables=tables))
+            await conn.execute('SET search_path TO "%s"' % schema)
+            built = await conn.fetchval(
+                "SELECT col_description('mail_messages'::regclass, a.attnum) FROM pg_attribute a"
+                " WHERE a.attrelid = 'mail_messages'::regclass AND a.attname = 'appeal_of'")
+            assert not await conn.fetchval("SELECT to_regclass('ban_sessions') IS NOT NULL")
+            try:
+                await conn.execute(_text(F430))
+                err = None
+            except asyncpg.PostgresError as e:
+                await conn.execute("ROLLBACK")
+                err = str(e)
+            if mutant:
+                return built, err, None
+            marks = await conn.fetchval(_MARKS, schema, _table_mark(), _column_mark())
+            async with AsyncSession(engine, expire_on_commit=False) as db:
+                banned = models.Player(steam_id="9430001", display_name="m430 banned")
+                admin = models.Player(steam_id="9430002", display_name="m430 admin")
+                db.add_all([banned, admin, models.AdminUser(steam_id="9430002")])
+                await db.flush()
+                ban = models.PlayerBan(steam_id=banned.steam_id, reason="m430", banned_by_steam_id=admin.steam_id)
+                db.add(ban)
+                await db.flush()
+                await db.execute(text(_source_text(main._ban_mint, "INSERT INTO ban_sessions")), {
+                    "sid": banned.steam_id, "th": hashlib.sha256(b"m430").hexdigest(), "bid": ban.id, "ttl": 60})
+                mid = uuid.uuid4()
+                await db.execute(text(_source_text(main.ban_appeal_send, "INSERT INTO mail_messages")), {
+                    "id": mid, "sid": banned.id, "subj": "m430 appeal", "body": "m430 body", "key": uuid.uuid4()})
+                fanned = len((await db.execute(text(main._BAN_APPEAL_FANOUT_SQL),
+                                               {"mid": mid, "sid": banned.id})).fetchall())
+                reply, _fanned = await main._mail_write_message(
+                    db, admin.id, kind="direct", thread_id=mid, in_reply_to=mid, subject="m430 reply",
+                    body="m430 reply body", idempotency_key=uuid.uuid4(), via="game",
+                    addressees=[(banned.id, "to", False)], appeal_of=banned.id)
+                await db.commit()
+                rows = (await db.execute(text(
+                    "SELECT m.kind, m.appeal_of = CAST(:pid AS uuid) AS marked, r.delivery FROM mail_messages m"
+                    " LEFT JOIN mail_recipients r ON r.message_id = m.id AND r.recipient_id = CAST(:pid AS uuid)"
+                    " WHERE m.id IN (CAST(:a AS uuid), CAST(:b AS uuid)) ORDER BY m.kind"),
+                    {"pid": banned.id, "a": mid, "b": reply})).all()
+                sessions = (await db.execute(text("SELECT count(*) FROM ban_sessions"))).scalar()
+            return built, err, (marks, [tuple(r) for r in rows], sessions, fanned)
+        finally:
+            await engine.dispose()
+            await conn.execute('DROP SCHEMA IF EXISTS "%s" CASCADE' % schema)
+            await conn.close()
+
+    built, err, after = _run(go())
+    if mutant:
+        assert built is None and err is not None and "appeal_of stands and is not marked" in err, (built, err)
+        return
+    assert built == _column_mark() and err is None, (built, err)
+    marks, rows, sessions, fanned = after
+    assert marks == BOTH_MARKED and sessions == 1 and fanned == 1, (marks, sessions, fanned)
+    assert rows == [("ban_appeal", True, None), ("direct", True, "ban_page")], rows
 
 
 def test_430_under_an_open_read(live):
@@ -260,28 +696,32 @@ def test_430_under_an_open_read(live):
     _run(go())
 
 
+# -- the rollback ----------------------------------------------------------------------------------------------
+
+async def _rollback_world(c):
+    assert await c.apply(_text(F430)) is None
+    mid, ord_mid, bid = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    player, admin = uuid.uuid4(), uuid.uuid4()
+    await c.conn.execute("INSERT INTO mail_messages (id, kind) VALUES ($1, 'ban_appeal'), ($2, 'direct')",
+                         mid, ord_mid)
+    await c.conn.execute("INSERT INTO mail_recipients (message_id, recipient_id, delivery) VALUES"
+                         " ($1, $2, 'delivered'), ($3, $4, 'ban_page'), ($3, $2, 'suppressed')",
+                         mid, admin, ord_mid, player)
+    await c.conn.execute("INSERT INTO player_bans (id, steam_id) VALUES ($1, '1')", bid)
+    await c.conn.execute("INSERT INTO ban_sessions VALUES ('1', repeat('b', 64), $1, now(), now())", bid)
+    return mid, ord_mid, player, admin
+
+
 def test_the_rollback_with_a_ban_page_copy_an_appeal_and_a_session_standing(live):
     """The rollback turns the 'ban_page' copy into 'suppressed' and the appeal
-    into 'direct', drops ban_sessions, and puts 416's and 297's checks back; a
-    second run changes nothing, and 430 applies again after it. Mutant: the
-    rollback without its UPDATE of the copies is refused at its VALIDATE (the
-    old delivery check refuses the copy), with the copy still 'ban_page'."""
-    async def setup(c):
-        assert await c.apply(_text(F430)) is None
-        mid, ord_mid, bid = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-        player, admin = uuid.uuid4(), uuid.uuid4()
-        await c.conn.execute("INSERT INTO mail_messages (id, kind) VALUES ($1, 'ban_appeal'), ($2, 'direct')",
-                             mid, ord_mid)
-        await c.conn.execute("INSERT INTO mail_recipients (message_id, recipient_id, delivery) VALUES"
-                             " ($1, $2, 'delivered'), ($3, $4, 'ban_page'), ($3, $2, 'suppressed')",
-                             mid, admin, ord_mid, player)
-        await c.conn.execute("INSERT INTO player_bans (id, steam_id) VALUES ($1, '1')", bid)
-        await c.conn.execute("INSERT INTO ban_sessions VALUES ('1', repeat('b', 64), $1, now(), now())", bid)
-        return mid, ord_mid, player, admin
-
+    into 'direct', drops the marked ban_sessions and appeal_of, and puts 416's
+    and 297's checks back; a second run writes no catalog row, and 430 applies
+    again after it. Mutant: the rollback without its UPDATE of the copies is
+    refused at its VALIDATE (the old delivery check refuses the copy), with the
+    copy still 'ban_page'."""
     async def go():
         async with _Case() as c:
-            mid, ord_mid, player, admin = await setup(c)
+            mid, ord_mid, player, admin = await _rollback_world(c)
             assert await c.apply(_text(R430)) is None
             assert await c.checks() == OLD and not await c.has_table() and await c.has_mark() is None
             kinds = {r["id"]: r["kind"] for r in await c.conn.fetch("SELECT id, kind FROM mail_messages")}
@@ -290,13 +730,14 @@ def test_the_rollback_with_a_ban_page_copy_an_appeal_and_a_session_standing(live
                 "SELECT message_id, recipient_id, delivery FROM mail_recipients"))
             assert rows == sorted([(str(mid), str(admin), "delivered"), (str(ord_mid), str(player), "suppressed"),
                                    (str(ord_mid), str(admin), "suppressed")])
-            before = await c.xmins()
+            before = await c.catalog()
             assert await c.apply(_text(R430)) is None
-            assert await c.xmins() == before
+            after = await c.catalog()
+            assert after == before, _moved(before, after)
             assert await c.apply(_text(F430)) is None
-            assert await c.checks() == NEW
+            assert await c.checks() == NEW and await c.marks() == BOTH_MARKED
         async with _Case() as c:
-            await setup(c)
+            await _rollback_world(c)
             line = "    UPDATE mail_recipients SET delivery = 'suppressed' WHERE delivery = 'ban_page';\n"
             assert _text(R430).count(line) == 1
             got = await c.apply(_text(R430).replace(line, ""))
@@ -305,93 +746,45 @@ def test_the_rollback_with_a_ban_page_copy_an_appeal_and_a_session_standing(live
     _run(go())
 
 
-# -- FIX1 F2: every attribute the comparison reads, each refused with nothing changed -------------------------
-
-def _own_shape():
-    own = re.findall(r"(CREATE TABLE ban_sessions \(.*?\n    \);)\n    (CREATE INDEX [^;]*;)", _text(F430), re.S)
-    assert len(own) == 1
-    return own[0]
-
-
-def _other_shapes():
-    """One ban_sessions per attribute the shape comparison reads, each the file's own but for that attribute.
-    Not among them: an identity column, which PostgreSQL admits only on an integer type, so no column of this
-    table's types can carry one; the comparison reads attidentity all the same."""
-    table, index = _own_shape()
-
-    def col(old, new):
-        assert table.count(old) == 1, old
-        return table.replace(old, new) + index
-    return {
-        "type modifier": col("token_hash  VARCHAR(64) NOT NULL", "token_hash  VARCHAR(65) NOT NULL"),
-        "not null": col("token_hash  VARCHAR(64) NOT NULL", "token_hash  VARCHAR(64)"),
-        "default": col("issued_at   TIMESTAMPTZ NOT NULL", "issued_at   TIMESTAMPTZ NOT NULL DEFAULT now()"),
-        "generated": col("token_hash  VARCHAR(64) NOT NULL",
-                         "token_hash  VARCHAR(64) GENERATED ALWAYS AS (repeat('a', 64)) STORED NOT NULL"),
-        "collation": col("steam_id    VARCHAR(20) NOT NULL", 'steam_id    VARCHAR(20) COLLATE "C" NOT NULL'),
-        "constraint": col("ON DELETE CASCADE", "ON DELETE RESTRICT"),
-        "unique index": table + index.replace("CREATE INDEX", "CREATE UNIQUE INDEX"),
-        "index predicate": table + index.replace("(ban_id);", "(ban_id) WHERE ban_id IS NOT NULL;"),
-        "index columns": table + index.replace("(ban_id);", "(ban_id, steam_id);"),
-        "index order": table + index.replace("(ban_id);", "(ban_id DESC);"),
-        "unlogged": table.replace("CREATE TABLE ban_sessions", "CREATE UNLOGGED TABLE ban_sessions") + index,
-        "row security": table + index + "ALTER TABLE ban_sessions ENABLE ROW LEVEL SECURITY;",
-        "trigger": (table + index + "CREATE FUNCTION bs_t430() RETURNS trigger LANGUAGE plpgsql"
-                    " AS $f$BEGIN RETURN NEW; END$f$;"
-                    "CREATE TRIGGER bs_t430 BEFORE INSERT ON ban_sessions FOR EACH ROW EXECUTE FUNCTION bs_t430();"),
-        "rule": table + index + "CREATE RULE bs_r430 AS ON UPDATE TO ban_sessions DO ALSO NOTIFY bs430;",
-        "inheritance": "CREATE TABLE bs_parent430 ();" + table + index + "ALTER TABLE ban_sessions INHERIT bs_parent430;",
-        "referenced": table + index + "CREATE TABLE bs_ref430 (s VARCHAR(20) REFERENCES ban_sessions (steam_id));",
-    }
+_ROLLBACK_JUDGED = (
+    "  IF (tbl IS NOT NULL AND tbl <> 'marked') OR (col IS NOT NULL AND col <> 'marked') THEN\n"
+    "    RAISE EXCEPTION 'rollback 430: ban_sessions or mail_messages.appeal_of stands without 430''s mark"
+    " (found: ban_sessions %, appeal_of %)',\n"
+    "      COALESCE(tbl, 'absent'), COALESCE(col, 'absent');\n"
+    "  END IF;\n")
 
 
-@pytest.mark.parametrize("attribute", sorted(_other_shapes()) + ["own (control)"])
-def test_430_refuses_each_attribute_of_another_shape_and_changes_nothing(live, attribute):
-    """Each attribute alone refuses the file, and no catalog row of the schema moves (the xmins of every
-    constraint and relation before and after are equal); the checks stay 416's and 297's. Control: the file's
-    own shape, standing before the file, passes."""
-    shape = "".join(_own_shape()) if attribute == "own (control)" else _other_shapes()[attribute]
+@pytest.mark.parametrize("unmarked", ["the table", "the column"])
+def test_the_rollback_refuses_an_unmarked_table_or_column_and_changes_nothing(live, unmarked):
+    """RULING point 4: after 430, with the table's (or the column's) mark taken off, the rollback refuses in its
+    first block with nothing changed (the catalog rows, the four tables' row counts, the checks still this
+    file's). MUTANT: the rollback without that judgment: it drops only what is marked, its post-check refuses
+    after the first transaction committed, and the case tells that apart. Control: the rollback."""
+    off = {"the table": "COMMENT ON TABLE ban_sessions IS NULL",
+           "the column": "COMMENT ON COLUMN mail_messages.appeal_of IS NULL"}[unmarked]
+    words = {"the table": "found: ban_sessions unmarked, appeal_of marked",
+             "the column": "found: ban_sessions marked, appeal_of unmarked"}[unmarked]
+    assert _text(R430).count(_ROLLBACK_JUDGED) == 1
+
+    async def outcome(sql):
+        async with _Case() as c:
+            await _rollback_world(c)
+            await c.conn.execute(off)
+            before, counts = await c.catalog(), await c.counts()
+            got = await c.apply(sql)
+            after = await c.catalog()
+            ok = (got is not None and words in got and after == before and await c.counts() == counts
+                  and await c.checks() == NEW)
+            return ok, got, _moved(before, after)
 
     async def go():
-        async with _Case(shape) as c:
-            before = await c.xmins()
-            got = await c.apply(_text(F430))
-            if attribute == "own (control)":
-                assert got is None and await c.checks() == NEW, got
-                return
-            assert got is not None and "ban_sessions has another shape" in got, (attribute, got)
-            assert await c.xmins() == before and await c.checks() == OLD, attribute
-    _run(go())
+        return await outcome(_text(R430)), await outcome(_text(R430).replace(_ROLLBACK_JUDGED, ""))
+    real, mutant = _run(go())
+    assert real[0], (unmarked, real)
+    assert not mutant[0], (unmarked, "the mutant left the case green", mutant)
 
 
-_MARK_SHAPES = {
-    "type": "appeal_of text",
-    "not null": "appeal_of uuid NOT NULL",
-    "default": "appeal_of uuid DEFAULT gen_random_uuid()",
-    "generated": "appeal_of uuid GENERATED ALWAYS AS (id) STORED",
-}
-
-
-@pytest.mark.parametrize("attribute", sorted(_MARK_SHAPES) + ["own (control)"])
-def test_430_refuses_a_mark_column_of_another_shape_and_changes_nothing(live, attribute):
-    """mail_messages.appeal_of standing before the file with one attribute not the file's refuses it with
-    nothing changed (a uuid has no collation, an identity needs an integer type: neither can differ here).
-    Control: a column of the file's own shape passes, and the file adds no second one."""
-    col = "appeal_of uuid" if attribute == "own (control)" else _MARK_SHAPES[attribute]
-
-    async def go():
-        async with _Case("ALTER TABLE mail_messages ADD COLUMN %s;" % col) as c:
-            before = await c.xmins()
-            got = await c.apply(_text(F430))
-            if attribute == "own (control)":
-                assert got is None and await c.checks() == NEW and await c.has_mark() == "uuid", got
-                return
-            assert got is not None and "appeal_of has another shape" in got, (attribute, got)
-            assert await c.xmins() == before and await c.checks() == OLD and not await c.has_table(), attribute
-    _run(go())
-
-
-# -- FIX1 F6: a temporary table of a name the files use, in both transactions of both files ---------------------
+# -- FIX1 F6: a temporary table of the same name, in both transactions of both files ---------------------
 
 _SHADOWS = ("CREATE TEMP TABLE mail_messages (id uuid, kind text);"
             "CREATE TEMP TABLE mail_recipients (message_id uuid, delivery text);"
@@ -402,13 +795,6 @@ _TEMP = ("SELECT string_agg(format('%s %s', c.relname, (SELECT string_agg(a.attn
          " ORDER BY c.relname) || ' / ' || COALESCE((SELECT string_agg(x.conname, ',' ORDER BY x.conname)"
          " FROM pg_constraint x JOIN pg_class r ON r.oid = x.conrelid WHERE r.relnamespace = pg_my_temp_schema()),"
          " '-') FROM pg_class c WHERE c.relnamespace = pg_my_temp_schema() AND c.relkind = 'r'")
-
-
-def _without(text, tag):
-    """The file without its DO block `tag` (a mutant)."""
-    got = re.findall(r"DO \$%s\$.*?END \$%s\$;\n" % (tag, tag), text, re.S)
-    assert len(got) == 1, tag
-    return text.replace(got[0], "")
 
 
 @pytest.mark.parametrize("mutant", [None, "430 m430path", "430 m430path2", "rollback r430path",
