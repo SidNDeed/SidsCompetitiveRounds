@@ -666,6 +666,32 @@ def _297_defaults():
     return got
 
 
+def _files_tables_read_by(sql, have):
+    """The CREATE TABLE statements, read from the numbered files, of every relation `sql` reads (FROM or JOIN)
+    that the schema lacks (`have`: the names it holds), each after the tables it references that it also lacks.
+    Each relation must be made by exactly one statement across the files. The models map neither
+    ffa_match_players (154) nor ovt_matches (120), and the mail fan-out reads both to judge a shared match, so a
+    create_all schema lacks them; the models-built case makes them as the files do."""
+    files = sorted(SQL_DIR.glob("[0-9]*.sql"))
+    texts = [f.read_text(encoding="utf-8") for f in files]
+    out, done = [], set(have)
+
+    def make(name):
+        if name in done:
+            return
+        pat = r"(CREATE TABLE (?:IF NOT EXISTS )?%s\s*\(.*?\r?\n\);)" % re.escape(name)
+        blocks = [b for x in texts for b in re.findall(pat, x, re.S)]
+        assert len(blocks) == 1, (name, len(blocks))
+        done.add(name)
+        for ref in re.findall(r"REFERENCES\s+(\w+)", blocks[0]):
+            make(ref)
+        out.append(blocks[0])
+
+    for rel in sorted(set(re.findall(r"\b(?:FROM|JOIN)\s+(\w+)\b(?!\s*\()", sql))):
+        make(rel)
+    return out
+
+
 def _left_out():
     """The tables a numbered file above 353 creates, which a build from the models leaves to the files: the
     reading test_pc_trades' build uses (_create_or_refuse_tables), not a list typed here."""
@@ -722,6 +748,12 @@ def test_a_database_built_from_the_models_reaches_430_and_the_apis_own_writes_su
                                        " WHERE a.attrelid = 'mail_messages'::regclass AND a.attname = $1"
                                        " AND d.oid IS NULL", col):
                     await conn.execute("ALTER TABLE mail_messages ALTER COLUMN %s SET DEFAULT %s" % (col, expr))
+            have = {r[0] for r in await conn.fetch("SELECT tablename FROM pg_tables WHERE schemaname = $1", schema)}
+            made = _files_tables_read_by(" ".join((main._MAIL_FANOUT_SQL, main._BAN_APPEAL_FANOUT_SQL,
+                                                   main._MAIL_REV_BUMP_SQL)), have)
+            assert len(made) == 5, [m.splitlines()[0] for m in made]     # 154's three, 120's two
+            for stmt in made:
+                await conn.execute(stmt)
             built = await conn.fetchval(
                 "SELECT col_description('mail_messages'::regclass, a.attnum) FROM pg_attribute a"
                 " WHERE a.attrelid = 'mail_messages'::regclass AND a.attname = 'appeal_of'")
