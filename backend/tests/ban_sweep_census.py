@@ -1279,8 +1279,11 @@ BY_HAND: dict = {
 OPEN_ROUTES = {
     ("POST", "/api/v1/auth/steam/banned"): (
         "the ban session's mint (BAN-MAIL-1, BAN-R1): open only to an account under an active ban (409"
-        " not_banned otherwise, before Steam and again under the identity key); writes only the account's own"
-        " ban_sessions row, which the three ban routes alone read"),
+        " not_banned otherwise, before Steam and again under the identity key); writes the account's own"
+        " ban_sessions row, which the three ban routes alone read; and once a ticket is verified and the mint's"
+        " transaction has ended, ALT-BAN-1's recording (_ban_ticket_seen), while a recording key is loaded and"
+        " the ban stands under the identity key: the account's steam_signin_facts row and, as the ticket and the"
+        " address give them, its steam_family_shares, conn_markers and ban_regions rows"),
     ("POST", "/api/v1/ban/appeal"): (
         "the ban appeal (BAN-MAIL-1, BAN-R1): reached only through the ban session (_ban_caller), 409"
         " not_banned once the ban has ended; writes one ban_appeal message from the account to the admins"

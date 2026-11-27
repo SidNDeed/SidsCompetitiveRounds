@@ -90219,6 +90219,7 @@ async def steam_auth_banned(req: SteamAuthRequest, db: AsyncSession = Depends(ge
         except Exception as ex:
             print("[BAN-SESSION] recording abandoned: %s" % type(ex).__name__)
     if isinstance(outcome, HTTPException):
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
         raise outcome
     return outcome
 
@@ -90289,13 +90290,17 @@ async def ban_me(request: Request, db: AsyncSession = Depends(get_db)):
     banned_at, ban_expires_at, ban_seconds_left, appeal_rev. After the ban's
     end, banned false and the four facts null. appeal_rev is the count of
     the items GET /api/v1/ban/appeal shows. Writes nothing."""
-    caller = await _ban_caller(request, db)
-    ban = caller["ban"]
-    rev = await _ban_appeal_rev(db, await _ban_page_player(db, caller["steam_id"]))
-    if ban is None:
-        return {"banned": False, "reason": None, "banned_at": None, "ban_expires_at": None,
-                "ban_seconds_left": None, "appeal_rev": rev}
-    return {"banned": True, **_ban_facts(ban), "appeal_rev": rev}
+    try:
+        caller = await _ban_caller(request, db)
+        ban = caller["ban"]
+        rev = await _ban_appeal_rev(db, await _ban_page_player(db, caller["steam_id"]))
+        if ban is None:
+            return {"banned": False, "reason": None, "banned_at": None, "ban_expires_at": None,
+                    "ban_seconds_left": None, "appeal_rev": rev}
+        return {"banned": True, **_ban_facts(ban), "appeal_rev": rev}
+    except HTTPException:
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+        raise
 
 
 
@@ -90371,64 +90376,68 @@ async def ban_appeal_send(req: _BanAppealReq, request: Request, db: AsyncSession
     holds another text), censored, appeal_unavailable (no live players row);
     429 appeal_rate_limited; 503 appeal_no_admin (no admin to address).
     A chat mute does not stop it. Answers {id, accepted}."""
-    caller = await _ban_caller(request, db)
-    if caller["ban"] is None:
-        raise HTTPException(status_code=409, detail="not_banned")
-    key = _mail_parse_key(req.idempotency_key)
-    subject = _mail_text_or_raise(req.subject, field="subject", subject=True)
-    body = _mail_text_or_raise(req.body, field="body", subject=False)
-    sid = caller["steam_id"]
-    rows = await _mail_lock_identities(db, sid, missing={sid: (400, "appeal_unavailable")})
-    pid = rows[sid]["id"]
-    await _mail_lock_sender(db, pid)
-    ban = await _ban_session_ban(db, sid)
-    if ban is None:
-        raise HTTPException(status_code=409, detail="not_banned")
-    if ban["id"] != caller["ban"]["id"]:
-        raise HTTPException(status_code=401, detail="ban_session_required")
-    derived = _ban_appeal_key(pid, key)
-    prior = (await db.execute(text(
-        "SELECT id, subject, body FROM mail_messages WHERE sender_id = :sid AND idempotency_key = :k"
-    ), {"sid": pid, "k": derived})).mappings().first()
-    if prior is not None:
-        if prior["subject"] != subject or prior["body"] != body:
-            raise HTTPException(status_code=400, detail="idempotency_key_reused")
-        await db.rollback()
-        return {"id": str(prior["id"]), "accepted": True}
-    sender = dict((await db.execute(text(
-        "SELECT id, steam_id, display_name FROM players WHERE id = :pid"), {"pid": pid})).mappings().first())
-    await _mail_censor_or_raise(db, sender, subject, body)
-    await _ban_appeal_rate_or_raise(db, pid)
-    mid = uuid.uuid4()
-    await db.execute(text(
-        "INSERT INTO mail_messages"
-        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via, appeal_of)"
-        " VALUES (:id, :sid, 'ban_appeal', :id, NULL, :subj, :body, :key, 'game', :sid)"
-    ), {"id": mid, "sid": pid, "subj": subject, "body": body, "key": derived})
-    n = len((await db.execute(text(_BAN_APPEAL_FANOUT_SQL), {"mid": mid, "sid": pid})).fetchall())
-    if n == 0:
-        await db.rollback()
-        raise HTTPException(status_code=503, detail="appeal_no_admin")
-    await db.execute(text(
-        "UPDATE mail_messages SET recipient_count = CAST(:n AS integer) WHERE id = :mid"), {"n": n, "mid": mid})
-    await db.execute(text(_MAIL_REV_BUMP_SQL), {"mid": mid})
-    # #scr-admin: the plain name (no id), the subject and the body's first
-    # characters, each through the outbox's mention-safe helpers; a failure
-    # is printed as a class name and swallowed.
     try:
-        async with db.begin_nested():
-            await db.execute(text(
-                "INSERT INTO pending_channel_posts (channel_id, content) VALUES (:ch, :c)"
-            ), {"ch": MAIL_ADMIN_CHANNEL_ID,
-                "c": "**Ban appeal** from **%s**: %s\n%s" % (
-                    _dtext.escape_name(sender.get("display_name") or "?", 128),
-                    _mail_discord_safe(subject, MAIL_SUBJECT_MAX),
-                    _mail_discord_safe(body, BAN_APPEAL_DISCORD_BODY))})
-    except Exception as ex:
-        print("[BAN-APPEAL] channel post failed: %s" % type(ex).__name__)
-    await db.commit()
-    print("[BAN-APPEAL] sent")
-    return {"id": str(mid), "accepted": True}
+        caller = await _ban_caller(request, db)
+        if caller["ban"] is None:
+            raise HTTPException(status_code=409, detail="not_banned")
+        key = _mail_parse_key(req.idempotency_key)
+        subject = _mail_text_or_raise(req.subject, field="subject", subject=True)
+        body = _mail_text_or_raise(req.body, field="body", subject=False)
+        sid = caller["steam_id"]
+        rows = await _mail_lock_identities(db, sid, missing={sid: (400, "appeal_unavailable")})
+        pid = rows[sid]["id"]
+        await _mail_lock_sender(db, pid)
+        ban = await _ban_session_ban(db, sid)
+        if ban is None:
+            raise HTTPException(status_code=409, detail="not_banned")
+        if ban["id"] != caller["ban"]["id"]:
+            raise HTTPException(status_code=401, detail="ban_session_required")
+        derived = _ban_appeal_key(pid, key)
+        prior = (await db.execute(text(
+            "SELECT id, subject, body FROM mail_messages WHERE sender_id = :sid AND idempotency_key = :k"
+        ), {"sid": pid, "k": derived})).mappings().first()
+        if prior is not None:
+            if prior["subject"] != subject or prior["body"] != body:
+                raise HTTPException(status_code=400, detail="idempotency_key_reused")
+            await db.rollback()
+            return {"id": str(prior["id"]), "accepted": True}
+        sender = dict((await db.execute(text(
+            "SELECT id, steam_id, display_name FROM players WHERE id = :pid"), {"pid": pid})).mappings().first())
+        await _mail_censor_or_raise(db, sender, subject, body)
+        await _ban_appeal_rate_or_raise(db, pid)
+        mid = uuid.uuid4()
+        await db.execute(text(
+            "INSERT INTO mail_messages"
+            "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via, appeal_of)"
+            " VALUES (:id, :sid, 'ban_appeal', :id, NULL, :subj, :body, :key, 'game', :sid)"
+        ), {"id": mid, "sid": pid, "subj": subject, "body": body, "key": derived})
+        n = len((await db.execute(text(_BAN_APPEAL_FANOUT_SQL), {"mid": mid, "sid": pid})).fetchall())
+        if n == 0:
+            await db.rollback()
+            raise HTTPException(status_code=503, detail="appeal_no_admin")
+        await db.execute(text(
+            "UPDATE mail_messages SET recipient_count = CAST(:n AS integer) WHERE id = :mid"), {"n": n, "mid": mid})
+        await db.execute(text(_MAIL_REV_BUMP_SQL), {"mid": mid})
+        # #scr-admin: the plain name (no id), the subject and the body's first
+        # characters, each through the outbox's mention-safe helpers; a failure
+        # is printed as a class name and swallowed.
+        try:
+            async with db.begin_nested():
+                await db.execute(text(
+                    "INSERT INTO pending_channel_posts (channel_id, content) VALUES (:ch, :c)"
+                ), {"ch": MAIL_ADMIN_CHANNEL_ID,
+                    "c": "**Ban appeal** from **%s**: %s\n%s" % (
+                        _dtext.escape_name(sender.get("display_name") or "?", 128),
+                        _mail_discord_safe(subject, MAIL_SUBJECT_MAX),
+                        _mail_discord_safe(body, BAN_APPEAL_DISCORD_BODY))})
+        except Exception as ex:
+            print("[BAN-APPEAL] channel post failed: %s" % type(ex).__name__)
+        await db.commit()
+        print("[BAN-APPEAL] sent")
+        return {"id": str(mid), "accepted": True}
+    except HTTPException:
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+        raise
 
 
 
@@ -90443,22 +90452,26 @@ async def ban_appeal_thread(request: Request, cursor: str = Query(""),
     id). Each item holds five keys: id, from ("you" for the caller's own,
     "admin" for every other), subject, body, created_at. No sender, no
     addressee and no name is selected. Writes nothing."""
-    caller = await _ban_caller(request, db)
-    if caller["ban"] is None:
-        raise HTTPException(status_code=401, detail="ban_session_required")
-    c_at, c_id = _mail_cursor_decode(cursor)
-    pid = await _ban_page_player(db, caller["steam_id"])
-    if pid is None:
-        return {"items": [], "next_cursor": None}
-    rows = (await db.execute(text(
-        "SELECT m.id, (m.sender_id = :pid) AS mine, m.subject, m.body, m.created_at"
-        + _BAN_APPEAL_ITEMS_FROM_SQL +
-        "   AND (CAST(:c_at AS timestamptz) IS NULL OR m.created_at < CAST(:c_at AS timestamptz)"
-        "        OR (m.created_at = CAST(:c_at AS timestamptz) AND m.id < CAST(:c_id AS uuid)))"
-        " ORDER BY m.created_at DESC, m.id DESC LIMIT :n"
-    ), {"pid": pid, "days": MAIL_RETENTION_DAYS, "c_at": c_at, "c_id": c_id,
-        "n": limit + 1})).mappings().all()
-    page, nxt = _mail_page(rows, limit)
-    return {"items": [{"id": str(r["id"]), "from": "you" if r["mine"] else "admin", "subject": r["subject"],
-                       "body": r["body"], "created_at": _mail_iso(r["created_at"])} for r in page],
-            "next_cursor": nxt}
+    try:
+        caller = await _ban_caller(request, db)
+        if caller["ban"] is None:
+            raise HTTPException(status_code=401, detail="ban_session_required")
+        c_at, c_id = _mail_cursor_decode(cursor)
+        pid = await _ban_page_player(db, caller["steam_id"])
+        if pid is None:
+            return {"items": [], "next_cursor": None}
+        rows = (await db.execute(text(
+            "SELECT m.id, (m.sender_id = :pid) AS mine, m.subject, m.body, m.created_at"
+            + _BAN_APPEAL_ITEMS_FROM_SQL +
+            "   AND (CAST(:c_at AS timestamptz) IS NULL OR m.created_at < CAST(:c_at AS timestamptz)"
+            "        OR (m.created_at = CAST(:c_at AS timestamptz) AND m.id < CAST(:c_id AS uuid)))"
+            " ORDER BY m.created_at DESC, m.id DESC LIMIT :n"
+        ), {"pid": pid, "days": MAIL_RETENTION_DAYS, "c_at": c_at, "c_id": c_id,
+            "n": limit + 1})).mappings().all()
+        page, nxt = _mail_page(rows, limit)
+        return {"items": [{"id": str(r["id"]), "from": "you" if r["mine"] else "admin", "subject": r["subject"],
+                           "body": r["body"], "created_at": _mail_iso(r["created_at"])} for r in page],
+                "next_cursor": nxt}
+    except HTTPException:
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+        raise

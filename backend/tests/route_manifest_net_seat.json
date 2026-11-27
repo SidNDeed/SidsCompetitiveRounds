@@ -1534,7 +1534,7 @@
           ],
           "main",
           "steam_auth_banned",
-          "ac75edc0884e325c0fb3e445131b1f26253c235f"
+          "6897ee1308144f9a05448347e4a8d061895ae4fe"
         ],
         [
           "/api/v1/ban/appeal",
@@ -1543,7 +1543,7 @@
           ],
           "main",
           "ban_appeal_thread",
-          "280fa15e934b5c05d7064aea19b22d98d12d5ced"
+          "7e0d25b96f9ebfe42c1cdb4c05e0b4e9de0a5695"
         ],
         [
           "/api/v1/ban/appeal",
@@ -1552,7 +1552,7 @@
           ],
           "main",
           "ban_appeal_send",
-          "ffd819d1a79adefce51cf938d8ead366bfbde9b6"
+          "4f37a0cf46dec84dee266038b07ca88c667b1cce"
         ],
         [
           "/api/v1/ban/me",
@@ -1561,7 +1561,7 @@
           ],
           "main",
           "ban_me",
-          "58034c6a990ccb19951a3f236d8aa44b0bfdb088"
+          "d8b829331cb6ab7856885720512fc536026e8064"
         ],
         [
           "/api/v1/bets",

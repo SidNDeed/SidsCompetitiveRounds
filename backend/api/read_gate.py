@@ -30,9 +30,12 @@ Classes, and what the gate requires of each:
   PORTAL        the handler's portal token check runs as today; the gate
                 counts and refuses nothing
   BAN           the two GET ban routes (BAN-MAIL-1): the handler's ban session
-                check (main._ban_caller, X-Ban-Token) runs; the gate counts
-                and refuses nothing. A banned account holds no session, so a
-                gate that required one would refuse every read these serve
+                check (main._ban_caller, X-Ban-Token) runs; in log and
+                enforce the gate counts the request by the presence of its
+                ban token (it reads no table and authenticates nothing), and
+                in every stage it refuses nothing. A banned account holds no
+                session, so a gate that required one would refuse every read
+                these serve
   INTERNAL      the internal key, required by rate_limit_gate and by the
                 handler as today; the gate counts and refuses nothing
   BOT_ONLY      enforce: the internal key only (403 internal_key_required);

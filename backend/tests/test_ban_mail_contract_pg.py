@@ -16,7 +16,8 @@ Step 3, the mint, POST /api/v1/auth/steam/banned:
       410 as they were.
   _ban_caller: no header, an unknown token, an expired one, one bound to an earlier ban: 401
       ban_session_required with no Cache-Control mark; a session token is not a ban token.
-Every case that builds its world runs with STEAM_AUTH_ENFORCE on and off.
+Every case that builds its world runs with STEAM_AUTH_ENFORCE on and off. Every refusal class of the four routes
+writes the one line `[BAN-GATE] refused route=<template>` and names no account, token, ticket or player.
 Every mutant has its negative control in the same test.
 
 CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
@@ -527,3 +528,98 @@ def test_the_three_routes_refuse_401_with_no_cache_mark_and_no_route_takes_the_o
             assert got == (401, "ban_session_required", None), (label, method, path, got)
     assert out["mint401"] == (401, None)
 
+
+# -- the refusal line (contract C13, BAN-R12) ------------------------------------------------------------------
+
+_GATE_PREFIX = "[BAN-GATE] "
+
+
+@pytest.mark.parametrize("enforce", [False, True])
+@pytest.mark.parametrize("mutant", [False, True])
+def test_every_refusal_class_of_the_four_routes_writes_the_one_gate_line(monkeypatch, capsys, enforce, mutant):
+    """Each refusal class of the four routes (its status, route by route) writes exactly one line
+    `[BAN-GATE] refused route=<template>`, and no line of that request names the account, the token, the ticket
+    or the player's name; a 200 writes no such line (control). MUTANT: main._ban_gate_refused a no-op turns every
+    refusal case red, and no 200 case."""
+    out = {}
+
+    async def body(env):
+        _world(env, enforce=enforce)
+        _steam(env), _seen(env)
+        if mutant:
+            env.mp.setattr(main, "_ban_gate_refused", lambda request=None: None)
+        admin = await _admin(env)
+        p = await env.player("Gate Line Account")
+        q = await env.player("Gate Line Free")
+        d = await env.player("Gate Line Deleted")
+        got = {}
+        secrets_ = [p.sid, q.sid, d.sid, "Gate Line Account", "Gate Line Free", "Gate Line Deleted", "0a1b2c3d4e5f"]
+
+        async def ask(label, template, coro):
+            capsys.readouterr()
+            r = await coro
+            text = capsys.readouterr().out
+            got[label] = (r.status_code, template, [ln for ln in text.splitlines() if ln.startswith(_GATE_PREFIX)],
+                          [w for w in secrets_ if w in text])
+            return r
+        mint_t, me_t, appeal_t = "/api/v1/auth/steam/banned", ME, APPEAL
+        async with _client(env) as c:
+            await _ban(c, admin, p.sid)
+            await _ban(c, admin, d.sid)
+            await ask("mint 400", mint_t, _mint(c, p.sid, ticket="zz-not-hex"))
+            await ask("mint 409", mint_t, _mint(c, q.sid))
+            ok = await ask("mint 200", mint_t, _mint(c, p.sid))
+            token = ok.json()["ban_token"]
+            secrets_.append(token)
+            await ask("mint 429", mint_t, _mint(c, p.sid))
+            await _age(env, p.sid)
+            _steam(env, verdict="not_ok")
+            await ask("mint 401", mint_t, _mint(c, p.sid))
+            _steam(env)
+            _world(env, key=False, enforce=enforce)
+            await ask("mint 503", mint_t, _mint(c, p.sid))
+            _world(env, enforce=enforce)
+            await env.conn.execute("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES ($1)",
+                                   main._hash_steam_id(d.sid))
+            await ask("mint 410", mint_t, _mint(c, d.sid))
+            await ask("me 401", me_t, c.get(ME))
+            await ask("me 200", me_t, c.get(ME, headers=bh(token)))
+            await ask("appeal 401", appeal_t, _appeal(c, "not-a-ban-token"))
+            await ask("appeal 400", appeal_t, _appeal(c, token, subject=""))
+            await ask("appeal 200", appeal_t, _appeal(c, token))
+            await ask("appeal 429", appeal_t, _appeal(c, token))
+            await ask("thread 401", appeal_t, c.get(APPEAL))
+            await ask("thread 400", appeal_t, c.get(APPEAL, params={"cursor": "!!"}, headers=bh(token)))
+            await ask("thread 200", appeal_t, c.get(APPEAL, headers=bh(token)))
+            env.serial += 1
+            ghost = str(main_steam_base() + 910000 + env.serial)
+            secrets_.append(ghost)
+            await _ban(c, admin, ghost)
+            gtoken = (await _mint(c, ghost)).json()["ban_token"]
+            secrets_.append(gtoken)
+            await ask("appeal 400 unavailable", appeal_t, _appeal(c, gtoken))
+            lonely, ltoken = await _banned(env, c, admin, "Gate Line Lonely")
+            secrets_.extend([lonely.sid, "Gate Line Lonely", ltoken])
+            await env.conn.execute(
+                "INSERT INTO player_bans (id, steam_id, reason, banned_by_steam_id, banned_at, expires_at)"
+                " VALUES (gen_random_uuid(), $1, 'admin banned', $1, NOW(), NOW() + INTERVAL '1 day')", admin)
+            await ask("appeal 503", appeal_t, _appeal(c, ltoken))
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
+            await ask("appeal 409", appeal_t, _appeal(c, token))
+            await ask("thread 401 after", appeal_t, c.get(APPEAL, headers=bh(token)))
+        out["got"] = got
+    case(monkeypatch, body, prefix="bmail")
+    got = out["got"]
+    for label, (status, _t, _g, _n) in got.items():
+        assert status == int(label.split()[1]), (label, status)      # each case reached its class
+    assert {(label.split()[0], int(label.split()[1])) for label in got if not label.endswith(" 200")} == {
+        ("mint", 400), ("mint", 409), ("mint", 429), ("mint", 401), ("mint", 503), ("mint", 410), ("me", 401),
+        ("appeal", 401), ("appeal", 400), ("appeal", 429), ("appeal", 503), ("appeal", 409), ("thread", 401),
+        ("thread", 400)}
+    assert all(named == [] for _s, _t, _g, named in got.values()), got
+    wrong = sorted(label for label, (status, template, lines, _n) in got.items()
+                   if lines != ([] if status == 200 else ["[BAN-GATE] refused route=%s" % template]))
+    if mutant:
+        assert wrong == sorted(label for label, v in got.items() if v[0] != 200), wrong
+    else:
+        assert wrong == [], [(label, got[label]) for label in wrong]
