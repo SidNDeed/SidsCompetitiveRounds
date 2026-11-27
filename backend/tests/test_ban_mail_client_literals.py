@@ -16,6 +16,9 @@ What is read, and what each must match on the server:
   BAN_MINT_SPACING_S;
 - every snake-case word BanRules and BanState quote is a word the server's ban routes write (the string constants
   of their functions), or one of OTHER below, each with the surface it belongs to.
+- answer by answer (FIX1 F5, below): every branch of the server function that builds an answer the client parses
+  carries every key its parser reads, and the sender words, the (status, code) pairs, the waits, the page size
+  against the handler's own bound and the refusal text's limits are compared with what the server emits;
 Each check has a mutant (a changed copy, a renamed key, a moved limit) that turns it red; the copies as they stand
 are the control. Follow-up (filed): once the fold's files reach main, this test reads them from plugin/, and the
 copies and the manifest go, in one commit.
@@ -223,3 +226,308 @@ def test_each_mutant_turns_the_literal_check_red(mutant):
         t["excerpt"] = t["excerpt"].replace("?limit=50", "?limit=51")
     assert t != texts
     assert failures(t), mutant
+
+
+# -- FIX1 F5: each answer the client reads, the keys it parses against the keys THAT answer emits ---------------
+#
+# The check above takes the union of every string the ban routes hold, so a key renamed in one answer stays green
+# while the same word stands in another (a lookup, another answer). Here each client parser is paired with the
+# server function that builds the answer it reads, and EVERY branch that answers (each returned dict, `**` of a
+# helper or of a local dict expanded) must carry every key the parser reads. The server side is read from the
+# functions' own source (inspect), so a mutant is that source with one key renamed.
+
+EMITTERS = ("_ban_facts", "_ban_mint", "_ban_mint_spaced", "ban_me", "ban_appeal_thread", "_ban_appeal_rate_or_raise",
+            "_ban_caller", "ban_appeal_send", "check_player_registered", "_ban_gate_detail")
+# client parser -> (the server function that builds the 200 answer it reads, the answer)
+PARSERS = {
+    "ParseBanSession": ("_ban_mint", "POST /api/v1/auth/steam/banned 200 (steam_auth_banned answers _ban_mint's)"),
+    "ParseBanMe": ("ban_me", "GET /api/v1/ban/me 200"),
+    "ParseAppealPage": ("ban_appeal_thread", "GET /api/v1/ban/appeal 200"),
+    "ParseModCheck": ("check_player_registered", "GET /api/v1/mod/check/{steam_id} 200, the fallback"),
+}
+# client method that compares (status, code) pairs -> the server functions whose refusals it reads
+CODE_READERS = {
+    "ClassifyMint": ("_ban_mint",),
+    "ClassifyBanMe": ("ban_me", "_ban_caller"),
+    "AppealRefusalText": ("ban_appeal_send", "ban_appeal_thread", "_ban_caller", "_ban_appeal_rate_or_raise"),
+}
+# a client pair no branch of its server functions emits, and why that is right
+UNEMITTED = {("ClassifyBanMe", 409, "not_banned"):
+             "GET /ban/me answers 200 banned false after the ban's end; the client's 409 arm is a tolerance"}
+# the refusals the client takes as 'unavailable' by status alone, by the server function that emits them
+UNAVAILABLE = {"ClassifyMint": {"_ban_mint": ("ban_session_unavailable", "account_deleted")},
+               "AppealRefusalText": {"ban_appeal_send": ("appeal_no_admin",)}}
+NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "ten": 10}
+
+
+def emitter_sources():
+    import textwrap
+    return {name: textwrap.dedent(inspect.getsource(getattr(main, name))) for name in EMITTERS}
+
+
+def _fn(srcs, name):
+    return ast.parse(srcs[name]).body[0]
+
+
+def _answer(node):
+    """(status, dict node) of a returned value: a dict (200), JSONResponse(dict or content=dict, status_code=N),
+    the first element of a tuple; (None, None) for anything else."""
+    if isinstance(node, ast.Tuple) and node.elts:
+        node = node.elts[0]
+    if isinstance(node, ast.Dict):
+        return 200, node
+    if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "JSONResponse":
+        kw = {k.arg: k.value for k in node.keywords}
+        status = kw["status_code"].value if isinstance(kw.get("status_code"), ast.Constant) else 200
+        return status, (node.args[0] if node.args else kw.get("content"))
+    return None, None
+
+
+def _keys(d, fn, srcs):
+    keys = set()
+    for k, v in zip(d.keys, d.values):
+        if isinstance(k, ast.Constant):
+            keys.add(k.value)
+        elif k is None and isinstance(v, ast.Call) and getattr(v.func, "id", None) in srcs:
+            branches = _returned(srcs, v.func.id)
+            assert len(branches) == 1, v.func.id
+            keys |= branches[0]
+        elif k is None and isinstance(v, ast.Name):
+            local = [n.value for n in ast.walk(fn) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
+                     and any(isinstance(t, ast.Name) and t.id == v.id for t in n.targets)]
+            assert len(local) == 1, v.id
+            keys |= _keys(local[0], fn, srcs)
+        else:
+            keys.add("<a key this reader cannot name>")
+    return frozenset(keys)
+
+
+def _returned(srcs, name, status=200):
+    """The key set of every branch of `name` that returns an answer of `status`."""
+    fn = _fn(srcs, name)
+    out = []
+    for r in ast.walk(fn):
+        if isinstance(r, ast.Return) and r.value is not None:
+            st, d = _answer(r.value)
+            if st == status and isinstance(d, ast.Dict):
+                out.append(_keys(d, fn, srcs))
+    return out
+
+
+def _items(srcs):
+    """The key sets of the thread's item dicts (each `items` built by a comprehension)."""
+    fn = _fn(srcs, "ban_appeal_thread")
+    return [frozenset(k.value for k in c.elt.keys if isinstance(k, ast.Constant))
+            for c in ast.walk(fn) if isinstance(c, ast.ListComp) and isinstance(c.elt, ast.Dict)]
+
+
+def _refusals(srcs, name):
+    """(status, code, headers) of every HTTPException(...) and JSONResponse(status_code>=400) in `name`: the
+    code is a string detail, detail's 'error', or the content's 'error'; headers the header names it sets."""
+    out = []
+    for c in ast.walk(_fn(srcs, name)):
+        if not isinstance(c, ast.Call) or getattr(c.func, "id", None) not in ("HTTPException", "JSONResponse"):
+            continue
+        kw = {k.arg: k.value for k in c.keywords}
+        if not isinstance(kw.get("status_code"), ast.Constant):
+            continue
+        body = kw.get("detail") if c.func.id == "HTTPException" else kw.get("content")
+        code, keys = None, frozenset()
+        if isinstance(body, ast.Constant):
+            code = body.value
+        elif isinstance(body, ast.Dict):
+            pairs = {k.value: v for k, v in zip(body.keys, body.values) if isinstance(k, ast.Constant)}
+            keys = frozenset(pairs)
+            code = pairs["error"].value if isinstance(pairs.get("error"), ast.Constant) else None
+        heads = kw.get("headers")
+        names = frozenset(k.value for k in heads.keys if isinstance(k, ast.Constant)) if isinstance(heads, ast.Dict) \
+            else frozenset()
+        out.append((kw["status_code"].value, code, keys, names, c.func.id))
+    return out
+
+
+def _cs_method(text, name):
+    m = re.findall(r"internal static [\w<>?]+ %s\([^)]*\)\s*\{(.*?)\n        \}\n" % name, text, re.S)
+    assert len(m) == 1, name
+    return m[0]
+
+
+def _cs_keys(body, var):
+    return (set(re.findall(r'(?:Str|Long|Raw|Bool)\(%s, "([a-z_]+)"\)' % var, body))
+            | set(re.findall(r'\b%s\.(?:ContainsKey|TryGetValue)\("([a-z_]+)"' % var, body)))
+
+
+def _route_query_bound(path, name):
+    for r in main.app.routes:
+        if isinstance(r, APIRoute) and r.path == path and "GET" in r.methods:
+            for q in r.dependant.query_params:
+                if q.name == name:
+                    got = {}
+                    for meta in q.field_info.metadata:
+                        for attr in ("ge", "le"):
+                            if getattr(meta, attr, None) is not None:
+                                got[attr] = getattr(meta, attr)
+                    return got
+    return None
+
+
+def _signature_bound(srcs, name, param):
+    """ge and le of `param`'s Query(...) default in the function's own source, names resolved on main."""
+    fn = _fn(srcs, name)
+    args = fn.args.args[len(fn.args.args) - len(fn.args.defaults):]
+    for a, d in zip(args, fn.args.defaults):
+        if a.arg == param and isinstance(d, ast.Call):
+            out = {}
+            for k in d.keywords:
+                if k.arg in ("ge", "le"):
+                    out[k.arg] = k.value.value if isinstance(k.value, ast.Constant) else getattr(main, k.value.id)
+            return out
+    return None
+
+
+def answer_failures(texts, srcs):
+    bad = []
+    rules = texts["BanRules.cs"]
+    # 1. each parser's keys in every 200 branch of the answer it reads
+    for parser, (fname, answer) in PARSERS.items():
+        want = _cs_keys(_cs_method(rules, parser), "m")
+        branches = _returned(srcs, fname)
+        if not want or not branches:
+            bad.append("%s: no keys (%s) or no answering branch (%s)" % (parser, want, branches))
+        for b in branches:
+            if want - b:
+                bad.append("%s: %s parses %s, a branch emits %s" % (answer, parser, sorted(want - b), sorted(b)))
+    # the items: the five keys both ways
+    item_keys = _cs_keys(_cs_method(rules, "ParseAppealPage"), "im")
+    items = _items(srcs)
+    if len(items) != 1 or items[0] != item_keys:
+        bad.append("the page's items emit %s, the client parses %s" % (items, sorted(item_keys)))
+    # 2. the sender word: the caller's own is a word the client takes as its own, every other is not
+    own = set(re.findall(r'string\.Equals\(From, "([a-z]+)"', rules))
+    words = [n for n in ast.walk(_fn(srcs, "ban_appeal_thread")) if isinstance(n, ast.IfExp)
+             and isinstance(n.body, ast.Constant) and isinstance(n.orelse, ast.Constant)]
+    if len(words) != 1 or words[0].body.value not in own or words[0].orelse.value in own:
+        bad.append("the page's from words %s, the client's own words %s"
+                   % ([(w.body.value, w.orelse.value) for w in words], sorted(own)))
+    # 3. the (status, code) pairs the client compares: every emission of that status is that code
+    for method, funcs in CODE_READERS.items():
+        body = _cs_method(rules, method)
+        pairs = {(int(s), c) for s, c in re.findall(r'st == (\d+) && CodeOf\(resp\) == "([a-z_]+)"', body)}
+        pairs |= {(int(s), c) for s, c in re.findall(r'st == (\d+) \|\| code == "([a-z_]+)"', body)}
+        pairs |= {(int(s), c) for c, s in re.findall(r'code == "([a-z_]+)" \|\| st == (\d+)', body)}
+        if not pairs:
+            bad.append("%s compares no code" % method)
+        emitted = [x for f in funcs for x in _refusals(srcs, f)]
+        for st, code in sorted(pairs):
+            at = [c for s, c, _k, _h, _f in emitted if s == st]
+            if any(c != code for c in at):
+                bad.append("%s reads %s as %s; the server emits %s" % (method, st, code, at))
+            if not at and (method, st, code) not in UNEMITTED:
+                bad.append("%s reads %s %s; no branch emits it" % (method, st, code))
+            wrong = [s for s, c, _k, _h, _f in emitted if c == code and s != st]
+            if wrong:
+                bad.append("%s reads %s under %s; the server emits it under %s" % (method, code, st, wrong))
+        # unavailable by status
+        m = re.findall(r"if \(((?:st == \d+(?: \|\| )?)+)\) return Outcome\.Unavailable;", body) or \
+            re.findall(r"if \(((?:st == \d+(?: \|\| )?)+)\) return I18n\.Tr\(\"Mail to the admins is unavailable", body)
+        statuses = {int(s) for s in re.findall(r"\d+", m[0])} if m else set()
+        for f, codes in UNAVAILABLE.get(method, {}).items():
+            for s, c, _k, _h, _x in _refusals(srcs, f):
+                if c in codes and s not in statuses:
+                    bad.append("%s answers %s %s, which %s does not take as unavailable %s"
+                               % (f, s, c, method, sorted(statuses)))
+    # 4. the waits: every 429 of the two routes carries retry_after where RetryAfter reads it, and the header
+    ra = _cs_method(rules, "RetryAfter")
+    head = re.findall(r'LastIndexOf\("\\n([A-Za-z-]+):"', ra)
+    top, inner = "retry_after" in _cs_keys(ra, "m"), "retry_after" in _cs_keys(ra, "d") and "detail" in _cs_keys(ra, "m")
+    waits = [x for f in ("_ban_mint_spaced", "_ban_appeal_rate_or_raise") for x in _refusals(srcs, f) if x[0] == 429]
+    if len(set(head)) != 1 or len(waits) != 2:
+        bad.append("the wait's header %s, the 429s %s" % (head, waits))
+    for st, code, keys, heads, kind in waits:
+        read = (kind == "JSONResponse" and top) or (kind == "HTTPException" and inner)
+        if "retry_after" not in keys or not read or heads != {head[0] if head else None}:
+            bad.append("a 429 (%s) carries %s and headers %s" % (code, sorted(keys), sorted(heads)))
+    # 5. the page size the client asks is inside the handler's own bound, as served
+    asked = re.findall(r"[?&]limit=(\d+)", _methods(texts["excerpt"])["BanAppealThread"])
+    bound = _signature_bound(srcs, "ban_appeal_thread", "limit")
+    if bound != _route_query_bound("/api/v1/ban/appeal", "limit") and srcs == emitter_sources():
+        bad.append("the source's bound %s is not the served route's" % bound)
+    if len(asked) != 1 or not bound or not bound.get("ge", 1) <= int(asked[0]) <= bound.get("le", 0):
+        bad.append("the client asks limit %s, the handler bounds %s" % (asked, bound))
+    # 6. the limits the page's refusal text names
+    said = re.findall(r"one message every (\d+) minutes and ([a-z]+) a day", rules)
+    if len(said) != 1 or int(said[0][0]) != main.BAN_APPEAL_SPACING_MIN \
+            or NUMBER_WORDS.get(said[0][1]) != main.BAN_APPEAL_DAY_MAX:
+        bad.append("the client says %s, the server spaces %s min and allows %s a day"
+                   % (said, main.BAN_APPEAL_SPACING_MIN, main.BAN_APPEAL_DAY_MAX))
+    # 7. the sign-in refusal: the detail's fixed start is the prefix IsBannedSignInRefusal reads
+    prefix = re.findall(r'r\.Detail\.StartsWith\("([A-Za-z]+)"', _cs_method(rules, "IsBannedSignInRefusal"))
+    gate = [n for n in ast.walk(_fn(srcs, "_ban_gate_detail")) if isinstance(n, ast.JoinedStr)]
+    if len(prefix) != 1 or len(gate) != 1 or not isinstance(gate[0].values[0], ast.Constant) \
+            or not gate[0].values[0].value.startswith(prefix[0]):
+        bad.append("the sign-in refusal starts %s, the client reads %s" % (gate and ast.unparse(gate[0]), prefix))
+    return bad
+
+
+def test_each_answer_carries_every_key_its_parser_reads():
+    texts = load()
+    srcs = emitter_sources()
+    assert answer_failures(texts, srcs) == []
+    # not compared, and why: Cache-Control no-store is a directive to caches between server and client, and no
+    # client copy reads a header but the wait's line (asserted, so a copy that starts reading one is noticed)
+    assert not any("Cache-Control" in t or "no-store" in t for t in texts.values())
+
+
+# (function, old, new): one renamed emitted key, one branch, per row of the round's table marked Green, plus
+# created_at and each row marked "not checked" or "not compared" that this test now compares
+EMITTED_MUTANTS = {
+    "created_at": ("ban_appeal_thread", '"created_at": _mail_iso', '"created_on": _mail_iso'),
+    "reason": ("_ban_facts", '{"reason": ban["reason"]', '{"why": ban["reason"]'),
+    "banned_at": ("_ban_facts", '"banned_at": _ban_end_iso', '"banned_on": _ban_end_iso'),
+    "id": ("ban_appeal_thread", '{"id": str(r["id"])', '{"mid": str(r["id"])'),
+    "subject": ("ban_appeal_thread", '"subject": r["subject"]', '"title": r["subject"]'),
+    "body": ("ban_appeal_thread", '"body": r["body"]', '"text": r["body"]'),
+    "banned (one branch)": ("ban_me", 'return {"banned": True,', 'return {"is_banned": True,'),
+    "ban_expires_at (one branch)": ("ban_me", '"ban_expires_at": None,', '"ban_expires": None,'),
+    "ban_seconds_left (one branch)": ("ban_me", '"ban_seconds_left": None,', '"seconds_left": None,'),
+    "appeal_rev (one branch)": ("ban_me", '"ban_seconds_left": None, "appeal_rev": rev}',
+                                '"ban_seconds_left": None, "appeal_revision": rev}'),
+    "items (one branch)": ("ban_appeal_thread", 'return {"items": [], "next_cursor": None}',
+                           'return {"entries": [], "next_cursor": None}'),
+    "next_cursor (one branch)": ("ban_appeal_thread", '"next_cursor": nxt}', '"cursor": nxt}'),
+    "retry_after (one branch)": ("_ban_mint_spaced", '"retry_after": int(wait)', '"retry_in": int(wait)'),
+    "not_banned (one branch)": ("_ban_mint", 'detail="not_banned"), None', 'detail="ban_over"), None'),
+    "ban_session_required (one branch)": ("ban_appeal_thread", 'status_code=401, detail="ban_session_required"',
+                                          'status_code=401, detail="session_required"'),
+    "fallback ban_reason": ("check_player_registered", '"ban_reason": (ban["reason"]', '"reason": (ban["reason"]'),
+    "Retry-After header (one branch)": ("_ban_appeal_rate_or_raise", 'headers={"Retry-After": str(wait)}',
+                                        'headers={"Retry-In": str(wait)}'),
+    "the handler's query-limit bound": ("ban_appeal_thread", "le=MAIL_PAGE_MAX", "le=49"),
+    "the sender word admin": ("ban_appeal_thread", 'else "admin"', 'else "self"'),
+    "the sender word you": ("ban_appeal_thread", '"you" if r["mine"]', '"me" if r["mine"]'),
+    "a 409 status": ("ban_appeal_send", 'raise HTTPException(status_code=409, detail="not_banned")\n        key',
+                     'raise HTTPException(status_code=410, detail="not_banned")\n        key'),
+    "an unavailable status": ("_ban_mint", 'status_code=410, detail="account_deleted"',
+                              'status_code=400, detail="account_deleted"'),
+    "the sign-in refusal's start": ("_ban_gate_detail", 'f"Banned: ', 'f"Ban: '),
+}
+CLIENT_MUTANTS = {
+    "the page's ten-minute text": ("one message every 10 minutes", "one message every 15 minutes"),
+    "the page's five-a-day text": ("minutes and five a day", "minutes and four a day"),
+}
+
+
+@pytest.mark.parametrize("mutant", sorted(EMITTED_MUTANTS) + sorted(CLIENT_MUTANTS))
+def test_each_renamed_emitted_key_turns_the_answer_check_red(mutant):
+    texts = load()
+    srcs = emitter_sources()
+    assert answer_failures(texts, srcs) == []                # control
+    if mutant in EMITTED_MUTANTS:
+        name, old, new = EMITTED_MUTANTS[mutant]
+        assert srcs[name].count(old) == 1, (name, old)
+        srcs = dict(srcs, **{name: srcs[name].replace(old, new)})
+    else:
+        old, new = CLIENT_MUTANTS[mutant]
+        assert texts["BanRules.cs"].count(old) == 1, old
+        texts = dict(texts, **{"BanRules.cs": texts["BanRules.cs"].replace(old, new)})
+    assert answer_failures(texts, srcs), mutant

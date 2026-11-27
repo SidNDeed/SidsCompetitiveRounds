@@ -2,8 +2,9 @@
 
 The appeal: one per 10 minutes and five per day, counted on the sender's own ban_appeal rows under the sender
 lock; 429 with detail {error: appeal_rate_limited, retry_after} and a Retry-After header. Two sends of one
-account at once: one message (the sender lock). A retried key sends once (the derived key, the texts
-compared); the same key with another text is 400 idempotency_key_reused; one account's key is not another's.
+account at once: one message (the identity lock serialises them; the sender lock stands under it).
+A retried key sends once (the derived key, the texts compared); the same key with another text is 400
+idempotency_key_reused; one account's key is not another's.
 The mint: 60 s from the last successful mint (test_ban_mail_contract_pg).
 
 Mutants, each in memory and each with its control (the unmutated case, parameter None): the spacing at 0

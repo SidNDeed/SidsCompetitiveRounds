@@ -47,24 +47,47 @@ def _scratch_first(app, path):
         yield calls
 
 
+def _pass_branches():
+    """The class tuples of read_gate()'s `if cls in (...):` branches that end in a bare return after only
+    census_add calls (the branch that counts and admits)."""
+    import ast
+    import inspect
+    import textwrap
+    tree = ast.parse(textwrap.dedent(inspect.getsource(read_gate.read_gate)))
+    out = []
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+                and isinstance(node.test.left, ast.Name) and node.test.left.id == "cls"
+                and isinstance(node.test.ops[0], ast.In) and isinstance(node.test.comparators[0], ast.Tuple)
+                and isinstance(node.body[-1], ast.Return) and node.body[-1].value is None
+                and len(node.test.comparators[0].elts) > 2):
+            out.append([getattr(read_gate, e.id) for e in node.test.comparators[0].elts if isinstance(e, ast.Name)])
+    return out
+
+
 def test_the_two_templates_are_class_ban_and_ungated():
     assert set(read_gate.BAN) == set(BAN_GETS)
     for t in BAN_GETS:
         assert read_gate.route_class(t) == read_gate.C_BAN, t
     assert read_gate.C_BAN in read_gate.UNGATED_CLASSES
-    assert read_gate.C_BAN in read_gate._UNKNOWN_EXEMPT
+    # the pass itself: read_gate()'s one branch that admits a class without reading the stage's refusal; the
+    # tuples UNGATED_CLASSES (the advert) and _UNKNOWN_EXEMPT (read by no function) do not decide it
+    passes = _pass_branches()
+    assert len(passes) == 1 and read_gate.C_BAN in passes[0], passes
     assert read_gate.C_BAN not in read_gate._NO_OPERATOR_VERSION_EXEMPTION
     # no other named list holds them
     for name in ("OPEN", "WRITE_ON_GET", "ADMIN_SIGNED", "PORTAL", "INTERNAL_NAMED", "BOT_ONLY", "PLAYER", "PROBE"):
         assert not set(getattr(read_gate, name)) & set(BAN_GETS), name
 
 
-@pytest.mark.parametrize("stage", ["off", "log", "enforce", None])
+@pytest.mark.parametrize("stage", ["off", "log", "enforce"])
 @pytest.mark.parametrize("template", BAN_GETS)
 def test_the_gate_passes_a_ban_get_in_every_stage(monkeypatch, stage, template):
-    """With no credential, with an X-Ban-Token, and with a stage never loaded
-    (None: no settings row, so the stage stays unknown only until a read; the
-    UNKNOWN case is forced below), the handler runs."""
+    """With no credential and with an X-Ban-Token, the handler runs in each stage, and the census shows WHY: in
+    log and enforce the two asks are counted by the ban class's presence words ('other', 'ban_token'), never
+    refused (a route of another class is counted by its credential words, and refused in enforce); in off the
+    gate counts nothing for any class, so off shows only that the handler runs. The stage never loaded is the
+    next test."""
     with K.gate_env(monkeypatch, mode=stage):
         with _scratch_first(main.app, template) as calls:
             client = TestClient(main.app, raise_server_exceptions=False)
@@ -72,6 +95,8 @@ def test_the_gate_passes_a_ban_get_in_every_stage(monkeypatch, stage, template):
                 r = client.get(template, headers=K.headers(**extra))
                 assert r.status_code == 200, (stage, extra, r.status_code, r.text)
             assert len(calls) == 2
+        got = sorted((r["class"], r["refused"], r["count"]) for r in K.census_rows(route=template))
+    assert got == ([] if stage == "off" else [("ban_token", False, 1), ("other", False, 1)]), (stage, got)
 
 
 def test_the_never_loaded_stage_does_not_answer_503(monkeypatch):

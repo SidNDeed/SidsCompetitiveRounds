@@ -884,6 +884,8 @@ def test_v4_two_writers_on_one_ban_interleaved(monkeypatch):
     assert len(recs) == 2, recs
     # N1: a record holds the words alone; one text was added, then changed by the second writer
     assert [r["d"]["details_change"] for r in recs] == ["added", "changed"], recs
+    # ... and no text: neither record holds either writer's words anywhere
+    assert not any(w in json.dumps(recs, default=str) for w in ("from writer one", "from writer two")), recs
 
 
 @pytest.mark.parametrize("first", ["unban", "writer"])

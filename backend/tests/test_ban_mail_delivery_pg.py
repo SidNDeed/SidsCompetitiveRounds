@@ -80,35 +80,47 @@ def test_every_live_admin_gets_the_appeal_in_the_ordinary_inbox(monkeypatch):
     assert p.sid not in content and "Appeal body text" in content, content
 
 
-def test_the_appeal_skips_the_sender_who_is_an_admin_and_a_failing_post_leaves_it_sent(monkeypatch):
+@pytest.mark.parametrize("mutant", [False, True])
+def test_the_appeal_skips_the_sender_who_is_an_admin_and_a_failing_post_leaves_it_sent(monkeypatch, mutant):
+    """The appealing admin gets no copy. The #scr-admin post fails IN THE DATABASE (a check planted on
+    pending_channel_posts refuses the admin channel's row, so the post's INSERT fails inside its savepoint): the
+    appeal still commits, its copy stands, no post row. MUTANT: the handler without the savepoint (`async with
+    db.begin_nested():` read as `if True:`) loses the appeal: the failed insert aborts the send's transaction."""
     out = {}
 
     async def body(env):
         K.world(env)
         K.steam(env), K.seen(env)
+        if mutant:
+            K.route_mutant(env, "POST", K.APPEAL, "async with db.begin_nested():", "if True:")
         a1 = await K.admin_with_session(env, "Admin Keeper")
         a2 = await K.admin_with_session(env, "Admin Appealing")
         async with K._client(env) as c:
             await K._ban(c, a1.sid, a2.sid)
             r = await K.mint(c, a2.sid)
             token = r.json()["ban_token"]
-            real = main._mail_discord_safe
-
-            def broken(s, limit, **kw):
-                if limit == main.BAN_APPEAL_DISCORD_BODY:
-                    raise RuntimeError("the post's text fails")
-                return real(s, limit, **kw)
-            env.mp.setattr(main, "_mail_discord_safe", broken)
-            r = await K.appeal(c, token)
+            await env.conn.execute(
+                "ALTER TABLE pending_channel_posts ADD CONSTRAINT bmail_post_refused"
+                " CHECK (channel_id <> '%s') NOT VALID" % main.MAIL_ADMIN_CHANNEL_ID)
+            try:
+                r = await K.appeal(c, token)
+            finally:
+                await env.conn.execute("ALTER TABLE pending_channel_posts DROP CONSTRAINT bmail_post_refused")
             out["sent"] = r.status_code
-            mid = r.json().get("id")
+            out["rows"] = [x["id"] for x in await env.conn.fetch(
+                "SELECT id::text AS id FROM mail_messages WHERE kind = 'ban_appeal' AND sender_id = $1", a2.id)]
             out["copies"] = [x["recipient_id"] for x in await env.conn.fetch(
-                "SELECT recipient_id FROM mail_recipients WHERE message_id = $1::uuid", mid)]
+                "SELECT r.recipient_id FROM mail_recipients r JOIN mail_messages m ON m.id = r.message_id"
+                " WHERE m.kind = 'ban_appeal' AND m.sender_id = $1", a2.id)]
             out["posts"] = await env.conn.fetchval("SELECT count(*) FROM pending_channel_posts")
             out["ids"] = (a1.id, a2.id)
     case(monkeypatch, body, prefix="bmail")
     keeper, appealing = out["ids"]
-    assert out["sent"] == 200 and out["copies"] == [keeper] and out["posts"] == 0, out
+    assert out["posts"] == 0, out
+    if mutant:
+        assert out["rows"] == [] and out["copies"] == [], out
+    else:
+        assert out["sent"] == 200 and len(out["rows"]) == 1 and out["copies"] == [keeper], out
 
 
 # -- step 6: the ban page (GET /api/v1/ban/appeal), the 'ban_page' copy, BAN-R6 and BAN-R7 -------------------
@@ -173,17 +185,23 @@ def test_a_block_stops_the_reply_and_a_suppressed_copy_is_never_shown(monkeypatc
     assert out["copy"] == "suppressed" and out["page"] == ["you"] and out["rev"] == 1, out
 
 
-def test_after_the_ban_a_reply_is_ordinary_mail_and_the_page_is_closed(monkeypatch):
+@pytest.mark.parametrize("mutant", [False, True])
+def test_after_the_ban_a_reply_is_ordinary_mail_and_the_page_is_closed(monkeypatch, mutant):
     """A reply written after the ban's end is judged by the rules of any mail (delivered for mail_from
     everyone); the ban page answers 401; the ordinary inbox, detail, Sent and status of the player, read with
     the player's session (every GET mail read of the route table), hold no admin name or id beyond what
     ordinary mail carries for a mail written after
-    the ban: the copies written DURING the ban ('ban_page') are in none of them."""
+    the ban: the copies written DURING the ban ('ban_page') are in none of them, and the status counts none of
+    them: unread 0 and the revision "" (no delivered copy ever). MUTANT: the status counting 'ban_page' copies
+    as unread answers 1."""
     out = {}
 
     async def body(env):
         K.world(env)
         K.steam(env), K.seen(env)
+        if mutant:
+            K.route_mutant(env, "GET", "/api/v1/mail/status", "WHERE recipient_id = :me AND delivery = 'delivered'",
+                           "WHERE recipient_id = :me AND delivery IN ('delivered', 'ban_page')")
         a1 = await K.admin_with_session(env, "Admin During")
         async with K._client(env) as c:
             p, token = await K.banned(env, c, a1.sid, "Ended Account")
@@ -210,6 +228,12 @@ def test_after_the_ban_a_reply_is_ordinary_mail_and_the_page_is_closed(monkeypat
             out["admin"], out["during"], out["mid"] = a1, during, mid
     case(monkeypatch, body, prefix="bmail")
     a1 = out["admin"]
+    status, raw = out["reads"]["/api/v1/mail/status"]
+    counted = json.loads(raw)
+    if mutant:
+        assert status == 200 and counted["unread"] == 1, counted
+        return
+    assert status == 200 and (counted["unread"], counted["revision"]) == (0, ""), counted
     assert out["page"] == 401 and out["after"] == "delivered", out
     # the sweep holds the five reads the note names, and every template is filled
     assert {"/api/v1/mail/inbox", "/api/v1/mail/sent", "/api/v1/mail/status",

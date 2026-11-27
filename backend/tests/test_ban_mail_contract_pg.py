@@ -16,6 +16,7 @@ Step 3, the mint, POST /api/v1/auth/steam/banned:
       410 as they were.
   _ban_caller: no header, an unknown token, an expired one, one bound to an earlier ban: 401
       ban_session_required with no Cache-Control mark; a session token is not a ban token.
+Every case that builds its world runs with STEAM_AUTH_ENFORCE on and off.
 Every mutant has its negative control in the same test.
 
 CF_TEST_PG_DSN names the lane database (cf_pg.require_live_pg).
@@ -89,11 +90,12 @@ def test_the_mint_answers_the_contracts_keys_in_order_and_stores_the_hash_alone(
     assert out["seen"][0][2]["result"] == "OK"
 
 
-def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_old_token(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_old_token(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         _steam(env), _seen(env)
         admin = await _admin(env)
         p = await env.player("Mint Twice")
@@ -117,11 +119,12 @@ def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_o
 
 # -- the refusals before Steam ---------------------------------------------------------------------------------
 
-def test_the_refusals_before_steam(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_the_refusals_before_steam(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         steam, seen = _steam(env), _seen(env)
         admin = await _admin(env)
         p = await env.player("Mint Refused")
@@ -130,9 +133,9 @@ def test_the_refusals_before_steam(monkeypatch):
             await _ban(c, admin, p.sid)
             out["hex"] = await _mint(c, p.sid, ticket="zz-not-hex")
             out["not_banned"] = await _mint(c, q.sid)
-            _world(env, key=False)
+            _world(env, key=False, enforce=enforce)
             out["no_key"] = await _mint(c, p.sid)
-            _world(env)
+            _world(env, enforce=enforce)
             _steam(env, verdict="no_key")
             out["helper_no_key"] = await _mint(c, p.sid)
             out["steam"], out["seen"] = list(steam), list(seen)
@@ -147,11 +150,12 @@ def test_the_refusals_before_steam(monkeypatch):
     assert out["steam"] == [] and out["seen"] == [] and out["rows"] == 0, out
 
 
-def test_steam_not_ok_is_401_and_records_nothing(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_steam_not_ok_is_401_and_records_nothing(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         admin = await _admin(env)
         p = await env.player("Mint Steam No")
         async with _client(env) as c:
@@ -171,11 +175,12 @@ def test_steam_not_ok_is_401_and_records_nothing(monkeypatch):
 
 # -- the refusals under the identity key -------------------------------------------------------------------------
 
-def test_a_ban_lifted_during_the_wait_is_409_under_the_key_and_the_recording_still_runs(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_a_ban_lifted_during_the_wait_is_409_under_the_key_and_the_recording_still_runs(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         admin = await _admin(env)
         p = await env.player("Mint Lifted")
 
@@ -193,11 +198,12 @@ def test_a_ban_lifted_during_the_wait_is_409_under_the_key_and_the_recording_sti
     assert [(s, o) for s, o, _p in out["seen"]] and all(o is False for _s, o, _p in out["seen"]), out["seen"]
 
 
-def test_a_mint_landing_during_the_wait_is_429_under_the_key(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_a_mint_landing_during_the_wait_is_429_under_the_key(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         admin = await _admin(env)
         p = await env.player("Mint Raced")
         ban_id = {}
@@ -221,14 +227,15 @@ def test_a_mint_landing_during_the_wait_is_429_under_the_key(monkeypatch):
     assert out["hash"] == "0" * 64 and len(out["seen"]) == 1
 
 
+@pytest.mark.parametrize("enforce", [False, True])
 @pytest.mark.parametrize("raises", [False, True])
-def test_a_deleted_account_under_an_active_ban_is_410_and_recorded(monkeypatch, raises):
+def test_a_deleted_account_under_an_active_ban_is_410_and_recorded(monkeypatch, enforce, raises):
     """The 410 and the 200, each with the recording a recorder (raises=False) and a stand-in that raises
     (raises=True): the same statuses and the same 200 keys both ways."""
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         _steam(env)
         seen = _seen(env, raises=raises)
         admin = await _admin(env)
@@ -281,11 +288,12 @@ class _Req:
         self.headers = headers
 
 
-def test_ban_caller_refuses_every_token_but_the_live_one_of_the_ban_that_stands(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_ban_caller_refuses_every_token_but_the_live_one_of_the_ban_that_stands(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         _steam(env), _seen(env)
         admin = await _admin(env)
         p = await env.player("Caller Account")
@@ -378,11 +386,12 @@ def test_ban_me_answers_the_six_keys_while_banned_and_banned_false_after(monkeyp
     assert out["after"][1] == ME_KEYS
 
 
-def test_ban_me_refuses_401_with_no_cache_mark(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_ban_me_refuses_401_with_no_cache_mark(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         _steam(env), _seen(env)
         admin = await _admin(env)
         async with _client(env) as c:
@@ -400,11 +409,12 @@ def test_ban_me_refuses_401_with_no_cache_mark(monkeypatch):
 
 # -- step 5: POST /api/v1/ban/appeal: its statuses -----------------------------------------------------------
 
-def test_the_appeal_answers_id_and_accepted_and_every_refusal_its_code(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_the_appeal_answers_id_and_accepted_and_every_refusal_its_code(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         _steam(env), _seen(env)
         admin = await _admin(env)
         async with _client(env) as c:
@@ -439,11 +449,12 @@ def test_the_appeal_answers_id_and_accepted_and_every_refusal_its_code(monkeypat
     assert out["rows"] == 1
 
 
-def test_an_account_with_no_live_row_is_400_and_no_admin_left_is_503(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_an_account_with_no_live_row_is_400_and_no_admin_left_is_503(monkeypatch, enforce):
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         _steam(env), _seen(env)
         admin = await _admin(env, "Only Admin")
         async with _client(env) as c:
@@ -483,14 +494,15 @@ async def _mint_after(env, c, sid):
     return r.json()["ban_token"]
 
 
-def test_the_three_routes_refuse_401_with_no_cache_mark_and_no_route_takes_the_other_token(monkeypatch):
+@pytest.mark.parametrize("enforce", [False, True])
+def test_the_three_routes_refuse_401_with_no_cache_mark_and_no_route_takes_the_other_token(monkeypatch, enforce):
     """ban_session_required, with no Cache-Control header (the client's read gate takes a no-store 401 holding
     "session_required" as its own refusal: RULING section 1 e), for no header, an unknown token and a session
     token; the mint's 401 carries none either. Negative control: the same requests with the ban token pass."""
     out = {}
 
     async def body(env):
-        _world(env)
+        _world(env, enforce=enforce)
         _steam(env), _seen(env)
         admin = await _admin(env)
         async with _client(env) as c:
@@ -514,3 +526,4 @@ def test_the_three_routes_refuse_401_with_no_cache_mark_and_no_route_takes_the_o
         else:
             assert got == (401, "ban_session_required", None), (label, method, path, got)
     assert out["mint401"] == (401, None)
+
