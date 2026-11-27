@@ -96,8 +96,8 @@ PC_TRADE = {
     "retention_executed_days": 180,
     # Gold in a trade (TRADE-GOLD-1, migration 434): at most one side pays
     # gold, 1..gold_max, and only for cards. The two receive caps count the
-    # gold one account received through EXECUTED trades (a reversed one does
-    # not count) over any 24 hours and any 7 days.
+    # gold one account received by trade, read from its own gold ledger (the
+    # receipts less their reversals) over any 24 hours and any 7 days.
     "gold_max": 2000,                   # Sid's number
     "gold_received_day_max": 4000,
     "gold_received_week_max": 10000,
