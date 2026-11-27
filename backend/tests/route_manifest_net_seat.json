@@ -1539,6 +1539,15 @@
         [
           "/api/v1/ban/appeal",
           [
+            "GET"
+          ],
+          "main",
+          "ban_appeal_thread",
+          "576a312272084b2121eb6e79a5596c3405951af1"
+        ],
+        [
+          "/api/v1/ban/appeal",
+          [
             "POST"
           ],
           "main",
@@ -3116,7 +3125,7 @@
           ],
           "main",
           "mail_send",
-          "41a16de258162eca4581954412b4594ef0a08345"
+          "949d7973a20cf6d79b70ea803f0829d33cb4f9f9"
         ],
         [
           "/api/v1/mail/blocks",
@@ -3161,7 +3170,7 @@
           ],
           "main",
           "mail_sent",
-          "020640cbaed07a5b67b64bd2cf7e6e6f3e13c730"
+          "6e3073d3ab5e6629d981e2ef5f84c9fb3a5d8802"
         ],
         [
           "/api/v1/mail/settings",
@@ -3197,7 +3206,7 @@
           ],
           "main",
           "mail_delete",
-          "f1d38cff001a06844ebd3581e48373ae535507e8"
+          "529fb4f3040b804b9271c2c21be3bbf708137bbf"
         ],
         [
           "/api/v1/mail/{message_id}",
@@ -3206,7 +3215,7 @@
           ],
           "main",
           "mail_detail",
-          "846aaaa5cefde50eaa55625ba848486582b1fffa"
+          "2d0927233978bc9f5701ba831fa6c3fdb6a9b4e3"
         ],
         [
           "/api/v1/mail/{message_id}/read",
@@ -3224,7 +3233,7 @@
           ],
           "main",
           "mail_reply",
-          "547577755ec1d0687e2a2448fe4132ca0b04c8d1"
+          "9b468e51facbfb478528627072ec77bb3d6cd71c"
         ],
         [
           "/api/v1/mail/{message_id}/report",
@@ -3797,7 +3806,7 @@
           ],
           "mail_discord",
           "mail_reply_from_discord",
-          "20869d950575c1520a7e88d790d4877bd6c55f0d"
+          "5a00db395fd1484afd88d9ec476f3c41ce88fecb"
         ]
       ]
     },
@@ -4037,7 +4046,7 @@
           ],
           "main",
           "invite_send",
-          "9a53201e2c55ef8b7968aa55e622b873cf939fb1"
+          "0e9a4009edf6500aac665487aafb208bb10e9b58"
         ],
         [
           "/api/v1/invites/{invite_id}/accept",
@@ -4614,6 +4623,7 @@
     "GET /api/v1/admin/bans/links -> main.admin_ban_links",
     "POST /api/v1/auth/steam/banned -> main.steam_auth_banned",
     "GET /api/v1/ban/me -> main.ban_me",
-    "POST /api/v1/ban/appeal -> main.ban_appeal_send"
+    "POST /api/v1/ban/appeal -> main.ban_appeal_send",
+    "GET /api/v1/ban/appeal -> main.ban_appeal_thread"
   ]
 }

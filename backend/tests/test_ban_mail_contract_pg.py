@@ -481,3 +481,35 @@ async def _mint_after(env, c, sid):
     r = await _mint(c, sid)
     assert r.status_code == 200, r.text
     return r.json()["ban_token"]
+
+
+def test_the_three_routes_refuse_401_with_no_cache_mark_and_no_route_takes_the_other_token(monkeypatch):
+    """ban_session_required, with no Cache-Control header (the client's read gate takes a no-store 401 holding
+    "session_required" as its own refusal: RULING section 1 e), for no header, an unknown token and a session
+    token; the mint's 401 carries none either. Negative control: the same requests with the ban token pass."""
+    out = {}
+
+    async def body(env):
+        _world(env)
+        _steam(env), _seen(env)
+        admin = await _admin(env)
+        async with _client(env) as c:
+            p, token = await _banned(env, c, admin, "Refused Account")
+            stoken = await session(env, p)
+            calls = (("GET", ME, None), ("GET", APPEAL, None),
+                     ("POST", APPEAL, {"subject": "s", "body": "b", "idempotency_key": "%032x" % 1}))
+            for label, headers in (("none", {}), ("unknown", bh("not-a-ban-token")), ("session", bh(stoken)),
+                                   ("as_session", sh(token)), ("ok", bh(token))):
+                for method, path, js in calls:
+                    r = await c.request(method, path, json=js, headers=headers)
+                    out[(label, method, path)] = (r.status_code, _detail(r), r.headers.get("cache-control"))
+            _steam(env, verdict="not_ok")
+            r = await _mint(c, p.sid)
+            out["mint401"] = (r.status_code, r.headers.get("cache-control"))
+    case(monkeypatch, body, prefix="bmail")
+    for (label, method, path), got in [(k, v) for k, v in out.items() if isinstance(k, tuple)]:
+        if label == "ok":
+            assert got[0] != 401, (label, method, path, got)
+        else:
+            assert got == (401, "ban_session_required", None), (label, method, path, got)
+    assert out["mint401"] == (401, None)

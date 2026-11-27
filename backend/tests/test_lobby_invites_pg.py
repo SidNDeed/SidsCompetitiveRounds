@@ -73,13 +73,13 @@ def test_an_invite_is_listed_for_its_invitee_and_an_accept_seats_them(monkeypatc
 
 ROUTES = ("sent", "detail", "reply", "reply_all", "delete", "read", "report", "readback")
 
-_KIND_FILTER = " AND m.kind <> 'invite'"
+_KIND_FILTER = " AND m.kind NOT IN ('invite', 'ban_appeal')"   # BAN-MAIL-1 step 6: the sender-side filter leaves ban appeals out too
 MUTANTS = {
     "sent": (_KIND_FILTER, ""),
     "detail": (_KIND_FILTER, ""),
     "reply": (_KIND_FILTER, ""),
     "reply_all": (_KIND_FILTER, ""),
-    "delete": (" AND kind <> 'invite'", ""),
+    "delete": (" AND kind NOT IN ('invite', 'ban_appeal')", ""),
     # read and report: the delivered-recipient condition names the caller;
     # the mutant names every other recipient instead, keeping the bind.
     "read": (placeholder_rx("recipient_id"), r"recipient_id <> \1"),

@@ -84868,7 +84868,7 @@ _MAIL_FANOUT_SQL = (
     "          WHEN a.forced THEN 'suppressed'"
     "          WHEN EXISTS (SELECT 1 FROM mail_blocks b"
     "                        WHERE b.blocker_id = p.id AND b.blocked_id = CAST(:sid AS uuid))"
-    "            THEN 'suppressed'"
+    "            THEN 'suppressed'" "          WHEN p.id = (SELECT rx.sender_id FROM mail_messages mx JOIN mail_messages rx ON rx.id = mx.thread_id WHERE mx.id = CAST(:mid AS uuid) AND rx.kind = 'ban_appeal') AND EXISTS (SELECT 1 FROM player_bans bp WHERE bp.steam_id = p.steam_id AND " + player_ban_active_sql("bp") + ") THEN 'ban_page'"  # BAN-MAIL-1: after the forced and block arms, before mail_from
     "          WHEN p.mail_from = 'nobody' THEN 'suppressed'"
     "          WHEN p.mail_from = 'played' AND NOT ("
     "                 EXISTS (SELECT 1 FROM matches mm"
@@ -86135,7 +86135,7 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
         "  SELECT m.id, m.sender_id, m.kind, m.thread_id, m.subject"
         "    FROM mail_messages m CROSS JOIN t"
         "   WHERE m.id = :mid"
-        "     AND ((m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "     AND ((m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind NOT IN ('invite', 'ban_appeal')"
         "           AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer)))"
         "          OR EXISTS (SELECT 1 FROM mail_recipients r"
         "                      WHERE r.message_id = m.id AND r.recipient_id = :me"
@@ -86157,7 +86157,7 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
     if reply_all:
         # Every addressee of the original, whatever its delivery; one whose
         # copy was suppressed is forced suppressed on the reply.
-        pairs.extend((r["env_recipient_id"], r["env_kind"], r["env_delivery"] != "delivered")
+        pairs.extend((r["env_recipient_id"], r["env_kind"], r["env_delivery"] == "suppressed")
                      for r in rows if r["env_recipient_id"] is not None)
     addressees = _mail_canonical_ids(me["id"], pairs)
     subj = orig["subject"] or ""
@@ -86243,7 +86243,7 @@ async def mail_sent(request: Request, cursor: str = Query(""),
         " src AS MATERIALIZED ("
         "  SELECT m.id, m.thread_id, m.subject, m.created_at, m.kind"
         "    FROM mail_messages m CROSS JOIN t"
-        "   WHERE m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "   WHERE m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind NOT IN ('invite', 'ban_appeal')"
         "     AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer))"
         "     AND (CAST(:c_at AS timestamptz) IS NULL"
         "          OR (m.created_at, m.id) < (CAST(:c_at AS timestamptz), CAST(:c_id AS uuid)))"
@@ -86439,7 +86439,7 @@ async def mail_detail(message_id: str, request: Request, db: AsyncSession = Depe
         "   WHERE m.id = :mid"
         "     AND (CAST(:inv_ok AS boolean) OR m.kind <> 'invite')"
         "     AND (r.recipient_id IS NOT NULL"
-        "          OR (m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "          OR (m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind NOT IN ('invite', 'ban_appeal')"
         "              AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer))))),"
         + _MAIL_ADDRESSEES_CTE +
         " SELECT src.*, a.kind AS addr_kind, a.steam_id AS addr_steam_id, a.display_name AS addr_name"
@@ -86514,7 +86514,7 @@ async def mail_delete(message_id: str, request: Request, db: AsyncSession = Depe
     # row, so the sender's update leaves kind 'invite' out.
     as_sender = (await db.execute(text(
         "UPDATE mail_messages SET deleted_by_sender_at = COALESCE(deleted_by_sender_at, NOW())"
-        " WHERE id = :mid AND sender_id = :me AND kind <> 'invite'"
+        " WHERE id = :mid AND sender_id = :me AND kind NOT IN ('invite', 'ban_appeal')"
         " RETURNING 1"
     ), {"mid": mid, "me": me["id"]})).first()
     if as_recipient is not None:
@@ -90426,3 +90426,36 @@ async def ban_appeal_send(req: _BanAppealReq, request: Request, db: AsyncSession
     await db.commit()
     print("[BAN-APPEAL] sent")
     return {"id": str(mid), "accepted": True}
+
+
+
+@app.get("/api/v1/ban/appeal", tags=["Mod"])
+async def ban_appeal_thread(request: Request, cursor: str = Query(""),
+                            limit: int = Query(MAIL_PAGE_DEFAULT, ge=1, le=MAIL_PAGE_MAX),
+                            db: AsyncSession = Depends(get_db)):
+    """The ban page's messages (BAN-MAIL-1, BAN-R7), for the ban session
+    X-Ban-Token names while its ban stands (_ban_caller; 401
+    ban_session_required otherwise, after the ban's end too): the items of
+    _BAN_APPEAL_ITEMS_FROM_SQL, newest first, keyset-paged on (created_at,
+    id). Each item holds five keys: id, from ("you" for the caller's own,
+    "admin" for every other), subject, body, created_at. No sender, no
+    addressee and no name is selected. Writes nothing."""
+    caller = await _ban_caller(request, db)
+    if caller["ban"] is None:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    c_at, c_id = _mail_cursor_decode(cursor)
+    pid = await _ban_page_player(db, caller["steam_id"])
+    if pid is None:
+        return {"items": [], "next_cursor": None}
+    rows = (await db.execute(text(
+        "SELECT m.id, (m.sender_id = :pid) AS mine, m.subject, m.body, m.created_at"
+        + _BAN_APPEAL_ITEMS_FROM_SQL +
+        "   AND (CAST(:c_at AS timestamptz) IS NULL OR m.created_at < CAST(:c_at AS timestamptz)"
+        "        OR (m.created_at = CAST(:c_at AS timestamptz) AND m.id < CAST(:c_id AS uuid)))"
+        " ORDER BY m.created_at DESC, m.id DESC LIMIT :n"
+    ), {"pid": pid, "days": MAIL_RETENTION_DAYS, "c_at": c_at, "c_id": c_id,
+        "n": limit + 1})).mappings().all()
+    page, nxt = _mail_page(rows, limit)
+    return {"items": [{"id": str(r["id"]), "from": "you" if r["mine"] else "admin", "subject": r["subject"],
+                       "body": r["body"], "created_at": _mail_iso(r["created_at"])} for r in page],
+            "next_cursor": nxt}

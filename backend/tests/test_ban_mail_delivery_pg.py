@@ -104,3 +104,265 @@ def test_the_appeal_skips_the_sender_who_is_an_admin_and_a_failing_post_leaves_i
     case(monkeypatch, body, prefix="bmail")
     keeper, appealing = out["ids"]
     assert out["sent"] == 200 and out["copies"] == [keeper] and out["posts"] == 0, out
+
+
+# -- step 6: the ban page (GET /api/v1/ban/appeal), the 'ban_page' copy, BAN-R6 and BAN-R7 -------------------
+
+def _no_admin_in(text, admins):
+    """None of the admins' names or ids stands in `text`."""
+    return [w for a in admins for w in (a.name, a.sid, str(a.id)) if w in text]
+
+
+@pytest.mark.parametrize("mail_from", ["everyone", "played", "nobody"])
+def test_a_reply_reaches_the_ban_page_as_admin_whatever_mail_from_and_names_no_admin(monkeypatch, mail_from):
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        a1 = await K.admin_with_session(env, "Admin Answering")
+        a2 = await K.admin_with_session(env, "Admin Reading")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a1.sid, "Page Account")
+            await env.conn.execute("UPDATE players SET mail_from = $2 WHERE id = $1", p.id, mail_from)
+            mid = (await K.appeal(c, token, subject="Page subject", body="Page body")).json()["id"]
+            r = await K.reply(c, a1, mid, body="Reply from the admins")
+            out["reply"] = (r.status_code, r.text[:200])
+            rid = r.json().get("id")
+            out["copy"] = await env.conn.fetchval(
+                "SELECT delivery FROM mail_recipients WHERE message_id = $1::uuid AND recipient_id = $2", rid, p.id)
+            r = await K.thread(c, token)
+            out["page"] = (r.status_code, r.json(), r.text)
+            r = await c.get(K.ME, headers=K.bh(token))
+            out["rev"] = r.json()["appeal_rev"]
+            out["admins"] = (a1, a2)
+    case(monkeypatch, body, prefix="bmail")
+    assert out["reply"][0] == 200, out["reply"]
+    assert out["copy"] == "ban_page", out["copy"]
+    status, page, raw = out["page"]
+    assert status == 200 and list(page) == ["items", "next_cursor"] and page["next_cursor"] is None, page
+    assert [(i["from"], i["subject"], i["body"]) for i in page["items"]] == [
+        ("admin", "Re: Page subject", "Reply from the admins"), ("you", "Page subject", "Page body")], page
+    assert all(list(i) == K.ITEM_KEYS for i in page["items"]), page
+    assert _no_admin_in(raw, out["admins"]) == [], raw
+    assert out["rev"] == 2
+
+
+def test_a_block_stops_the_reply_and_a_suppressed_copy_is_never_shown(monkeypatch):
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        a1 = await K.admin_with_session(env, "Admin Blocked")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a1.sid, "Blocking Account")
+            await env.conn.execute("INSERT INTO mail_blocks (blocker_id, blocked_id) VALUES ($1, $2)", p.id, a1.id)
+            mid = (await K.appeal(c, token)).json()["id"]
+            rid = (await K.reply(c, a1, mid)).json()["id"]
+            out["copy"] = await env.conn.fetchval(
+                "SELECT delivery FROM mail_recipients WHERE message_id = $1::uuid AND recipient_id = $2", rid, p.id)
+            out["page"] = [i["from"] for i in (await K.thread(c, token)).json()["items"]]
+            out["rev"] = (await c.get(K.ME, headers=K.bh(token))).json()["appeal_rev"]
+    case(monkeypatch, body, prefix="bmail")
+    assert out["copy"] == "suppressed" and out["page"] == ["you"] and out["rev"] == 1, out
+
+
+def test_after_the_ban_a_reply_is_ordinary_mail_and_the_page_is_closed(monkeypatch):
+    """A reply written after the ban's end is judged by the rules of any mail (delivered for mail_from
+    everyone); the ban page answers 401; the ordinary inbox, detail, Sent and status of the player, read with
+    the player's session, hold no admin name or id beyond what ordinary mail carries for a mail written after
+    the ban: the copies written DURING the ban ('ban_page') are in none of them."""
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        a1 = await K.admin_with_session(env, "Admin During")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a1.sid, "Ended Account")
+            mid = (await K.appeal(c, token)).json()["id"]
+            during = (await K.reply(c, a1, mid, body="Written during the ban")).json()["id"]
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
+            await K.session(env, p)
+            out["page"] = (await K.thread(c, token)).status_code
+            reads = {}
+            for path in ("/api/v1/mail/inbox", "/api/v1/mail/sent", "/api/v1/mail/status",
+                         "/api/v1/mail/%s" % during, "/api/v1/mail/%s" % mid):
+                r = await c.get(path, headers=K.sh(p))
+                reads[path] = (r.status_code, r.text)
+            out["reads"] = reads
+            after = (await K.reply(c, a1, mid, body="Written after the ban")).json()["id"]
+            out["after"] = await env.conn.fetchval(
+                "SELECT delivery FROM mail_recipients WHERE message_id = $1::uuid AND recipient_id = $2", after, p.id)
+            out["admin"], out["during"], out["mid"] = a1, during, mid
+    case(monkeypatch, body, prefix="bmail")
+    a1 = out["admin"]
+    assert out["page"] == 401 and out["after"] == "delivered", out
+    for path, (status, raw) in out["reads"].items():
+        assert out["during"] not in raw and "Written during the ban" not in raw, (path, status, raw[:300])
+        assert _no_admin_in(raw, [a1]) == [], (path, raw[:300])
+    # detail of the ban_page copy and of the own appeal: not found for the player (Sent and detail leave it out)
+    assert out["reads"]["/api/v1/mail/%s" % out["during"]][0] == 404
+    assert out["reads"]["/api/v1/mail/%s" % out["mid"]][0] == 404
+
+
+def test_no_relay_row_for_a_ban_page_copy_and_one_for_an_admin_of_the_same_reply(monkeypatch):
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        a1 = await K.admin_with_session(env, "Admin Relay One")
+        a2 = await K.admin_with_session(env, "Admin Relay Two")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a1.sid, "Relay Account")
+            for x, n in ((p, 1), (a2, 2)):
+                await env.conn.execute("UPDATE players SET discord_id = $2, mail_discord_relay = TRUE WHERE id = $1",
+                                       x.id, str(900000000000000000 + n))
+            mid = (await K.appeal(c, token)).json()["id"]
+            r = await K.reply(c, a1, mid, all=True)
+            out["reply"] = (r.status_code, r.text[:200])
+            rid = r.json().get("id")
+            out["copies"] = dict(await env.conn.fetch(
+                "SELECT recipient_id, delivery FROM mail_recipients WHERE message_id = $1::uuid", rid))
+            out["dms"] = sorted(x["steam_id"] for x in await env.conn.fetch(
+                "SELECT steam_id FROM pending_dms WHERE mail_id = $1::uuid", rid))
+            out["ids"] = (p, a2)
+    case(monkeypatch, body, prefix="bmail")
+    p, a2 = out["ids"]
+    assert out["reply"][0] == 200, out["reply"]
+    assert out["copies"] == {p.id: "ban_page", a2.id: "delivered"}, out["copies"]
+    assert out["dms"] == [a2.sid], out["dms"]
+
+
+def test_a_reply_all_to_an_admins_reply_reaches_the_page_and_a_suppressed_reader_stays_suppressed(monkeypatch):
+    """RULING section 3: admin A answers the appeal with reply all (the player and admin B); admin B answers
+    A's reply with reply all; the player reads both on the ban page (the player's 'ban_page' copy of A's reply
+    is not suppressed, so B's reply all does not force it). With the player blocking B, B's reply all gives the
+    player a suppressed copy, and a reply all to it from A forces the player's copy suppressed (the reply
+    core's test `== "suppressed"`)."""
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        a = await K.admin_with_session(env, "Admin A")
+        b = await K.admin_with_session(env, "Admin B")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a.sid, "Reply All Account")
+            mid = (await K.appeal(c, token)).json()["id"]
+            ra = (await K.reply(c, a, mid, body="A answers", all=True)).json()["id"]
+            rb = await K.reply(c, b, ra, body="B answers A", all=True)
+            out["rb"] = (rb.status_code, rb.text[:200])
+            out["page"] = [(i["from"], i["body"]) for i in (await K.thread(c, token)).json()["items"]]
+            q, qtoken = await K.banned(env, c, a.sid, "Suppressed Reader")
+            await env.conn.execute("INSERT INTO mail_blocks (blocker_id, blocked_id) VALUES ($1, $2)", q.id, b.id)
+            qmid = (await K.appeal(c, qtoken)).json()["id"]
+            qb = (await K.reply(c, b, qmid, body="B to the blocked", all=True)).json()["id"]
+            qa = (await K.reply(c, a, qb, body="A reply all", all=True)).json()["id"]
+            out["q"] = [await env.conn.fetchval(
+                "SELECT delivery FROM mail_recipients WHERE message_id = $1::uuid AND recipient_id = $2", m, q.id)
+                for m in (qb, qa)]
+    case(monkeypatch, body, prefix="bmail")
+    assert out["rb"][0] == 200, out["rb"]
+    assert out["page"] == [("admin", "B answers A"), ("admin", "A answers"),
+                           ("you", "Please look at my ban again.")], out["page"]
+    assert out["q"] == ["suppressed", "suppressed"], out["q"]
+
+
+def test_the_page_pages_newest_first(monkeypatch):
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        a1 = await K.admin_with_session(env, "Admin Pager")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a1.sid, "Pager Account")
+            mid = (await K.appeal(c, token)).json()["id"]
+            for n in range(4):
+                await K.reply(c, a1, mid, body="reply %d" % n)
+            got, cursor = [], ""
+            for _ in range(5):
+                r = await K.thread(c, token, limit=2, cursor=cursor)
+                page = r.json()
+                got.append([i["body"] for i in page["items"]])
+                cursor = page["next_cursor"]
+                if not cursor:
+                    break
+            out["got"] = got
+            out["bad"] = (await K.thread(c, token, limit=2, cursor="!!")).status_code
+    case(monkeypatch, body, prefix="bmail")
+    assert out["got"] == [["reply 3", "reply 2"], ["reply 1", "reply 0"], ["Please look at my ban again."]], out
+    assert out["bad"] == 400
+
+
+# -- mutants, each with its control ---------------------------------------------------------------------------
+
+def _fanout_mutant(kind):
+    src = main._MAIL_FANOUT_SQL
+    arm = src[src.index("          WHEN p.id = (SELECT rx.sender_id"):src.index(" THEN 'ban_page'") + len(" THEN 'ban_page'")]
+    assert src.count(arm) == 1
+    if kind == "before_block":
+        block_at = src.index("          WHEN EXISTS (SELECT 1 FROM mail_blocks b")
+        rest = src.replace(arm, "")
+        return rest[:block_at] + arm + rest[block_at:]
+    if kind == "no_ban_condition":
+        cut = arm[arm.index(" AND EXISTS (SELECT 1 FROM player_bans bp"):arm.index(" THEN 'ban_page'")]
+        return src.replace(arm, arm.replace(cut, ""))
+    raise ValueError(kind)
+
+
+@pytest.mark.parametrize("mutant", [None, "before_block", "no_ban_condition"])
+def test_the_arm_stands_after_the_block_arm_and_needs_the_active_ban(monkeypatch, mutant):
+    """Control (None): a blocking reader's copy is suppressed and, after the ban, a reply is delivered. The arm
+    moved before the block arm: the blocking reader's copy is 'ban_page' (red). The arm without the active-ban
+    condition: after the ban the reply is 'ban_page' (red)."""
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        if mutant is not None:
+            env.mp.setattr(main, "_MAIL_FANOUT_SQL", _fanout_mutant(mutant))
+        a1 = await K.admin_with_session(env, "Admin Mutant")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a1.sid, "Mutant Blocking")
+            await env.conn.execute("INSERT INTO mail_blocks (blocker_id, blocked_id) VALUES ($1, $2)", p.id, a1.id)
+            mid = (await K.appeal(c, token)).json()["id"]
+            rid = (await K.reply(c, a1, mid)).json()["id"]
+            q, qtoken = await K.banned(env, c, a1.sid, "Mutant Ended")
+            qmid = (await K.appeal(c, qtoken)).json()["id"]
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", q.sid)
+            qrid = (await K.reply(c, a1, qmid)).json()["id"]
+            out["got"] = [await env.conn.fetchval(
+                "SELECT delivery FROM mail_recipients WHERE message_id = $1::uuid AND recipient_id = $2", m, x)
+                for m, x in ((rid, p.id), (qrid, q.id))]
+    case(monkeypatch, body, prefix="bmail")
+    want = {None: ["suppressed", "delivered"], "before_block": ["ban_page", "delivered"],
+            "no_ban_condition": ["suppressed", "ban_page"]}[mutant]
+    assert out["got"] == want, (mutant, out["got"])
+
+
+@pytest.mark.parametrize("mutant", [False, True])
+def test_the_page_never_reads_a_suppressed_copy(monkeypatch, mutant):
+    """Control: a suppressed copy (the reader blocks the admin) is not on the page. MUTANT: the page's item
+    predicate admitting 'suppressed' shows it."""
+    out = {}
+
+    async def body(env):
+        K.world(env)
+        K.steam(env), K.seen(env)
+        if mutant:
+            env.mp.setattr(main, "_BAN_APPEAL_ITEMS_FROM_SQL", main._BAN_APPEAL_ITEMS_FROM_SQL.replace(
+                "r.delivery IN ('ban_page', 'delivered')", "r.delivery IN ('ban_page', 'delivered', 'suppressed')"))
+        a1 = await K.admin_with_session(env, "Admin Hidden")
+        async with K._client(env) as c:
+            p, token = await K.banned(env, c, a1.sid, "Hidden Reader")
+            await env.conn.execute("INSERT INTO mail_blocks (blocker_id, blocked_id) VALUES ($1, $2)", p.id, a1.id)
+            mid = (await K.appeal(c, token)).json()["id"]
+            await K.reply(c, a1, mid, body="Not for the page")
+            out["page"] = [i["body"] for i in (await K.thread(c, token)).json()["items"]]
+    case(monkeypatch, body, prefix="bmail")
+    assert ("Not for the page" in out["page"]) is mutant, (mutant, out["page"])
