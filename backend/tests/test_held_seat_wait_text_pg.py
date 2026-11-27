@@ -337,6 +337,11 @@ async def _base_twin(db, player_id, first, tail):
 
 
 async def recorded(env, call):
+    # Two runs compared statement for statement must start from the same
+    # process state: the service-account id cache refreshes on a clock
+    # (_assert_no_service_subject's guard), so it is emptied before each run
+    # and both runs make the same refresh read.
+    main._service_player_uuid_cache = None
     rec = Stmts(env.engine)
     try:
         ans = await env.call(call)
@@ -566,9 +571,9 @@ CROSS_SITES = (
     ("57909 ovt queue join", lambda env, p: _queue_join("ovt", p), "team", 179, 13),
     ("61796 ffa queue join", lambda env, p: _queue_join("ffa", p), "ovt", 241, 11),
     ("62393 team create", lambda env, p: _lobby_create("team", p), "ffa", 301, 10),
-    ("62447 ovt join", lambda env, p: _lobby_join("ovt", p, uuid.uuid4()), "team", 359, 9),
+    ("62447 ovt join", lambda env, p: _lobby_join("ovt", p, uuid.uuid4()), "team", 361, 9),
     ("64197 ffa create", lambda env, p: _lobby_create("ffa", p), "team", 421, 8),
-    ("64246 ffa join", lambda env, p: _lobby_join("ffa", p, uuid.uuid4()), "ovt", 479, 7),
+    ("64246 ffa join", lambda env, p: _lobby_join("ffa", p, uuid.uuid4()), "ovt", 481, 7),
 )
 
 
