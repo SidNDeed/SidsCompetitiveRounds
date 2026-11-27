@@ -35888,6 +35888,9 @@ def _pc_trade_gen1_only_sql(alias: str = "") -> str:
 
 
 async def _pc_trades_read_tx(request, db: AsyncSession, steam_id: str, sig: str, view: str, caps=None):
+    # SHOWN only (fix 2, N2): the answer may join two moments (a pause committed
+    # after the gold state and before an offer's gold_block, for one), and no
+    # write is decided from it: propose, accept and reversal read again under their locks.
     await _pc_trade_timeouts(db)
     await _pc_trade_word_gate(db, need_ready=False)
     if view not in ("summary", "full"):
@@ -36110,6 +36113,9 @@ async def admin_pc_trade_reverse(
 
 
 async def _admin_pc_trade_list_tx(db: AsyncSession, admin_steam_id: str, sig: str, steam_id: str):
+    # SHOWN only (fix 2, N2): the answer may join two moments (a trade row and a
+    # pause or mark committed after it was read, for one), and no write is decided
+    # from it: the reversal and the pause and mark routes read again under their locks.
     await _pc_trade_timeouts(db)
     await _pc_trade_word_gate(db, need_ready=False)
     if not _PC_TRADE_STEAM_RE.match(steam_id or ""):
