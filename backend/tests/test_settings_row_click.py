@@ -3324,9 +3324,9 @@ G19_K_CALL = {
     'SetComposeStatus': ('MailUI.cs:1398', "writes the composer's status line", ()),
     'RemoveId': ('MailUI.cs:1652', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
-    'Say': ('PlayerCardsUI.cs:287', 'a notice of its text', ()),
+    'Say': ('PlayerCardsUI.cs:288', 'a notice of its text', ()),
     'ConfirmUnban': ('NativeUI.cs:24647', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
-    'BeginOpenHeld': ('PlayerCardsUI.cs:3013', 'opens the held pack whose id it is given', ()),
+    'BeginOpenHeld': ('PlayerCardsUI.cs:3021', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
     'ApiClient.ArtistSetName': ('ApiClient.cs:7674', 'posts its arguments', ()),
@@ -3365,10 +3365,10 @@ G19_K_SELF = {
     'CursorColorCosmetic.ApplyFromStats': ('CursorColorCosmetic.cs:101', "re-tints the local hardware cursor from the local player's own stats"),
 }
 G19_K_PURE.update({
-    'NewNonce': 'PlayerCardsUI.cs:284: a fresh random nonce',
+    'NewNonce': 'PlayerCardsUI.cs:285: a fresh random nonce',
     'IsFrameFileName': 'NativeUI.cs:10445: a test of the file name it is given',
-    'DupesShardSet': 'PlayerCardsUI.cs:3585: a key of its arguments',
-    'SelShardSet': 'PlayerCardsUI.cs:3480: a key of its argument',
+    'DupesShardSet': 'PlayerCardsUI.cs:3593: a key of its arguments',
+    'SelShardSet': 'PlayerCardsUI.cs:3488: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
     'BinderViewRules.KeepsHiddenState': 'BinderViewRules.cs:80: whether the view kept after a toggle is the one with the options',
     'BinderViewRules.SideNext': "BinderViewRules.cs:274: the next first card of a side from the three numbers it is given",
@@ -3385,7 +3385,7 @@ G19_K_PURE.update({
     'MailClient.ErrorDetail': 'MailClient.cs:424: parses the response it is given',
 })
 G19_K_LOCAL.update({
-    'LocalId': "PlayerCardsUI.cs:278: the local player's own steam id",
+    'LocalId': "PlayerCardsUI.cs:279: the local player's own steam id",
     'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:27958: this client's own Photon region",
     'SettingsModel.SubTabHomes': "a static readonly table of the settings sub-tab homes (a field, SettingsModel.cs line 20)",
     'SettingsModel.ResetSet': "SettingsModel.cs:108: the keys of the settings home it is given (this client's own configuration)",
@@ -3394,7 +3394,7 @@ G19_K_LOCAL.update({
 G19_W_PAINTED = {
     'TFencedTournament': 'NativeUI.cs:25765: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
     'FfaCfgShown': 'NativeUI.cs:3939: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
-    'ShownPack': 'PlayerCardsUI.cs:3448: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
+    'ShownPack': 'PlayerCardsUI.cs:3456: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
     ('NativeUI.cs', 'BuildRankedRow', 'ApiClient.CurrentQueueState'):
@@ -3771,7 +3771,7 @@ class _G19Got(list):
 # call there, an ApiClient call included).
 #   name: (expression of the callee, msg, why)
 G19_NOTICE_ONLY = {
-    "Say": (r"Say", True, "PlayerCardsUI.cs:287: a notice of its text"),
+    "Say": (r"Say", True, "PlayerCardsUI.cs:288: a notice of its text"),
     "ShowArtistResult": (r"ShowArtistResult", True, "NativeUI.cs: a notice of its two arguments"),
     "SetComposeStatus": (r"SetComposeStatus", True, "MailUI.cs: writes the composer's status line"),
     "CompetitiveUI.ShowNotification*": (r"CompetitiveUI\s*\.\s*ShowNotification\w*", True,
@@ -5527,7 +5527,7 @@ def test_census_resolves_everything_on_this_tree():
     assert binds == BIND_SITES, binds
 
 
-BIND_SITES = 46   # ADMIN-UI-1: + the mute row of the Chat page and the alert row of the Server page (44 before). Client fold 2: - the two custom-album bindings (a custom album's header and track rows in the Music tab), with the albums main withdrew (46 at the settings lane's tip). SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
+BIND_SITES = 49   # CLIENT-FOLD-6: + BINDER-UI-1's trade row (its two buttons each bound by the trade id where the row's one binding stood: 47 at the fold's merges) and the side pager's two (SidePage, SidePageReset). ADMIN-UI-1: + the mute row of the Chat page and the alert row of the Server page (44 before). Client fold 2: - the two custom-album bindings (a custom album's header and track rows in the Music tab), with the albums main withdrew (46 at the settings lane's tip). SETTINGS-R7 H1: + MkBoundGroup (the stepper and lobby-pref groups) and the leaderboard pager bar. SETTINGS-R6 H4: + the Dupes button's own binding (DupesKey). The production Bind call sites at W41e: + WireButton, the card tier fill and cycle; - the admin flag and ban rows (their buttons bound by WireButton); the shop row bound once, with its painted state (42 at W41d, 37 at f7fd9394)
 
 
 def test_census_follows_the_menu_clone_helpers_click_to_each_site_and_refuses_one_it_cannot_name():
