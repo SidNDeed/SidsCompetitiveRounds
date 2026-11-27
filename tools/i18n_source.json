@@ -1041,8 +1041,8 @@
   "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.",
   "Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming).",
   "Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.",
-  "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes.",
-  "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes.",
+  "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting).",
+  "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting).",
   "Couldn't confirm your queue leave with the server — your queue place frees itself in about 2 minutes (up to 17 if a match was already forming).",
   "Couldn't get a link code",
   "Couldn't join that lobby.",
@@ -3586,6 +3586,7 @@
   "You have too many proposals waiting - cancel one first",
   "You joined the match in progress. This game is unrated for you.",
   "You left that match",
+  "You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you.",
   "You should join Competitive Rounds, it's a discord community",
   "You show up.",
   "You two have made all the trades allowed today - try again after midnight UTC",
@@ -9418,12 +9419,12 @@
    "location": "TeamRoomExitLeave",
    "kind": "ShowNotification"
   },
-  "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes.": {
+  "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting).": {
    "surface": "ApiClient",
    "location": "FfaLeaveQueue",
    "kind": "ShowNotification"
   },
-  "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes.": {
+  "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting).": {
    "surface": "ApiClient",
    "location": "FfaLeaveQueue",
    "kind": "ShowNotification"
@@ -22141,6 +22142,11 @@
   "You left that match": {
    "surface": "FfaReadmit",
    "location": "Refusal",
+   "kind": "ShowNotification"
+  },
+  "You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you.": {
+   "surface": "GameStateWatcher",
+   "location": "PollRoomState",
    "kind": "ShowNotification"
   },
   "You should join Competitive Rounds, it's a discord community": {

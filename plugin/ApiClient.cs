@@ -16826,6 +16826,9 @@ namespace CompetitiveRounds
                     try { PlayerColorCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[2v2] pre-join pcolor publish: {ex.Message}"); }
                     try { TrailCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[2v2] pre-join trail publish: {ex.Message}"); }
 
+                    // OVT-LEAVE-1 fix 1: this poll assembled the room in this
+                    // process; its first landing alone reads "before any battle".
+                    try { RoomExitMarks.EveryRoomAssembled(data.room_name); } catch { }
                     Plugin.SetPendingRoom(data.room_name, data.room_region, data.rules_prop, data.rules_src);
                     Plugin.Log.LogInfo($"[TEAM-QUEUE] All ready! Room: {data.room_name} (region: {data.room_region ?? "auto"}) series={data.series_id} my_slot={slot}");
                     CompetitiveUI.ShowNotification("4/4 ready! Joining 2v2...", Color.green, 5f);
@@ -19692,6 +19695,10 @@ namespace CompetitiveRounds
                         try { PlayerColorCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[1v2] pre-join pcolor publish: {ex.Message}"); }
                         try { TrailCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[1v2] pre-join trail publish: {ex.Message}"); }
 
+                        // OVT-LEAVE-1 fix 1: this poll assembled the room in
+                        // this process; its first landing alone reads "before
+                        // any battle".
+                        try { RoomExitMarks.EveryRoomAssembled(room); } catch { }
                         Plugin.SetPendingRoom(room, region, ExtractJsonString(resp, "rules_prop"), ExtractRulesSrc(resp));
                         Plugin.Log.LogInfo($"[1v2] All ready! Room: {room} (region: {region ?? "auto"}) series={ActiveOvt1v2SeriesId} side={OvtMySide} slot={slot}");
                         CompetitiveUI.ShowNotification(OvtMySide == 1
@@ -21208,13 +21215,19 @@ namespace CompetitiveRounds
                         // OVT-LEAVE-1 turn 2: the truth and nothing more. With
                         // a lobby id the poll is re-armed above and retries the
                         // leave while the seat stands; without one nothing is
-                        // retried. Once this client asks no more, no lease
-                        // outlives 15 minutes: an open seat's (5 min) is renewed
-                        // only by this client's polls, a locked seat's (15 min)
-                        // only by its own in-match ping.
+                        // retried. Once this client asks no more, a lease it
+                        // holds lapses within 15 minutes: an open seat's (5 min)
+                        // is renewed only by this client's polls, a locked
+                        // seat's (15 min) only by its own in-match ping. One
+                        // state takes a NEW lease after that: an open seat's row
+                        // counts as present for 75 s after its last poll, and a
+                        // host's start in that window locks it with a fresh
+                        // 15-minute assembly lease (main.py 61910, 62115,
+                        // 64738-64740), so up to about 16 minutes: hence "up to
+                        // 17 if the lobby was starting".
                         CompetitiveUI.ShowNotification(IsFfaQueuePolling
-                            ? "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes."
-                            : "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
+                            ? "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting)."
+                            : "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     if (FfaQueueStatus == "leaving") FfaQueueStatus = "";
                     UpdateFfaQueueList(force: true);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace CompetitiveRounds
 {
@@ -127,6 +128,14 @@ namespace CompetitiveRounds
             return string.Equals(d.Why, WhyConfirmed, StringComparison.Ordinal);
         }
 
+        /// <summary>Whether the exit clears the belief while sending nothing,
+        /// so the server still holds the seat and the player is told so (the
+        /// 2v2 confirmed leave after a battle).</summary>
+        internal static bool TellsSeatHeld(Decision d)
+        {
+            return ClearsBelief(d) && !d.Send;
+        }
+
         private static Decision Cell(string cause, string phase, string why)
         {
             return cause == null ? new Decision(false, null, phase, why) : new Decision(true, cause, phase, why);
@@ -143,18 +152,27 @@ namespace CompetitiveRounds
 
     /// <summary>
     /// OVT-LEAVE-1: two facts about the room of one mode this seat is in, each
-    /// keyed by the room's name and read ONCE by that mode's room-exit branch:
+    /// keyed by the room's name and read by that mode's room-exit branch:
     /// - the confirmed leave: set by CompetitiveExit.Request alone, for the room
-    ///   it leaves;
-    /// - a battle started: set where a battle first starts in that room
-    ///   (GameStateWatcher.OnMatchStarted). Sticky: no game-over path clears it,
-    ///   unlike isTracking, which each game's end resets.
-    /// TakeAtExit reads both and clears both; a join of any room clears the
-    /// mark, and the battle fact of any other room.
-    /// The three places that feed the marks (CompetitiveExit.Request, the
-    /// start of a battle, the join of a room) call the Every* helpers below,
-    /// which feed every mode's marks, so a mode added to the list is fed by
-    /// all three; each mode's room-exit branch takes only its own marks.
+    ///   it leaves; consumed by the exit that reads it and by any join;
+    /// - a battle started: set where a battle starts in that room
+    ///   (GameStateWatcher.OnMatchStarted), and at the join of a room whose
+    ///   history this process does not know. Sticky: no game-over path and no
+    ///   exit clears it; only the join of ANOTHER room drops it, so a lost
+    ///   connection and a return into the same room keep it.
+    /// A join of a covered room is "before any battle" only when it is the
+    /// first landing in this process of the room the mode's poll assembled
+    /// last (EveryRoomAssembled, fed by the team and 1v2 polls' ready_join).
+    /// Every other way in (the hold return of either mode, a readmission
+    /// after a relaunch, a second landing of a pending join, a spectator
+    /// join, a ready_join repeated for a room already joined) counts as after
+    /// a battle from its first moment, so a way back nobody listed also fails
+    /// toward keeping a played series (lessons 276, 283).
+    /// The four places that feed the marks (CompetitiveExit.Request, the
+    /// start of a battle, the join of a room, the assembly) call the Every*
+    /// helpers below, which feed every mode's marks, so a mode added to the
+    /// list is fed by all four; each mode's room-exit branch takes only its
+    /// own marks.
     /// </summary>
     internal sealed class RoomExitMarks
     {
@@ -192,9 +210,18 @@ namespace CompetitiveRounds
             foreach (var m in Every) m.NoteRoomJoined(room);
         }
 
+        /// <summary>A mode's poll assembled this room in this process (its
+        /// ready_join), before the room is staged for the join.</summary>
+        internal static void EveryRoomAssembled(string room)
+        {
+            foreach (var m in Every) m.NoteRoomAssembled(room);
+        }
+
         private readonly string _prefix;
         private string _confirmedRoom;
         private string _battleRoom;
+        private string _assembledRoom;
+        private readonly HashSet<string> _joined = new HashSet<string>(StringComparer.Ordinal);
 
         internal RoomExitMarks(string prefix) { _prefix = prefix; }
 
@@ -213,17 +240,59 @@ namespace CompetitiveRounds
             if (Covers(room)) _battleRoom = room;
         }
 
+        internal void NoteRoomAssembled(string room)
+        {
+            if (Covers(room)) _assembledRoom = room;
+        }
+
+        /// <summary>Whether a join of this room now would be its first landing
+        /// in this process after this mode assembled it.</summary>
+        internal bool IsFirstAssembledLanding(string room)
+        {
+            return Covers(room)
+                   && string.Equals(_assembledRoom, room, StringComparison.Ordinal)
+                   && !_joined.Contains(room);
+        }
+
+        /// <summary>A landing in room R, in this order of precedence:
+        /// (1) a standing battle fact of R stays, and no feed clears it (only
+        /// the landing in ANOTHER room drops it); (2) else the fresh case, the
+        /// first landing in this process of the room this mode assembled
+        /// last, leaves the fact unset; (3) else the fact is set: an unknown
+        /// history counts as a battle.
+        /// The fresh case rests on one claim: no battle can have started in R
+        /// before this seat first landed there. It holds for every first
+        /// landing, not only the assembly's own request: a 2v2 or 1v2 game
+        /// starts only with all its fighters present (Plugin.cs
+        /// playersNeededToStart 4 or 3, and the force start's counted >= need),
+        /// the server issues exactly that many fighter seats with this seat
+        /// among them, and spectators are admitted only once the match is live
+        /// and spawn no fighter. So the fresh case lives until a landing, and
+        /// any landing ends it, the landing in another room included (a
+        /// tournament, ranked or FFA room); it ends without a landing when the
+        /// mode assembles another room. An assembly
+        /// whose join never landed followed by a hold return into the same room
+        /// therefore reads fresh, which the same claim makes right: without
+        /// this seat's landing no battle could start there.</summary>
         internal void NoteRoomJoined(string room)
         {
             _confirmedRoom = null;
+            bool fresh = IsFirstAssembledLanding(room);
+            _assembledRoom = null;
             if (!string.Equals(_battleRoom, room, StringComparison.Ordinal)) _battleRoom = null;
+            if (!Covers(room)) return;
+            // The unknown history fails toward "a battle started".
+            if (!fresh) _battleRoom = room;
+            _joined.Add(room);
         }
 
+        /// <summary>The exit reads both facts. It consumes the confirmed leave
+        /// and never the battle fact: a lost connection followed by a return
+        /// into the same room must still read "a battle started".</summary>
         internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave)
         {
             battleStarted = _battleRoom != null && string.Equals(_battleRoom, room, StringComparison.Ordinal);
             confirmedLeave = _confirmedRoom != null && string.Equals(_confirmedRoom, room, StringComparison.Ordinal);
-            _battleRoom = null;
             _confirmedRoom = null;
         }
     }

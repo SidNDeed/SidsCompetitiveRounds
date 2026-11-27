@@ -3548,7 +3548,9 @@ namespace CompetitiveRounds
             {
                 photonRoomId = PhotonNetwork.CurrentRoom?.Name ?? "";
                 // OVT-LEAVE-1: a join clears the confirmed-leave mark, and the
-                // battle fact of any other room, in every mode's marks.
+                // battle fact of any other room, in every mode's marks; a join
+                // that is not the first landing of the room this process
+                // assembled counts as after a battle (RoomExitMarks).
                 try { RoomExitMarks.EveryRoomJoined(photonRoomId); } catch { }
                 photonRegion = PhotonNetwork.CloudRegion ?? "";
                 roomJoinTime = DateTime.UtcNow;
@@ -4039,8 +4041,10 @@ namespace CompetitiveRounds
                     // OVT-LEAVE-1: the seat's own leave, decided BEFORE the
                     // clear below, from copies taken first: the series id is
                     // the leave's fence (OvtLeaveQueue copies it again at its
-                    // entry), and the two room facts are read once and cleared
-                    // here. RoomExitLeaveRule holds the table and its reasons.
+                    // entry), and the two room facts are read here (the
+                    // confirmed leave is consumed, the battle fact stands until
+                    // another room is joined). RoomExitLeaveRule holds the
+                    // table and its reasons.
                     string ovtFence = ApiClient.ActiveOvt1v2SeriesId;
                     bool ovtInFlight = ApiClient.OvtQueueStatus == "leaving";
                     bool ovtBattle = false, ovtConfirmed = false, ovtTransport = false;
@@ -4063,15 +4067,19 @@ namespace CompetitiveRounds
                     // fence (TeamRoomExitLeave copies it again at its entry
                     // and clears it in its response), a team leave already in
                     // flight (the menu's, the stall watchdog's or this one's),
-                    // the two room facts read once and cleared here, and the
-                    // transport cause. LeaveTable.Team2v2 sends only the
+                    // the two room facts read here (the confirmed leave
+                    // consumed, the battle fact kept), and the transport cause. LeaveTable.Team2v2 sends only the
                     // untagged leave for a confirmed leave before any battle.
                     // In BOTH confirmed cells (before a battle and after one)
                     // the series belief is then cleared, as the 1v2 branch
                     // clears its own: the send holds its own copy of the
                     // fence, and a belief left set would refuse the menu's
                     // lobby actions locally with no end. The transport and
-                    // unclassified cells clear nothing, as before.
+                    // unclassified cells clear nothing, as before. After a
+                    // battle nothing is sent and the server still holds the
+                    // seat on its in-game lease (15 minutes from this seat's
+                    // last in-match ping, main.py 18647, 21603-21619), so the
+                    // player is told what holds and for how long.
                     string teamFence = ApiClient.ActiveTeamSeriesId;
                     bool teamInFlight = ApiClient.TeamLeaveInFlight;
                     bool teamBattle = false, teamConfirmed = false, teamTransport = false;
@@ -4086,6 +4094,10 @@ namespace CompetitiveRounds
                     }
                     if (RoomExitLeaveRule.ClearsBelief(teamLeave))
                         ApiClient.ActiveTeamSeriesId = null;
+                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))
+                    {
+                        try { CompetitiveUI.ShowNotification("You left the 2v2 game — your seat frees itself within 15 minutes; until then no new game can start for you.", new Color(1f, 0.6f, 0.2f), 8f); } catch { }
+                    }
                 }
                 if ((photonRoomId ?? "").StartsWith("ffa_"))
                 {
