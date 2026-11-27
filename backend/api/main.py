@@ -47958,15 +47958,15 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
         row exists or the row is already deleted: those answers are unchanged
 
     Requires an HMAC signature over "delete:{steam_id}" using the mod secret,
-    AND a verified Steam session for the same steam_id — STRICT, not the
-    armed/soft helper: the HMAC secret ships inside every client DLL, so on
-    its own it must not authorize an irreversible action against an arbitrary
-    account (security item A3), and the soft carve-outs (old X-Mod-Version
-    claims, unarmed accounts) are exactly what an attacker would present
-    (Codex review find). One deliberate exception: STEAM_WEB_API_KEY unset
-    (no-op pipeline mode: nothing can be verified). An account under an
-    ACTIVE ban is refused whatever the request carries (_ban_gate_or_raise,
-    409), by two reads: after the signature check, before the session check,
+    AND a verified Steam session for the same steam_id (STRICT: the secret
+    ships in every client DLL, security item A3; no soft carve-outs), except
+    with STEAM_WEB_API_KEY unset (no-op pipeline mode). First, right after
+    the signature check, an id outside the domain (_mod_target_ok) is
+    answered with no statement (_ban_deletion_outside_domain): the session
+    check's own refusal, 401 session_required_update_mod, with
+    STEAM_WEB_API_KEY set, else 200 with status not_found. An account under
+    an ACTIVE ban is refused whatever the request carries (_ban_gate_or_raise,
+    409), by two reads: after the domain check, before the session check,
     and under the identity lock, before the player read and the first write.
     """
     if not MATCH_HMAC_SECRET:
@@ -51895,7 +51895,7 @@ async def admin_list_bans(
     row written before migration 418 gave every ban an end, AFTER banned_at, its last key in 1.41.0: the client cuts each
     row from one `"id":"` to the next and reads its six keys with
     ExtractJsonString, so two trailing keys with other names cannot be read
-    in place of any of them; BAN-RECORD-1's ten keys follow them (CONTRACT-BAN-1124 point 1)."""
+    in place of any of them; BAN-RECORD-1's ten keys follow them (CONTRACT-BAN-1124 point 1). Statements per call: the admin check's two, then the list's one, or two with the ledger read (three or four in all), and _ban_list_alt's four more with a key loaded and a page not empty; a search holding a NUL is answered after the admin check's two statements alone."""
     await _require_admin(db, admin_steam_id, "list_bans", "", hmac_signature)
     if "\x00" in search: return {"bans": [], "total": 0, "limit": limit, "offset": offset}  # noqa: E701 (one line: main.py's line keys stay put)
     search_sql, params = "", {}   # a search holding a NUL matches no stored text (PostgreSQL text holds none): the empty page above, no statement
@@ -51918,10 +51918,10 @@ async def admin_list_bans(
     got = (await db.execute(text(_BAN_LIST_SQL.format(
         search=search_sql, page=page_sql)), params)).mappings().all()
     rows = [r for r in got if r["id"] is not None]
-    # account (R3 as amended): after the admin check ONE statement, or TWO with the ledger read; with the admin
-    # check's two, THREE or FOUR per call. "live" is the first statement's word; "deleted" needs no live row in
-    # the first statement and the id's hash in the ledger at the second (_purged_steam_ids: one read, for the page's
-    # ids with no live row, only with MATCH_HMAC_SECRET set, never a bind value nor a statement's text); else "none".
+    # account (R3 as amended): a search holding a NUL sends the admin check's two statements and no other (the return
+    # above). Every other call: after the admin check ONE statement, or TWO with the ledger read; with the admin check's
+    # two, THREE or FOUR, and _ban_list_alt's four more with a key loaded and a page not empty. "live" is the first
+    # statement's word; "deleted" needs no live row there and the id's hash in the ledger (_purged_steam_ids, one read).
     gone = await _purged_steam_ids(db, sorted({r["steam_id"] for r in rows if r["live_id"] is None})); alt = await _ban_list_alt(db, [r["steam_id"] for r in rows])  # noqa: E702 -- ALT-BAN-1: with a key loaded FOUR more (a savepoint, the limits, one read, its rollback)
     return {"bans": [
         {
@@ -89172,9 +89172,9 @@ def _signature_matches(given, expected: str) -> bool:
 def _ban_deletion_outside_domain(steam_id: str) -> dict:
     """The account deletion's answer for an id outside the one domain
     (_mod_target_ok), right after its signature check and before its first
-    bind (RULING-BAN-RECORD-R1 N3.2, RULING-BAN-RECORD-FX1): such an id names
-    no account and no ban (an active ban's key is in the domain, migration
-    319), so the route answers what it answers for an id with no account.
+    bind (RULING-BAN-RECORD-R1 N3.2, RULING-BAN-RECORD-FX1): no account is
+    looked up and no ban is read for such an id (an active ban's key is in
+    the domain, migration 319); the answer is the route's not-found answer.
     Armed (STEAM_WEB_API_KEY set): the session refusal, 401
     session_required_update_mod, since no verified session names such an id;
     unarmed: not_found, with the id as it arrived."""

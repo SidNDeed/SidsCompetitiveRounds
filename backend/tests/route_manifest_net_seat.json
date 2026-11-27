@@ -106,7 +106,7 @@
           ],
           "main",
           "admin_list_bans",
-          "b30da37eea517cca52580ae44a520e17cf9fb11e"
+          "f0684547b1a275c432d59c299136cdc55198c2f4"
         ],
         [
           "/api/v1/admin/bans/links",
@@ -979,7 +979,7 @@
           ],
           "main",
           "delete_player_data",
-          "adb5a2a7e61552635d102d6a960e52fc33b5c984"
+          "238380b98cdf49ab8e2b2c3133fed5a3601d961e"
         ],
         [
           "/api/v1/players/{steam_id}/ffa-history",
