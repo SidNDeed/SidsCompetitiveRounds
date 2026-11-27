@@ -274,7 +274,7 @@ TYPED = "internal static void PlayerSearchTyped(string text)"
 OPEN_THEIRS = "internal static void OpenTheirBinder(string steamId, string name)"
 FETCH_VIEWED = "private static void FetchViewed(string id, int seq)"
 DRAW_PLAYERS = "private static void DrawBinderPlayerSearch()"
-MODAL = "internal static bool ModalOwnsInputBesidesAvatarPicker =>"
+MODAL = "internal static bool OtherModalOwnsInput =>"
 
 
 def test_b3_the_player_search_asks_once_per_rest_and_shows_only_the_latest_answer():
@@ -687,7 +687,7 @@ def test_t2_1_the_view_owns_the_clicks_and_closes_with_the_page():
     and an identity edge close it, inactive before it is destroyed (#369)."""
     def claim(src):
         cu = _code(src[CU])
-        modal = cu[cu.index("internal static bool ModalOwnsInputBesidesAvatarPicker =>"):]
+        modal = cu[cu.index("internal static bool OtherModalOwnsInput =>"):]
         modal = modal[:modal.index(";")]
         assert "PlayerCardsUI.ConfirmOpen" in modal
         cover = cu[cu.index("internal static bool PopupCoversPage =>"):]
