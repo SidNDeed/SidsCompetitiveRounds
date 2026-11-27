@@ -34,7 +34,8 @@ namespace CompetitiveRounds
         private static readonly Color C_WHITE = Color.white;
         private static readonly Color C_SUB = new Color(0.8f, 0.85f, 1f);
         private static readonly Color C_LABEL = new Color(0.7f, 0.7f, 0.75f);
-        private static readonly Color C_DIM = new Color(0.5f, 0.5f, 0.55f);
+        private static readonly Color C_DIM = new Color(0.612f, 0.612f, 0.659f);   // #9C9CA8: 5.0 or better on every surface its text stands on
+        private static readonly Color C_GONE_FRAME = new Color(0.5f, 0.5f, 0.55f);   // a gone card's frame: an image colour, no text
         private static readonly Color C_GOLD = new Color(1f, 0.85f, 0.3f);
         private static readonly Color C_BTN = new Color(0.18f, 0.20f, 0.26f, 0.92f);
         private static readonly Color C_BTNACT = new Color(0.22f, 0.38f, 0.65f, 0.95f);
@@ -5013,7 +5014,7 @@ namespace CompetitiveRounds
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             if (!t.root.activeSelf) t.root.SetActive(true);
-            UIFactory.SetImageColor(t.root, picked ? C_PICKED : (p.gone ? C_DIM : FrameColor(p.rarity, p.foil)));
+            UIFactory.SetImageColor(t.root, picked ? C_PICKED : (p.gone ? C_GONE_FRAME : FrameColor(p.rarity, p.foil)));
             UIFactory.SetTextRaw(t.txtName, p.gone ? I18n.Tr("[deleted]") : SafeName(p));
             UIFactory.SetTextRaw(t.txtMark, p.gone ? "" : MarkLine(p));
             if (p.gone) ShowTileText(t); else BindFace(t, p);
