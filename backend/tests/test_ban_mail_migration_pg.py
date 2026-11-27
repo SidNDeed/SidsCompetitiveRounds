@@ -477,10 +477,13 @@ _NAMES_JUDGED = ("    IF taken IS NOT NULL THEN\n"
                  "    END IF;\n")
 
 
-def _cut(line):
+def _cut(lines):
+    """430's text with each judgment of `lines` (one, or a tuple) taken out; each stands once."""
     text = _text(F430)
-    assert text.count(line) == 1, line
-    return text.replace(line, "")
+    for line in (lines if isinstance(lines, tuple) else (lines,)):
+        assert text.count(line) == 1, line
+        text = text.replace(line, "")
+    return text
 
 
 def _marked_table():
@@ -512,6 +515,11 @@ def _refused_states():
     out["mixed: a column of another mark"] = (
         "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid; COMMENT ON COLUMN mail_messages.appeal_of IS 'other';",
         "appeal_of stands and is not marked by this file", _COLUMN_JUDGED)
+    # both standing without the mark: the table's judgment refuses first; the mutant cuts both judgments (the
+    # column's alone would still refuse in the first transaction)
+    out["mixed: both standing without the mark"] = (
+        "".join(_own_shape()) + "ALTER TABLE mail_messages ADD COLUMN appeal_of uuid;",
+        "ban_sessions stands and is not marked by this file", (_TABLE_JUDGED, _COLUMN_JUDGED))
     out["mixed: no table, a name it creates standing"] = (
         "CREATE TABLE bs_other430 (x uuid); CREATE INDEX ix_ban_sessions_ban ON bs_other430 (x);",
         "a name this file creates already stands", _NAMES_JUDGED)
@@ -559,6 +567,88 @@ def test_430_runs_to_its_end_over_its_own_marked_objects(live):
             got = await c.apply(_text(F430))
             assert got is not None and "ban_sessions stands and is not marked" in got, got
     _run(go())
+
+
+# The read-only SELECT of TRAIN-FACTS point 8 (the integrator's sql-readonly verb, run on the primary before the
+# file): for ban_sessions, mail_messages.appeal_of and the other names 430 makes, absent, marked or unmarked. One
+# line; it holds none of the words the verb refuses (test below). The facts paper copies this text.
+TRAIN_SELECT = (
+    "SELECT o.item, o.state FROM ("
+    " SELECT 1 AS k, 'ban_sessions' AS item, CASE WHEN c.oid IS NULL THEN 'absent'"
+    " WHEN c.relkind = 'r' AND obj_description(c.oid, 'pg_class') = "
+    "'ban sessions, DDL sha256 3a18517e9eec153562ed7fdadcc26affc4f067478dbd75572da0f0471dcf2f35'"
+    " THEN 'marked' ELSE 'unmarked' END AS state"
+    " FROM (SELECT 1) AS one LEFT JOIN pg_class c"
+    " ON c.relname = 'ban_sessions' AND c.relnamespace = to_regnamespace(current_schema())"
+    " UNION ALL"
+    " SELECT 2, 'mail_messages.appeal_of', CASE WHEN a.attnum IS NULL THEN 'absent'"
+    " WHEN col_description(a.attrelid, a.attnum) = 'ban mail appeal mark, migration 430' THEN 'marked'"
+    " ELSE 'unmarked' END"
+    " FROM (SELECT 1) AS one LEFT JOIN pg_attribute a"
+    " ON a.attrelid = to_regclass(quote_ident(current_schema()) || '.mail_messages') AND a.attname = 'appeal_of'"
+    " UNION ALL"
+    " SELECT 3, 'other names 430 makes', COALESCE((SELECT string_agg(x.name, ', ' ORDER BY x.name) FROM ("
+    " SELECT c.relname::text AS name FROM pg_class c WHERE c.relnamespace = to_regnamespace(current_schema())"
+    " AND c.relname IN ('pk_ban_sessions', 'uq_ban_sessions_token_hash', 'ix_ban_sessions_ban')"
+    " UNION ALL SELECT t.typname::text FROM pg_type t WHERE t.typnamespace = to_regnamespace(current_schema())"
+    " AND t.typname = 'ban_sessions') x), 'absent')"
+    ") o ORDER BY o.k")
+_VERB_REFUSES = ("DROP", "TRUNCATE", "DELETE", "UPDATE", "INSERT", "ALTER", "GRANT", "REVOKE", "CREATE", "COPY")
+
+
+def test_the_train_select_names_430s_marks_and_holds_no_word_the_verb_refuses():
+    assert _table_mark() in TRAIN_SELECT and _column_mark() in TRAIN_SELECT
+    assert [w for w in _VERB_REFUSES if w in TRAIN_SELECT.upper()] == [] and "\n" not in TRAIN_SELECT
+
+
+def test_the_train_select_answers_absent_marked_or_unmarked(live):
+    """Run at four states: fresh (all absent), after the file (both marked, the four names standing), a table
+    standing without the mark, a column carrying another mark."""
+    async def read(setup, apply=False):
+        async with _Case(setup) as c:
+            if apply:
+                assert await c.apply(_text(F430)) is None
+            async with c.conn.transaction():
+                await c.conn.execute("SELECT set_config('search_path', $1, true)", c.schema)
+                return [tuple(r) for r in await c.conn.fetch(TRAIN_SELECT)]
+
+    async def go():
+        return [await read(""), await read("", apply=True), await read("".join(_own_shape())),
+                await read("ALTER TABLE mail_messages ADD COLUMN appeal_of uuid;"
+                           " COMMENT ON COLUMN mail_messages.appeal_of IS 'other';")]
+    fresh, done, table, column = _run(go())
+    names = "ban_sessions, ix_ban_sessions_ban, pk_ban_sessions, uq_ban_sessions_token_hash"
+    assert fresh == [("ban_sessions", "absent"), ("mail_messages.appeal_of", "absent"),
+                     ("other names 430 makes", "absent")], fresh
+    assert done == [("ban_sessions", "marked"), ("mail_messages.appeal_of", "marked"),
+                    ("other names 430 makes", names)], done
+    assert table == [("ban_sessions", "unmarked"), ("mail_messages.appeal_of", "absent"),
+                     ("other names 430 makes", names)], table
+    assert column == [("ban_sessions", "absent"), ("mail_messages.appeal_of", "unmarked"),
+                      ("other names 430 makes", "absent")], column
+
+
+@pytest.mark.parametrize("state", ["the table absent, the column marked", "the table marked, the column absent"])
+def test_430_completes_a_state_with_one_object_marked_and_the_other_absent(live, state):
+    """RULING FIX2 Qe-Qj (e), the two cells something rests on. The table absent beside a marked column is the
+    state a database built from the models reaches the file in (create_all writes the models' comment on
+    appeal_of and leaves ban_sessions to the file): the file makes and marks the table and writes nothing to the
+    column. The table marked beside an absent column is left by no run of this file (its first transaction makes
+    both or neither) but a schema put together by hand could hold it: the file writes nothing to the table and
+    adds and marks the column. Each: the file ends, the checks widened, both marks read back through
+    obj_description and col_description, and every pg_description row that stood before stands unchanged (same
+    xmin and ctid) beside exactly one new row, the mark of the object the file made."""
+    setup = _marked_column() if state.startswith("the table absent") else _marked_table()
+
+    async def go():
+        async with _Case(setup) as c:
+            before = {r for r in await c.catalog() if r.startswith("pg_description")}
+            got = await c.apply(_text(F430))
+            after = {r for r in await c.catalog() if r.startswith("pg_description")}
+            return got, await c.checks(), await c.marks(), before, after
+    got, checks, marks, before, after = _run(go())
+    assert got is None and checks == NEW and marks == BOTH_MARKED, (state, got, marks)
+    assert before <= after and len(after - before) == 1, (state, sorted(before - after), sorted(after - before))
 
 
 # -- a database built from the models (RULING points 1, 2 and 7) ---------------------------------------------

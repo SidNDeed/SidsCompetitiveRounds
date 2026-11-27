@@ -599,11 +599,13 @@ def test_deleting_an_account_whose_messages_carry_marks_keeps_every_mark_and_no_
             marks = ("SELECT id::text, sender_id::text, appeal_of::text FROM mail_messages"
                      " WHERE id = ANY($1::uuid[]) ORDER BY id")
             out["before"] = [tuple(x) for x in await env.conn.fetch(marks, [root, ra])]
-            # an ACTIVE ban refuses the deletion (409, _ban_gate_or_raise): the ban ends first, as an admin's lift
-            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
             env.mp.setattr(main, "MATCH_HMAC_SECRET", _DELETE_SECRET)
             env.mp.delenv("STEAM_WEB_API_KEY", raising=False)
             sig = hmac.new(_DELETE_SECRET.encode(), ("delete:%s" % p.sid).encode(), hashlib.sha256).hexdigest()
+            # the case's premise: an ACTIVE ban refuses the deletion (409, _ban_gate_or_raise), so the ban ends
+            # first, as an admin's lift
+            out["while_banned"] = (await c.delete("/api/v1/players/%s/data" % p.sid, params={"sig": sig})).status_code
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
             r = await c.delete("/api/v1/players/%s/data" % p.sid, params={"sig": sig})
             raws.append(r.text)
             out["deleted"] = (r.status_code, r.json().get("status"))
@@ -614,6 +616,7 @@ def test_deleting_an_account_whose_messages_carry_marks_keeps_every_mark_and_no_
         out["pid"] = str(p.id)
         out["named"] = [t[:200] for t in raws if "appeal_of" in t or str(p.id) in t]
     case(monkeypatch, body, prefix="bmail")
+    assert out["while_banned"] == 409, out["while_banned"]           # the premise of the lift
     assert out["deleted"] == (200, "anonymized"), out["deleted"]
     assert out["named"] == [], out["named"]
     assert len(out["before"]) == 2 and all(m == out["pid"] for _i, _s, m in out["before"]), out["before"]
