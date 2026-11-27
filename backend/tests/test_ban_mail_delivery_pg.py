@@ -569,8 +569,8 @@ _DELETION_ANCHOR = '    await db.execute(text("DELETE FROM mail_inbox_rev WHERE 
 def test_deleting_an_account_whose_messages_carry_marks_keeps_every_mark_and_no_answer_names_one(monkeypatch,
                                                                                                     mutant):
     """FIX2 section 3 (round 2, F1(e)): the banned account P appeals (R, P's own message, marked with P's id) and
-    admin A answers with reply all (RA, A's message, marked with P's id; copies to P and admin B). P's account is
-    then deleted by the real deletion path (DELETE /api/v1/players/{steam_id}/data, signed). Afterwards the other
+    admin A answers with reply all (RA, A's message, marked with P's id; copies to P and admin B). P's ban is lifted
+    (an active ban refuses the deletion, 409) and P's account is then deleted by the real deletion path (DELETE /api/v1/players/{steam_id}/data, signed). Afterwards the other
     sender's mark stands as before (RA's), and so does P's own message's; no answer of the case -- the appeal
     send's, the reply's, the deletion's, and every GET mail read of A and of B -- holds the key appeal_of or P's id
     (the marks' value). MUTANT: the deletion clearing appeal_of on every message naming the account (one UPDATE
@@ -599,6 +599,8 @@ def test_deleting_an_account_whose_messages_carry_marks_keeps_every_mark_and_no_
             marks = ("SELECT id::text, sender_id::text, appeal_of::text FROM mail_messages"
                      " WHERE id = ANY($1::uuid[]) ORDER BY id")
             out["before"] = [tuple(x) for x in await env.conn.fetch(marks, [root, ra])]
+            # an ACTIVE ban refuses the deletion (409, _ban_gate_or_raise): the ban ends first, as an admin's lift
+            await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
             env.mp.setattr(main, "MATCH_HMAC_SECRET", _DELETE_SECRET)
             env.mp.delenv("STEAM_WEB_API_KEY", raising=False)
             sig = hmac.new(_DELETE_SECRET.encode(), ("delete:%s" % p.sid).encode(), hashlib.sha256).hexdigest()
