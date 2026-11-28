@@ -1786,7 +1786,7 @@
           ],
           "main",
           "ffa_lobby_create",
-          "2bc1ed829dc42575f51c3f20e10e672675d3f4dd"
+          "6d263657c8903590de1d9a790686ba08d1699b23"
         ],
         [
           "/api/v1/ffa/lobby/join",
@@ -1795,7 +1795,7 @@
           ],
           "main",
           "ffa_lobby_join",
-          "897fa62b9da19239c4b41cc663de098f7ae88a32"
+          "002b033e3f1e69d5e430237a91c9a5dfb094e3dd"
         ],
         [
           "/api/v1/ffa/lobby/kick",
@@ -1876,7 +1876,7 @@
           ],
           "main",
           "ffa_queue_join",
-          "02fcddf62fdb32f2fd497112cb43c155541bad6c"
+          "8e3ba1f3c1cb0bd94a321c9fbd70226311bd113e"
         ],
         [
           "/api/v1/ffa/queue/leave",
@@ -2380,7 +2380,7 @@
           ],
           "main",
           "ovt_lobby_create",
-          "1f813cd088b5801f39a880510ebd5d8dc8e9f151"
+          "f41647832431b06194d8e059576d810189c21a27"
         ],
         [
           "/api/v1/ovt/lobby/join",
@@ -2389,7 +2389,7 @@
           ],
           "main",
           "ovt_lobby_join",
-          "d51f4b5a583a3052ce54b891f3be5ec659fe34fe"
+          "2086622771623c58dccbf4f7ea43fe8b3e1d1adf"
         ],
         [
           "/api/v1/ovt/lobby/kick",
@@ -2461,7 +2461,7 @@
           ],
           "main",
           "ovt_queue_join",
-          "974d73e375061859d32e2b4249815ed4a6b36896"
+          "304e07736cbaeea6b4b89a55feaa98e706350b70"
         ],
         [
           "/api/v1/ovt/queue/leave",
@@ -2551,7 +2551,7 @@
           ],
           "main",
           "queue_join",
-          "375be3a8d9e11bcb4a4ce4ebbdfa77c1f2930a93"
+          "7e5acbfbced7c0867fbde4d24302066dd4eea2f1"
         ],
         [
           "/api/v1/queue/leave",
@@ -2776,7 +2776,7 @@
           ],
           "main",
           "team_lobby_create",
-          "9c8a74504653f91f1f8d652b1a49a841e08d040f"
+          "f654f1143e2d0414a16cad630f35574cc2824a23"
         ],
         [
           "/api/v1/team/lobby/join",
@@ -2785,7 +2785,7 @@
           ],
           "main",
           "team_lobby_join",
-          "bb0bd6c2d34cd1be3f6e043c04911fa73e023b37"
+          "42c0aab4603092e329ef74c1c2a035b179cd471b"
         ],
         [
           "/api/v1/team/lobby/kick",
@@ -2866,7 +2866,7 @@
           ],
           "main",
           "team_queue_join",
-          "2bfc0735670f02c79beba897ae505d66cead71bf"
+          "60b680162a3258461c71b3c95f08a8f7888fbc02"
         ],
         [
           "/api/v1/team/queue/leave",
@@ -4046,7 +4046,7 @@
           ],
           "main",
           "invite_send",
-          "83353387ae497245a6cc6aba96a971ae0700c203"
+          "83b7f4d8eabe059df602cf1fac9c169f97e3d2f1"
         ],
         [
           "/api/v1/invites/{invite_id}/accept",
@@ -4055,7 +4055,7 @@
           ],
           "main",
           "invite_accept",
-          "4b2a04f3a361870df106eb5f26531c33f36355e6"
+          "a2b14f455452b2dfb40c8df0b05b93596a9c2914"
         ],
         [
           "/api/v1/invites/{invite_id}/decline",

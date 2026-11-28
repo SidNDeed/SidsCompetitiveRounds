@@ -2025,8 +2025,8 @@ def test_the_helper_closure_stays_affordable():
     # under 239.
     # STACK-2 (2026-11-27), the stack of BAN-MAIL-1, OVT-LEAVE-S1 and the
     # motion size lane over main a07b60b5, measured by this walk on the
-    # stack's tree: 444 routes, 6289 indexed bindings (main's 6238 plus the
-    # three lanes' 29, 3 and 19); code median / p90 / worst 89 / 230 / 650 at
+    # stack's tree: 444 routes, 6290 indexed bindings (main's 6238 plus the
+    # three lanes' 29, 4 and 19); code median / p90 / worst 89 / 230 / 650 at
     # GET /api/v1/health, whole worst 942. The motion size lane's health word
     # is the literal 1 and adds no binding, and the held-seat helper is in no
     # /health closure, so every bound above (median 93, worst 650) and the
