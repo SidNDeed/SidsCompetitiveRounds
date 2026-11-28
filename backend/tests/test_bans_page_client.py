@@ -589,7 +589,8 @@ def _read_problems(src: dict) -> list:
             "{varsid=MatchTracker.LocalSteamId;if(string.IsNullOrEmpty(sid)||!ApiClient.IsAdmin)return;"
             "ApiClient.ReadBannedUsersAgain(sid);}"):
         out.append("the Refresh is not the admin's, or does not read through ReadBannedUsersAgain")
-    if 'elseShowModerationRefusal(I18n.Tr("Unban"),resp);' not in _body(src, "NativeUI.cs", UNBAN):
+    # CLIENT-FOLD-6 FIX 1 M3: the refusal opener takes the completion's ticket first
+    if 'elseShowModerationRefusal(mtk,I18n.Tr("Unban"),resp);' not in _body(src, "NativeUI.cs", UNBAN):
         out.append("a failed unban is not said")
     return out
 
@@ -618,7 +619,7 @@ def test_l3_the_banned_tab_says_which_read_its_list_is_and_reads_it_again():
     ("NativeUI.cs", "BanRules.ListReadText(busy, failed, when)", "BanRules.ListReadText(false, false, when)",
      "the line under the heading does not say the list's read"),
     ("NativeUI.cs", "ReadBannedListAgain, sizeDelta:", "() => { }, sizeDelta:", "no control reads the list again"),
-    ("NativeUI.cs", 'else ShowModerationRefusal(I18n.Tr("Unban"), resp);', "", "a failed unban is not said"),
+    ("NativeUI.cs", 'else ShowModerationRefusal(mtk, I18n.Tr("Unban"), resp);', "", "a failed unban is not said"),
 ])
 def test_control_the_read(name, old, new, want):
     assert want in _read_problems(_control(_src(), name, old, new))

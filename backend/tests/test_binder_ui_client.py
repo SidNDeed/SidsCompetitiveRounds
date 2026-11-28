@@ -397,7 +397,8 @@ def test_b4_the_tray_sends_what_the_compose_sent():
     route, body and signed digest."""
     def claim(src):
         tray = _body(src[PC], BUILD_TRAY)
-        _in(tray, '"Send proposal", 14f, C_WHITE, C_BUY, OnTraySendClick, sizeDelta')
+        # FIX 1B R4: the label is lifted against its own button laid on the binder model
+        _in(tray, '"Send proposal", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, OnTraySendClick, sizeDelta')
         send = _body(src[PC], SEND)
         _order(send, "if (tradeActInFlight || composeGive.Count == 0 || composeGet.Count == 0) return;",
                "give.Sort(StringComparer.Ordinal);", "get.Sort(StringComparer.Ordinal);",
@@ -1005,8 +1006,8 @@ def test_add1_l2_every_label_of_the_lane_is_bold():
             assert not sizes or float(sizes[0]) >= 12, m.group(0)[:120]
         _in(_body(src[PC], SIDE_STRIP), 'BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f,')
     ctl = _comment_in(PC, OPENER_CONTROL)
-    _check(claim, lambda s: _replace(s, PC, 'pg.root = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,',
-                                     'pg.root = (UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,'), ctl)
+    _check(claim, lambda s: _replace(s, PC, 'pg.root = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, NativeUI.OnSurface(C_WHITE,',
+                                     'pg.root = (UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, NativeUI.OnSurface(C_WHITE,'), ctl)
     _check(claim, lambda s: _replace(s, PC, 'UIFactory.CreateButton(name + "_m", strip.transform, "", 13f,',
                                      'UIFactory.CreateButton(name + "_m", strip.transform, "", 12f,'), ctl)
     _check(claim, lambda s: _replace(s, PC, "private static object Bold(object label) { UIFactory.SetBold(label, true); return label; }",

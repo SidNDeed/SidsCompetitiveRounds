@@ -721,10 +721,11 @@ def test_length_step_asks_before_it_offers():
 def _recorded_line_problems(ui: str) -> list:
     out = []
     ban = _flat(code_of(ui, "private static void ConfirmAdminBan(string sid, string targetSteamId, string reason, int minutes)"))
-    if "if(ok){CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp,false)," not in ban:
+    # CLIENT-FOLD-6 FIX 1 M3: the notice goes through the ticketed opener, which shows it only over its page
+    if 'if(ok){ShowModerationOk(mtk,I18n.Tr("Ban"),BanRules.RecordedLengthLine(resp,false),' not in ban:
         out.append("a new ban's notice is not the server's recorded length")
     change = _flat(code_of(ui, "private static void StartBanLengthChange(ApiClient.BannedUserEntry e)"))
-    if "if(ok){CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp,true)," not in change:
+    if 'if(ok){ShowModerationOk(mtk,I18n.Tr("Timeleft"),BanRules.RecordedLengthLine(resp,true),' not in change:
         out.append("a length change's notice is not the server's recorded length")
     if "ban_expiry_build" in code_of(ui):
         out.append("the admin screens read the health route's ban_expiry_build")
@@ -736,11 +737,11 @@ def test_success_notices_show_what_the_server_recorded():
     assert _recorded_line_problems(ui) == []
     # D6: the guarantee's own mutant, each notice showing the length that
     # was asked for instead of what the server recorded.
-    asked = _swap(ui, "CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);",
-                  "CompetitiveUI.ShowNotification(\"Ban length changed: \" + BanRules.LengthText(minutes), new Color(0.4f, 1f, 0.5f), 8f);")
+    asked = _swap(ui, "ShowModerationOk(mtk, I18n.Tr(\"Time left\"), BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);",
+                  "ShowModerationOk(mtk, I18n.Tr(\"Time left\"), \"Ban length changed: \" + BanRules.LengthText(minutes), new Color(0.4f, 1f, 0.5f), 8f);")
     assert _recorded_line_problems(asked) == ["a length change's notice is not the server's recorded length"]
-    asked_new = _swap(ui, "CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, false), new Color(0.4f, 1f, 0.5f), 8f);",
-                      "CompetitiveUI.ShowNotification(\"Ban recorded: \" + BanRules.LengthText(minutes), new Color(0.4f, 1f, 0.5f), 8f);")
+    asked_new = _swap(ui, "ShowModerationOk(mtk, I18n.Tr(\"Ban\"), BanRules.RecordedLengthLine(resp, false), new Color(0.4f, 1f, 0.5f), 8f);",
+                      "ShowModerationOk(mtk, I18n.Tr(\"Ban\"), \"Ban recorded: \" + BanRules.LengthText(minutes), new Color(0.4f, 1f, 0.5f), 8f);")
     assert _recorded_line_problems(asked_new) == ["a new ban's notice is not the server's recorded length"]
 
 
@@ -838,8 +839,9 @@ def _length_problems(rules: str, ui: str) -> list:
         out.append("DurationFragment's body is not the M5 rule: " + body[-260:])
     flat_ui = _flat(code_of(ui))
     new = flat_ui.count("ApiClient.AdminBan(sid,targetSteamId,reason,")
-    change = flat_ui.count("},minutes,lengthChange:true));")
-    plain = flat_ui.count("},minutes));")
+    # FIX 1 M3: each AdminBan's completion is a Ticketed(...) lambda, so its argument list closes "})"
+    change = flat_ui.count("}),minutes,lengthChange:true));")
+    plain = flat_ui.count("}),minutes));")
     if (new, change, plain) != (1, 1, 1):
         out.append("AdminBan sites: new %d, length change %d, plain minutes %d; want 1, 1, 1" % (new, change, plain))
     return out
