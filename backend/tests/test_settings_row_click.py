@@ -4028,6 +4028,11 @@ G19_NOTICE_ONLY = {
     "SetComposeStatus": (r"SetComposeStatus", True, "MailUI.cs: writes the composer's status line"),
     "CompetitiveUI.ShowNotification*": (r"CompetitiveUI\s*\.\s*ShowNotification\w*", True,
                                         "CompetitiveUI.cs:43: queues a notice of its text"),
+    # CLIENT-FOLD-6 FIX 1G: FIX 1 M1's admin toast, which shows as ShowNotification
+    # does; FIX 1B moved the admin pages' results onto it, so without this row
+    # K6 no longer saw those notices' arguments (the record removal's Trunc).
+    "CompetitiveUI.ShowAdminNotification": (r"CompetitiveUI\s*\.\s*ShowAdminNotification", True,
+                                            "CompetitiveUI.cs:78: the admin pages' notice of its text"),
     "Plugin.Log.Log*": (r"Plugin\s*\.\s*Log\s*\.\s*Log\w+", True, "the plugin logger"),
     "Debug.Log*": (r"Debug\s*\.\s*Log\w*", True, "the engine logger"),
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
@@ -6829,6 +6834,25 @@ def test_k6_notice_arguments_are_pure():
     print("K6 unused entries:", sorted(set(G19_NOTICE_PURE) - used))
     assert probs == [], probs
     assert used == set(G19_NOTICE_PURE), ("entries no release body uses", sorted(set(G19_NOTICE_PURE) - used))
+
+
+def test_k6_without_the_admin_notice_row_trunc_goes_unseen(monkeypatch):
+    """FIX 1G's negative control: the notice expressions derived WITHOUT the
+    admin notice's row (the table before the fix) see no release body that
+    calls Trunc in a notice, so K6 is red with exactly ['Trunc']."""
+    rows = {k: v for k, v in G19_NOTICE_ONLY.items() if k != "CompetitiveUI.ShowAdminNotification"}
+    assert len(rows) == len(G19_NOTICE_ONLY) - 1
+    g = globals()
+    monkeypatch.setitem(g, "_G19_NOTICE", re.compile(
+        r"(?<![\w.])(?:%s)\s*\(" % "|".join(v[0] for v in rows.values() if v[1])))
+    monkeypatch.setitem(g, "_G19_NOTICE_ANY", re.compile(
+        r"(?<![\w.])(?:%s)\s*\(" % "|".join(v[0] for v in rows.values())))
+    monkeypatch.setitem(g, "_G19_NOTICE_STMT", r"(?:(?:(?<![\w.])(?:%s)" % "|".join(v[0] for v in rows.values())
+                        + r"\s*\([^;{}]*\)|(?<![\w.])dirty\s*=\s*true)\s*;\s*)")
+    tree = tree_of(TEXTS)
+    probs, used = g19_notice_problems(tree, g19_bodies(tree))
+    assert probs == [], probs
+    assert sorted(set(G19_NOTICE_PURE) - used) == ["Trunc"], sorted(set(G19_NOTICE_PURE) - used)
 
 
 _K6_AT = "                        MusicEngine.PlayTrack(t.albumSku, t.trackIdx);\n"
