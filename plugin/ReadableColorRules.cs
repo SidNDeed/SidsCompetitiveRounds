@@ -255,4 +255,73 @@ namespace CompetitiveRounds
             return v.ToString("X2", CultureInfo.InvariantCulture);
         }
     }
+
+    /// <summary>Bug report 470, FIX 1D: the font asset the mod's UI is drawn in. The game
+    /// holds several weights of its Gravity face, and the UI used to take the font of the
+    /// first text object FindObjectsOfType returned: Gravity-UltraLight on ten kept
+    /// launches, Gravity-Light on one. In the thinner weight a text reads dimmer than the
+    /// colour rule above computes for it. The base is picked by NAME: the first name of
+    /// Preference that is among the assets found; when none is, the first found, as
+    /// before. Unity-free, executed by the client rules harness (suite "uipass").</summary>
+    internal static class BaseFontRules
+    {
+        /// <summary>The weights the UI may be drawn in, best first. Light first: the heavy
+        /// material was made for a heavier look (lesson 303), and Light with the present
+        /// boost has been drawn on real launches. Regular, Book and Bold with that boost
+        /// have never been drawn and are not candidates.</summary>
+        internal static readonly string[] Preference = { "Gravity-Light SDF", "Gravity-UltraLight SDF" };
+
+        internal const string Preferred = "preferred", Second = "second", FirstFound = "first found";
+
+        /// <summary>The base font's name and the arm that chose it: Preferred when the
+        /// first name of Preference is among found, Second for a later name of it,
+        /// FirstFound (and firstFound itself, which may be null) when none is. Names are
+        /// compared exactly.</summary>
+        internal static string Pick(System.Collections.Generic.IList<string> found, string firstFound, out string arm)
+        {
+            if (found != null)
+                for (int p = 0; p < Preference.Length; p++)
+                    for (int i = 0; i < found.Count; i++)
+                        if (string.Equals(found[i], Preference[p], StringComparison.Ordinal))
+                        {
+                            arm = p == 0 ? Preferred : Second;
+                            return Preference[p];
+                        }
+            arm = FirstFound;
+            return firstFound;
+        }
+
+        /// <summary>The one log line at the pick, a probe that exists for nothing else.</summary>
+        internal static string ProbeLine(string picked, string arm, string firstFound)
+        {
+            return "[FONT] base font picked: '" + (picked ?? "?") + "' by " + arm + "; first found was '" + (firstFound ?? "?") + "'";
+        }
+
+        internal const string Replace = "replace", Keep = "keep", KeepProvisional = "keep provisional";
+
+        /// <summary>The second look at a provisional pick (one not by the preferred name).
+        /// now and arm are what Pick finds now. Keep when the look finds neither name of
+        /// Preference, or the same name again; otherwise Replace, unless a label or the
+        /// heavy material was already built from the provisional pick (built): then
+        /// KeepProvisional, since replacing it would draw the UI in two weights at once.</summary>
+        internal static string Again(string provisional, bool built, System.Collections.Generic.IList<string> found, string firstFound,
+            out string now, out string arm)
+        {
+            now = Pick(found, firstFound, out arm);
+            if (arm == FirstFound || now == provisional) return Keep;
+            return built ? KeepProvisional : Replace;
+        }
+
+        /// <summary>Each outcome of the second look has its own log line.</summary>
+        internal static string AgainLine(string outcome, string provisional, string now, string arm)
+        {
+            string p = provisional ?? "?", n = now ?? "?";
+            if (outcome == Replace)
+                return "[FONT] base font replaced: '" + n + "' by " + arm + "; the provisional pick was '" + p + "'";
+            if (outcome == KeepProvisional)
+                return "[FONT] base font kept provisional: '" + p + "'; the second look found '" + n + "' by " + arm
+                       + ", but labels or the heavy material were already built from the provisional pick, so this session draws in '" + p + "'";
+            return "[FONT] base font settled: '" + p + "'; the second look found '" + n + "' by " + arm;
+        }
+    }
 }

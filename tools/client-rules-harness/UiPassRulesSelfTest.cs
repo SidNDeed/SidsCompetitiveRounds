@@ -30,6 +30,7 @@ namespace CompetitiveRounds
             RoomCases(r);
             AuditCases(r);
             RecordCases(r);
+            FontCases(r);
             return r;
         }
 
@@ -1219,6 +1220,83 @@ namespace CompetitiveRounds
                 s == "67% 100% 0% 13% [] []", s);
             string n = RecordLineRules.Num(27920) + " " + RecordLineRules.Num(999) + " " + RecordLineRules.Num(-1234567) + " " + RecordLineRules.Num(1649.5);
             Check(r, "record: a number has its thousands separators", n == "27,920 999 -1,234,567 1,650", n);
+        }
+
+        // -- FIX 1D: the base font of the mod's UI, by name (bug report 470) --------------
+
+        private static void FontCases(SelfTestResult r)
+        {
+            // The game's own list as the [TYPEFACE] lines log it, with the mod's fallbacks before it.
+            var all = new List<string> { "CR_Fallback_segoeui", "LiberationSans SDF", "Gravity-Bold SDF", "Gravity-Light SDF",
+                                         "Gravity-Regular SDF", "Gravity-UltraLight SDF", "Gravity-Book SDF" };
+            var got = new StringBuilder();
+            bool ok = true;
+            foreach (string firstFound in new[] { "Gravity-UltraLight SDF", "Gravity-Light SDF", "Gravity-Bold SDF", "Gravity-Book SDF" })
+            {
+                string arm, pick = BaseFontRules.Pick(all, firstFound, out arm);
+                ok &= pick == "Gravity-Light SDF" && arm == BaseFontRules.Preferred;
+                got.Append(firstFound).Append('>').Append(pick).Append(" by ").Append(arm).Append("; ");
+            }
+            Check(r, "font (FIX 1D): with Gravity-Light among the five Gravity assets the base is Gravity-Light by preferred, whichever was found first",
+                ok, got.ToString().TrimEnd());
+
+            var noLight = new List<string>(all);
+            noLight.Remove("Gravity-Light SDF");
+            string arm2, pick2 = BaseFontRules.Pick(noLight, "Gravity-Bold SDF", out arm2);
+            Check(r, "font (FIX 1D): without Gravity-Light the base is Gravity-UltraLight by second, not the first found",
+                pick2 == "Gravity-UltraLight SDF" && arm2 == BaseFontRules.Second, pick2 + " by " + arm2);
+
+            var neither = new List<string> { "LiberationSans SDF", "Gravity-Bold SDF", "Gravity-Regular SDF", "Gravity-Book SDF" };
+            string arm3, pick3 = BaseFontRules.Pick(neither, "Gravity-Book SDF", out arm3);
+            Check(r, "font (FIX 1D): with neither Gravity-Light nor Gravity-UltraLight the base is the first found, by first found",
+                pick3 == "Gravity-Book SDF" && arm3 == BaseFontRules.FirstFound, pick3 + " by " + arm3);
+
+            string arm4, pick4 = BaseFontRules.Pick(new List<string>(), "Gravity-UltraLight SDF", out arm4);
+            string arm5, pick5 = BaseFontRules.Pick(null, "Gravity-Book SDF", out arm5);
+            string arm6, pick6 = BaseFontRules.Pick(new List<string>(), null, out arm6);
+            Check(r, "font (FIX 1D): an empty or missing list gives the first found, by first found, and no first found gives none",
+                pick4 == "Gravity-UltraLight SDF" && arm4 == BaseFontRules.FirstFound && pick5 == "Gravity-Book SDF" && arm5 == BaseFontRules.FirstFound
+                && pick6 == null && arm6 == BaseFontRules.FirstFound,
+                (pick4 ?? "null") + " by " + arm4 + "; " + (pick5 ?? "null") + " by " + arm5 + "; " + (pick6 ?? "null") + " by " + arm6);
+
+            string line = BaseFontRules.ProbeLine("Gravity-Light SDF", BaseFontRules.Preferred, "Gravity-UltraLight SDF");
+            Check(r, "font (FIX 1D): the probe line names the pick, its arm and the first found",
+                line == "[FONT] base font picked: 'Gravity-Light SDF' by preferred; first found was 'Gravity-UltraLight SDF'", line);
+
+            // The second look at a provisional pick (at the first Open).
+            string now, armA, oA = BaseFontRules.Again("Gravity-UltraLight SDF", false, all, "Gravity-Bold SDF", out now, out armA);
+            string nowA2, armA2, oA2 = BaseFontRules.Again("Gravity-Book SDF", false, noLight, "Gravity-Book SDF", out nowA2, out armA2);
+            Check(r, "again (FIX 1D): a provisional pick nothing was built from is replaced by the preferred or the second name found now",
+                oA == BaseFontRules.Replace && now == "Gravity-Light SDF" && armA == BaseFontRules.Preferred
+                && oA2 == BaseFontRules.Replace && nowA2 == "Gravity-UltraLight SDF" && armA2 == BaseFontRules.Second,
+                oA + " " + now + " by " + armA + "; " + oA2 + " " + nowA2 + " by " + armA2);
+
+            string nowB, armB, oB = BaseFontRules.Again("Gravity-UltraLight SDF", true, all, "Gravity-Bold SDF", out nowB, out armB);
+            Check(r, "again (FIX 1D): a provisional pick something was built from is kept provisional though a better name is found now",
+                oB == BaseFontRules.KeepProvisional && nowB == "Gravity-Light SDF" && armB == BaseFontRules.Preferred,
+                oB + " " + nowB + " by " + armB);
+
+            string nowC, armC, oC = BaseFontRules.Again("Gravity-UltraLight SDF", false, noLight, "Gravity-Bold SDF", out nowC, out armC);
+            string nowC2, armC2, oC2 = BaseFontRules.Again("Gravity-UltraLight SDF", true, noLight, "Gravity-Bold SDF", out nowC2, out armC2);
+            Check(r, "again (FIX 1D): the same name found again is kept, built from or not",
+                oC == BaseFontRules.Keep && nowC == "Gravity-UltraLight SDF" && armC == BaseFontRules.Second && oC2 == BaseFontRules.Keep,
+                oC + " " + nowC + " by " + armC + "; " + oC2);
+
+            string nowD, armD, oD = BaseFontRules.Again("Gravity-Book SDF", false, neither, "Gravity-Bold SDF", out nowD, out armD);
+            string nowD2, armD2, oD2 = BaseFontRules.Again("Gravity-Book SDF", false, new List<string>(), null, out nowD2, out armD2);
+            Check(r, "again (FIX 1D): a second look that finds neither name keeps the provisional pick, whatever it found first",
+                oD == BaseFontRules.Keep && nowD == "Gravity-Bold SDF" && armD == BaseFontRules.FirstFound
+                && oD2 == BaseFontRules.Keep && nowD2 == null && armD2 == BaseFontRules.FirstFound,
+                oD + " " + nowD + " by " + armD + "; " + oD2 + " " + (nowD2 ?? "null") + " by " + armD2);
+
+            string lr = BaseFontRules.AgainLine(BaseFontRules.Replace, "Gravity-UltraLight SDF", "Gravity-Light SDF", BaseFontRules.Preferred);
+            string lk = BaseFontRules.AgainLine(BaseFontRules.KeepProvisional, "Gravity-UltraLight SDF", "Gravity-Light SDF", BaseFontRules.Preferred);
+            string ls = BaseFontRules.AgainLine(BaseFontRules.Keep, "Gravity-UltraLight SDF", "Gravity-UltraLight SDF", BaseFontRules.Second);
+            Check(r, "again (FIX 1D): each outcome of the second look has its own probe line",
+                lr == "[FONT] base font replaced: 'Gravity-Light SDF' by preferred; the provisional pick was 'Gravity-UltraLight SDF'"
+                && lk == "[FONT] base font kept provisional: 'Gravity-UltraLight SDF'; the second look found 'Gravity-Light SDF' by preferred, but labels or the heavy material were already built from the provisional pick, so this session draws in 'Gravity-UltraLight SDF'"
+                && ls == "[FONT] base font settled: 'Gravity-UltraLight SDF'; the second look found 'Gravity-UltraLight SDF' by second",
+                lr + " || " + lk + " || " + ls);
         }
 
         private static bool Near(float a, float b) { return Math.Abs(a - b) < 0.01f; }

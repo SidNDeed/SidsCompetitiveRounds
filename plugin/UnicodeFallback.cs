@@ -811,17 +811,29 @@ namespace CompetitiveRounds
             }
             catch { }
 
+            /* Before the UI's font is picked: the asset BaseFontRules would pick
+             * (bug report 470, FIX 1D), so the fallbacks land on the weight the UI
+             * will be drawn in. When the rule names none of the assets listed, the
+             * first Gravity asset of the listing, else its first asset, as before. */
             UnityEngine.Object[] loaded = Resources.FindObjectsOfTypeAll(_fontAssetType);
-            object first = null;
+            UnityEngine.Object first = null, firstGravity = null;
+            var names = new List<string>();
             for (int i = 0; i < loaded.Length; i++)
             {
                 if (loaded[i] == null || loaded[i].name.StartsWith("CR_Fallback_", StringComparison.Ordinal))
                     continue;
+                names.Add(loaded[i].name);
                 if (first == null) first = loaded[i];
-                if (loaded[i].name.StartsWith("Gravity-", StringComparison.OrdinalIgnoreCase))
-                    return loaded[i];
+                if (firstGravity == null && loaded[i].name.StartsWith("Gravity-", StringComparison.OrdinalIgnoreCase))
+                    firstGravity = loaded[i];
             }
-            return first;
+            UnityEngine.Object asBefore = firstGravity != null ? firstGravity : first;
+            string arm;
+            string want = BaseFontRules.Pick(names, asBefore == null ? null : asBefore.name, out arm);
+            if (arm != BaseFontRules.FirstFound)
+                for (int i = 0; i < loaded.Length; i++)
+                    if (loaded[i] != null && loaded[i].name == want) return loaded[i];
+            return asBefore;
         }
 
         private static void EnsureFaceLoaded(string path)

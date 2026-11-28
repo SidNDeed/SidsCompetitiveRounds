@@ -143,9 +143,11 @@ namespace CompetitiveRounds
              * still holding, and a destroyed Material is exactly what bricked
              * chat in the first place.
              *
-             * No rebuild: the clone is taken from whatever label happens to be
-             * rendering on our font when it is built, so rebuilding it on every
-             * toggle did two bad things. It leaked one HideAndDontSave material
+             * No rebuild: when this was written the clone was taken from whatever
+             * label happened to be rendering on our font when it was built (since
+             * FIX 1D it is the picked font asset's own material and no label
+             * donates it), so rebuilding it on every toggle did two bad things,
+             * and the first still holds today. It leaked one HideAndDontSave material
              * per click, unbounded across a session of testing; and it gave a
              * live nametag glow/outline clone — same font asset, so it passes
              * the source filter — a fresh chance each time to become the source
@@ -454,60 +456,32 @@ namespace CompetitiveRounds
             try
             {
                 if (tmpFont == null) { weightMatTried = false; return null; }   // retry once the font resolves
-                /* Clone what is ACTUALLY RENDERING, not what looks canonical.
-                 * The font asset's `material` is its DEFAULT; a label can be on
-                 * a different one (ROUNDS' own presets, our glow/typeface
-                 * clones), and cloning the wrong source is how a rendering
-                 * change ends up doing nothing (#263). Prefer a live label's
-                 * fontSharedMaterial and fall back to the asset's default. */
-                Material baseMat = null;
-                try
-                {
-                    if (pTmpFontSharedMat == null)
-                        pTmpFontSharedMat = tTMP.GetProperty("fontSharedMaterial",
-                            BindingFlags.Public | BindingFlags.Instance);
-                    /* The label MUST be on OUR font asset — but NOT for the
-                     * reason this comment used to give. It claimed TMP's
-                     * fontSharedMaterial setter rejects a material whose atlas
-                     * does not match the component's font asset and logs a
-                     * warning. Decompiled from the shipped assembly, the
-                     * singular setter is `if (!(m_sharedMaterial == value))
-                     * SetSharedMaterial(value)` and SetSharedMaterial is
-                     * `m_sharedMaterial = mat; m_padding = ...;
-                     * SetMaterialDirty();` — no atlas check, no rejection, no
-                     * warning. It ACCEPTS the mismatch.
-                     *
-                     * Which makes the filter more important, not less: a clone
-                     * taken from a label on a different font asset would be
-                     * assigned happily and then render the WRONG GLYPHS out of
-                     * the wrong atlas, instead of failing loudly. Keep the
-                     * check; the reason is corrupted output, not a no-op. */
-                    foreach (var live in UnityEngine.Object.FindObjectsOfType(tTMP))
-                    {
-                        if (pTmpFont?.GetValue(live) != tmpFont) continue;
-                        var lm = pTmpFontSharedMat?.GetValue(live) as Material;
-                        /* And it must not be one of OUR OWN runtime clones. Every
-                         * material this mod builds at runtime is HideAndDontSave
-                         * (the heavy clone here, NametagGlowRenderer's per-SKU glow
-                         * clones); ROUNDS' own materials are
-                         * loaded assets and are not. Cloning a glow clone would
-                         * bake somebody's coloured outline into every mod label —
-                         * and the top-left nametag is on our font asset, so it
-                         * passes the font test above. A flags test rather than a
-                         * name test: a name grep for each clone spelling is a
-                         * check that silently stops matching the day one of them
-                         * is renamed (#342). */
-                        if (lm != null && lm.hideFlags != HideFlags.HideAndDontSave
-                            && lm.name.IndexOf("SCR heavy", StringComparison.Ordinal) < 0)
-                        { baseMat = lm; break; }
-                    }
-                }
-                catch { }
-                if (baseMat == null) baseMat = FontDefaultMaterial();
+                /* Bug report 470, FIX 1D: the clone's base is the PICKED font
+                 * asset's own material (FontDefaultMaterial, TMP_Asset's
+                 * `material` field), and no label donates it. That is the
+                 * material a label CreateText makes is on before the heavy swap:
+                 * CreateText changes the label's font asset to tmpFont, and on a
+                 * change of asset TMP's font setter runs LoadFontAsset, which
+                 * does `m_sharedMaterial = m_fontAsset.material` (decompiled from
+                 * the Unity.TextMeshPro.dll this game ships, lesson 590).
+                 *
+                 * It used to be taken from the first active label on tmpFont that
+                 * FindObjectsOfType returned whose material was not one of ours,
+                 * an order nothing here fixed, with the asset's material only as
+                 * the fall-back. A label on tmpFont can carry a material of
+                 * another asset: TMP's fontSharedMaterial setter is
+                 * `if (!(m_sharedMaterial == value)) SetSharedMaterial(value)`
+                 * with no atlas check (decompiled from the same assembly), so a
+                 * clone of such a label's material would render tmpFont's glyph
+                 * indices out of another atlas; and our own runtime clones (this
+                 * heavy one, NametagGlowRenderer's glow clones) are on our font
+                 * asset too. Taking the asset's own material leaves none of them
+                 * a way in. */
+                Material baseMat = FontDefaultMaterial();
                 if (baseMat == null)
                 {
-                    // No live label yet AND no default: not a failure, just too
-                    // early. Allow a retry rather than disabling for the session.
+                    // No default yet: not a failure, just too early. Allow a
+                    // retry rather than disabling for the session.
                     weightMatTried = false;
                     return null;
                 }
@@ -632,7 +606,9 @@ namespace CompetitiveRounds
         private static PropertyInfo pHLGSpacing, pHLGPadding, pHLGChildForceW, pHLGChildForceH, pHLGChildControlW, pHLGChildControlH;
         private static PropertyInfo pCSFFit;
         private static PropertyInfo pLEMinW, pLEMinH, pLEPrefW, pLEPrefH, pLEFlexW, pLEFlexH, pLEIgnore;
-        public static bool Ready => typesReady && fontReady;
+        /// <summary>False while the base font's pick is provisional (FIX 1D), so the
+        /// next Open calls InitFont for its second look.</summary>
+        public static bool Ready => typesReady && fontReady && !fontPickProvisional;
 
         public static bool InitTypes()
         {
@@ -673,11 +649,91 @@ namespace CompetitiveRounds
              * relaunch). SetLocale now re-arms on a language switch; this
              * covers the player who never switches: each Open() retries a
              * failed install exactly once more. Cheap — Ready is a bool. */
-            if(fontReady){if(!UnicodeFallback.Ready){try{UnicodeFallback.Retry();}catch{}}return true;}
+            if(fontReady&&!fontPickProvisional){if(!UnicodeFallback.Ready){try{UnicodeFallback.Retry();}catch{}}return true;}
             if(!typesReady)return false;
-            foreach(var tmp in UnityEngine.Object.FindObjectsOfType(tTMP)){try{var f=pTmpFont?.GetValue(tmp);if(f!=null){tmpFont=f;fontReady=true;/* UnicodeFallback replaces the old TryInstallUnicodeFallback path entirely: this TMP build only ships CreateFontAsset(Font) overloads, both of which return null for a dynamic OS font, so that path could never produce an asset (verified in the shipped Unity.TextMeshPro.dll). The new builder goes through the TextCore FontEngine with a font FILE instead. */try{UnicodeFallback.Install();}catch(Exception ex){Plugin.Log.LogWarning("[FONT] UnicodeFallback.Install: "+ex.Message);}return true;}}catch{}}
-            return false;
+            /* Bug report 470, FIX 1D: the base font is picked by NAME (BaseFontRules,
+             * ReadableColorRules.cs) among every font asset in memory, not taken from
+             * the first text object found. The first found is still read: it is the
+             * rule's last arm, and InitFont still waits for a live label that carries
+             * a font, as before. */
+            object first=null;
+            foreach(var tmp in UnityEngine.Object.FindObjectsOfType(tTMP)){try{var f=pTmpFont?.GetValue(tmp);if(f!=null){first=f;break;}}catch{}}
+            if(fontReady)
+            {
+                /* The second look at a PROVISIONAL pick (one not by the preferred
+                 * name: Ready reads false while it stands, so the next Open calls
+                 * here once more), judged by BaseFontRules.Again, then settled
+                 * whatever it finds. `built`: a label was made (every CreateText
+                 * label is tracked through ApplyWeightMaterial) or a material was
+                 * resolved from the provisional asset; replacing it then would draw
+                 * the UI in two weights at once, so the rule keeps it and the line
+                 * says so. */
+                List<string> names2;List<UnityEngine.Object> assets2;
+                FontCandidates(first,out names2,out assets2);
+                bool built=weightLabels.Count>0||weightMat!=null||baseFontMat!=null;
+                string provisional=FontName(tmpFont),now,arm2;
+                string outcome=BaseFontRules.Again(provisional,built,names2,FontName(first),out now,out arm2);
+                if(outcome==BaseFontRules.Replace){var to=AssetNamed(now,arm2,first,assets2);if(to!=null)tmpFont=to;}
+                if(outcome==BaseFontRules.KeepProvisional)Plugin.Log.LogWarning(BaseFontRules.AgainLine(outcome,provisional,now,arm2));
+                else Plugin.Log.LogInfo(BaseFontRules.AgainLine(outcome,provisional,now,arm2));
+                fontPickProvisional=false;
+                if(!UnicodeFallback.Ready){try{UnicodeFallback.Retry();}catch{}}
+                return true;
+            }
+            if(first==null)return false;
+            string arm,firstName;
+            object picked=PickBaseFont(first,out arm,out firstName);
+            tmpFont=picked;fontReady=true;fontPickProvisional=arm!=BaseFontRules.Preferred;
+            Plugin.Log.LogInfo(BaseFontRules.ProbeLine(FontName(picked),arm,firstName));
+            /* UnicodeFallback replaces the old TryInstallUnicodeFallback path entirely: this TMP build only ships CreateFontAsset(Font) overloads, both of which return null for a dynamic OS font, so that path could never produce an asset (verified in the shipped Unity.TextMeshPro.dll). The new builder goes through the TextCore FontEngine with a font FILE instead. */
+            try{UnicodeFallback.Install();}catch(Exception ex){Plugin.Log.LogWarning("[FONT] UnicodeFallback.Install: "+ex.Message);}
+            return true;
         }
+
+        /// <summary>Bug report 470, FIX 1D: true while the base font was picked by an
+        /// arm other than the preferred name and has not had its second look.</summary>
+        private static bool fontPickProvisional;
+
+        /// <summary>The base font asset by BaseFontRules: the candidates are every
+        /// TMP_FontAsset in memory (Resources.FindObjectsOfTypeAll, the call the
+        /// [TYPEFACE] listing makes), the first found is the font of the first live
+        /// label. When two assets carry the picked name, the one that label carries
+        /// is taken if it is among them, else the first listed.</summary>
+        private static object PickBaseFont(object first,out string arm,out string firstName)
+        {
+            firstName=FontName(first);
+            List<string> names;List<UnityEngine.Object> assets;
+            FontCandidates(first,out names,out assets);
+            string want=BaseFontRules.Pick(names,firstName,out arm);
+            object a=AssetNamed(want,arm,first,assets);
+            if(a==null){arm=BaseFontRules.FirstFound;return first;}
+            return a;
+        }
+
+        /// <summary>Every TMP_FontAsset in memory, with its name.</summary>
+        private static void FontCandidates(object first,out List<string> names,out List<UnityEngine.Object> assets)
+        {
+            names=new List<string>();assets=new List<UnityEngine.Object>();
+            try
+            {
+                Type tFont=tTMP.Assembly.GetType("TMPro.TMP_FontAsset")??first?.GetType();
+                if(tFont!=null)foreach(var o in Resources.FindObjectsOfTypeAll(tFont)){if(o==null)continue;names.Add(o.name);assets.Add(o);}
+            }
+            catch{}
+        }
+
+        /// <summary>The asset a rule's name stands for: the first found for that arm;
+        /// otherwise the first live label's font when it carries the name, else the
+        /// first asset listed with it; null when none is listed.</summary>
+        private static object AssetNamed(string want,string arm,object first,List<UnityEngine.Object> assets)
+        {
+            if(arm==BaseFontRules.FirstFound)return first;
+            if(first!=null&&FontName(first)==want)return first;
+            for(int i=0;i<assets.Count;i++)if(assets[i]!=null&&assets[i].name==want)return assets[i];
+            return null;
+        }
+
+        private static string FontName(object o){try{var u=o as UnityEngine.Object;return u==null?null:u.name;}catch{return null;}}
 
         // ── Unicode font fallback (v1.29, multi-language support) ─────────────
         // ROUNDS' Gravity SDF atlas has no Cyrillic / CJK / most non-ASCII —
