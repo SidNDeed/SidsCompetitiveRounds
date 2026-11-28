@@ -614,10 +614,11 @@ def _m4(src):
     res = _body(src[NU], "private static void ShowModerationResult(int ticket, bool ok, string surface, string okText, string resp)")
     _in(res, "if (ok) ShowModerationOk(ticket, ")
     _in(res, "else ShowModerationRefusal(ticket, ")
-    _in(_body(src[NU], "private static void ShowModerationRefusal(int ticket, string surface, string raw)"),
-        "if (SurfaceDue(ticket)) ShowInfoPopupRaw(")
-    _in(_body(src[NU], "private static void ShowModerationOk(int ticket, string surface, string message, Color color, float duration)"),
-        "if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(")
+    # FIX 1C: each opener asks OverlayRules.ModerationShown with SurfaceDue(ticket); its due arm opens the surface
+    refusal = _body(src[NU], "private static void ShowModerationRefusal(int ticket, string surface, string raw)")
+    _order(refusal, "string late = OverlayRules.ModerationShown(SurfaceDue(ticket), false,", "if (late == null) ShowInfoPopupRaw(")
+    okb = _body(src[NU], "private static void ShowModerationOk(int ticket, string surface, string message, Color color, float duration)")
+    _order(okb, "bool due = SurfaceDue(ticket);", "if (due) CompetitiveUI.ShowAdminNotification(")
     due = _body(src[NU], "internal static bool SurfaceDue(int ticket)")
     _in(due, "OverlayRules.SurfaceDue(ticket, surfaceAsked, surfacePageAt, PageEpoch, isOpen)")
     _order(_body(src[NU], "internal static int SurfaceTicket()"), "surfaceAsked++;", "surfacePageAt = PageEpoch;", "return surfaceAsked;")
@@ -643,7 +644,8 @@ def test_m4_a_completion_opens_a_surface_only_over_the_page_it_was_asked_from():
                    lambda s: _replace(s, NU, 'ShowModerationResult(mtk, ok, I18n.Tr("Lockdown"),',
                                       'ShowModerationResult(SurfaceTicket(), ok, I18n.Tr("Lockdown"),')), ctl)
     _check(_m4, _m("M-M4-opener a refusal opens its popup over any page",
-                   lambda s: _replace(s, NU, "if (SurfaceDue(ticket)) ShowInfoPopupRaw(", "if (true) ShowInfoPopupRaw(")), ctl)
+                   lambda s: _replace(s, NU, "string late = OverlayRules.ModerationShown(SurfaceDue(ticket), false,",
+                                      "string late = OverlayRules.ModerationShown(true, false,")), ctl)
 
 
 # == M2: every surface that may show admin data carries AdminDataMark; the audit writes

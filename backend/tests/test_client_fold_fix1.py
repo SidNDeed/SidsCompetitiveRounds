@@ -869,7 +869,7 @@ FLIGHTS = (
     (NA, "adminOvMark", "private static void AskAdminOverview()", "private static AdminPageRules.ReadSays AdminOvRead()"),
     (NA, "adminLockMark", "private static void AskAdminLockdown()", "private static void FillAdminChat()"),
     (NA, "adminLogMark", "private static void AskAdminLog()", "private static bool AdminLogGaveUp"),
-    (AC, "BannedUsersMark", "public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)", "public static bool BannedUsersGaveUp"),
+    (AC, "BannedUsersMark", "public static void FetchBannedUsers(string adminSteamId)", "public static bool BannedUsersGaveUp"),
 )
 OLD_MARKS = re.compile(r"\b(?:adminOvFlight|adminLockFlight|adminLogFlight|adminLogSeq|BannedUsersReading)\b")
 

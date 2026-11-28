@@ -17,14 +17,14 @@ from _cs_structure import CsParseError, mask_code, strip_comments_only
 PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
 AC, CU, NU, NA, BA = "ApiClient.cs", "CompetitiveUI.cs", "NativeUI.cs", "NativeUI.Admin.cs", "BanAdminUI.cs"
 TL, PC = "TitleLaddersUI.cs", "PlayerCardsUI.cs"
-AM, PRU = "AdminModel.cs", "PlayerReportUI.cs"
+AM, PRU, PRR, NS = "AdminModel.cs", "PlayerReportUI.cs", "PlayerReportRules.cs", "NativeUI.Settings.cs"
 COMMENT = "            /* control edit */\n"
 _CACHE, _MASKED = {}, {}
 
 
 def _tree():
     if not _CACHE:
-        for f in (AC, CU, NU, NA, BA, TL, PC, AM, PRU):
+        for f in (AC, CU, NU, NA, BA, TL, PC, AM, PRU, PRR, NS):
             with io.open(str(PLUGIN / f), encoding="utf-8") as fh:
                 _CACHE[f] = fh.read()
     return dict(_CACHE)
@@ -183,7 +183,7 @@ def test_m2_a_read_without_the_check_or_with_it_late_is_red():
 
 ADMIN_TOASTERS = {
     NU: ("private static void ShowArtistResult(bool ok, string msg)", "private static void OnAdminQuarantineAction(",
-         "private static void ShowModerationOk(int ticket,", "private static void ShowModerationLate(string surface, bool ok)"),
+         "private static void ShowModerationOk(int ticket,", "private static void ShowModerationLate(string late, bool ok)"),
     CU: ("private static void SubmitFlagEvidenceVerdict(string action)", "private static void SubmitFlagRestorationComplete("),
 }
 
@@ -233,8 +233,8 @@ def test_m1_an_admin_pages_toast_is_erased_with_its_page_and_the_authority():
 def test_m1_a_toast_left_standing_or_made_plain_is_red():
     ctl = _comment_in(CU, "            DropAdminNotifications();   // FIX 1 M1")
     _check(claim_m1, lambda s: _replace(s, CU, "            DropAdminNotifications();   // FIX 1 M1: the toasts these pages made go with them\n", ""), ctl)
-    _check(claim_m1, lambda s: _replace(s, NU, "            if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(message, color, duration);",
-                                        "            if (SurfaceDue(ticket)) CompetitiveUI.ShowNotification(message, color, duration);"), ctl)
+    _check(claim_m1, lambda s: _replace(s, NU, "            if (due) CompetitiveUI.ShowAdminNotification(shown, color, duration);",
+                                        "            if (due) CompetitiveUI.ShowNotification(shown, color, duration);"), ctl)
     _check(claim_m1, lambda s: _replace(s, CU, "            if (notifTimer <= 0f && notifAdmin) DropAdminNotificationSlot();", ""), ctl)
     _check(claim_m1, lambda s: _replace(s, CU, "            notifTimer = duration;\n            notifAdmin = false;\n            return true;",
                                         "            notifTimer = duration;\n            return true;"), ctl)
@@ -247,15 +247,28 @@ def test_m1_a_toast_left_standing_or_made_plain_is_red():
 # OPERATION: every completion that reaches ShowModerationRefusal / Ok / Result. RULE: each takes its
 # page ticket at the send (Ticketed, or the read's own surfaceAt); the popup and the toast that names the
 # target open only while SurfaceDue(ticket); otherwise ShowModerationLate, which takes no answer text.
+# FIX 1C: both openers ask OverlayRules.ModerationShown with SurfaceDue(ticket) (the harness runs its two arms for
+# a ban's success and an unban's refusal, suite "overlay"); the late arm's text is the rule's, from the two
+# translated formats, and ShowModerationLate only shows what it is handed.
+MOD_SHOWN_FORMATS = 'I18n.Tr("{0} - done"), I18n.Tr("{0} - refused"));'
+
 
 def claim_m3(src):
     nu = src[NU]
     ref = _body(nu, "private static void ShowModerationRefusal(int ticket, string surface, string raw)")
-    assert ref.count("if (SurfaceDue(ticket)) ShowInfoPopupRaw(") == 1 and ref.count("else ShowModerationLate(surface, false);") == 1
+    assert ref.count("string late = OverlayRules.ModerationShown(SurfaceDue(ticket), false, surface, null, " + MOD_SHOWN_FORMATS) == 1
+    assert ref.count("if (late == null) ShowInfoPopupRaw(") == 1 and ref.count("else ShowModerationLate(late, false);") == 1
     assert "IsOpen" not in ref, "the popup follows the overlay, not the page it was asked from"
     ok = _body(nu, "private static void ShowModerationOk(int ticket, string surface, string message, Color color, float duration)")
-    assert ok.count("if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(message, color, duration);") == 1
-    assert ok.count("else ShowModerationLate(surface, true);") == 1
+    assert ok.count("bool due = SurfaceDue(ticket);") == 1
+    assert ok.count("string shown = OverlayRules.ModerationShown(due, true, surface, message, " + MOD_SHOWN_FORMATS) == 1
+    assert ok.count("if (due) CompetitiveUI.ShowAdminNotification(shown, color, duration);") == 1
+    assert ok.count("else ShowModerationLate(shown, true);") == 1
+    late = re.sub(r"\s+", " ", strip_comments_only(_body(nu, "private static void ShowModerationLate(string late, bool ok)")))
+    assert late == "{ CompetitiveUI.ShowAdminNotification(late, ok ? ModerationOkColor : new Color(1f, 0.45f, 0.35f), 6f); }", late
+    rule = re.sub(r"\s+", "", strip_comments_only(_body(io.open(str(PLUGIN / "OverlayRules.cs"), encoding="utf-8").read(),
+        "internal static string ModerationShown(bool due, bool ok, string surface, string message, string doneFormat, string refusedFormat)")))
+    assert rule == "{if(due)returnok?message:null;returnstring.Format(ok?doneFormat:refusedFormat,surface);}", rule
     tk = _body(nu, "private static Action<bool, string> Ticketed(Action<int, bool, string> done)")
     assert tk.count("int ticket = SurfaceTicket();") == 1 and tk.count("done(ticket, ok, resp)") == 1
     # FIX 1B R5b: the ORDER. The ticket is taken when the request is SENT: the take stands before the return,
@@ -269,7 +282,7 @@ def claim_m3(src):
     assert code.count("Ticketed((mtk, ok, resp) =>") == 9, code.count("Ticketed((mtk, ok, resp) =>")
     args = re.findall(r"(?<![\w])ShowModeration(?:Result|Refusal|Ok)\((?!int )(\w+)", code)
     assert args and set(args) <= {"mtk", "surfaceAt", "ticket"}, sorted(set(args))
-    assert "Ticketed(" not in _body(nu, "private static void ShowModerationLate(string surface, bool ok)")
+    assert "Ticketed(" not in _body(nu, "private static void ShowModerationLate(string late, bool ok)")
 
 
 def test_m3_a_moderation_answer_opens_its_popup_only_on_its_page_while_current():
@@ -278,11 +291,14 @@ def test_m3_a_moderation_answer_opens_its_popup_only_on_its_page_while_current()
 
 def test_m3_a_popup_on_the_overlay_alone_or_a_send_without_a_ticket_is_red():
     ctl = _comment_in(NU, "            int ticket = SurfaceTicket();")
-    _check(claim_m3, lambda s: _replace(s, NU, "            if (SurfaceDue(ticket)) ShowInfoPopupRaw(", "            if (IsOpen) ShowInfoPopupRaw("), ctl)
+    _check(claim_m3, lambda s: _replace(s, NU, "            string late = OverlayRules.ModerationShown(SurfaceDue(ticket), false,",
+                                        "            string late = OverlayRules.ModerationShown(IsOpen, false,"), ctl)
+    # FIX 1C: the late arm shows the answer's own message (a ban's recorded length on another page)
+    _check(claim_m3, lambda s: _replace(s, NU, "            else ShowModerationLate(shown, true);", "            else ShowModerationLate(message, true);"), ctl)
     _check(claim_m3, lambda s: _replace(s, NU, "Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr(\"Delete message\")",
                                         "Ticketed((mtk, ok, resp) => ShowModerationResult(SurfaceTicket(), ok, I18n.Tr(\"Delete message\")"), ctl)
-    _check(claim_m3, lambda s: _replace(s, NU, "            if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(message, color, duration);",
-                                        "            CompetitiveUI.ShowAdminNotification(message, color, duration);"), ctl)
+    _check(claim_m3, lambda s: _replace(s, NU, "            if (due) CompetitiveUI.ShowAdminNotification(shown, color, duration);",
+                                        "            CompetitiveUI.ShowAdminNotification(shown, color, duration);"), ctl)
     # FIX 1B R5b: the take moved into the lambda (the answer takes the ticket of the page it lands on)
     _check(claim_m3, lambda s: _replace(s, NU, "            int ticket = SurfaceTicket();\n            return (ok, resp) => done(ticket, ok, resp);",
                                         "            return (ok, resp) => { int ticket = SurfaceTicket(); done(ticket, ok, resp); };"), ctl)
@@ -361,8 +377,9 @@ def test_m1_a_kept_string_left_standing_is_red():
 # and the Shop's status line, which shows the ladder's messages (NativeUI.SetShopStatus). RULE: every colour of the
 # two files, a create colour as a paint colour, goes through NativeUI.OnSurface against a named model of the
 # surface it stands on: on the ladder, the page (ReadableColorRules.Background), the shop's row, the dropdown, its
-# tier row, or the paint functions' own back / pb (part A); in the binder, FaceDimModel on a card's face or picture
-# and BinderModel (the binder's lightest surface, #173238, the harness case's literal) everywhere else; a button's
+# tier row, or the paint functions' own back / pb (part A); in the binder, FaceDimModel on a card's face or picture,
+# BadgeModel on the badge strip and NativeUI.SettingsRowModel on the Settings page (FIX 1C C4), and BinderModel (the
+# binder's lightest surface, #173238, the harness case's literal) everywhere else; a button's
 # text against its own button laid on that model (ReadableSurfaces.On, the same colour the button is made with).
 # What a lifted colour reads is executed by the client rules harness on its own arithmetic (UiPassRulesSelfTest
 # DropdownTexts and BinderTexts). Every colour tag in a literal goes through ReadableColorRules.Spans or reads at
@@ -370,8 +387,14 @@ def test_m1_a_kept_string_left_standing_is_red():
 
 PAGE_MODEL = "#1A1F29"
 # the binder's lightest text surface (PlayerCardsUI.BinderModel; FIX 1B R4): a tile's inner C_CARD at 0.97 over the
-# Shard-selected frame; the harness case BinderTexts lays every binder surface and holds that none is lighter
+# Shard-selected frame; the harness case BinderTexts lays each surface a BinderModel text stands on (18, named in its
+# summary; FIX 1C C4b added the trade row and the confirm view) and holds that none is lighter. A card's face, the
+# badge strip and the Settings page have their own models (FaceDimModel, BADGE, SETTINGS_ROW)
 PC_LIGHTEST = "#173238"
+# FIX 1C C4: the Settings page's lightest text surface (an odd zebra row; NativeUI.SettingsRowModel) and the badge
+# strip's (black at 0.90 on a white face pixel; PlayerCardsUI.BadgeModel), each laid with its own measured surfaces by
+# the harness case SettingsAndBadgeTexts
+SETTINGS_ROW, BADGE = "#3F4146", "#595959"
 # the Player Cards rows of the settings page: their painters write the value word on a settings row, a plain row
 # of the page (the page model, as the UI pass ruled for plain rows); a tag anywhere else in the file is judged on
 # PC_LIGHTEST
@@ -486,7 +509,7 @@ def claim_m5(src):
     # (B) every other text colour: through the rule against a named model of its surface (FIX 1B R4)
     models = {TL: re.compile(r"^(?:ReadableColorRules\.Background|ReadableSurfaces\.Model\(ReadableSurfaces\.(?:ShopRow|LadderDrop|LadderDropRow)\)"
                              r"|back|pb)$"),
-              PC: re.compile(r"^(?:BinderModel|FaceDimModel)$")}
+              PC: re.compile(r"^(?:BinderModel|FaceDimModel|BadgeModel|NativeUI\.SettingsRowModel)$")}
     bad, lifted, said = [], {TL: 0, PC: 0}, 0
     for f in (TL, PC):
         for where, col, btn, parent in _colour_sites(f, src[f]):
@@ -525,6 +548,24 @@ def claim_m5(src):
     harness = io.open(str(PLUGIN.parent / "tools" / "client-rules-harness" / "UiPassRulesSelfTest.cs"), encoding="utf-8").read()
     assert pcc.count('private static readonly string BinderModel = "%s";' % PC_LIGHTEST) == 1
     assert strip_comments_only(harness).count('string binder = "%s", ownPage = "#1A1F29";' % PC_LIGHTEST) == 1
+    # FIX 1C C4: the Settings page's one model and the badge strip's, each the literal its harness case measures;
+    # the Player Cards section's four Settings texts on the Settings model, the badge's text alone on the badge's
+    # model, and the Settings page's two row-word sinks lift their tags against the Settings model
+    ns = strip_comments_only(src[NS])
+    assert ns.count('internal static readonly string SettingsRowModel = "%s";' % SETTINGS_ROW) == 1
+    assert pcc.count('private static readonly string BadgeModel = "%s";' % BADGE) == 1
+    assert strip_comments_only(harness).count('string rowModel = "%s", badgeModel = "%s";' % (SETTINGS_ROW, BADGE)) == 1
+    for sig in ("internal static void BuildSettingsRows(Transform parent)",
+                "internal static GameObject BuildSettingsPaneExtras(Transform infoParent, Transform previewParent)"):
+        b = strip_comments_only(_body(pc, sig))
+        assert "BinderModel" not in b, (sig, "a Settings text lifted against the binder's model")
+    assert len(re.findall(r'CreateText\("SPc\w+",[^;]*NativeUI\.OnSurface\(\w+, NativeUI\.SettingsRowModel\)', pcc)) == 4
+    assert pcc.count("NativeUI.SettingsRowModel") == 4 and pcc.count("BadgeModel") == 2
+    assert pcc.count('t.badge = UIFactory.CreateText(name + "_t", go.transform, "", fontSize, NativeUI.OnSurface(C_WARN, BadgeModel),') == 1
+    assert pcc.count("var go = UIFactory.CreatePanel(name, t.root.transform, new Color(0f, 0f, 0f, 0.90f));") == 1
+    assert ns.count('UIFactory.SetTextNoHook(rec.Word, ReadableColorRules.Spans(rec.LastValue ?? "", SettingsRowModel));') == 1
+    assert ns.count('UIFactory.SetTextNoHook(rec.FaceTxt, ReadableColorRules.Spans(rec.LastValue ?? "", SettingsRowModel) + "  v");') == 1
+    assert len(re.findall(r"SetTextNoHook\(rec\.(?:Word|FaceTxt),", ns)) == 2, "another sink of a row word"
     # the Shop's status line: the ladder's message, its tags through Spans on the page it stands on
     assert _body(src[NU], "internal static void SetShopStatus(string s)").count(
         'UIFactory.SetTextRaw(txtShopStatus, ReadableColorRules.Spans(s ?? "", ReadableColorRules.Background));') == 1
@@ -596,6 +637,17 @@ def test_m5_a_colour_outside_the_rule_is_red():
     # a stamp on the dimmed face drawn plain
     _check(claim_m5, lambda s: _replace(s, PC, 't.face.transform, "", 14f, NativeUI.OnSurface(C_WARN, FaceDimModel),',
                                         't.face.transform, "", 14f, C_WARN,'), ctl)
+    # FIX 1C C4a: a Settings text lifted against the binder's model again
+    _check(claim_m5, lambda s: _replace(s, PC, '"SPcPicN", previewParent, "", 12f, NativeUI.OnSurface(C_DIM, NativeUI.SettingsRowModel),',
+                                        '"SPcPicN", previewParent, "", 12f, NativeUI.OnSurface(C_DIM, BinderModel),'), ctl)
+    # FIX 1C C4: the badge's text on the binder's model, and the badge strip at its old 0.80
+    _check(claim_m5, lambda s: _replace(s, PC, 'fontSize, NativeUI.OnSurface(C_WARN, BadgeModel),', 'fontSize, NativeUI.OnSurface(C_WARN, BinderModel),'), ctl)
+    _check(claim_m5, lambda s: _replace(s, PC, "new Color(0f, 0f, 0f, 0.90f));", "new Color(0f, 0f, 0f, 0.80f));"), ctl)
+    # FIX 1C C4: the Settings model moved off the measured literal; a row word drawn without the rule
+    _check(claim_m5, lambda s: _replace(s, NS, 'internal static readonly string SettingsRowModel = "#3F4146";',
+                                        'internal static readonly string SettingsRowModel = "#1A1F29";'), ctl)
+    _check(claim_m5, lambda s: _replace(s, NS, 'UIFactory.SetTextNoHook(rec.Word, ReadableColorRules.Spans(rec.LastValue ?? "", SettingsRowModel));',
+                                        "UIFactory.SetTextNoHook(rec.Word, rec.LastValue);"), ctl)
 
 
 # CLIENT-FOLD-6 FIX 1B R2: every toast call site in plugin/ (backend/tests/_toast_census.py), in exactly one
@@ -854,11 +906,13 @@ def test_r2_a_new_plain_toast_or_a_routed_one_made_plain_is_red():
 # == R3 (FIX 1B): a read with its own request number checks it before its first write ======================
 #
 # OPERATION: the answers of the report viewer's four admin reads (PlayerReportUI LoadAdmin, CloseReport, ViewLog and
-# RefreshOpenCount), the reads of plugin/ that carry their own request number outside AskList and whose order
-# changed (the census of every such read, with its check and its first write, stands in the hand-back). RULE: in
-# each answer the request's check is the first statement after the releases of the request's own marks (an
-# OnHost End and a FlightFlag Release by the request's own generation, which release nothing of a later request);
-# nothing else stands before it. FlightFlag.IsCurrent is the mark's own generation test.
+# RefreshOpenCount) and of the report form's games read (Open, FIX 1C C1), the reads of plugin/ that carry their own
+# request number outside AskList and whose order changed (the census of every such read, with its check and its
+# first write, stands in the hand-backs). RULE: in each answer the request's check is the first statement after the
+# releases of the request's own marks (an OnHost End and a FlightFlag Release by the request's own generation, which
+# release nothing of a later request) and, in Open, the local that names the GET's own mark; nothing else stands
+# before it. FlightFlag.IsCurrent is the mark's own generation test. Open's late branch writes only through
+# PlayerReportRules.ApplyLateList, which closes the sign-in keyed by that mark after a 401 and nothing else.
 R3_ANSWERS = (
     ("private static void LoadAdmin(string said","(status, code, reports, openTotal) =>",
      ("_adminLoadOnHost.End();", "_adminLoadFlight.Release(alG);"), "if (mine != _adminLoad) return;"),
@@ -868,7 +922,11 @@ R3_ANSWERS = (
      ("_logOnHost.End();",), "if (!_logFlight.IsCurrent(lgG) || _logFor != id) { _logFlight.Release(lgG); return; }"),
     ("internal static void RefreshOpenCount()", "(status, code, reports, openTotal) =>",
      (), "if (load != _adminLoad) return;"),
+    ("internal static void Open()", "(status, code, games, remaining, carried) =>",
+     ("string mark = carried == null ? key : MarkOf(carried);",),
+     "if (mine != _opening) { PlayerReportRules.ApplyLateList(_state, status, mark); return; }"),
 )
+LATE_LIST = "internal static void ApplyLateList(FormState st, int status, string sessionKey)"
 
 
 def claim_r3(src):
@@ -882,6 +940,8 @@ def claim_r3(src):
         assert before == list(releases), (sig, "written before the check", before)
     rc = strip_comments_only(_body(src[PRU], "internal static void RefreshOpenCount()"))
     assert rc.count("int load = _adminLoad;") == 1 and rc.index("int load = _adminLoad;") < rc.index("ApiClient.FetchPlayerReports(")
+    late = re.sub(r"\s+", "", _body(src[PRR], LATE_LIST))
+    assert late == "{if(status==401)CloseSignIn(st,sessionKey);}", ("the late answer writes more than its own mark's close", late)
     fl = strip_comments_only(io.open(str(PLUGIN / "InFlightRules.cs"), encoding="utf-8").read())
     assert fl.count("internal bool IsCurrent(int g) { return _mark.IsCurrent(g); }") == 1
 
@@ -905,6 +965,14 @@ def test_r3_a_check_after_a_write_or_a_check_removed_is_red():
     _check(claim_r3, lambda s: _replace(s, PRU, "                if (!_logFlight.IsCurrent(lgG) || _logFor != id) { _logFlight.Release(lgG); return; }\n", ""), ctl)
     # the count's check removed
     _check(claim_r3, lambda s: _replace(s, PRU, "                if (load != _adminLoad) return;\n", ""), ctl)
+    # FIX 1C C1: Open's order as it stood, ApplyList (whose run close is not keyed) before the opening's check
+    late = "                if (mine != _opening) { PlayerReportRules.ApplyLateList(_state, status, mark); return; }\n"
+    apply = "                PlayerReportRules.ListState answered = PlayerReportRules.ApplyList(_state, status, code, mark);\n"
+    _check(claim_r3, lambda s: _replace(s, PRU, late + apply, apply + late), ctl)
+    # FIX 1C C1: the late answer closing the run too
+    _check(claim_r3, lambda s: _replace(s, PRR, "            if (status == 401) CloseSignIn(st, sessionKey);\n        }\n\n        internal static string ListText(",
+                                        "            if (status == 401) CloseSignIn(st, sessionKey);\n            else if (status >= 400) CloseRun(st, Outcome.Unavailable);\n"
+                                        "        }\n\n        internal static string ListText("), ctl)
 
 
 # == R6c (FIX 1B): the binder views close only when the authority changed ====================================
@@ -935,3 +1003,108 @@ def test_r6c_a_follow_of_unchanged_flags_or_a_change_measured_late_is_red():
                                          AC, "            IsChatModerator = chatModerator;\n            if (lost) DropAuthorityData();\n",
                                          "            IsChatModerator = chatModerator;\n            bool changed = IsAdmin != admin || IsChatModerator != chatModerator;\n"
                                          "            if (lost) DropAuthorityData();\n"), ctl)
+
+
+# == C2 (FIX 1C): the bans list read takes no callback ===============================================================
+#
+# FetchBannedUsers' generation refusal (`if (!BannedUsersMark.End(gen)) return;`) returns before anything of the answer;
+# a callback there would be dropped, as AskList's was before FIX 1B R1. RULE: the read has no callback parameter, its
+# body names none, and every call passes the admin's id alone (the compiler refuses a second argument).
+def claim_c2(src):
+    code = _mask(src[AC])
+    decl = re.findall(r"static void FetchBannedUsers\(([^)]*)\)", code)
+    assert decl == ["string adminSteamId"], decl
+    assert "callback" not in strip_comments_only(_body(src[AC], "public static void FetchBannedUsers(string adminSteamId)"))
+    for f, text in src.items():
+        for mo in re.finditer(r"(?<![\w.])(?:ApiClient\.)?FetchBannedUsers\(", _mask(text)):
+            if re.search(r"void\s+$", text[max(0, mo.start() - 30):mo.start()]):
+                continue
+            a = _args(_mask(text), mo.end() - 1)
+            assert len(a) == 1, (f, "FetchBannedUsers called with", a)
+
+
+def test_c2_the_bans_read_takes_no_callback():
+    claim_c2(_tree())
+
+
+def test_c2_a_callback_parameter_back_is_red():
+    ctl = _comment_in(AC, "                if (!BannedUsersMark.End(gen)) return;   // F4: a replaced read's answer changes nothing")
+    _check(claim_c2, lambda s: _replace(s, AC, "public static void FetchBannedUsers(string adminSteamId)",
+                                        "public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)"), ctl)
+
+
+# == C3 (FIX 1C): the Shop's status line has one writer ==============================================================
+#
+# OPERATION: every write of NativeUI.txtShopStatus's text (UIFactory.SetText / SetTextRaw / SetTextNoHook with the
+# handle as the first argument). RULE: the only one is SetShopStatus's own, which lifts the text's tags against the
+# page it stands on; the handle's creation is its one other assignment.
+_SHOP_WRITE = re.compile(r"UIFactory\.SetText(?:Raw|NoHook)?\(\s*txtShopStatus\s*,")
+
+
+def claim_c3(src):
+    nu = _mask(src[NU])
+    writes = [mo.start() for mo in _SHOP_WRITE.finditer(nu)]
+    inside = [w for w in writes if _enclosing(src[NU], w)[0] == "SetShopStatus"]
+    assert len(inside) == 1 and len(writes) == 1, ("writes of the status line outside SetShopStatus", len(writes) - len(inside))
+    assert len(re.findall(r"(?<![\w.])txtShopStatus\s*=(?!=)", nu)) == 1
+    for f, text in src.items():
+        if f != NU:
+            assert "txtShopStatus" not in _mask(text), (f, "another file names the status line")
+
+
+def test_c3_every_shop_status_write_goes_through_set_shop_status():
+    claim_c3(_tree())
+
+
+def test_c3_a_raw_status_write_put_back_is_red():
+    ctl = _comment_in(NU, '                        SetShopStatus(I18n.TrF("Buying {0}...", r.sku));')
+    _check(claim_c3, lambda s: _replace(s, NU, '                        SetShopStatus(I18n.TrF("Buying {0}...", r.sku));',
+                                        '                        UIFactory.SetTextRaw(txtShopStatus, I18n.TrF("Buying {0}...", r.sku));'), ctl)
+
+
+# == C8 (FIX 1C): a busy flag is settled by its own request before the page or lifecycle check =======================
+#
+# The two flags of the busy-flag census (F6 work/busy-flags-table.txt) whose only reset stood after an early return:
+# the lobby prefs' single-flight slot (HostLobbyClient.PumpPrefs) and the cosmetic placement's load (NativeUI). RULE,
+# prefs: the answer's first statement releases the slot keyed by the request's own generation, before `g != gen`.
+# RULE, placement: the completion keeps M4's page check first (CLIENT-FOLD-4 FIX2), so the flag is settled where it is
+# read: StartCosmeticPlacementAdjustment refuses with the loading notice only while the flag stands AND the load's own
+# surface ticket is still due, and past that guard clears the flag (an answer that would be dropped holds nothing).
+# The read stays inside the notice-and-return guard, the one place G19 lets a release read a static its responses write.
+PREFS_HEAD = "(ok, resp) =>"   # the prefs POST's answer, PumpPrefs' one completion
+
+
+def claim_c8(src):
+    pp = strip_comments_only(_body(src[AC], "private void PumpPrefs()"))
+    assert pp.count(PREFS_HEAD) == 1
+    lam = [ln.strip() for ln in pp[pp.index(PREFS_HEAD) + len(PREFS_HEAD):].split("\n") if ln.strip() and ln.strip() != "{"]
+    assert lam[:3] == ["if (pg == prefsGen) prefsInFlight = false;", "if (g != gen) return;", "if (pg != prefsGen) return;"], lam[:3]
+    # the seat gone, the queue empty, and the answer's own release: no release left after the lobby check
+    assert pp.count("prefsInFlight = false;") == 3, pp.count("prefsInFlight = false;")
+    st = strip_comments_only(_body(src[NU], "private static void StartCosmeticPlacementAdjustment()"))
+    first = [ln.strip() for ln in st.split("\n") if ln.strip() and ln.strip() != "{"][:7]
+    assert first == ["if (cosmeticPlacementLoading && SurfaceDue(cosmeticPlacementSurfaceAt))",
+                     "CompetitiveUI.ShowNotification(", '"The selected cosmetic is still loading.",',
+                     "new Color(0.55f, 0.75f, 1f), 3f);", "return;", "}",
+                     "cosmeticPlacementLoading = false;"], first
+    nu = strip_comments_only(src[NU])
+    assert nu.count("cosmeticPlacementSurfaceAt = surfaceAt;") == 1
+    at = nu.index("cosmeticPlacementSurfaceAt = surfaceAt;")
+    assert nu.rfind("int surfaceAt = SurfaceTicket();", 0, at) > nu.rfind("cosmeticPlacementLoading = true;", 0, at) > 0
+    assert len(re.findall(r"(?<![\w.])cosmeticPlacementSurfaceAt\s*=(?!=)", nu)) == 1
+
+
+def test_c8_each_busy_flag_is_settled_by_its_own_request():
+    claim_c8(_tree())
+
+
+def test_c8_a_flag_reset_left_after_the_check_is_red():
+    ctl = _comment_in(AC, "                    if (g != gen) return;\n                    if (pg != prefsGen) return;")
+    _check(claim_c8, lambda s: _replace(s, AC, "                    if (pg == prefsGen) prefsInFlight = false;\n                    if (g != gen) return;\n"
+                                        "                    if (pg != prefsGen) return;   // stale generation — newest request owns the state\n",
+                                        "                    if (g != gen) return;\n"
+                                        "                    if (pg != prefsGen) return;   // stale generation — newest request owns the state\n"
+                                        "                    prefsInFlight = false;\n"), ctl)
+    _check(claim_c8, lambda s: _replace(s, NU, "            }\n            cosmeticPlacementLoading = false;\n", "            }\n"), ctl)
+    _check(claim_c8, lambda s: _replace(s, NU, "            if (cosmeticPlacementLoading && SurfaceDue(cosmeticPlacementSurfaceAt))\n",
+                                        "            if (cosmeticPlacementLoading)\n"), ctl)

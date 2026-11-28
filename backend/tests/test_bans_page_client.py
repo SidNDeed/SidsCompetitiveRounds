@@ -533,7 +533,7 @@ def test_control_the_picker_row(name, old, new, want):
 # with an id, never while a read is under way. By class, a failed unban is
 # said, as a failed ban and a failed length change are; the links window and
 # the details save say theirs (the harness's links and details cases).
-FETCH = "public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)"
+FETCH = "public static void FetchBannedUsers(string adminSteamId)"   # FIX 1C C2: the read takes no callback
 AGAIN = "public static void ReadBannedUsersAgain(string adminSteamId)"
 REFRESH_TAB = "private static void RefreshBannedTab()"
 READ_AGAIN = "private static void ReadBannedListAgain()"

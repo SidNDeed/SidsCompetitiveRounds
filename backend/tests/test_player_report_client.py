@@ -366,6 +366,7 @@ CHECK = "internal static Block Check(FormState st, Game game, Other other, strin
 APPLY = "internal static Outcome Apply(FormState st, int status, string code, bool logStored, Game game, Other other,"
 BEFORE_LIST = "internal static ListState BeforeList(FormState st, string sessionKey)"
 APPLY_LIST = "internal static ListState ApplyList(FormState st, int status, string code, string sessionKey)"
+APPLY_LATE_LIST = "internal static void ApplyLateList(FormState st, int status, string sessionKey)"   # FIX 1C C1
 SIGN_IN_CLOSED = "internal static bool SignInClosed(FormState st, string sessionKey)"
 CLOSE_SIGN_IN = "private static void CloseSignIn(FormState st, string sessionKey)"
 BUILD_BODY = "internal static string BuildBody(string kind, string gameId, string reportedSteamId, string reason,"
@@ -697,8 +698,8 @@ def test_r8_another_persons_text_is_never_drawn_as_rich_text():
 # Every line of the rules file that names the mark (the state's set of
 # refused marks or the parameter that carries it), in source order, with the
 # function a body line stands in. One line READS the set (SignInClosed, which
-# Check and BeforeList call) and one ADDS to it (CloseSignIn, which Apply and
-# ApplyList call); the rest declare (ask 14 R2 H1).
+# Check and BeforeList call) and one ADDS to it (CloseSignIn, which Apply,
+# ApplyList and, FIX 1C, ApplyLateList call); the rest declare (ask 14 R2 H1).
 MARK_RULES = (
     (None, "internal readonly HashSet<string> RefusedSignIns = new HashSet<string>(StringComparer.Ordinal);"),
     (None, SIGN_IN_CLOSED),
@@ -713,6 +714,9 @@ MARK_RULES = (
     (BEFORE_LIST, "if (SignInClosed(st, sessionKey)) return ListState.SignIn;"),
     (None, APPLY_LIST),
     (APPLY_LIST, "if (status == 401) { CloseSignIn(st, sessionKey); return ListState.SignIn; }"),
+    # FIX 1C C1: an earlier opening's late answer closes only its own GET's sign-in
+    (None, APPLY_LATE_LIST),
+    (APPLY_LATE_LIST, "if (status == 401) CloseSignIn(st, sessionKey);"),
 )
 # Every line of the form that names the mark or the token it is made from, in
 # source order: where it is made (from the token held now, and from the one a
@@ -726,7 +730,7 @@ MARK_UI = (
     "string key = SessionKeyNow();",                                                    # Open
     "_list = PlayerReportRules.BeforeList(_state, key);",
     "ApiClient.FetchReportableGames((status, code, games, remaining, carried) =>",
-    "carried == null ? key : MarkOf(carried));",                                        # into ApplyList
+    "string mark = carried == null ? key : MarkOf(carried);",                            # into ApplyList / ApplyLateList
     "string key = SessionKeyNow();",                                                    # Draw
     "_sending, key, out why);",
     "internal string Reason, Details, Key;",                                            # what a press was sent under
@@ -1078,7 +1082,10 @@ def _r17(src):
         assert body.count(gone) == 1, (sig, gone)
     # The form keys the closure by that token; its own mark stands in only
     # when nothing went out.
-    assert ("PlayerReportRules.ApplyList(_state, status, code, carried == null ? key : MarkOf(carried));"
+    # (FIX 1C C1: the mark is taken once, then judged by ApplyList or, late, by ApplyLateList.)
+    assert ("string mark = carried == null ? key : MarkOf(carried);"
+            in _fold(_body(ui, OPEN))), "the games read closes the opening's sign-in"
+    assert ("PlayerReportRules.ApplyList(_state, status, code, mark);"
             in _fold(_body(ui, OPEN))), "the games read closes the opening's sign-in"
     assert ("p.Reason, p.Details, p.WithLog, carried == null ? p.Key : MarkOf(carried));"
             in _fold(_body(ui, FINISH))), "the submit closes the press's sign-in"
@@ -1260,8 +1267,8 @@ def _r20(src):
     assert _lines(_body(rl, SIGN_IN_CLOSED)) == ["{", SET_LINES[1], "}"], _lines(_body(rl, SIGN_IN_CLOSED))
     assert _lines(_body(rl, CLOSE_SIGN_IN)) == ["{", SET_LINES[2], "}"], _lines(_body(rl, CLOSE_SIGN_IN))
     assert _sites(src, "RefusedSignIns") == {RL: 3}, _sites(src, "RefusedSignIns")
-    # Both closers add through it, and both checks ask it.
-    assert _sites(src, "CloseSignIn(") == {RL: 3}, _sites(src, "CloseSignIn(")
+    # The closers (Apply, ApplyList and, FIX 1C, ApplyLateList) add through it, and both checks ask it.
+    assert _sites(src, "CloseSignIn(") == {RL: 4}, _sites(src, "CloseSignIn(")
     assert _sites(src, "SignInClosed(") == {RL: 3}, _sites(src, "SignInClosed(")
     assert "case Closes.Auth: CloseSignIn(st, sessionKey); break;" in _lines(_body(rl, APPLY))
     assert "if (status == 401) { CloseSignIn(st, sessionKey); return ListState.SignIn; }" in _lines(_body(rl, APPLY_LIST))
@@ -1365,15 +1372,17 @@ def _r23(src):
     assert [l for l in _lines(_code(ui)) if _COUNT.search(l)] == ["int accepted = _state.Accepted;"]
     body = _fold(_body(ui, OPEN))
     at = [body.find(x) for x in ("int accepted = _state.Accepted;", "ApiClient.FetchReportableGames(",
-                                 "if (mine != _opening) return;", COUNT_READ)]
+                                 "if (mine != _opening) {", COUNT_READ)]
     assert 0 <= at[0] < at[1] < at[2] < at[3], at
     assert _sites(src, "NoteRemaining(") == {RL: 1, UI: 1}, _sites(src, "NoteRemaining(")
 
 
 def test_r23_no_older_read_raises_the_days_count():
     for mutation in (
-            lambda s: _replace(s, UI, "if (mine != _opening) return;\n                " + COUNT_READ,
-                               COUNT_READ + "\n                if (mine != _opening) return;"),
+            # FIX 1C C1: the count read moved above the opening's check
+            lambda s: _replace(s, UI, "                if (mine != _opening) { PlayerReportRules.ApplyLateList(_state, status, mark); return; }\n",
+                               "                " + COUNT_READ + "\n"
+                               "                if (mine != _opening) { PlayerReportRules.ApplyLateList(_state, status, mark); return; }\n"),
             lambda s: _replace(s, RL, COUNT_RULES[2], "if (remaining >= 0) st.Remaining = remaining;")):
         _check(_r23, mutation, _control_comment(RL, NOTE_REMAINING))
 

@@ -1399,8 +1399,11 @@ def _probe_src(src):
 
 
 # FIX 1B R5c: an identifier of the code that is not a member's name: not after a dot (a member access), and not
-# before an opening parenthesis (a method's call or declaration) unless after `new` (a construction)
-_IDENT = re.compile(r"\bnew\s+([A-Za-z_]\w*)|(?<![\w@.])([A-Za-z_]\w*)\b(?!\s*\()")
+# before an opening parenthesis (a method's call or declaration) unless after `new` (a construction). FIX 1C C5: a
+# type named through the plugin's one namespace (`CompetitiveRounds.T`, `global::CompetitiveRounds.T`) is read too:
+# the identifier after that prefix is a top-level plugin type, whatever follows it
+_IDENT = re.compile(r"(?<![\w@.])(?:global::)?CompetitiveRounds\.([A-Za-z_]\w*)"
+                    r"|\bnew\s+(?:(?:global::)?CompetitiveRounds\.)?([A-Za-z_]\w*)|(?<![\w@.])([A-Za-z_]\w*)\b(?!\s*\()")
 
 
 def probe_set_closes(src):
@@ -1421,8 +1424,8 @@ def probe_set_closes(src):
         # FIX 1B R5c: ONE rule for every form a type's name takes (a field or parameter type, a cast, `is`,
         # `typeof`, a static access, a construction, a generic argument, an array): every identifier of the code,
         # strings and comments blanked (mask_code), that is a plugin type's name; a member's name is not read
-        # (_IDENT), and a type named through its namespace is not read
-        named.update(a or b for a, b in _IDENT.findall(mask_code(src[f])))
+        # (_IDENT), and a type named through the plugin's namespace, plain or global::, is read (FIX 1C C5)
+        named.update(a or b or c for a, b, c in _IDENT.findall(mask_code(src[f])))
     missing = sorted((named & plugin_types) - have)
     assert not missing, "the probe's set names plugin types it neither compiles nor stubs: %s" % missing
 
@@ -1445,23 +1448,29 @@ def test_n2_r5c_every_form_of_a_type_name_is_read_and_a_string_or_comment_is_not
         have.update(_TYPE_DECL.findall(base[f]))
     outside = sorted(t for f, x in base.items() if f.endswith(".cs") and not f.startswith("@") for t in _top_types(x)
                      if t not in have)
-    assert outside, "no plugin type stands outside the probe's set to plant"
-    ty = outside[0]
-    forms = {"field type": "static %s f;" % ty, "parameter type": "static void M(%s p) { }" % ty,
-             "cast": "static object M(object o) { return (%s)o; }" % ty, "is": "static bool M(object o) { return o is %s; }" % ty,
-             "typeof": "static object M() { return typeof(%s); }" % ty, "static access": "static object M() { return %s.X; }" % ty,
-             "construction": "static object M() { return new %s(); }" % ty,
-             "generic argument": "static object M() { return new System.Collections.Generic.List<%s>(); }" % ty,
-             "array": "static %s[] f;" % ty}
-    for form, member in forms.items():
-        planted = dict(base)
-        planted[AD] = base[AD] + "\ninternal static class ZzPlant { %s }\n" % member
-        try:
-            probe_set_closes(planted)
-        except AssertionError as e:
-            assert ty in str(e), (form, str(e))
-        else:
-            raise AssertionError("the %s form of %s was not read" % (form, ty))
+    assert len(outside) >= 2, "fewer than two plugin types stand outside the probe's set to plant"
+    # FIX 1C C5: two plugin types, each in every form, the namespace-prefixed ones among them
+    for ty in outside[:2]:
+        forms = {"field type": "static %s f;" % ty, "parameter type": "static void M(%s p) { }" % ty,
+                 "cast": "static object M(object o) { return (%s)o; }" % ty, "is": "static bool M(object o) { return o is %s; }" % ty,
+                 "typeof": "static object M() { return typeof(%s); }" % ty, "static access": "static object M() { return %s.X; }" % ty,
+                 "construction": "static object M() { return new %s(); }" % ty,
+                 "generic argument": "static object M() { return new System.Collections.Generic.List<%s>(); }" % ty,
+                 "array": "static %s[] f;" % ty,
+                 "namespace field type": "static CompetitiveRounds.%s f;" % ty,
+                 "namespace construction": "static object M() { return new CompetitiveRounds.%s(); }" % ty,
+                 "global namespace field type": "static global::CompetitiveRounds.%s f;" % ty,
+                 "global namespace construction": "static object M() { return new global::CompetitiveRounds.%s(); }" % ty,
+                 "namespace static access": "static object M() { return CompetitiveRounds.%s.X; }" % ty}
+        for form, member in forms.items():
+            planted = dict(base)
+            planted[AD] = base[AD] + "\ninternal static class ZzPlant { %s }\n" % member
+            try:
+                probe_set_closes(planted)
+            except AssertionError as e:
+                assert ty in str(e), (form, str(e))
+            else:
+                raise AssertionError("the %s form of %s was not read" % (form, ty))
     for form, member in {"string": "static string S = \"%s\";" % ty, "comment": "// %s\n" % ty}.items():
         ctl = dict(base)
         ctl[AD] = base[AD] + "\ninternal static class ZzPlant { %s }\n" % member

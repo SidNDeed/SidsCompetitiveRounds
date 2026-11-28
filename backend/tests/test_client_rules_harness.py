@@ -2481,6 +2481,8 @@ _UIPASS_CASES = [
     "surface (M5): every fixed text of the title ladder's dropdown, its tier rows, its buttons and the entry's Buy reads at 4.5 to 1 or more on what it stands on after the rule",
     # CLIENT-FOLD-6 FIX 1B R4: the binder's texts, lifted against BinderModel, measured on the case's own surfaces
     "surface (FIX 1B R4): BinderModel is the lightest binder surface, and every binder text lifted against it or against its button laid on it reads at 4.5 to 1 or more on this case's own surface",
+    # CLIENT-FOLD-6 FIX 1C C4: the Settings page's row model and the badge strip's model, each on its own measured surfaces
+    "surface (FIX 1C C4): the Settings page's lightest surface is its row model and the badge strip's is its model; every text lifted against each reads at 4.5 to 1 or more on every surface laid",
     "surface (470) Q1: the open ladder entry's model is its rung's colour times its row's tint; the lightest (white) rung and the default rung give two models",
     "surface (470) Q4a: a composed line whose grey reads on the page comes back byte for byte on the page and on the shop's plain row; the two greys under 4.5 there stand only on surfaces lighter than the page",
     "surface (470) P1: every result reads, at least 4.5 to 1 against the background it stands on",
@@ -2595,6 +2597,9 @@ _OVERLAY_CASES = [
     "authority: a dropped answer with no note to write still acts on nothing",
     "authority: a follow-up goes as the identity current now and only with the flag its route needs",
     "surfaces: a completion opens over its page alone, never after a departure, a newer request or the overlay's close",
+    # CLIENT-FOLD-6 FIX 1C: M3's two arms (OverlayRules.ModerationShown) for a ban's success and an unban's refusal
+    "moderation (FIX 1C): a ban's success shows the recorded length on its page and, after the page was left or a newer request went out, the title and done alone",
+    "moderation (FIX 1C): an unban's refusal opens the popup on its page and, after the page was left or the overlay closed, the title and refused alone, no popup",
 ]
 
 
@@ -2721,6 +2726,7 @@ _PLAYER_REPORT_CASES = [
     'a late 401 to an earlier read keeps the refused sign-in closed (read, then read)',
     'a late 200 reopens no refused sign-in',
     'the first answer that closes the run keeps its line',
+    'a late refusal to an earlier opening closes only the sign-in its own read carried, never the run',
     'a count read before an accepted report does not raise what is left',
     "only the newer read's count reaches the badge",
     'a single-attempt read logs one line for a refusal',
