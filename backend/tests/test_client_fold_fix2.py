@@ -526,6 +526,10 @@ def test_m7_one_opening_sends_at_most_one_read_of_each_list():
 # SurfaceDue asks OverlayRules.SurfaceDue, and every departure from a page moves PageEpoch.
 
 GUARD_RE = re.compile(r"^\s*\{\s*if\s*\(\s*!\s*(?:NativeUI\.)?SurfaceDue\(\s*surfaceAt\s*\)\s*\)\s*return\s*;")
+# CLIENT-FOLD-6 FIX 1 M3: a moderation completion made by Ticketed((ticket, ok, resp) => ...) and the
+# openers that take its ticket first and gate on SurfaceDue(ticket) themselves
+TICKETED_RE = re.compile(r"^\s*Ticketed\(\(\s*(\w+)\s*,")
+TICKET_OPENERS = ("ShowModerationResult", "ShowModerationRefusal", "ShowModerationOk")
 
 
 def _m4_completions(src):
@@ -576,7 +580,7 @@ def _m4(src):
                 memo[key] = any(opens(c, depth + 1) for c in g.callees(key))
         return memo[key]
 
-    bad, guarded = [], 0
+    bad, guarded, ticketed = [], 0, 0
     for f, where, text, masked in _m4_completions(src):
         cls = "NativeUI" if f.startswith("NativeUI") else f[:-3]
         own = _own_text(masked)
@@ -589,13 +593,31 @@ def _m4(src):
                 hits.add(n)
         if not hits:
             continue
+        # CLIENT-FOLD-6 FIX 1 M3: the ticket route. A moderation completion made by Ticketed carries the
+        # ticket taken when it was asked; it opens only the ticketed openers, each with that ticket as its
+        # first argument, and each opener shows over the page only when SurfaceDue(ticket) holds (held below).
+        tm = TICKETED_RE.match(masked)
+        if tm and hits <= set(TICKET_OPENERS) and all(
+                set(re.findall(r"\b%s\(\s*(\w+)\s*," % n, own)) == {tm.group(1)} for n in hits):
+            ticketed += 1
+            continue
         body = masked[masked.index("=>") + 2:]
         if GUARD_RE.match(body):
             guarded += 1
         else:
             bad.append("%s %s opens %s" % (f, where, ",".join(sorted(hits))))
     assert guarded >= 7, "the census finds %d guarded completions, fewer than the tree holds" % guarded
+    assert ticketed >= 8, "the census finds %d ticketed completions, fewer than the tree holds" % ticketed
     assert not bad, "completions that open a surface without the page's ticket: %s" % "; ".join(sorted(set(bad)))
+    _order(_body(src[NU], "private static Action<bool, string> Ticketed(Action<int, bool, string> done)"),
+           "int ticket = SurfaceTicket();", "return (ok, resp) => done(ticket, ok, resp);")
+    res = _body(src[NU], "private static void ShowModerationResult(int ticket, bool ok, string surface, string okText, string resp)")
+    _in(res, "if (ok) ShowModerationOk(ticket, ")
+    _in(res, "else ShowModerationRefusal(ticket, ")
+    _in(_body(src[NU], "private static void ShowModerationRefusal(int ticket, string surface, string raw)"),
+        "if (SurfaceDue(ticket)) ShowInfoPopupRaw(")
+    _in(_body(src[NU], "private static void ShowModerationOk(int ticket, string surface, string message, Color color, float duration)"),
+        "if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(")
     due = _body(src[NU], "internal static bool SurfaceDue(int ticket)")
     _in(due, "OverlayRules.SurfaceDue(ticket, surfaceAsked, surfacePageAt, PageEpoch, isOpen)")
     _order(_body(src[NU], "internal static int SurfaceTicket()"), "surfaceAsked++;", "surfacePageAt = PageEpoch;", "return surfaceAsked;")
@@ -615,6 +637,13 @@ def test_m4_a_completion_opens_a_surface_only_over_the_page_it_was_asked_from():
                    lambda s: _replace(s, OR, "return open && ticket == latest && pageAt == pageNow;", "return open && pageAt == pageNow;")), ctl)
     _check(_m4, _m("M-M4-page a surface opens over another page",
                    lambda s: _replace(s, OR, "return open && ticket == latest && pageAt == pageNow;", "return open && ticket == latest;")), ctl)
+    # FIX 1 M3's ticket route: a ticketed completion that hands its opener a fresh ticket, and an opener
+    # that shows over any page
+    _check(_m4, _m("M-M4-ticket a ticketed completion hands its opener a ticket taken at the answer",
+                   lambda s: _replace(s, NU, 'ShowModerationResult(mtk, ok, I18n.Tr("Lockdown"),',
+                                      'ShowModerationResult(SurfaceTicket(), ok, I18n.Tr("Lockdown"),')), ctl)
+    _check(_m4, _m("M-M4-opener a refusal opens its popup over any page",
+                   lambda s: _replace(s, NU, "if (SurfaceDue(ticket)) ShowInfoPopupRaw(", "if (true) ShowInfoPopupRaw(")), ctl)
 
 
 # == M2: every surface that may show admin data carries AdminDataMark; the audit writes
