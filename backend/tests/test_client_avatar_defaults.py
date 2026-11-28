@@ -1398,6 +1398,11 @@ def _probe_src(src):
     return s
 
 
+# FIX 1B R5c: an identifier of the code that is not a member's name: not after a dot (a member access), and not
+# before an opening parenthesis (a method's call or declaration) unless after `new` (a construction)
+_IDENT = re.compile(r"\bnew\s+([A-Za-z_]\w*)|(?<![\w@.])([A-Za-z_]\w*)\b(?!\s*\()")
+
+
 def probe_set_closes(src):
     """The probe builds only if every plugin type its plugin files name is in the set or
     stood in for by Stubs.cs, and its csproj compiles exactly that set (N2: AvatarDefaults
@@ -1413,11 +1418,11 @@ def probe_set_closes(src):
         have.update(_TYPE_DECL.findall(src[f]))
     named = set()
     for f in pset:
-        # a type is named by a static access, a construction, a generic argument or an array
-        m = mask_code(src[f])
-        named.update(re.findall(r"(?<![\w.])([A-Z]\w*)\s*(?:\.|\[\])", m))
-        named.update(re.findall(r"\bnew\s+([A-Z]\w*)", m))
-        named.update(re.findall(r"[<,]\s*([A-Z]\w*)\s*[>,\[]", m))
+        # FIX 1B R5c: ONE rule for every form a type's name takes (a field or parameter type, a cast, `is`,
+        # `typeof`, a static access, a construction, a generic argument, an array): every identifier of the code,
+        # strings and comments blanked (mask_code), that is a plugin type's name; a member's name is not read
+        # (_IDENT), and a type named through its namespace is not read
+        named.update(a or b for a, b in _IDENT.findall(mask_code(src[f])))
     missing = sorted((named & plugin_types) - have)
     assert not missing, "the probe's set names plugin types it neither compiles nor stubs: %s" % missing
 
@@ -1428,6 +1433,39 @@ def test_n2_the_production_probe_compiles_every_plugin_type_its_files_name():
     _check(lambda s: probe_set_closes(_probe_src(s) if "@stubs" not in s else s),
            lambda s: _replace(_probe_src(s), "@csproj", '    <Compile Include="AvatarGridRules.cs" />\n', ""),
            lambda s: _replace(_probe_src(s), "@stubs", "        internal static int Painted;", "        internal static int Painted;   // control"))
+
+
+def test_n2_r5c_every_form_of_a_type_name_is_read_and_a_string_or_comment_is_not():
+    """FIX 1B R5c: a plugin type the probe neither compiles nor stubs, planted in a probe file in each form, is red;
+    the same name in a string or a comment stays green."""
+    base = _probe_src(_tree())
+    probe_set_closes(base)
+    have = set(_TYPE_DECL.findall(mask_code(base["@stubs"])))
+    for f in PROBE_PLUGIN_SET:
+        have.update(_TYPE_DECL.findall(base[f]))
+    outside = sorted(t for f, x in base.items() if f.endswith(".cs") and not f.startswith("@") for t in _top_types(x)
+                     if t not in have)
+    assert outside, "no plugin type stands outside the probe's set to plant"
+    ty = outside[0]
+    forms = {"field type": "static %s f;" % ty, "parameter type": "static void M(%s p) { }" % ty,
+             "cast": "static object M(object o) { return (%s)o; }" % ty, "is": "static bool M(object o) { return o is %s; }" % ty,
+             "typeof": "static object M() { return typeof(%s); }" % ty, "static access": "static object M() { return %s.X; }" % ty,
+             "construction": "static object M() { return new %s(); }" % ty,
+             "generic argument": "static object M() { return new System.Collections.Generic.List<%s>(); }" % ty,
+             "array": "static %s[] f;" % ty}
+    for form, member in forms.items():
+        planted = dict(base)
+        planted[AD] = base[AD] + "\ninternal static class ZzPlant { %s }\n" % member
+        try:
+            probe_set_closes(planted)
+        except AssertionError as e:
+            assert ty in str(e), (form, str(e))
+        else:
+            raise AssertionError("the %s form of %s was not read" % (form, ty))
+    for form, member in {"string": "static string S = \"%s\";" % ty, "comment": "// %s\n" % ty}.items():
+        ctl = dict(base)
+        ctl[AD] = base[AD] + "\ninternal static class ZzPlant { %s }\n" % member
+        probe_set_closes(ctl)
     _check(lambda s: probe_set_closes(_probe_src(s) if "@stubs" not in s else s),
            lambda s: _replace(_probe_src(s), "@stubs", "    internal static class AvatarGridControls\n", "    internal static class AvatarGridControlsGone\n"),
            lambda s: _replace(_probe_src(s), "@stubs", "            Painted++;", "            Painted += 1;"))

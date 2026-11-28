@@ -435,7 +435,8 @@ def _m3(src):
         "internal bool UnderWay { get { return _mark.Busy(_clock()); } }", "if (!_mark.End(g)) return false;")
     _in(_body(src["AdminPageRules.cs"], "internal static ListSays Says(AdminModel.ListState s, int count)"), "s.Failed || s.GaveUp")
     _in(_body(src[AC], "private static Action<bool> AskList(AdminModel.ListState state, Action<bool> then)"),
-        "int g = state.Begin(FlightHost.OfPlugin());", "state.End(g, ok, DateTime.UtcNow);")
+        # CLIENT-FOLD-6 FIX 1B R1: the callback is handed to the state; the read ends through Answer
+        "int g = state.Begin(FlightHost.OfPlugin(), then);", "state.Answer(g, ok, DateTime.UtcNow);")
 
 
 def test_m3_every_mark_held_over_an_admin_request_is_the_in_flight_helpers():

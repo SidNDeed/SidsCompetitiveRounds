@@ -622,8 +622,11 @@ def _flags(src):
     hook = _body(src[AC], "internal static void OnLocalIdentityChanged()")
     _order(hook, "IsAdmin = false;", "IsChatModerator = false;", "DropAuthorityData();")
     st = _body(src[AC], "private static void SetAuthority(bool admin, bool chatModerator)")
-    _order(st, "bool lost = (IsAdmin && !admin) || (IsChatModerator && !chatModerator);", "IsAdmin = admin;",
-           "IsChatModerator = chatModerator;", "if (lost) DropAuthorityData();", "else NativeUI.FollowAuthority();")
+    # CLIENT-FOLD-6 FIX 1B R6c: a gained flag is followed; the same flags again follow nothing
+    _order(st, "bool lost = (IsAdmin && !admin) || (IsChatModerator && !chatModerator);",
+           "bool changed = IsAdmin != admin || IsChatModerator != chatModerator;", "IsAdmin = admin;",
+           "IsChatModerator = chatModerator;", "if (lost) DropAuthorityData();", "else if (changed) NativeUI.FollowAuthority();",
+           "else NativeUI.MarkDirty();")
     # the flags have no writer but these two and the empty-id branch of the status request
     for f, t in _plugin(src):
         c = _code(t)

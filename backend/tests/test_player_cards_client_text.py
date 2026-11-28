@@ -280,7 +280,8 @@ def test_the_compose_freezes_and_the_busy_retry_is_fenced_while_an_attempt_is_pe
     assert trade.index(gate % "trade") < trade.index("BinderViewRules.Tray(") < trade.index("BeginTray(id);")
     # the tray's Cancel and the lever's "back" are the one frozen Back handler
     assert "private static void OnTrayCancel() { OnComposeBack(); }" in src
-    assert '"Cancel", 14f, C_WHITE, C_BTN, OnTrayCancel, sizeDelta' in src
+    # CLIENT-FOLD-6 FIX 1B R4: the label is lifted against its own button laid on the binder's model
+    assert '"Cancel", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnTrayCancel, sizeDelta' in src
     assert 'case "back": OnComposeBack(); break;' in src
     assert "() => { EndCompose(); NativeUI.MarkDirty(); }" not in src
     # the fence runs before the retry does

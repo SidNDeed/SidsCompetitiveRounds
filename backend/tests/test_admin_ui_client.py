@@ -705,7 +705,9 @@ def _c21(src):
         assert one in rev, one
     end = _body(src[AM], LIST_END)
     assert "if (ok) { Read = true; At = now; }" in end and "Failed = !ok;" in end, end
-    assert "state.End(g, ok, DateTime.UtcNow);" in _code(src[AC])
+    # CLIENT-FOLD-6 FIX 1B R1: the read ends through the state's Answer, which ends it by End
+    assert "state.Answer(g, ok, DateTime.UtcNow);" in _code(src[AC])
+    assert "if (!End(g, ok, now)) return false;" in _body(src[AM], "internal bool Answer(int g, bool ok, DateTime now)")
 
 
 def test_c21_a_failed_refresh_shows_no_number():

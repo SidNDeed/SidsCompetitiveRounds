@@ -9,18 +9,22 @@ import io
 import re
 from pathlib import Path
 
+import pytest
+
+import _toast_census
 from _cs_structure import CsParseError, mask_code, strip_comments_only
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
 AC, CU, NU, NA, BA = "ApiClient.cs", "CompetitiveUI.cs", "NativeUI.cs", "NativeUI.Admin.cs", "BanAdminUI.cs"
 TL, PC = "TitleLaddersUI.cs", "PlayerCardsUI.cs"
+AM, PRU = "AdminModel.cs", "PlayerReportUI.cs"
 COMMENT = "            /* control edit */\n"
 _CACHE, _MASKED = {}, {}
 
 
 def _tree():
     if not _CACHE:
-        for f in (AC, CU, NU, NA, BA, TL, PC):
+        for f in (AC, CU, NU, NA, BA, TL, PC, AM, PRU):
             with io.open(str(PLUGIN / f), encoding="utf-8") as fh:
                 _CACHE[f] = fh.read()
     return dict(_CACHE)
@@ -132,8 +136,31 @@ def claim_m2(src):
         assert first.startswith(check), "%s: the answer's first statement is not the IsCurrent check: %r" % (name, first[:80])
 
 
+ASK_LIST = "private static Action<bool> AskList(AdminModel.ListState state, Action<bool> then)"
+
+
+def claim_r1(src):
+    """FIX 1B R1: the caller's callback reaches the list's state at the ask and is called only by the state's
+    Answer: AskList hands it to Begin once, its wrapper calls Answer once, and nothing in AskList calls it."""
+    body = strip_comments_only(_body(src[AC], ASK_LIST))
+    assert body.count("int g = state.Begin(FlightHost.OfPlugin(), then);") == 1, body
+    assert body.count("state.Answer(g, ok, DateTime.UtcNow);") == 1, body
+    assert len(re.findall(r"\bthen\b", body)) == 1, "the callback is used in AskList beyond its hand-over: %r" % body
+    ans = strip_comments_only(_body(src[AM],"internal bool Answer(int g, bool ok, DateTime now)"))
+    assert ans.index("if (!End(g, ok, now)) return false;") < ans.index("_waiting.Clear();") < ans.index("cb(ok)"), ans
+
+
+def test_r1_the_callback_reaches_the_state_and_only_the_newest_answer_calls_it():
+    ctl = _comment_in(AC, "            int g = state.Begin(FlightHost.OfPlugin(), then);   // M3: host gone, bound and generation (InFlightMark)")
+    _check(claim_r1, lambda s: _replace(s, AC, "                try { state.Answer(g, ok, DateTime.UtcNow); }\n",
+                                        "                try { state.Answer(g, ok, DateTime.UtcNow); then?.Invoke(ok); }\n"), ctl)
+    _check(claim_r1, lambda s: _replace(s, AC, "            int g = state.Begin(FlightHost.OfPlugin(), then);",
+                                        "            int g = state.Begin(FlightHost.OfPlugin());"), ctl)
+
+
 def test_m2_every_list_read_refuses_an_older_answer_before_it_keeps_anything():
     claim_m2(_tree())
+    claim_r1(_tree())
 
 
 def test_m2_a_read_without_the_check_or_with_it_late_is_red():
@@ -231,6 +258,13 @@ def claim_m3(src):
     assert ok.count("else ShowModerationLate(surface, true);") == 1
     tk = _body(nu, "private static Action<bool, string> Ticketed(Action<int, bool, string> done)")
     assert tk.count("int ticket = SurfaceTicket();") == 1 and tk.count("done(ticket, ok, resp)") == 1
+    # FIX 1B R5b: the ORDER. The ticket is taken when the request is SENT: the take stands before the return,
+    # outside the lambda, and the lambda's body (the answer) takes none.
+    tkc = strip_comments_only(tk)
+    take, ret = tkc.index("int ticket = SurfaceTicket();"), tkc.index("return (ok, resp) =>")
+    assert take < ret, "the ticket is taken after the answer's lambda is made"
+    lam = tkc[ret:]
+    assert "SurfaceTicket" not in lam, "the answer takes its own ticket"
     code = _mask(nu)
     assert code.count("Ticketed((mtk, ok, resp) =>") == 9, code.count("Ticketed((mtk, ok, resp) =>")
     args = re.findall(r"(?<![\w])ShowModeration(?:Result|Refusal|Ok)\((?!int )(\w+)", code)
@@ -249,6 +283,9 @@ def test_m3_a_popup_on_the_overlay_alone_or_a_send_without_a_ticket_is_red():
                                         "Ticketed((mtk, ok, resp) => ShowModerationResult(SurfaceTicket(), ok, I18n.Tr(\"Delete message\")"), ctl)
     _check(claim_m3, lambda s: _replace(s, NU, "            if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(message, color, duration);",
                                         "            CompetitiveUI.ShowAdminNotification(message, color, duration);"), ctl)
+    # FIX 1B R5b: the take moved into the lambda (the answer takes the ticket of the page it lands on)
+    _check(claim_m3, lambda s: _replace(s, NU, "            int ticket = SurfaceTicket();\n            return (ok, resp) => done(ticket, ok, resp);",
+                                        "            return (ok, resp) => { int ticket = SurfaceTicket(); done(ticket, ok, resp); };"), ctl)
 
 
 # == L3 and L4: the measured status and the maintenance mark ================================
@@ -316,22 +353,25 @@ def test_m1_a_kept_string_left_standing_is_red():
     _check(claim_m1_kept, lambda s: _replace(s, NA, "            adminQuarantineRowBindings.Clear();\n", ""), ctl)
 
 
-# == M5: every text colour of the title ladder and the binder, judged =====================================
+# == M5 (FIX 1, FIX 1B R4): every text colour of the title ladder and the binder, through the rule ================
 #
 # OPERATION: every text colour the two files draw: UIFactory.CreateText's colour, UIFactory.CreateButton's text
-# colour (on its button), UIFactory.SetColor's colour, Say's colour and every colour tag in a string literal; and
-# the binder's two search hints (CompetitiveUI.DrawBinderSearch, DrawBinderPlayerSearch). RULE: inside the title
-# ladder's paint functions every SetColor goes through NativeUI.OnSurface against a named model and every text
-# carrying a colour tag through ReadableColorRules.Spans; a text made on a card's face or picture is lifted at
-# the draw against the dimmed face; everywhere else a colour is lifted at the draw (NativeUI.OnSurface), or it is
-# a constant or tag that reads at 4.5 to 1 or more on the page model (ReadableColorRules.Background, #1A1F29, the
-# lightest dark at rest; the ladder's C_PANEL, C_CARD and C_DROP are darker), a binder text on its lightest
-# surface (PC_LIGHTEST, a tile over a foil legendary frame; its panels and the 0.80 black strip are darker), a button's text on its button laid on that model. A variable colour names the constants it can hold.
+# colour (on its button), UIFactory.SetColor's colour, Say's colour (stored; drawn at its two sinks) and every colour
+# tag in a string literal; the binder's two search hints (CompetitiveUI.DrawBinderSearch, DrawBinderPlayerSearch);
+# and the Shop's status line, which shows the ladder's messages (NativeUI.SetShopStatus). RULE: every colour of the
+# two files, a create colour as a paint colour, goes through NativeUI.OnSurface against a named model of the
+# surface it stands on: on the ladder, the page (ReadableColorRules.Background), the shop's row, the dropdown, its
+# tier row, or the paint functions' own back / pb (part A); in the binder, FaceDimModel on a card's face or picture
+# and BinderModel (the binder's lightest surface, #173238, the harness case's literal) everywhere else; a button's
+# text against its own button laid on that model (ReadableSurfaces.On, the same colour the button is made with).
+# What a lifted colour reads is executed by the client rules harness on its own arithmetic (UiPassRulesSelfTest
+# DropdownTexts and BinderTexts). Every colour tag in a literal goes through ReadableColorRules.Spans or reads at
+# 4.5 to 1 on the page model (the ladder, the binder's settings painters, the search hints) or on BinderModel.
 
 PAGE_MODEL = "#1A1F29"
-# the binder's lightest text surface, measured in CLIENT-FOLD-6 (work/cdim.txt): a tile's inner C_CARD at 0.97 over a
-# foil legendary frame; every other binder surface is darker
-PC_LIGHTEST = "#352D21"
+# the binder's lightest text surface (PlayerCardsUI.BinderModel; FIX 1B R4): a tile's inner C_CARD at 0.97 over the
+# Shard-selected frame; the harness case BinderTexts lays every binder surface and holds that none is lighter
+PC_LIGHTEST = "#173238"
 # the Player Cards rows of the settings page: their painters write the value word on a settings row, a plain row
 # of the page (the page model, as the UI pass ruled for plain rows); a tag anywhere else in the file is judged on
 # PC_LIGHTEST
@@ -343,9 +383,6 @@ TL_PAINT = ("private static void PaintDrop(ApiClient.TitleLadderLine ln)",
             "private static void PaintAction(GameObject btn, object txt, TitleLadderRules.Decision d, string back)",
             "private static void PaintEntry(Entry e, ApiClient.TitleLadderLine ln)",
             "private static void SetMsgRaw(string s)")
-VARS = {(PC, "sc"): ("C_LABEL", "C_WARN", "C_OK"), (PC, "hc"): ("C_WHITE", "C_WARN"),
-        (PC, "lastMsgColor"): ("C_LABEL", "C_WARN", "C_OK"), (PC, "c"): ("C_GOLD", "C_WHITE", "C_SUB", "C_DIM", "C_LABEL")}
-_CDEF = re.compile(r"static readonly Color (C_\w+) = (?:new Color\(([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f(?:, ([0-9.]+)f)?\)|(Color\.white))\s*;")
 _TAG = re.compile(r"<color=#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})>")
 
 
@@ -371,13 +408,6 @@ def _lum(rgb):
 def _ratio(a, b):
     la, lb = _lum(a), _lum(b)
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-
-
-def _laid(beneath, t):
-    """A tint (r, g, b, a) on a model, in linear light, on the lighter side (ReadableSurfaces.On)."""
-    a = max(0.0, min(1.0, t[3]))
-    got = tuple(round(_gam(_lin(b) + (_lin(c) - _lin(b)) * a) * 255) / 255.0 for b, c in zip(beneath, t[:3]))
-    return got if _lum(got) >= _lum(beneath) else beneath
 
 
 def _args(text, at):
@@ -453,35 +483,51 @@ def claim_m5(src):
         if sig.startswith("private static void PaintDrop("):
             assert len(sets) == 3 and b.count("string pb = ReadableSurfaces.Model(ReadableSurfaces.LadderDrop);") == 1, (len(sets), sig)
     assert len(spans) == 4, spans
-    # (B) every other text colour: lifted at the draw, or reads on the page model as written
-    consts = {}
+    # (B) every other text colour: through the rule against a named model of its surface (FIX 1B R4)
+    models = {TL: re.compile(r"^(?:ReadableColorRules\.Background|ReadableSurfaces\.Model\(ReadableSurfaces\.(?:ShopRow|LadderDrop|LadderDropRow)\)"
+                             r"|back|pb)$"),
+              PC: re.compile(r"^(?:BinderModel|FaceDimModel)$")}
+    bad, lifted, said = [], {TL: 0, PC: 0}, 0
     for f in (TL, PC):
-        for mo in _CDEF.finditer(strip_comments_only(src[f])):
-            consts[(f, mo.group(1))] = (1.0, 1.0, 1.0, 1.0) if mo.group(6) else \
-                (float(mo.group(2)), float(mo.group(3)), float(mo.group(4)), float(mo.group(5) or 1.0))
-    bad, judged = [], 0
-    for f in (TL, PC):
-        page = _rgb(PAGE_MODEL if f == TL else PC_LIGHTEST)
         for where, col, btn, parent in _colour_sites(f, src[f]):
-            if col.startswith("NativeUI.OnSurface("):
-                judged += 1
+            if where.endswith(" Say"):
+                said += 1   # stored in lastMsgColor; drawn at its two sinks, held below
                 continue
-            if re.search(r"\bface\b|\bimg\.transform", parent):
-                bad.append("%s: a text on a card's face or picture drawn plain (%s)" % (where, col))
+            if not col.startswith("NativeUI.OnSurface("):
+                bad.append("%s: %s drawn plain" % (where, col))
                 continue
-            tern = re.match(r"^[^?]*\?\s*(\w+)\s*:\s*(\w+)$", col)   # a choice between two colours
-            for nm in [n for g in (tern.groups() if tern else (col,)) for n in VARS.get((f, g), (g,))]:
-                if (f, nm) not in consts:
-                    bad.append("%s: %s is not a constant of the file" % (where, nm))
+            arg = _args(col, len("NativeUI.OnSurface"))
+            assert len(arg) == 2, (where, col)
+            model = arg[1]
+            if btn is not None:
+                mo = re.match(r"^ReadableSurfaces\.On\((.+), (\w+)\.r, \2\.g, \2\.b, \2\.a\)$", model)
+                if not mo or mo.group(2) != btn:
+                    bad.append("%s: a text on %s lifted against %s" % (where, btn, model))
                     continue
-                under = page
-                if btn is not None:
-                    assert (f, btn) in consts, (where, btn)
-                    under = _laid(page, consts[(f, btn)])
-                c = _ratio(consts[(f, nm)][:3], under)
-                judged += 1
-                if c < 4.5:
-                    bad.append("%s: %s reads %.2f" % (where, nm, c))
+                model = mo.group(1)
+            mo = re.match(r"^ReadableSurfaces\.On\((.+), (\w+)\.r, \2\.g, \2\.b, \2\.a\)$", model)
+            if mo:
+                model = mo.group(1)   # a SetColor on a button's text, laid on its button (the view tabs, the ladder's paints)
+            if not models[f].match(model):
+                bad.append("%s: lifted against %s, not a named model of the file" % (where, model))
+                continue
+            face = bool(re.search(r"\bface\b|\bimg\.transform", parent))
+            if f == PC and face != (model == "FaceDimModel"):
+                bad.append("%s: %s on %s" % (where, model, "a card's face" if face else "a binder surface"))
+                continue
+            lifted[f] += 1
+    pcc = strip_comments_only(pc)
+    # Say's colour: read only where it is drawn, and drawn only through the rule
+    assert pcc.count("lastMsgColor") == 4 and pcc.count("{ status = lastMsg; sc = lastMsgColor; }") == 1, pcc.count("lastMsgColor")
+    assert pcc.count("UIFactory.SetColor(txtStatus, NativeUI.OnSurface(sc, BinderModel));") == 1
+    assert pcc.count("UIFactory.SetColor(confirmStatusTxt, NativeUI.OnSurface(said ? lastMsgColor : C_DIM, BinderModel));") == 1
+    # the binder's model is the literal the harness case measures
+    harness = io.open(str(PLUGIN.parent / "tools" / "client-rules-harness" / "UiPassRulesSelfTest.cs"), encoding="utf-8").read()
+    assert pcc.count('private static readonly string BinderModel = "%s";' % PC_LIGHTEST) == 1
+    assert strip_comments_only(harness).count('string binder = "%s", ownPage = "#1A1F29";' % PC_LIGHTEST) == 1
+    # the Shop's status line: the ladder's message, its tags through Spans on the page it stands on
+    assert _body(src[NU], "internal static void SetShopStatus(string s)").count(
+        'UIFactory.SetTextRaw(txtShopStatus, ReadableColorRules.Spans(s ?? "", ReadableColorRules.Background));') == 1
     tags = 0
     pc_code = strip_comments_only(pc)
     pc_rows = []
@@ -503,7 +549,7 @@ def claim_m5(src):
             if c < 4.5:
                 bad.append("%s tag #%s reads %.2f" % (f, mo.group(1), c))
     assert not bad, bad
-    assert judged > 60 and tags >= 8, (judged, tags)
+    assert lifted == {TL: 26, PC: 84} and said == 81 and tags >= 8, (lifted, said, tags)
 
 
 def test_m5_every_text_colour_of_the_ladder_and_the_binder_reads_or_goes_through_the_rule():
@@ -521,8 +567,25 @@ def test_m5_a_colour_outside_the_rule_is_red():
     # a message shown without the rule
     _check(claim_m5, lambda s: _replace(s, TL, 'UIFactory.SetTextRaw(dropMsg, ReadableColorRules.Spans(lastMsg ?? "", pb));',
                                         'UIFactory.SetTextRaw(dropMsg, lastMsg ?? "");'), ctl)
-    # the planted positive of the literal scan: the binder's grey taken back under 4.5
-    _check(claim_m5, lambda s: _replace(s, PC, "C_DIM = new Color(0.612f, 0.612f, 0.659f);", "C_DIM = new Color(0.45f, 0.45f, 0.5f);"), ctl)
+    # FIX 1B R4: a binder text drawn plain again (the pool line)
+    _check(claim_m5, lambda s: _replace(s, PC, '"PcPool", box2.transform, "", 13f, NativeUI.OnSurface(C_DIM, BinderModel),',
+                                        '"PcPool", box2.transform, "", 13f, C_DIM,'), ctl)
+    # FIX 1B R4: the ladder's head drawn plain again
+    _check(claim_m5, lambda s: _replace(s, TL, 'I18n.Tr("Title Ladders"), 16f, NativeUI.OnSurface(C_GOLD, ReadableColorRules.Background),',
+                                        'I18n.Tr("Title Ladders"), 16f, C_GOLD,'), ctl)
+    # FIX 1B R4: a button's text lifted against another button than its own
+    _check(claim_m5, lambda s: _replace(s, PC, '"PcBuyGold", r2.transform, "", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY,',
+                                        '"PcBuyGold", r2.transform, "", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BUY,'), ctl)
+    # FIX 1B R4: a tile text lifted against the page instead of the binder's model
+    _check(claim_m5, lambda s: _replace(s, PC, 't.txtL4 = UIFactory.CreateText(name + "_4", tb, "", 11f, NativeUI.OnSurface(C_DIM, BinderModel),',
+                                        't.txtL4 = UIFactory.CreateText(name + "_4", tb, "", 11f, NativeUI.OnSurface(C_DIM, ReadableColorRules.Background),'), ctl)
+    # FIX 1B R4: Say's sink drawn plain
+    _check(claim_m5, lambda s: _replace(s, PC, "UIFactory.SetColor(txtStatus, NativeUI.OnSurface(sc, BinderModel));", "UIFactory.SetColor(txtStatus, sc);"), ctl)
+    # FIX 1B R4: the binder's model moved off the measured lightest
+    _check(claim_m5, lambda s: _replace(s, PC, 'private static readonly string BinderModel = "#173238";', 'private static readonly string BinderModel = "#352D21";'), ctl)
+    # FIX 1B R4: the Shop's status line without Spans
+    _check(claim_m5, lambda s: _replace(s, NU, 'UIFactory.SetTextRaw(txtShopStatus, ReadableColorRules.Spans(s ?? "", ReadableColorRules.Background));',
+                                        "UIFactory.SetTextRaw(txtShopStatus, s);"), ctl)
     # a dim hint tag in the binder's player search
     _check(claim_m5, lambda s: _replace(s, CU, 'I18n.Tr("<color=#7788AA><i>search players...</i></color>"), compareSearchHintStyle);\n                // every frame',
                                         'I18n.Tr("<color=#555566><i>search players...</i></color>"), compareSearchHintStyle);\n                // every frame'), ctl)
@@ -533,3 +596,342 @@ def test_m5_a_colour_outside_the_rule_is_red():
     # a stamp on the dimmed face drawn plain
     _check(claim_m5, lambda s: _replace(s, PC, 't.face.transform, "", 14f, NativeUI.OnSurface(C_WARN, FaceDimModel),',
                                         't.face.transform, "", 14f, C_WARN,'), ctl)
+
+
+# CLIENT-FOLD-6 FIX 1B R2: every toast call site in plugin/ (backend/tests/_toast_census.py), in exactly one
+# of two lists: an admin page's, routed through ShowAdminNotification; or plain, with its reason. A new site, a
+# moved one or a changed count is red until it is classified here.
+TOAST_ADMIN = {
+    ("CompetitiveUI.cs", "DrawCosmeticReview"): 5,
+    ("CompetitiveUI.cs", "SubmitFlagEvidenceVerdict"): 2,
+    ("CompetitiveUI.cs", "SubmitFlagRestorationComplete"): 2,
+    ("NativeUI.cs", "BuildCompareRecordsPanel"): 2,
+    ("NativeUI.cs", "OnAdminQuarantineAction"): 2,
+    ("NativeUI.cs", "PickBanLength"): 2,
+    ("NativeUI.cs", "ShowArtistResult"): 1,
+    ("NativeUI.cs", "ShowModerationLate"): 1,
+    ("NativeUI.cs", "ShowModerationOk"): 1,
+}
+TOAST_PLAIN_FILE_REASON = {
+    "ApiClient.cs": "a player's own request, queue, lobby, update, link or match answer",
+    "AvatarDefaults.cs": "the player's own avatar defaults",
+    "BanState.cs": "the player's own ban ending",
+    "CompetitiveUI.cs": "a player's chat, dance wheel, quick chat or bug report",
+    "EscLeaveRow.cs": "the player's own leave",
+    "EscMenuLeaveGuard.cs": "the player's own leave",
+    "FfaAssembly.cs": "an FFA game's event",
+    "FfaLateEntry.cs": "an FFA game's event",
+    "FfaMode.cs": "an FFA game's event",
+    "FfaReadmit.cs": "an FFA game's event",
+    "GameStateWatcher.cs": "a room or match event, or the player's own ban",
+    "Keybinds.cs": "the player's own keybinds",
+    "MailUI.cs": "the player's own mail",
+    "MusicEngine.cs": "the music player",
+    "NativeUI.cs": "a player's page: bets, tabs, settings, compare, tournaments, export, the shop",
+    "PlayerCardsUI.cs": "the player's own cards",
+    "PlayerReportUI.cs": "the player's own report",
+    "Plugin.cs": "the mod's own life: rooms, region, update",
+    "RoomRules.cs": "a room's rules at a game start",
+    "SpectatorJoiner.cs": "a spectator's own join",
+    "SpectatorSync.cs": "a spectator's own view",
+    "VanillaFixes.cs": "the game's room code",
+}
+TOAST_PLAIN_MEMBER_REASON = {
+    ("ApiClient.cs", "FinishPortalPress"): "the translator's own portal (a role of its own, no admin page)",
+    ("ApiClient.cs", "MintPortalSessionAndOpen"): "the translator's own portal (a role of its own, no admin page)",
+    ("ApiClient.cs", "OpenTranslatePortal"): "the translator's own portal (a role of its own, no admin page)",
+    ("CompetitiveUI.cs", "OpenCosmeticAnimTestPreview"): "a preview the artist's own tab opens",
+    ("CompetitiveUI.cs", "OpenCosmeticBodyPreview"): "a preview a player's shop row opens",
+    ("CompetitiveUI.cs", "OpenCosmeticTestPreview"): "a preview a player's shop row and the artist's own tab open",
+    ("CompetitiveUI.cs", "ShowAdminNotification"): "the admin router's own call into the one slot (it marks what it placed)",
+    ("NativeUI.cs", "StartCosmeticPlacementAdjustment"): "the artist's own tab (a role of its own, no admin page)",
+    ("NativeUI.cs", "StartCosmeticUpload"): "the artist's own tab (a role of its own, no admin page)",
+    ("NativeUI.cs", "ValidateAndNameCosmetic"): "the artist's own tab (a role of its own, no admin page)",
+}
+TOAST_PLAIN = {
+    ("ApiClient.cs", "ActionPreflight"): 3,
+    ("ApiClient.cs", "ArmFfaLock"): 4,
+    ("ApiClient.cs", "BlocksOnPendingLeave"): 1,
+    ("ApiClient.cs", "CheckOpponentRanked"): 1,
+    ("ApiClient.cs", "DoAutoUpdate"): 9,
+    ("ApiClient.cs", "EnqueueFailedReport"): 1,
+    ("ApiClient.cs", "EnrollGateBegin"): 1,
+    ("ApiClient.cs", "EnrollResult"): 6,
+    ("ApiClient.cs", "FfaCreateLobby"): 1,
+    ("ApiClient.cs", "FfaEnrollResult"): 5,
+    ("ApiClient.cs", "FfaJoinLobby"): 1,
+    ("ApiClient.cs", "FfaJoinQueue"): 2,
+    ("ApiClient.cs", "FfaKickFromLobby"): 2,
+    ("ApiClient.cs", "FfaLeaveQueue"): 1,
+    ("ApiClient.cs", "FfaLobbyActionPreflight"): 3,
+    ("ApiClient.cs", "FfaSetLobbySetting"): 1,
+    ("ApiClient.cs", "FfaStartLobby"): 1,
+    ("ApiClient.cs", "FinishPortalPress"): 2,
+    ("ApiClient.cs", "GenerateLinkCode"): 4,
+    ("ApiClient.cs", "HandleResolveProbe"): 4,
+    ("ApiClient.cs", "HandleSeatExpired"): 1,
+    ("ApiClient.cs", "HandleState"): 1,
+    ("ApiClient.cs", "JoinQueue"): 3,
+    ("ApiClient.cs", "JoinTeamQueue"): 5,
+    ("ApiClient.cs", "Kick"): 2,
+    ("ApiClient.cs", "LeaveLobby"): 1,
+    ("ApiClient.cs", "LeaveQueue"): 1,
+    ("ApiClient.cs", "LeaveTeamQueue"): 1,
+    ("ApiClient.cs", "MintPortalSessionAndOpen"): 2,
+    ("ApiClient.cs", "NoteReadGateFallback"): 1,
+    ("ApiClient.cs", "NoteTicketExchangeRefused"): 1,
+    ("ApiClient.cs", "OpenTranslatePortal"): 2,
+    ("ApiClient.cs", "OutboxPass"): 1,
+    ("ApiClient.cs", "OvtJoinQueue"): 4,
+    ("ApiClient.cs", "OvtLeaveQueue"): 1,
+    ("ApiClient.cs", "ParseTeamQueuePoll"): 3,
+    ("ApiClient.cs", "PasswordTooLong"): 1,
+    ("ApiClient.cs", "ReadyUp"): 3,
+    ("ApiClient.cs", "ReadyUpTeam"): 1,
+    ("ApiClient.cs", "ReportFfaMatch"): 1,
+    ("ApiClient.cs", "ReportMatch"): 2,
+    ("ApiClient.cs", "ReportOvtMatch"): 2,
+    ("ApiClient.cs", "ReportTeamMatch"): 3,
+    ("ApiClient.cs", "RequestSpectateGrantCore"): 7,
+    ("ApiClient.cs", "SendEscapeRequest"): 2,
+    ("ApiClient.cs", "SendLfpPing"): 6,
+    ("ApiClient.cs", "SetRules"): 2,
+    ("ApiClient.cs", "SpectatorBlocksQueue"): 1,
+    ("ApiClient.cs", "StartLobby"): 1,
+    ("ApiClient.cs", "ToggleRanked"): 1,
+    ("ApiClient.cs", "TournamentForfeit"): 2,
+    ("ApiClient.cs", "TournamentPlayNow"): 2,
+    ("ApiClient.cs", "TournamentSignup"): 2,
+    ("ApiClient.cs", "TournamentUnsignup"): 2,
+    ("ApiClient.cs", "UnlockAchievement"): 1,
+    ("ApiClient.cs", "UpdateFfaQueuePoll"): 5,
+    ("ApiClient.cs", "UpdateOvtQueuePoll"): 4,
+    ("ApiClient.cs", "UpdateQueuePoll"): 5,
+    ("AvatarDefaults.cs", "Announce"): 1,
+    ("BanState.cs", "Act"): 1,
+    ("CompetitiveUI.cs", "DrawDanceWheel"): 2,
+    ("CompetitiveUI.cs", "DropChatOnAccountChange"): 1,
+    ("CompetitiveUI.cs", "DwSend"): 1,
+    ("CompetitiveUI.cs", "OnBugReportAnswer"): 1,
+    ("CompetitiveUI.cs", "OpenCosmeticAnimTestPreview"): 1,
+    ("CompetitiveUI.cs", "OpenCosmeticBodyPreview"): 1,
+    ("CompetitiveUI.cs", "OpenCosmeticTestPreview"): 2,
+    ("CompetitiveUI.cs", "QcSend"): 2,
+    ("CompetitiveUI.cs", "SetChatOverlayMode"): 3,
+    ("CompetitiveUI.cs", "ShowAdminNotification"): 1,
+    ("EscLeaveRow.cs", "OnRowClicked"): 1,
+    ("EscMenuLeaveGuard.cs", "OnGatedClick"): 1,
+    ("FfaAssembly.cs", "Banner"): 1,
+    ("FfaAssembly.cs", "ExitToast"): 5,
+    ("FfaAssembly.cs", "OnNotice"): 2,
+    ("FfaAssembly.cs", "ShortStart"): 2,
+    ("FfaLateEntry.cs", "AdmittedLateRun"): 1,
+    ("FfaLateEntry.cs", "AfterPair"): 2,
+    ("FfaLateEntry.cs", "OnSelfKept"): 2,
+    ("FfaMode.cs", "CheckRoundAfterLeave"): 1,
+    ("FfaMode.cs", "EndSittingBelowMinimum"): 1,
+    ("FfaMode.cs", "FfaDoStartGame"): 2,
+    ("FfaMode.cs", "FfaLocalPickUI"): 2,
+    ("FfaMode.cs", "FfaPickPhase"): 2,
+    ("FfaMode.cs", "HandleNextRound"): 1,
+    ("FfaMode.cs", "LeaveBelowMinimum"): 1,
+    ("FfaMode.cs", "SpectatorCheckGameOver"): 1,
+    ("FfaMode.cs", "SpectatorObserveRound"): 1,
+    ("FfaReadmit.cs", "Act"): 1,
+    ("FfaReadmit.cs", "OnHoldsAnswer"): 2,
+    ("FfaReadmit.cs", "Refusal"): 7,
+    ("GameStateWatcher.cs", "FireRequeue"): 3,
+    ("GameStateWatcher.cs", "LeaveRoomForBan"): 1,
+    ("GameStateWatcher.cs", "OnFfaGameOver"): 1,
+    ("GameStateWatcher.cs", "PollRoomState"): 9,
+    ("GameStateWatcher.cs", "TickBanSweep"): 2,
+    ("GameStateWatcher.cs", "TickRequeueMachine"): 3,
+    ("Keybinds.cs", "CommitRows"): 3,
+    ("MailUI.cs", "AddRecipient"): 2,
+    ("MailUI.cs", "BlockCurrentSender"): 2,
+    ("MailUI.cs", "CopyCurrent"): 1,
+    ("MailUI.cs", "DeleteCurrent"): 1,
+    ("MailUI.cs", "FetchBlocks"): 1,
+    ("MailUI.cs", "SendCurrent"): 1,
+    ("MailUI.cs", "SetMailFrom"): 1,
+    ("MailUI.cs", "SetMailRelay"): 3,
+    ("MailUI.cs", "SubmitReport"): 2,
+    ("MailUI.cs", "TickPending"): 1,
+    ("MailUI.cs", "Unblock"): 2,
+    ("MusicEngine.cs", "PlayPrevious"): 1,
+    ("MusicEngine.cs", "TogglePreview"): 1,
+    ("NativeUI.cs", "AddBetButton"): 1,
+    ("NativeUI.cs", "AddTeamBetButton"): 1,
+    ("NativeUI.cs", "BuildCardStatsTab"): 1,
+    ("NativeUI.cs", "BuildFfaTab"): 2,
+    ("NativeUI.cs", "BuildLeaderboardTab"): 1,
+    ("NativeUI.cs", "BuildOneVTwoTab"): 1,
+    ("NativeUI.cs", "BuildPage"): 1,
+    ("NativeUI.cs", "BuildSettingsTab"): 5,
+    ("NativeUI.cs", "BuildTeamTab"): 1,
+    ("NativeUI.cs", "BuildTournamentsTab"): 2,
+    ("NativeUI.cs", "ClickLobbyBet"): 1,
+    ("NativeUI.cs", "CopyGameCode"): 1,
+    ("NativeUI.cs", "ExportCardTierList"): 1,
+    ("NativeUI.cs", "ExportTierListCoroutine"): 2,
+    ("NativeUI.cs", "OnLfpButton"): 4,
+    ("NativeUI.cs", "RefreshTournaments"): 1,
+    ("NativeUI.cs", "StartCosmeticPlacementAdjustment"): 2,
+    ("NativeUI.cs", "StartCosmeticUpload"): 1,
+    ("NativeUI.cs", "SubmitCustomBet"): 7,
+    ("NativeUI.cs", "TFencedTournament"): 1,
+    ("NativeUI.cs", "TickRankedHint"): 1,
+    ("NativeUI.cs", "ToggleCompareCard"): 1,
+    ("NativeUI.cs", "ToggleCompareSelect"): 1,
+    ("NativeUI.cs", "ValidateAndNameCosmetic"): 1,
+    ("NativeUI.cs", "_EnsureRankedEnabledForTournamentMatch"): 1,
+    ("PlayerCardsUI.cs", "DanceOptionIds"): 2,
+    ("PlayerCardsUI.cs", "FinishShard"): 1,
+    ("PlayerCardsUI.cs", "HandleAnswer"): 1,
+    ("PlayerCardsUI.cs", "MaybeSendDance"): 1,
+    ("PlayerCardsUI.cs", "NotifyNew"): 1,
+    ("PlayerCardsUI.cs", "SetDance"): 1,
+    ("PlayerCardsUI.cs", "SetSetting"): 2,
+    ("PlayerReportUI.cs", "Finish"): 1,
+    ("Plugin.cs", "GateTournamentRegion"): 2,
+    ("Plugin.cs", "OnJoinedRankedRoom"): 2,
+    ("Plugin.cs", "PollAssemblyStateLoop"): 1,
+    ("Plugin.cs", "Prefix"): 1,
+    ("Plugin.cs", "ShowGuardToast"): 1,
+    ("Plugin.cs", "Update"): 5,
+    ("RoomRules.cs", "OnGameStart"): 1,
+    ("SpectatorJoiner.cs", "Fail"): 1,
+    ("SpectatorSync.cs", "BoundaryAttempt"): 1,
+    ("SpectatorSync.cs", "OnHeartbeatRejected"): 1,
+    ("SpectatorSync.cs", "OnJoinedSpectatorRoom"): 1,
+    ("SpectatorSync.cs", "PlayPointSequence"): 1,
+    ("VanillaFixes.cs", "AfterSetRoomCode"): 1,
+}
+TOAST_COUNTS = (9, 18, 157, 307)   # admin members, admin sites, plain members, plain sites
+
+
+def claim_r2(texts):
+    got = _toast_census.census(texts)
+    admin = {(f, m): n for (k, f, m), n in got.items() if k == "admin"}
+    plain = {(f, m): n for (k, f, m), n in got.items() if k == "plain"}
+    assert admin == TOAST_ADMIN, ("admin toasts", sorted(set(admin.items()) ^ set(TOAST_ADMIN.items())))
+    assert plain == TOAST_PLAIN, ("plain toasts", sorted(set(plain.items()) ^ set(TOAST_PLAIN.items())))
+    assert not set(admin) & set(plain), sorted(set(admin) & set(plain))
+    for f, m in plain:
+        assert (f, m) in TOAST_PLAIN_MEMBER_REASON or f in TOAST_PLAIN_FILE_REASON, (f, m)
+    assert (len(admin), sum(admin.values()), len(plain), sum(plain.values())) == TOAST_COUNTS
+
+
+def test_r2_every_toast_site_is_an_admin_pages_routed_one_or_a_plain_one_with_its_reason():
+    texts = _toast_census.plugin_texts()
+    claim_r2(texts)
+    # the scan finds what it is asked for: a planted file with one of each kind
+    plant = _toast_census.census({"zz.cs": "class P { static void Planted() { CompetitiveUI.ShowNotification(\"a\", c); ShowAdminNotification(\"b\", c); } }"})
+    assert plant == {("admin", "zz.cs", "Planted"): 1, ("plain", "zz.cs", "Planted"): 1}, plant
+
+
+def test_r2_a_new_plain_toast_or_a_routed_one_made_plain_is_red():
+    texts = _toast_census.plugin_texts()
+    nu = texts["NativeUI.cs"]
+    nl = "\r\n" if "\r\n" in nu else "\n"
+    # a plain toast added in NativeUI.cs, in a member the lists do not name
+    a = "        private static void PickBanLength(string who, string targetSteamId, Action<int> onPicked)" + nl + "        {" + nl
+    assert nu.count(a) == 1
+    planted = dict(texts); planted["NativeUI.cs"] = nu.replace(a, "        private static void PlantToast() { CompetitiveUI.ShowNotification(\"x\", Color.red, 1f); }" + nl + a)
+    with pytest.raises(AssertionError):
+        claim_r2(planted)
+    # the record removal's toast made plain again
+    b = "CompetitiveUI.ShowAdminNotification(I18n.Tr(\"Record removed.\"), Color.green, 4f);"
+    assert nu.count(b) == 1
+    plain = dict(texts); plain["NativeUI.cs"] = nu.replace(b, b.replace("ShowAdminNotification", "ShowNotification"))
+    with pytest.raises(AssertionError):
+        claim_r2(plain)
+    # control: a comment line added in the same place stays green
+    ctl = dict(texts); ctl["NativeUI.cs"] = nu.replace(a, "        // control" + nl + a)
+    claim_r2(ctl)
+
+
+# == R3 (FIX 1B): a read with its own request number checks it before its first write ======================
+#
+# OPERATION: the answers of the report viewer's four admin reads (PlayerReportUI LoadAdmin, CloseReport, ViewLog and
+# RefreshOpenCount), the reads of plugin/ that carry their own request number outside AskList and whose order
+# changed (the census of every such read, with its check and its first write, stands in the hand-back). RULE: in
+# each answer the request's check is the first statement after the releases of the request's own marks (an
+# OnHost End and a FlightFlag Release by the request's own generation, which release nothing of a later request);
+# nothing else stands before it. FlightFlag.IsCurrent is the mark's own generation test.
+R3_ANSWERS = (
+    ("private static void LoadAdmin(string said","(status, code, reports, openTotal) =>",
+     ("_adminLoadOnHost.End();", "_adminLoadFlight.Release(alG);"), "if (mine != _adminLoad) return;"),
+    ("private static void CloseReport(PlayerReportRules.Report r, string verdict)", "(status, code) =>",
+     ("_closeOnHost.End();",), "if (!_closeFlight.IsCurrent(clG)) return;"),
+    ("private static void ViewLog(PlayerReportRules.Report r)", "(status, code, text) =>",
+     ("_logOnHost.End();",), "if (!_logFlight.IsCurrent(lgG) || _logFor != id) { _logFlight.Release(lgG); return; }"),
+    ("internal static void RefreshOpenCount()", "(status, code, reports, openTotal) =>",
+     (), "if (load != _adminLoad) return;"),
+)
+
+
+def claim_r3(src):
+    for sig, head, releases, check in R3_ANSWERS:
+        b = strip_comments_only(_body(src[PRU], sig))
+        assert b.count(head) == 1, (sig, head)
+        lam = b[b.index(head) + len(head):]
+        stmts = [ln.strip() for ln in lam.split("\n") if ln.strip() and ln.strip() != "{"]
+        assert check in stmts, (sig, "the check is gone", stmts[:4])
+        before = stmts[:stmts.index(check)]
+        assert before == list(releases), (sig, "written before the check", before)
+    rc = strip_comments_only(_body(src[PRU], "internal static void RefreshOpenCount()"))
+    assert rc.count("int load = _adminLoad;") == 1 and rc.index("int load = _adminLoad;") < rc.index("ApiClient.FetchPlayerReports(")
+    fl = strip_comments_only(io.open(str(PLUGIN / "InFlightRules.cs"), encoding="utf-8").read())
+    assert fl.count("internal bool IsCurrent(int g) { return _mark.IsCurrent(g); }") == 1
+
+
+def test_r3_the_report_viewers_answers_check_their_request_before_they_write():
+    claim_r3(_tree())
+
+
+def test_r3_a_check_after_a_write_or_a_check_removed_is_red():
+    ctl = _comment_in(PRU, "                if (mine != _adminLoad) return;   // FIX 1B R3: an older read's answer writes nothing")
+    # LoadAdmin's order as it stood: the answer written before the check
+    _check(claim_r3, lambda s: _replace(s, PRU, "                if (mine != _adminLoad) return;   // FIX 1B R3: an older read's answer writes nothing\n"
+                                        "                AdminAnswered(status, code);\n                if (status != 200) return;\n",
+                                        "                AdminAnswered(status, code);\n                if (status != 200 || mine != _adminLoad) return;\n"), ctl)
+    # CloseReport's check after its first write
+    _check(claim_r3, lambda s: _replace(s, PRU, "                if (!_closeFlight.IsCurrent(clG)) return;   // FIX 1B R3: an answer from before a drop writes nothing\n"
+                                        "                _closeFlight.Release(clG);\n                _confirm = \"\";\n",
+                                        "                _closeFlight.Release(clG);\n                _confirm = \"\";\n"
+                                        "                if (!_closeFlight.IsCurrent(clG)) return;\n"), ctl)
+    # ViewLog's check removed
+    _check(claim_r3, lambda s: _replace(s, PRU, "                if (!_logFlight.IsCurrent(lgG) || _logFor != id) { _logFlight.Release(lgG); return; }\n", ""), ctl)
+    # the count's check removed
+    _check(claim_r3, lambda s: _replace(s, PRU, "                if (load != _adminLoad) return;\n", ""), ctl)
+
+
+# == R6c (FIX 1B): the binder views close only when the authority changed ====================================
+#
+# FollowAuthority (NativeUI.Admin) closes every window over a page (ClosePageWindows, the binder's card and confirm
+# views among them) while no moderation flag is held. Its callers: DropAuthorityData (an identity change, a flag's
+# loss) and SetAuthority (the status answer, once per authority epoch). RULE: SetAuthority follows only a change of
+# the flags: the status answer of an ordinary player, the same two false flags again, follows nothing.
+def claim_r6c(src):
+    st = strip_comments_only(_body(src[AC], "private static void SetAuthority(bool admin, bool chatModerator)"))
+    ch = st.index("bool changed = IsAdmin != admin || IsChatModerator != chatModerator;")
+    assert ch < st.index("IsAdmin = admin;"), "the change is measured after the flags were written"
+    assert st.count("else if (changed) NativeUI.FollowAuthority();") == 1 and st.count("FollowAuthority") == 1
+    code = _mask(src[AC])
+    assert len(re.findall(r"(?<![\w.])SetAuthority\(", code)) == 3, "a new caller of SetAuthority"
+    assert len(re.findall(r"NativeUI\.FollowAuthority\(", code)) == 2, "a new caller of FollowAuthority"
+
+
+def test_r6c_the_same_flags_again_close_no_window_over_a_page():
+    claim_r6c(_tree())
+
+
+def test_r6c_a_follow_of_unchanged_flags_or_a_change_measured_late_is_red():
+    ctl = _comment_in(AC, "            bool changed = IsAdmin != admin || IsChatModerator != chatModerator;")
+    _check(claim_r6c, lambda s: _replace(s, AC, "            else if (changed) NativeUI.FollowAuthority();\n            else NativeUI.MarkDirty();\n",
+                                         "            else NativeUI.FollowAuthority();\n"), ctl)
+    _check(claim_r6c, lambda s: _replace(_replace(s, AC, "            bool changed = IsAdmin != admin || IsChatModerator != chatModerator;\n", ""),
+                                         AC, "            IsChatModerator = chatModerator;\n            if (lost) DropAuthorityData();\n",
+                                         "            IsChatModerator = chatModerator;\n            bool changed = IsAdmin != admin || IsChatModerator != chatModerator;\n"
+                                         "            if (lost) DropAuthorityData();\n"), ctl)

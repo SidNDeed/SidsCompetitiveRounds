@@ -1726,7 +1726,9 @@ def test_the_server_text_suite_ran_every_case_and_none_failed(harness_run):
 
 
 @pytest.mark.parametrize("cid", ["A8 only a 503 whose error is maintenance raises the maintenance state",
-                                 "note status: the answer's own status, else the measured one"])
+                                 "note status: the answer's own status, else the measured one",
+                                 # FIX 1B R1: the list state's hand-over of a replaced read's callback
+                                 "lists: a press whose read a newer read replaced is called once, at the newest answer, over its rows; a Clear drops it"])
 def test_fix1_l3_l4_the_status_cases_ran_and_passed(harness_run, cid):
     """CLIENT-FOLD-6 FIX 1: L4 (ServerTextRules.IsMaintenance) and L3 (BanRules.NoteStatus)."""
     hits = [l for l in harness_run.stdout.splitlines() if (" | case=" + cid) in l]
@@ -2475,6 +2477,8 @@ _UIPASS_CASES = [
     "surface (470): every surface name the code passes stands in the table once and lies on the page, the ladder dropdown's two rows on the dropdown; the page is Background, an unknown name the page's",
     # CLIENT-FOLD-6 FIX 1 M5: the title ladder's dropdown, its rows and buttons, judged through the rule
     "surface (M5): every fixed text of the title ladder's dropdown, its tier rows, its buttons and the entry's Buy reads at 4.5 to 1 or more on what it stands on after the rule",
+    # CLIENT-FOLD-6 FIX 1B R4: the binder's texts, lifted against BinderModel, measured on the case's own surfaces
+    "surface (FIX 1B R4): BinderModel is the lightest binder surface, and every binder text lifted against it or against its button laid on it reads at 4.5 to 1 or more on this case's own surface",
     "surface (470) Q1: the open ladder entry's model is its rung's colour times its row's tint; the lightest (white) rung and the default rung give two models",
     "surface (470) Q4a: a composed line whose grey reads on the page comes back byte for byte on the page and on the shop's plain row; the two greys under 4.5 there stand only on surfaces lighter than the page",
     "surface (470) P1: every result reads, at least 4.5 to 1 against the background it stands on",

@@ -140,6 +140,41 @@ namespace CompetitiveRounds
                 m2.Clear(); m2s += "," + m2.IsCurrent(b2);
                 Check(r, "lists: an older read's answer is not current, so the fetcher keeps none of it; the newest read's is",
                     m2s == "True,True,False,True,True,False,12:00,False", m2s);
+                // FIX 1B R1: a fetcher keeps an answer only when it is current, and the list's state calls every
+                // callback handed to its reads once, at the newest read's answer, with that answer's result.
+                // Two reads A then B: A's answer before B's keeps nothing and calls nothing; B's keeps its rows
+                // and calls A's callback, then B's, each over B's rows; a third read C calls only C; A's answer
+                // again, late, keeps nothing, and handed to the state calls nothing and is not taken. A Clear
+                // between an ask and its answer drops the callback.
+                {
+                    clk = 0; var h = new AdminModel.ListState(clock); string cache = ""; var said = new StringBuilder();
+                    Action<int, bool, string, DateTime> answer = (gen, ok, rows, at) =>
+                    {
+                        if (!h.IsCurrent(gen)) return;
+                        if (ok) cache = rows;
+                        h.Answer(gen, ok, at);
+                    };
+                    int r1a = h.Begin(null, ok => said.Append("A").Append(ok ? "+" : "-").Append(cache).Append(';'));
+                    int r1b = h.Begin(null, ok => said.Append("B").Append(ok ? "+" : "-").Append(cache).Append(';'));
+                    answer(r1a, true, "a", Now.AddMinutes(2));
+                    string r1 = said + "|" + cache + "|";
+                    answer(r1b, true, "b", Now.AddMinutes(1));
+                    r1 += said + "|" + cache + "|" + (h.At.HasValue ? h.At.Value.ToString("HH:mm", Inv) : "none") + "|";
+                    int r1c = h.Begin(null, ok => said.Append("C").Append(ok ? "+" : "-").Append(cache).Append(';'));
+                    answer(r1c, false, "c", Now.AddMinutes(3));
+                    answer(r1a, true, "a", Now.AddMinutes(4));
+                    bool lateTook = h.Answer(r1a, true, Now.AddMinutes(5));   // the older read's answer, not refused by a fetcher
+                    r1 += said + "|" + cache + "|" + (h.At.HasValue ? h.At.Value.ToString("HH:mm", Inv) : "none") + "|" + lateTook + "|";
+                    var h2 = new AdminModel.ListState(clock); var said2 = new StringBuilder();
+                    int r1d = h2.Begin(null, ok => said2.Append("D;"));
+                    h2.Clear();
+                    bool dTook = h2.IsCurrent(r1d) && h2.Answer(r1d, true, Now);
+                    int r1e = h2.Begin(null, ok => said2.Append("E;"));
+                    h2.Answer(r1e, true, Now);
+                    r1 += dTook + "," + said2;
+                    Check(r, "lists: a press whose read a newer read replaced is called once, at the newest answer, over its rows; a Clear drops it",
+                        r1 == "||A+b;B+b;|b|12:01|A+b;B+b;C-b;|b|12:01|False|False,E;", r1);
+                }
                 // F6: a list's place is its rows; the next list follows it.
                 string f6 = F(RowsHeight(new List<float> { 30f, 30f, 0f, 52f }, 3f)) + "," + F(RowsHeight(null, 3f)) + "," + F(ListHeight(118f, 760f)) + "," + F(ListHeight(1000f, 760f)) + "," + F(ListHeight(1000f, 100f)) + "," + F(ListHeight(0f, 760f)) + "," + F(ListLeast(50f)) + "," + F(ListLeast(118f)) + "," + F(ListLeast(-1f));
                 Check(r, "lists: a list's place is as high as its rows (the next list follows with no band), at most its share of the page, at least its rows or 80 px",

@@ -829,54 +829,169 @@ namespace CompetitiveRounds
             LiftCases(r, "surface (470)", SurfaceBacks(), SurfaceNames(), false);
         }
 
-        /// <summary>FIX 1 M5: every fixed text colour of the title ladder's dropdown (TitleLaddersUI.PaintDrop and
-        /// PaintTierRow) and of its buttons, and the entry's Buy button, drawn through the rule against the surface it
-        /// stands on (NativeUI.OnSurface: ReadableColorRules.Hex of the colour, as written where it reads), reads at
-        /// 4.5 to 1 or more there: the dropdown, a tier row, the held tier's row for six rungs (white, the default, gold,
-        /// red, blue, black), and each button laid on each of those rows (ReadableSurfaces.On).</summary>
+        /// <summary>FIX 1 M5, FIX 1B R5a: every fixed text colour of the title ladder (its dropdown, its tier rows and
+        /// their buttons, the entry and its Buy) as the product paints it (NativeUI.OnSurface's own expression:
+        /// ReadableColorRules.Hex of the colour against the model the product names: ReadableSurfaces.Model, ModelOf or
+        /// On), measured against the surface as THIS case lays it by its own arithmetic (M5Over: the table's tint over
+        /// what it lies on, channel by channel in linear light, on the lighter side; M5Ratio), and each product model
+        /// held to this case's value, one byte at most a channel. The rows: the dropdown, a tier row, the held tier's
+        /// row and the open entry for six rungs (white, the default, gold, red, blue, black) and the shop's row; each
+        /// button laid on each row it stands on.</summary>
         private static void DropdownTexts(SelfTestResult r)
         {
             string white = "#FFFFFF", label = ReadableSurfaces.HexOf(0.7, 0.7, 0.75), dim = ReadableSurfaces.HexOf(0.45, 0.45, 0.5),
                    gold = ReadableSurfaces.HexOf(1, 0.85, 0.3), ok = ReadableSurfaces.HexOf(0.55, 1, 0.55), warn = ReadableSurfaces.HexOf(1, 0.55, 0.45),
                    offTxt = ReadableSurfaces.HexOf(0.55, 0.55, 0.6);
             double[][] rungs = { new[] { 1.0, 1.0, 1.0 }, new[] { 0.45, 0.47, 0.55 }, new[] { 1.0, 0.85, 0.3 }, new[] { 1.0, 0.0, 0.0 }, new[] { 0.0, 0.0, 1.0 }, new[] { 0.0, 0.0, 0.0 } };
+            // TitleLaddersUI's C_WEAR, C_WORN and C_BUY_OFF (a tier row's Set Active), and the entry's C_BUY
             double[][] buttons = { new[] { 0.3, 0.3, 0.5, 0.9 }, new[] { 0.18, 0.5, 0.18, 0.95 }, new[] { 0.25, 0.25, 0.28, 0.8 } };
-            var rows = new List<string> { ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow) };
-            foreach (double[] k in rungs)
+            double[] buy = { 0.25, 0.45, 0.18, 0.9 }, buyOff = { 0.25, 0.25, 0.28, 0.8 };
+            // this case's own surfaces, from the numbers of ReadableSurfaces' table and the page
+            string ownPage = "#1A1F29";
+            string ownDrop = M5Over(ownPage, 0.08, 0.09, 0.12, 0.97), ownRow = M5Over(ownDrop, 0.07, 0.08, 0.10, 0.97),
+                   ownShop = M5Over(ownPage, 0.10, 0.11, 0.14, 0.92);
+            int pairs = 0, bad = 0, models = 0, off = 0; string first = "";
+            System.Action<string, string> model = (product, own) =>
             {
-                rows.Add(ReadableSurfaces.ModelOf(ReadableSurfaces.LadderDropHeld, k[0], k[1], k[2]));
-            }
-            int pairs = 0, bad = 0; string first = "";
-            System.Action<string, string> judge = (text, back) =>
+                models++;
+                if (M5Diff(product, own) > 1) { off++; if (first == "") first = "model " + product + " is not " + own; }
+            };
+            System.Action<string, string, string> judge = (text, productBack, ownBack) =>
             {
                 pairs++;
-                string shown = ReadableColorRules.Hex(text, text, back);
-                if (ReadableColorRules.Contrast(shown, back) < ReadableColorRules.Minimum) { bad++; if (first == "") first = text + " on " + back + " shown " + shown; }
+                string shown = ReadableColorRules.Hex(text, text, productBack);
+                double c = M5Ratio(shown, ownBack);
+                if (c < 4.5) { bad++; if (first == "") first = text + " lifted on " + productBack + " shown " + shown + " reads " + c.ToString("0.00", CultureInfo.InvariantCulture) + " on " + ownBack; }
             };
-            string drop = ReadableSurfaces.Model(ReadableSurfaces.LadderDrop);
-            foreach (string t in new[] { white, label, dim, gold, ok, warn, "#888888", "#FF8888", "#88FF88" }) judge(t, drop);
-            foreach (string row in rows)
+            string pDrop = ReadableSurfaces.Model(ReadableSurfaces.LadderDrop), pRow = ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow),
+                   pShop = ReadableSurfaces.Model(ReadableSurfaces.ShopRow);
+            model(ReadableColorRules.Background, ownPage); model(pDrop, ownDrop); model(pRow, ownRow); model(pShop, ownShop);
+            foreach (string t in new[] { white, label, dim, gold, ok, warn, "#888888", "#FF8888", "#88FF88" }) judge(t, pDrop, ownDrop);
+            var rows = new List<string[]> { new[] { pRow, ownRow } };
+            foreach (double[] k in rungs)
+                rows.Add(new[] { ReadableSurfaces.ModelOf(ReadableSurfaces.LadderDropHeld, k[0], k[1], k[2]), M5Over(ownDrop, 0.45 * k[0], 0.45 * k[1], 0.45 * k[2], 0.95) });
+            foreach (string[] row in rows)
             {
-                foreach (string t in new[] { label, dim, gold, ok, white }) judge(t, row);
+                model(row[0], row[1]);
+                foreach (string t in new[] { label, dim, gold, ok, white }) judge(t, row[0], row[1]);
                 foreach (double[] bt in buttons)
                 {
-                    string onBtn = ReadableSurfaces.On(row, bt[0], bt[1], bt[2], bt[3]);
-                    judge(white, onBtn); judge(offTxt, onBtn);
+                    string pBtn = ReadableSurfaces.On(row[0], bt[0], bt[1], bt[2], bt[3]), oBtn = M5Over(row[1], bt[0], bt[1], bt[2], bt[3]);
+                    model(pBtn, oBtn);
+                    judge(white, pBtn, oBtn); judge(offTxt, pBtn, oBtn);
                 }
             }
-            // the entry's Buy (0.25, 0.45, 0.18, 0.9) and its off state on the shop's row and on the open entry of each rung
-            var entries = new List<string> { ReadableSurfaces.Model(ReadableSurfaces.ShopRow) };
-            foreach (double[] k in rungs) entries.Add(ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, k[0], k[1], k[2]));
-            foreach (string e in entries)
+            var entries = new List<string[]> { new[] { pShop, ownShop } };
+            foreach (double[] k in rungs)
+                entries.Add(new[] { ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, k[0], k[1], k[2]), M5Over(ownPage, 0.35 * k[0], 0.35 * k[1], 0.35 * k[2], 0.95) });
+            foreach (string[] e in entries)
             {
-                judge(white, ReadableSurfaces.On(e, 0.25, 0.45, 0.18, 0.9));
-                judge(offTxt, ReadableSurfaces.On(e, 0.25, 0.25, 0.28, 0.8));
+                model(e[0], e[1]);
+                foreach (string t in new[] { white, gold, label, dim }) judge(t, e[0], e[1]);
+                string pBuy = ReadableSurfaces.On(e[0], buy[0], buy[1], buy[2], buy[3]), oBuy = M5Over(e[1], buy[0], buy[1], buy[2], buy[3]);
+                string pOff = ReadableSurfaces.On(e[0], buyOff[0], buyOff[1], buyOff[2], buyOff[3]), oOff = M5Over(e[1], buyOff[0], buyOff[1], buyOff[2], buyOff[3]);
+                model(pBuy, oBuy); model(pOff, oOff);
+                judge(white, pBuy, oBuy); judge(offTxt, pOff, oOff);
             }
-            string heldWhite = ReadableSurfaces.ModelOf(ReadableSurfaces.LadderDropHeld, 1.0, 1.0, 1.0);
+            // the ladder's head on the page (TitleLaddersUI.BuildShopEntries)
+            judge(gold, ReadableColorRules.Background, ownPage);
             Check(r, "surface (M5): every fixed text of the title ladder's dropdown, its tier rows, its buttons and the entry's Buy reads at 4.5 to 1 or more on what it stands on after the rule",
-                bad == 0 && pairs == 9 + 7 * 11 + 14 && heldWhite == ReadableSurfaces.Model(ReadableSurfaces.LadderDropHeld),
-                "pairs=" + pairs + " under=" + bad + (first != "" ? " first " + first : "") + " held white=" + heldWhite
-                + " dim on a row=" + ReadableColorRules.Hex(dim, dim, rows[0]) + " dim on the held white=" + ReadableColorRules.Hex(dim, dim, heldWhite));
+                bad == 0 && off == 0 && pairs == 9 + 7 * 11 + 7 * 6 + 1 && models == 4 + 7 * 4 + 7 * 3,
+                "pairs=" + pairs + " under=" + bad + " models=" + models + " off=" + off + (first != "" ? " first " + first : ""));
+            BinderTexts(r);
+        }
+
+        /// <summary>FIX 1B R4 and R5a: the binder. PlayerCardsUI lifts every text against BinderModel (#173238; a
+        /// source pin holds the two literals equal) or against its button laid on it. This case lays every binder
+        /// surface itself (the page, C_PANEL and C_CARD on the page, and a tile: the inner C_CARD at 0.97 over its frame
+        /// for each rarity with and without foil, picked, gone and Shard-selected) and holds that none is lighter than
+        /// BinderModel and that the lightest is BinderModel within one byte; then each text colour and each button's text
+        /// as the product paints it, measured on this case's own surface.</summary>
+        private static void BinderTexts(SelfTestResult r)
+        {
+            string binder = "#173238", ownPage = "#1A1F29";
+            double[][] frames = { new[] { 0.50, 0.52, 0.58 }, new[] { 0.30, 0.72, 0.38 }, new[] { 0.25, 0.55, 0.98 }, new[] { 0.62, 0.32, 0.92 }, new[] { 1.0, 0.72, 0.18 } };
+            var surfaces = new List<string> { ownPage, M5Over(ownPage, 0.10, 0.11, 0.14, 0.92), M5Over(ownPage, 0.07, 0.08, 0.10, 0.97) };
+            foreach (double[] f in frames)
+            {
+                surfaces.Add(M5Blend(M5Blend(ownPage, f[0], f[1], f[2], 1.0), 0.07, 0.08, 0.10, 0.97));
+                surfaces.Add(M5Blend(M5Blend(ownPage, f[0] + (1 - f[0]) * 0.35, f[1] + (1 - f[1]) * 0.35, f[2] + (1 - f[2]) * 0.35, 1.0), 0.07, 0.08, 0.10, 0.97));
+            }
+            foreach (double[] f in new[] { new[] { 0.30, 0.90, 1.00 }, new[] { 0.5, 0.5, 0.55 }, new[] { 0.35, 0.92, 1.0 } })
+                surfaces.Add(M5Blend(M5Blend(ownPage, f[0], f[1], f[2], 1.0), 0.07, 0.08, 0.10, 0.97));
+            string lightest = surfaces[0];
+            foreach (string s in surfaces) if (M5Lum(s) > M5Lum(lightest)) lightest = s;
+            int pairs = 0, bad = 0; string first = "";
+            System.Action<string, string, string> judge = (text, productBack, ownBack) =>
+            {
+                pairs++;
+                string shown = ReadableColorRules.Hex(text, text, productBack);
+                double c = M5Ratio(shown, ownBack);
+                if (c < 4.5) { bad++; if (first == "") first = text + " lifted on " + productBack + " shown " + shown + " reads " + c.ToString("0.00", CultureInfo.InvariantCulture) + " on " + ownBack; }
+            };
+            // C_WHITE, C_LABEL, C_DIM, C_GOLD, C_SUB, C_SIGN, C_WARN, C_OK
+            string[] texts = { "#FFFFFF", ReadableSurfaces.HexOf(0.7, 0.7, 0.75), ReadableSurfaces.HexOf(0.612, 0.612, 0.659), ReadableSurfaces.HexOf(1, 0.85, 0.3),
+                               ReadableSurfaces.HexOf(0.8, 0.85, 1), ReadableSurfaces.HexOf(1, 0.95, 0.75), ReadableSurfaces.HexOf(1, 0.85, 0.3), ReadableSurfaces.HexOf(0.55, 1, 0.55) };
+            foreach (string t in texts) judge(t, binder, lightest);
+            // C_BTN, C_BTNACT, C_BUY, C_DANGER and C_PANEL (a history button's off state): white on each, C_LABEL on C_BTN
+            double[][] buttons = { new[] { 0.18, 0.20, 0.26, 0.92 }, new[] { 0.22, 0.38, 0.65, 0.95 }, new[] { 0.15, 0.45, 0.25, 0.95 }, new[] { 0.50, 0.15, 0.15, 0.95 }, new[] { 0.10, 0.11, 0.14, 0.92 } };
+            int offModels = 0;
+            foreach (double[] bt in buttons)
+            {
+                string pBtn = ReadableSurfaces.On(binder, bt[0], bt[1], bt[2], bt[3]), oBtn = M5Over(lightest, bt[0], bt[1], bt[2], bt[3]);
+                if (M5Diff(pBtn, oBtn) > 1) { offModels++; if (first == "") first = "button " + pBtn + " is not " + oBtn; }
+                judge(texts[0], pBtn, oBtn);
+                if (bt == buttons[0]) judge(texts[1], pBtn, oBtn);
+            }
+            bool lightestIsModel = M5Diff(lightest, binder) <= 1 && M5Lum(lightest) <= M5Lum(binder) + 0.0001;
+            Check(r, "surface (FIX 1B R4): BinderModel is the lightest binder surface, and every binder text lifted against it or against its button laid on it reads at 4.5 to 1 or more on this case's own surface",
+                bad == 0 && offModels == 0 && lightestIsModel && pairs == 8 + 5 + 1 && surfaces.Count == 16,
+                "pairs=" + pairs + " under=" + bad + " buttons off=" + offModels + " surfaces=" + surfaces.Count + " lightest=" + lightest + " model=" + binder
+                + (first != "" ? " first " + first : ""));
+        }
+
+        /// <summary>FIX 1B R5a: this case's own arithmetic, kept apart from the product's (ReadableColorRules): a tint
+        /// over a colour, channel by channel in linear light, rounded to bytes, on the lighter side (a surface laid on
+        /// the page or on a row, as ReadableSurfaces models one).</summary>
+        private static string M5Over(string beneath, double r, double g, double b, double a)
+        {
+            string tinted = M5Blend(beneath, r, g, b, a);
+            return M5Lum(tinted) >= M5Lum(beneath) ? tinted : beneath;
+        }
+
+        /// <summary>FIX 1B R5a: the plain blend of M5Over (a binder tile's inner card over its frame: the inner card is
+        /// what the text stands on, darker than the frame).</summary>
+        private static string M5Blend(string beneath, double r, double g, double b, double a)
+        {
+            a = Math.Max(0.0, Math.Min(1.0, a));
+            double[] t = { r, g, b };
+            var ch = new double[3];
+            for (int i = 0; i < 3; i++)
+            {
+                double lb = M5Lin(Part(beneath, i) / 255.0);
+                ch[i] = GammaOf(lb + (M5Lin(Math.Max(0.0, Math.Min(1.0, t[i]))) - lb) * a);
+            }
+            return Bytes(ch[0], ch[1], ch[2]);
+        }
+
+        private static double M5Lin(double c) { return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4); }
+
+        private static double M5Lum(string hex)
+        {
+            return 0.2126 * M5Lin(Part(hex, 0) / 255.0) + 0.7152 * M5Lin(Part(hex, 1) / 255.0) + 0.0722 * M5Lin(Part(hex, 2) / 255.0);
+        }
+
+        private static double M5Ratio(string a, string b)
+        {
+            double la = M5Lum(a), lb = M5Lum(b);
+            return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+        }
+
+        private static int M5Diff(string one, string two)
+        {
+            int m = 0;
+            for (int i = 0; i < 3; i++) m = Math.Max(m, Math.Abs(Part(one, i) - Part(two, i)));
+            return m;
         }
 
         /// <summary>"#RGB" written out as "#RRGGBB".</summary>
