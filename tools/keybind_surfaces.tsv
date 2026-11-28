@@ -1401,7 +1401,7 @@ ca31b4c6977b8a10	N	rule:N1	End this alert for every player?\n\n"{0}"
 33dca71e926c96dd	N	rule:N1	End within 7 days: {0}
 a13f4b9bac07d2b3	N	rule:N1	Energy Orbs
 649df08a448ee3fa	N	rule:N1	English
-a5432a4a6da4ff90	N	rev:800c574e7a925e66 'enter' is the verb (type in a reason, a number or a password), not the Enter key	Enter a denial reason first.
+a5432a4a6da4ff90	N	rev:6b353099c1263696 'enter' is the verb (type in a reason, a number or a password), not the Enter key	Enter a denial reason first.
 597fe2e793459992	N	rev:75386fe2a6c2f14f 'enter' is the verb (type in a reason, a number or a password), not the Enter key	Enter a whole number from 1 to 2000 gold for this bet.
 db42a6643157e2bc	N	rule:N1	Entries: {0}
 b3efd0d2dd507ba6	N	rule:N1	Epic
@@ -3314,6 +3314,7 @@ cd0e1bfc88c6ac5d	N	rule:N1	The reason stays as it is.
 6f43b8da2c4d3c96	N	rule:N1	The report details are too long.
 5a09ef793c04d82a	N	rule:N1	The report details contain characters that are not allowed.
 54b495e75060e8c4	N	rule:N1	The report details repeat one character too many times.
+c6f2dd0ee08b524a	N	rule:N1	The report is too large to send.
 a9d5b6d5e4d8d4b6	N	rule:N1	The report is too large. Send it without the log.
 d2ba265f2e2a73f9	N	rule:N1	The report request could not be started
 c42da62ce3d3dd2f	N	rule:N1	The report was not accepted.
@@ -4790,6 +4791,7 @@ c19aa76eb50f3ad7	P	rule:P	{0} (tap, while typing in chat) - switch the chat lang
 01af2476cdb74ff6	N	rule:N1	{0} + {1} more
 4b712bd125fc9151	P	rule:P	{0} - cycle the chat overlay mode
 1e395c4e58f63399	P	rule:P	{0} - cycle your equipped map skins
+c1cc281792583b19	N	rule:N1	{0} - done
 3f4742e68725ca40	P	rule:P	{0} - move.  {1} - jump
 2939ef85f045ee7c	P	rule:P	{0} - open / close the competitive menu
 69a358031d6d4c5f	P	rule:P	{0} - open in-game chat
