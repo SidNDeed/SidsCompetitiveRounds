@@ -6539,15 +6539,25 @@ def test_r5_the_status_channel_reports_before_every_callback():
     assert _member_owning(api, "onResponseCode: code =>") == "PollTeamSeriesStatusReadOnly"
 
     # MUTATION: the report on the answered exit goes, so the status the banner
-    # prints is whatever the previous request left behind
+    # prints is whatever the previous request left behind.
+    # Verified reads moved the answered exit inside the read-gate retry loop,
+    # two blocks deeper than it was; FIX 1 L3 then put the measured-status
+    # hold between the report and the callback, which now sits in a
+    # try/finally. The anchor takes that whole shape, so it stands exactly
+    # once, in the answered exit's block, and the mutant removes only the
+    # report line.
+    r5_report = "                        if (onResponseCode != null) onResponseCode(request.responseCode);\n"
+    r5_answered = (
+        r5_report
+        + "                        long heldStatus = _answerStatus;   // FIX 1 L3: the completion's notes read the measured status\n"
+        "                        _answerStatus = request.responseCode;\n"
+        "                        try\n"
+        "                        {\n"
+        "                            callback(success, success")
+    assert api.count(r5_answered) == 1, "R5 the answered exit's anchor does not stand exactly once"
     _assert_discriminating(
         claim, api,
-        _mutate(api,
-                # Verified reads moved the answered exit inside the read-gate
-                # retry loop, two blocks deeper than it was.
-                "                        if (onResponseCode != null) onResponseCode(request.responseCode);\n"
-                "                        callback(success, success",
-                "                        callback(success, success",
+        _mutate(api, r5_answered, r5_answered[len(r5_report):],
                 "R5 the answered exit stops reporting its code"),
         "R5 every GetRequest exit reports its code before the callback")
 
