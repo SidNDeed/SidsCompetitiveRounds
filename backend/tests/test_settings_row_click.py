@@ -2416,6 +2416,240 @@ def _covered(tree, w, recv, depth, memo, any_bind=False):
     return ok
 
 
+# CLIENT-FOLD-6 FIX 1F: the teardown form. A write that EMPTIES a pooled
+# field (`F.Clear();`, `F = null;`, `F = new T();`) is a retirement, not a
+# refill, when the same block then calls, as a whole statement and with no
+# return, throw or yield break between, a plugin method that destroys the page
+# roots under which EVERY object the reading callback's method builds stands.
+# Shapes only, judged from the tree; a syntactic classification, fallible:
+# - destroyed roots (_destroyed_roots): in the called method's own top-level
+#   block, `Destroy(Y);` of a static field Y, or a loop
+#   `for (int p = 0; p < X.Length; p++) { .. Destroy(X[p]); .. }` over a static
+#   array X with no break, continue or return in its body; either may stand
+#   under its own operand's null check. A loop over part of X destroys no root.
+# - the rows (_builds_under): the callback's method parents everything it
+#   builds (each Create*(name, parent, ..) call's parent argument and each
+#   SetParent target) to one of its parameters q or to its own locals so
+#   parented; a `new GameObject` left unparented, or an Instantiate, fails it.
+# - reached from a root (_rooted/_under): every caller passes in q's place a
+#   name that is a root's stored page (a local the caller returns, each of
+#   whose callers stores the call in a destroyed root), a parameter judged the
+#   same way at its own callers, a local or static field built by a plugin
+#   call that receives such a name and passes it on, each non-null write of
+#   that field judged so (six levels).
+_EMPTYING = re.compile(r"\s*(?:\.\s*Clear\s*\(\s*\)|=\s*(?:null|new\s+[\w.]+\s*(?:<[^;(){}]*>)?\s*\(\s*\)))\s*;")
+_FOR_ALL = re.compile(r"\bfor\s*\(\s*int\s+(\w+)\s*=\s*0\s*;\s*\1\s*<\s*(\w+)\s*\.\s*Length\s*;\s*(?:\1\s*\+\+|\+\+\s*\1)\s*\)\s*\{")
+_DESTROY = re.compile(r"(?:UnityEngine\s*\.\s*)?(?:Object\s*\.\s*)?Destroy\s*\(\s*(\w+)\s*(?:\[\s*(\w+)\s*\])?\s*\)\s*;")
+_EXITS = re.compile(r"\breturn\b|\bthrow\b|\byield\s+break\b|\bgoto\b|\bbreak\b|\bcontinue\b")
+_PARENT_OF = re.compile(r"(?<![\w.])(?:(?:var|[A-Z]\w*)\s+)?(\w+)\s*=\s*new\s+GameObject\s*\("
+                        r"|(?<![\w.])(?:(?:var|[A-Z]\w*)\s+)?(\w+)\s*=\s*(?:\w+\s*\.\s*)?Create\w*\s*\("
+                        r"|(?<![\w.])(\w+)\s*\.\s*transform\s*\.\s*SetParent\s*\("
+                        r"|(?<![\w.])(?:\w+\s*\.\s*)?(Create\w*)\s*\("
+                        r"|(?<![\w.])(Instantiate)\s*\(|\.\s*(SetParent)\s*\(")
+
+
+def _strip_tf(a):
+    return re.sub(r"\s*\.\s*(?:transform|gameObject)$", "", norm(a or ""))
+
+
+def _destroyed_roots(tree, d):
+    """{("F", Y) | ("A", X)}: what method d destroys whole (see above)."""
+    code = tree.code[d[0]]
+    top = (d[4], d[5])
+    out = set()
+    for m in _DESTROY.finditer(code, d[4], d[5]):
+        if code[m.start() - 1].isalnum() or code[m.start() - 1] in "_." :
+            continue
+        name, ix = m.group(1), m.group(2)
+        if name not in tree.static_fields:
+            continue
+        cut = max(code.rfind(c, d[4], m.start()) for c in ";{}")
+        guard = code[cut + 1:m.start()]
+        gm = re.match(r"^\s*(?:if\s*\(\s*(\w+)\s*(?:\[\s*(\w+)\s*\])?\s*!=\s*null\s*\)\s*)?$", guard)
+        if not gm or (gm.group(1) is not None and (gm.group(1), gm.group(2)) != (name, ix)):
+            continue
+        blk = _g18_block(code, d, m.start())
+        if ix is None:
+            if blk == top and not _EXITS.search(code, d[4], m.start()):
+                out.add(("F", name))
+            continue
+        for fm in _FOR_ALL.finditer(code, d[4], d[5]):
+            if fm.end() - 1 != blk[0] or (fm.group(1), fm.group(2)) != (ix, name):
+                continue
+            if _g18_block(code, d, fm.start()) != top or _EXITS.search(code, d[4], fm.start()) \
+                    or _EXITS.search(code, blk[0], blk[1]):
+                continue
+            out.add(("A", name))
+    return out
+
+
+def _builds_under(tree, r, q):
+    """True when everything method r builds is parented to its parameter q,
+    directly or through r's own locals so parented (see above)."""
+    code = tree.code[r[0]]
+    allowed, pending, seen_q = {q}, set(), False
+    for m in _PARENT_OF.finditer(code, r[4], r[5]):
+        if m.group(5):
+            return False                           # Instantiate: a parent the rule cannot read
+        if m.group(1):                             # var L = new GameObject(..)
+            pending.add(m.group(1))
+            continue
+        sp = _arg_spans(code, m.end() - 1)
+        if m.group(3) or m.group(6):               # L.transform.SetParent(X, ..) / x.SetParent(X, ..)
+            if not sp:
+                return False
+            par = _strip_tf(code[sp[0][0]:sp[0][1]])
+            if par not in allowed:
+                return False
+            seen_q |= par == q
+            if m.group(3):
+                if m.group(3) in pending:
+                    pending.discard(m.group(3))
+                    allowed.add(m.group(3))
+                elif m.group(3) not in allowed:
+                    return False
+            continue
+        if len(sp) < 2:                            # Create*(name, parent, ..)
+            return False
+        par = _strip_tf(code[sp[1][0]:sp[1][1]])
+        if par not in allowed:
+            return False
+        seen_q |= par == q
+        if m.group(2):
+            allowed.add(m.group(2))
+    return seen_q and not pending
+
+
+def _passes_on(tree, g, k):
+    ts = [t for t in tree.by_name.get(g, ()) if len(_params(t[3])) > k]
+    if not ts:
+        return False
+    for t in ts:
+        pk = _params(t[3])[k][1]
+        if not re.search(r"[(,]\s*%s\b(?:\s*\.\s*(?:transform|gameObject))?\s*[,)]" % re.escape(pk),
+                         tree.code[t[0]][t[4]:t[5]]):
+            return False
+    return True
+
+
+def _built_from(tree, n, expr, off, roots, depth, memo):
+    e = (expr or "").strip()
+    m = re.match(r"^(?:\w+\s*\.\s*)?(\w+)\s*\(", e)
+    if not m:
+        return False
+    sp = _arg_spans(e, m.end() - 1)
+    if not sp or not re.match(r"^\)\s*(?:\.\s*\w+\s*)*$", e[sp[-1][1]:]):
+        return False
+    for k, (x, y) in enumerate(sp):
+        a = _strip_tf(e[x:y])
+        if re.match(r"^\w+$", a) and _passes_on(tree, m.group(1), k) \
+                and _under(tree, n, a, off, roots, depth - 1, memo):
+            return True
+    return False
+
+
+def _stored_in_root(tree, n, roots):
+    cs = tree.callers(n[1])
+    if not cs:
+        return False
+    for (cn, cencl, cp, _) in cs:
+        pre = tree.code[cn][max(0, cp - 200):cp]
+        mm = re.search(r"(?<![\w.])(\w+)\s*(\[[^\[\];]*\])?\s*=\s*$", pre)
+        if not mm or (("A" if mm.group(2) else "F"), mm.group(1)) not in roots:
+            return False
+    return True
+
+
+def _rooted(tree, m, q, roots, depth, memo):
+    key = ("rooted", m[0], m[6], q, depth)
+    if key in memo:
+        return memo[key]
+    memo[key] = False
+    names = [p for _, p in _params(m[3])]
+    cs = tree.callers(m[1])
+    ok = depth > 0 and q in names and bool(cs)
+    for (cn, cencl, cp, _) in cs if ok else ():
+        ccode = tree.code[cn]
+        spans = _arg_spans(ccode, ccode.find("(", cp))
+        k = names.index(q)
+        if cencl is None or k >= len(spans):
+            ok = False
+            break
+        a = _strip_tf(ccode[spans[k][0]:spans[k][1]])
+        if not re.match(r"^\w+$", a) or not _under(tree, cencl, a, cp, roots, depth - 1, memo):
+            ok = False
+            break
+    memo[key] = ok
+    return ok
+
+
+def _under(tree, n, name, off, roots, depth, memo):
+    if depth <= 0:
+        return False
+    if name in [p for _, p in _params(n[3])]:
+        return _rooted(tree, n, name, roots, depth, memo)
+    code = tree.code[n[0]]
+    locs = _locals(tree, n, off)
+    wrx = re.compile(r"(?<![\w.])%s\s*=(?![=>])" % re.escape(name))
+    if name in locs:
+        body = code[n[4]:n[5]]
+        if len(wrx.findall(body)) != 1:
+            return False                           # declared once, never written again
+        rets = re.findall(r"\breturn\b\s*([^;]*);", body)
+        if rets and all(norm(x) == name for x in rets) and _stored_in_root(tree, n, roots):
+            return True
+        return _built_from(tree, n, locs[name][1], off, roots, depth, memo)
+    if name not in tree.static_fields:
+        return False
+    found = False
+    for fn_, c in sorted(tree.code.items()):
+        for m in wrx.finditer(c):
+            if m.start() > 0 and c[m.start() - 1] in "_.":
+                continue
+            w = tree.enclosing(fn_, m.start())
+            if w is None:
+                return False
+            if name in _locals(tree, w, m.start() + 1):
+                continue
+            op, rhs = _g18_rhs(c, m.start())
+            if op != "=":
+                return False
+            if re.match(r"^\s*(?:\w+\s*=\s*)*null\s*$", rhs or ""):
+                continue
+            if not _built_from(tree, w, rhs, m.start(), roots, depth, memo):
+                return False
+            found = True
+    return found
+
+
+def _torn_down(tree, wn, w, recv, off, encl, memo):
+    """The teardown form (see above): True when the write at off empties
+    recv and the same block then tears down every row encl builds."""
+    code = tree.code[wn]
+    if not recv or encl is None or not re.match(r"^\w+$", recv) or not code.startswith(recv, off):
+        return False
+    em = _EMPTYING.match(code, off + len(recv))
+    if not em:
+        return False
+    blk = _g18_block(code, w, off)
+    qs = [p for _, p in _params(encl[3])]
+    for cm in re.compile(r"(?<![\w.])(\w+)\s*\(").finditer(code, em.end(), blk[1]):
+        pos = cm.start()
+        if _g18_block(code, w, pos) != blk or code[code.rfind("\n", 0, pos) + 1:pos].strip():
+            continue                               # not a statement of the write's own block
+        if _EXITS.search(code, em.end(), pos):
+            return False
+        sp = _arg_spans(code, cm.end() - 1)
+        close = sp[-1][1] if sp else code.find(")", cm.end() - 1)
+        if not re.match(r"^\s*\)?\s*;", code[close:close + 4]):
+            continue
+        for d in tree.by_name.get(cm.group(1), ()):
+            roots = _destroyed_roots(tree, d)
+            if roots and any(_builds_under(tree, encl, q) and _rooted(tree, encl, q, roots, 6, memo) for q in qs):
+                return True
+    return False
+
+
 def _whole_new(expr):
     """SETTINGS-R7 H6: a SYNTACTIC classification of one expression's text,
     fallible: True only when the WHOLE expression is one object-creation
@@ -2901,6 +3135,8 @@ def pooled(tree, skip_site=None):
                     cover.add((wn, w[1], w[6]))
                 elif _covered(tree, w, recv, 6, memo, any_bind=wkind != "member"):
                     cover.add((wn, w[1], w[6]))
+                elif wkind in ("mutate", "assign") and _torn_down(tree, wn, w, recv, off, encl, memo):
+                    cover.add((wn, w[1], w[6]))    # CLIENT-FOLD-6 FIX 1F: emptied, then its rows torn down
                 else:
                     bad.append((datum, wn, wline, w[1]))
         if not live:
@@ -5855,8 +6091,44 @@ R6_H3_NEGATIVES = (
 )
 
 
+# CLIENT-FOLD-6 FIX 1F: the teardown form's negatives. Each leaves the
+# emptying write where it stands and takes away one leg of the form: the
+# teardown call (A), its order after the write (B), or the destroy of every
+# page root (C, a loop that skips the first page). Each must be red by
+# G13-bind alone, at that write (test_fix1f_each_teardown_negative_is_red_at_the_write).
+AD = "NativeUI.Admin.cs"
+_F1F_DROP = ("            adminQuarantineRowBindings.Clear();\n            playerReportOpen = 0;\n"
+             "            ClearAdminPages();\n            dirty = true;\n")
+_F1F_LOOP = ("            for (int p = 0; p < adminPages.Length; p++)\n            {\n"
+             "                if (adminPages[p] != null) UnityEngine.Object.Destroy(adminPages[p]);")
+FIX1F_TEARDOWN_NEGATIVES = (
+    ("F1F-A-no-teardown-call",
+     lambda t: _sub(t, AD, _F1F_DROP, _F1F_DROP.replace("            ClearAdminPages();\n", "")),
+     ["G13-bind"]),
+    ("F1F-B-teardown-before-the-write",
+     lambda t: _sub(t, AD, _F1F_DROP, "            ClearAdminPages();\n" + _F1F_DROP.replace("            ClearAdminPages();\n", "")),
+     ["G13-bind"]),
+    ("F1F-C-teardown-leaves-a-page-root",
+     lambda t: _sub(t, AD, _F1F_LOOP, _F1F_LOOP.replace("int p = 0;", "int p = 1;")),
+     ["G13-bind"]),
+)
+
+
+def test_fix1f_each_teardown_negative_is_red_at_the_write():
+    """Each negative's G13-bind names the emptying write's own line, and
+    nothing else is rejected; on the tree that write is covered."""
+    write = "            adminQuarantineRowBindings.Clear();\n"
+    for cid, mutate, _exp in FIX1F_TEARDOWN_NEGATIVES:
+        t = mutate(TEXTS)
+        assert t[AD].count(write) == 1, cid
+        line = t[AD][:t[AD].index(write)].count("\n") + 1
+        rej = pooled(tree_of(t))["rej"]
+        assert rej and all(c == "G13-bind" and ("written at %s:%d " % (AD, line)) in msg for c, msg in rej), (cid, rej)
+    assert not [r for r in pooled(tree_of(TEXTS))["rej"]]
+
+
 ALL_MUTANTS = R6_H3_NEGATIVES + R6_DIGEST_MUTANTS + MUTANTS + R3_MUTANTS + R4_MUTANTS + R5_CENSUS_NEGATIVES + R5_OPERATION_NEGATIVES + R5_SAMEFRAME_NEGATIVES \
-    + BIND_MUTANTS + ARG_MUTANTS
+    + BIND_MUTANTS + ARG_MUTANTS + FIX1F_TEARDOWN_NEGATIVES
 
 
 @pytest.mark.parametrize("case", ALL_MUTANTS, ids=[m[0] for m in ALL_MUTANTS])
