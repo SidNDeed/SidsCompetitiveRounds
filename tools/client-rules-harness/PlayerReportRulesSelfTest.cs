@@ -136,7 +136,7 @@ namespace CompetitiveRounds
             got = "outcomes=" + Enum.GetValues(typeof(Outcome)).Length + " lines=" + said.Count + " blank=" + blank
                 + " version=" + AnswerText(FindAnswer(426, "").Outcome) + " unnamed=" + AnswerText(FindAnswer(418, "").Outcome);
             Case(r, "each outcome has a line of its own",
-                 got == "outcomes=13 lines=13 blank=0 version=Update the mod to use player reports. unnamed=The report was not accepted.", got);
+                 got == "outcomes=14 lines=14 blank=0 version=Update the mod to use player reports. unnamed=The report was not accepted.", got);
 
             sb.Length = 0;
             foreach (string c in ServerAnswers)
@@ -759,7 +759,7 @@ namespace CompetitiveRounds
                     if (string.IsNullOrEmpty(I18n.Tr(key))) bad.Append(loc).Append(" empty: ").Append(key).Append("; ");
             }
             I18n.HarnessLocale = "en";
-            Case(r, "31 new keys in four catalogues", NewKeys.Length == 31 && bad.Length == 0,
+            Case(r, "32 new keys in four catalogues", NewKeys.Length == 32 && bad.Length == 0,   // FIX 1 L2: + the too-large line
                  bad.Length == 0 ? "keys=" + NewKeys.Length + " shared=" + SharedKeys.Length + " same_as_english=" + same
                                  : Ascii(bad.ToString().TrimEnd()));
         }

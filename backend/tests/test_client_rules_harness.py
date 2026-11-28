@@ -2739,7 +2739,7 @@ _PLAYER_REPORT_CASES = [
     "the admin list's texts",
     'the open count on the launcher',
     'when the admin tab asks for the open count',
-    '31 new keys in four catalogues',
+    '32 new keys in four catalogues',   # CLIENT-FOLD-6 FIX 1 L2: + "The report is too large to send."
     'after 200',
     'after 400 bad_length',
     'after 401 session_required',
@@ -2848,7 +2848,7 @@ def test_every_answer_the_server_gives_a_submit_has_a_row_that_closes_something(
     submit = submit[:submit.index(chr(10) + "@plr_router")]
     assert 'status_code=503, detail={"error": "read_replica"}' in submit, "the submit's standby answer moved"
     said = _got(_named_case(harness_run, "each outcome has a line of its own", "playerreport"))
-    assert said.startswith("outcomes=13 lines=13 blank=0 "), said
+    assert said.startswith("outcomes=14 lines=14 blank=0 "), said   # CLIENT-FOLD-6 FIX 1 L2: + TooLargeNoLog
 
 
 def test_the_client_signs_what_the_server_verifies(harness_run):
