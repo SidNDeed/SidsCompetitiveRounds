@@ -26,11 +26,30 @@ GATE = re.compile(r"\{\s*if\s*\(\s*!\s*(\w+)\s*\)\s*return\s*;")
 SITE = re.compile(r"(?<![\w.])(\w+)\s*=\s*(new GameObject\(|(?:UnityEngine\.)?(?:Object\.)?Instantiate\(|[\w.]+\.Open\(|true\b)")
 REGISTRY = re.compile(r"PageSurfaces\s*=\s*new SurfaceSet\(\)((?:\s*\.Add\(\"[^\"]*\",\s*[\w.]+\))+)\s*;")
 LEAVES = re.compile(r"(?<![\w.])(?:ClosePageWindows|TeardownOverlaySurfaces)\s*\(")
+# CLIENT-FOLD-6 FIX 1 M4: an expression-bodied static method (`static void X(..) => Y(..);`,
+# the info popup's bridge NativeUI.ShowInfoPopupRaw is one); its body runs from the `=>` to
+# the `;` that ends it at depth 0
+EXPR_HEAD = re.compile(r"^[ \t]+(?:(?:public|internal|private|protected)\s+)?static\s+(?!class\b)[\w.<>\[\], ]+?\s(\w+)\s*\([^;{]*?\)\s*=>", re.M)
 _FM = {}
 
 
+def _expr_end(m, i):
+    """The `;` that ends the expression starting at i, outside every bracket."""
+    depth = 0
+    for j in range(i, len(m)):
+        ch = m[j]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            return j
+    return len(m)
+
+
 def file_methods(f, t):
-    """[(class, name, open brace, end)] of a file's static methods, by the innermost class."""
+    """[(class, name, body start, end)] of a file's static methods, by the innermost class:
+    a block body from its brace, an expression body (FIX 1 M4) from its `=>`."""
     if t in _FM:
         return _FM[t]
     m = _masked_of(t)
@@ -47,6 +66,13 @@ def file_methods(f, t):
         inner = [s for s in spans if s[0] < mo.start() < s[1]]
         cls = "NativeUI" if f.startswith("NativeUI") else (min(inner, key=lambda s: s[1] - s[0])[2] if inner else f)
         out.append((cls, mo.group(1), ob, _close(m, ob)))
+    for mo in EXPR_HEAD.finditer(m):
+        if mo.group(1) in KW:
+            continue
+        a = mo.end()
+        inner = [s for s in spans if s[0] < mo.start() < s[1]]
+        cls = "NativeUI" if f.startswith("NativeUI") else (min(inner, key=lambda s: s[1] - s[0])[2] if inner else f)
+        out.append((cls, mo.group(1), a, _expr_end(m, a)))
     if len(_FM) > 80:
         _FM.clear()
     _FM[t] = out

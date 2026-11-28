@@ -75,7 +75,9 @@ TARGET_OF = {
 
 # The surfaces the rule closes that have no IMGUI Escape branch of their own.
 RULE_ONLY = {"Capture", "LangPrompt", "CardPreview", "InfoPopup", "ListPicker", "TournBetsPopup", "RecentTournPopup",
-             "UtilityPopup", "ProfileCard"}
+             "UtilityPopup", "ProfileCard",
+             # CLIENT-FOLD-6 FIX 1 M4: the binder's uGUI surfaces (no IMGUI Escape branch of their own)
+             "BinderCard", "BinderConfirm", "BinderPlayerList"}
 NEW_TARGETS = ("SessionReport", "MailReport", "AdminPrompt", "CustomBetPrompt", "LfpPrompt", "LogViewer", "CosmeticTest",
                "CosmeticReview", "ReleaseQueue", "FlagEvidence", "BugAdminViewer", "ReportViewer", "ReportForm", "BugReport",
                "ChatInput", "QuickChat", "DanceWheel", "LangPrompt", "CardPreview", "InfoPopup", "ListPicker",
@@ -234,7 +236,8 @@ def _census(src):
     assert not stale, "a mapped handler is gone: %s" % stale
     assert sum(1 for r in rows if r[0] == "RULE") == 2, "the page reads Escape in more than one place"
     # every surface of the rule is complete: read, ordered and acted on
-    members = re.findall(r"\b(\w+)\s*=\s*1\s*<<\s*\d+", p["enum"])
+    members = re.findall(r"\b(\w+)\s*=\s*1L?\s*<<\s*\d+", p["enum"])   # FIX 1 M4: a long member is 1L << n
+    assert len(members) == len(re.findall(r"<<", p["enum"])), "an enum member the census does not read"
     mapped = {t for t, _f in TARGET_OF.values()}
     assert set(members) == mapped | RULE_ONLY, "the rule's surfaces and the census disagree: %r" % sorted(set(members) ^ (mapped | RULE_ONLY))
     for t in members:

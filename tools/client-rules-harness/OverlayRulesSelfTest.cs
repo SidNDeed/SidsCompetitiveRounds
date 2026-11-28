@@ -160,7 +160,7 @@ namespace CompetitiveRounds
         // M5 (FIX2): the rule reads the set of open surfaces; the six F5 surfaces keep
         // their bits (Capture 1, ArtistPicker 2, Confirm 4, PlayerSearch 8,
         // ArtistInput 16, BanWindow 32), so the F5 cases below read as before.
-        private static string Esc(int bits)
+        private static string Esc(long bits)   // FIX 1 M4: the set is a long (34 surfaces)
         {
             return OverlayRules.EscapeCloses((EscapeTarget)bits).ToString();
         }
@@ -172,12 +172,12 @@ namespace CompetitiveRounds
             "BanWindow", "AdminPrompt", "CustomBetPrompt", "LfpPrompt", "LogViewer", "CosmeticTest",
             "CosmeticReview", "ReleaseQueue", "FlagEvidence", "BugAdminViewer", "ReportViewer", "ReportForm",
             "BugReport", "ChatInput", "QuickChat", "DanceWheel", "LangPrompt", "CardPreview", "InfoPopup", "ListPicker", "TournBetsPopup", "RecentTournPopup",
-            "UtilityPopup", "ProfileCard",
+            "UtilityPopup", "BinderCard", "BinderConfirm", "BinderPlayerList", "ProfileCard",
         };
 
-        private static int Bit(string name)
+        private static long Bit(string name)
         {
-            return (int)(EscapeTarget)System.Enum.Parse(typeof(EscapeTarget), name);
+            return (long)(EscapeTarget)System.Enum.Parse(typeof(EscapeTarget), name);
         }
 
         private static void EscapeOrderCases(SelfTestResult r)
@@ -202,12 +202,12 @@ namespace CompetitiveRounds
                 right == pairs, "pairs right=" + right + " of " + pairs + " first wrong=" + firstWrong);
 
             // a fixed pseudo-random walk over sets of open surfaces
-            uint x = 2463534242u;
+            ulong x = 88172645463325252UL;   // FIX 1 M4: 64-bit, so every one of the n bits is drawn
             int sets = 0, topmost = 0, page = 0;
             for (int k = 0; k < 4000; k++)
             {
-                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-                int set = (int)(x & ((1u << n) - 1u));
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                long set = (long)(x & ((1UL << n) - 1UL));
                 if (set == 0) continue;
                 sets++;
                 string want = null;
@@ -219,7 +219,7 @@ namespace CompetitiveRounds
             Check(r, "escape: with any set of surfaces open the press closes the topmost of them and never the page",
                 sets > 3000 && topmost == sets && page == 0, "sets=" + sets + " topmost=" + topmost + " to the page=" + page);
 
-            int form = Bit("ReportForm");
+            long form = Bit("ReportForm");
             string pick = Esc(form | Bit("ArtistPicker")), log = Esc(form | Bit("LogViewer")), alone1 = Esc(form), then = Esc(0);
             Check(r, "escape: the report form's list picker and its log preview close before the form, then the form, then the page",
                 pick == "ArtistPicker" && log == "LogViewer" && alone1 == "ReportForm" && then == "None",
@@ -232,6 +232,14 @@ namespace CompetitiveRounds
                 s1 == ViewerStep.Log && s2 == ViewerStep.Question && s3 == ViewerStep.Viewer && s4 == ViewerStep.Log
                     && over == "ReportViewer",
                 "steps=" + s1 + "," + s2 + "," + s3 + " log alone=" + s4 + " viewer over form=" + over);
+
+            // FIX 1 M4: the binder's surfaces each take a press before the page closes: the card a
+            // confirm view opened first, then the confirm; the player match list alone
+            string c1 = Esc(Bit("BinderCard") | Bit("BinderConfirm")), c2 = Esc(Bit("BinderConfirm")),
+                   c3 = Esc(Bit("BinderPlayerList")), c4 = Esc(Bit("BinderPlayerList") | Bit("InfoPopup")), c5 = Esc(0);
+            Check(r, "escape: the binder's card view, then its confirm view, then the page; the player match list closes alone",
+                c1 == "BinderCard" && c2 == "BinderConfirm" && c3 == "BinderPlayerList" && c4 == "InfoPopup" && c5 == "None",
+                "card+confirm=" + c1 + " confirm=" + c2 + " list=" + c3 + " list+info=" + c4 + " then=" + c5);
         }
 
         private static void EscapeCases(SelfTestResult r)

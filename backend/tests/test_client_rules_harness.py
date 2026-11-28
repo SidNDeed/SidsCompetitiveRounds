@@ -1725,6 +1725,15 @@ def test_the_server_text_suite_ran_every_case_and_none_failed(harness_run):
     assert run >= 60, "the ServerTextRules suite shrank to %d cases" % run
 
 
+@pytest.mark.parametrize("cid", ["A8 only a 503 whose error is maintenance raises the maintenance state",
+                                 "note status: the answer's own status, else the measured one"])
+def test_fix1_l3_l4_the_status_cases_ran_and_passed(harness_run, cid):
+    """CLIENT-FOLD-6 FIX 1: L4 (ServerTextRules.IsMaintenance) and L3 (BanRules.NoteStatus)."""
+    hits = [l for l in harness_run.stdout.splitlines() if (" | case=" + cid) in l]
+    assert len(hits) == 1, "expected one %r case, found %d" % (cid, len(hits))
+    assert " PASS | " in hits[0], hits[0]
+
+
 @pytest.mark.parametrize("cid", ["B1n", "B2n", "B3n", "B7n", "V1n", "T1n"])
 def test_each_server_text_negative_control_shows_the_old_rule_said_yes(harness_run, cid):
     hits = [l for l in harness_run.stdout.splitlines()
@@ -1859,7 +1868,7 @@ def test_the_ban_suite_ran_every_case_and_none_failed(harness_run):
 # picker's row of the longest name with its id. 523: L3's two, the heading's
 # count and the list's read line. 524: M9 (CLIENT-FOLD-4-FIX2), a known region
 # with no day as the catalogue's whole template.
-BAN_SUITE_FLOOR = 524
+BAN_SUITE_FLOOR = 525   # FIX 1 L3: + the note status case
 
 
 @pytest.mark.parametrize("name", [
@@ -2279,6 +2288,7 @@ _ADMIN_PAGE_CASES = {
         'lists: a read whose host is gone is not under way and reads as failed, never as reading',
         'lists: a read past its bound is not under way and shows the rows held as of their read, with no number',
         'lists: after a clear the answer still on the wire changes nothing',
+        "lists: an older read's answer is not current, so the fetcher keeps none of it; the newest read's is",
         "lists: a list's place is as high as its rows (the next list follows with no band), at most its share of the page, at least its rows or 80 px",
         "tiles: a tile's words for a missing value stand in the value size on at most two lines of the tile, every tile in every language",
         'tiles: a queue that is not measured makes the sum not measured, not a smaller number; a null says not measured',
@@ -2462,7 +2472,9 @@ _UIPASS_CASES = [
     # Bug report 470: the surfaces lighter than the page, in one table; the lift's P1 to P9 over every surface's model
     "surface (470) R3: the table's surfaces, in their order, have the pinned models, each tint over the page in linear light, on the lighter side",
     "surface (470) Q5: each surface's model is not darker than the same tint over the page's own dark or over the 1v1 board's ground",
-    "surface (470): every surface name the code passes stands in the table once and lies on the page; the page is Background, an unknown name the page's",
+    "surface (470): every surface name the code passes stands in the table once and lies on the page, the ladder dropdown's two rows on the dropdown; the page is Background, an unknown name the page's",
+    # CLIENT-FOLD-6 FIX 1 M5: the title ladder's dropdown, its rows and buttons, judged through the rule
+    "surface (M5): every fixed text of the title ladder's dropdown, its tier rows, its buttons and the entry's Buy reads at 4.5 to 1 or more on what it stands on after the rule",
     "surface (470) Q1: the open ladder entry's model is its rung's colour times its row's tint; the lightest (white) rung and the default rung give two models",
     "surface (470) Q4a: a composed line whose grey reads on the page comes back byte for byte on the page and on the shop's plain row; the two greys under 4.5 there stand only on surfaces lighter than the page",
     "surface (470) P1: every result reads, at least 4.5 to 1 against the background it stands on",
@@ -2559,6 +2571,7 @@ _OVERLAY_CASES = [
     "escape: with any set of surfaces open the press closes the topmost of them and never the page",
     "escape: the report form's list picker and its log preview close before the form, then the form, then the page",
     "escape: the admin report viewer steps back one per press: the log, then the question, then the viewer",
+    "escape: the binder's card view, then its confirm view, then the page; the player match list closes alone",
     "audit: a text under a surface that holds admin data is written as its length alone; one outside keeps its text",
     "audit: every category writes a text of a marked surface as its length alone, the overlapped text and a pair with one marked place too",
     "audit: either path of a pair counts; a sibling whose name only begins the same does not",
@@ -2694,6 +2707,7 @@ _PLAYER_REPORT_CASES = [
     'after 401 a press stays closed until the next sign-in, then goes out',
     'the player row marks what this run already sent',
     'what the form says while Send is closed',
+    'after 413 the advice names the log only when one was attached',
     'whether opening the form may ask for the games',
     'each answer to the games read and the next opening',
     'what the form says about its list',

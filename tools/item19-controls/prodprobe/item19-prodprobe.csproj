@@ -24,6 +24,7 @@
     <Compile Include="ProdProbe.cs" />
     <Compile Include="AvatarDefaults.cs" />
     <Compile Include="AvatarDefaultRules.cs" />
+    <Compile Include="AvatarGridRules.cs" />
   </ItemGroup>
 
 </Project>

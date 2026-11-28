@@ -28,10 +28,14 @@ SURFACES = {
     "NativeUI.LangPromptOpen": (NU, "langPromptGO", "LangPromptOpen => langPromptGO != null;"),
     "NativeUI.CardPreviewOpen": (NU, "cardPreviewGO", "CardPreviewOpen => cardPreviewGO != null;"),
     "PlayerCardsUI.CardPopupOpen": (PC, "cardPopupGO", "CardPopupOpen { get { return cardPopupGO != null; } }"),
+    # CLIENT-FOLD-6 FIX 1 M4: the binder's trade confirm view
+    "PlayerCardsUI.ConfirmOpen": (PC, "confirmGO", "ConfirmOpen { get { return confirmGO != null; } }"),
     "NativeUI.UtilityPopupOpen": (NU, "utilPopupGO", "UtilityPopupOpen => utilKind != UtilKind.None;"),
 }
 # The terms that are drawn in IMGUI: they have no uGUI root and no handler of their own.
-IMGUI = {"BackdroplessModalOpen", "!Plugin.DataConsentAsked", "quickChatOpen", "danceWheelOpen", "Keybinds.CaptureOwnsInput"}
+# CLIENT-FOLD-6 FIX 1 M4: the binder's player match list is drawn in IMGUI (DrawBinderPlayerSearch)
+IMGUI = {"BackdroplessModalOpen", "!Plugin.DataConsentAsked", "quickChatOpen", "danceWheelOpen", "Keybinds.CaptureOwnsInput",
+         "PlayerCardsUI.PlayerListOwnsInput"}
 PREDICATES = ("KeyboardInputOwnedByModal", "AnyModalOwnsInput", "OtherModalOwnsInput")
 WRITER = "ClickHandler.ModalBlockInput = "
 SUSPENDED = "ClickHandler.BypassSuspended = BackdroplessModalOpen || !Plugin.DataConsentAsked;"
@@ -88,6 +92,17 @@ def _roots(src):
 
 def test_f5_every_surface_that_owns_the_input_has_its_root():
     _check(_roots, lambda s: _replace(s, NU, "                pickerGO.AddComponent<InputSurface>();\n", ""),
+           _control_comment(IS, UNDER))
+
+
+def test_m4_fix1_the_binders_confirm_view_has_its_root():
+    _check(_roots, lambda s: _replace(s, PC, "            confirmGO.AddComponent<InputSurface>();\n", ""),
+           _control_comment(IS, UNDER))
+
+
+def test_m4_fix1_the_player_list_term_is_counted():
+    _check(_roots, lambda s: _replace(s, CU, "            || PlayerCardsUI.PlayerListOwnsInput\n",
+                                      "            || PlayerCardsUI.PlayerListOwnsInput || PlayerCardsUI.ListPopupOpen\n"),
            _control_comment(IS, UNDER))
 
 

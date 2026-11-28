@@ -26,7 +26,7 @@ _CACHE = {}
 
 def _tree():
     if not _CACHE:
-        for name in (PC, CU, NU, RU, "ApiClient.cs", "PcTradeRules.cs", "Plugin.cs", "I18nCatalogues.cs"):
+        for name in (PC, CU, NU, RU, "ApiClient.cs", "PcTradeRules.cs", "Plugin.cs", "I18nCatalogues.cs", "OverlayRules.cs"):
             with io.open(str(PLUGIN / name), encoding="utf-8") as fh:
                 _CACHE[name] = fh.read()
         with io.open(os.path.join(REPO, GUARD_TEST), encoding="utf-8") as fh:
@@ -227,14 +227,27 @@ def test_b2_the_search_narrows_by_face_before_the_sort_and_the_pages():
                "var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);",
                "sorted.Sort(CompareForBinder);", "int total = sorted.Count;",
                "int pages = BinderViewRules.Pages(total, perPage);", "int start = binderPage * perPage;")
-        # the face lists hold the face key and the shown name, nothing else
-        _in(rb, 'narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SafeName(p) : "");')
+        # the face lists hold the face key and the whole name the face draws, nothing else
+        _in(rb, 'narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SearchName(p) : "");')
+        # CLIENT-FOLD-6 FIX 1 L1: the search name is not cut (the tile's SafeName cuts at 24)
+        sn = _body(src[PC], "private static string SearchName(ApiClient.PcPrint p)")
+        _in(sn, "return n.Length == 0 ? SafeName(p) : n;")
+        assert "Substring" not in sn and sn.count("SafeName(") == 1
         # the copy counts read the whole collection, not the narrowed list
         _order(rb, "sorted.Sort(CompareForBinder);", "foreach (var p in col.prints)", "faceCounts[k] = n + 1;")
         _in(rb, 'hdr = I18n.Tr("No card matches the search");')
     _check(claim,
            lambda s: _replace(s, PC, "var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);",
                               "var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, \"\");"),
+           _comment_in(PC, "                sorted.Sort(CompareForBinder);\n                foreach (var p in col.prints)"))
+    # L1: the search reads the tile's cut name again
+    _check(claim,
+           lambda s: _replace(s, PC, 'narrowNames.Add(p != null ? SearchName(p) : "");', 'narrowNames.Add(p != null ? SafeName(p) : "");'),
+           _comment_in(PC, "                sorted.Sort(CompareForBinder);\n                foreach (var p in col.prints)"))
+    # L1: the search name is cut at 24 as the tile's is
+    _check(claim,
+           lambda s: _replace(s, PC, "            return n.Length == 0 ? SafeName(p) : n;",
+                              "            return n.Length == 0 ? SafeName(p) : (n.Length > 24 ? n.Substring(0, 24) : n);"),
            _comment_in(PC, "                sorted.Sort(CompareForBinder);\n                foreach (var p in col.prints)"))
 
 
@@ -998,3 +1011,57 @@ def test_add1_l2_every_label_of_the_lane_is_bold():
                                      'UIFactory.CreateButton(name + "_m", strip.transform, "", 12f,'), ctl)
     _check(claim, lambda s: _replace(s, PC, "private static object Bold(object label) { UIFactory.SetBold(label, true); return label; }",
                                      "private static object Bold(object label) { return label; }"), ctl)
+
+
+# -- FIX 1 M4 (and M3's card view): the binder's surfaces own Escape and close at a departure --
+#
+# OPERATION: each input surface the binder raises over the Collection page. RULE: it is an owner of
+# the shared Escape dispatcher (a row of CompetitiveUI.EscapeOpen, a case of ConsumePromptEscape
+# calling its closer, a row of OverlayRules.EscapeCloses, the card above the confirm), and its closer
+# stands in NativeUI.PageSurfaces, so a departure closes it; the card view's closer moves the request
+# number its face completion checks.
+
+OR = "OverlayRules.cs"
+BINDER_SURFACES = (
+    ("BinderCard", "PlayerCardsUI.CardPopupOpen", "PlayerCardsUI.HideCardPopup", "binder card view"),
+    ("BinderConfirm", "PlayerCardsUI.ConfirmOpen", "PlayerCardsUI.CloseConfirmView", "binder confirm view"),
+    ("BinderPlayerList", "PlayerCardsUI.PlayerListOwnsInput", "PlayerCardsUI.ClosePlayerList", "binder player list"),
+)
+
+
+def _flat(t):
+    return re.sub(r"\s+", "", t)
+
+
+def claim_m4_binder_surfaces(src):
+    esc_open = _flat(_body(src[CU], "private static EscapeTarget EscapeOpen()"))
+    consume = _flat(_body(src[CU], "public static bool ConsumePromptEscape()"))
+    rule = _flat(_body(src[OR], "internal static EscapeTarget EscapeCloses(EscapeTarget open)"))
+    m = re.search(r"PageSurfaces\s*=\s*new SurfaceSet\(\)(.*?);", strip_comments_only(src[NU]), re.S)
+    assert m, "NativeUI.PageSurfaces is gone"
+    reg = _flat(m.group(1))
+    for target, flag, closer, row in BINDER_SURFACES:
+        assert esc_open.count("Esc(%s,EscapeTarget.%s)" % (flag, target)) == 1, "no Escape owner row for " + target
+        assert consume.count("caseEscapeTarget.%s:%s();returntrue;" % (target, closer)) == 1, "no dispatcher case for " + target
+        assert rule.count("if(On(open,EscapeTarget.%s))returnEscapeTarget.%s;" % (target, target)) == 1, "the rule skips " + target
+        assert reg.count('.Add("%s",%s)' % (_flat(row), closer)) == 1, "no departure closer for " + target
+    assert rule.index("EscapeTarget.BinderCard)") < rule.index("EscapeTarget.BinderConfirm)"), "the card under its confirm"
+    assert _body(src[PC], "internal static void HideCardPopup()").count("cardPopupSeq++;") == 1
+    assert "seq != cardPopupSeq" in _body(src[PC], "private static void ShowCard(Tile t)")
+
+
+def test_m4_the_binders_surfaces_own_escape_and_close_at_a_departure():
+    ctl = _comment_in(CU, "                case EscapeTarget.BinderCard: PlayerCardsUI.HideCardPopup(); return true;")
+    claim = claim_m4_binder_surfaces
+    # the finding: the confirm view and the match list were no owners, so Escape closed the page
+    _check(claim, lambda s: _replace(s, CU, "                 | Esc(PlayerCardsUI.ConfirmOpen, EscapeTarget.BinderConfirm)\n", ""), ctl)
+    _check(claim, lambda s: _replace(s, CU, "                 | Esc(PlayerCardsUI.PlayerListOwnsInput, EscapeTarget.BinderPlayerList)\n", ""), ctl)
+    _check(claim, lambda s: _replace(s, CU, "case EscapeTarget.BinderPlayerList: PlayerCardsUI.ClosePlayerList(); return true;",
+                                     "case EscapeTarget.BinderPlayerList: return true;"), ctl)
+    _check(claim, lambda s: _replace(s, OR, "            if (On(open, EscapeTarget.BinderConfirm)) return EscapeTarget.BinderConfirm;\n", ""), ctl)
+    _check(claim, lambda s: _replace(s, NU, "\n            .Add(\"binder card view\", PlayerCardsUI.HideCardPopup)", ""), ctl)
+    _check(claim, lambda s: _replace(s, NU, "\n            .Add(\"binder confirm view\", PlayerCardsUI.CloseConfirmView)", ""), ctl)
+    _check(claim, lambda s: _replace(_replace(s, OR, "            if (On(open, EscapeTarget.BinderCard)) return EscapeTarget.BinderCard;\n", ""),
+                                     OR, "            if (On(open, EscapeTarget.BinderPlayerList)) return EscapeTarget.BinderPlayerList;\n",
+                                     "            if (On(open, EscapeTarget.BinderPlayerList)) return EscapeTarget.BinderPlayerList;\n"
+                                     "            if (On(open, EscapeTarget.BinderCard)) return EscapeTarget.BinderCard;\n"), ctl)

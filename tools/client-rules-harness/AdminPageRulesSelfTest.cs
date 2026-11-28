@@ -131,6 +131,15 @@ namespace CompetitiveRounds
                 clk = 0; var m3d = new AdminModel.ListState(clock); int k3d = m3d.Begin(null); m3d.Clear(); bool took = m3d.End(k3d, true, Now);
                 string m3e = took + "," + m3d.Read + "," + Says(m3d, 0);
                 Check(r, "lists: after a clear the answer still on the wire changes nothing", m3e == "False,False,NotAsked", m3e);
+                // FIX 1 M2: the fetcher asks IsCurrent before it keeps anything of an answer: read A's
+                // answer, arriving after read B was asked, is not current (its rows are never kept under
+                // B's time); B's is; neither stays current after a clear; Gen is the latest read's
+                clk = 0; var m2 = new AdminModel.ListState(clock); int a2 = m2.Begin(null); int ga = m2.Gen; int b2 = m2.Begin(null);
+                string m2s = (ga == a2) + "," + (m2.Gen == b2) + "," + m2.IsCurrent(a2) + "," + m2.IsCurrent(b2);
+                m2.End(b2, true, Now); m2s += "," + m2.IsCurrent(b2) + "," + m2.End(a2, true, Now.AddMinutes(1)) + "," + (m2.At.HasValue ? m2.At.Value.ToString("HH:mm", Inv) : "none");
+                m2.Clear(); m2s += "," + m2.IsCurrent(b2);
+                Check(r, "lists: an older read's answer is not current, so the fetcher keeps none of it; the newest read's is",
+                    m2s == "True,True,False,True,True,False,12:00,False", m2s);
                 // F6: a list's place is its rows; the next list follows it.
                 string f6 = F(RowsHeight(new List<float> { 30f, 30f, 0f, 52f }, 3f)) + "," + F(RowsHeight(null, 3f)) + "," + F(ListHeight(118f, 760f)) + "," + F(ListHeight(1000f, 760f)) + "," + F(ListHeight(1000f, 100f)) + "," + F(ListHeight(0f, 760f)) + "," + F(ListLeast(50f)) + "," + F(ListLeast(118f)) + "," + F(ListLeast(-1f));
                 Check(r, "lists: a list's place is as high as its rows (the next list follows with no band), at most its share of the page, at least its rows or 80 px",

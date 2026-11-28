@@ -354,11 +354,11 @@ def test_the_button_decides_at_click_time_and_buys_only_what_the_decision_names(
 
 def test_every_painted_button_reads_its_label_and_state_from_the_rules():
     src = _plugin("TitleLaddersUI.cs")
-    paint = code_of(src, "private static void PaintAction(GameObject btn, object txt, TitleLadderRules.Decision d)")
+    paint = code_of(src, "private static void PaintAction(GameObject btn, object txt, TitleLadderRules.Decision d, string back)")
     assert "ActionLabel(d)" in paint
     assert "NativeUI.SetButtonInteractable(btn, d.Enabled)" in paint
     code = code_of(src)
-    assert "PaintAction(e.btn, e.btnTxt, d);" in code
+    assert "PaintAction(e.btn, e.btnTxt, d, back);" in code   # CLIENT-FOLD-6 FIX 1 M5: the entry model the button lies on
     label = code_of(src, "private static string ActionLabel(TitleLadderRules.Decision d)")
     for key in ('I18n.Tr("Maxed")', 'I18n.Tr("Upgrade")', 'I18n.Tr("Buy")'):
         assert key in label, key

@@ -122,6 +122,11 @@ namespace CompetitiveRounds
             Eq(r, "end key: bansession null", End(ParseBanSession("{\"ban_token\":\"t\",\"ban_seconds_left\":null}")), "end");
             Eq(r, "end key: bansession absent", End(ParseBanSession("{\"ban_token\":\"t\"}")), "noend");
             Eq(r, "end key: not JSON", End(ParseModCheck("nope")), "noend");
+            // FIX 1 L3: a note names the answer's own status, else the measured one (Unity's error line
+            // for a default GET's refusal carries none), never 0 while a status was measured
+            Eq(r, "note status: the answer's own status, else the measured one",
+               NoteStatus("HTTP 403: x", 403) + "," + NoteStatus("HTTP/1.1 403 Forbidden", 403) + "," + NoteStatus("HTTP/1.1 403 Forbidden", 0)
+               + "," + NoteStatus("HTTP 409: b", 500) + "," + NoteStatus(null, 200) + "," + NoteStatus("x", 100000), "403,403,0,409,200,0");
         }
 
         private static void SignIn(SelfTestResult r)

@@ -714,7 +714,10 @@ namespace CompetitiveRounds
             new[] { "shop row", "#1A1F29" },   // its tint over the page is #1A1C24, darker: the page's, the lighter side
             new[] { "shop selected row", "#325075" },
             new[] { "achievement earners", "#1A1F2B" },
-            new[] { "title ladder entry, open", "#575758" } };
+            new[] { "title ladder entry, open", "#575758" },
+            new[] { "title ladder dropdown", "#1A1F29" },   // FIX 1 M5: darker than the page, the page's
+            new[] { "title ladder dropdown row", "#1A1F29" },   // darker than the dropdown, the dropdown's
+            new[] { "title ladder dropdown, held tier", "#707070" } };   // a white rung times 0.45 on the dropdown
 
         /// <summary>The page's own dark (NativeUI's C_BG, 0.06, 0.07, 0.09), beneath the page's panels.</summary>
         private const string PageDark = "#0F1217";
@@ -746,7 +749,7 @@ namespace CompetitiveRounds
                 got.Append(name).Append('=').Append(model).Append("; ");
             }
             Check(r, "surface (470) R3: the table's surfaces, in their order, have the pinned models, each tint over the page in linear light, on the lighter side",
-                bad == 0 && all.Length == SurfacesPinned.Length && all.Length == 7, got.ToString() + "differing=" + bad + (first != "" ? " first " + first : ""));
+                bad == 0 && all.Length == SurfacesPinned.Length && all.Length == 10, got.ToString() + "differing=" + bad + (first != "" ? " first " + first : ""));
 
             int darker = 0;
             var q = new StringBuilder();
@@ -761,7 +764,8 @@ namespace CompetitiveRounds
                 darker == 0 && all.Length > 0, q.ToString().Trim() + " darker=" + darker);
 
             string[] passed = { ReadableSurfaces.MailRow, ReadableSurfaces.MailUnreadRow, ReadableSurfaces.FfaRecentRow, ReadableSurfaces.ShopRow,
-                                ReadableSurfaces.ShopSelectedRow, ReadableSurfaces.AchievementEarners, ReadableSurfaces.LadderOpen };
+                                ReadableSurfaces.ShopSelectedRow, ReadableSurfaces.AchievementEarners, ReadableSurfaces.LadderOpen,
+                                ReadableSurfaces.LadderDrop, ReadableSurfaces.LadderDropRow, ReadableSurfaces.LadderDropHeld };
             int notOnce = 0, beneath = 0;
             foreach (string n in passed)
             {
@@ -769,15 +773,18 @@ namespace CompetitiveRounds
                 foreach (ReadableSurfaces.Surface s in all) if (s.Name == n) c++;
                 if (c != 1) notOnce++;
             }
-            foreach (ReadableSurfaces.Surface s in all) if (s.Beneath != ReadableSurfaces.Page) beneath++;
+            // FIX 1 M5: the dropdown's two rows lie on the dropdown, every other surface on the page
+            foreach (ReadableSurfaces.Surface s in all)
+                if (s.Beneath != ((s.Name == ReadableSurfaces.LadderDropRow || s.Name == ReadableSurfaces.LadderDropHeld) ? ReadableSurfaces.LadderDrop : ReadableSurfaces.Page)) beneath++;
             string open = ReadableSurfaces.Model(ReadableSurfaces.LadderOpen), white = ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, 1.0, 1.0, 1.0),
                    rung = ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, 0.45, 0.47, 0.55),
                    rungWant = ReadableColorRules.TintedOn(ReadableColorRules.Background, 0.35f * 0.45, 0.35f * 0.47, 0.35f * 0.55, 0.95f);
             bool page = ReadableSurfaces.Model(ReadableSurfaces.Page) == ReadableColorRules.Background
                         && ReadableSurfaces.Model("no such surface") == ReadableColorRules.Background;
-            Check(r, "surface (470): every surface name the code passes stands in the table once and lies on the page; the page is Background, an unknown name the page's",
+            Check(r, "surface (470): every surface name the code passes stands in the table once and lies on the page, the ladder dropdown's two rows on the dropdown; the page is Background, an unknown name the page's",
                 notOnce == 0 && beneath == 0 && page,
                 "names=" + passed.Length + " not once=" + notOnce + " not on the page=" + beneath + " page=" + page);
+            DropdownTexts(r);
             // Q1 (ruled): the open entry's surface is a rule, not one row: its model comes from the rung's own colour.
             Check(r, "surface (470) Q1: the open ladder entry's model is its rung's colour times its row's tint; the lightest (white) rung and the default rung give two models",
                 open == white && open == "#575758" && rung == rungWant && rung == "#282931" && rung != open,
@@ -820,6 +827,56 @@ namespace CompetitiveRounds
             r.Report.Append("TAGS changed=").Append(tags).Append('\n');
 
             LiftCases(r, "surface (470)", SurfaceBacks(), SurfaceNames(), false);
+        }
+
+        /// <summary>FIX 1 M5: every fixed text colour of the title ladder's dropdown (TitleLaddersUI.PaintDrop and
+        /// PaintTierRow) and of its buttons, and the entry's Buy button, drawn through the rule against the surface it
+        /// stands on (NativeUI.OnSurface: ReadableColorRules.Hex of the colour, as written where it reads), reads at
+        /// 4.5 to 1 or more there: the dropdown, a tier row, the held tier's row for six rungs (white, the default, gold,
+        /// red, blue, black), and each button laid on each of those rows (ReadableSurfaces.On).</summary>
+        private static void DropdownTexts(SelfTestResult r)
+        {
+            string white = "#FFFFFF", label = ReadableSurfaces.HexOf(0.7, 0.7, 0.75), dim = ReadableSurfaces.HexOf(0.45, 0.45, 0.5),
+                   gold = ReadableSurfaces.HexOf(1, 0.85, 0.3), ok = ReadableSurfaces.HexOf(0.55, 1, 0.55), warn = ReadableSurfaces.HexOf(1, 0.55, 0.45),
+                   offTxt = ReadableSurfaces.HexOf(0.55, 0.55, 0.6);
+            double[][] rungs = { new[] { 1.0, 1.0, 1.0 }, new[] { 0.45, 0.47, 0.55 }, new[] { 1.0, 0.85, 0.3 }, new[] { 1.0, 0.0, 0.0 }, new[] { 0.0, 0.0, 1.0 }, new[] { 0.0, 0.0, 0.0 } };
+            double[][] buttons = { new[] { 0.3, 0.3, 0.5, 0.9 }, new[] { 0.18, 0.5, 0.18, 0.95 }, new[] { 0.25, 0.25, 0.28, 0.8 } };
+            var rows = new List<string> { ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow) };
+            foreach (double[] k in rungs)
+            {
+                rows.Add(ReadableSurfaces.ModelOf(ReadableSurfaces.LadderDropHeld, k[0], k[1], k[2]));
+            }
+            int pairs = 0, bad = 0; string first = "";
+            System.Action<string, string> judge = (text, back) =>
+            {
+                pairs++;
+                string shown = ReadableColorRules.Hex(text, text, back);
+                if (ReadableColorRules.Contrast(shown, back) < ReadableColorRules.Minimum) { bad++; if (first == "") first = text + " on " + back + " shown " + shown; }
+            };
+            string drop = ReadableSurfaces.Model(ReadableSurfaces.LadderDrop);
+            foreach (string t in new[] { white, label, dim, gold, ok, warn, "#888888", "#FF8888", "#88FF88" }) judge(t, drop);
+            foreach (string row in rows)
+            {
+                foreach (string t in new[] { label, dim, gold, ok, white }) judge(t, row);
+                foreach (double[] bt in buttons)
+                {
+                    string onBtn = ReadableSurfaces.On(row, bt[0], bt[1], bt[2], bt[3]);
+                    judge(white, onBtn); judge(offTxt, onBtn);
+                }
+            }
+            // the entry's Buy (0.25, 0.45, 0.18, 0.9) and its off state on the shop's row and on the open entry of each rung
+            var entries = new List<string> { ReadableSurfaces.Model(ReadableSurfaces.ShopRow) };
+            foreach (double[] k in rungs) entries.Add(ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, k[0], k[1], k[2]));
+            foreach (string e in entries)
+            {
+                judge(white, ReadableSurfaces.On(e, 0.25, 0.45, 0.18, 0.9));
+                judge(offTxt, ReadableSurfaces.On(e, 0.25, 0.25, 0.28, 0.8));
+            }
+            string heldWhite = ReadableSurfaces.ModelOf(ReadableSurfaces.LadderDropHeld, 1.0, 1.0, 1.0);
+            Check(r, "surface (M5): every fixed text of the title ladder's dropdown, its tier rows, its buttons and the entry's Buy reads at 4.5 to 1 or more on what it stands on after the rule",
+                bad == 0 && pairs == 9 + 7 * 11 + 14 && heldWhite == ReadableSurfaces.Model(ReadableSurfaces.LadderDropHeld),
+                "pairs=" + pairs + " under=" + bad + (first != "" ? " first " + first : "") + " held white=" + heldWhite
+                + " dim on a row=" + ReadableColorRules.Hex(dim, dim, rows[0]) + " dim on the held white=" + ReadableColorRules.Hex(dim, dim, heldWhite));
         }
 
         /// <summary>"#RGB" written out as "#RRGGBB".</summary>

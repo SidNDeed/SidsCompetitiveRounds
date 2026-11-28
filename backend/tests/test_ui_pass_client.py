@@ -947,6 +947,9 @@ def _surfaces_in_code(src):
     scale = re.findall(r"UIFactory\.SetImageColor\(e\.root, open \? Dimmed\(RungColor\(held\), ([0-9.]+)f\) : C_PANEL\);", tl)
     alpha = re.findall(r"return new Color\(c\.r \* f, c\.g \* f, c\.b \* f, ([0-9.]+)f\);", tl)
     assert len(scale) == 1 and len(alpha) == 1, (scale, alpha)
+    # FIX 1 M5: the dropdown (C_DROP), its tier row (C_CARD) and its held tier's row (Dimmed(rc, 0.45f))
+    held = re.findall(r"UIFactory\.SetImageColor\(row\.root, heldRow \? Dimmed\(rc, ([0-9.]+)f\) : C_CARD\);", tl)
+    assert len(held) == 1, held
     return [
         ("MailRow", one(mail, r"Color C_ROW = new Color\(" + _F4 + r"\);")),
         ("MailUnreadRow", one(mail, r"Color C_ROWUNREAD = new Color\(" + _F4 + r"\);")),
@@ -955,6 +958,9 @@ def _surfaces_in_code(src):
         ("ShopSelectedRow", one(nu, r"Color C_ROWSEL = new Color\(" + _F4 + r"\);")),
         ("AchievementEarners", one(ach, r'achEarnersPanel=UIFactory\.CreatePanel\("AchEarn",achEarnersStash\.transform,new Color\(' + _F4 + r"\)\);")),
         ("LadderOpen", (float(scale[0]),) * 3 + (float(alpha[0]),)),
+        ("LadderDrop", one(tl, r"Color C_DROP = new Color\(" + _F4 + r"\);")),
+        ("LadderDropRow", one(tl, r"Color C_CARD = new Color\(" + _F4 + r"\);")),
+        ("LadderDropHeld", (float(held[0]),) * 3 + (float(alpha[0]),)),
     ]
 
 
@@ -963,13 +969,18 @@ def test_470_r3_the_table_of_surfaces_is_the_code_constants_row_by_row():
         table = [(m.group(1), _floats(m, 2), m.group(6)) for m in _TABLE_ROW.finditer(_code(src[RS]))]
         code = _surfaces_in_code(src)
         assert [(n, t) for n, t, _ in table] == code, (table, code)
-        assert all(b == "Page" for _, _, b in table), table
+        # FIX 1 M5: the dropdown's two rows lie on the dropdown, every other surface on the page
+        assert [b for _, _, b in table] == ["Page"] * 8 + ["LadderDrop"] * 2, table
         # the title ladder's closed entry is the shop's row
         assert re.findall(r"Color C_PANEL = new Color\(" + _F4 + r"\);", _code(src[TL])) == \
             [tuple(str(v) for v in m) for m in re.findall(r",C_PANEL=new Color\(" + _F4 + r"\);", _code(src[NU]))]
     for mutation in (lambda src: _replace(src, MU, "Color C_ROW = new Color(0.14f, 0.15f, 0.19f, 0.92f);", "Color C_ROW = new Color(0.14f, 0.15f, 0.19f, 0.82f);"),
                      lambda src: _replace(src, RS, "            new Surface(MailRow, 0.14f, 0.15f, 0.19f, 0.92f, Page),\n            new Surface(MailUnreadRow, 0.17f, 0.21f, 0.30f, 0.95f, Page),\n",
-                                          "            new Surface(MailUnreadRow, 0.17f, 0.21f, 0.30f, 0.95f, Page),\n            new Surface(MailRow, 0.14f, 0.15f, 0.19f, 0.92f, Page),\n")):
+                                          "            new Surface(MailUnreadRow, 0.17f, 0.21f, 0.30f, 0.95f, Page),\n            new Surface(MailRow, 0.14f, 0.15f, 0.19f, 0.92f, Page),\n"),
+                     # FIX 1 M5: the held tier's tint changed in the code only, and the tier row laid on the page
+                     lambda src: _replace(src, TL, "heldRow ? Dimmed(rc, 0.45f) : C_CARD", "heldRow ? Dimmed(rc, 0.55f) : C_CARD"),
+                     lambda src: _replace(src, RS, "new Surface(LadderDropRow, 0.07f, 0.08f, 0.10f, 0.97f, LadderDrop)",
+                                          "new Surface(LadderDropRow, 0.07f, 0.08f, 0.10f, 0.97f, Page)")):
         _check(claim, mutation, _comment_in(MU, "        private static string RowLabel(MailClient.Summary s, bool unread)"))
 
 

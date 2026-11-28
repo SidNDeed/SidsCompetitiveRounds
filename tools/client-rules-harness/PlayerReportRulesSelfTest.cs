@@ -336,6 +336,17 @@ namespace CompetitiveRounds
             Case(r, "what the form says while Send is closed",
                  got == "Sending...|||That player was not in that game.|The report is too large. Send it without the log."
                       + "|Player reports are turned off right now.", got);
+
+            // FIX 1 L2: a 413 says "send it without the log" only to a report that had one; the
+            // refusal it keeps reads the same, and the same request without a log stays refused
+            var tlLog = new FormState(); var tlNo = new FormState();
+            Outcome withLog = Apply(tlLog, 413, "body_too_large", true, g1, g1.Others[0], "cheating", "", true, Key1);
+            Outcome noLog = Apply(tlNo, 413, "body_too_large", false, g1, g1.Others[0], "cheating", "", false, Key1);
+            Block b = Check(tlNo, g1, g1.Others[0], "cheating", "", false, false, Key1, out why);
+            got = withLog + "|" + AnswerText(withLog) + "|" + noLog + "|" + AnswerText(noLog) + "|" + b + "|" + BlockText(b, why);
+            Case(r, "after 413 the advice names the log only when one was attached",
+                 got == "TooLarge|The report is too large. Send it without the log.|TooLargeNoLog|The report is too large to send."
+                      + "|Refused|The report is too large to send.", got);
         }
 
         // ---- the games list ----------------------------------------------------------
@@ -713,7 +724,7 @@ namespace CompetitiveRounds
             "You already reported this player for this game.", "You have reached today's limit of reports.",
             "Reports need a verified Steam sign-in.", "Player reports are turned off right now.",
             "Player reports are unavailable right now.", "That game can no longer be reported.",
-            "That player was not in that game.", "The report is too large. Send it without the log.",
+            "That player was not in that game.", "The report is too large. Send it without the log.", "The report is too large to send.",   // CLIENT-FOLD-6 FIX 1 L2
             "The report was not accepted.", "The report could not be sent. Try again later.",
             "Your games could not be loaded. Try again later.", "You have no recent games to report.",
             "Pending", "Dismissed", "Actioned", "Mark this report as actioned?", "Dismiss this report?", "{0} reported {1}",

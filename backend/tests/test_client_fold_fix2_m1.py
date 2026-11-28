@@ -358,10 +358,11 @@ def _m1(src):
 
 M1_REFUSAL_NOW = 'Plugin.Log.LogWarning("[CHAT-MOD] a moderation action was refused: " + ApiClient.AnswerNote(false, raw));'
 M1_OK_NOW = 'Plugin.Log.LogInfo("[CHAT-MOD] a moderation action succeeded");'
-M1_UNMUTE_NOW = '(ok, resp) => ShowModerationResult(ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted {0} in [{1}].", who, chan), resp)));'
+# CLIENT-FOLD-6 FIX 1 M3: the moderation completions carry the page ticket (Ticketed)
+M1_UNMUTE_NOW = '(mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted {0} in [{1}].", who, chan), resp))));'
 M1_STATUS_NOW = 'Plugin.Log.LogInfo("[ADMIN] check-status: " + (admin ? "admin" : "not admin") + (IsChatModerator ? ", chat moderator" : ""));'
-CTL = "        private static void ShowModerationResult(bool ok, string surface, string okText, string resp)\n"
-PLANT_AT = "        private static void ShowModerationResult(bool ok, string surface, string okText, string resp)\n        {\n"
+CTL = "        private static void ShowModerationResult(int ticket, bool ok, string surface, string okText, string resp)\n"
+PLANT_AT = "        private static void ShowModerationResult(int ticket, bool ok, string surface, string okText, string resp)\n        {\n"
 
 
 def test_m1_no_log_write_reachable_from_an_admin_completion_writes_a_value_that_is_no_outcome_form():
@@ -371,7 +372,7 @@ def test_m1_no_log_write_reachable_from_an_admin_completion_writes_a_value_that_
     _check(_m1, _m("M-M1-result the text ShowModerationResult is given is written again (ShowModerationOk)",
                    lambda s: _replace(s, NU, M1_OK_NOW, 'Plugin.Log.LogInfo($"[CHAT-MOD] {message}");')), ctl)
     _check(_m1, _m("M-M1-unmute ConfirmChatUnmute's completion writes the target's name",
-                   lambda s: _replace(s, NU, M1_UNMUTE_NOW, M1_UNMUTE_NOW.replace("(ok, resp) => ShowModerationResult(", '(ok, resp) => { Plugin.Log.LogInfo("[CHAT-MOD] unmute " + who); ShowModerationResult(', 1).replace(", resp)));", ", resp); }));", 1))), ctl)
+                   lambda s: _replace(s, NU, M1_UNMUTE_NOW, M1_UNMUTE_NOW.replace("(mtk, ok, resp) => ShowModerationResult(", '(mtk, ok, resp) => { Plugin.Log.LogInfo("[CHAT-MOD] unmute " + who); ShowModerationResult(', 1).replace(", resp))));", ", resp); })));", 1))), ctl)
     _check(_m1, _m("M-M1-status the check-status completion writes the Steam id again",
                    lambda s: _replace(s, AC, M1_STATUS_NOW, 'Plugin.Log.LogInfo($"[ADMIN] check-status for {steamId}: is_admin={admin} chat_moderator={IsChatModerator}");')), ctl)
 

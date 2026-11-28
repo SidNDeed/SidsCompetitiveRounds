@@ -161,6 +161,16 @@ namespace CompetitiveRounds
                 Check(r, "A7 anything after the object makes the body unreadable", TrRefusal(junk) == null, TrRefusal(junk));
                 string ctl = Env(404, " " + DetailBody("Player not found") + " ");
                 Check(r, "A7c control: whitespace around the object is allowed", TrRefusal(ctl) == "Player not found", TrRefusal(ctl));
+                // FIX 1 L4: only the maintenance answer is maintenance (main.py maintenance_gate)
+                string mt = IsMaintenance(503, "{\"error\": \"maintenance\", \"retry_after\": 30}") + ","
+                          + IsMaintenance(503, "{\"detail\":\"session_check_unavailable\"}") + ","
+                          + IsMaintenance(503, "{\"error\":\"read_replica\",\"detail\":\"x\"}") + ","
+                          + IsMaintenance(503, "<html>503 Service Unavailable</html>") + ","
+                          + IsMaintenance(503, null) + "," + IsMaintenance(500, "{\"error\":\"maintenance\"}") + ","
+                          + IsMaintenance(503, "{\"error\":{\"x\":\"maintenance\"}}") + ","
+                          + IsMaintenance(503, " {\"retry_after\":30,\"error\":\"maintenance\"} ");
+                Check(r, "A8 only a 503 whose error is maintenance raises the maintenance state",
+                      mt == "True,False,False,False,False,False,False,True", mt);
                 string nested = Env(409, "{\"meta\":{\"a\":[1,{\"b\":\"}\"}]},\"detail\":\"Sold out\"}");
                 Check(r, "A8 a nested value holding a brace in a string is skipped whole", TrRefusal(nested) == "Sold out",
                       TrRefusal(nested));

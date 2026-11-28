@@ -1365,6 +1365,72 @@ def test_s36_a_select_outside_the_held_depth_reds():
 # test to go red on each and stay green on a neighbouring twin.
 
 PRODPROBE = Path(REPO) / "tools" / "item19-controls" / "prodprobe"
+# FIX 1 N2: the plugin files the production probe compiles (its csproj names the same set)
+PROBE_PLUGIN_SET = (AD, AR, "AvatarGridRules.cs")
+_TYPE_DECL = re.compile(r"^[ \t]*(?:(?:public|internal|private|protected|static|sealed|abstract|partial|readonly)\s+)*"
+                        r"(?:class|struct|enum|interface)\s+(\w+)", re.M)
+
+
+_TOP_TYPES = {}
+
+
+def _top_types(text):
+    """The types a file declares at namespace level (brace depth 0 or 1), kept per text."""
+    got = _TOP_TYPES.get(text)
+    if got is None:
+        m = mask_code(text) if "class" in text or "enum" in text or "struct" in text else ""
+        got, depth, last = set(), 0, 0
+        for mo in _TYPE_DECL.finditer(m):
+            seg = m[last:mo.start()]
+            depth += seg.count("{") - seg.count("}")
+            last = mo.start()
+            if depth <= 1:
+                got.add(mo.group(1))
+        _TOP_TYPES[text] = got
+    return got
+
+
+def _probe_src(src):
+    s = dict(src)
+    for k, f in (("@stubs", "Stubs.cs"), ("@csproj", "item19-prodprobe.csproj")):
+        with io.open(str(PRODPROBE / f), encoding="utf-8") as fh:
+            s[k] = fh.read()
+    return s
+
+
+def probe_set_closes(src):
+    """The probe builds only if every plugin type its plugin files name is in the set or
+    stood in for by Stubs.cs, and its csproj compiles exactly that set (N2: AvatarDefaults
+    came to name AvatarGridRules and AvatarGridControls; neither was in the set)."""
+    items = re.findall(r'<Compile Include="([^"]+)"', src["@csproj"])
+    pset = [f for f in items if f not in ("Stubs.cs", "ProdProbe.cs")]
+    plugin_types = set()
+    for f, t in src.items():
+        if f.endswith(".cs") and not f.startswith("@"):
+            plugin_types.update(_top_types(t))
+    have = set(_TYPE_DECL.findall(mask_code(src["@stubs"])))
+    for f in pset:
+        have.update(_TYPE_DECL.findall(src[f]))
+    named = set()
+    for f in pset:
+        # a type is named by a static access, a construction, a generic argument or an array
+        m = mask_code(src[f])
+        named.update(re.findall(r"(?<![\w.])([A-Z]\w*)\s*(?:\.|\[\])", m))
+        named.update(re.findall(r"\bnew\s+([A-Z]\w*)", m))
+        named.update(re.findall(r"[<,]\s*([A-Z]\w*)\s*[>,\[]", m))
+    missing = sorted((named & plugin_types) - have)
+    assert not missing, "the probe's set names plugin types it neither compiles nor stubs: %s" % missing
+
+
+def test_n2_the_production_probe_compiles_every_plugin_type_its_files_name():
+    items = re.findall(r'<Compile Include="([^"]+)"', _probe_src({})["@csproj"])
+    assert sorted(items) == sorted(("Stubs.cs", "ProdProbe.cs") + PROBE_PLUGIN_SET), items   # the fixture copies this set
+    _check(lambda s: probe_set_closes(_probe_src(s) if "@stubs" not in s else s),
+           lambda s: _replace(_probe_src(s), "@csproj", '    <Compile Include="AvatarGridRules.cs" />\n', ""),
+           lambda s: _replace(_probe_src(s), "@stubs", "        internal static int Painted;", "        internal static int Painted;   // control"))
+    _check(lambda s: probe_set_closes(_probe_src(s) if "@stubs" not in s else s),
+           lambda s: _replace(_probe_src(s), "@stubs", "    internal static class AvatarGridControls\n", "    internal static class AvatarGridControlsGone\n"),
+           lambda s: _replace(_probe_src(s), "@stubs", "            Painted++;", "            Painted += 1;"))
 PRODPROBE_IDS = ("H6a", "H6b", "H6c", "H9c", "H9s", "M3t", "BRM4", "M8apply", "M8room", "L1sprite", "L1announce",
                  # fix pass 3 (Codex BUILD round 3): a debt cleared only on a committed
                  # read-back (H9t, H9r, M3x), the line on every exit (M8e2, M8e3,
@@ -1404,7 +1470,9 @@ def prodprobe(tmp_path_factory):
     d = tmp_path_factory.mktemp("prodprobe")
     for f in ("Stubs.cs", "ProdProbe.cs", "item19-prodprobe.csproj"):
         shutil.copyfile(str(PRODPROBE / f), str(d / f))
-    for f in (AD, AR):
+    # FIX 1 N2: AvatarDefaults names AvatarGridRules (copied, the real file) and
+    # AvatarGridControls.Paint (a stand-in in Stubs.cs: the controls need the reflection UI)
+    for f in PROBE_PLUGIN_SET:
         shutil.copyfile(str(PLUGIN / f), str(d / f))
     b = subprocess.run([dotnet, "build", str(d / "item19-prodprobe.csproj"), "-c", "Release", "-nologo", "-v", "q"],
                        capture_output=True, text=True, timeout=600)

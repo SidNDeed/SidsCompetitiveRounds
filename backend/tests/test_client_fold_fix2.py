@@ -262,6 +262,21 @@ def _h1_rule(src):
 
 PLANT_SURFACE = ("private static bool plantSurfaceOpen;\n        private static void DrawPlantSurface()\n        {\n            if (!plantSurfaceOpen) return;\n        }\n\n        "
                  "internal static void ClosePageSurfaces()")
+# CLIENT-FOLD-6 FIX 1 M4: the same popup reached only through an expression-bodied bridge (as
+# ShowInfoPopupRaw => ShowInfoPopup is); a census that reads block bodies alone stays green on it
+PLANT_BRIDGE = ("private static void PlantSurfaceOpen()\n        {\n            plantSurfaceOpen = true;\n        }\n\n        "
+                "private static void PlantSurfaceBridge() => PlantSurfaceOpen();\n\n        " + PLANT_SURFACE)
+
+
+def test_m4_fix1_the_surface_census_reads_an_expression_bodied_bridge():
+    ctl = _comment_in(NU, "        internal static void ClosePageWindows()")
+    _check(_h1_census, _m("M-FIX1-M4 a popup an admin completion opens through an expression-bodied bridge",
+                          lambda s: _replace(_replace(s, CU, "internal static void ClosePageSurfaces()", PLANT_BRIDGE),
+                                             CU, "int feG = flagEvidenceFlight.Set();\n            ApiClient.AdminReviewFlag(",
+                                             "int feG = flagEvidenceFlight.Set(); PlantSurfaceBridge();\n            ApiClient.AdminReviewFlag(")), ctl)
+    # the bridge the plant stands for is read: the moderation refusal reaches the info popup through it
+    g = sg.Graph(_tree())
+    assert ("NativeUI", "ShowInfoPopup") in g.callees(("NativeUI", "ShowInfoPopupRaw")), g.callees(("NativeUI", "ShowInfoPopupRaw"))
 
 
 def test_h1_every_surface_over_a_page_closes_at_the_one_list_and_its_capture_goes_at_the_drop():

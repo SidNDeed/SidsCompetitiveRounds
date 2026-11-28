@@ -499,4 +499,19 @@ namespace CompetitiveRounds
 
         internal static void SetTextRaw(object t, string s) { ((TextMeshProUGUI)t).text = s; }
     }
+
+    /// <summary>CLIENT-FOLD-6 FIX 1 N2: plugin/AvatarGridControls.cs builds the preset
+    /// grid's controls through the reflection UI and cannot compile here; AvatarDefaults
+    /// names only its Paint, which draws after every decision has been made. This
+    /// stand-in keeps that one signature (a changed production signature fails this
+    /// build) and counts the calls. The grid's own rules (plugin/AvatarGridRules.cs) are
+    /// the real file, copied next to this one.</summary>
+    internal static class AvatarGridControls
+    {
+        internal static int Painted;
+        internal static void Paint(List<CharacterCreatorPortrait> grid, AvatarSetting s, bool[] vanillaUsable, AvatarUnusable[] vanillaWhy)
+        {
+            Painted++;
+        }
+    }
 }
