@@ -64,6 +64,13 @@ namespace CompetitiveRounds
             return true;
         }
 
+        /// <summary>The generation of the latest request (0 before any).</summary>
+        internal int Gen { get { return _gen; } }
+
+        /// <summary>Whether g is the latest request's generation: an answer of an older
+        /// request, or one still on the wire at a Clear, is not.</summary>
+        internal bool IsCurrent(int g) { return g == _gen; }
+
         /// <summary>No request holds the mark and every answer still on the wire is an
         /// older generation (F1's drop).</summary>
         internal void Clear()

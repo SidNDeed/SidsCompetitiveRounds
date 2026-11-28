@@ -315,6 +315,16 @@ namespace CompetitiveRounds
             return n;
         }
 
+        /// <summary>The name the binder's search reads: the whole name the card's face
+        /// draws (the server fits the full name to the face, not the tile's cut at 24),
+        /// else the same label SafeName gives an empty name.</summary>
+        private static string SearchName(ApiClient.PcPrint p)
+        {
+            if (p == null) return "";
+            string n = p.subject_name ?? "";
+            return n.Length == 0 ? SafeName(p) : n;
+        }
+
         private static int RarityOrder(string r)
         {
             switch (r) { case "legendary": return 0; case "epic": return 1; case "rare": return 2; case "uncommon": return 3; default: return 4; }
@@ -1043,7 +1053,7 @@ namespace CompetitiveRounds
         internal static List<ApiClient.PlayerSearchResult> PlayerMatches { get { return playerMatches; } }
 
         /// <summary>The field's text this frame (CompetitiveUI.DrawBinderPlayerSearch).
-        /// The clock decides when to ask: once typing has rested, never per key.</summary>
+        /// The clock decides when to ask: once typing has rested (keys typed slower than the rest each ask).</summary>
         internal static void PlayerSearchTyped(string text)
         {
             if (text != null && text.Length > BinderViewRules.QueryMax) text = text.Substring(0, BinderViewRules.QueryMax);
@@ -1218,7 +1228,7 @@ namespace CompetitiveRounds
             RowDigest.Volatile(t.topBack); RowDigest.Volatile(t.topArt);   // SETTINGS-R6 G21-volatile: arrives asynchronously; the print is the tile's binding
             // The DISCARDED stamp: a centred label over the picture, shown for
             // a discarded print whose face is showing.
-            t.faceMark = UIFactory.CreateText(name + "_fm", t.face.transform, "", 14f, C_WARN, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TILE_W - 24, 40));
+            t.faceMark = UIFactory.CreateText(name + "_fm", t.face.transform, "", 14f, NativeUI.OnSurface(C_WARN, FaceDimModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TILE_W - 24, 40));
             UIFactory.SetOverflowMode(t.faceMark, 2); UIFactory.SetWordWrap(t.faceMark, true);
             t.faceMarkGO = (t.faceMark as Component)?.gameObject;
             if (t.faceMarkGO != null) t.faceMarkGO.SetActive(false);
@@ -1375,7 +1385,7 @@ namespace CompetitiveRounds
                 popupTile.topArt = CreatePanelCentred("TcA", img.transform, Color.white);
                 if (p.discarded)
                 {
-                    var mk = UIFactory.CreateText("TcMark", img.transform, "<b>" + DiscardedLine(p) + "</b>", 30f, C_WARN, UIFactory.AlignMidCenter,
+                    var mk = UIFactory.CreateText("TcMark", img.transform, "<b>" + DiscardedLine(p) + "</b>", 30f, NativeUI.OnSurface(C_WARN, FaceDimModel), UIFactory.AlignMidCenter,
                                                   sizeDelta: new Vector2(h * 0.6f, 80f));
                     UIFactory.SetOverflowMode(mk, 2); UIFactory.SetWordWrap(mk, true);
                 }
@@ -1751,6 +1761,8 @@ namespace CompetitiveRounds
         private const float TC_ART_X = 100f / 750f, TC_ART_Y = 651f / 1050f, TC_ART_W = 67f / 750f, TC_ART_H = 94f / 1050f;
         private static readonly Color C_BADGE_DARK = new Color(0.08f, 0.08f, 0.10f, 1f);
         private static readonly Color C_FACE_DIM = new Color(0.42f, 0.42f, 0.48f, 1f);
+        /// <summary>FIX 1 M5: what a stamp on a dimmed face stands on at the lightest: a white pixel times C_FACE_DIM.</summary>
+        private static readonly string FaceDimModel = ReadableSurfaces.HexOf(0.42, 0.42, 0.48);
 
         /// <summary>An Image child anchored at its parent's centre, click-through,
         /// aspect-preserving, inactive until placed.</summary>
@@ -2771,7 +2783,7 @@ namespace CompetitiveRounds
                 // whole collection, so Dupes keeps its meaning.
                 heldAll = col.prints.Count;
                 narrowKeys.Clear(); narrowNames.Clear();
-                foreach (var p in col.prints) { narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SafeName(p) : ""); }
+                foreach (var p in col.prints) { narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SearchName(p) : ""); }
                 var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);
                 for (int i = 0; i < col.prints.Count; i++) if (keep[i] && col.prints[i] != null) sorted.Add(col.prints[i]);
                 sorted.Sort(CompareForBinder);
@@ -4314,7 +4326,7 @@ namespace CompetitiveRounds
         }
 
         private const string DevOtherId = "dev-other-player";
-        private static bool devTradesHold;   // the stand-in trades answer stands: no trade read replaces it (lever only)
+        private static bool devTradesHold;   // the stand-in trades answer stands until a trade read answers (lever only; L5, FIX 1)
         private static ApiClient.PcCollection devTheirBinder;   // the stand-in other binder, built once (lever only)
 
         /// <summary>B7: a stand-in binder of another player, invented names and
@@ -5548,7 +5560,8 @@ namespace CompetitiveRounds
 
         /// <summary>The tray's paint, after the binder's: the compose's own
         /// pruning (a discarded or gone card leaves), its chosen-side fill, its
-        /// warning and its expiry; Send is lit only when it may go.</summary>
+        /// warning and its expiry; Send is lit when the tray's terms may go (a missing sign-in is refused at the
+        /// press, with its own line; L5, FIX 1).</summary>
         private static void RefreshTray()
         {
             if (trayBox == null) return;
@@ -5754,8 +5767,9 @@ namespace CompetitiveRounds
             var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
             var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
             string key = PcTradeRules.TermsKey(composeTo, give, get);
-            // T2-1: sent only from the confirm view that drew every card of
-            // both sides of these terms (its yes is this function's one caller)
+            // T2-1: a proposal starts only from the confirm view that drew every card of
+            // both sides of these terms (its yes is this function's one caller); a busy answer's
+            // retry (RetryLater) sends the same terms again with the view closed (L5, FIX 1)
             if (!ConfirmPasses(BinderViewRules.ConfirmKind.Send, key, give, get))
             {
                 Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] send refused: not confirmed");
@@ -5824,7 +5838,8 @@ namespace CompetitiveRounds
         //
         // Send proposal (the tray) and Accept (an Incoming row) each open ONE
         // view on the overlay canvas that draws every card of both sides at
-        // once, whole (BinderViewRules.ConfirmLayout: no pager, no scroll), each
+        // once, whole (BinderViewRules.ConfirmLayout: no pager, no scroll; a card whose print does not resolve
+        // is not drawn, and the yes then refuses, L5 FIX 1), each
         // side's count in digits and the other player's name. Its yes button is
         // the one way to the send call (SendProposal, the one caller of
         // ProposeNow's first attempt) and to the accept call (AcceptFromConfirm,
@@ -5917,6 +5932,10 @@ namespace CompetitiveRounds
             confirmGO = new GameObject("CR_PcConfirm");
             confirmGO.hideFlags = HideFlags.HideAndDontSave;
             confirmGO.transform.SetParent(overlay, false);
+            // CLIENT-FOLD-6 FIX 1 M4: the view is a surface that owns the input (ConfirmOpen is a term of
+            // the modal block), so its controls act only while it is the top surface: under a card view
+            // opened from one of its cards they take no click
+            confirmGO.AddComponent<InputSurface>();
             var rt = confirmGO.AddComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
             confirmGO.transform.SetAsLastSibling();
@@ -6024,6 +6043,17 @@ namespace CompetitiveRounds
             NativeUI.MarkDirty();
         }
 
+        /// <summary>FIX 1 M4: the confirm view's closer for the shared Escape dispatcher
+        /// (EscapeTarget.BinderConfirm) and for a departure from the page
+        /// (NativeUI.PageSurfaces): what Back does, without its covered check (the
+        /// dispatcher closes a card view above the confirm first).</summary>
+        internal static void CloseConfirmView()
+        {
+            if (confirmGO == null) return;
+            HideConfirm();
+            NativeUI.MarkDirty();
+        }
+
         /// <summary>Every close: the page's close paths (OnOverlayClosed), an
         /// identity edge (ResetTrades), Back, the yes's own send or accept, and
         /// terms that moved under the view (RefreshConfirm). Inactive first, so
@@ -6086,7 +6116,7 @@ namespace CompetitiveRounds
         /// <summary>The view's paint, on each of the page's: terms that moved
         /// under it (a card pruned from the tray, a trade gone, no longer
         /// possible or re-digested) close it with the line that says so; the
-        /// yes is lit only while it may act; Accept's arm reads on the yes; a
+        /// yes is lit while the view's terms pass (a missing sign-in is refused at the press; L5, FIX 1); Accept's arm reads on the yes; a
         /// line said since the view opened (the page's status line is under
         /// it) shows on the view.</summary>
         private static void RefreshConfirm()

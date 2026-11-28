@@ -312,6 +312,22 @@ namespace CompetitiveRounds
             adminLogMark.Clear();
             adminLogHeld = "";
             adminLogDrawn = null;
+            // FIX 1 M1: the Log page's filters (a player's and an actor's id and name taken from an answer, the
+            // kind, the search text) and its page keys, and the quarantine rows' entries, go with the authority
+            adminLogPlayer = "";
+            adminLogPlayerName = "";
+            adminLogKind = "";
+            adminLogKindLabel = "";
+            adminLogActor = "";
+            adminLogActorName = "";
+            adminLogSearch = "";
+            adminLogAsked = "";
+            adminLogKeys.Clear();
+            adminLogAfter = "";
+            adminLogSeek = false;
+            adminLogSeekAt = null;
+            adminLogSeekAction = "";
+            adminQuarantineRowBindings.Clear();
             playerReportOpen = 0;
             ClearAdminPages();
             dirty = true;
@@ -436,7 +452,8 @@ namespace CompetitiveRounds
             if (string.IsNullOrEmpty(sid)) return;
             if (!ApiClient.IsAdmin) return;
             int shown = (int)AdminMenuRules.ClampPage(adminPage, true);
-            // M7 (FIX2): one opening asks each page's reads once, whichever path reaches it first.
+            // M7 (FIX2): a page's reads are asked when an opening reaches it and not again while it stays the
+            // page; only the last page asked is remembered, so A, B, A asks A twice (L5, FIX 1).
             if (!AdminMenuRules.AskOnOpen(press, adminAskedOpen, adminAskedPage, AdminOpening, shown)) return;
             adminAskedOpen = AdminOpening; adminAskedPage = shown;
             switch ((AdminMenuRules.Page)shown)

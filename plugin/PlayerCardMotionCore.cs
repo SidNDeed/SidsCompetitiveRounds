@@ -289,8 +289,9 @@ namespace CompetitiveRounds
     /// name is asked first. A 404 on it -- an older server answers a name it
     /// does not know with 404 "Not found", and every server answers an atlas
     /// over its cap with 404 motion_too_large -- moves that address to the
-    /// released name ONCE: the larger address is remembered and never asked
-    /// again, the request gate is not told, and the released name's own answer
+    /// released name: the larger address is remembered and not asked again while it
+    /// stands among the last MAX_KEYS addresses remembered (an older one is let go
+    /// and may be asked once more), the request gate is not told, and the released name's own answer
     /// goes through the gate as before (any refusal of it ends the visit's
     /// requests). Nothing else falls back; a released name never does.</summary>
     internal sealed class SizeFallback

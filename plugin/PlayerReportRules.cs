@@ -155,7 +155,8 @@ namespace CompetitiveRounds
         internal enum Outcome
         {
             Sent, SentWithoutLog, AlreadyReported, DailyLimit, SignIn, TurnedOff,
-            Unavailable, GameGone, NotInGame, TooLarge, NeedsUpdate, NotAccepted, NotSent
+            Unavailable, GameGone, NotInGame, TooLarge, NeedsUpdate, NotAccepted, NotSent,
+            TooLargeNoLog   // FIX 1 L2: a 413 to a report sent without the log (Apply)
         }
 
         /// <summary>What an answer closes Send for. Same = this exact request
@@ -229,6 +230,7 @@ namespace CompetitiveRounds
                 case Outcome.GameGone: return I18n.Tr("That game can no longer be reported.");
                 case Outcome.NotInGame: return I18n.Tr("That player was not in that game.");
                 case Outcome.TooLarge: return I18n.Tr("The report is too large. Send it without the log.");
+                case Outcome.TooLargeNoLog: return I18n.Tr("The report is too large to send.");
                 case Outcome.NeedsUpdate: return I18n.Tr("Update the mod to use player reports.");
                 case Outcome.NotAccepted: return I18n.Tr("The report was not accepted.");
                 default: return I18n.Tr("The report could not be sent. Try again later.");
@@ -425,6 +427,8 @@ namespace CompetitiveRounds
         {
             AnswerRow row = FindAnswer(status, code);
             Outcome o = row.Outcome;
+            // FIX 1 L2: "send it without the log" is said only to a report that had one
+            if (o == Outcome.TooLarge && !withLog) o = Outcome.TooLargeNoLog;
             switch (row.Closes)
             {
                 case Closes.Same: CloseOnce(st.Refused, SameKey(game, other, reason, details, withLog), o); break;

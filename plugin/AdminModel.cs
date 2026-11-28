@@ -260,6 +260,12 @@ namespace CompetitiveRounds
             internal bool GaveUp { get { return _mark.GaveUp(_clock()); } }
             /// <summary>A read starts, driven by the host hostGone reads; its generation.</summary>
             internal int Begin(Func<bool> hostGone) { return _mark.Begin(hostGone, _clock()); }
+            /// <summary>The latest read's generation (ApiClient takes it right after AskList).</summary>
+            internal int Gen { get { return _mark.Gen; } }
+            /// <summary>FIX 1 M2: whether read g is the latest; a fetcher asks it before it keeps
+            /// anything of an answer, so an older read's rows never stand under a newer read's
+            /// time or caption.</summary>
+            internal bool IsCurrent(int g) { return _mark.IsCurrent(g); }
             /// <summary>The answer of read g; false, and nothing changed, for an older read.</summary>
             internal bool End(int g, bool ok, DateTime now)
             {

@@ -220,7 +220,8 @@ namespace CompetitiveRounds
         }
 
         /// <summary>A list of words, one more word at its end: the list's separator is
-        /// the catalogue's (M9), never code's.</summary>
+        /// the catalogue's (M9) where the locale has the entry; else, or when formatting fails, I18n.TrCF's
+        /// own "{0}, {1}" (L5, FIX 1).</summary>
         internal static string WordList(string list, string word) { return I18n.TrCF("admin word list", "{0}, {1}", list, word); }
 
         /// <summary>Today against the mean of the seven full days before, with

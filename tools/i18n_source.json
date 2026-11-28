@@ -3129,6 +3129,7 @@
   "The report details are too long.",
   "The report details contain characters that are not allowed.",
   "The report details repeat one character too many times.",
+  "The report is too large to send.",
   "The report is too large. Send it without the log.",
   "The report request could not be started",
   "The report was not accepted.",
@@ -4093,6 +4094,7 @@
   "{0} + {1} more",
   "{0} - cycle the chat overlay mode",
   "{0} - cycle your equipped map skins",
+  "{0} - done",
   "{0} - move.  {1} - jump",
   "{0} - open / close the competitive menu",
   "{0} - open in-game chat",
@@ -10358,7 +10360,7 @@
   "Done.": {
    "surface": "NativeUI",
    "location": "ShowArtistResult",
-   "kind": "ShowNotification"
+   "kind": "ShowAdminNotification"
   },
   "Dot": {
    "surface": "NativeUI",
@@ -10738,7 +10740,7 @@
   "Enter a denial reason first.": {
    "surface": "CompetitiveUI",
    "location": "DrawCosmeticReview",
-   "kind": "ShowNotification"
+   "kind": "ShowAdminNotification"
   },
   "Enter a whole number from 1 to 2000 gold for this bet.": {
    "surface": "NativeUI",
@@ -11228,12 +11230,12 @@
   "Flag marked as confirmed.": {
    "surface": "CompetitiveUI",
    "location": "SubmitFlagEvidenceVerdict",
-   "kind": "ShowNotification"
+   "kind": "ShowAdminNotification"
   },
   "Flag marked false positive.": {
    "surface": "CompetitiveUI",
    "location": "SubmitFlagEvidenceVerdict",
-   "kind": "ShowNotification"
+   "kind": "ShowAdminNotification"
   },
   "Flagged Matches": {
    "surface": "NativeUI.Admin",
@@ -13618,7 +13620,7 @@
   "Manual restoration marked complete.": {
    "surface": "CompetitiveUI",
    "location": "SubmitFlagRestorationComplete",
-   "kind": "ShowNotification"
+   "kind": "ShowAdminNotification"
   },
   "Map color schemes. Equip as many as you like and cycle between your owned colors with {0} in-game.": {
    "surface": "NativeUI",
@@ -13678,7 +13680,7 @@
   "Marked false positive. You still need to repair the rewards and series by hand.": {
    "surface": "CompetitiveUI",
    "location": "SubmitFlagEvidenceVerdict",
-   "kind": "ShowNotification"
+   "kind": "ShowAdminNotification"
   },
   "Marksman": {
    "surface": "shop catalog",
@@ -17123,7 +17125,7 @@
   "Report approved for recovery - an ordered replay is still required.": {
    "surface": "NativeUI",
    "location": "OnAdminQuarantineAction",
-   "kind": "ShowNotification, Tr"
+   "kind": "ShowAdminNotification, Tr"
   },
   "Report closed.": {
    "surface": "PlayerReportUI",
@@ -17133,7 +17135,7 @@
   "Report dismissed for good.": {
    "surface": "NativeUI",
    "location": "OnAdminQuarantineAction",
-   "kind": "ShowNotification, Tr"
+   "kind": "ShowAdminNotification, Tr"
   },
   "Report failed to send - try again in a moment.": {
    "surface": "NativeUI",
@@ -19873,6 +19875,11 @@
   "The report details repeat one character too many times.": {
    "surface": "MailClient",
    "location": "ErrorDetail",
+   "kind": "Tr"
+  },
+  "The report is too large to send.": {
+   "surface": "PlayerReportRules",
+   "location": "AnswerText",
    "kind": "Tr"
   },
   "The report is too large. Send it without the log.": {
@@ -24695,6 +24702,11 @@
    "location": "BuildKeyboard",
    "kind": "TrF"
   },
+  "{0} - done": {
+   "surface": "NativeUI",
+   "location": "ShowModerationLate",
+   "kind": "TrF"
+  },
   "{0} - move.  {1} - jump": {
    "surface": "InfoViz",
    "location": "BuildKeyboard",
@@ -24712,7 +24724,7 @@
   },
   "{0} - refused": {
    "surface": "NativeUI",
-   "location": "ShowModerationRefusal",
+   "location": "ShowModerationLate, ShowModerationRefusal",
    "kind": "TrF"
   },
   "{0} - shoot.  {1} - block": {

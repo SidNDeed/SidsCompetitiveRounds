@@ -173,8 +173,8 @@ namespace CompetitiveRounds
 
         /// <summary>The player search's clock: it asks once typing has rested
         /// PlayerQueryRest seconds on a text of at least PlayerQueryMin
-        /// characters (trimmed) that it has not asked already, never on every
-        /// key; each ask takes a serial, and an answer is shown only when it is
+        /// characters (trimmed) that it has not asked already, so keys typed closer than the rest
+        /// ask once (keys typed slower each ask, L5 FIX 1); each ask takes a serial, and an answer is shown only when it is
         /// the answer to the LATEST ask, so an older answer never replaces a
         /// newer one. A text shorter than the minimum shows nothing and forgets
         /// the last ask, so typing the same text again asks again.</summary>
@@ -469,8 +469,8 @@ namespace CompetitiveRounds
         /// the accept call: a view is open for this kind, it drew the terms
         /// asked now (its key is the key now: the proposal's terms for Send,
         /// the trade and its digest for Accept), each side holds a card, and
-        /// the cards the view drew are exactly the cards of each side. No
-        /// other path reaches either call.</summary>
+        /// the cards the view drew are exactly the cards of each side. Beside
+        /// the view's yes, only a busy answer's retry of the same terms (RetryLater) reaches either call (L5, FIX 1).</summary>
         internal static bool ConfirmMayAct(ConfirmKind open, ConfirmKind asked, string drawnKey, string keyNow,
                                            IList<string> give, IList<string> get, IList<string> drawnGive, IList<string> drawnGet)
         {

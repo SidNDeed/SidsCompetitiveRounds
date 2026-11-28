@@ -77,6 +77,18 @@ namespace CompetitiveRounds
             return r;
         }
 
+        /// <summary>FIX 1 L4: the server's maintenance answer: status 503 and a body that is one
+        /// JSON object whose "error" is the string "maintenance" (main.py's maintenance_gate,
+        /// {"error": "maintenance", "retry_after": 30}). Every other 503 (session_check_unavailable,
+        /// read_replica, queue_contended, a proxy's page) is not.</summary>
+        internal static bool IsMaintenance(long status, string body)
+        {
+            if (status != 503 || string.IsNullOrEmpty(body)) return false;
+            Dictionary<string, string> m; string raw, err;
+            return Members(body.Trim(), out m) && m.TryGetValue("error", out raw)
+                   && JsonString(raw.Trim(), out err) && err == "maintenance";
+        }
+
         /// <summary>True when resp is a refusal with this status whose detail is
         /// an object with error == code.</summary>
         internal static bool IsDetailError(string resp, int status, string code)

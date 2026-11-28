@@ -90,6 +90,9 @@ namespace CompetitiveRounds
         internal const string ShopSelectedRow = "shop selected row";
         internal const string AchievementEarners = "achievement earners";
         internal const string LadderOpen = "title ladder entry, open";
+        internal const string LadderDrop = "title ladder dropdown";
+        internal const string LadderDropRow = "title ladder dropdown row";
+        internal const string LadderDropHeld = "title ladder dropdown, held tier";
 
         /// <summary>One surface: its name, its tint as the image is painted (r, g, b and alpha, 0 to 1) and the name of
         /// what it lies on.</summary>
@@ -107,9 +110,11 @@ namespace CompetitiveRounds
         /// <summary>The table of surfaces, in one order: the mail list's read and unread rows (MailUI.C_ROW,
         /// C_ROWUNREAD), the FFA tab's recent match row (CreateFfaRecentMatchRow's panel), the shop's row and selected
         /// row (NativeUI.C_PANEL, C_ROWSEL), the achievement earners panel, and the title ladder's open entry (its
-        /// rung's colour times 0.35 at alpha 0.95; this row is a white rung, the lightest). Each lies on the page. The
-        /// same numbers stand beside the images in the code; test_ui_pass_client.py refuses the two, row by row, when
-        /// one number differs.</summary>
+        /// rung's colour times 0.35 at alpha 0.95; this row is a white rung, the lightest), then (FIX 1 M5) the title
+        /// ladder's dropdown (TitleLaddersUI.C_DROP), its tier row (C_CARD) and its held tier's row (its rung's colour
+        /// times 0.45 at alpha 0.95; a white rung, the lightest). The dropdown lies on the page and its two rows on the
+        /// dropdown; every other surface lies on the page. The same numbers stand beside the images in the code;
+        /// test_ui_pass_client.py refuses the two, row by row, when one number differs.</summary>
         internal static readonly Surface[] Surfaces = {
             new Surface(MailRow, 0.14f, 0.15f, 0.19f, 0.92f, Page),
             new Surface(MailUnreadRow, 0.17f, 0.21f, 0.30f, 0.95f, Page),
@@ -117,7 +122,18 @@ namespace CompetitiveRounds
             new Surface(ShopRow, 0.10f, 0.11f, 0.14f, 0.92f, Page),
             new Surface(ShopSelectedRow, 0.20f, 0.32f, 0.47f, 0.95f, Page),
             new Surface(AchievementEarners, 0.10f, 0.12f, 0.17f, 0.95f, Page),
-            new Surface(LadderOpen, 0.35f, 0.35f, 0.35f, 0.95f, Page) };
+            new Surface(LadderOpen, 0.35f, 0.35f, 0.35f, 0.95f, Page),
+            new Surface(LadderDrop, 0.08f, 0.09f, 0.12f, 0.97f, Page),
+            new Surface(LadderDropRow, 0.07f, 0.08f, 0.10f, 0.97f, LadderDrop),
+            new Surface(LadderDropHeld, 0.45f, 0.45f, 0.45f, 0.95f, LadderDrop) };
+
+        /// <summary>FIX 1 M5: a tint (channels and alpha 0 to 1) laid on the model <paramref name="beneath"/>
+        /// ("#RRGGBB") as Model lays a surface on what it lies on, on the lighter side: a button on its row.</summary>
+        internal static string On(string beneath, double r, double g, double b, double a)
+        {
+            string tinted = ReadableColorRules.TintedOn(beneath, r, g, b, a);
+            return Lum(tinted) >= Lum(beneath) ? tinted : beneath;
+        }
 
         /// <summary>A surface's model, "#RRGGBB": its tint laid over the model of what it lies on, in linear light
         /// (ReadableColorRules.TintedOn), on the lighter side: where the tinted surface is darker than what it lies on

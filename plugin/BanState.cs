@@ -161,7 +161,7 @@ namespace CompetitiveRounds
 
         /// <summary>The lock's half of ApiClient's local refusal check: null
         /// when `url` may be sent, else "banned". Each refused path is logged
-        /// once; the line names no path (M1, FIX2: a log line reachable from an
+        /// once while one lock stands (a new lock clears the record, L5 FIX 1); the line names no path (M1, FIX2: a log line reachable from an
         /// admin completion holds literals and outcome forms only).</summary>
         internal static string Refusal(string url)
         {

@@ -205,6 +205,15 @@ namespace CompetitiveRounds
             return b.Banned ? Outcome.Banned : Outcome.NotBanned;
         }
 
+        /// <summary>FIX 1 L3: the status a note names: the answer's own "HTTP nnn:" when it carries
+        /// one, else the status measured for it (a default GET's refusal is Unity's error line), else 0.</summary>
+        internal static int NoteStatus(string resp, long measured)
+        {
+            int s = StatusOf(resp);
+            if (s != 0) return s;
+            return measured > 0 && measured < 1000 ? (int)measured : 0;
+        }
+
         /// <summary>The HTTP status of an "HTTP nnn: body" answer, else 0.</summary>
         internal static int StatusOf(string resp)
         {

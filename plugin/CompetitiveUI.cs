@@ -30,6 +30,12 @@ namespace CompetitiveRounds
         /// the duration rather than replacing it (Aug 12 review r2/r3).</summary>
         private static float notifCriticalUntil = 0f;
         private struct QueuedNotif { public string text; public Color color; public float dur; }
+        /// <summary>FIX 1 M1: the slot's text was made by an admin or artist page
+        /// (ShowAdminNotification). Every other writer of the slot
+        /// clears it. DropAdminNotifications erases such a text, and DropAdminData calls it at
+        /// every departure from a page and at the end of the authority; the draw erases it
+        /// when its time is up.</summary>
+        private static bool notifAdmin;
         private static GUIStyle notifStyle;
 
         // Match status
@@ -61,7 +67,35 @@ namespace CompetitiveRounds
             notifText = text;
             notifColor = color;
             notifTimer = duration;
+            notifAdmin = false;
             return true;
+        }
+
+        /// <summary>FIX 1 M1: the toast of an admin or artist page (the moderation,
+        /// ban, quarantine, artist, alert, cosmetic review and flag review results). It
+        /// shows as ShowNotification does and is erased with its page and with the
+        /// authority (DropAdminNotifications).</summary>
+        internal static bool ShowAdminNotification(string text, Color color, float duration = 5f)
+        {
+            bool placed = ShowNotification(text, color, duration);
+            if (placed) notifAdmin = true;
+            return placed;
+        }
+
+        /// <summary>FIX 1 M1: closes and erases the toast an admin page made. No admin page
+        /// queues a toast (QueueNotification's callers are the match, series, gold and
+        /// server-notice toasts), so the slot is the only place one stands. Called by
+        /// DropAdminData (each departure from a page, and the end of the authority).</summary>
+        internal static void DropAdminNotifications()
+        {
+            if (notifAdmin) DropAdminNotificationSlot();
+        }
+
+        private static void DropAdminNotificationSlot()
+        {
+            notifText = "";
+            notifTimer = 0f;
+            notifAdmin = false;
         }
 
         /// <summary>Item 19: is the toast slot showing exactly this text right
@@ -96,6 +130,7 @@ namespace CompetitiveRounds
             notifText = text;
             notifColor = color;
             notifTimer = duration;
+            notifAdmin = false;
             notifCriticalUntil = Time.unscaledTime + duration;
             // A critical cue OWNS the whole notification surface for its
             // duration (#356), and the set band is part of that surface. This
@@ -2349,7 +2384,7 @@ namespace CompetitiveRounds
 
         // BINDER-UI-1 B3: the binder's player search, next to the card search.
         // The field writes its text to PlayerCardsUI.PlayerSearchTyped, whose
-        // clock asks /players/search once typing has rested (never per key)
+        // clock asks /players/search once typing has rested (keys typed slower than the rest each ask)
         // and drops an older answer. The matches stand as a short list right
         // under the field, drawn here in IMGUI so it paints over the cards; while
         // it stands it owns the clicks (PlayerCardsUI.PlayerListOwnsInput, a
@@ -2384,7 +2419,8 @@ namespace CompetitiveRounds
                 // every frame: the clock's rest is measured while nothing is typed
                 PlayerCardsUI.PlayerSearchTyped(next);
                 if (!PlayerCardsUI.PlayerListShows) return;
-                if (binderPlayerSearchFocused && ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { PlayerCardsUI.ClosePlayerList(); ev.Use(); return; }
+                // FIX 1 M4: Escape over the list is the shared dispatcher's (EscapeTarget.BinderPlayerList),
+                // which takes the press in Update before this draw sees it
                 var matches = PlayerCardsUI.PlayerMatches;
                 int rows = Mathf.Max(1, matches.Count);
                 var listRect = new Rect(fieldRect.x, fieldRect.yMax + 2f, Mathf.Max(fieldRect.width, 260f), rows * BINDER_PLAYER_ROW_H + 4f);
@@ -5007,6 +5043,9 @@ namespace CompetitiveRounds
                  | Esc(NativeUI.TournBetsPopupOpen, EscapeTarget.TournBetsPopup)
                  | Esc(NativeUI.RecentTournPopupOpen, EscapeTarget.RecentTournPopup)
                  | Esc(NativeUI.UtilityPopupOpen, EscapeTarget.UtilityPopup)
+                 | Esc(PlayerCardsUI.CardPopupOpen, EscapeTarget.BinderCard)              // FIX 1 M4
+                 | Esc(PlayerCardsUI.ConfirmOpen, EscapeTarget.BinderConfirm)
+                 | Esc(PlayerCardsUI.PlayerListOwnsInput, EscapeTarget.BinderPlayerList)
                  | Esc(ProfileCard.IsPinned, EscapeTarget.ProfileCard);
         }
 
@@ -5069,6 +5108,9 @@ namespace CompetitiveRounds
                 case EscapeTarget.TournBetsPopup: NativeUI.HideTournamentBetsPopup(); return true;
                 case EscapeTarget.RecentTournPopup: NativeUI.HideRecentTournamentsPopup(); return true;
                 case EscapeTarget.UtilityPopup: NativeUI.CloseUtilityPopup(); return true;
+                case EscapeTarget.BinderCard: PlayerCardsUI.HideCardPopup(); return true;   // FIX 1 M4: the card alone, the binder stays
+                case EscapeTarget.BinderConfirm: PlayerCardsUI.CloseConfirmView(); return true;
+                case EscapeTarget.BinderPlayerList: PlayerCardsUI.ClosePlayerList(); return true;
                 case EscapeTarget.ProfileCard: return ProfileCard.ConsumeEscape();
             }
             return false;
@@ -6008,8 +6050,8 @@ namespace CompetitiveRounds
                 {
                     cosReviewFlight.Release(crG);
                     if (!cosReviewOpen) return;
-                    if (ok) { ShowNotification($"Approved '{nm}'.", new Color(0.4f, 0.9f, 0.5f), 5f); RemoveCosReview(sid); }
-                    else ShowNotification("Approve failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
+                    if (ok) { ShowAdminNotification($"Approved '{nm}'.", new Color(0.4f, 0.9f, 0.5f), 5f); RemoveCosReview(sid); }
+                    else ShowAdminNotification("Approve failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
                 });
             }
             if (!cosReviewBusy && GUI.Button(new Rect(x + 142, by, 120, 32), "Deny"))
@@ -6018,7 +6060,7 @@ namespace CompetitiveRounds
                 string note = (cosReviewDenialReason ?? "").Trim();
                 if (string.IsNullOrEmpty(note))
                 {
-                    ShowNotification("Enter a denial reason first.", new Color(1f, 0.7f, 0.4f), 4f);
+                    ShowAdminNotification("Enter a denial reason first.", new Color(1f, 0.7f, 0.4f), 4f);
                 }
                 else
                 {
@@ -6029,8 +6071,8 @@ namespace CompetitiveRounds
                     {
                         cosReviewFlight.Release(crG);
                         if (!cosReviewOpen) return;
-                        if (ok) { ShowNotification($"Denied '{nm}'.", new Color(1f, 0.7f, 0.4f), 4f); RemoveCosReview(sid); }
-                        else ShowNotification("Deny failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
+                        if (ok) { ShowAdminNotification($"Denied '{nm}'.", new Color(1f, 0.7f, 0.4f), 4f); RemoveCosReview(sid); }
+                        else ShowAdminNotification("Deny failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
                     });
                 }
             }
@@ -6247,6 +6289,7 @@ namespace CompetitiveRounds
             flagEvidenceFlight.Clear();
             flagRepairConfirm = false;
             flagEvidenceEntry = null;
+            DropAdminNotifications();   // FIX 1 M1: the toasts these pages made go with them
         }
 
         /// <summary>H1 (CLIENT-FOLD-4-FIX2): one closer of NativeUI.PageSurfaces. The
@@ -6282,14 +6325,14 @@ namespace CompetitiveRounds
                 if (!flagEvidenceOpen || flagEvidenceEntry != entry) return;
                 if (!ok)
                 {
-                    ShowNotification("Flag review failed: " + CosTrunc(resp, 100),
+                    ShowAdminNotification("Flag review failed: " + CosTrunc(resp, 100),
                         new Color(1f, 0.45f, 0.4f), 6f);
                     return;
                 }
                 bool restorationRequired = resp != null
                     && (resp.Contains("\"restoration_required\":true")
                         || resp.Contains("\"restoration_required\": true"));
-                ShowNotification(
+                ShowAdminNotification(
                     restorationRequired
                         ? "Marked false positive. You still need to repair the rewards and series by hand."
                         : action == "confirmed_cheat"
@@ -6317,11 +6360,11 @@ namespace CompetitiveRounds
                 if (!flagEvidenceOpen || flagEvidenceEntry != entry) return;
                 if (!ok)
                 {
-                    ShowNotification("Could not close repair reminder: " + CosTrunc(resp, 100),
+                    ShowAdminNotification("Could not close repair reminder: " + CosTrunc(resp, 100),
                         new Color(1f, 0.45f, 0.4f), 6f);
                     return;
                 }
-                ShowNotification("Manual restoration marked complete.",
+                ShowAdminNotification("Manual restoration marked complete.",
                     new Color(0.45f, 0.9f, 0.55f), 5f);
                 CloseFlagEvidence();
                 ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
@@ -9654,10 +9697,11 @@ namespace CompetitiveRounds
         private static void DrawNotification()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            if (notifTimer <= 0f && notifAdmin) DropAdminNotificationSlot();   // FIX 1 M1: an admin toast's text goes at its end
             if (notifTimer <= 0f && notifQueue.Count > 0)
             {
                 var n = notifQueue[0]; notifQueue.RemoveAt(0);
-                notifText = n.text; notifColor = n.color; notifTimer = n.dur;
+                notifText = n.text; notifColor = n.color; notifTimer = n.dur; notifAdmin = false;
             }
             if (notifTimer <= 0f) return;
             // OnGUI runs 2+ times per frame (Layout + Repaint + one per input event);

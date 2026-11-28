@@ -3127,7 +3127,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { answer(true, false, "outdated", true); yield break; }
                 HandleSessionReject(request, token);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 answer(true, success, success ? request.downloadHandler.text : FormatRequestError(request), true);
             }
         }
@@ -5896,11 +5896,11 @@ namespace CompetitiveRounds
 
                 if (HandleVersionGate(request)) { callback(false, null, 426, "outdated"); yield break; }
                 rgv = ReadGateVerdict(request, ReadGateBody(request, handler), rgAttempts, _rgTok);
-                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request.responseCode);
+                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request);
                 else
                 {
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 byte[] data = null;
                 string err = null;
                 if (handler.Refused) { success = false; err = "over the " + cap + "-byte cap"; }
@@ -6086,11 +6086,11 @@ namespace CompetitiveRounds
 
                 if (HandleVersionGate(request)) { callback(false, null, 426); yield break; }
                 rgv = ReadGateVerdict(request, ReadGateBody(request, handler), rgAttempts, _rgTok);
-                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request.responseCode);
+                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request);
                 else
                 {
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 byte[] data = null;
                 if (handler.Refused)
                 {
@@ -6149,7 +6149,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { callback(false, "outdated"); yield break; }
                 HandleSessionReject(request, _sentTok);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 callback(success, success ? request.downloadHandler.text : FormatRequestError(request));
             }
         }
@@ -7701,8 +7701,10 @@ namespace CompetitiveRounds
         public static void FetchArtistsList(Action<bool> callback = null)
         {
             callback = AskList(ArtistsList, callback);
+            int lg = ArtistsList.Gen;
             Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/artists", (ok, resp) =>
             {
+                if (!ArtistsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (ok)
                 {
                     var list = new List<ArtistBlockEntry>();
@@ -8482,13 +8484,19 @@ namespace CompetitiveRounds
         private static string Trunc120(string s) =>
             string.IsNullOrEmpty(s) ? "" : (s.Length > 120 ? s.Substring(0, 120) + "..." : s);
 
+        /// <summary>FIX 1 L3: the HTTP status GetRequest measured for the answer whose completion
+        /// is running: set around its callback and put back after it, 0 outside one.</summary>
+        private static long _answerStatus;
+
         /// <summary>F3 (CLIENT-FOLD-4-FIX1): what an admin or moderator request writes
         /// about its answer. The log is uploaded (with a bug report, and by the log upload), so it holds
         /// the outcome, the status code and the length, never the body of an answer or
         /// of an error (which can carry another account's id, name, reason or region).</summary>
+        /// FIX 1 L3: the status is the one measured for this answer (BanRules.NoteStatus): a default
+        /// GET's refusal reaches its completion as Unity's error line, which carries no "HTTP nnn:".
         internal static string AnswerNote(bool ok, string answer)
         {
-            return (ok ? "OK" : "FAIL") + " (HTTP " + BanRules.StatusOf(answer) + ", " + (answer ?? "").Length + " chars)";
+            return (ok ? "OK" : "FAIL") + " (HTTP " + BanRules.NoteStatus(answer, _answerStatus) + ", " + (answer ?? "").Length + " chars)";
         }
 
         // ── Admin ↔ translation moderators (bug #158) ─────────
@@ -8513,10 +8521,12 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
             callback = AskList(TranslatorsList, callback);
+            int lg = TranslatorsList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:i18n_grants_list:");
             string url = $"{baseUrl}/api/v1/admin/i18n/grants/list?admin_steam_id={Escape(adminSteamId)}&sig={sig}";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, resp) =>
             {
+                if (!TranslatorsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok || string.IsNullOrEmpty(resp))
                 {
                     Plugin.Log.LogWarning("[ADMIN] i18n grants list " + AnswerNote(false, resp));
@@ -8602,10 +8612,12 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
             callback = AskList(FlaggedList, callback);
+            int lg = FlaggedList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_flagged:");
             string url = $"{baseUrl}/api/v1/admin/flagged-matches?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_reviewed={(includeReviewed?"true":"false")}&limit=50";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
+                if (!FlaggedList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok) { Plugin.Log.LogWarning("[ADMIN] flagged fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try
                 {
@@ -8678,13 +8690,15 @@ namespace CompetitiveRounds
             AdminQuarantineError = "";
             NativeUI.MarkDirty();
             callback = AskList(RejectedList, callback);
+            int lg = RejectedList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:quarantine:list");
             string url = $"{baseUrl}/api/v1/admin/quarantine"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                QuarantineFlight.Release(qG);
+                QuarantineFlight.Release(qG);   // the quarantine's own flight mark (its generation qG) first
+                if (!RejectedList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok)
                 {
                     AdminQuarantineError = string.IsNullOrEmpty(body) ? "request failed" : body;
@@ -8876,10 +8890,12 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
             callback = AskList(SeriesList, callback);
+            int lg = SeriesList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_recent_series:");
             string url = $"{baseUrl}/api/v1/admin/recent-series?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=40";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
+                if (!SeriesList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok) { Plugin.Log.LogWarning("[ADMIN] recent-series fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try { CachedAdminSeries = ParseAdminSeries(body); callback?.Invoke(true); }
                 catch (Exception ex) { Plugin.Log.LogWarning("[ADMIN] recent-series parse: " + ex.GetType().Name); callback?.Invoke(false); }
@@ -9545,12 +9561,14 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
             callback = AskList(AdminsList, callback);
+            int lg = AdminsList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admins_list:");
             string url = $"{baseUrl}/api/v1/admin/admins"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
+                if (!AdminsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok)
                 {
                     AdminAdminsError = string.IsNullOrEmpty(body) ? "request failed" : body;
@@ -9611,12 +9629,14 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(steamId)) { callback?.Invoke(false); return; }
             callback = AskList(MutesList, callback);
+            int lg = MutesList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{steamId}:chat_mutes_list:");
             string url = $"{baseUrl}/api/v1/chat/moderate/mutes"
                        + $"?steam_id={UnityWebRequest.EscapeURL(steamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
             Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
+                if (!MutesList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok)
                 {
                     ChatMutesError = string.IsNullOrEmpty(body) ? "request failed" : body;
@@ -16131,12 +16151,14 @@ namespace CompetitiveRounds
         public static void FetchAdminAlerts(Action<bool> onDone = null)
         {
             onDone = AskList(AlertsList, onDone);
+            int lg = AlertsList.Gen;
             string admin = MatchTracker.LocalSteamId;
             string sig = ComputeAdminHmacHex($"admin:{admin}:alerts_list:");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/alerts/list?admin_steam_id={Escape(admin)}&sig={sig}",
                 UnderSameAuthority((ok, resp) =>
                 {
+                    if (!AlertsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                     if (!ok) { onDone(false); return; }
                     try
                     {
@@ -25793,10 +25815,16 @@ namespace CompetitiveRounds
         public static bool LastResponseWasMaintenance = false;
         private static int _apiAttemptSerial;
         private static void NoteAttempt() { LastApiAttemptAt = Time.unscaledTime; _apiAttemptSerial++; }
-        private static void NoteResult(bool success, long httpCode)
+        /// <summary>FIX 1 L4: only the server's maintenance answer (503 with error "maintenance",
+        /// ServerTextRules.IsMaintenance) raises the maintenance state; another 503 (a session check
+        /// that could not be made, a contended queue, the read-only standby) is a failure like any other.</summary>
+        private static void NoteResult(bool success, UnityWebRequest request)
         {
-            if (success) { LastApiSuccessAt = Time.unscaledTime; LastResponseWasMaintenance = false; }
-            else if (httpCode == 503) { LastResponseWasMaintenance = true; }
+            if (success) { LastApiSuccessAt = Time.unscaledTime; LastResponseWasMaintenance = false; return; }
+            long code = request != null ? request.responseCode : 0;
+            string body = null;
+            if (code == 503) { try { body = request.downloadHandler != null ? request.downloadHandler.text : null; } catch { body = null; } }
+            if (ServerTextRules.IsMaintenance(code, body)) LastResponseWasMaintenance = true;
         }
 
         // A request this client aborts itself (PostRequestRaw's abortIf: the
@@ -26143,14 +26171,20 @@ namespace CompetitiveRounds
                     {
                         if (sessionAware && rgv.Next == ReadGateRules.Next.Deliver) HandleSessionReject(request, _sentTok);
                         bool success = request.result == UnityWebRequest.Result.Success;
-                        NoteResult(success, request.responseCode);
+                        NoteResult(success, request);
                         if (onResponseCode != null) onResponseCode(request.responseCode);
-                        callback(success, success
-                            ? request.downloadHandler.text
-                            : (detailedErrors ? FormatRequestError(request) : request.error));
+                        long heldStatus = _answerStatus;   // FIX 1 L3: the completion's notes read the measured status
+                        _answerStatus = request.responseCode;
+                        try
+                        {
+                            callback(success, success
+                                ? request.downloadHandler.text
+                                : (detailedErrors ? FormatRequestError(request) : request.error));
+                        }
+                        finally { _answerStatus = heldStatus; }
                         yield break;
                     }
-                    NoteResult(false, request.responseCode);
+                    NoteResult(false, request);
                 }
                 if (rgv.Next == ReadGateRules.Next.DelayRetry)
                     yield return new WaitForSecondsRealtime((float)rgv.Delay);
@@ -26408,7 +26442,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { callback(false, "outdated"); yield break; }
                 HandleSessionReject(request, _sentTok);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 callback(
                     success,
                     success
@@ -26515,7 +26549,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { callback(false, "outdated"); yield break; }
                 HandleSessionReject(request, _sentTok);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 callback(success, success ? request.downloadHandler.text : FormatRequestError(request));
             }
         }
@@ -26628,7 +26662,7 @@ namespace CompetitiveRounds
                     HandleSessionReject(request, _sentTok);
 
                     bool success = request.result == UnityWebRequest.Result.Success;
-                    NoteResult(success, request.responseCode);
+                    NoteResult(success, request);
                     if (success)
                     {
                         callback(true, request.downloadHandler.text, allAnswered);

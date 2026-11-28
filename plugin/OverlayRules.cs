@@ -72,7 +72,7 @@ namespace CompetitiveRounds
     /// them is what OverlayRules.EscapeCloses reads, and a single one is its answer
     /// (None: no surface takes the press and the page closes).</summary>
     [Flags]
-    internal enum EscapeTarget
+    internal enum EscapeTarget : long
     {
         None = 0,
         Capture = 1 << 0, ArtistPicker = 1 << 1, Confirm = 1 << 2, PlayerSearch = 1 << 3,
@@ -85,6 +85,9 @@ namespace CompetitiveRounds
         DanceWheel = 1 << 22, UtilityPopup = 1 << 23, ProfileCard = 1 << 24,
         InfoPopup = 1 << 25, ListPicker = 1 << 26,   // M5: the overlay canvas's popups over the page
         LangPrompt = 1 << 27, CardPreview = 1 << 28, TournBetsPopup = 1 << 29, RecentTournPopup = 1 << 30,
+        // CLIENT-FOLD-6 FIX 1 M4: the binder's surfaces over the Collection page (uGUI children of
+        // the overlay root): the large card view, the trade's confirm view, the player match list
+        BinderCard = 1L << 31, BinderConfirm = 1L << 32, BinderPlayerList = 1L << 33,
     }
 
     /// <summary>One Escape's step in the admin report viewer.</summary>
@@ -107,7 +110,9 @@ namespace CompetitiveRounds
         /// the list picker, the tournament bets and recent tournaments popups (all on
         /// the overlay canvas, over the page and the utility
         /// popup), the utility
-        /// popup, then a pinned profile card. None when no surface stands: the page
+        /// popup, the binder's large card view, its trade confirm view and its player
+        /// match list (FIX 1 M4: the card a confirm view shows opens above it), then a
+        /// pinned profile card. None when no surface stands: the page
         /// closes. A child stands above the surface that opens it (the form's list
         /// picker and log preview above the form). CompetitiveUI.ConsumePromptEscape
         /// asks it, once per press, from NativeUI.Tick.</summary>
@@ -143,6 +148,9 @@ namespace CompetitiveRounds
             if (On(open, EscapeTarget.TournBetsPopup)) return EscapeTarget.TournBetsPopup;
             if (On(open, EscapeTarget.RecentTournPopup)) return EscapeTarget.RecentTournPopup;
             if (On(open, EscapeTarget.UtilityPopup)) return EscapeTarget.UtilityPopup;
+            if (On(open, EscapeTarget.BinderCard)) return EscapeTarget.BinderCard;
+            if (On(open, EscapeTarget.BinderConfirm)) return EscapeTarget.BinderConfirm;
+            if (On(open, EscapeTarget.BinderPlayerList)) return EscapeTarget.BinderPlayerList;
             if (On(open, EscapeTarget.ProfileCard)) return EscapeTarget.ProfileCard;
             return EscapeTarget.None;
         }

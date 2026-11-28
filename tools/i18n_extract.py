@@ -211,6 +211,9 @@ SITES = [
     (re.compile(r'CompetitiveUI\.ShowNotification(?:Critical)?\s*\('), (0,)),
     (re.compile(r'(?<![.\w])ShowNotification(?:Critical)?\s*\('), (0,)),
     (re.compile(r'(?<![.\w])QueueNotification\s*\('), (0,)),
+    # CLIENT-FOLD-6 FIX 1 M1: an admin page's toast goes through ShowAdminNotification (the same slot,
+    # the same translation); moving a site there must not retire its key either
+    (re.compile(r'(?:CompetitiveUI\.|(?<![.\w]))ShowAdminNotification\s*\('), (0,)),
     (re.compile(r'ShowInfoPopup\s*\('), (0, 1)),
     (re.compile(r'(?<![.\w])SettingsToggle\s*\('), (4,)),
     # Player Cards consent rows (c4): PlayerCardsUI.SettingsRow(parent, name,

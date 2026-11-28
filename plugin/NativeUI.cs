@@ -2712,7 +2712,7 @@ namespace CompetitiveRounds
             /* Bug #46: use IsInOnlineRoom, not IsInRoom — Photon's OfflineMode (Sandbox)
              * counts as "in a room" and lingers at the main menu after leaving Sandbox,
              * which kept inGameMode=true and hid the ranked Disable button until relaunch. */
-            AdminOpening++;   // M7 (FIX2): one opening asks each admin page's reads once, whichever path reaches it
+            AdminOpening++;   // M7 (FIX2): a new opening; AskOnOpen remembers only the last page asked within it (L5, FIX 1)
             bool inRoom=GameStateWatcher.IsInOnlineRoom;
             inGameMode=inRoom;
             // Always use our own overlay canvas - guarantees we render on top of all ROUNDS UI
@@ -2746,7 +2746,9 @@ namespace CompetitiveRounds
         /// <summary>H1 (CLIENT-FOLD-4-FIX2): the surfaces that stand over a page of the
         /// overlay, ONE list: the Bans page's details editor and links window, the list
         /// picker, the info popup, CompetitiveUI's prompts and admin windows, and the
-        /// player report form and the admin report viewer. Each closer empties what its
+        /// player report form and the admin report viewer, and (FIX 1 M3/M4) the binder's
+        /// large card view, trade confirm view and player match list, so a late answer of
+        /// the card view finds its request closed. Each closer empties what its
         /// surface was opened with. Add a future surface over a page HERE, never to one
         /// caller.</summary>
         internal static readonly SurfaceSet PageSurfaces = new SurfaceSet()
@@ -2755,7 +2757,10 @@ namespace CompetitiveRounds
             .Add("info popup", HideInfoPopup)
             .Add("prompts and admin windows", CompetitiveUI.ClosePageSurfaces)
             .Add("report surfaces", PlayerReportUI.ClosePageSurfaces)
-            .Add("trail preview", TrailPreview.Stop);
+            .Add("trail preview", TrailPreview.Stop)
+            .Add("binder card view", PlayerCardsUI.HideCardPopup)
+            .Add("binder confirm view", PlayerCardsUI.CloseConfirmView)
+            .Add("binder player list", PlayerCardsUI.ClosePlayerList);
 
         /// <summary>Closes PageSurfaces, every closer even when one throws. Called at
         /// every departure from a page: a change of tab (SwitchTab, which the tab
@@ -10802,7 +10807,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void ShowArtistResult(bool ok, string msg)
         {
             string known = ok ? null : TrShopRefusal(msg);
-            CompetitiveUI.ShowNotification(ok ? (string.IsNullOrEmpty(msg) ? "Done." : msg)
+            CompetitiveUI.ShowAdminNotification(ok ? (string.IsNullOrEmpty(msg) ? "Done." : msg)
                                               : known != null ? I18n.TrF("Failed: {0}", known)
                                               : I18n.TrF("Failed: {0}", ExtractServerDetail(msg)),
                 ok ? new Color(0.4f, 0.9f, 0.5f) : new Color(1f, 0.45f, 0.4f));
@@ -13798,7 +13803,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             if (r.setActiveBtn != null)
             {
                 UIFactory.SetImageColor(r.setActiveBtn, isActive
-                    ? new Color(0.2f, 0.55f, 0.2f, 0.95f)   // active = green
+                    ? new Color(0.18f, 0.5f, 0.18f, 0.95f)   // active = green (FIX 1 M5: its white label reads 5.14 to 1; 0.2, 0.55, 0.2 read 4.41)
                     : new Color(0.3f, 0.3f, 0.5f, 0.9f));   // inactive = default
                 var txtComp = UIFactory.GetButtonText(r.setActiveBtn);
                 // Colors are multi-equip (cycle via Shift) and nametags are stackable so
@@ -24324,14 +24329,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (string.IsNullOrEmpty(detail)) detail = resp; string why = string.IsNullOrEmpty(detail) ? I18n.Tr("the request failed") : AdminDisplay(detail, 180);
                     if (ok)
                     {
-                        CompetitiveUI.ShowNotification(
+                        CompetitiveUI.ShowAdminNotification(
                             accept ? I18n.Tr("Report approved for recovery - an ordered replay is still required.") : I18n.Tr("Report dismissed for good."),
                             new Color(0.45f, 0.9f, 0.5f), 4f);
                         ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminQuarantine(nowId));
                     }
                     else
                     {
-                        CompetitiveUI.ShowNotification(
+                        CompetitiveUI.ShowAdminNotification(
                             accept ? I18n.TrF("Accept failed: {0}", why) : I18n.TrF("Discard failed: {0}", why),
                             new Color(1f, 0.45f, 0.35f), 7f);
                     }
@@ -24651,14 +24656,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string who = AdminDisplay(string.IsNullOrEmpty(displayName) ? targetSteamId : displayName, 28);
             CompetitiveUI.OpenConfirm(I18n.TrF("Unban {0}?\n\n{1}\n\nThey can queue and report matches again immediately.", who, targetSteamId), () =>
             {
-                ApiClient.AdminUnban(sid, targetSteamId, (ok, resp) =>
+                ApiClient.AdminUnban(sid, targetSteamId, Ticketed((mtk, ok, resp) =>
                 {
                     Plugin.Log.LogInfo("[ADMIN] unban: " + ApiClient.AnswerNote(ok, resp));
                     if (ok) { ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId)); }
                     // L3 by class: a failed unban is said, as a failed ban and a
                     // failed length change are (it was a log line only).
-                    else ShowModerationRefusal(I18n.Tr("Unban"), resp);
-                });
+                    else ShowModerationRefusal(mtk, I18n.Tr("Unban"), resp);
+                }));
             });
         }
 
@@ -24721,7 +24726,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             CompetitiveUI.OpenConfirm(
                 I18n.TrF("Ban this Steam ID?\n\n{0}\n\nLength: {1}\n\nReason: {2}", targetSteamId, I18n.Tr(BanRules.LengthText(minutes)), why) + "\n\n"
                 + I18n.Tr("It ends their sessions and clears their queue state immediately."),
-                () => ApiClient.AdminBan(sid, targetSteamId, reason, (ok, resp) =>
+                () => ApiClient.AdminBan(sid, targetSteamId, reason, Ticketed((mtk, ok, resp) =>
                 {
                     Plugin.Log.LogInfo("[ADMIN] ban: " + ApiClient.AnswerNote(ok, resp));
                     // Mirrors the old prompt's refresh set: a new ban can also
@@ -24730,14 +24735,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     // its answer, never the one that was asked.
                     if (ok)
                     {
-                        CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, false), new Color(0.4f, 1f, 0.5f), 8f);
+                        ShowModerationOk(mtk, I18n.Tr("Ban"), BanRules.RecordedLengthLine(resp, false), new Color(0.4f, 1f, 0.5f), 8f);
                         ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
                     }
                     // Aug 7 item 7: surface failures — the server's new
                     // ban-velocity 429 (5 bans / 5 min) was invisible while
                     // this branch only logged ("the button does nothing").
-                    else ShowModerationRefusal(I18n.Tr("Ban"), resp);
-                }, minutes));
+                    else ShowModerationRefusal(mtk, I18n.Tr("Ban"), resp);
+                }), minutes));
         }
 
         /// <summary>The ban lane (B4, B7; BAN-R16): the length step, shared
@@ -24755,7 +24760,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                 var offer = BanRules.LengthOfferFor(answer);
                 if (offer.Note != null)
-                    CompetitiveUI.ShowNotification(offer.Note, new Color(1f, 0.8f, 0.4f), 8f);
+                    CompetitiveUI.ShowAdminNotification(offer.Note, new Color(1f, 0.8f, 0.4f), 8f);
                 CompetitiveUI.OpenArtistPicker(I18n.TrF("How long for {0}?", who),
                     offer.Labels, offer.Ids,
                     id =>
@@ -24768,7 +24773,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                                 int m;
                                 if (!BanRules.CustomDaysToMinutes(raw, out m))
                                 {
-                                    CompetitiveUI.ShowNotification(BanRules.CustomDaysRefusal(), new Color(1f, 0.6f, 0.4f), 5f);
+                                    CompetitiveUI.ShowAdminNotification(BanRules.CustomDaysRefusal(), new Color(1f, 0.6f, 0.4f), 5f);
                                     return;
                                 }
                                 onPicked(m);
@@ -24811,16 +24816,16 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     + (now.Length > 0 ? I18n.TrF("Time left now: {0}", now) + "\n" : "")
                     + BanRules.LengthChangeText(minutes)
                     + (after.Length > 0 ? "\n" + after : "") + "\n\n" + I18n.Tr("The reason stays as it is."),
-                    () => ApiClient.AdminBan(sid, target, reason, (ok, resp) =>
+                    () => ApiClient.AdminBan(sid, target, reason, Ticketed((mtk, ok, resp) =>
                     {
                         Plugin.Log.LogInfo($"[ADMIN] ban length {(ok ? "OK" : "FAIL")}");
                         if (ok)
                         {
-                            CompetitiveUI.ShowNotification(BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);
+                            ShowModerationOk(mtk, I18n.Tr("Time left"), BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);
                             ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId));
                         }
-                        else ShowModerationRefusal(I18n.Tr("Time left"), resp);
-                    }, minutes, lengthChange: true));
+                        else ShowModerationRefusal(mtk, I18n.Tr("Time left"), resp);
+                    }), minutes, lengthChange: true));
             });
         }
 
@@ -24984,31 +24989,57 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// <summary>A refusal goes to the POPUP, not a toast: ShowNotification
         /// early-returns when the player has notifications switched off, and an
         /// admin who did that would otherwise click a moderation button and see
-        /// nothing happen at all. Falls back to the toast when the page is shut
-        /// (a late response must not throw a full-screen modal over gameplay).
+        /// nothing happen at all. FIX 1 M3: the popup opens only while the page ticket
+        /// taken at the send (Ticketed) is due: the page it was asked from is still open
+        /// and no newer request was sent. Otherwise the answer shows as ShowModerationLate
+        /// (the action's title and outcome, nothing of the answer), so a late response
+        /// never throws a modal over another page or over gameplay.
         /// A GET's refusal arrives via ApiClient's per-surface error string
         /// because those callbacks are Action&lt;bool&gt; and carry no text.</summary>
-        private static void ShowModerationRefusal(string surface, string raw)
+        private static void ShowModerationRefusal(int ticket, string surface, string raw)
         {
-            string text = ModerationFailure(raw);
             // M1 (FIX2): the log holds the outcome note only; the action's label and the server's words stay on screen
             Plugin.Log.LogWarning("[CHAT-MOD] a moderation action was refused: " + ApiClient.AnswerNote(false, raw));
-            if (IsOpen) ShowInfoPopupRaw(I18n.TrF("{0} - refused", surface), text);   // ADMIN-UI-1 F4: the title through the catalogue, the server's words as sent
-            else CompetitiveUI.ShowNotification($"{surface}: {text}", new Color(1f, 0.45f, 0.35f), 8f);
+            if (SurfaceDue(ticket)) ShowInfoPopupRaw(I18n.TrF("{0} - refused", surface), ModerationFailure(raw));   // ADMIN-UI-1 F4: the title through the catalogue, the server's words as sent
+            else ShowModerationLate(surface, false);
             dirty = true;
         }
 
-        private static void ShowModerationOk(string message)
+        /// <summary>FIX 1 M3: a success names its target only on the page it was asked
+        /// from, while it is the current request; otherwise ShowModerationLate.</summary>
+        private static void ShowModerationOk(int ticket, string surface, string message, Color color, float duration)
         {
             Plugin.Log.LogInfo("[CHAT-MOD] a moderation action succeeded");   // M1 (FIX2): the message names the target; it is shown, never logged
-            CompetitiveUI.ShowNotification(message, new Color(0.45f, 0.9f, 0.5f), 4f);
+            if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(message, color, duration);
+            else ShowModerationLate(surface, true);
             dirty = true;
         }
 
-        private static void ShowModerationResult(bool ok, string surface, string okText, string resp)
+        private static readonly Color ModerationOkColor = new Color(0.45f, 0.9f, 0.5f);
+
+        private static void ShowModerationResult(int ticket, bool ok, string surface, string okText, string resp)
         {
-            if (ok) ShowModerationOk(okText);
-            else ShowModerationRefusal(surface, resp);
+            if (ok) ShowModerationOk(ticket, surface, okText, ModerationOkColor, 4f);
+            else ShowModerationRefusal(ticket, surface, resp);
+        }
+
+        /// <summary>FIX 1 M3: what a moderation answer shows once its page was left or a
+        /// newer request was sent: a toast with the action's title and its outcome. It
+        /// carries nothing of the answer (no name, no server words) and goes with the next
+        /// page departure like every admin toast (M1).</summary>
+        private static void ShowModerationLate(string surface, bool ok)
+        {
+            CompetitiveUI.ShowAdminNotification(ok ? I18n.TrF("{0} - done", surface) : I18n.TrF("{0} - refused", surface),
+                                                ok ? ModerationOkColor : new Color(1f, 0.45f, 0.35f), 6f);
+        }
+
+        /// <summary>FIX 1 M3: binds the page ticket to a moderation completion. Written as
+        /// the send's callback argument, so the ticket is taken when the request is sent
+        /// (SurfaceTicket), and the completion reads it as its first parameter.</summary>
+        private static Action<bool, string> Ticketed(Action<int, bool, string> done)
+        {
+            int ticket = SurfaceTicket();
+            return (ok, resp) => done(ticket, ok, resp);
         }
 
         // -- Admin roster --------------------------------------------------
@@ -25100,7 +25131,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             ApiClient.FetchChatMutes(sid, ok =>
             {
                 if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
-                if (!ok) { ShowModerationRefusal(I18n.Tr("Chat mutes"), ApiClient.ChatMutesError); return; }
+                if (!ok) { ShowModerationRefusal(surfaceAt, I18n.Tr("Chat mutes"), ApiClient.ChatMutesError); return; }
                 ShowPicker(I18n.Tr("Chat mutes - type to search"),
                     () =>
                     {
@@ -25148,7 +25179,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 CompetitiveUI.OpenConfirm(
                     I18n.TrF("Unmute [{0}] {1}?", plat, bwho) + "\n\n" + btail,
                     () => ApiClient.AdminChatBridgeUnmute(sid, muteId,
-                        (ok, resp) => ShowModerationResult(ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted [{0}] {1}.", plat, bwho), resp)));
+                        Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted [{0}] {1}.", plat, bwho), resp))));
                 return;
             }
             var e = FindChatMute(key);
@@ -25167,7 +25198,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             CompetitiveUI.OpenConfirm(
                 I18n.TrF("Unmute {0} in [{1}]?\n\n{2}", who, chan, target) + "\n\n" + tail,
                 () => ApiClient.AdminChatUnmute(sid, target, channel,
-                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted {0} in [{1}].", who, chan), resp)));
+                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted {0} in [{1}].", who, chan), resp))));
         }
 
         /* Channel and duration menus for a NEW mute. "*" is the all-channels
@@ -25264,8 +25295,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 // (admin:{admin}:chat_mute:{target}:{channel|all}), so passing it
                 // cannot move the signature; the server clamps it to 256.
                 () => ApiClient.AdminChatMute(sid, target, channel, minutes,
-                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Mute"),
-                        I18n.TrF("Muted {0} in [{1}] for {2}.", who, chan, durLabel), resp), reason));
+                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Mute"),
+                        I18n.TrF("Muted {0} in [{1}] for {2}.", who, chan, durLabel), resp)), reason));
         }
 
         // -- T-chat message removal -----------------------------------------
@@ -25338,7 +25369,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             CompetitiveUI.OpenConfirm(
                 I18n.TrF("Delete this chat message?\n\n{0}\n\nIt disappears for everyone in that channel.", preview),
                 () => ApiClient.AdminChatDelete(sid, id,
-                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Delete message"), I18n.TrF("Message #{0} deleted.", key), resp)));
+                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Delete message"), I18n.TrF("Message #{0} deleted.", key), resp))));
         }
 
         // -- Mute-from-message (design v3 S6) --------------------------------
@@ -25424,8 +25455,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                               + "platform, and a Twitch author is banned/timed out on Twitch too."),
                                 () => ApiClient.AdminChatMuteByMessage(sid, id, minutes,
                                     (why ?? "").Trim(), purge: true,
-                                    (ok, resp) => ShowModerationResult(ok, I18n.Tr("Mute"),
-                                        I18n.Tr("Author muted and their recent messages removed."), resp)));
+                                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Mute"),
+                                        I18n.Tr("Author muted and their recent messages removed."), resp))));
                         });
                 },
                 actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "");
@@ -25455,8 +25486,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         : I18n.Tr("Unlock chat everywhere?");
                     CompetitiveUI.OpenConfirm(body,
                         () => ApiClient.AdminChatLockdown(sid, locked,
-                            (ok, resp) => ShowModerationResult(ok, I18n.Tr("Lockdown"),
-                                locked ? I18n.Tr("Chat locked everywhere.") : I18n.Tr("Chat unlocked."), resp)));
+                            Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Lockdown"),
+                                locked ? I18n.Tr("Chat locked everywhere.") : I18n.Tr("Chat unlocked."), resp))));
                 },
                 actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "");
         }

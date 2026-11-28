@@ -248,9 +248,11 @@ namespace CompetitiveRounds
         internal static bool PageBarShown(bool isAdmin) { return VisiblePages(isAdmin) >= 2; }
 
         /// <summary>M7 (CLIENT-FOLD-4-FIX2): whether an opening asks the reads of its page.
-        /// One opening of the overlay (`open`, its page generation) asks each page's reads
-        /// once, whichever of its paths (the build, the tab, the sub-tab, the rebuild after
-        /// a change of language) reaches the page first; a press of Refresh always asks.
+        /// Only the last ask is remembered: within one opening of the overlay (`open`, its
+        /// page generation) the paths that reach the same page again in a row (the build,
+        /// the tab, the sub-tab, the rebuild after a change of language) ask its reads once;
+        /// a move to another page and back asks again (A, B, A reads A twice), and a press
+        /// of Refresh always asks.
         /// `askedOpen` and `askedPage` are the opening and page of the last ask.</summary>
         internal static bool AskOnOpen(bool press, int askedOpen, int askedPage, int open, int page)
         {
