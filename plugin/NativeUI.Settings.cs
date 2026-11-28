@@ -116,6 +116,13 @@ namespace CompetitiveRounds
         // The keyboard-focused row's background (ask item 10: it carries the
         // highlight the retired "?" button used to).
         private static readonly Color C_ROWFOCUS = new Color(0.22f, 0.38f, 0.65f, 0.35f);
+        /// <summary>CLIENT-FOLD-6 FIX 1C C4: the Settings page's one text model, its lightest text surface: an odd
+        /// zebra row (white at 0.04, SettingsZebra) on the list (C_PANEL, darker than the page, so the page's model).
+        /// The focused row (C_ROWFOCUS replaces the zebra), the even row, both panels (SetList, SetDetail) and a
+        /// dropdown's C_BTN face on a row are darker; the client rules harness lays each of them with its measured
+        /// value and holds that none is lighter than this literal. The row words (a switch's word, a dropdown's face)
+        /// have their tags lifted against it at the two sinks below, and the Player Cards section's texts too.</summary>
+        internal static readonly string SettingsRowModel = "#3F4146";
         // Round-2 R4: the neutral switch, for a row whose Known is false - a
         // dim track and a dim knob at the centre, so the widget never reads
         // on or off beside a label that says the value is not known.
@@ -801,7 +808,7 @@ namespace CompetitiveRounds
                         UIFactory.SetImageColor(rec.Track, !known ? SW_NA : on ? SW_ON : SW_OFF);
                         UIFactory.SetImageColor(rec.Knob, known ? SW_KNOB : SW_KNOB_NA);
                         if (rec.Knob != null) rec.Knob.GetComponent<RectTransform>().anchoredPosition = new Vector2(!known ? 14f : on ? 26f : 2f, 0f);
-                        UIFactory.SetTextNoHook(rec.Word, rec.LastValue);
+                        UIFactory.SetTextNoHook(rec.Word, ReadableColorRules.Spans(rec.LastValue ?? "", SettingsRowModel));   // FIX 1C C4: on its row
                         break;
                     }
                     case SettingsKind.Segmented:
@@ -814,7 +821,7 @@ namespace CompetitiveRounds
                         break;
                     }
                     case SettingsKind.Dropdown:
-                        UIFactory.SetTextNoHook(rec.FaceTxt, rec.LastValue + "  v");
+                        UIFactory.SetTextNoHook(rec.FaceTxt, ReadableColorRules.Spans(rec.LastValue ?? "", SettingsRowModel) + "  v");   // FIX 1C C4: a C_BTN face on its row
                         break;
                     case SettingsKind.Slider:
                     {

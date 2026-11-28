@@ -122,8 +122,9 @@ namespace CompetitiveRounds
         }
 
         /// <summary>Opens the form and asks once for the caller's games, when
-        /// the rules allow the question. A later answer to an earlier opening
-        /// still closes what it closes, and is otherwise dropped.</summary>
+        /// the rules allow the question. An answer to an earlier opening closes
+        /// only the sign-in its own GET carried (ApplyLateList) and is otherwise
+        /// dropped: the run's close is the newer opening's answer to make.</summary>
         internal static void Open()
         {
             _open = true;
@@ -142,9 +143,9 @@ namespace CompetitiveRounds
             {
                 // A refusal closes the sign-in the GET carried; key stands in
                 // only when nothing went out, and such an answer closes none.
-                PlayerReportRules.ListState answered = PlayerReportRules.ApplyList(_state, status, code,
-                                                                                   carried == null ? key : MarkOf(carried));
-                if (mine != _opening) return;
+                string mark = carried == null ? key : MarkOf(carried);
+                if (mine != _opening) { PlayerReportRules.ApplyLateList(_state, status, mark); return; }
+                PlayerReportRules.ListState answered = PlayerReportRules.ApplyList(_state, status, code, mark);
                 if (status == 200) PlayerReportRules.NoteRemaining(_state, remaining, accepted);
                 _list = answered;
                 if (answered == PlayerReportRules.ListState.Loaded && games != null) _games = games;
@@ -712,7 +713,10 @@ namespace CompetitiveRounds
             _countAsked = true;
             _countAskedAt = now;
             int ticket = ++_badgeAsked;
-            int load = _adminLoad;   // FIX 1B R3: a drop moves it, and so does a newer list read (whose own answer sets the badge)
+            // FIX 1B R3: a drop moves _adminLoad, and so does a newer list read, so this count's answer then writes
+            // nothing. That list read sets the badge only on its own 200 and only as the newer ticket (NewerAnswer);
+            // when it fails, the badge stays as it was (FIX 1C C6).
+            int load = _adminLoad;
             ApiClient.FetchPlayerReports(MatchTracker.LocalSteamId, "open", 1, (status, code, reports, openTotal) =>
             {
                 if (load != _adminLoad) return;

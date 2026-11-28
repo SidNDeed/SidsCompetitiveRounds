@@ -178,6 +178,17 @@ namespace CompetitiveRounds
             return open && ticket == latest && pageAt == pageNow;
         }
 
+        /// <summary>CLIENT-FOLD-6 FIX 1C (M3's two arms): what a moderation answer shows. While its page
+        /// ticket is due (SurfaceDue): a success its own message (a ban's recorded length, a target's name),
+        /// a refusal null, which the caller shows as the popup with the server's words. Otherwise the
+        /// action's title and its outcome alone, from the two formats the caller passes translated:
+        /// nothing of the answer, no length, no name, no server words.</summary>
+        internal static string ModerationShown(bool due, bool ok, string surface, string message, string doneFormat, string refusedFormat)
+        {
+            if (due) return ok ? message : null;
+            return string.Format(ok ? doneFormat : refusedFormat, surface);
+        }
+
         /// <summary>F8: the cut-text line writes its text again when it shows another
         /// cell, when it was hidden, or when the cell it shows now stands for another
         /// text (the cell was filled again under the pointer). CutTip asks it at every

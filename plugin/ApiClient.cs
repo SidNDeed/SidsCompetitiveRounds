@@ -8633,7 +8633,7 @@ namespace CompetitiveRounds
             })));
         }
 
-        public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)
+        public static void FetchBannedUsers(string adminSteamId)
         {
             // F7: a read that cannot be sent, or that fails, takes the number off
             // the tab's heading (BanRules.BansHead); the rows of the last good
@@ -8641,7 +8641,12 @@ namespace CompetitiveRounds
             // when those rows were read. A new read is always sent (a ban or an
             // unban asks for the list it changed); it replaces the one under way,
             // whose answer is then not taken (F4).
-            if (string.IsNullOrEmpty(adminSteamId)) { BannedUsersReadFailed = true; NativeUI.MarkDirty(); callback?.Invoke(false); return; }
+            // CLIENT-FOLD-6 FIX 1C C2: the read takes no callback; its answer is
+            // said only by its state (CachedBannedUsers, BannedUsersReadAt,
+            // BannedUsersReadFailed). A replaced read's answer returns at its
+            // BannedUsersMark.End(gen) check below, so a callback would be dropped
+            // there; one added later needs AskList's hand-over (FIX 1B R1).
+            if (string.IsNullOrEmpty(adminSteamId)) { BannedUsersReadFailed = true; NativeUI.MarkDirty(); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_bans:");
             string url = $"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={adminSteamId}&hmac_signature={sig}";
             int gen = BannedUsersMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);
@@ -8654,7 +8659,6 @@ namespace CompetitiveRounds
                     BannedUsersReadFailed = true;
                     NativeUI.MarkDirty();
                     Plugin.Log.LogWarning("[ADMIN] bans fetch " + AnswerNote(false, body));
-                    callback?.Invoke(false);
                     return;
                 }
                 // Aug 7 item 7: MarkDirty on success — on the dedicated Banned
@@ -8668,14 +8672,12 @@ namespace CompetitiveRounds
                     BannedUsersReadFailed = true;
                     NativeUI.MarkDirty();
                     Plugin.Log.LogWarning("[ADMIN] bans parse: " + ex.GetType().Name);
-                    callback?.Invoke(false);
                     return;
                 }
                 CachedBannedUsers = read;
                 BannedUsersReadAt = DateTime.UtcNow;
                 BannedUsersReadFailed = false;
                 NativeUI.MarkDirty();
-                callback?.Invoke(true);
             })));
         }
 
@@ -23241,9 +23243,13 @@ namespace CompetitiveRounds
                 Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/{mode}/lobby/prefs",
                     $"{{\"steam_id\":\"{Escape(sid)}\",\"expected_lobby_id\":\"{Escape(pend.LobbyId)}\"{fieldJson}}}", (ok, resp) =>
                 {
+                    // CLIENT-FOLD-6 FIX 1C C8: the request's own single-flight slot, keyed by its own
+                    // generation, is released before the lobby check: create, join, leave and the
+                    // stuck-leave watchdog move gen without releasing it, and the drain then waited
+                    // out the 25 s lapse. A newer request owns the slot (pg != prefsGen) and keeps it.
+                    if (pg == prefsGen) prefsInFlight = false;
                     if (g != gen) return;
                     if (pg != prefsGen) return;   // stale generation — newest request owns the state
-                    prefsInFlight = false;
                     if (ok)
                     {
                         // Acked: drop the pending entry unless the user changed

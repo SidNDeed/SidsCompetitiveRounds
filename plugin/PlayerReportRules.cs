@@ -494,6 +494,15 @@ namespace CompetitiveRounds
             return ListState.Failed;
         }
 
+        /// <summary>CLIENT-FOLD-6 FIX 1C C1: the answer to an earlier opening's GET,
+        /// after a newer opening sent its own. It closes only what that GET's own mark
+        /// keys: the sign-in it carried, after a 401. A run close, the list and the
+        /// count belong to the newer opening, whose own answer judges them.</summary>
+        internal static void ApplyLateList(FormState st, int status, string sessionKey)
+        {
+            if (status == 401) CloseSignIn(st, sessionKey);
+        }
+
         internal static string ListText(ListState s, FormState st, int games)
         {
             switch (s)

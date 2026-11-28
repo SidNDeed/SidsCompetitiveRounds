@@ -459,6 +459,21 @@ namespace CompetitiveRounds
             Case(r, "the first answer that closes the run keeps its line",
                  got == "list=Closed press=RunClosed(TurnedOff) next=Closed", got);
 
+            // FIX 1C C1: two openings, the first one's GET still out when the second sends
+            // its own; the first's answer is late and closes only what its own mark keys.
+            st = new FormState();
+            got = "open1=" + BeforeList(st, a) + " open2=" + BeforeList(st, b);
+            ApplyLateList(st, 503, a);
+            ApplyLateList(st, 426, a);
+            ApplyLateList(st, 403, a);
+            got += " run_after_late=" + st.RunClosed + " list2=" + ApplyList(st, 200, "", b)
+                + " press_b=" + Told(st, g1, g1.Others[0], "cheating", "", false, b) + " next=" + BeforeList(st, b);
+            ApplyLateList(st, 401, a);
+            got += " late401_a=" + BeforeList(st, a) + " b=" + BeforeList(st, b) + " marks=" + st.RefusedSignIns.Count;
+            Case(r, "a late refusal to an earlier opening closes only the sign-in its own read carried, never the run",
+                 got == "open1=Loading open2=Loading run_after_late=False list2=Loaded press_b=None next=Loading"
+                      + " late401_a=SignIn b=Loading marks=1", got);
+
             st = new FormState();
             NoteRemaining(st, 1, st.Accepted);                      // the opening's read: one left
             int asked = st.Accepted;                                // a later read goes out

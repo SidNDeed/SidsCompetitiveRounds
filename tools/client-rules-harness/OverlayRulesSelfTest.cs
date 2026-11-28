@@ -80,6 +80,21 @@ namespace CompetitiveRounds
             Check(r, "authority: a follow-up goes as the identity current now and only with the flag its route needs",
                   a == "7001" && b2 == null && c == "7001" && d == null && e == "7001" && f == null,
                   "admin=" + a + " modOnAdmin=" + b2 + " mod=" + c + " unresolved=" + d + " plain=" + e + " none=" + f);
+            // CLIENT-FOLD-6 FIX 1C: M3's two arms as a ban's, a length change's and an unban's answers reach them;
+            // "due" is SurfaceDue's own answer for the ticket (true: the page still open and the request the newest)
+            string lenBan = "Ban recorded: 30 days", lenChange = "Time left: 6 days";
+            string banDue = OverlayRules.ModerationShown(true, true, "Ban", lenBan, "{0} - done", "{0} - refused");
+            string banLeft = OverlayRules.ModerationShown(OverlayRules.SurfaceDue(3, 3, 9, 10, true), true, "Ban", lenBan, "{0} - done", "{0} - refused");
+            string chLeft = OverlayRules.ModerationShown(OverlayRules.SurfaceDue(3, 4, 9, 9, true), true, "Time left", lenChange, "{0} - done", "{0} - refused");
+            Check(r, "moderation (FIX 1C): a ban's success shows the recorded length on its page and, after the page was left or a newer request went out, the title and done alone",
+                  banDue == lenBan && banLeft == "Ban - done" && chLeft == "Time left - done",
+                  "due=" + banDue + " left=" + banLeft + " newer=" + chLeft);
+            string unDue = OverlayRules.ModerationShown(true, false, "Unban", null, "{0} - done", "{0} - refused");
+            string unLeft = OverlayRules.ModerationShown(OverlayRules.SurfaceDue(3, 3, 9, 10, true), false, "Unban", null, "{0} - done", "{0} - refused");
+            string unClosed = OverlayRules.ModerationShown(OverlayRules.SurfaceDue(3, 3, 9, 9, false), false, "Unban", null, "{0} - done", "{0} - refused");
+            Check(r, "moderation (FIX 1C): an unban's refusal opens the popup on its page and, after the page was left or the overlay closed, the title and refused alone, no popup",
+                  unDue == null && unLeft == "Unban - refused" && unClosed == "Unban - refused",
+                  "due=" + (unDue ?? "popup") + " left=" + unLeft + " closed=" + unClosed);
         }
 
         // ---- F8: the cut-text line follows the text of the cell it shows -----------------

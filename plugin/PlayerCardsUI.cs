@@ -1765,11 +1765,17 @@ namespace CompetitiveRounds
         private static readonly string FaceDimModel = ReadableSurfaces.HexOf(0.42, 0.42, 0.48);
         /// <summary>FIX 1B R4: the model every other binder text is lifted against: the binder's lightest text
         /// surface, a tile's inner C_CARD at 0.97 over the Shard-selected frame (C_SELECT; #173238, relative
-        /// luminance 0.0275, measured in CLIENT-FOLD-6 beside the foil legendary tile at 0.0273). The page and
-        /// the binder's other measured surfaces (C_PANEL, C_CARD, the confirm view, the other tiles) are darker,
-        /// so a light text lifted to 4.5 to 1 here reads 4.5 to 1 or more on each of them; a button's text is
-        /// lifted against its button laid on this model.</summary>
+        /// luminance 0.0275, beside the foil legendary tile at 0.0273). FIX 1C C4b: the client rules harness
+        /// (UiPassRulesSelfTest.BinderTexts) lays each surface such a text stands on with its measured value: the
+        /// page, C_PANEL on it (the trades list, the tray, the open view's info panel), C_CARD on the page and on
+        /// C_PANEL (a trade row), every tile and small tile (C_CARD over each frame), and the confirm view (C_PANEL
+        /// on its 0.80 backdrop); it holds that none is lighter than this literal, so a light text lifted to 4.5 to
+        /// 1 here reads 4.5 to 1 or more on each. A button's text is lifted against its button laid on this model.
+        /// Two surfaces are not under it and have their own models: a card's face (FaceDimModel) and the badge
+        /// strip (BadgeModel); the Settings page's texts use NativeUI.SettingsRowModel.</summary>
         private static readonly string BinderModel = "#173238";
+        /// <summary>FIX 1C C4: the badge strip (black at 0.90) at its lightest, on a white pixel of a face picture.</summary>
+        private static readonly string BadgeModel = "#595959";
 
         /// <summary>An Image child anchored at its parent's centre, click-through,
         /// aspect-preserving, inactive until placed.</summary>
@@ -4959,7 +4965,9 @@ namespace CompetitiveRounds
         /// click-through, hidden until painted.</summary>
         private static void AddBadge(Tile t, string name, float w, float fontSize, float bottom)
         {
-            var go = UIFactory.CreatePanel(name, t.root.transform, new Color(0f, 0f, 0f, 0.80f));
+            // FIX 1C C4: 0.90, not 0.80: the strip may lie on a card's face picture, whose lightest pixel is
+            // white; at 0.80 the strip there is #7C7C7C and C_WARN reads 3.04 to 1, at 0.90 it is BadgeModel.
+            var go = UIFactory.CreatePanel(name, t.root.transform, new Color(0f, 0f, 0f, 0.90f));
             try
             {
                 var bf = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
@@ -4975,7 +4983,7 @@ namespace CompetitiveRounds
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0.5f, 0f); rt.anchorMax = new Vector2(0.5f, 0f); rt.pivot = new Vector2(0.5f, 0f);
             rt.anchoredPosition = new Vector2(0f, bottom); rt.sizeDelta = new Vector2(w, fontSize + 8f);
-            t.badge = UIFactory.CreateText(name + "_t", go.transform, "", fontSize, NativeUI.OnSurface(C_WARN, BinderModel), UIFactory.AlignMidCenter, sizeDelta: Vector2.zero);
+            t.badge = UIFactory.CreateText(name + "_t", go.transform, "", fontSize, NativeUI.OnSurface(C_WARN, BadgeModel), UIFactory.AlignMidCenter, sizeDelta: Vector2.zero);
             var tc = t.badge as Component;
             var trt = tc != null ? tc.GetComponent<RectTransform>() : null;
             if (trt != null) { trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one; trt.offsetMin = Vector2.zero; trt.offsetMax = Vector2.zero; }
@@ -6173,7 +6181,7 @@ namespace CompetitiveRounds
 
         internal static void BuildSettingsRows(Transform parent)
         {
-            UIFactory.CreateText("SPcHdr", parent, "Player Cards", 15f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
+            UIFactory.CreateText("SPcHdr", parent, "Player Cards", 15f, NativeUI.OnSurface(C_GOLD, NativeUI.SettingsRowModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
             btnPublic = NativeUI.SettingsSwitch(parent, "SPcPub",
                 I18n.Tr("Lets others see which cards you hold, in the mod and in Discord."),
                 () => ApiClient.CachedPcMe != null && ApiClient.CachedPcMe.collection_public,
@@ -6227,7 +6235,7 @@ namespace CompetitiveRounds
         {
             var info = UIFactory.CreateText("SPcInfo", infoParent,
                 "Other players can pull, collect and trade a card of you showing your name, rank title, rating and ranked record - the same things the leaderboard shows. Its picture is your Steam profile picture until this PC has sent your in-game character - the same body, face, colour and effect you play with, drawn here and sent once. Deleting your data (below) removes every card of you from every binder.",
-                13f, NativeUI.OnSurface(C_DIM, BinderModel), sizeDelta: new Vector2(700, 36));
+                13f, NativeUI.OnSurface(C_DIM, NativeUI.SettingsRowModel), sizeDelta: new Vector2(700, 36));
             // wrap + auto height, the Info body's shape: CreateText defaults to a
             // single Truncate line, and this caption is longer than the column
             UIFactory.SetWordWrap(info, true); UIFactory.SetTextAutoHeight(info, 36f);
@@ -6255,14 +6263,14 @@ namespace CompetitiveRounds
             presetPreview = UIFactory.CreatePanel("SPcPrev", slot.transform, C_CARD);
             PlayerCardFaces.SetFace(presetPreview, null);
             settingsCardBound = null;
-            txtSettingsCardCap = UIFactory.CreateText("SPcCardCap", presetPreviewRow.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(SETTINGS_CAP_W, 60));
+            txtSettingsCardCap = UIFactory.CreateText("SPcCardCap", presetPreviewRow.transform, "", 13f, NativeUI.OnSurface(C_LABEL, NativeUI.SettingsRowModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(SETTINGS_CAP_W, 60));
             UIFactory.SetWordWrap(txtSettingsCardCap, true);
             var capGO = (txtSettingsCardCap as Component)?.gameObject;
             if (capGO != null) UIFactory.AddLE(capGO, prefW: SETTINGS_CAP_W, minW: SETTINGS_CAP_W, flexW: 0);
             presetPreviewRow.SetActive(false);
             // The renderer's last word (rendered / uploading / picture current /
             // why it refused), the diagnostic the picture row used to carry.
-            txtPicNote = UIFactory.CreateText("SPcPicN", previewParent, "", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 16));
+            txtPicNote = UIFactory.CreateText("SPcPicN", previewParent, "", 12f, NativeUI.OnSurface(C_DIM, NativeUI.SettingsRowModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 16));
             return ((Component)info).gameObject;
         }
 

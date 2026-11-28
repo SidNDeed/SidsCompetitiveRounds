@@ -10292,6 +10292,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object txtArtistStatus, txtArtistSubs, txtArtistSales;
         private static bool cosmeticPlacementLoading;
         private static int cosmeticPlacementLoadTicket;
+        private static int cosmeticPlacementSurfaceAt;
 
         private static GameObject BuildArtistTab(Transform parent)
         {
@@ -10675,13 +10676,19 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static void StartCosmeticPlacementAdjustment()
         {
-            if (cosmeticPlacementLoading)
+            // CLIENT-FOLD-6 FIX 1C C8: the load counts only while its own answer may still land. Its
+            // completion's first statement is the M4 page check, which drops the answer after a departure,
+            // a newer surface ticket or the overlay's close, before the flag is reached. So the click is
+            // refused only while the flag stands and the load's own ticket is still due; past that check
+            // the flag is cleared, and a dropped load leaves nothing standing.
+            if (cosmeticPlacementLoading && SurfaceDue(cosmeticPlacementSurfaceAt))
             {
                 CompetitiveUI.ShowNotification(
                     "The selected cosmetic is still loading.",
                     new Color(0.55f, 0.75f, 1f), 3f);
                 return;
             }
+            cosmeticPlacementLoading = false;
             var all = ApiClient.CachedMySubmissions;
             var editable = all == null
                 ? new List<ApiClient.CosmeticSubmission>()
@@ -10768,6 +10775,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     CompetitiveUI.ShowNotification(
                         "Loading the reviewed cosmetic...", new Color(0.55f, 0.75f, 1f), 3f);
                     int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
+                    cosmeticPlacementSurfaceAt = surfaceAt;   // FIX 1C C8: the load's own ticket, read by StartCosmeticPlacementAdjustment
                     ApiClient.FetchCosmeticSubmissionPreview(
                         MatchTracker.LocalSteamId, submissionId, (ok, sub, resp) =>
                         {
@@ -12516,7 +12524,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         /// their tier popup report through the Shop's own status line, like
         /// every Shop row. `s` arrives translated (or as server text), so it
         /// is set raw.</summary>
-        // FIX 1B R4: the title ladder's message, its tags lifted against the page the status line stands on
+        // FIX 1B R4: the message's tags lifted against the page the status line stands on. FIX 1C C3: every write of
+        // the status line after its creation goes through here (the Shop's buy and equip answers too).
         internal static void SetShopStatus(string s) { UIFactory.SetTextRaw(txtShopStatus, ReadableColorRules.Spans(s ?? "", ReadableColorRules.Background)); }
 
         private static GameObject BuildShopTab(Transform parent)
@@ -12774,7 +12783,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         Plugin.Log.LogInfo($"[SHOP] steam id={id}");
                         if (string.IsNullOrEmpty(id) || id == "unknown") { Plugin.Log.LogWarning("[SHOP] no steam id yet - abort"); return; }
                         Plugin.Log.LogInfo("[SHOP] setting status");
-                        UIFactory.SetTextRaw(txtShopStatus, I18n.TrF("Buying {0}...", r.sku));
+                        SetShopStatus(I18n.TrF("Buying {0}...", r.sku));
                         Plugin.Log.LogInfo("[SHOP] calling PurchaseItem");
                         Action<bool, string> pcb = (ok, resp) =>
                         {
@@ -12785,10 +12794,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             // NEW click at the repainted price is required;
                             // never auto-retry at the new price.
                             if (!ok && resp == ApiClient.PriceChangedSentinel)
-                                UIFactory.SetTextRaw(txtShopStatus,
+                                SetShopStatus(
                                     I18n.Tr("<color=#FF8888>The price changed - check the new price and buy again.</color>"));
                             else
-                                UIFactory.SetTextRaw(txtShopStatus, ok
+                                SetShopStatus(ok
                                     ? I18n.Tr("<color=#88FF88>Purchased!</color>")
                                     : I18n.TrF("<color=#FF8888>Purchase failed: {0}</color>", TrShopRefusal(resp) ?? resp));
                             dirty = true;
@@ -12904,7 +12913,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
                         Action<bool, string> cb = (ok, resp) =>
                         {
-                            UIFactory.SetTextRaw(txtShopStatus, ok
+                            SetShopStatus(ok
                                 ? I18n.Tr("<color=#88FF88>Equipped.</color>")
                                 : $"<color=#FF8888>{I18n.TrF("Failed: {0}", resp)}</color>");
                             dirty = true;
@@ -25001,8 +25010,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             // M1 (FIX2): the log holds the outcome note only; the action's label and the server's words stay on screen
             Plugin.Log.LogWarning("[CHAT-MOD] a moderation action was refused: " + ApiClient.AnswerNote(false, raw));
-            if (SurfaceDue(ticket)) ShowInfoPopupRaw(I18n.TrF("{0} - refused", surface), ModerationFailure(raw));   // ADMIN-UI-1 F4: the title through the catalogue, the server's words as sent
-            else ShowModerationLate(surface, false);
+            string late = OverlayRules.ModerationShown(SurfaceDue(ticket), false, surface, null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused"));
+            if (late == null) ShowInfoPopupRaw(I18n.TrF("{0} - refused", surface), ModerationFailure(raw));   // ADMIN-UI-1 F4: the title through the catalogue, the server's words as sent
+            else ShowModerationLate(late, false);
             dirty = true;
         }
 
@@ -25011,8 +25021,10 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static void ShowModerationOk(int ticket, string surface, string message, Color color, float duration)
         {
             Plugin.Log.LogInfo("[CHAT-MOD] a moderation action succeeded");   // M1 (FIX2): the message names the target; it is shown, never logged
-            if (SurfaceDue(ticket)) CompetitiveUI.ShowAdminNotification(message, color, duration);
-            else ShowModerationLate(surface, true);
+            bool due = SurfaceDue(ticket);
+            string shown = OverlayRules.ModerationShown(due, true, surface, message, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused"));
+            if (due) CompetitiveUI.ShowAdminNotification(shown, color, duration);
+            else ShowModerationLate(shown, true);
             dirty = true;
         }
 
@@ -25025,13 +25037,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         }
 
         /// <summary>FIX 1 M3: what a moderation answer shows once its page was left or a
-        /// newer request was sent: a toast with the action's title and its outcome. It
-        /// carries nothing of the answer (no name, no server words) and goes with the next
-        /// page departure like every admin toast (M1).</summary>
-        private static void ShowModerationLate(string surface, bool ok)
+        /// newer request was sent: a toast with the action's title and its outcome, the
+        /// text OverlayRules.ModerationShown made (FIX 1C). It carries nothing of the answer
+        /// (no name, no server words) and goes with the next page departure like every
+        /// admin toast (M1).</summary>
+        private static void ShowModerationLate(string late, bool ok)
         {
-            CompetitiveUI.ShowAdminNotification(ok ? I18n.TrF("{0} - done", surface) : I18n.TrF("{0} - refused", surface),
-                                                ok ? ModerationOkColor : new Color(1f, 0.45f, 0.35f), 6f);
+            CompetitiveUI.ShowAdminNotification(late, ok ? ModerationOkColor : new Color(1f, 0.45f, 0.35f), 6f);
         }
 
         /// <summary>FIX 1 M3: binds the page ticket to a moderation completion. Written as

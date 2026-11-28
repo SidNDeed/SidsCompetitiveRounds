@@ -902,11 +902,15 @@ namespace CompetitiveRounds
         }
 
         /// <summary>FIX 1B R4 and R5a: the binder. PlayerCardsUI lifts every text against BinderModel (#173238; a
-        /// source pin holds the two literals equal) or against its button laid on it. This case lays every binder
-        /// surface itself (the page, C_PANEL and C_CARD on the page, and a tile: the inner C_CARD at 0.97 over its frame
-        /// for each rarity with and without foil, picked, gone and Shard-selected) and holds that none is lighter than
-        /// BinderModel and that the lightest is BinderModel within one byte; then each text colour and each button's text
-        /// as the product paints it, measured on this case's own surface.</summary>
+        /// source pin holds the two literals equal) or against its button laid on it. This case lays, itself, each
+        /// surface such a text stands on (18): the page; C_PANEL on the page (the trades list, the tray, the open view's
+        /// info panel); C_CARD on the page; a tile and a small tile, the inner C_CARD at 0.97 over its frame at alpha 1,
+        /// for each rarity with and without foil, picked, gone and Shard-selected; C_CARD on C_PANEL (a trade row); and
+        /// the confirm view (C_PANEL on its 0.80 backdrop over the page). It holds that none is lighter than BinderModel
+        /// and that the lightest is BinderModel within one byte; then each text colour and each button's text as the
+        /// product paints it, measured on this case's own surface, and the offer button on the card view's and the info
+        /// popup's backdrops. A card's face (FaceDimModel), the badge strip and the Settings page are not under this
+        /// model; SettingsAndBadgeTexts lays the last two (FIX 1C C4b).</summary>
         private static void BinderTexts(SelfTestResult r)
         {
             string binder = "#173238", ownPage = "#1A1F29";
@@ -919,6 +923,13 @@ namespace CompetitiveRounds
             }
             foreach (double[] f in new[] { new[] { 0.30, 0.90, 1.00 }, new[] { 0.5, 0.5, 0.55 }, new[] { 0.35, 0.92, 1.0 } })
                 surfaces.Add(M5Blend(M5Blend(ownPage, f[0], f[1], f[2], 1.0), 0.07, 0.08, 0.10, 0.97));
+            // FIX 1C C4b: the rest of what a BinderModel text stands on. A small tile's text block is C_CARD over its
+            // frame at alpha 1, the values above whatever the tile lies on; the trades list and the tray are C_PANEL on
+            // the page (surfaces[1]); a trade row is C_CARD on C_PANEL; the confirm view is C_PANEL on its backdrop
+            // (black at 0.80) over the page.
+            string panelOnPage = surfaces[1];
+            surfaces.Add(M5Over(panelOnPage, 0.07, 0.08, 0.10, 0.97));
+            surfaces.Add(M5Over(M5Blend(ownPage, 0, 0, 0, 0.80), 0.10, 0.11, 0.14, 0.92));
             string lightest = surfaces[0];
             foreach (string s in surfaces) if (M5Lum(s) > M5Lum(lightest)) lightest = s;
             int pairs = 0, bad = 0; string first = "";
@@ -943,10 +954,56 @@ namespace CompetitiveRounds
                 judge(texts[0], pBtn, oBtn);
                 if (bt == buttons[0]) judge(texts[1], pBtn, oBtn);
             }
+            // FIX 1C C4b: the offer button (C_BUY) on the card view's backdrop (black at 0.72) and on the info popup's
+            // (black at 0.55), each over the lightest binder surface: its text, lifted against C_BUY laid on the model
+            double[] buy = buttons[2];
+            foreach (double bd in new[] { 0.72, 0.55 })
+                judge(texts[0], ReadableSurfaces.On(binder, buy[0], buy[1], buy[2], buy[3]), M5Over(M5Blend(lightest, 0, 0, 0, bd), buy[0], buy[1], buy[2], buy[3]));
             bool lightestIsModel = M5Diff(lightest, binder) <= 1 && M5Lum(lightest) <= M5Lum(binder) + 0.0001;
             Check(r, "surface (FIX 1B R4): BinderModel is the lightest binder surface, and every binder text lifted against it or against its button laid on it reads at 4.5 to 1 or more on this case's own surface",
-                bad == 0 && offModels == 0 && lightestIsModel && pairs == 8 + 5 + 1 && surfaces.Count == 16,
+                bad == 0 && offModels == 0 && lightestIsModel && pairs == 8 + 5 + 1 + 2 && surfaces.Count == 18,
                 "pairs=" + pairs + " under=" + bad + " buttons off=" + offModels + " surfaces=" + surfaces.Count + " lightest=" + lightest + " model=" + binder
+                + (first != "" ? " first " + first : ""));
+            SettingsAndBadgeTexts(r, ownPage, texts);
+        }
+
+        /// <summary>FIX 1C C4 (a and the coordinator's point 3): two surfaces the binder's model does not cover, each
+        /// held by its own measured value. The Settings page: the list and the detail panel (C_PANEL on the page), an
+        /// odd zebra row (white at 0.04 on the list), an even row (none), the focused row (C_ROWFOCUS, which replaces
+        /// the zebra) and a dropdown's C_BTN face on each row; NativeUI.SettingsRowModel must be the lightest within one
+        /// byte, and each Settings text colour and each tag colour of a row word, lifted against it, reads 4.5 to 1 on
+        /// every one of them. The badge strip (black at 0.90) on a tile's C_CARD and on a white face pixel:
+        /// PlayerCardsUI.BadgeModel must be the lighter within one byte, and C_WARN lifted against it reads on both.</summary>
+        private static void SettingsAndBadgeTexts(SelfTestResult r, string ownPage, string[] texts)
+        {
+            string rowModel = "#3F4146", badgeModel = "#595959";
+            string panel = M5Over(ownPage, 0.10, 0.11, 0.14, 0.92);
+            var rows = new List<string> { panel, M5Over(panel, 1, 1, 1, 0.04), M5Over(panel, 0.22, 0.38, 0.65, 0.35) };
+            var settings = new List<string>(rows);
+            foreach (string row in rows) settings.Add(M5Over(row, 0.18, 0.20, 0.26, 0.92));
+            string lightest = settings[0];
+            foreach (string s in settings) if (M5Lum(s) > M5Lum(lightest)) lightest = s;
+            int pairs = 0, bad = 0; string first = "";
+            System.Action<string, string, string> judge = (text, productBack, ownBack) =>
+            {
+                pairs++;
+                string shown = ReadableColorRules.Hex(text, text, productBack);
+                double c = M5Ratio(shown, ownBack);
+                if (c < 4.5) { bad++; if (first == "") first = text + " lifted on " + productBack + " shown " + shown + " reads " + c.ToString("0.00", CultureInfo.InvariantCulture) + " on " + ownBack; }
+            };
+            // the Player Cards section's texts (C_GOLD, C_DIM, C_LABEL) and the row words' tags (the five painters' and
+            // the house grey), each on every Settings surface
+            string[] onSettings = { texts[3], texts[2], texts[1], "#888888", "#88FF88", "#FF9966", "#CCCCCC" };
+            foreach (string s in settings)
+                foreach (string t in onSettings) judge(t, rowModel, s);
+            var badge = new List<string> { M5Blend(M5Over(ownPage, 0.07, 0.08, 0.10, 0.97), 0, 0, 0, 0.90), M5Blend("#FFFFFF", 0, 0, 0, 0.90) };
+            string badgeLightest = M5Lum(badge[1]) > M5Lum(badge[0]) ? badge[1] : badge[0];
+            foreach (string s in badge) judge(texts[6], badgeModel, s);
+            bool rowIsModel = M5Diff(lightest, rowModel) <= 1 && M5Lum(lightest) <= M5Lum(rowModel) + 0.0001;
+            bool badgeIsModel = M5Diff(badgeLightest, badgeModel) <= 1 && M5Lum(badgeLightest) <= M5Lum(badgeModel) + 0.0001;
+            Check(r, "surface (FIX 1C C4): the Settings page's lightest surface is its row model and the badge strip's is its model; every text lifted against each reads at 4.5 to 1 or more on every surface laid",
+                bad == 0 && rowIsModel && badgeIsModel && pairs == 6 * 7 + 2 && settings.Count == 6,
+                "pairs=" + pairs + " under=" + bad + " settings lightest=" + lightest + " model=" + rowModel + " badge lightest=" + badgeLightest + " model=" + badgeModel
                 + (first != "" ? " first " + first : ""));
         }
 
