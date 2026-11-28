@@ -692,8 +692,9 @@ namespace CompetitiveRounds
             {
                 _adminLoadOnHost.End();
                 _adminLoadFlight.Release(alG);
+                if (mine != _adminLoad) return;   // FIX 1B R3: an older read's answer writes nothing
                 AdminAnswered(status, code);
-                if (status != 200 || mine != _adminLoad) return;
+                if (status != 200) return;
                 if (!_adminClosed) _adminStatus = said;
                 _reports = reports ?? new List<PlayerReportRules.Report>();
                 if (PlayerReportRules.NewerAnswer(ref _badgeShown, ticket)) NativeUI.SetPlayerReportBadge(openTotal);
@@ -711,8 +712,10 @@ namespace CompetitiveRounds
             _countAsked = true;
             _countAskedAt = now;
             int ticket = ++_badgeAsked;
+            int load = _adminLoad;   // FIX 1B R3: a drop moves it, and so does a newer list read (whose own answer sets the badge)
             ApiClient.FetchPlayerReports(MatchTracker.LocalSteamId, "open", 1, (status, code, reports, openTotal) =>
             {
+                if (load != _adminLoad) return;
                 if (PlayerReportRules.AdminCloses(status)) _adminClosed = true;
                 // The list's answers set the badge too: only the newer read's lands.
                 if (status == 200 && PlayerReportRules.NewerAnswer(ref _badgeShown, ticket)) NativeUI.SetPlayerReportBadge(openTotal);
@@ -735,6 +738,7 @@ namespace CompetitiveRounds
             ApiClient.ClosePlayerReport(MatchTracker.LocalSteamId, r.Id, verdict, (_note ?? "").Trim(), (status, code) =>
             {
                 _closeOnHost.End();
+                if (!_closeFlight.IsCurrent(clG)) return;   // FIX 1B R3: an answer from before a drop writes nothing
                 _closeFlight.Release(clG);
                 _confirm = "";
                 AdminAnswered(status, code);
@@ -754,8 +758,10 @@ namespace CompetitiveRounds
             ApiClient.FetchPlayerReportLog(MatchTracker.LocalSteamId, id, (status, code, text) =>
             {
                 _logOnHost.End();
+                // FIX 1B R3: an answer for a log no longer asked (a drop, or another log) writes nothing
+                if (!_logFlight.IsCurrent(lgG) || _logFor != id) { _logFlight.Release(lgG); return; }
                 AdminAnswered(status, code);
-                bool started = status == 200 && _logFor == id
+                bool started = status == 200
                     && _logJob.Start("SCR-PlayerReportLog",
                                      () => new LogLines { ReportId = id, Lines = SplitLines(text) },
                                      ex => new LogLines { ReportId = id, Lines = new string[0] });

@@ -255,11 +255,20 @@ namespace CompetitiveRounds
             internal DateTime? At;
             private readonly InFlightMark _mark = new InFlightMark(InFlightMark.AdminReadSeconds);
             private readonly Func<double> _clock;
+            // FIX 1B R1: the callbacks handed to reads of this list that no newest answer has called yet
+            private readonly List<Action<bool>> _waiting = new List<Action<bool>>();
             internal ListState(Func<double> clock) { _clock = clock; }
             internal bool UnderWay { get { return _mark.Busy(_clock()); } }
             internal bool GaveUp { get { return _mark.GaveUp(_clock()); } }
             /// <summary>A read starts, driven by the host hostGone reads; its generation.</summary>
             internal int Begin(Func<bool> hostGone) { return _mark.Begin(hostGone, _clock()); }
+            /// <summary>FIX 1B R1: a read starts with the callback its caller handed it; the callback waits
+            /// in the list's state until the answer of the newest read of this list (Answer).</summary>
+            internal int Begin(Func<bool> hostGone, Action<bool> then)
+            {
+                if (then != null) _waiting.Add(then);
+                return Begin(hostGone);
+            }
             /// <summary>The latest read's generation (ApiClient takes it right after AskList).</summary>
             internal int Gen { get { return _mark.Gen; } }
             /// <summary>FIX 1 M2: whether read g is the latest; a fetcher asks it before it keeps
@@ -277,7 +286,26 @@ namespace CompetitiveRounds
             /// <summary>Back to never read, with no read under way (F1: the identity
             /// changed or a flag was lost; an answer still on the wire is an older
             /// generation and changes nothing).</summary>
-            internal void Clear() { Read = false; Failed = false; At = null; _mark.Clear(); }
+            internal void Clear() { Read = false; Failed = false; At = null; _mark.Clear(); _waiting.Clear(); }
+            /// <summary>FIX 1B R1: the answer of read g with its result. Only the newest read's answer
+            /// ends the read (End) and then calls every waiting callback once, in the order they were
+            /// handed, with this answer's result, so a press whose own read was replaced opens over the
+            /// newest rows; an older read's answer calls none and changes nothing. A Clear drops the
+            /// waiting callbacks uncalled. A throw in one callback does not keep the next one from its
+            /// call; the first throw is raised again after all of them ran.</summary>
+            internal bool Answer(int g, bool ok, DateTime now)
+            {
+                if (!End(g, ok, now)) return false;
+                var run = _waiting.ToArray();
+                _waiting.Clear();
+                Exception first = null;
+                foreach (var cb in run)
+                {
+                    try { cb(ok); } catch (Exception ex) { if (first == null) first = ex; }
+                }
+                if (first != null) throw first;
+                return true;
+            }
         }
 
         // ---- typed reads ----------------------------------------------------------

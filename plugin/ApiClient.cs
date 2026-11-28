@@ -7462,14 +7462,18 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The flags as the status answer gives them. The loss of either flag
-        /// drops the admin data; the UI follows in the same tick either way.</summary>
+        /// drops the admin data; the UI follows a gained flag in the same tick. The same flags
+        /// again (an ordinary player's answer once per authority epoch, FIX 1B R6c) change
+        /// nothing, so nothing follows and no window over a page closes.</summary>
         private static void SetAuthority(bool admin, bool chatModerator)
         {
             bool lost = (IsAdmin && !admin) || (IsChatModerator && !chatModerator);
+            bool changed = IsAdmin != admin || IsChatModerator != chatModerator;
             IsAdmin = admin;
             IsChatModerator = chatModerator;
             if (lost) DropAuthorityData();
-            else NativeUI.FollowAuthority();
+            else if (changed) NativeUI.FollowAuthority();
+            else NativeUI.MarkDirty();
         }
 
         /// <summary>Drops everything an admin or moderator route filled, here and on every
@@ -16137,13 +16141,14 @@ namespace CompetitiveRounds
 
         private static Action<bool> AskList(AdminModel.ListState state, Action<bool> then)
         {
-            int g = state.Begin(FlightHost.OfPlugin());   // M3: host gone, bound and generation (InFlightMark)
+            // FIX 1B R1: the caller's callback waits in the list's state; the newest read's answer calls it
+            // (an answer of a read that a newer one replaced keeps nothing and calls nothing)
+            int g = state.Begin(FlightHost.OfPlugin(), then);   // M3: host gone, bound and generation (InFlightMark)
             NativeUI.MarkDirty();
             return ok =>
             {
-                state.End(g, ok, DateTime.UtcNow);   // an older read's answer changes nothing of the list's state
-                NativeUI.MarkDirty();
-                then?.Invoke(ok);
+                try { state.Answer(g, ok, DateTime.UtcNow); }
+                finally { NativeUI.MarkDirty(); }
             };
         }
 

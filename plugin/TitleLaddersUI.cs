@@ -182,7 +182,7 @@ namespace CompetitiveRounds
             subHeader = UIFactory.CreatePanel("TLHead", container, new Color(0f, 0f, 0f, 0f));
             UIFactory.AddHLG(subHeader, spacing: 10, padL: 10, padR: 10, padT: 4, padB: 0, forceExpandH: true);
             UIFactory.AddLE(subHeader, prefH: 30, flexH: 0);
-            var headTxt = UIFactory.CreateText("TLHeadT", subHeader.transform, I18n.Tr("Title Ladders"), 16f, C_GOLD,
+            var headTxt = UIFactory.CreateText("TLHeadT", subHeader.transform, I18n.Tr("Title Ladders"), 16f, NativeUI.OnSurface(C_GOLD, ReadableColorRules.Background),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 26));
             UIFactory.SetBold(headTxt, true);
             UIFactory.FitOneLine(headTxt);
@@ -194,7 +194,7 @@ namespace CompetitiveRounds
             noteRow = UIFactory.CreatePanel("TLNote", container, C_PANEL);
             UIFactory.AddHLG(noteRow, spacing: 10, padL: 10, padR: 10, padT: 6, padB: 6, forceExpandH: true);
             UIFactory.AddLE(noteRow, prefH: 44, flexH: 0);
-            txtNote = UIFactory.CreateText("TLNoteT", noteRow.transform, "", 15f, C_LABEL,
+            txtNote = UIFactory.CreateText("TLNoteT", noteRow.transform, "", 15f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.ShopRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 30));
             UIFactory.SetBold(txtNote, true);
             UIFactory.FitOneLine(txtNote);
@@ -226,7 +226,7 @@ namespace CompetitiveRounds
             info.AddComponent<RectTransform>();
             UIFactory.AddVLG(info, spacing: 0);
             UIFactory.AddLE(info, flexW: 1);
-            e.txtName = UIFactory.CreateText($"tln{idx}", info.transform, "", 17f, C_WHITE,
+            e.txtName = UIFactory.CreateText($"tln{idx}", info.transform, "", 17f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.Model(ReadableSurfaces.ShopRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(500, 22));
             UIFactory.SetBold(e.txtName, true);
             UIFactory.FitOneLine(e.txtName);
@@ -235,13 +235,13 @@ namespace CompetitiveRounds
             UIFactory.SetBold(e.txtDesc, true);
             UIFactory.FitOneLine(e.txtDesc);
 
-            e.txtPrice = UIFactory.CreateText($"tlp{idx}", e.root.transform, "", 17f, C_GOLD,
+            e.txtPrice = UIFactory.CreateText($"tlp{idx}", e.root.transform, "", 17f, NativeUI.OnSurface(C_GOLD, ReadableSurfaces.Model(ReadableSurfaces.ShopRow)),
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(120, 30));
             UIFactory.SetBold(e.txtPrice, true);
 
             // 100 wide where the Shop's Buy is 80: this label can also read
             // Upgrade or Maxed, and the longest translations need the room.
-            e.btn = UIFactory.CreateButton($"tlb{idx}", e.root.transform, I18n.Tr("Buy"), 14f, C_WHITE, C_BUY,
+            e.btn = UIFactory.CreateButton($"tlb{idx}", e.root.transform, I18n.Tr("Buy"), 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(ReadableSurfaces.Model(ReadableSurfaces.ShopRow), C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY,
                 () => OnActionClicked(e.line, e.sku, e.price), sizeDelta: new Vector2(100, 28));
             UIFactory.AddLE(e.btn, prefW: 100, prefH: 28, flexW: 0, flexH: 0);
             e.btnTxt = UIFactory.GetButtonText(e.btn);
@@ -261,11 +261,11 @@ namespace CompetitiveRounds
             UIFactory.AddVLG(drop, spacing: DROP_GAP, padL: 24, padR: 10, padT: 8, padB: 8);
             UIFactory.AddLE(drop, prefH: 200, flexH: 0);
 
-            dropCond = UIFactory.CreateText("Cond", drop.transform, "", 15f, C_WHITE,
+            dropCond = UIFactory.CreateText("Cond", drop.transform, "", 15f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.Model(ReadableSurfaces.LadderDrop)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(870, DROP_HEAD));
             UIFactory.SetBold(dropCond, true);
             UIFactory.FitOneLine(dropCond);
-            dropProgress = UIFactory.CreateText("Prog", drop.transform, "", 14f, C_LABEL,
+            dropProgress = UIFactory.CreateText("Prog", drop.transform, "", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDrop)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(870, DROP_LINE));
             UIFactory.SetBold(dropProgress, true);
             UIFactory.FitOneLine(dropProgress);
@@ -279,7 +279,7 @@ namespace CompetitiveRounds
             dropRows = new TierRow[MAX_RUNGS];
             for (int i = 0; i < MAX_RUNGS; i++) dropRows[i] = BuildTierRow(list.transform, i);
 
-            dropMsg = UIFactory.CreateText("Msg", drop.transform, "", 14f, C_LABEL,
+            dropMsg = UIFactory.CreateText("Msg", drop.transform, "", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDrop)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(870, DROP_LINE));
             UIFactory.SetBold(dropMsg, true);
             UIFactory.FitOneLine(dropMsg);
@@ -292,20 +292,20 @@ namespace CompetitiveRounds
             tr.root = UIFactory.CreatePanel($"TLT{idx}", parent, C_CARD);
             UIFactory.AddHLG(tr.root, spacing: 10, padL: 10, padR: 10, padT: 4, padB: 4, forceExpandH: true);
             UIFactory.AddLE(tr.root, prefH: DROP_ROW - DROP_GAP, flexH: 0);
-            tr.txtTier = UIFactory.CreateText("Ti", tr.root.transform, "", 15f, C_LABEL,
+            tr.txtTier = UIFactory.CreateText("Ti", tr.root.transform, "", 15f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(80, 26));
             UIFactory.SetBold(tr.txtTier, true);
             UIFactory.FitOneLine(tr.txtTier);
-            tr.txtName = UIFactory.CreateText("Nm", tr.root.transform, "", 17f, C_WHITE,
+            tr.txtName = UIFactory.CreateText("Nm", tr.root.transform, "", 17f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(260, 26));
             UIFactory.SetBold(tr.txtName, true);
             UIFactory.FitOneLine(tr.txtName);
             UIFactory.SetFlexW((tr.txtName as Component)?.gameObject, 1f);
-            tr.txtReq = UIFactory.CreateText("Rq", tr.root.transform, "", 15f, C_LABEL,
+            tr.txtReq = UIFactory.CreateText("Rq", tr.root.transform, "", 15f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(240, 26));
             UIFactory.SetBold(tr.txtReq, true);
             UIFactory.FitOneLine(tr.txtReq);
-            tr.txtState = UIFactory.CreateText("St", tr.root.transform, "", 14f, C_LABEL,
+            tr.txtState = UIFactory.CreateText("St", tr.root.transform, "", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(130, 26));
             UIFactory.SetBold(tr.txtState, true);
             UIFactory.FitOneLine(tr.txtState);
@@ -315,7 +315,7 @@ namespace CompetitiveRounds
             slot.transform.SetParent(tr.root.transform, false);
             slot.AddComponent<RectTransform>();
             UIFactory.AddLE(slot, minW: 120, prefW: 120, prefH: 26, flexW: 0, flexH: 0);
-            tr.wearBtn = UIFactory.CreateButton($"TLW{idx}", slot.transform, I18n.Tr("Set Active"), 13f, C_WHITE, C_WEAR,
+            tr.wearBtn = UIFactory.CreateButton($"TLW{idx}", slot.transform, I18n.Tr("Set Active"), 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow), C_WEAR.r, C_WEAR.g, C_WEAR.b, C_WEAR.a)), C_WEAR,
                 () => OnWearClicked(tr), sizeDelta: new Vector2(120, 26));
             tr.wearTxt = UIFactory.GetButtonText(tr.wearBtn);
             UIFactory.FitOneLine(tr.wearTxt);

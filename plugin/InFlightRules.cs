@@ -102,6 +102,9 @@ namespace CompetitiveRounds
         internal bool GaveUp { get { return _mark.GaveUp(_clock()); } }
         internal int Set() { return _mark.Begin(_host == null ? null : _host(), _clock()); }
         internal bool Release(int g) { return _mark.End(g); }
+        /// <summary>FIX 1B R3: whether g is the latest request's generation (a Clear or a newer Set makes
+        /// it older); an answer asks it before it writes anything.</summary>
+        internal bool IsCurrent(int g) { return _mark.IsCurrent(g); }
         internal void Clear() { _mark.Clear(); }
     }
 }

@@ -739,9 +739,9 @@ namespace CompetitiveRounds
             header.AddComponent<RectTransform>();
             UIFactory.AddHLG(header, spacing: 14, forceExpandH: true);
             UIFactory.AddLE(header, prefH: 32, flexH: 0);
-            UIFactory.CreateText("PcTitle", header.transform, "Player Cards", 22f, C_GOLD, UIFactory.AlignMidLeft, sizeDelta: new Vector2(300, 30));
+            UIFactory.CreateText("PcTitle", header.transform, "Player Cards", 22f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(300, 30));
             var sp = new GameObject("PcSp"); sp.transform.SetParent(header.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            txtBalance = UIFactory.CreateText("PcBal", header.transform, "", 16f, C_GOLD, UIFactory.AlignMidRight, sizeDelta: new Vector2(420, 30));
+            txtBalance = UIFactory.CreateText("PcBal", header.transform, "", 16f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidRight, sizeDelta: new Vector2(420, 30));
             UIFactory.SetBold(txtBalance, true);
 
             // view bar (same shape as the Shop's category bar)
@@ -752,17 +752,17 @@ namespace CompetitiveRounds
             UIFactory.AddLE(bar, prefH: 30, minH: 30, flexH: 0);
             // Four literal sites (c4): a label must sit AT a harvested
             // CreateButton call for the key catalogue to carry it.
-            ViewButton(0, UIFactory.CreateButton("PcView0", bar.transform, "Open Packs", 14f, C_LABEL, C_BTN,
+            ViewButton(0, UIFactory.CreateButton("PcView0", bar.transform, "Open Packs", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)0; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
-            ViewButton(1, UIFactory.CreateButton("PcView1", bar.transform, "Binder", 14f, C_LABEL, C_BTN,
+            ViewButton(1, UIFactory.CreateButton("PcView1", bar.transform, "Binder", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)1; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
-            ViewButton(2, UIFactory.CreateButton("PcView2", bar.transform, "Get packs", 14f, C_LABEL, C_BTN,
+            ViewButton(2, UIFactory.CreateButton("PcView2", bar.transform, "Get packs", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)2; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
-            ViewButton(3, UIFactory.CreateButton("PcView3", bar.transform, "Trades", 14f, C_LABEL, C_BTN,
+            ViewButton(3, UIFactory.CreateButton("PcView3", bar.transform, "Trades", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)3; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
             // hidden until a first view=summary read says the server trades (V8 6.9)
             if (viewBtns[3] != null) viewBtns[3].SetActive(PcTradeRules.TabShown(tradeDiscovery));
-            txtStatus = UIFactory.CreateText("PcStatus", tabRoot.transform, "", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(1000, 22));
+            txtStatus = UIFactory.CreateText("PcStatus", tabRoot.transform, "", 14f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(1000, 22));
 
             BuildOpenView(tabRoot.transform);
             BuildBinderView(tabRoot.transform);
@@ -785,32 +785,32 @@ namespace CompetitiveRounds
             var box1 = UIFactory.CreatePanel("PcDailyBox", c, C_PANEL);
             UIFactory.AddVLG(box1, spacing: 6, padL: 12, padR: 12, padT: 8, padB: 8);
             UIFactory.AddLE(box1, flexH: 0);
-            UIFactory.CreateText("PcDailyHdr", box1.transform, "Free pack", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            UIFactory.CreateText("PcDailyHdr", box1.transform, "Free pack", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             var r1 = new GameObject("PcDailyRow"); r1.transform.SetParent(box1.transform, false); r1.AddComponent<RectTransform>();
             UIFactory.AddHLG(r1, spacing: 12, forceExpandH: true); UIFactory.AddLE(r1, prefH: 30, flexH: 0);
-            btnDaily = UIFactory.CreateButton("PcDailyBtn", r1.transform, "Claim today's free pack", 14f, C_WHITE, C_BUY, ClaimDaily, sizeDelta: new Vector2(260, 28));
+            btnDaily = UIFactory.CreateButton("PcDailyBtn", r1.transform, "Claim today's free pack", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, ClaimDaily, sizeDelta: new Vector2(260, 28));
             btnDailyTxt = UIFactory.GetButtonText(btnDaily);
-            txtDaily = UIFactory.CreateText("PcDailyTxt", r1.transform, "", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 28));
+            txtDaily = UIFactory.CreateText("PcDailyTxt", r1.transform, "", 14f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 28));
 
             // buy
             var box2 = UIFactory.CreatePanel("PcBuyBox", c, C_PANEL);
             UIFactory.AddVLG(box2, spacing: 6, padL: 12, padR: 12, padT: 8, padB: 8);
             UIFactory.AddLE(box2, flexH: 0);
-            UIFactory.CreateText("PcBuyHdr", box2.transform, "Open a pack", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            UIFactory.CreateText("PcBuyHdr", box2.transform, "Open a pack", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             var r2 = new GameObject("PcBuyRow"); r2.transform.SetParent(box2.transform, false); r2.AddComponent<RectTransform>();
             UIFactory.AddHLG(r2, spacing: 12, forceExpandH: true); UIFactory.AddLE(r2, prefH: 30, flexH: 0);
-            btnBuyGold = UIFactory.CreateButton("PcBuyGold", r2.transform, "", 14f, C_WHITE, C_BUY, () => BeginBuy("gold"), sizeDelta: new Vector2(220, 28));
+            btnBuyGold = UIFactory.CreateButton("PcBuyGold", r2.transform, "", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => BeginBuy("gold"), sizeDelta: new Vector2(220, 28));
             btnBuyGoldTxt = UIFactory.GetButtonText(btnBuyGold);
-            btnBuyShards = UIFactory.CreateButton("PcBuyShards", r2.transform, "", 14f, C_WHITE, C_BUY, () => BeginBuy("shards"), sizeDelta: new Vector2(220, 28));
+            btnBuyShards = UIFactory.CreateButton("PcBuyShards", r2.transform, "", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => BeginBuy("shards"), sizeDelta: new Vector2(220, 28));
             btnBuyShardsTxt = UIFactory.GetButtonText(btnBuyShards);
-            txtPaid = UIFactory.CreateText("PcPaid", r2.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 28));
-            txtPool = UIFactory.CreateText("PcPool", box2.transform, "", 13f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20));
+            txtPaid = UIFactory.CreateText("PcPaid", r2.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 28));
+            txtPool = UIFactory.CreateText("PcPool", box2.transform, "", 13f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20));
 
             // packs waiting
             packsBox = UIFactory.CreatePanel("PcPacksBox", c, C_PANEL);
             UIFactory.AddVLG(packsBox, spacing: 4, padL: 12, padR: 12, padT: 8, padB: 8);
             UIFactory.AddLE(packsBox, flexH: 0);
-            txtPacksHdr = UIFactory.CreateText("PcPacksHdr", packsBox.transform, "Packs waiting to be opened", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            txtPacksHdr = UIFactory.CreateText("PcPacksHdr", packsBox.transform, "Packs waiting to be opened", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             packRows = new PackRow[MAX_PACK_ROWS];
             for (int i = 0; i < MAX_PACK_ROWS; i++)
             {
@@ -821,9 +821,9 @@ namespace CompetitiveRounds
                 UIFactory.AddHLG(row.root, spacing: 10, forceExpandH: true);
                 UIFactory.AddLE(row.root, prefH: 26, flexH: 0);
                 var r = row;
-                row.btnOpen = UIFactory.CreateButton($"PcPackOpen{i}", row.root.transform, "Open", 13f, C_WHITE, C_BUY,
+                row.btnOpen = UIFactory.CreateButton($"PcPackOpen{i}", row.root.transform, "Open", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY,
                     () => { var pk = r.pack; if (pk != null) BeginOpenHeld(pk.pack_id); }, sizeDelta: new Vector2(90, 24));
-                row.txt = UIFactory.CreateText($"PcPackTxt{i}", row.root.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
+                row.txt = UIFactory.CreateText($"PcPackTxt{i}", row.root.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
                 row.root.SetActive(false);
                 packRows[i] = row;
             }
@@ -839,7 +839,7 @@ namespace CompetitiveRounds
             hdrRow.AddComponent<RectTransform>();
             UIFactory.AddHLG(hdrRow, spacing: 8, forceExpandH: false);
             UIFactory.AddLE(hdrRow, prefH: 26, minH: 26, flexH: 0);
-            txtLastHdr = UIFactory.CreateText("PcLastHdr", hdrRow.transform, "Your packs", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
+            txtLastHdr = UIFactory.CreateText("PcLastHdr", hdrRow.transform, "Your packs", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
             UIFactory.SetOverflowMode(txtLastHdr, 2); UIFactory.SetWordWrap(txtLastHdr, false);
             var hdrGO = (txtLastHdr as Component)?.gameObject;
             if (hdrGO != null) UIFactory.AddLE(hdrGO, flexW: 1);
@@ -847,7 +847,7 @@ namespace CompetitiveRounds
             // yours, in one server transaction (two clicks: the first names the
             // total and any card that is your only copy). CreateButton routes
             // the click through ClickGuard.
-            btnShardPack = UIFactory.CreateButton("PcShardPack", hdrRow.transform, "", 12f, C_WHITE, C_DANGER, OnShardPackClick, sizeDelta: new Vector2(170, 22));
+            btnShardPack = UIFactory.CreateButton("PcShardPack", hdrRow.transform, "", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, OnShardPackClick, sizeDelta: new Vector2(170, 22));
             btnShardPackTxt = UIFactory.GetButtonText(btnShardPack);
             if (btnShardPackTxt != null) { UIFactory.SetOverflowMode(btnShardPackTxt, 2); UIFactory.SetWordWrap(btnShardPackTxt, false); }
             btnShardPack.SetActive(false);
@@ -855,13 +855,13 @@ namespace CompetitiveRounds
             // duplicates, one live copy of every exact face kept, through the
             // same batch route (two clicks; CreateButton routes the click
             // through ClickGuard). Up only when the pack holds a duplicate.
-            btnShardDupes = UIFactory.CreateButton("PcShardDupes", hdrRow.transform, "", 12f, C_WHITE, C_DANGER, OnShardDupesClick, sizeDelta: new Vector2(150, 22));
+            btnShardDupes = UIFactory.CreateButton("PcShardDupes", hdrRow.transform, "", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, OnShardDupesClick, sizeDelta: new Vector2(150, 22));
             btnShardDupesTxt = UIFactory.GetButtonText(btnShardDupes);
             if (btnShardDupesTxt != null) { UIFactory.SetOverflowMode(btnShardDupesTxt, 2); UIFactory.SetWordWrap(btnShardDupesTxt, false); }
             btnShardDupes.SetActive(false);
-            btnHistOlder = UIFactory.CreateButton("PcHistOlder", hdrRow.transform, "< Older", 12f, C_WHITE, C_BTN, () => PageHistory(+1), sizeDelta: new Vector2(76, 22));
-            txtHistPos = UIFactory.CreateText("PcHistPos", hdrRow.transform, "", 13f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(120, 22));
-            btnHistNewer = UIFactory.CreateButton("PcHistNewer", hdrRow.transform, "Newer >", 12f, C_WHITE, C_BTN, () => PageHistory(-1), sizeDelta: new Vector2(76, 22));
+            btnHistOlder = UIFactory.CreateButton("PcHistOlder", hdrRow.transform, "< Older", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, () => PageHistory(+1), sizeDelta: new Vector2(76, 22));
+            txtHistPos = UIFactory.CreateText("PcHistPos", hdrRow.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(120, 22));
+            btnHistNewer = UIFactory.CreateButton("PcHistNewer", hdrRow.transform, "Newer >", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, () => PageHistory(-1), sizeDelta: new Vector2(76, 22));
             foreach (var o in new[] { UIFactory.GetButtonText(btnHistOlder), UIFactory.GetButtonText(btnHistNewer), txtHistPos })
                 if (o != null) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
             lastStrip = new GameObject("PcLastStrip");
@@ -889,14 +889,14 @@ namespace CompetitiveRounds
             // their height in both views: the cards below never move.
             var hdr = new GameObject("PcBHdr"); hdr.transform.SetParent(binderRoot.transform, false); hdr.AddComponent<RectTransform>();
             UIFactory.AddHLG(hdr, spacing: 10, forceExpandH: true); UIFactory.AddLE(hdr, prefH: 28, minH: 28, flexH: 0);
-            txtBinderHdr = UIFactory.CreateText("PcBHdrTxt", hdr.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(520, 26));
+            txtBinderHdr = UIFactory.CreateText("PcBHdrTxt", hdr.transform, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(520, 26));
             UIFactory.SetOverflowMode(txtBinderHdr, 2); UIFactory.SetWordWrap(txtBinderHdr, false);
             var hsp = new GameObject("PcBHSp"); hsp.transform.SetParent(hdr.transform, false); hsp.AddComponent<RectTransform>(); UIFactory.AddLE(hsp, flexW: 1);
             // B3: the one button back to one's own binder (only on another's).
-            btnOwnBinder = BoldBtn(UIFactory.CreateButton("PcBOwn", hdr.transform, "My binder", 13f, C_WHITE, C_BTN, BackToOwnBinder, sizeDelta: new Vector2(130, 24)));
+            btnOwnBinder = BoldBtn(UIFactory.CreateButton("PcBOwn", hdr.transform, "My binder", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, BackToOwnBinder, sizeDelta: new Vector2(130, 24)));
             HoldForms(btnOwnBinder, UIFactory.GetButtonText(btnOwnBinder), 16f, "My binder");
             btnOwnBinder.SetActive(false);
-            btnOptions =BoldBtn(UIFactory.CreateButton("PcBOpts", hdr.transform, "Show Options", 13f, C_WHITE, C_BTN, OnOptionsClick, sizeDelta: new Vector2(150, 24)));
+            btnOptions =BoldBtn(UIFactory.CreateButton("PcBOpts", hdr.transform, "Show Options", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnOptionsClick, sizeDelta: new Vector2(150, 24)));
             btnOptionsTxt = UIFactory.GetButtonText(btnOptions);
             HoldForms(btnOptions, btnOptionsTxt, 16f, "Show Options", "Hide Options");
             var bar = new GameObject("PcBBar"); bar.transform.SetParent(binderRoot.transform, false); bar.AddComponent<RectTransform>();
@@ -909,11 +909,11 @@ namespace CompetitiveRounds
             // field and match list, CompetitiveUI.DrawBinderPlayerSearch).
             playerSearchAnchor = UIFactory.CreatePanel("PcBPlayerSearch", bar.transform, new Color(0f, 0f, 0f, 0f));
             UIFactory.AddLE(playerSearchAnchor, prefW: 220, minW: 220, prefH: 24, minH: 24, flexW: 0, flexH: 0);
-            btnPrev =BoldBtn(UIFactory.CreateButton("PcBPrev", bar.transform, "<", 14f, C_WHITE, C_BTN, BinderPrev, sizeDelta: new Vector2(40, 24)));
-            txtBinderPage = Bold(UIFactory.CreateText("PcBPage", bar.transform, "", 13f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(160, 24)));
-            btnNext = BoldBtn(UIFactory.CreateButton("PcBNext", bar.transform, ">", 14f, C_WHITE, C_BTN, BinderNext, sizeDelta: new Vector2(40, 24)));
+            btnPrev =BoldBtn(UIFactory.CreateButton("PcBPrev", bar.transform, "<", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, BinderPrev, sizeDelta: new Vector2(40, 24)));
+            txtBinderPage = Bold(UIFactory.CreateText("PcBPage", bar.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(160, 24)));
+            btnNext = BoldBtn(UIFactory.CreateButton("PcBNext", bar.transform, ">", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, BinderNext, sizeDelta: new Vector2(40, 24)));
             var sp = new GameObject("PcBSp"); sp.transform.SetParent(bar.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            btnSort = BoldBtn(UIFactory.CreateButton("PcBSort", bar.transform, "", 13f, C_WHITE, C_BTN, CycleSort, sizeDelta: new Vector2(220, 24)));
+            btnSort = BoldBtn(UIFactory.CreateButton("PcBSort", bar.transform, "", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, CycleSort, sizeDelta: new Vector2(220, 24)));
             btnSortTxt = UIFactory.GetButtonText(btnSort);
             if (btnSortTxt != null) { UIFactory.SetOverflowMode(btnSortTxt, 2); UIFactory.SetWordWrap(btnSortTxt, false); }
 
@@ -939,7 +939,7 @@ namespace CompetitiveRounds
             BuildTray(binderRoot.transform);
             // Click-to-view (2026-09-13): the tiles have no View button; the
             // picture and the text block open the card, and this line says so.
-            txtBinderHint = UIFactory.CreateText("PcBHint", binderRoot.transform, "Click a card to view it", 12f, C_DIM, UIFactory.AlignMidCenter, sizeDelta: new Vector2(600, 18));
+            txtBinderHint = UIFactory.CreateText("PcBHint", binderRoot.transform, "Click a card to view it", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(600, 18));
             // Board row 25: a row below it carries Select (a click then picks a
             // card instead of opening it; the line above gives way to this
             // row's own line saying so) and Shard selected, which shards the
@@ -947,12 +947,12 @@ namespace CompetitiveRounds
             var foot = new GameObject("PcBFoot"); foot.transform.SetParent(binderRoot.transform, false); foot.AddComponent<RectTransform>();
             UIFactory.AddHLG(foot, spacing: 10, forceExpandH: false); UIFactory.AddLE(foot, prefH: 24, minH: 24, flexH: 0);
             UIFactory.SetHLGChildAlignMiddle(foot);
-            txtBinderSelHint = UIFactory.CreateText("PcBSelHint", foot.transform, "", 12f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 18));
+            txtBinderSelHint = UIFactory.CreateText("PcBSelHint", foot.transform, "", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 18));
             var hintGO = (txtBinderSelHint as Component)?.gameObject;
             if (hintGO != null) UIFactory.AddLE(hintGO, flexW: 1);
-            btnSelect = UIFactory.CreateButton("PcBSelect", foot.transform, "Select", 12f, C_WHITE, C_BTN, OnSelectClick, sizeDelta: new Vector2(140, 22));
+            btnSelect = UIFactory.CreateButton("PcBSelect", foot.transform, "Select", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnSelectClick, sizeDelta: new Vector2(140, 22));
             btnSelectTxt = UIFactory.GetButtonText(btnSelect);
-            btnShardSel = UIFactory.CreateButton("PcBShardSel", foot.transform, "", 12f, C_WHITE, C_DANGER, OnShardSelectedClick, sizeDelta: new Vector2(200, 22));
+            btnShardSel = UIFactory.CreateButton("PcBShardSel", foot.transform, "", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, OnShardSelectedClick, sizeDelta: new Vector2(200, 22));
             btnShardSelTxt = UIFactory.GetButtonText(btnShardSel);
             foreach (var o in new[] { btnSelectTxt, btnShardSelTxt })
                 if (o != null) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
@@ -1186,7 +1186,7 @@ namespace CompetitiveRounds
             var box = UIFactory.CreatePanel("PcInfoBox", sv.content.transform, C_PANEL);
             UIFactory.AddVLG(box, spacing: 6, padL: 14, padR: 14, padT: 10, padB: 10);
             UIFactory.AddLE(box, flexH: 0);
-            txtInfo = UIFactory.CreateText("PcInfoTxt", box.transform, "", 14f, C_LABEL, UIFactory.AlignTopLeft, sizeDelta: new Vector2(960, 40));
+            txtInfo = UIFactory.CreateText("PcInfoTxt", box.transform, "", 14f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignTopLeft, sizeDelta: new Vector2(960, 40));
             UIFactory.SetWordWrap(txtInfo, true);       // the Info article body's shape: wrap + auto height
             UIFactory.SetTextAutoHeight(txtInfo, 40f);   // scroll content: auto height, no baked floor (#449)
         }
@@ -1251,14 +1251,14 @@ namespace CompetitiveRounds
             }
             var tb = t.textBlock.transform;
             float w = TILE_W - 18f;
-            t.txtName = UIFactory.CreateText(name + "_n", tb, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 20));
-            t.txtTitle = UIFactory.CreateText(name + "_t", tb, "", 12f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL1 = UIFactory.CreateText(name + "_1", tb, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL2 = UIFactory.CreateText(name + "_2", tb, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL3 = UIFactory.CreateText(name + "_3", tb, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL4 = UIFactory.CreateText(name + "_4", tb, "", 11f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtMark = UIFactory.CreateText(name + "_m", tb, "", 12f, C_GOLD, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtSign = UIFactory.CreateText(name + "_s", tb, "", 13f, C_SIGN, UIFactory.AlignMidCenter, sizeDelta: new Vector2(w, 18));
+            t.txtName = UIFactory.CreateText(name + "_n", tb, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 20));
+            t.txtTitle = UIFactory.CreateText(name + "_t", tb, "", 12f, NativeUI.OnSurface(C_SUB, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL1 = UIFactory.CreateText(name + "_1", tb, "", 12f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL2 = UIFactory.CreateText(name + "_2", tb, "", 12f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL3 = UIFactory.CreateText(name + "_3", tb, "", 12f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL4 = UIFactory.CreateText(name + "_4", tb, "", 11f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtMark = UIFactory.CreateText(name + "_m", tb, "", 12f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtSign = UIFactory.CreateText(name + "_s", tb, "", 13f, NativeUI.OnSurface(C_SIGN, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(w, 18));
             // No Truncate at these heights (c4): a taller fallback font (Cyrillic,
             // Greek) must not blank a line — MailUI's rule.
             foreach (var o in new[] { t.txtName, t.txtTitle, t.txtL1, t.txtL2, t.txtL3, t.txtL4, t.txtMark, t.txtSign })
@@ -1278,10 +1278,10 @@ namespace CompetitiveRounds
                 UIFactory.AddLE(t.actions, prefH: BinderViewRules.RowH, minH: BinderViewRules.RowH, flexH: 0);
                 // The strip's Discard shards the one card through the batch
                 // shard's route (item 18); the binder's keeps its own path.
-                t.btnDiscard = UIFactory.CreateButton(name + "_d", t.actions.transform, "Discard", 11f, C_WHITE, C_DANGER,
+                t.btnDiscard = UIFactory.CreateButton(name + "_d", t.actions.transform, "Discard", 11f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER,
                     quickSurface ? (UnityEngine.Events.UnityAction)(() => OnQuickShardClick(tile)) : () => OnDiscardClick(tile, false), sizeDelta: new Vector2(76, 20));
                 t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard);
-                t.btnDupes = UIFactory.CreateButton(name + "_dd", t.actions.transform, "", 11f, C_WHITE, C_DANGER, () => OnDiscardClick(tile, true), sizeDelta: new Vector2(84, 20));
+                t.btnDupes = UIFactory.CreateButton(name + "_dd", t.actions.transform, "", 11f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, () => OnDiscardClick(tile, true), sizeDelta: new Vector2(84, 20));
                 t.btnDupesTxt = UIFactory.GetButtonText(t.btnDupes);
                 RowDigest.Volatile(t.btnDupes);   // SETTINGS-R7 H2: the copy count and Dupes' shown state; Dupes' own binding (DupesKey) carries count and ids
                 // Masking, never Truncate, on the two labels: the tile's own
@@ -1293,7 +1293,7 @@ namespace CompetitiveRounds
                 // longest form of both its labels in every language.
                 if (!quickSurface)
                 {
-                    t.btnTrade = BoldBtn(UIFactory.CreateButton(name + "_tr", t.actions.transform, "Trade", 12f, C_WHITE, C_BUY, () => OnTradeClick(tile), sizeDelta: new Vector2(50, 20)));
+                    t.btnTrade = BoldBtn(UIFactory.CreateButton(name + "_tr", t.actions.transform, "Trade", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => OnTradeClick(tile), sizeDelta: new Vector2(50, 20)));
                     t.btnTradeTxt = UIFactory.GetButtonText(t.btnTrade);
                     HoldForms(t.btnTrade, t.btnTradeTxt, 8f, "Trade", "In trade");
                     t.btnTrade.SetActive(false);
@@ -1763,6 +1763,13 @@ namespace CompetitiveRounds
         private static readonly Color C_FACE_DIM = new Color(0.42f, 0.42f, 0.48f, 1f);
         /// <summary>FIX 1 M5: what a stamp on a dimmed face stands on at the lightest: a white pixel times C_FACE_DIM.</summary>
         private static readonly string FaceDimModel = ReadableSurfaces.HexOf(0.42, 0.42, 0.48);
+        /// <summary>FIX 1B R4: the model every other binder text is lifted against: the binder's lightest text
+        /// surface, a tile's inner C_CARD at 0.97 over the Shard-selected frame (C_SELECT; #173238, relative
+        /// luminance 0.0275, measured in CLIENT-FOLD-6 beside the foil legendary tile at 0.0273). The page and
+        /// the binder's other measured surfaces (C_PANEL, C_CARD, the confirm view, the other tiles) are darker,
+        /// so a light text lifted to 4.5 to 1 here reads 4.5 to 1 or more on each of them; a button's text is
+        /// lifted against its button laid on this model.</summary>
+        private static readonly string BinderModel = "#173238";
 
         /// <summary>An Image child anchored at its parent's centre, click-through,
         /// aspect-preserving, inactive until placed.</summary>
@@ -2034,8 +2041,9 @@ namespace CompetitiveRounds
             PaintTradesLabel();
             for (int i = 0; i < viewBtns.Length; i++)
             {
-                if (viewBtns[i] != null) UIFactory.SetImageColor(viewBtns[i], (int)view == i ? C_BTNACT : C_BTN);
-                if (viewTxts[i] != null) UIFactory.SetColor(viewTxts[i], (int)view == i ? C_WHITE : C_LABEL);
+                Color vb = (int)view == i ? C_BTNACT : C_BTN;   // FIX 1B R4: the tab's text is lifted against its own button
+                if (viewBtns[i] != null) UIFactory.SetImageColor(viewBtns[i], vb);
+                if (viewTxts[i] != null) UIFactory.SetColor(viewTxts[i], NativeUI.OnSurface((int)view == i ? C_WHITE : C_LABEL, ReadableSurfaces.On(BinderModel, vb.r, vb.g, vb.b, vb.a)));
             }
             if (openRoot != null) openRoot.SetActive(view == View.Open);
             if (binderRoot != null) binderRoot.SetActive(view == View.Binder);
@@ -2061,7 +2069,7 @@ namespace CompetitiveRounds
             }
             else status = "";
             UIFactory.SetTextRaw(txtStatus, status);
-            UIFactory.SetColor(txtStatus, sc);
+            UIFactory.SetColor(txtStatus, NativeUI.OnSurface(sc, BinderModel));
 
             if (view == View.Open && me != null) EnsureHistory(id);
             if (pendingHistoryIndex >= 0 && !historyInFlight)
@@ -4798,11 +4806,11 @@ namespace CompetitiveRounds
             UIFactory.AddLE(tradesRoot, flexH: 1);
             var hdr = new GameObject("PcTHdr"); hdr.transform.SetParent(tradesRoot.transform, false); hdr.AddComponent<RectTransform>();
             UIFactory.AddHLG(hdr, spacing: 10, forceExpandH: true); UIFactory.AddLE(hdr, prefH: 28, flexH: 0);
-            txtTradesHdr = UIFactory.CreateText("PcTHdrTxt", hdr.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(760, 26));
+            txtTradesHdr = UIFactory.CreateText("PcTHdrTxt", hdr.transform, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(760, 26));
             UIFactory.SetOverflowMode(txtTradesHdr, 2); UIFactory.SetWordWrap(txtTradesHdr, false);
             // BINDER-UI-1 B5: New trade and its compose screen left the sub tab;
             // one plain line says where a trade starts now.
-            txtTradesStart = Bold(UIFactory.CreateText("PcTStart", tradesRoot.transform, "To start a trade, click Trade on a card in the Binder", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20)));
+            txtTradesStart = Bold(UIFactory.CreateText("PcTStart", tradesRoot.transform, "To start a trade, click Trade on a card in the Binder", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20)));
             UIFactory.AddLE((txtTradesStart as Component).gameObject, prefH: 20, minH: 20, flexH: 0);
             tradesRoot.SetActive(false);
         }
@@ -4827,7 +4835,7 @@ namespace CompetitiveRounds
             var box = UIFactory.CreatePanel(name, parent, C_PANEL);
             UIFactory.AddVLG(box, spacing: 4, padL: 10, padR: 10, padT: 6, padB: 6);
             UIFactory.AddLE(box, flexH: 0);
-            hdr = UIFactory.CreateText(name + "H", box.transform, "", 16f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            hdr = UIFactory.CreateText(name + "H", box.transform, "", 16f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             return box;
         }
 
@@ -4843,7 +4851,7 @@ namespace CompetitiveRounds
         private static Tile[] SideStrip(Transform parent, string name, string label, out object more, int count, Action<Tile> click, bool withBadge, BinderViewRules.CardFrom from)
         {
             var col = Column(parent, name, SideWidth(count));
-            Bold(UIFactory.CreateText(name + "_h", col.transform, label, 13f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(240, 18)));
+            Bold(UIFactory.CreateText(name + "_h", col.transform, label, 13f, NativeUI.OnSurface(C_SUB, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(240, 18)));
             var strip = new GameObject(name + "_s"); strip.transform.SetParent(col.transform, false); strip.AddComponent<RectTransform>();
             UIFactory.AddHLG(strip, spacing: 4, forceExpandH: false);
             UIFactory.AddLE(strip, prefH: MINI_H, minH: MINI_H, flexH: 0);
@@ -4855,7 +4863,7 @@ namespace CompetitiveRounds
             // T2 ADD1 L2: 13 pt and bold, as every label of this lane (its
             // hyphen did not draw at 12 pt on a trade row)
             var pg = new SidePager();
-            pg.root = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, C_WHITE, C_BTN,
+            pg.root = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { pg.sideFirst = BinderViewRules.SideNext(pg.sideHeld, count, pg.sideFirst); NativeUI.MarkDirty(); },
                 sizeDelta: new Vector2(SIDE_PAGER_W, 22)));
             UIFactory.AddLE(pg.root, prefW: SIDE_PAGER_W, minW: SIDE_PAGER_W, prefH: 22, minH: 22, flexW: 0, flexH: 0);
@@ -4931,8 +4939,8 @@ namespace CompetitiveRounds
             t.textBlock = UIFactory.CreatePanel(name + "_tb", t.root.transform, C_CARD);
             UIFactory.AddVLG(t.textBlock, spacing: 2, padL: 4, padR: 4, padT: 4, padB: 4);
             UIFactory.AddLE(t.textBlock, prefW: 0, prefH: 0, flexH: 1, flexW: 1);
-            t.txtName = UIFactory.CreateText(name + "_n", t.textBlock.transform, "", 12f, C_WHITE, UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
-            t.txtMark = UIFactory.CreateText(name + "_m", t.textBlock.transform, "", 12f, C_GOLD, UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
+            t.txtName = UIFactory.CreateText(name + "_n", t.textBlock.transform, "", 12f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
+            t.txtMark = UIFactory.CreateText(name + "_m", t.textBlock.transform, "", 12f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
             foreach (var o in new[] { t.txtName, t.txtMark }) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, true); }
             var tile = t;
             foreach (var go in new[] { t.face, t.textBlock })
@@ -4967,7 +4975,7 @@ namespace CompetitiveRounds
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0.5f, 0f); rt.anchorMax = new Vector2(0.5f, 0f); rt.pivot = new Vector2(0.5f, 0f);
             rt.anchoredPosition = new Vector2(0f, bottom); rt.sizeDelta = new Vector2(w, fontSize + 8f);
-            t.badge = UIFactory.CreateText(name + "_t", go.transform, "", fontSize, C_WARN, UIFactory.AlignMidCenter, sizeDelta: Vector2.zero);
+            t.badge = UIFactory.CreateText(name + "_t", go.transform, "", fontSize, NativeUI.OnSurface(C_WARN, BinderModel), UIFactory.AlignMidCenter, sizeDelta: Vector2.zero);
             var tc = t.badge as Component;
             var trt = tc != null ? tc.GetComponent<RectTransform>() : null;
             if (trt != null) { trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one; trt.offsetMin = Vector2.zero; trt.offsetMax = Vector2.zero; }
@@ -5047,9 +5055,9 @@ namespace CompetitiveRounds
             UIFactory.AddHLG(r.root, spacing: 10, padL: 8, padR: 8, padT: 6, padB: 6, forceExpandH: false);
             UIFactory.AddLE(r.root, prefH: MINI_H + 36f, minH: MINI_H + 36f, flexH: 0);
             var info = Column(r.root.transform, name + "_i", 250f);
-            r.txtWho = UIFactory.CreateText(name + "_w", info.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 22));
-            r.txtWhen = UIFactory.CreateText(name + "_e", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
-            r.txtNote = UIFactory.CreateText(name + "_o", info.transform, "", 12f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
+            r.txtWho = UIFactory.CreateText(name + "_w", info.transform, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 22));
+            r.txtWhen = UIFactory.CreateText(name + "_e", info.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
+            r.txtNote = UIFactory.CreateText(name + "_o", info.transform, "", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
             foreach (var o in new[] { r.txtWho, r.txtWhen, r.txtNote }) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
             r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);
             r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);
@@ -5058,11 +5066,11 @@ namespace CompetitiveRounds
             var row = r;
             if (incoming)
             {
-                r.btnA = UIFactory.CreateButton(name + "_ok", act.transform, "Accept", 13f, C_WHITE, C_BUY, () => OnAcceptClick(row), sizeDelta: new Vector2(170, 28));
-                r.btnB = UIFactory.CreateButton(name + "_no", act.transform, "Decline", 13f, C_WHITE, C_DANGER, () => OnCloseClick(row, "decline"), sizeDelta: new Vector2(170, 28));
+                r.btnA = UIFactory.CreateButton(name + "_ok", act.transform, "Accept", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => OnAcceptClick(row), sizeDelta: new Vector2(170, 28));
+                r.btnB = UIFactory.CreateButton(name + "_no", act.transform, "Decline", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, () => OnCloseClick(row, "decline"), sizeDelta: new Vector2(170, 28));
             }
             else
-                r.btnA = UIFactory.CreateButton(name + "_cx", act.transform, "Cancel", 13f, C_WHITE, C_DANGER, () => OnCloseClick(row, "cancel"), sizeDelta: new Vector2(170, 28));
+                r.btnA = UIFactory.CreateButton(name + "_cx", act.transform, "Cancel", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, () => OnCloseClick(row, "cancel"), sizeDelta: new Vector2(170, 28));
             r.btnATxt = UIFactory.GetButtonText(r.btnA);
             r.root.SetActive(false);
             return r;
@@ -5084,7 +5092,7 @@ namespace CompetitiveRounds
             else if (ApiClient.PcTradesError != null) { hdr = ReasonText(ApiClient.PcTradeErrorCode(ApiClient.PcTradesError)); hc = C_WARN; }
             else hdr = I18n.Tr("Loading...");
             UIFactory.SetTextRaw(txtTradesHdr, hdr);
-            UIFactory.SetColor(txtTradesHdr, hc);
+            UIFactory.SetColor(txtTradesHdr, NativeUI.OnSurface(hc, BinderModel));
             // B5: the lists stand whether or not a proposal is being made (the
             // tray holds it, in the Binder); the start line shows where a new
             // trade may be proposed.
@@ -5123,7 +5131,7 @@ namespace CompetitiveRounds
             PaintRows(sentRows, sentBox, "PcTS", snt, false, full);
             while (recentTxts.Count < rec.Count)
             {
-                var o = UIFactory.CreateText("PcTR" + recentTxts.Count, recentBox.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(1100, 20));
+                var o = UIFactory.CreateText("PcTR" + recentTxts.Count, recentBox.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(1100, 20));
                 UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false);
                 recentTxts.Add(o);
             }
@@ -5170,14 +5178,14 @@ namespace CompetitiveRounds
             if (!t.possible)
             {
                 UIFactory.SetTextRaw(r.txtWhen, I18n.Tr("No longer possible"));
-                UIFactory.SetColor(r.txtWhen, C_WARN);
+                UIFactory.SetColor(r.txtWhen, NativeUI.OnSurface(C_WARN, BinderModel));
             }
             else
             {
                 // the server's clock, never this PC's (V8 1.6)
                 double left = PcTradeRules.SecondsLeft(t.expires_at, full != null ? full.serverNow : null, Now - ApiClient.PcTradesFetchedAt);
                 UIFactory.SetTextRaw(r.txtWhen, I18n.TrF("Expires in {0}", PcTradeRules.TimeLeftText(left)));
-                UIFactory.SetColor(r.txtWhen, C_LABEL);
+                UIFactory.SetColor(r.txtWhen, NativeUI.OnSurface(C_LABEL, BinderModel));
             }
             UIFactory.SetTextRaw(r.txtNote, incoming ? "" : I18n.Tr("Waiting for their answer"));
             FillSide(r.give, r.txtGiveMore, t.give, TradeSideOwner(tid, true));
@@ -5416,7 +5424,7 @@ namespace CompetitiveRounds
 
         private static void AddOfferButton(Transform parent, string pid, float x, Action hide, string kind)
         {
-            var btn = UIFactory.CreateButton("Offer", parent, "Offer in a trade", 16f, C_WHITE, C_BUY,
+            var btn = UIFactory.CreateButton("Offer", parent, "Offer in a trade", 16f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY,
                 () => { hide(); OfferFromCard(pid); NativeUI.MarkDirty(); }, sizeDelta: new Vector2(260, 40));
             var rt = btn.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0.5f, 0.5f); rt.anchorMax = new Vector2(0.5f, 0.5f); rt.pivot = new Vector2(0f, 0.5f);
@@ -5542,18 +5550,18 @@ namespace CompetitiveRounds
             var spare = new GameObject("PcBTrSpare"); spare.transform.SetParent(sides.transform, false); spare.AddComponent<RectTransform>();
             UIFactory.AddLE(spare, prefH: TRAY_SPARE_H, minH: TRAY_SPARE_H, flexH: 0);
             var info = Column(trayBox.transform, "PcBTrInfo", 420f);
-            txtTrayTo = Bold(UIFactory.CreateText("PcBTrTo", info.transform, "", 14f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 22)));
+            txtTrayTo = Bold(UIFactory.CreateText("PcBTrTo", info.transform, "", 14f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 22)));
             UIFactory.SetOverflowMode(txtTrayTo, 2); UIFactory.SetWordWrap(txtTrayTo, false);
-            txtTrayWarn = Bold(UIFactory.CreateText("PcBTrWarn", info.transform, "", 13f, C_WARN, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
-            txtTrayExpiry = Bold(UIFactory.CreateText("PcBTrExp", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
+            txtTrayWarn = Bold(UIFactory.CreateText("PcBTrWarn", info.transform, "", 13f, NativeUI.OnSurface(C_WARN, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
+            txtTrayExpiry = Bold(UIFactory.CreateText("PcBTrExp", info.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
             var btns = new GameObject("PcBTrBtns"); btns.transform.SetParent(info.transform, false); btns.AddComponent<RectTransform>();
             UIFactory.AddHLG(btns, spacing: 10, forceExpandH: false); UIFactory.AddLE(btns, prefH: 30, minH: 30, flexH: 0);
-            btnTraySend = BoldBtn(UIFactory.CreateButton("PcBTrSend", btns.transform, "Send proposal", 14f, C_WHITE, C_BUY, OnTraySendClick, sizeDelta: new Vector2(200, 30)));   // T2-1: the confirm view first
+            btnTraySend = BoldBtn(UIFactory.CreateButton("PcBTrSend", btns.transform, "Send proposal", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, OnTraySendClick, sizeDelta: new Vector2(200, 30)));   // T2-1: the confirm view first
             HoldForms(btnTraySend, UIFactory.GetButtonText(btnTraySend), 16f, "Send proposal");
-            btnTrayOpen = BoldBtn(UIFactory.CreateButton("PcBTrOpen", btns.transform, "Open it", 14f, C_WHITE, C_BTN, OnTrayOpen, sizeDelta: new Vector2(160, 30)));
+            btnTrayOpen = BoldBtn(UIFactory.CreateButton("PcBTrOpen", btns.transform, "Open it", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnTrayOpen, sizeDelta: new Vector2(160, 30)));
             HoldForms(btnTrayOpen, UIFactory.GetButtonText(btnTrayOpen), 16f, "Open it");
             btnTrayOpen.SetActive(false);
-            var cancel = BoldBtn(UIFactory.CreateButton("PcBTrCancel", btns.transform, "Cancel", 14f, C_WHITE, C_BTN, OnTrayCancel, sizeDelta: new Vector2(120, 30)));
+            var cancel = BoldBtn(UIFactory.CreateButton("PcBTrCancel", btns.transform, "Cancel", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnTrayCancel, sizeDelta: new Vector2(120, 30)));
             HoldForms(cancel, UIFactory.GetButtonText(cancel), 16f, "Cancel");
             trayBox.SetActive(false);
         }
@@ -5946,9 +5954,9 @@ namespace CompetitiveRounds
             bdRT.anchorMin = Vector2.zero; bdRT.anchorMax = Vector2.one; bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
             var panel = UIFactory.CreatePanel("View", confirmGO.transform, C_PANEL);
             bool send = kind == BinderViewRules.ConfirmKind.Send;
-            var back = BoldBtn(UIFactory.CreateButton("PcCfBack", confirmGO.transform, "Back", 16f, C_WHITE, C_BTN, OnConfirmBack, sizeDelta: new Vector2(200, 40)));
+            var back = BoldBtn(UIFactory.CreateButton("PcCfBack", confirmGO.transform, "Back", 16f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnConfirmBack, sizeDelta: new Vector2(200, 40)));
             float backW = Mathf.Max(200f, HoldForms(back, UIFactory.GetButtonText(back), 24f, "Back"));
-            confirmYesBtn = BoldBtn(UIFactory.CreateButton("PcCfYes", confirmGO.transform, "Send proposal", 16f, C_WHITE, C_BUY, OnConfirmYes, sizeDelta: new Vector2(300, 40)));
+            confirmYesBtn = BoldBtn(UIFactory.CreateButton("PcCfYes", confirmGO.transform, "Send proposal", 16f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, OnConfirmYes, sizeDelta: new Vector2(300, 40)));
             confirmYesTxt = UIFactory.GetButtonText(confirmYesBtn);
             float yesW = Mathf.Max(300f, HoldForms(confirmYesBtn, confirmYesTxt, 24f, "Send proposal", "Accept", "Confirm accept"));
             if (!send) UIFactory.SetText(confirmYesTxt, "Accept");
@@ -5999,7 +6007,7 @@ namespace CompetitiveRounds
 
         private static object ConfirmText(string name, string text, float size, Color c, BinderViewRules.Box4 b)
         {
-            var o = Bold(UIFactory.CreateText(name, confirmGO.transform, "", size, c, UIFactory.AlignMidLeft, sizeDelta: new Vector2(b.W, b.H)));
+            var o = Bold(UIFactory.CreateText(name, confirmGO.transform, "", size, NativeUI.OnSurface(c, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(b.W, b.H)));
             UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false);
             UIFactory.SetTextRaw(o, text);
             var comp = o as Component;
@@ -6147,7 +6155,7 @@ namespace CompetitiveRounds
             UIFactory.SetImageColor(confirmYesBtn, may ? C_BUY : C_BTN);
             bool said = lastMsg != null && lastMsgAt >= confirmOpenedAt;
             UIFactory.SetTextRaw(confirmStatusTxt, said ? lastMsg : I18n.Tr("Click a card to view it"));
-            UIFactory.SetColor(confirmStatusTxt, said ? lastMsgColor : C_DIM);
+            UIFactory.SetColor(confirmStatusTxt, NativeUI.OnSurface(said ? lastMsgColor : C_DIM, BinderModel));
         }
 
 
@@ -6165,7 +6173,7 @@ namespace CompetitiveRounds
 
         internal static void BuildSettingsRows(Transform parent)
         {
-            UIFactory.CreateText("SPcHdr", parent, "Player Cards", 15f, C_GOLD, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
+            UIFactory.CreateText("SPcHdr", parent, "Player Cards", 15f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
             btnPublic = NativeUI.SettingsSwitch(parent, "SPcPub",
                 I18n.Tr("Lets others see which cards you hold, in the mod and in Discord."),
                 () => ApiClient.CachedPcMe != null && ApiClient.CachedPcMe.collection_public,
@@ -6219,7 +6227,7 @@ namespace CompetitiveRounds
         {
             var info = UIFactory.CreateText("SPcInfo", infoParent,
                 "Other players can pull, collect and trade a card of you showing your name, rank title, rating and ranked record - the same things the leaderboard shows. Its picture is your Steam profile picture until this PC has sent your in-game character - the same body, face, colour and effect you play with, drawn here and sent once. Deleting your data (below) removes every card of you from every binder.",
-                13f, C_DIM, sizeDelta: new Vector2(700, 36));
+                13f, NativeUI.OnSurface(C_DIM, BinderModel), sizeDelta: new Vector2(700, 36));
             // wrap + auto height, the Info body's shape: CreateText defaults to a
             // single Truncate line, and this caption is longer than the column
             UIFactory.SetWordWrap(info, true); UIFactory.SetTextAutoHeight(info, 36f);
@@ -6247,14 +6255,14 @@ namespace CompetitiveRounds
             presetPreview = UIFactory.CreatePanel("SPcPrev", slot.transform, C_CARD);
             PlayerCardFaces.SetFace(presetPreview, null);
             settingsCardBound = null;
-            txtSettingsCardCap = UIFactory.CreateText("SPcCardCap", presetPreviewRow.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(SETTINGS_CAP_W, 60));
+            txtSettingsCardCap = UIFactory.CreateText("SPcCardCap", presetPreviewRow.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(SETTINGS_CAP_W, 60));
             UIFactory.SetWordWrap(txtSettingsCardCap, true);
             var capGO = (txtSettingsCardCap as Component)?.gameObject;
             if (capGO != null) UIFactory.AddLE(capGO, prefW: SETTINGS_CAP_W, minW: SETTINGS_CAP_W, flexW: 0);
             presetPreviewRow.SetActive(false);
             // The renderer's last word (rendered / uploading / picture current /
             // why it refused), the diagnostic the picture row used to carry.
-            txtPicNote = UIFactory.CreateText("SPcPicN", previewParent, "", 12f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 16));
+            txtPicNote = UIFactory.CreateText("SPcPicN", previewParent, "", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 16));
             return ((Component)info).gameObject;
         }
 

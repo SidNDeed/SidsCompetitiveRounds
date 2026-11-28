@@ -12516,7 +12516,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         /// their tier popup report through the Shop's own status line, like
         /// every Shop row. `s` arrives translated (or as server text), so it
         /// is set raw.</summary>
-        internal static void SetShopStatus(string s) { UIFactory.SetTextRaw(txtShopStatus, s); }
+        // FIX 1B R4: the title ladder's message, its tags lifted against the page the status line stands on
+        internal static void SetShopStatus(string s) { UIFactory.SetTextRaw(txtShopStatus, ReadableColorRules.Spans(s ?? "", ReadableColorRules.Background)); }
 
         private static GameObject BuildShopTab(Transform parent)
         {
@@ -21408,10 +21409,10 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                                                 // the render path actually refetches (F5).
                                                 ApiClient.RecordsBoards.Remove(board);
                                                 ApiClient.FetchRecordsBoard(board);
-                                                CompetitiveUI.ShowNotification(I18n.Tr("Record removed."), Color.green, 4f);
+                                                CompetitiveUI.ShowAdminNotification(I18n.Tr("Record removed."), Color.green, 4f);   // FIX 1B R2: an admin action's answer
                                             }
                                             else
-                                                CompetitiveUI.ShowNotification(
+                                                CompetitiveUI.ShowAdminNotification(
                                                     I18n.TrF("Record removal failed: {0}", Trunc(resp ?? "", 60)),
                                                     Color.red, 6f);
                                             MarkDirty();
