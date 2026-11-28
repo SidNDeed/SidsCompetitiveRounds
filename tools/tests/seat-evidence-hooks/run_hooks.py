@@ -137,9 +137,13 @@ BOUND_MULTI = [
                             "        internal static void ProbeOuter() { ProbeInner(); }\n"
                             "        private static void ProbeInner() { int n = 0; while (n < 3) n++; }\n"
                             "        internal static bool LocalIsSpectator")], "RoomActors.ProbeInner"),
-    # the dispatch's diagnostics read loses its cap
-    ("diag_scan_uncapped", [("NetworkReplicaDiagnostics.cs", "for (int i = 0; i < ACTOR_SCAN_CAP && en.MoveNext(); i++)",
-                             "while (en.MoveNext())")], "NetworkReplicaDiagnostics.TryGetOpponentGameObs"),
+    # the dispatch's diagnostics read loses its cap; the anchor carries the scan's own enumerator line, because the
+    # same capped loop also stands in SnapshotRemoteStreams (168c8cdc)
+    ("diag_scan_uncapped", [("NetworkReplicaDiagnostics.cs",
+                             "using (var en = Actors.Values.GetEnumerator())\n                {\n"
+                             "                    for (int i = 0; i < ACTOR_SCAN_CAP && en.MoveNext(); i++)",
+                             "using (var en = Actors.Values.GetEnumerator())\n                {\n"
+                             "                    while (en.MoveNext())")], "NetworkReplicaDiagnostics.TryGetOpponentGameObs"),
     # fix pass 4 (F4): the walk follows a receiver's property getter; an uncapped insert planted there is flagged
     ("getter_uncapped_insert", [("SeatEvidenceCore.cs", "internal int Count { get { return _d.Count; } }",
                                  "internal int Count { get { return _d.Count; } }\n"
