@@ -1108,3 +1108,76 @@ def test_c8_a_flag_reset_left_after_the_check_is_red():
     _check(claim_c8, lambda s: _replace(s, NU, "            }\n            cosmeticPlacementLoading = false;\n", "            }\n"), ctl)
     _check(claim_c8, lambda s: _replace(s, NU, "            if (cosmeticPlacementLoading && SurfaceDue(cosmeticPlacementSurfaceAt))\n",
                                         "            if (cosmeticPlacementLoading)\n"), ctl)
+
+
+# == D1 to D4 (FIX 1D): the UI's base font is picked by name ==========================================================
+#
+# OPERATION: every assignment of NativeUI's tmpFont, and the source of the heavy material's base. RULE: tmpFont is
+# assigned only inside InitFont: at the first pick from PickBaseFont, which asks BaseFontRules.Pick over every font
+# asset in memory, and at the second look of a provisional pick only on BaseFontRules.Again's Replace; the first live
+# label's font is read into `first` alone. A provisional pick keeps Ready false; `built` is read from the label list and
+# the two materials. The heavy material's base is the picked asset's own material, no label's. What the rules decide
+# (Pick and Again) is executed by the client rules harness (BaseFontRules, suite "uipass").
+_TMPFONT_SET = re.compile(r"(?<![\w.])tmpFont\s*=(?!=)\s*(\w+)\s*;")
+_FIRST_LOOP = "foreach(var tmp in UnityEngine.Object.FindObjectsOfType(tTMP)){try{var f=pTmpFont?.GetValue(tmp);if(f!=null){first=f;break;}}catch{}}"
+
+
+def _plugin_text(f):
+    with io.open(str(PLUGIN / f), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def claim_d1d4(src):
+    nu = src[NU]
+    code = _mask(nu)
+    sets = [(mo.group(1), _enclosing(nu, mo.start())[0]) for mo in _TMPFONT_SET.finditer(code)]
+    assert sorted(sets) == [("picked", "InitFont"), ("to", "InitFont")], sets
+    assert len(_TMPFONT_SET.findall(code)) == len(re.findall(r"(?<![\w.])tmpFont\s*=(?!=)", code)), "a tmpFont write of another form"
+    init = _body(nu, "public static bool InitFont()")
+    assert init.count(_FIRST_LOOP) == 1, "the first live label's font is read into `first` alone"
+    assert init.count("object picked=PickBaseFont(first,out arm,out firstName);") == 1
+    assert init.count("bool built=weightLabels.Count>0||weightMat!=null||baseFontMat!=null;") == 1
+    assert init.count("string outcome=BaseFontRules.Again(provisional,built,names2,FontName(first),out now,out arm2);") == 1
+    assert init.count("if(outcome==BaseFontRules.Replace){var to=AssetNamed(now,arm2,first,assets2);if(to!=null)tmpFont=to;}") == 1
+    assert init.count("BaseFontRules.AgainLine(outcome,provisional,now,arm2)") == 2
+    assert init.count("fontPickProvisional=arm!=BaseFontRules.Preferred;") == 1
+    assert init.count("BaseFontRules.ProbeLine(") == 1 and code.count("BaseFontRules.ProbeLine(") == 1
+    assert "public static bool Ready => typesReady && fontReady && !fontPickProvisional;" in code
+    pick = _body(nu, "private static object PickBaseFont(object first,out string arm,out string firstName)")
+    assert pick.count("FontCandidates(first,out names,out assets);") == 1
+    assert pick.count("string want=BaseFontRules.Pick(names,firstName,out arm);") == 1
+    cand = _body(nu, "private static void FontCandidates(object first,out List<string> names,out List<UnityEngine.Object> assets)")
+    assert cand.count("Resources.FindObjectsOfTypeAll(tFont)") == 1
+    gw = _body(nu, "private static Material GetWeightMaterial()")
+    assert gw.count("Material baseMat = FontDefaultMaterial();") == 1
+    assert len(re.findall(r"(?<![\w.])baseMat\s*=(?!=)", _mask(gw))) == 1, "the base material has one source"
+    assert "FindObjectsOfType" not in gw, "a label donates the base material again"
+    rules = _plugin_text("ReadableColorRules.cs")
+    assert rules.count('internal static readonly string[] Preference = { "Gravity-Light SDF", "Gravity-UltraLight SDF" };') == 1
+    assert "base font picked: " in rules and all("base font picked" not in t for f, t in src.items()), "the probe has one home"
+    uf = _body(_plugin_text("UnicodeFallback.cs"), "private static object FindGameFont()")
+    assert uf.count("BaseFontRules.Pick(names, asBefore == null ? null : asBefore.name, out arm);") == 1
+
+
+def test_d1d4_the_ui_font_is_picked_by_name_and_the_heavy_base_is_its_own_material():
+    claim_d1d4(_tree())
+
+
+def test_d1d4_the_first_found_pick_put_back_or_a_label_donating_again_is_red():
+    ctl = _comment_in(NU, "            if(first==null)return false;\n")
+    # the first-found pick put back
+    _check(claim_d1d4, lambda s: _replace(s, NU, "object picked=PickBaseFont(first,out arm,out firstName);",
+                                          "object picked=first;arm=BaseFontRules.Preferred;firstName=FontName(first);"), ctl)
+    _check(claim_d1d4, lambda s: _replace(s, NU, "if(f!=null){first=f;break;}", "if(f!=null){first=f;tmpFont=f;break;}"), ctl)
+    # a label donates the base material again
+    _check(claim_d1d4, lambda s: _replace(s, NU, "                Material baseMat = FontDefaultMaterial();\n",
+                                          "                Material baseMat = null;\n"
+                                          "                foreach (var live in UnityEngine.Object.FindObjectsOfType(tTMP)) { baseMat = pTmpFontSharedMat?.GetValue(live) as Material; break; }\n"
+                                          "                if (baseMat == null) baseMat = FontDefaultMaterial();\n"), ctl)
+    # the second look replaces a pick something was already built from; a provisional pick reads Ready
+    _check(claim_d1d4, lambda s: _replace(s, NU, "bool built=weightLabels.Count>0||weightMat!=null||baseFontMat!=null;",
+                                          "bool built=weightMat!=null||baseFontMat!=null;"), ctl)
+    _check(claim_d1d4, lambda s: _replace(s, NU, "if(outcome==BaseFontRules.Replace){var to=",
+                                          "if(outcome!=BaseFontRules.Keep){var to="), ctl)
+    _check(claim_d1d4, lambda s: _replace(s, NU, "public static bool Ready => typesReady && fontReady && !fontPickProvisional;",
+                                          "public static bool Ready => typesReady && fontReady;"), ctl)

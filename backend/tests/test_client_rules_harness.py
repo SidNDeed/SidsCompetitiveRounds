@@ -2516,6 +2516,16 @@ _UIPASS_CASES = [
     "line: the word, the surface, the kind, the path, the first 60 characters on one line, the numbers",
     "record: a ratio is the share of wins in percent, and nothing where nothing was played",
     "record: a number has its thousands separators",
+    "font (FIX 1D): with Gravity-Light among the five Gravity assets the base is Gravity-Light by preferred, whichever was found first",
+    "font (FIX 1D): without Gravity-Light the base is Gravity-UltraLight by second, not the first found",
+    "font (FIX 1D): with neither Gravity-Light nor Gravity-UltraLight the base is the first found, by first found",
+    "font (FIX 1D): an empty or missing list gives the first found, by first found, and no first found gives none",
+    "font (FIX 1D): the probe line names the pick, its arm and the first found",
+    "again (FIX 1D): a provisional pick nothing was built from is replaced by the preferred or the second name found now",
+    "again (FIX 1D): a provisional pick something was built from is kept provisional though a better name is found now",
+    "again (FIX 1D): the same name found again is kept, built from or not",
+    "again (FIX 1D): a second look that finds neither name keeps the provisional pick, whatever it found first",
+    "again (FIX 1D): each outcome of the second look has its own probe line",
 ]
 
 
