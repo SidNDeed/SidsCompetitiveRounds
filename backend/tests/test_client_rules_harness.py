@@ -2291,6 +2291,8 @@ _ADMIN_PAGE_CASES = {
         'lists: a read past its bound is not under way and shows the rows held as of their read, with no number',
         'lists: after a clear the answer still on the wire changes nothing',
         "lists: an older read's answer is not current, so the fetcher keeps none of it; the newest read's is",
+        # FIX 1B R1
+        "lists: a press whose read a newer read replaced is called once, at the newest answer, over its rows; a Clear drops it",
         "lists: a list's place is as high as its rows (the next list follows with no band), at most its share of the page, at least its rows or 80 px",
         "tiles: a tile's words for a missing value stand in the value size on at most two lines of the tile, every tile in every language",
         'tiles: a queue that is not measured makes the sum not measured, not a smaller number; a null says not measured',
