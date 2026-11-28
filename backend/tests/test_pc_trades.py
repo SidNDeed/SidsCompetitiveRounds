@@ -77,6 +77,7 @@ import re
 import sys
 import time
 import uuid
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -3945,11 +3946,100 @@ def test_tg_n2_control_a_trade_whose_row_went_before_the_first_read_gives_its_le
 
 
 # FIX 2, N3: any failure of the parse of the stored parameters document reads
-# params_invalid. A document of nested arrays that PostgreSQL stores and
-# Python's parser refuses (RecursionError) is the case; its depth is set here
-# and both sides are asserted, the store by the row and the refusal by the
-# parser in this process.
-_N3_DEPTH = 5000
+# params_invalid. The case needs a document that the test database STORES and
+# the running Python's parser REFUSES (RecursionError). Both limits belong to
+# the platform, so both are measured here and never assumed: per shape (nested
+# arrays, nested objects) the parser's first refused depth, by a ladder and a
+# bisection, then whether the database stores a document of _N3_MARGIN times
+# that depth (the case's own UPDATE, in a savepoint). The first refused depth
+# moves by a few levels with the caller's own stack: on this VM (Windows,
+# Python 3.12.10) nested arrays were refused from 2998 at a script's top level
+# and from 2973 inside this file's event loop, where a document of depth 2973
+# then parsed in the case; the margin keeps the stored document refused at
+# every caller. Stored: the cases run on it. Not stored in either shape: the
+# premise node asserts that, and the three dependent nodes are NOT RUN on that
+# platform (skipped, the numbers in the reason). On the Linux seat (Python
+# 3.12.15) depth 5000 parses.
+_N3_LADDER = (1500, 3000, 6000, 12000, 24000, 48000)
+_N3_SHAPES = ("array", "object")
+_N3_STORE_SQL = "UPDATE pc_trade_review_params SET doc = CAST($1 AS jsonb) WHERE id = 1"
+_N3_PARSER = {}
+_N3_MARGIN = 2
+
+
+def _n3_nested(depth, shape):
+    if shape == "array":
+        return "[" * depth + "]" * depth
+    return '{"a": ' * depth + "0" + "}" * depth
+
+
+def _n3_refused(text_):
+    """True when json.loads raises RecursionError on `text_`; a parse is
+    False; any other exception passes on."""
+    try:
+        json.loads(text_)
+    except RecursionError:
+        return True
+    return False
+
+
+def _n3_parser_depth(shape):
+    """The first depth of `shape` that json.loads refuses on the running
+    Python, or None when no rung of _N3_LADDER is refused. Once per process."""
+    if shape not in _N3_PARSER:
+        lo, hi = 0, None
+        for rung in _N3_LADDER:
+            if _n3_refused(_n3_nested(rung, shape)):
+                hi = rung
+                break
+            lo = rung
+        if hi is not None:
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                if _n3_refused(_n3_nested(mid, shape)):
+                    hi = mid
+                else:
+                    lo = mid
+        _N3_PARSER[shape] = hi
+    return _N3_PARSER[shape]
+
+
+async def _n3_store():
+    """Store on the parameters row, shape by shape, a document of _N3_MARGIN
+    times the parser's first refused depth for that shape, each try in a
+    savepoint. (shape stored or None, {shape: the depth tried}, {shape: the
+    database error's first line}, max_stack_depth). Needs the row
+    (_gold_world writes it)."""
+    depths = {shape: None if _n3_parser_depth(shape) is None else _N3_MARGIN * _n3_parser_depth(shape)
+              for shape in _N3_SHAPES}
+    errors = {}
+    conn = await _connect("n3_store")
+    try:
+        stack = await conn.fetchval("SHOW max_stack_depth")
+        async with conn.transaction():
+            for shape in _N3_SHAPES:
+                if depths[shape] is None:
+                    continue
+                try:
+                    async with conn.transaction():                     # a savepoint
+                        await conn.execute(_N3_STORE_SQL, _n3_nested(depths[shape], shape))
+                except Exception as e:
+                    errors[shape] = "%s: %s" % (type(e).__name__, (str(e).splitlines() or [""])[0][:200])
+                    continue
+                return shape, depths, errors, stack
+    finally:
+        await conn.close()
+    return None, depths, errors, stack
+
+
+class _SqlTap:
+    """A session whose statements run unchanged; `sql` keeps their text."""
+    def __init__(self, db):
+        self.db, self.sql = db, []
+
+    async def execute(self, clause, params=None, **kw):
+        self.sql.append(clause.text)
+        return await self.db.execute(clause, params, **kw)
 
 
 async def _old_review_params(db):
@@ -3985,19 +4075,46 @@ async def _decoded_review_params(db):
     return doc, row["digest"]
 
 
+def _n3_no_rung():
+    return "no rung of %s is refused by json.loads on Python %s (%s): the top rung %d parses" % (
+        list(_N3_LADDER), sys.version.split()[0], sys.platform, _N3_LADDER[-1])
+
+
+def _n3_not_stored(depths, errors, stack):
+    return ("the test database stores no document the parser refuses on Python %s (%s): the parser's first "
+            "refused depths %s, the depths tried %s, database errors %s, max_stack_depth %s" % (
+                sys.version.split()[0], sys.platform, dict(_N3_PARSER), depths, errors, stack))
+
+
 async def _n3_case(ctx, mutant):
-    nested = "[" * _N3_DEPTH + "]" * _N3_DEPTH
+    """("fail" | "skip", reason) when the premise does not hold here, else
+    ("run", the measures and the answers)."""
+    if all(_n3_parser_depth(shape) is None for shape in _N3_SHAPES):
+        return "fail", _n3_no_rung()
     (a, b, c), subject = await _gold_world(ctx, n=3)
     card, card2 = await _print(ctx, b, subject), await _print(ctx, b, subject)
     mine, theirs = await _print(ctx, c, subject), await _print(ctx, a, subject)
     _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
     assert _s == 200, t
-    await _q("UPDATE pc_trade_review_params SET doc = $1::jsonb WHERE id = 1", nested)
-    assert await _val("SELECT jsonb_typeof(doc) FROM pc_trade_review_params WHERE id = 1") == "array"
+    shape, depths, errors, stack = await _n3_store()
+    if shape is None:
+        return "skip", _n3_not_stored(depths, errors, stack)
+    maker = await ctx.session("n3")
+    async with maker() as db:
+        # the cause, beside the answer: main's own read of the row raises the
+        # unparsed signal from a RecursionError, and the text that main's own
+        # statement returns is refused by the parser here
+        tap = _SqlTap(db)
+        try:
+            await main._pc_trade_review_params(tap)
+            cause = None
+        except main._PcTradeParamsUnparsed as e:
+            cause = type(e.__cause__).__name__
+        stored = (await db.execute(main.text(tap.sql[0]))).mappings().first()["doc"]
+        refused = _n3_refused(stored) if isinstance(stored, str) else "not text: %s" % type(stored).__name__
     if mutant:
         ctx.env.monkeypatch.setattr(main, "_pc_trade_review_params",
                                     _decoded_review_params if mutant == "decoded" else _old_review_params)
-    maker = await ctx.session("n3")
     async with maker() as db:
         try:
             state = (await main._pc_trade_gold_state(db))[0]
@@ -4010,38 +4127,75 @@ async def _n3_case(ctx, mutant):
     _s, plain = await propose(ctx, "pc", c, a, [mine], [theirs])
     assert _s == 200, plain
     cards = await accept(ctx, "ac", a, plain)
-    return state, read, acc, prop, cards, await _balances(a, b), await _status(t["trade_id"])
+    return "run", SimpleNamespace(shape=shape, depth=depths[shape], cause=cause, refused=refused, state=state,
+                                  read=read, acc=acc, prop=prop, cards=cards, balances=await _balances(a, b),
+                                  status=await _status(t["trade_id"]))
 
 
-def test_tg_n3_the_parsers_limit_is_below_the_stored_depth():
-    """The premise, measured in this process: Python's parser refuses the
-    case's document (RecursionError). Measured on the VM seat's Python
-    3.12.10 (recursion limit 1000): depth 2997 parses, 2998 is refused."""
-    with pytest.raises(RecursionError):
-        json.loads("[" * _N3_DEPTH + "]" * _N3_DEPTH)
+def _n3_run(env, mutant):
+    kind, got = scenario(env, lambda ctx: _n3_case(ctx, mutant))
+    if kind == "fail":
+        pytest.fail(got)
+    if kind == "skip":
+        pytest.skip(got)
+    return got
+
+
+async def _n3_premise(ctx):
+    if all(_n3_parser_depth(shape) is None for shape in _N3_SHAPES):
+        return "fail", _n3_no_rung()
+    await _gold_world(ctx)
+    return "measured", await _n3_store()
+
+
+def test_tg_n3_the_premise_the_parser_refuses_a_depth_the_database_stores_or_the_database_refuses_it(env):
+    """The premise, measured on the running platform: per shape, the first
+    depth json.loads refuses (a rung of the ladder refused, then the exact
+    depth by bisection; no rung refused FAILS), and the parser refuses
+    _N3_MARGIN times it. Then either the database stores a document of that
+    depth in one shape (the three cases below run on it), or it refuses every
+    shape with its own error: this node asserts that and warns the numbers,
+    the errors and max_stack_depth, and the three cases are NOT RUN here
+    (skipped)."""
+    kind, got = scenario(env, _n3_premise)
+    if kind == "fail":
+        pytest.fail(got)
+    shape, depths, errors, stack = got
+    for s in _N3_SHAPES:
+        if depths[s] is not None:
+            assert _n3_refused(_n3_nested(depths[s], s)), (s, depths, dict(_N3_PARSER))
+    if shape is None:
+        assert set(errors) == {s for s in _N3_SHAPES if depths[s] is not None} and errors, (depths, errors)
+        warnings.warn(_n3_not_stored(depths, errors, stack))
+    else:
+        assert shape in _N3_SHAPES and depths[shape] is not None, (shape, depths)
 
 
 def test_tg_n3_a_document_the_parser_cannot_take_reads_params_invalid(env):
-    """Gold off by params_invalid: the capable read answers 200 with gold_on
-    false and the offer's gold_block gold_off, the gold accept and a new gold
-    proposal answer 409 gold_off, nothing moves, and a trade of cards
+    """Gold off by params_invalid, and for the cause: main's own read raises
+    the unparsed signal from a RecursionError, and the text its statement
+    returns is refused by the parser. The capable read answers 200 with
+    gold_on false and the offer's gold_block gold_off, the gold accept and a
+    new gold proposal answer 409 gold_off, nothing moves, and a trade of cards
     executes."""
-    state, read, acc, prop, cards, balances, status = scenario(env, lambda ctx: _n3_case(ctx, mutant=False))
-    assert state == "params_invalid", state
+    got = _n3_run(env, mutant=False)
+    assert (got.cause, got.refused) == ("RecursionError", True), (got.shape, got.depth, got.cause, got.refused)
+    assert got.state == "params_invalid", got.state
+    read = got.read
     assert read[0] == 200 and read[1]["bounds"]["gold_on"] is False, read
     assert [o.get("gold_block") for o in read[1]["offers"]] == ["gold_off"], read[1]["offers"]
-    assert _err(acc) == (409, "gold_off") and _err(prop) == (409, "gold_off"), (acc, prop)
-    assert cards[0] == 200, cards
-    assert balances == [3000, 3000] and status == "proposed"
+    assert _err(got.acc) == (409, "gold_off") and _err(got.prop) == (409, "gold_off"), (got.acc, got.prop)
+    assert got.cards[0] == 200, got.cards
+    assert got.balances == [3000, 3000] and got.status == "proposed"
 
 
 def test_tg_n3_mutant_the_catch_narrowed_to_valueerror_answers_500(env):
     """The negative control: the catch of fix 1 (ValueError only) lets the
     parser's RecursionError reach the capable read, the accept and the
     proposal as 500s."""
-    state, read, acc, prop, _cards, _balances_, _status_ = scenario(env, lambda ctx: _n3_case(ctx, mutant=True))
-    assert state == "RecursionError", state
-    for answer in (read, acc, prop):
+    got = _n3_run(env, mutant=True)
+    assert got.state == "RecursionError", got.state
+    for answer in (got.read, got.acc, got.prop):
         assert answer[0] == 500 and str(answer[1]).startswith("RecursionError"), answer
 
 
@@ -4050,9 +4204,9 @@ def test_tg_n3_mutant_the_document_read_as_jsonb_answers_500(env):
     selecting doc as jsonb, so the driver parses it inside the statement; its
     RecursionError reaches the same three answers as 500s. The text read is
     what puts the parse inside the catch."""
-    state, read, acc, prop, _cards, _balances_, _status_ = scenario(env, lambda ctx: _n3_case(ctx, mutant="decoded"))
-    assert state == "RecursionError", state
-    for answer in (read, acc, prop):
+    got = _n3_run(env, mutant="decoded")
+    assert got.state == "RecursionError", got.state
+    for answer in (got.read, got.acc, got.prop):
         assert answer[0] == 500 and str(answer[1]).startswith("RecursionError"), answer
 
 
