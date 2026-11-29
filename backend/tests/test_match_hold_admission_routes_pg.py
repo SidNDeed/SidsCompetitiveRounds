@@ -817,3 +817,83 @@ def test_tpa_the_forming_poll_answers_its_match_when_its_row_goes_after_the_comm
             "SELECT count(*) FROM queue_leases WHERE player_id = ANY($1::uuid[])"
             "   AND mode = 'team' AND group_id = $2", [p for p, _ in ps], sid) == 4
     _run(monkeypatch, body)
+
+
+# The two reads of the matched answer, by their own SQL, and the bind each
+# case points at a row that does not exist.
+_TPA_CALLER_READ = ("SELECT team_assigned, matched_at FROM team_queue WHERE player_id = :pid", "pid")
+_TPA_PEER_READ = ("FROM team_queue WHERE series_id = :sid AND player_id != :pid", "sid")
+
+
+def test_tpa_an_empty_answer_read_ends_the_poll_before_the_commit_and_stores_nothing(monkeypatch):
+    """TEAM-POLL-ANSWER-1, ORDER ADD 1 point 2. Two cases, four fresh seats
+    each; the first seat's poll forms the match. Inside the route, after the
+    formation's INSERT into team_series, one of the answer's two reads is
+    made to return no row (its bind is pointed at a fresh uuid, the same
+    way the first test acts inside the route through AsyncSession):
+
+      caller: the caller's own row read (`me_row` is None, its subscript
+              raises before the commit);
+      peers:  the peer read (no peer row: the check `len(peers) != 3`
+              raises before the commit).
+
+    Each case: the poll answers 500, and nothing of the match is stored:
+    no series row names any of the four, the four queue rows are still
+    searching with no series, and the four hold no more team leases than
+    before the poll. Before the check (the tests commit of ORDER ADD 1) the
+    peers case is red with ("TPA-E answer", 'peers', 200, ...): the match is
+    committed with no seats named."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    async def body(w, sm):
+        orig = AsyncSession.execute
+        for case, (marker, bind) in (("caller", _TPA_CALLER_READ), ("peers", _TPA_PEER_READ)):
+            ps = await hold_test.seed_players(w.conn, 4)
+            pids = [p for p, _ in ps]
+            for (_, s), reg in zip(ps, ("eu", "us", "sa", "asia")):
+                await w.ok("POST", "/api/v1/team/queue/join", s,
+                           {"steam_id": s, "region": reg}, tag="TPA-E team join")
+            me_pid, me = ps[0]
+            leases_before = await w.conn.fetchval(
+                "SELECT count(*) FROM queue_leases WHERE player_id = ANY($1::uuid[])"
+                "   AND mode = 'team'", pids)
+            plant = {"armed": False, "hits": 0}
+
+            async def execute(self, statement, params=None, *a, **k):
+                sql = getattr(statement, "text", None)
+                sql = sql if isinstance(sql, str) else ""
+                if "INSERT INTO team_series (id, t1a_id" in sql:
+                    plant["armed"] = True
+                elif (plant["armed"] and marker in sql and isinstance(params, dict)
+                        and str(params.get("pid")) == str(me_pid)):
+                    params = dict(params, **{bind: uuid.uuid4()})
+                    plant["hits"] += 1
+                return await orig(self, statement, params, *a, **k)
+
+            monkeypatch.setattr(AsyncSession, "execute", execute)
+            try:
+                r = await asyncio.wait_for(_tpa_poll(me), 120)
+            finally:
+                monkeypatch.setattr(AsyncSession, "execute", orig)
+
+            assert plant["armed"] and plant["hits"] == 1, (
+                "TPA-E the planted read was not reached once", case, plant,
+                r.status_code, r.text[:300])
+            assert r.status_code == 500, ("TPA-E answer", case, r.status_code, r.text[:300])
+            assert await w.conn.fetchval(
+                "SELECT count(*) FROM team_series WHERE t1a_id = ANY($1::uuid[])"
+                "    OR t1b_id = ANY($1::uuid[]) OR t2a_id = ANY($1::uuid[])"
+                "    OR t2b_id = ANY($1::uuid[])", pids) == 0, ("TPA-E series stored", case)
+            assert await w.conn.fetchval(
+                "SELECT count(*) FROM team_queue WHERE player_id = ANY($1::uuid[])"
+                "   AND status = 'searching' AND series_id IS NULL", pids) == 4, (
+                "TPA-E queue rows", case, [dict(x) for x in await w.conn.fetch(
+                    "SELECT player_id, status, series_id FROM team_queue"
+                    " WHERE player_id = ANY($1::uuid[])", pids)])
+            leases_after = await w.conn.fetchval(
+                "SELECT count(*) FROM queue_leases WHERE player_id = ANY($1::uuid[])"
+                "   AND mode = 'team'", pids)
+            assert leases_after == leases_before, ("TPA-E leases", case, leases_before, leases_after)
+            # The next case forms from four seats of its own.
+            await w.conn.execute("DELETE FROM team_queue WHERE player_id = ANY($1::uuid[])", pids)
+    _run(monkeypatch, body)
