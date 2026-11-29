@@ -14,6 +14,12 @@ and leave its control case green (#391). Exit 0 only when every baseline case
 passes, every mutant is caught, every control holds and the source files are
 unchanged by the run.
 
+Before anything else, the two static checks by class (class_checks.py, beside
+this file) must hold: every mutant edit applies EXACTLY ONCE inside its named
+member, and in each suite the stand-ins cover every member and type that the
+compiled product text reaches. Each check is proved on planted positives in
+the same run; a failure ends the run before any build.
+
     python tools/tests/rj-readmit-client/run_rj.py --work <dir>
         [--tree <dir>] [--wt <dir>] [--suite apply|rules|all] [--only <id>,...]
         [--stub-kinds]
@@ -36,6 +42,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import class_checks  # noqa: E402  (beside this file: the two static checks by class)
+
 DEFAULT_TREE = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 BASE = "bf81f4fe"  # the lane base: the pre-split reducer is read from here
 REL = os.path.join("tools", "tests", "rj-readmit-client")
@@ -86,159 +95,198 @@ MUTANT_ROUTES = {
     "M-F2H-binding": "entered-host-binding",
 }
 
-# (id, piece, suite, file, [(old, new), ...], target case, control case)
-# Each old string occurs exactly once in the file it names.
+# (id, piece, suite, file, [(member, old, new), ...], target case, control case)
+# Each old string occurs EXACTLY ONCE inside its member, the declaration text of the method, field or class
+# that holds it (class_checks.apply_edits), never file-wide.
 MUTANTS = [
     # ---- C1 (P1)
     ("M1.1", "C1", "apply", "FfaMode.cs",
-     [("            if (!bodiless) ApplyCardTo(player, prefab);\n",
+     [("private static IEnumerator ApplyManifestPick(",
+       "            if (!bodiless) ApplyCardTo(player, prefab);\n",
        "            try { GameStateWatcher.RecordFfaLocalPick(cardName, RoundsTotalAll()); } catch { }\n"
        "            if (!bodiless) ApplyCardTo(player, prefab);\n")],
      "throw_apply", "unknown"),
     ("M1.2", "C1", "apply", "FfaMode.cs",
-     [("                if (!bodiless)\n                {\n                    deckViewRebuilds.Add(pid);\n",
+     [("private static IEnumerator ApplyManifestPick(",
+       "                if (!bodiless)\n                {\n                    deckViewRebuilds.Add(pid);\n",
        "                deck.Clear();\n                deck.AddRange(survivors);\n"
        "                if (!bodiless)\n                {\n                    deckViewRebuilds.Add(pid);\n")],
      "rolling", "remote"),
     ("M1.3", "C1", "apply", "FfaMode.cs",
-     [("                Plugin.Log.LogWarning($\"[FFA] apply skipped — player {pid} gone (card {cardName})\");\n"
+     [("private static IEnumerator ApplyManifestPick(",
+       "                Plugin.Log.LogWarning($\"[FFA] apply skipped — player {pid} gone (card {cardName})\");\n"
        "                yield break;\n",
        "                bodiless = true;\n")],
      "nobody", "rolling"),
     ("M1.4", "C1", "apply", "FfaReadmitRules.cs",
-     [("plan.Survivors = deck.Skip(count - (cardCap - 1)).ToList();",
+     [("internal static ApplyPlan<T> PlanApply<T>(",
+       "plan.Survivors = deck.Skip(count - (cardCap - 1)).ToList();",
        "plan.Survivors = deck.Take(cardCap - 1).ToList();")],
      "rolling", "remote"),
     # ---- merged H1: production replay and admission outcome controls
     ("M-H1c-ffa", "H1", "apply", "FfaMode.cs",
-     [("                    if (!applied) yield break;\n", "                    if (!applied) { replay.State = ReadmitReplayState.Completed; yield break; }\n")],
+     [("internal static IEnumerator ReadmitReplaySteps(",
+       "                    if (!applied) yield break;\n", "                    if (!applied) { replay.State = ReadmitReplayState.Completed; yield break; }\n")],
      "H1.apply_false", "H1.empty"),
     ("M-H1d", "H1", "apply", "FfaMode.cs",
-     [("                bool moved;\n", "                replay.State = ReadmitReplayState.Completed;\n                bool moved;\n")],
+     [("internal static IEnumerator ReadmitReplaySteps(",
+       "                bool moved;\n", "                replay.State = ReadmitReplayState.Completed;\n                bool moved;\n")],
      "H1.delayed", "H1.identity"),
     ("M-H1e-ffa", "H1", "apply", "FfaLateEntry.cs",
-     [("            if (!ReadmitEnteredReady(FfaReadmit.ReadmittedInto(AdmittedLateLobby), Kept(OwnActor()),\n"
+     [("private static void OnSelfKept(",
+       "            if (!ReadmitEnteredReady(FfaReadmit.ReadmittedInto(AdmittedLateLobby), Kept(OwnActor()),\n"
        "                                    ReadmitActorPrepared(OwnActor(), PointEpoch))) return;\n", "")],
      "H1.entered", "H1.identity"),
     ("M-H1f-ffa", "H1", "apply", "FfaMode.cs",
-     [("                && replay.Lobby == FfaAssembly.RoomLobbyId && replay.Room == FfaAssembly.CurrentRoomName()\n", "")],
+     [("private static bool ReadmitReplayCurrent(",
+       "                && replay.Lobby == FfaAssembly.RoomLobbyId && replay.Room == FfaAssembly.CurrentRoomName()\n", "")],
      "H1.room_change", "H1.empty"),
     ("M-H1-ack", "H1", "apply", "FfaLateEntry.cs",
-     [("            if (!ReadmitBoundaryReady(PrepareReadmitEpoch(p.N))) return;\n", "")],
+     [("private static void TryAckReadmitProposal(",
+       "            if (!ReadmitBoundaryReady(PrepareReadmitEpoch(p.N))) return;\n", "")],
      "H1.ack", "H1.identity"),
     ("M-H1-ackref", "H1", "apply", "FfaLateEntry.cs",
-     [("                if (!string.Equals(held.Lobby8, p.Lobby8, StringComparison.Ordinal)\n"
+     [("private static void OnProposal(",
+       "                if (!string.Equals(held.Lobby8, p.Lobby8, StringComparison.Ordinal)\n"
        "                    || held.N != p.N || !string.Equals(held.Chain, p.Chain, StringComparison.Ordinal)\n"
        "                    || held.G != p.G || held.K != p.K || held.From != p.From || e.Sender != p.From) return false;\n",
        "                if (!object.ReferenceEquals(_replayProposal, p) || e.Sender != p.From) return false;\n")],
      "H1.ack_identity", "H1.identity"),
     ("M-H1-master", "H1", "apply", "FfaLateEntry.cs",
-     [("                        && ReadmitBoundaryReady(prepared);\n", "                        ;\n")],
+     [("internal static IEnumerator MasterBoundary(",
+       "                        && ReadmitBoundaryReady(prepared);\n", "                        ;\n")],
      "H1.master_ack", "H1.identity"),
     ("M-H1-missing", "H1", "apply", "FfaMode.cs",
-     [("                            && ResolveCard(card.gameObject.name) != null && apply(card);\n", "                            && apply(card);\n")],
+     [("internal static IEnumerator ReadmitReplaySteps(",
+       "                            && ResolveCard(card.gameObject.name) != null && apply(card);\n", "                            && apply(card);\n")],
      "H1.missing", "H1.empty"),
     ("M-H1-quarantine", "H1", "apply", "FfaLateEntry.cs",
-     [("                try { if (!ReadmitActorPrepared(actor, PointEpoch)) return false; }\n"
+     [("internal static bool IsKeptActor(",
+       "                try { if (!ReadmitActorPrepared(actor, PointEpoch)) return false; }\n"
        "                catch { return false; }\n",
        "                try { if (!ReadmitActorPrepared(actor, PointEpoch)) return false; }\n"
        "                catch { return true; }\n")],
      "H1.prepare_throw", "H1.identity"),
     ("M-H1-prep-failure", "H1", "apply", "FfaLateEntry.cs",
-     [("            try { return PrepareReadmitEpochCore(epoch); }\n            catch { return false; }\n",
+     [("private static bool PrepareReadmitEpoch(",
+       "            try { return PrepareReadmitEpochCore(epoch); }\n            catch { return false; }\n",
        "            return PrepareReadmitEpochCore(epoch);\n")],
      "H1.prepare_throw", "H1.identity"),
     # ---- C2 (P2)
     ("M2.1", "C2", "rules", "FfaReadmitRules.cs",
-     [("                string first = held.FirstOf(pid);\n",
+     [("internal static List<int> GrantMissing(",
+       "                string first = held.FirstOf(pid);\n",
        "                var l1 = held.ListOf(pid);\n                string first = l1 != null && l1.Count > 1 ? l1[1] : null;\n")],
      "C2.T2.1.twin_rule_s_ledger", "C2.T2.3.opening_draw_raw_entry"),
     ("M2.2", "C2", "rules", "FfaReadmitRules.cs",
-     [("(seq.UsedNoRepeatFold.Contains(cn) || ledger.Contains(cn))",
+     [("internal static FfaOfferRecord BuildRuleS(",
+       "(seq.UsedNoRepeatFold.Contains(cn) || ledger.Contains(cn))",
        "(seq.UsedNoRepeatFold.Contains(cn) || new HashSet<string>().Contains(cn))")],
      "C2.T2.2.ledger_substitute_never_reoffered", "C2.T2.3.opening_draw_raw_entry"),
     ("M2.3", "C2", "rules", "FfaReadmitRules.cs",
-     [("                            if (pool.NoRepeat.Contains(sub.Name)) ledger.Add(sub.Name);\n", ""),
-      ("        internal static void NoteApplied(SpendState spend, int pid, string card)\n        {\n",
+     [("internal static FfaOfferRecord BuildRuleS(",
+       "                            if (pool.NoRepeat.Contains(sub.Name)) ledger.Add(sub.Name);\n", ""),
+      ("internal static void NoteApplied(",
+       "        internal static void NoteApplied(SpendState spend, int pid, string card)\n        {\n",
        "        internal static void NoteApplied(SpendState spend, int pid, string card)\n        {\n"
        "            if (!spend.Ledger.Contains(card)) spend.Ledger.Add(card);\n")],
      "C2.T2.2.ledger_substitute_never_reoffered", "C2.T2.3.opening_draw_raw_entry"),
     ("M2.4", "C2", "rules", "FfaReadmitRules.cs",
-     [("bool openingDraw = k <= seq.OpeningDraws;", "bool openingDraw = false;")],
+     [("internal static FfaOfferRecord BuildRuleS(",
+       "bool openingDraw = k <= seq.OpeningDraws;", "bool openingDraw = false;")],
      "C2.T2.3.opening_draw_raw_entry", "C2.T2.2.ledger_substitute_never_reoffered"),
     ("M2.5", "C2", "rules", "FfaReadmitRules.cs",
-     [("                if (got.ContainsKey(pid)) continue;\n                string first",
+     [("internal static List<int> GrantMissing(",
+       "                if (got.ContainsKey(pid)) continue;\n                string first",
        "                if (view.HasKeptBody(pid)) continue;\n                string first")],
      "C2.T2.4.walk_seat_leaves", "C2.T2.1.twin_rule_s_ledger"),
     ("M2.6", "C2", "rules", "FfaReadmitRules.cs",
-     [("                if (got.ContainsKey(pid)) continue;\n                string first",
+     [("internal static List<int> GrantMissing(",
+       "                if (got.ContainsKey(pid)) continue;\n                string first",
        "                if (got.ContainsKey(pid) || view.HasKeptBody(pid)) continue;\n                string first")],
      "C2.T2.5.present_missed_gets_entry0", "C2.T2.4.walk_seat_leaves"),
     ("M2.7", "C2", "rules", "FfaReadmitRules.cs",
-     [("return v != null && v.Pin != null && v.Pin.Flag && !string.IsNullOrEmpty(v.Room) && v.Room == v.Pin.Room;",
+     [("internal static bool GateOn(",
+       "return v != null && v.Pin != null && v.Pin.Flag && !string.IsNullOrEmpty(v.Room) && v.Room == v.Pin.Room;",
        "return v != null && v.PresentAllAdvertise();")],
      "C2.T2.6.gate_pinned_at_lock", "C2.T2.1.twin_rule_s_ledger"),
     ("M2.8", "C2", "rules", "FfaReadmitRules.cs",
-     [("        internal static FfaOfferRecord AfterAudit(FfaOfferRecord published, FfaOfferRecord recomputed)\n"
+     [("internal static FfaOfferRecord AfterAudit(",
+       "        internal static FfaOfferRecord AfterAudit(FfaOfferRecord published, FfaOfferRecord recomputed)\n"
        "        {\n            return published;\n",
        "        internal static FfaOfferRecord AfterAudit(FfaOfferRecord published, FfaOfferRecord recomputed)\n"
        "        {\n            return recomputed ?? published;\n")],
      "C2.T2.7.master_mutation_audited", "C2.T2.1.twin_rule_s_ledger"),
     # ---- C3 (P3 client half)
     ("M3.5", "C3", "rules", "FfaReportRules.cs",
-     [("            if (readmitLobby) return localSid;\n", "")],
+     [("internal static string FilerOf(",
+       "            if (readmitLobby) return localSid;\n", "")],
      "C3.T3.2.lag_publication_lost_both_file", "C3.T3.6.flag_false_matrix_equals_base"),
     # ---- C4 (P4 client half)
     ("M4.12", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("return new FfaLateRules.EpochEntry(slot, actor, k, game < 0 ? -1 : game, 2,",
+     [("internal static FfaLateRules.EpochEntry EpochEntryOf(",
+       "return new FfaLateRules.EpochEntry(slot, actor, k, game < 0 ? -1 : game, 2,",
        "return new FfaLateRules.EpochEntry(slot, actor, 'l', -1, 2,")],
      "C4.T4.5.epoch_v2_parsed_with_kind_and_game", "C4.T4.5.every_refusal_reason_mapped"),
     ("M4.15", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("return TokenMatches(senderRdt, r) ? LateReq.Accept : LateReq.RefuseToken;",
+     [("internal static LateReq LateRequest(",
+       "return TokenMatches(senderRdt, r) ? LateReq.Accept : LateReq.RefuseToken;",
        "return LateReq.Accept;")],
      "C4.T4.6.token_checked_at_master", "C4.T4.6.identity_duplicate_refused"),
     ("M4.16", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("            return r.Actor != actor;\n", "            return null;\n")],
+     [("internal static bool? KindRUnauthorized(",
+       "            return r.Actor != actor;\n", "            return null;\n")],
      "C4.T4.6.identity_duplicate_refused", "C4.T4.6.token_checked_at_master"),
     ("M4.17", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("            if (readmitLobby && rosterCount > 0) return rosterCount;\n", "")],
+     [("internal static int TailSize(",
+       "            if (readmitLobby && rosterCount > 0) return rosterCount;\n", "")],
      "C4.T4.7.held_highest_slot_carried", "C4.T4.11.three_way_game_agreement"),
     ("M4.18", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("            if (readmitLobby && rosterCount > 0)\n            {\n                for (int s = 0;",
+     [("internal static List<int> DigestSlotSet(",
+       "            if (readmitLobby && rosterCount > 0)\n            {\n                for (int s = 0;",
        "            if (false && readmitLobby && rosterCount > 0)\n            {\n                for (int s = 0;")],
      "C4.T4.8.each_mutation_fails_the_gate", "C4.T4.11.three_way_game_agreement"),
     ("M4.19", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("if (!v.VictimPresent || v.VictimDead", "if (v.VictimPresent || v.VictimDead")],
+     [("internal static int DepartureCredit(",
+       "if (!v.VictimPresent || v.VictimDead", "if (v.VictimPresent || v.VictimDead")],
      "C4.T4.9.departure_credits_exactly_staying", "C4.T4.11.three_way_game_agreement"),
     ("M4.20", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("            return at;\n", "            return newId;\n")],
+     [("internal static int RegisterIndex(",
+       "            return at;\n", "            return newId;\n")],
      "C4.T4.10.same_position_any_purge_timing", "C4.T4.11.three_way_game_agreement"),
     ("M4.21", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("return tailGame > 0 && tailGame == serverGame && tailGame == cycGame;", "return tailGame > 0;")],
+     [("internal static bool GameAgrees(",
+       "return tailGame > 0 && tailGame == serverGame && tailGame == cycGame;", "return tailGame > 0;")],
      "C4.T4.11.three_way_game_agreement", "C4.T4.10.same_position_any_purge_timing"),
     ("M4.22", "C4", "rules", "FfaReadmitEntryRules.cs",
-     [("            return readmitLobby;\n", "            return false;\n")],
+     [("internal static bool GrantChangeReleasesLatches(",
+       "            return readmitLobby;\n", "            return false;\n")],
      "C4.T4.12.kind_r_grant_releases_latch", "C4.T4.11.three_way_game_agreement"),
     # ---- merged H2: pair identity and actual discovery/poll adapters
     ('M-H2a', 'H2', 'rules', 'FfaReadmitEntryRules.cs',
-     [('c.State == RdmState.Entered && c.Lobby == lobby && n <= c.N',
+     [("internal static RdmOffer Offer(",
+       'c.State == RdmState.Entered && c.Lobby == lobby && n <= c.N',
        'c.State == RdmState.Entered && n <= c.N')],
      'C4.H2.cross_lobby_first_hold', 'C4.H2.same_lobby_terminal'),
     ('M-H2b', 'H2', 'rules', 'FfaReadmitEntryRules.cs',
-     [('c.State == RdmState.Entered && c.Lobby == lobby && n <= c.N',
+     [("internal static RdmOffer Offer(",
+       'c.State == RdmState.Entered && c.Lobby == lobby && n <= c.N',
        'c.State == RdmState.Entered && c.Lobby == lobby && false')],
      'C4.H2.same_lobby_terminal', 'C4.H2.cross_lobby_first_hold'),
     ('M-H2c', 'H2', 'rules', 'FfaReadmitEntryRules.cs',
-     [('            if (c.State == RdmState.Claiming || c.State == RdmState.Claimed\n                || c.State == RdmState.Binding || c.State == RdmState.Admitted)\n                return sameOffer ? RdmOffer.Held : RdmOffer.Rejected;\n',
+     [("internal static RdmOffer Offer(",
+       '            if (c.State == RdmState.Claiming || c.State == RdmState.Claimed\n                || c.State == RdmState.Binding || c.State == RdmState.Admitted)\n                return sameOffer ? RdmOffer.Held : RdmOffer.Rejected;\n',
        '')],
      'C4.H2.active_claim_preserved', 'C4.H2.cross_lobby_first_hold'),
     ('M-H2d', 'H2', 'rules', 'FfaReadmit.cs',
-     [('offered = SuppressesDiscoveryProbe(Offer(lobby, slot, n, holdS, "discovery"));',
+     [("internal static void DiscoverThenProbe(",
+       'offered = SuppressesDiscoveryProbe(Offer(lobby, slot, n, holdS, "discovery"));',
        'Offer(lobby, slot, n, holdS, "discovery"); offered = true;')],
      'C4.H2.discovery_fallback', 'C4.H2.poll_result'),
     # ---- merged fix 2d: terminal abandonment and lifecycle callback fences
     ('M-F2D-abandon', 'H1', 'rules', 'FfaReadmit.cs',
-     [('        internal static bool Abandon(string identity, bool byRoom = false, bool all = false)\n'
+     [("internal static bool Abandon(",
+       '        internal static bool Abandon(string identity, bool byRoom = false, bool all = false)\n'
        '        {\n'
        '            if (!FfaReadmitEntryRules.MatchesRelease(State, identity, byRoom, all)) return false;\n'
        '            if (FfaReadmitEntryRules.KeepEntered(State, FfaLateEntry.ReadmitEntryCompleted(State.Lobby, State.Game), byRoom, EnteredPostPending())) return false;\n'
@@ -251,100 +299,128 @@ MUTANTS = [
        '        }\n')],
      'C4.F2D.admitted_release_cross_lobby', 'C4.H2.active_claim_preserved'),
     ('M-F2D-discfence', 'H1', 'rules', 'FfaReadmit.cs',
-     [('                if (generation != _lifecycleGeneration) return;\n'
+     [("internal static void DiscoverThenProbe(",
+       '                if (generation != _lifecycleGeneration) return;\n'
        '                _discoveryInFlight = false;\n',
        '                _discoveryInFlight = false;\n')],
      'C4.F2D.old_discovery_callback', 'C4.H2.active_claim_preserved'),
     ('M-F2D-postfence', 'H1', 'rules', 'FfaReadmit.cs',
-     [('                if (generation != _lifecycleGeneration) return;\n'
+     [("private static void Send(",
+       '                if (generation != _lifecycleGeneration) return;\n'
        '                _postInFlight = false;\n',
        '                _postInFlight = false;\n')],
      'C4.F2D.old_post_callback', 'C4.H2.active_claim_preserved'),
     ('M-F2D-site-release', 'H1', 'rules', 'FfaAssembly.cs',
-     [('            FfaReadmit.Abandon(lobby);\n', '')],
+     [("internal static void Release(",
+       '            FfaReadmit.Abandon(lobby);\n', '')],
      RELEASE_ROUTE_TARGET, 'C4.H2.active_claim_preserved'),
     ('M-F2D-site-leave', 'H1', 'rules', 'ApiClient.cs',
-     [('            FfaReadmit.Abandon(expectedLobby);\n', '')],
+     [("public static void FfaLeaveQueue(",
+       '            FfaReadmit.Abandon(expectedLobby);\n', '')],
      RELEASE_ROUTE_TARGET, 'C4.H2.active_claim_preserved'),
     ('M-F2D-site-depart', 'H1', 'rules', 'FfaAssembly.cs',
-     [('            FfaReadmit.Abandon(room, byRoom: true);\n', '')],
+     [("internal static void OnRoomLeft(",
+       '            FfaReadmit.Abandon(room, byRoom: true);\n', '')],
      RELEASE_ROUTE_TARGET, 'C4.H2.active_claim_preserved'),
     # ---- merged fix 2e: state-independent invalidation and playing entry
     ('M-F2E-site-escape', 'H1', 'rules', 'ApiClient.cs',
-     [('                FfaReadmit.Abandon(null, all: true);\n', '')],
+     [("private static void TearDownAllQueueBeliefs(",
+       '                FfaReadmit.Abandon(null, all: true);\n', '')],
      F2E_ROUTE_TARGET + '.escape', 'C4.F2E.playing_readmission_kept'),
     ('M-F2E-site-leave', 'H1', 'rules', 'ApiClient.cs',
-     [('            FfaReadmit.Abandon(expectedLobby);\n', '')],
+     [("public static void FfaLeaveQueue(",
+       '            FfaReadmit.Abandon(expectedLobby);\n', '')],
      F2E_ROUTE_TARGET + '.leave', 'C4.F2E.playing_readmission_kept'),
     ('M-F2E-site-release', 'H1', 'rules', 'FfaAssembly.cs',
-     [('            FfaReadmit.Abandon(lobby);\n', '')],
+     [("internal static void Release(",
+       '            FfaReadmit.Abandon(lobby);\n', '')],
      F2E_ROUTE_TARGET + '.release', 'C4.F2E.playing_readmission_kept'),
     ('M-F2E-site-depart', 'H1', 'rules', 'FfaAssembly.cs',
-     [('            FfaReadmit.Abandon(room, byRoom: true);\n', '')],
+     [("internal static void OnRoomLeft(",
+       '            FfaReadmit.Abandon(room, byRoom: true);\n', '')],
      F2E_ROUTE_TARGET + '.depart', 'C4.F2E.playing_readmission_kept'),
     ('M-F2E-site-refusal', 'H1', 'rules', 'FfaReadmit.cs',
-     [('            if (!leave) return;\n            Abandon(State.Lobby);\n',
+     [("private static void Refusal(",
+       '            if (!leave) return;\n            Abandon(State.Lobby);\n',
        '            if (!leave) return;\n')],
      F2E_ROUTE_TARGET + '.refusal', 'C4.H2.active_claim_preserved'),
     ('M-F2E-entrykeep', 'H1', 'rules', 'FfaReadmit.cs',
-     [('            if (FfaReadmitEntryRules.KeepEntered(State, FfaLateEntry.ReadmitEntryCompleted(State.Lobby, State.Game), byRoom, EnteredPostPending())) return false;\n', '')],
+     [("internal static bool Abandon(",
+       '            if (FfaReadmitEntryRules.KeepEntered(State, FfaLateEntry.ReadmitEntryCompleted(State.Lobby, State.Game), byRoom, EnteredPostPending())) return false;\n', '')],
      'C4.F2E.playing_readmission_kept', 'C4.F2E.escape_roomless_claim'),
     ('M-F2E-split', 'H1', 'rules', 'FfaReadmit.cs',
-     [('            InvalidateMatchingWork();\n'
+     [("internal static bool Abandon(",
+       '            InvalidateMatchingWork();\n'
        '            return FfaReadmitEntryRules.Abandon(State, identity, byRoom, all);\n',
        '            if (!FfaReadmitEntryRules.Abandon(State, identity, byRoom, all)) return false;\n'
        '            InvalidateMatchingWork();\n'
        '            return true;\n')],
      'C4.F2E.lapse_refused_bind', 'C4.H2.active_claim_preserved'),
     ('M-F2E-site-entryfact', 'H1', 'rules', 'FfaLateEntry.cs',
-     [('            _readmitEnteredLobby = AdmittedLateLobby;\n', '')],
+     [("private static void OnSelfKept(",
+       '            _readmitEnteredLobby = AdmittedLateLobby;\n', '')],
      F2E_ROUTE_TARGET + '.entry-fact', 'C4.F2E.playing_readmission_kept'),
     # ---- merged fix 2g: entered completion, departure and request termination
     ('M-F2G-departure', 'H1', 'rules', 'FfaReadmitEntryRules.cs',
-     [('(!byRoom || enteredPostPending)', 'true')],
+     [("internal static bool KeepEntered(",
+       '(!byRoom || enteredPostPending)', 'true')],
      'C4.F2G.departure_no_pending_retires', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-final-transport', 'H1', 'rules', 'FfaReadmit.cs',
-     [('FinalizeEntered(); // entered transport', 'FinalizeEntered(false); // entered transport')],
+     [("private static void Send(",
+       'FinalizeEntered(); // entered transport', 'FinalizeEntered(false); // entered transport')],
      'C4.F2G.fail_after_departure.transport', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-final-malformed', 'H1', 'rules', 'FfaReadmit.cs',
-     [('FinalizeEntered(); // entered malformed', 'FinalizeEntered(false); // entered malformed')],
+     [("private static void Send(",
+       'FinalizeEntered(); // entered malformed', 'FinalizeEntered(false); // entered malformed')],
      'C4.F2G.fail_after_departure.malformed', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-final-refused', 'H1', 'rules', 'FfaReadmit.cs',
-     [('FinalizeEntered(); // entered refused', 'FinalizeEntered(false); // entered refused')],
+     [("private static void Send(",
+       'FinalizeEntered(); // entered refused', 'FinalizeEntered(false); // entered refused')],
      'C4.F2G.fail_after_departure.refused', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-final-unexpected', 'H1', 'rules', 'FfaReadmit.cs',
-     [('FinalizeEntered(); // entered unexpected', 'FinalizeEntered(false); // entered unexpected')],
+     [("private static void Send(",
+       'FinalizeEntered(); // entered unexpected', 'FinalizeEntered(false); // entered unexpected')],
      'C4.F2G.fail_after_departure.unexpected', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-cancel', 'H1', 'rules', 'FfaReadmit.cs',
-     [('                    FinalizeEntered(); // entered termination\n', '')],
+     [("private static void Send(",
+       '                    FinalizeEntered(); // entered termination\n', '')],
      'C4.F2G.ended_without_callback', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-fence', 'H1', 'rules', 'FfaReadmit.cs',
-     [('                if (generation != _lifecycleGeneration) return;\n                _postInFlight = false;\n', '                _postInFlight = false;\n')],
+     [("private static void Send(",
+       '                if (generation != _lifecycleGeneration) return;\n                _postInFlight = false;\n', '                _postInFlight = false;\n')],
      'C4.F2G.stale_entered_callback', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-cancel-fence', 'H1', 'rules', 'FfaReadmit.cs',
-     [('if (generation != _lifecycleGeneration || State.Lobby != lobby || State.Game != enteredGame) return;', 'if (State.Lobby != lobby || State.Game != enteredGame) return;')],
+     [("private static void Send(",
+       'if (generation != _lifecycleGeneration || State.Lobby != lobby || State.Game != enteredGame) return;', 'if (State.Lobby != lobby || State.Game != enteredGame) return;')],
      'C4.F2G.stale_entered_termination', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-reset-prepare', 'H1', 'rules', 'FfaLateEntry.cs',
-     [('            _lateEntered = false;\n            _readmitEnteredLobby = null;\n            _readmitEnteredGame = 0;\n            _lateFailures = 0;\n', '            _lateEntered = false;\n            _lateFailures = 0;\n')],
+     [("internal static void PrepareReadmitEntry(",
+       '            _lateEntered = false;\n            _readmitEnteredLobby = null;\n            _readmitEnteredGame = 0;\n            _lateFailures = 0;\n', '            _lateEntered = false;\n            _lateFailures = 0;\n')],
      'C4.F2E.release_route_census.entry-fact', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-reset-roomleft', 'H1', 'rules', 'FfaLateEntry.cs',
-     [('        internal static void OnRoomLeft(string room)\n        {\n            _readmitEnteredLobby = null;\n            _readmitEnteredGame = 0;\n', '        internal static void OnRoomLeft(string room)\n        {\n')],
+     [("internal static void OnRoomLeft(",
+       '        internal static void OnRoomLeft(string room)\n        {\n            _readmitEnteredLobby = null;\n            _readmitEnteredGame = 0;\n', '        internal static void OnRoomLeft(string room)\n        {\n')],
      'C4.F2E.release_route_census.entry-fact', 'C4.F2E.playing_readmission_kept'),
     ('M-F2G-site-termination', 'H1', 'rules', 'ApiClient.cs',
-     [('            host.StartCoroutine(wrap == null ? request : wrap(host, request));\n', '            host.StartCoroutine(request);\n')],
+     [("public static void AsmPost(",
+       '            host.StartCoroutine(wrap == null ? request : wrap(host, request));\n', '            host.StartCoroutine(request);\n')],
      'C4.F2G.release_route_census.entered-termination', 'C4.F2E.playing_readmission_kept'),
     # ---- merged fix 2h: actual host ownership and synchronous host teardown
     ('M-F2H-hook', 'H1', 'rules', 'Plugin.cs',
-     [('            try { FfaReadmit.OnHostDestroyed(this); } catch { }\n', '')],
+     [("private void OnDestroy(",
+       '            try { FfaReadmit.OnHostDestroyed(this); } catch { }\n', '')],
      F2H_ROUTE_TARGET + '.host-destruction', 'C4.F2E.playing_readmission_kept'),
     ('M-F2H-hook-order', 'H1', 'rules', 'Plugin.cs',
-     [('            try { FfaReadmit.OnHostDestroyed(this); } catch { }\n', ''),
-      ('                Plugin.Instance = newInstance;\n',
+     [("private void OnDestroy(",
+       '            try { FfaReadmit.OnHostDestroyed(this); } catch { }\n', ''),
+      ("private void OnDestroy(",
+       '                Plugin.Instance = newInstance;\n',
        '                Plugin.Instance = newInstance;\n'
        '                try { FfaReadmit.OnHostDestroyed(this); } catch { }\n')],
      F2H_ROUTE_TARGET + '.host-destruction', 'C4.F2E.playing_readmission_kept'),
     ('M-F2H-hostterm', 'H1', 'rules', 'FfaReadmit.cs',
-     [('        internal static void OnHostDestroyed(object host)\n'
+     [("internal static void OnHostDestroyed(",
+       '        internal static void OnHostDestroyed(object host)\n'
        '        {\n'
        '            if (!ReferenceEquals(_enteredPostHost, host)) return;\n'
        '            _enteredPostTerminated?.Invoke();\n'
@@ -354,33 +430,41 @@ MUTANTS = [
        '        }\n')],
      'C4.F2H.host_lost_after_departure', 'C4.F2E.playing_readmission_kept'),
     ('M-F2H-ownership', 'H1', 'rules', 'FfaReadmit.cs',
-     [('            if (!ReferenceEquals(_enteredPostHost, host)) return;\n', '')],
+     [("internal static void OnHostDestroyed(",
+       '            if (!ReferenceEquals(_enteredPostHost, host)) return;\n', '')],
      'C4.F2H.stale_host_completion', 'C4.F2E.playing_readmission_kept'),
     ('M-F2H-binding', 'H1', 'rules', 'ApiClient.cs',
-     [('wrap(host, request)', 'wrap(null, request)')],
+     [("public static void AsmPost(",
+       'wrap(host, request)', 'wrap(null, request)')],
      F2H_ROUTE_TARGET + '.entered-host-binding', 'C4.F2E.playing_readmission_kept'),
     # ---- C5 (P5 client rungs of the positive ladder)
     ("M5.c1", "C5", "rules", "FfaReadmitEntryRules.cs",
-     [("            if (after == before) return null;\n", "")],
+     [("internal static string LadderRung(",
+       "            if (after == before) return null;\n", "")],
      "C5.T5.ladder_repeats_add_no_line", "C5.T5.ladder_each_rung_once_in_order"),
     ("M5.c2", "C5", "rules", "FfaReadmitEntryRules.cs",
-     [("if (selfKept) return after == RdmState.Admitted || after == RdmState.Entered ? \"entered\" : null;",
+     [("internal static string LadderRung(",
+       "if (selfKept) return after == RdmState.Admitted || after == RdmState.Entered ? \"entered\" : null;",
        "if (selfKept) return \"entered\";")],
      "C5.T4.13.flag_false_no_rung", "C5.T5.ladder_each_rung_once_in_order"),
     ("M5.c3", "C5", "rules", "FfaReadmitEntryRules.cs",
-     [("                case RdmState.Admitted: return \"bound\";\n", "                case RdmState.Binding: return \"bound\";\n")],
+     [("internal static string LadderRung(",
+       "                case RdmState.Admitted: return \"bound\";\n", "                case RdmState.Binding: return \"bound\";\n")],
      "C5.T5.ladder_each_rung_once_in_order", "C5.T4.13.flag_false_no_rung"),
     # ---- C4z (P4.6 the capability flip)
     ("M4z.1", "C4z", "rules", "FfaReadmitEntryRules.cs",
-     [('            if (asm && adm) return asmToken + "," + admToken + "," + RdmCapsToken;\n',
+     [("internal static string CapsList(",
+       '            if (asm && adm) return asmToken + "," + admToken + "," + RdmCapsToken;\n',
        '            if (asm && adm) return asmToken + "," + admToken;\n')],
      "C4z.T4.6.adm_sends_all_three", "C4z.T4.6.asm_alone_no_rdm"),
     ("M4z.2", "C4z", "rules", "FfaReadmitEntryRules.cs",
-     [('            if (asm) return asmToken;\n',
+     [("internal static string CapsList(",
+       '            if (asm) return asmToken;\n',
        '            if (asm) return asmToken + "," + RdmCapsToken;\n')],
      "C4z.T4.6.asm_alone_no_rdm", "C4z.T4.6.adm_sends_all_three"),
     ("M4z.3", "C4z", "rules", "FfaReadmitEntryRules.cs",
-     [('        internal const string RdmCapsToken = "ffa_rdm1";\n',
+     [("internal const string RdmCapsToken",
+       '        internal const string RdmCapsToken = "ffa_rdm1";\n',
        '        internal const string RdmCapsToken = "ffa_rdm0";\n')],
      "C4z.T4.6.adm_sends_all_three", "C4z.T4.6.asm_alone_no_rdm"),
 ]
@@ -629,14 +713,14 @@ def _stub_kind_control(tree, sources, linked, mapped, external, harness_only, st
         baseline = bool(rows) and all(r['status'] == 'EQUAL' for r in rows)
         print('stub-kind control', 'GREEN' if baseline else 'RED')
         ok = baseline
-        for mid, side, path, old, new, expected_name in mutants:
+        for mid, side, path, member, old, new, expected_name in mutants:
             texts = dict(stubs if side == 'stub' else production)
-            raw = texts[path]
-            if raw.count(old) != 1:
-                print('BAD mutant %s: anchor occurs %d times' % (mid, raw.count(old)))
+            try:
+                texts[path] = class_checks.apply_edits(texts[path], [(member, old, new)])
+            except class_checks.EditError as exc:
+                print('BAD mutant %s: %s' % (mid, exc))
                 ok = False
                 continue
-            texts[path] = raw.replace(old, new, 1)
             changed = _stub_kind_rows(texts if side == 'stub' else stubs,
                                       texts if side == 'production' else production,
                                       mapped, external, harness_only, standins, linked)
@@ -650,6 +734,16 @@ def _stub_kind_control(tree, sources, linked, mapped, external, harness_only, st
     except (OSError, ValueError, KeyError, ET.ParseError) as exc:
         print('stub-kind control RED:', str(exc))
         return False
+
+
+# The stub-kind control's declaration-kind mutants:
+# (id, side, path, member, old, new, the declaration that must then differ)
+STUB_KIND_MUTANTS = [
+    ('M-STUB-1', 'stub', 'tools/tests/rj-readmit-client/apply-trace/Stubs.cs', 'internal struct Proposal',
+     'internal struct Proposal', 'internal sealed class Proposal', 'CompetitiveRounds.FfaLateRules.Proposal'),
+    ('M-STUB-2', 'production', 'plugin/FfaLateRules.cs', 'internal struct Proposal',
+     'internal struct Proposal', 'internal class Proposal', 'CompetitiveRounds.FfaLateRules.Proposal'),
+]
 
 
 def stub_kinds(tree, wt):
@@ -688,12 +782,8 @@ def stub_kinds(tree, wt):
         adapter = read_text(os.path.join(tree, 'plugin', 'FfaReadmit.cs'))
         generated = {'generated/Reducers.cs': reducer_source(wt, mode, late),
                      'generated/ReadmitOfferAdapter.cs': adapter_source(adapter, late)}
-        mutants = [
-            ('M-STUB-1', 'stub', folder + 'apply-trace/Stubs.cs',
-             'internal struct Proposal', 'internal sealed class Proposal', prefix + 'FfaLateRules.Proposal'),
-            ('M-STUB-2', 'production', 'plugin/FfaLateRules.cs',
-             'internal struct Proposal', 'internal class Proposal', prefix + 'FfaLateRules.Proposal')]
-        return _stub_kind_control(tree, sources, linked, mapped, external, harness_only, standins, mutants, generated)
+        return _stub_kind_control(tree, sources, linked, mapped, external, harness_only, standins, STUB_KIND_MUTANTS,
+                                  generated)
     except (OSError, ValueError, KeyError, RuntimeError, StopIteration, ET.ParseError) as exc:
         print('stub-kind control RED:', str(exc))
         return False
@@ -707,6 +797,17 @@ def read_text(path):
     return open(path, "rb").read().decode("utf-8")
 
 
+# While class_section builds the generated sources, each product text cut out of a plugin file is recorded here
+# as (source text, cut text), so the stand-in coverage check reads exactly the cuts the builds compile.
+_CUTS = None
+
+
+def _cut(text, piece):
+    if _CUTS is not None:
+        _CUTS.append((text, piece))
+    return piece
+
+
 def extract(text, sig):
     """The member whose declaration line starts with sig, through the first
     following line that is exactly the class-member closing brace."""
@@ -717,7 +818,7 @@ def extract(text, sig):
     s = starts[0]
     for j in range(s + 1, len(lines)):
         if lines[j].rstrip("\r\n") == "        }":
-            return "".join(lines[s:j + 1])
+            return _cut(text, "".join(lines[s:j + 1]))
     raise RuntimeError("no end for %r" % sig)
 
 
@@ -837,7 +938,7 @@ def entry_fact_fields(late_text, admission_game=False):
         matches = [line for line in late_text.splitlines() if line.strip() == declaration]
         if len(matches) != 1:
             raise RuntimeError("entry fact declaration must occur once: " + declaration)
-        fields.append(matches[0] + "\n")
+        fields.append(_cut(late_text, matches[0]) + "\n")
     return "".join(fields)
 
 
@@ -845,14 +946,20 @@ def extract_statement(text, start):
     if text.count(start) != 1:
         raise RuntimeError("statement anchor must occur once: " + start)
     begin = text.index(start)
-    return text[begin:text.index(";", begin) + 1]
+    return _cut(text, text[begin:text.index(";", begin) + 1])
 
 
-def reducer_source(wt, new_mode_text, late_text):
+def base_reducer(wt):
+    """plugin/FfaMode.cs at the lane base, where the pre-split reducer is read."""
     base = subprocess.run(["git", "-C", wt, "show", BASE + ":plugin/FfaMode.cs"],
                           capture_output=True).stdout.decode("utf-8")
     if not base:
         raise RuntimeError("cannot read the base reducer at " + BASE)
+    return base
+
+
+def reducer_source(wt, new_mode_text, late_text):
+    base = base_reducer(wt)
     amp = "private static IEnumerator ApplyManifestPick("
     rc = "private static CardInfo ResolveCard("
     rd = "private static string RosterDisplayName("
@@ -869,7 +976,7 @@ def reducer_source(wt, new_mode_text, late_text):
         extract(new_mode_text, amp), "\n", extract(new_mode_text, rc), "\n", extract(new_mode_text, rd),
         "\n    }\n",
         "    internal sealed class FfaReplay : ReducerBase\n    {\n",
-        next(l + "\n" for l in new_mode_text.splitlines() if "internal enum ReadmitReplayState " in l),
+        next(_cut(new_mode_text, l) + "\n" for l in new_mode_text.splitlines() if "internal enum ReadmitReplayState " in l),
         extract(new_mode_text, "internal sealed class ReadmitReplayOutcome"), "\n",
         "        private static int _readmitReplayGeneration = 1;\n",
         "        private static readonly Dictionary<int, ReadmitReplayOutcome> _readmitReplayOwners = new Dictionary<int, ReadmitReplayOutcome>();\n",
@@ -1003,6 +1110,115 @@ def suite_cases(suite, dll):
     return [l.strip() for l in r.stdout.splitlines() if l.strip()]
 
 
+# Planted positives for the stand-in coverage check:
+# (suite, harness file, old, new, text the gap line must hold, what is planted in a copy of the file)
+COVERAGE_CONTROLS = [
+    ("apply", "tools/tests/rj-readmit-client/apply-trace/Stubs.cs",
+     "        internal static string CleanPlayerName(string raw) { return raw; }\n", "",
+     "stand-in GameStateWatcher lacks CleanPlayerName, called at plugin/FfaMode.cs:",
+     "GameStateWatcher.CleanPlayerName removed"),
+    ("apply", "tools/tests/rj-readmit-client/apply-trace/Stubs.cs",
+     "        protected static readonly HashSet<int> deckViewRebuilds = new HashSet<int>();\n", "",
+     "lacks deckViewRebuilds, a member of plugin class FfaMode", "ReducerBase.deckViewRebuilds removed"),
+    ("apply", "tools/tests/rj-readmit-client/apply-trace/Stubs.cs",
+     "    internal static class GameStateWatcher\n", "    internal static class GameStateWatcherX\n",
+     "plugin type GameStateWatcher ", "the GameStateWatcher stand-in renamed away"),
+    ("rules", "tools/tests/rj-readmit-client/rules/CasesC4.cs",
+     "            internal static void FfaProbeServerState() { Probes++; }\n", "",
+     "stand-in ReadmitOfferAdapterBase.ApiClient lacks FfaProbeServerState",
+     "ReadmitOfferAdapterBase.ApiClient.FfaProbeServerState removed"),
+]
+
+
+def _cut_pieces(cuts, generated, gen_label, sources):
+    """The recorded cuts as stand-in coverage pieces: each cut's plugin file and
+    span, the generated class it is compiled in (home) and the plugin class it
+    is cut from (origin, with that class's members)."""
+    types = class_checks.scan_types(gen_label, generated, True)
+    pieces, bad, cursor, members = [], [], 0, {}
+    for text, piece in cuts:
+        src = next((s for s in sources if s[0] is text or s[0] == text), None)
+        at = generated.find(piece, cursor)
+        homes = [t for t in types if t.open < at < t.close]
+        if src is None or at < 0 or not homes or text.count(piece) != 1:
+            bad.append("BAD stand-in coverage piece: a cut of %d characters from %s is not located once"
+                       % (len(piece), src[1] if src else "an unnamed source"))
+            continue
+        cursor = at + len(piece)
+        label, origin, origin_texts = src[1], src[2], src[3]
+        if (label, origin) not in members:
+            members[(label, origin)] = class_checks.class_members(origin_texts, origin)
+        start = text.index(piece)
+        pieces.append(dict(label=label, text=text, start=start, end=start + len(piece),
+                           home=max(homes, key=lambda t: t.open).local, origin=origin,
+                           origin_members=members[(label, origin)]))
+    return pieces, bad
+
+
+def class_section(tree, wt):
+    """The two static checks by class (class_checks.py), before any build.
+    1. Every mutant edit (MUTANTS and the stub-kind mutants) applies EXACTLY
+       ONCE inside its named member; a miss or a double is a named BAD line.
+    2. Stand-in coverage, per suite: the product text the suite's build
+       compiles (the plugin files its project links, and each member cut into
+       a generated class, recorded as reducer_source and adapter_source cut it)
+       reaches no stand-in member, no member of its plugin class and no plugin
+       type that the harness neither declares, compiles nor stands in.
+    Each check runs on planted positives too, and must name them."""
+    global _CUTS
+    plugin = dict(("plugin/" + os.path.basename(p), read_text(p))
+                  for p in sorted(glob.glob(os.path.join(tree, "plugin", "*.cs"))))
+    texts = dict((f, plugin["plugin/" + f]) for f in sorted(set(f for s in SUITE_FILES.values() for f in s)))
+    rows = [(mid, "plugin/" + mfile, texts[mfile], edits) for mid, piece, suite, mfile, edits, target, control in MUTANTS]
+    rows += [(mid, path, read_text(os.path.join(tree, path)), [(member, old, new)])
+             for mid, side, path, member, old, new, expected in STUB_KIND_MUTANTS]
+    ok, lines = class_checks.check_mutants(rows)
+    for suite in ("apply", "rules"):
+        mid, piece, msuite, mfile, edits, target, control = next(m for m in MUTANTS if m[2] == suite)
+        c, cl = class_checks.mutant_check_controls(mid, "plugin/" + mfile, texts[mfile], edits)
+        ok = ok and c
+        lines += cl
+    for line in lines:
+        print(line)
+    mode, late, adapter = texts["FfaMode.cs"], texts["FfaLateEntry.cs"], texts["FfaReadmit.cs"]
+    base = base_reducer(wt)
+    sources = [(mode, "plugin/FfaMode.cs", "FfaMode", plugin), (late, "plugin/FfaLateEntry.cs", "FfaLateEntry", plugin),
+               (adapter, "plugin/FfaReadmit.cs", "FfaReadmit", plugin),
+               (base, "plugin/FfaMode.cs@" + BASE, "FfaMode", {"plugin/FfaMode.cs@" + BASE: base})]
+    _CUTS = []
+    try:
+        generated = {"apply": ("generated/Reducers.cs", reducer_source(wt, mode, late))}
+        cuts = {"apply": _CUTS}
+        _CUTS = []
+        generated["rules"] = ("generated/ReadmitOfferAdapter.cs", adapter_source(adapter, late))
+        cuts["rules"] = _CUTS
+    finally:
+        _CUTS = None
+    suites = {}
+    for suite, proj in (("apply", "apply-trace/ApplyTrace.csproj"), ("rules", "rules/RjRules.csproj")):
+        project_files, linked = _project_sources(tree, "tools/tests/rj-readmit-client/" + proj)
+        gen_label, gen_text = generated[suite]
+        declared = dict((p, read_text(os.path.join(tree, p))) for p in sorted(project_files - linked))
+        declared[gen_label] = gen_text
+        compiled = dict((p, plugin[p]) for p in sorted(linked))
+        pieces = [dict(label=p, text=t, start=0, end=len(t)) for p, t in compiled.items()]
+        cut_pieces, bad = _cut_pieces(cuts[suite], gen_text, gen_label, sources)
+        pieces += cut_pieces
+        gaps, line = class_checks.coverage(declared, pieces, plugin, compiled)
+        for g in bad + gaps:
+            print(g)
+        print("suite %s %s" % (suite, line))
+        ok = ok and not bad and not gaps
+        suites[suite] = (declared, pieces, compiled)
+    for suite, label, old, new, expect, what in COVERAGE_CONTROLS:
+        declared, pieces, compiled = suites[suite]
+        c, cl = class_checks.coverage_control(declared, pieces, plugin, compiled, label, old, new, expect, what)
+        ok = ok and c
+        print("suite %s %s" % (suite, cl[0]))
+    print("class checks (static, before any build):", "PASS" if ok else "FAIL")
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", required=True)
@@ -1014,6 +1230,9 @@ def main():
     a = ap.parse_args()
     tree = os.path.abspath(a.tree)
     wt = os.path.abspath(a.wt) if a.wt else tree
+    if not class_section(tree, wt):
+        print("RESULT FAIL")
+        return 1
     kinds_ok = stub_kinds(tree, wt)
     if not kinds_ok or a.stub_kinds:
         print("RESULT", "PASS" if kinds_ok else "FAIL")
@@ -1065,19 +1284,10 @@ def main():
             if msuite != suite or (only and mid not in only):
                 continue
             total += 1
-            raw = texts[mfile]
-            nl = "\r\n" if "\r\n" in raw else "\n"
-            text = raw
-            good = True
-            for old, new in edits:
-                o, n = old.replace("\n", nl), new.replace("\n", nl)
-                count = text.count(o)
-                if count != 1:
-                    print("BAD mutant %s: anchor occurs %d times" % (mid, count))
-                    good = False
-                    break
-                text = text.replace(o, n)
-            if not good:
+            try:
+                text = class_checks.apply_edits(texts[mfile], edits)
+            except class_checks.EditError as exc:
+                print("BAD mutant %s: %s" % (mid, exc))
                 ok = False
                 continue
             mtexts = dict(texts)
