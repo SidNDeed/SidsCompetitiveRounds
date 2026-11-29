@@ -42,7 +42,7 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import event, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.datastructures import QueryParams
 
@@ -1164,19 +1164,60 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
     _go(case, check)
 
 
-def test_the_whole_reads_statement_counts(case, monkeypatch, capsys):
-    """The module's own statements, exact: one per block, as the session's
-    execute receives them (the transaction's control is not seen here). The
-    overview sends six (now, days, waiting, hours, months, versions) and the
-    log's read; the player file four (player, numbers, usual, record) and the
-    log's read; the route around it three more (the timeout, the roster, the
-    ban), counted on the handler itself. Every statement the engine sends for
-    the file, warm and cold, is the next test's."""
+# The time-kept states of the five measures' paths below (lesson 1395), each with its line at a0c73376 and its
+# window. A refresh that falls due inside a counted call adds its statement to that call's count:
+# - the rank colours, main._rank_colors_cache (main.py:387), refreshed by main._rank_colors (main.py:407, due at
+#   :409) through main._rank_info (main.py:454), which admin_overview.player_file calls for a live account
+#   (admin_overview.py:656): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:386; a failed read is kept the same
+#   300 s, main.py:425). On the file's and the route's paths. Its read reaches Counted as one statement
+#   (_whole_colours_read); its savepoint and release go through the session's begin_nested, which Counted does
+#   not see (the engine's observer test holds them).
+# - the usual share, admin_overview._usual (admin_overview.py:582), refreshed by dc_share_usual
+#   (admin_overview.py:597, called for every answer at :662): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
+#   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
+#   test's own reset, never by the clock.
+# - the kept overview, admin_overview._kept (admin_overview.py:509): 20 s (KEEP_S, admin_overview.py:48). Read by
+#   shared_overview alone (the overview route, main.py:90654); the measure calls build directly, so no measured
+#   path reads it.
+# The log's read (main._modlog_answer, main.py:27902), the admin check (main._require_admin, main.py:51457) and
+# build (admin_overview.py:438) keep nothing by time.
+# THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
+# and one whole call of the same shape, the other player's where the call names one, runs through the same path
+# on the uncounted session, so the counted call a moment later finds every time-kept state of its path fresh, a
+# state that a later change adds to that path included. The control (hold=False) leaves that call out and must
+# meet the colours' read in the file's and the route's counts, by its text and in its place.
+# RESIDUAL: a stall of the process longer than 300 s (the colours' window, the shortest on these paths) between a
+# measure's warm-up call and its counted call.
+def _colours_due(monkeypatch):
+    """The rank colours due now: main._rank_colors reads rank_role_colors
+    again at its next call (the test's monkeypatch puts the cache back after
+    it)."""
+    monkeypatch.setitem(main._rank_colors_cache, "ok", False)
+    monkeypatch.setitem(main._rank_colors_cache, "failed_at", None)
+
+
+def _whole_colours_read():
+    """The colours' read by its text, as Counted receives it from
+    main._rank_colors."""
+    return str(select(main.RankRoleColor))
+
+
+def _whole_reads(case, monkeypatch, hold):
+    """The five measures, each the statements one call sends through the
+    session's execute, in order. Before each counted call the colours are
+    made due; with `hold`, one whole call of the same shape (the other
+    player's where the call names one) then runs on the uncounted session;
+    the usual share is set cold; then the counted call. The colours' cache
+    is put back after the test."""
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", "test-secret")
+    for k, v in list(main._rank_colors_cache.items()):
+        monkeypatch.setitem(main._rank_colors_cache, k, v)
+
+    def sig(m, sid):
+        return hmac.new(b"test-secret", f"admin:{m}:player_file:{sid}".encode(), hashlib.sha256).hexdigest()
 
     async def check(db):
         w = await _file_world(db)
-        await pfile(db, w["sid"])                                       # the rank colours are kept after this
         sent = []
 
         class Counted:
@@ -1187,22 +1228,37 @@ def test_the_whole_reads_statement_counts(case, monkeypatch, capsys):
             def __getattr__(self, name):
                 return getattr(db, name)
         c = Counted()
+        calls = (("log", lambda on, sid: main._modlog_answer(on, ao._log_filter(10))),
+                 ("log1", lambda on, sid: main._modlog_answer(on, ao._log_filter(20, sid))),
+                 ("overview", lambda on, sid: build(on)),
+                 ("file", lambda on, sid: pfile(on, sid)),
+                 ("route", lambda on, sid: main.admin_player_file(
+                     admin_steam_id=w["m"], target_steam_id=sid, hmac_signature=sig(w["m"], sid), db=on)))
         out = {}
-
-        async def measure(name, make):
+        for name, call in calls:
+            _colours_due(monkeypatch)
+            if hold:
+                await call(db, w["osid"])                               # the hold, not counted
+            ao._usual["at"] = None                                      # cold on purpose, not by the clock
             sent.clear()
-            ao._usual["at"] = None
-            await make()
+            await call(c, w["sid"])
             out[name] = list(sent)
-        await measure("log", lambda: main._modlog_answer(c, ao._log_filter(10)))
-        await measure("log1", lambda: main._modlog_answer(c, ao._log_filter(20, w["sid"])))
-        await measure("overview", lambda: build(c))
-        await measure("file", lambda: pfile(c, w["sid"]))
-        s = hmac.new(b"test-secret", f"admin:{w['m']}:player_file:{w['sid']}".encode(), hashlib.sha256).hexdigest()
-        await measure("route", lambda: main.admin_player_file(
-            admin_steam_id=w["m"], target_steam_id=w["sid"], hmac_signature=s, db=c))
         return out
-    out = _go(case, check)
+    return _go(case, check)
+
+
+def test_the_whole_reads_statement_counts(case, monkeypatch, capsys):
+    """The module's own statements, exact: one per block, as the session's
+    execute receives them (the transaction's control is not seen here). The
+    overview sends six (now, days, waiting, hours, months, versions) and the
+    log's read; the player file four (player, numbers, usual, record) and the
+    log's read; the route around it three more (the timeout, the roster, the
+    ban), counted on the handler itself. Each count is taken under the hold
+    (_whole_reads): every time-kept state of its path is fresh at the counted
+    call, and the control below proves the hold in every run. Every statement
+    the engine sends for the file, warm and cold, is the engine's observer
+    test's (test_the_file_routes_statements_exact_warm_and_cold_by_the_engines_observer)."""
+    out = _whole_reads(case, monkeypatch, hold=True)
     own = {"overview": [("now", ao.SQL_NOW), ("days", ao.SQL_DAYS), ("waiting", ao.SQL_WAITING),
                         ("hours", ao.SQL_HOURS), ("months", ao.SQL_MONTHS), ("versions", ao.SQL_VERSIONS)],
            "file": [("player", ao.SQL_FILE_PLAYER), ("numbers", ao.SQL_FILE_NUMBERS), ("usual", ao.SQL_USUAL),
@@ -1217,6 +1273,28 @@ def test_the_whole_reads_statement_counts(case, monkeypatch, capsys):
         assert out[k][len(names):] == out[log], (k, "after the blocks", names, "the log's read alone")
         assert n[k] == len(names) + n[log] and len(names) == {"overview": 6, "file": 4}[k], (k, names, n)
     assert n["route"] == n["file"] + 3 and out["route"][0] == "SET LOCAL statement_timeout = '5s'", n
+
+
+def test_the_whole_reads_control_without_the_hold_the_file_and_the_route_meet_the_colours_read(case, monkeypatch,
+                                                                                                 capsys):
+    """The control of the hold, in every run: the same five measures, the
+    colours made due before each the same way, no warm-up call. The file's
+    count then holds, beside its own four and the log's read, exactly the
+    colours' read (_whole_colours_read, by its text) after the numbers; the
+    route's holds the file's whole after its three; the log's two reads and
+    the overview send no colours' read. Red when the colours are no longer
+    made due, when their read's statement changes, or when the file stops
+    reading them: then the hold is no longer what keeps the counts above
+    green, and both tests are to be read again."""
+    out = _whole_reads(case, monkeypatch, hold=False)
+    colours = _whole_colours_read()
+    n = {k: len(v) for k, v in out.items()}
+    with capsys.disabled():
+        print("\nSTATEMENTS WITHOUT THE HOLD", n)
+    want = [ao.SQL_FILE_PLAYER, ao.SQL_FILE_NUMBERS, colours, ao.SQL_USUAL, ao.SQL_FILE_RECORD] + out["log1"]
+    assert out["file"] == want, ([s[:50] for s in out["file"]], n)
+    assert out["route"][3:] == out["file"] and out["route"].count(colours) == 1, ([s[:50] for s in out["route"]], n)
+    assert [k for k in ("log", "log1", "overview") if colours in out[k]] == [], n
 
 
 def _engine_sent(db, sent):
