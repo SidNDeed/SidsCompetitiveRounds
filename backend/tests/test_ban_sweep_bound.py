@@ -159,7 +159,7 @@ def _census_line(rows):
 # (_MAIL_FANOUT_SQL, whose 'ban_page' arm reads the recipient's active ban, step 6). The other four counts stay.
 # ADMIN-OVERVIEW-1 on its merge of main 68c0ef63 (2026-11-29), measured by _measure on the lane's tree (292 rows) and
 # on a proven copy of main 68c0ef63 as the control (287 rows, this line before the edit): main's 287 rows stand
-# unchanged, and the lane adds five places of admin_overview.py, each the lane's own: read 120 -> 124 by four module
+# unchanged, and the lane adds five places of admin_overview.py, each the lane's own: read 120 -> 124 by four
 # constants read whole (build's SQL_NOW and SQL_DAYS, player_file's SQL_FILE_RECORD, take_reading's SQL_READING), and
 # bounded 31 -> 32 by ended_bans' call sql_ended(bool(search)), whose text is chosen by a bool from literals alone.
 # The other three counts stay.
