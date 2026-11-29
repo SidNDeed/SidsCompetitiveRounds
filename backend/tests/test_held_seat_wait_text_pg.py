@@ -2100,11 +2100,35 @@ def test_a_failed_read_keeps_the_409_and_the_base_text(monkeypatch):
     inv_pg.case(monkeypatch, body, prefix="hsw_fail")
 
 
+# The seconds a planted lease must keep its minute after the plant. The code
+# reads the clock itself: main._held_seat_minutes rounds UP what is left at
+# ITS OWN read, which comes after refusal() has taken a snapshot and run the
+# base twin's whole call. A lease planted with L whole seconds left answers
+# ceil(L / 60) for only _minute_kept(L) seconds after the plant, and one
+# minute less after that. Twenty and not more: the edge case that answers 9
+# from 8 min 20 s must stay below half a minute over its whole minutes, so
+# that only rounding UP answers 9.
+PLANT_MARGIN_S = 20
+
+
+def _minute_kept(left):
+    """The seconds a lease with `left` (whole, above 0) seconds left keeps
+    its rounded-up minute: ((L - 1) mod 60) + 1."""
+    return (left - 1) % 60 + 1
+
+
 async def game_lease(env, p, mode, gid, ttl=None, *, shift=0, renew=False):
     """The caller's lease, built by the code's own acquire (and renew) with
     the code's own constants; `shift` seconds then move all three stamps
-    back together, so the window stays the one the code set."""
+    back together, so the window stays the one the code set. A plant whose
+    minute would not last PLANT_MARGIN_S seconds is refused before anything
+    is written; a lapsed plant (no time left) has no minute to keep."""
     ttl = main.LEASE_TTL_ASSEMBLY if ttl is None else ttl
+    left = (main.LEASE_TTL_INGAME if renew else ttl) - shift
+    if left > 0:
+        assert _minute_kept(left) >= PLANT_MARGIN_S, (
+            "thin plant: L %s s left keeps its minute for m %s s, under PLANT_MARGIN_S %d"
+            % (left, _minute_kept(left), PLANT_MARGIN_S))
     async with env.sm() as db:
         await db.execute(text("DELETE FROM queue_leases WHERE player_id = :pid"), {"pid": p.id})
         assert await main._lease_acquire(db, p.id, mode, gid, ttl)
@@ -2235,7 +2259,7 @@ def test_b1_edges_at_the_1v2_lobby(monkeypatch):
     async def body(env):
         await sc_ovt_create_locked(env, shift=880, want=1)      # 20 s left: under one minute
         await sc_ovt_create_locked(env, shift=360, want=9)      # 540 s: exactly nine minutes
-        await sc_ovt_create_locked(env, shift=415, want=9)      # 485 s: 8 min 5 s rounds up
+        await sc_ovt_create_locked(env, shift=400, want=9)      # 500 s: 8 min 20 s rounds up
         await sc_ovt_create_locked(env, shift=0, want=15)       # the full window, no parenthesis
     inv_pg.case(monkeypatch, body, prefix="hsw_edge")
 
@@ -2244,7 +2268,7 @@ CROSS_SITES = (
     # (census line, call builder, the caller's lease mode, shift, minutes)
     ("21233 queue join", lambda env, p: _queue_join("ranked", p), "ovt", 0, 15),
     ("53465 team queue join", lambda env, p: _queue_join("team", p), "ovt", 61, 14),
-    ("57909 ovt queue join", lambda env, p: _queue_join("ovt", p), "team", 179, 13),
+    ("57909 ovt queue join", lambda env, p: _queue_join("ovt", p), "team", 121, 13),  # 779 s left
     ("61796 ffa queue join", lambda env, p: _queue_join("ffa", p), "ovt", 241, 11),
     ("62393 team create", lambda env, p: _lobby_create("team", p), "ffa", 301, 10),
     ("62447 ovt join", lambda env, p: _lobby_join("ovt", p, uuid.uuid4()), "team", 361, 9),
@@ -2258,6 +2282,44 @@ async def sc_cross(env, site):
     p = await env.player()
     await game_lease(env, p, mode, uuid.uuid4(), shift=shift)
     await refusal(env, name, build(env, p), OLD_CROSS, waits(CROSS, want))
+
+
+_SHIFT_LITERAL = re.compile(r"\bshift\s*=\s*(\d+)\b")
+_SHIFT_ANY = re.compile(r"\bshift\s*=(?!=)")
+SHIFT_LITERALS = 13     # every literal of the form above in this file
+SHIFT_ASSIGNS = 18      # every assignment to a name `shift`, however written
+
+
+def test_every_planted_lease_keeps_its_minute_for_the_margin():
+    """No database, so a static stream refuses a thin plant too: the margin
+    function pinned; every cross site keeps its minute PLANT_MARGIN_S seconds
+    and its want is the code's own minutes at the plant and PLANT_MARGIN_S - 1
+    seconds after it; every literal shift of this file keeps its minute
+    against the assembly window, with the literals counted so that one
+    written another way is noticed."""
+    pins = {721: 1, 485: 5, 779: 59, 500: 20, 900: 60, 60: 60}
+    assert {left: _minute_kept(left) for left in pins} == pins
+    window = main.LEASE_TTL_ASSEMBLY
+    assert window == 900, window
+    thin = []
+    for name, _build, _mode, shift, want in CROSS_SITES:
+        left = window - shift
+        if _minute_kept(left) < PLANT_MARGIN_S:
+            thin.append((name, "shift", shift, "L", left, "m", _minute_kept(left)))
+            continue
+        got = (main._held_seat_minutes(left, window),
+               main._held_seat_minutes(left - PLANT_MARGIN_S + 1, window))
+        assert got == (want, want), (name, left, want, got)
+    with open(__file__, encoding="utf-8") as fh:
+        src = fh.read()
+    literals = [int(x) for x in _SHIFT_LITERAL.findall(src)]
+    for shift in literals:
+        left = window - shift
+        if left > 0 and _minute_kept(left) < PLANT_MARGIN_S:
+            thin.append(("literal", "shift", shift, "L", left, "m", _minute_kept(left)))
+    assert not thin, thin
+    assert len(literals) == SHIFT_LITERALS, literals
+    assert len(_SHIFT_ANY.findall(src)) == SHIFT_ASSIGNS, _SHIFT_ANY.findall(src)
 
 
 def test_b1_b2_cross_mode_sites(monkeypatch):
