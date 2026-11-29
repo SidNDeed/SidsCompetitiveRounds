@@ -2101,9 +2101,11 @@ def test_a_failed_read_keeps_the_409_and_the_base_text(monkeypatch):
 
 
 # The seconds a planted lease must keep its minute after the plant. The code
-# reads the clock itself: main._held_seat_minutes rounds UP what is left at
-# ITS OWN read, which comes after refusal() has taken a snapshot and run the
-# base twin's whole call. A lease planted with L whole seconds left answers
+# reads the clock itself: the wait text's query (main._HELD_SEAT_LEASE_SQL,
+# `expires_at - clock_timestamp()`), run inside main._held_seat_refusal, reads
+# what is left at ITS OWN moment, which comes after refusal() has taken a
+# snapshot and run the base twin's whole call; main._held_seat_minutes then
+# rounds UP what that read returned. A lease planted with L whole seconds left answers
 # ceil(L / 60) for only _minute_kept(L) seconds after the plant, and one
 # minute less after that. Twenty and not more: the edge case that answers 9
 # from 8 min 20 s must stay below half a minute over its whole minutes, so
@@ -2320,6 +2322,27 @@ def test_every_planted_lease_keeps_its_minute_for_the_margin():
     assert not thin, thin
     assert len(literals) == SHIFT_LITERALS, literals
     assert len(_SHIFT_ANY.findall(src)) == SHIFT_ASSIGNS, _SHIFT_ANY.findall(src)
+
+
+# Exact values of the code's rounding, no clock: what is left rounds UP even a
+# microsecond over a whole minute, never to 0, and never above the window taken
+# in whole seconds. The plants above sit 20 s or more over a minute, so these
+# pins are what holds "up, not to the nearest and not only when well over".
+HELD_SEAT_MINUTES_PINS = (
+    # (left seconds, window seconds, minutes)
+    (900, 900, 15), (840.000001, 900, 15), (840, 900, 14),
+    (721, 900, 13), (720.000001, 900, 13), (720, 900, 12),
+    (485, 900, 9), (480, 900, 8),
+    (60.000001, 900, 2), (60, 900, 1), (0.2, 900, 1), (0, 900, 1),
+    (960, 900, 15), (960, 900.000004, 15),
+)
+
+
+def test_held_seat_minutes_exact_pins():
+    wrong = [(left, window, want, main._held_seat_minutes(left, window))
+             for left, window, want in HELD_SEAT_MINUTES_PINS
+             if main._held_seat_minutes(left, window) != want]
+    assert not wrong, ("(left, window, want, got)", wrong)
 
 
 def test_b1_b2_cross_mode_sites(monkeypatch):
