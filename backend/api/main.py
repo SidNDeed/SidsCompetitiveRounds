@@ -34725,12 +34725,16 @@ async def _pc_trade_projection(db: AsyncSession, request, trade_id: str, viewer_
                                row=None) -> dict | None:
     """The stored projection of one trade from its viewer's side, or None
     when retention or a data deletion has removed the row. `row`: the
-    trade's _PC_TRADE_ROW_SQL row when the caller has just read it."""
+    trade's _PC_TRADE_ROW_SQL row when the caller has just read it.
+    Called only by the card trade handlers (propose, accept, close and their
+    replay answers), each inside its own transaction: the face context's
+    labels read is soft there (_pc_face_ctx soft_labels), as its rank colours
+    read already is."""
     t = row if row is not None else (await db.execute(text(_PC_TRADE_ROW_SQL + " WHERE t.id = CAST(:t AS uuid)"),
                                                       {"t": trade_id})).mappings().first()
     if t is None:
         return None
-    ctx = await _pc_face_ctx(db, _pc_locale(request))
+    ctx = await _pc_face_ctx(db, _pc_locale(request), soft_labels=True)
     prints = await _pc_trade_prints_by_id(db, list(t["a_prints"]) + list(t["b_prints"]), ctx)
     return _pc_trade_view(t, viewer_pid, prints, ctx)
 
@@ -35547,11 +35551,18 @@ async def _pc_trade_propose_tx(request, db: AsyncSession, steam_id: str, sig: st
     """), {"give": give_ids, "trade": trade_id})).all()                            # P13 (L5)
     if len(held) != len(give_ids):
         raise _pc_trade_refusal("print_offered_elsewhere")
-    await db.commit()                                                              # P14
+    # The answer is read and built inside the transaction, after its writes
+    # and under L3 to L5, before P14. After P14 no statement runs: the answer
+    # and the log line come from what the handler holds, so a data deletion
+    # that removes the row after the commit leaves this answer as it is. (The
+    # row is this transaction's own insert; were the read ever to miss it,
+    # the spread fails before P14 and nothing is written.)
     view = await _pc_trade_projection(db, request, trade_id, actor)
+    answer = {**view, "replayed": False}
+    await db.commit()                                                              # P14
     print(f"[PC-TRADE] proposed trade={trade_id} from={steam_id} to={to} give={len(give_ids)} get={len(get_ids)}"
           + (f" gold={gg or gt} payer={'from' if gg else 'to'}" if gold is not None else ""))
-    return {**view, "replayed": False}
+    return answer
 
 
 # The request bound of propose's give and get: the longest side the route can
@@ -35672,13 +35683,20 @@ async def _pc_trade_accept_tx(request, db: AsyncSession, steam_id: str, sig: str
     if done is None:
         raise _pc_trade_refusal("transfer_conflict")
     await _pc_trade_review_check(db, t)                                            # A12b: G9
-    await db.commit()                                                              # A13
+    # A14 before A13: the answer is read and built inside the transaction,
+    # after A12's write and under L2 to L4. After A13 no statement runs: the
+    # answer and A15's log line come from what the handler holds, so a data
+    # deletion that removes the row after the commit leaves this answer as it
+    # is. (The row is held by L2; were the read ever to miss it, the spread
+    # fails before A13 and nothing is written.)
     view = await _pc_trade_projection(db, request, tid, actor)                     # A14
+    answer = {**view, "replayed": False, "received": view["get"]}
+    await db.commit()                                                              # A13
     terms = _pc_trade_gold_terms(t)
     print(f"[PC-TRADE] executed trade={tid} lo={t['lo_steam_id']} hi={t['hi_steam_id']} "
           f"a={len(t['a_prints'])} b={len(t['b_prints'])}"
           + (f" gold={terms[2]}" if terms else ""))                                  # A15
-    return {**view, "replayed": False, "received": view["get"]}
+    return answer
 
 
 async def _pc_trade_accept_recheck(db: AsyncSession, t, actor: str, locked: dict) -> None:
@@ -35790,6 +35808,8 @@ async def _pc_trade_close_tx(request, db: AsyncSession, action: str, steam_id: s
         raise _pc_trade_refusal("outdated", permanent=False)
     if _pc_trade_close_replay(t, actor, nonce):                                    # D2
         view = await _pc_trade_projection(db, request, tid, actor)
+        if view is None:                  # gone since D1's read: D1's answer for an unknown trade
+            raise _pc_trade_refusal("not_found", 404, permanent=True)
         return {**view, "replayed": True}
     state = "cancelled" if action == "cancel" else "declined"
     await db.execute(text(_PC_TRADE_STATE_SQL + " FOR NO KEY UPDATE OF t"), {"t": tid})   # D3: L2
@@ -35803,12 +35823,20 @@ async def _pc_trade_close_tx(request, db: AsyncSession, action: str, steam_id: s
             raise _pc_trade_refusal("not_found", 404, permanent=True)
         if _pc_trade_close_replay(fresh, actor, nonce):
             view = await _pc_trade_projection(db, request, tid, actor)
+            if view is None:              # gone since the fresh read: the same answer as above
+                raise _pc_trade_refusal("not_found", 404, permanent=True)
             return {**view, "replayed": True}
         raise _pc_trade_refusal("busy", retry_after=1)
-    await db.commit()                                                              # D4
+    # The answer is read and built inside the transaction, after D3's write
+    # and under L2 and L3, before D4. After D4 no statement runs, so a data
+    # deletion that removes the row after the commit leaves this answer as it
+    # is. (The row is held by L2; were the read ever to miss it, the spread
+    # fails before D4 and nothing is written.)
     view = await _pc_trade_projection(db, request, tid, actor)
+    answer = {**view, "replayed": False}
+    await db.commit()                                                              # D4
     print(f"[PC-TRADE] {state} trade={tid} by={steam_id}")
-    return {**view, "replayed": False}
+    return answer
 
 
 @app.post("/api/v1/pc/trades/decline", tags=["Player Cards"])
@@ -37082,11 +37110,29 @@ async def _pc_labels(db: AsyncSession, locale: str) -> dict:
     return labels
 
 
-async def _pc_face_ctx(db: AsyncSession, locale: str) -> dict:
+async def _pc_face_ctx(db: AsyncSession, locale: str, soft_labels: bool = False) -> dict:
     """Everything a face key needs besides the print row, computed once per
     request: the locale, the renderer fingerprint, the effective labels and
-    their cat_rev, the rank colours."""
-    labels = await _pc_labels(db, locale)
+    their cat_rev, the rank colours.
+
+    soft_labels (the card trade handlers' answers only, read inside their
+    transaction): for a locale other than en the labels read runs inside a
+    savepoint, as _rank_colors' does; a database error there rolls back to the
+    savepoint, writes one log line, and the context becomes the en one (the
+    labels path that issues no statement), so a failed labels read cannot
+    abort the trade's transaction. Nothing is kept across calls. For en, and
+    without the flag, the read is as before: no savepoint."""
+    if soft_labels and locale != "en":
+        try:
+            async with db.begin_nested():
+                labels = await _pc_labels(db, locale)
+        except DBAPIError as e:
+            print(f"[PC-TRADE] labels read failed locale={locale} "
+                  f"error={type(getattr(e, 'orig', None) or e).__name__}; en labels")
+            locale = "en"
+            labels = await _pc_labels(db, locale)
+    else:
+        labels = await _pc_labels(db, locale)
     colors = await _rank_colors(db)
     # NOT `or "0" * 16`. A renderer that cannot fingerprint itself used to key
     # every face under a constant, so two builds with different pixels shared
