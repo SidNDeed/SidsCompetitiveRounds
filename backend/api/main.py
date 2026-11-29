@@ -40,7 +40,7 @@ from identity_order import identity_lock_key
 from flag_evidence import fetch_flag_context_rows, flag_payload
 import review_boot, seat_evidence as _sev   # review_boot FIRST: the review closure executes from source only
 import card_evidence as _cev
-import combat_evidence as _cbev
+import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
 import identity_clock_evidence as _ice
 import conn_ranges as _conn_ranges
@@ -84528,7 +84528,7 @@ def _report_card_sql(table, with_round, with_rolled):
 # Each mode's card statement, built once so that it is a constant like the
 # report's other statements (the /health `session_report` probe analyses
 # every one of them). The text is the one the loader used to build per call.
-_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}
+_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}; _REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL
 
 
 def _report_parse_uuid(raw):
@@ -85330,7 +85330,7 @@ async def get_set_report(request: Request, steam_id: str = "",
                          session: str | None = None,
                          sitting: str | None = None,
                          lobby: str | None = None,
-                         viewer: str | None = None,
+                         viewer: str | None = None, stats: str | None = None,
                          db: AsyncSession = Depends(get_db)):
     """The session report envelope (v1) for one set — see the block comment
     above. Errors: 401 "session_required" (fail-closed session check, first
@@ -85522,7 +85522,7 @@ async def get_set_report(request: Request, steam_id: str = "",
             g["gold"] = per_game_gold.get(str(g["id"]), {})
     games_json = [_report_game_json(g, sid_of, cards, sample_cap, card_cap) for g in games]
     set_summary = await _report_set_summary(db, kind, eff_selector, eff_key, set_row, games, roster, award)
-    return _report_fit({
+    return await _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, _is_broadcast_account(steam_id), {
         "v": 1,
         "kind": kind,
         "players": [{"id": r["id"], "name": r["name"], "color": r["color"], "team": r["team"]}
@@ -85661,7 +85661,7 @@ _SESSION_REPORT_NAMED = {
     "_REPORT_ROSTER_SQL": _REPORT_ROSTER_SQL,
     "_REPORT_GOLD_SQL": _REPORT_GOLD_SQL,
     "_REPORT_RATING_SQL": _REPORT_RATING_SQL,
-    "_REPORT_CARD_STATEMENTS": _REPORT_CARD_STATEMENTS,
+    "_REPORT_CARD_STATEMENTS": _REPORT_CARD_STATEMENTS, "_REPORT_COMBAT_RECORDS_SQL": _REPORT_COMBAT_RECORDS_SQL,
 }
 _SESSION_REPORT_STATEMENTS = _session_report_statements(_SESSION_REPORT_NAMED)
 _SESSION_REPORT_PROBE = _session_report_probe_sql(_SESSION_REPORT_STATEMENTS)
@@ -92517,3 +92517,91 @@ def _qscrub_steam_ids(r) -> list:
     if hits is None:
         return []
     return sorted(set(r.get("gone_open") or ()) - set(hits))
+
+
+# -- The Session report's "Your play" part (SESSION-STATS-1) ----------------
+# GET /api/v1/report?stats=1 (FORM B, RULING-7): each game carries a LIST
+# `pstats`, one part per participant, the asker's own first, each named by
+# its player's `id` in the body's `players` list and by nothing more
+# (backend/api/session_stats.py holds the shape, the state words and the
+# attach walk). Each player's numbers come from THAT player's own record,
+# through the builder called once per participant with source="self". A
+# player the body shows as a deleted account (_report_roster copies the
+# placeholder id the account deletion writes) gets a part with no number,
+# and the builder is never called for them. Appended at the end so the
+# rest of this module keeps its line numbers; the route changes two lines
+# in place (the `stats` parameter and its return, which comes here).
+#   - Without `stats=1` (the word absent or any other value of it, so a later
+#     form of the word on this server gets the plain report, RULING-4), the
+#     answer is _report_fit of the same envelope and nothing else: today's
+#     body byte for byte.
+#   - T12 (RULING-10): the broadcast seat (the route passes
+#     _is_broadcast_account of the CALLER, the spectate code's own set) that
+#     names a viewer and asks gets the same parts that viewer's own request
+#     gets: the viewer's part first (`reader` is the viewer in that form and
+#     `cpid` the viewer's players.id), then the other player's, by the same
+#     builder, filter and state words. A named viewer from any other caller
+#     gets no part here (the route has already refused that form, 403
+#     "broadcast_only", before any statement runs; this gate holds on its own).
+#   - RULING-16 F-E: a stored record that lacks a key the builder indexes
+#     costs only its player's part of that game: the part is left out of the
+#     list, every other part and the plain body stand, and one line marked
+#     [PSTATS-UNREAD] is printed.
+#   - Asking never costs a game: the envelope is fitted WITHOUT the part
+#     first, so the kept games are exactly those of the body without it; the
+#     parts are attached afterwards, newest game first, while the body stays
+#     within _REPORT_MAX_BYTES, and a game whose part did not fit says "omit".
+#   - The one reader is combat_player_events (REPORT-LEAD-1): its loader
+#     selects the records of the kept ranked 1v1 games by the exact attach
+#     key, and its builder answers for each participant's players.id with
+#     only_met=True (a press that met no shot is in no key and no count) and
+#     source="self" (that player's own record only). The players.id of each
+#     body id comes from _report_roster over the recorded games' rows (the
+#     roster statement the route already runs). It is asked only for a
+#     ranked 1v1 game, through _pstats_reader, the tests' seam. Its statement
+#     is named to the /health probe as _REPORT_COMBAT_RECORDS_SQL (bound on the
+#     _REPORT_CARD_STATEMENTS line, before the probe derives its set; the
+#     module is imported on the combat_evidence import line).
+import session_stats as _session_stats
+
+
+def _pstats_reader():
+    """The loader and builder of the one reader, combat_player_events."""
+    return _cpe.combat_records_for_matches, _cpe.player_block_aim
+
+
+async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broadcast, envelope):
+    """The route's return: the envelope fitted as before, and one `pstats`
+    part per participant attached after the fit when `stats=1` was asked,
+    by the caller itself or by the broadcast seat naming a viewer
+    (`broadcast`: the caller is in the spectate code's broadcast set; the
+    block comment above)."""
+    envelope = _report_fit(envelope)
+    if stats != "1" or (viewer is not None and not broadcast):
+        return envelope
+    body_ids = [str(p["id"]) for p in envelope.get("players") or ()]
+    order = [str(reader)] + [i for i in body_ids if i != str(reader)]
+    by_id = {str(g["id"]): g for g in games}
+    kept = [str(g["match_id"]) for g in envelope["games"]]
+    seats = {mid: {str(s["pid"]) for s in (by_id.get(mid) or {}).get("slots") or ()
+                   if s.get("pid") is not None} for mid in kept}
+    recorded = [mid for mid in kept
+                if mode == "1v1" and (by_id.get(mid) or {}).get("is_ranked")]
+    records, build, pid_of = {}, None, {}
+    if recorded:
+        roster = await _report_roster(db, sorted(set().union(*(seats[mid] for mid in recorded))))
+        pid_of = {str(r["id"]): str(r["pid"]) for r in roster if str(r["id"]) in body_ids}
+        pid_of[str(reader)] = str(cpid)     # the asker: the players.id the route resolved
+        load, builder = _pstats_reader()
+        records = {str(k): v for k, v in ((await load(db, recorded)) or {}).items()}
+
+        def build(recs, subject):
+            return builder(recs, subject, only_met=True, source="self")
+    ranked = set(recorded)
+    parts = {mid: _session_stats.pstats_game_parts(order=order, recorded_mode=mid in ranked,
+                                            records=records.get(mid) or [], pid_of=pid_of,
+                                            seats=seats[mid], build=build,
+                                            unread=lambda why, mid=mid: print(f"[PSTATS-UNREAD] match {mid}: {why}"))
+             for mid in kept}
+    return _session_stats.attach_pstats(envelope, parts, max_bytes=_REPORT_MAX_BYTES,
+                                 wire_bytes=_report_wire_bytes)

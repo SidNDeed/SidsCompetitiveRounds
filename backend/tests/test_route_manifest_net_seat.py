@@ -2071,6 +2071,28 @@ def test_the_helper_closure_stays_affordable():
     # beside the batch's main._LFP_CASUAL_BUILD; no other code binding of
     # that closure is new. The bound moves to 603, the measured value, for
     # that reason and no other.
+    # SESSION-STATS-1 (claude/session-stats-1122, 2026-11-22), its last
+    # re-pin at the lane's final tip: 660 measured at GET /api/v1/health, of
+    # 5888 indexed bindings (600 at the base 5921072, of 5843, the same walk
+    # over that tree's backend): +60 by name, all reached through the health
+    # probe's statement, which reaches main.get_set_report and so the "Your
+    # play" part's tail: combat_player_events 23 (the one reader's whole
+    # module), session_stats 15 (the part's whole module), main 3
+    # (_REPORT_COMBAT_RECORDS_SQL, _pstats_reader, _report_pstats_fit),
+    # combat_measures 16 (rebuild_cycle, stat_at, wrap, contacts, A1_SETS,
+    # END, FL, GUN, HDR, KEYS, REGEN, SEATS, SHOT, WHY, _ambiguous, _marker),
+    # and 3 by the name rule alone (admin_evidence.SOURCES,
+    # review_measures.SEATS, seat_evidence.SEATS: names the reader shares;
+    # nothing imports those modules). No binding of the base's closure
+    # leaves. The bound moves to 660, the measured value, for that reason
+    # and no other.
+    # SESSION-STATS-1, RULING-17's fix sitting (2026-11-23): 661 measured at
+    # GET /api/v1/health, of 5889 indexed bindings (660 of 5888 at 12080189,
+    # the same walk over that tree's backend): +1 by name,
+    # session_stats._pstats_hits (FIX 4: a total under the contacts its record
+    # kept is not sent), reached through the same part's whole module. No
+    # binding of that closure leaves. The bound moves to 661, the measured
+    # value, for that reason and no other.
     assert code_worst <= 665, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
@@ -2631,6 +2653,22 @@ def test_the_helper_closure_stays_affordable():
     # moves to 984, the measurement times 1.05 rounded up, for that reason and
     # no other. The median (250 against 261) and p90 (433 against 453) bounds
     # stay.
+    # SESSION-STATS-1 (claude/session-stats-1122, 2026-11-22), its last
+    # re-pin at the lane's final tip: 930 measured at GET /api/v1/health, of
+    # 5888 indexed bindings (864 at the base 5921072, of 5843, the same walk
+    # over that tree's backend): +66 by name, the 60 code bindings of the
+    # code tier above and 6 import lines: main's _cpe and _session_stats,
+    # combat_player_events' cm, and the cm import line the reader's name
+    # leads to in card_evidence, combat_evidence and review_rules. No
+    # binding of the base's closure leaves. The bound moves to 930, the
+    # measured value, for that reason and no other. The median (242 against
+    # 245) and p90 (423 against 425) bounds stay.
+    # SESSION-STATS-1, RULING-17's fix sitting (2026-11-23): 931 measured at
+    # GET /api/v1/health, of 5889 indexed bindings (930 of 5888 at 12080189,
+    # the same walk over that tree's backend): +1 by name,
+    # session_stats._pstats_hits (FIX 4), the code binding counted in the
+    # code tier above; no import line is new and no binding leaves. The bound
+    # moves to 931, the measured value, for that reason and no other.
     assert all_worst <= 984, f"worst closure {all_worst} of {total}"
 
 

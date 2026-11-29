@@ -68,6 +68,7 @@ namespace CompetitiveRounds
             DeriveCases(r);
             RaceCases(r);
             BroadcastCases(r);
+            PlayStatsCases(r);      // SESSION-STATS-1 (SessionReportPlayStatsSelfTest.cs)
             return r;
         }
 

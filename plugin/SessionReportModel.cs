@@ -174,9 +174,75 @@ namespace CompetitiveRounds
             public readonly List<string> Labels = new List<string>();
         }
 
+        /// <summary>SESSION-STATS-1, FORM B: one player's lane of one game's row:
+        /// its bar (null when that player's part draws none) or the one line that
+        /// says why there is none, and its numbers.</summary>
+        internal sealed class MineLane
+        {
+            public TimingBar Bar;
+            public string Absent;                // the T5 line when Bar is null
+            public string Left = "", Right = ""; // "< 2 earlier", "1 later >"
+            public string Numbers = "";          // two lines, composed once
+            public string CutNote = "";
+        }
+
+        /// <summary>SESSION-STATS-1: one game's row on the "Your play" page: its
+        /// header and one lane per player, in the page's lane order.</summary>
+        internal sealed class MineRow
+        {
+            public string Header = "";
+            public readonly List<MineLane> Lanes = new List<MineLane>();
+        }
+
+        /// <summary>SESSION-STATS-1, FORM B: one player's column of the page,
+        /// built from that player's parts only: the set bar's lane, the three
+        /// numbers beside it, and one value per tile.</summary>
+        internal sealed class MineSide
+        {
+            /// <summary>The player's name in the player's colour (as the body names them).</summary>
+            public string Name = "";
+            public Color Tint = Color.white;
+            public TimingBar Set;
+            /// <summary>The lane's absence line when none of the player's games draws a bar.</summary>
+            public string SetAbsent;
+            public string BarSub = "", SetLeft = "", SetRight = "", CutNote = "";
+            public readonly string[] SetValues = new string[3], SetSubs = new string[3];
+            public readonly List<Tile> Tiles = new List<Tile>();
+            /// <summary>The player's aim histogram (summed over their shown games);
+            /// null when none of their games carries one.</summary>
+            public long[] AimH;
+            /// <summary>RULING-16 F-A: the picture's bars as fractions of its
+            /// height, on the one top of all players (AimFractions); null when
+            /// nothing is drawn.</summary>
+            public float[] AimF;
+        }
+
+        /// <summary>SESSION-STATS-1: the "Your play" page (F5 view only), FORM B:
+        /// both players' block timing over the shown games side by side (two
+        /// lanes per bar), the other player-safe stats as tiles with one value
+        /// per player, and one row per game with one lane per player. Every
+        /// string is composed here once (#162); the view only draws.</summary>
+        internal sealed class Mine
+        {
+            /// <summary>Set when the body carries no part: the page says so.</summary>
+            public string Missing;
+            /// <summary>The page's one line on what the numbers are (RULING-7).</summary>
+            public string Note = "";
+            public string Title = "", BarTitle = "", Unit = "", Zero = "", Before = "", After = "";
+            public string KeyActive = "", KeyMiss = "", RowsTitle = "";
+            public readonly string[] SetLabels = new string[3];
+            public string AimLo = "", AimHi = "", AimAxis = "";
+            /// <summary>One column per player, the asker's own first.</summary>
+            public readonly List<MineSide> Sides = new List<MineSide>();
+            public readonly List<MineRow> Rows = new List<MineRow>();
+        }
+
         internal sealed class Model
         {
             public Envelope Env;
+            /// <summary>SESSION-STATS-1: the "Your play" page (always built; its
+            /// Missing says when the body has no part).</summary>
+            public Mine Mine;
             public string Kind = "";
             public readonly List<Player> Players = new List<Player>();
             public readonly List<Color> Tints = new List<Color>();
@@ -462,7 +528,217 @@ namespace CompetitiveRounds
             m.ChipKey = Tinted(RARITY_COMMON, I18n.Tr("Common")) + "   " + Tinted(RARITY_UNCOMMON, I18n.Tr("Uncommon"))
                         + "   " + Tinted(RARITY_RARE, I18n.Tr("Rare"));
             m.RolledKey = Tinted(ROLLED_TEXT, I18n.Tr("dimmed: rolled out of the build"));
+            m.Mine = BuildMine(m, env);
             return m;
+        }
+
+        // -- SESSION-STATS-1: the "Your play" page ------------------------------------
+
+        /// <summary>The page from the games' `pstats` parts (SessionReportRules,
+        /// executed by the client harness, does the maths): the set bar over the
+        /// games that draw one, the tiles over the games that carry each stat,
+        /// one row per game in set order. A stat no shown game carries reads its
+        /// absence line, never 0 (T5).</summary>
+        internal static Mine BuildMine(Model m, Envelope env)
+        {
+            var y = new Mine { Title = I18n.Tr("Your play") };
+            var lanes = MineLanes(env);
+            if (lanes.Count == 0)
+            {
+                y.Missing = I18n.Tr("Play stats are not in this report");
+                return y;
+            }
+            y.Note = I18n.Tr("Measured values of how each player played. This page decides nothing.");
+            y.BarTitle = I18n.Tr("Block timing: presses that met a shot");
+            y.Unit = I18n.Tr("ms against the shot reaching the player");
+            y.Zero = I18n.Tr("the shot arrives");
+            y.Before = I18n.Tr("pressed before the shot arrived");
+            y.After = I18n.Tr("pressed after");
+            y.KeyActive = I18n.Tr("block active when the shot arrived");
+            y.KeyMiss = I18n.Tr("block not active when the shot arrived");
+            y.RowsTitle = I18n.Tr("Block timing per game");
+            y.SetLabels[0] = I18n.Tr("Shots that reached the player");
+            y.SetLabels[1] = I18n.Tr("Met an active block");
+            y.SetLabels[2] = I18n.Tr("Middle press");
+            // RULING-11 (ii): the record's mrad, written in degrees with one decimal.
+            y.AimLo = AimDeg(0);
+            y.AimHi = AimDeg(PS_AIM_BINS - 1) + "+";
+            y.AimAxis = I18n.Tr("aim error, degrees");
+
+            // One column per player, each from that player's own parts only (T5
+            // per player: one player's missing number never blanks the other's).
+            foreach (string id in lanes)
+                y.Sides.Add(BuildSide(m, env, id, PartsOf(env.Games, id)));
+            var aimF = AimFractions(y.Sides.ConvertAll(s => s.AimH));
+            for (int si = 0; si < y.Sides.Count; si++) y.Sides[si].AimF = aimF[si];
+
+            // One row per game, in set order, one lane per player.
+            for (int gi = 0; gi < env.Games.Count; gi++)
+            {
+                var g = env.Games[gi];
+                var row = new MineRow { Header = BlockHeader(m, g, gi + 1) };
+                foreach (string id in lanes) row.Lanes.Add(BuildLane(PartOf(g, id)));
+                y.Rows.Add(row);
+            }
+            return y;
+        }
+
+        /// <summary>One player's column: the set bar's lane over the player's
+        /// games that draw one (an absent game is never a zero), its three
+        /// numbers, and one value per tile.</summary>
+        private static MineSide BuildSide(Model m, Envelope env, string id, List<PlayStats> parts)
+        {
+            var s = new MineSide();
+            int pi = m.Players.FindIndex(p => p.Id == id);
+            s.Name = pi >= 0 ? Coloured(m, pi, Safe(m.Players[pi].Name)) : Safe(id);
+            s.Tint = pi >= 0 && pi < m.Tints.Count ? m.Tints[pi] : Color.white;
+
+            var set = ComposeBar(parts);
+            if (set.Games == 0) s.SetAbsent = SetAbsence(parts);
+            else
+            {
+                s.Set = set;
+                s.BarSub = I18n.TrF("{0} of {1} games drawn", set.Games, env.Games.Count);
+                s.SetLeft = Earlier(set.Left);
+                s.SetRight = Later(set.Right);
+                s.SetValues[0] = set.Hits.HasValue ? set.Hits.Value.ToString(INV) : "-";
+                s.SetSubs[0] = set.Hits.HasValue && set.Hits.Value != set.Drawn ? I18n.TrF("({0} drawn)", set.Drawn) : "";
+                s.SetValues[1] = set.On.ToString(INV);
+                s.SetSubs[1] = I18n.TrF("of the {0} drawn", set.Drawn);
+                s.SetValues[2] = PressWords(set.Mid);
+                s.SetSubs[2] = "";
+                if (set.Cut) s.CutNote = I18n.Tr("Some presses were not recorded");
+            }
+
+            // The tiles: aim, reaction (two), shots per magazine, reload.
+            int aimN;
+            var aim = GatherAim(parts, out aimN);
+            int bin = MiddleBin(aim);
+            if (bin >= 0)
+            {
+                s.AimH = aim;
+                string range = bin + 1 < PS_AIM_BINS
+                    ? I18n.TrF("{0}-{1}°", AimDeg(bin), AimDeg(bin + 1))
+                    : I18n.TrF("{0}+°", AimDeg(bin));
+                // RULING-17 FIX 5: the volleys the histogram holds, the sum the
+                // picture's shares and the middle bin are taken over.
+                s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of the volleys"), Value = range,
+                                       Sub = I18n.TrF("the middle aim error, {0} volleys", AimTotal(aim)) });
+            }
+            else s.Tiles.Add(new Tile { Label = I18n.Tr("Aim spread of the volleys"), Value = "-", Sub = NotMeasured(parts) });
+            bool anyRx = false;
+            foreach (var p in parts) anyRx |= p != null && p.HasRx;
+            var on = Gather(parts, p => p.RxOn, p => p.HasRx);
+            var first = Gather(parts, p => p.RxFirst, p => p.HasRx);
+            s.Tiles.Add(MsTile(I18n.Tr("Aim back on the other player"), on, anyRx, parts));
+            s.Tiles.Add(MsTile(I18n.Tr("Time to the first volley"), first, anyRx, parts));
+            var units = Gather(parts, p => p.CycUnits, p => p.HasCyc);
+            var mags = Gather(parts, p => p.CycMag, p => p.HasCyc);
+            int? mu = LowerMiddle(units), mm = LowerMiddle(mags);
+            s.Tiles.Add(mu.HasValue && mm.HasValue
+                ? new Tile { Label = I18n.Tr("Shots per magazine"), Value = I18n.TrF("{0} of {1}", mu.Value, mm.Value),
+                             Sub = I18n.TrF("middle over {0} magazines", units.Count) }
+                : new Tile { Label = I18n.Tr("Shots per magazine"), Value = "-", Sub = NotMeasured(parts) });
+            var rl = Gather(parts, p => p.Rl, p => p.HasRl);
+            int? rm = LowerMiddle(rl);
+            s.Tiles.Add(rm.HasValue
+                ? new Tile { Label = I18n.Tr("Reload time"), Value = I18n.TrF("{0} s", (rm.Value / 1000f).ToString("F2", INV)),
+                             Sub = I18n.TrF("middle over {0} reloads", rl.Count) }
+                : new Tile { Label = I18n.Tr("Reload time"), Value = "-", Sub = NotMeasured(parts) });
+            return s;
+        }
+
+        /// <summary>One player's lane of one game: the bar on the set's axis, or
+        /// the T5 line of that player's part (no part at all reads as not
+        /// recorded); two lines of numbers.</summary>
+        private static MineLane BuildLane(PlayStats p)
+        {
+            var lane = new MineLane();
+            if (p == null || !p.HasBar)
+            {
+                lane.Absent = AbsenceLine(p);
+                return lane;
+            }
+            var bar = ComposeBar(new List<PlayStats> { p });
+            lane.Bar = bar;
+            lane.Left = Earlier(bar.Left);
+            lane.Right = Later(bar.Right);
+            string hits = p.Hits.HasValue ? p.Hits.Value.ToString(INV) : "-";
+            lane.Numbers = I18n.TrF("{0} shots reached the player", hits) + "   "
+                           + I18n.TrF("{0} met an active block", p.On) + "\n"
+                           + I18n.TrF("middle press {0}", PressWords(bar.Mid));
+            if (p.Cut)
+            {
+                lane.CutNote = I18n.Tr("Some presses were not recorded");
+                if (p.Hits.HasValue) lane.CutNote += "  " + I18n.TrF("({0} of {1} shots drawn)", p.Drawn, p.Hits.Value);
+            }
+            return lane;
+        }
+
+        /// <summary>Edge `i` of the record's aim bins (mrad, the model's unit) as
+        /// the page writes it: degrees, one decimal (RULING-11 (ii)).</summary>
+        private static string AimDeg(int i)
+        {
+            var e = CombatEvidenceCore.AIM_EDGES;
+            return i >= 0 && i < e.Length ? AimDegrees(e[i]) : "?";
+        }
+
+        /// <summary>"140 ms before", "30 ms after", "on the contact"; "-" for none.</summary>
+        private static string PressWords(int? ms)
+        {
+            if (!ms.HasValue) return I18n.Tr("no press met a shot");
+            if (ms.Value < 0) return I18n.TrF("{0} ms before", -ms.Value);
+            if (ms.Value > 0) return I18n.TrF("{0} ms after", ms.Value);
+            return I18n.Tr("on the contact");
+        }
+
+        // R22: a press beyond the fixed range is drawn at the edge with its own
+        // mark and counted in words; none is dropped.
+        private static string Earlier(int n) => n > 0 ? I18n.TrF("< {0} earlier, beyond the bar", n) : "";
+
+        private static string Later(int n) => n > 0 ? I18n.TrF("{0} later, beyond the bar >", n) : "";
+
+        /// <summary>A game's T5 line: the mode records nothing, the record is past
+        /// retention, or there is no record of the viewer's game.</summary>
+        private static string AbsenceLine(PlayStats p)
+        {
+            if (p != null && p.State == PS_MODE) return I18n.Tr("Not recorded in this mode");
+            if (p != null && p.State == PS_GONE) return I18n.Tr("No longer kept");
+            if (p != null && p.State == PS_OMIT) return I18n.Tr("Not in this report");
+            return I18n.Tr("Not recorded for this game");
+        }
+
+        /// <summary>The set bar's line when no shown game draws one: the games'
+        /// common reason, or the plain one when they differ.</summary>
+        private static string SetAbsence(List<PlayStats> parts)
+        {
+            string common = null;
+            foreach (var p in parts)
+            {
+                string s = p == null ? PS_NONE : p.State;
+                if (common == null) common = s;
+                else if (common != s) return I18n.Tr("Not recorded for these games");
+            }
+            if (common == PS_MODE) return I18n.Tr("Not recorded in this mode");
+            if (common == PS_GONE) return I18n.Tr("No longer kept");
+            if (common == PS_OMIT) return I18n.Tr("Not in this report");
+            return I18n.Tr("Not recorded for these games");
+        }
+
+        /// <summary>A tile with no value: not measured when some game drew a bar
+        /// (its record was read), else the set's absence line.</summary>
+        private static string NotMeasured(List<PlayStats> parts)
+        {
+            foreach (var p in parts) if (p != null && p.HasBar) return I18n.Tr("Not measured in these games");
+            return SetAbsence(parts);
+        }
+
+        private static Tile MsTile(string label, List<int> xs, bool any, List<PlayStats> parts)
+        {
+            int? mid = LowerMiddle(xs);
+            if (!mid.HasValue) return new Tile { Label = label, Value = "-", Sub = any ? I18n.Tr("not seen in these games") : NotMeasured(parts) };
+            return new Tile { Label = label, Value = I18n.TrF("{0} ms", mid.Value),
+                              Sub = I18n.TrF("middle time after sight came back, {0} times", xs.Count) };
         }
 
         /// <summary>The four Totals pages (board row 30d). Every number comes
