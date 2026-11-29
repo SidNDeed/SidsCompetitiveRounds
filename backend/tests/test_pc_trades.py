@@ -71,11 +71,13 @@ runs one coroutine.
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import re
 import sys
 import time
 import uuid
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -109,10 +111,17 @@ OPTOUT = os.environ.get(OPTOUT_VAR) == "1"
 
 SCHEMA = "pc_trades_t"
 HARNESS_TABLE = "pc_trades_harness"
-HARNESS_VERSION = "5"  # 5: _orm_columns writes a mapped column's comment (430's mark on appeal_of)
+# "6" holds both steps to "5": the lane's (434 after 353 in every build), main's (_orm_columns writes comments)
+HARNESS_VERSION = "6"
 SQL_DIR = BACKEND / "sql"
 MIGRATION = SQL_DIR / "353_pc_trades.sql"
 MIGRATION_NUMBER = 353
+# 434 (gold in a trade) alters pc_trades and replaces 353's guard body, so
+# it cannot replay before 353: it is applied right after 353, and "full"
+# is 353 then 434. Re-running 353 puts its own guard body back, so every
+# restore re-runs 434 after it.
+GOLD_MIGRATION = SQL_DIR / "434_pc_trade_gold.sql"
+GOLD_TABLES = ("pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params")
 
 SECRET = "pc-trades-test-mod-secret"
 ADMIN_SECRET = "pc-trades-test-admin-secret"
@@ -126,6 +135,7 @@ REQ = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"),
 # The trading objects no statement of a route may name before its schema
 # gate has passed (M34-M40: "nothing read").
 TRADING_NAMES = ("pc_trades", "pc_trade_holds", "pc_trade_spent_nonces", "pc_trades_open",
+                 "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params",
                  "pc_trades_generation", "acquired_by_trade")
 
 
@@ -458,7 +468,16 @@ def _create_or_refuse_tables(sources=None):
     Fails when it derives nothing (a reading that can come back empty would
     leave nothing out for ever), when a file names a schema for the table,
     when models.py does not declare a table it derives, and when a table the
-    ORM build keeps has a foreign key to one it leaves out."""
+    ORM build keeps has a foreign key to one it leaves out.
+
+    What it does NOT see: a CREATE TABLE inside a string, and so inside an
+    EXECUTE format('CREATE TABLE %I....') of a DO body. 434 creates its three
+    tables (pc_trade_gold_pauses, pc_trade_review_marks,
+    pc_trade_review_params) that way; no model declares them, so the ORM
+    build never makes them and there is nothing to leave out. Their pins are
+    test_trade_gold_migration.py's test_no_model_declares_an_object_434_makes
+    (red the day a model declares one) and 434's own refusal of a table of
+    those names standing without its mark."""
     if sources is None:
         sources = [(p.name, p.read_text(encoding="utf-8")) for p in _numbered(above=MIGRATION_NUMBER)]
     found = {}
@@ -737,6 +756,7 @@ async def _build():
             if row is not None and row["key"] == key:
                 if await _fingerprint(conn) != row["fp_full"]:
                     await conn.execute(MIGRATION.read_text(encoding="utf-8"))
+                    await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
                 if await _fingerprint(conn) == row["fp_full"]:
                     return {"fp_pre": row["fp_pre"], "fp_full": row["fp_full"],
                             "empty": list(row["empty_tables"]), "reused": True}
@@ -748,7 +768,8 @@ async def _build():
         await _orm(lambda c: _create_all(c, left))
         await _replay(conn, files)
         await _orm(lambda c: _orm_columns(c, left))
-        count, failures = await _replay(conn, _numbered(above=MIGRATION_NUMBER))
+        count, failures = await _replay(conn, [p for p in _numbered(above=MIGRATION_NUMBER)
+                                               if p != GOLD_MIGRATION])
         assert not failures, ("a migration above 353 failed its replay before 353", failures)
         unmade = [t for t in sorted(left) if not await conn.fetchval(
             "SELECT to_regclass($1) IS NOT NULL", '"%s"."%s"' % (SCHEMA, t))]
@@ -756,6 +777,7 @@ async def _build():
                             {t: left[t] for t in unmade})
         fp_pre = await _fingerprint(conn)
         await conn.execute(MIGRATION.read_text(encoding="utf-8"))
+        await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
         fp_full = await _fingerprint(conn)
         empty = []
         for t in await _tables(conn):
@@ -790,6 +812,7 @@ async def _set_state(conn, state, build):
         await conn.execute("DROP INDEX %spc_trades_one_open_per_pair" % q)
         return
     await conn.execute("DROP TABLE %spc_trade_holds, %spc_trades, %spc_trade_spent_nonces" % (q, q, q))
+    await conn.execute("DROP TABLE " + ", ".join(q + t for t in GOLD_TABLES))
     await conn.execute("ALTER TABLE %splayers DROP COLUMN pc_trades_open, DROP COLUMN pc_trades_generation" % q)
     if state == "walk5":
         return
@@ -809,7 +832,8 @@ async def _restore(conn, build):
     if await _fingerprint(conn) == build["fp_full"]:
         return
     await conn.execute(MIGRATION.read_text(encoding="utf-8"))
-    assert await _fingerprint(conn) == build["fp_full"], "re-running 353 did not restore the full schema"
+    await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
+    assert await _fingerprint(conn) == build["fp_full"], "re-running 353 and 434 did not restore the full schema"
 
 
 # The sequences owned by the named tables' columns (serial or identity) that
@@ -3086,8 +3110,12 @@ def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
     """The reading behind _build's left-out set (_create_or_refuse_tables), on
     the real files and on planted ones. The real files above 353 give 416's
     two tables, 427's three, 430's one and 431's three and nothing else (the words CREATE TABLE in
-    comments of 361, 384 and 397 give nothing). Planted: a CREATE TABLE in a line comment, a
-    nested block comment, a string, an escape string or a data literal gives
+    comments of 361, 384 and 397 give
+    nothing; 434's three tables, created inside EXECUTE format strings, are
+    not seen, and are pinned by test_no_model_declares_an_object_434_makes
+    of test_trade_gold_migration.py). Planted: a CREATE TABLE in a line comment, a
+    nested block comment, a string, an escape string, a data literal or an
+    EXECUTE format string of a DO body gives
     nothing, and so does IF NOT EXISTS; one in a DO body gives its table; a
     bare name is folded and a quoted one taken exactly. A reading that finds
     no table, a table models.py does not declare, a schema-qualified name, a
@@ -3101,7 +3129,15 @@ def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
                                           "ban_sessions": "430_ban_sessions.sql",
                                           "ban_regions": "431_ban_links.sql",
                                           "ban_link_notices": "431_ban_links.sql",
-                                          "ban_notice_days": "431_ban_links.sql"}
+                                          "ban_notice_days": "431_ban_links.sql"}, (
+        "the tables the reading sees; it does not see a CREATE TABLE inside an EXECUTE format string, "
+        "so 434's three tables are absent here and pinned by test_no_model_declares_an_object_434_makes")
+    # the form 434 uses: a CREATE TABLE inside an EXECUTE format string of a
+    # DO body gives nothing (so a lone such file derives nothing)
+    executed = ("DO $e$ BEGIN EXECUTE format('CREATE TABLE %I.pc_trade_gold_pauses (x int)', current_schema());"
+                " END $e$;\n")
+    with pytest.raises(AssertionError, match="derived nothing"):
+        _create_or_refuse_tables([("900_planted.sql", executed)])
     planted = (
         "-- CREATE TABLE players (x int);\n"
         "/* CREATE TABLE players ( /* nested */ x int); */\n"
@@ -3311,3 +3347,1478 @@ def test_the_orm_and_the_migrations_build_the_invite_pair_and_mail_send_receipts
         "columns": [["ended_at", "mail_message_id", "state"], ["ended_at", "mail_message_id", "state"]],
         "constraints": [["ck_lobby_invites_expiry"], []],
         "indexes": [["ix_lobby_invites_expires"], []]}, diff
+
+
+# ======================================================================
+# TRADE-GOLD-1 (migration 434): gold in a card trade
+# Every number below is invented for the test; the pattern check's
+# parameters are a document the test writes into the one parameters row.
+# ======================================================================
+
+GOLD_CLIENT = "9.0.0"
+# Never fires: the receiver term asks for more accounts than any test makes.
+_QUIET_DOC = {"version": 1, "window_hours": 24,
+              "account_terms": [{"measure": "trades", "op": ">=", "value": 1}],
+              "receiver_terms": [{"measure": "accounts", "op": ">=", "value": 1000}]}
+# Fires on the first account that sent the receiver more than it took back.
+_LOUD_DOC = {"version": 1, "window_hours": 24,
+             "account_terms": [{"measure": "net_in", "op": ">", "value": 0}],
+             "receiver_terms": [{"measure": "accounts", "op": ">=", "value": 1}]}
+
+
+async def _gold_on(ctx, doc=_QUIET_DOC, *players):
+    """Gold on: a first client version, the parameters row, and each named
+    player's recorded client version at it."""
+    ctx.env.monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", GOLD_CLIENT)
+    if doc is not None:
+        await _q("""INSERT INTO pc_trade_review_params (id, doc, digest, set_by)
+                    VALUES (1, $1::jsonb, $2, 'test')
+                    ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, digest = EXCLUDED.digest""",
+                 json.dumps(doc), _pc.review_params_digest(doc))
+    for p in players:
+        await _q("UPDATE players SET mod_version = $2 WHERE id = $1::uuid", p.pid, GOLD_CLIENT)
+
+
+async def _fund(player, earned, spent=0):
+    await _q("UPDATE players SET gold_earned = $2, gold_spent = $3 WHERE id = $1::uuid", player.pid, earned, spent)
+
+
+async def _balance(player):
+    return int(await _val("SELECT gold_earned - gold_spent FROM players WHERE id = $1::uuid", player.pid))
+
+
+async def _balances(*players):
+    return [await _balance(p) for p in players]
+
+
+async def _ledger(trade_id):
+    return [(str(r[0]), int(r[1]), r[2]) for r in await _q(
+        "SELECT player_id, amount, reason FROM gold_transactions WHERE reference_id = $1 ORDER BY id", trade_id)]
+
+
+async def propose_gold(ctx, name, actor, to, give, get, *, give_gold=None, get_gold=None, nonce=None):
+    nonce = nonce or _nonce()
+    gold = None
+    if give_gold not in (None, "0") and str(give_gold).isdigit():
+        gold = (actor.steam, int(give_gold))
+    elif get_gold not in (None, "0") and str(get_gold).isdigit():
+        gold = (to.steam, int(get_gold))
+    try:
+        digest = _pc.trade_digest(_pc.trade_items(actor.steam, give, to.steam, get, gold=gold))
+    except ValueError:
+        digest = _digest(actor.steam, give, to.steam, get)
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, "propose", to.steam, digest))
+    return await _call(ctx, name, main.pc_trade_propose, request=REQ, steam_id=actor.steam, sig=sig,
+                       nonce=nonce, to=to.steam, give=",".join(give), get=",".join(get), digest=digest,
+                       give_gold=give_gold, get_gold=get_gold)
+
+
+async def accept_gold(ctx, name, actor, trade, *, action=_pc.TRADE_GEN2_ACCEPT, nonce=None):
+    nonce = nonce or _nonce()
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, action, trade["trade_id"], trade["digest"]))
+    return await _call(ctx, name, main.pc_trade_accept, request=REQ, steam_id=actor.steam, sig=sig, nonce=nonce,
+                       trade_id=trade["trade_id"], digest=trade["digest"], action=action)
+
+
+async def read_caps(ctx, name, actor, view="full", caps=_pc.TRADE_GEN2_CAPS):
+    return await _call(ctx, name, main.pc_trades, request=REQ, steam_id=actor.steam,
+                       sig=_sign(_pc.canon_read(actor.steam, "trades", view)), view=view, caps=caps)
+
+
+async def _gold_world(ctx, doc=_QUIET_DOC, n=2, fund=3000):
+    traders, subject = await _world(ctx, n=n)
+    await _gold_on(ctx, doc, *traders)
+    for t in traders:
+        await _fund(t, fund)
+    return traders, subject
+
+
+async def _tg_invariant_accept(ctx):
+    """The accept half of the money invariant (G5): the balances move by the
+    amount, their sum stands, the trade's two ledger rows sum to zero, the
+    card moved and the mark is written. Answers the parties, the trade, the
+    card and the balances before."""
+    (a, b), subject = await _gold_world(ctx)
+    card = await _print(ctx, b, subject)
+    before = await _balances(a, b)
+    status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="1500")
+    assert status == 200, t
+    assert (t["give_gold"], t["get_gold"]) == (1500, 0)
+    status, done = await accept_gold(ctx, "acc", b, t)
+    assert status == 200, done
+    after = await _balances(a, b)
+    assert after == [before[0] - 1500, before[1] + 1500], "money invariant: balances %r -> %r" % (before, after)
+    assert sum(after) == sum(before)
+    led = await _ledger(t["trade_id"])
+    assert sorted(x[1] for x in led) == [-1500, 1500] and sum(x[1] for x in led) == 0, \
+        "money invariant: ledger %r" % (led,)
+    assert await _owner(card) == a.pid
+    assert await _val("SELECT gold_moved_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+    return a, b, t, card, before
+
+
+async def _tg_invariant_reversal(ctx, a, b, t, card, before):
+    """The reversal half (G7): the balances are back, the four ledger rows
+    sum to zero, the card is back and the return mark is written."""
+    status, rev = await reverse(ctx, "rev", t["trade_id"])
+    assert status == 200, rev
+    assert rev["gold"] == {"payer_steam_id": a.steam, "amount": 1500}
+    back = await _balances(a, b)
+    assert back == before, "money invariant: balances after the reversal %r, before %r" % (back, before)
+    led = await _ledger(t["trade_id"])
+    assert len(led) == 4 and sum(x[1] for x in led) == 0, "money invariant: ledger %r" % (led,)
+    assert await _owner(card) == b.pid
+    assert await _val("SELECT gold_returned_at IS NOT NULL FROM pc_trades WHERE id = $1::uuid", t["trade_id"])
+
+
+def test_tg_money_invariant_accept(env):
+    """G5: the accept half of the money invariant."""
+    async def body(ctx):
+        await _tg_invariant_accept(ctx)
+    scenario(env, body)
+
+
+# M8: the mutant that removes the money statements and keeps the mark. The
+# table checks the mark only, so it admits both writes; the invariant tests
+# above and below are the ones that turn red (asserted here by running their
+# bodies under the mutant).
+async def _mark_only_move(db, t, actor, reason):
+    if main._pc_trade_gold_terms(t) is None:
+        return
+    await db.execute(main.text("UPDATE pc_trades SET gold_moved_at = clock_timestamp()"
+                               " WHERE id = CAST(:t AS uuid) AND status = 'executing'"), {"t": str(t["id"])})
+
+
+async def _mark_only_return(db, t):
+    terms = main._pc_trade_gold_terms(t)
+    if terms is None:
+        return None
+    await db.execute(main.text("UPDATE pc_trades SET gold_returned_at = clock_timestamp()"
+                               " WHERE id = CAST(:t AS uuid) AND status = 'executed'"), {"t": str(t["id"])})
+    payer = terms[0]
+    return {"payer_steam_id": t["lo_steam_id"] if payer == str(t["pair_lo"]) else t["hi_steam_id"],
+            "amount": terms[2]}
+
+
+@pytest.mark.parametrize("half", ["accept", "reversal"])
+def test_tg_mutant_money_removed_mark_kept_turns_the_invariant_red(env, half):
+    """Under the mutant the accept (or the reversal) answers 200 and its
+    mark is written, and the invariant's balance assertion fails: the table
+    does not see it, the invariant tests do."""
+    async def body(ctx):
+        if half == "accept":
+            env.monkeypatch.setattr(main, "_pc_trade_gold_move", _mark_only_move)
+            await _tg_invariant_accept(ctx)
+        else:
+            env.monkeypatch.setattr(main, "_pc_trade_gold_return", _mark_only_return)
+            await _tg_invariant_reversal(ctx, *await _tg_invariant_accept(ctx))
+    with pytest.raises(AssertionError, match="money invariant: balances"):
+        scenario(env, body)
+
+
+def test_tg_two_concurrent_accepts_against_one_payer(env):
+    """Two trades in which A pays 1000 each, A holding 1500: whichever order
+    the two accepts take, exactly one executes and the other answers
+    counterparty_insufficient_gold; the balance never goes below zero."""
+    async def body(ctx):
+        (a, b, c), subject = await _gold_world(ctx, n=3, fund=1500)
+        cb, cc = await _print(ctx, b, subject), await _print(ctx, c, subject)
+        _s, t1 = await propose_gold(ctx, "p1", a, b, [], [cb], give_gold="1000")
+        _s, t2 = await propose_gold(ctx, "p2", a, c, [], [cc], give_gold="1000")
+        r1, r2 = await asyncio.gather(_task(accept_gold(ctx, "acc1", b, t1), "acc1"),
+                                      _task(accept_gold(ctx, "acc2", c, t2), "acc2"))
+        codes = sorted([_err(r1)[0], _err(r2)[0]])
+        assert codes == [200, 409], (r1, r2)
+        loser = r1 if r1[0] == 409 else r2
+        assert _err(loser)[1] == "counterparty_insufficient_gold", loser
+        assert await _balance(a) == 500
+    scenario(env, body)
+
+
+def test_tg_two_concurrent_accepts_at_the_receive_cap(env):
+    """Receiver R may take 1500 a day (an invented cap); two payers offer
+    1000 each and R accepts both at once: one executes, the other answers
+    gold_receive_cap with a wait."""
+    async def body(ctx):
+        env.monkeypatch.setitem(_pc.PC_TRADE, "gold_received_day_max", 1500)
+        (r, a, b), subject = await _gold_world(ctx, n=3)
+        c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+        _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="1000")
+        _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+        r1, r2 = await asyncio.gather(_task(accept_gold(ctx, "acc1", r, t1), "acc1"),
+                                      _task(accept_gold(ctx, "acc2", r, t2), "acc2"))
+        assert sorted([r1[0], r2[0]]) == [200, 409], (r1, r2)
+        loser = r1 if r1[0] == 409 else r2
+        assert _err(loser)[1] == "gold_receive_cap", loser
+        assert 0 < loser[1]["retry_after"] <= 86400
+    scenario(env, body)
+
+
+@pytest.mark.parametrize("amount,want", [
+    ("0", 200), ("1", 200), ("2000", 200), ("2001", (422, "gold_over_cap")),
+    ("-1", (422, "bad_request")), ("ten", (422, "bad_request")),
+])
+def test_tg_number_bounds(env, amount, want):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        mine, theirs = await _print(ctx, a, subject), await _print(ctx, b, subject)
+        give = [mine] if amount == "0" else []
+        answer = await propose_gold(ctx, "p", a, b, give, [theirs], give_gold=amount)
+        if want == 200:
+            assert answer[0] == 200, answer
+        else:
+            assert _err(answer) == want, answer
+            assert await _val("SELECT count(*) FROM pc_trades") == 0
+    scenario(env, body)
+
+
+def test_tg_g3a_a_reader_without_caps_sees_no_gold_trade(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+        for view in ("summary", "full"):
+            status, plain = await read_trades(ctx, "r", b, view)
+            assert status == 200 and plain["received_open"] == [], plain
+            if view == "full":
+                assert plain["offers"] == [] and "gold_on" not in plain["bounds"]
+        status, full = await read_caps(ctx, "rc", b)
+        assert full["received_open"] == [t["trade_id"]]
+        row = full["offers"][0]
+        assert (row["give_gold"], row["get_gold"], row["gold_block"]) == (0, 10, None)
+        assert full["bounds"]["gold_on"] is True and full["bounds"]["gold_max"] == 2000
+    scenario(env, body)
+
+
+def test_tg_g3b_a_plain_accept_of_a_gold_trade_is_outdated_and_moves_nothing(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+        answer = await accept_gold(ctx, "acc", b, t, action="accept")
+        assert _err(answer) == (409, "outdated"), answer
+        assert await _status(t["trade_id"]) == "proposed"
+        assert await _owner(card) == b.pid and await _balances(a, b) == [3000, 3000]
+    scenario(env, body)
+
+
+def test_tg_g3c_an_outdated_counterparty_is_refused(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        await _q("UPDATE players SET mod_version = '8.9.9' WHERE id = $1::uuid", b.pid)
+        card = await _print(ctx, b, subject)
+        answer = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+        assert _err(answer) == (409, "counterparty_outdated"), answer
+    scenario(env, body)
+
+
+def test_tg_g3c_a_cards_only_second_generation_proposal_is_refused_too(env):
+    """G3c tests the generation, not the gold: four prints for one, no gold,
+    to a player below PC_TRADE_GEN2_MIN_CLIENT answers counterparty_outdated
+    and stores nothing; three for one (first generation) is proposed."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        await _q("UPDATE players SET mod_version = '8.9.9' WHERE id = $1::uuid", b.pid)
+        mine = [await _print(ctx, a, subject) for _ in range(4)]
+        card = await _print(ctx, b, subject)
+        answer = await propose_gold(ctx, "p4", a, b, mine, [card])
+        assert _err(answer) == (409, "counterparty_outdated"), answer
+        assert await _val("SELECT count(*) FROM pc_trades") == 0
+        status, t = await propose_gold(ctx, "p3", a, b, mine[:3], [card])
+        assert status == 200, t
+    scenario(env, body)
+
+
+def test_tg_mutant_accept_without_the_money_or_its_mark_is_refused_by_the_table(env):
+    """A1: with the whole money helper taken out of the accept, the mark
+    included, the table refuses the status write and nothing moves. The
+    table enforces the mark only; the money itself is held by the invariant
+    tests (test_tg_mutant_money_removed_mark_kept_turns_the_invariant_red)."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+
+        async def _no_money(*_a, **_k):
+            return None
+        env.monkeypatch.setattr(main, "_pc_trade_gold_move", _no_money)
+        answer = await accept_gold(ctx, "acc", b, t)
+        assert answer[0] != 200, answer
+        assert await _status(t["trade_id"]) == "proposed"
+        assert await _owner(card) == b.pid and await _balances(a, b) == [3000, 3000]
+    scenario(env, body)
+
+
+def test_tg_money_invariant_accept_and_reversal(env):
+    """G5/G7: the sum of the two balances is the same before, after the
+    accept and after the reversal; the trade's ledger rows sum to zero at
+    each point; each money mark is written."""
+    async def body(ctx):
+        await _tg_invariant_reversal(ctx, *await _tg_invariant_accept(ctx))
+    scenario(env, body)
+
+
+def test_tg_reversal_may_take_the_receiver_below_zero(env):
+    """A7: the receiver spent the gold; the reversal still takes it back."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx, fund=2000)
+        card = await _print(ctx, b, subject)
+        await _fund(b, 0)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="2000")
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+        await _q("UPDATE players SET gold_spent = gold_spent + 2000 WHERE id = $1::uuid", b.pid)
+        status, rev = await reverse(ctx, "rev", t["trade_id"])
+        assert status == 200, rev
+        assert await _balances(a, b) == [2000, -2000]
+    scenario(env, body)
+
+
+def test_tg_mutant_reversal_without_the_money_or_its_mark_is_refused_by_the_table(env):
+    """A1: the reversal's whole money helper taken out, the mark included:
+    the table refuses the claim to reversed. It enforces the mark only."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+
+        async def _no_money(*_a, **_k):
+            return None
+        env.monkeypatch.setattr(main, "_pc_trade_gold_return", _no_money)
+        answer = await reverse(ctx, "rev", t["trade_id"])
+        assert answer[0] != 200, answer
+        assert await _status(t["trade_id"]) == "executed"
+        assert await _owner(card) == a.pid and await _balances(a, b) == [2900, 3100]
+    scenario(env, body)
+
+
+def test_tg_g9_fires_marks_and_pauses(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx, doc=_LOUD_DOC)
+        card = await _print(ctx, b, subject)
+        status, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+        assert status == 200, t
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+        # A received a card for gold: net_in > 0 for A from B fires for A.
+        assert await _val("SELECT count(*) FROM pc_trade_review_marks WHERE player_id = $1::uuid", a.pid) == 1
+        assert await _val("SELECT count(*) FROM pc_trade_gold_pauses WHERE player_id = $1::uuid", a.pid) == 1
+        assert await _val("SELECT count(*) FROM admin_actions WHERE action = 'pc_trade_review_mark'") >= 1
+        assert await _status(t["trade_id"]) == "executed"
+    scenario(env, body)
+
+
+def test_tg_g9_does_not_fire(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        card = await _print(ctx, b, subject)
+        _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="100")
+        assert (await accept_gold(ctx, "acc", b, t))[0] == 200
+        assert await _val("SELECT count(*) FROM pc_trade_review_marks") == 0
+        assert await _val("SELECT count(*) FROM pc_trade_gold_pauses") == 0
+    scenario(env, body)
+
+
+def test_tg_g9_absent_parameters_turn_gold_off_and_cards_go_on(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx, doc=None)
+        card, mine = await _print(ctx, b, subject), await _print(ctx, a, subject)
+        assert _err(await propose_gold(ctx, "p", a, b, [], [card], give_gold="5")) == (409, "gold_off")
+        t = await _executed(ctx, a, b, [mine], [card])
+        assert await _status(t["trade_id"]) == "executed"
+    scenario(env, body)
+
+
+def test_tg_c6_fifteen_for_fifteen_without_gold(env):
+    """ADD2 C6: a second-generation trade by its cards alone executes; its
+    digest is pctl2 with the gold term of no gold; a reader without the
+    capability does not see it."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(15)]
+        get = [await _print(ctx, b, subject) for _ in range(15)]
+        status, t = await propose_gold(ctx, "p", a, b, give, get)
+        assert status == 200, t
+        assert t["digest"] == _pc.trade_digest(_pc.trade_items(a.steam, give, b.steam, get))
+        assert _pc.trade_items(a.steam, give, b.steam, get).endswith("|gold:-:0")
+        status, plain = await read_trades(ctx, "r", b, "full")
+        assert plain["received_open"] == [] and plain["bounds"]["prints_per_side_max"] == 3
+        assert _err(await accept_gold(ctx, "acc0", b, t, action="accept")) == (409, "outdated")
+        status, done = await accept_gold(ctx, "acc", b, t)
+        assert status == 200, done
+        assert all([await _owner(p) == b.pid for p in give]) and all([await _owner(p) == a.pid for p in get])
+    scenario(env, body)
+
+
+def test_tg_c6_fifteen_for_one_with_gold(env):
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        get = [await _print(ctx, b, subject) for _ in range(15)]
+        status, t = await propose_gold(ctx, "p", a, b, [], get, give_gold="2000")
+        assert status == 200, t
+        status, done = await accept_gold(ctx, "acc", b, t)
+        assert status == 200, done
+        assert await _balances(a, b) == [1000, 5000]
+        assert all([await _owner(p) == a.pid for p in get])
+    scenario(env, body)
+
+
+def test_tg_c4_a_fourth_print_while_the_generation_is_off(env):
+    async def body(ctx):
+        (a, b), subject = await _world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(4)]
+        theirs = await _print(ctx, b, subject)
+        return await propose(ctx, "p", a, b, give, [theirs])
+    assert _err(scenario(env, body)) == (422, "bad_request")
+
+
+def test_tg_r1_a_second_generation_proposal_counts_toward_open_sent(env):
+    """ADD3 R1: the limits count both generations. With open_sent_max at 1, a
+    standing second-generation proposal refuses the proposer's next
+    first-generation one with today's cap_open_sent; the released client's
+    read does not show the standing one."""
+    async def body(ctx):
+        ctx.env.monkeypatch.setitem(_pc.PC_TRADE, "open_sent_max", 1)
+        (a, b, c), subject = await _gold_world(ctx, n=3)
+        give = [await _print(ctx, a, subject) for _ in range(4)]
+        theirs = await _print(ctx, b, subject)
+        status, t = await propose_gold(ctx, "p2", a, b, give, [theirs])
+        assert status == 200, t
+        mine, other = await _print(ctx, a, subject), await _print(ctx, c, subject)
+        assert _err(await propose(ctx, "p1", a, c, [mine], [other])) == (409, "cap_open_sent")
+        status, plain = await read_trades(ctx, "r", a, "full")
+        assert status == 200 and plain["sent_open"] == []
+    scenario(env, body)
+
+
+# H1: what a player received inside a receive cap's window counts after the
+# other party of that trade deleted its account. The caps and the review's
+# gold legs read the receiver's own ledger rows, which the deletion leaves in
+# place; the trade rows naming the deleted party are gone.
+
+async def _old_gold_received(db, pid):
+    """The mutant: the cap's evidence read from the executed trade rows
+    (the form before H1)."""
+    return [(int(r[0]), float(r[1])) for r in (await db.execute(main.text("""
+        SELECT CASE WHEN pair_hi = CAST(:pid AS uuid) THEN a_gold ELSE b_gold END AS amount,
+               EXTRACT(EPOCH FROM (now() - executed_at)) AS age
+          FROM pc_trades
+         WHERE status = 'executed'
+           AND ((pair_hi = CAST(:pid AS uuid) AND a_gold > 0) OR (pair_lo = CAST(:pid AS uuid) AND b_gold > 0))
+           AND executed_at > now() - make_interval(days => 7)
+         ORDER BY executed_at, id
+    """), {"pid": pid})).all()]
+
+
+async def _h1_cap_case(ctx, key, mutant):
+    """R receives 2000 from A; A deletes its account (its trade row goes,
+    R's ledger rows stay); B offers R 1500 under a cap of 3000 on `key` (the
+    other cap set out of reach). (read bounds before B's accept, B's accept)."""
+    other = "gold_received_week_max" if key == "gold_received_day_max" else "gold_received_day_max"
+    ctx.env.monkeypatch.setitem(_pc.PC_TRADE, key, 3000)
+    ctx.env.monkeypatch.setitem(_pc.PC_TRADE, other, 100000)
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_gold_received", _old_gold_received)
+    (r, a, b), subject = await _gold_world(ctx, n=3)
+    c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    status, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="2000")
+    assert status == 200, t1
+    assert (await accept_gold(ctx, "acc1", r, t1))[0] == 200
+    assert (await delete_data(ctx, "del", a))[0] == 200
+    assert await _val("SELECT count(*) FROM pc_trades WHERE id = $1::uuid", t1["trade_id"]) == 0
+    assert await _val("SELECT count(*) FROM gold_transactions WHERE player_id = $1::uuid"
+                      " AND reason = 'trade_gold_received'", r.pid) == 1
+    status, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1500")
+    assert status == 200, t2
+    status, seen = await read_caps(ctx, "rr", r)
+    assert status == 200, seen
+    return seen["bounds"], await accept_gold(ctx, "acc2", r, t2)
+
+
+@pytest.mark.parametrize("key", ["gold_received_day_max", "gold_received_week_max"])
+def test_tg_h1_a_receipt_counts_after_the_other_party_deleted_its_account(env, key):
+    bounds, answer = scenario(env, lambda ctx: _h1_cap_case(ctx, key, mutant=False))
+    assert (bounds["gold_received_day"], bounds["gold_received_week"]) == (2000, 2000), bounds
+    assert _err(answer) == (409, "gold_receive_cap"), answer
+    assert 0 < answer[1]["retry_after"] <= 7 * 86400
+
+
+@pytest.mark.parametrize("key", ["gold_received_day_max", "gold_received_week_max"])
+def test_tg_h1_mutant_the_trade_row_evidence_lets_the_second_receipt_through(env, key):
+    """The negative control: with the cap's evidence read from the trade rows
+    (the form before H1), the deleted party's receipt is gone and B's accept
+    passes, so the test above turns red."""
+    bounds, answer = scenario(env, lambda ctx: _h1_cap_case(ctx, key, mutant=True))
+    assert bounds["gold_received_day"] == 0 and answer[0] == 200, (bounds, answer)
+
+
+async def _old_review_legs(db, receiver, window_hours):
+    """The mutant: the review's legs read from the standing trade rows alone."""
+    rows = (await db.execute(main.text("""
+        SELECT CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.pair_hi ELSE t.pair_lo END AS other,
+               CAST('{}' AS text[]) AS rarities_in, CAST('{}' AS text[]) AS rarities_out,
+               CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.b_gold ELSE t.a_gold END AS gold_in,
+               CASE WHEN t.pair_lo = CAST(:r AS uuid) THEN t.a_gold ELSE t.b_gold END AS gold_out
+          FROM pc_trades t
+         WHERE (t.pair_lo = CAST(:r AS uuid) OR t.pair_hi = CAST(:r AS uuid))
+           AND t.status = 'executed'
+           AND t.executed_at > now() - make_interval(hours => CAST(:h AS integer))
+    """), {"r": receiver, "h": int(window_hours)})).mappings().all()
+    return [(str(x["other"]), int(x["gold_in"]), int(x["gold_out"]), int(x["gold_in"]), int(x["gold_out"]))
+            for x in rows]
+
+
+# Fires when the accounts that sent gold sent the receiver 2500 or more in all.
+_GOLD_SUM_DOC = {"version": 1, "window_hours": 24,
+                 "account_terms": [{"measure": "gold_in", "op": ">=", "value": 1}],
+                 "receiver_terms": [{"measure": "gold_in_sum", "op": ">=", "value": 2500}]}
+
+
+async def _h1_review_case(ctx, mutant):
+    """R receives 2000 from A (below the document's sum); A deletes its
+    account; R receives 1000 from B. R's marks after B's accept."""
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_review_legs", _old_review_legs)
+    (r, a, b), subject = await _gold_world(ctx, doc=_GOLD_SUM_DOC, n=3)
+    c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="2000")
+    assert (await accept_gold(ctx, "acc1", r, t1))[0] == 200
+    assert await _val("SELECT count(*) FROM pc_trade_review_marks") == 0
+    assert (await delete_data(ctx, "del", a))[0] == 200
+    _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+    assert (await accept_gold(ctx, "acc2", r, t2))[0] == 200
+    return await _val("SELECT count(*) FROM pc_trade_review_marks WHERE player_id = $1::uuid", r.pid)
+
+
+def test_tg_h1_the_review_counts_the_gold_of_a_deleted_party(env):
+    assert scenario(env, lambda ctx: _h1_review_case(ctx, mutant=False)) == 1
+
+
+def test_tg_h1_mutant_the_review_without_the_ledger_legs_does_not_fire(env):
+    """The negative control of the test above: legs from the standing trade
+    rows alone lose A's 2000, and the check does not fire."""
+    assert scenario(env, lambda ctx: _h1_review_case(ctx, mutant=True)) == 0
+
+
+class _EditedDb:
+    """A session whose statements run as main sends them, but for `edits`
+    ((old, new) pairs applied to a statement's text where `old` occurs, once
+    each) and `params` (bound values replaced by name). `after(n)` runs
+    after the n-th statement returns. `edited` counts the statements an edit
+    changed, so a mutant proves it reached the statement it names."""
+    def __init__(self, db, edits=(), params=None, after=None):
+        self.db, self.edits, self.params, self.after = db, list(edits), dict(params or {}), after
+        self.n, self.edited = 0, 0
+
+    async def execute(self, clause, params=None, **kw):
+        sql = clause.text
+        for old, new in self.edits:
+            if old in sql:
+                assert sql.count(old) == 1, old
+                sql, self.edited = sql.replace(old, new), self.edited + 1
+        if params is not None:
+            params = {k: self.params.get(k, v) for k, v in params.items()}
+        result = await self.db.execute(main.text(sql), params, **kw)
+        self.n += 1
+        if self.after is not None:
+            await self.after(self.n)
+        return result
+
+
+# FIX 2, N1: a reversal is matched to its receipt by player, reason and trade
+# id alone. Both ledger rows carry their own transaction's start (NOW()), so a
+# reversal begun before the accept it reverses carries the earlier stamp. The
+# case writes a reversal through the route and then moves its two rows to one
+# second before the receipt, which is the stamp that interleaving writes.
+_N1_MATCH = "AND x.reference_id = g.reference_id)"
+_N1_TIMED = "AND x.reference_id = g.reference_id AND x.created_at >= g.created_at)"
+
+
+async def _n1_case(ctx, mutant):
+    """R receives 2000 from A (reversed, the reversal's rows moved earlier
+    than the receipt) and 1000 from B (not reversed). (R's receipts by
+    amount, the edited-statement count, then, after A and B delete their
+    accounts, R's review legs keyed by trade, the count again)."""
+    (r, a, b), subject = await _gold_world(ctx, n=3)
+    c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    # both accepts before the reversal: a reversal starts the parties' cooldown
+    _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="2000")
+    assert (await accept_gold(ctx, "acc1", r, t1))[0] == 200
+    _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+    assert (await accept_gold(ctx, "acc2", r, t2))[0] == 200
+    assert (await reverse(ctx, "rev1", t1["trade_id"]))[0] == 200
+    await _q("""UPDATE gold_transactions SET created_at = (SELECT g.created_at FROM gold_transactions g
+                 WHERE g.reason = 'trade_gold_received' AND g.reference_id = $1) - interval '1 second'
+                WHERE reason = 'trade_gold_reversal' AND reference_id = $1""", t1["trade_id"])
+    assert await _val("""SELECT count(*) FROM gold_transactions x WHERE x.reason = 'trade_gold_reversal'
+                          AND x.reference_id = $1 AND x.created_at < (SELECT g.created_at FROM gold_transactions g
+                          WHERE g.reason = 'trade_gold_received' AND g.reference_id = $1)""", t1["trade_id"]) == 2
+    edits = [(_N1_MATCH, _N1_TIMED)] if mutant else []
+    maker = await ctx.session("n1")
+    async with maker() as db:
+        proxy = _EditedDb(db, edits)
+        receipts = [amount for amount, _age in await main._pc_trade_gold_received(proxy, r.pid)]
+        receipts_edited = proxy.edited
+    assert (await delete_data(ctx, "del-a", a))[0] == 200
+    assert (await delete_data(ctx, "del-b", b))[0] == 200
+    assert await _val("SELECT count(*) FROM pc_trades WHERE id = ANY($1::uuid[])",
+                      [t1["trade_id"], t2["trade_id"]]) == 0
+    async with maker() as db:
+        proxy = _EditedDb(db, edits)
+        legs = {leg[0]: leg[3] for leg in await main._pc_trade_review_legs(proxy, r.pid, 24)}
+        legs_edited = proxy.edited
+    return t1["trade_id"], t2["trade_id"], receipts, receipts_edited, legs, legs_edited
+
+
+def test_tg_n1_a_reversal_stamped_before_its_receipt_still_cancels_it(env):
+    """The receipt of the reversed trade counts 0 in the caps and gives no
+    review leg; the controls: B's receipt, with no reversal, counts whole,
+    and the reversal of A's trade changes nothing of B's."""
+    t1, t2, receipts, _re, legs, _le = scenario(env, lambda ctx: _n1_case(ctx, mutant=False))
+    assert receipts == [1000], receipts
+    assert legs == {"trade:" + t2: 1000}, (t1, legs)
+
+
+def test_tg_n1_mutant_the_time_condition_back_counts_the_reversed_gold(env):
+    """The negative control: fix 1's condition (the reversal's stamp not
+    earlier than the receipt's) put back into both statements of main; the
+    reversed 2000 counts in the caps and gives a review leg."""
+    t1, t2, receipts, receipts_edited, legs, legs_edited = scenario(env, lambda ctx: _n1_case(ctx, mutant=True))
+    assert (receipts_edited, legs_edited) == (1, 1)
+    assert receipts == [2000, 1000], receipts
+    assert legs == {"trade:" + t1: 2000, "trade:" + t2: 1000}, legs
+
+
+# FIX 2, N2: the review gives each trade at most one leg whatever commits
+# between its two reads. The case removes the trade row on another connection
+# after the first read returns and before the second runs, as a third
+# account's deletion can.
+
+async def _n2_case(ctx, mutant, gone_first):
+    (r, a), subject = await _gold_world(ctx, n=2)
+    card = await _print(ctx, r, subject)
+    _s, t = await propose_gold(ctx, "p", a, r, [], [card], give_gold="2000")
+    assert (await accept_gold(ctx, "acc", r, t))[0] == 200
+    tid = t["trade_id"]
+
+    async def remove():
+        await _q("DELETE FROM pc_trades WHERE id = $1::uuid", tid)
+        assert await _val("SELECT count(*) FROM pc_trades WHERE id = $1::uuid", tid) == 0
+
+    async def after(n):
+        if n == 1 and not gone_first:
+            await remove()
+    if gone_first:
+        await remove()
+    maker = await ctx.session("n2")
+    async with maker() as db:
+        proxy = _EditedDb(db, params={"seen": []} if mutant else None, after=after)
+        legs = [(leg[0], leg[3]) for leg in await main._pc_trade_review_legs(proxy, r.pid, 24)]
+    return tid, a.pid, legs
+
+
+def test_tg_n2_a_trade_whose_row_goes_between_the_two_reads_gives_one_leg(env):
+    tid, other, legs = scenario(env, lambda ctx: _n2_case(ctx, mutant=False, gone_first=False))
+    assert legs == [(other, 2000)], (tid, legs)
+
+
+def test_tg_n2_mutant_without_the_exclusion_the_trade_gives_two_legs(env):
+    """The negative control: the second read's list of trades the first
+    returned emptied; the trade gives its row's leg and its ledger leg."""
+    tid, other, legs = scenario(env, lambda ctx: _n2_case(ctx, mutant=True, gone_first=False))
+    assert sorted(legs) == sorted([(other, 2000), ("trade:" + tid, 2000)]), legs
+
+
+def test_tg_n2_control_a_trade_whose_row_went_before_the_first_read_gives_its_ledger_leg_once(env):
+    tid, _other, legs = scenario(env, lambda ctx: _n2_case(ctx, mutant=False, gone_first=True))
+    assert legs == [("trade:" + tid, 2000)], legs
+
+
+# FIX 2, N3: any failure of the parse of the stored parameters document reads
+# params_invalid. The case needs a document that the test database STORES and
+# the running Python's parser REFUSES (RecursionError). Both limits belong to
+# the platform, so both are measured here and never assumed: per shape (nested
+# arrays, nested objects) the parser's first refused depth, by a ladder and a
+# bisection, then whether the database stores a document of _N3_MARGIN times
+# that depth (the case's own UPDATE, in a savepoint). The first refused depth
+# moves by a few levels with the caller's own stack: on this VM (Windows,
+# Python 3.12.10) nested arrays were refused from 2998 at a script's top level
+# and from 2973 inside this file's event loop, where a document of depth 2973
+# then parsed in the case; the margin keeps the stored document refused at
+# every caller. Stored: the cases run on it. Not stored in either shape: the
+# premise node asserts that, and the three dependent nodes are NOT RUN on that
+# platform (skipped, the numbers in the reason). On the Linux seat (Python
+# 3.12.15) depth 5000 parses.
+_N3_LADDER = (1500, 3000, 6000, 12000, 24000, 48000)
+_N3_SHAPES = ("array", "object")
+_N3_STORE_SQL = "UPDATE pc_trade_review_params SET doc = CAST($1 AS jsonb) WHERE id = 1"
+_N3_PARSER = {}
+_N3_MARGIN = 2
+
+
+def _n3_nested(depth, shape):
+    if shape == "array":
+        return "[" * depth + "]" * depth
+    return '{"a": ' * depth + "0" + "}" * depth
+
+
+def _n3_refused(text_):
+    """True when json.loads raises RecursionError on `text_`; a parse is
+    False; any other exception passes on."""
+    try:
+        json.loads(text_)
+    except RecursionError:
+        return True
+    return False
+
+
+def _n3_parser_depth(shape):
+    """The first depth of `shape` that json.loads refuses on the running
+    Python, or None when no rung of _N3_LADDER is refused. Once per process."""
+    if shape not in _N3_PARSER:
+        lo, hi = 0, None
+        for rung in _N3_LADDER:
+            if _n3_refused(_n3_nested(rung, shape)):
+                hi = rung
+                break
+            lo = rung
+        if hi is not None:
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                if _n3_refused(_n3_nested(mid, shape)):
+                    hi = mid
+                else:
+                    lo = mid
+        _N3_PARSER[shape] = hi
+    return _N3_PARSER[shape]
+
+
+async def _n3_store():
+    """Store on the parameters row, shape by shape, a document of _N3_MARGIN
+    times the parser's first refused depth for that shape, each try in a
+    savepoint. (shape stored or None, {shape: the depth tried}, {shape: the
+    database error's first line}, max_stack_depth). Needs the row
+    (_gold_world writes it)."""
+    depths = {shape: None if _n3_parser_depth(shape) is None else _N3_MARGIN * _n3_parser_depth(shape)
+              for shape in _N3_SHAPES}
+    errors = {}
+    conn = await _connect("n3_store")
+    try:
+        stack = await conn.fetchval("SHOW max_stack_depth")
+        async with conn.transaction():
+            for shape in _N3_SHAPES:
+                if depths[shape] is None:
+                    continue
+                try:
+                    async with conn.transaction():                     # a savepoint
+                        await conn.execute(_N3_STORE_SQL, _n3_nested(depths[shape], shape))
+                except Exception as e:
+                    errors[shape] = "%s: %s" % (type(e).__name__, (str(e).splitlines() or [""])[0][:200])
+                    continue
+                return shape, depths, errors, stack
+    finally:
+        await conn.close()
+    return None, depths, errors, stack
+
+
+class _SqlTap:
+    """A session whose statements run unchanged; `sql` keeps their text."""
+    def __init__(self, db):
+        self.db, self.sql = db, []
+
+    async def execute(self, clause, params=None, **kw):
+        self.sql.append(clause.text)
+        return await self.db.execute(clause, params, **kw)
+
+
+async def _old_review_params(db):
+    """The mutant: the parse's catch narrowed back to ValueError (the read as
+    main's, the document as text)."""
+    row = (await db.execute(main.text(
+        "SELECT CAST(doc AS text) AS doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
+    if row is None:
+        return None, None
+    doc = row["doc"]
+    if isinstance(doc, (str, bytes)):
+        try:
+            doc = json.loads(doc)
+        except ValueError as e:
+            raise main._PcTradeParamsUnparsed() from e
+    return doc, row["digest"]
+
+
+async def _decoded_review_params(db):
+    """The second mutant: main's catch, but the document read as jsonb, so the
+    driver's codec (SQLAlchemy's asyncpg dialect, json.loads) parses it inside
+    the statement, outside the catch."""
+    row = (await db.execute(main.text(
+        "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
+    if row is None:
+        return None, None
+    doc = row["doc"]
+    if isinstance(doc, (str, bytes)):
+        try:
+            doc = json.loads(doc)
+        except Exception as e:
+            raise main._PcTradeParamsUnparsed() from e
+    return doc, row["digest"]
+
+
+def _n3_no_rung():
+    return "no rung of %s is refused by json.loads on Python %s (%s): the top rung %d parses" % (
+        list(_N3_LADDER), sys.version.split()[0], sys.platform, _N3_LADDER[-1])
+
+
+def _n3_not_stored(depths, errors, stack):
+    return ("the test database stores no document the parser refuses on Python %s (%s): the parser's first "
+            "refused depths %s, the depths tried %s, database errors %s, max_stack_depth %s" % (
+                sys.version.split()[0], sys.platform, dict(_N3_PARSER), depths, errors, stack))
+
+
+async def _n3_case(ctx, mutant):
+    """("fail" | "skip", reason) when the premise does not hold here, else
+    ("run", the measures and the answers)."""
+    if all(_n3_parser_depth(shape) is None for shape in _N3_SHAPES):
+        return "fail", _n3_no_rung()
+    (a, b, c), subject = await _gold_world(ctx, n=3)
+    card, card2 = await _print(ctx, b, subject), await _print(ctx, b, subject)
+    mine, theirs = await _print(ctx, c, subject), await _print(ctx, a, subject)
+    _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+    assert _s == 200, t
+    shape, depths, errors, stack = await _n3_store()
+    if shape is None:
+        return "skip", _n3_not_stored(depths, errors, stack)
+    maker = await ctx.session("n3")
+    async with maker() as db:
+        # the cause, beside the answer: main's own read of the row raises the
+        # unparsed signal from a RecursionError, and the text that main's own
+        # statement returns is refused by the parser here
+        tap = _SqlTap(db)
+        try:
+            await main._pc_trade_review_params(tap)
+            cause = None
+        except main._PcTradeParamsUnparsed as e:
+            cause = type(e.__cause__).__name__
+        stored = (await db.execute(main.text(tap.sql[0]))).mappings().first()["doc"]
+        refused = _n3_refused(stored) if isinstance(stored, str) else "not text: %s" % type(stored).__name__
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_review_params",
+                                    _decoded_review_params if mutant == "decoded" else _old_review_params)
+    async with maker() as db:
+        try:
+            state = (await main._pc_trade_gold_state(db))[0]
+        except Exception as e:
+            state = type(e).__name__
+    read = await read_caps(ctx, "read", b)
+    acc = await accept_gold(ctx, "acc", b, t)
+    # the new proposals go from C: one open trade per pair, and t stands open
+    prop = await propose_gold(ctx, "p2", c, b, [], [card2], give_gold="10")
+    _s, plain = await propose(ctx, "pc", c, a, [mine], [theirs])
+    assert _s == 200, plain
+    cards = await accept(ctx, "ac", a, plain)
+    return "run", SimpleNamespace(shape=shape, depth=depths[shape], cause=cause, refused=refused, state=state,
+                                  read=read, acc=acc, prop=prop, cards=cards, balances=await _balances(a, b),
+                                  status=await _status(t["trade_id"]))
+
+
+def _n3_run(env, mutant):
+    kind, got = scenario(env, lambda ctx: _n3_case(ctx, mutant))
+    if kind == "fail":
+        pytest.fail(got)
+    if kind == "skip":
+        pytest.skip(got)
+    return got
+
+
+async def _n3_premise(ctx):
+    if all(_n3_parser_depth(shape) is None for shape in _N3_SHAPES):
+        return "fail", _n3_no_rung()
+    await _gold_world(ctx)
+    return "measured", await _n3_store()
+
+
+def test_tg_n3_the_premise_the_parser_refuses_a_depth_the_database_stores_or_the_database_refuses_it(env):
+    """The premise, measured on the running platform: per shape, the first
+    depth json.loads refuses (a rung of the ladder refused, then the exact
+    depth by bisection; no rung refused FAILS), and the parser refuses
+    _N3_MARGIN times it. Then either the database stores a document of that
+    depth in one shape (the three cases below run on it), or it refuses every
+    shape with its own error: this node asserts that and warns the numbers,
+    the errors and max_stack_depth, and the three cases are NOT RUN here
+    (skipped)."""
+    kind, got = scenario(env, _n3_premise)
+    if kind == "fail":
+        pytest.fail(got)
+    shape, depths, errors, stack = got
+    for s in _N3_SHAPES:
+        if depths[s] is not None:
+            assert _n3_refused(_n3_nested(depths[s], s)), (s, depths, dict(_N3_PARSER))
+    if shape is None:
+        assert set(errors) == {s for s in _N3_SHAPES if depths[s] is not None} and errors, (depths, errors)
+        warnings.warn(_n3_not_stored(depths, errors, stack))
+    else:
+        assert shape in _N3_SHAPES and depths[shape] is not None, (shape, depths)
+
+
+def test_tg_n3_a_document_the_parser_cannot_take_reads_params_invalid(env):
+    """Gold off by params_invalid, and for the cause: main's own read raises
+    the unparsed signal from a RecursionError, and the text its statement
+    returns is refused by the parser. The capable read answers 200 with
+    gold_on false and the offer's gold_block gold_off, the gold accept and a
+    new gold proposal answer 409 gold_off, nothing moves, and a trade of cards
+    executes."""
+    got = _n3_run(env, mutant=False)
+    assert (got.cause, got.refused) == ("RecursionError", True), (got.shape, got.depth, got.cause, got.refused)
+    assert got.state == "params_invalid", got.state
+    read = got.read
+    assert read[0] == 200 and read[1]["bounds"]["gold_on"] is False, read
+    assert [o.get("gold_block") for o in read[1]["offers"]] == ["gold_off"], read[1]["offers"]
+    assert _err(got.acc) == (409, "gold_off") and _err(got.prop) == (409, "gold_off"), (got.acc, got.prop)
+    assert got.cards[0] == 200, got.cards
+    assert got.balances == [3000, 3000] and got.status == "proposed"
+
+
+def test_tg_n3_mutant_the_catch_narrowed_to_valueerror_answers_500(env):
+    """The negative control: the catch of fix 1 (ValueError only) lets the
+    parser's RecursionError reach the capable read, the accept and the
+    proposal as 500s."""
+    got = _n3_run(env, mutant=True)
+    assert got.state == "RecursionError", got.state
+    for answer in (got.read, got.acc, got.prop):
+        assert answer[0] == 500 and str(answer[1]).startswith("RecursionError"), answer
+
+
+def test_tg_n3_mutant_the_document_read_as_jsonb_answers_500(env):
+    """The second negative control: every parse failure caught, but the read
+    selecting doc as jsonb, so the driver parses it inside the statement; its
+    RecursionError reaches the same three answers as 500s. The text read is
+    what puts the parse inside the catch."""
+    got = _n3_run(env, mutant="decoded")
+    assert got.state == "RecursionError", got.state
+    for answer in (got.read, got.acc, got.prop):
+        assert answer[0] == 500 and str(answer[1]).startswith("RecursionError"), answer
+
+
+# H2: (a) a spent propose nonce answers its stored trade only to a request of
+# the same terms and generation; (b) decline and cancel hand a
+# second-generation trade only to a caller that states the capability.
+
+async def _old_replay(db, request, actor_pid, nonce, digest, gen2):
+    """The replay before H2 (the negative control): the stored trade for any
+    request under the spent nonce, whatever its terms."""
+    spent = (await db.execute(main.text("""
+        SELECT trade_id FROM pc_trade_spent_nonces
+         WHERE proposer = CAST(:actor AS uuid) AND propose_nonce = CAST(:nonce AS text)
+    """), {"actor": actor_pid, "nonce": nonce})).scalar_one_or_none()
+    if spent is None:
+        return None
+    view = await main._pc_trade_projection(db, request, str(spent), actor_pid)
+    if view is None:
+        raise main._pc_trade_refusal("already_processed", permanent=True)
+    return {**view, "replayed": True}
+
+
+async def _h2_replay_case(ctx, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_replay", _old_replay)
+    (a, b), subject = await _gold_world(ctx)
+    mine, theirs, other = await _print(ctx, a, subject), await _print(ctx, b, subject), await _print(ctx, b, subject)
+    nonce = _nonce()
+    status, first = await propose(ctx, "p", a, b, [mine], [theirs], nonce=nonce)
+    assert status == 200 and first["replayed"] is False, first
+    same = await propose(ctx, "same", a, b, [mine], [theirs], nonce=nonce)
+    terms = await propose(ctx, "terms", a, b, [mine], [other], nonce=nonce)
+    gen = await propose_gold(ctx, "gen", a, b, [mine], [theirs], give_gold="10", nonce=nonce)
+    rows = await _val("SELECT count(*) FROM pc_trades")
+    return first, same, terms, gen, rows
+
+
+def test_tg_h2_a_spent_propose_nonce_answers_only_the_same_terms(env):
+    first, same, terms, gen, rows = scenario(env, lambda ctx: _h2_replay_case(ctx, mutant=False))
+    assert same[0] == 200 and same[1]["replayed"] is True and same[1]["trade_id"] == first["trade_id"], same
+    assert _err(terms) == (409, "already_processed"), terms
+    assert _err(gen) == (409, "already_processed"), gen
+    assert rows == 1
+
+
+def test_tg_h2_mutant_the_replay_without_the_terms_answers_the_stored_trade(env):
+    """The negative control: the replay before H2 answers the first trade to
+    the request of other terms and to the second-generation request."""
+    first, same, terms, gen, rows = scenario(env, lambda ctx: _h2_replay_case(ctx, mutant=True))
+    assert terms[0] == 200 and terms[1]["trade_id"] == first["trade_id"], terms
+    assert gen[0] == 200 and gen[1]["trade_id"] == first["trade_id"], gen
+
+
+async def _close_caps(ctx, name, fn, action, actor, trade, caps):
+    nonce = _nonce()
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, action, trade["trade_id"], trade["digest"]))
+    kw = {} if caps is None else {"caps": caps}
+    return await _call(ctx, name, fn, request=REQ, steam_id=actor.steam, sig=sig, nonce=nonce,
+                       trade_id=trade["trade_id"], digest=trade["digest"], **kw)
+
+
+async def _h2_close_case(ctx, action, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_caps", lambda caps: True)
+    fn = main.pc_trade_decline if action == "decline" else main.pc_trade_cancel
+    (a, b, c), subject = await _gold_world(ctx, n=3)
+    card = await _print(ctx, b, subject)
+    _s, gold = await propose_gold(ctx, "p2", a, b, [], [card], give_gold="10")
+    mine, theirs = await _print(ctx, a, subject), await _print(ctx, c, subject)
+    _s, first = await propose(ctx, "p1", a, c, [mine], [theirs])       # another pair: no cooldown between
+    plain = await _close_caps(ctx, "plain", fn, action, b if action == "decline" else a, gold, None)
+    row = await _q("SELECT status, closed_at, closed_by, close_nonce FROM pc_trades WHERE id = $1::uuid",
+                   gold["trade_id"])
+    capable = await _close_caps(ctx, "capable", fn, action, b if action == "decline" else a, gold,
+                                _pc.TRADE_GEN2_CAPS)
+    gen1 = await _close_caps(ctx, "gen1", fn, action, c if action == "decline" else a, first, None)
+    return plain, tuple(row[0]), capable, gen1
+
+
+@pytest.mark.parametrize("action", ["decline", "cancel"])
+def test_tg_h2_a_close_hands_a_second_generation_trade_only_to_a_capable_caller(env, action):
+    plain, row, capable, gen1 = scenario(env, lambda ctx: _h2_close_case(ctx, action, mutant=False))
+    assert _err(plain) == (409, "outdated"), plain
+    assert row == ("proposed", None, None, None), row                 # nothing written
+    state = "declined" if action == "decline" else "cancelled"
+    assert capable[0] == 200 and capable[1]["state"] == state and capable[1]["give_gold"] in (0, 10), capable
+    assert gen1[0] == 200 and gen1[1]["state"] == state and "give_gold" not in gen1[1], gen1
+
+
+@pytest.mark.parametrize("action", ["decline", "cancel"])
+def test_tg_h2_mutant_a_close_without_the_capability_gate_hands_the_body(env, action):
+    """The negative control: with the capability check passing for every
+    caller, the caller without the word receives the trade with its gold."""
+    plain, _row, _capable, _gen1 = scenario(env, lambda ctx: _h2_close_case(ctx, action, mutant=True))
+    assert plain[0] == 200 and "give_gold" in plain[1], plain
+
+
+# M4: propose through the request path (the framework's validation and the
+# middlewares), so the request bound of give and get is what it measures.
+
+async def _http_propose(ctx, name, actor, to, give, get):
+    import httpx
+    maker = await ctx.session(name)
+
+    async def override():
+        async with maker() as db:
+            yield db
+    nonce = _nonce()
+    try:
+        digest = _pc.trade_digest(_pc.trade_items(actor.steam, give, to.steam, get))
+    except ValueError:
+        digest = _digest(actor.steam, give, to.steam, get)
+    params = {"steam_id": actor.steam, "nonce": nonce, "to": to.steam, "give": ",".join(give),
+              "get": ",".join(get), "digest": digest,
+              "sig": _sign(_pc.canon_trade(actor.steam, nonce, "propose", to.steam, digest))}
+    main.app.dependency_overrides[main.get_db] = override
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app, raise_app_exceptions=False),
+                                     base_url="http://trade-gold",
+                                     headers={"X-Mod-Version": main.INVITE_FLOOR_VERSION}) as c:
+            r = await c.post("/api/v1/pc/trades/propose", params=params)
+    finally:
+        main.app.dependency_overrides.pop(main.get_db, None)
+    return r.status_code, r.json()
+
+
+def test_tg_m4_the_side_field_bound_is_derived_from_the_setting():
+    assert main._PC_TRADE_SIDE_FIELD_MAX == _pc.PC_TRADE["prints_per_side_max_gen2"] * 37 - 1 == 554
+
+
+@pytest.mark.parametrize("n", [15, 16])
+def test_tg_m4_fifteen_prints_a_side_through_the_request_path(env, n):
+    """At the bound (15 a side) the proposal is admitted and stored; above it
+    (16) the framework refuses the field before the route runs, nothing
+    stored."""
+    async def body(ctx):
+        (a, b), subject = await _gold_world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(n)]
+        get = [await _print(ctx, b, subject) for _ in range(n)]
+        answer = await _http_propose(ctx, "p", a, b, give, get)
+        return answer, await _val("SELECT count(*) FROM pc_trades")
+    (status, out), rows = scenario(env, body)
+    if n == 15:
+        assert status == 200 and len(out["give"]) == 15 and len(out["get"]) == 15, (status, out)
+        assert rows == 1
+    else:
+        assert status == 422 and out["detail"][0]["type"] == "string_too_long", (status, out)
+        assert out["detail"][0]["ctx"]["max_length"] == 554 and rows == 0
+
+
+@pytest.mark.parametrize("n", [3, 4, 6])
+def test_tg_m4_a_released_clients_request_receives_mains_answer(env, n):
+    """The generation off (as it lands): 3 a side is admitted with main's key
+    set; 4 (a list within main's field bound) answers main's 422 bad_request;
+    6 (beyond main's field bound of 200, which answered the framework's 422)
+    now answers the route's 422 bad_request. A released client sends at most
+    3 a side."""
+    async def body(ctx):
+        (a, b), subject = await _world(ctx)
+        give = [await _print(ctx, a, subject) for _ in range(n)]
+        get = [await _print(ctx, b, subject) for _ in range(min(n, 3))]
+        return await _http_propose(ctx, "p", a, b, give, get)
+    status, out = scenario(env, body)
+    if n == 3:
+        assert status == 200 and "give_gold" not in out and out["replayed"] is False, (status, out)
+    else:
+        assert status == 422 and out["detail"]["error"] == "bad_request", (status, out)
+
+
+# M5: the real sign-in check. The env fixture replaces main's strict session
+# check for every call; a call below that carries a session token runs main's
+# own function instead (captured here, at import, before any fixture runs),
+# against a steam_sessions row the test writes. Calls without a token (the
+# setup's proposals) keep the fixture's replacement.
+_REAL_STRICT_SESSION = main._strict_steam_session_ok
+
+
+async def _strict_by_token(request, steam_id, db):
+    if request is not None and request.headers.get("X-Session-Token"):
+        return await _REAL_STRICT_SESSION(request, steam_id, db)
+    return True
+
+
+async def _signed_in(ctx, player, verified=True):
+    """A request carrying a session token of `player`, its row written."""
+    ctx.env.monkeypatch.setattr(main, "_strict_steam_session_ok", _strict_by_token)
+    token = "tg-session-%s-%s" % (player.pid, _nonce())
+    await _q("""INSERT INTO steam_sessions (steam_id, token_hash, verified, issued_at, expires_at)
+                VALUES ($1, $2, $3, now(), now() + interval '1 hour')""",
+             player.steam, hashlib.sha256(token.encode()).hexdigest(), verified)
+    return SimpleNamespace(headers={"X-Session-Token": token}, client=SimpleNamespace(host="127.0.0.1"),
+                           query_params={}, url=SimpleNamespace(path="/"))
+
+
+async def _accept_as(ctx, name, actor, trade, action, request):
+    nonce = _nonce()
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, action, trade["trade_id"], trade["digest"]))
+    return await _call(ctx, name, main.pc_trade_accept, request=request, steam_id=actor.steam, sig=sig,
+                       nonce=nonce, trade_id=trade["trade_id"], digest=trade["digest"], action=action)
+
+
+_LOCKS_AFTER_L0 = (r"SELECT pg_try_advisory_xact_lock", r".*FOR NO KEY UPDATE", r"UPDATE ", r"INSERT ", r"DELETE ")
+
+
+async def _m5_case(ctx, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_gen2", lambda t: False)
+    (a, b), subject = await _gold_world(ctx)
+    card = await _print(ctx, b, subject)
+    _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+    unverified = await _accept_as(ctx, "unverified", b, t, "accept", await _signed_in(ctx, b, verified=False))
+    plain = await _accept_as(ctx, "plain", b, t, "accept", await _signed_in(ctx, b))
+    flat = [" ".join(s.split()) for s in ctx.statements("plain")]
+    return unverified, plain, flat, await _status(t["trade_id"])
+
+
+def test_tg_m5_a_plain_accept_of_a_gold_trade_is_outdated_after_the_sign_in_and_before_l1(env):
+    """The sign-in runs main's own check: an unverified session is refused
+    with 401; a verified one reaches the generation check, which answers 409
+    outdated after L0, the session read and the trade row's plain read, and
+    before L1: no try-lock, no row lock, no write."""
+    unverified, plain, flat, status = scenario(env, lambda ctx: _m5_case(ctx, mutant=False))
+    assert unverified[0] == 401 and unverified[1] == "session_required", unverified
+    assert _err(plain) == (409, "outdated"), plain
+    assert any(s.startswith("SELECT pg_advisory_xact_lock_shared(") for s in flat), flat
+    assert any(s.startswith("SELECT steam_id, verified, expires_at FROM steam_sessions ") for s in flat), flat
+    assert [s for s in flat if any(re.match(p, s) for p in _LOCKS_AFTER_L0)] == [], flat
+    assert status == "proposed"
+
+
+def test_tg_m5_mutant_without_the_generation_check_the_plain_accept_locks(env):
+    """The negative control: with the generation check reading every trade
+    as first-generation, the plain accept takes L1 and the row locks."""
+    _unverified, plain, flat, _status_ = scenario(env, lambda ctx: _m5_case(ctx, mutant=True))
+    assert [s for s in flat if any(re.match(p, s) for p in _LOCKS_AFTER_L0)] != [], (plain, flat)
+
+
+# M6: the gold-state helper fails toward off. `_old_gold_state` is the helper
+# before M6 (the negative control).
+
+async def _old_gold_state(db):
+    doc = digest = None
+    if not _pc.PC_TRADE["enabled"]:
+        reason = "switch"
+    elif _pc.PC_TRADE_GEN2_MIN_CLIENT is None:
+        reason = "version"
+    else:
+        row = (await db.execute(main.text(
+            "SELECT doc, digest FROM pc_trade_review_params WHERE id = 1"))).mappings().first()
+        if row is not None:
+            doc, digest = row["doc"], row["digest"]
+            if isinstance(doc, (str, bytes)):
+                doc = json.loads(doc)
+        if doc is None:
+            reason = "params_missing"
+        elif _pc.review_params_problem(doc) is not None:
+            reason, doc = "params_invalid", None
+        else:
+            reason = "on"
+    return reason, doc, digest
+
+
+async def _m6_unreadable_case(ctx, mutant):
+    if mutant:
+        ctx.env.monkeypatch.setattr(main, "_pc_trade_gold_state", _old_gold_state)
+    (a, b), subject = await _gold_world(ctx)
+    card, other = await _print(ctx, b, subject), await _print(ctx, b, subject)
+    _s, t = await propose_gold(ctx, "p", a, b, [], [card], give_gold="10")
+    await read_caps(ctx, "warm", b)
+    holder = await _connect("m6_holder")
+    try:
+        tx = holder.transaction()
+        await tx.start()
+        await holder.execute("LOCK TABLE pc_trade_review_params IN ACCESS EXCLUSIVE MODE")
+        read = await read_caps(ctx, "read", b)
+        acc = await accept_gold(ctx, "acc", b, t)
+        prop = await propose_gold(ctx, "p2", a, b, [], [other], give_gold="10")
+        await tx.rollback()
+    finally:
+        await holder.close()
+    return read, acc, prop, await _balances(a, b), await _status(t["trade_id"])
+
+
+def test_tg_m6_an_unreadable_parameters_read_turns_gold_off(env):
+    """The parameters row held by another transaction past lock_timeout: the
+    capable read answers 200 with gold_on false and the open gold offer's
+    gold_block gold_off; the accept and a new gold proposal answer 409
+    gold_off; nothing moves."""
+    read, acc, prop, balances, status = scenario(env, lambda ctx: _m6_unreadable_case(ctx, mutant=False))
+    assert read[0] == 200 and read[1]["bounds"]["gold_on"] is False, read
+    assert [o.get("gold_block") for o in read[1]["offers"]] == ["gold_off"], read[1]["offers"]
+    assert _err(acc) == (409, "gold_off") and _err(prop) == (409, "gold_off"), (acc, prop)
+    assert balances == [3000, 3000] and status == "proposed"
+
+
+def test_tg_m6_mutant_the_unguarded_read_answers_busy(env):
+    read, acc, prop, _balances_, _status_ = scenario(env, lambda ctx: _m6_unreadable_case(ctx, mutant=True))
+    assert _err(read) == (409, "busy") and _err(acc) == (409, "busy") and _err(prop) == (409, "busy"), (read, acc, prop)
+
+
+class _DecodedDb:
+    """A session whose parameters read answers a document a decoding driver
+    hands back for a stored JSON string ('{bad', not JSON text)."""
+    def __init__(self, doc):
+        self.doc = doc
+
+    def begin_nested(self):
+        class _Nested:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+        return _Nested()
+
+    async def execute(self, *a, **k):
+        doc = self.doc
+
+        class _R:
+            def mappings(self):
+                return self
+
+            def first(self):
+                return {"doc": doc, "digest": "d" * 64}
+        return _R()
+
+
+@pytest.mark.parametrize("doc", ["{bad", '"{bad"', "[1, 2]", "7"])
+def test_tg_m6_a_document_that_does_not_parse_reads_params_invalid(monkeypatch, doc):
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", GOLD_CLIENT)
+    monkeypatch.setitem(_pc.PC_TRADE, "enabled", True)
+    reason, got, _digest = asyncio.run(main._pc_trade_gold_state(_DecodedDb(doc)))
+    assert (reason, got) == ("params_invalid", None)
+
+
+def test_tg_m6_mutant_the_helper_before_m6_raises_on_a_document_that_does_not_parse(monkeypatch):
+    monkeypatch.setattr(_pc, "PC_TRADE_GEN2_MIN_CLIENT", GOLD_CLIENT)
+    monkeypatch.setitem(_pc.PC_TRADE, "enabled", True)
+    with pytest.raises(ValueError):
+        asyncio.run(_old_gold_state(_DecodedDb("{bad")))
+
+
+# C6, measured (ruling point 8): the statements one accept sends, counted on
+# the accepting client's own connection (Ctx's before_cursor_execute log; the
+# driver's BEGIN and COMMIT are not statements of that log). Every statement
+# is named by the first pattern below it matches, and an unnamed one fails.
+# The parts, in the order the accept sends them:
+#   AT 2 (the two SET LOCAL timeouts), L0 1 (the actor's own identity key,
+#   shared and blocking), the strict session check 3 (savepoint, the
+#   steam_sessions row, release: the accept runs main's own check against a
+#   session row the test writes), the actor's players row 1, A2 the trade row 1, A5
+#   the subjects 1, L1 one try-lock PER IDENTITY (the proposer and each
+#   distinct subject, the actor left out: 1 to 31 at 30 prints), A6 (L2) 1, A7
+#   the claim 1, L3 the two players rows 2, L4 ONE PER PRINT, A10 the recheck
+#   5 (the parties, the freeze, the holds, the executed counts, the reversal
+#   cool-down), A11 the two moves 2, A12 the status 1, A12b the pattern check
+#   7 (savepoint, the parameters row, per party one read of the standing
+#   trade rows and one of its own ledger's gold of trades whose row is gone,
+#   release), A14 the answer's two reads 2.
+# Fixed part: 30 without gold; with gold A10b adds 9 (the parameters row in
+# its own savepoint (3), the pauses, the amount and cap read from the
+# receiver's ledger, the debit, the credit, the ledger rows in one INSERT, the
+# mark): 39. Total = 30 (+9 with gold) + L1 + the prints.
+_C6_PARTS = (
+    ("AT", r"SET LOCAL (lock|statement)_timeout "),
+    ("L0", r"SELECT pg_advisory_xact_lock_shared\("),
+    ("session", r"SELECT steam_id, verified, expires_at FROM steam_sessions "),
+    ("actor", r"SELECT players\.id, players\.steam_id, "),
+    ("A6", r"SELECT t\.id, t\.pair_lo, .* FOR NO KEY UPDATE OF t$"),
+    ("A2+A14 trade row", r"SELECT t\.id, t\.pair_lo, "),
+    ("A5", r"SELECT DISTINCT s\.steam_id FROM pc_prints "),
+    ("L1", r"SELECT pg_try_advisory_xact_lock_shared\("),
+    ("A7", r"UPDATE pc_trades SET status = 'executing'"),
+    ("L3", r"SELECT id FROM players WHERE id = CAST\(\$1 AS uuid\) FOR NO KEY UPDATE$"),
+    ("L4", r"SELECT pr\.id, pr\.owner_player_id, .*FOR NO KEY UPDATE OF pr$"),
+    ("A10 parties", r"SELECT p\.id, p\.steam_id, \(p\.deleted_at IS NULL\) AS live"),
+    ("A10 freeze", r"SELECT CEIL\(EXTRACT\(EPOCH FROM \(max\(x\.executed_at\)"),
+    ("A10 holds", r"SELECT 1 FROM pc_trade_holds "),
+    ("A10 counts", r"SELECT \(SELECT count\(\*\) FROM pc_trades WHERE status IN "),
+    ("A10 cool-down", r"SELECT CEIL\(EXTRACT\(EPOCH FROM \(max\(reversed_at\)"),
+    ("A10b+A12b parameters", r"SELECT CAST\(doc AS text\) AS doc, digest FROM pc_trade_review_params "),
+    ("A10b pauses", r"SELECT player_id FROM pc_trade_gold_pauses "),
+    ("A10b amount", r"SELECT g\.amount \+ COALESCE\(\(SELECT sum\(x\.amount\) "),
+    ("A10b debit", r"UPDATE players SET gold_spent = "),
+    ("A10b credit", r"UPDATE players SET gold_earned = "),
+    ("A10b ledger", r"INSERT INTO gold_transactions "),
+    ("A10b mark", r"UPDATE pc_trades SET gold_moved_at = "),
+    ("A11", r"UPDATE pc_prints SET owner_player_id = "),
+    ("A12", r"UPDATE pc_trades SET status = 'executed'"),
+    ("savepoints", r"(RELEASE )?SAVEPOINT \w+$"),          # the session check's, A10b's and A12b's
+    ("A12b legs", r"SELECT CAST\(t\.id AS text\) AS trade, CASE WHEN t\.pair_lo = "),
+    ("A12b ledger legs", r"SELECT g\.reference_id AS trade, "),
+    ("A14 prints", r"SELECT pr\.id AS print_id, "),
+)
+_C6_FIXED = {"AT": 2, "L0": 1, "session": 1, "actor": 1, "A2+A14 trade row": 2, "A5": 1, "A6": 1, "A7": 1, "L3": 2,
+             "A10 parties": 1, "A10 freeze": 1, "A10 holds": 1, "A10 counts": 1, "A10 cool-down": 1,
+             "A10b+A12b parameters": 1, "A11": 2, "A12": 1, "savepoints": 4, "A12b legs": 2, "A12b ledger legs": 2,
+             "A14 prints": 1}
+_C6_GOLD = {"savepoints": 2, "A10b+A12b parameters": 1, "A10b pauses": 1, "A10b amount": 1, "A10b debit": 1,
+            "A10b credit": 1, "A10b ledger": 1, "A10b mark": 1}
+assert sum(_C6_FIXED.values()) == 30 and sum(_C6_GOLD.values()) == 9
+
+
+def _c6_parts(statements):
+    got, unnamed = {}, []
+    for s in statements:
+        flat = " ".join(s.split())
+        name = next((n for n, p in _C6_PARTS if re.match(p, flat)), None)
+        if name is None:
+            unnamed.append(flat[:160])
+        else:
+            got[name] = got.get(name, 0) + 1
+    return got, unnamed
+
+
+def _c6_want(prints, identities, gold):
+    want = dict(_C6_FIXED, L1=identities, L4=prints)
+    for k, v in (_C6_GOLD.items() if gold else ()):
+        want[k] = want.get(k, 0) + v
+    return want
+
+
+# The accept reads process state of main that is kept by time and refreshed
+# by a statement of its own, on the caller's connection, inside a savepoint:
+# the service set (main._service_player_uuids; an empty set, as in this
+# database, is asked again after about a minute) and the rank colours
+# (main._rank_colors, five minutes). A refresh that falls due inside the
+# counted accept would add its statements to the count. _c6_stale makes both
+# due just before each counted accept; the hold (the warm-up trade below)
+# then refreshes them, and every other state the accept's path keeps by time,
+# outside the count. _C6_REFRESH are their statements, by text, in the order
+# the accept reaches them (the recheck's service guard, then the answer's
+# face context): the control test meets exactly these without the hold.
+_C6_REFRESH = (
+    "SELECT id::text FROM players WHERE steam_id = ANY(CAST($1 AS text[]))",
+    "SELECT rank_role_colors.name, rank_role_colors.color_hex, rank_role_colors.updated_at FROM rank_role_colors",
+)
+
+
+def _c6_stale(ctx):
+    """Both time-kept states due now (the test's monkeypatch restores them)."""
+    ctx.env.monkeypatch.setattr(main, "_service_player_uuid_cache", None)
+    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "ok", False)
+    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "failed_at", None)
+
+
+async def _c6_accept(ctx, a, b, subjects, n, gold, name, warm):
+    """One counted accept of a's n-for-n trade to b. Everything it needs is
+    made first; then the time-kept states are made due; then, when `warm` is
+    a pair of OTHER players (c, d), the hold: c's trade of the same shape to
+    d, accepted by d through the same session path on its own connection (not
+    counted), so that the counted accept a moment later finds every
+    time-kept state of its path fresh. `warm` None is the control: no hold."""
+    give = [await _print(ctx, a, subjects[i % len(subjects)]) for i in range(n)]
+    get = [await _print(ctx, b, subjects[(n + i) % len(subjects)]) for i in range(n)]
+    status, t = await propose_gold(ctx, "p_" + name, a, b, give, get, give_gold="100" if gold else None)
+    assert status == 200, t
+    # the real session path (M7): a token of b's verified session, main's own
+    # check reading it
+    request = await _signed_in(ctx, b)
+    if warm is not None:
+        c, d = warm
+        wgive = [await _print(ctx, c, subjects[i % len(subjects)]) for i in range(n)]
+        wget = [await _print(ctx, d, subjects[(n + i) % len(subjects)]) for i in range(n)]
+        status, wt = await propose_gold(ctx, "wp_" + name, c, d, wgive, wget, give_gold="100" if gold else None)
+        assert status == 200, wt
+        wrequest = await _signed_in(ctx, d)
+    _c6_stale(ctx)
+    if warm is not None:
+        status, wdone = await _accept_as(ctx, "w_" + name, d, wt, _pc.TRADE_GEN2_ACCEPT, wrequest)
+        assert status == 200, wdone
+    status, done = await _accept_as(ctx, name, b, t, _pc.TRADE_GEN2_ACCEPT, request)
+    assert status == 200, done
+    return ctx.statements(name)
+
+
+_C6_CASES = ((15, 1, False, 62), (15, 1, True, 71), (15, 30, True, 100), (1, 1, False, 34))
+
+
+def _c6_scenario(env, hold):
+    """The four counted accepts, each with the hold or (control) without."""
+    async def body(ctx):
+        k_all = len(_C6_CASES)
+        traders, subject = await _gold_world(ctx, n=(4 if hold else 2) * k_all)
+        many = [subject] + [await _player(ctx, 160 + i, series=0) for i in range(29)]
+        out = []
+        for k, (n, distinct, gold, _total) in enumerate(_C6_CASES):
+            subs = [subject] if distinct == 1 else many
+            warm = (traders[2 * (k_all + k)], traders[2 * (k_all + k) + 1]) if hold else None
+            out.append(await _c6_accept(ctx, traders[2 * k], traders[2 * k + 1], subs, n, gold,
+                                        "acc%d_%d_%d" % (k, n, distinct), warm))
+        return out
+    return scenario(env, body)
+
+
+def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
+    """C6: one accept at 30 prints (15 for 15), through the real session
+    check, sends 62 statements by its cards alone with one subject (30 fixed,
+    L1 2, L4 30), 71 with gold (39, 2, 30) and 100 with gold and 30 distinct
+    subjects (39, 31, 30); at 2 prints (1 for 1) 34 (30, 2, 2): the fixed part
+    does not move with the prints, L1 moves with the distinct identities.
+    Each case's time-kept states are made due before it and the hold
+    refreshes them (the control below proves both, in every run)."""
+    got = _c6_scenario(env, hold=True)
+    for (n, distinct, gold, total), statements in zip(_C6_CASES, got):
+        parts, unnamed = _c6_parts(statements)
+        assert unnamed == [], unnamed
+        assert parts == _c6_want(2 * n, 1 + distinct, gold), (n, distinct, gold, parts)
+        assert len(statements) == total == 30 + (9 if gold else 0) + (1 + distinct) + 2 * n
+
+
+def test_tg_c6_control_without_the_hold_each_accept_meets_the_refreshes_it_made_due(env):
+    """The control of C6's hold: the same four cases, the states made due
+    the same way, no warm-up trade. Each counted accept then meets, beside its
+    own statements, exactly the two refreshes (_C6_REFRESH, in that order),
+    each inside its savepoint (2 more savepoint statements per refresh). Red
+    when the states are no longer made due, when a refresh's statement
+    changes, or when the accept stops reading one of them (then the hold is no
+    longer what keeps C6 green and both tests are to be read again)."""
+    got = _c6_scenario(env, hold=False)
+    for (n, distinct, gold, total), statements in zip(_C6_CASES, got):
+        parts, unnamed = _c6_parts(statements)
+        assert unnamed == list(_C6_REFRESH), (n, distinct, gold, unnamed)
+        want = _c6_want(2 * n, 1 + distinct, gold)
+        want["savepoints"] += 2 * len(_C6_REFRESH)
+        assert parts == want, (n, distinct, gold, parts)
+        assert len(statements) == total + 3 * len(_C6_REFRESH)

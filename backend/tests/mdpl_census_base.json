@@ -1,6 +1,15 @@
 {
  "about": "MDPL r2: the census as first frozen, before the reader's six widenings (mdpl_census.py's switches). test_mdpl_census computes the census with all six off and compares it with this file: the regression control of the widening. Judgements live in mdpl_census_frozen.json alone.",
  "sites": {
+  "_admin_pc_trade_gold_pause_tx | SELECT id FROM players WHERE steam_id = CAST(:sid AS text) AND deleted_a | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_gold_pause"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
   "_apply_ban_core | UPDATE players SET pc_collection_public = false, pc_announce = false, pc | 0": {
    "class": "KEY",
    "entries": [
@@ -1187,6 +1196,60 @@
    "phases": [
     "A"
    ]
+  },
+  "_pc_trade_gold_move | INSERT INTO gold_transactions (player_id, amount, reason, reference_id,  | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "pc_trade_accept"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_move | UPDATE players SET gold_earned = COALESCE(gold_earned, 0) + CAST(:amt AS | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "pc_trade_accept"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_move | UPDATE players SET gold_spent = COALESCE(gold_spent, 0) + CAST(:amt AS i | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "pc_trade_accept"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_return | INSERT INTO gold_transactions (player_id, amount, reason, reference_id,  | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_reverse"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_return | UPDATE players SET gold_earned = COALESCE(gold_earned, 0) - CAST(:amt AS | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_reverse"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_pc_trade_gold_return | UPDATE players SET gold_spent = COALESCE(gold_spent, 0) - CAST(:amt AS i | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_pc_trade_reverse"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
   },
   "_pc_trade_lock_players | SELECT id FROM players WHERE id = CAST(:pid AS uuid) FOR NO KEY UPDATE | 0": {
    "class": "CLEAR",

@@ -249,7 +249,11 @@ def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
     sql = open(os.path.join(HERE, "..", "sql", "420_admin_actions_modlog.sql"), encoding="utf-8").read()
     m = re.search(r"AND a\.action::text NOT IN \(([^)]*)\)", sql)
     assert m, "420's fill has no NOT IN list"
-    assert set(re.findall(r"'([^']+)'", m.group(1))) == set(modlog.NAMES_NONE)
+    # A word added after 420 has no row 420 filled: it joins NAMES_NONE and
+    # this list, never 420's (434, TRADE-GOLD-1: the parameters route).
+    after_420 = {"pc_trade_review_params"}
+    assert not after_420 & set(re.findall(r"'([^']+)'", m.group(1)))
+    assert set(re.findall(r"'([^']+)'", m.group(1))) | after_420 == set(modlog.NAMES_NONE)
 
 
 def test_the_families_and_the_reasons_are_closed():

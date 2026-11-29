@@ -301,6 +301,8 @@ _DYNAMIC_DDL = {
                             "and adds their successors NOT VALID, and its two other EXECUTEs write its marks "
                             "(COMMENT ON TABLE ban_sessions, COMMENT ON COLUMN mail_messages.appeal_of): no "
                             "foreign key, no trigger",
+    "434_pc_trade_gold.sql": "adds five CHECKs to pc_trades and drops its CHECK pc_trades_two_sides (contype 'c'); "
+                             "its three tables carry no foreign key; no trigger",
 }
 
 

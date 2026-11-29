@@ -77,7 +77,8 @@ PC_ECONOMY = {
 # them, read from the bounds of the full trades read, and hardcodes none.
 PC_TRADE = {
     "enabled": True,                    # the kill switch for propose and accept (3.13)
-    "prints_per_side_max": 3,           # Q2
+    "prints_per_side_max": 3,           # Q2; the first generation's bound, the released client's
+    "prints_per_side_max_gen2": 15,     # the second generation's bound (Sid, 25 Nov)
     "ttl_hours": 48,                    # Q3
     "open_sent_max": 5,                 # open proposals one player has sent
     "open_received_max": 10,            # open proposals one player can be sent
@@ -93,7 +94,29 @@ PC_TRADE = {
     "recent_days": 7,                   # closed trades the full read returns
     "retention_closed_days": 30,
     "retention_executed_days": 180,
+    # Gold in a trade (TRADE-GOLD-1, migration 434): at most one side pays
+    # gold, 1..gold_max, and only for cards. The two receive caps count the
+    # gold one account received by trade, read from its own gold ledger (the
+    # receipts less their reversals) over any 24 hours and any 7 days.
+    "gold_max": 2000,                   # Sid's number
+    "gold_received_day_max": 4000,
+    "gold_received_week_max": 10000,
 }
+
+# The second trade generation: a trade a first-generation client cannot
+# show (one holding gold, migration 434). Three gates hold it: a reader
+# that does not state TRADE_GEN2_CAPS in its caps field sees no such trade;
+# its accept is signed with TRADE_GEN2_ACCEPT (a plain accept answers
+# outdated); and a proposal of one is refused unless the OTHER player's
+# recorded client version (players.mod_version) is at least
+# PC_TRADE_GEN2_MIN_CLIENT. None: no client knows the second generation
+# yet, and gold is off (main._pc_trade_gold_state).
+PC_TRADE_GEN2_MIN_CLIENT = None
+TRADE_GEN2_CAPS = "trade2"
+TRADE_GEN2_ACCEPT = "accept2"
+
+# An amount as a request carries it: decimal, no sign, no leading zero.
+TRADE_GOLD_RE = r"^(0|[1-9][0-9]{0,3})$"
 
 PACK_PAY = ("gold", "shards")
 # No opt-out and no picture choice (2026-09-13): no player leaves the pool by
@@ -245,7 +268,7 @@ def canon_read(steam_id: str, what: str, target: str) -> str:
 
 # -- card trading: the canonical item list, its digest, the signed term --
 
-def trade_items(steam_id: str, give, to: str, get) -> str:
+def trade_items(steam_id: str, give, to: str, get, gold=None) -> str:
     """The canonical item list of a trade in which `steam_id` gives the prints
     `give` and `to` gives the prints `get`:
 
@@ -255,11 +278,33 @@ def trade_items(steam_id: str, give, to: str, get) -> str:
     X and Y are the two parties in ascending steam id text order (both are
     17-digit SteamID64 strings, so text order is numeric order), and every id
     is its lowercase 8-4-4-4-12 text. The client builds the same string with
-    Guid.ToString("D"). Raises ValueError on an id that is not a UUID."""
+    Guid.ToString("D"). Raises ValueError on an id that is not a UUID.
+
+    `gold` is (payer steam id, amount) or None. With an amount above 0 the
+    text is the second version, which names who pays and how much:
+
+        items = "pctl2|" + block(X) + "|" + block(Y) + "|gold:" + payer + ":" + amount
+
+    (an empty side's block is "steam_id:"; the amount is decimal, no sign,
+    no leading zero). A trade of the second generation without gold (a
+    side above the first generation's bound) is pctl2 too, its gold term
+    "gold:-:0". Without gold and within the first bound the text is pctl1,
+    unchanged.
+    Raises ValueError on a payer that is neither party or an amount outside
+    1..gold_max."""
     def block(party, ids):
         return str(party) + ":" + ",".join(sorted(str(_uuid.UUID(str(v))) for v in ids))
     first, second = sorted(((str(steam_id), give), (str(to), get)), key=lambda side: side[0])
-    return "pctl1|" + block(*first) + "|" + block(*second)
+    amount = 0 if gold is None else int(gold[1])
+    gen1 = int(PC_TRADE["prints_per_side_max"])
+    if amount == 0 and len(list(give)) <= gen1 and len(list(get)) <= gen1:
+        return "pctl1|" + block(*first) + "|" + block(*second)
+    if amount == 0:
+        return "pctl2|" + block(*first) + "|" + block(*second) + "|gold:-:0"
+    payer = str(gold[0])
+    if payer not in (str(steam_id), str(to)) or not 1 <= amount <= int(PC_TRADE["gold_max"]):
+        raise ValueError("a trade's gold names a payer of the trade and 1..gold_max")
+    return "pctl2|" + block(*first) + "|" + block(*second) + "|gold:" + payer + ":" + str(amount)
 
 
 def trade_digest(items: str) -> str:
@@ -274,3 +319,98 @@ def canon_trade(steam_id: str, nonce: str, action: str, target: str, digest: str
     format with no colon, and the nonce's grammar excludes it too, so the
     string is injective."""
     return f"pctrade:{steam_id}:{nonce}:{action}:{target}:{digest}"
+
+
+# -- the trade pattern check (TRADE-GOLD-1, G9): public measures, a small
+# evaluator, and the bounds a parameters document must meet. Every NUMBER
+# and the choice of comparison live in the document, which is one database
+# row an admin route writes and no file of this repository holds.
+
+REVIEW_ACCOUNT_MEASURES = ("value_in", "value_out", "net_in", "ratio_in_out", "gold_in", "gold_out", "trades")
+REVIEW_RECEIVER_MEASURES = ("accounts", "value_in_sum", "net_in_sum", "gold_in_sum", "trades_sum")
+REVIEW_OPS = (">=", ">", "<=", "<")
+REVIEW_BOUNDS = {"window_hours": (1, 2160), "terms": (1, 8), "value": (-10_000_000, 10_000_000)}
+REVIEW_KEYS = ("version", "window_hours", "account_terms", "receiver_terms")
+
+
+def review_params_problem(doc) -> str | None:
+    """None when `doc` is a valid parameters document, else a short word for
+    what is wrong (never a value). Exactly the four keys; version 1; an
+    integer window_hours in bounds; each term list 1..8 terms of exactly
+    {measure, op, value}, a measure of its list, an op of REVIEW_OPS and a
+    finite number in bounds (a bool is not a number here)."""
+    if not isinstance(doc, dict) or set(doc) != set(REVIEW_KEYS):
+        return "keys"
+    if doc["version"] != 1 or isinstance(doc["version"], bool):
+        return "version"
+    w = doc["window_hours"]
+    lo, hi = REVIEW_BOUNDS["window_hours"]
+    if isinstance(w, bool) or not isinstance(w, int) or not lo <= w <= hi:
+        return "window_hours"
+    for key, names in (("account_terms", REVIEW_ACCOUNT_MEASURES), ("receiver_terms", REVIEW_RECEIVER_MEASURES)):
+        terms = doc[key]
+        tlo, thi = REVIEW_BOUNDS["terms"]
+        if not isinstance(terms, list) or not tlo <= len(terms) <= thi:
+            return key
+        for term in terms:
+            if not isinstance(term, dict) or set(term) != {"measure", "op", "value"}:
+                return key
+            v = term["value"]
+            vlo, vhi = REVIEW_BOUNDS["value"]
+            if (term["measure"] not in names or term["op"] not in REVIEW_OPS
+                    or isinstance(v, bool) or not isinstance(v, (int, float))
+                    or v != v or not vlo <= v <= vhi):
+                return key
+    return None
+
+
+def review_params_digest(doc) -> str:
+    """sha256 hex of the document's canonical JSON (sorted keys, separators
+    ',' and ':'): what the admin route signs and the moderator log keeps."""
+    import json
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def trade_value(rarities, gold: int = 0) -> int:
+    """The reference value of one side of a trade: each print at the public
+    shard value of its rarity (an unknown rarity counts 0), gold at face."""
+    return sum(int(PC_ECONOMY["shards"].get(r, 0)) for r in rarities) + int(gold or 0)
+
+
+def review_measures(legs) -> dict:
+    """Per other account, the neutral measures of one receiver R over a
+    window. `legs` holds one (other account, value R received, value R gave,
+    gold R received, gold R gave) per executed trade."""
+    out = {}
+    for other, v_in, v_out, g_in, g_out in legs:
+        m = out.setdefault(str(other), {"value_in": 0, "value_out": 0, "gold_in": 0, "gold_out": 0, "trades": 0})
+        m["value_in"] += int(v_in)
+        m["value_out"] += int(v_out)
+        m["gold_in"] += int(g_in)
+        m["gold_out"] += int(g_out)
+        m["trades"] += 1
+    for m in out.values():
+        m["net_in"] = m["value_in"] - m["value_out"]
+        m["ratio_in_out"] = m["value_in"] / max(m["value_out"], 1)
+    return out
+
+
+def _review_holds(value, op, bound) -> bool:
+    return {">=": value >= bound, ">": value > bound, "<=": value <= bound, "<": value < bound}[op]
+
+
+def review_evaluate(doc, per_account: dict) -> tuple[bool, dict]:
+    """(fires, summary). The accounts that meet EVERY account term are
+    counted; the receiver measures are taken over them; it fires when EVERY
+    receiver term holds. The summary holds measures, never a parameter.
+    The document must have passed review_params_problem."""
+    met = {o: m for o, m in per_account.items()
+           if all(_review_holds(m[t["measure"]], t["op"], t["value"]) for t in doc["account_terms"])}
+    agg = {"accounts": len(met),
+           "value_in_sum": sum(m["value_in"] for m in met.values()),
+           "net_in_sum": sum(m["net_in"] for m in met.values()),
+           "gold_in_sum": sum(m["gold_in"] for m in met.values()),
+           "trades_sum": sum(m["trades"] for m in met.values())}
+    fires = all(_review_holds(agg[t["measure"]], t["op"], t["value"]) for t in doc["receiver_terms"])
+    return fires, {"receiver": agg, "accounts": met}
