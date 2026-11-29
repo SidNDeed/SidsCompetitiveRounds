@@ -4717,22 +4717,77 @@ def _c6_want(prints, identities, gold):
     return want
 
 
-async def _c6_accept(ctx, a, b, subjects, n, gold, name):
+# The accept reads process state of main that is kept by time and refreshed
+# by a statement of its own, on the caller's connection, inside a savepoint:
+# the service set (main._service_player_uuids; an empty set, as in this
+# database, is asked again after about a minute) and the rank colours
+# (main._rank_colors, five minutes). A refresh that falls due inside the
+# counted accept would add its statements to the count. _c6_stale makes both
+# due just before each counted accept; the hold (the warm-up trade below)
+# then refreshes them, and every other state the accept's path keeps by time,
+# outside the count. _C6_REFRESH are their statements, by text, in the order
+# the accept reaches them (the recheck's service guard, then the answer's
+# face context): the control test meets exactly these without the hold.
+_C6_REFRESH = (
+    "SELECT id::text FROM players WHERE steam_id = ANY(CAST($1 AS text[]))",
+    "SELECT rank_role_colors.name, rank_role_colors.color_hex, rank_role_colors.updated_at FROM rank_role_colors",
+)
+
+
+def _c6_stale(ctx):
+    """Both time-kept states due now (the test's monkeypatch restores them)."""
+    ctx.env.monkeypatch.setattr(main, "_service_player_uuid_cache", None)
+    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "ok", False)
+    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "failed_at", None)
+
+
+async def _c6_accept(ctx, a, b, subjects, n, gold, name, warm):
+    """One counted accept of a's n-for-n trade to b. Everything it needs is
+    made first; then the time-kept states are made due; then, when `warm` is
+    a pair of OTHER players (c, d), the hold: c's trade of the same shape to
+    d, accepted by d through the same session path on its own connection (not
+    counted), so that the counted accept a moment later finds every
+    time-kept state of its path fresh. `warm` None is the control: no hold."""
     give = [await _print(ctx, a, subjects[i % len(subjects)]) for i in range(n)]
     get = [await _print(ctx, b, subjects[(n + i) % len(subjects)]) for i in range(n)]
     status, t = await propose_gold(ctx, "p_" + name, a, b, give, get, give_gold="100" if gold else None)
     assert status == 200, t
     # the real session path (M7): a token of b's verified session, main's own
-    # check reading it. The rank colour cache (main._rank_colors, at most one
-    # read of rank_role_colors per 5 minutes per process) is held fresh for the
-    # counted call, so whether it expired during a long run does not add a
-    # statement: the count is the accept's own.
+    # check reading it
     request = await _signed_in(ctx, b)
-    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "ok", True)
-    ctx.env.monkeypatch.setitem(main._rank_colors_cache, "at", time.monotonic())
+    if warm is not None:
+        c, d = warm
+        wgive = [await _print(ctx, c, subjects[i % len(subjects)]) for i in range(n)]
+        wget = [await _print(ctx, d, subjects[(n + i) % len(subjects)]) for i in range(n)]
+        status, wt = await propose_gold(ctx, "wp_" + name, c, d, wgive, wget, give_gold="100" if gold else None)
+        assert status == 200, wt
+        wrequest = await _signed_in(ctx, d)
+    _c6_stale(ctx)
+    if warm is not None:
+        status, wdone = await _accept_as(ctx, "w_" + name, d, wt, _pc.TRADE_GEN2_ACCEPT, wrequest)
+        assert status == 200, wdone
     status, done = await _accept_as(ctx, name, b, t, _pc.TRADE_GEN2_ACCEPT, request)
     assert status == 200, done
     return ctx.statements(name)
+
+
+_C6_CASES = ((15, 1, False, 62), (15, 1, True, 71), (15, 30, True, 100), (1, 1, False, 34))
+
+
+def _c6_scenario(env, hold):
+    """The four counted accepts, each with the hold or (control) without."""
+    async def body(ctx):
+        k_all = len(_C6_CASES)
+        traders, subject = await _gold_world(ctx, n=(4 if hold else 2) * k_all)
+        many = [subject] + [await _player(ctx, 160 + i, series=0) for i in range(29)]
+        out = []
+        for k, (n, distinct, gold, _total) in enumerate(_C6_CASES):
+            subs = [subject] if distinct == 1 else many
+            warm = (traders[2 * (k_all + k)], traders[2 * (k_all + k) + 1]) if hold else None
+            out.append(await _c6_accept(ctx, traders[2 * k], traders[2 * k + 1], subs, n, gold,
+                                        "acc%d_%d_%d" % (k, n, distinct), warm))
+        return out
+    return scenario(env, body)
 
 
 def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
@@ -4740,21 +4795,30 @@ def test_tg_c6_the_statements_of_one_accept_at_thirty_prints(env):
     check, sends 62 statements by its cards alone with one subject (30 fixed,
     L1 2, L4 30), 71 with gold (39, 2, 30) and 100 with gold and 30 distinct
     subjects (39, 31, 30); at 2 prints (1 for 1) 34 (30, 2, 2): the fixed part
-    does not move with the prints, L1 moves with the distinct identities."""
-    cases = ((15, 1, False, 62), (15, 1, True, 71), (15, 30, True, 100), (1, 1, False, 34))
-
-    async def body(ctx):
-        traders, subject = await _gold_world(ctx, n=2 * len(cases))
-        many = [subject] + [await _player(ctx, 160 + i, series=0) for i in range(29)]
-        out = []
-        for k, (n, distinct, gold, _total) in enumerate(cases):
-            subs = [subject] if distinct == 1 else many
-            out.append(await _c6_accept(ctx, traders[2 * k], traders[2 * k + 1], subs, n, gold,
-                                        "acc%d_%d_%d" % (k, n, distinct)))
-        return out
-    got = scenario(env, body)
-    for (n, distinct, gold, total), statements in zip(cases, got):
+    does not move with the prints, L1 moves with the distinct identities.
+    Each case's time-kept states are made due before it and the hold
+    refreshes them (the control below proves both, in every run)."""
+    got = _c6_scenario(env, hold=True)
+    for (n, distinct, gold, total), statements in zip(_C6_CASES, got):
         parts, unnamed = _c6_parts(statements)
         assert unnamed == [], unnamed
         assert parts == _c6_want(2 * n, 1 + distinct, gold), (n, distinct, gold, parts)
         assert len(statements) == total == 30 + (9 if gold else 0) + (1 + distinct) + 2 * n
+
+
+def test_tg_c6_control_without_the_hold_each_accept_meets_the_refreshes_it_made_due(env):
+    """The control of C6's hold: the same four cases, the states made due
+    the same way, no warm-up trade. Each counted accept then meets, beside its
+    own statements, exactly the two refreshes (_C6_REFRESH, in that order),
+    each inside its savepoint (2 more savepoint statements per refresh). Red
+    when the states are no longer made due, when a refresh's statement
+    changes, or when the accept stops reading one of them (then the hold is no
+    longer what keeps C6 green and both tests are to be read again)."""
+    got = _c6_scenario(env, hold=False)
+    for (n, distinct, gold, total), statements in zip(_C6_CASES, got):
+        parts, unnamed = _c6_parts(statements)
+        assert unnamed == list(_C6_REFRESH), (n, distinct, gold, unnamed)
+        want = _c6_want(2 * n, 1 + distinct, gold)
+        want["savepoints"] += 2 * len(_C6_REFRESH)
+        assert parts == want, (n, distinct, gold, parts)
+        assert len(statements) == total + 3 * len(_C6_REFRESH)
