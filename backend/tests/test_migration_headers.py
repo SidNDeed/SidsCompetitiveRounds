@@ -40,7 +40,10 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # under an active ban: two tables and their indexes, and FAQ message 1's
 # next revision, every step inside a guard) likewise. 430 (ban sessions: a
 # table and its index, and the kind and delivery checks of mail, every step
-# inside a guard, in two transactions) likewise.
+# inside a guard, in two transactions) likewise. 432 (activity_hourly: one
+# table made only while it is missing, its comment and its checks, in one DO
+# block) likewise: it guards no DDL on the catalog, so like 333 it is held to
+# the deploy-order line and is not a subject of the omission arm.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -54,7 +57,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "426_ffa_game_claims.sql",
          "427_alt_signals.sql",
          "430_ban_sessions.sql",
-         "431_ban_links.sql")
+         "431_ban_links.sql",
+         "432_activity_hourly.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 
