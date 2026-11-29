@@ -875,10 +875,10 @@ async def _search(db, table, n):
 async def check_reading(db):
     """Two readings of one hour: one row, the largest of each number; the
     queue number is the four queues together; the hour is whole in UTC."""
-    ids = [["a"] * 5]
+    count = [5]
 
     async def online(d):
-        return ids[0]
+        return count[0]
 
     async def row():
         return (await db.execute(text("SELECT hour, online, queue, updated_at FROM activity_hourly"))).mappings().all()
@@ -891,12 +891,12 @@ async def check_reading(db):
     assert (r["online"], r["queue"], r["updated_at"]) == (5, 10, now)
     assert r["hour"] == now.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     await db.execute(text("UPDATE activity_hourly SET updated_at = NOW() - INTERVAL '1 minute'"))
-    ids[0] = ["a"] * 2
+    count[0] = 2
     await _search(db, "ffa_queue", 3)
     await ao.take_reading(s, online)
     (r,) = await row()
     assert (r["online"], r["queue"], r["updated_at"]) == (5, 13, now), dict(r)
-    ids[0] = ["a"] * 9
+    count[0] = 9
     await db.execute(text("DELETE FROM ffa_queue"))
     await ao.take_reading(s, online)
     (r,) = await row()
@@ -1177,8 +1177,8 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 #   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
 #   test's own reset, never by the clock.
 # - the kept overview, admin_overview._kept (admin_overview.py:509): 20 s (KEEP_S, admin_overview.py:48). Read by
-#   shared_overview alone (the overview route, main.py:90654); the measure calls build directly, so no measured
-#   path reads it.
+#   shared_overview alone (the overview route, main.py:90665 since _activity_online_count, 90654 at a0c73376); the
+#   measure calls build directly, so no measured path reads it.
 # The log's read (main._modlog_answer, main.py:27902), the admin check (main._require_admin, main.py:51457) and
 # build (admin_overview.py:438) keep nothing by time.
 # THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
@@ -1542,7 +1542,7 @@ def test_the_reads_answer_in_a_read_only_transaction_and_the_loops_write_is_refu
     from sqlalchemy.exc import DBAPIError
 
     async def online(d):
-        return []
+        return 0
 
     async def check(db):
         w = await _ended_world(db)

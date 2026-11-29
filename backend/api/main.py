@@ -90618,7 +90618,18 @@ async def _activity_hourly_loop():
     """The activity_hourly loop (admin_overview.activity_loop) over the count
     of players online that the players themselves are shown. Started by the
     lifespan on the primary alone."""
-    await _admin_overview.activity_loop(_presence_online_ids_shown)
+    await _admin_overview.activity_loop(_activity_online_count)
+
+
+async def _activity_online_count(db: AsyncSession) -> int:
+    """The count of players online that the players themselves are shown, for
+    the activity_hourly loop: the length of _presence_online_ids_shown, the
+    count presence_ping, queue_count and admin_overview_read take the same way.
+    The ban read is called here by name, so this function stands in the ban
+    readers' walk (test_ban_expiry_answers), and only the count leaves it: the
+    loop is handed this provider, and admin_overview.take_reading holds a
+    number, never the ids."""
+    return len(await _presence_online_ids_shown(db))
 
 
 @app.get("/api/v1/admin/overview", tags=["Admin"])

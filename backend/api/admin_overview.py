@@ -687,10 +687,10 @@ PRUNE_EVERY_S = 86400.0
 FAIL_LOG_S = 3600.0
 
 
-async def take_reading(db, online_ids) -> None:
-    """One reading of the running hour (SQL_READING), committed."""
+async def take_reading(db, count_online) -> None:
+    """One reading of the running hour (SQL_READING) with the number count_online(db) answers, committed."""
     await db.execute(text("SET LOCAL statement_timeout = '5s'"))
-    online = len(await online_ids(db))
+    online = await count_online(db)
     await db.execute(text(SQL_READING), {"online": online})
     await db.commit()
 
@@ -703,13 +703,13 @@ async def prune(db) -> int:
     return n
 
 
-async def activity_loop(online_ids, *, session=None, sleep=asyncio.sleep, clock=time.monotonic) -> None:
+async def activity_loop(count_online, *, session=None, sleep=asyncio.sleep, clock=time.monotonic) -> None:
     """The one writer of activity_hourly, started by main's lifespan on the
     PRIMARY alone (the else of its `if IS_REPLICA:`). It begins when the
-    database answers, takes a reading every LOOP_S seconds, and prunes once a
-    day. A failure is swallowed and stops nothing; it is logged by its type,
-    each kind (the first database answer, a reading, the prune) at most once
-    an hour."""
+    database answers, takes a reading every LOOP_S seconds with the number
+    count_online(db) answers, and prunes once a day. A failure is swallowed and
+    stops nothing; it is logged by its type, each kind (the first database
+    answer, a reading, the prune) at most once an hour."""
     if session is None:
         from database import async_session as session
     failed_at: dict = {}
@@ -733,7 +733,7 @@ async def activity_loop(online_ids, *, session=None, sleep=asyncio.sleep, clock=
     while True:
         try:
             async with session() as db:
-                await take_reading(db, online_ids)
+                await take_reading(db, count_online)
         except Exception as ex:
             failed("reading", ex)
         if pruned_at is None or clock() - pruned_at >= PRUNE_EVERY_S:

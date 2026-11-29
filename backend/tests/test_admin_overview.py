@@ -753,10 +753,10 @@ def _loop(rounds, fail, step=60.0):
         if len(slept) >= rounds:
             raise _Stop()
 
-    async def ids(db):
-        return ["1", "2", "3"]
+    async def online(db):
+        return 3
     with pytest.raises(_Stop):
-        _run(ao.activity_loop(ids, session=lambda: _Session(log, fail), sleep=sleep, clock=clock))
+        _run(ao.activity_loop(online, session=lambda: _Session(log, fail), sleep=sleep, clock=clock))
     return log, slept
 
 
