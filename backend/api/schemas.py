@@ -1472,6 +1472,16 @@ class HealthResponse(BaseModel):
     # and read by nothing else (#306). No default, as above. Absent on any
     # build before it.
     review_calibrate_build: int
+    # session_stats_build: the build marker of the session report's play figures
+    # (SESSION-STATS-1), release-train verification plumbing, not a design
+    # mechanism (main._SESSION_STATS_BUILD; 1 = this build attaches the measured
+    # play figures to a session report asked for with stats=1). It names build
+    # identity only. A code constant, equal on both roles by construction, so the
+    # train can read it through the edge; the figures show only in such a report,
+    # so this is the key that tells a stale box from a refreshed one (learnings
+    # 780, 794, 1186). Probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    session_stats_build: int
     # build_manifest: the SHA-256 of the build-manifest.json this image's build
     # wrote (build_manifest.py: the build context's digest and the identity of
     # every installed wheel and .deb), "absent" when the process was not

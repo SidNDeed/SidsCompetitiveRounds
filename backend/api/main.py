@@ -8239,7 +8239,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
                               pc_trading=await _pc_trading_word(db),
-                              pc_trade_gold_build=_PC_TRADE_GOLD_BUILD,
+                              session_stats_build=_SESSION_STATS_BUILD, pc_trade_gold_build=_PC_TRADE_GOLD_BUILD,
                               pc_trade_gold=await _pc_trade_gold_word(db),
                               discord_fix=await _discord_fix_probe(db),
                               pc_card_art=await _pc_card_art_word(),
@@ -8325,7 +8325,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
                               pc_trading=_pc_trading_word_cached(),
-                              pc_trade_gold_build=_PC_TRADE_GOLD_BUILD,
+                              session_stats_build=_SESSION_STATS_BUILD, pc_trade_gold_build=_PC_TRADE_GOLD_BUILD,
                               pc_trade_gold="off",
                               discord_fix=_DISCORD_FIX_LAST,
                               pc_card_art=await _pc_card_art_word(),
@@ -92605,3 +92605,19 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
              for mid in kept}
     return _session_stats.attach_pstats(envelope, parts, max_bytes=_REPORT_MAX_BYTES,
                                  wire_bytes=_report_wire_bytes)
+
+
+# ── the session report's play figures build marker (SESSION-STATS-1) ─────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# the session report attaches the measured play figures of each participant (one
+# `pstats` part per participant, backend/api/session_stats.py, read through
+# backend/api/combat_player_events.py) when `stats=1` is asked, reported on
+# /health as `session_stats_build`. It names build identity only: the figures
+# appear only in a report asked for with stats=1 over a recorded game, so no
+# phase of the train sees them, and without this key the train could not tell a
+# refreshed box from a stale one (learnings 780, 794, 1186). A code constant,
+# equal on both boxes by construction, probed by the release train and read by
+# nothing else (#306). Absent on any build before it. Defined at the end of the
+# module, so nothing above it in main.py moves; the health route reads it at
+# request time.
+_SESSION_STATS_BUILD = 1
