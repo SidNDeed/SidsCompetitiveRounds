@@ -1801,7 +1801,7 @@ def test_the_input_sweep(case, monkeypatch, capsys):
 
 # The two repairs, each in its handler once the signature check has passed and
 # before the first statement that binds the value: (path, the field, the test).
-REPAIRS = {ENDED: ("search", "if not _pg_text_ok(search):"),
+REPAIRS = {ENDED: ("search", "if _search_holds_no_text(search):"),
            FILE: ("target_steam_id", "if not _mod_target_ok(target_steam_id):")}
 
 

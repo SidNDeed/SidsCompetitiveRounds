@@ -581,7 +581,7 @@ def test_an_unknown_player_is_404_and_a_value_no_read_can_match_is_answered_befo
     """Once the gate has passed (a stub here) and before any statement binds
     the value: the file's target outside the domain (main._mod_target_ok) is
     404 unknown_player; the ended list's search that no text bind can carry
-    (main._pg_text_ok) is the empty page, the contract's two keys, with the
+    (main._search_holds_no_text) is the empty page, the contract's two keys, with the
     defaults and with limit 7 and offset 3. Each sends the timeout alone, and
     the gate ran before the answer."""
     gate = []
@@ -616,6 +616,86 @@ def test_an_unknown_player_is_404_and_a_value_no_read_can_match_is_answered_befo
             got = _run(main.admin_bans_ended(admin_steam_id="A", hmac_signature="s", search=bad, db=db, **page))
             assert (got, db.seen) == ({"bans": [], "total": 0}, timeout), (ascii(bad), page, got)
             assert gate == [("bans_ended", timeout)], ascii(bad)
+
+
+def _ban_list_calls(monkeypatch, active=None):
+    """Both ban lists with the gate a stub, for each search no text bind
+    carries and two pages: (search, list, answer, statements sent, gate words).
+    `active` stands in for the active list's handler (a mutant's copy)."""
+    gate, out = [], []
+
+    async def ok(d, admin, word, target, sig):
+        gate.append(word)
+
+    async def unreached(*a, **k):
+        raise AssertionError("the read was called")
+    monkeypatch.setattr(main, "_require_admin", ok)
+    monkeypatch.setattr(ao, "ended_bans", unreached)
+    for bad in ("\x00", "a\x00b", "\ud800", "x\udfffy"):
+        for limit, offset in ((None, 0), (7, 3)):
+            for name, call in (
+                    ("active", lambda db: (active or main.admin_list_bans)(
+                        admin_steam_id="A", hmac_signature="s", search=bad, limit=limit, offset=offset, db=db)),
+                    ("ended", lambda db: main.admin_bans_ended(
+                        admin_steam_id="A", hmac_signature="s", search=bad, limit=limit or 20, offset=offset, db=db))):
+                gate.clear()
+                db = _Db()
+                try:
+                    got = _run(call(db))
+                except Exception as ex:   # a mutant's statement reaches the stand-in session, which answers nothing
+                    got = type(ex).__name__
+                out.append((ascii(bad), name, (limit, offset), got, list(db.seen), list(gate)))
+    return out
+
+
+def test_one_rule_answers_both_ban_lists_empty_page_for_a_search_no_text_bind_carries(monkeypatch):
+    """Part A's owed item, in part B (the integrator's ruling of 2026-11-29T03:13:35Z, point 4): both ban
+    lists ask ONE rule, main._search_holds_no_text. A search that holds a NUL or a lone surrogate is each
+    list's own empty page (the active list's four keys, the ended list's two) once the admin check (a stub
+    here) has passed, for both pages, and no statement is sent after the check: the active list sends none
+    at all, the ended list its timeout alone, before the check. A search a text bind carries is no such
+    search. Each handler asks the rule once and no other test of the search."""
+    timeout = ["SET LOCAL statement_timeout = '5s'"]
+    rows = _ban_list_calls(monkeypatch)
+    assert len(rows) == 16, len(rows)
+    for bad, name, (limit, offset), got, seen, gate in rows:
+        if name == "active":
+            want = ({"bans": [], "total": 0, "limit": limit, "offset": offset}, [], ["list_bans"])
+        else:
+            want = ({"bans": [], "total": 0}, timeout, ["bans_ended"])
+        assert (got, seen, gate) == want, (bad, name, limit, offset, got, seen, gate)
+    for good in ("", "ab", "50%", "١", "�"):
+        assert not main._search_holds_no_text(good) and main._pg_text_ok(good), ascii(good)
+    for bad in ("\x00", "a\x00b", "\ud800"):
+        assert main._search_holds_no_text(bad) and not main._pg_text_ok(bad), ascii(bad)
+    for handler in (main.admin_list_bans, main.admin_bans_ended):
+        src = inspect.getsource(handler)
+        assert src.count("_search_holds_no_text(search)") == 1, handler.__name__
+        assert "_pg_text_ok(search)" not in src and '"\\x00" in search' not in src, handler.__name__
+
+
+def test_mutant_the_active_lists_former_nul_rule_in_place_of_the_one_rule_is_red(monkeypatch):
+    """MUTANT with its control: the active list's handler with its former test (a NUL alone) in place of the
+    one rule, compiled from its own source in a copy of main's namespace (main.py is not edited). A search
+    holding a lone surrogate then reaches the list's statement: the rows of that search are red (a
+    statement sent, no empty page), and only those. The real handler, asked before and after, answers every
+    row as the one rule says (the control)."""
+    def red_rows(rows):
+        want = {"active": lambda lim, off: ({"bans": [], "total": 0, "limit": lim, "offset": off}, []),
+                "ended": lambda lim, off: ({"bans": [], "total": 0}, ["SET LOCAL statement_timeout = '5s'"])}
+        return sorted({(bad, name) for bad, name, (lim, off), got, seen, _ in rows
+                       if (got, seen) != want[name](lim, off)})
+    assert red_rows(_ban_list_calls(monkeypatch)) == []                               # control before
+    src = textwrap.dedent(inspect.getsource(main.admin_list_bans))
+    src = src[src.index("async def "):]
+    assert src.count("if _search_holds_no_text(search):") == 1
+    ns = dict(main.__dict__)
+    exec(compile(src.replace("if _search_holds_no_text(search):", 'if "\\x00" in search:'), "<mutant>", "exec"), ns)
+    mutant = ns["admin_list_bans"]
+    red = red_rows(_ban_list_calls(monkeypatch, active=mutant))
+    print("RED", red)
+    assert red == [("'\\ud800'", "active"), ("'x\\udfffy'", "active")], red
+    assert red_rows(_ban_list_calls(monkeypatch)) == []                               # control after
 
 
 def test_the_ended_bans_bounds_are_the_contracts():

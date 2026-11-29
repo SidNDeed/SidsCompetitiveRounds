@@ -2135,7 +2135,7 @@ def test_r2_a_search_holding_a_nul_sends_exactly_the_admin_checks_two_statements
     out = {}
     route = next(r for r in main.app.routes if getattr(r, "path", None) == "/api/v1/admin/banned-users")
     src = textwrap.dedent(inspect.getsource(main.admin_list_bans))
-    nul = [line for line in src.split("\n") if line.lstrip().startswith('if "\\x00" in search: return')]
+    nul = [line for line in src.split("\n") if line.lstrip().startswith("if _search_holds_no_text(search): return")]
     assert len(nul) == 1, nul
     lines = [line for line in src.split("\n") if not line.startswith("@app.") and line not in nul]
     space = {}

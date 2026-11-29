@@ -51895,10 +51895,10 @@ async def admin_list_bans(
     row written before migration 418 gave every ban an end, AFTER banned_at, its last key in 1.41.0: the client cuts each
     row from one `"id":"` to the next and reads its six keys with
     ExtractJsonString, so two trailing keys with other names cannot be read
-    in place of any of them; BAN-RECORD-1's ten keys follow them (CONTRACT-BAN-1124 point 1). Statements per call: the admin check's two, then the list's one, or two with the ledger read (three or four in all), and _ban_list_alt's four more with a key loaded and a page not empty; a search holding a NUL is answered after the admin check's two statements alone."""
+    in place of any of them; BAN-RECORD-1's ten keys follow them (CONTRACT-BAN-1124 point 1). Statements per call: the admin check's two, then the list's one, or two with the ledger read (three or four in all), and _ban_list_alt's four more with a key loaded and a page not empty; a search no text bind can carry (_search_holds_no_text: a NUL, a lone surrogate) is answered after the admin check's two statements alone."""
     await _require_admin(db, admin_steam_id, "list_bans", "", hmac_signature)
-    if "\x00" in search: return {"bans": [], "total": 0, "limit": limit, "offset": offset}  # noqa: E701 (one line: main.py's line keys stay put)
-    search_sql, params = "", {}   # a search holding a NUL matches no stored text (PostgreSQL text holds none): the empty page above, no statement
+    if _search_holds_no_text(search): return {"bans": [], "total": 0, "limit": limit, "offset": offset}  # noqa: E701 (one line: main.py's line keys stay put)
+    search_sql, params = "", {}   # a search no text bind can carry (_search_holds_no_text) matches no stored text: the empty page above, no statement
     if search:
         # Case-insensitive on the live name, the kept name, the details (BAN-RECORD-1 R3)
         # OR steam_id. Bound parameter, never interpolated (#188); ILIKE wildcards in user
@@ -51918,7 +51918,7 @@ async def admin_list_bans(
     got = (await db.execute(text(_BAN_LIST_SQL.format(
         search=search_sql, page=page_sql)), params)).mappings().all()
     rows = [r for r in got if r["id"] is not None]
-    # account (R3 as amended): a search holding a NUL sends the admin check's two statements and no other (the return
+    # account (R3 as amended): a search no text bind carries sends the admin check's two statements and no other (the return
     # above). Every other call: after the admin check ONE statement, or TWO with the ledger read; with the admin check's
     # two, THREE or FOUR, and _ban_list_alt's four more with a key loaded and a page not empty. "live" is the first
     # statement's word; "deleted" needs no live row there and the id's hash in the ledger (_purged_steam_ids, one read).
@@ -90657,6 +90657,18 @@ async def admin_overview_read(admin_steam_id: str = Query(...),
         raise HTTPException(status_code=503, detail="admin_overview_unavailable")
 
 
+def _search_holds_no_text(search) -> bool:
+    """The one rule of the two ban lists' search (the active list,
+    admin_list_bans, and the ended list, admin_bans_ended): True when no text
+    bind can carry the search (_pg_text_ok refuses it: a NUL, which PostgreSQL
+    text cannot hold, or a lone surrogate, which has no UTF-8 encoding). Such a
+    search is part of no stored text, so each list answers its own empty page
+    once the admin check has passed, and no statement binds it. Defined in the
+    appended tail; the active list asks it at call time, so no line above
+    moves."""
+    return not _pg_text_ok(search)
+
+
 @app.get("/api/v1/admin/bans/ended", tags=["Admin"])
 async def admin_bans_ended(admin_steam_id: str = Query(...),
                            hmac_signature: str | None = Query(None),
@@ -90675,13 +90687,14 @@ async def admin_bans_ended(admin_steam_id: str = Query(...),
     (ran out, and the writer of the next ban closed the row) or lifted (an
     admin ended it while it was active). Read from the tables alone. Not recorded.
 
-    A search that no text bind can carry (_pg_text_ok: one that holds a NUL,
-    or a character UTF-8 cannot write) is part of no stored text: once the
-    signature check has passed it is answered the empty page, bans [] and
-    total 0, for every limit and offset, and no statement binds it."""
+    A search that no text bind can carry (_search_holds_no_text, the one rule
+    of both ban lists: one that holds a NUL, or a character UTF-8 cannot
+    write) is part of no stored text: once the signature check has passed it
+    is answered the empty page, bans [] and total 0, for every limit and
+    offset, and no statement binds it."""
     await db.execute(text("SET LOCAL statement_timeout = '5s'"))
     await _require_admin(db, admin_steam_id, "bans_ended", "", hmac_signature)
-    if not _pg_text_ok(search):
+    if _search_holds_no_text(search):
         return {"bans": [], "total": 0}
     return await _admin_overview.ended_bans(
         db, limit=limit, offset=offset, search=search, closer=BAN_CLOSED_BY_EXPIRY,
