@@ -73,13 +73,13 @@ def test_an_invite_is_listed_for_its_invitee_and_an_accept_seats_them(monkeypatc
 
 ROUTES = ("sent", "detail", "reply", "reply_all", "delete", "read", "report", "readback")
 
-_KIND_FILTER = " AND m.kind <> 'invite'"
+_KIND_FILTER = " AND m.kind NOT IN ('invite', 'ban_appeal')"   # BAN-MAIL-1 step 6: the sender-side filter leaves ban appeals out too
 MUTANTS = {
     "sent": (_KIND_FILTER, ""),
     "detail": (_KIND_FILTER, ""),
     "reply": (_KIND_FILTER, ""),
     "reply_all": (_KIND_FILTER, ""),
-    "delete": (" AND kind <> 'invite'", ""),
+    "delete": (" AND kind NOT IN ('invite', 'ban_appeal')", ""),
     # read and report: the delivered-recipient condition names the caller;
     # the mutant names every other recipient instead, keeping the bind.
     "read": (placeholder_rx("recipient_id"), r"recipient_id <> \1"),
@@ -297,7 +297,8 @@ def test_an_invites_mail_rows_hold_reserved_keys_and_no_mail_receipt(monkeypatch
 MAIN_PY = os.path.join(HERE, "..", "api", "main.py")
 # The functions that take the per-sender mail lock themselves. A new taker
 # fails the test, so its place in the lock order is looked at before it lands.
-MAIL_LOCK_TAKERS = {"mail_send", "_mail_reply_core", "admin_mail_broadcast", "invite_send"}
+MAIL_LOCK_TAKERS = {"mail_send", "_mail_reply_core", "admin_mail_broadcast", "invite_send",
+                    "ban_appeal_send"}  # BAN-MAIL-1: the appeal sends under the sender's mail lock
 _ROW_LOCK = re.compile(r"FOR (NO KEY )?UPDATE")
 _LOBBY_ROW = re.compile(r"\b(team|ovt|ffa)_lobbies\b|_INVITE_LOBBY_TABLES|\[.lobbies.\]")
 # A line as ast numbers lines: it ends at \r\n, \r or \n and at nothing else (str.splitlines

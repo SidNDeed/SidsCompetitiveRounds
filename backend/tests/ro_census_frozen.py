@@ -4163,3 +4163,22 @@ ALT_BAN_STEAM_COUNT = 1
 for _k, _v in ALT_BAN_STEAM_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + ALT_BAN_STEAM_COUNT
+# COSMETIC-ANIM-1 (the larger motion sizes; the integrator's ruling of Q3, 27 Nov 2026 15:28:03Z, (a)): one
+# constructed form of api/main.py's complete layer, admitted by name. main.py pc_face_motion_atlas, the atlas key's
+# call. The judgement: the callee is one of two key builders, chosen by whether the motion module loaded:
+# pc_motion.atlas_key builds the text "atlas/..." from the print id, the rev, the locale and the size row; the
+# other arm is main's own earlier call, pc_face.face_key with the same four arguments. Each gives a cache key or
+# None and reads nothing else; neither opens a connection, reads a setting that names a database, or builds a
+# connection string. The frozen form is the expression's exact text: any edit of that line opens the census again
+# and needs a new judgement. The lane's turn 1 commit a8a8ac06 added it and froze none. Frozen by hand, not by a
+# re-derivation; FROZEN_COUNT is 908 after this block (907 before it).
+MOTION_SIZE_FROZEN = {
+    'api/main.py#complete': [
+        # main.py pc_face_motion_atlas: the atlas key, from the motion module or the face module
+        ('constructed', '(_pcm.atlas_key if _pcm is not None else _pcp.face_key)(print_id, motion_rev, locale, size)'),
+    ],
+}
+MOTION_SIZE_COUNT = 1
+for _k, _v in MOTION_SIZE_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT

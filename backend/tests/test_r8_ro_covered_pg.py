@@ -1445,7 +1445,8 @@ def test_census_complete_layer_frozen_whole():
     frozen by hand), plus the one coarse form of ALT-BAN-1's Steam ticket check
     (ALT_BAN_STEAM_FROZEN, frozen by hand; the two empty blocks of
     api/alt_signals.py and api/geo_region.py are rows too, with no form), plus
-    the complete layer, which also holds the moderator
+    the complete layer, which also holds the one complete constructed form of
+    COSMETIC-ANIM-1's atlas key (MOTION_SIZE_FROZEN, frozen by hand), the moderator
     log block's two complete forms, the ban sweep block's five and MDPL's
     twenty; the snapshot reader's builder adds one more form to the complete
     layer and one more of round 10's kinds, both frozen by hand."""
@@ -1477,9 +1478,14 @@ def test_census_complete_layer_frozen_whole():
         (fz.ALT_SIGNALS_FROZEN, fz.ALT_SIGNALS_COUNT, 0, 0),
         (fz.GEO_REGION_FROZEN, fz.GEO_REGION_COUNT, 0, 0),
         (fz.ALT_BAN_STEAM_FROZEN, fz.ALT_BAN_STEAM_COUNT, 1, 0),
+        # MOTION_SIZE_FROZEN (COSMETIC-ANIM-1, Q3 ruled (a)): the one complete constructed form of main.py
+        # pc_face_motion_atlas, the atlas key's call over two key builders that read nothing else.
+        (fz.MOTION_SIZE_FROZEN, fz.MOTION_SIZE_COUNT, 0, 1),
     ]
     assert {f[0] for v in fz.ALT_BAN_STEAM_FROZEN.values() for f in v} == {"dsntext"}
     assert set(fz.ALT_BAN_STEAM_FROZEN) == {"api/main.py"}
+    assert {f[0] for v in fz.MOTION_SIZE_FROZEN.values() for f in v} == {"constructed"}
+    assert set(fz.MOTION_SIZE_FROZEN) == {"api/main.py#complete"}
     for block, count, n_coarse, n_complete in BOTH_LAYER_BLOCKS:
         b_coarse = {k: v for k, v in block.items() if not k.endswith(ro_census.COMPLETE)}
         b_complete = {k: v for k, v in block.items() if k.endswith(ro_census.COMPLETE)}

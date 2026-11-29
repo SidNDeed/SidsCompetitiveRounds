@@ -852,7 +852,7 @@ async def _blocked_by(env, pid, tries=200):
 def test_v4_two_writers_on_one_ban_interleaved(monkeypatch):
     """Both writers wait on the target's identity lock held by a third
     connection; released, they run one after the other: one final text, one
-    record per change, each record's old text the text the other left."""
+    record per change, each record holding the words of its own change and no text."""
     async def body(env):
         _open(env)
         admin = await _admin(env)
@@ -884,6 +884,8 @@ def test_v4_two_writers_on_one_ban_interleaved(monkeypatch):
     assert len(recs) == 2, recs
     # N1: a record holds the words alone; one text was added, then changed by the second writer
     assert [r["d"]["details_change"] for r in recs] == ["added", "changed"], recs
+    # ... and no text: neither record holds either writer's words anywhere
+    assert not any(w in json.dumps(recs, default=str) for w in ("from writer one", "from writer two")), recs
 
 
 @pytest.mark.parametrize("first", ["unban", "writer"])
@@ -1033,6 +1035,10 @@ N8_ANSWERS = {
     ("GET", "/api/v1/team/series/{series_id}/state"): (200, "canceled"),
     ("GET", "/api/v1/mod/check/{steam_id}"): (200, "banned=True"),
     ("GET", "/api/v1/internal/recent-bans"): (200, "bans"),
+    # BAN-MAIL-1's two routes open to a banned account: the mint (Steam's check a stand-in that verifies the
+    # ticket) answers the ban session and the ban's facts; the appeal, sent with that session, answers its id
+    ("POST", "/api/v1/auth/steam/banned"): (200, "keys:ban_expires_at,ban_seconds_left,ban_token,banned_at"),
+    ("POST", "/api/v1/ban/appeal"): (200, "keys:accepted,id"),
 }
 
 
@@ -1080,6 +1086,9 @@ def _n8_requests(p, ids):
         ("GET", "/api/v1/mod/check/{steam_id}"): ("/api/v1/mod/check/%s" % sid, {}),
         ("GET", "/api/v1/internal/recent-bans"): (
             "/api/v1/internal/recent-bans", {"headers": {"X-Internal-Key": INTERNAL_KEY}}),
+        ("POST", "/api/v1/auth/steam/banned"): (
+            "/api/v1/auth/steam/banned", {"json": {"steam_id": sid, "ticket_hex": "00"}}),
+        ("POST", "/api/v1/ban/appeal"): "appeal",   # sent with the ban session the mint (sorted first) answered
     }
 
 
@@ -1093,6 +1102,10 @@ def test_v5_no_answer_to_the_banned_account_holds_either_text(monkeypatch):
         _open(env)
         _armed(env)
         env.mp.setattr(main, "_check_steam_session", _REAL_SESSION_CHECK)
+
+        async def verified(ticket_hex, steam_id, socket_s=6.0, wait_s=None):
+            return {"result": "OK", "steamid": steam_id, "ownersteamid": steam_id}, "OK"
+        env.mp.setattr(main, "_steam_ticket_check", verified)   # nothing leaves the process
         admin = await _admin(env)
         p = await _account(env)
         opponent = await env.player("N8 Opponent")
@@ -1118,12 +1131,19 @@ def test_v5_no_answer_to_the_banned_account_holds_either_text(monkeypatch):
                 " VALUES ($1, $2, $3, $4, $5, 'canceled', NOW())", series, p.id, *[s.id for s in seats])
             ids = {"tournament": str(tid), "lease": str(uuid.uuid4()), "opponent": opponent.sid,
                    "series": str(series)}
+            ban_token = None
             for (method, path), req in sorted(_n8_requests(p, ids).items()):
                 assert (method, path) in known, (method, path)
                 if req is None:
                     r = await asyncio.wait_for(_delete(c, p, token=TOKEN), BOUND)
+                elif req == "appeal":
+                    r = await c.post(path, json={"subject": "N8 appeal", "body": "N8 appeal body",
+                                                 "idempotency_key": uuid.uuid4().hex},
+                                     headers={"X-Ban-Token": ban_token or "none"})
                 else:
                     r = await c.request(method, req[0], **req[1])
+                if path == "/api/v1/auth/steam/banned":
+                    ban_token = (r.json() if r.status_code == 200 else {}).get("ban_token")
                 answers.append((method, path, r.status_code, _n8_word(r), r.text))
         return answers
     out = {}
@@ -1429,8 +1449,8 @@ SWEEP_SIGNATURES = ("hmac_signature", "sig")
 # letters in the field's place (the integrator's entry of 01:24:31Z, point 2). A probe the client cannot carry
 # stays a row that reads "not carried" with the client's own error, and the carried row stands beside it (the
 # integrator's entry of 02:14:42Z, point 2 (b)): "lonebytes", the surrogate's three UTF-8 bytes in a header (read
-# as latin-1, they arrive as three letters outside ASCII); "longest", a path or query field at the longest length
-# the client carries (SWEEP_URL_BOUND less the rest of the URL and 64), its length printed.
+# as latin-1, they arrive as three letters outside ASCII); "longest", a path or query field 64 characters under
+# the bound the client carries (SWEEP_URL_BOUND less the rest of the URL and 64), its length printed.
 SWEEP_PROBES = {"nul": "\x00", "lone": "\ud800", "nonascii": "é", "long": None, "longest": None,
                 "lonebytes": None}
 SWEEP_URL_BOUND = MAX_URL_LENGTH   # httpx 0.28.1: a URL, or a part of one, longer than this is InvalidURL
@@ -2071,3 +2091,63 @@ def test_checkin_an_id_outside_the_domain_answers_as_an_id_with_no_player(monkey
         assert out[(answer, FX_INSIDE)][0] == want[answer], (answer, out[(answer, FX_INSIDE)])
         for sid in FX_OUTSIDE:
             assert out[(answer, sid)] == (want[answer], 0), (answer, ascii(sid), out[(answer, sid)])
+
+
+def test_r2_a_search_holding_a_nul_sends_exactly_the_admin_checks_two_statements(monkeypatch):
+    """RULING-BAN-RECORD-R2 L2: a search that holds a NUL is answered with the empty page right after the admin
+    check (main.admin_list_bans). The observer of every statement the case's engine runs records exactly the
+    admin check's two, the roster's (admin_users) and the acting admin's own ban read (player_bans), in that
+    order, and no other, with a ban standing and the ledger's secret set. MUTANT with its control: the route's
+    own source with the NUL return taken out, compiled in main's namespace and put in the route's place for
+    one request, sends a statement more (the list's), so the exact list goes red; the real route, asked again
+    after it, sends the two."""
+    import inspect
+    import textwrap
+    out = {}
+    route = next(r for r in main.app.routes if getattr(r, "path", None) == "/api/v1/admin/banned-users")
+    src = textwrap.dedent(inspect.getsource(main.admin_list_bans))
+    nul = [line for line in src.split("\n") if line.lstrip().startswith('if "\\x00" in search: return')]
+    assert len(nul) == 1, nul
+    lines = [line for line in src.split("\n") if not line.startswith("@app.") and line not in nul]
+    space = {}
+    exec(compile("\n".join(lines), main.__file__, "exec"), main.__dict__, space)
+    mutant = space["admin_list_bans"]
+
+    async def body(env):
+        _open(env)
+        admin = await _admin(env)
+        live = await env.player("R2 Nul Account")
+        engine = env.sm.kw.get("bind")
+        assert engine is not None, env.sm.kw
+        seen = []
+
+        def listen(conn, cursor, statement, parameters, context, executemany):
+            seen.append(re.sub(r"\s+", " ", statement))
+        async with _client(env) as c:
+            await _ban(c, admin, live.sid)
+            _open(env, secret=True)
+            event.listen(engine.sync_engine, "before_cursor_execute", listen)
+            try:
+                for label, call in (("real", None), ("mutant", mutant), ("control", None)):
+                    seen.clear()
+                    if call is not None:
+                        env.mp.setattr(route.dependant, "call", call)
+                    q = {"admin_steam_id": admin, "hmac_signature": _sig(admin, "list_bans", ""),
+                         "search": "R2\x00Nul"}
+                    r = await c.get("/api/v1/admin/banned-users", params=q)
+                    if call is not None:
+                        env.mp.setattr(route.dependant, "call", main.admin_list_bans)
+                    out[label] = (r.status_code, r.json() if r.status_code == 200 else r.text[:200], list(seen))
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", listen)
+    case(monkeypatch, body, prefix="banrec")
+    for label, (status, answer, seen) in out.items():
+        print("[R2-NUL] %s: %s, %d statements: %s" % (label, status, len(seen), [s[:90] for s in seen]))
+    for label in ("real", "control"):
+        status, answer, seen = out[label]
+        assert status == 200 and answer == {"bans": [], "total": 0, "limit": None, "offset": 0}, (label, answer)
+        assert len(seen) == 2, (label, seen)
+        assert "admin_users" in seen[0] and "player_bans" not in seen[0], (label, seen)
+        assert "player_bans" in seen[1] and "admin_users" not in seen[1], (label, seen)
+    m_status, _m_answer, m_seen = out["mutant"]
+    assert len(m_seen) > 2 and m_seen[:2] == out["real"][2], ("the mutant sent the same list", m_status, m_seen)

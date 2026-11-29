@@ -28,6 +28,8 @@ TABLE_CLASSES = {
                                "moderation records kept while the ban stands"),
     "ban_notice_days": (NO_LINK, "the notice pass's count of posts a UTC day; no column names an account"),
     "ban_regions": (LEFT, "the region of a banned account's verified connection; kept while the ban stands"),
+    "ban_sessions": (LEFT, "the ban session of an account under an active ban (BAN-MAIL-1); minted only under a "
+                           "ban, it opens the three ban routes alone and is judged by the active ban each request"),
     "bets": (LIVE, "an unsettled 1v1 wager on a series the account plays ends with the series (the void "
                    "refunds it); the account's own wager on another's series settles by a game it is not in"),
     "booster_grants": (LEFT, "the booster gold grant ledger"),

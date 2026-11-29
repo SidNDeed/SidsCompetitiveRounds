@@ -38,7 +38,9 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # signals: three tables and their indexes, and FAQ message 1's revision,
 # every step inside a guard) likewise. 431 (records kept for an account
 # under an active ban: two tables and their indexes, and FAQ message 1's
-# next revision, every step inside a guard) likewise.
+# next revision, every step inside a guard) likewise. 430 (ban sessions: a
+# table and its index, and the kind and delivery checks of mail, every step
+# inside a guard, in two transactions) likewise.
 # 434 (trading with gold: four columns, five CHECKs, the replaced guard and
 # three tables, every step inside a guard) likewise.
 OWNED = ("331_animal_title_ladders.sql",
@@ -53,6 +55,7 @@ OWNED = ("331_animal_title_ladders.sql",
          "421_oct3b_credit_held_ffa_games.sql",
          "426_ffa_game_claims.sql",
          "427_alt_signals.sql",
+         "430_ban_sessions.sql",
          "431_ban_links.sql",
          "434_pc_trade_gold.sql")
 
@@ -825,6 +828,20 @@ _EVERY_STATEMENT_GUARDED = {
         "unless exactly one such row or one already revised row stands, and a "
         "read-only post-check of the three marks, between BEGIN, the four SET "
         "LOCAL settings and COMMIT; a re-run issues no DDL and writes no row",
+    "430_ban_sessions.sql":
+        "two transactions. The first: one block that sets search_path for the "
+        "transaction to the current schema and the temporary schema last, one "
+        "catalog-guarded block that creates ban_sessions and its index and "
+        "marks the table while it is absent, or else refuses unless it carries "
+        "the mark, one block that replaces "
+        "mail_messages' kind check and mail_recipients' delivery check NOT "
+        "VALID only while the wider checks are absent, and one block that adds "
+        "mail_messages.appeal_of and marks it while it is absent, or else "
+        "refuses unless it carries the mark; the second: the same path block, "
+        "one block that validates each check only while it is not validated, "
+        "and a read-only post-check of the checks and the two marks; each "
+        "between BEGIN, the four SET LOCAL settings and COMMIT; a re-run "
+        "issues no DDL and writes no comment",
     "431_ban_links.sql":
         "one block that puts the session's temporary schema last in "
         "search_path for the transaction, "

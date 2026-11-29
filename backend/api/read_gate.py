@@ -29,6 +29,13 @@ Classes, and what the gate requires of each:
                 counts and refuses nothing
   PORTAL        the handler's portal token check runs as today; the gate
                 counts and refuses nothing
+  BAN           the two GET ban routes (BAN-MAIL-1): the handler's ban session
+                check (main._ban_caller, X-Ban-Token) runs; in log and
+                enforce the gate counts the request by the presence of its
+                ban token (it reads no table and authenticates nothing), and
+                in every stage it refuses nothing. A banned account holds no
+                session, so a gate that required one would refuse every read
+                these serve
   INTERNAL      the internal key, required by rate_limit_gate and by the
                 handler as today; the gate counts and refuses nothing
   BOT_ONLY      enforce: the internal key only (403 internal_key_required);
@@ -128,6 +135,7 @@ C_OPEN = "OPEN"
 C_WRITE_ON_GET = "WRITE_ON_GET"
 C_ADMIN_SIGNED = "ADMIN_SIGNED"
 C_PORTAL = "PORTAL"
+C_BAN = "BAN"
 C_INTERNAL = "INTERNAL"
 C_BOT_ONLY = "BOT_ONLY"
 C_PLAYER = "PLAYER"
@@ -359,6 +367,14 @@ PORTAL: frozenset = frozenset({
     "/api/v1/i18n/proposals",
 })
 
+# The GET routes of a banned account's own ban session (BAN-MAIL-1, BAN-R1):
+# the handler requires X-Ban-Token through main._ban_caller and nothing else
+# reads that header's value. Counted by presence only (_presence_class).
+BAN: frozenset = frozenset({
+    "/api/v1/ban/appeal",
+    "/api/v1/ban/me",
+})
+
 # INTERNAL is every /api/v1/internal/* GET by prefix, plus these two, which
 # check the internal key in their handlers. Unchanged in every stage.
 INTERNAL_PREFIX = "/api/v1/internal/"
@@ -407,10 +423,10 @@ PROBE: frozenset = frozenset({PROBE_PATH})
 # The classes the gate never refuses for want of a read credential. The
 # client sends a request to any of these whatever the advertised stage; it is
 # published in /api/v1/mod-version as `read_gate_open`.
-UNGATED_CLASSES = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL)
+UNGATED_CLASSES = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN)
 # Classes exempt from the never-loaded 503 (their behaviour does not depend on
 # the stage).
-_UNKNOWN_EXEMPT = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL)
+_UNKNOWN_EXEMPT = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN)
 # Classes that never take the version exemption for an operator key.
 _NO_OPERATOR_VERSION_EXEMPTION = (C_WRITE_ON_GET, C_PLAYER, C_BOT_ONLY)
 
@@ -428,6 +444,8 @@ def route_class(template: str) -> str:
         return C_ADMIN_SIGNED
     if template in PORTAL:
         return C_PORTAL
+    if template in BAN:
+        return C_BAN
     if template.startswith(INTERNAL_PREFIX) or template in INTERNAL_NAMED:
         return C_INTERNAL
     if template in BOT_ONLY:
@@ -874,6 +892,8 @@ def _presence_class(request, cls: str) -> str:
         return "admin_signature"
     if cls == C_PORTAL and request.headers.get("X-Portal-Token"):
         return "portal_token"
+    if cls == C_BAN and request.headers.get("X-Ban-Token"):
+        return "ban_token"
     return "other"
 
 
@@ -894,7 +914,7 @@ async def read_gate(request: Request) -> None:
     host = _client_host(request)
     agent = request.headers.get("User-Agent")
     mode = await current_mode()
-    if cls in (C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL):
+    if cls in (C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN):
         if mode in ("log", "enforce"):
             census_add(template, method, _presence_class(request, cls), "", version_present,
                   False, host, agent)

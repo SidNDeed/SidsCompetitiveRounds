@@ -766,7 +766,8 @@ def test_route_manifest_net_seat_is_exhaustive_and_fails_closed_on_drift():
     # mail relay routes, the pending-DM recheck, the face preview, the batch discard) plus main's 6
     # verified-reads control routes; the auto-log upload and prune, added on both sides, count once.
     # The two sides' own histories follow: the lane's on the assertion, main's below it.
-    assert len(manifest) == 443   # TRADE-GOLD-1 (migration 434) with main a07b60b5 merged in: 441 plus POST /api/v1/admin/pc/trades/gold-pause and POST /api/v1/admin/pc/trades/review-params (statically-nonconsumer, in the group of the trade reversal, first fingerprints by the re-pin tool, confirmed by its dry run after the write); ALT-BAN-1 (turn 2, step 6): 440 plus GET /api/v1/admin/bans/links (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-RECORD-1 (migration 429): 439 plus POST /api/v1/admin/ban/details (statically-nonconsumer, first fingerprint by the re-pin tool); QAPPLY-1: 438 plus the held-report Credit route (statically-nonconsumer, in the group of Accept and Discard); MODLOG-1 at its merge of main ac07e3e5 (migration 420): 436 plus the moderator log's two read routes (statically-nonconsumer); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
+    # TRADE-GOLD-1 (migration 434) with main a07b60b5 merged in: 441 plus POST /api/v1/admin/pc/trades/gold-pause and POST /api/v1/admin/pc/trades/review-params (statically-nonconsumer, in the group of the trade reversal, first fingerprints by the re-pin tool, confirmed by its dry run after the write).
+    assert len(manifest) == 445   # BAN-MAIL-1 step 6: 444 plus GET /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 5: 443 plus POST /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 4: 442 plus GET /api/v1/ban/me (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 3: 441 plus POST /api/v1/auth/steam/banned (statically-nonconsumer, first fingerprint by the re-pin tool); ALT-BAN-1 (turn 2, step 6): 440 plus GET /api/v1/admin/bans/links (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-RECORD-1 (migration 429): 439 plus POST /api/v1/admin/ban/details (statically-nonconsumer, first fingerprint by the re-pin tool); QAPPLY-1: 438 plus the held-report Credit route (statically-nonconsumer, in the group of Accept and Discard); MODLOG-1 at its merge of main ac07e3e5 (migration 420): 436 plus the moderator log's two read routes (statically-nonconsumer); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
     # admin evidence report re-land (2026-10-29), claude/admin-evidence-server refit onto main 3fc331e2: main's 426 plus the lane's 4 (the four GET report routes under /api/v1/internal/evidence-report/: game, series, pair and player, the admin-authorized-consumer class), confirmed by the re-pin dry run
     # combat evidence re-land (2026-10-29), claude/combat-evidence-server refit onto main 3f4c9fc9: main's 424 plus the lane's 2 (the combat record route and the admin combat-evidence view), confirmed by the re-pin dry run
     # card draw evidence re-land (2026-10-29), claude/card-draw-server refit onto main 15da9a83: main's 421 plus the lane's 3 (the card record route, the admin card-evidence view and the card-pool census registration), measured by the step 5 dry re-pin of the refit (424 live) and written by its commit (b)
@@ -820,7 +821,8 @@ def test_route_manifest_net_seat_is_exhaustive_and_fails_closed_on_drift():
     # trunk fold (2026-10-15): the union of the lane's 395 and main's 395 over their shared 387 is
     # 401: the lane's 6 plus main's 6 plus the 2 auto-log routes both sides added (all
     # statically-nonconsumer). The lane's history is on the assertion, main's below it.
-    assert len(static) == 438   # TRADE-GOLD-1 (migration 434) with main a07b60b5 merged in: 436 plus the trade gold pause and review parameters routes; ALT-BAN-1 (turn 2, step 6): 435 plus the ban links route; BAN-RECORD-1 (migration 429): 434 plus the ban details route; QAPPLY-1: 433 plus the held-report Credit route; MODLOG-1 at its merge of main ac07e3e5 (migration 420): 431 plus the moderator log's two read routes; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
+    # TRADE-GOLD-1 (migration 434) with main a07b60b5 merged in: 436 plus the trade gold pause and review parameters routes.
+    assert len(static) == 440   # BAN-MAIL-1 step 6: 439 plus GET /api/v1/ban/appeal; BAN-MAIL-1 step 5: 438 plus POST /api/v1/ban/appeal; BAN-MAIL-1 step 4: 437 plus GET /api/v1/ban/me; BAN-MAIL-1 step 3: 436 plus the ban session mint; ALT-BAN-1 (turn 2, step 6): 435 plus the ban links route; BAN-RECORD-1 (migration 429): 434 plus the ban details route; QAPPLY-1: 433 plus the held-report Credit route; MODLOG-1 at its merge of main ac07e3e5 (migration 420): 431 plus the moderator log's two read routes; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
     # combat evidence re-land (2026-10-29): main's 423 plus the lane's 2, both statically-nonconsumer (426 rows, one sentinel-exercised)
     # card draw evidence re-land (2026-10-29): main's 420 plus the lane's 3, all statically-nonconsumer (424 rows, one sentinel-exercised; measured by the step 5 dry re-pin of the refit, written by its commit (b))
     # identity-clock evidence re-land (2026-10-29): main's 417 plus the lane's 3, all statically-nonconsumer (421 rows, one sentinel-exercised)
@@ -1276,7 +1278,17 @@ def test_the_helper_closure_stays_affordable():
     # GET /api/v1/read-gate/probe, position 219 of 438, the same route and
     # value as on main e36c1dcb. The bound goes back to 87, main's bound, for
     # that reason and no other; the move to 98 stays in the history.
-    assert code_median <= 87, f"median code closure {code_median} of {total}"
+    # BAN-MAIL-1 step 2 (the read gate's BAN class): the same walk with the
+    # same route seeds over the lane's tree, 440 routes: 87 measured at
+    # GET /api/v1/tournaments/players/{steam_id}/tournaments of 6239 indexed
+    # bindings with step 1's read_gate.py, 89 at
+    # GET /api/v1/tournaments/internal/watch of 6241 with step 2's, the rank
+    # position 220 on both. +2 on every GET route: the gate's two new names,
+    # C_BAN and the set BAN, which route_class runs on every GET (and
+    # _presence_class and read_gate test). Executed, not folded by a shared
+    # name. The bound moves to 93, ~5% over the measurement, for that reason
+    # and no other.
+    assert code_median <= 93, f"median code closure {code_median} of {total}"
     # Discord collection landing (2026-09-26): the p90 moved for measured
     # growth. The same walk with the same route seeds over each tree:
     #
@@ -2006,6 +2018,21 @@ def test_the_helper_closure_stays_affordable():
     # health route reaches through file_word. No other code binding of that
     # closure is new. The bound moves to 647, the measured value, for that
     # reason and no other; the whole closure's worst (939) stays under 984.
+    # BAN-MAIL-1 (2026-11-27): 650 measured at GET /api/v1/health, of 6266
+    # indexed bindings: 649 at step 2's read gate (of 6241; +2 by name,
+    # read_gate.C_BAN and read_gate.BAN, which route_class reads) and +1 at
+    # step 3, main._BAN_MAIL_BUILD, the health word both arms carry. The
+    # bound moves to 650, the measured value, for those reasons and no other;
+    # the whole closure's worst (942) stays under 984, and the code p90 (230)
+    # under 239.
+    # STACK-2 (2026-11-27), the stack of BAN-MAIL-1, OVT-LEAVE-S1 and the
+    # motion size lane over main a07b60b5, measured by this walk on the
+    # stack's tree: 444 routes, 6290 indexed bindings (main's 6238 plus the
+    # three lanes' 29, 4 and 19); code median / p90 / worst 89 / 230 / 650 at
+    # GET /api/v1/health, whole worst 942. The motion size lane's health word
+    # is the literal 1 and adds no binding, and the held-seat helper is in no
+    # /health closure, so every bound above (median 93, worst 650) and the
+    # route counts (445 rows, 440 static) stand as BAN-MAIL-1 measured them.
     # Trading with gold (TRADE-GOLD-1) on base 7e9dee00 (2026-11-25): 620
     # measured at GET /api/v1/health of 6106 indexed bindings (607 of 6055 at
     # 7e9dee00): +13 by name, all reached through the health route's two new
@@ -2032,7 +2059,7 @@ def test_the_helper_closure_stays_affordable():
     # error reads params_unreadable). None removed, no other code binding of
     # that closure is new. The bound moves to 662, the measured value, for
     # that reason and no other.
-    assert code_worst <= 662, f"worst code closure {code_worst} of {total}"
+    assert code_worst <= 650, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is

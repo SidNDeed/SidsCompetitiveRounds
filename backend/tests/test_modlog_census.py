@@ -723,6 +723,8 @@ CLOSED = {
             ('POST', '/api/v1/artist/submit-cosmetic-frame'),
             ('POST', '/api/v1/artist/submit-cosmetic-gif'),
             ('POST', '/api/v1/auth/steam'),
+            ('POST', '/api/v1/auth/steam/banned'),   # BAN-MAIL-1: the ban session's mint
+            ('POST', '/api/v1/ban/appeal'),   # BAN-MAIL-1: the banned account's appeal
             ('POST', '/api/v1/bug-reports'),
             ('POST', '/api/v1/chat/post'),
             ('POST', '/api/v1/client/compat-outcome'),
@@ -869,7 +871,7 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 63, 'read_upkeep': 59, 'service': 27}
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 65, 'read_upkeep': 59, 'service': 27}
 
 
 def closed_failures(census=None):

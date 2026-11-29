@@ -153,20 +153,11 @@ def _census_line(rows):
 # text(_BAN_NOTICE_DUE_SQL.format(active=player_ban_active_sql("pb"))). Fix 1's M1 (2c689e49) ranks due pairs by their
 # qualifying shared codes alone, so the read joins player_bans through player_ban_active_sql formatted from literals;
 # before it the statement was text(_BAN_NOTICE_DUE_SQL), read whole. The other four counts stay.
-# TRADE-GOLD-1 (migration 434) with main a07b60b5 merged in (2026-11-27), measured by _measure on main (the line above,
-# equal to its pin) and on the merged tree: expanded 121 -> 125 and read 117 -> 115, the lane's own step (measured at
-# its base and tip on 25 Nov: expanded +4, read -2, all in main._pc_trades_read_tx, GET /api/v1/pc/trades, whose
-# statements append the read's first-generation filter unless the caller states the second generation's capability);
-# bounded, judged and remaining stay. The main.py line keys of this file moved with the lane's code above them (22
-# keys, each carried by main.py's own diff from main's lines, in the same function, its line text equal at both ends).
-# TRADE-GOLD-1 fix 1 (2026-11-27), measured by _measure at 8519d017 (the line above) and at ab2aa81e: read 115 -> 116
-# by one new place, main._pc_trade_replay's read of the spent nonce's trade row (_PC_TRADE_ROW_SQL + its WHERE, H2: the
-# replay compares the row's digest and generation with the request's before it answers the stored projection, which
-# it then builds from that row). No place is gone; bounded, expanded, judged and remaining stay.
-# TRADE-GOLD-1 fix 2 (2026-11-28): the census line stays as measured; 22 of this file's 29 main.py line keys moved by
-# 33 lines with fix 2's main.py above them, each carried by main.py's own diff from 0e138f3f, in the same function,
-# its line text equal at both ends.
-CENSUS_LINE = {"bounded": 31, "expanded": 125, "judged": 4, "read": 116, "remaining": 11}
+# BAN-MAIL-1 (2026-11-27), measured by _measure at the lane's tip f6fdf973 (and 119 at its step 5, 9aa963ea): read
+# 117 -> 120 by three places that read player_bans through a module constant read whole: main._ban_session_ban
+# (_BAN_SESSION_BAN_SQL, step 3), main.ban_appeal_send (_BAN_APPEAL_FANOUT_SQL, step 5) and main._mail_write_message
+# (_MAIL_FANOUT_SQL, whose 'ban_page' arm reads the recipient's active ban, step 6). The other four counts stay.
+CENSUS_LINE = {"bounded": 31, "expanded": 121, "judged": 4, "read": 120, "remaining": 11}
 
 
 def test_the_census_line_is_as_measured(base):

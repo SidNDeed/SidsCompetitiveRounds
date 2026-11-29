@@ -297,8 +297,10 @@ _DYNAMIC_DDL = {
     "415_mail_send_receipts.sql": "drops every foreign key of mail_messages that covers in_reply_to "
                                   "(FK_DROPPED_DYNAMIC)",
     "416_lobby_invites.sql": "drops the old CHECK of mail_messages.kind (contype 'c'): no foreign key, no trigger",
-    "434_pc_trade_gold.sql": "adds five CHECKs to pc_trades and drops its CHECK pc_trades_two_sides (contype 'c'); "
-                             "its three tables carry no foreign key; no trigger",
+    "430_ban_sessions.sql": "drops the old CHECKs of mail_messages.kind and mail_recipients.delivery (contype 'c') "
+                            "and adds their successors NOT VALID, and its two other EXECUTEs write its marks "
+                            "(COMMENT ON TABLE ban_sessions, COMMENT ON COLUMN mail_messages.appeal_of): no "
+                            "foreign key, no trigger",
 }
 
 
