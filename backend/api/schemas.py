@@ -1071,6 +1071,13 @@ class HealthResponse(BaseModel):
     # without it raises instead of silently leaving the key out. Absent on
     # any build before that batch, which is how the old build reads.
     pc_motion: int
+    # motion_size_build: release-train verification plumbing, not a design
+    # mechanism (1 = the atlas route answers the larger size names too). Build
+    # identity only: the literal 1 in each of main.health_check's two
+    # HealthResponse constructors (the answer with the database and the
+    # degraded answer), equal on both roles by construction. Probed by the
+    # release train, read by nothing else (#306). No default; absent before it.
+    motion_size_build: int
     # title_ladders: how many ladders the catalogue this build serves holds
     # (main._title_ladders_health_word -> title_ladders.LADDERS): 32 on the
     # five-tier build (board row 29). DERIVED on every request from the list
@@ -1393,6 +1400,26 @@ class HealthResponse(BaseModel):
     # by nothing else (#306). No default, as above. Absent on any build before
     # it.
     ban_sweep_build: int
+    # ban_answers_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_ANSWERS_BUILD; 1 = in this build GET /mod/check
+    # reads the ban of an id that has no players row too, and the account
+    # deletion refuses an account under an active ban). It names build
+    # identity only. A code constant, equal on both roles by construction, so
+    # the train can read it through the edge; this is the key that tells a
+    # stale box from a refreshed one (learnings 780, 794, 1186). Probed by the
+    # release train and read by nothing else (#306). No default, as above.
+    # Absent on any build before it.
+    ban_answers_build: int
+    # ban_record_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_RECORD_BUILD; 1 = in this build a ban keeps the
+    # account's name and the moderators' details, the admin list answers them,
+    # POST /api/v1/admin/ban/details writes them and the account deletion
+    # clears them). It names build identity only. A code constant, equal on
+    # both roles by construction, so the train can read it through the edge;
+    # this is the key that tells a stale box from a refreshed one (learnings
+    # 780, 794, 1186). Probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    ban_record_build: int
     # bot_text_build: release-train verification plumbing, not a design
     # mechanism (main._BOT_TEXT_BUILD; 1 = in this build typed text in the
     # api's Discord posts and DMs and in the bot's messages passes one helper
@@ -1460,6 +1487,37 @@ class HealthResponse(BaseModel):
     # only; never anything about the list's contents or any address. No
     # default.
     conn_ranges: str
+    # alt_signals_build: release-train verification plumbing, not a design
+    # mechanism (main._ALT_SIGNALS_BUILD; 1 = this build may record the
+    # alternate-account signals at a verified sign-in while a key is loaded,
+    # deletes them with the account, and runs their retention pass on the
+    # primary). It names build identity only. A code constant, equal on both
+    # roles by construction, so the train can read it through the edge.
+    # Probed by the release train and read by nothing else (#306). No
+    # default, as above. Absent on any build before it.
+    alt_signals_build: int
+    # alt_signals_key: the loaded signal key's id, or "absent" (none set) or
+    # "refused" (the value set failed its check): alt_signals.key_word(). The
+    # id only, never the key. In memory, so both arms answer it. No default.
+    alt_signals_key: str
+    # alt_ban_build: release-train verification plumbing, not a design
+    # mechanism (main._ALT_BAN_BUILD; 1 = this build carries ALT-BAN-1: the
+    # region reader, and the recording of a verified connection of an account
+    # under an active ban, kept while the ban stands). Build identity only. A
+    # code constant, equal on both roles by construction. Probed by the release
+    # train and read by nothing else (#306). No default. Absent before it.
+    alt_ban_build: int
+    # ban_mail_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_MAIL_BUILD; 1 = this build carries BAN-MAIL-1: the
+    # ban session's mint, its three routes and the appeal). Build identity
+    # only. A code constant, equal on both roles by construction. Probed by the
+    # release train and read by nothing else (#306). No default.
+    ban_mail_build: int
+    # ban_region_file: geo_region.file_word(): "absent" (no file staged),
+    # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
+    # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
+    # the file's records. No default.
+    ban_region_file: str
     # Which ROLE answered. Before this, /health was byte-identical on the
     # primary and on the read standby -- same status, same version, same
     # database -- so nothing on the network could tell a box that SKIPS writes

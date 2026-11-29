@@ -165,6 +165,11 @@ def _base_sql():
             "ALTER TABLE mail_messages ADD COLUMN IF NOT EXISTS recipient_count INTEGER NULL;")),
         "ALTER TABLE mail_messages " + _from_file("330_mail_discord_relay.sql", re.escape(
             "ADD COLUMN IF NOT EXISTS via TEXT NOT NULL DEFAULT 'game';")),
+        # 430's column, which main's mail SQL reads and writes: the file's own
+        # block that adds mail_messages.appeal_of with its mark (it reads
+        # mail_messages and the catalog only); nothing else of 430 is taken,
+        # and the kind check stays 297's
+        _from_file("430_ban_sessions.sql", r"DO \$m430column\$\n.*?\nEND \$m430column\$;"),
         # the sender gates and the recipient cap read the ban (bans part 2a):
         # the ban read's tables, from the model metadata, no rows
         *(stmt + ";" for stmt in ban_read_ddl()),

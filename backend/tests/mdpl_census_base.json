@@ -22,6 +22,7 @@
     "ovt_lobbies",
     "ovt_queue",
     "ovt_series",
+    "player_bans",
     "players",
     "queue_leases",
     "ranked_queue",
@@ -452,6 +453,7 @@
     "ovt_lobbies",
     "ovt_queue",
     "ovt_series",
+    "player_bans",
     "players",
     "queue_leases",
     "ranked_queue",
@@ -741,6 +743,7 @@
   "_mail_censor_or_raise | INSERT INTO mail_censor_hits (sender_id) VALUES (:sid) | 0": {
    "class": "KEY",
    "entries": [
+    "ban_appeal_send",
     "mail_reply",
     "mail_send"
    ],
@@ -777,11 +780,13 @@
    "class": "CLEAR",
    "entries": [
     "admin_ban",
+    "admin_ban_details",
     "admin_mail_broadcast",
     "admin_mail_bulk_grant",
     "admin_mail_bulk_grant_revoke",
     "admin_moderation_case_act",
     "admin_unban",
+    "ban_appeal_send",
     "internal_moderation_case_act",
     "invite_send",
     "mail_block_add",
@@ -797,6 +802,7 @@
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 0": {
    "class": "KEY",
    "entries": [
+    "ban_appeal_send",
     "mail_reply",
     "mail_report",
     "mail_send"
@@ -816,6 +822,7 @@
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 1": {
    "class": "KEY",
    "entries": [
+    "ban_appeal_send",
     "mail_reply",
     "mail_report",
     "mail_send"
@@ -1407,6 +1414,7 @@
     "ovt_lobbies",
     "ovt_queue",
     "ovt_series",
+    "player_bans",
     "players",
     "queue_leases",
     "ranked_queue",
@@ -1458,6 +1466,7 @@
     "ovt_lobbies",
     "ovt_queue",
     "ovt_series",
+    "player_bans",
     "players",
     "queue_leases",
     "ranked_queue",
@@ -1611,6 +1620,7 @@
     "ovt_lobbies",
     "ovt_queue",
     "ovt_series",
+    "player_bans",
     "players",
     "queue_leases",
     "ranked_queue",
@@ -1740,6 +1750,7 @@
     "ovt_lobbies",
     "ovt_queue",
     "ovt_series",
+    "player_bans",
     "players",
     "queue_leases",
     "ranked_queue",
@@ -1792,6 +1803,7 @@
     "ovt_lobbies",
     "ovt_queue",
     "ovt_series",
+    "player_bans",
     "players",
     "queue_leases",
     "ranked_queue",
@@ -2281,6 +2293,55 @@
    "held": [],
    "keys": [],
    "phases": []
+  },
+  "ban_appeal_send | INSERT INTO mail_inbox_rev (recipient_id, rev) SELECT r.recipient_id, 1  | 0": {
+   "class": "KEY",
+   "entries": [
+    "ban_appeal_send"
+   ],
+   "held": [
+    "mail_inbox_rev",
+    "mail_messages",
+    "moderation_cases"
+   ],
+   "keys": [
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "B"
+   ]
+  },
+  "ban_appeal_send | INSERT INTO mail_messages (id, sender_id, kind, thread_id, in_reply_to,  | 0": {
+   "class": "KEY",
+   "entries": [
+    "ban_appeal_send"
+   ],
+   "held": [
+    "mail_messages",
+    "moderation_cases"
+   ],
+   "keys": [
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "B"
+   ]
+  },
+  "ban_appeal_send | INSERT INTO mail_recipients (message_id, recipient_id, kind, delivery) S | 0": {
+   "class": "KEY",
+   "entries": [
+    "ban_appeal_send"
+   ],
+   "held": [
+    "mail_messages",
+    "moderation_cases"
+   ],
+   "keys": [
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "B"
+   ]
   },
   "block_player | INSERT INTO player_blocks (blocker_id, blocked_id) VALUES (:b, :bl) ON C | 0": {
    "class": "CLEAR",
@@ -3578,6 +3639,7 @@
  "step1": {
   "A": [
    "admin_actions / NO KEY UPDATE",
+   "ban_sessions / UPDATE",
    "chat_messages / NO KEY UPDATE",
    "chat_mutes / NO KEY UPDATE",
    "ffa_assembly_seats / NO KEY UPDATE",
@@ -3628,6 +3690,7 @@
    "pc_portrait_nonces / UPDATE",
    "pc_portraits / NO KEY UPDATE",
    "pending_dms / UPDATE",
+   "player_bans / NO KEY UPDATE",
    "player_blocks / UPDATE",
    "players / UPDATE OWN ROW",
    "queue_blocks / UPDATE",
@@ -3653,6 +3716,8 @@
  "unread": [
   "_ban_void_apply | text(_cancel)",
   "_discord_fix_probe | text(_DISCORD_FIX_PROBE)",
-  "_report_rows | text(sql)"
+  "_report_rows | text(sql)",
+  "alt_relations | text(_alt_relation_sql('addr_mark'))",
+  "alt_relations | text(_alt_relation_sql('block_mark'))"
  ]
 }

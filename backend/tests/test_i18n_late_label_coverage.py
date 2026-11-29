@@ -689,6 +689,8 @@ COMPOSED = {
         'an admin, portal or evidence surface, not a player label',
     ('main.py', 'c', 'Auto mod removed message from in and muted them for min offense matche'):
         'a Discord message or admin alert, not a client surface',
+    ('main.py', 'c', 'Ban appeal from'):
+        'a Discord message or admin alert, not a client surface',
     ('main.py', 'c', 'Ban rate flag admin hit bans in minutes further bans are blocked until'):
         'a Discord message or admin alert, not a client surface',
     ('main.py', 'c', 'MIN MOD VERSION auto raised to players adopted and no older version pl'):
@@ -722,6 +724,13 @@ COMPOSED = {
     ('main.py', 'line', 'rows received before this capture this report own game number'):
         'an admin, portal or evidence surface, not a player label',
     ('main.py', 'lt', 'ms'):
+        'a number with its unit symbol',
+    # main.py _alt_limits (the alternate-account passes' time limits, 71bad8fa): "%dms" % lock_ms and
+    # "%dms" % statement_ms, the bind values of set_config('lock_timeout') and ('statement_timeout') in
+    # _ALT_LIMITS_SQL. Sent to the database only, never in an answer: no player sees either text.
+    ('main.py', 'lt', 'dms'):
+        'a number with its unit symbol',
+    ('main.py', 'st', 'dms'):
         'a number with its unit symbol',
     ('main.py', 'lv', 'dms'):
         'a number with its unit symbol',

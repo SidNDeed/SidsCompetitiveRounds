@@ -877,7 +877,17 @@ class PlayerBan(Base):
     it was written with. Migration 417 adds a unique index on steam_id over the
     rows with unbanned_at NULL: one open row per key, so the ban writer closes
     an ended row (unbanned_at = expires_at, unbanned_by_steam_id =
-    main.BAN_CLOSED_BY_EXPIRY) in the transaction that inserts the next ban."""
+    main.BAN_CLOSED_BY_EXPIRY) in the transaction that inserts the next ban.
+
+    What a ban remembers (BAN-RECORD-1, migration 429): display_name_at_ban,
+    the name the account's live players row carried when the ban was written
+    (after the display-name rule; NULL when there was no usable one), or the
+    name an admin gave it later (POST /api/v1/admin/ban/details); details,
+    the moderators' own text (at most 2000 characters, CHECK
+    ck_player_bans_details_len), and details_at, when that text last
+    changed. Only the ban writer (main._apply_ban_core, the name) and the
+    details route write them; account deletion sets all three NULL on every
+    ban row of the account, in its own transaction."""
     __tablename__ = "player_bans"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -888,6 +898,19 @@ class PlayerBan(Base):
     unbanned_at = Column(DateTime(timezone=True), nullable=True)
     unbanned_by_steam_id = Column(String(20), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=True)
+    display_name_at_ban = Column(Text, nullable=True)
+    details = Column(Text, nullable=True)
+    details_at = Column(DateTime(timezone=True), nullable=True)
+
+
+# The longest text of player_bans.details, in characters (code points, as
+# PostgreSQL's char_length counts them): migration 429's CHECK
+# ck_player_bans_details_len holds the same bound in the table, and the details
+# route refuses a longer text with 422 (main._ban_details_text).
+BAN_DETAILS_MAX = 2000
+# The longest name kept with a ban, in characters: the display-name rule's
+# bound (the registration route's display_name, max_length 64).
+BAN_NAME_MAX = 64
 
 
 # The longest a ban can last, measured from its row's start (banned_at): 8760
@@ -1499,7 +1522,12 @@ class MailMessage(Base):
     audited, and bypasses preferences and blocks (B-12); kind 'invite' is an
     invite's mail row (LobbyInvite, migration 416), written by the invite
     routes under a reserved key and never read by its sender's mail routes;
-    everything else is 'direct'."""
+    kind 'ban_appeal' is a banned account's appeal (migration 430), its own
+    thread; everything else is 'direct'. appeal_of (migration 430) is the
+    players id of the account whose appeal opened the thread: the appeal
+    writes its sender's id, a reply copies its parent's, every other row
+    holds NULL; no foreign key, so it outlives the purge of any message
+    of the thread."""
     __tablename__ = "mail_messages"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1528,9 +1556,15 @@ class MailMessage(Base):
     # mapping exists precisely so that the day something does construct one,
     # the column is not sent as an explicit NULL against its own NOT NULL.
     via = Column(Text, nullable=False, server_default=FetchedValue())
+    # The comment is migration 430's mark on the column, the literal 430
+    # writes when it adds it: a database built from these models holds the
+    # column marked, so 430 run on it finds the column its own and goes on
+    # (430's CREATE OR REFUSE). test_ban_mail_migration_pg requires the two
+    # literals equal.
+    appeal_of = Column(UUID(as_uuid=True), nullable=True, comment="ban mail appeal mark, migration 430")
 
     __table_args__ = (
-        CheckConstraint("kind IN ('direct', 'system_broadcast', 'invite')", name="ck_mail_messages_kind"),
+        CheckConstraint("kind IN ('direct', 'system_broadcast', 'invite', 'ban_appeal')", name="ck_mail_messages_kind"),
         UniqueConstraint("sender_id", "idempotency_key", name="uq_mail_messages_sender_idem"),
     )
 
@@ -1594,7 +1628,7 @@ class MailRecipient(Base):
 
     __table_args__ = (
         CheckConstraint("kind IN ('to', 'cc')", name="ck_mail_recipients_kind"),
-        CheckConstraint("delivery IN ('delivered', 'suppressed')", name="ck_mail_recipients_delivery"),
+        CheckConstraint("delivery IN ('delivered', 'suppressed', 'ban_page')", name="ck_mail_recipients_delivery"),
     )
 
 
@@ -1894,3 +1928,198 @@ class SeatEvidenceSeededKey(Base):
 
     key = Column(String(64), primary_key=True)
     seeded_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+# -- Alternate-account signals (migration 427) --------------------------------
+# Declared to match 427_alt_signals.sql column for column, constraints and
+# indexes included, as 416's tables are (test_alt_signals_migration_pg.py
+# holds the columns equal). The api reads and writes these tables with SQL
+# text only. Rows are keyed by the account's Steam id as text, with no
+# foreign key: a first sign-in can come before the players row, and account
+# deletion keeps the players row with its id replaced.
+
+class SteamSigninFacts(Base):
+    """One row per account: first and last recorded sign-in, the copy state
+    Steam last reported ('own', 'shared' or 'unknown') with the first and last
+    sign-in that read 'shared', the VAC and publisher ban flags with the first
+    and last sign-in that read each one true, and the count of days on which a
+    storage limit refused a row, with the last such day."""
+    __tablename__ = "steam_signin_facts"
+
+    steam_id = Column(Text, primary_key=True)
+    first_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    copy_state = Column(String(8), nullable=False, server_default=text("'unknown'"))
+    shared_first_at = Column(DateTime(timezone=True), nullable=True)
+    shared_last_at = Column(DateTime(timezone=True), nullable=True)
+    vac_banned = Column(Boolean, nullable=True)
+    vac_banned_first_at = Column(DateTime(timezone=True), nullable=True)
+    vac_banned_last_at = Column(DateTime(timezone=True), nullable=True)
+    publisher_banned = Column(Boolean, nullable=True)
+    publisher_banned_first_at = Column(DateTime(timezone=True), nullable=True)
+    publisher_banned_last_at = Column(DateTime(timezone=True), nullable=True)
+    over_limit_days = Column(Integer, nullable=False, server_default=text("0"))
+    over_limit_day = Column(Date, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("steam_id ~ '^[0-9]{1,20}$'", name="ck_steam_signin_facts_steam_id"),
+        CheckConstraint("copy_state IN ('own', 'shared', 'unknown')", name="ck_steam_signin_facts_copy_state"),
+        CheckConstraint("last_seen_at >= first_seen_at", name="ck_steam_signin_facts_seen"),
+        CheckConstraint("(shared_first_at IS NULL) = (shared_last_at IS NULL) AND shared_last_at >= shared_first_at",
+                        name="ck_steam_signin_facts_shared"),
+        CheckConstraint("(vac_banned_first_at IS NULL) = (vac_banned_last_at IS NULL)"
+                        " AND vac_banned_last_at >= vac_banned_first_at", name="ck_steam_signin_facts_vac"),
+        CheckConstraint("(publisher_banned_first_at IS NULL) = (publisher_banned_last_at IS NULL)"
+                        " AND publisher_banned_last_at >= publisher_banned_first_at",
+                        name="ck_steam_signin_facts_publisher"),
+        CheckConstraint("over_limit_days >= 0 AND (over_limit_days = 0) = (over_limit_day IS NULL)",
+                        name="ck_steam_signin_facts_over_limit"),
+        Index("ix_steam_signin_facts_last_seen", "last_seen_at"),
+    )
+
+
+class SteamFamilyShare(Base):
+    """One row per account, key id and owner mark: a keyed code of the
+    account that lent a borrowed copy (never its id), with the first and last
+    sign-in that read it."""
+    __tablename__ = "steam_family_shares"
+
+    steam_id = Column(Text, primary_key=True)
+    key_id = Column(Text, primary_key=True)
+    owner_mark = Column(LargeBinary, primary_key=True)
+    first_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        CheckConstraint("steam_id ~ '^[0-9]{1,20}$'", name="ck_steam_family_shares_steam_id"),
+        CheckConstraint("key_id ~ '^[0-9a-f]{12}$'", name="ck_steam_family_shares_key_id"),
+        CheckConstraint("octet_length(owner_mark) = 32", name="ck_steam_family_shares_owner_mark"),
+        CheckConstraint("last_seen_at >= first_seen_at", name="ck_steam_family_shares_seen"),
+        Index("ix_steam_family_shares_owner", "key_id", "owner_mark"),
+        Index("ix_steam_family_shares_last_seen", "last_seen_at"),
+    )
+
+
+class ConnMarker(Base):
+    """One row per account, UTC day, key id and address code: keyed codes of
+    the address and of its network block (never the address), the family (4
+    or 6), the connection class word, and the first and last sign-in of that
+    day from it."""
+    __tablename__ = "conn_markers"
+
+    steam_id = Column(Text, primary_key=True)
+    day = Column(Date, primary_key=True, server_default=text("CAST((now() AT TIME ZONE 'UTC') AS date)"))
+    key_id = Column(Text, primary_key=True)
+    addr_mark = Column(LargeBinary, primary_key=True)
+    block_mark = Column(LargeBinary, nullable=False)
+    family = Column(SmallInteger, nullable=False)
+    conn_class = Column(String(8), nullable=False, server_default=text("'unknown'"))
+    first_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    last_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        CheckConstraint("steam_id ~ '^[0-9]{1,20}$'", name="ck_conn_markers_steam_id"),
+        CheckConstraint("key_id ~ '^[0-9a-f]{12}$'", name="ck_conn_markers_key_id"),
+        CheckConstraint("octet_length(addr_mark) = 32", name="ck_conn_markers_addr_mark"),
+        CheckConstraint("octet_length(block_mark) = 32", name="ck_conn_markers_block_mark"),
+        CheckConstraint("family IN (4, 6)", name="ck_conn_markers_family"),
+        CheckConstraint("conn_class IN ('none', 'hosting', 'vpn', 'relay', 'tor', 'unknown')",
+                        name="ck_conn_markers_conn_class"),
+        CheckConstraint("last_at >= first_at", name="ck_conn_markers_seen"),
+        Index("ix_conn_markers_addr", "key_id", "addr_mark", "day", "steam_id"),
+        Index("ix_conn_markers_block", "key_id", "block_mark", "day", "steam_id"),
+        Index("ix_conn_markers_last_at", "last_at"),
+    )
+
+
+# -- Records kept for an account under an active ban (migration 431) ---------
+# Declared to match 431_ban_links.sql column for column, constraints and
+# indexes included (test_alt_ban_migration_pg.py holds the columns equal).
+# The api reads and writes these tables with SQL text only; no foreign key,
+# for 427's reasons.
+
+class BanRegion(Base):
+    """One row per account, region and connection class: the region of a
+    verified connection in plain words (a country, or a country and its
+    first subdivision; never a city, a postcode or a coordinate), the class
+    word, and the first and last sign-in that read it. Written only for an
+    account under an active ban."""
+    __tablename__ = "ban_regions"
+
+    steam_id = Column(Text, primary_key=True)
+    region = Column(Text, primary_key=True)
+    conn_class = Column(String(8), primary_key=True, server_default=text("'unknown'"))
+    first_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    last_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        CheckConstraint("steam_id ~ '^[0-9]{1,20}$'", name="ck_ban_regions_steam_id"),
+        CheckConstraint("char_length(region) BETWEEN 1 AND 130 AND region !~ '[\\x01-\\x1f\\x7f-\\x9f]'",
+                        name="ck_ban_regions_region"),
+        CheckConstraint("conn_class IN ('none', 'hosting', 'vpn', 'relay', 'tor', 'unknown')",
+                        name="ck_ban_regions_conn_class"),
+        CheckConstraint("last_at >= first_at", name="ck_ban_regions_seen"),
+        Index("ix_ban_regions_last_at", "last_at"),
+    )
+
+
+class BanLinkNotice(Base):
+    """One row per pair of a banned account and another account that
+    recorded the same address code: when the pair was found, and when its
+    admin notice was posted (NULL until then). No connection fact."""
+    __tablename__ = "ban_link_notices"
+
+    banned_steam_id = Column(Text, primary_key=True)
+    other_steam_id = Column(Text, primary_key=True)
+    noticed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    posted_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("banned_steam_id ~ '^[0-9]{1,20}$'", name="ck_ban_link_notices_banned_steam_id"),
+        CheckConstraint("other_steam_id ~ '^[0-9]{1,20}$'", name="ck_ban_link_notices_other_steam_id"),
+        CheckConstraint("banned_steam_id <> other_steam_id", name="ck_ban_link_notices_two"),
+        Index("ix_ban_link_notices_other", "other_steam_id"),
+        Index("ix_ban_link_notices_unposted", "noticed_at", postgresql_where=text("posted_at IS NULL")),
+    )
+
+
+class BanNoticeDay(Base):
+    """One row per UTC day: how many admin notices of linked accounts
+    committed on that day (at most 20). It names no account; account
+    deletion and the retention pass do not name it, and the notice pass
+    removes its days older than two. A post takes its slot by one statement
+    that adds one only while the count is under 20
+    (main._BAN_NOTICE_SLOT_SQL), in the post's own transaction, so a post
+    that does not commit takes none."""
+    __tablename__ = "ban_notice_days"
+
+    day = Column(Date, primary_key=True)
+    posts = Column(Integer, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("posts BETWEEN 1 AND 20", name="ck_ban_notice_days_posts"),
+    )
+
+
+class BanSession(Base):
+    """BAN-MAIL-1 (migration 430, BAN-R1): the ban session of an account
+    under an active ban, minted by POST /api/v1/auth/steam/banned after Steam
+    verified the ticket, and read by exactly three routes (GET /api/v1/ban/me,
+    POST and GET /api/v1/ban/appeal) through main._ban_caller, from the
+    X-Ban-Token header. At most one row per account (the mint replaces it);
+    only sha256(token) is stored. A row opens the three routes only while its
+    ban_id names the account's active ban and expires_at is ahead; no other
+    route reads this table. The account deletion removes the account's row."""
+    __tablename__ = "ban_sessions"
+
+    steam_id = Column(String(20), primary_key=True)
+    token_hash = Column(String(64), nullable=False)
+    ban_id = Column(UUID(as_uuid=True), ForeignKey("player_bans.id", ondelete="CASCADE", name="fk_ban_sessions_ban"),
+                    nullable=False)
+    issued_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_ban_sessions_token_hash"),
+        Index("ix_ban_sessions_ban", "ban_id"),
+    )

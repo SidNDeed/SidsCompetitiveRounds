@@ -303,6 +303,11 @@ ROW_SERIALIZED = {
     ("main", "_moderation_case_act"): (
         1, "the actor's read, under the EXCLUSIVE identity key _mail_lock_identities took just "
            "before (actor and subject in one ordered pass), before its first write"),
+    # BAN-FIRST-1: the account deletion.
+    ("main", "delete_player_data"): (
+        2, "the first takes no key and writes nothing: it refuses before the session check; the "
+           "second is under the EXCLUSIVE identity key the deletion itself takes just before "
+           "(the key the ban core takes), before its read of the account's row and its first write"),
     # STACK-SEAM-1 (R3): the held-report list's read form.
     ("main", "_qapply_verdict"): (
         1, "the held-report list's and digest's advisory read form (log=False): it takes no key and "
@@ -319,14 +324,16 @@ _ROW_LOCK_SQL = re.compile(r"\bFOR\s+(UPDATE|NO\s+KEY\s+UPDATE|SHARE|KEY\s+SHARE
 
 
 # F4: a BAN-class handler that writes reaches the locking helper, or one of
-# these functions, each of which takes the identity lock of the same key
-# itself (shared, or exclusive, which is stronger) before its ban read.
+# these functions, or is one of them, each of which takes the identity lock of
+# the same key itself (shared, or exclusive, which is stronger) before its ban
+# read (the account deletion, before its second; its first takes no key).
 IDENTITY_LOCKERS = {
     "_identity_lock_many": "exclusive identity locks of a roster, in the canonical order",
     "_enrollment_identity_gate": "the exclusive identity lock, then the ban read",
     "_pc_verified_actor": "the shared identity lock, then the ban read (player cards)",
     "_pc_claim_daily": "the shared identity lock, then the ban read (the bot's daily claim)",
     "_pc_bot_actor": "the shared identity lock, then the ban read (the bot's pack open)",
+    "delete_player_data": "the exclusive identity lock, the deletion key, then the ban read (a handler itself)",
 }
 _IDENTITY_LOCK_SQL = re.compile(r"pg_advisory_xact_lock(_shared)?\(hashtext\(")
 _I18N = ("the translation portal: it writes the portal session (issue, refresh, touch) and translation "
@@ -346,7 +353,7 @@ F4_LISTED = {
 
 def ban_writers_without_the_lock(rows, funcs_by_module, listed=None, lockers=None, texts=None):
     """Every BAN-class route that writes and reaches neither the locking
-    helper nor an identity locker, unless listed; every listed route that
+    helper nor an identity locker and is none, unless listed; every listed route that
     no longer needs its entry; every locker whose own body executes no
     identity lock (a statement the reader reads, StatementTexts)."""
     listed = F4_LISTED if listed is None else listed
@@ -357,7 +364,8 @@ def ban_writers_without_the_lock(rows, funcs_by_module, listed=None, lockers=Non
     for method, path, module, name, _deps in rows:
         if BAN not in res[(method, path)][1] or not reaches(funcs_by_module, module, name, _write_call):
             continue
-        if reaches(funcs_by_module, module, name, lambda c, cn: cn in LOCK_CALLERS or cn in lockers):
+        if name in lockers or reaches(funcs_by_module, module, name,
+                                      lambda c, cn: cn in LOCK_CALLERS or cn in lockers):
             continue
         need.add((method, path))
         if (method, path) not in listed:
@@ -814,6 +822,7 @@ SINGLE_KEY_TAKERS = {
     ("main", "admin_pc_portrait_clear"): _ONE,
     ("main", "music_rate"): _ONE,
     ("main", "delete_player_data"): _ONE,
+    ("main", "_ban_mint"): _ONE,   # BAN-MAIL-1: the ban session's mint
     ("main", "_grant_translator_achievements"): _ONE,
     ("main", "_apply_ban_core"): _ONE,
     ("main", "ffa_readmit_offer"): _ONE,
@@ -826,6 +835,9 @@ SINGLE_KEY_TAKERS = {
     # key; the helper takes the two-key PLAYER_DELETION_LOCK_CLASS key, another
     # family, so it is not listed here (test_mdpl_gate_bound_pg.py holds its takers).
     ("tournaments", "signup"): _ONE,
+    # ALT-BAN-1 step 4: the recording of a banned account's verified connection
+    # takes that account's key exclusive, as its transaction's first lock.
+    ("main", "_ban_ticket_seen"): _ONE,
 }
 
 # FIX-1B point 3: functions that reach both the shared read (LOCK_CALLERS) and an
@@ -842,6 +854,11 @@ SHARED_AND_EXCLUSIVE = {
                                   "the route's own read is plain (ROW_SERIALIZED)",
     ("main", "submit_team_match"): "the receipt's exclusive guards come before the settle's shared read; "
                                    "the route's own read is plain (ROW_SERIALIZED)",
+    # ALT-BAN-1 step 4: steam_auth reaches _ban_ticket_seen's exclusive key through _alt_ban_refused.
+    ("main", "steam_auth"): "the exclusive key (_ban_ticket_seen, on the early refusal) is the first lock of a new "
+                            "transaction: _alt_ban_refused rolls the early plain read back first and _ban_ticket_seen "
+                            "records nothing in an open one; the route raises after it, and its own shared-then-"
+                            "exclusive pass (_ban_lock_and_gate, exclusive=) is on the other branch",
 }
 _EXCLUSIVE_KEY = re.compile(
     r"pg_advisory_xact_lock\(\s*hashtext\(\s*(:sid|CAST\(\s*:sid\s+AS\s+text\s*\))\s*\)\s*\)", re.I)
@@ -1260,6 +1277,17 @@ BY_HAND: dict = {
 # Routes open to an actively banned account, one reason each. An entry no
 # route matches fails the census, and so does a route classed otherwise.
 OPEN_ROUTES = {
+    ("POST", "/api/v1/auth/steam/banned"): (
+        "the ban session's mint (BAN-MAIL-1, BAN-R1): open only to an account under an active ban (409"
+        " not_banned otherwise, before Steam and again under the identity key); writes the account's own"
+        " ban_sessions row, which the three ban routes alone read; and once a ticket is verified and the mint's"
+        " transaction has ended, ALT-BAN-1's recording (_ban_ticket_seen), while a recording key is loaded and"
+        " the ban stands under the identity key: the account's steam_signin_facts row and, as the ticket and the"
+        " address give them, its steam_family_shares, conn_markers and ban_regions rows"),
+    ("POST", "/api/v1/ban/appeal"): (
+        "the ban appeal (BAN-MAIL-1, BAN-R1): reached only through the ban session (_ban_caller), 409"
+        " not_banned once the ban has ended; writes one ban_appeal message from the account to the admins"
+        " and its Discord post, spaced and capped per day"),
     ("POST", "/api/v1/queue/leave"): "an exit (BAN-R4): removes the caller's own 1v1 queue row",
     ("POST", "/api/v1/queue/decline"): (
         "an exit (BAN-R17): the 1v1 decline; a mismatched pair writes nothing, and the ban removed"
@@ -1274,8 +1302,6 @@ OPEN_ROUTES = {
     ("POST", "/api/v1/ovt/lobby/leave"): "an exit (BAN-R17): the caller's own 1v2 lobby seat",
     ("POST", "/api/v1/tournaments/{tournament_id}/unsignup"): (
         "an exit: withdraws the caller's own signup; a banned signup is forfeited at activation"),
-    ("DELETE", "/api/v1/players/{steam_id}/data"): (
-        "account data deletion (BAN-R11): open to a banned account by design"),
     ("GET", "/api/v1/presence/ping"): (
         "WRITES: stamps last_seen and presence only under the caller's verified session, which a ban"
         " deletes; otherwise answers the online count and writes no row"),

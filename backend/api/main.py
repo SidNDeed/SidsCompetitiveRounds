@@ -50,6 +50,7 @@ import discord_text as _dtext   # typed text in a Discord message the api compos
 from glicko2 import calculate_new_rating
 import steamid64 as _sid64   # the SteamID64 rule, standard library only: the name cleanup, the bug-log scrubber and the Steam sweep read it
 import log_redaction as _logred   # the credential rule, standard library only: every receive path and read-back door of client log text applies it
+import alt_signals as _alt_signals   # the alternate-account signals' pure half, standard library only: the sign-in's recording, the retention pass and the read use it (CHEAT-ALT-1)
 from models import AdminUser, Bet, BoosterGrant, BugReport, BugReportEvent, CardOffer, FlaggedMatch, GlickoRating, GoldTransaction, Match, MatchCard, Player, PlayerBan, PlayerItem, RankedSeries, RankRoleColor, RatingHistory, RankedQueue, QueueBlock, PlayerBlock, LinkCode, PlayerAchievement, ShopItem, GlickoRating2v2, TeamQueue, TeamSeries, TeamMatch, TeamMatchCard, TeamMatchTelemetry, TournamentMatch
 from models import player_ban_active_sql
 from models import BAN_MAX_DAYS, BAN_MAX_HOURS, BAN_MAX_MINUTES, ban_cap_sql
@@ -2153,6 +2154,10 @@ _JANITOR_SELFTEST_ROOTS = (
     # failure is silent. It also names a column migration 356 adds, which makes
     # the boot banner the loud half of the migration-before-api deploy order.
     ("main", "team_dc_fallback_sweep_loop"),
+    # CHEAT-ALT-1 (R4): the retention pass of the alternate-account signal
+    # tables. Its DELETEs and its count of the due rows left run unattended
+    # every hour on the primary, and they name migration 427's tables.
+    ("main", "alt_signals_retention_loop"),
     ("tournaments", "tournament_tick"),
 )
 
@@ -4011,7 +4016,8 @@ async def lifespan(app: FastAPI):
             # work; the replica is a read surface and nothing more.
             print("[REPLICA] BOOTING AS READ REPLICA: write schedulers disabled "
                   "(queue_cleanup, team_queue_cleanup, tournament_tick, "
-                  "min_version_autoraise, auto_log_retention, activity_hourly, janitor self-test)")
+                  "min_version_autoraise, auto_log_retention, activity_hourly, "
+                  "alt_signals_retention, janitor self-test)")
             # The review worker writes, so it is primary-only. This line is
             # the standby's POSITIVE signal that it took this branch and
             # started no worker (an absent pass line alone cannot tell a
@@ -4104,6 +4110,17 @@ async def lifespan(app: FastAPI):
             # is NOT this sweep's failure signal.
             tasks.append(asyncio.create_task(
                 _supervised("auto_log_retention", _auto_logs.auto_log_retention_loop))); tasks.append(asyncio.create_task(_supervised("activity_hourly", _activity_hourly_loop)))  # noqa: E702 (one line: main.py's line keys stay put)
+            # CHEAT-ALT-1 (R4): the retention pass of the alternate-account
+            # signal tables, on its own task and called by no other loop.
+            # Primary only: every pass DELETEs, and the deletes reach the
+            # standby by replication. WHAT TO GREP FOR: `[ALT-RETENTION] pass
+            # armed` once at boot, one `[ALT-RETENTION] pass:` line per pass
+            # including the empty ones, `[ALT-RETENTION] due rows left` when a
+            # pass leaves due rows (rows held by another transaction, or the
+            # budget reached), and `[ALT-RETENTION] pass FAILED` with a count
+            # in a row when a pass dies.
+            tasks.append(asyncio.create_task(
+                _supervised("alt_signals_retention", alt_signals_retention_loop))); tasks.append(asyncio.create_task(_supervised("ban_link_notice", ban_link_notice_loop)))  # noqa: E702
         # Awaited, before anything can render: a face keyed off a colour
         # this box has not read yet is a promise about pixels it cannot make.
         if _pcf is not None:
@@ -4914,7 +4931,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:58882 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:59610 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -4980,7 +4997,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:58681 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:59409 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5050,7 +5067,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:57979 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:58707 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -8106,6 +8123,17 @@ _QAPPLY_BUILD = 1
 # constant, equal on both boxes by construction, probed by the release train
 # and read by nothing else (#306). Absent on any build before it.
 _BOT_TEXT_BUILD = 1
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of CHEAT-ALT-1, in which a verified sign-in may record the
+# alternate-account signals while a signal key is loaded, account deletion
+# deletes them, and the retention pass deletes each row no later than its
+# deadline on the primary. Reported on /health as `alt_signals_build`, beside
+# `alt_signals_key` (alt_signals.key_word(): 'absent', 'refused' or the key
+# id, never the key). It names build identity only; the lane adds no route
+# (learnings 780, 794). A code constant, equal on both boxes by construction,
+# probed by the release train and read by nothing else (#306). Absent on any
+# build before it.
+_ALT_SIGNALS_BUILD = 1
 
 
 def _title_ladders_health_word() -> int:
@@ -8192,7 +8220,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
-                              ban_sweep_build=_BAN_SWEEP_BUILD,
+                              ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
@@ -8200,13 +8228,15 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               review_rules=_review_rules.health_word(),
                               identity_clock_evidence=_identity_clock_health_word(),
                               conn_ranges=_conn_ranges.ranges_health_word(),
+                              alt_signals_build=_ALT_SIGNALS_BUILD, alt_ban_build=_ALT_BAN_BUILD, ban_mail_build=_BAN_MAIL_BUILD,
+                              alt_signals_key=_alt_signals.key_word(), ban_region_file=await _ban_region_word(),
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
                               pc_trading=await _pc_trading_word(db),
                               discord_fix=await _discord_fix_probe(db),
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
-                              pc_motion=_pc_motion_health_word(),
+                              pc_motion=_pc_motion_health_word(), motion_size_build=1,
                               title_ladders=_title_ladders_health_word(),
                               janitor_selftest_build=_JANITOR_SELFTEST_BUILD,
                               janitor_selftest=_janitor_selftest_marker(),
@@ -8271,7 +8301,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
-                              ban_sweep_build=_BAN_SWEEP_BUILD,
+                              ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
@@ -8279,13 +8309,15 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               review_rules=_review_rules.health_word(),
                               identity_clock_evidence=_identity_clock_health_word(),
                               conn_ranges=_conn_ranges.ranges_health_word(),
+                              alt_signals_build=_ALT_SIGNALS_BUILD, alt_ban_build=_ALT_BAN_BUILD, ban_mail_build=_BAN_MAIL_BUILD,
+                              alt_signals_key=_alt_signals.key_word(), ban_region_file=await _ban_region_word(),
                               lead_forfeit_pergame=_LEAD_FORFEIT_PERGAME,
                               pc_card_themes=_pc_card_themes_word(),
                               pc_trading=_pc_trading_word_cached(),
                               discord_fix=_DISCORD_FIX_LAST,
                               pc_card_art=await _pc_card_art_word(),
                               pc_art_rect=_pc_art_rect_word(),
-                              pc_motion=_pc_motion_health_word(),
+                              pc_motion=_pc_motion_health_word(), motion_size_build=1,
                               title_ladders=_title_ladders_health_word(),
                               janitor_selftest_build=_JANITOR_SELFTEST_BUILD,
                               janitor_selftest=_janitor_selftest_marker(),
@@ -12252,7 +12284,7 @@ def _h2h_cache_clock() -> float:
     return time.monotonic()
 
 
-async def _h2h_profile_block(db, target_id) -> H2HProfileBlock | None:
+async def _h2h_profile_block(db, target_id, target_steam_id) -> H2HProfileBlock | None:
     """The card's header for ONE player, read fresh on every request.
 
     Field matrix (design v2 A-5, pinned by test_h2h_profile_card.py):
@@ -12265,9 +12297,9 @@ async def _h2h_profile_block(db, target_id) -> H2HProfileBlock | None:
     presence heartbeat. Gold and Discord identity are NOT in the response.
     Title and tier strings come from the canonical utilities the boards use
     (_display_title_sync with the podium maps, _rank_info), never a
-    re-derivation (A-L). is_banned (B3) says whether the player is under an
-    active ban (models.player_ban_active_sql); the marker in is_online
-    already reads false for one (B1), and last_seen_s is unchanged."""
+    re-derivation (A-L). is_banned (B3): an active ban (player_ban_active_sql)
+    of the row read by its id AND the steam id the request named (BAN-RECORD-1
+    R0): a row that no longer carries that id gives None, as no row does."""
     row = (await db.execute(text(f"""
         SELECT p.steam_id, p.display_name, p.total_xp,
                si.name AS title, si.preview_color AS title_color, si.sku AS title_sku,
@@ -12282,8 +12314,8 @@ async def _h2h_profile_block(db, target_id) -> H2HProfileBlock | None:
           FROM players p
           LEFT JOIN glicko_ratings gr ON gr.player_id = p.id
           LEFT JOIN shop_items si ON si.id = p.active_title_id
-         WHERE p.id = :pid
-    """), {"pid": target_id})).mappings().first()
+         WHERE p.id = :pid AND p.steam_id = CAST(:sid AS VARCHAR)
+    """), {"pid": target_id, "sid": target_steam_id})).mappings().first()
     if row is None:
         return None
     rating = float(row["rating"]) if row["rating"] is not None else 1500.0
@@ -12500,7 +12532,7 @@ async def _h2h_card_blocks(db, viewer_steam_id, target_steam_id, viewer_id, targ
     global _h2h_card_last_warn
     try:
         async with db.begin_nested():
-            profile = await _h2h_profile_block(db, target_id)
+            profile = await _h2h_profile_block(db, target_id, target_steam_id)
             modes = await _h2h_modes_cached(db, viewer_steam_id, target_steam_id, viewer_id, target_id)
             return profile, modes
     except Exception as ex:
@@ -16830,24 +16862,24 @@ async def check_player_registered(steam_id: str, db: AsyncSession = Depends(get_
     # keeps its value and its place. The 1.41.0 client reads this answer with
     # JsonUtility.FromJson<ModCheckResponse>, which ignores keys its class
     # does not declare, wherever they stand.
-    if not player:
-        return {"registered": False, "ranked": False, "banned": False, "ban_reason": "",
-                "ban_expires_at": None, "ban_seconds_left": None}
-
     # Item 4: surface mod-wide ban status here so the OTHER player's client (which
     # already calls /mod/check on its opponent at room handshake) can notify +
-    # leave when it's matched against a banned cheater.
+    # leave when it's matched against a banned cheater. Read for every id asked
+    # about, a players row or none: an account's deletion leaves no row under
+    # its own id, and its ban stays (player_bans keeps the id it was written
+    # with).
     ban = await _active_ban_details(db, steam_id)
-    return {
-        "registered": True,
-        "ranked": player.ranked_enabled,
-        "display_name": player.display_name,
+    about_ban = {
         "banned": ban is not None,
         "ban_reason": (ban["reason"] or "") if ban is not None else "",
         "ban_expires_at": _ban_end_iso(ban["expires_at"]) if ban is not None else None,
         "ban_seconds_left": (int(ban["seconds_left"])
                              if ban is not None and ban["seconds_left"] is not None else None),
     }
+    if not player:
+        return {"registered": False, "ranked": False, **about_ban}
+    return {"registered": True, "ranked": player.ranked_enabled,
+            "display_name": player.display_name, **about_ban}
 
 
 @app.post("/api/v1/mod/toggle-ranked/{steam_id}", tags=["Mod"])
@@ -16974,27 +17006,706 @@ def _steam_http_get_json(url: str, timeout: float) -> dict:
         return _json.loads(resp.read().decode("utf-8", "replace"))
 
 
+# -- Alternate-account signals: the recording (CHEAT-ALT-1, migration 427) ----
+# After a VERIFIED sign-in has committed, and only while a signal key is
+# loaded, a second transaction on the same session may record what Steam
+# reported and the marks of the connecting address (alt_signals.py). The
+# route runs it inside one guard that lets no Exception out and returns the
+# answer it built before, so the sign-in's answer and rows never depend on
+# it. With no key, nothing is recorded and no statement is added.
+
+# The FAQ channel whose message 1 carries the disclosure (338 and 427 write
+# that row); the notice check reads it on every recording.
+_ALT_FAQ_CHANNEL = "1159243585309384805"
+# The time limits of the transaction it runs in (is_local true), the values
+# bound as text. _alt_limits runs it as the first statement of each
+# transaction it bounds: the recording's, with alt_signals' RECORD_* limits,
+# and each batch of the retention pass and the pass's count of the due rows
+# left, with the PASS_* limits.
+_ALT_LIMITS_SQL = ("SELECT set_config('lock_timeout', CAST(:lt AS text), true),"
+                   " set_config('statement_timeout', CAST(:st AS text), true)")
+_ALT_NOTICE_LINE_EVERY_S = 3600.0
+_alt_notice_line_at = [None]   # monotonic time of the last notice line
+
+
+class _AltNotRecorded(Exception):
+    """A refusal of the recording; `word` is what its one line says."""
+
+    def __init__(self, word: str):
+        super().__init__(word)
+        self.word = word
+
+
+class _AltOutcomeUnknown(Exception):
+    """The recording's commit failed or its answer never came: the commit
+    may stand on the server. `word` is the failure's class name."""
+
+    def __init__(self, word: str):
+        super().__init__(word)
+        self.word = word
+
+
+def _alt_print(msg: str) -> None:
+    """print() that cannot raise (the form of _janitor_print): the recording's
+    lines are printed on paths that must return the sign-in's answer."""
+    try:
+        print(msg)
+    except Exception:
+        pass
+
+
+def _alt_notice_line() -> None:
+    """The closed-notice line, at most once an hour."""
+    now = time.monotonic()
+    last = _alt_notice_line_at[0]
+    if last is None or now - last >= _ALT_NOTICE_LINE_EVERY_S:
+        _alt_notice_line_at[0] = now
+        _alt_print("[ALT-SIGNALS] notice not up: nothing recorded")
+
+
+async def _alt_record(db: AsyncSession, steam_id: str, params, request) -> None:
+    """The recording's transaction after the sign-in's commit (design 5.2): limits; the identity key exclusive
+    with the ban read under it; the tombstone; the notice; _alt_store's capped upserts and commit. Raises on every
+    refusal and failure (the route's guard calls _alt_abandon); with no key loaded, returns before any statement."""
+    key = _alt_signals.loaded_key()
+    if key is None:
+        return
+    host = _rl_client_address(request) if request is not None else None
+    facts = _alt_signals.steam_fields(params, steam_id, key)
+    seen = _alt_signals.observe(host, key, _conn_ranges.classify_address, _conn_ranges.CR_LAN_NETS)
+    await _alt_limits(db, _alt_signals.RECORD_LOCK_TIMEOUT_MS, _alt_signals.RECORD_STATEMENT_TIMEOUT_MS)
+    await _ban_lock_and_gate(db, [steam_id], exclusive=[steam_id])
+    if MATCH_HMAC_SECRET:
+        tombed = (await db.execute(text(
+            "SELECT 1 FROM deleted_steam_ids WHERE steam_id_hash = :h"
+        ), {"h": _hash_steam_id(steam_id)})).scalar()
+        if tombed:
+            raise _AltNotRecorded("deleted")
+    # The notice (R6): one message 1 row, its revision posted, holding the disclosure; a failed read is closed.
+    try:
+        notice = tuple((await db.execute(text(
+            "SELECT count(*), count(*) FILTER (WHERE p.posted_revision = p.revision"
+            " AND strpos(p.content, CAST(:sentence AS text)) > 0)"
+            " FROM pending_channel_posts p"
+            " WHERE p.channel_id = CAST(:ch AS text) AND p.sort_order = 1"),
+            {"sentence": _alt_signals.DISCLOSURE, "ch": _ALT_FAQ_CHANNEL})).one())
+    except Exception:
+        notice = None
+    if notice != (1, 1):
+        raise _AltNotRecorded("notice")
+    await _alt_store(db, steam_id, key, facts, seen)
+
+
+async def _alt_store(db: AsyncSession, steam_id: str, key, facts, seen, region: str = "") -> None:
+    """The capped upserts and the commit (_alt_record's; _ban_ticket_seen's, with the region of a banned account)."""
+    over = False
+    if facts.copy_state == "shared" and facts.owner_mark is not None:
+        # Stored when the row exists or fewer than SHARES_PER_ACCOUNT stand; no row back: the limit refused it.
+        stored = (await db.execute(text(
+            "INSERT INTO steam_family_shares AS s (steam_id, key_id, owner_mark)"
+            " SELECT CAST(:sid AS text), CAST(:kid AS text), CAST(:om AS bytea)"
+            " WHERE EXISTS (SELECT 1 FROM steam_family_shares x WHERE x.steam_id = CAST(:sid AS text)"
+            " AND x.key_id = CAST(:kid AS text) AND x.owner_mark = CAST(:om AS bytea))"
+            " OR (SELECT count(*) FROM steam_family_shares x"
+            " WHERE x.steam_id = CAST(:sid AS text)) < CAST(:cap AS integer)"
+            " ON CONFLICT (steam_id, key_id, owner_mark)"
+            " DO UPDATE SET last_seen_at = GREATEST(s.last_seen_at, now())"
+            " RETURNING 1"),
+            {"sid": steam_id, "kid": key.key_id, "om": facts.owner_mark,
+             "cap": _alt_signals.SHARES_PER_ACCOUNT})).first()
+        over = over or stored is None
+    if seen is not None:
+        # One row per account, UTC day, key and address; at most MARKERS_PER_DAY rows per account and day.
+        stored = (await db.execute(text(
+            "INSERT INTO conn_markers AS c"
+            " (steam_id, day, key_id, addr_mark, block_mark, family, conn_class)"
+            " SELECT CAST(:sid AS text), CAST((now() AT TIME ZONE 'UTC') AS date), CAST(:kid AS text),"
+            " CAST(:am AS bytea), CAST(:bm AS bytea), CAST(:fam AS smallint), CAST(:cls AS varchar)"
+            " WHERE EXISTS (SELECT 1 FROM conn_markers x WHERE x.steam_id = CAST(:sid AS text)"
+            " AND x.day = CAST((now() AT TIME ZONE 'UTC') AS date) AND x.key_id = CAST(:kid AS text)"
+            " AND x.addr_mark = CAST(:am AS bytea))"
+            " OR (SELECT count(*) FROM conn_markers x WHERE x.steam_id = CAST(:sid AS text)"
+            " AND x.day = CAST((now() AT TIME ZONE 'UTC') AS date)) < CAST(:cap AS integer)"
+            " ON CONFLICT (steam_id, day, key_id, addr_mark) DO UPDATE SET"
+            " last_at = GREATEST(c.last_at, now()),"
+            " conn_class = CASE WHEN now() >= c.last_at THEN EXCLUDED.conn_class ELSE c.conn_class END"
+            " RETURNING 1"),
+            {"sid": steam_id, "kid": key.key_id, "am": seen.addr_mark, "bm": seen.block_mark,
+             "fam": seen.family, "cls": seen.conn_class,
+             "cap": _alt_signals.MARKERS_PER_DAY})).first()
+        over = over or stored is None
+        if region:
+            await _ban_region_store(db, steam_id, region, seen.conn_class)
+    # The account's row: last-ats move forward only, first-ats back only; a
+    # reported value replaces the stored one only when this sign-in is not
+    # older than the row's last sight; Steam reporting nothing keeps the
+    # stored copy state; a day a limit refused a row counts once.
+    await db.execute(text(
+        "INSERT INTO steam_signin_facts AS f (steam_id, copy_state, shared_first_at, shared_last_at,"
+        " vac_banned, vac_banned_first_at, vac_banned_last_at,"
+        " publisher_banned, publisher_banned_first_at, publisher_banned_last_at,"
+        " over_limit_days, over_limit_day)"
+        " SELECT v.sid, v.cs,"
+        " CASE WHEN v.cs = 'shared' THEN now() END, CASE WHEN v.cs = 'shared' THEN now() END,"
+        " v.vac, CASE WHEN v.vac THEN now() END, CASE WHEN v.vac THEN now() END,"
+        " v.pub, CASE WHEN v.pub THEN now() END, CASE WHEN v.pub THEN now() END,"
+        " CASE WHEN v.over THEN 1 ELSE 0 END,"
+        " CASE WHEN v.over THEN CAST((now() AT TIME ZONE 'UTC') AS date) END"
+        " FROM (SELECT CAST(:sid AS text) AS sid, CAST(:cs AS varchar) AS cs,"
+        " CAST(:vac AS boolean) AS vac, CAST(:pub AS boolean) AS pub, CAST(:over AS boolean) AS over) v"
+        " ON CONFLICT (steam_id) DO UPDATE SET"
+        " last_seen_at = GREATEST(f.last_seen_at, now()),"
+        " copy_state = CASE WHEN EXCLUDED.copy_state <> 'unknown' AND now() >= f.last_seen_at"
+        " THEN EXCLUDED.copy_state ELSE f.copy_state END,"
+        " shared_first_at = CASE WHEN EXCLUDED.copy_state = 'shared'"
+        " THEN LEAST(COALESCE(f.shared_first_at, now()), now()) ELSE f.shared_first_at END,"
+        " shared_last_at = CASE WHEN EXCLUDED.copy_state = 'shared'"
+        " THEN GREATEST(COALESCE(f.shared_last_at, now()), now()) ELSE f.shared_last_at END,"
+        " vac_banned = CASE WHEN EXCLUDED.vac_banned IS NOT NULL AND now() >= f.last_seen_at"
+        " THEN EXCLUDED.vac_banned ELSE f.vac_banned END,"
+        " vac_banned_first_at = CASE WHEN EXCLUDED.vac_banned"
+        " THEN LEAST(COALESCE(f.vac_banned_first_at, now()), now()) ELSE f.vac_banned_first_at END,"
+        " vac_banned_last_at = CASE WHEN EXCLUDED.vac_banned"
+        " THEN GREATEST(COALESCE(f.vac_banned_last_at, now()), now()) ELSE f.vac_banned_last_at END,"
+        " publisher_banned = CASE WHEN EXCLUDED.publisher_banned IS NOT NULL AND now() >= f.last_seen_at"
+        " THEN EXCLUDED.publisher_banned ELSE f.publisher_banned END,"
+        " publisher_banned_first_at = CASE WHEN EXCLUDED.publisher_banned"
+        " THEN LEAST(COALESCE(f.publisher_banned_first_at, now()), now())"
+        " ELSE f.publisher_banned_first_at END,"
+        " publisher_banned_last_at = CASE WHEN EXCLUDED.publisher_banned"
+        " THEN GREATEST(COALESCE(f.publisher_banned_last_at, now()), now())"
+        " ELSE f.publisher_banned_last_at END,"
+        " over_limit_days = f.over_limit_days + CASE WHEN EXCLUDED.over_limit_days > 0"
+        " AND (f.over_limit_day IS NULL OR f.over_limit_day < CAST((now() AT TIME ZONE 'UTC') AS date))"
+        " THEN 1 ELSE 0 END,"
+        " over_limit_day = CASE WHEN EXCLUDED.over_limit_days > 0"
+        " THEN GREATEST(f.over_limit_day, CAST((now() AT TIME ZONE 'UTC') AS date))"
+        " ELSE f.over_limit_day END"),
+        {"sid": steam_id, "cs": facts.copy_state, "vac": facts.vac_banned,
+         "pub": facts.publisher_banned, "over": over})
+    try:
+        await db.commit()
+    except Exception as ex:
+        # The COMMIT may have reached the server and stood while its answer
+        # was lost: the outcome is not known (finding R2-2).
+        raise _AltOutcomeUnknown(type(ex).__name__) from ex
+
+
+async def _alt_abandon(db: AsyncSession, ex: Exception) -> None:
+    """End a refused or failed recording: roll back (the rollback guarded),
+    say one line through _alt_print. Lets no Exception out. The line carries
+    a word only: `deleted`, `refused` (the ban read), or the exception's
+    class name. `not recorded` is said only where the rollback was confirmed
+    and no commit was sent; after a failed or unanswered commit, or a
+    rollback that raised, the line says `outcome unknown`. A closed notice
+    whose rollback was confirmed says the hourly line."""
+    rolled = False
+    try:
+        await db.rollback()
+        rolled = True
+    except Exception:
+        pass
+    try:
+        if isinstance(ex, (_AltNotRecorded, _AltOutcomeUnknown)):
+            word = ex.word
+        elif isinstance(ex, HTTPException) and ex.status_code == 409:
+            word = "refused"
+        else:
+            word = type(ex).__name__
+        if isinstance(ex, _AltOutcomeUnknown) or not rolled:
+            _alt_print("[ALT-SIGNALS] outcome unknown: %s" % word)
+            return
+        if isinstance(ex, _AltNotRecorded) and ex.word == "notice":
+            _alt_notice_line()
+            return
+        _alt_print("[ALT-SIGNALS] not recorded: %s" % word)
+    except Exception:
+        pass
+
+
+def _alt_table_missing(ex) -> bool:
+    """True only when the SQLSTATEs `ex` carries, on itself or on an exception
+    it wraps (.orig, or the explicit cause of `raise ... from`), are 42P01
+    ("the table does not exist") and nothing else, and it carries one. An
+    error raised while another was being handled (__context__) does not wrap
+    it, and a chain that also carries another state is not this failure."""
+    states, todo, seen = set(), [ex], set()
+    while todo:
+        e = todo.pop()
+        if e is None or id(e) in seen:
+            continue
+        seen.add(id(e))
+        for code in (getattr(e, "sqlstate", None), getattr(e, "pgcode", None)):
+            if isinstance(code, str) and code:
+                states.add(code)
+        todo.append(getattr(e, "orig", None))
+        if isinstance(e, BaseException):
+            todo.append(e.__cause__)
+    return states == {"42P01"}
+
+
+async def _alt_delete_one(db: AsyncSession, stmt, steam_id: str) -> None:
+    """One of account deletion's three DELETEs of the alternate-account
+    signal tables (items 11 and 12), in its own savepoint. A table that does
+    not exist (42P01: a box migration 427 has not reached) is passed over;
+    any other failure is raised and fails the deletion."""
+    try:
+        async with db.begin_nested():
+            await db.execute(stmt, {"sid": steam_id})
+    except (_DeletionRowHeld, _DeletionPastDeadline):
+        raise   # MDPL: the bound's two signals go back to it
+    except Exception as ex:
+        if not _alt_table_missing(ex):
+            raise
+
+
+async def _alt_delete_account(db: AsyncSession, steam_id: str) -> None:
+    # CHEAT-ALT-1 (items 11, 12), ALT-BAN-1: the account's rows of the three signal tables and of ban_regions
+    # and ban_link_notices (either side), under the identity key. delete_player_data calls this at three places:
+    # in the branch of a missing players row and of a row already deleted, each directly before that branch's
+    # commit; for a live row directly after the pool snapshot's key and before the first personal DELETE (the
+    # deletion takes no row lock before that key, MDPL R3, and the wait for the bot's leases holds none another
+    # deletion needs). A retention batch skips a row this holds (SKIP LOCKED); a batch holding one ends the
+    # attempt as a held row (_DeletionRowHeld), which the bound runs again while its time allows. ban_regions
+    # and ban_link_notices are kept only while a ban stands (retention, ALT-BAN-1 step 5); deletion takes them now.
+    await _alt_delete_one(db, text(
+        "DELETE FROM conn_markers WHERE steam_id = CAST(:sid AS text)"), steam_id)
+    await _alt_delete_one(db, text(
+        "DELETE FROM steam_family_shares WHERE steam_id = CAST(:sid AS text)"), steam_id)
+    await _alt_delete_one(db, text(
+        "DELETE FROM steam_signin_facts WHERE steam_id = CAST(:sid AS text)"), steam_id)
+    await _alt_delete_one(db, text(
+        "DELETE FROM ban_regions WHERE steam_id = CAST(:sid AS text)"), steam_id)
+    await _alt_delete_one(db, text("DELETE FROM ban_link_notices WHERE banned_steam_id = CAST(:sid AS text)"
+                                   " OR other_steam_id = CAST(:sid AS text)"), steam_id)
+
+
+# -- Alternate-account signals: the retention pass (CHEAT-ALT-1 R4, design 6) --
+# Every row of the three tables is gone no later than DEADLINE_DAYS after its own last sight (last_at for a
+# marker row, last_seen_at for a share row and for the facts row), or after the end of an active ban of its
+# account (ALT-BAN-1: kept while it stands, F4). A row is due DUE_DAYS after it. One pass an hour takes
+# every due row: rounds of batches, one batch per table per round, each batch
+# its own short transaction under the pass's own limits; a table is finished
+# when a batch takes fewer than PASS_BATCH rows; the budget is checked after
+# each batch. A row another transaction holds is skipped (SKIP LOCKED) and
+# taken by a later pass. Primary only: deletes reach the standby by
+# replication.
+
+
+async def _alt_limits(db: AsyncSession, lock_ms: int, statement_ms: int) -> None:
+    """The time limits of the transaction `db` is in (_ALT_LIMITS_SQL)."""
+    await db.execute(text(_ALT_LIMITS_SQL), {"lt": "%dms" % lock_ms, "st": "%dms" % statement_ms})
+
+
+async def _alt_retention_batch(db: AsyncSession, table: str, at=None) -> int:
+    """One batch of the pass on one table ('markers', 'shares', 'facts'; 'regions', 'notices': ALT-BAN-1),
+    as its own transaction: the pass's limits, then up to PASS_BATCH due rows
+    deleted, oldest first, rows another transaction holds skipped; commit.
+    `at` is the instant a row's age is counted to (None: the server's now()).
+    Returns the number of rows deleted."""
+    await _alt_limits(db, _alt_signals.PASS_LOCK_TIMEOUT_MS, _alt_signals.PASS_STATEMENT_TIMEOUT_MS)
+    bind = {"days": _alt_signals.DUE_DAYS, "batch": _alt_signals.PASS_BATCH, "at": at}
+    if table == "markers":
+        res = await db.execute(text(
+            "DELETE FROM conn_markers"
+            " WHERE (steam_id, day, key_id, addr_mark) IN ("
+            " SELECT x.steam_id, x.day, x.key_id, x.addr_mark FROM conn_markers x"
+            " WHERE x.last_at < COALESCE(CAST(:at AS timestamptz), now()) - make_interval(days => CAST(:days AS integer))"
+            " AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = x.steam_id AND " + player_ban_active_sql("pb") + ")"
+            " ORDER BY x.last_at LIMIT CAST(:batch AS integer) FOR UPDATE OF x SKIP LOCKED)"
+            " RETURNING 1"), bind)
+    elif table == "shares":
+        res = await db.execute(text(
+            "DELETE FROM steam_family_shares"
+            " WHERE (steam_id, key_id, owner_mark) IN ("
+            " SELECT x.steam_id, x.key_id, x.owner_mark FROM steam_family_shares x"
+            " WHERE x.last_seen_at < COALESCE(CAST(:at AS timestamptz), now()) - make_interval(days => CAST(:days AS integer))"
+            " AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = x.steam_id AND " + player_ban_active_sql("pb") + ")"
+            " ORDER BY x.last_seen_at LIMIT CAST(:batch AS integer) FOR UPDATE OF x SKIP LOCKED)"
+            " RETURNING 1"), bind)
+    elif table == "facts":
+        res = await db.execute(text(
+            "DELETE FROM steam_signin_facts"
+            " WHERE steam_id IN ("
+            " SELECT x.steam_id FROM steam_signin_facts x"
+            " WHERE x.last_seen_at < COALESCE(CAST(:at AS timestamptz), now()) - make_interval(days => CAST(:days AS integer))"
+            " AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = x.steam_id AND " + player_ban_active_sql("pb") + ")"
+            " ORDER BY x.last_seen_at LIMIT CAST(:batch AS integer) FOR UPDATE OF x SKIP LOCKED)"
+            " RETURNING 1"), bind)
+    else:
+        res = await _ban_retention_batch(db, table, bind)
+    n = len(res.all())
+    await db.commit()
+    return n
+
+
+async def _alt_retention_left(db: AsyncSession, at=None) -> dict:
+    """The due rows left in each table at `at` (None: now()), read in its own
+    transaction under the pass's limits."""
+    await _alt_limits(db, _alt_signals.PASS_LOCK_TIMEOUT_MS, _alt_signals.PASS_STATEMENT_TIMEOUT_MS)
+    row = (await db.execute(text(
+        "SELECT (SELECT count(*) FROM conn_markers"
+        " WHERE last_at < COALESCE(CAST(:at AS timestamptz), now()) - make_interval(days => CAST(:days AS integer))"
+        " AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = conn_markers.steam_id AND " + player_ban_active_sql("pb") + ")" "),"
+        " (SELECT count(*) FROM steam_family_shares WHERE last_seen_at < COALESCE(CAST(:at AS timestamptz), now())"
+        " - make_interval(days => CAST(:days AS integer))" " AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = steam_family_shares.steam_id AND " + player_ban_active_sql("pb") + ")" "),"
+        " (SELECT count(*) FROM steam_signin_facts WHERE last_seen_at < COALESCE(CAST(:at AS timestamptz), now())"
+        " - make_interval(days => CAST(:days AS integer))" " AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = steam_signin_facts.steam_id AND " + player_ban_active_sql("pb") + ")" ")"),
+        {"days": _alt_signals.DUE_DAYS, "at": at})).one()
+    return {"markers": int(row[0]), "shares": int(row[1]), "facts": int(row[2])}
+
+
+async def _alt_retention_pass(session_factory=None, at=None) -> dict:
+    """One pass (design 6.3). Each batch runs in its own session from `session_factory` (the app's sessions by
+    default); `at` is the instant ages are counted to (None: the server's now(), as in production). A batch that
+    fails ends the batches. Unless cancelled, the pass then counts the due rows left in a session and under limits
+    of their own, says what it deleted per table (ALT-BAN-1's two arms in "ban"), and the rows left when counted
+    and any are, or that they were not counted; then raises a failed batch's. A cancelled pass prints nothing."""
+    if session_factory is None:
+        from database import async_session as session_factory
+    t0 = time.monotonic()
+    deleted = {"markers": 0, "shares": 0, "facts": 0, "regions": 0, "notices": 0}
+    todo = list(deleted)
+    batches = 0
+    failed = None
+    try:
+        while todo:
+            for table in tuple(todo):
+                async with session_factory() as db:
+                    n = await _alt_retention_batch(db, table, at)
+                batches += 1
+                deleted[table] += n
+                if n < _alt_signals.PASS_BATCH:
+                    todo.remove(table)
+                if time.monotonic() - t0 >= _alt_signals.PASS_BUDGET_S:
+                    todo.clear()
+                    break
+    except asyncio.CancelledError:
+        raise
+    except Exception as ex:
+        failed = ex
+    left, left_failed, ban_left = None, None, None
+    try:
+        async with session_factory() as db:
+            left = await _alt_retention_left(db, at)
+            ban_left = await _ban_retention_left(db)
+    except asyncio.CancelledError:
+        raise
+    except Exception as ex:
+        left_failed = type(ex).__name__
+    head = ("[ALT-RETENTION] pass ended by a failed batch (%s): deleted" % type(failed).__name__
+            if failed is not None else "[ALT-RETENTION] pass: deleted")
+    _alt_print("%s markers %d, shares %d, facts %d in %d batch(es)"
+               % (head, deleted["markers"], deleted["shares"], deleted["facts"], batches))
+    ban = _ban_retention_said(deleted, ban_left)
+    if left is None:
+        _alt_print("[ALT-RETENTION] due rows left: not counted (%s)" % left_failed)
+    elif any(left.values()):
+        _alt_print("[ALT-RETENTION] due rows left: markers %d, shares %d, facts %d"
+                   % (left["markers"], left["shares"], left["facts"]))
+    if failed is not None:
+        raise failed
+    return {"deleted": {k: deleted[k] for k in ("markers", "shares", "facts")}, "left": left, "batches": batches,
+            "seconds": round(time.monotonic() - t0, 3), "ban": ban}
+
+
+async def alt_signals_retention_loop(clock=None) -> None:
+    """The pass's own loop, started from lifespan on the PRIMARY only (every
+    pass DELETEs). One `[ALT-RETENTION] pass armed` line at boot; the first
+    pass PASS_FIRST_DELAY_S after the loop starts, after a restart too. In
+    one process, a pass that ends within PASS_PERIOD_S of its start is
+    followed PASS_PERIOD_S after it STARTED, on `clock` (time.monotonic
+    unless a test gives one); one that ran past the period is followed at
+    once, and the loop says so (`pass overran`). A pass that fails is caught
+    here, counted and said (`pass FAILED (<n> in a row)`); `pass recovered`
+    says when one gets through. _supervised is the backstop for what escapes."""
+    clock = clock or time.monotonic
+    _alt_print("[ALT-RETENTION] pass armed: every %ds, rows past %d days, first pass in %ds"
+               % (_alt_signals.PASS_PERIOD_S, _alt_signals.DUE_DAYS, _alt_signals.PASS_FIRST_DELAY_S))
+    await asyncio.sleep(_alt_signals.PASS_FIRST_DELAY_S)
+    failures = 0
+    while True:
+        started = clock()
+        try:
+            await _alt_retention_pass()
+            if failures:
+                _alt_print("[ALT-RETENTION] pass recovered after %d failed pass(es)" % failures)
+                failures = 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:
+            failures += 1
+            _alt_print("[ALT-RETENTION] pass FAILED (%d in a row): %s" % (failures, type(ex).__name__))
+        wait = started + _alt_signals.PASS_PERIOD_S - clock()
+        if wait <= 0:
+            _alt_print("[ALT-RETENTION] pass overran its period by %ds: the next starts now" % int(-wait))
+            wait = 0
+        await asyncio.sleep(wait)
+
+
+# -- Alternate-account signals: the read (CHEAT-ALT-1, design 8 and 9) --------
+# What the three tables relate to one account, for a moderator's report
+# (CHEAT-REPORT-1's to call; this lane adds no route). Counts and current
+# players only: no address, block, mark or key id leaves this function, and
+# every account a list names has a players row with no deletion stamp (R3).
+# The owner of a borrowed copy is resolved here, with the loaded key, by
+# computing each candidate's mark (R2): nothing stored resolves it.
+
+# The address or the block relation of one account over the window, per
+# related current player: the marks both recorded, the UTC days both
+# recorded one of them, the marks never shared on one day, the last day
+# EITHER recorded a shared mark (finding 24), the smallest population of a
+# shared mark (every account recording it in the window, players or not),
+# and the classes on both accounts' rows of those marks. {mark} is
+# addr_mark or block_mark (_alt_relation_sql).
+_ALT_RELATION_SQL = (
+    "WITH s AS ("
+    " SELECT key_id, {mark} AS mark, day, conn_class FROM conn_markers"
+    " WHERE steam_id = CAST(:sid AS text)"
+    " AND last_at >= now() - make_interval(days => CAST(:ow AS integer))"
+    "), s_mark AS ("
+    " SELECT key_id, mark, max(day) AS s_last_day FROM s GROUP BY key_id, mark"
+    "), s_day AS ("
+    " SELECT DISTINCT key_id, mark, day FROM s"
+    "), pop AS MATERIALIZED ("
+    " SELECT c.key_id, c.{mark} AS mark, count(DISTINCT c.steam_id) AS n, count(DISTINCT c.steam_id) FILTER (WHERE c.steam_id <> CAST(:sid AS text)) AS n_other"
+    " FROM conn_markers c JOIN s_mark m ON m.key_id = c.key_id AND m.mark = c.{mark}"
+    " WHERE c.last_at >= now() - make_interval(days => CAST(:w AS integer))"
+    " GROUP BY c.key_id, c.{mark}"
+    "), o AS ("
+    " SELECT c.steam_id, c.key_id, c.{mark} AS mark, c.day, c.conn_class,"
+    " (sd.day IS NOT NULL) AS same_day"
+    " FROM conn_markers c"
+    " JOIN s_mark m ON m.key_id = c.key_id AND m.mark = c.{mark}"
+    " JOIN players p ON p.steam_id = c.steam_id AND p.deleted_at IS NULL"
+    " LEFT JOIN s_day sd ON sd.key_id = c.key_id AND sd.mark = c.{mark} AND sd.day = c.day"
+    " WHERE c.steam_id <> CAST(:sid AS text)"
+    " AND c.last_at >= now() - make_interval(days => CAST(:w AS integer))"
+    "), om AS MATERIALIZED ("
+    " SELECT o.steam_id, o.key_id, o.mark, max(o.day) AS o_last_day, bool_or(o.same_day) AS any_same"
+    " FROM o GROUP BY o.steam_id, o.key_id, o.mark"
+    "), per AS MATERIALIZED ("
+    " SELECT om.steam_id, count(*) AS shared_markers,"
+    " count(*) FILTER (WHERE NOT om.any_same) AS any_day_only,"
+    " GREATEST(max(om.o_last_day), max(m.s_last_day)) AS last_shared_day,"
+    " min(pop.n) AS min_population, min(pop.n_other) - 1 AS others"
+    " FROM om"
+    " JOIN s_mark m ON m.key_id = om.key_id AND m.mark = om.mark"
+    " JOIN pop ON pop.key_id = om.key_id AND pop.mark = om.mark"
+    " GROUP BY om.steam_id"
+    "), same AS MATERIALIZED ("
+    " SELECT o.steam_id, count(DISTINCT o.day) FILTER (WHERE o.same_day) AS same_day_days,"
+    " count(DISTINCT o.day) AS seen_days FROM o GROUP BY o.steam_id"
+    "), cls AS MATERIALIZED ("
+    " SELECT x.steam_id, array_agg(DISTINCT x.conn_class ORDER BY x.conn_class) AS classes"
+    " FROM (SELECT o.steam_id, o.conn_class FROM o"
+    " UNION SELECT om.steam_id, s.conn_class FROM om"
+    " JOIN s ON s.key_id = om.key_id AND s.mark = om.mark) x"
+    " GROUP BY x.steam_id"
+    ")"
+    " SELECT per.steam_id, per.shared_markers, COALESCE(same.same_day_days, 0) AS same_day_days,"
+    " per.any_day_only, per.last_shared_day, per.min_population, cls.classes,"
+    " count(*) OVER () AS total, COALESCE(same.seen_days, 0) AS seen_days, per.others"
+    " FROM per LEFT JOIN same ON same.steam_id = per.steam_id"
+    " JOIN cls ON cls.steam_id = per.steam_id"
+    " ORDER BY COALESCE(same.same_day_days, 0) DESC, per.min_population ASC, per.steam_id ASC"
+    " LIMIT CAST(:cap AS integer)")
+
+
+def _alt_relation_sql(mark_column: str) -> str:
+    if mark_column not in ("addr_mark", "block_mark"):
+        raise ValueError(mark_column)
+    return _ALT_RELATION_SQL.replace("{mark}", mark_column)
+
+
+def _alt_iso(value):
+    return value.isoformat() if value is not None else None
+
+
+def _alt_listing(rows, entry) -> dict:
+    total = int(rows[0]["total"]) if rows else 0
+    return {"related": [entry(r) for r in rows], "more": max(0, total - len(rows))}
+
+
+async def alt_relations(db: AsyncSession, steam_id: str, days: int = None, own_days: int = None) -> dict:
+    """What the alternate-account signal tables relate to the account
+    `steam_id` over a window of DUE_DAYS, or of `days` when smaller (never
+    larger: a row past the due age may already be gone; ALT-BAN-1: its OWN rows over `own_days`). Uses the caller's
+    session; takes no lock; writes nothing; commits nothing. The shape is
+    design 9.4's. Raises ValueError for a window that is not a positive
+    integer."""
+    if days is None:
+        window = _alt_signals.DUE_DAYS
+    elif isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        raise ValueError("days")
+    else:
+        window = min(days, _alt_signals.DUE_DAYS)
+    key = _alt_signals.loaded_key()
+    sid = str(steam_id)
+    cap = _alt_signals.RELATION_LIST_CAP if own_days is None else _ALT_BAN_LINKS_SHOWN
+    base = {"sid": sid, "w": window, "ow": window if own_days is None else _alt_own_window(own_days)}
+
+    counts = (await db.execute(text(
+        "SELECT (SELECT count(*) FROM steam_signin_facts WHERE steam_id = CAST(:sid AS text)) AS facts,"
+        " (SELECT count(*) FROM conn_markers WHERE steam_id = CAST(:sid AS text)"
+        " AND last_at >= now() - make_interval(days => CAST(:ow AS integer))) AS markers,"
+        " (SELECT count(DISTINCT day) FROM conn_markers WHERE steam_id = CAST(:sid AS text)"
+        " AND last_at >= now() - make_interval(days => CAST(:ow AS integer))) AS address_days,"
+        " (SELECT count(*) FROM steam_family_shares WHERE steam_id = CAST(:sid AS text)"
+        " AND last_seen_at >= now() - make_interval(days => CAST(:ow AS integer))) AS shares,"
+        " (SELECT count(*) FROM conn_markers WHERE steam_id = CAST(:sid AS text)"
+        " AND last_at >= now() - make_interval(days => CAST(:ow AS integer))"
+        " AND key_id <> CAST(:kid AS text))"
+        " + (SELECT count(*) FROM steam_family_shares WHERE steam_id = CAST(:sid AS text)"
+        " AND last_seen_at >= now() - make_interval(days => CAST(:ow AS integer))"
+        " AND key_id <> CAST(:kid AS text)) AS earlier"),
+        {**base, "kid": key.key_id if key is not None else ""})).mappings().one()
+    facts = (await db.execute(text(
+        "SELECT copy_state, first_seen_at, last_seen_at, vac_banned, vac_banned_first_at,"
+        " vac_banned_last_at, publisher_banned, publisher_banned_first_at,"
+        " publisher_banned_last_at, over_limit_days"
+        " FROM steam_signin_facts WHERE steam_id = CAST(:sid AS text)"), {"sid": sid})).mappings().first()
+
+    def relation(r):
+        return {"steam_id": r["steam_id"], "shared_markers": int(r["shared_markers"]),
+                "same_day_days": int(r["same_day_days"]), "any_day_only": int(r["any_day_only"]),
+                "last_shared_day": _alt_iso(r["last_shared_day"]),
+                "min_population": int(r["min_population"]), "classes": list(r["classes"]), **_alt_rel_extra(r, own_days)}
+
+    address = _alt_listing((await db.execute(text(_alt_relation_sql("addr_mark")),
+                                             {**base, "cap": cap})).mappings().all(), relation)
+    block = _alt_listing((await db.execute(text(_alt_relation_sql("block_mark")),
+                                           {**base, "cap": cap})).mappings().all(), relation)
+
+    def family_entry(r):
+        out = {"steam_id": r["steam_id"], "last_seen_at": _alt_iso(r["last_seen_at"])}
+        if "owners" in r:
+            out.update({"owners": int(r["owners"])}, **({"others": int(r["others"])} if own_days is not None else {}))
+        return out
+
+    # Accounts sharing an owner with this one: a join on (key_id, owner_mark),
+    # no key needed.
+    sharing = _alt_listing((await db.execute(text(
+        "WITH mine AS (SELECT key_id, owner_mark FROM steam_family_shares"
+        " WHERE steam_id = CAST(:sid AS text) AND last_seen_at >= now() - make_interval(days => CAST(:ow AS integer))),"
+        " pm AS (SELECT g.key_id, g.owner_mark, count(DISTINCT g.steam_id) AS n FROM steam_family_shares g JOIN mine m2 ON m2.key_id = g.key_id AND m2.owner_mark = g.owner_mark WHERE g.steam_id <> CAST(:sid AS text) AND g.last_seen_at >= now() - make_interval(days => CAST(:w AS integer)) GROUP BY g.key_id, g.owner_mark)"
+        " SELECT f.steam_id, count(*) AS owners, max(f.last_seen_at) AS last_seen_at, min(pm.n) - 1 AS others,"
+        " count(*) OVER () AS total"
+        " FROM steam_family_shares f"
+        " JOIN mine m ON m.key_id = f.key_id AND m.owner_mark = f.owner_mark"
+        " JOIN pm ON pm.key_id = f.key_id AND pm.owner_mark = f.owner_mark"
+        " JOIN players p ON p.steam_id = f.steam_id AND p.deleted_at IS NULL WHERE f.steam_id <> CAST(:sid AS text)"
+        " AND f.last_seen_at >= now() - make_interval(days => CAST(:w AS integer))"
+        " GROUP BY f.steam_id"
+        " ORDER BY max(f.last_seen_at) DESC, f.steam_id ASC"
+        " LIMIT CAST(:cap AS integer)"), {**base, "cap": cap})).mappings().all(), family_entry)
+
+    if key is None:
+        owner = {"state": "no_key"}
+        lends = {"state": "no_key"}
+    else:
+        # Accounts this one lends to: one mark, its own, under the loaded key.
+        lends = _alt_listing((await db.execute(text(
+            "SELECT f.steam_id, max(f.last_seen_at) AS last_seen_at, count(*) OVER () AS total"
+            " FROM steam_family_shares f"
+            " JOIN players p ON p.steam_id = f.steam_id AND p.deleted_at IS NULL"
+            " WHERE f.key_id = CAST(:kid AS text) AND f.owner_mark = CAST(:om AS bytea)"
+            " AND f.steam_id <> CAST(:sid AS text)"
+            " AND f.last_seen_at >= now() - make_interval(days => CAST(:w AS integer))"
+            " GROUP BY f.steam_id"
+            " ORDER BY max(f.last_seen_at) DESC, f.steam_id ASC"
+            " LIMIT CAST(:cap AS integer)"),
+            {**base, "cap": cap, "kid": key.key_id,
+             "om": _alt_signals.account_mark(key.secret, sid) if sid.isascii() and sid.isdigit()
+             else b""})).mappings().all(), family_entry)
+        mine = (await db.execute(text(
+            "SELECT key_id, owner_mark, last_seen_at FROM steam_family_shares WHERE steam_id = CAST(:sid AS text)"
+            " AND last_seen_at >= now() - make_interval(days => CAST(:ow AS integer))"), base)).all()
+        if not mine:
+            owner = {"state": "none"}
+        else:
+            ids = [r[0] for r in (await db.execute(text(
+                "SELECT steam_id FROM players WHERE deleted_at IS NULL LIMIT CAST(:n AS integer)"),
+                {"n": _alt_signals.OWNER_CANDIDATE_CAP + 1})).all()]
+            if len(ids) > _alt_signals.OWNER_CANDIDATE_CAP:
+                owner = {"state": "not_computed"}
+            else:
+                # Only rows under the loaded key id can resolve; the rest, and
+                # every mark no candidate matches, are "unresolved" and nothing
+                # more (finding 25).
+                want = {bytes(m) for k, m, *_t in mine if k == key.key_id}
+                unresolved = sum(1 for k, _m, *_t in mine if k != key.key_id)
+                found = {}
+                for cand in ids:
+                    if isinstance(cand, str) and cand.isascii() and cand.isdigit():
+                        mk = _alt_signals.account_mark(key.secret, str(int(cand)))
+                        if mk in want:
+                            found.setdefault(mk, cand)
+                unresolved += len(want - set(found))
+                resolved = sorted(set(found.values()))
+                owner = ({"state": "resolved", "steam_ids": resolved, "unresolved": unresolved, **_alt_lender_seen(mine, found, own_days)}
+                         if resolved else {"state": "unresolved", "unresolved": unresolved})
+
+    steam = None
+    if facts is not None:
+        steam = {"copy_state": facts["copy_state"],
+                 "first_seen_at": _alt_iso(facts["first_seen_at"]),
+                 "last_seen_at": _alt_iso(facts["last_seen_at"]),
+                 "vac_banned": facts["vac_banned"],
+                 "vac_banned_first_at": _alt_iso(facts["vac_banned_first_at"]),
+                 "vac_banned_last_at": _alt_iso(facts["vac_banned_last_at"]),
+                 "publisher_banned": facts["publisher_banned"],
+                 "publisher_banned_first_at": _alt_iso(facts["publisher_banned_first_at"]),
+                 "publisher_banned_last_at": _alt_iso(facts["publisher_banned_last_at"])}
+    return {"window_days": window,
+            "recorded": {"facts": bool(counts["facts"]), "markers": int(counts["markers"]),
+                         "address_days": int(counts["address_days"]), "shares": int(counts["shares"]),
+                         "earlier_key_rows": int(counts["earlier"]) if key is not None else None,
+                         "over_limit_days": int(facts["over_limit_days"]) if facts is not None else 0},
+            "steam": steam,
+            "address": address,
+            "block": block,
+            "family": {"owner": owner, "sharing_owner": sharing, "lends_to": lends}}
+
+
+def _alt_boot() -> None:
+    """Load the signal key from the environment and say its state in one
+    line, on both roles: `key absent`, `key refused`, or `key loaded id=`
+    with the key id. The value itself is never printed."""
+    state = _alt_signals.install_key(os.getenv(_alt_signals.KEY_ENV))
+    _alt_print("[ALT-SIGNALS] key loaded id=%s" % _alt_signals.key_word() if state == "loaded"
+               else "[ALT-SIGNALS] key %s" % state)
+
+
+_alt_boot()
+
+
 @app.post("/api/v1/auth/steam", tags=["Mod"])
-async def steam_auth(req: SteamAuthRequest, db: AsyncSession = Depends(get_db)):
+async def steam_auth(req: SteamAuthRequest, db: AsyncSession = Depends(get_db),
+                     request: Request = None):
     """Verify a Steam Web-API auth ticket and issue a session token.
     Key unset → pipeline no-op mode: token issued with verified=false so the
-    client/header plumbing can be proven end-to-end before enforcement."""
+    client/header plumbing can be proven end-to-end before enforcement.
+
+    CHEAT-ALT-1: a verified sign-in, after its own commit, may run the
+    alternate-account recording as a second transaction (_alt_record) inside
+    a guard that lets no Exception out; the answer is built before it."""
     # Reject non-hex tickets outright, before the value goes anywhere near the
     # outbound URL — the legit client only ever sends hex (BitConverter), and
     # raw interpolation would otherwise allow query-parameter injection
     # (ticket_hex='...&appid=<other>'). Runs even in key-unset no-op mode.
     if not _re.fullmatch(r"[0-9a-fA-F]+", req.ticket_hex):
         raise HTTPException(status_code=400, detail="bad_ticket")
-    # Review find: without a ban gate here, admin_ban's session revocation held
-    # only until the client's automatic re-mint ("re-minting on next
-    # heartbeat") — a banned account could immediately obtain a fresh verified
-    # session and keep using every session-gated endpoint that lacks a
-    # usage-site ban check. Bans must also stop the mint.
-    # This early read takes NO lock: the Steam call below waits up to 6 s, and
-    # an identity key held across it would hold every report that names the
-    # account for that long. A banned account is still refused here, before
-    # the call; the writing transaction below takes the key and reads again.
-    await _ban_gate_or_raise(db, req.steam_id)
+    # Bans stop the mint too (admin_ban's revocation otherwise held only until
+    # the client's automatic re-mint). This early read takes NO lock: a key held
+    # across the Steam call below would hold every report naming the account;
+    # the writing transaction takes the key and reads again. On the refusal,
+    # ALT-BAN-1's recording runs first (_alt_ban_refused); the same refusal is raised.
+    try:
+        await _ban_gate_or_raise(db, req.steam_id)
+    except HTTPException:
+        await _alt_ban_refused(db, req, request)
+        raise
     # End the read's transaction: nothing is written yet, and no transaction
     # stays open across the wait.
     await db.rollback()
@@ -17086,8 +17797,17 @@ async def steam_auth(req: SteamAuthRequest, db: AsyncSession = Depends(get_db)):
          "v": verified, "iat": now,
          "exp": now + timedelta(seconds=STEAM_SESSION_TTL_SECONDS)})
     await db.commit()
-    return {"session_token": token, "expires_in": STEAM_SESSION_TTL_SECONDS,
-            "verified": verified}
+    answer = {"session_token": token, "expires_in": STEAM_SESSION_TTL_SECONDS,
+              "verified": verified}
+    # CHEAT-ALT-1: the recording runs only after the commit above, only for a
+    # verified sign-in (`params` is bound whenever `verified` is true), as its
+    # own transaction; whatever Exception it raises, the answer above is returned.
+    if verified:
+        try:
+            await _alt_record(db, req.steam_id, params, request)
+        except Exception as ex:
+            await _alt_abandon(db, ex)
+    return answer
 
 
 SEAT_VERIFIED = "verified"
@@ -20509,8 +21229,8 @@ async def queue_join(req: QueueJoinRequest, request: Request, db: AsyncSession =
     # family as the tournament block above.
     _other = await _locked_in_other_queue(db, player.id, "ranked_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
 
     # Get their current rating
     rating_result = await db.execute(
@@ -37644,7 +38364,7 @@ def _pc_motion_sessions():
     return async_session
 
 
-async def _pc_motion_atlas_job(print_id: str, rev: str, locale: str, expect: tuple):
+async def _pc_motion_atlas_job(print_id: str, rev: str, locale: str, expect: tuple, group: str = "base"):
     """The print atlas job (S4.4), run by the motion scheduler when it STARTS.
     L5: the row is read again, container bytes included, and the job goes on
     only while S4.9 still holds, motion_rev still recomputes to the one it
@@ -37666,15 +38386,15 @@ async def _pc_motion_atlas_job(print_id: str, rev: str, locale: str, expect: tup
     # The derivation runs on the motion worker PROCESS (S2F14): the partial and
     # its arguments are pickled across, and the deadline -- a monotonic time,
     # a clock the worker shares -- is checked there. The publish stays here.
-    card, tile = await _pcm.in_motion_pool(_functools.partial(
-        _pcm.derive_atlases, spec, ctx["labels"], bytes(row["m_bytes"]), deadline=deadline))
-    for size, data in (("card", card), ("tile", tile)):
+    atlases = await _pcm.in_motion_pool(_functools.partial(_pcm.derive_atlases if group == "base" else _pcm.derive_larger,
+                                                           spec, ctx["labels"], bytes(row["m_bytes"]), deadline=deadline))
+    for size, data in zip(_pcm.group_names(group), atlases):
         key = _pcm.atlas_key(print_id, rev, locale, size)
         if data is None:
             _pcm.TOO_LARGE.add(key)
         else:
             await _pcm.in_motion_io(_pc_motion_cache.publish, key, data)
-    return ("done", card is not None, tile is not None)
+    return ("done",) + tuple(data is not None for data in atlases)
 
 
 @app.get("/api/v1/pc-face/motion", tags=["Player Cards"])
@@ -37726,7 +38446,7 @@ async def pc_face_motion_atlas(request: Request, print_id: str, motion_rev: str,
     (H1) -- awaited for at most 20 s (503 motion_pending; the job goes on). A
     key whose encoded atlas was over its cap answers 404 motion_too_large; a
     key whose job failed answers 503 for ten minutes, from memory (S4.10)."""
-    face_key = _pcp.face_key(print_id, motion_rev, locale, size)
+    face_key = (_pcm.atlas_key if _pcm is not None else _pcp.face_key)(print_id, motion_rev, locale, size)
     if face_key is None or (locale != "en" and locale not in _pc_served_locales()):
         raise HTTPException(status_code=404, detail="Not found")
     if _pcm is None:
@@ -37748,13 +38468,13 @@ async def pc_face_motion_atlas(request: Request, print_id: str, motion_rev: str,
     data = await asyncio.to_thread(_pc_motion_cache.read, key)
     if data is not None:
         return _pc_png_response(data, "public, max-age=31536000, immutable")
-    job = _pcm.job_key(print_id, motion_rev, locale)
+    job = _pcm.job_key(print_id, motion_rev, locale, size)
     left = _pc_motion_jobs.failed_for(job)
     if left:
         raise _pc_motion_refusal(503, {"error": "motion_failed", "retry_after": int(left) + 1})
     try:
         fut = _pc_motion_jobs.submit(job, _rl_client_address(request), _functools.partial(
-            _pc_motion_atlas_job, print_id, motion_rev, locale, expect))
+            _pc_motion_atlas_job, print_id, motion_rev, locale, expect, *_pcm.job_args(size)))
     except _pcm.MotionBusy:
         raise _pc_motion_refusal(503, {"error": "motion_busy", "retry_after": _PC_MOTION_RETRY_S})
     outcome = await _pcm.await_job(fut, _PC_MOTION_WAIT_S)
@@ -45899,8 +46619,8 @@ async def internal_tournament_checkin_response(
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected or x_internal_key != expected:
         raise HTTPException(status_code=403, detail="Invalid internal key")
-    # Bans part 2a (S6): the bot answers for the named player.
-    await _ban_lock_and_gate(db, [body.steam_id])
+    if not _mod_target_ok(body.steam_id): return _checkin_outside_domain(body.answer)  # noqa: E701 (one line: main.py's line keys stay put)
+    await _ban_lock_and_gate(db, [body.steam_id])   # Bans part 2a (S6): the bot answers for the named player.
     from tournaments import handle_tournament_checkin_response
     result = await handle_tournament_checkin_response(
         db, body.match_id, body.steam_id, body.answer)
@@ -47233,18 +47953,21 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
       - deleted_at stamped so the row is hidden from leaderboards
       - personal-only rows (achievements, link codes, region ping maps, 1v1/2v2/1v2 queue
         entries, blocks, Steam sessions) deleted
+      - the account's sign-in evidence rows (steam_signin_facts, steam_family_shares,
+        conn_markers; CHEAT-ALT-1) deleted under the identity key, also when no players
+        row exists or the row is already deleted: those answers are unchanged
 
     Requires an HMAC signature over "delete:{steam_id}" using the mod secret,
-    AND a verified Steam session for the same steam_id — STRICT, not the
-    armed/soft helper: the HMAC secret ships inside every client DLL, so on
-    its own it must not authorize an irreversible action against an arbitrary
-    account (security item A3), and the soft carve-outs (old X-Mod-Version
-    claims, unarmed accounts) are exactly what an attacker would present
-    (Codex review find). Two deliberate exceptions: STEAM_WEB_API_KEY unset
-    (no-op pipeline mode — nothing can be verified) and BANNED accounts —
-    a ban revokes sessions and blocks re-minting, and the right to delete
-    your own data must survive a ban, so a banned account falls back to
-    HMAC-only (the pre-batch protection level).
+    AND a verified Steam session for the same steam_id (STRICT: the secret
+    ships in every client DLL, security item A3; no soft carve-outs), except
+    with STEAM_WEB_API_KEY unset (no-op pipeline mode). First, right after
+    the signature check, an id outside the domain (_mod_target_ok) is
+    answered with no statement (_ban_deletion_outside_domain): the session
+    check's own refusal, 401 session_required_update_mod, with
+    STEAM_WEB_API_KEY set, else 200 with status not_found. An account under
+    an ACTIVE ban is refused whatever the request carries (_ban_gate_or_raise,
+    409), by two reads: after the domain check, before the session check,
+    and under the identity lock, before the player read and the first write.
     """
     if not MATCH_HMAC_SECRET:
         raise HTTPException(status_code=503, detail="HMAC not configured")
@@ -47254,19 +47977,19 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
         f"delete:{steam_id}".encode(),
         hashlib.sha256,
     ).hexdigest()
-    if not hmac.compare_digest(sig, expected):
+    if not _signature_matches(sig, expected):
         raise HTTPException(status_code=403, detail="Invalid signature")
-
+    if not _mod_target_ok(steam_id): return _ban_deletion_outside_domain(steam_id)  # noqa: E701 (one line: main.py's line keys stay put)
     # MDPL R6a: this attempt's deadline (_deletion_bounded). Every statement
     # of the attempt, waits included, ends by it: the bound re-arms the
     # session's timeouts before each one (_deletion_arm_every_statement).
     _deadline = _deletion_deadline.get()
 
-    # `is None`, not truthiness (round-16 find 5): a legacy reason="" ban is
-    # an ACTIVE ban whose sessions are already purged — the truthiness form
-    # demanded a session that player structurally cannot mint, stranding
-    # their documented HMAC-only deletion path.
-    if os.getenv("STEAM_WEB_API_KEY") and (await _is_banned(db, steam_id)) is None:
+    # A banned account deletes its data only once the ban has ended (the owner's
+    # words of 24 Nov 2026). This read takes no key and writes nothing; the read
+    # under the identity lock below is the guarantee.
+    await _ban_gate_or_raise(db, steam_id, request)
+    if os.getenv("STEAM_WEB_API_KEY"):
         token = None
         try:
             if request is not None:
@@ -47300,16 +48023,20 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
                 detail="session_required_update_mod",
             )
 
-    # Identity lock FIRST (round-14 find 1): before the authoritative player read and before ANY queue/lobby/lease
-    # discovery or sweep. An enrollment writer holding this lock commits its row before our sweeps run; one that
-    # hasn't acquired it yet blocks, then fails its post-lock tombstone/live re-reads. Then the deletion key
-    # (PLAYER_DELETION_LOCK_CLASS) EXCLUSIVE, which (b)'s four routes wait on. Global order: identity -> deletion key -> lobby/series -> queue -> lease.
+    # Identity lock FIRST (round-14 find 1): before the authoritative player read and before ANY queue/lobby/lease discovery or sweep. An enrollment
+    # writer holding this lock commits its row before our sweeps run; one that hasn't acquired it yet blocks, then fails its post-lock tombstone/live re-reads.
+    # Then the deletion key (PLAYER_DELETION_LOCK_CLASS) EXCLUSIVE, which (b)'s four routes wait on. Global order: identity -> deletion key -> lobby/series -> queue -> lease.
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"), {"sid": steam_id})
     await db.execute(text("SELECT pg_advisory_xact_lock(" + _PLAYER_DELETION_KEY_ARGS + ")"), {"cls": PLAYER_DELETION_LOCK_CLASS, "sid": steam_id})
+    await _ban_gate_or_raise(db, steam_id, request)  # every writer of a key's player_bans rows holds its identity lock to its commit
     player = (await db.execute(select(Player).where(Player.steam_id == steam_id))).scalar_one_or_none()
     if player is None:
+        await _alt_delete_account(db, steam_id)
+        await db.commit()
         return {"status": "not_found", "steam_id": steam_id}
     if player.deleted_at is not None:
+        await _alt_delete_account(db, steam_id)
+        await db.commit()
         return {"status": "already_deleted", "steam_id": steam_id}
 
     pid = player.id
@@ -47339,6 +48066,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # so none of this player's survives it (c3 I). Order: identity ->
     # deletion key -> pc_snapshot -> every row lock.
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('pc_snapshot'))"))
+    await _alt_delete_account(db, steam_id)   # CHEAT-ALT-1: after the pool snapshot's key (_alt_delete_account)
 
     # Drop purely personal rows — no cross-player impact.
     await db.execute(text("DELETE FROM player_achievements WHERE player_id = :pid"), {"pid": pid})
@@ -47736,7 +48464,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # they commit before this sweep and are swept, or block and then fail
     # their post-lock rechecks.)
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"), {"sid": steam_id})
-    await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"), {"sid": steam_id})
+    await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"), {"sid": steam_id}); await db.execute(text("DELETE FROM ban_sessions WHERE steam_id = :sid"), {"sid": steam_id})  # BAN-MAIL-1: the ban session goes with the account
     await db.execute(text("DELETE FROM player_blocks WHERE blocker_id = :pid OR blocked_id = :pid"), {"pid": pid})
     # In-game mail (Sept 6 item b, B-8; migration 297). The player row is
     # ANONYMISED, so mail_blocks' ON DELETE CASCADE never fires (#437) — every
@@ -47746,7 +48474,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # handler's last statement, _DELETE_CASE_SCRUB_SQL); a bulk grant
     # is live authority and dies with the account; the censor-hit ledger is
     # personal. Messages they SENT stay — the recipients' property, now
-    # pointing at the anonymised row.
+    # pointing at the anonymised row, as 430's appeal mark (appeal_of) on other senders' rows does.
     await db.execute(text("DELETE FROM mail_recipients WHERE recipient_id = :pid"), {"pid": pid})
     await db.execute(text("DELETE FROM mail_blocks WHERE blocker_id = :pid OR blocked_id = :pid"), {"pid": pid})
     await db.execute(text("DELETE FROM mail_bulk_grants WHERE steam_id = :sid"), {"sid": steam_id})
@@ -47879,7 +48607,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # digit, so a longer digit run holding the id is left as it is (the
     # substring rewrite removed in round 4 is the case this rule excludes).
     # Same table, same lock mode, rows in id order.
-    await _modlog_scrub_records(db, [steam_id, _prior_discord_id], _tomb)
+    await _modlog_scrub_records(db, [steam_id, _prior_discord_id], _tomb); await _ban_record_forget(db, steam_id)  # BAN-RECORD-1 R5
 
     # Anonymize the player row. Keep rating_history / glicko / matches untouched
     # so Glicko recalcs and opponent histories stay consistent.
@@ -50578,7 +51306,7 @@ def _verify_admin_hmac(admin_steam_id: str, action: str, target: str, signature)
         _admin_canonical(admin_steam_id, action, target).encode(),
         hashlib.sha256,
     ).hexdigest()
-    return hmac.compare_digest(signature, expected)
+    return _signature_matches(signature, expected)
 
 
 def _require_internal_key(x_internal_key: str | None) -> None:
@@ -50605,7 +51333,7 @@ async def _is_admin(db: AsyncSession, steam_id: str) -> bool:
 async def _is_admin_roster(db: AsyncSession, steam_id: str) -> bool:
     """On the admin roster (admin_users), the ban not read. Only _is_admin, _require_admin_roster and
     _mail_lock_admin(roster=True) call it; see _require_admin_roster for the one route that may."""
-    if not steam_id:
+    if not _mod_target_ok(steam_id):   # outside the one domain: no admin, and never bound (RULING-BAN-RECORD-R1 N3.2)
         return False
     r = await db.execute(select(AdminUser).where(AdminUser.steam_id == steam_id))
     return r.scalar_one_or_none() is not None
@@ -51167,50 +51895,50 @@ async def admin_list_bans(
     row written before migration 418 gave every ban an end, AFTER banned_at, its last key in 1.41.0: the client cuts each
     row from one `"id":"` to the next and reads its six keys with
     ExtractJsonString, so two trailing keys with other names cannot be read
-    in place of any of them."""
+    in place of any of them; BAN-RECORD-1's ten keys follow them (CONTRACT-BAN-1124 point 1). Statements per call: the admin check's two, then the list's one, or two with the ledger read (three or four in all), and _ban_list_alt's four more with a key loaded and a page not empty; a search holding a NUL is answered after the admin check's two statements alone."""
     await _require_admin(db, admin_steam_id, "list_bans", "", hmac_signature)
-    search_sql = ""
-    params: dict = {}
+    if "\x00" in search: return {"bans": [], "total": 0, "limit": limit, "offset": offset}  # noqa: E701 (one line: main.py's line keys stay put)
+    search_sql, params = "", {}   # a search holding a NUL matches no stored text (PostgreSQL text holds none): the empty page above, no statement
     if search:
-        # Case-insensitive on display_name OR steam_id. Bound parameter, never
-        # interpolated (#188); ILIKE wildcards in user input are escaped so a
-        # '%' typed in the box searches for a literal '%'.
-        search_sql = (" AND (p.display_name ILIKE :q ESCAPE '\\'"
-                      "      OR pb.steam_id   ILIKE :q ESCAPE '\\')")
+        # Case-insensitive on the live name, the kept name, the details (BAN-RECORD-1 R3)
+        # OR steam_id. Bound parameter, never interpolated (#188); ILIKE wildcards in user
+        # input are escaped so a '%' typed in the box searches for a literal '%'.
+        search_sql = (" AND (p.display_name ILIKE :q ESCAPE '\\' OR pb.display_name_at_ban ILIKE :q ESCAPE '\\'"
+                      "      OR pb.details ILIKE :q ESCAPE '\\' OR pb.steam_id   ILIKE :q ESCAPE '\\')")
         _esc = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         params["q"] = f"%{_esc}%"
-    total = (await db.execute(text(
-        "SELECT COUNT(*) FROM player_bans pb "
-        "LEFT JOIN players p ON p.steam_id = pb.steam_id "
-        "WHERE " + player_ban_active_sql("pb") + search_sql
-    ), params)).scalar() or 0
     page_sql = ""
     if limit is not None:
         page_sql = " LIMIT :limit OFFSET :offset"
         params = {**params, "limit": limit, "offset": offset}
-    rows = (await db.execute(text(
-        "SELECT pb.id, pb.steam_id, pb.reason, pb.banned_by_steam_id, pb.banned_at, "
-        "       pb.unbanned_at, p.display_name, " + _BAN_END_COLS_SQL.format(a="pb") + " "
-        "FROM player_bans pb "
-        "LEFT JOIN players p ON p.steam_id = pb.steam_id "
-        "WHERE " + player_ban_active_sql("pb") + search_sql + " "
-        # id as a stable tiebreak so paging can't repeat or skip a row when
-        # several bans share a banned_at instant.
-        "ORDER BY pb.banned_at DESC, pb.id DESC"
-        + page_sql
-    ), params)).mappings().all()
+    # BAN-RECORD-1 R3: ONE statement reads the count (the same filter), the page and
+    # every name and text of its entries (_BAN_LIST_SQL, at the module's end); no read
+    # per row. id is a stable tiebreak so paging can't repeat or skip a row when
+    # several bans share a banned_at instant; the unpaged default is every active ban.
+    got = (await db.execute(text(_BAN_LIST_SQL.format(
+        search=search_sql, page=page_sql)), params)).mappings().all()
+    rows = [r for r in got if r["id"] is not None]
+    # account (R3 as amended): a search holding a NUL sends the admin check's two statements and no other (the return
+    # above). Every other call: after the admin check ONE statement, or TWO with the ledger read; with the admin check's
+    # two, THREE or FOUR, and _ban_list_alt's four more with a key loaded and a page not empty. "live" is the first
+    # statement's word; "deleted" needs no live row there and the id's hash in the ledger (_purged_steam_ids, one read).
+    gone = await _purged_steam_ids(db, sorted({r["steam_id"] for r in rows if r["live_id"] is None})); alt = await _ban_list_alt(db, [r["steam_id"] for r in rows])  # noqa: E702 -- ALT-BAN-1: with a key loaded FOUR more (a savepoint, the limits, one read, its rollback)
     return {"bans": [
         {
-            "id": str(r["id"]),
-            "steam_id": r["steam_id"],
-            "display_name": r["display_name"],
-            "reason": r["reason"],
-            "banned_by_steam_id": r["banned_by_steam_id"],
+            "id": str(r["id"]), "steam_id": r["steam_id"],
+            "display_name": r["live_name"] if r["live_id"] is not None else r["display_name_at_ban"],
+            "reason": r["reason"], "banned_by_steam_id": r["banned_by_steam_id"],
             "banned_at": r["banned_at"].isoformat() if r["banned_at"] else None,
             "expires_at": _ban_end_iso(r["expires_at"]),
             "seconds_left": None if r["seconds_left"] is None else int(r["seconds_left"]),
+            "account": "live" if r["live_id"] is not None else ("deleted" if r["steam_id"] in gone else "none"),
+            "name_kept": r["live_id"] is None and r["display_name_at_ban"] is not None,
+            "banned_by_name": r["banned_by_name"] or "",
+            "details": r["details"] or "", "details_at": _ban_end_iso(r["details_at"]),
+            "details_by_name": (r["details_by_name"] or "") if r["details"] is not None else "",
+            **alt.get(r["steam_id"], dict(_BAN_LIST_ALT_NONE)),  # ALT-BAN-1's four: region, region_at, regions, links
         } for r in rows
-    ], "total": int(total), "limit": limit, "offset": offset}
+    ], "total": int(got[0]["total"]) if got else 0, "limit": limit, "offset": offset}
 
 
 async def _ban_rate_gate_or_raise(db: AsyncSession, admin_steam_id: str, target_steam_id: str, *,
@@ -51838,17 +52566,17 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     # maximum could pass the table's bound by the skew between the two
     # clocks. Every column is named, with the value the ORM class wrote:
     # id a fresh uuid4 (the ORM default; the table's default is
-    # gen_random_uuid()), unbanned_at and unbanned_by_steam_id NULL.
+    # gen_random_uuid()), unbanned_at, unbanned_by_steam_id and both details NULL; the kept name: _ban_kept_name.
     _ban_params = {"id": str(uuid.uuid4()), "sid": target_steam_id, "reason": _ban_reason,
-                   "adm": admin_steam_id}
+                   "adm": admin_steam_id, "kept": await _ban_kept_name(db, target_steam_id)}
     if duration_minutes is not None:
         _ban_params["ban_minutes"] = int(duration_minutes)
     _ban_row = (await db.execute(text(
         "WITH c AS (SELECT clock_timestamp() AS t) "
         "INSERT INTO player_bans (id, steam_id, reason, banned_by_steam_id, banned_at, "
-        "unbanned_at, unbanned_by_steam_id, expires_at) "
+        "unbanned_at, unbanned_by_steam_id, expires_at, display_name_at_ban, details, details_at) "
         "SELECT CAST(:id AS uuid), CAST(:sid AS text), CAST(:reason AS text), CAST(:adm AS text), "
-        "c.t, NULL, NULL, " + _ban_end_sql(duration_minutes, "c.t") + " FROM c "
+        "c.t, NULL, NULL, " + _ban_end_sql(duration_minutes, "c.t") + ", CAST(:kept AS text), NULL, NULL FROM c "
         "RETURNING id, banned_at, expires_at"
     ), _ban_params)).mappings().one()
     _ban_end = _ban_row["expires_at"]
@@ -51927,7 +52655,7 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     repeated, one admin_actions "ban_length" row holding the old and the new
     end, and answers "length_changed". Every answer ends with expires_at
     (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
-    for a ban row written before migration 418, which gives it an end."""
+    for a ban row written before migration 418, which gives it an end. A lone surrogate in the reason of a new ban is taken out before the writer (never refused for it): the ban row, its record and the answer carry the text so stored."""
     _mod_target_or_422(req.target_steam_id, "target_steam_id")   # before the signature, the reads, the locks and the gate (r13)
     await _require_admin(db, req.admin_steam_id, "ban", req.target_steam_id, req.hmac_signature)
     # ONE lock order on every ban path (Sept 6 item b, review r2): the
@@ -51951,7 +52679,7 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     await _ban_rate_gate_or_raise(db, req.admin_steam_id, req.target_steam_id, target_w=target_w,
                                   reason=req.reason)
     result = await _apply_ban_core(db, admin_steam_id=req.admin_steam_id,
-                                   target_steam_id=req.target_steam_id, reason=req.reason,
+                                   target_steam_id=req.target_steam_id, reason=_ban_nul_and_lone_surrogates_out(req.reason),
                                    duration_minutes=req.duration_minutes,
                                    length_sent="duration_minutes" in req.model_fields_set,
                                    # a repeat's or a length change's record keeps the reason only
@@ -52733,8 +53461,8 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     # Cross-queue guard (Codex post-release find 1) — see /queue/join.
     _other = await _locked_in_other_queue(db, player.id, "team_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
     # SAME-mode guards. Codex r3 f2 (HIGH): the caller's row is LOCKED first
     # so the checks and the upsert below are one atomic step — the old
     # unlocked pre-check let a hosted Start convert the row to 'matched' in
@@ -52754,8 +53482,8 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     ), {"pid": player.id})).mappings().first()
     if _mine is not None and _mine["status"] in ("matched", "ready", "ready_join"):
         if await _lease_live_mode(db, player.id) is not None:
-            raise HTTPException(status_code=409,
-                                detail="You're locked into a 2v2 match - finish or leave it first")
+            raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+                db, player.id, "You're locked into a 2v2 match", " - finish or leave it first"))
     if _mine is not None and _mine["status"] == "lobby":
         # Open-lobby guard (Aug 6 item 9): _locked_in_other_queue cannot cover
         # this — the lease mode IS 'team', so it returns None for a 2v2
@@ -57177,8 +57905,8 @@ async def ovt_queue_join(req: _OvtQueueJoinReq, request: Request, db: AsyncSessi
     # not recreate a row the lock-time eviction removed — see /queue/join.
     _other = await _locked_in_other_queue(db, player.id, "ovt_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Same-mode husk clear as FFA (migration 174): the lease bounds the
     # CROSS-mode block, but 1v2's own upsert preserves a locked row's
     # lifecycle, so without this a player whose lease has lapsed stays
@@ -58996,7 +59724,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # above is `FOR NO KEY UPDATE` with NO `SKIP LOCKED`: it WAITS. The 1v2
     # horizon janitor takes the same mode on the same row WITH `SKIP LOCKED`
     # — its locking read is
-    # PIN main.py:5019 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
+    # PIN main.py:5036 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
     # and the clause is the line under it. So the two can
     # never both decide this row: either the janitor meets this report's lock
     # and DECLINES the row for that tick, or it commits its void first and
@@ -61064,8 +61792,8 @@ async def ffa_queue_join(req: _FfaQueueJoinReq, request: Request, db: AsyncSessi
     # not recreate a row the lock-time eviction removed — see /queue/join.
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(status_code=409,
-                            detail="You're in a live match in another mode - finish it first")
+        raise HTTPException(status_code=409, detail=await _held_seat_refusal(
+            db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Clear an unleased husk BEFORE the upsert (migration 174). The upsert
     # below deliberately preserves a LOCKED row's lifecycle, which is correct
     # for a live lobby and catastrophic for a dead one: the row survives, the
@@ -61482,8 +62210,8 @@ async def _lobby_enroll_caller(db: AsyncSession, mode: str, player, req, lobby_i
             return
         raise HTTPException(409, "Leave your current lobby first")
     if mine is not None and mine["status"] != "searching":
-        raise HTTPException(
-            409, f"You're locked into another {cfg['label']} game — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(
+            db, player.id, f"You're locked into another {cfg['label']} game", " — finish or leave it first"))
     # A1 r2 (derived commitment oracle): this function ENDS in a formation
     # lease acquisition, so it is a commitment point — and every check
     # above reads only THIS mode's queue table. A player whose row here is
@@ -61508,8 +62236,8 @@ async def _lobby_enroll_caller(db: AsyncSession, mode: str, player, req, lobby_i
     if _enrol_bad is not None:
         print(f"[LEASE] {cfg['label']} lobby enroll refused for {req.steam_id}: "
               f"{_enrol_bad[1]}")
-        raise HTTPException(
-            409, "You're already in another match — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(
+            db, player.id, "You're already in another match", " — finish or leave it first"))
     snap = await _lobby_snapshot_fields(db, mode, player.id)
     _pref_col = "preferred_team" if mode == "team" else "preferred_side"
     _pref_val = getattr(req, "preferred_team" if mode == "team" else "preferred_side", None)
@@ -61662,7 +62390,7 @@ async def _lobby_create_core(mode: str, req: _LobbyCreateReq, request: Request,
         raise HTTPException(409, "Your match is still running - rejoin it or wait for the hold to end")
     _other = await _locked_in_other_queue(db, player.id, cfg["queue"])
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     _pw = _lobby_password_hash(req.password)
     lobby_id = uuid.uuid4()
     # A brand-new row is invisible to every other transaction until commit, so
@@ -61716,7 +62444,7 @@ async def _lobby_join_core(mode: str, req: _LobbyJoinReq, request: Request,
         raise HTTPException(409, "Your match is still running - rejoin it or wait for the hold to end")
     _other = await _locked_in_other_queue(db, player.id, cfg["queue"])
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Lobby-first lock, then prune/count/enroll under it: without the lock two
     # joins at capacity-1 would both pass the count check.
     lrow = (await db.execute(text(
@@ -63351,7 +64079,7 @@ async def _ffa_lobby_enroll_caller(db: AsyncSession, player, req, lobby_id) -> N
             return
         raise HTTPException(409, "Leave your current lobby first")
     if mine is not None and mine["status"] not in ("searching",):
-        raise HTTPException(409, "You're locked into another FFA game — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're locked into another FFA game", " — finish or leave it first"))
     # A1 r2 (derived commitment oracle): this function ENDS in a formation
     # lease acquisition, so it is a commitment point — and every check
     # above reads only THIS mode's queue table. A player whose row here is
@@ -63376,8 +64104,8 @@ async def _ffa_lobby_enroll_caller(db: AsyncSession, player, req, lobby_id) -> N
     if _enrol_bad is not None:
         print(f"[LEASE] FFA lobby enroll refused for {req.steam_id}: "
               f"{_enrol_bad[1]}")
-        raise HTTPException(
-            409, "You're already in another match — finish or leave it first")
+        raise HTTPException(409, await _held_seat_refusal(
+            db, player.id, "You're already in another match", " — finish or leave it first"))
     snap = await _ffa_lobby_snapshot_fields(db, player.id)
     _enrolled = False
     if mine is None:
@@ -63466,7 +64194,7 @@ async def _ffa_lobby_create_core(req: _FfaLobbyCreateReq, request: Request,
         raise HTTPException(404, "Player not registered")
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     lobby_id = uuid.uuid4()
     # Brand-new row: invisible to every other transaction until commit, so
     # inserting it first IS the lobby-first order for the enroll below.
@@ -63515,7 +64243,7 @@ async def _ffa_lobby_join_core(req: _FfaLobbyJoinReq, request: Request,
         raise HTTPException(400, "Invalid lobby_id")
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(409, "You're in a live match in another mode - finish it first")
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
     # Lobby-first lock, then prune/count/enroll under it (find 4: join must
     # revalidate open + capacity under the lobby lock, or two joins at 9/10
     # both pass and produce 11).
@@ -84140,7 +84868,7 @@ _MAIL_FANOUT_SQL = (
     "          WHEN a.forced THEN 'suppressed'"
     "          WHEN EXISTS (SELECT 1 FROM mail_blocks b"
     "                        WHERE b.blocker_id = p.id AND b.blocked_id = CAST(:sid AS uuid))"
-    "            THEN 'suppressed'"
+    "            THEN 'suppressed'" "          WHEN p.id = (SELECT mx.appeal_of FROM mail_messages mx WHERE mx.id = CAST(:mid AS uuid)) AND EXISTS (SELECT 1 FROM player_bans bp WHERE bp.steam_id = p.steam_id AND " + player_ban_active_sql("bp") + ") THEN 'ban_page'"  # BAN-MAIL-1: after the forced and block arms, before mail_from; the mark is the message's own (430's appeal_of), never its thread root's
     "          WHEN p.mail_from = 'nobody' THEN 'suppressed'"
     "          WHEN p.mail_from = 'played' AND NOT ("
     "                 EXISTS (SELECT 1 FROM matches mm"
@@ -85183,19 +85911,19 @@ async def _mail_spam_check(db: AsyncSession, sender: dict, message_id, subject: 
 
 async def _mail_write_message(db: AsyncSession, sender_id, *, kind: str, thread_id, in_reply_to,
                               subject: str, body: str, idempotency_key, via: str,
-                              addressees: list):
+                              addressees: list, appeal_of=None):
     """The message row and its ONE fan-out INSERT ... SELECT, which decides
     each addressee's delivery. Writes only: the caller holds the locks and
     writes whatever else the transaction needs before its own commit.
-    `addressees` is as for _mail_finish_send. Returns the new message's id
-    and the fan-out's result, whose rowcount is the number of envelopes
-    written."""
+    `addressees` is as for _mail_finish_send; `appeal_of` is the parent's mark
+    (migration 430), None outside an appeal's thread. Returns the new id
+    and the fan-out's result, whose rowcount counts the envelopes written."""
     mid = uuid.uuid4()
     await db.execute(text(
         "INSERT INTO mail_messages"
-        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via)"
-        " VALUES (:id, :sid, :kind, :tid, :irt, :subj, :body, :key, :via)"
-    ), {"id": mid, "sid": sender_id, "kind": kind, "tid": thread_id or mid, "irt": in_reply_to,
+        "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via, appeal_of)"
+        " VALUES (:id, :sid, :kind, :tid, :irt, :subj, :body, :key, :via, CAST(:apo AS uuid))"
+    ), {"id": mid, "sid": sender_id, "kind": kind, "tid": thread_id or mid, "irt": in_reply_to, "apo": appeal_of,
         "subj": subject, "body": body, "key": idempotency_key,
         "via": via if via in ("game", "discord") else "game"})
     fanned = await db.execute(text(_MAIL_FANOUT_SQL), {
@@ -85207,7 +85935,7 @@ async def _mail_write_message(db: AsyncSession, sender_id, *, kind: str, thread_
 
 async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, body: str,
                             addressees: list, thread_id, in_reply_to, idempotency_key: UUID,
-                            request_fp: bytes, cap: int | None = None, via: str = "game") -> dict:
+                            request_fp: bytes, cap: int | None = None, via: str = "game", appeal_of=None) -> dict:
     """Second half of the send transaction, shared by POST /mail and
     /mail/{id}/reply: plain-text rules (judged on the RAW text, then
     trimmed), censor, cap, rate window, the message row, the ONE fan-out
@@ -85218,7 +85946,7 @@ async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, bod
     `addressees` = [(player_id, 'to'|'cc', forced)], canonical;
     `request_fp` is the request's digest (_mail_request_fp), stored on the
     receipt; `cap` is the caller's already-read grant when it checked the
-    list before resolving ids (one grant read per send)."""
+    list before resolving ids (one grant read per send); `appeal_of` the parent's mark (migration 430)."""
     subject = _mail_text_or_raise(subject, field="subject", subject=True)
     body = _mail_text_or_raise(body, field="body", subject=False)
     await _mail_censor_or_raise(db, sender, subject, body)
@@ -85232,7 +85960,7 @@ async def _mail_finish_send(db: AsyncSession, sender: dict, *, subject: str, bod
     mid, fanned = await _mail_write_message(
         db, sender["id"], kind="direct", thread_id=thread_id, in_reply_to=in_reply_to,
         subject=subject, body=body, idempotency_key=idempotency_key, via=via,
-        addressees=addressees)
+        addressees=addressees, appeal_of=appeal_of)
     await _mail_write_receipt(db, sender_id=sender["id"], key=idempotency_key, kind="direct",
                               request_fp=request_fp,
                               message_fp=_mail_message_fp("send" if thread_id is None else "reply",
@@ -85404,15 +86132,15 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
     rows = (await db.execute(text(
         _MAIL_CLOCK_CTE +
         " o AS MATERIALIZED ("
-        "  SELECT m.id, m.sender_id, m.kind, m.thread_id, m.subject"
+        "  SELECT m.id, m.sender_id, m.kind, m.thread_id, m.subject, m.appeal_of"
         "    FROM mail_messages m CROSS JOIN t"
         "   WHERE m.id = :mid"
-        "     AND ((m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "     AND ((m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind NOT IN ('invite', 'ban_appeal')"
         "           AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer)))"
         "          OR EXISTS (SELECT 1 FROM mail_recipients r"
         "                      WHERE r.message_id = m.id AND r.recipient_id = :me"
         "                        AND r.delivery = 'delivered' AND r.deleted_at IS NULL)))"
-        " SELECT o.id, o.sender_id, o.kind, o.thread_id, o.subject,"
+        " SELECT o.id, o.sender_id, o.kind, o.thread_id, o.subject, o.appeal_of,"
         "        e.recipient_id AS env_recipient_id, e.kind AS env_kind, e.delivery AS env_delivery"
         "   FROM o LEFT JOIN mail_recipients e"
         "     ON e.message_id = o.id AND CAST(:reply_all AS boolean) AND o.kind <> 'system_broadcast'"
@@ -85429,7 +86157,7 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
     if reply_all:
         # Every addressee of the original, whatever its delivery; one whose
         # copy was suppressed is forced suppressed on the reply.
-        pairs.extend((r["env_recipient_id"], r["env_kind"], r["env_delivery"] != "delivered")
+        pairs.extend((r["env_recipient_id"], r["env_kind"], r["env_delivery"] == "suppressed")
                      for r in rows if r["env_recipient_id"] is not None)
     addressees = _mail_canonical_ids(me["id"], pairs)
     subj = orig["subject"] or ""
@@ -85437,7 +86165,7 @@ async def _mail_reply_core(db: AsyncSession, me: dict, *, message_id: str | None
     return await _mail_finish_send(
         db, me, subject=subject, body=body, addressees=addressees,
         thread_id=orig["thread_id"], in_reply_to=orig["id"], idempotency_key=key,
-        request_fp=fp, via=via)
+        request_fp=fp, via=via, appeal_of=orig["appeal_of"])  # the mark of the row this statement admitted
 
 
 # Item 5 wiring. It lives HERE, immediately after the core it binds, rather
@@ -85515,7 +86243,7 @@ async def mail_sent(request: Request, cursor: str = Query(""),
         " src AS MATERIALIZED ("
         "  SELECT m.id, m.thread_id, m.subject, m.created_at, m.kind"
         "    FROM mail_messages m CROSS JOIN t"
-        "   WHERE m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "   WHERE m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind NOT IN ('invite', 'ban_appeal')"
         "     AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer))"
         "     AND (CAST(:c_at AS timestamptz) IS NULL"
         "          OR (m.created_at, m.id) < (CAST(:c_at AS timestamptz), CAST(:c_id AS uuid)))"
@@ -85711,7 +86439,7 @@ async def mail_detail(message_id: str, request: Request, db: AsyncSession = Depe
         "   WHERE m.id = :mid"
         "     AND (CAST(:inv_ok AS boolean) OR m.kind <> 'invite')"
         "     AND (r.recipient_id IS NOT NULL"
-        "          OR (m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind <> 'invite'"
+        "          OR (m.sender_id = :me AND m.deleted_by_sender_at IS NULL AND m.kind NOT IN ('invite', 'ban_appeal')"
         "              AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer))))),"
         + _MAIL_ADDRESSEES_CTE +
         " SELECT src.*, a.kind AS addr_kind, a.steam_id AS addr_steam_id, a.display_name AS addr_name"
@@ -85786,7 +86514,7 @@ async def mail_delete(message_id: str, request: Request, db: AsyncSession = Depe
     # row, so the sender's update leaves kind 'invite' out.
     as_sender = (await db.execute(text(
         "UPDATE mail_messages SET deleted_by_sender_at = COALESCE(deleted_by_sender_at, NOW())"
-        " WHERE id = :mid AND sender_id = :me AND kind <> 'invite'"
+        " WHERE id = :mid AND sender_id = :me AND kind NOT IN ('invite', 'ban_appeal')"
         " RETURNING 1"
     ), {"mid": mid, "me": me["id"]})).first()
     if as_recipient is not None:
@@ -88139,6 +88867,1733 @@ async def _player_deletion_key_shared_bounded(db: AsyncSession, steam_id) -> Non
 # Defined at the end of the module, so nothing above it in main.py moves; the
 # health route reads it at request time.
 _REVIEW_CALIBRATE_BUILD = 1
+
+
+# ── the ban answers' build marker (BAN-FIRST-1) ──────────────────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# GET /mod/check reads the ban of an id that has no players row too, and the
+# account deletion refuses an account under an active ban, reported on /health
+# as `ban_answers_build`. It names build identity only: what the batch changes
+# is seen by no phase of the train, so without it the train could not tell a
+# box on the new build from a stale one (learnings 780, 794, 1186). A code
+# constant, equal on both boxes by construction, probed by the release train
+# and read by nothing else (#306). Absent on any build before it. Defined at
+# the end of the module, so nothing above it in main.py moves; the health route
+# reads it at request time.
+_BAN_ANSWERS_BUILD = 1
+
+
+# ── what a ban remembers (BAN-RECORD-1) ──────────────────────────────────────
+# Migration 429 gives player_bans three columns: display_name_at_ban (the name
+# the account's live players row carried when the ban was written, or the name
+# an admin gave it later), details (the moderators' own text, at most
+# BAN_DETAILS_MAX characters) and details_at (when the details last changed).
+# Written by _apply_ban_core (the kept name of a NEW ban), by admin_ban_details
+# (POST /api/v1/admin/ban/details, either text) and by the account deletion
+# (all three NULL, _ban_record_forget). Read by the admin list alone
+# (admin_list_bans, through _BAN_LIST_SQL) and by the details route's own
+# answer: no answer to the banned player, no Discord post and no mail holds
+# them. Everything here is defined at the end of the module, so nothing above
+# it in main.py moves; the callers above read these names at call time. The two
+# bounds are imported here, not on the import line above, so no route that
+# reaches that line's names moves its fingerprint for them.
+from models import BAN_DETAILS_MAX, BAN_NAME_MAX  # noqa: E402
+
+
+def _ban_text_controls_out(s: str, *, keep_lf: bool) -> str:
+    """s without its control characters (C0, DEL, C1) and lone surrogates (no
+    UTF-8 form, so PostgreSQL text cannot carry one); LF stays when keep_lf."""
+    return "".join(ch for ch in s if (keep_lf and ch == "\n") or not (
+        ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF))
+
+
+def _ban_details_text(raw: str) -> str | None:
+    """The details as stored, by the contract's shared text rules: every line
+    break made LF (CRLF, CR, NEL, U+2028, U+2029), every other control
+    character and lone surrogate out, trimmed. None when nothing is left, so
+    "" clears. 422 details_too_long past BAN_DETAILS_MAX characters."""
+    s = raw.replace("\r\n", "\n")
+    for br in ("\r", "\x85", "\u2028", "\u2029"):
+        s = s.replace(br, "\n")
+    s = _ban_text_controls_out(s, keep_lf=True).strip()
+    if len(s) > BAN_DETAILS_MAX:
+        raise HTTPException(status_code=422, detail="details_too_long")
+    return s or None
+
+
+def _ban_name_line(raw, steam_id: str, *, cut: bool) -> str | None:
+    """A kept name by the display-name rules (ADD1 point 1): one line (each
+    line break a space), control characters and lone surrogates out, trimmed,
+    at most BAN_NAME_MAX characters, then _clean_display_name (empty, the id
+    itself or an account id in the name's place is no name: None). Longer:
+    cut when `cut` (a name read from a players row), else 422 name_too_long
+    (a name an admin typed)."""
+    s = raw if isinstance(raw, str) else ""
+    for br in ("\r\n", "\r", "\n", "\x85", "\u2028", "\u2029"):
+        s = s.replace(br, " ")
+    s = _ban_text_controls_out(s, keep_lf=False).strip()
+    if len(s) > BAN_NAME_MAX:
+        if not cut:
+            raise HTTPException(status_code=422, detail="name_too_long")
+        s = s[:BAN_NAME_MAX].strip()
+    return _clean_display_name(s, steam_id)
+
+
+async def _ban_kept_name(db: AsyncSession, steam_id: str) -> str | None:
+    """R2: the name a NEW ban keeps: the live players row's name under the id,
+    by _ban_name_line, or None when no live row stands under it. Called by
+    _apply_ban_core in its INSERT's parameters, so after the target's identity
+    lock (a deletion that held it has committed and its row is no longer
+    live) and after the repeat and the length change returned: neither writes
+    any of the three columns."""
+    raw = (await db.execute(text(
+        "SELECT display_name FROM players WHERE steam_id = :sid AND deleted_at IS NULL"
+    ), {"sid": steam_id})).scalar()
+    return None if raw is None else _ban_name_line(raw, steam_id, cut=True)
+
+
+# R3: the admin list's ONE statement, the one active-ban definition built in
+# (player_ban_active_sql, so the definition's census sees it), formatted by
+# admin_list_bans with its search ({search}, bound :q) and its page ({page},
+# bound :limit and :offset; empty for the unpaged default). f is
+# the filtered set (the count reads it whole), pr the page in the list's
+# order; w the newest ban_details record that changed each page ban's details
+# (who wrote them: the order keeps no identity column for it). The players
+# joins are live rows only. (SELECT 1) LEFT JOIN pr gives one row even for an
+# empty page, to carry the count.
+_BAN_LIST_SQL = (
+    "WITH f AS ("
+    "  SELECT pb.id, pb.steam_id, pb.reason, pb.banned_by_steam_id, pb.banned_at, pb.expires_at,"
+    "         pb.display_name_at_ban, pb.details, pb.details_at,"
+    "         p.id AS live_id, p.display_name AS live_name"
+    "    FROM player_bans pb"
+    "    LEFT JOIN players p ON p.steam_id = pb.steam_id AND p.deleted_at IS NULL"
+    "   WHERE " + player_ban_active_sql("pb") + "{search}),"
+    " pr AS (SELECT f.* FROM f ORDER BY f.banned_at DESC, f.id DESC{page}),"
+    " w AS (SELECT DISTINCT ON (aa.details->>'ban_id') aa.details->>'ban_id' AS ban_id, aa.admin_steam_id"
+    "         FROM admin_actions aa"
+    "        WHERE aa.action = 'ban_details' AND aa.details->>'details_change' IS NOT NULL"
+    "          AND aa.details->>'ban_id' IN (SELECT CAST(pr.id AS text) FROM pr)"
+    "        ORDER BY aa.details->>'ban_id', aa.created_at DESC, aa.id DESC)"
+    " SELECT (SELECT COUNT(*) FROM f) AS total,"
+    "        pr.id, pr.steam_id, pr.reason, pr.banned_by_steam_id, pr.banned_at,"
+    "        pr.display_name_at_ban, pr.details, pr.details_at, pr.live_id, pr.live_name,"
+    "        " + _BAN_END_COLS_SQL.format(a="pr") + ","
+    "        ab.display_name AS banned_by_name, wp.display_name AS details_by_name"
+    "   FROM (SELECT 1) one"
+    "   LEFT JOIN pr ON TRUE"
+    "   LEFT JOIN players ab ON ab.steam_id = pr.banned_by_steam_id AND ab.deleted_at IS NULL"
+    "   LEFT JOIN w ON w.ban_id = CAST(pr.id AS text)"
+    "   LEFT JOIN players wp ON wp.steam_id = w.admin_steam_id AND wp.deleted_at IS NULL"
+    "  ORDER BY pr.banned_at DESC, pr.id DESC")
+
+
+# R4: the details route.
+_BAN_DETAILS_GONE = "ban_details_target_deleted"
+
+
+async def _ban_details_identities(db: AsyncSession, admin_steam_id: str, target_steam_id: str):
+    """The details route's identity lattice: _mail_lock_identities over both
+    ids, both optional (an admin acts on admin_users membership; a ban may
+    stand under an id with no players row), so its advisory locks are the
+    ban's and the unban's, in the one canonical order, taken before the
+    active-ban read. One difference: a TARGET with no players row whose hash
+    the deletion ledger holds is not refused (ADD1: an admin names the ban of
+    an account deleted before any name was kept). The lattice refuses it after
+    every lock is taken, with the word _BAN_DETAILS_GONE; the admin alone is
+    then re-read under its lock, already held, with every check of the
+    lattice. Returns (rows, gone); gone is True for that target, whose raw id
+    the route then writes nowhere (the lattice's rule, review r3: no route
+    writes the raw id a deletion's scrub removed)."""
+    try:
+        return await _mail_lock_identities(
+            db, admin_steam_id, target_steam_id, optional=(admin_steam_id, target_steam_id),
+            missing={str(target_steam_id): (403, _BAN_DETAILS_GONE)}), False
+    except HTTPException as exc:
+        if exc.detail != _BAN_DETAILS_GONE:
+            raise
+    return await _mail_lock_identities(db, admin_steam_id, optional=(admin_steam_id,)), True
+
+
+def _ban_text_change(old, new) -> str:
+    """How one text of a ban changed, for its moderator-log record: added,
+    cleared or changed (the record says which texts changed; the sentence
+    never repeats them)."""
+    return "added" if old is None else ("cleared" if new is None else "changed")
+
+
+def _ban_nul_and_lone_surrogates_out(v):
+    """v with every NUL and every lone surrogate taken out (a str; anything
+    else as it is). PostgreSQL's text holds no NUL, and a lone surrogate has
+    no UTF-8 form, so neither the database driver nor a 422's body can carry
+    one; the ban routes' texts and the sign-up's region drop both, never
+    refuse them (BAN-RECORD-1, RULING-BAN-RECORD-Q5 point 2, RULING-BAN-RECORD-R1
+    N3.2). A new ban's reason is stored so; the moderator log's record of a
+    repeat or a length change keeps the log's own rule (_modlog_text: each
+    such character becomes the replacement character), so the row and the
+    record differ there."""
+    return _re.sub(r"[\x00\ud800-\udfff]", "", v) if isinstance(v, str) else v
+
+
+class _AdminBanDetailsReq(BaseModel):
+    admin_steam_id: str
+    target_steam_id: str
+    # Absent or null: that text stays. "" clears it. A string is stored after
+    # the rules (_ban_details_text, _ban_name_line). Not in the signature's
+    # canonical string, which is admin:{admin}:ban_details:{target}. Bounded
+    # here first (eight times each limit), so a body far past either is a 422
+    # before any rule runs.
+    details: str | None = Field(default=None, max_length=8 * BAN_DETAILS_MAX)
+    name: str | None = Field(default=None, max_length=8 * BAN_NAME_MAX)
+    hmac_signature: str | None = None
+
+    @field_validator("details", "name", mode="before")
+    @classmethod
+    def _nul_and_lone_surrogates_out(cls, v):
+        """A lone surrogate has no UTF-8 form: the bound above cannot measure a
+        text that holds one (pydantic refuses it as string_unicode) and the 422
+        that refusal makes cannot be written out (the error body echoes the
+        input, so the answer is a 500). The shared text rules take it out, and
+        a NUL with it (_ban_text_controls_out); both go out here first, before
+        the bound, by the ban routes' one helper."""
+        return _ban_nul_and_lone_surrogates_out(v)
+
+
+@app.post("/api/v1/admin/ban/details", tags=["Admin"])
+async def admin_ban_details(req: _AdminBanDetailsReq, _slot=Depends(_pc_writer_slot),
+                            db: AsyncSession = Depends(get_db)):
+    """Set the details of an account's ACTIVE ban, its kept name, or both
+    (admin HMAC over admin:{admin}:ban_details:{target}; CONTRACT-BAN-1124
+    point 2 with its ADD1). details: absent or null keeps it, "" clears it,
+    a text is stored after the shared rules (line breaks kept as LF, other
+    control characters out, trimmed), at most 2000 characters, else 422
+    details_too_long. name: absent or null keeps the kept name, "" clears it,
+    a text becomes it after the display-name rules (one line, control
+    characters out, trimmed, at most 64 characters, else 422 name_too_long;
+    an id in the name's place is no name). Both absent: 422
+    details_or_name_required. Setting a name touches no players row. A NUL or
+    a lone surrogate in either text is taken out by the request model before
+    its bound (never refused for it), and the text so stored is the one the
+    log record counts as changed.
+
+    The target's identity lock first (the ban's and the unban's lattice,
+    _ban_details_identities), THEN the active-ban read, by the one definition
+    and then by the wall clock as the ban's length change reads it: no active
+    ban is 404 no_active_ban, nothing written. A text that changes is written
+    to the ban row (details_at: the clock read now, NULL when the details are
+    cleared) with ONE moderator-log record (ban_details) in the same
+    transaction, holding the ban's id and, for each text that changed, the
+    word of its change (added, changed, cleared), never a text: the texts
+    stand in the three columns alone (RULING-BAN-RECORD-R1 N1). A call that
+    changes nothing writes neither and answers the same.
+
+    Answers {status: "details_saved", steam_id, details ("" when none),
+    details_at (UTC ISO 8601 with Z, or null), display_name (what the list
+    shows now: the live row's name, else the kept name, else null)}. Nothing
+    is posted to Discord and nothing reaches the banned player."""
+    _mod_bindable_or_422(req.target_steam_id)   # before the signature, the locks and the reads, as the unban
+    await _require_admin(db, req.admin_steam_id, "ban_details", req.target_steam_id, req.hmac_signature)
+    if req.details is None and req.name is None:
+        raise HTTPException(status_code=422, detail="details_or_name_required")
+    want_details = None if req.details is None else _ban_details_text(req.details)
+    want_name = None if req.name is None else _ban_name_line(req.name, req.target_steam_id, cut=False)
+    rows, gone = await _ban_details_identities(db, req.admin_steam_id, req.target_steam_id)
+    _mail_actor_live_or_raise(rows, req.admin_steam_id)
+    admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
+    target_w = None if gone else _mail_identity_to_write(rows, req.target_steam_id)
+    active = await _active_ban_details(db, req.target_steam_id)
+    if active is not None and not await _ban_active_by_wall_clock(db, active["id"]):
+        active = None   # ended between this transaction's start and the lock (BAN-R20)
+    if active is None:
+        raise HTTPException(status_code=404, detail="no_active_ban")
+    # The ban row BY ID (the definition chose it just above, under the lock), with the live name.
+    row = (await db.execute(text(
+        "SELECT pb.details, pb.details_at, pb.display_name_at_ban,"
+        "       p.id AS live_id, p.display_name AS live_name"
+        "  FROM player_bans pb"
+        "  LEFT JOIN players p ON p.steam_id = pb.steam_id AND p.deleted_at IS NULL"
+        " WHERE pb.id = :id"), {"id": active["id"]})).mappings().one()
+    sets, params, record = [], {"id": active["id"]}, {"ban_id": str(active["id"])}
+    if req.details is not None and want_details != row["details"]:
+        sets += ["details = CAST(:d AS text)",
+                 "details_at = " + ("NULL" if want_details is None else "clock_timestamp()")]
+        params["d"] = want_details
+        record.update(details_change=_ban_text_change(row["details"], want_details))
+    if req.name is not None and want_name != row["display_name_at_ban"]:
+        sets.append("display_name_at_ban = CAST(:n AS text)")
+        params["n"] = want_name
+        record.update(name_change=_ban_text_change(row["display_name_at_ban"], want_name))
+    details, details_at, kept = row["details"], row["details_at"], row["display_name_at_ban"]
+    if not sets:
+        await db.rollback()   # nothing changed: no write and no record; the locks end here
+    else:
+        # Built from the literals above alone; every value is bound.
+        details, details_at, kept = (await db.execute(text(
+            "UPDATE player_bans SET " + ", ".join(sets) + " WHERE id = :id"
+            " RETURNING details, details_at, display_name_at_ban"), params)).one()
+        await _modlog_write(db, actor=admin_w, action="ban_details", target_steam_id=target_w,
+                            affected=[target_w] if target_w else [], details=record)
+        await db.commit()
+    return {"status": "details_saved", "steam_id": req.target_steam_id,
+            "details": details or "", "details_at": _ban_end_iso(details_at),
+            "display_name": row["live_name"] if row["live_id"] is not None else kept}
+
+
+async def _ban_record_forget(db: AsyncSession, steam_id: str) -> None:
+    """R5, in an account deletion's own transaction (delete_player_data calls
+    it in phase A, under the account's identity lock, right after the
+    moderator log's scrub; its one statement is a plain db.execute of a
+    literal, which the deletion's deadline arms like every other): every ban
+    row of the account loses its kept name, its details and their time. No
+    record of the moderator log holds either text (admin_ban_details writes
+    the ban's id and the words of which texts changed, RULING-BAN-RECORD-R1
+    N1), so the three columns are the one place they stood. The account has
+    no active ban here (the deletion refuses one, BAN-FIRST-1); its ban rows
+    stay, with their reasons and times."""
+    await db.execute(text(
+        "UPDATE player_bans SET display_name_at_ban = NULL, details = NULL, details_at = NULL"
+        " WHERE steam_id = :sid"
+        "   AND (display_name_at_ban IS NOT NULL OR details IS NOT NULL OR details_at IS NOT NULL)"
+    ), {"sid": steam_id})
+
+
+def _signature_matches(given, expected: str) -> bool:
+    """The one comparison of a given signature (RULING-BAN-RECORD-R1 N3.2):
+    a signature that is not a text of ASCII characters is a wrong signature;
+    every other is compared by hmac.compare_digest, in constant time.
+    compare_digest refuses a text with a letter outside ASCII by a TypeError
+    (an answer of 500); here that text is a False, so the route answers its
+    own wrong-signature answer. _verify_admin_hmac and the account deletion's
+    compare call it; the other compare calls on a signature in backend/api
+    are the filed class item (E6)."""
+    return isinstance(given, str) and given.isascii() and hmac.compare_digest(given, expected)
+
+
+def _ban_deletion_outside_domain(steam_id: str) -> dict:
+    """The account deletion's answer for an id outside the one domain
+    (_mod_target_ok), right after its signature check and before its first
+    bind (RULING-BAN-RECORD-R1 N3.2, RULING-BAN-RECORD-FX1): no account is
+    looked up and no ban is read for such an id (an active ban's key is in
+    the domain, migration 319); the answer is the route's not-found answer.
+    Armed (STEAM_WEB_API_KEY set): the session refusal, 401
+    session_required_update_mod, since no verified session names such an id;
+    unarmed: not_found, with the id as it arrived."""
+    if os.getenv("STEAM_WEB_API_KEY"):
+        raise HTTPException(status_code=401, detail="session_required_update_mod")
+    return {"status": "not_found", "steam_id": steam_id}
+
+
+def _checkin_outside_domain(answer) -> dict:
+    """The deadline check-in's answer for an id outside the one domain
+    (_mod_target_ok), before its first bind (RULING-BAN-RECORD-R1 N3.2): such
+    an id names no player, so the route answers what
+    tournaments.handle_tournament_checkin_response answers for an id with no
+    player, without its statements: an answer outside _CHECKIN_ANSWER_MAP is
+    400 (tournaments.py:3922 to 3924), every other is match_closed
+    (tournaments.py:3953 to 3954)."""
+    from tournaments import _CHECKIN_ANSWER_MAP  # noqa: PLC0415 — file convention
+    if _CHECKIN_ANSWER_MAP.get(answer) is None:
+        raise HTTPException(status_code=400, detail="Invalid check-in answer")
+    return {"ok": True, "result": "match_closed", "new_deadline_epoch": None}
+
+
+# ── the ban record's build marker (BAN-RECORD-1) ─────────────────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# a ban keeps the account's name and the moderators' details (migration 429),
+# the admin list answers them with the account's state, POST
+# /api/v1/admin/ban/details writes them, and the account deletion clears them,
+# reported on /health as `ban_record_build`. It names build identity only. A
+# code constant, equal on both boxes by construction, probed by the release
+# train and read by nothing else (#306). Absent on any build before it. Defined
+# at the end of the module, so nothing above it in main.py moves; the health
+# route reads it at request time.
+_BAN_RECORD_BUILD = 1
+
+
+# ── ALT-BAN-1: the region reader and the build marker ────────────────────────
+# The region reader (geo_region.py: our own reader of the region file mounted
+# read-only at /app/private/geo). main reaches it only by its two attributes,
+# _geo_region.region_of(host) and _geo_region.file_word(), each call run in a
+# thread; never by importing its names. Imported here, at the end of the
+# module, so nothing above it in main.py moves: the health route and the
+# recording read the name at call time.
+import geo_region as _geo_region  # noqa: E402
+# Release-train verification plumbing, not a design mechanism: 1 = this build
+# carries ALT-BAN-1 (the region reader, and the recording of a verified
+# connection of an account under an active ban, kept while the ban stands),
+# reported on /health as `alt_ban_build`, beside `ban_region_file`
+# (geo_region.file_word(): 'absent', 'refused' or the file's build month). It
+# names build identity only (learnings 780, 794, 1186). A code constant, equal
+# on both boxes by construction, probed by the release train and read by
+# nothing else (#306). Absent on any build before it. Defined at the end of the
+# module, so nothing above it in main.py moves.
+_ALT_BAN_BUILD = 1
+
+
+# -- ALT-BAN-1 (Sid's asks B7 and B8): what is kept for an account under an active ban --
+# For an account under an active ban the server records, at a sign-in that
+# Steam has verified, the lane's records (alt_signals) and the rough region of
+# the connection (country and state, migration 431's ban_regions), and keeps
+# them while the ban stands. The sign-in of a banned account is refused before
+# it asks Steam (steam_auth's early gate); on that refusal _alt_ban_refused may
+# ask Steam to verify the ticket the request already carries, spaced (at most
+# once in two seconds overall, once in ten minutes per account after an OK and
+# once a minute after anything else), with no identity key, no transaction and
+# no lock held while Steam answers, and then records through _ban_ticket_seen.
+# The refusal the client receives is the same object, whatever the recording
+# does. _ban_ticket_seen is also the one function BAN-MAIL-1's route calls
+# after its own verification; _steam_ticket_check is the Steam helper both use.
+
+_ALT_BAN_SPACE_ALL_S = 2.0       # one Steam ask overall at most every two seconds
+_ALT_BAN_SPACE_OK_S = 600.0      # per account, after Steam answered OK
+_ALT_BAN_SPACE_OTHER_S = 60.0    # per account, after any other outcome
+_ALT_BAN_LATE_S = 8.0            # no recording begins later than this after the request came in
+_ALT_BAN_STEAM_SOCKET_S = 3.0    # each socket operation of the Steam call
+_ALT_BAN_STEAM_WAIT_S = 4.0      # the whole wait for Steam's answer
+_ALT_BAN_REGION_WAIT_S = 1.0     # the whole wait for the region reader
+_ALT_BAN_REGIONS_CAP = 50        # ban_regions rows per account
+# Monotonic stamps, in this process only (the api runs one worker): the last
+# ask overall, and per account the time before which it is not asked again.
+_alt_ban_asked = {"all": None, "ids": {}}
+
+
+def _steam_ticket_url(key: str, ticket_hex: str) -> str:
+    """The ticket check's URL, as steam_auth builds it. NEVER logged: it
+    carries the Web API key."""
+    return ("https://api.steampowered.com/ISteamUserAuth/AuthenticateUserTicket/v1/"
+            f"?key={key}&appid={STEAM_APPID}&ticket={ticket_hex}"
+            f"&identity={STEAM_TICKET_IDENTITY}")
+
+
+def _steam_ticket_params(body, steam_id: str):
+    """Steam's params when the answer is OK for `steam_id`, else None: the
+    predicate steam_auth applies."""
+    params = ((body or {}).get("response") or {}).get("params") or {}
+    if params.get("result") == "OK" and str(params.get("steamid") or "") == steam_id:
+        return params
+    return None
+
+
+async def _steam_ticket_check(ticket_hex, steam_id, socket_s: float = 6.0, wait_s=None):
+    """The Steam helper beside steam_auth: verify `ticket_hex` for
+    `steam_id` the way steam_auth does (the same URL, the same predicate),
+    the blocking call in a thread of the reads' pool, one at most in flight
+    ("busy" when one is), `socket_s` for each socket operation, the wait cut
+    at `wait_s` (socket_s + 1 s when it is not given). Returns (params,
+    word): Steam's params and "OK", or None and a word ("no_key", "bad_ticket",
+    "not_ok", "busy" or an exception's class name). Never raises but a cancellation; logs nothing."""
+    key = os.getenv("STEAM_WEB_API_KEY", "")
+    if not key:
+        return None, "no_key"
+    if not isinstance(ticket_hex, str) or not _re.fullmatch(r"[0-9a-fA-F]+", ticket_hex):
+        return None, "bad_ticket"
+    try:
+        call = _alt_ban_read_start("steam", _steam_http_get_json, _steam_ticket_url(key, ticket_hex), socket_s)
+        body = await _alt_ban_read_wait(call, wait_s if wait_s is not None else socket_s + 1.0)
+        params = _steam_ticket_params(body, str(steam_id))
+    except Exception as ex:
+        return None, ("busy" if isinstance(ex, _AltBanReadBusy) else type(ex).__name__)
+    return (params, "OK") if params is not None else (None, "not_ok")
+
+
+def _alt_ban_spacing(steam_id: str, now: float, take: bool) -> bool:
+    """True when both spacings are free for `steam_id` at `now`; with
+    `take`, stamps both in the same call (no await between the check and
+    the stamp, so two requests cannot both pass). Stamps that have run out
+    are dropped first, so the table holds only accounts asked for in the
+    last ten minutes."""
+    ids = _alt_ban_asked["ids"]
+    for k in [k for k, until in ids.items() if until <= now]:
+        del ids[k]
+    last = _alt_ban_asked["all"]
+    if (last is not None and now - last < _ALT_BAN_SPACE_ALL_S) or steam_id in ids:
+        return False
+    if take:
+        _alt_ban_asked["all"] = now
+        ids[steam_id] = now + _ALT_BAN_SPACE_OK_S
+    return True
+
+
+async def _alt_ban_notice_open(db: AsyncSession) -> bool:
+    """The notice check with both sentences: exactly one FAQ message 1 row,
+    its current revision posted, holding alt_signals.NOTICE_BAN (the lane's
+    paragraph and the sentence for a banned account). A failed read is a
+    closed notice."""
+    try:
+        notice = tuple((await db.execute(text(
+            "SELECT count(*), count(*) FILTER (WHERE p.posted_revision = p.revision"
+            " AND strpos(p.content, CAST(:sentence AS text)) > 0)"
+            " FROM pending_channel_posts p"
+            " WHERE p.channel_id = CAST(:ch AS text) AND p.sort_order = 1"),
+            {"sentence": _alt_signals.NOTICE_BAN, "ch": _ALT_FAQ_CHANNEL})).one())
+    except Exception:
+        return False
+    return notice == (1, 1)
+
+
+async def _alt_ban_refused(db: AsyncSession, req, request) -> None:
+    """steam_auth's early ban refusal, before the refusal is raised: for a
+    banned account, ask Steam to verify the ticket the request carries and
+    record through _ban_ticket_seen. In this order: memory only (a signal
+    key loaded, STEAM_WEB_API_KEY set, both spacings free); the notice read
+    in the route's open read transaction; that transaction rolled back, so
+    nothing is held from here on; the spacings checked again and stamped;
+    the ticket sent to Steam's check (3 s a socket operation, 4 s in all);
+    the stamp of the account set to ten minutes after a verified OK, else
+    (any other answer, an exception, or the request cancelled during the
+    ask) a minute;
+    no recording when more than 8 s have passed since this function was
+    entered. Lets no Exception out; its lines carry a word only."""
+    entered = time.monotonic()
+    try:
+        sid = str(req.steam_id)
+        if _alt_signals.loaded_key() is None or not os.getenv("STEAM_WEB_API_KEY", ""):
+            return
+        if not _alt_ban_spacing(sid, time.monotonic(), take=False):
+            return
+        if not await _alt_ban_notice_open(db):
+            return
+        await db.rollback()
+        if not _alt_ban_spacing(sid, time.monotonic(), take=True):
+            return
+        verified = False
+        try:
+            params, word = await _steam_ticket_check(req.ticket_hex, sid, _ALT_BAN_STEAM_SOCKET_S,
+                                                     _ALT_BAN_STEAM_WAIT_S)
+            verified = params is not None
+        finally:
+            # The stamp taken above is provisional: it stands at ten minutes only
+            # after a verified OK; every other end of the ask leaves a minute.
+            _alt_ban_asked["ids"][sid] = time.monotonic() + (
+                _ALT_BAN_SPACE_OK_S if verified else _ALT_BAN_SPACE_OTHER_S)
+        if params is None:
+            _alt_print("[ALT-BAN] not verified: %s" % word)
+            return
+        if time.monotonic() - entered > _ALT_BAN_LATE_S:
+            _alt_print("[ALT-BAN] not recorded: late")
+            return
+        await _ban_ticket_seen(db, request, sid, params)
+    except Exception as ex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        _alt_print("[ALT-BAN] not recorded: %s" % type(ex).__name__)
+
+
+async def _ban_ticket_seen(db: AsyncSession, request, steam_id: str, steam_params) -> None:
+    """The one recording of a verified connection of an account under an
+    active ban (F3), for steam_auth's refusal and BAN-MAIL-1's route, each
+    after its own Steam verification and with no transaction open on `db`
+    (an open one is left as it is and nothing is recorded: the line says
+    `open`). Without a lock: the key, the connecting address, Steam's fields,
+    the marks, and the region (geo_region.region_of on the reads' pool, one in flight at most, cut at 1 s,
+    "" on anything else; only for an address the lane marks). Then one
+    transaction: the lane's limits; the account's identity key EXCLUSIVE as
+    its first lock; the active ban read under it (none: not recorded); the
+    notice check with both sentences; the lane's upserts and the region's
+    (_alt_store); commit. A deleted account under an active ban is recorded
+    like any other. Lets no Exception out (_alt_abandon)."""
+    if db.in_transaction():
+        _alt_print("[ALT-BAN] not recorded: open")
+        return
+    try:
+        key = _alt_signals.loaded_key()
+        if key is None:
+            return
+        host = _rl_client_address(request) if request is not None else None
+        facts = _alt_signals.steam_fields(steam_params, steam_id, key)
+        seen = _alt_signals.observe(host, key, _conn_ranges.classify_address, _conn_ranges.CR_LAN_NETS)
+        region = ""
+        if seen is not None:
+            try:
+                region = await _alt_ban_read_wait(_alt_ban_read_start("region", _geo_region.region_of, host),
+                                                  _ALT_BAN_REGION_WAIT_S)
+            except Exception:
+                region = ""
+            region = region if isinstance(region, str) else ""
+        await _alt_limits(db, _alt_signals.RECORD_LOCK_TIMEOUT_MS, _alt_signals.RECORD_STATEMENT_TIMEOUT_MS)
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text)))"), {"sid": steam_id})
+        banned = (await db.execute(text(
+            "SELECT 1 FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND "
+            + player_ban_active_sql("pb") + " LIMIT 1"), {"sid": steam_id})).scalar()
+        if banned is None:
+            raise _AltNotRecorded("not_banned")
+        if not await _alt_ban_notice_open(db):
+            raise _AltNotRecorded("notice")
+        await _alt_store(db, steam_id, key, facts, seen, region)
+    except Exception as ex:
+        await _alt_abandon(db, ex)
+
+
+async def _ban_region_store(db: AsyncSession, steam_id: str, region: str, conn_class: str) -> None:
+    """The region's upsert in the recording's transaction: one row per
+    account, region and class, stored when the row stands or the account
+    holds fewer than _ALT_BAN_REGIONS_CAP rows; last_at moves forward only."""
+    await db.execute(text(
+        "INSERT INTO ban_regions AS r (steam_id, region, conn_class)"
+        " SELECT CAST(:sid AS text), CAST(:rg AS text), CAST(:cls AS varchar)"
+        " WHERE EXISTS (SELECT 1 FROM ban_regions x WHERE x.steam_id = CAST(:sid AS text)"
+        " AND x.region = CAST(:rg AS text) AND x.conn_class = CAST(:cls AS varchar))"
+        " OR (SELECT count(*) FROM ban_regions x WHERE x.steam_id = CAST(:sid AS text)) < CAST(:cap AS integer)"
+        " ON CONFLICT (steam_id, region, conn_class) DO UPDATE SET last_at = GREATEST(r.last_at, now())"),
+        {"sid": steam_id, "rg": region, "cls": conn_class, "cap": _ALT_BAN_REGIONS_CAP})
+
+
+# -- ALT-BAN-1 step 5: the retention keeps what an active ban keeps (F4) --
+# The lane's three arms (_alt_retention_batch, _alt_retention_left) skip every
+# row of an account under an active ban, read by models.player_ban_active_sql
+# (the one definition); once the ban has ended, its rows go by their own last
+# sight. Two arms more, here: a ban_regions row goes at the first pass after
+# its account's ban has ended, whatever its age; a ban_link_notices row goes
+# when the ban of its banned side has ended, and an UNPOSTED one also when
+# its other side has no marker row left. A POSTED row stays while the ban
+# stands, whatever the other side's markers, so the candidates' read (which
+# skips a pair that has a row) never posts a pair twice over one ban. Same
+# batches, limits, SKIP LOCKED and budget as the lane's arms.
+
+async def _ban_retention_batch(db: AsyncSession, table: str, bind: dict):
+    """One batch of the 'regions' or 'notices' arm, in the transaction
+    _alt_retention_batch opened under the pass's limits (it commits). Returns
+    the DELETE's result."""
+    if table == "regions":
+        return await db.execute(text(
+            "DELETE FROM ban_regions"
+            " WHERE (steam_id, region, conn_class) IN ("
+            " SELECT x.steam_id, x.region, x.conn_class FROM ban_regions x"
+            " WHERE NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = x.steam_id AND "
+            + player_ban_active_sql("pb") + ")"
+            " ORDER BY x.last_at LIMIT CAST(:batch AS integer)"
+            " FOR UPDATE OF x SKIP LOCKED)"
+            " RETURNING 1"), {"batch": bind["batch"]})
+    if table == "notices":
+        return await db.execute(text(
+            "DELETE FROM ban_link_notices"
+            " WHERE (banned_steam_id, other_steam_id) IN ("
+            " SELECT x.banned_steam_id, x.other_steam_id FROM ban_link_notices x"
+            " WHERE NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = x.banned_steam_id AND "
+            + player_ban_active_sql("pb") + ")"
+            " OR (x.posted_at IS NULL AND NOT EXISTS (SELECT 1 FROM conn_markers c WHERE c.steam_id = x.other_steam_id))"
+            " ORDER BY x.noticed_at LIMIT CAST(:batch AS integer)"
+            " FOR UPDATE OF x SKIP LOCKED)"
+            " RETURNING 1"), {"batch": bind["batch"]})
+    raise ValueError(table)
+
+
+async def _ban_retention_left(db: AsyncSession) -> dict:
+    """The rows the two arms would take, read in the transaction the lane's
+    count opened under the pass's limits."""
+    row = (await db.execute(text(
+        "SELECT (SELECT count(*) FROM ban_regions x WHERE NOT EXISTS (SELECT 1 FROM player_bans pb"
+        " WHERE pb.steam_id = x.steam_id AND " + player_ban_active_sql("pb") + ")),"
+        " (SELECT count(*) FROM ban_link_notices x WHERE NOT EXISTS (SELECT 1 FROM player_bans pb"
+        " WHERE pb.steam_id = x.banned_steam_id AND " + player_ban_active_sql("pb") + ")"
+        " OR (x.posted_at IS NULL AND NOT EXISTS (SELECT 1 FROM conn_markers c WHERE c.steam_id = x.other_steam_id)))"))).one()
+    return {"regions": int(row[0]), "notices": int(row[1])}
+
+
+def _ban_retention_said(deleted: dict, left) -> dict:
+    """The two arms' lines and the result's "ban" part: the rows deleted, when
+    any; the rows left, when counted and any are."""
+    gone = {"regions": deleted["regions"], "notices": deleted["notices"]}
+    if any(gone.values()):
+        _alt_print("[ALT-RETENTION] ban rows: deleted regions %d, notices %d" % (gone["regions"], gone["notices"]))
+    if left is not None and any(left.values()):
+        _alt_print("[ALT-RETENTION] ban rows left: regions %d, notices %d" % (left["regions"], left["notices"]))
+    return {"deleted": gone, "left": left}
+
+
+# -- ALT-BAN-1 turn 2: the three reads that run in a thread, bounded at admission --
+# The region file's word for /health (_ban_region_word), the region read of a
+# recording (_ban_ticket_seen) and Steam's ticket check (_steam_ticket_check)
+# each run in a thread of _ALT_BAN_READS, a pool of their own with three
+# workers, so a read that does not return never holds a worker of the pool that
+# asyncio.to_thread uses. A read is admitted only when no read of its kind is
+# in flight: _alt_ban_reading holds the pool's future of the one in flight, and
+# that future is done exactly when its thread has ended (a cut wait never frees
+# it). So each kind holds one thread at most, the three together at most three,
+# the pool's size, and an admitted read never queues behind a held one. A
+# caller that finds its kind in flight starts nothing and answers as for a read
+# that did not answer in time: /health says "pending", the recording stores no
+# region, the ticket check says "busy" and the refusal goes out unrecorded. The
+# wait for a read is cut at its limit without cancelling the read.
+import concurrent.futures as _alt_cf  # noqa: E402
+_ALT_BAN_READS = _alt_cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="alt-ban-read")
+_alt_ban_reading = {"word": None, "region": None, "steam": None}
+_ALT_BAN_WORD_WAIT_S = 0.5       # the whole wait of a /health call for the word
+_BAN_REGION_WORD_PENDING = "pending"   # no state of the file produces it (file_word: absent, refused, YYYY-MM)
+
+
+class _AltBanReadBusy(Exception):
+    """A read of this kind is in flight: none was started."""
+
+
+def _alt_ban_read_start(kind: str, fn, *args):
+    """Start fn(*args) on _ALT_BAN_READS when no read of `kind` is in flight,
+    and return its future; None when one is (nothing is started). The check
+    and the start stand with no await between them."""
+    held = _alt_ban_reading[kind]
+    if held is not None and not held.done():
+        return None
+    fut = _ALT_BAN_READS.submit(fn, *args)
+    _alt_ban_reading[kind] = fut
+    return fut
+
+
+async def _alt_ban_read_wait(fut, wait_s: float):
+    """The answer of the read `fut`, waited for at most wait_s (TimeoutError
+    past it; _AltBanReadBusy when none was started). The read itself is not
+    cancelled: it runs on in its thread and holds its kind until it ends."""
+    if fut is None:
+        raise _AltBanReadBusy()
+    return await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(fut)), wait_s)
+
+
+async def _ban_region_word() -> str:
+    """/health's ban_region_file (both arms): geo_region.file_word() read in
+    a thread of the reads' pool. A call that finds a read in flight waits for
+    that same read; else it starts one, so with storage that answers at once
+    the word is the file's state at the call (no age window). Past
+    _ALT_BAN_WORD_WAIT_S, or before a read has answered, the word is
+    _BAN_REGION_WORD_PENDING."""
+    fut = _alt_ban_reading["word"]
+    if fut is None or fut.done():
+        fut = _alt_ban_read_start("word", _geo_region.file_word)
+    try:
+        word = await _alt_ban_read_wait(fut, _ALT_BAN_WORD_WAIT_S)
+    except Exception:
+        return _BAN_REGION_WORD_PENDING
+    return word if isinstance(word, str) and word else _BAN_REGION_WORD_PENDING
+
+
+# -- ALT-BAN-1 step 6: the links of a banned account, and the list's four keys --
+# GET /api/v1/admin/bans/links (CONTRACT-BAN-1124 point 4 with ADD2) is built
+# from main.alt_relations on the banned account, its own side read with
+# _ALT_BAN_OWN_DAYS (its rows are kept while the ban stands), the other side
+# with the lane's window. Rows in the contract's order: address, block,
+# family_shared, family_lender, family_borrower; inside each the lane's order;
+# a block row of an account already shown by address is left out; at most 50.
+# Only current players are named (the lane's reads join players with no
+# deletion stamp): a linked account with no live players row stands in no
+# row, and every count counts it as one account: a row's `others`, the
+# borrowers' `others` (the head's gone_borrowers), links_total (the head's
+# gone) and the list's `links`. A lender with no live players row cannot be
+# resolved (its mark is computed from live candidates): neither named nor
+# counted. No mark, key id, code or address leaves.
+_ALT_BAN_OWN_DAYS = 36500        # the banned subject's own side: no window while the ban stands
+_ALT_BAN_LINKS_SHOWN = 50
+_ALT_BAN_REGIONS_SHOWN = 20
+_ALT_BAN_LINKS_LOCK_MS = 500
+_ALT_BAN_LINKS_STATEMENT_MS = 3000
+_ALT_BAN_HOW = ("address", "block", "family_shared", "family_lender", "family_borrower")
+
+
+def _alt_own_window(own_days) -> int:
+    """alt_relations' own window: a positive integer, else ValueError."""
+    if isinstance(own_days, bool) or not isinstance(own_days, int) or own_days < 1:
+        raise ValueError("own_days must be a positive integer")
+    return own_days
+
+
+def _alt_rel_extra(r, own_days) -> dict:
+    """The two keys a relation entry gains when alt_relations is read with
+    own_days: the linked account's days on a shared code (any day), and the
+    further accounts on the code (other than the subject and the linked
+    one, the least over the codes shared). Nothing otherwise."""
+    if own_days is None:
+        return {}
+    return {"seen_days": int(r["seen_days"]), "others": max(0, int(r["others"]))}
+
+
+def _alt_lender_seen(mine, found, own_days) -> dict:
+    """With own_days: per resolved lender, the newest time the subject's own
+    share rows on that lender's mark were seen (ISO). Nothing otherwise."""
+    if own_days is None:
+        return {}
+    seen = {}
+    for _k, mark, at in mine:
+        sid = found.get(bytes(mark))
+        if sid is not None and (sid not in seen or at > seen[sid]):
+            seen[sid] = at
+    return {"last_seen": {s: _alt_iso(at) for s, at in seen.items()}}
+
+# The links route's second statement: the active ban, the notice with both
+# sentences, the linked accounts with no live players row (gone: by block,
+# which holds every address link, by a shared lender and as borrowers of the
+# account's copy, in alt_relations' windows; gone_borrowers: the borrowers
+# alone), and the newest regions, in one read (a cross join of one row with
+# at most 20; no LATERAL).
+_BAN_LINKS_HEAD_SQL = (
+    "SELECT b.banned, b.notice, b.gone, b.gone_borrowers, r.region, r.conn_class, r.first_at, r.last_at FROM ("
+    " SELECT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND {active}) AS banned,"
+    " (SELECT count(*) = 1 AND count(*) FILTER (WHERE p.posted_revision = p.revision"
+    " AND strpos(p.content, CAST(:sentence AS text)) > 0) = 1"
+    " FROM pending_channel_posts p WHERE p.channel_id = CAST(:ch AS text) AND p.sort_order = 1) AS notice,"
+    " (SELECT count(DISTINCT g.other) FROM ("
+    " SELECT o.steam_id AS other FROM conn_markers s JOIN conn_markers o"
+    " ON o.key_id = s.key_id AND o.block_mark = s.block_mark"
+    " WHERE s.steam_id = CAST(:sid AS text) AND s.last_at >= now() - make_interval(days => CAST(:ow AS integer))"
+    " AND o.steam_id <> CAST(:sid AS text) AND o.last_at >= now() - make_interval(days => CAST(:w AS integer))"
+    " UNION SELECT f.steam_id FROM steam_family_shares m JOIN steam_family_shares f"
+    " ON f.key_id = m.key_id AND f.owner_mark = m.owner_mark"
+    " WHERE m.steam_id = CAST(:sid AS text) AND m.last_seen_at >= now() - make_interval(days => CAST(:ow AS integer))"
+    " AND f.steam_id <> CAST(:sid AS text) AND f.last_seen_at >= now() - make_interval(days => CAST(:w AS integer))"
+    " UNION SELECT f.steam_id FROM steam_family_shares f WHERE f.key_id = CAST(:kid AS text)"
+    " AND f.owner_mark = CAST(:om AS bytea) AND f.steam_id <> CAST(:sid AS text)"
+    " AND f.last_seen_at >= now() - make_interval(days => CAST(:w AS integer))) g"
+    " WHERE NOT EXISTS (SELECT 1 FROM players p WHERE p.steam_id = g.other AND p.deleted_at IS NULL)) AS gone,"
+    " (SELECT count(DISTINCT f.steam_id) FROM steam_family_shares f WHERE f.key_id = CAST(:kid AS text)"
+    " AND f.owner_mark = CAST(:om AS bytea) AND f.steam_id <> CAST(:sid AS text)"
+    " AND f.last_seen_at >= now() - make_interval(days => CAST(:w AS integer))"
+    " AND NOT EXISTS (SELECT 1 FROM players p WHERE p.steam_id = f.steam_id AND p.deleted_at IS NULL))"
+    " AS gone_borrowers) b"
+    " LEFT JOIN (SELECT x.region, x.conn_class, x.first_at, x.last_at FROM ban_regions x"
+    " WHERE x.steam_id = CAST(:sid AS text) ORDER BY x.last_at DESC, x.region, x.conn_class"
+    " LIMIT CAST(:n AS integer)) r ON true"
+    " ORDER BY r.last_at DESC NULLS LAST, r.region, r.conn_class")
+
+
+def _ban_links_rows(rel: dict, gone_borrowers: int = 0) -> tuple:
+    """(rows in the contract's order before the cut, the count of the
+    current players' rows before every cap) from alt_relations' answer read
+    with own_days; `gone_borrowers` (borrowers with no live players row) is
+    counted in each family_borrower row's others."""
+    rows, seen = [], set()
+
+    def day(v):
+        return v[:10] if isinstance(v, str) else None
+    for how in ("address", "block"):
+        for e in rel[how]["related"]:
+            if how == "block" and e["steam_id"] in seen:
+                continue
+            seen.add(e["steam_id"])
+            rows.append({"linked_steam_id": e["steam_id"], "how": how, "days": int(e["seen_days"]),
+                         "last_day": day(e["last_shared_day"]), "others": max(0, int(e["others"]))})
+    fam = rel["family"]
+    for e in fam["sharing_owner"]["related"]:
+        rows.append({"linked_steam_id": e["steam_id"], "how": "family_shared", "days": None,
+                     "last_day": day(e["last_seen_at"]), "others": max(0, int(e["others"]))})
+    owner = fam["owner"]
+    for s in owner.get("steam_ids", []) if owner.get("state") == "resolved" else []:
+        rows.append({"linked_steam_id": s, "how": "family_lender", "days": None,
+                     "last_day": day(owner["last_seen"].get(s)), "others": 0})
+    lends = fam["lends_to"]
+    if "related" in lends:
+        further = max(0, len(lends["related"]) + lends["more"] + max(0, int(gone_borrowers)) - 1)
+        for e in lends["related"]:
+            rows.append({"linked_steam_id": e["steam_id"], "how": "family_borrower", "days": None,
+                         "last_day": day(e["last_seen_at"]), "others": further})
+    # Every account sharing an address code shares that row's block code, so
+    # the block listing's total is the count of the address and block rows
+    # together; the family words add their own.
+    total = (len(rel["block"]["related"]) + rel["block"]["more"] + len(fam["sharing_owner"]["related"])
+             + fam["sharing_owner"]["more"] + sum(1 for r in rows if r["how"] == "family_lender")
+             + ((len(lends["related"]) + lends["more"]) if "related" in lends else 0))
+    return rows, total
+
+
+@app.get("/api/v1/admin/bans/links", tags=["Admin"])
+async def admin_ban_links(
+    admin_steam_id: str = Query(...),
+    target_steam_id: str = Query(...),
+    hmac_signature: str = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """The accounts linked to an actively banned account and its recorded
+    regions (CONTRACT-BAN-1124 point 4, ADD2). Requires the admin signature
+    over action ban_links with the banned id as target. 404 no_active_ban
+    when the id holds no active ban (or is no account id); 503
+    links_unavailable when a read is cancelled by its limits (a lock wait
+    of 500 ms, a statement of 3000 ms, set after the admin check) or fails.
+    At most 13 statements: the admin check's two, the limits, the head
+    (ban, notice, regions), alt_relations' at most eight, the names. Writes
+    nothing; no moderator-log row."""
+    await _require_admin(db, admin_steam_id, "ban_links", target_steam_id, hmac_signature)
+    sid = str(target_steam_id)
+    if not (sid.isascii() and sid.isdigit() and 1 <= len(sid) <= 20):
+        raise HTTPException(status_code=404, detail="no_active_ban")
+    key = _alt_signals.loaded_key()
+    try:
+        await _alt_limits(db, _ALT_BAN_LINKS_LOCK_MS, _ALT_BAN_LINKS_STATEMENT_MS)
+        head = (await db.execute(text(_BAN_LINKS_HEAD_SQL.format(active=player_ban_active_sql("pb"))), {
+            "sid": sid, "sentence": _alt_signals.NOTICE_BAN, "ch": _ALT_FAQ_CHANNEL,
+            "n": _ALT_BAN_REGIONS_SHOWN, "ow": _ALT_BAN_OWN_DAYS, "w": _alt_signals.DUE_DAYS,
+            "kid": key.key_id if key is not None else "",
+            "om": _alt_signals.account_mark(key.secret, sid) if key is not None else b""})).mappings().all()
+        if not head or not head[0]["banned"]:
+            raise _AltNotRecorded("no_active_ban")
+        rel = await alt_relations(db, sid, own_days=_ALT_BAN_OWN_DAYS)
+        rows, total = _ban_links_rows(rel, int(head[0]["gone_borrowers"]))
+        shown = rows[:_ALT_BAN_LINKS_SHOWN]
+        ids = sorted({r["linked_steam_id"] for r in shown})
+        names = dict((await db.execute(text(
+            "SELECT steam_id, display_name FROM players WHERE steam_id = ANY(CAST(:ids AS text[]))"
+            " AND deleted_at IS NULL"), {"ids": ids})).all()) if ids else {}
+    except _AltNotRecorded:
+        raise HTTPException(status_code=404, detail="no_active_ban")
+    except Exception as ex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        _alt_print("[ALT-BAN] links unavailable: %s" % type(ex).__name__)
+        raise HTTPException(status_code=503, detail="links_unavailable")
+    return {
+        "steam_id": sid,
+        "recording": "on" if _alt_signals.loaded_key() is not None and head[0]["notice"] else "off",
+        "regions": [{"region": r["region"], "conn_class": r["conn_class"],
+                     "first_at": _ban_end_iso(r["first_at"]), "last_at": _ban_end_iso(r["last_at"])}
+                    for r in head if r["region"] is not None],
+        "links": [{"linked_steam_id": r["linked_steam_id"], "linked_name": names.get(r["linked_steam_id"]) or "",
+                   "how": r["how"], "days": r["days"], "last_day": r["last_day"], "others": r["others"]}
+                  for r in shown],
+        "links_total": max(total, len(rows)) + int(head[0]["gone"]),
+    }
+
+
+# The list's four keys (CONTRACT-BAN-1124 point 1) for every row of a page, by
+# ONE statement (_BAN_LIST_ALT_SQL) inside a savepoint that sets the lane's
+# limits and is rolled back after the read (the limits end with it). Per page
+# id: the newest region and its time, the count of distinct regions, the
+# accounts linked by block (an address shared is a block shared), by a
+# shared lender and as borrowers of the account's copy, each counted once
+# whether or not it has a live players row (never named), and the lender
+# marks of the account's own share rows under the loaded key; on the first
+# row only, the current players' ids when any page id holds such a mark, so
+# that the lenders resolve as alt_relations resolves them. Windows as the
+# links route: the own side _ALT_BAN_OWN_DAYS, the other side the lane's.
+# The block links are an index probe per own block (a correlated ARRAY
+# subquery over ix_conn_markers_block; no LATERAL), never a join of the table.
+# No loaded key, a failed or cancelled statement or an absent table: region
+# "", region_at null, regions and links null; the rest of the list as before.
+_BAN_LIST_ALT_NONE = (("region", ""), ("region_at", None), ("regions", None), ("links", None))   # a tuple: no module state
+_BAN_LIST_ALT_SQL = (
+    "WITH ids AS (SELECT u.sid, u.mark, u.ord FROM unnest(CAST(:ids AS text[]), CAST(:marks AS bytea[]))"
+    " WITH ORDINALITY AS u(sid, mark, ord)),"
+    " rg AS (SELECT DISTINCT ON (r.steam_id) r.steam_id, r.region, r.last_at FROM ban_regions r"
+    " JOIN ids ON ids.sid = r.steam_id ORDER BY r.steam_id, r.last_at DESC, r.region, r.conn_class),"
+    " rn AS (SELECT r.steam_id, count(DISTINCT r.region) AS n FROM ban_regions r JOIN ids ON ids.sid = r.steam_id"
+    " GROUP BY r.steam_id),"
+    " own AS (SELECT DISTINCT c.steam_id AS sid, c.key_id, c.block_mark FROM conn_markers c JOIN ids ON ids.sid = c.steam_id"
+    " WHERE c.last_at >= now() - make_interval(days => CAST(:ow AS integer))),"
+    " nb AS (SELECT own.sid, unnest(ARRAY(SELECT o.steam_id FROM conn_markers o"
+    " WHERE o.key_id = own.key_id AND o.block_mark = own.block_mark AND o.steam_id <> own.sid"
+    " AND o.last_at >= now() - make_interval(days => CAST(:w AS integer)))) AS other FROM own),"
+    " sh AS (SELECT m.steam_id AS sid, f.steam_id AS other FROM steam_family_shares m JOIN ids ON ids.sid = m.steam_id"
+    " JOIN steam_family_shares f ON f.key_id = m.key_id AND f.owner_mark = m.owner_mark"
+    " WHERE m.last_seen_at >= now() - make_interval(days => CAST(:ow AS integer)) AND f.steam_id <> m.steam_id"
+    " AND f.last_seen_at >= now() - make_interval(days => CAST(:w AS integer))),"
+    " br AS (SELECT ids.sid, f.steam_id AS other FROM ids JOIN steam_family_shares f"
+    " ON f.key_id = CAST(:kid AS text) AND f.owner_mark = ids.mark"
+    " WHERE f.steam_id <> ids.sid AND f.last_seen_at >= now() - make_interval(days => CAST(:w AS integer))),"
+    " lk AS (SELECT u.sid, array_agg(DISTINCT u.other) AS linked FROM ("
+    " SELECT sid, other FROM nb UNION SELECT sid, other FROM sh UNION SELECT sid, other FROM br) u"
+    " GROUP BY u.sid),"
+    " fl AS (SELECT m.steam_id AS sid, array_agg(DISTINCT m.owner_mark) AS marks FROM steam_family_shares m"
+    " JOIN ids ON ids.sid = m.steam_id WHERE m.key_id = CAST(:kid AS text)"
+    " AND m.last_seen_at >= now() - make_interval(days => CAST(:ow AS integer)) GROUP BY m.steam_id)"
+    " SELECT ids.sid, rg.region, rg.last_at AS region_at, COALESCE(rn.n, 0) AS regions, lk.linked, fl.marks,"
+    " CASE WHEN ids.ord = 1 AND EXISTS (SELECT 1 FROM fl) THEN ARRAY(SELECT p.steam_id FROM players p"
+    " WHERE p.deleted_at IS NULL LIMIT CAST(:cap AS integer) + 1) END AS candidates"
+    " FROM ids LEFT JOIN rg ON rg.steam_id = ids.sid LEFT JOIN rn ON rn.steam_id = ids.sid"
+    " LEFT JOIN lk ON lk.sid = ids.sid LEFT JOIN fl ON fl.sid = ids.sid ORDER BY ids.ord")
+
+
+async def _ban_list_alt(db: AsyncSession, steam_ids) -> dict:
+    """steam_id -> the four keys, for the list's page (_BAN_LIST_ALT_SQL).
+    Four statements when it reads (the savepoint, the limits, the read, the
+    savepoint's rollback), none with no key loaded or an empty page."""
+    key = _alt_signals.loaded_key()
+    ids = [str(s) for s in steam_ids]
+    if key is None or not ids:
+        return {}
+    marks = [_alt_signals.account_mark(key.secret, s) if s.isascii() and s.isdigit() else b"" for s in ids]
+    try:
+        sp = await db.begin_nested()
+        try:
+            await _alt_limits(db, _ALT_BAN_LINKS_LOCK_MS, _ALT_BAN_LINKS_STATEMENT_MS)
+            got = (await db.execute(text(_BAN_LIST_ALT_SQL), {
+                "ids": ids, "marks": marks, "kid": key.key_id, "ow": _ALT_BAN_OWN_DAYS,
+                "w": _alt_signals.DUE_DAYS, "cap": _alt_signals.OWNER_CANDIDATE_CAP})).mappings().all()
+        finally:
+            await sp.rollback()
+    except Exception as ex:
+        _alt_print("[ALT-BAN] list keys unavailable: %s" % type(ex).__name__)
+        return {}
+    cands = next((r["candidates"] for r in got if r["candidates"] is not None), None)
+    lender = {}
+    if cands is not None and len(cands) <= _alt_signals.OWNER_CANDIDATE_CAP:
+        want = {bytes(m) for r in got for m in (r["marks"] or [])}
+        for c in cands:
+            if isinstance(c, str) and c.isascii() and c.isdigit():
+                mk = _alt_signals.account_mark(key.secret, str(int(c)))
+                if mk in want:
+                    lender.setdefault(mk, c)
+    out = {}
+    for r in got:
+        linked = set(r["linked"] or [])
+        linked |= {lender[bytes(m)] for m in (r["marks"] or []) if bytes(m) in lender}
+        linked.discard(r["sid"])
+        out[r["sid"]] = {"region": r["region"] or "", "region_at": _ban_end_iso(r["region_at"]),
+                         "regions": int(r["regions"]), "links": len(linked)}
+    return out
+
+
+# -- ALT-BAN-1 step 7: the notice to the admins (F7; RULING-ALT-BAN-T0 section 4) --
+# A pass on the PRIMARY alone, in the retention loop's form, never inside a
+# sign-in (F8): it finds the pairs (an actively banned account, another
+# account) where the other account's verified sign-in recorded an ADDRESS code
+# that the banned account recorded too, after the ban began and after the
+# banned account's own first sight of that code; the other account under no
+# active ban. Block codes and family sharing are never noticed (they stand on
+# the links page). Each pair is stored in its own transaction (stored before
+# posted, so posted once), then posted: the pair whose qualifying code the
+# fewest accounts share first, then the oldest; at most _BAN_NOTICE_DAY_CAP posts in
+# one UTC day, counted in ban_notice_days (one row a UTC day; it names no
+# account). A post takes a slot of its day by one statement that adds one
+# only while the day's count is under the cap (_BAN_NOTICE_SLOT_SQL), inside
+# the pair's own transaction, after posted_at is written and before the post
+# row: the slot's day, posted_at and the post row's created_at read that
+# transaction's one clock (now()), and the three commit together or not at
+# all, so the day's count is the posts that committed on that UTC day. Passes
+# at once share the one row and its CHECK. No slot, no post. Account deletion
+# and the retention pass never touch the counter; the notice pass removes its
+# days older than two. Every pair's transaction takes the OTHER account's identity key
+# shared, by a try-lock (busy: the next pass), and reads the ban and the marker
+# again under it. The post names each account by its LIVE players row's name
+# (escaped) or "no name"; never the name kept with a ban. Nothing here
+# refuses, delays or marks an account.
+_BAN_NOTICE_PERIOD_S = 60
+_BAN_NOTICE_FIRST_DELAY_S = 90
+_BAN_NOTICE_CANDIDATES = 200
+_BAN_NOTICE_DAY_CAP = 20
+_BAN_NOTICE_LOCK_MS = 500
+_BAN_NOTICE_STATEMENT_MS = 3000
+_BAN_NOTICE_CHANNEL_ENV = "SCR_BAN_NOTICE_CHANNEL"
+
+# One slot of the UTC day of the transaction's now(): one row a day, a delta
+# of one, only while the count is under the cap (the CHECK of 431 holds the
+# same bound). No row returned: the day is full. Run only by
+# _ban_notice_pair_tx, inside the pair's transaction.
+_BAN_NOTICE_SLOT_SQL = (
+    "INSERT INTO ban_notice_days AS d (day, posts) VALUES ((now() AT TIME ZONE 'UTC')::date, 1)"
+    " ON CONFLICT (day) DO UPDATE SET posts = d.posts + 1 WHERE d.posts < CAST(:cap AS integer)"
+    " RETURNING d.posts")
+
+
+def _ban_notice_channel():
+    """The admin channel's id from SCR_BAN_NOTICE_CHANNEL, or None when it is
+    unset, 0 or not an id: then pairs are stored and none is posted."""
+    v = (os.getenv(_BAN_NOTICE_CHANNEL_ENV) or "").strip()
+    return v if v.isascii() and v.isdigit() and len(v) <= 20 and int(v) != 0 else None
+
+
+def _ban_notice_mode(got: dict) -> str:
+    """The pass's word in its log line: "posting" when it ran with the
+    channel set AND its gate open (a key loaded and the notice with both
+    sentences acknowledged), else "storing"."""
+    return "posting" if got["channel"] and got.get("gate") else "storing"
+
+
+# The shared address codes of one pair, with the other account's newest row on
+# them, and how many accounts recorded each code (the fewest is the pair's).
+_BAN_NOTICE_PAIR_FACTS = (
+    "SELECT o.day, o.conn_class, (SELECT count(DISTINCT a.steam_id) FROM conn_markers a"
+    " WHERE a.key_id = o.key_id AND a.addr_mark = o.addr_mark) AS n"
+    " FROM conn_markers b JOIN conn_markers o ON o.key_id = b.key_id AND o.addr_mark = b.addr_mark"
+    " JOIN player_bans pb ON pb.steam_id = b.steam_id AND {active}"
+    " WHERE b.steam_id = CAST(:b AS text) AND o.steam_id = CAST(:o AS text)"
+    " AND o.last_at >= pb.banned_at AND o.last_at >= b.first_at"
+    " AND NOT EXISTS (SELECT 1 FROM player_bans ob WHERE ob.steam_id = o.steam_id AND {active_o})"
+    " ORDER BY n ASC, o.last_at DESC LIMIT 1")
+
+_BAN_NOTICE_CANDIDATE_SQL = (
+    "SELECT DISTINCT b.steam_id AS banned, o.steam_id AS other"
+    " FROM player_bans pb JOIN conn_markers b ON b.steam_id = pb.steam_id"
+    " JOIN conn_markers o ON o.key_id = b.key_id AND o.addr_mark = b.addr_mark"
+    " WHERE {active} AND o.steam_id <> b.steam_id"
+    " AND o.last_at >= pb.banned_at AND o.last_at >= b.first_at"
+    " AND NOT EXISTS (SELECT 1 FROM player_bans ob WHERE ob.steam_id = o.steam_id AND {active_o})"
+    " AND NOT EXISTS (SELECT 1 FROM ban_link_notices n WHERE n.banned_steam_id = b.steam_id"
+    " AND n.other_steam_id = o.steam_id)"
+    " LIMIT CAST(:cap AS integer)")
+
+# The due pairs, ranked by the fewest accounts on a QUALIFYING shared code
+# (the codes _BAN_NOTICE_PAIR_FACTS reads and the post names: recorded by the
+# other account after the ban began and after the banned account's first
+# sight of the code), then the oldest. A code shared only before the ban
+# does not rank the pair.
+_BAN_NOTICE_DUE_SQL = (
+    "SELECT n.banned_steam_id AS banned, n.other_steam_id AS other,"
+    " (SELECT min(x.cnt) FROM (SELECT (SELECT count(DISTINCT a.steam_id) FROM conn_markers a"
+    " WHERE a.key_id = o.key_id AND a.addr_mark = o.addr_mark) AS cnt"
+    " FROM conn_markers o JOIN conn_markers b ON b.key_id = o.key_id AND b.addr_mark = o.addr_mark"
+    " JOIN player_bans pb ON pb.steam_id = b.steam_id AND {active}"
+    " WHERE o.steam_id = n.other_steam_id AND b.steam_id = n.banned_steam_id"
+    " AND o.last_at >= pb.banned_at AND o.last_at >= b.first_at) x) AS shared"
+    " FROM ban_link_notices n WHERE n.posted_at IS NULL"
+    " ORDER BY shared ASC NULLS LAST, n.noticed_at ASC, n.banned_steam_id, n.other_steam_id"
+    " LIMIT CAST(:n AS integer)")
+
+
+async def _ban_notice_pair_tx(db: AsyncSession, banned: str, other: str, post_to=None):
+    """One pair's transaction, on the caller's session alone (it opens no
+    other session or connection): the limits; the OTHER account's identity
+    key shared by a try-lock ("busy": nothing written); the ban and the
+    marker read again under it ("gone" when the pair no longer holds; a
+    stored row of it removed when posting); then the pair stored (post_to
+    None), or posted_at written (the pair's row now held by this
+    transaction; "gone" when another pass posted it), a slot of the day
+    taken by _BAN_NOTICE_SLOT_SQL in this same transaction ("full" and
+    nothing written when none is left; "busy" and nothing written when the
+    slot statement fails, a lock time-out on the day's row included) and
+    the post row written. Commits on a write; rolls back otherwise, so a
+    slot is kept only by a post that commits. Returns "stored", "posted",
+    "busy", "gone" or "full"."""
+    await _alt_limits(db, _BAN_NOTICE_LOCK_MS, _BAN_NOTICE_STATEMENT_MS)
+    if not (await db.execute(text("SELECT pg_try_advisory_xact_lock_shared(hashtext(CAST(:o AS text)))"),
+                             {"o": other})).scalar():
+        await db.rollback()
+        return "busy"
+    facts = (await db.execute(text(_BAN_NOTICE_PAIR_FACTS.format(
+        active=player_ban_active_sql("pb"), active_o=player_ban_active_sql("ob"))),
+        {"b": banned, "o": other})).mappings().first()
+    if facts is None:
+        if post_to is None:
+            await db.rollback()
+            return "gone"
+        # A stored pair that no longer holds (the ban ended, the other account
+        # banned, the rows gone): its unposted row is removed, so that it
+        # holds no place among the due pairs; stored again if it holds again.
+        await db.execute(text(
+            "DELETE FROM ban_link_notices WHERE banned_steam_id = CAST(:b AS text)"
+            " AND other_steam_id = CAST(:o AS text) AND posted_at IS NULL"), {"b": banned, "o": other})
+        await db.commit()
+        return "gone"
+    if post_to is None:
+        await db.execute(text(
+            "INSERT INTO ban_link_notices (banned_steam_id, other_steam_id) VALUES (CAST(:b AS text), CAST(:o AS text))"
+            " ON CONFLICT (banned_steam_id, other_steam_id) DO NOTHING"), {"b": banned, "o": other})
+        await db.commit()
+        return "stored"
+    names = dict((await db.execute(text(
+        "SELECT steam_id, display_name FROM players WHERE steam_id = ANY(CAST(:ids AS text[]))"
+        " AND deleted_at IS NULL"), {"ids": [banned, other]})).all())
+    done = (await db.execute(text(
+        "UPDATE ban_link_notices SET posted_at = now() WHERE banned_steam_id = CAST(:b AS text)"
+        " AND other_steam_id = CAST(:o AS text) AND posted_at IS NULL RETURNING 1"),
+        {"b": banned, "o": other})).scalar()
+    if done is None:
+        await db.rollback()
+        return "gone"
+    # The day's slot before the post, taken once this transaction holds the
+    # pair's row (so a pair another pass posted takes no slot), in this
+    # transaction: its wait on the day's row is bounded by this
+    # transaction's lock limit, and a rollback gives the slot back. No slot,
+    # no post.
+    try:
+        slot = (await db.execute(text(_BAN_NOTICE_SLOT_SQL), {"cap": _BAN_NOTICE_DAY_CAP})).scalar()
+    except Exception:
+        await db.rollback()
+        return "busy"
+    if slot is None:
+        await db.rollback()
+        return "full"
+    await db.execute(text("INSERT INTO pending_channel_posts (channel_id, content) VALUES (:ch, :c)"),
+                     {"ch": post_to, "c": _ban_notice_text(names, banned, other, facts)[:2000]})
+    await db.commit()
+    return "posted"
+
+
+def _ban_notice_name(names, sid) -> str:
+    n = names.get(sid)
+    return _dtext.escape_name(n, 64) if n else "no name"
+
+
+def _ban_notice_text(names, banned, other, facts) -> str:
+    return ("Linked to a banned account: **%s** (`%s`) signed in on %s from a connection that **%s** (`%s`,"
+            " banned) used too. Connection class: %s. Accounts seen on that connection: %d. A hint, not proof."
+            % (_ban_notice_name(names, other), other, facts["day"].isoformat(), _ban_notice_name(names, banned),
+               banned, facts["conn_class"], int(facts["n"])))
+
+
+async def ban_link_notice_pass(session_factory=None) -> dict:
+    """One pass (the loop's, or a test's): the gate (a key loaded, the notice
+    open with both sentences: one read), the candidates (one statement, no
+    lock, at most _BAN_NOTICE_CANDIDATES), each stored in its own
+    transaction; then, with the channel set, ban_notice_days' days older
+    than two removed, and the due pairs (fewest accounts on a qualifying
+    code first, then the oldest) read up to the room the counter leaves
+    today, each posted in its own transaction, which takes the slot of the
+    day; the first "full" ends the posting. One session throughout: no
+    second session or connection while a pair's transaction is open.
+    Returns the counts."""
+    if session_factory is None:
+        from database import async_session as session_factory
+    out = {"stored": 0, "posted": 0, "busy": 0, "gone": 0, "full": 0,
+           "channel": _ban_notice_channel() is not None, "gate": False}
+    if _alt_signals.loaded_key() is None:
+        return out
+    async with session_factory() as db:
+        if not await _alt_ban_notice_open(db):
+            await db.rollback()
+            return out
+        out["gate"] = True
+        await _alt_limits(db, _BAN_NOTICE_LOCK_MS, _BAN_NOTICE_STATEMENT_MS)
+        pairs = (await db.execute(text(_BAN_NOTICE_CANDIDATE_SQL.format(
+            active=player_ban_active_sql("pb"), active_o=player_ban_active_sql("ob"))),
+            {"cap": _BAN_NOTICE_CANDIDATES})).all()
+        await db.rollback()
+        for banned, other in pairs:
+            out[await _ban_notice_pair_tx(db, banned, other)] += 1
+        channel = _ban_notice_channel()
+        if channel is None:
+            return out
+        await _alt_limits(db, _BAN_NOTICE_LOCK_MS, _BAN_NOTICE_STATEMENT_MS)
+        await db.execute(text("DELETE FROM ban_notice_days WHERE day < (now() AT TIME ZONE 'UTC')::date - 2"))
+        today = (await db.execute(text(
+            "SELECT posts FROM ban_notice_days WHERE day = (now() AT TIME ZONE 'UTC')::date"))).scalar()
+        room = max(0, _BAN_NOTICE_DAY_CAP - int(today or 0))
+        due = (await db.execute(text(_BAN_NOTICE_DUE_SQL.format(active=player_ban_active_sql("pb"))),
+                                {"n": room})).all() if room else []
+        await db.commit()
+        for banned, other, _shared in due:
+            got = await _ban_notice_pair_tx(db, banned, other, post_to=channel)
+            out[got] += 1
+            if got == "full":
+                break
+    return out
+
+
+async def ban_link_notice_loop(clock=None, session_factory=None) -> None:
+    """The pass's own loop, started from lifespan on the PRIMARY only. One
+    `[ALT-BAN] notice pass armed` line at the start (channel set or unset),
+    a `[ALT-BAN] notice pass:` line at the end of its first pass and of every
+    pass that stored or posted ("posting" only with the channel set and the
+    gate open, a key loaded and the notice acknowledged; else "storing"
+    and posted 0); then a pass every _BAN_NOTICE_PERIOD_S from the
+    start of the one before. A failed pass is caught, counted and said."""
+    clock = clock or time.monotonic
+    _alt_print("[ALT-BAN] notice pass armed: channel %s" % ("set" if _ban_notice_channel() else "unset"))
+    await asyncio.sleep(_BAN_NOTICE_FIRST_DELAY_S)
+    failures, first = 0, True
+    while True:
+        started = clock()
+        try:
+            got = await ban_link_notice_pass(session_factory)
+            if first or got["stored"] or got["posted"]:
+                _alt_print("[ALT-BAN] notice pass: %s, stored %d, posted %d, busy %d"
+                           % (_ban_notice_mode(got), got["stored"], got["posted"], got["busy"]))
+            first, failures = False, 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:
+            failures += 1
+            _alt_print("[ALT-BAN] notice pass FAILED (%d in a row): %s" % (failures, type(ex).__name__))
+        await asyncio.sleep(max(0.0, started + _BAN_NOTICE_PERIOD_S - clock()))
+
+
+
+# -- BAN-MAIL-1: the ban session of an account under an active ban (migration 430, BAN-R1) --
+# A ban ends the account's sessions (steam_sessions) and refuses its sign-in,
+# so the ban page's reads and the appeal hold a credential of their own: a
+# ban token, minted by POST /api/v1/auth/steam/banned after Steam verifies
+# the ticket, stored as its sha256 in ban_sessions (one row per account,
+# bound to the ban's id), sent as X-Ban-Token and read by _ban_caller alone.
+# A ban token opens no other route, and a session token opens none of these.
+# reported on /health as `ban_mail_build` (release-train plumbing, #306).
+_BAN_MAIL_BUILD = 1
+BAN_SESSION_TTL_SECONDS = 86400
+BAN_MINT_SPACING_S = 60
+
+# The account's ACTIVE ban (models.player_ban_active_sql, the one definition)
+# with the facts the ban page shows; the newest when two stand.
+_BAN_SESSION_BAN_SQL = (
+    "SELECT pb.id, pb.reason, pb.banned_at, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+    "FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND " + player_ban_active_sql("pb") + " "
+    "ORDER BY pb.banned_at DESC LIMIT 1")
+# Whole seconds until the account's next mint may run (60 s from the last
+# successful mint's issued_at, by the database's clock); no row: no row.
+_BAN_MINT_WAIT_SQL = (
+    "SELECT CAST(CEIL(EXTRACT(EPOCH FROM (bs.issued_at + make_interval(secs => CAST(:spacing AS double precision))"
+    " - NOW()))) AS BIGINT) AS wait FROM ban_sessions bs WHERE bs.steam_id = CAST(:sid AS text)")
+
+
+async def _ban_session_ban(db: AsyncSession, steam_id: str):
+    """The account's active ban as a mapping (id, reason, banned_at,
+    expires_at, seconds_left), or None."""
+    return (await db.execute(text(_BAN_SESSION_BAN_SQL), {"sid": steam_id})).mappings().first()
+
+
+def _ban_facts(ban) -> dict:
+    """The four ban facts every ban answer carries, from one row."""
+    return {"reason": ban["reason"], "banned_at": _ban_end_iso(ban["banned_at"]),
+            "ban_expires_at": _ban_end_iso(ban["expires_at"]), "ban_seconds_left": ban["seconds_left"]}
+
+
+async def _ban_mint_wait(db: AsyncSession, steam_id: str) -> int:
+    wait = (await db.execute(text(_BAN_MINT_WAIT_SQL),
+                             {"sid": steam_id, "spacing": BAN_MINT_SPACING_S})).scalar()
+    return int(wait) if wait is not None and wait > 0 else 0
+
+
+def _ban_mint_spaced(wait: int):
+    return JSONResponse(status_code=429, content={"error": "rate_limited", "retry_after": int(wait)},
+                        headers={"Retry-After": str(int(wait))})
+
+
+async def _ban_mint(db: AsyncSession, req: SteamAuthRequest):
+    """The mint's work, returning (outcome, params) instead of raising:
+    outcome is the answer or the HTTPException to raise, params Steam's
+    params once the ticket is verified (else None). In order: 400 bad_ticket
+    (not hex); 503 ban_session_unavailable (STEAM_WEB_API_KEY unset: no
+    unverified ban token is ever issued); the ban read, no lock: 409
+    not_banned; the spacing: 429; the read's transaction ended; Steam
+    (main._steam_ticket_check): 401 ticket_verification_failed; the
+    account's identity key EXCLUSIVE, the ban read again under it: 409
+    not_banned; the deletion's tombstone (MATCH_HMAC_SECRET set): 410
+    account_deleted; the spacing again: 429; the upsert, the commit, 200.
+    Every refusal after the key rolls back. No line names the account."""
+    if not _re.fullmatch(r"[0-9a-fA-F]+", req.ticket_hex):
+        return HTTPException(status_code=400, detail="bad_ticket"), None
+    if not os.getenv("STEAM_WEB_API_KEY", ""):
+        return HTTPException(status_code=503, detail="ban_session_unavailable"), None
+    if await _ban_session_ban(db, req.steam_id) is None:
+        await db.rollback()
+        return HTTPException(status_code=409, detail="not_banned"), None
+    wait = await _ban_mint_wait(db, req.steam_id)
+    await db.rollback()
+    if wait:
+        return _ban_mint_spaced(wait), None
+    params, word = await _steam_ticket_check(req.ticket_hex, req.steam_id)
+    if word == "no_key":
+        return HTTPException(status_code=503, detail="ban_session_unavailable"), None
+    if word != "OK":
+        print("[BAN-SESSION] not verified: %s" % word)
+        return HTTPException(status_code=401, detail="ticket_verification_failed"), None
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text)))"), {"sid": req.steam_id})
+    ban = await _ban_session_ban(db, req.steam_id)
+    if ban is None:
+        await db.rollback()
+        return HTTPException(status_code=409, detail="not_banned"), params
+    if MATCH_HMAC_SECRET and (await db.execute(text(
+            "SELECT 1 FROM deleted_steam_ids WHERE steam_id_hash = :h"),
+            {"h": _hash_steam_id(req.steam_id)})).scalar():
+        await db.rollback()
+        return HTTPException(status_code=410, detail="account_deleted"), params
+    wait = await _ban_mint_wait(db, req.steam_id)
+    if wait:
+        await db.rollback()
+        return _ban_mint_spaced(wait), params
+    token = secrets.token_urlsafe(32)
+    await db.execute(text(
+        "INSERT INTO ban_sessions (steam_id, token_hash, ban_id, issued_at, expires_at)"
+        " VALUES (CAST(:sid AS text), :th, :bid, NOW(), NOW() + make_interval(secs => CAST(:ttl AS double precision)))"
+        " ON CONFLICT (steam_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, ban_id = EXCLUDED.ban_id,"
+        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at"),
+        {"sid": req.steam_id, "th": hashlib.sha256(token.encode()).hexdigest(), "bid": ban["id"],
+         "ttl": BAN_SESSION_TTL_SECONDS})
+    await db.commit()
+    left = ban["seconds_left"]
+    expires_in = BAN_SESSION_TTL_SECONDS if left is None else max(1, min(BAN_SESSION_TTL_SECONDS, int(left)))
+    print("[BAN-SESSION] minted")
+    return JSONResponse({"ban_token": token, "expires_in": expires_in, **_ban_facts(ban)},
+                        headers={"Cache-Control": "no-store"}), params
+
+
+@app.post("/api/v1/auth/steam/banned", tags=["Mod"])
+async def steam_auth_banned(req: SteamAuthRequest, db: AsyncSession = Depends(get_db),
+                            request: Request = None):
+    """The ban session's mint (BAN-MAIL-1): for an account under an active ban
+    whose ticket Steam verifies, a ban token bound to that ban. Answers
+    ban_token, expires_in (at most 86400, at most the ban's seconds left, at
+    least 1), reason, banned_at, ban_expires_at, ban_seconds_left; 200 with
+    Cache-Control: no-store. The work is _ban_mint's; once the ticket is
+    verified and the mint's own transaction has ended, ALT-BAN-1's recording
+    (_ban_ticket_seen) runs, the one call, and whatever it raises the outcome
+    stands."""
+    outcome, params = await _ban_mint(db, req)
+    if params is not None:
+        try:
+            await _ban_ticket_seen(db, request, req.steam_id, params)
+        except Exception as ex:
+            print("[BAN-SESSION] recording abandoned: %s" % type(ex).__name__)
+    if isinstance(outcome, HTTPException) or outcome.status_code >= 400:  # raised, or the spacing's 429 answered
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+    if isinstance(outcome, HTTPException):
+        raise outcome
+    return outcome
+
+
+async def _ban_caller(request: Request, db: AsyncSession) -> dict:
+    """The one reader of X-Ban-Token (BAN-MAIL-1): the ban session the token
+    names, unexpired, by its sha256. Returns {steam_id, ban}: ban is the
+    account's active ban (_ban_session_ban) or None when none stands. 401
+    ban_session_required, with no Cache-Control mark, for no header, an
+    unknown or expired token, or a token bound to another ban than the one
+    that stands. It reads no other credential."""
+    token = None
+    try:
+        token = request.headers.get("X-Ban-Token") if request is not None else None
+    except Exception:
+        token = None
+    if not token:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    row = (await db.execute(text(
+        "SELECT steam_id, ban_id FROM ban_sessions WHERE token_hash = :th AND expires_at > NOW()"
+    ), {"th": hashlib.sha256(token.encode()).hexdigest()})).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    ban = await _ban_session_ban(db, row["steam_id"])
+    if ban is not None and ban["id"] != row["ban_id"]:
+        raise HTTPException(status_code=401, detail="ban_session_required")
+    return {"steam_id": row["steam_id"], "ban": ban}
+
+
+# The ban page's items (BAN-R7): every message of the caller's own appeal
+# threads, each known by its own mark (mail_messages.appeal_of, migration
+# 430: the appeal writes its sender's id, every reply copies its parent's),
+# that the caller sent, or that holds the caller's own copy with delivery
+# 'ban_page' or 'delivered' (the copy undeleted), within MAIL_RETENTION_DAYS.
+# No thread root is read: a root the retention purged takes only itself off
+# the page. A 'suppressed' copy is never shown. The candidates come through
+# the sender index and the recipient index. Read by GET /api/v1/ban/appeal
+# (the page) and GET /api/v1/ban/me (appeal_rev, the COUNT of the same rows).
+_BAN_APPEAL_ITEMS_FROM_SQL = (
+    " FROM mail_messages m"
+    " WHERE m.appeal_of = :pid"
+    "   AND m.created_at > NOW() - make_interval(days => CAST(:days AS integer))"
+    "   AND m.id IN (SELECT x.id FROM mail_messages x WHERE x.sender_id = :pid"
+    "        UNION SELECT r.message_id FROM mail_recipients r WHERE r.recipient_id = :pid"
+    "           AND r.delivery IN ('ban_page', 'delivered') AND r.deleted_at IS NULL)")
+
+
+async def _ban_page_player(db: AsyncSession, steam_id: str):
+    """The live players row's id of the ban session's account, or None (an
+    id ban with no row, a deleted account): such a caller has no items."""
+    return (await db.execute(text(
+        "SELECT id FROM players WHERE steam_id = CAST(:sid AS text) AND deleted_at IS NULL"
+    ), {"sid": steam_id})).scalar()
+
+
+async def _ban_appeal_rev(db: AsyncSession, pid) -> int:
+    if pid is None:
+        return 0
+    return int((await db.execute(text("SELECT COUNT(*)" + _BAN_APPEAL_ITEMS_FROM_SQL),
+                                 {"pid": pid, "days": MAIL_RETENTION_DAYS})).scalar() or 0)
+
+
+@app.get("/api/v1/ban/me", tags=["Mod"])
+async def ban_me(request: Request, db: AsyncSession = Depends(get_db)):
+    """The ban page's state (BAN-MAIL-1), for the ban session X-Ban-Token
+    names (_ban_caller; 401 ban_session_required otherwise): banned, reason,
+    banned_at, ban_expires_at, ban_seconds_left, appeal_rev. After the ban's
+    end, banned false and the four facts null. appeal_rev is the count of
+    the items GET /api/v1/ban/appeal shows. Writes nothing."""
+    try:
+        caller = await _ban_caller(request, db)
+        ban = caller["ban"]
+        rev = await _ban_appeal_rev(db, await _ban_page_player(db, caller["steam_id"]))
+        if ban is None:
+            return {"banned": False, "reason": None, "banned_at": None, "ban_expires_at": None,
+                    "ban_seconds_left": None, "appeal_rev": rev}
+        return {"banned": True, **_ban_facts(ban), "appeal_rev": rev}
+    except HTTPException:
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+        raise
+
+
+
+# The appeal (BAN-MAIL-1, BAN-R5): one message of kind ban_appeal, its own
+# thread, one delivered copy to each live admin (admin_users joined to a live
+# players row; not the sender; not an admin under an active ban), the admin's
+# blocks and preferences not applied. Limits on the sender's own ban_appeal
+# rows under the sender lock: one per BAN_APPEAL_SPACING_MIN minutes and
+# BAN_APPEAL_DAY_MAX per day. No send receipt (migration 415's receipts know
+# direct and system_broadcast only): the row's key is derived from the
+# request's (_ban_appeal_key) in the reserved space no mail request can name,
+# and a retried key finds its row by (sender_id, key) and compares the texts.
+BAN_APPEAL_SPACING_MIN = 10
+BAN_APPEAL_DAY_MAX = 5
+BAN_APPEAL_DISCORD_BODY = 300
+
+
+class _BanAppealReq(BaseModel):
+    subject: str = ""
+    body: str = ""
+    idempotency_key: str = ""
+
+
+def _ban_appeal_key(sender_id, key) -> UUID:
+    """sha256 of kind|sender|key as a UUID with the version digit (the 13th
+    hex digit) 0: the reserved space _mail_parse_key refuses, so no mail
+    request's key and no other sender's appeal can meet it."""
+    h = hashlib.sha256(("ban_appeal|%s|%s" % (sender_id, key)).encode()).hexdigest()[:32]
+    return UUID(h[:12] + "0" + h[13:])
+
+
+_BAN_APPEAL_FANOUT_SQL = (
+    "INSERT INTO mail_recipients (message_id, recipient_id, kind, delivery)"
+    " SELECT CAST(:mid AS uuid), p.id, 'to', 'delivered'"
+    "   FROM admin_users au JOIN players p ON p.steam_id = au.steam_id"
+    "  WHERE p.deleted_at IS NULL AND p.id <> CAST(:sid AS uuid)"
+    "    AND NOT EXISTS (SELECT 1 FROM player_bans ab WHERE ab.steam_id = au.steam_id AND "
+    + player_ban_active_sql("ab") + ")"
+    "    FOR KEY SHARE OF p"
+    " RETURNING 1")
+
+# The appeal's two windows, judged by ONE reading of the clock taken when the
+# statement runs (c.now, clock_timestamp() in a materialized one-row CTE),
+# for all three comparisons. Not NOW(): that is the transaction's START, and
+# this statement runs after the sender's lock (_mail_lock_sender), so a send
+# that began first and took the lock second would compare the other send's
+# row, written later, with an earlier "now" (lesson 560). An appeal's
+# created_at is the column's default, NOW() of the transaction that wrote it
+# (297; the INSERT names no created_at): that transaction held the same lock
+# until its commit, so its created_at is never later than this reading.
+_BAN_APPEAL_RATE_SQL = (
+    "WITH c AS MATERIALIZED (SELECT clock_timestamp() AS now)"
+    " SELECT COUNT(m.id) AS per_day,"
+    "       CEIL(EXTRACT(EPOCH FROM (MAX(m.created_at)"
+    "            + make_interval(mins => CAST(:spacing AS integer)) - MAX(c.now)))) AS spacing_wait,"
+    "       CEIL(EXTRACT(EPOCH FROM (MIN(m.created_at) + make_interval(days => 1) - MAX(c.now)))) AS day_wait"
+    "  FROM c LEFT JOIN mail_messages m"
+    "    ON m.sender_id = :sid AND m.kind = 'ban_appeal' AND m.created_at > c.now - make_interval(days => 1)")
+
+
+async def _ban_appeal_rate_or_raise(db: AsyncSession, sender_id) -> None:
+    """429 {error: appeal_rate_limited, retry_after} with Retry-After, the
+    longest wait of the exhausted windows, by the database's clock when the
+    rate statement runs under the sender's lock (_BAN_APPEAL_RATE_SQL: one
+    clock_timestamp() reading, never the transaction's start)."""
+    row = (await db.execute(text(_BAN_APPEAL_RATE_SQL),
+                            {"sid": sender_id, "spacing": BAN_APPEAL_SPACING_MIN})).mappings().first() or {}
+    waits = []
+    if row.get("spacing_wait") is not None and int(row["spacing_wait"]) > 0:
+        waits.append(int(row["spacing_wait"]))
+    if int(row.get("per_day") or 0) >= BAN_APPEAL_DAY_MAX and row.get("day_wait") is not None:
+        waits.append(max(1, int(row["day_wait"])))
+    if waits:
+        wait = max(waits)
+        raise HTTPException(status_code=429, detail={"error": "appeal_rate_limited", "retry_after": wait},
+                            headers={"Retry-After": str(wait)})
+
+
+@app.post("/api/v1/ban/appeal", tags=["Mod"])
+async def ban_appeal_send(req: _BanAppealReq, request: Request, db: AsyncSession = Depends(get_db)):
+    """An appeal to the admins from the ban session X-Ban-Token names
+    (BAN-MAIL-1). 401 ban_session_required (_ban_caller); 409 not_banned when
+    no ban stands, before the lock and again under it; 400 the mail text
+    codes, idempotency_key_invalid, idempotency_key_reused (the key's row
+    holds another text), censored, appeal_unavailable (no live players row);
+    429 appeal_rate_limited; 503 appeal_no_admin (no admin to address).
+    A chat mute does not stop it. Answers {id, accepted}."""
+    try:
+        caller = await _ban_caller(request, db)
+        if caller["ban"] is None:
+            raise HTTPException(status_code=409, detail="not_banned")
+        key = _mail_parse_key(req.idempotency_key)
+        subject = _mail_text_or_raise(req.subject, field="subject", subject=True)
+        body = _mail_text_or_raise(req.body, field="body", subject=False)
+        sid = caller["steam_id"]
+        rows = await _mail_lock_identities(db, sid, missing={sid: (400, "appeal_unavailable")})
+        pid = rows[sid]["id"]
+        await _mail_lock_sender(db, pid)
+        ban = await _ban_session_ban(db, sid)
+        if ban is None:
+            raise HTTPException(status_code=409, detail="not_banned")
+        if ban["id"] != caller["ban"]["id"]:
+            raise HTTPException(status_code=401, detail="ban_session_required")
+        derived = _ban_appeal_key(pid, key)
+        prior = (await db.execute(text(
+            "SELECT id, subject, body FROM mail_messages WHERE sender_id = :sid AND idempotency_key = :k"
+        ), {"sid": pid, "k": derived})).mappings().first()
+        if prior is not None:
+            if prior["subject"] != subject or prior["body"] != body:
+                raise HTTPException(status_code=400, detail="idempotency_key_reused")
+            await db.rollback()
+            return {"id": str(prior["id"]), "accepted": True}
+        sender = dict((await db.execute(text(
+            "SELECT id, steam_id, display_name FROM players WHERE id = :pid"), {"pid": pid})).mappings().first())
+        await _mail_censor_or_raise(db, sender, subject, body)
+        await _ban_appeal_rate_or_raise(db, pid)
+        mid = uuid.uuid4()
+        await db.execute(text(
+            "INSERT INTO mail_messages"
+            "   (id, sender_id, kind, thread_id, in_reply_to, subject, body, idempotency_key, via, appeal_of)"
+            " VALUES (:id, :sid, 'ban_appeal', :id, NULL, :subj, :body, :key, 'game', :sid)"
+        ), {"id": mid, "sid": pid, "subj": subject, "body": body, "key": derived})
+        n = len((await db.execute(text(_BAN_APPEAL_FANOUT_SQL), {"mid": mid, "sid": pid})).fetchall())
+        if n == 0:
+            await db.rollback()
+            raise HTTPException(status_code=503, detail="appeal_no_admin")
+        await db.execute(text(
+            "UPDATE mail_messages SET recipient_count = CAST(:n AS integer) WHERE id = :mid"), {"n": n, "mid": mid})
+        await db.execute(text(_MAIL_REV_BUMP_SQL), {"mid": mid})
+        # #scr-admin: the plain name (no id), the subject and the body's first
+        # characters, each through the outbox's mention-safe helpers; a failure
+        # is printed as a class name and swallowed.
+        try:
+            async with db.begin_nested():
+                await db.execute(text(
+                    "INSERT INTO pending_channel_posts (channel_id, content) VALUES (:ch, :c)"
+                ), {"ch": MAIL_ADMIN_CHANNEL_ID,
+                    "c": "**Ban appeal** from **%s**: %s\n%s" % (
+                        _dtext.escape_name(sender.get("display_name") or "?", 128),
+                        _mail_discord_safe(subject, MAIL_SUBJECT_MAX),
+                        _mail_discord_safe(body, BAN_APPEAL_DISCORD_BODY))})
+        except Exception as ex:
+            print("[BAN-APPEAL] channel post failed: %s" % type(ex).__name__)
+        await db.commit()
+        print("[BAN-APPEAL] sent")
+        return {"id": str(mid), "accepted": True}
+    except HTTPException:
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+        raise
+
+
+
+@app.get("/api/v1/ban/appeal", tags=["Mod"])
+async def ban_appeal_thread(request: Request, cursor: str = Query(""),
+                            limit: int = Query(MAIL_PAGE_DEFAULT, ge=1, le=MAIL_PAGE_MAX),
+                            db: AsyncSession = Depends(get_db)):
+    """The ban page's messages (BAN-MAIL-1, BAN-R7), for the ban session
+    X-Ban-Token names while its ban stands (_ban_caller; 401
+    ban_session_required otherwise, after the ban's end too): the items of
+    _BAN_APPEAL_ITEMS_FROM_SQL, newest first, keyset-paged on (created_at,
+    id). Each item holds five keys: id, from ("you" for the caller's own,
+    "admin" for every other), subject, body, created_at. No sender, no
+    addressee and no name is selected. Writes nothing."""
+    try:
+        caller = await _ban_caller(request, db)
+        if caller["ban"] is None:
+            raise HTTPException(status_code=401, detail="ban_session_required")
+        c_at, c_id = _mail_cursor_decode(cursor)
+        pid = await _ban_page_player(db, caller["steam_id"])
+        if pid is None:
+            return {"items": [], "next_cursor": None}
+        rows = (await db.execute(text(
+            "SELECT m.id, (m.sender_id = :pid) AS mine, m.subject, m.body, m.created_at"
+            + _BAN_APPEAL_ITEMS_FROM_SQL +
+            "   AND (CAST(:c_at AS timestamptz) IS NULL OR m.created_at < CAST(:c_at AS timestamptz)"
+            "        OR (m.created_at = CAST(:c_at AS timestamptz) AND m.id < CAST(:c_id AS uuid)))"
+            " ORDER BY m.created_at DESC, m.id DESC LIMIT :n"
+        ), {"pid": pid, "days": MAIL_RETENTION_DAYS, "c_at": c_at, "c_id": c_id,
+            "n": limit + 1})).mappings().all()
+        page, nxt = _mail_page(rows, limit)
+        return {"items": [{"id": str(r["id"]), "from": "you" if r["mine"] else "admin", "subject": r["subject"],
+                           "body": r["body"], "created_at": _mail_iso(r["created_at"])} for r in page],
+                "next_cursor": nxt}
+    except HTTPException:
+        _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
+        raise
+
+
+# --- The wait a held-seat refusal names (bug reports 468 and 469) ----------
+#
+# A 409 raised because the caller's OWN live lease holds a seat (its own
+# locked queue row, its own lease of another group of the same mode, or its
+# live lease of another mode) used to tell the player only to "finish or
+# leave" the game. A player who left a 1v2 room during the first card picks
+# had left already: a client up to v1.41.0 sends no leave at that exit, and the
+# refusal stands until the lease lapses by itself (LEASE_TTL_ASSEMBLY from the
+# lock, or LEASE_TTL_INGAME from the last in_match renewal). Such a refusal
+# now also names a number of minutes, N. The census of these sites is
+# backend/tests/test_held_seat_wait_text_pg.py.
+#
+# What N is, and no more: the remaining time of the caller's lease as the
+# refusing transaction read it, rounded up to whole minutes, never 0 and
+# never above the lease's own window. One event can lengthen the lease after
+# that read with no new act of the player: an in-match ping his client sent
+# from inside the room before he left, which commits after the read; the
+# lease then lasts the in-game window (LEASE_TTL_INGAME) from that ping. When
+# such a ping commits is not the server's to bound, so the sentence says
+# "about", and when N is two or more minutes below the in-game window it
+# names that case in the player's words (_held_seat_text).
+#
+# Who takes or renews a lease, by class (the census of every statement that
+# sets queue_leases.expires_at and of every function that reaches one is
+# LEASE_WRITERS and LEASE_REACH in that test file):
+#  - renewed from inside a room by the in-match ping: presence_ping, for the
+#    seat its signed session names (a client up to v1.41.0 sends in_match
+#    only from inside a competitive room during a battle);
+#  - taken again at the menu by the holder's OWN act to return: the held
+#    seat's claim (match_hold.py, the Rejoin of a team or 1v2 hold); the FFA
+#    readmission claim (_rdm_claim), again each time the player answers Yes,
+#    also after a claim whose answer was lost; and the 2v2 re-lock onto the
+#    live series when the same four queue again (_team_relock_existing_series,
+#    carried out by any of the four's queue poll);
+#  - taken again by ANOTHER member's request: the 2v2 room issue
+#    (team_queue_poll, after all four have readied), a continuation opened
+#    while that member is still among the room's fighters, and an FFA reform,
+#    which carries only the seats its assembly counts READY or SPAWNING;
+#  - taken at a lock that starts a game (a queue poll's formation, a host's
+#    start), for players the admission gate admits;
+#  - the menu's polls renew a seat lease (LEASE_TTL_POLLING), never a game
+#    lease, and an enrolment takes one;
+#  - every ranked lease: the ranked poll and ready, and a signed game report.
+# A player who presses Rejoin or answers Yes has not left the game for good,
+# and a later refusal reads the lease as it then stands.
+# So the minutes are named only for a lease of mode team, ovt or ffa whose
+# window (expires_at - renewed_at) is above LEASE_TTL_POLLING: a game lease.
+# A seat lease and every ranked lease answer the site's base text unchanged.
+#
+# The one read below takes no lock and writes nothing; the refusal's other
+# statements are the base's. It runs inside a savepoint, as _lease_live_mode
+# reads the same table (#235), and a failure of it answers the base text with
+# one log line: the read can add words to a refusal, never change its status.
+# Each answer that names minutes prints one line, `[HELD-SEAT] wait mode=<mode>
+# minutes=<N>`, holding no account, name, room or series; an answer of the
+# base text prints none. Those lines are the count of refusals that named a wait.
+_HELD_SEAT_LEASE_SQL = (
+    "SELECT mode,"
+    "       EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) AS left_s,"
+    "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) AS window_s"
+    "  FROM queue_leases"
+    " WHERE player_id = :pid AND expires_at > clock_timestamp()")
+
+
+def _held_seat_minutes(left_seconds, window_seconds) -> int:
+    """Whole minutes until a lease lapses as read: rounded UP, never 0, and
+    never above the lease's own window (taken in whole seconds: the two clock
+    reads that set expires_at and renewed_at differ by microseconds)."""
+    n = max(1, math.ceil(float(left_seconds) / 60.0))
+    cap = max(1, math.ceil(round(float(window_seconds)) / 60.0))
+    return min(n, cap)
+
+
+def _held_seat_text(first: str, n: int) -> str:
+    """The detail that names N minutes. M is the in-game window in whole
+    minutes, from LEASE_TTL_INGAME; when N is M - 2 or less the sentence
+    also names the one case that lengthens the lease after the read (an
+    in-match ping sent before the player left)."""
+    m = max(1, math.ceil(LEASE_TTL_INGAME / 60))
+    words = f"{first}. If you already left it, this clears by itself in about {n} min"
+    if n <= m - 2:
+        words += f" (about {m} if a round had just started when you left)"
+    return words + "."
+
+
+async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:
+    """The detail of a 409 raised because the caller's own live lease holds a
+    seat. `first + tail` is the site's base text, answered unchanged unless
+    the caller's live lease is a game lease (see the block above); then
+    _held_seat_text with N, the minutes that lease had left as this
+    transaction read it. Never raises: any failure answers the base text."""
+    try:
+        async with db.begin_nested():
+            row = (await db.execute(text(_HELD_SEAT_LEASE_SQL),
+                                    {"pid": player_id})).mappings().first()
+        game = (row is not None and row["mode"] in ("team", "ovt", "ffa")
+                and round(float(row["window_s"])) > LEASE_TTL_POLLING)
+        if not game:
+            return first + tail
+        n = _held_seat_minutes(row["left_s"], row["window_s"])
+        print(f"[HELD-SEAT] wait mode={row['mode']} minutes={n}")
+    except Exception as ex:
+        print(f"[LEASE] held-seat wait read failed (answering the base text): {ex}")
+        return first + tail
+    return _held_seat_text(first, n)
 
 
 # ── the admin pages' reads (ADMIN-OVERVIEW-1) ────────────────────────────────

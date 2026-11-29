@@ -1,0 +1,98 @@
+        private static void StampVersionHeader(UnityWebRequest req)
+        {
+            try { req.SetRequestHeader("X-Mod-Version", Plugin.ModVersion ?? "0.0.0"); } catch { }
+            // v22 §1.3: the mod's locale, informational only (never signed); the
+            // server folds it to a locale it serves, else English.
+            try { req.SetRequestHeader("X-Locale", string.IsNullOrEmpty(I18n.Locale) ? "en" : I18n.Locale); } catch { }
+            // The ban lane (B6): the ban session rides the two /ban/ routes
+            // and nothing else, under the same transport rule as the session
+            // token.
+            try
+            {
+                string banTok = BanState.Token;
+                if (!string.IsNullOrEmpty(banTok) && BanRules.CarriesBanToken(req.url) && CredentialedTransportAllowed(req.url))
+                    req.SetRequestHeader("X-Ban-Token", banTok);
+            }
+            catch { }
+            try
+            {
+                if (!string.IsNullOrEmpty(SteamAuth.SessionToken))
+                {
+                    // F1: withhold the bearer on plaintext-to-public transport.
+                    // The request still goes out anonymously — reads keep
+                    // working; session-gated endpoints 401 and their features
+                    // degrade, which is the accepted design.
+                    if (CredentialedTransportAllowed(req.url))
+                        req.SetRequestHeader("X-Session-Token", SteamAuth.SessionToken);
+                    else if (!_loggedTokenWithheld)
+                    {
+                        _loggedTokenWithheld = true;
+                        Plugin.Log.LogWarning("[STEAM-AUTH] plaintext public endpoint — X-Session-Token withheld (session-gated features degrade this session)");
+                    }
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>Exchange a Steam ticket for a ban session. `onEnded` is
+        /// called exactly once, on every path (SteamAuth cancels the ticket
+        /// there), and BanState.OnMintAnswer exactly once as well.</summary>
+        internal static void PostSteamBanned(string ticketHex, Action<string> onEnded)
+        {
+            bool ended = false;
+            Action<bool, string, string> end = (ok, resp, outcome) =>
+            {
+                if (ended) return;
+                ended = true;
+                try { BanState.OnMintAnswer(ok, resp); } catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] mint answer threw: {ex.Message}"); }
+                try { onEnded?.Invoke(outcome); } catch (Exception ex) { Plugin.Log.LogWarning($"[STEAM-AUTH] ticket end hook threw: {ex.Message}"); }
+            };
+            string sid = SteamAuth.Identity();
+            if (string.IsNullOrEmpty(sid) || sid == "unknown" || Plugin.Instance == null) { end(false, "", "not sent: no identity"); return; }
+            if (!TicketExchangeAllowed())
+            {
+                NoteTicketExchangeRefused();
+                end(false, "", "not sent: plaintext base");
+                return;
+            }
+            string json = $"{{\"steam_id\":\"{Escape(sid)}\",\"ticket_hex\":\"{Escape(ticketHex)}\",\"mod_version\":\"{Escape(Plugin.ModVersion ?? "0.0.0")}\"}}";
+            try
+            {
+                Plugin.Instance.StartCoroutine(PostRequest(
+                    $"{baseUrl}/api/v1/auth/steam/banned", json,
+                    (success, response) => end(success, response, success ? "answered" : "failed"),
+                    timeoutSeconds: SecureRouteRules.SteamAuthExchangeTimeoutSeconds,
+                    redactErrorText: true));
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[BAN] ban session exchange not started: {ex.Message}");
+                end(false, "", "not started");
+            }
+        }
+
+        /// <summary>GET /api/v1/ban/me with the ban session.</summary>
+        internal static void BanMe(Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/ban/me", callback, detailedErrors: true));
+        }
+
+        /// <summary>POST /api/v1/ban/appeal: one message to the admins. The
+        /// request names no recipient; the server addresses every admin.</summary>
+        internal static void BanAppealSend(string subject, string body, string idempotencyKey, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            string json = "{\"subject\":\"" + JsonEscapeFull(subject) + "\",\"body\":\"" + JsonEscapeFull(body)
+                          + "\",\"idempotency_key\":\"" + Escape(idempotencyKey) + "\"}";
+            Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/ban/appeal", json, callback));
+        }
+
+        /// <summary>GET /api/v1/ban/appeal: the player's own appeal thread.</summary>
+        internal static void BanAppealThread(string cursor, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            string url = $"{baseUrl}/api/v1/ban/appeal?limit=50"
+                         + (string.IsNullOrEmpty(cursor) ? "" : "&cursor=" + UnityWebRequest.EscapeURL(cursor));
+            Plugin.Instance.StartCoroutine(GetRequest(url, callback, detailedErrors: true));
+        }

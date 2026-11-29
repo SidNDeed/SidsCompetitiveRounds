@@ -26,6 +26,7 @@ REASONS = ("read", "read_upkeep", "own", "gameplay", "service", "config", "autom
 CENSUS = {
     ('POST', '/api/v1/admin/artists/set'): (MOD, 'grants', (('main', 'admin_set_artist'), )),  # main.admin_set_artist
     ('POST', '/api/v1/admin/ban'): (MOD, 'bans', (('main', '_apply_ban_core'), ('main', '_ban_set_length_core'), ('main', '_ban_rate_gate_or_raise'), )),  # main.admin_ban
+    ('POST', '/api/v1/admin/ban/details'): (MOD, 'bans', (('main', 'admin_ban_details'), )),  # main.admin_ban_details (BAN-RECORD-1)
     ('POST', '/api/v1/admin/cosmetic-review'): (MOD, 'grants', (('main', '_admin_cosmetic_review_impl'), )),  # main.admin_cosmetic_review
     ('POST', '/api/v1/admin/ffa-g3-seats'): (MOD, 'grants', (('main', 'admin_ffa_g3_seat'), )),  # main.admin_ffa_g3_seat
     ('POST', '/api/v1/admin/grant-achievement'): (MOD, 'grants', (('main', 'admin_grant_achievement'), )),  # main.admin_grant_achievement
@@ -66,6 +67,7 @@ CENSUS = {
     ('POST', '/api/v1/admin/alerts/revoke'): (NOT, 'config', (('main', 'admin_alert_revoke'), )),  # main.admin_alert_revoke
     ('GET', '/api/v1/admin/banned-users'): (NOT, 'read', ()),  # main.admin_list_bans
     ('GET', '/api/v1/admin/bans/ended'): (NOT, 'read', ()),  # main.admin_bans_ended
+    ('GET', '/api/v1/admin/bans/links'): (NOT, 'read', ()),  # main.admin_ban_links (ALT-BAN-1: a read, no log row)
     ('GET', '/api/v1/admin/card-evidence'): (NOT, 'read', ()),  # main.admin_card_evidence
     ('POST', '/api/v1/admin/card-pool-census'): (NOT, 'config', ()),  # main.admin_register_card_census
     ('GET', '/api/v1/admin/check-status'): (NOT, 'read', ()),  # main.admin_check_status
@@ -124,6 +126,10 @@ CENSUS = {
     ('GET', '/api/v1/artist/{steam_id}/sales'): (NOT, 'read', ()),  # main.artist_sales
     ('GET', '/api/v1/artists'): (NOT, 'read', ()),  # main.list_artists
     ('POST', '/api/v1/auth/steam'): (NOT, 'own', ()),  # main.steam_auth
+    ('POST', '/api/v1/auth/steam/banned'): (NOT, 'own', ()),  # main.steam_auth_banned
+    ('GET', '/api/v1/ban/appeal'): (NOT, 'read', ()),  # main.ban_appeal_thread
+    ('POST', '/api/v1/ban/appeal'): (NOT, 'own', ()),  # main.ban_appeal_send
+    ('GET', '/api/v1/ban/me'): (NOT, 'read', ()),  # main.ban_me
     ('POST', '/api/v1/bets'): (NOT, 'gameplay', ()),  # main.place_bet
     ('GET', '/api/v1/broadcast/report-status'): (NOT, 'read', ()),  # main.broadcast_report_status
     ('GET', '/api/v1/broadcast/target'): (NOT, 'read_upkeep', ()),  # main.broadcast_target

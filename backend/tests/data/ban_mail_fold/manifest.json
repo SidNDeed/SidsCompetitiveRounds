@@ -1,0 +1,39 @@
+{
+  "fold_commit": "887617f3677b16f94f4a32f2d8edebe2cc80cc98",
+  "files": {
+    "BanRules.cs": {
+      "source": "plugin/BanRules.cs",
+      "blob": "96dac9a6560e00a4a88d210c41ab75f066576469"
+    },
+    "BanUI.cs": {
+      "source": "plugin/BanUI.cs",
+      "blob": "12b9e5db03fe61729d1b975746e052dc90fcca99"
+    },
+    "BanState.cs": {
+      "source": "plugin/BanState.cs",
+      "blob": "72ecbab0552b8e11af91a7a29fdfab4ea838dc8f"
+    }
+  },
+  "excerpt": {
+    "file": "ApiClient_ban_requests.cs.txt",
+    "source": "plugin/ApiClient.cs",
+    "source_blob": "bde3d2a8023fef591af554e589fef52a7b603090",
+    "lines": [
+      [
+        25213,
+        25247
+      ],
+      [
+        25363,
+        25405
+      ],
+      [
+        25415,
+        25432
+      ]
+    ],
+    "joined_by": "one empty line",
+    "sha256": "aae784dab6aff2ad34f5f392ac4dd5079fe961432e459515c73141d2658d397e"
+  },
+  "follow_up": "once the fold's files reach main, the literal test reads them from plugin/ and this folder goes, in one commit"
+}

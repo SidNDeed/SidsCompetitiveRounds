@@ -109,7 +109,7 @@ OPTOUT = os.environ.get(OPTOUT_VAR) == "1"
 
 SCHEMA = "pc_trades_t"
 HARNESS_TABLE = "pc_trades_harness"
-HARNESS_VERSION = "4"
+HARNESS_VERSION = "5"  # 5: _orm_columns writes a mapped column's comment (430's mark on appeal_of)
 SQL_DIR = BACKEND / "sql"
 MIGRATION = SQL_DIR / "353_pc_trades.sql"
 MIGRATION_NUMBER = 353
@@ -287,6 +287,42 @@ def _numbered(upto=None, above=None):
     if above is not None:
         files = [p for p in files if int(p.name[:3]) > above]
     return files
+
+
+def _faq_chain(files):
+    """[(file name, channel id, the text it requires, the text it writes)] for
+    the files that revise FAQ message 1 (a $faq1was$ and a $faq1$ constant
+    each: 427 and 431), in order. Each must require the text its predecessor
+    writes, on the same channel: the chain production runs."""
+    chain = []
+    for path in files:
+        t = path.read_text(encoding="utf-8")
+        was = re.findall(r"\$faq1was\$(.*?)\$faq1was\$", t, re.S)
+        if not was:
+            continue
+        want = re.findall(r"\$faq1\$(.*?)\$faq1\$", t, re.S)
+        channel = set(re.findall(r"p\.channel_id = '(\d+)'", t))
+        assert len(was) == 1 and len(want) == 1 and len(channel) == 1, path.name
+        chain.append((path.name, channel.pop(), was[0], want[0]))
+    for first, second in zip(chain, chain[1:]):
+        assert second[1] == first[1] and second[2] == first[3], (
+            "a FAQ writer does not require its predecessor's text", first[0], second[0])
+    return chain
+
+
+# The checks 430 widens, as the end state holds them and as 297 declared them
+# (inline, so under the server's names): (table, name, definition, the statement
+# that puts 297's back).
+_CHECK_CHAIN = (
+    ("mail_messages", "ck_mail_messages_kind",
+     "CHECK ((kind = ANY (ARRAY['direct'::text, 'system_broadcast'::text, 'invite'::text, 'ban_appeal'::text])))",
+     "ALTER TABLE mail_messages DROP CONSTRAINT ck_mail_messages_kind,"
+     " ADD CONSTRAINT mail_messages_kind_check CHECK (kind IN ('direct', 'system_broadcast'))"),
+    ("mail_recipients", "ck_mail_recipients_delivery",
+     "CHECK ((delivery = ANY (ARRAY['delivered'::text, 'suppressed'::text, 'ban_page'::text])))",
+     "ALTER TABLE mail_recipients DROP CONSTRAINT ck_mail_recipients_delivery,"
+     " ADD CONSTRAINT mail_recipients_delivery_check CHECK (delivery IN ('delivered', 'suppressed'))"),
+)
 
 
 def _stale_held_out():
@@ -658,8 +694,13 @@ def _353_added_columns():
 
 async def _orm_columns(c, left):
     """The mapped columns the tables lack, added, except 353's own and the
-    columns of `left` (tables the replay above 353 has not made yet)."""
-    from sqlalchemy.schema import CreateColumn
+    columns of `left` (tables the replay above 353 has not made yet). A
+    mapped column's comment is written with it, as create_all writes it: a
+    column made from the models carries the models' comment, and 430 judges
+    mail_messages.appeal_of by that comment, its mark (430's CREATE OR
+    REFUSE): without it the replay above 353 hands 430 an unmarked column,
+    which 430 refuses."""
+    from sqlalchemy.schema import CreateColumn, SetColumnComment
     added, skip = [], _353_added_columns()
     for table in models.Base.metadata.sorted_tables:
         if table.name in left:
@@ -671,6 +712,9 @@ async def _orm_columns(c, left):
             if col.name not in have and (table.name, col.name) not in skip:
                 ddl = str(CreateColumn(col).compile(dialect=c.dialect))
                 await c.exec_driver_sql('ALTER TABLE "%s"."%s" ADD COLUMN %s' % (SCHEMA, table.name, ddl))
+                if col.comment is not None:
+                    # the table is reached through the connection's path, which _orm binds to SCHEMA
+                    await c.exec_driver_sql(str(SetColumnComment(col).compile(dialect=c.dialect)))
                 added.append("%s.%s" % (table.name, col.name))
     return added
 
@@ -2705,8 +2749,25 @@ def test_m53_later_migrations_keep_the_traded_value(env):
     the schema fingerprint sees fails that reset. Whenever a file was
     applied, the schema is therefore rebuilt afterwards by the session
     build's own path, whether or not the leg passed, and the rebuild must
-    reproduce that build's two fingerprints and its empty-table list."""
+    reproduce that build's two fingerprints and its empty-table list.
+
+    The build has already applied these files once (before 353, since
+    e0066bd7), so the leg is their second run. Production runs each once, in
+    order, and every file's second run on its own end state changes nothing
+    (test_migration_reruns); FAQ message 1 is the exception, a chain: each
+    later file that revises it requires the text its predecessor wrote (427
+    338's, 431 427's), and an earlier file run after a later one refuses by
+    design (431's header). So before the files run, the leg puts FAQ message
+    1 back where production holds it before the first of them -- the first
+    writer's earlier text, the revision less one per writer (_faq_chain) --
+    and the chain runs as production runs it. The two checks 430 widens are
+    a second chain (416 widens the kind check, 430 the kind and the delivery
+    check, and 416 run after 430 stops at its ADD CONSTRAINT by design, 430's
+    header): the leg puts both back as 297 declared them (_CHECK_CHAIN), so
+    416 and 430 each run as production runs them."""
     later = _numbered(above=MIGRATION_NUMBER)
+    chain = _faq_chain(later)
+    checks = "430_ban_sessions.sql" in {path.name for path in later}
 
     async def body(ctx):
         (a, b), s = await _world(ctx)
@@ -2714,6 +2775,20 @@ def test_m53_later_migrations_keep_the_traded_value(env):
         await _executed(ctx, a, b, [p], [await _print(ctx, b, s, "common")])
         conn = await _connect("later")
         try:
+            if chain:
+                back = await conn.execute(
+                    "UPDATE pending_channel_posts SET content = $1, revision = revision - $2"
+                    " WHERE channel_id = $3 AND sort_order = 1 AND content = $4 AND revision > $2",
+                    chain[0][2], len(chain), chain[0][1], chain[-1][3])
+                assert back == "UPDATE 1", ("FAQ message 1 is not the last writer's text", back)
+            if checks:
+                for table, name, now, was in _CHECK_CHAIN:
+                    held = await conn.fetchval(
+                        "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
+                        " WHERE r.relname = $1 AND c.conname = $2 AND r.relnamespace = to_regnamespace(current_schema())",
+                        table, name)
+                    assert held == now, ("430's check is not the last writer's", table, held)
+                    await conn.execute(was)
             for path in later:
                 await conn.execute(path.read_text(encoding="utf-8"))
         finally:
@@ -3010,8 +3085,8 @@ def test_f67_a_deletion_meets_the_r15_ruling_clause_by_clause(env):
 def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
     """The reading behind _build's left-out set (_create_or_refuse_tables), on
     the real files and on planted ones. The real files above 353 give 416's
-    two tables and nothing else (the words CREATE TABLE in comments of 361,
-    384 and 397 give nothing). Planted: a CREATE TABLE in a line comment, a
+    two tables, 427's three, 430's one and 431's three and nothing else (the words CREATE TABLE in
+    comments of 361, 384 and 397 give nothing). Planted: a CREATE TABLE in a line comment, a
     nested block comment, a string, an escape string or a data literal gives
     nothing, and so does IF NOT EXISTS; one in a DO body gives its table; a
     bare name is folded and a quoted one taken exactly. A reading that finds
@@ -3019,7 +3094,14 @@ def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
     kept table with a foreign key to a left-out one, and a file that does not
     lex each fail."""
     assert _create_or_refuse_tables() == {"lobby_invites": "416_lobby_invites.sql",
-                                          "invite_receipts": "416_lobby_invites.sql"}
+                                          "invite_receipts": "416_lobby_invites.sql",
+                                          "steam_signin_facts": "427_alt_signals.sql",
+                                          "steam_family_shares": "427_alt_signals.sql",
+                                          "conn_markers": "427_alt_signals.sql",
+                                          "ban_sessions": "430_ban_sessions.sql",
+                                          "ban_regions": "431_ban_links.sql",
+                                          "ban_link_notices": "431_ban_links.sql",
+                                          "ban_notice_days": "431_ban_links.sql"}
     planted = (
         "-- CREATE TABLE players (x int);\n"
         "/* CREATE TABLE players ( /* nested */ x int); */\n"
@@ -3039,6 +3121,56 @@ def test_the_orm_build_leaves_out_the_tables_a_file_above_353_creates():
             (pair + "SELECT 'unterminated;", "does not lex")):
         with pytest.raises(AssertionError, match=words):
             _create_or_refuse_tables([("900_planted.sql", src)])
+
+
+def test_the_orm_columns_step_writes_a_mapped_columns_comment(monkeypatch):
+    """_orm_columns, on a connection whose mail_messages lacks appeal_of and
+    whose every other table has every mapped column, adds that one column and
+    writes its comment, the models' literal, which is 430's mark: the replay
+    above 353 then hands 430 a marked column (430's CREATE OR REFUSE).
+    Negative control: with the models' comment taken off the column, the
+    same step writes no comment, so the assertion reads the comment."""
+    from sqlalchemy.dialects import postgresql
+
+    class _Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def all(self):
+            return self.rows
+
+    class _Conn:
+        dialect = postgresql.dialect()
+
+        def __init__(self):
+            self.sent = []
+
+        async def exec_driver_sql(self, sql):
+            self.sent.append(sql)
+            m = re.search(r"to_regclass\('\"[^\"]+\"\.\"([^\"]+)\"'\)", sql)
+            if not m:
+                return _Rows([])
+            table = models.Base.metadata.tables[m.group(1)]
+            return _Rows([(c.name,) for c in table.columns if (table.name, c.name) != ("mail_messages", "appeal_of")])
+
+    def run():
+        c = _Conn()
+        loop = asyncio.new_event_loop()
+        try:
+            added = loop.run_until_complete(_orm_columns(c, {}))
+        finally:
+            loop.close()
+        return added, [s for s in c.sent if not s.startswith("SELECT attname")]
+
+    mark = models.MailMessage.__table__.c.appeal_of.comment
+    assert mark == "ban mail appeal mark, migration 430"
+    added, ddl = run()
+    assert added == ["mail_messages.appeal_of"], added
+    assert ddl == ['ALTER TABLE "%s"."mail_messages" ADD COLUMN appeal_of UUID' % SCHEMA,
+                   "COMMENT ON COLUMN mail_messages.appeal_of IS '%s'" % mark], ddl
+    monkeypatch.setattr(models.MailMessage.__table__.c.appeal_of, "comment", None)
+    added, ddl = run()
+    assert added == ["mail_messages.appeal_of"] and not [s for s in ddl if s.startswith("COMMENT")], ddl
 
 
 def _m416_tables_block():

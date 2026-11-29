@@ -170,7 +170,7 @@ EARLY_REPORTER = (
 # statement that writes its message row, before its fan-out. A data-modifying CTE runs unreferenced.
 EARLY_SEND_LOCK = (
     re.compile(r"^INSERT INTO mail_messages(\s+\(id, sender_id, kind, thread_id, in_reply_to, subject, body,"
-               r" idempotency_key, via\) VALUES \((\$\d+), (\$\d+), )"),
+               r" idempotency_key, via, appeal_of\) VALUES \((\$\d+), (\$\d+), )"),
     r"WITH early AS (UPDATE moderation_cases SET resolved_by = resolved_by"
     r" WHERE kind = 'mail_spam' AND subject_player_id = CAST(\3 AS uuid) RETURNING 1) "
     r"INSERT INTO mail_messages\1")

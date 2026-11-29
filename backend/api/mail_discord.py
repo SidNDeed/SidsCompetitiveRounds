@@ -291,7 +291,7 @@ _REPLIED_TO_SQL = (
     # Migration 416's change: an invite's sender holds no handle on its
     # mail row, so the sender branch leaves kind 'invite' out.
     "        OR (m.sender_id = CAST(:pid AS uuid) AND m.deleted_by_sender_at IS NULL"
-    "            AND m.kind <> 'invite'"
+    "            AND m.kind NOT IN ('invite', 'ban_appeal')"
     "            AND m.created_at > t.now_ - make_interval(days => CAST(:ret_days AS integer))))")
 
 # The idempotency namespace, and the derivation as a function rather than
