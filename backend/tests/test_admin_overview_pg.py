@@ -586,6 +586,55 @@ async def check_ended_page_and_search(db):
     assert await ids(search="no such name") == (0, [])
 
 
+ENDED_KEYS = {"ban_id", "steam_id", "display_name", "reason", "banned_at", "banned_by_name", "expires_at", "ended_at",
+              "how", "ended_by_name"}
+
+
+async def check_ended_kept_name(db):
+    """display_name of an ended ban (CONTRACT-ADMIN-1124 section 2): the live
+    row's name where a live row stands, the kept name losing to it; else the
+    name kept with the ban (migration 429), for a deleted account and for an
+    id with no account row; else null. No other key is answered."""
+    now, d = await db_now(db), timedelta(days=1)
+    m = await admin(db, "Mod Gamma")
+    _, live = await player(db, display_name="Live Now")
+    _, gone = await player(db, display_name="Gone Live", deleted_at=now)
+    none, bare = _sid(), _sid()
+    await ban(db, live, m, now - 9 * d, now - 2 * d, display_name_at_ban="Kept Old")
+    await ban(db, gone, m, now - 9 * d, now - 3 * d, display_name_at_ban="Kept Gone")
+    await ban(db, none, m, now - 9 * d, now - 4 * d, display_name_at_ban="Kept Nobody")
+    await ban(db, bare, m, now - 9 * d, now - 5 * d)
+    a = await ended(db)
+    by = {x["steam_id"]: x["display_name"] for x in a["bans"]}
+    assert (a["total"], by[live], by[gone], by[none], by[bare]) == (4, "Live Now", "Kept Gone", "Kept Nobody", None), by
+    assert all(set(x) == ENDED_KEYS for x in a["bans"]), [sorted(x) for x in a["bans"]]
+
+
+async def check_ended_search_kept_name_not_details(db):
+    """The search finds a row by its kept name where no live row stands, never
+    by a word that stands only in a ban's details, never by a deleted account's
+    own name; the total is the search's own count, whatever the page."""
+    now, d = await db_now(db), timedelta(days=1)
+    m = await admin(db, "Mod Delta")
+    _, gone = await player(db, display_name="Gone Live", deleted_at=now)
+    _, live = await player(db, display_name="Live Now")
+    none = _sid()
+    await ban(db, gone, m, now - 9 * d, now - 3 * d, display_name_at_ban="Kept Gone 9z", details="Only Words Here")
+    await ban(db, none, m, now - 9 * d, now - 4 * d, display_name_at_ban="Kept 9z Nobody")
+    await ban(db, live, m, now - 9 * d, now - 5 * d, details="9z in the details alone")
+
+    async def ids(**kw):
+        a = await ended(db, **kw)
+        return a["total"], [x["steam_id"] for x in a["bans"]]
+    assert await ids(search="kept gone") == (1, [gone])               # by the kept name alone: no live row
+    assert await ids(search="only words") == (0, [])                  # a word only in the details
+    assert await ids(search="gone live") == (0, [])                   # a deleted account's own name
+    assert await ids(search="9z") == (2, [gone, none])                # not the row whose details hold it
+    assert await ids(search="9z", limit=1) == (2, [gone])
+    assert await ids(search="9z", limit=1, offset=1) == (2, [none])
+    assert await ids(search="live now") == (1, [live])
+
+
 # -- one player -----------------------------------------------------------------
 
 async def pfile(db, sid, **kw):
@@ -869,7 +918,8 @@ async def check_prune(db):
     assert await ao.prune(_NoCommit(db)) == 2 and await ao.prune(_NoCommit(db)) == 0
 
 
-FILE_CHECKS = [check_ended, check_ended_page_and_search, check_file_numbers, check_file_presence,
+FILE_CHECKS = [check_ended, check_ended_page_and_search, check_ended_kept_name, check_ended_search_kept_name_not_details,
+               check_file_numbers, check_file_presence,
                check_file_held_and_reversed, check_file_record, check_file_accounts, check_usual, check_usual_is_the_files_share,
                check_reading, check_prune]
 
@@ -1027,6 +1077,15 @@ MUTANTS = [
     # E7: an account never stamped is in no day's count, not counted on its row's day
     _m(check_new_player_counted_on_the_stamps_day, "SQL_DAYS", "p.steam_auth_seen_at",
        "COALESCE(p.steam_auth_seen_at, p.first_seen)", 3),
+    # PART B, the kept name of the ended list (last, so that no earlier row's id moves): answered where no live
+    # row stands, the live name winning; searched; the details never
+    _m(check_ended_kept_name, "sql_ended", "ELSE pb.display_name_at_ban END", "ELSE NULL END"),
+    _m(check_ended_kept_name, "sql_ended", "CASE WHEN p.id IS NOT NULL THEN p.display_name ELSE pb.display_name_at_ban END",
+       "COALESCE(pb.display_name_at_ban, p.display_name)"),
+    _m(check_ended_search_kept_name_not_details, "sql_ended", "pb.display_name_at_ban ILIKE CAST(:q AS text) ESCAPE '\\'",
+       "FALSE"),
+    _m(check_ended_search_kept_name_not_details, "sql_ended", "OR pb.steam_id ILIKE",
+       "OR pb.details ILIKE CAST(:q AS text) ESCAPE '\\' OR pb.steam_id ILIKE"),
 ]
 
 

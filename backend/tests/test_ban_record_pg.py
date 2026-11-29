@@ -942,7 +942,11 @@ def test_v4_a_writer_against_an_unban_interleaved(monkeypatch, first):
 # that name (admin_actions.details, jsonb, which _modlog_scrub_records sets as jsonb) is another column.
 _COLUMN_TEXT = re.compile(r"display_name_at_ban|details_at|\bpb\.details\b|\bdetails\s*=\s*CAST\(:d AS (?i:text)\)")
 _READERS = {("main", "_apply_ban_core"), ("main", "_BAN_LIST_SQL"), ("main", "admin_list_bans"),
-            ("main", "admin_ban_details"), ("main", "_ban_record_forget")}
+            ("main", "admin_ban_details"), ("main", "_ban_record_forget"),
+            # ADMIN-OVERVIEW-1 part B (CONTRACT-ADMIN-1124 section 2, the integrator's ruling of
+            # 2026-11-29T02:56:36Z): GET /api/v1/admin/bans/ended (main.admin_bans_ended) answers and
+            # searches the kept name; its one statement is admin_overview.sql_ended, which names no details.
+            ("admin_overview", "sql_ended")}
 
 
 def _column_holders():
@@ -967,14 +971,35 @@ def _column_holders():
     return found
 
 
-def test_v5_the_columns_are_read_only_by_the_two_admin_routes_and_written_by_the_writers():
+def test_v5_the_columns_are_read_only_by_the_admin_routes_and_written_by_the_writers():
     """Over the source: the SQL that names the three columns stands in the
     ban writer, the list's statement and its search, the details route (its
-    row read and its write) and the deletion's helper alone; the list's
-    statement is used by the list route alone; the list and the details route
-    are admin-signed, each checking the admin signature (which refuses a
-    banned admin) before any read."""
+    row read and its write), the deletion's helper and the ended list's
+    statement (admin_overview.sql_ended, the kept name alone) alone; the
+    list's statement is used by the list route alone, and the ended list's by
+    admin_overview.ended_bans alone, which the ended list's route alone calls;
+    the three routes are admin-signed, each checking the admin signature
+    (which refuses a banned admin) before any read."""
     assert _column_holders() == _READERS, _column_holders() ^ _READERS
+    with open(os.path.join(API, "admin_overview.py"), encoding="utf-8") as fh:
+        ao_src = fh.read()
+    (ended_sql,) = [n for n in ast.parse(ao_src).body if isinstance(n, ast.FunctionDef) and n.name == "sql_ended"]
+    ended_text = " ".join(n.value for st in ended_sql.body[1:] for n in ast.walk(st)   # the docstring left out
+                          if isinstance(n, ast.Constant) and isinstance(n.value, str))
+    assert "display_name_at_ban" in ended_text and not re.search(r"\bdetails\b", ended_text), ended_text
+    calls = {}
+    for n in sorted(os.listdir(API)):
+        if n.endswith(".py"):
+            with open(os.path.join(API, n), encoding="utf-8") as fh:
+                t = ast.parse(fh.read())
+            for top in t.body:
+                for x in ast.walk(top):
+                    word = x.id if isinstance(x, ast.Name) else x.attr if isinstance(x, ast.Attribute) else None
+                    if word in ("sql_ended", "ended_bans") and not (isinstance(top, ast.FunctionDef)
+                                                                    and top.name == word):
+                        calls.setdefault(word, set()).add((n[:-3], getattr(top, "name", None)))
+    assert calls == {"sql_ended": {("admin_overview", "ended_bans")},
+                     "ended_bans": {("main", "admin_bans_ended")}}, calls
     with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     fns = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -989,6 +1014,10 @@ def test_v5_the_columns_are_read_only_by_the_two_admin_routes_and_written_by_the
                    if isinstance(st, ast.Expr) and isinstance(st.value, ast.Await)
                    and isinstance(st.value.value, ast.Call)]
         assert awaited and awaited[0] == "_require_admin", (name, awaited)
+    # the ended list: its transaction-local timeout, then the admin check, before the module's read
+    first = [ast.unparse(st.value.value) for st in fns["admin_bans_ended"].body
+             if isinstance(st, ast.Expr) and isinstance(st.value, ast.Await) and isinstance(st.value.value, ast.Call)]
+    assert len(first) == 2 and "SET LOCAL statement_timeout" in first[0] and first[1].startswith("_require_admin("), first
     # the ORM class is named by its definition and main.py's import alone: no ORM read loads the columns
     named = []
     for n in sorted(os.listdir(API)):

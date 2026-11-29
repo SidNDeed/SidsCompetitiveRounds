@@ -231,12 +231,19 @@ _ENDED_HOW_SQL = (
 
 
 def sql_ended(search: bool) -> str:
-    """The ended-bans page; `search` adds the name or id filter of the active
-    list (bound, its wildcards escaped by the caller)."""
+    """The ended-bans page; `search` adds the filter of the live name, the
+    name kept with the ban (player_bans.display_name_at_ban, migration 429)
+    and the id (bound, its wildcards escaped by the caller), as the active
+    list's; a ban's details are neither answered nor searched here. The name
+    answered is the active list's: the live row's where a live row stands,
+    else the kept one, else null."""
     like = ("   AND (p.display_name ILIKE CAST(:q AS text) ESCAPE '\\'"
+            "    OR pb.display_name_at_ban ILIKE CAST(:q AS text) ESCAPE '\\'"
             "    OR pb.steam_id ILIKE CAST(:q AS text) ESCAPE '\\')") if search else ""
     return (
-        "WITH e AS (SELECT pb.id, pb.steam_id, p.display_name, pb.reason, pb.banned_at, pb.expires_at,"
+        "WITH e AS (SELECT pb.id, pb.steam_id,"
+        "                  CASE WHEN p.id IS NOT NULL THEN p.display_name ELSE pb.display_name_at_ban END"
+        "                  AS display_name, pb.reason, pb.banned_at, pb.expires_at,"
         "                  " + _ENDED_AT_SQL.format(a="pb") + " AS ended_at,"
         "                  " + _ENDED_HOW_SQL.format(a="pb") + " AS how,"
         "                  pb.banned_by_steam_id, pb.unbanned_by_steam_id"
@@ -550,8 +557,9 @@ async def ended_bans(db, *, limit: int, offset: int, search: str, closer: str, a
     next ban closed its row (`closer`, its system word); lifted, an admin
     ended it while it was active, and ended_by_name is that admin (null for
     the two others). ended_at is the earlier of the lift and the expiry.
-    display_name is the live account's; a deleted account's is null until
-    this server keeps a name with the ban."""
+    display_name is the live account's where a live account stands, else the
+    name kept with the ban (migration 429), else null; the search finds a row
+    by either name or by the id, never by the ban's details."""
     params = {"lim": limit, "off": offset, "closer": closer}
     if search:
         params["q"] = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

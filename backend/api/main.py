@@ -90666,10 +90666,12 @@ async def admin_bans_ended(admin_steam_id: str = Query(...),
                            db: AsyncSession = Depends(get_db)):
     """The bans that are not active (the one definition,
     models.player_ban_active_sql), newest end first, admins alone: the admin
-    signature over admin:{admin}:bans_ended: (target ""). `search` as the
-    active list's: a part of the name or the id. Answer {bans [{ban_id,
-    steam_id, display_name, reason, banned_at, banned_by_name, expires_at,
-    ended_at, how, ended_by_name}], total}; how is ended (ran out), replaced
+    signature over admin:{admin}:bans_ended: (target ""). `search`: a part of
+    the live name, of the name kept with the ban or of the id, as the active
+    list's (never the ban's details). Answer {bans [{ban_id, steam_id,
+    display_name, reason, banned_at, banned_by_name, expires_at, ended_at, how,
+    ended_by_name}], total}; display_name is the live account's, else the name
+    kept with the ban, else null; how is ended (ran out), replaced
     (ran out, and the writer of the next ban closed the row) or lifted (an
     admin ended it while it was active). Read from the tables alone. Not recorded.
 
