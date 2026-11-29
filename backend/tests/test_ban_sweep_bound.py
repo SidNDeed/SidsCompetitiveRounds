@@ -129,7 +129,7 @@ def _census_line(rows):
 
 # ---- the census line --------------------------------------------------------------------------------
 # At the stack lane's merge of the counting tool (2026-11-23), measured: bounded 25 -> 26 by the helper's SET LOCAL
-# lock_timeout statement, main._player_deletion_key_shared_bounded:89675 (named _identity_key_shared_bounded until
+# lock_timeout statement, main._player_deletion_key_shared_bounded:89721 (named _identity_key_shared_bounded until
 # round mdplg-r2, which measured the line unchanged); "bounded": every text the statement can send is known, a word
 # about its text and nothing about a wait; remaining 8 -> 11 by the counting program's three places (J13 to J15).
 # BAN-RECORD-1 (RULING-BAN-RECORD-R1 7.3, J03), measured by _measure at a9c1ac01 and at the fix tip, 270 rows each:
@@ -149,7 +149,7 @@ def _census_line(rows):
 # main._ban_notice_pair_tx' read of a pair under the other account's key (_BAN_NOTICE_PAIR_FACTS, step 7). The other
 # four counts stay.
 # ALT-BAN-1 fix 3 (2026-11-26, F3-A), measured by _measure at 82b1abfd (30), 776f22af (30), 2c689e49 (31), 3e5d62a7 (31)
-# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:90889, the due read
+# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:90935, the due read
 # text(_BAN_NOTICE_DUE_SQL.format(active=player_ban_active_sql("pb"))). Fix 1's M1 (2c689e49) ranks due pairs by their
 # qualifying shared codes alone, so the read joins player_bans through player_ban_active_sql formatted from literals;
 # before it the statement was text(_BAN_NOTICE_DUE_SQL), read whole. The other four counts stay.
@@ -1076,7 +1076,7 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
 # The places whose every verdict holds no table, by name, each a true answer by the code. "read": the text is
 # exact and names no table (main:1384 and main:23712, advisory key statements over _DC_PAIR_LOCK_KEY_SQL).
 # "bounded": every text the statement can send is known and none names a table (main:19233, main:19241 and
-# main:89675, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
+# main:89721, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
 # the text, not a wait.
 NO_TABLE_PLACES = {"main._identity_lock_many:19233": "bounded", "main._identity_lock_many:19241": "bounded",
                    "main._publish_pair_sitting:1384": "read", "main._report_disconnect_once:23712": "read",

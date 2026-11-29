@@ -1487,7 +1487,7 @@ ban hmac_signature nonascii | 500 Internal Server Error | 403 Bad admin signatur
 ban hmac_signature long | 403 Bad admin signature | 403 Bad admin signature | the constant-time compare
 ban reason nul | 500 Internal Server Error | 200 banned | the reason helper takes NUL out
 ban reason lone | 200 banned | 200 banned | the reason helper takes it out (Q5 point 2)
-ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:53248)
+ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:53429)
 ban target_steam_id nul | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id lone | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id long | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
@@ -2002,7 +2002,7 @@ def test_fx1_an_id_outside_the_domain_answers_as_one_with_no_session_and_sends_n
 
 def test_fx1_unarmed_a_deleted_accounts_row_key_answers_not_found(monkeypatch):
     """FX1's declared point (the integrator's entry of 01:24:29Z, point 1): unarmed, a deleted account's row key
-    (deleted_<hex>, outside the domain) answers 200 not_found where it answered already_deleted (M:48730); armed,
+    (deleted_<hex>, outside the domain) answers 200 not_found where it answered already_deleted (M:48911); armed,
     401 session_required_update_mod, before the change and after it."""
     out = {}
 

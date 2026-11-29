@@ -175,7 +175,7 @@ OUTCOME = {
 # (25006) for the 10 reached (18275, 18278, 18281, 18284, 18736, 19298,
 # 56527, 57266, 69408, match_hold.py:570); not reached for 18742 (after
 # 18736) and 56552 (after 56527); and for main.py:18724 (a transaction-local
-# set_config of lock_timeout) and main.py:57201 (pg_advisory_xact_lock),
+# set_config of lock_timeout) and main.py:57247 (pg_advisory_xact_lock),
 # 'ok' under the role, so their bound is the walk's lock rule alone (a
 # QUESTION for the reviewer). Round 9 (E2): the lock read now measures the
 # writers too: 57201 is ('lock', ('advisory ExclusiveLock',)), its advisory
@@ -1292,14 +1292,14 @@ class CountingSession(RecordingSession):
 REFUSER_GRANTS = {
     "main.py:18736": ("UPDATE players",),
     "main.py:18278": ("UPDATE team_queue",),
-    # then main.py:59054 (DELETE ovt_queue ... FOR UPDATE), 42501 under
+    # then main.py:59100 (DELETE ovt_queue ... FOR UPDATE), 42501 under
     # UPDATE ovt_queue alone (rb-measure-2)
     "main.py:18281": ("UPDATE ovt_queue", "DELETE ovt_queue"),
     # then main.py:18284 (ffa_queue FOR UPDATE, a WRITERS lock), 42501
-    # under UPDATE ffa_lobbies alone (rb-measure-2); then main.py:70510
+    # under UPDATE ffa_lobbies alone (rb-measure-2); then main.py:70556
     # (DELETE FROM ffa_queue ... FOR UPDATE SKIP LOCKED), 42501 under those
     # two (r8-w30b-sr-widen-measure-1)
-    # then main.py:68664 (UPDATE ffa_assembly_seats), 42501 under the grants before it (r8-w30b-sr-widen-measure-2)
+    # then main.py:68710 (UPDATE ffa_assembly_seats), 42501 under the grants before it (r8-w30b-sr-widen-measure-2)
     "main.py:19298": (
         "UPDATE ffa_lobbies",
         "UPDATE ffa_queue",
@@ -1314,7 +1314,7 @@ REFUSER_GRANTS = {
     "main.py:56573": ("UPDATE team_series",),
     "main.py:57312": ("UPDATE team_series",),
     "match_hold.py:381": ("UPDATE team_series",),
-    # MDPL class C: _deletion_lock_party_row's no-wait lock (main.py:48619), FOR NO KEY UPDATE of players
+    # MDPL class C: _deletion_lock_party_row's no-wait lock (main.py:48665), FOR NO KEY UPDATE of players
     "main.py:48665": ("UPDATE players",),
 }
 

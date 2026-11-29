@@ -2228,9 +2228,9 @@ def test_team_poll_gates_its_three_branches_differently():
     THIS QUARTET'S live family -- that is what makes the path a resume -- and
     require stays off, because a lease that lapsed during a long disconnect is
     the case a resume exists to recover. The admissible set is the family and
-    not the trigger row (r1 :38443); see the single-sourcing test below.
+    not the trigger row (r1 :55305); see the single-sourcing test below.
     FRESH formation: a fresh four must hold nothing at all.
-    ACTIVATION (r2, review HIGH :38186): issuing the 2v2 room commits the four
+    ACTIVATION (r2, review HIGH :54885): issuing the 2v2 room commits the four
     to a live game, and it is the one team branch that REQUIRES the predecessor.
     The room is issued within TEAM_READY_TIMEOUT_SECONDS of a match that leased
     for LEASE_TTL_ASSEMBLY, and nothing renews it on the matched path, so all
@@ -2262,7 +2262,7 @@ def test_team_poll_gates_its_three_branches_differently():
         "activation is the branch that must REQUIRE the live predecessor")
 
 def test_the_sticky_resume_and_its_authority_read_one_family_predicate():
-    """r1 :38443. The sticky gate's admissible set and the authority that
+    """r1 :55305. The sticky gate's admissible set and the authority that
     picks the series to resume must enumerate the SAME live family.
 
     dc_row comes from the unlocked trigger read at the top of the handler,
@@ -3278,7 +3278,7 @@ def test_the_lease_gate_is_never_wrapped_in_a_swallowing_scope(site):
 # commitment point by definition, whether or not anyone remembered to list it.
 #
 # The walk is interprocedural because the code is: team_lobby_start and
-# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:64542, ovt_lobby_start's at main.py:64686) while the gate
+# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:64588, ovt_lobby_start's at main.py:64732) while the gate
 # that covers them lives in _lobby_start_common, which they call. A per-function
 # pass calls those two ungated and is simply wrong, which is the kind of
 # false positive that gets a test deleted rather than fixed.
@@ -3746,7 +3746,7 @@ def test_the_team_formation_writes_from_the_locked_caller_row():
 
 
 def test_a_repeat_ready_moves_nobody_s_timeout_clock():
-    """r1 :38859, and the 1v1 twin the finding did not name.
+    """r1 :55798, and the 1v1 twin the finding did not name.
 
     matched_at IS the ready-timeout clock. Both endpoints refreshed it on every
     call, so a client re-posting ready — a retry loop, a stuck button, a
@@ -5814,7 +5814,7 @@ def test_r8_frozen_callee_picks_one_name_of_a_frozen_statement():
 # --- round 8, M1: the static S analysis retired; a frozen execute lookup ----
 # Ruling REHEARSAL-FOUR-R7-A1 M1 and W30b's rulings (a) and (b): an execute
 # is 'read' only at a ro_covered.COVERED position whose OUTCOME is 'ok';
-# WRITERS (main.py:18724 and :57201 included: grammar/lookup writers, not
+# WRITERS (main.py:18724 and :57247 included: grammar/lookup writers, not
 # role-bound), the covered positions the role did not reach, and every
 # position in neither table are 'write'.
 
@@ -5829,7 +5829,7 @@ _SR_RETIRED = ("SqlLists", "_SQL_END_WORDS", "_SQL_OTHER_COMMANDS", "_DML",
 def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     """The lookup, position by position (ruling R-A): every COVERED
     position whose OUTCOME is green reads; every WRITERS position locks
-    (main.py:18724 and :57201 named: 'ok' under the role, so the walk's lock
+    (main.py:18724 and :57247 named: 'ok' under the role, so the walk's lock
     rule alone bounds them); every other COVERED position (the reads the
     role did not reach) and a real execute in no table is a write; the key
     holds the file (a WRITERS line under another file's name is a write)."""
@@ -5856,8 +5856,8 @@ def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     ok = {e[1:4] for e in _ro.COVERED if _ro.green(_ro.OUTCOME[e])}
     assert _A1_READS == ok, sorted(_A1_READS ^ ok)
     locks = {e[1:4] for e in _ro.WRITERS}
-    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:48619)
-    # and its identity-key try-lock (main.py:48627)
+    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:48665)
+    # and its identity-key try-lock (main.py:48673)
     assert len(locks) == 16 and {k for p, k in _A1_TABLE.items() if p in locks} == {"lock"}
     assert set(_A1_TABLE) == ok | locks
     for e in _ro.COVERED + _ro.WRITERS:
