@@ -781,3 +781,136 @@ def test_the_rollback_refuses_an_unmarked_table_or_column(pg, what, mutant):
         return
     held = bool(refused) and "without 434's mark" in refused and after == before
     assert held is (not mutant), (what, mutant, refused)
+
+
+# The read-only state read of 434 that the landing runs on the primary through the sql-readonly verb, before the file
+# (every item absent, 353's CHECK standing and one guard: the file applies; every item marked, 353's CHECK absent and
+# one guard: the file was applied already and issues nothing; anything else: a stop with the rows shown) and once
+# more after it. One line; it holds none of the words the verb refuses (test below). It reads names and comments
+# alone, under the session's schema, and compares no definition. Rows in a fixed order: each of the four columns of
+# pc_trades and each of the three tables absent, marked (an ordinary table, or a column, carrying exactly this file's
+# mark) or unmarked; the other names the file's statements create (the five CHECKs on pc_trades and the review
+# marks' CHECK, the keys, the index, the sequence, the tables' row types), sorted, or absent; 353's CHECK
+# pc_trades_two_sides; the number of functions named pc_trades_guard in the schema.
+_TRAIN_MARK = "trade gold 434, DDL sha256 d104806c981c64390decb81b1000c7a4858e4cc513264d6bec1e622f18053f9a"
+_TRAIN_TBL = "to_regclass(quote_ident(current_schema()) || '.pc_trades')"
+_TRAIN_NSP = "to_regnamespace(current_schema())"
+TRAIN_SELECT = (
+    "SELECT o.item, o.state FROM ("
+    + " UNION ALL".join(
+        " SELECT %d AS k, 'pc_trades.%s' AS item, CASE WHEN a.attnum IS NULL THEN 'absent'"
+        " WHEN col_description(a.attrelid, a.attnum) = '%s' THEN 'marked' ELSE 'unmarked' END AS state"
+        " FROM (SELECT 1) AS one LEFT JOIN pg_attribute a"
+        " ON a.attrelid = %s AND a.attname = '%s'"
+        % (k, col, _TRAIN_MARK, _TRAIN_TBL, col)
+        for k, col in enumerate(GOLD_COLUMNS, 1))
+    + "".join(
+        " UNION ALL SELECT %d, '%s', CASE WHEN c.oid IS NULL THEN 'absent'"
+        " WHEN c.relkind = 'r' AND obj_description(c.oid, 'pg_class') = '%s' THEN 'marked' ELSE 'unmarked' END"
+        " FROM (SELECT 1) AS one LEFT JOIN pg_class c ON c.relname = '%s' AND c.relnamespace = %s"
+        % (k, tab, _TRAIN_MARK, tab, _TRAIN_NSP)
+        for k, tab in enumerate(NEW_TABLES, len(GOLD_COLUMNS) + 1))
+    + " UNION ALL SELECT 8, 'other names 434 makes', COALESCE((SELECT string_agg(x.name, ', ' ORDER BY x.name"
+    " COLLATE \"C\") FROM ("
+    " SELECT c.relname::text AS name FROM pg_class c WHERE c.relnamespace = " + _TRAIN_NSP
+    + " AND c.relname IN ('pc_trade_gold_pauses_pkey', 'pc_trade_review_marks_pkey', 'pc_trade_review_marks_id_seq',"
+    " 'pc_trade_review_marks_one_open', 'pc_trade_review_params_pkey')"
+    " UNION SELECT t.typname::text FROM pg_type t WHERE t.typnamespace = " + _TRAIN_NSP
+    + " AND t.typname IN ('pc_trade_gold_pauses', 'pc_trade_review_marks', 'pc_trade_review_params',"
+    " 'pc_trade_review_marks_id_seq')"
+    " UNION SELECT x.conname::text FROM pg_constraint x WHERE x.connamespace = " + _TRAIN_NSP
+    + " AND x.conname IN ('pc_trades_gold_marks', 'pc_trades_gold_range', 'pc_trades_gold_one_side',"
+    " 'pc_trades_gold_for_cards', 'pc_trades_two_sides_gold', 'pc_trade_review_marks_cleared')) x), 'absent')"
+    " UNION ALL SELECT 9, '353 CHECK pc_trades_two_sides', CASE WHEN EXISTS (SELECT 1 FROM pg_constraint x"
+    " WHERE x.conrelid = " + _TRAIN_TBL + " AND x.conname = 'pc_trades_two_sides') THEN 'stands' ELSE 'absent' END"
+    " UNION ALL SELECT 10, 'pc_trades_guard functions', (SELECT count(*)::text FROM pg_proc p"
+    " WHERE p.pronamespace = " + _TRAIN_NSP + " AND p.proname = 'pc_trades_guard')"
+    ") o ORDER BY o.k")
+_VERB_REFUSES = ("DROP", "TRUNCATE", "DELETE", "UPDATE", "INSERT", "ALTER", "GRANT", "REVOKE", "CREATE", "COPY")
+_TRAIN_ITEMS = tuple("pc_trades." + c for c in GOLD_COLUMNS) + NEW_TABLES + (
+    "other names 434 makes", "353 CHECK pc_trades_two_sides", "pc_trades_guard functions")
+
+
+def test_the_train_select_holds_434s_mark_and_no_word_the_verb_refuses():
+    """The statement's mark is the file's own (read by _MARK_RE), once in each of its seven object arms; no refused
+    word in the upper-cased text, so no object name holds one either; one line."""
+    assert _TRAIN_MARK == _mark(), (_TRAIN_MARK, _mark())
+    assert TRAIN_SELECT.count("'" + _mark() + "'") == len(GOLD_COLUMNS) + len(NEW_TABLES)
+    assert [w for w in _VERB_REFUSES if w in TRAIN_SELECT.upper()] == [] and "\n" not in TRAIN_SELECT
+    assert all(("'%s'" % item) in TRAIN_SELECT for item in _TRAIN_ITEMS)
+
+
+_TRAIN_MUTANT = "the last character of the mark changed"
+
+
+@pytest.mark.parametrize("mutant", [None, _TRAIN_MUTANT])
+def test_the_train_select_answers_absent_marked_or_unmarked(pg, mutant):
+    """The whole answer at four states: fresh (353 alone), after the file, one table of the file's shape standing
+    without the mark, one column carrying another mark. The mutant reads with the statement's mark literal changed
+    in its last character: the after-the-file state then reads unmarked, so the case is red; the control is the
+    statement itself."""
+    select = TRAIN_SELECT
+    if mutant:
+        select = _mutant(TRAIN_SELECT, "'" + _TRAIN_MARK + "'", "'" + _TRAIN_MARK[:-1] + "0'",
+                         len(GOLD_COLUMNS) + len(NEW_TABLES))
+
+    async def read(setup):
+        conn, schema = await _schema(pg)
+        try:
+            await setup(conn)
+            return [tuple(r) for r in await conn.fetch(select)]
+        finally:
+            await _drop(conn, schema)
+
+    async def nothing(conn):
+        return None
+
+    async def applied(conn):
+        assert await _apply(conn, _text(MIGRATION)) is None
+
+    async def bare_table(conn):
+        await conn.execute("CREATE TABLE pc_trade_gold_pauses (player_id UUID PRIMARY KEY,"
+                           " paused_at TIMESTAMPTZ NOT NULL DEFAULT now(), paused_by TEXT NOT NULL,"
+                           " mark_id BIGINT NULL)")
+
+    async def other_column_mark(conn):
+        await conn.execute("ALTER TABLE pc_trades ADD COLUMN a_gold INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("COMMENT ON COLUMN pc_trades.a_gold IS 'other'")
+
+    async def go():
+        return [await read(s) for s in (nothing, applied, bare_table, other_column_mark)]
+    fresh, done, table, column = _run(go())
+    want_fresh = [
+        ("pc_trades.a_gold", "absent"), ("pc_trades.b_gold", "absent"), ("pc_trades.gold_moved_at", "absent"),
+        ("pc_trades.gold_returned_at", "absent"), ("pc_trade_gold_pauses", "absent"),
+        ("pc_trade_review_marks", "absent"), ("pc_trade_review_params", "absent"),
+        ("other names 434 makes", "absent"), ("353 CHECK pc_trades_two_sides", "stands"),
+        ("pc_trades_guard functions", "1")]
+    want_done = [
+        ("pc_trades.a_gold", "marked"), ("pc_trades.b_gold", "marked"), ("pc_trades.gold_moved_at", "marked"),
+        ("pc_trades.gold_returned_at", "marked"), ("pc_trade_gold_pauses", "marked"),
+        ("pc_trade_review_marks", "marked"), ("pc_trade_review_params", "marked"),
+        ("other names 434 makes", "pc_trade_gold_pauses, pc_trade_gold_pauses_pkey, pc_trade_review_marks, "
+         "pc_trade_review_marks_cleared, pc_trade_review_marks_id_seq, pc_trade_review_marks_one_open, "
+         "pc_trade_review_marks_pkey, pc_trade_review_params, pc_trade_review_params_pkey, "
+         "pc_trades_gold_for_cards, pc_trades_gold_marks, pc_trades_gold_one_side, pc_trades_gold_range, "
+         "pc_trades_two_sides_gold"),
+        ("353 CHECK pc_trades_two_sides", "absent"), ("pc_trades_guard functions", "1")]
+    want_table = [
+        ("pc_trades.a_gold", "absent"), ("pc_trades.b_gold", "absent"), ("pc_trades.gold_moved_at", "absent"),
+        ("pc_trades.gold_returned_at", "absent"), ("pc_trade_gold_pauses", "unmarked"),
+        ("pc_trade_review_marks", "absent"), ("pc_trade_review_params", "absent"),
+        ("other names 434 makes", "pc_trade_gold_pauses, pc_trade_gold_pauses_pkey"),
+        ("353 CHECK pc_trades_two_sides", "stands"), ("pc_trades_guard functions", "1")]
+    want_column = [
+        ("pc_trades.a_gold", "unmarked"), ("pc_trades.b_gold", "absent"), ("pc_trades.gold_moved_at", "absent"),
+        ("pc_trades.gold_returned_at", "absent"), ("pc_trade_gold_pauses", "absent"),
+        ("pc_trade_review_marks", "absent"), ("pc_trade_review_params", "absent"),
+        ("other names 434 makes", "absent"), ("353 CHECK pc_trades_two_sides", "stands"),
+        ("pc_trades_guard functions", "1")]
+    if mutant is None:
+        assert (fresh, done, table, column) == (want_fresh, want_done, want_table, want_column), (
+            fresh, done, table, column)
+    else:
+        assert done != want_done and (fresh, table, column) == (want_fresh, want_table, want_column), (
+            mutant, fresh, done, table, column)
