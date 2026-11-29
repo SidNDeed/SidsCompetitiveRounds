@@ -90660,8 +90660,8 @@ async def admin_overview_read(admin_steam_id: str = Query(...),
 def _search_holds_no_text(search) -> bool:
     """The one rule of the two ban lists' search (the active list,
     admin_list_bans, and the ended list, admin_bans_ended): True when no text
-    bind can carry the search (_pg_text_ok refuses it: a NUL, which PostgreSQL
-    text cannot hold, or a lone surrogate, which has no UTF-8 encoding). Such a
+    bind can carry the search (_pg_text_ok refuses it: a NUL, which the
+    database's text cannot hold, or a lone surrogate, which has no UTF-8 encoding). Such a
     search is part of no stored text, so each list answers its own empty page
     once the admin check has passed, and no statement binds it. Defined in the
     appended tail; the active list asks it at call time, so no line above
