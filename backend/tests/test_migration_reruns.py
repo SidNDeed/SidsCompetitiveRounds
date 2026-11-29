@@ -873,6 +873,28 @@ def test_426_seeds_the_credited_row_once_and_its_second_run_finds_it_held():
     assert applied.second["ffa_game_claims"] == claims
 
 
+def test_432_run_again_over_held_readings_changes_no_row():
+    """432 run again over a table that HOLDS readings changes no row. Three
+    readings are written between the two runs, the shape the activity loop
+    writes, and every row's value and its xmin after the second run equal
+    those before it, row for row. The four 432 cases above run over the
+    table the first run leaves, which holds no row, so a statement of the
+    DO block that writes the table's rows is seen by this case alone."""
+    applied = _run(_apply_twice("432", between="""
+        INSERT INTO activity_hourly (hour, online, queue, updated_at) VALUES
+            ('2026-11-28 10:00:00+00', 4, 1, '2026-11-28 10:59:00+00'),
+            ('2026-11-28 11:00:00+00', 0, 0, '2026-11-28 11:01:00+00'),
+            ('2026-11-28 12:00:00+00', 17, 3, '2026-11-28 12:30:00+00');
+    """))
+    before = [(r["row_text"], r["version"]) for r in applied.first["activity_hourly"]]
+    after = [(r["row_text"], r["version"]) for r in applied.second["activity_hourly"]]
+    assert len(before) == 3 and all(version for _text, version in before), before
+    assert after == before, (
+        "migration 432 changed the held readings of activity_hourly on its "
+        "second run: %s -> %s" % (before, after))
+    assert applied.rows_changed_on_second_run == 0, applied.rows_changed_on_second_run
+
+
 def test_415s_four_rerun_cases_fail_a_planted_second_run_defect(monkeypatch):
     """The negative control of the four measurements' 415 cases, which joined
     their parametrize lists with migration 415's change: each fails on a copy

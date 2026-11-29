@@ -1028,6 +1028,25 @@ def test_v5_the_columns_are_read_only_by_the_admin_routes_and_written_by_the_wri
     assert named == [], named
 
 
+def test_v5_the_ended_list_reads_only_after_the_admin_check():
+    """Over the source of main.admin_bans_ended, every await of its body in
+    the order of its text, statements of every kind (a return included): the
+    transaction-local timeout, then the admin check, then
+    admin_overview.ended_bans, the list's one read, each in a statement of
+    its own and in that order. The ended list answers admins alone, so its
+    read stands after the check: a body whose `return await` of the read
+    stood above the check would send the read's statement for a caller the
+    check refuses. Reads the source alone; no database."""
+    with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    (fn,) = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "admin_bans_ended"]
+    awaits = sorted((n.lineno, n.col_offset, i, ast.unparse(n.value.func))
+                    for i, st in enumerate(fn.body) for n in ast.walk(st)
+                    if isinstance(n, ast.Await) and isinstance(n.value, ast.Call))
+    assert [a[3] for a in awaits] == ["db.execute", "_require_admin", "_admin_overview.ended_bans"], awaits
+    assert awaits[0][2] < awaits[1][2] < awaits[2][2], awaits
+
+
 def _routes_answering_a_banned_account():
     """The ban census's lists of the routes a banned account calls (its
     exits and the routes open to it), with the answers R4 names: the ban
