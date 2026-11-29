@@ -39,39 +39,39 @@ A1_SPANS = (
     ('main.py', 31194, '_bet_fighter_tax', 88),
     ('main.py', 31213, '_credit_bet_fighter_tax', 129),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
     ('main.py', 31243, '_credit_team_bet_fighter_tax', 125),  # MDPL class C: the lane's count at 1b1ecbe6 (+10)
-    ('main.py', 41576, '_return_stake_exactly', 112),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
-    ('main.py', 48324, '_deletion_bound_acts_on', 26),  # MDPL class C (ruling 10:53:36Z): the lane's helper (bcc99529), reached by the real walks
-    ('main.py', 48332, '_retryable_for_caller', 47),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4e2841f1), reached by the real walks
-    ('main.py', 48584, '_deletion_lock_party_row', 136),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4841af70), reached by the real walks
-    ('main.py', 54222, '_balance_teams', 230),
-    ('main.py', 54242, '_team_balance_rating', 49),
-    ('main.py', 54601, 'team_queue_poll', 4249),
-    ('main.py', 56490, '_reconcile_team_series_bets', 656),  # MDPL class C: the lane's count at 1b1ecbe6 (+50)
-    ('main.py', 57181, '_team_quartet_key', 26),
-    ('main.py', 57189, '_team_quartet_lock', 27),
-    ('main.py', 57206, '_team_series_resumable', 139),
-    ('main.py', 57234, '_team_lock_family_pick', 441),
-    ('main.py', 57333, '_team_resolve_live_family', 214),
-    ('main.py', 57373, '_team_relock_existing_series', 271),
-    ('main.py', 59004, 'ovt_queue_poll', 2152),
-    ('main.py', 59729, '_mrw_mod', 9),
-    ('main.py', 61325, '_ffa_gather_decide', 92),
-    ('main.py', 61811, '_rules_normalize', 114),
-    ('main.py', 61833, '_rules_json', 64),
-    ('main.py', 61866, '_mod_version_at_least', 39),
-    ('main.py', 61878, '_ffa_roster_clears_proximity_floor', 59),
-    ('main.py', 61894, '_request_mod_version', 28),
-    ('main.py', 61918, '_rules_for_queue_match', 78),
-    ('main.py', 61941, '_rules_members', 136),
-    ('main.py', 61963, '_rules_for_members', 118),
-    ('main.py', 62431, '_ffa_sort_key', 25),
-    ('main.py', 62779, '_player_body_color', 88),
-    ('main.py', 62799, '_team_color_holders', 51),
-    ('main.py', 62819, '_stamp_team_series_colors', 249),
-    ('main.py', 67754, '_asm_sqlstate', 119),
-    ('main.py', 70480, '_ffa_queue_poll_inner', 2939),
-    ('main.py', 81478, '_assert_no_service_subject', 96),
-    ('main.py', 81526, '_service_player_uuids', 191),  # MDPL class C: the lane's count at 1b1ecbe6 (+8)
+    ('main.py', 41622, '_return_stake_exactly', 112),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
+    ('main.py', 48370, '_deletion_bound_acts_on', 26),  # MDPL class C (ruling 10:53:36Z): the lane's helper (bcc99529), reached by the real walks
+    ('main.py', 48378, '_retryable_for_caller', 47),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4e2841f1), reached by the real walks
+    ('main.py', 48630, '_deletion_lock_party_row', 136),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4841af70), reached by the real walks
+    ('main.py', 54268, '_balance_teams', 230),
+    ('main.py', 54288, '_team_balance_rating', 49),
+    ('main.py', 54647, 'team_queue_poll', 4249),
+    ('main.py', 56536, '_reconcile_team_series_bets', 656),  # MDPL class C: the lane's count at 1b1ecbe6 (+50)
+    ('main.py', 57227, '_team_quartet_key', 26),
+    ('main.py', 57235, '_team_quartet_lock', 27),
+    ('main.py', 57252, '_team_series_resumable', 139),
+    ('main.py', 57280, '_team_lock_family_pick', 441),
+    ('main.py', 57379, '_team_resolve_live_family', 214),
+    ('main.py', 57419, '_team_relock_existing_series', 271),
+    ('main.py', 59050, 'ovt_queue_poll', 2152),
+    ('main.py', 59775, '_mrw_mod', 9),
+    ('main.py', 61371, '_ffa_gather_decide', 92),
+    ('main.py', 61857, '_rules_normalize', 114),
+    ('main.py', 61879, '_rules_json', 64),
+    ('main.py', 61912, '_mod_version_at_least', 39),
+    ('main.py', 61924, '_ffa_roster_clears_proximity_floor', 59),
+    ('main.py', 61940, '_request_mod_version', 28),
+    ('main.py', 61964, '_rules_for_queue_match', 78),
+    ('main.py', 61987, '_rules_members', 136),
+    ('main.py', 62009, '_rules_for_members', 118),
+    ('main.py', 62477, '_ffa_sort_key', 25),
+    ('main.py', 62825, '_player_body_color', 88),
+    ('main.py', 62845, '_team_color_holders', 51),
+    ('main.py', 62865, '_stamp_team_series_colors', 249),
+    ('main.py', 67800, '_asm_sqlstate', 119),
+    ('main.py', 70526, '_ffa_queue_poll_inner', 2939),
+    ('main.py', 81524, '_assert_no_service_subject', 96),
+    ('main.py', 81572, '_service_player_uuids', 191),  # MDPL class C: the lane's count at 1b1ecbe6 (+8)
     ('match_hold.py', 212, 'caps_token_sql', 16),
     ('match_hold.py', 235, '_mode_or_400', 23),
     ('match_hold.py', 352, '_latch_sql', 78),
@@ -7161,8 +7161,8 @@ _SIGNAL_TEXT_DELETIONPASTDEADLINE = '''class _DeletionPastDeadline(Exception):
     nothing written."""
 '''
 A1_SIGNAL_LINES = (
-    ('main.py', 48300, '_DeletionRowHeld'),
-    ('main.py', 48316, '_DeletionPastDeadline'),
+    ('main.py', 48346, '_DeletionRowHeld'),
+    ('main.py', 48362, '_DeletionPastDeadline'),
 )
 A1_SIGNAL_USES = (
     ('main.py', '_DeletionRowHeld', (
