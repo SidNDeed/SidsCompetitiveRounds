@@ -153,7 +153,11 @@ def _census_line(rows):
 # text(_BAN_NOTICE_DUE_SQL.format(active=player_ban_active_sql("pb"))). Fix 1's M1 (2c689e49) ranks due pairs by their
 # qualifying shared codes alone, so the read joins player_bans through player_ban_active_sql formatted from literals;
 # before it the statement was text(_BAN_NOTICE_DUE_SQL), read whole. The other four counts stay.
-CENSUS_LINE = {"bounded": 31, "expanded": 121, "judged": 4, "read": 117, "remaining": 11}
+# BAN-MAIL-1 (2026-11-27), measured by _measure at the lane's tip f6fdf973 (and 119 at its step 5, 9aa963ea): read
+# 117 -> 120 by three places that read player_bans through a module constant read whole: main._ban_session_ban
+# (_BAN_SESSION_BAN_SQL, step 3), main.ban_appeal_send (_BAN_APPEAL_FANOUT_SQL, step 5) and main._mail_write_message
+# (_MAIL_FANOUT_SQL, whose 'ban_page' arm reads the recipient's active ban, step 6). The other four counts stay.
+CENSUS_LINE = {"bounded": 31, "expanded": 121, "judged": 4, "read": 120, "remaining": 11}
 
 
 def test_the_census_line_is_as_measured(base):

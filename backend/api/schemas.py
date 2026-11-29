@@ -1071,6 +1071,13 @@ class HealthResponse(BaseModel):
     # without it raises instead of silently leaving the key out. Absent on
     # any build before that batch, which is how the old build reads.
     pc_motion: int
+    # motion_size_build: release-train verification plumbing, not a design
+    # mechanism (1 = the atlas route answers the larger size names too). Build
+    # identity only: the literal 1 in each of main.health_check's two
+    # HealthResponse constructors (the answer with the database and the
+    # degraded answer), equal on both roles by construction. Probed by the
+    # release train, read by nothing else (#306). No default; absent before it.
+    motion_size_build: int
     # title_ladders: how many ladders the catalogue this build serves holds
     # (main._title_ladders_health_word -> title_ladders.LADDERS): 32 on the
     # five-tier build (board row 29). DERIVED on every request from the list
@@ -1493,6 +1500,12 @@ class HealthResponse(BaseModel):
     # code constant, equal on both roles by construction. Probed by the release
     # train and read by nothing else (#306). No default. Absent before it.
     alt_ban_build: int
+    # ban_mail_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_MAIL_BUILD; 1 = this build carries BAN-MAIL-1: the
+    # ban session's mint, its three routes and the appeal). Build identity
+    # only. A code constant, equal on both roles by construction. Probed by the
+    # release train and read by nothing else (#306). No default.
+    ban_mail_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of

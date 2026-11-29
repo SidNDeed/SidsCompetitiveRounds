@@ -843,7 +843,9 @@ class FakeDb:
                                   # Item 5: the send core binds it; the
                                   # broadcast insert does not, and takes the
                                   # column default exactly as the table does.
-                                  "via": params.get("via", "game")}
+                                  "via": params.get("via", "game"),
+                                  # migration 430: the parent's appeal mark, bound by the send core
+                                  "appeal_of": params.get("apo")}
             if self.receipt_trigger and kind in RECEIPT_TRIGGER_KINDS:
                 # migration 415's trigger, AFTER INSERT: a receipt with no
                 # request digest and the digest of the stored text. A receipt
@@ -1045,7 +1047,8 @@ class FakeDb:
             on = (("CAST(:reply_all AS boolean)" not in join or bool(params["reply_all"]))
                   and ("o.kind <> 'system_broadcast'" not in join or m["kind"] != "system_broadcast"))
             delivered_only = "e.delivery = 'delivered'" in join
-            base = {k: m[k] for k in ("id", "sender_id", "kind", "thread_id", "subject")}
+            base = dict({k: m[k] for k in ("id", "sender_id", "kind", "thread_id", "subject")},
+                        appeal_of=m.get("appeal_of"))
             envs = [(rid, e) for (mm, rid), e in self.recipients.items()
                     if on and mm == m["id"] and (not delivered_only or e["delivery"] == "delivered")]
             if not envs:
@@ -1189,7 +1192,7 @@ class FakeDb:
                 return _Res([])
             # Migration 416's change, READ OFF the SQL: an invite's sender
             # holds no handle on its mail row.
-            if "kind <> 'invite'" in sql and m["kind"] == "invite":
+            if "kind NOT IN ('invite', 'ban_appeal')" in sql and m["kind"] in ("invite", "ban_appeal"):   # and BAN-MAIL-1's
                 return _Res([])
             m["deleted_by_sender_at"] = m["deleted_by_sender_at"] or NOW
             return _Res([(1,)])
@@ -3070,7 +3073,7 @@ def test_fake_db_reads_its_authorisation_off_the_production_sql():
     # the sender's branch, with its clock (migration 415's change) and its
     # invite exclusion (migration 416's change), whole
     sender_clause = re.search(r"\(m\.sender_id = :me AND m\.deleted_by_sender_at IS NULL"
-                              r" AND m\.kind <> 'invite'\s+"
+                              r" AND m\.kind NOT IN \('invite', 'ban_appeal'\)\s+"
                               + re.escape(_SENDER_CLOCK) + r"\)", detail_sql)
     assert sender_clause is not None, "the detail read's sender clause"
     for needle, sql in (("r.recipient_id IS NOT NULL", detail_sql),

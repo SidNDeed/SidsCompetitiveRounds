@@ -1522,7 +1522,12 @@ class MailMessage(Base):
     audited, and bypasses preferences and blocks (B-12); kind 'invite' is an
     invite's mail row (LobbyInvite, migration 416), written by the invite
     routes under a reserved key and never read by its sender's mail routes;
-    everything else is 'direct'."""
+    kind 'ban_appeal' is a banned account's appeal (migration 430), its own
+    thread; everything else is 'direct'. appeal_of (migration 430) is the
+    players id of the account whose appeal opened the thread: the appeal
+    writes its sender's id, a reply copies its parent's, every other row
+    holds NULL; no foreign key, so it outlives the purge of any message
+    of the thread."""
     __tablename__ = "mail_messages"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1551,9 +1556,15 @@ class MailMessage(Base):
     # mapping exists precisely so that the day something does construct one,
     # the column is not sent as an explicit NULL against its own NOT NULL.
     via = Column(Text, nullable=False, server_default=FetchedValue())
+    # The comment is migration 430's mark on the column, the literal 430
+    # writes when it adds it: a database built from these models holds the
+    # column marked, so 430 run on it finds the column its own and goes on
+    # (430's CREATE OR REFUSE). test_ban_mail_migration_pg requires the two
+    # literals equal.
+    appeal_of = Column(UUID(as_uuid=True), nullable=True, comment="ban mail appeal mark, migration 430")
 
     __table_args__ = (
-        CheckConstraint("kind IN ('direct', 'system_broadcast', 'invite')", name="ck_mail_messages_kind"),
+        CheckConstraint("kind IN ('direct', 'system_broadcast', 'invite', 'ban_appeal')", name="ck_mail_messages_kind"),
         UniqueConstraint("sender_id", "idempotency_key", name="uq_mail_messages_sender_idem"),
     )
 
@@ -1617,7 +1628,7 @@ class MailRecipient(Base):
 
     __table_args__ = (
         CheckConstraint("kind IN ('to', 'cc')", name="ck_mail_recipients_kind"),
-        CheckConstraint("delivery IN ('delivered', 'suppressed')", name="ck_mail_recipients_delivery"),
+        CheckConstraint("delivery IN ('delivered', 'suppressed', 'ban_page')", name="ck_mail_recipients_delivery"),
     )
 
 
@@ -2087,4 +2098,28 @@ class BanNoticeDay(Base):
 
     __table_args__ = (
         CheckConstraint("posts BETWEEN 1 AND 20", name="ck_ban_notice_days_posts"),
+    )
+
+
+class BanSession(Base):
+    """BAN-MAIL-1 (migration 430, BAN-R1): the ban session of an account
+    under an active ban, minted by POST /api/v1/auth/steam/banned after Steam
+    verified the ticket, and read by exactly three routes (GET /api/v1/ban/me,
+    POST and GET /api/v1/ban/appeal) through main._ban_caller, from the
+    X-Ban-Token header. At most one row per account (the mint replaces it);
+    only sha256(token) is stored. A row opens the three routes only while its
+    ban_id names the account's active ban and expires_at is ahead; no other
+    route reads this table. The account deletion removes the account's row."""
+    __tablename__ = "ban_sessions"
+
+    steam_id = Column(String(20), primary_key=True)
+    token_hash = Column(String(64), nullable=False)
+    ban_id = Column(UUID(as_uuid=True), ForeignKey("player_bans.id", ondelete="CASCADE", name="fk_ban_sessions_ban"),
+                    nullable=False)
+    issued_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_ban_sessions_token_hash"),
+        Index("ix_ban_sessions_ban", "ban_id"),
     )

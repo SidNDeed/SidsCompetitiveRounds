@@ -251,19 +251,34 @@ def _walk_set(sources=None):
             trees[module] = ast.parse(src)
     walk = {}
     for (module, qual) in readers:
-        if qual == "<module>" or (module, qual) == ("models.py", "PlayerBan"):
-            continue   # module constants (no state of their own) and the model's __tablename__
+        if qual == "<module>" or (module, qual) in (("models.py", "PlayerBan"), ("models.py", "BanSession")):
+            continue   # module constants (no state of their own), the model's __tablename__, and BanSession's
+            # foreign key to player_bans.id (BAN-MAIL-1: a class body, no function, no state)
         fn = _functions(trees[module]).get(qual)
         assert fn is not None, (module, qual)
         walk[(module, qual)] = ("reader", fn)
+    # FIX2 section 4: a reader reached in a form the one-hop walk does not follow -- named but not called
+    # (to_thread(reader), partial), called through an attribute (main.reader) or imported by name from another
+    # module -- fails, naming it, instead of being left out of the walk
+    every = {q.split(".")[-1] for (_m, q) in walk}
+    odd = []
     for module, tree in trees.items():
         names = {q.split(".")[-1] for (m, q) in walk if m == module}
+        called = {id(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Name) and n.id in names and id(n) not in called:
+                odd.append("%s:%d %s named, not called" % (module, n.lineno, n.id))
+            elif isinstance(n, ast.Attribute) and n.attr in every:
+                odd.append("%s:%d %s through an attribute" % (module, n.lineno, ast.unparse(n)))
+            elif isinstance(n, ast.alias) and n.name in every:
+                odd.append("%s: %s imported by name" % (module, n.name))
         for qual, fn in _functions(tree).items():
             if (module, qual) in walk:
                 continue
             calls = {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
             if calls & names:
                 walk[(module, qual)] = ("caller", fn)
+    assert not odd, ("_walk_set: a reader is reached in a form the walk does not follow", odd)
     return walk, trees
 
 

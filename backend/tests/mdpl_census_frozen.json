@@ -865,6 +865,7 @@
    "class": "KEY",
    "covers": "key = the sender's: mail_send and _mail_reply_core lock their caller through _mail_lock_identities; row = the sender's players row (mail_censor_hits.sender_id, the statement's only players reference), so when the row is P's the key is P's",
    "entries": [
+    "ban_appeal_send",
     "mail_reply",
     "mail_send"
    ],
@@ -909,6 +910,7 @@
     "admin_mail_bulk_grant_revoke",
     "admin_moderation_case_act",
     "admin_unban",
+    "ban_appeal_send",
     "internal_moderation_case_act",
     "invite_send",
     "mail_block_add",
@@ -925,6 +927,7 @@
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 0": {
    "class": "KEY",
    "entries": [
+    "ban_appeal_send",
     "mail_reply",
     "mail_report",
     "mail_send"
@@ -946,6 +949,7 @@
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 1": {
    "class": "KEY",
    "entries": [
+    "ban_appeal_send",
     "mail_reply",
     "mail_report",
     "mail_send"
@@ -2767,6 +2771,61 @@
    "held": [],
    "keys": [],
    "phases": []
+  },
+  "ban_appeal_send | INSERT INTO mail_inbox_rev (recipient_id, rev) SELECT r.recipient_id, 1  | 0": {
+   "class": "KEY",
+   "entries": [
+    "ban_appeal_send"
+   ],
+   "fallback": "READ",
+   "held": [
+    "mail_inbox_rev",
+    "moderation_cases"
+   ],
+   "judged": "READ",
+   "keys": [
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "B"
+   ],
+   "why": "key = the sender's alone: ban_appeal_send locks only its caller's identity (_mail_lock_identities over the ban session's account); rows = each admin recipient's players row (mail_inbox_rev.recipient_id, FOR KEY SHARE per recipient), so when a recipient is P the key is not P's, and the site is judged at its class without the key, READ: phase B, after P's tombstone the insert of P's revision row waits for the deletion while the sender's transaction holds earlier recipients' revision rows, and the deletion afterwards bumps or deletes revision rows, so a circle is possible when an appeal reaches an admin P during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish"
+  },
+  "ban_appeal_send | INSERT INTO mail_messages (id, sender_id, kind, thread_id, in_reply_to,  | 0": {
+   "class": "KEY",
+   "covers": "key = the sender's: ban_appeal_send locks its caller through _mail_lock_identities, the ban session's account; row = the sender's players row (mail_messages.sender_id, the table's only players reference), so when the row is P's the key is P's",
+   "entries": [
+    "ban_appeal_send"
+   ],
+   "fallback": "READ",
+   "held": [
+    "moderation_cases"
+   ],
+   "keys": [
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "B"
+   ]
+  },
+  "ban_appeal_send | INSERT INTO mail_recipients (message_id, recipient_id, kind, delivery) S | 0": {
+   "class": "KEY",
+   "entries": [
+    "ban_appeal_send"
+   ],
+   "fallback": "READ",
+   "held": [
+    "mail_inbox_rev",
+    "moderation_cases"
+   ],
+   "judged": "READ",
+   "keys": [
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "B"
+   ],
+   "why": "key = the sender's alone: ban_appeal_send locks only its caller's identity; rows = each admin recipient's players row (mail_recipients.recipient_id, FOR KEY SHARE in the fan-out), so when a recipient is P the key is not P's, and the site is judged at its class without the key, READ: phase B, after P's tombstone the insert of P's recipient row waits for the deletion while the sender's transaction holds earlier revision rows, and the deletion afterwards deletes P's recipient and revision rows, so a circle is possible when an appeal reaches an admin P during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish"
   },
   "block_player | INSERT INTO player_blocks (blocker_id, blocked_id) VALUES (:b, :bl) ON C | 0": {
    "class": "CLEAR",
@@ -5065,6 +5124,7 @@
  "step1": {
   "A": [
    "admin_actions / NO KEY UPDATE",
+   "ban_sessions / UPDATE",
    "chat_messages / NO KEY UPDATE",
    "chat_mutes / NO KEY UPDATE",
    "deleted_steam_ids / INS",

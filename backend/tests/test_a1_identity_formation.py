@@ -4014,7 +4014,12 @@ def test_fix1b_r3_locked_rejoin_rechecks_under_locks_before_any_write():
     assert '_locked_lobby["status"] == "active"' in src
     refusal = "You're locked into another FFA game — finish or leave it first"
     assert src.count(refusal) == 2
-    assert refusal in _inspect.getsource(main._ffa_lobby_enroll_caller)
+    # OVT-LEAVE-S1: the FFA lobby's own-row refusal is built by
+    # _held_seat_refusal (its first part and its old tail), which answers
+    # exactly this text unless the caller holds a game lease; the census in
+    # test_held_seat_wait_text_pg.py holds every such site.
+    assert ('_held_seat_refusal(db, player.id, "You\'re locked into another FFA game", '
+            '" — finish or leave it first")') in _inspect.getsource(main._ffa_lobby_enroll_caller)
 
 
 def test_fix1b_r4_null_stays_below_every_floor_consumer():

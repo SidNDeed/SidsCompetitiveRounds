@@ -689,6 +689,8 @@ COMPOSED = {
         'an admin, portal or evidence surface, not a player label',
     ('main.py', 'c', 'Auto mod removed message from in and muted them for min offense matche'):
         'a Discord message or admin alert, not a client surface',
+    ('main.py', 'c', 'Ban appeal from'):
+        'a Discord message or admin alert, not a client surface',
     ('main.py', 'c', 'Ban rate flag admin hit bans in minutes further bans are blocked until'):
         'a Discord message or admin alert, not a client surface',
     ('main.py', 'c', 'MIN MOD VERSION auto raised to players adopted and no older version pl'):
