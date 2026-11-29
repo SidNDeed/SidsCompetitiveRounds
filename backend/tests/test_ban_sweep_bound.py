@@ -176,6 +176,15 @@ def _census_line(rows):
 # expanded, two of which main reads whole, and main._pc_trade_replay's read of the trade row); bounded, judged and
 # remaining stay, judged failures 0. All 29 main.py line keys of this file stand: main's change moves no line
 # under any of them (each carried by main.py's own diff from its side, text equal at both ends).
+# ADMIN-OVERVIEW-1 on its merge of main 68c0ef63 (2026-11-29), measured by _measure on the lane's tree (292 rows) and
+# on a proven copy of main 68c0ef63 as the control (287 rows, this line before the edit): main's 287 rows stand
+# unchanged, and the lane adds five places of admin_overview.py, each the lane's own: read 120 -> 124 by four
+# constants read whole (build's SQL_NOW and SQL_DAYS, player_file's SQL_FILE_RECORD, take_reading's SQL_READING), and
+# bounded 31 -> 32 by ended_bans' call sql_ended(bool(search)), whose text is chosen by a bool from literals alone.
+# The other three counts stay.
+# The stack claude/stack-1129 with ADMIN-OVERVIEW-1 merged in (merge 3, 29 Nov 2026): the two blocks above are the
+# sides' own. The line below is the stack's before this merge; the stack's closing commit sets it to the value
+# _measure gives on the merged tree (expected: the stack's line plus the lane's step, bounded +1 and read +4).
 CENSUS_LINE = {"bounded": 31, "expanded": 125, "judged": 4, "read": 119, "remaining": 11}
 
 

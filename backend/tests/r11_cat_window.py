@@ -218,16 +218,29 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # 441 -> 448, run 392 -> 399, test_zz 32 -> 39 (main's 1189, 447, 398 and 38
 # plus 428's pair); every other count is unchanged. Computed from the cost
 # rule at the merge, not measured on a seat.
+# Then 432_activity_hourly.sql and its rollback file (ADMIN-OVERVIEW-1, on
+# its merge of main 68c0ef63), neither with a d2_seed prerequisite (SEEDS
+# names no 432 file) and neither with a resume file: the numbered file at
+# 401's cost (one run start, one record start, two _connect opens) and the
+# rollback file at rollback_401's (one test_zz start, two _connect opens). So
+# _connect 1181 -> 1185, record 445 -> 446, run 396 -> 397, test_zz 36 -> 37;
+# every other count is unchanged.
+# On merge 3 of the stack (claude/stack-1129, 29 Nov 2026), ADMIN-OVERVIEW-1
+# joins it: the eight pairs 427, 428, 429, 430, 431, 432, 434 and 435 stand
+# in one chain, each at 401's and rollback_401's cost: _connect 1165 -> 1197,
+# record 441 -> 449, run 392 -> 400, test_zz 32 -> 40 (the stack's 1193, 448,
+# 399 and 39 plus 432's pair); every other count is unchanged. Computed from
+# the cost rule at the merge, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1193, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1197, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 448,
-    "_build.<locals>.run": 399, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 449,
+    "_build.<locals>.run": 400, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 39}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 40}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

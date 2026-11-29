@@ -354,6 +354,11 @@ ADMIN_SIGNED: frozenset = frozenset({
     "/api/v1/admin/card-evidence",
     "/api/v1/admin/combat-evidence",
     "/api/v1/admin/identity-clock-evidence",
+    # The admin pages' three reads (ADMIN-OVERVIEW-1): each handler calls
+    # _require_admin with its own action word before any read.
+    "/api/v1/admin/overview",
+    "/api/v1/admin/bans/ended",
+    "/api/v1/admin/player-file",
 })
 
 # Routes that already require the translation portal token (X-Portal-Token,
