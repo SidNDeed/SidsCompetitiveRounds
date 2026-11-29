@@ -2119,6 +2119,22 @@ def _minute_kept(left):
     return (left - 1) % 60 + 1
 
 
+class ThinPlantRefused(Exception):
+    """game_lease's refusal of a thin plant. Not an AssertionError, so no
+    `except AssertionError` of this file (red, red_because, pytest.raises)
+    can take a plant's refusal for a mutant's red: it stops the test."""
+
+
+def _refuse_thin_plant(window, shift):
+    """Raise ThinPlantRefused when a lease planted with `window - shift`
+    seconds left would keep its minute under PLANT_MARGIN_S seconds."""
+    left = window - shift
+    if left > 0 and _minute_kept(left) < PLANT_MARGIN_S:
+        raise ThinPlantRefused(
+            "thin plant: L %s s left keeps its minute for m %s s, under PLANT_MARGIN_S %d"
+            % (left, _minute_kept(left), PLANT_MARGIN_S))
+
+
 async def game_lease(env, p, mode, gid, ttl=None, *, shift=0, renew=False):
     """The caller's lease, built by the code's own acquire (and renew) with
     the code's own constants; `shift` seconds then move all three stamps
@@ -2126,11 +2142,7 @@ async def game_lease(env, p, mode, gid, ttl=None, *, shift=0, renew=False):
     minute would not last PLANT_MARGIN_S seconds is refused before anything
     is written; a lapsed plant (no time left) has no minute to keep."""
     ttl = main.LEASE_TTL_ASSEMBLY if ttl is None else ttl
-    left = (main.LEASE_TTL_INGAME if renew else ttl) - shift
-    if left > 0:
-        assert _minute_kept(left) >= PLANT_MARGIN_S, (
-            "thin plant: L %s s left keeps its minute for m %s s, under PLANT_MARGIN_S %d"
-            % (left, _minute_kept(left), PLANT_MARGIN_S))
+    _refuse_thin_plant(main.LEASE_TTL_INGAME if renew else ttl, shift)
     async with env.sm() as db:
         await db.execute(text("DELETE FROM queue_leases WHERE player_id = :pid"), {"pid": p.id})
         assert await main._lease_acquire(db, p.id, mode, gid, ttl)
@@ -2286,19 +2298,104 @@ async def sc_cross(env, site):
     await refusal(env, name, build(env, p), OLD_CROSS, waits(CROSS, want))
 
 
-_SHIFT_LITERAL = re.compile(r"\bshift\s*=\s*(\d+)\b")
-_SHIFT_ANY = re.compile(r"\bshift\s*=(?!=)")
-SHIFT_LITERALS = 13     # every literal of the form above in this file
-SHIFT_ASSIGNS = 18      # every assignment to a name `shift`, however written
+def _planters(tree):
+    """{name: (positional index of `shift` or None, its default node)}:
+    game_lease, and every function of this file that takes a `shift`
+    parameter and passes it on to a planter (to a fixed point)."""
+    defs = {d.name: d for d in ast.walk(tree)
+            if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    names = {"game_lease"}
+    while True:
+        more = set()
+        for name, d in defs.items():
+            if name in names:
+                continue
+            a = d.args
+            if "shift" not in [x.arg for x in a.posonlyargs + a.args + a.kwonlyargs]:
+                continue
+            for c in ast.walk(d):
+                if (isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in names
+                        and any(isinstance(v, ast.Name) and v.id == "shift"
+                                for v in list(c.args) + [k.value for k in c.keywords])):
+                    more.add(name)
+        if not more:
+            break
+        names |= more
+    out = {}
+    for name in names:
+        a = defs[name].args
+        pos = [x.arg for x in a.posonlyargs + a.args]
+        if "shift" in pos:
+            i = pos.index("shift")
+            k = i - (len(pos) - len(a.defaults))
+            out[name] = (i, a.defaults[k] if k >= 0 else None)
+        else:
+            j = [x.arg for x in a.kwonlyargs].index("shift")
+            out[name] = (None, a.kw_defaults[j])
+    return out
+
+
+def _planted_shifts(tree, planters):
+    """Every shift this file plants, as (line, planter, value node or None
+    for the default): the planter's own calls, and calls that hand a planter
+    on with its arguments (red(sc_ovt_create_locked, env, ...)), keyword or
+    position."""
+    out = []
+    for c in ast.walk(tree):
+        if not isinstance(c, ast.Call):
+            continue
+        handed = [j for j, x in enumerate(c.args) if isinstance(x, ast.Name) and x.id in planters]
+        if isinstance(c.func, ast.Name) and c.func.id in planters:
+            name, args = c.func.id, list(c.args)
+        elif handed:
+            # red(scenario, *a) and red_because(needle, scenario, *a) call
+            # the planter with the arguments after it
+            name, args = c.args[handed[0]].id, list(c.args[handed[0] + 1:])
+        else:
+            continue
+        i, _default = planters[name]
+        kw = [k.value for k in c.keywords if k.arg == "shift"]
+        if kw:
+            out.append((c.lineno, name, kw[0]))
+        elif i is not None and any(isinstance(x, ast.Starred) for x in args[:i + 1]):
+            out.append((c.lineno, name, args[[isinstance(x, ast.Starred) for x in args].index(True)]))
+        elif i is not None and len(args) > i:
+            out.append((c.lineno, name, args[i]))
+        else:
+            out.append((c.lineno, name, None))
+    return out
+
+
+# Shifts of this file that are not integer literals, by their source text:
+# the two that pass a shift on and the three lapsed plants. A new one is
+# judged here, by hand.
+PLANTED_SHIFT_EXPRESSIONS = sorted(
+    ["shift", "shift"] + ["main.LEASE_TTL_ASSEMBLY + 60"] * 3)
+PLANTED_SHIFT_LITERALS = 15     # integer literals read: 13 in calls and the 2 defaults
+
+
+def test_a_thin_plant_is_refused_by_its_own_class():
+    """The plant's refusal is not an AssertionError, so red() and every
+    `except AssertionError` of this file let it through; a thin value raises
+    it and a kept one does not; game_lease refuses before it writes."""
+    assert not issubclass(ThinPlantRefused, AssertionError)
+    with pytest.raises(ThinPlantRefused, match=r"L 721 s left keeps its minute for m 1 s"):
+        _refuse_thin_plant(900, 179)
+    assert _refuse_thin_plant(900, 121) is None
+    assert _refuse_thin_plant(900, 960) is None        # lapsed: no minute to keep
+    src = inspect.getsource(game_lease)
+    assert -1 < src.find("_refuse_thin_plant(") < src.find("env.sm()"), src
 
 
 def test_every_planted_lease_keeps_its_minute_for_the_margin():
     """No database, so a static stream refuses a thin plant too: the margin
     function pinned; every cross site keeps its minute PLANT_MARGIN_S seconds
     and its want is the code's own minutes at the plant and PLANT_MARGIN_S - 1
-    seconds after it; every literal shift of this file keeps its minute
-    against the assembly window, with the literals counted so that one
-    written another way is noticed."""
+    seconds after it; every shift this file plants, read by ast from each
+    planter's calls and the calls that hand a planter on (keyword or
+    position) and from each planter's default, keeps its minute
+    against the assembly window when it is a literal, and the rest are
+    pinned by their text."""
     pins = {721: 1, 485: 5, 779: 59, 500: 20, 900: 60, 60: 60}
     assert {left: _minute_kept(left) for left in pins} == pins
     window = main.LEASE_TTL_ASSEMBLY
@@ -2313,15 +2410,23 @@ def test_every_planted_lease_keeps_its_minute_for_the_margin():
                main._held_seat_minutes(left - PLANT_MARGIN_S + 1, window))
         assert got == (want, want), (name, left, want, got)
     with open(__file__, encoding="utf-8") as fh:
-        src = fh.read()
-    literals = [int(x) for x in _SHIFT_LITERAL.findall(src)]
-    for shift in literals:
-        left = window - shift
-        if left > 0 and _minute_kept(left) < PLANT_MARGIN_S:
-            thin.append(("literal", "shift", shift, "L", left, "m", _minute_kept(left)))
+        tree = ast.parse(fh.read())
+    planters = _planters(tree)
+    assert {"game_lease", "sc_ovt_create_locked"} <= set(planters), planters
+    readings = [(planters[n][1].lineno, n + " default", planters[n][1]) for n in sorted(planters)]
+    readings += [r for r in _planted_shifts(tree, planters) if r[2] is not None]
+    literals, others = [], []
+    for line, name, node in readings:
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            literals.append((line, name, node.value))
+            left = window - node.value
+            if left > 0 and _minute_kept(left) < PLANT_MARGIN_S:
+                thin.append(("line", line, name, "shift", node.value, "L", left, "m", _minute_kept(left)))
+        else:
+            others.append(ast.unparse(node))
     assert not thin, thin
-    assert len(literals) == SHIFT_LITERALS, literals
-    assert len(_SHIFT_ANY.findall(src)) == SHIFT_ASSIGNS, _SHIFT_ANY.findall(src)
+    assert len(literals) == PLANTED_SHIFT_LITERALS, literals
+    assert sorted(others) == PLANTED_SHIFT_EXPRESSIONS, others
 
 
 # Exact values of the code's rounding, no clock: what is left rounds UP even a
@@ -2636,12 +2741,12 @@ def test_mutants_each_red_with_control_green(monkeypatch):
         assert hits, "M1 never reached the helper read"
         await sc_ovt_create_locked(env)                          # control
 
-        # M2: rounded down (485 s left must say 9).
+        # M2: rounded down (500 s left must say 9; rounded down it says 8).
         floor = _mutant_fn("_held_seat_minutes", "n = max(1, math.ceil(", "n = max(1, math.floor(")
         with pytest.MonkeyPatch.context() as m:
             m.setattr(main, "_held_seat_minutes", floor)
-            assert await red(sc_ovt_create_locked, env, 415, 9), "M2 not red"
-        await sc_ovt_create_locked(env, 415, 9)                  # control
+            assert await red(sc_ovt_create_locked, env, 400, 9), "M2 not red"
+        await sc_ovt_create_locked(env, 400, 9)                  # control
 
         # M3: the helper returning the old text.
         with pytest.MonkeyPatch.context() as m:
