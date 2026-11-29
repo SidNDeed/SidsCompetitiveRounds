@@ -1575,8 +1575,9 @@ def test_the_reads_answer_in_a_read_only_transaction_and_the_loops_write_is_refu
 # engine sends. THE RULE: no answer is a 500, each request reaches its handler,
 # and each answer is its row's in WANTED. The admin id and the signature are
 # read by the shared helpers (_is_admin_roster, _verify_admin_hmac), which
-# BAN-RECORD-1's fix repairs: this tree answers there as its base does, and
-# those rows stand apart in SHARED, each 5xx with the function it came from.
+# BAN-RECORD-1's fix repaired (1ed611c7, in this tree since the lane's merge of
+# main, 6f878eca): those rows stand apart in SHARED, each a 403 of
+# _require_admin, answered before any statement binds the value.
 
 OV, ENDED, FILE = "/api/v1/admin/overview", "/api/v1/admin/bans/ended", "/api/v1/admin/player-file"
 SWEPT = {OV: ("overview", None), ENDED: ("bans_ended", None), FILE: ("player_file", "target_steam_id")}
@@ -1595,12 +1596,11 @@ WANTED = {
 }
 SHARED = {}
 for _p in SWEPT:
-    SHARED[(_p, "admin_steam_id", "nul")] = (
-        (503, "admin_overview_unavailable", 1) if _p == OV else (500, "DBAPIError at _is_admin_roster", 1))
-    SHARED[(_p, "admin_steam_id", "surrogate")] = (403, "Not an admin", 1)
+    SHARED[(_p, "admin_steam_id", "nul")] = (403, "Not an admin", 0)
+    SHARED[(_p, "admin_steam_id", "surrogate")] = (403, "Not an admin", 0)
     SHARED[(_p, SIGNATURE, "nul")] = (403, "Bad admin signature", 0)
-    SHARED[(_p, SIGNATURE, "surrogate")] = (500, "TypeError at _verify_admin_hmac", 0)
-    SHARED[(_p, SIGNATURE, "letter")] = (500, "TypeError at _verify_admin_hmac", 0)
+    SHARED[(_p, SIGNATURE, "surrogate")] = (403, "Bad admin signature", 0)
+    SHARED[(_p, SIGNATURE, "letter")] = (403, "Bad admin signature", 0)
 
 
 def _sweep_route(path):
