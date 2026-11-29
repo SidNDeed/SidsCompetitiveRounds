@@ -75,7 +75,7 @@ ACTION_GROUPS: dict[str, frozenset] = {
                           "artist-set", "item-artist", "cosmetic-approve", "cosmetic-deny",
                           "cosmetic-placement-approve", "cosmetic-placement-deny", "i18n_grant",
                           "alert_create", "alert_revoke", "operator_key_issue",
-                          "operator_key_revoke", "read_gate_mode"}),
+                          "operator_key_revoke", "read_gate_mode", "ban_details"}),
 }
 _GROUP_OF = {w: g for g, words in ACTION_GROUPS.items() for w in words}
 GAME_KEYS = ("g_ranked", "g_2v2", "g_1v2", "g_ffa", "g_casual")
