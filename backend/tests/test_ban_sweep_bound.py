@@ -157,7 +157,26 @@ def _census_line(rows):
 # 117 -> 120 by three places that read player_bans through a module constant read whole: main._ban_session_ban
 # (_BAN_SESSION_BAN_SQL, step 3), main.ban_appeal_send (_BAN_APPEAL_FANOUT_SQL, step 5) and main._mail_write_message
 # (_MAIL_FANOUT_SQL, whose 'ban_page' arm reads the recipient's active ban, step 6). The other four counts stay.
-CENSUS_LINE = {"bounded": 31, "expanded": 121, "judged": 4, "read": 120, "remaining": 11}
+# TRADE-GOLD-1 (migration 434) with main a07b60b5 merged in (2026-11-27), measured by _measure on main (the line above,
+# equal to its pin) and on the merged tree: expanded 121 -> 125 and read 117 -> 115, the lane's own step (measured at
+# its base and tip on 25 Nov: expanded +4, read -2, all in main._pc_trades_read_tx, GET /api/v1/pc/trades, whose
+# statements append the read's first-generation filter unless the caller states the second generation's capability);
+# bounded, judged and remaining stay. The main.py line keys of this file moved with the lane's code above them (22
+# keys, each carried by main.py's own diff from main's lines, in the same function, its line text equal at both ends).
+# TRADE-GOLD-1 fix 1 (2026-11-27), measured by _measure at 8519d017 (the line above) and at ab2aa81e: read 115 -> 116
+# by one new place, main._pc_trade_replay's read of the spent nonce's trade row (_PC_TRADE_ROW_SQL + its WHERE, H2: the
+# replay compares the row's digest and generation with the request's before it answers the stored projection, which
+# it then builds from that row). No place is gone; bounded, expanded, judged and remaining stay.
+# TRADE-GOLD-1 fix 2 (2026-11-28): the census line stays as measured; 22 of this file's 29 main.py line keys moved by
+# 33 lines with fix 2's main.py above them, each carried by main.py's own diff from 0e138f3f, in the same function,
+# its line text equal at both ends.
+# TRADE-GOLD-1 with main 68c0ef63 merged in (2026-11-29), measured by _measure on main (the line above, equal to
+# its pin: 287 rows) and on the merged tree (290 rows): expanded 121 -> 125 and read 120 -> 119, the lane's own step
+# and nothing else (places compared with their line numbers masked: main._pc_trades_read_tx's four statements
+# expanded, two of which main reads whole, and main._pc_trade_replay's read of the trade row); bounded, judged and
+# remaining stay, judged failures 0. All 29 main.py line keys of this file stand: main's change moves no line
+# under any of them (each carried by main.py's own diff from its side, text equal at both ends).
+CENSUS_LINE = {"bounded": 31, "expanded": 125, "judged": 4, "read": 119, "remaining": 11}
 
 
 def test_the_census_line_is_as_measured(base):
