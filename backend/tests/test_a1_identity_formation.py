@@ -2228,9 +2228,9 @@ def test_team_poll_gates_its_three_branches_differently():
     THIS QUARTET'S live family -- that is what makes the path a resume -- and
     require stays off, because a lease that lapsed during a long disconnect is
     the case a resume exists to recover. The admissible set is the family and
-    not the trigger row (r1 :55305); see the single-sourcing test below.
+    not the trigger row (r1 :38443); see the single-sourcing test below.
     FRESH formation: a fresh four must hold nothing at all.
-    ACTIVATION (r2, review HIGH :54885): issuing the 2v2 room commits the four
+    ACTIVATION (r2, review HIGH :38186): issuing the 2v2 room commits the four
     to a live game, and it is the one team branch that REQUIRES the predecessor.
     The room is issued within TEAM_READY_TIMEOUT_SECONDS of a match that leased
     for LEASE_TTL_ASSEMBLY, and nothing renews it on the matched path, so all
@@ -2262,7 +2262,7 @@ def test_team_poll_gates_its_three_branches_differently():
         "activation is the branch that must REQUIRE the live predecessor")
 
 def test_the_sticky_resume_and_its_authority_read_one_family_predicate():
-    """r1 :55305. The sticky gate's admissible set and the authority that
+    """r1 :38443. The sticky gate's admissible set and the authority that
     picks the series to resume must enumerate the SAME live family.
 
     dc_row comes from the unlocked trigger read at the top of the handler,
@@ -3746,7 +3746,7 @@ def test_the_team_formation_writes_from_the_locked_caller_row():
 
 
 def test_a_repeat_ready_moves_nobody_s_timeout_clock():
-    """r1 :55798, and the 1v1 twin the finding did not name.
+    """r1 :38859, and the 1v1 twin the finding did not name.
 
     matched_at IS the ready-timeout clock. Both endpoints refreshed it on every
     call, so a client re-posting ready — a retry loop, a stuck button, a
