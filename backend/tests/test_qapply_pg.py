@@ -2962,6 +2962,9 @@ _F6_NOT_REACHED = {
                                " replay never makes"),
     "_qapply_unit": ("its try body is the unit's own yield, which issues no statement of its own; its handler"
                      " is the point that ends every action busy once the mark is set"),
+    "_janitor_print": "prints one line; its try body issues no statement",
+    "_qscrub_load": "reads a held body's JSON text; its try body issues no statement",
+    "_qscrub_record": "reads a row's scrub record from JSON text; its try body issues no statement",
 }
 
 
@@ -3060,7 +3063,7 @@ def test_f6_each_swept_handler_that_a_lock_reaches_ends_the_action(monkeypatch):
     route reaches turns this red. The service lookup's handler is reached
     by making its refresh fall due inside the unit (F7's interleaving)."""
     handlers = _f6_handlers()
-    assert len(handlers) == 38 and sum(1 for h in handlers if h[2] == "goes on") == 17, (
+    assert len(handlers) == 42 and sum(1 for h in handlers if h[2] == "goes on") == 19, (
         "the sweep moved: re-pin with its reason", [(f, i, a) for f, i, a, _ in handlers])
     key = 0x5F6A11
 
@@ -3478,9 +3481,12 @@ R10_EXCEPTIONS = {
     "other_lobby": ("the stored state the verdict reads as recorded (_QAPPLY_SQL_RECORDED finds the room under "
                     "any lobby), Credit's sentence for it; Accept's body names the other lobby"),
     "can_accept": "the verdict's shape: can_credit is False wherever can_accept is True (its last return)",
+    "note_gone": "Discard's own sentence, stored as the note of a row with a scrub record; the verdict states Accept's and Credit's answers and none of Discard's",
+    "note_not_kept": "Discard's own sentence, its answer for a row with a scrub record; the verdict states Accept's and Credit's answers and none of Discard's",
 }
 # The verdict's helpers whose returns are keys or sentences of the table.
-R10_TEXT_HELPERS = ("_qapply_held_check", "_qapply_gate_text", "_qapply_number_text")
+R10_TEXT_HELPERS = ("_qapply_held_check", "_qapply_gate_text", "_qapply_number_text",
+                    "_qscrub_verdict_gone")   # item 43: "account" and "ledger", the deleted-participant gate's read
 
 # REVERSE (F2a, with the ruling on F5). Every way the routes (Accept, Credit, Discard, the list) answer resolves to
 # a key of the table: a refusal (_QapplyRefused) carries a table sentence; _qapply_answer maps every other refusal
@@ -3732,6 +3738,20 @@ def test_seam_f2a_every_answer_of_the_routes_is_a_sentence_of_the_table():
         R10_PASS_THROUGH["_QapplyServiceWait"][0] == {"service_policy_unavailable"}
 
 
+def test_seam_f2a_the_running_table_is_its_literal():
+    """F2a's readers take the table's keys from its literal in main.py's text: the running table is that literal,
+    whole (RULING-43-FIX-C R3). On a difference the message names the keys only one side holds and the keys whose
+    sentences differ, and no sentence."""
+    _tree_, _funcs, dicts, _keys = _r10_parse()
+    literal, running = ast.literal_eval(dicts["_QAPPLY_TEXTS"]), dict(main._QAPPLY_TEXTS)
+    diff = {"literal only": sorted(set(literal) - set(running)),
+            "running table only": sorted(set(running) - set(literal)),
+            "sentences differ": sorted(k for k in set(literal) & set(running) if literal[k] != running[k])}
+    assert diff == {"literal only": [], "running table only": [], "sentences differ": []}, (
+        "the running table is not its literal", diff)
+    assert len(literal) == len(running) >= 1
+
+
 def _r10_plant(src, old, new):
     assert src.count(old) == 1, ("plant site", old)
     return src.replace(old, new)
@@ -3800,14 +3820,74 @@ F1_HELD_ROW_SITES = {
     ("_qapply_credit", "update", "_QAPPLY_SQL_CREDITED"): "Credit: " + _F1_FINISH,
     ("admin_discard_quarantine", "update", "inline1"): "the discard route's one statement on the held row",
     ("_qdig_janitor_pass", "lock", "_QDIG_SQL_JANITOR_LOCK"): "the janitor's row lock, SKIP LOCKED",
-    ("_qdig_janitor_pass", "update", "_QDIG_SQL_JANITOR_FILE"): "the janitor's filing, under its own row lock",
+    ("_qdig_janitor_pass", "update", "_QDIG_SQL_JANITOR_FILE"): (
+        "the janitor's filing, under its own row lock; item 43's identity keys (try form, _qscrub_take_keys) "
+        "come after that lock, so the UPDATE is a finishing one"),
     ("internal_quarantine_digest_posted", "update", "_QDIG_SQL_POSTED_NEW"): "the bot's digest acknowledgement",
     ("internal_quarantine_digest_posted", "update", "_QDIG_SQL_POSTED_REMINDER"): "the bot's reminder acknowledgement",
+    ("_quarantine_scrub_pass", "lock", "_QSCRUB_SQL_ROWS"): (
+        "item 43's walk: the batch's row lock, FOR NO KEY UPDATE SKIP LOCKED, in a transaction of its own that "
+        "takes no identity key"),
+    ("_qscrub_rewrite_row", "update", "_QSCRUB_SQL_WRITE"): (
+        "item 43's walk: the rewrite of a row its batch locked first, with no identity key on its path"),
 }
 F1_FINISHING = frozenset({("_qapply_finish", "update", "_QAPPLY_SQL_ACCEPTED"),
-                          ("_qapply_credit", "update", "_QAPPLY_SQL_CREDITED")})
-# Sites whose "before it on the path" syntax cannot decide, each with its reason: none today.
-F1_UNDECIDED = {}
+                          ("_qapply_credit", "update", "_QAPPLY_SQL_CREDITED"),
+                          ("_qdig_janitor_pass", "update", "_QDIG_SQL_JANITOR_FILE")})
+# Sites whose "before it on the path" syntax cannot decide, each with its reason. Each is pinned by its own check.
+F1_UNDECIDED = {
+    ("_qdig_janitor_pass", "lock", "_QDIG_SQL_JANITOR_LOCK"): (
+        "item 43: the per-row loop's identity keys (_qscrub_take_keys, try form) stand before the NEXT row's lock "
+        "only in the loop's syntax: every iteration ends in commit or rollback, which releases the transaction-scoped "
+        "keys, and the lock is SKIP LOCKED, which waits on no row; _f1_janitor_failures pins all three"),
+}
+
+
+def _f1_janitor_failures(src=None):
+    """The undecided janitor site's own check: its lock is SKIP LOCKED; the only takers before it are try-form
+    identity keys; every continue of the per-row loop follows a rollback and its try body ends in a commit."""
+    if src is None:
+        with open(MAIN_SRC, encoding="utf-8") as fh:
+            src = fh.read()
+    funcs, consts = _f1_model(src)
+    fn, out = funcs["_qdig_janitor_pass"], []
+    if "SKIP LOCKED" not in consts["_QDIG_SQL_JANITOR_LOCK"]:
+        out.append("the janitor's row lock is not SKIP LOCKED")
+    tainted = _f1_tainted(funcs, consts, _f1_identity_calls())
+    (node,) = _f1_sites(funcs, consts)[("_qdig_janitor_pass", "lock", "_QDIG_SQL_JANITOR_LOCK")]
+    for b in _f1_before(fn, node, funcs, consts, _f1_identity_calls(), tainted):
+        if not b.startswith("_qscrub_take_keys "):
+            out.append("a taker other than the try-form keys before the janitor's row lock: " + b)
+    for c in _f1_calls(fn, funcs):
+        if c.func.id == "_qscrub_take_keys" and not any(
+                k.arg == "try_form" and isinstance(k.value, ast.Constant) and k.value.value is True
+                for k in c.keywords):
+            out.append("the janitor takes identity keys in the blocking form (line %d)" % c.lineno)
+    up, loop = _r10_parents(fn), None
+    n = up.get(node)
+    while n is not None and loop is None:
+        if isinstance(n, (ast.For, ast.AsyncFor)):
+            loop = n                      # the innermost loop around the row lock
+        n = up.get(n)
+    if loop is None:
+        return out + ["the janitor's row lock is not inside its per-row loop"]
+
+    def _is_await(stmt, attr):
+        return (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Await)
+                and isinstance(stmt.value.value, ast.Call) and isinstance(stmt.value.value.func, ast.Attribute)
+                and stmt.value.value.func.attr == attr)
+    for parent in ast.walk(loop):
+        for field in ("body", "orelse"):
+            stmts = getattr(parent, field, None)
+            if not isinstance(stmts, list):
+                continue
+            for i, s in enumerate(stmts):
+                if isinstance(s, ast.Continue) and not (i > 0 and _is_await(stmts[i - 1], "rollback")):
+                    out.append("a continue of the janitor's loop without a rollback before it (line %d)" % s.lineno)
+    tries = [s for s in loop.body if isinstance(s, ast.Try)]
+    if len(tries) != 1 or not _is_await(tries[0].body[-1], "commit"):
+        out.append("the janitor's per-row try body does not end in a commit")
+    return out
 _F1_TABLE = "match_report_quarantine"
 _F1_ROW_LOCK = re.compile(r"\bFOR\s+(UPDATE|NO\s+KEY\s+UPDATE|SHARE|KEY\s+SHARE)\b", re.I)
 _F1_WRITES = (("update", re.compile(r"\bUPDATE\s+match_report_quarantine\b", re.I)),
@@ -3974,6 +4054,8 @@ def test_seam_f1_no_held_row_lock_after_an_identity_key_or_a_ban_core_row_lock()
     invariant for every site that locks or changes existing rows."""
     bad = _f1_failures()
     assert bad == [], ("F1b the held-row census", bad)
+    assert set(F1_UNDECIDED) == {("_qdig_janitor_pass", "lock", "_QDIG_SQL_JANITOR_LOCK")}, sorted(F1_UNDECIDED)
+    assert _f1_janitor_failures() == [], _f1_janitor_failures()
     # The census sees what it judges: the identity helpers taint, and the routes' own entry does not.
     with open(MAIN_SRC, encoding="utf-8") as fh:
         funcs, consts = _f1_model(fh.read())
@@ -4005,6 +4087,25 @@ def test_seam_f1_census_refuses_a_planted_update_and_a_planted_statement_by_name
         in got, got
     # The control: the tree as it stands.
     assert _f1_failures(src) == []
+
+
+def test_seam_f1_the_undecided_janitor_site_is_refused_by_its_own_check_in_each_way():
+    """Item 43: the janitor's undecided row lock, each of its three conditions planted away and refused by
+    name, and the control (the tree as it stands)."""
+    with open(MAIN_SRC, encoding="utf-8") as fh:
+        src = fh.read()
+    blocking = _r10_plant(src, '.get(str(row["id"]), ()), try_form=True):', '.get(str(row["id"]), ())):')
+    assert any(b.startswith("the janitor takes identity keys in the blocking form") for b in
+               _f1_janitor_failures(blocking)), _f1_janitor_failures(blocking)
+    waits = _r10_plant(src, "       AND reviewed_at IS NULL AND reviewed_by IS NULL\n     FOR UPDATE SKIP LOCKED\n",
+                       "       AND reviewed_at IS NULL AND reviewed_by IS NULL\n     FOR UPDATE\n")
+    assert "the janitor's row lock is not SKIP LOCKED" in _f1_janitor_failures(waits)
+    kept = _r10_plant(src, '                if row is None:\n                    await db.rollback()\n'
+                           '                    continue\n',
+                      '                if row is None:\n                    continue\n')
+    assert any(b.startswith("a continue of the janitor's loop without a rollback") for b in
+               _f1_janitor_failures(kept)), _f1_janitor_failures(kept)
+    assert _f1_janitor_failures(src) == []
 
 
 def test_seam_r10_the_list_answers_the_receipt_and_the_168_bound_as_the_routes_do(monkeypatch):

@@ -2064,6 +2064,13 @@ def test_the_helper_closure_stays_affordable():
     # missing. No other code binding of that closure is new. The bound moves
     # to 665, the measured value, for that reason and no other; the code p90
     # (234) stays under 239 and the whole closure's worst (959) under 984.
+    # Item 43 (claude/delete-held-reports-1122, 2026-11-22), merged onto the
+    # batch tip 17b3c04c: 603 measured at GET /api/v1/health (601 on that
+    # tip): +2 by name, main._qscrub_health and the state it reads,
+    # main._QSCRUB_HEALTH (the held-report walk's three /health words),
+    # beside the batch's main._LFP_CASUAL_BUILD; no other code binding of
+    # that closure is new. The bound moves to 603, the measured value, for
+    # that reason and no other.
     assert code_worst <= 665, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
@@ -2441,6 +2448,16 @@ def test_the_helper_closure_stays_affordable():
     # by the route. The bound moves to 453, ~5% over the measurement, for
     # that reason and no other. The worst (879 at GET /api/v1/health: the
     # build marker and 13 import lines over main's 865) stays inside 897.
+    # Item 43 (claude/delete-held-reports-1122, 2026-11-22): 435 measured at
+    # GET /api/v1/ovt/queue/poll/{steam_id}, which this lane does not touch
+    # (435 on the seam tree c5a5fb42 too). The population stays 438 and the
+    # rank position 394; one route below the rank passes it by the item 43
+    # names it executes (the view rows, the ledger reads, the rewrite form):
+    # GET /api/v1/admin/quarantine 417 -> 458 (36 names). GET
+    # /api/v1/internal/quarantine/digest was above the old rank already and
+    # grows 428 -> 467 (35). So the rank moves from POST
+    # /api/v1/pc/trades/cancel (423) to the next route. The bound
+    # moves to 435, the measured value, for that reason and no other.
     assert all_p90 <= 453, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write

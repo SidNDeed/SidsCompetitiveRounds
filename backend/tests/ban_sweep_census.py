@@ -1208,6 +1208,8 @@ READ_WRITES: dict = {
     ("GET", "/api/v1/team/all-series-paged"): _PODIUM_SYNC,
     ("GET", "/api/v1/team/leaderboard"): _PODIUM_SYNC,
     ("GET", "/api/v1/team/lobbies"): _PODIUM_SYNC,
+    ("GET", "/api/v1/admin/quarantine"): (
+        "_triage_read_txn commits its read-only transaction (lock and idle timeouts set); no row is written"),
     ("GET", "/api/v1/admin/quarantine/triage"): (
         "_triage_read_txn commits its read-only transaction (lock and idle timeouts set); no row is written"),
     ("GET", "/api/v1/admin/quarantine/triage/{mode}/{group_id}"): (

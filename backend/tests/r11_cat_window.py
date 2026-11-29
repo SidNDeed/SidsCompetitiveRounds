@@ -206,16 +206,28 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # (one test_zz start, two _connect opens). So _connect 1185 -> 1189, record
 # 446 -> 447, run 397 -> 398, test_zz 37 -> 38; every other count is
 # unchanged.
+# Then 428_held_report_scrub_record.sql and its rollback file (item 43),
+# neither with a d2_seed prerequisite (SEEDS names no 428 file) and neither
+# with a resume file: the numbered file at 401's cost (one run start, one
+# record start, two _connect opens) and the rollback file at rollback_401's
+# (one test_zz start, two _connect opens). So _connect 1165 -> 1169, record
+# 441 -> 442, run 392 -> 393, test_zz 32 -> 33; every other count is unchanged.
+# On the stack of item 43 over main 05c4a5f1 (claude/stack-1129, 29 Nov 2026)
+# the seven pairs 427, 428, 429, 430, 431, 434 and 435 stand in one chain,
+# each at 401's and rollback_401's cost: _connect 1165 -> 1193, record
+# 441 -> 448, run 392 -> 399, test_zz 32 -> 39 (main's 1189, 447, 398 and 38
+# plus 428's pair); every other count is unchanged. Computed from the cost
+# rule at the merge, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1189, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1193, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 447,
-    "_build.<locals>.run": 398, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 448,
+    "_build.<locals>.run": 399, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 38}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 39}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")
