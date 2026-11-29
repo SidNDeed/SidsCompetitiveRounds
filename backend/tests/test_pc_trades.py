@@ -5158,23 +5158,34 @@ def _pa_labels_case(env, block):
     env.monkeypatch.setattr(main._pcp, "cluster_drawable", lambda c: True)
 
     async def body(ctx):
-        (x, y), s = await _world(ctx)
-        await _q("UPDATE players SET display_name = '' WHERE id = $1::uuid", s.pid)
-        await _q("INSERT INTO i18n_keys (key_id, namespace, msgctxt, source_hash, sensitive, updated_at)"
-                 " VALUES ('pa0000000000unnm', 'client', $1, 'deadbeef', FALSE, now())",
-                 main._pcf.ENGLISH["pc.unnamed"] + "\x04pc.unnamed")
-        await _q("INSERT INTO i18n_entries (key_id, language_code, target, state, updated_at)"
-                 " VALUES ('pa0000000000unnm', 'es', $1, 'approved', now())", _PA_ES_UNNAMED)
-        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
-        t = await _trade(ctx, x, y, [q], [p])
-        holder = await _pa_hold_table("i18n_entries") if block else None
-        in_time, ans = await _pa_bounded(
-            _task(_pa_act(ctx, "acc", main.pc_trade_accept, "accept", y, t, REQ_ES), "acc"), holder)
-        return dict(in_time=in_time, ans=ans, statements=ctx.statements("acc"),
-                    en=await _pa_probe(ctx, t["trade_id"], y, REQ),
-                    es=await _pa_probe(ctx, t["trade_id"], y, REQ_ES),
-                    status=await _status(t["trade_id"]), p=await _owner(p), q=await _owner(q), x=x.pid, y=y.pid)
+        # i18n_keys holds rows at build, so the per-test reset (_reset) does
+        # not empty it: the test removes its own key (and, by its foreign
+        # key, the entry) when it ends.
+        try:
+            return await _pa_labels_body(ctx, block)
+        finally:
+            await _q("DELETE FROM i18n_keys WHERE key_id = 'pa0000000000unnm'")
     return scenario(env, body)
+
+
+async def _pa_labels_body(ctx, block):
+    (x, y), s = await _world(ctx)
+    await _q("UPDATE players SET display_name = '' WHERE id = $1::uuid", s.pid)
+    await _q("DELETE FROM i18n_keys WHERE key_id = 'pa0000000000unnm'")     # a run cut short left it
+    await _q("INSERT INTO i18n_keys (key_id, namespace, msgctxt, source_hash, sensitive, updated_at)"
+             " VALUES ('pa0000000000unnm', 'client', $1, 'deadbeef', FALSE, now())",
+             main._pcf.ENGLISH["pc.unnamed"] + "\x04pc.unnamed")
+    await _q("INSERT INTO i18n_entries (key_id, language_code, target, state, updated_at)"
+             " VALUES ('pa0000000000unnm', 'es', $1, 'approved', now())", _PA_ES_UNNAMED)
+    q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+    t = await _trade(ctx, x, y, [q], [p])
+    holder = await _pa_hold_table("i18n_entries") if block else None
+    in_time, ans = await _pa_bounded(
+        _task(_pa_act(ctx, "acc", main.pc_trade_accept, "accept", y, t, REQ_ES), "acc"), holder)
+    return dict(in_time=in_time, ans=ans, statements=ctx.statements("acc"),
+                en=await _pa_probe(ctx, t["trade_id"], y, REQ),
+                es=await _pa_probe(ctx, t["trade_id"], y, REQ_ES),
+                status=await _status(t["trade_id"]), p=await _owner(p), q=await _owner(q), x=x.pid, y=y.pid)
 
 
 def _pa_after_labels(statements):
