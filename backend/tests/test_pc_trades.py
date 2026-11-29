@@ -5090,6 +5090,88 @@ def test_pa_t3_a_proposal_replay_whose_trade_is_gone_answers_already_processed(e
     assert out["rep"] == (409, _pa_refusal("already_processed")) and out["writes"] == [], out
 
 
+_PA_SPENT_OF = "SELECT count(*) FROM pc_trade_spent_nonces WHERE proposer = $1::uuid"
+
+
+def test_pa_p9_a_proposal_whose_nonce_another_call_spends_after_p4_and_whose_trade_goes_answers_already_processed(env):
+    """P9: x's proposal to y passes P4 with its nonce unspent and stands at
+    the gate before P8 (main._pc_trade_lock_players, pre). Meanwhile x's
+    other proposal, to z, spends the same nonce and commits, and z's data
+    deletion removes that trade (x's tombstone stays: the deletion removes
+    z's own). Released, the proposal reads the spent nonce at P9, finds its
+    trade gone and answers 409 already_processed with nothing written. The
+    handler's later claim at P12 would refuse with the same 409, so the
+    answer alone does not show P9: P9 alone gives no write and no print lock
+    (P10 never runs)."""
+    async def body(ctx):
+        (x, y, z), s = await _world(ctx, 3)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        q2, p2 = await _print(ctx, x, s), await _print(ctx, z, s)
+        nonce = _nonce()
+        g = ctx.gate("rep", "_pc_trade_lock_players", "pre")
+        rep = _task(propose(ctx, "rep", x, y, [q], [p], nonce=nonce), "rep")
+        await ctx.reached(g, "the proposal after P4, before P8")
+        spend = await propose(ctx, "spend", x, z, [q2], [p2], nonce=nonce)
+        dele = await _pa_delete_to_end(ctx, g, "del", z)
+        g.go.set()
+        ans = await rep
+        locks = _row_locks(ctx.statements("rep"))
+        return dict(spend=spend, dele=dele, ans=ans, writes=_writes(ctx.statements("rep")),
+                    print_locks=[st for st in locks if "OF pr" in st],
+                    players_locks=len([st for st in locks if "FROM players" in st]),
+                    trades=await _val(_PA_TRADES_OF, x.pid), spent=await _val(_PA_SPENT_OF, x.pid))
+    out = scenario(env, body)
+    assert out["spend"][0] == 200 and out["dele"][0] == 200, out
+    assert out["ans"] == (409, _pa_refusal("already_processed")), out["ans"]
+    assert (out["writes"], out["print_locks"]) == ([], []), out
+    assert out["players_locks"] == 2 and (out["trades"], out["spent"]) == (0, 1), out
+
+
+def test_pa_p12_a_proposal_whose_claim_finds_its_nonce_taken_and_its_trade_gone_answers_already_processed(env):
+    """P12: x's proposal to y passes P9 with its nonce unspent and stands at
+    the gate before its claim (main._pc_trade_pair_open, post: the last call
+    before P12). The plant is a committed tombstone of x's nonce naming a
+    trade that no longer exists, written by the test's own connection: under
+    L3 (x's players row, held since P8) no second proposal by x can claim
+    between P9 and P12, so a real call cannot be the plant; the tombstone's
+    insert takes only a key-share lock on x's row and does not wait. The
+    claim comes back empty, the handler rolls back, sets the two timeouts
+    again, replays, finds the trade gone and answers 409 already_processed;
+    its one write statement is the empty claim, and nothing of it stays."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        nonce, gone = _nonce(), str(uuid.uuid4())
+        g = ctx.gate("rep", "_pc_trade_pair_open", "post")
+        rep = _task(propose(ctx, "rep", x, y, [q], [p], nonce=nonce), "rep")
+        await ctx.reached(g, "the proposal after P9, before its claim")
+        try:
+            await asyncio.wait_for(_val(
+                "INSERT INTO pc_trade_spent_nonces (proposer, propose_nonce, trade_id)"
+                " VALUES ($1::uuid, $2, $3::uuid) RETURNING 1", x.pid, nonce, gone), 8.0)
+        except asyncio.TimeoutError:
+            g.go.set()
+            pytest.fail("the tombstone's insert waited while the proposal stood before its claim")
+        g.go.set()
+        ans = await rep
+        return dict(ans=ans, stmts=ctx.statements("rep"), trades=await _val(_PA_TRADES_OF, x.pid),
+                    spent=await _val(_PA_SPENT_OF, x.pid),
+                    tomb=await _val("SELECT CAST(trade_id AS text) FROM pc_trade_spent_nonces"
+                                    " WHERE proposer = $1::uuid AND propose_nonce = $2", x.pid, nonce),
+                    holds=await _val("SELECT count(*) FROM pc_trade_holds WHERE print_id = $1::uuid", q),
+                    gone=gone)
+    out = scenario(env, body)
+    assert out["ans"] == (409, _pa_refusal("already_processed")), out["ans"]
+    stmts = out["stmts"]
+    writes = _writes(stmts)
+    assert len(writes) == 1 and "pc_trade_spent_nonces" in writes[0] and "ON CONFLICT DO NOTHING" in writes[0], writes
+    i = stmts.index(writes[0])
+    after = stmts[i + 1:i + 4]
+    assert (after[0].startswith("SET LOCAL lock_timeout") and after[1].startswith("SET LOCAL statement_timeout")
+            and "FROM pc_trade_spent_nonces" in after[2]), after
+    assert (out["trades"], out["spent"], out["tomb"], out["holds"]) == (0, 1, out["gone"], 0), out
+
+
 # T4: a cosmetic read of the answer fails for real in PostgreSQL inside the
 # accept's transaction (another connection holds its table, so the read meets
 # the accept's lock_timeout of 3 s); the trade still commits and answers 200.
