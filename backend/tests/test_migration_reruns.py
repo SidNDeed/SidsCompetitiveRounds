@@ -342,6 +342,22 @@ def _431_prereq():
         % (channel[0], was[0], channel[0]))
 
 
+def _435_prereq():
+    """admin_users and players as the primary carries them, with ONE players
+    row whose id is the internal id 435 names (read from 435, never typed
+    here) and an invented account, so the first run writes its roster row."""
+    s435 = (SQL_DIR / "435_admin_roster_grant.sql").read_text(encoding="utf-8")
+    ids = set(re.findall(r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'::uuid", s435))
+    assert len(ids) == 1, ids
+    return (
+        "CREATE TABLE admin_users (steam_id TEXT PRIMARY KEY, granted_by_steam_id TEXT,"
+        " granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), notes TEXT);\n"
+        "CREATE TABLE players (id UUID PRIMARY KEY, steam_id VARCHAR(20) NOT NULL UNIQUE,"
+        " display_name VARCHAR(64) NOT NULL, deleted_at TIMESTAMPTZ);\n"
+        "INSERT INTO players (id, steam_id, display_name)"
+        " VALUES ('%s', '76561199000000435', 'Seat');" % ids.pop())
+
+
 PREREQ = {
     "331": """
         CREATE TABLE players (
@@ -570,6 +586,9 @@ PREREQ = {
                      ARRAY['00000000-0000-4000-8000-0000000004b1']::uuid[],
                      'd434', 'n434_rerun', 0, 0, now() + interval '1 day');
     """),
+    # 435 enters one account on the admin roster by its players row: the two
+    # tables over that row, so the first run writes the roster row and the second finds it.
+    "435": _435_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -600,6 +619,7 @@ TABLES = {
     "427": ("steam_signin_facts", "steam_family_shares", "conn_markers", "pending_channel_posts"),
     "431": ("ban_regions", "ban_link_notices", "pending_channel_posts"),
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
+    "435": ("admin_users", "players"),
 }
 
 MIGRATION_FILES = {
@@ -626,6 +646,7 @@ MIGRATION_FILES = {
     "427": "427_alt_signals.sql",
     "431": "431_ban_links.sql",
     "434": "434_pc_trade_gold.sql",
+    "435": "435_admin_roster_grant.sql",
 }
 
 
@@ -792,7 +813,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431",
-                                    "434"])
+                                    "434", "435"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -806,7 +827,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431",
-                                    "434"])
+                                    "434", "435"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -821,7 +842,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431",
-                                    "434"])
+                                    "434", "435"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -842,7 +863,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431",
-                                    "434"])
+                                    "434", "435"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
