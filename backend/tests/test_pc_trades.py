@@ -111,8 +111,8 @@ OPTOUT = os.environ.get(OPTOUT_VAR) == "1"
 
 SCHEMA = "pc_trades_t"
 HARNESS_TABLE = "pc_trades_harness"
-HARNESS_VERSION = "5"
-HARNESS_VERSION = "5"  # 5: _orm_columns writes a mapped column's comment (430's mark on appeal_of)
+# "6" holds both steps to "5": the lane's (434 after 353 in every build), main's (_orm_columns writes comments)
+HARNESS_VERSION = "6"
 SQL_DIR = BACKEND / "sql"
 MIGRATION = SQL_DIR / "353_pc_trades.sql"
 MIGRATION_NUMBER = 353
