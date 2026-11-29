@@ -43,6 +43,8 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # inside a guard, in two transactions) likewise.
 # 434 (trading with gold: four columns, five CHECKs, the replaced guard and
 # three tables, every step inside a guard) likewise.
+# 435 (one row on the admin roster, a data migration with no code change)
+# likewise.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -57,7 +59,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "427_alt_signals.sql",
          "430_ban_sessions.sql",
          "431_ban_links.sql",
-         "434_pc_trade_gold.sql")
+         "434_pc_trade_gold.sql",
+         "435_admin_roster_grant.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 
