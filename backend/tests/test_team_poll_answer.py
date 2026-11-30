@@ -38,9 +38,12 @@ No statement of it is left unread:
       inside it.
   (helpers) Every function awaited by name in the span is free of commit and
       rollback over the closure of calls by name in main.py (module-level
-      defs; `.commit(` / `.rollback(` on any receiver), except the helpers
-      _LISTED names, each with its reason, and each reason is checked on the
-      code: a listed helper whose reason no longer holds is refused. An
+      defs; `.commit(` / `.rollback(` on any receiver), except two lists,
+      each reason checked on the code. _RAISE_ONLY: functions whose every
+      transaction end stands in a statement list that ends in a raise on
+      every path, reached with no try on the way; any helper reaching only
+      these passes by that listing. _LISTED: helpers reaching another end,
+      each with its reason. A listed reason that no longer holds is refused. An
       awaited call by attribute in the span is refused (the closure cannot
       follow it).
   (a) a BOUND after the lease gate (the `if (await _lease_acquire_many(...))
@@ -60,12 +63,43 @@ No statement of it is left unread:
       Any other count ends the request before the commit, and the api log
       names the count.
 
+Five more rules (ORDER ADD 2 and ADD 3), each with its measure frozen below:
+
+  (1 session-name) every Name `db` of the span is the receiver of a directly
+      awaited method call (`await db.<m>(...)`) or a direct positional
+      argument of a directly awaited call by name; any other appearance is
+      refused with its line.
+  (2 session-methods) over every function of the closure of the helpers
+      awaited in the span, the methods called on a session are a frozen set
+      (commit and rollback apart: their rules stand). A session there is a
+      parameter, of the function or of a def or lambda inside it, named `db`
+      or annotated AsyncSession.
+  (3 session-reach) in those functions, a session name that appears
+      otherwise than as the receiver of a called method of that set (or of
+      commit / rollback) or as an argument of a call by name to a
+      module-level def of main.py is refused, except the frozen list of
+      today's appearances, each with its reason.
+  (4 txn-text) no string constant of the span or of those functions starts
+      (leading white space skipped, any case) with COMMIT, ROLLBACK, END,
+      ABORT, BEGIN, START TRANSACTION, SAVEPOINT, RELEASE or PREPARE
+      TRANSACTION, except the frozen list of today's hits.
+  (5 span-calls) every Call node of the span, awaited or not and on any
+      receiver, is counted by the text of what it calls (ast.unparse of its
+      func); the counts are a frozen table, and a new name, a gone name or a
+      changed count is refused.
+
+What a reader of syntax cannot see: the calls and the awaits of the span are
+frozen and the awaited helpers' closure is read, so what is not read is a
+transaction end reached from inside a function the span already calls, with
+no use of a session's name.
+
 A shape the check does not read is refused, never skipped. TPA_MAIN_SRC, when
 set, names the file to read instead of backend/api/main.py: the control and
 the mutant run this file against copies. The mutants below change main.py's
 text in memory only.
 """
 import ast
+import functools
 import os
 import re
 
@@ -106,20 +140,34 @@ _SPAN_FROZEN = [
     ("commit", "db.commit", "return"),                # 55627 the matching's commit
 ]
 
-# Helpers awaited in the span that can end the transaction, each with the
-# reason the poll is not answered after that end; _listed_problems checks it.
-_LISTED = {
+# Functions of the helpers' closure whose every transaction end is followed,
+# await-free, by a raise that ends its statement list (_ends_exit checks it):
+# reached with no try on the way (_try_on_way checks it), the raise ends the
+# poll.
+_RAISE_ONLY = {
     "_identity_lock_many": (
         "rolls back (main.py 19252) only in its `except` arm, whose statement "
-        "list ends in raise HTTPException(503, 'queue_contended') (19258): the "
-        "poll ends there, and nothing else it reaches by name ends the "
-        "transaction"),
+        "list ends in raise HTTPException(503, 'queue_contended') (19258)"),
+    "_lease_admission_gate": (
+        "rolls back (main.py 18748) only in its `except DBAPIError` arm, whose "
+        "statement list ends in a raise (18750, 18751)"),
+}
+
+# Helpers awaited in the span that reach an end outside _RAISE_ONLY, each with
+# the reason the poll is not answered after that end, and those enders;
+# _listed_problems checks it. A helper whose every reached end is in
+# _RAISE_ONLY (_identity_lock_many itself; _lease_acquire_many and
+# _lease_acquire through _lease_admission_gate) passes by that listing, with
+# no reason of its own.
+_LISTED = {
     "_team_resolve_live_family": (
         "ends the transaction only through _team_relock_existing_series "
         "(rollback 57424 then raise; commit 57467 then return), which it calls "
         "once (57367) and whose answer it returns at once as ('relocked', resp) "
         "(57370); the poll returns that answer at once on 'relocked' "
-        "(55520-55521)"),
+        "(55520-55521); besides it, only _lease_admission_gate's raise-only "
+        "rollback, reached with no try on the way",
+        {"_team_relock_existing_series"}),
 }
 
 
@@ -191,7 +239,7 @@ def _is_matched_return(stmt):
 
 
 def _the_function(src, name=FUNCTION):
-    fns = [n for n in ast.parse(src).body
+    fns = [n for n in _tree(src).body
            if isinstance(n, ast.AsyncFunctionDef) and n.name == name]
     return fns[0] if len(fns) == 1 else None
 
@@ -200,7 +248,7 @@ def violations(src, name=FUNCTION):
     """{'shape': [...], 'a': [...], 'b': [...]} for the matched path of `name`
     in the module text `src`; every list empty when the path holds."""
     out = {"shape": [], "a": [], "b": []}
-    fns = [n for n in ast.parse(src).body
+    fns = [n for n in _tree(src).body
            if isinstance(n, ast.AsyncFunctionDef) and n.name == name]
     if len(fns) != 1:
         out["shape"].append(f"{len(fns)} top-level async defs named {name}")
@@ -411,13 +459,39 @@ def span_violations(src, name=FUNCTION):
     return out
 
 
+@functools.lru_cache(maxsize=16)
+def _tree(src):
+    """The module's syntax tree, parsed once per text (read only)."""
+    return ast.parse(src)
+
+
+_MEMO = {}
+
+
+def _memo(kind, node, make):
+    """make(node), once per node; the node is kept so its id is not reused."""
+    key = (kind, id(node))
+    hit = _MEMO.get(key)
+    if hit is None or hit[0] is not node:
+        hit = (node, make(node))
+        _MEMO[key] = hit
+    return hit[1]
+
+
 def _module_defs(tree):
-    return {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return _memo("defs", tree, lambda t: {
+        n.name: n for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))})
 
 
 def _direct_ends(fn):
-    return [n for n in ast.walk(fn) if isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Attribute) and n.func.attr in _ENDS]
+    return _memo("ends", fn, lambda d: [
+        n for n in ast.walk(d) if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute) and n.func.attr in _ENDS])
+
+
+def _called_names(fn):
+    return _memo("calls", fn, lambda d: {
+        n.func.id for n in ast.walk(d) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)})
 
 
 def _closure(name, defs):
@@ -427,9 +501,29 @@ def _closure(name, defs):
         if f in seen or f not in defs:
             continue
         seen.add(f)
-        todo.extend(n.func.id for n in ast.walk(defs[f]) if isinstance(n, ast.Call)
-                    and isinstance(n.func, ast.Name) and n.func.id in defs)
+        todo.extend(c for c in _called_names(defs[f]) if c in defs)
     return seen
+
+
+def _try_on_way(h, g, defs):
+    """Sentences for every call, in a function of h's closure other than g,
+    of a name that is g or reaches g, standing inside a try."""
+    bad = []
+    for f in sorted(_closure(h, defs)):
+        if f == g:
+            continue
+        par = _parents(defs[f])
+        for c in ast.walk(defs[f]):
+            if not (isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in defs
+                    and (c.func.id == g or g in _closure(c.func.id, defs))):
+                continue
+            p = par.get(c)
+            while p is not None and not isinstance(p, ast.Try):
+                p = par.get(p)
+            if p is not None:
+                bad.append(f"{f}: the call of {c.func.id} at line {c.lineno}, which reaches "
+                           f"{g}, stands inside a try (line {p.lineno})")
+    return bad
 
 
 def _enders(name, defs):
@@ -452,7 +546,13 @@ def _ends_exit(fn, allow_return):
         lst, i = held
         rest = lst[i + 1:]
         exits = (ast.Raise, ast.Return) if allow_return else (ast.Raise,)
-        if not rest or any(_await_like(s) for s in rest) or not isinstance(rest[-1], exits):
+        # every path: with no return, continue or break anywhere after the end
+        # (unless a return is allowed), the list's last statement is the exit.
+        leaves = [n for s in rest for n in ast.walk(s)
+                  if isinstance(n, (ast.Continue, ast.Break))
+                  or (isinstance(n, ast.Return) and not allow_return)]
+        if (not rest or leaves or any(_await_like(s) for s in rest)
+                or not isinstance(rest[-1], exits)):
             bad.append(f"{fn.name}: the end at line {call.lineno} is not followed, "
                        f"await-free, by its list's {'return or ' if allow_return else ''}raise")
     return bad
@@ -461,22 +561,21 @@ def _ends_exit(fn, allow_return):
 def _listed_problems(name, defs, src_fn):
     """The reason _LISTED gives for `name`, checked on the code."""
     bad = []
-    if name == "_identity_lock_many":
-        if _enders(name, defs) != {name}:
-            bad.append(f"{name}: it reaches other ends {sorted(_enders(name, defs) - {name})}")
-        bad.extend(_ends_exit(defs[name], allow_return=False))
-        return bad
+    if name not in _LISTED:
+        return [f"{name}: listed with no check"]
+    enders = _enders(name, defs)
+    raise_only = set(_RAISE_ONLY)
+    if enders - raise_only != _LISTED[name][1]:
+        bad.append(f"{name}: the ends it reaches beside _RAISE_ONLY's are "
+                   f"{sorted(enders - raise_only)}, not {sorted(_LISTED[name][1])}")
     if name == "_team_resolve_live_family":
         relock = "_team_relock_existing_series"
         res = defs[name]
         if _direct_ends(res):
             bad.append(f"{name}: it ends the transaction itself")
-        if _enders(name, defs) != {relock}:
-            bad.append(f"{name}: the ends it reaches are {sorted(_enders(name, defs))}, "
-                       f"not {relock} alone")
         if relock not in defs:
             return bad + [f"{relock} is not defined in main.py"]
-        if _enders(relock, defs) != {relock}:
+        if _enders(relock, defs) - raise_only != {relock}:
             bad.append(f"{relock}: it reaches other ends")
         bad.extend(_ends_exit(defs[relock], allow_return=True))
         par = _parents(res)
@@ -517,8 +616,7 @@ def _listed_problems(name, defs, src_fn):
         if not ok:
             bad.append(f"{FUNCTION}: the span's {name} call is not followed at once by "
                        "`if <outcome> == 'relocked': return <answer>`")
-        return bad
-    return [f"{name}: listed with no check"]
+    return bad
 
 
 def _span_start(fn):
@@ -531,7 +629,7 @@ def _span_start(fn):
 
 
 def helper_violations(src, entries):
-    tree = ast.parse(src)
+    tree = _tree(src)
     defs = _module_defs(tree)
     fn = _the_function(src)
     out = []
@@ -546,14 +644,230 @@ def helper_violations(src, entries):
             out.append(f"helpers: {n} (awaited at line {ln}) is not a module-level def of main.py")
             continue
         enders = _enders(n, defs)
-        if not enders:
+        for g in sorted(enders & set(_RAISE_ONLY)):
+            out.extend(f"helpers: {n} (awaited at line {ln}) reaches {g}, whose listed reason "
+                       f"no longer holds: " + p
+                       for p in _ends_exit(defs[g], allow_return=False) + _try_on_way(n, g, defs))
+        other = enders - set(_RAISE_ONLY)
+        if not other:
             continue
         if n not in _LISTED:
             out.append(f"helpers: {n} (awaited at line {ln}) can end the transaction through "
-                       f"{sorted(enders)}; it is not a listed helper")
+                       f"{sorted(other)}; it is not a listed helper")
             continue
         out.extend("helpers: the listed helper's reason no longer holds: " + p
                    for p in _listed_problems(n, defs, fn))
+    return out
+
+
+# -- ORDER ADD 2: the session's name, methods and reach; transaction text -----
+
+# A session, in a function of the closure: a parameter (of the function or of
+# a def or lambda inside it) named `db`, or annotated AsyncSession.
+_SESSION_NAME_MEASURE = (17, 8)  # (receivers, arguments) of `db` in the span, measured at 6bd762c3
+_SESSION_METHODS = frozenset({"add", "begin_nested", "execute", "expire", "flush"})  # measured at 6bd762c3
+# (function, form, reason) of every appearance of a session the closure does
+# not follow, measured at 6bd762c3: one.
+_REACH_EXCEPTIONS = (
+    ("_team_lock_family_pick", "argument of _mrw_mod().series_holds",
+     "main.py 57294 passes its session to match_report_window.series_holds "
+     "(loaded by _mrw_mod, 59729), a module outside main.py: that function "
+     "is one awaited SELECT of match_seat_holds (match_report_window.py "
+     "85-89), with no commit, rollback or transaction text"),
+)
+_TXN_TEXT = re.compile(r"\s*(COMMIT|ROLLBACK|END|ABORT|BEGIN|START\s+TRANSACTION|SAVEPOINT"
+                       r"|RELEASE|PREPARE\s+TRANSACTION)\b", re.IGNORECASE)
+_TXN_TEXT_EXCEPTIONS = ()  # no hit at 6bd762c3
+# (text of what is called: count) of every Call node of the span, measured at 6bd762c3
+_SPAN_CALLS = {"(_mine['queue_type'] or 'auto').lower": 1, '(await db.execute(text(_cand_sql), dict(_cand_binds, only=None))).mappings': 1, '(await db.execute(text(_cand_sql), dict(_cand_binds, only=None))).mappings().all': 1, '(await db.execute(text(_cand_sql), dict(_cand_binds, only=_ids))).mappings': 1, '(await db.execute(text(_cand_sql), dict(_cand_binds, only=_ids))).mappings().all': 1, "(await db.execute(text(f'\\n            SELECT {_TEAM_CALLER_ROW_COLS}\\n              FROM team_queue tq\\n             WHERE tq.player_id = :pid\\n        '), {'pid': my_pid})).mappings": 1, "(await db.execute(text(f'\\n            SELECT {_TEAM_CALLER_ROW_COLS}\\n              FROM team_queue tq\\n             WHERE tq.player_id = :pid\\n        '), {'pid': my_pid})).mappings().first": 1, 'HTTPException': 2, 'RuntimeError': 1, 'TeamQueueMember': 2, 'TeamQueuePollResponse': 3, '_assert_no_service_subject': 1, '_balance_teams': 1, '_formation_lease_conflict': 1, '_identity_lock_many': 1, '_lease_acquire_many': 1, '_lock_snapshot_rows': 1, '_rules_for_members': 1, '_rules_json': 2, '_stamp_team_series_colors': 1, '_team_balance_rating': 2, '_team_resolve_live_family': 1, 'all_pairs.extend': 1, 'bool': 2, 'cnt_q.scalar': 1, 'datetime.now': 1, 'db.commit': 2, 'db.execute': 9, 'db.rollback': 6, 'dict': 2, 'float': 2, 'int': 2, 'len': 10, 'list': 5, 'me.get': 2, 'me_re.mappings': 1, 'me_re.mappings().first': 1, 'o.get': 2, 'peers_q.mappings': 1, 'peers_q.mappings().all': 1, 'pool.append': 1, 'print': 6, 'round': 2, 'sorted': 2, 'str': 1, 'team1_ids.append': 2, 'team2_ids.append': 2, 'text': 9, 'unassigned.append': 1, 'uuid_mod.uuid4': 1}
+
+
+def _span_and_closure(src, name=FUNCTION):
+    """(fn, span statements, defs, the closure's functions by name) or None."""
+    fn = _the_function(src, name)
+    if fn is None:
+        return None
+    k = [i for i, st in enumerate(fn.body) if isinstance(st, ast.While) and any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        and n.func.id == "_lock_snapshot_rows" for n in ast.walk(st))]
+    if len(k) != 1:
+        return None
+    span = fn.body[k[0]:]
+    defs = _module_defs(_tree(src))
+    helpers = {n.value.func.id for st in span for n in ast.walk(st)
+               if isinstance(n, ast.Await) and isinstance(n.value, ast.Call)
+               and isinstance(n.value.func, ast.Name) and n.value.func.id in defs}
+    closure = set()
+    for h in helpers:
+        closure |= _closure(h, defs)
+    return fn, span, defs, {f: defs[f] for f in sorted(closure)}
+
+
+def session_name_measure(src):
+    """(receivers, arguments, refused sentences) over every Name `db` of the
+    span: the receiver of a directly awaited method call, or a direct
+    positional argument of a directly awaited call by name."""
+    got = _span_and_closure(src)
+    if got is None:
+        return 0, 0, ["session-name: the span is not read"]
+    fn, span, _defs, _cl = got
+    par = _parents(fn)
+    rec = arg = 0
+    bad = []
+    for st in span:
+        for n in ast.walk(st):
+            if not (isinstance(n, ast.Name) and n.id == "db"):
+                continue
+            p = par.get(n)
+            call = par.get(p) if isinstance(p, ast.Attribute) else p
+            aw = par.get(call)
+            awaited = isinstance(call, ast.Call) and isinstance(aw, ast.Await) and aw.value is call
+            if isinstance(p, ast.Attribute) and p.value is n and awaited and call.func is p:
+                rec += 1
+            elif (isinstance(p, ast.Call) and awaited and isinstance(p.func, ast.Name)
+                  and any(a is n for a in p.args)):
+                arg += 1
+            else:
+                bad.append(f"session-name: `db` at line {n.lineno} is neither the receiver of a "
+                           "directly awaited method call nor a direct argument of a directly "
+                           "awaited call by name")
+    return rec, arg, bad
+
+
+def _session_names(fn):
+    names = set()
+    for n in ast.walk(fn):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            a = n.args
+            for p in a.posonlyargs + a.args + a.kwonlyargs:
+                ann = p.annotation
+                spelled = (ann.id if isinstance(ann, ast.Name) else
+                           ann.attr if isinstance(ann, ast.Attribute) else None)
+                if p.arg == "db" or spelled == "AsyncSession":
+                    names.add(p.arg)
+    return names
+
+
+def session_methods_found(src):
+    """{(function, method)} of every method called on a session in the
+    closure's functions, commit and rollback apart (their rules stand)."""
+    got = _span_and_closure(src)
+    if got is None:
+        return None
+    out = set()
+    for f, d in got[3].items():
+        names = _session_names(d)
+        for n in ast.walk(d):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id in names
+                    and n.func.attr not in _ENDS):
+                out.add((f, n.func.attr))
+    return out
+
+
+def session_reach_found(src):
+    """[(function, form, line)] of every appearance of a session name in the
+    closure's functions other than the receiver of a called method of the
+    frozen set (or commit / rollback) or an argument of a call by name to a
+    module-level def of main.py."""
+    got = _span_and_closure(src)
+    if got is None:
+        return None
+    defs, out = got[2], []
+    for f, d in got[3].items():
+        names, par = _session_names(d), _parents(d)
+        for n in ast.walk(d):
+            if not (isinstance(n, ast.Name) and n.id in names):
+                continue
+            p = par.get(n)
+            if (isinstance(p, ast.Attribute) and p.value is n and isinstance(par.get(p), ast.Call)
+                    and par.get(p).func is p and p.attr in (_SESSION_METHODS | set(_ENDS))):
+                continue
+            if isinstance(p, ast.keyword):
+                p = par.get(p)
+            if (isinstance(p, ast.Call) and isinstance(p.func, ast.Name) and p.func.id in defs
+                    and n is not p.func):
+                continue
+            if isinstance(p, ast.Attribute) and p.value is n:
+                form = f"receiver of .{p.attr}"
+            elif isinstance(p, ast.Call) and n is not p.func:
+                form = f"argument of {_dotted(p.func) or ast.unparse(p.func)}"
+            else:
+                form = f"{type(n.ctx).__name__} in {type(p).__name__}"
+            out.append((f, form, n.lineno))
+    return out
+
+
+def txn_text_found(src):
+    """[(function, text's first 40 characters, line)] of every string
+    constant of the span or the closure's functions that starts with a
+    transaction statement."""
+    got = _span_and_closure(src)
+    if got is None:
+        return None
+    fn, span, _defs, cl = got
+    places = [(fn.name, st) for st in span] + [(f, d) for f, d in cl.items()]
+    out = []
+    for f, node in places:
+        for n in ast.walk(node):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and _TXN_TEXT.match(n.value):
+                out.append((f, n.value.strip()[:40], n.lineno))
+    return out
+
+
+def span_calls_found(src):
+    """{the text of what a Call calls (ast.unparse of its func): count} over
+    every Call node of the span, awaited or not, on any receiver."""
+    got = _span_and_closure(src)
+    if got is None:
+        return None
+    counts = {}
+    for st in got[1]:
+        for n in ast.walk(st):
+            if isinstance(n, ast.Call):
+                k = ast.unparse(n.func)
+                counts[k] = counts.get(k, 0) + 1
+    return counts
+
+
+def add2_violations(src):
+    """{'session-name', 'session-methods', 'session-reach', 'txn-text',
+    'span-calls'}: sentences, every list empty when the five rules hold."""
+    out = {"session-name": [], "session-methods": [], "session-reach": [], "txn-text": [],
+           "span-calls": []}
+    out["session-name"] = session_name_measure(src)[2]
+    calls = span_calls_found(src)
+    if calls is not None:
+        for k in sorted(set(calls) | set(_SPAN_CALLS)):
+            if k not in _SPAN_CALLS:
+                out["span-calls"].append(f"span-calls: a new name is called in the span: {k} "
+                                         f"({calls[k]} times)")
+            elif k not in calls:
+                out["span-calls"].append(f"span-calls: a frozen name is gone from the span: {k}")
+            elif calls[k] != _SPAN_CALLS[k]:
+                out["span-calls"].append(f"span-calls: {k} is called {calls[k]} times in the span, "
+                                         f"frozen {_SPAN_CALLS[k]}")
+    methods = session_methods_found(src)
+    if methods is None:
+        return {k: [f"{k}: the span is not read"] for k in out}
+    for f, m in sorted(methods):
+        if m not in _SESSION_METHODS:
+            out["session-methods"].append(f"session-methods: {f} calls .{m} on its session, "
+                                          "outside the frozen set")
+    left = [(f, form) for f, form, _r in _REACH_EXCEPTIONS]
+    for f, form, ln in session_reach_found(src):
+        if (f, form) in left:
+            left.remove((f, form))
+        else:
+            out["session-reach"].append(f"session-reach: {f} line {ln}: its session as {form}, "
+                                        "which the closure does not follow")
+    known = [(f, t) for f, t, _r in _TXN_TEXT_EXCEPTIONS]
+    for f, t, ln in txn_text_found(src):
+        if (f, t) in known:
+            known.remove((f, t))
+        else:
+            out["txn-text"].append(f"txn-text: {f} line {ln}: a string starts with a "
+                                   f"transaction statement: {t!r}")
     return out
 
 
@@ -641,7 +955,7 @@ def test_check_the_peer_count_check_stands_before_the_commit():
 # -- mutants of main.py's text, in memory only --------------------------------
 
 def _fn_span(src, name):
-    tree = ast.parse(src)
+    tree = _tree(src)
     fn = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
           and n.name == name]
     assert len(fn) == 1, (name, len(fn))
@@ -694,21 +1008,54 @@ def test_m3_a_rollback_in_the_loop_whose_list_goes_on_is_refused_by_the_span():
                for m in span), span
 
 
-def test_m4_a_commit_in_the_lease_helper_is_refused_by_the_helpers_rule():
-    src = _main_src()
-    lines, fn = _fn_span(src, "_lease_acquire_many")
+def _plant_in_lease_helper(line):
+    """main.py's text with `line` planted before _lease_acquire_many's last statement."""
+    lines, fn = _fn_span(_main_src(), "_lease_acquire_many")
     last = fn.body[-1]
-    lines.insert(last.lineno - 1, " " * last.col_offset + "await db.commit()")
-    span, helpers = _span_msgs("\n".join(lines))
+    lines.insert(last.lineno - 1, " " * last.col_offset + line)
+    return "\n".join(lines)
+
+
+def test_m4_a_commit_in_the_lease_helper_is_refused_by_the_helpers_rule():
+    span, helpers = _span_msgs(_plant_in_lease_helper("await db.commit()"))
     assert span == [], span
     assert any("_lease_acquire_many" in m and "it is not a listed helper" in m
                for m in helpers), helpers
 
 
-def test_c1_a_comment_and_a_blank_line_in_the_span_stay_clean():
-    src = _mutate(_main_src(), FUNCTION, _IDS_LINE, _IDS_LINE + "        # a planted comment\n\n")
+_GATE_TAIL = 'from None\n        raise\n    if missing_player:\n'
+
+
+def _gate_refused(src):
+    span, helpers = _span_msgs(src)
+    assert span == [], span
+    assert any("reaches _lease_admission_gate, whose listed reason no longer holds" in m
+               and "_lease_admission_gate: the end at line" in m for m in helpers), helpers
+
+
+def test_g1_the_lease_gate_handler_returning_instead_of_raising_is_refused():
+    _gate_refused(_mutate(_main_src(), "_lease_admission_gate", _GATE_TAIL,
+                          'from None\n        return False, None\n    if missing_player:\n'))
+
+
+def test_g2_a_rollback_before_the_lease_gate_missing_player_return_is_refused():
+    _gate_refused(_mutate(_main_src(), "_lease_admission_gate", "    if missing_player:\n",
+                          "    if missing_player:\n        await db.rollback()\n"))
+
+
+_CLEAN4 = {"session-name": [], "session-methods": [], "session-reach": [], "txn-text": [],
+           "span-calls": []}
+
+
+def _all_clean(src):
     assert span_violations(src) == {"span": [], "helpers": []}
     assert violations(src) == {"shape": [], "a": [], "b": []}
+    assert add2_violations(src) == _CLEAN4
+
+
+def test_c1_a_comment_and_a_blank_line_in_the_span_stay_clean():
+    _all_clean(_mutate(_main_src(), FUNCTION, _IDS_LINE,
+                       _IDS_LINE + "        # a planted comment\n\n"))
 
 
 def test_c2_a_local_name_of_the_span_renamed_stays_clean():
@@ -716,9 +1063,91 @@ def test_c2_a_local_name_of_the_span_renamed_stays_clean():
     seg = "\n".join(lines[fn.lineno - 1:fn.end_lineno])
     assert len(re.findall(r"\b_mine\b", seg)) >= 2, "the planted rename needs `_mine`"
     seg = re.sub(r"\b_mine\b", "_mine_planted", seg)
-    src = "\n".join(lines[:fn.lineno - 1] + [seg] + lines[fn.end_lineno:])
-    assert span_violations(src) == {"span": [], "helpers": []}
-    assert violations(src) == {"shape": [], "a": [], "b": []}
+    _all_clean("\n".join(lines[:fn.lineno - 1] + [seg] + lines[fn.end_lineno:]))
+
+
+def test_c3_a_row_passed_to_a_call_that_is_not_awaited_stays_clean():
+    _all_clean(_mutate(_main_src(), FUNCTION, _IDS_LINE,
+                       _IDS_LINE + "        _planted = list(cands)\n"))
+
+
+# -- ORDER ADD 2: the four rules on main.py, and their mutants -----------------
+
+def test_session_name_every_db_of_the_span_is_an_awaited_receiver_or_argument():
+    rec, arg, bad = session_name_measure(_main_src())
+    assert bad == [], ("session-name", MAIN, bad)
+    assert (rec, arg) == _SESSION_NAME_MEASURE, (rec, arg)
+
+
+def test_session_methods_the_closure_calls_only_the_frozen_methods_on_a_session():
+    v = add2_violations(_main_src())
+    assert v["session-methods"] == [], v["session-methods"]
+
+
+def test_session_reach_a_session_goes_only_where_the_closure_follows():
+    v = add2_violations(_main_src())
+    assert v["session-reach"] == [], v["session-reach"]
+
+
+def test_txn_text_no_string_of_the_span_or_closure_starts_a_transaction_statement():
+    v = add2_violations(_main_src())
+    assert v["txn-text"] == [], v["txn-text"]
+
+
+_ANSWER_READ = "    # Our own queue row's team"
+_FIRST_READ_SQL = '"""SELECT team_assigned, matched_at FROM team_queue WHERE player_id = :pid"""'
+
+
+def _frozen_list_kept(src):
+    span, _h = _span_msgs(src)
+    assert not any("differ from the frozen list" in m for m in span), span
+
+
+def test_m5_a_commit_started_without_an_await_is_refused_by_session_name():
+    src = _mutate(_main_src(), FUNCTION, _ANSWER_READ,
+                  "    asyncio.ensure_future(db.commit())\n" + _ANSWER_READ)
+    _frozen_list_kept(src)
+    v = add2_violations(src)
+    assert any("session-name: `db` at line" in m for m in v["session-name"]), v
+    assert any("new name is called in the span: asyncio.ensure_future" in m
+               for m in v["span-calls"]), v
+
+
+_LOOP_HEAD = "    _form_left = max(_form_left, 1)\n"
+
+
+def test_m9_a_second_name_for_the_session_bound_before_the_span_is_refused_by_span_calls():
+    src = _mutate(_main_src(), FUNCTION, _LOOP_HEAD, "    d2 = db\n" + _LOOP_HEAD)
+    src = _mutate(src, FUNCTION, _ANSWER_READ,
+                  "    asyncio.ensure_future(d2.commit())\n" + _ANSWER_READ)
+    _frozen_list_kept(src)
+    v = add2_violations(src)
+    assert v["session-name"] == [], v["session-name"]
+    assert any("new name is called in the span: d2.commit" in m for m in v["span-calls"]), v
+    assert any("new name is called in the span: asyncio.ensure_future" in m
+               for m in v["span-calls"]), v
+
+
+def test_span_calls_every_call_of_the_span_is_the_frozen_table():
+    v = add2_violations(_main_src())
+    assert v["span-calls"] == [], v["span-calls"]
+
+
+def test_m6_a_close_on_the_session_in_the_lease_helper_is_refused_by_session_methods():
+    bad = add2_violations(_plant_in_lease_helper("await db.close()"))["session-methods"]
+    assert any("_lease_acquire_many calls .close" in m for m in bad), bad
+
+
+def test_m7_the_session_passed_by_attribute_in_the_lease_helper_is_refused_by_session_reach():
+    bad = add2_violations(_plant_in_lease_helper("await _x.helper(db)"))["session-reach"]
+    assert any("_lease_acquire_many" in m and "argument of _x.helper" in m for m in bad), bad
+
+
+def test_m8_commit_as_the_first_answer_read_text_is_refused_by_txn_text():
+    src = _mutate(_main_src(), FUNCTION, _FIRST_READ_SQL, '"COMMIT"')
+    _frozen_list_kept(src)
+    bad = add2_violations(src)["txn-text"]
+    assert any("txn-text: team_queue_poll" in m and "'COMMIT'" in m for m in bad), bad
 
 
 _CHECK_IF = "    if len(peers) != 3:\n"
