@@ -394,8 +394,76 @@ def test_v_mutant_an_unbounded_new_key_turns_the_census_red():
 
 # ---------------------------------------------------------------- savepoints, sorts
 
+# The census cannot see a guard. ONE named exemption, checked on every run: _qscrub_capture_refused takes its
+# keys only under `if not window_owned and ...`, and the one savepoint that reaches it (_quarantine_report's
+# window path) calls _quarantine_report with the literal _window_owned=True, which _quarantine_report hands on,
+# never rebound, as window_owned. The exemption admits exactly the failures that vanish when that guarded take
+# is taken out, and only while every condition holds.
+SAVEPOINT_EXEMPT = dict(
+    function="_qscrub_capture_refused", taker="_qscrub_take_keys", guard="not window_owned",
+    via="_quarantine_report", param="_window_owned",
+    condition="every call of _quarantine_report inside a savepoint body passes _window_owned=True")
+
+
+def _savepoint_exemption_problems(funcs):
+    e = SAVEPOINT_EXEMPT
+    out = []
+    fn = funcs["main"][e["function"]]
+    takes = _calls(fn, e["taker"])
+    guarded = [c for n in ast.walk(fn) if isinstance(n, ast.If) and isinstance(n.test, ast.BoolOp)
+               and isinstance(n.test.op, ast.And) and ast.unparse(n.test.values[0]) == e["guard"]
+               for c in takes if any(c in list(ast.walk(v)) for v in n.test.values[1:])]
+    if not takes or len(guarded) != len(takes):
+        out.append("%s: a take of %s stands outside `if %s and ...`" % (e["function"], e["taker"], e["guard"]))
+    if _stores(fn, "window_owned"):
+        out.append("%s: window_owned is rebound" % e["function"])
+    via = funcs["main"][e["via"]]
+    if [ast.unparse(_arg(c, 3)) if _arg(c, 3) is not None else None
+            for c in _calls(via, e["function"])] != [e["param"]] or _stores(via, e["param"]):
+        out.append("%s: %s is not handed on unrebound as window_owned" % (e["via"], e["param"]))
+    for m, fs in funcs.items():
+        for name, f in fs.items():
+            for st in K._own_nodes(f):
+                if K._is_savepoint_with(st):
+                    for c in (x for s in st.body for x in ast.walk(s)):
+                        if isinstance(c, ast.Call) and K._name_of(c) == e["via"] and (
+                                _arg(c, e["param"]) is None or ast.unparse(_arg(c, e["param"])) != "True"):
+                            out.append("%s.%s:%d: %s in a savepoint body without %s=True" % (
+                                m, name, c.lineno, e["via"], e["param"]))
+    return out
+
+
+def _savepoint_failures_left(funcs):
+    """The census's failures that the exemption does not admit."""
+    got = K.savepoint_taker_failures(funcs)
+    if _savepoint_exemption_problems(funcs):
+        return got
+    src = ast.unparse(funcs["main"][SAVEPOINT_EXEMPT["function"]])
+    old = "await %s(" % SAVEPOINT_EXEMPT["taker"]
+    assert src.count(old) == 1, src
+    without = {m: dict(fs) for m, fs in funcs.items()}
+    without["main"][SAVEPOINT_EXEMPT["function"]] = ast.parse(src.replace(old, "await _savepoint_exempt_take(")).body[0]
+    still = set(K.savepoint_taker_failures(without))
+    return [f for f in got if f in still]
+
+
 def test_v_no_identity_key_is_taken_in_a_savepoint_body():
-    assert K.savepoint_taker_failures(_funcs()) == []
+    assert _savepoint_exemption_problems(_funcs()) == []
+    assert _savepoint_failures_left(_funcs()) == []
+
+
+def test_v_savepoint_exemption_mutant_and_control():
+    """Mutant: the savepoint's call passes _window_owned=False: the exemption's
+    condition fails and the census's failure stands. Control: the unchanged
+    tree, no problem and no failure left."""
+    m = _mutated("_quarantine_report", "player_ids=player_ids, _window_owned=True)",
+                 "player_ids=player_ids, _window_owned=False)")
+    assert _savepoint_exemption_problems(m), "the savepoint caller's False went unseen"
+    assert [f for f in _savepoint_failures_left(m) if "main._quarantine_report:" in f], "the failure was admitted"
+    m2 = _mutated("_qscrub_capture_refused", "if not window_owned and (not await",
+                  "if window_owned or (not await")
+    assert _savepoint_exemption_problems(m2), "an unguarded take went unseen"
+    assert _savepoint_exemption_problems(_funcs()) == [] and _savepoint_failures_left(_funcs()) == []
 
 
 def test_v_savepoint_planted_case_and_control():
