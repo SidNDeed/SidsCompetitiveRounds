@@ -982,10 +982,32 @@ _TAIL_MARK = '# -- The Session report\'s "Your play" part (SESSION-STATS-1)'
 _PRIVATE = ("review_rules", "admin_evidence", "verdict", "rule_id", "family", "families")
 
 
-def _tail():
-    src = (API / "main.py").read_text(encoding="utf-8")
+# The part's own last line. The part is bounded by it, never by the end of
+# main.py: a later lane's block may stand after it (the admin pages' reads do).
+_PART_END = "wire_bytes=_report_wire_bytes)"
+_PART_NAMES = re.compile(r"\b(?:_session_stats|_report_pstats_fit)\b")
+
+
+def _part_of(src):
+    """The part: the text from _TAIL_MARK to the part's own last line, each
+    standing once in the file."""
     assert src.count(_TAIL_MARK) == 1
-    return src[src.index(_TAIL_MARK):]
+    assert src.count(_PART_END) == 1, "T9: the part's last line stands more than once"
+    start, end = src.index(_TAIL_MARK), src.index(_PART_END) + len(_PART_END)
+    assert start < end, "T9: the part's last line stands before its mark"
+    return src[start:end]
+
+
+def _tail():
+    return _part_of((API / "main.py").read_text(encoding="utf-8"))
+
+
+def _t9_end_check(src):
+    """T9's end: the part ends with its own last line, and the file's text
+    after that line names neither _session_stats nor _report_pstats_fit."""
+    assert _part_of(src).endswith(_PART_END)
+    after = src[src.index(_PART_END) + len(_PART_END):]
+    assert not _PART_NAMES.search(after), "T9: the text after the part names the part's code"
 
 
 def _imports(tree):
@@ -1055,16 +1077,18 @@ def test_a5_census_mutants_red_the_census_check(which, src, reason):
 def test_the_tail_is_appended_and_the_route_changes_two_lines():
     """T9: the route's only in-place changes are its parameter line and its
     return; its selector check is the base's line again (RULING-4: no 400
-    for another value of the word); the new code is the file's tail."""
+    for another value of the word); the new code is the part: it ends with its
+    own last line, and the file's text after that line names neither
+    _session_stats nor _report_pstats_fit."""
     src = (API / "main.py").read_text(encoding="utf-8")
     assert "viewer: str | None = None, stats: str | None = None," in src
     assert "    if len(chosen) != 1:\n" in src.replace("\r\n", "\n")
     assert "stats not in" not in src[:src.index(_TAIL_MARK)]
-    assert 'if stats != "1" or (viewer is not None and not broadcast):' in src[src.index(_TAIL_MARK):]
+    assert 'if stats != "1" or (viewer is not None and not broadcast):' in _part_of(src)
     assert ("return await _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, "
             "_is_broadcast_account(steam_id), {") in src
     assert src.index("async def get_set_report(") < src.index(_TAIL_MARK)
-    assert src.rstrip().endswith("wire_bytes=_report_wire_bytes)")
+    _t9_end_check(src)
     assert re.search(r"def _report_pstats_fit\(", src[:src.index(_TAIL_MARK)]) is None
     lines = src.replace("\r\n", "\n").split("\n")
     # Q5 (RULING-3): the reader's module joins the combat_evidence import line
@@ -1072,6 +1096,30 @@ def test_the_tail_is_appended_and_the_route_changes_two_lines():
     assert lines[42] == "import combat_evidence as _cbev, combat_player_events as _cpe"
     assert lines[82160].startswith("_REPORT_CARD_STATEMENTS = {") and lines[82160].endswith(
         "; _REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL")
+
+
+def test_the_bounded_part_controls_each_red_on_a_copy_of_main():
+    """The part's bound (_part_of), T8's census over it and T9's end check,
+    each on a copy of main.py. Green control: the tree as it stands. Red:
+    an import planted inside the part (the census); a line naming
+    _session_stats planted after the part's last line (T9's end); the
+    part's last line written a second time (the count)."""
+    src = (API / "main.py").read_text(encoding="utf-8")
+    mod = ast.parse((API / "session_stats.py").read_text(encoding="utf-8"))
+    _check_census(mod, ast.parse(_part_of(src)))
+    _t9_end_check(src)
+    cut = src.index("\n", src.index(_TAIL_MARK)) + 1
+    planted = src[:cut] + "import admin_evidence_verdict\n" + src[cut:]
+    assert "import admin_evidence_verdict" in _part_of(planted)
+    with pytest.raises(AssertionError, match=re.escape("T8: the route's tail imports more than session_stats")):
+        _check_census(mod, ast.parse(_part_of(planted)))
+    planted = src + "\n_PLANTED = _session_stats\n"
+    _check_census(mod, ast.parse(_part_of(planted)))
+    with pytest.raises(AssertionError, match=re.escape("T9: the text after the part names the part's code")):
+        _t9_end_check(planted)
+    planted = src + "\n# " + _PART_END + "\n"
+    with pytest.raises(AssertionError, match=re.escape("T9: the part's last line stands more than once")):
+        _part_of(planted)
 
 
 def test_q5_the_readers_statement_is_named_to_the_health_probe():
