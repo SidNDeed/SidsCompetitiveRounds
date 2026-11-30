@@ -45,7 +45,7 @@ A1_SPANS = (
     ('main.py', 48584, '_deletion_lock_party_row', 136),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4841af70), reached by the real walks
     ('main.py', 54222, '_balance_teams', 230),
     ('main.py', 54242, '_team_balance_rating', 49),
-    ('main.py', 54601, 'team_queue_poll', 4249),
+    ('main.py', 54601, 'team_queue_poll', 4275),
     ('main.py', 56490, '_reconcile_team_series_bets', 656),  # MDPL class C: the lane's count at 1b1ecbe6 (+50)
     ('main.py', 57181, '_team_quartet_key', 26),
     ('main.py', 57189, '_team_quartet_lock', 27),
@@ -91,7 +91,7 @@ A1_SPANS = (
 )
 
 
-A1_NODES = 20492  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136)
+A1_NODES = 20518  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check)
 
 
 A1_SHAPES = frozenset({
@@ -2856,8 +2856,8 @@ A1_POSITIONS = frozenset({
     ("'display_name'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[14]', 'value', 'keywords[3]', 'value', 'slice')),
     ("'display_name'", 'const', 'queue_poll', ('body[28]', 'body[21]', 'value', 'keywords[3]', 'value', 'slice')),
     ("'display_name'", 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[5]', 'value', 'keywords[1]', 'value', 'slice')),
-    ("'display_name'", 'const', 'team_queue_poll', ('body[68]', 'value', 'elt', 'keywords[1]', 'value', 'slice')),
     ("'display_name'", 'const', 'team_queue_poll', ('body[69]', 'value', 'elt', 'keywords[1]', 'value', 'slice')),
+    ("'display_name'", 'const', 'team_queue_poll', ('body[70]', 'value', 'elt', 'keywords[1]', 'value', 'slice')),
     ("'duo_a_id'", 'const', 'ovt_queue_poll', ('body[16]', 'body[1]', 'body[0]', 'value', 'value', 'keywords[0]', 'value', 'elts[1]', 'slice')),
     ("'duo_b_id'", 'const', 'ovt_queue_poll', ('body[16]', 'body[1]', 'body[0]', 'value', 'value', 'keywords[0]', 'value', 'elts[2]', 'slice')),
     ("'entry_s'", 'const', '_lease_admission_gate', ('body[18]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[2]')),
@@ -3054,7 +3054,7 @@ A1_POSITIONS = frozenset({
     ("'matched'", 'const', 'queue_poll', ('body[28]', 'body[21]', 'value', 'keywords[0]', 'value')),
     ("'matched'", 'const', 'team_queue_poll', ('body[19]', 'body[16]', 'value', 'keywords[0]', 'value')),
     ("'matched'", 'const', 'team_queue_poll', ('body[19]', 'test', 'values[0]', 'comparators[0]', 'elts[0]')),
-    ("'matched'", 'const', 'team_queue_poll', ('body[70]', 'value', 'keywords[0]', 'value')),
+    ("'matched'", 'const', 'team_queue_poll', ('body[71]', 'value', 'keywords[0]', 'value')),
     ("'matched_at'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'body', 'func', 'value', 'right', 'slice')),
     ("'matched_at'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'test', 'left', 'slice')),
     ("'matched_at'", 'const', 'ovt_queue_poll', ('body[16]', 'body[2]', 'value', 'body', 'func', 'value', 'right', 'slice')),
@@ -3426,8 +3426,8 @@ A1_POSITIONS = frozenset({
     ("'rating'", 'const', 'team_queue_poll', ('body[38]', 'body[0]', 'value', 'args[0]', 'keys[2]')),
     ("'rating'", 'const', 'team_queue_poll', ('body[38]', 'body[0]', 'value', 'args[0]', 'values[1]', 'args[0]', 'slice')),
     ("'rating'", 'const', 'team_queue_poll', ('body[38]', 'body[0]', 'value', 'args[0]', 'values[2]', 'slice')),
-    ("'rating'", 'const', 'team_queue_poll', ('body[68]', 'value', 'elt', 'keywords[2]', 'value', 'args[0]', 'args[0]', 'slice')),
     ("'rating'", 'const', 'team_queue_poll', ('body[69]', 'value', 'elt', 'keywords[2]', 'value', 'args[0]', 'args[0]', 'slice')),
+    ("'rating'", 'const', 'team_queue_poll', ('body[70]', 'value', 'elt', 'keywords[2]', 'value', 'args[0]', 'args[0]', 'slice')),
     ("'rating_1v1'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[3]')),
     ("'rating_deviation'", 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[1]', 'value', 'args[0]', 'values[0]', 'args[0]')),
     ("'rating_deviation'", 'const', 'team_queue_poll', ('body[21]', 'value', 'args[3]', 'slice')),
@@ -3472,8 +3472,8 @@ A1_POSITIONS = frozenset({
     ("'region'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[4]', 'value', 'args[0]', 'slice')),
     ("'region'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[4]', 'value', 'args[2]', 'slice')),
     ("'region'", 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[5]', 'value', 'keywords[3]', 'value', 'slice')),
-    ("'region'", 'const', 'team_queue_poll', ('body[68]', 'value', 'elt', 'keywords[3]', 'value', 'slice')),
     ("'region'", 'const', 'team_queue_poll', ('body[69]', 'value', 'elt', 'keywords[3]', 'value', 'slice')),
+    ("'region'", 'const', 'team_queue_poll', ('body[70]', 'value', 'elt', 'keywords[3]', 'value', 'slice')),
     ("'region_pings'", 'const', 'queue_poll', ('body[22]', 'body[1]', 'value', 'value', 'args[1]', 'keys[2]')),
     ("'region_pings'", 'const', 'queue_poll', ('body[22]', 'body[3]', 'targets[0]', 'slice')),
     ("'region_pings'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[4]', 'value', 'keywords[0]', 'value', 'slice')),
@@ -3827,8 +3827,8 @@ A1_POSITIONS = frozenset({
     ("'steam_id'", 'const', 'team_queue_poll', ('body[38]', 'body[0]', 'value', 'args[0]', 'keys[4]')),
     ("'steam_id'", 'const', 'team_queue_poll', ('body[38]', 'body[0]', 'value', 'args[0]', 'values[4]', 'slice')),
     ("'steam_id'", 'const', 'team_queue_poll', ('body[41]', 'value', 'value', 'slice')),
-    ("'steam_id'", 'const', 'team_queue_poll', ('body[68]', 'value', 'elt', 'keywords[0]', 'value', 'slice')),
     ("'steam_id'", 'const', 'team_queue_poll', ('body[69]', 'value', 'elt', 'keywords[0]', 'value', 'slice')),
+    ("'steam_id'", 'const', 'team_queue_poll', ('body[70]', 'value', 'elt', 'keywords[0]', 'value', 'slice')),
     ("'sudden_death'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[13]')),
     ("'sudden_death'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[13]', 'slice')),
     ("'sum_b'", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'left', 'values[15]', 'value', 'args[0]', 'args[0]')),
@@ -3891,10 +3891,10 @@ A1_POSITIONS = frozenset({
     ("'team_assigned'", 'const', 'team_queue_poll', ('body[19]', 'body[6]', 'value', 'generators[0]', 'ifs[0]', 'left', 'slice')),
     ("'team_assigned'", 'const', 'team_queue_poll', ('body[19]', 'body[7]', 'value', 'generators[0]', 'ifs[0]', 'left', 'slice')),
     ("'team_assigned'", 'const', 'team_queue_poll', ('body[64]', 'value', 'slice')),
-    ("'team_assigned'", 'const', 'team_queue_poll', ('body[68]', 'value', 'elt', 'keywords[4]', 'value', 'slice')),
-    ("'team_assigned'", 'const', 'team_queue_poll', ('body[68]', 'value', 'generators[0]', 'ifs[0]', 'left', 'slice')),
     ("'team_assigned'", 'const', 'team_queue_poll', ('body[69]', 'value', 'elt', 'keywords[4]', 'value', 'slice')),
     ("'team_assigned'", 'const', 'team_queue_poll', ('body[69]', 'value', 'generators[0]', 'ifs[0]', 'left', 'slice')),
+    ("'team_assigned'", 'const', 'team_queue_poll', ('body[70]', 'value', 'elt', 'keywords[4]', 'value', 'slice')),
+    ("'team_assigned'", 'const', 'team_queue_poll', ('body[70]', 'value', 'generators[0]', 'ifs[0]', 'left', 'slice')),
     ("'team_bet_refund'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'orelse[1]', 'value', 'value', 'keywords[0]', 'value')),
     ("'team_bet_tax'", 'const', '_credit_team_bet_fighter_tax', ('body[5]', 'value', 'value', 'args[3]')),
     ("'team_bet_tax'", 'const', '_credit_team_bet_fighter_tax', ('body[6]', 'value', 'value', 'args[3]')),
@@ -4176,7 +4176,7 @@ A1_POSITIONS = frozenset({
     ('0', 'const', 'team_queue_poll', ('body[57]', 'body[0]', 'value', 'args[0]', 'elts[0]', 'elts[0]', 'slice')),
     ('0', 'const', 'team_queue_poll', ('body[57]', 'body[0]', 'value', 'args[0]', 'elts[1]', 'elts[1]', 'slice')),
     ('0', 'const', 'team_queue_poll', ('body[58]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'elt', 'slice')),
-    ('0', 'const', 'team_queue_poll', ('body[70]', 'value', 'keywords[5]', 'value')),
+    ('0', 'const', 'team_queue_poll', ('body[71]', 'value', 'keywords[5]', 'value')),
     ('0.0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[1]', 'value')),
     ('0.0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[2]', 'body[0]', 'value', 'args[0]')),
     ('0.0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[3]', 'value', 'args[0]', 'args[0]', 'args[0]', 'values[1]')),
@@ -4724,7 +4724,7 @@ A1_POSITIONS = frozenset({
     ('commit', 'end', 'team_queue_poll', ('body[31]', 'body[2]', 'body[15]', 'body[0]', 'value', 'value')),
     ('commit', 'end', 'team_queue_poll', ('body[31]', 'body[3]', 'value', 'value')),
     ('commit', 'end', 'team_queue_poll', ('body[48]', 'body[0]', 'value', 'value')),
-    ('commit', 'end', 'team_queue_poll', ('body[67]', 'value', 'value')),
+    ('commit', 'end', 'team_queue_poll', ('body[68]', 'value', 'value')),
     ('others', 'store', 'team_queue_poll', ('body[32]', 'targets[0]')),
     ('others', 'store', 'team_queue_poll', ('body[34]', 'body[13]', 'body[2]', 'body[0]', 'targets[0]')),
     ('others', 'store', 'team_queue_poll', ('body[34]', 'body[14]', 'targets[0]')),
@@ -4894,6 +4894,10 @@ A1_POSITIONS = frozenset({
     ('True', 'const', '_deletion_lock_party_row', ('body[6]', 'test', 'operand', 'values[1]', 'comparators[0]')),
     # main.py:48629 _deletion_lock_party_row: a constant on `raise _DeletionRowHeld("bet party's identity key")` (4841af70)
     ('"bet party\'s identity key"', 'const', '_deletion_lock_party_row', ('body[6]', 'body[0]', 'exc', 'args[0]')),
+    ("' found '", 'const', 'team_queue_poll', ('body[67]', 'body[0]', 'exc', 'args[0]', 'values[2]')),
+    ("' peer rows, not 3'", 'const', 'team_queue_poll', ('body[67]', 'body[0]', 'exc', 'args[0]', 'values[4]')),
+    ('"team_queue_poll: the matching\'s own read of series "', 'const', 'team_queue_poll', ('body[67]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
+    ('3', 'const', 'team_queue_poll', ('body[67]', 'test', 'comparators[0]')),
 })
 A1_BINDINGS = A1_BINDINGS | A1_POSITIONS | frozenset({("<positions>",)})
 
@@ -5560,7 +5564,7 @@ A1_ORDERS = frozenset({
     ('71a8a6162e948306', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[8]')),
     ('71b1ce6a1252b35a', 'order', '_rules_for_members', ('body[3]', 'body[0]')),
     ('71f83ab327156eaa', 'order', 'queue_poll', ('body[17]',)),
-    ('722ee9c6122fef08', 'order', 'team_queue_poll', ('body[69]',)),
+    ('722ee9c6122fef08', 'order', 'team_queue_poll', ('body[70]',)),
     ('725b6c6111c6f604', 'order', '_mod_version_at_least', ('body[0]',)),
     ('726ce7a9c9c5b498', 'order', 'held_overlap', ('body[2]', 'body[6]')),
     ('731deca4c15ebd2c', 'order', 'team_queue_poll', ('body[19]', 'body[8]')),
@@ -5603,7 +5607,7 @@ A1_ORDERS = frozenset({
     ('7a5f58a95996bb50', 'order', '_ffa_queue_poll_inner', ('body[40]',)),
     ('7a926139eafcd32d', 'order', 'queue_poll', ('body[29]',)),
     ('7ad43a7b35ec85ad', 'order', '_ffa_sort_key', ('body[1]',)),
-    ('7aed6fe66e4e03ca', 'order', 'team_queue_poll', ('body[70]',)),
+    ('7aed6fe66e4e03ca', 'order', 'team_queue_poll', ('body[71]',)),
     ('7aeffd373fa865dc', 'order', '_service_player_uuids', ('body[4]',)),
     ('7b3aa46973d8acf7', 'order', '_group_region', ('body[2]', 'body[2]')),
     ('7bc5ef069a9d05e8', 'order', 'series_fresh', ()),
@@ -5969,7 +5973,7 @@ A1_ORDERS = frozenset({
     ('be9fda909a5ed081', 'order', '_pick', ('body[21]',)),
     ('beace8ca2173031a', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'body[1]')),
     ('bf612ed83fd7ca0f', 'order', 'team_queue_poll', ('body[18]',)),
-    ('bf8bc48d0bdaea65', 'order', 'team_queue_poll', ('body[68]',)),
+    ('bf8bc48d0bdaea65', 'order', 'team_queue_poll', ('body[69]',)),
     ('bfa25b5c65c75f64', 'order', '_region_volumes', ('body[2]',)),
     ('bfb83b5694dec317', 'order', 'queue_poll', ('body[22]',)),
     ('bfbeb718e6481598', 'order', 'queue_poll', ('body[28]', 'body[6]')),
@@ -6011,7 +6015,6 @@ A1_ORDERS = frozenset({
     ('c4a9c6373b5cf07f', 'order', '_team_lock_family_pick', ('body[2]', 'body[0]')),
     ('c4de3ed15e57b879', 'order', '_team_lock_family_pick', ('body[7]', 'body[1]', 'body[2]')),
     ('c4ed5e2cf59c6d5b', 'order', 'queue_poll', ('body[28]', 'body[13]')),
-    ('c4f5b1e674541cf4', 'order', 'team_queue_poll', ()),
     ('c506c4f69ce538e5', 'order', 'team_queue_poll', ('body[29]',)),
     ('c52d7c727d601c11', 'order', '_bet_fighter_tax', ('body[1]',)),
     ('c5526b4885abe23d', 'order', 'queue_poll', ('body[15]',)),
@@ -6316,7 +6319,7 @@ A1_ORDERS = frozenset({
     ('f08dddfb3fb221e8', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[15]', 'body[0]')),
     ('f08dddfb3fb221e8', 'order', 'team_queue_poll', ('body[31]', 'body[3]')),
     ('f08dddfb3fb221e8', 'order', 'team_queue_poll', ('body[48]', 'body[0]')),
-    ('f08dddfb3fb221e8', 'order', 'team_queue_poll', ('body[67]',)),
+    ('f08dddfb3fb221e8', 'order', 'team_queue_poll', ('body[68]',)),
     ('f0afe992ecf36d47', 'order', 'team_queue_poll', ('body[57]', 'body[0]')),
     ('f0ba102001410016', 'order', 'ovt_queue_poll', ('body[21]', 'body[6]')),
     ('f0ccc524f8c14d08', 'order', '_team_series_resumable', ('body[1]',)),
@@ -6545,6 +6548,9 @@ A1_ORDERS = frozenset({
     ('668bafce880a1017', 'order', '_deletion_lock_party_row', ('body[6]',)),
     # main.py:48629 _deletion_lock_party_row: the statement `raise _DeletionRowHeld("bet party's identity key")` (4841af70)
     ('b1ea3ab685bdfdba', 'order', '_deletion_lock_party_row', ('body[6]', 'body[0]')),
+    ('2592efa53e7d5a99', 'order', 'team_queue_poll', ('body[67]', 'body[0]')),
+    ('25dd88dad53ac7bf', 'order', 'team_queue_poll', ('body[67]',)),
+    ('2a1f4ace68a4cfcc', 'order', 'team_queue_poll', ()),
 })
 A1_BINDINGS = A1_BINDINGS | A1_ORDERS | frozenset({("<orders>",)})
 
