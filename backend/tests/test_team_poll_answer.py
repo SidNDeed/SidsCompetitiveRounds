@@ -73,7 +73,12 @@ Five more rules (ORDER ADD 2 and ADD 3), each with its measure frozen below:
       awaited in the span, the methods called on a session are a frozen set
       (commit and rollback apart: their rules stand). A session there is a
       parameter, of the function or of a def or lambda inside it, named `db`
-      or annotated AsyncSession.
+      or annotated AsyncSession. Where rule 1 or rule 3 accepts a session
+      passed to a call by name, the callee is a module-level def of main.py
+      and the parameter that receives it is itself a session by this
+      definition; a starred argument before it, the callee's *args or
+      **kwargs receiving it, or a keyword the callee does not name is
+      refused as a shape the check does not read.
   (3 session-reach) in those functions, a session name that appears
       otherwise than as the receiver of a called method of that set (or of
       commit / rollback) or as an argument of a call by name to a
@@ -713,7 +718,7 @@ def session_name_measure(src):
     got = _span_and_closure(src)
     if got is None:
         return 0, 0, ["session-name: the span is not read"]
-    fn, span, _defs, _cl = got
+    fn, span, defs, _cl = got
     par = _parents(fn)
     rec = arg = 0
     bad = []
@@ -729,12 +734,23 @@ def session_name_measure(src):
                 rec += 1
             elif (isinstance(p, ast.Call) and awaited and isinstance(p.func, ast.Name)
                   and any(a is n for a in p.args)):
-                arg += 1
+                why = _binding_problem(fn.name, p, n, defs)
+                if why is None:
+                    arg += 1
+                else:
+                    bad.append(f"session-name: `db` at line {n.lineno}: {why}")
             else:
                 bad.append(f"session-name: `db` at line {n.lineno} is neither the receiver of a "
                            "directly awaited method call nor a direct argument of a directly "
                            "awaited call by name")
     return rec, arg, bad
+
+
+def _is_session_param(p):
+    ann = p.annotation
+    spelled = (ann.id if isinstance(ann, ast.Name) else
+               ann.attr if isinstance(ann, ast.Attribute) else None)
+    return p.arg == "db" or spelled == "AsyncSession"
 
 
 def _session_names(fn):
@@ -743,12 +759,44 @@ def _session_names(fn):
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             a = n.args
             for p in a.posonlyargs + a.args + a.kwonlyargs:
-                ann = p.annotation
-                spelled = (ann.id if isinstance(ann, ast.Name) else
-                           ann.attr if isinstance(ann, ast.Attribute) else None)
-                if p.arg == "db" or spelled == "AsyncSession":
+                if _is_session_param(p):
                     names.add(p.arg)
     return names
+
+
+def _binding_problem(caller, call, n, defs):
+    """None when the session `n`, a direct argument of `call` (a call by name),
+    binds to a parameter of a module-level def of main.py that is itself a
+    session by the definition; else the sentence naming caller, callee and
+    what receives it."""
+    callee = call.func.id
+    if callee not in defs:
+        return f"{caller} passes its session to {callee}, not a module-level def of main.py"
+    a = defs[callee].args
+    pos = a.posonlyargs + a.args
+    p = None
+    for i, x in enumerate(call.args):
+        if x is n:
+            if any(isinstance(y, ast.Starred) for y in call.args[:i]):
+                return f"{caller} passes its session to {callee} after a starred argument"
+            if i >= len(pos):
+                return (f"{caller} passes its session to {callee}, whose "
+                        + ("*args receives it" if a.vararg else "parameters end before it"))
+            p = pos[i]
+    if p is None:
+        kw = [k for k in call.keywords if k.value is n]
+        if len(kw) != 1 or kw[0].arg is None:
+            return f"{caller} passes its session to {callee} in a shape the check does not read"
+        named = {q.arg: q for q in a.args + a.kwonlyargs}
+        if kw[0].arg not in named:
+            return (f"{caller} passes its session to {callee} by keyword {kw[0].arg}, "
+                    + ("which its **kwargs receives" if a.kwarg else "which it does not name"))
+        p = named[kw[0].arg]
+    if not _is_session_param(p):
+        ann = ast.unparse(p.annotation) if p.annotation is not None else "none"
+        return (f"{caller} passes its session to {callee}, whose parameter `{p.arg}` "
+                f"(annotation: {ann}) is not a session by the definition")
+    return None
 
 
 def session_methods_found(src):
@@ -790,6 +838,10 @@ def session_reach_found(src):
                 p = par.get(p)
             if (isinstance(p, ast.Call) and isinstance(p.func, ast.Name) and p.func.id in defs
                     and n is not p.func):
+                why = _binding_problem(f, p, n, defs)
+                if why is None:
+                    continue
+                out.append((f, f"argument where {why}", n.lineno))
                 continue
             if isinstance(p, ast.Attribute) and p.value is n:
                 form = f"receiver of .{p.attr}"
@@ -1292,3 +1344,55 @@ def test_control_an_unread_shape_is_refused_not_skipped():
         assert violations(src)["shape"], src
     for src in (other_return, "async def team_queue_poll(db):\n    return None\n"):
         assert span_violations(src)["span"], src
+
+
+# -- the binding: a session passed by name lands on a session parameter --------
+
+def _rename_session_param(src, name, new):
+    """`src` with def `name`'s parameter `db: AsyncSession` renamed `new`, with
+    no annotation, in its def line and body."""
+    lines, fn = _fn_span(src, name)
+    head = "\n".join(lines[:fn.lineno - 1])
+    seg = "\n".join(lines[fn.lineno - 1:fn.end_lineno])
+    tail = "\n".join(lines[fn.end_lineno:])
+    nodes = sum(1 for n in ast.walk(fn) if (isinstance(n, ast.Name) and n.id == "db")
+                or (isinstance(n, ast.arg) and n.arg == "db"))
+    assert len(re.findall(r"\bdb\b", seg)) == nodes, (name, "a `db` outside the syntax")
+    assert seg.count("db: AsyncSession") == 1, name
+    seg = re.sub(r"\bdb\b", new, seg.replace("db: AsyncSession", new, 1))
+    return head + "\n" + seg + "\n" + tail
+
+
+def test_m10_a_closure_helper_session_parameter_renamed_is_refused_by_session_reach():
+    v = add2_violations(_rename_session_param(_main_src(), "_lock_queue_rows_ordered", "sess"))
+    assert any("_lock_snapshot_rows passes its session to _lock_queue_rows_ordered, whose "
+               "parameter `sess` (annotation: none) is not a session" in m
+               for m in v["session-reach"]), v
+
+
+def test_m11_a_span_helper_session_parameter_renamed_is_refused_by_session_name():
+    v = add2_violations(_rename_session_param(_main_src(), "_lock_snapshot_rows", "sess"))
+    assert any("team_queue_poll passes its session to _lock_snapshot_rows, whose "
+               "parameter `sess` (annotation: none) is not a session" in m
+               for m in v["session-name"]), v
+    assert v["span-calls"] == [], v["span-calls"]
+
+
+def test_m12_a_session_after_a_starred_argument_in_a_closure_call_is_refused():
+    v = add2_violations(_mutate(_main_src(), "_lease_acquire_many",
+                                "await _lease_acquire(db, pid,", "await _lease_acquire(*(), db, pid,"))
+    assert any("_lease_acquire_many passes its session to _lease_acquire after a starred "
+               "argument" in m for m in v["session-reach"]), v
+
+
+def test_m13_a_session_after_a_starred_argument_in_a_span_call_is_refused():
+    v = add2_violations(_mutate(_main_src(), FUNCTION,
+                                "            db, team1_ids + team2_ids,",
+                                "            *(), db, team1_ids + team2_ids,"))
+    assert any("team_queue_poll passes its session to _lease_acquire_many after a starred "
+               "argument" in m for m in v["session-name"]), v
+    assert v["span-calls"] == [], v["span-calls"]
+
+
+def test_c4_today_every_session_passed_by_name_binds_to_a_session_and_all_rules_are_clean():
+    _all_clean(_main_src())
