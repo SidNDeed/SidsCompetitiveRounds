@@ -304,6 +304,12 @@ def test_control_a_receipt_ten_seconds_old_waits_the_window_less_ten():
     assert _main()._pc_trade_gold_window([(4000, 10.0)], 86400.0, 4000, 1) == (4000, 86390)
 
 
+def test_a_whole_number_window_above_two_to_the_53_still_bounds_the_wait():
+    """The review round's input: a whole-number window that a float cannot
+    hold exactly; the wait is still at most max(ceil(window_s), 1)."""
+    assert _main()._pc_trade_gold_window([(4000, -1.0)], 9007199254740995, 4000, 1) == (4000, 9007199254740995)
+
+
 class _ScalarDb:
     """Answers one statement with `value` as its scalar: the wait its SQL
     computed as the stored time plus the window less now()."""
@@ -319,6 +325,7 @@ class _ScalarDb:
         return _R()
 
 
+# The stub cannot see the statement's own window; test_pc_trades.py's test_tg_*_stored_after_the_readers_start cases do.
 @pytest.mark.parametrize("fn,args,key,unit", [
     ("_pc_trade_freeze_left", ([VA],), "reversal_window_minutes", 60),
     ("_pc_trade_decline_cooldown_left", (VA, VB), "decline_cooldown_hours", 3600),

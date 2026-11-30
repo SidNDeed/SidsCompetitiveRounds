@@ -3575,6 +3575,59 @@ def test_tg_a_receipt_stored_after_the_readers_start_waits_at_most_the_day(env):
     scenario(env, body)
 
 
+def test_tg_a_freeze_stored_after_the_readers_start_waits_the_reversal_window(env):
+    """The freeze statement's window and its bound's window are one: A's
+    trade with B executes, its executed_at is moved one hour later as fixture
+    data, and B's re-trade of the print answers recently_traded with a wait of
+    exactly 60 times reversal_window_minutes."""
+    async def body(ctx):
+        (a, b, c), s = await _world(ctx, 3)
+        p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s)
+        x = await _executed(ctx, a, b, [p], [q])
+        await _q("UPDATE pc_trades SET executed_at = executed_at + interval '1 hour' WHERE id = $1::uuid",
+                 x["trade_id"], replica=True)
+        again = await propose(ctx, "retrade", b, c, [p], [r])
+        assert _err(again) == (409, "recently_traded"), again
+        assert again[1]["retry_after"] == 60 * int(_pc.PC_TRADE["reversal_window_minutes"]), again
+    scenario(env, body)
+
+
+def test_tg_a_decline_stored_after_the_readers_start_waits_the_decline_cooldown(env):
+    """The decline cooldown statement's window and its bound's window are
+    one: B declines A's proposal, its closed_at is moved one hour later as
+    fixture data, and A's next proposal to B answers cooldown_declined with a
+    wait of exactly 3600 times decline_cooldown_hours."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        t1 = await _trade(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        status, done = await decline(ctx, "dec", b, t1)
+        assert status == 200, done
+        await _q("UPDATE pc_trades SET closed_at = closed_at + interval '1 hour' WHERE id = $1::uuid",
+                 t1["trade_id"], replica=True)
+        ans = await propose(ctx, "prop2", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        assert _err(ans) == (409, "cooldown_declined"), ans
+        assert ans[1]["retry_after"] == 3600 * int(_pc.PC_TRADE["decline_cooldown_hours"]), ans
+    scenario(env, body)
+
+
+def test_tg_a_reversal_stored_after_the_readers_start_waits_the_reversal_cooldown(env):
+    """The reversal cooldown statement's window and its bound's window are
+    one: an admin reverses A's trade with B, its reversed_at is moved one hour
+    later as fixture data, and A's next proposal to B answers
+    cooldown_reversal with a wait of exactly 3600 times reversal_cooldown_hours."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        x = await _executed(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        status, rev = await reverse(ctx, "rev", x["trade_id"])
+        assert status == 200, rev
+        await _q("UPDATE pc_trades SET reversed_at = reversed_at + interval '1 hour' WHERE id = $1::uuid",
+                 x["trade_id"], replica=True)
+        ans = await propose(ctx, "prop", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        assert _err(ans) == (409, "cooldown_reversal"), ans
+        assert ans[1]["retry_after"] == 3600 * int(_pc.PC_TRADE["reversal_cooldown_hours"]), ans
+    scenario(env, body)
+
+
 @pytest.mark.parametrize("amount,want", [
     ("0", 200), ("1", 200), ("2000", 200), ("2001", (422, "gold_over_cap")),
     ("-1", (422, "bad_request")), ("ten", (422, "bad_request")),
