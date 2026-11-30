@@ -216,9 +216,23 @@ def test_r11_res_sweep_production_settings_statements():
     # CHEAT-ALT-1 merged onto main f1460a11 (24 Nov 2026): 27 + 1 = 28. Its
     # text binds CAST(:st AS text), so the list of the `:st,` texts below
     # stays main._DELETION_ARM_SQL alone.
+    # Judged, +5 (ADMIN-OVERVIEW-1 part B, on its base main 68c0ef63): one
+    # text, SET LOCAL statement_timeout = '5s', five times. In
+    # main.admin_overview_read, main.admin_bans_ended and
+    # main.admin_player_file it is each route's first statement, which begins
+    # the request's transaction, ahead of the admin check and the route's
+    # reads (the online count and admin_overview.build; ended_bans;
+    # player_file); get_db never commits and none of the three routes
+    # commits. In admin_overview.take_reading and admin_overview.prune it is
+    # the first statement on a session that admin_overview.activity_loop
+    # opens for that one call, so it opens the transaction, ahead of the
+    # online count and the reading's write, and of the prune's delete; each
+    # commits after the statements it bounds. statement_timeout is a literal
+    # name with a pg_settings row, already measured. The count moves from 28
+    # to 33 for these five and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 28, got
+    assert len(got) == 33, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got
