@@ -290,7 +290,7 @@ def test_a_receipt_with_an_age_below_zero_waits_the_window(window, age):
     less the receipt's stored time, the start of the accept that wrote it. A
     reader that began before that accept and read the receipt after it
     committed (it waited for the players' locks in between) reads an age
-    below zero. The receipt counts, and the wait is the window, never more."""
+    below zero. For these ages the receipt counts and the wait equals the window."""
     assert _main()._pc_trade_gold_window([(4000, age)], window, 4000, 1) == (4000, int(window))
 
 
@@ -304,10 +304,15 @@ def test_control_a_receipt_ten_seconds_old_waits_the_window_less_ten():
     assert _main()._pc_trade_gold_window([(4000, 10.0)], 86400.0, 4000, 1) == (4000, 86390)
 
 
-def test_a_whole_number_window_above_two_to_the_53_still_bounds_the_wait():
-    """The review round's input: a whole-number window that a float cannot
-    hold exactly; the wait is still at most max(ceil(window_s), 1)."""
-    assert _main()._pc_trade_gold_window([(4000, -1.0)], 9007199254740995, 4000, 1) == (4000, 9007199254740995)
+@pytest.mark.parametrize("window,age", [
+    (9007199254740995, -1.0), (9007199254740995, -1), (9007199254740995, 0.0), (9007199254740995, 0.5),
+    (9007199254740995, 0), (9007199254740993, -1),
+])
+def test_a_whole_number_window_above_two_to_the_53_still_bounds_the_wait(window, age):
+    """The review rounds' inputs: whole-number windows that a float cannot
+    hold exactly, with float and int ages at, below and above zero; for each
+    the wait equals the window, max(ceil(window_s), 1)."""
+    assert _main()._pc_trade_gold_window([(4000, age)], window, 4000, 1) == (4000, window)
 
 
 class _ScalarDb:
@@ -325,7 +330,7 @@ class _ScalarDb:
         return _R()
 
 
-# The stub cannot see the statement's own window; test_pc_trades.py's test_tg_*_stored_after_the_readers_start cases do.
+# The stub cannot see the statement's own windows; test_pc_trades.py's test_tg_*_two_minutes_{from,past}_its_end_* cases pin them.
 @pytest.mark.parametrize("fn,args,key,unit", [
     ("_pc_trade_freeze_left", ([VA],), "reversal_window_minutes", 60),
     ("_pc_trade_decline_cooldown_left", (VA, VB), "decline_cooldown_hours", 3600),

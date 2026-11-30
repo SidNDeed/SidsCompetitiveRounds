@@ -3576,10 +3576,12 @@ def test_tg_a_receipt_stored_after_the_readers_start_waits_at_most_the_day(env):
 
 
 def test_tg_a_freeze_stored_after_the_readers_start_waits_the_reversal_window(env):
-    """The freeze statement's window and its bound's window are one: A's
-    trade with B executes, its executed_at is moved one hour later as fixture
-    data, and B's re-trade of the print answers recently_traded with a wait of
-    exactly 60 times reversal_window_minutes."""
+    """Pins the bound's window to the second: A's trade with B executes, its
+    executed_at is moved one hour later than the reader's start as fixture
+    data, and B's re-trade of the print answers recently_traded with a wait
+    equal to 60 times reversal_window_minutes. It does not show that the
+    statement's windows agree with the bound: a larger statement window
+    passes it."""
     async def body(ctx):
         (a, b, c), s = await _world(ctx, 3)
         p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s)
@@ -3593,10 +3595,12 @@ def test_tg_a_freeze_stored_after_the_readers_start_waits_the_reversal_window(en
 
 
 def test_tg_a_decline_stored_after_the_readers_start_waits_the_decline_cooldown(env):
-    """The decline cooldown statement's window and its bound's window are
-    one: B declines A's proposal, its closed_at is moved one hour later as
-    fixture data, and A's next proposal to B answers cooldown_declined with a
-    wait of exactly 3600 times decline_cooldown_hours."""
+    """Pins the bound's window to the second: B declines A's proposal, its
+    closed_at is moved one hour later than the reader's start as fixture
+    data, and A's next proposal to B answers cooldown_declined with a wait
+    equal to 3600 times decline_cooldown_hours. It does not show that the
+    statement's windows agree with the bound: a larger statement window
+    passes it."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         t1 = await _trade(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
@@ -3611,10 +3615,12 @@ def test_tg_a_decline_stored_after_the_readers_start_waits_the_decline_cooldown(
 
 
 def test_tg_a_reversal_stored_after_the_readers_start_waits_the_reversal_cooldown(env):
-    """The reversal cooldown statement's window and its bound's window are
-    one: an admin reverses A's trade with B, its reversed_at is moved one hour
-    later as fixture data, and A's next proposal to B answers
-    cooldown_reversal with a wait of exactly 3600 times reversal_cooldown_hours."""
+    """Pins the bound's window to the second: an admin reverses A's trade
+    with B, its reversed_at is moved one hour later than the reader's start
+    as fixture data, and A's next proposal to B answers cooldown_reversal with
+    a wait equal to 3600 times reversal_cooldown_hours. It does not show that
+    the statement's windows agree with the bound: a larger statement window
+    passes it."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         x = await _executed(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
@@ -3629,9 +3635,11 @@ def test_tg_a_reversal_stored_after_the_readers_start_waits_the_reversal_cooldow
 
 
 def test_tg_a_freeze_two_minutes_from_its_end_waits_at_most_two_minutes(env):
-    """Pins the freeze statement's window from above and from below: with
-    executed_at moved back by the window less 120 seconds, a larger window
-    would answer a wait far above 120 and a smaller one no refusal."""
+    """With executed_at moved back by the window less 120 seconds, pins the
+    wait expression's window from above (a larger one answers more than 120
+    once the difference passes the seconds the case itself takes) and from
+    below within 60 seconds, and the cutoff from below within 120 seconds (a
+    cutoff shorter by 120 seconds or more answers no refusal)."""
     async def body(ctx):
         (a, b, c), s = await _world(ctx, 3)
         p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s)
@@ -3640,14 +3648,16 @@ def test_tg_a_freeze_two_minutes_from_its_end_waits_at_most_two_minutes(env):
         await _backdate(x["trade_id"], executed_at="%d seconds" % back)
         again = await propose(ctx, "retrade", b, c, [p], [r])
         assert _err(again) == (409, "recently_traded"), again
-        assert 1 <= again[1]["retry_after"] <= 120, again
+        assert 60 <= again[1]["retry_after"] <= 120, again
     scenario(env, body)
 
 
 def test_tg_a_decline_two_minutes_from_its_end_waits_at_most_two_minutes(env):
-    """Pins the decline cooldown statement's window from above and from
-    below: with closed_at moved back by the window less 120 seconds, a larger
-    window would answer a wait far above 120 and a smaller one no refusal."""
+    """With closed_at moved back by the window less 120 seconds, pins the
+    wait expression's window from above (a larger one answers more than 120
+    once the difference passes the seconds the case itself takes) and from
+    below within 60 seconds, and the cutoff from below within 120 seconds (a
+    cutoff shorter by 120 seconds or more answers no refusal)."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         t1 = await _trade(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
@@ -3657,15 +3667,16 @@ def test_tg_a_decline_two_minutes_from_its_end_waits_at_most_two_minutes(env):
         await _backdate(t1["trade_id"], closed_at="%d seconds" % back)
         ans = await propose(ctx, "prop2", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         assert _err(ans) == (409, "cooldown_declined"), ans
-        assert 1 <= ans[1]["retry_after"] <= 120, ans
+        assert 60 <= ans[1]["retry_after"] <= 120, ans
     scenario(env, body)
 
 
 def test_tg_a_reversal_two_minutes_from_its_end_waits_at_most_two_minutes(env):
-    """Pins the reversal cooldown statement's window from above and from
-    below: with reversed_at moved back by the window less 120 seconds, a
-    larger window would answer a wait far above 120 and a smaller one no
-    refusal."""
+    """With reversed_at moved back by the window less 120 seconds, pins the
+    wait expression's window from above (a larger one answers more than 120
+    once the difference passes the seconds the case itself takes) and from
+    below within 60 seconds, and the cutoff from below within 120 seconds (a
+    cutoff shorter by 120 seconds or more answers no refusal)."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         x = await _executed(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
@@ -3675,8 +3686,100 @@ def test_tg_a_reversal_two_minutes_from_its_end_waits_at_most_two_minutes(env):
         await _backdate(x["trade_id"], reversed_at="%d seconds" % back)
         ans = await propose(ctx, "prop", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         assert _err(ans) == (409, "cooldown_reversal"), ans
-        assert 1 <= ans[1]["retry_after"] <= 120, ans
+        assert 60 <= ans[1]["retry_after"] <= 120, ans
     scenario(env, body)
+
+
+def test_tg_a_freeze_two_minutes_past_its_end_refuses_nothing(env):
+    """Pins the freeze's cutoff from above within 120 seconds: with
+    executed_at moved back by the window plus 120 seconds, B's re-trade of
+    the print commits."""
+    async def body(ctx):
+        (a, b, c), s = await _world(ctx, 3)
+        p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s)
+        x = await _executed(ctx, a, b, [p], [q])
+        back = 60 * int(_pc.PC_TRADE["reversal_window_minutes"]) + 120
+        await _backdate(x["trade_id"], executed_at="%d seconds" % back)
+        again = await propose(ctx, "retrade", b, c, [p], [r])
+        assert again[0] == 200 and again[1]["state"] == "proposed", again
+    scenario(env, body)
+
+
+def test_tg_a_decline_two_minutes_past_its_end_refuses_nothing(env):
+    """Pins the decline cooldown's cutoff from above within 120 seconds:
+    with closed_at moved back by the window plus 120 seconds, A's next
+    proposal to B commits."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        t1 = await _trade(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        status, done = await decline(ctx, "dec", b, t1)
+        assert status == 200, done
+        back = 3600 * int(_pc.PC_TRADE["decline_cooldown_hours"]) + 120
+        await _backdate(t1["trade_id"], closed_at="%d seconds" % back)
+        ans = await propose(ctx, "prop2", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        assert ans[0] == 200 and ans[1]["state"] == "proposed", ans
+    scenario(env, body)
+
+
+def test_tg_a_reversal_two_minutes_past_its_end_refuses_nothing(env):
+    """Pins the reversal cooldown's cutoff from above within 120 seconds:
+    with reversed_at moved back by the window plus 120 seconds, A's next
+    proposal to B commits."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        x = await _executed(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        status, rev = await reverse(ctx, "rev", x["trade_id"])
+        assert status == 200, rev
+        back = 3600 * int(_pc.PC_TRADE["reversal_cooldown_hours"]) + 120
+        await _backdate(x["trade_id"], reversed_at="%d seconds" % back)
+        ans = await propose(ctx, "prop", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        assert ans[0] == 200 and ans[1]["state"] == "proposed", ans
+    scenario(env, body)
+
+
+async def _tg_gold_aged(ctx, key, back):
+    """R receives 1000 against a cap of 1500 on `key` (the other cap out of
+    reach); the receipt is moved `back` seconds earlier as fixture data; R
+    then accepts a second offer of 1000. That accept's answer."""
+    other = "gold_received_week_max" if key == "gold_received_day_max" else "gold_received_day_max"
+    ctx.env.monkeypatch.setitem(_pc.PC_TRADE, key, 1500)
+    ctx.env.monkeypatch.setitem(_pc.PC_TRADE, other, 100000)
+    (r, a, b), subject = await _gold_world(ctx, n=3)
+    c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+    _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="1000")
+    _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+    status, done = await accept_gold(ctx, "acc1", r, t1)
+    assert status == 200, done
+    await _q("UPDATE gold_transactions SET created_at = created_at - interval '%d seconds'"
+             " WHERE player_id = $1::uuid AND reason = 'trade_gold_received'" % back, r.pid, replica=True)
+    return await accept_gold(ctx, "acc2", r, t2)
+
+
+_TG_GOLD_WINDOWS = [("gold_received_day_max", 86400), ("gold_received_week_max", 7 * 86400)]
+
+
+@pytest.mark.parametrize("key,window", _TG_GOLD_WINDOWS)
+def test_tg_a_gold_receipt_two_minutes_from_its_window_end_waits_at_most_two_minutes(env, key, window):
+    """With the receipt moved back by the window less 120 seconds, pins the
+    caller's window from above (a longer one answers more than 120 once the
+    difference passes the seconds the case itself takes) and from below
+    within 60 seconds; for the week, also the statement's 7-day cutoff from
+    below within 120 seconds (a shorter cutoff drops the receipt and the
+    accept commits)."""
+    answer = scenario(env, lambda ctx: _tg_gold_aged(ctx, key, window - 120))
+    assert _err(answer) == (409, "gold_receive_cap"), answer
+    assert 60 <= answer[1]["retry_after"] <= 120, answer
+
+
+@pytest.mark.parametrize("key,window", _TG_GOLD_WINDOWS)
+def test_tg_a_gold_receipt_two_minutes_past_its_window_end_counts_nothing(env, key, window):
+    """With the receipt moved back by the window plus 120 seconds, the second
+    accept commits. For the day this pins the caller's window from above
+    within 120 seconds. For the week the receipt is also past the statement's
+    7-day cutoff, so the case turns red only when both that cutoff and the
+    caller's window reach 120 seconds past the week."""
+    answer = scenario(env, lambda ctx: _tg_gold_aged(ctx, key, window + 120))
+    assert answer[0] == 200, answer
 
 
 @pytest.mark.parametrize("amount,want", [
