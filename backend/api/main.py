@@ -34796,7 +34796,7 @@ async def _pc_trade_freeze_left(db: AsyncSession, print_ids) -> int | None:
            AND (x.a_prints || x.b_prints) && CAST(:ids AS uuid[])
     """), {"w": int(_pc.PC_TRADE["reversal_window_minutes"]),
            "ids": sorted({str(p) for p in print_ids})})).scalar_one_or_none()
-    return max(int(left), 1) if left is not None else None
+    return max(min(int(left), 60 * int(_pc.PC_TRADE["reversal_window_minutes"])), 1) if left is not None else None
 
 
 async def _pc_trade_open_counts(db: AsyncSession, actor_pid: str, cp_pid: str) -> dict:
@@ -34830,7 +34830,7 @@ async def _pc_trade_decline_cooldown_left(db: AsyncSession, actor_pid: str, cp_p
            AND closed_at > now() - make_interval(hours => CAST(:h AS integer))
     """), {"actor": actor_pid, "cp": cp_pid,
            "h": int(_pc.PC_TRADE["decline_cooldown_hours"])})).scalar_one_or_none()
-    return max(int(left), 1) if left is not None else None
+    return max(min(int(left), 3600 * int(_pc.PC_TRADE["decline_cooldown_hours"])), 1) if left is not None else None
 
 
 async def _pc_trade_reversal_cooldown_left(db: AsyncSession, pids) -> int | None:
@@ -34846,7 +34846,7 @@ async def _pc_trade_reversal_cooldown_left(db: AsyncSession, pids) -> int | None
            AND reversed_at > now() - make_interval(hours => CAST(:h AS integer))
     """), {"ids": sorted({str(p) for p in pids}),
            "h": int(_pc.PC_TRADE["reversal_cooldown_hours"])})).scalar_one_or_none()
-    return max(int(left), 1) if left is not None else None
+    return max(min(int(left), 3600 * int(_pc.PC_TRADE["reversal_cooldown_hours"])), 1) if left is not None else None
 
 
 async def _pc_trade_pair_open(db: AsyncSession, a_pid: str, b_pid: str) -> bool:
@@ -35119,7 +35119,7 @@ async def _pc_trade_gold_received(db: AsyncSession, pid: str) -> list:
 def _pc_trade_gold_window(receipts, window_s: float, cap: int, amount: int):
     """(received in the window, seconds until `amount` more fits under `cap`
     or None when it fits now). The wait drops the oldest receipts one by one
-    until the rest plus `amount` fit."""
+    until the rest plus `amount` fit; whatever the ages, it is at most max(ceil(window_s), 1)."""
     inside = [(a, age) for a, age in receipts if age < window_s]
     total = sum(a for a, _age in inside)
     if total + amount <= cap:
@@ -35128,7 +35128,7 @@ def _pc_trade_gold_window(receipts, window_s: float, cap: int, amount: int):
     for a, age in inside:
         left -= a
         if left + amount <= cap:
-            return total, max(int(_math.ceil(window_s - age)), 1)
+            return total, max(int(_math.ceil(window_s - max(age, 0.0))), 1)
     return total, max(int(_math.ceil(window_s)), 1)
 
 
