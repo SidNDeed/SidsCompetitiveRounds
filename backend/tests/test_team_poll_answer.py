@@ -1047,10 +1047,14 @@ _CLEAN4 = {"session-name": [], "session-methods": [], "session-reach": [], "txn-
            "span-calls": []}
 
 
-def _all_clean(src):
+def _all_clean(src, span_calls=()):
+    # span-calls freezes every Call node of the span by the text of what it
+    # calls, so a control that adds a call or renames a name inside a called
+    # text is refused by it on purpose: such a control names the exact
+    # refusals it must cause, and every other rule must stay clean.
     assert span_violations(src) == {"span": [], "helpers": []}
     assert violations(src) == {"shape": [], "a": [], "b": []}
-    assert add2_violations(src) == _CLEAN4
+    assert add2_violations(src) == dict(_CLEAN4, **{"span-calls": list(span_calls)})
 
 
 def test_c1_a_comment_and_a_blank_line_in_the_span_stay_clean():
@@ -1063,12 +1067,18 @@ def test_c2_a_local_name_of_the_span_renamed_stays_clean():
     seg = "\n".join(lines[fn.lineno - 1:fn.end_lineno])
     assert len(re.findall(r"\b_mine\b", seg)) >= 2, "the planted rename needs `_mine`"
     seg = re.sub(r"\b_mine\b", "_mine_planted", seg)
-    _all_clean("\n".join(lines[:fn.lineno - 1] + [seg] + lines[fn.end_lineno:]))
+    _all_clean("\n".join(lines[:fn.lineno - 1] + [seg] + lines[fn.end_lineno:]),
+               span_calls=[
+                   "span-calls: a frozen name is gone from the span: "
+                   "(_mine['queue_type'] or 'auto').lower",
+                   "span-calls: a new name is called in the span: "
+                   "(_mine_planted['queue_type'] or 'auto').lower (1 times)"])
 
 
 def test_c3_a_row_passed_to_a_call_that_is_not_awaited_stays_clean():
     _all_clean(_mutate(_main_src(), FUNCTION, _IDS_LINE,
-                       _IDS_LINE + "        _planted = list(cands)\n"))
+                       _IDS_LINE + "        _planted = list(cands)\n"),
+               span_calls=["span-calls: list is called 6 times in the span, frozen 5"])
 
 
 # -- ORDER ADD 2: the four rules on main.py, and their mutants -----------------
