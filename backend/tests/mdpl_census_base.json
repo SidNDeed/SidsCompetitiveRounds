@@ -1312,7 +1312,7 @@
     "ffa_lobbies"
    ],
    "keys": [
-    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+    "_qscrub_take_keys | SELECT pg_advisory_xact_lock_shared(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
     "A"
@@ -1328,7 +1328,7 @@
     "players"
    ],
    "keys": [
-    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+    "_qscrub_take_keys | SELECT pg_advisory_xact_lock_shared(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
     "A"
@@ -1344,7 +1344,7 @@
     "players"
    ],
    "keys": [
-    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+    "_qscrub_take_keys | SELECT pg_advisory_xact_lock_shared(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
     "A"
