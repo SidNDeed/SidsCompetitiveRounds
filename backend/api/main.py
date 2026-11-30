@@ -84574,7 +84574,8 @@ def _report_card_sql(table, with_round, with_rolled):
 # Each mode's card statement, built once so that it is a constant like the
 # report's other statements (the /health `session_report` probe analyses
 # every one of them). The text is the one the loader used to build per call.
-_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}; _REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL
+_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}
+_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL
 
 
 def _report_parse_uuid(raw):

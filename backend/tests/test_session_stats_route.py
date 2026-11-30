@@ -1091,11 +1091,14 @@ def test_the_tail_is_appended_and_the_route_changes_two_lines():
     _t9_end_check(src)
     assert re.search(r"def _report_pstats_fit\(", src[:src.index(_TAIL_MARK)]) is None
     lines = src.replace("\r\n", "\n").split("\n")
-    # Q5 (RULING-3): the reader's module joins the combat_evidence import line
-    # and its statement joins the _REPORT_CARD_STATEMENTS binding line.
+    # Q5 (RULING-3): the reader's module joins the combat_evidence import line,
+    # and its statement stands on a line of its own directly after the
+    # _REPORT_CARD_STATEMENTS binding line (a statement joined onto that line
+    # with ';' was hidden from every reader that works line by line).
     assert lines[42] == "import combat_evidence as _cbev, combat_player_events as _cpe"
-    assert lines[82160].startswith("_REPORT_CARD_STATEMENTS = {") and lines[82160].endswith(
-        "; _REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL")
+    assert lines[82160] == ("_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in "
+                            "_REPORT_CARD_TABLES.items()}")
+    assert lines[82161] == "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"
 
 
 def test_the_bounded_part_controls_each_red_on_a_copy_of_main():
