@@ -65,7 +65,7 @@ ACTION_GROUPS: dict[str, frozenset] = {
     "m_deleted": frozenset({"chat_delete", "chat_purge_user", "chat_purge_channel"}),
     "m_results": frozenset({"resolve_team_series", "flag_review", "flag_restoration_completed",
                             "record_exclude", "quarantine_accept", "quarantine_discard",
-                            "quarantine_credit"}),
+                            "quarantine_credit", "pc_trade_review_mark"}),
     "m_reversed": frozenset({"reverse_series", "reverse_match", "reverse_team_series",
                              "pc_trade_reverse"}),
     "m_other": frozenset({"ban_rate_blocked", "unban", "chat_unmute", "chat_unmute_bridge",
@@ -75,7 +75,8 @@ ACTION_GROUPS: dict[str, frozenset] = {
                           "artist-set", "item-artist", "cosmetic-approve", "cosmetic-deny",
                           "cosmetic-placement-approve", "cosmetic-placement-deny", "i18n_grant",
                           "alert_create", "alert_revoke", "operator_key_issue",
-                          "operator_key_revoke", "read_gate_mode", "ban_details"}),
+                          "operator_key_revoke", "read_gate_mode", "ban_details", "pc_trade_gold_pause",
+                          "pc_trade_review_params"}),
 }
 _GROUP_OF = {w: g for g, words in ACTION_GROUPS.items() for w in words}
 GAME_KEYS = ("g_ranked", "g_2v2", "g_1v2", "g_ffa", "g_casual")
