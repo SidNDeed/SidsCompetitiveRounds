@@ -56,9 +56,16 @@ No statement of it is left unread:
       the function. What holds each listed end is a frozen table,
       _END_HOLDERS, compared on the code. On the way, in every function of
       the helper's closure other than the ender, and at the relock's call
-      (_way_problems), a call that reaches the ender is refused inside any
-      try, inside a with not in _WITH_FROZEN (R6), or inside a nested def,
-      lambda or class, as is a decorator on its function.
+      (_way_problems), a call that reaches the ender is refused unless its
+      parent node is an await of it (R8: handed to another call, such as
+      asyncio.gather or ensure_future, its raise can be kept as a value),
+      inside any try, inside a with not in _WITH_FROZEN (R6), or inside a
+      nested def, lambda or class, as is a decorator on its function; the
+      name of a function that reaches the ender, read there otherwise than
+      as the callee of a call, is refused too (R8: handed on by name). In
+      the span the same holds by its frozen list of awaits and its frozen
+      table of calls, and the end itself must be an awaited statement of its
+      own.
   (a) a BOUND after the lease gate (the `if (await _lease_acquire_many(...))
       is False:` that raises 503): the await-like nodes of the top-level
       statements after it are exactly three, in source order: the
@@ -110,8 +117,9 @@ Five more rules (ORDER ADD 2 and ADD 3), each with its measure frozen below:
       call added to the span, awaited or not (control c3).
 
 What a reader of syntax cannot see: the calls and the awaits of the span are
-frozen, the awaited helpers' closure is read, and every try, with, nested
-def and decorator between a listed end and the span is read, so what is not
+frozen, the awaited helpers' closure is read, every try, with, nested def
+and decorator between a listed end and the span is read, and every call on
+the way must be awaited where it stands, so what is not
 read is a transaction end reached from inside a function the span already
 calls with no use of a session's name, and what runs above the route
 function itself once the poll has raised.
@@ -651,10 +659,13 @@ def _end_holder_problems(fn):
 
 def _way_problems(h, g, defs):
     """Sentences for every call, in a function of h's closure other than g,
-    of a name that is g or reaches g, that stands inside a try, inside a with
-    or async with whose context is not in _WITH_FROZEN (R6), or inside a
-    nested def, lambda or class; and for a decorator on a function that
-    holds such a call."""
+    of a name that is g or reaches g, that is not awaited where it stands
+    (its parent node is not an await of it: handed to another call such as
+    asyncio.gather or ensure_future, its raise can be kept as a value; R8),
+    that stands inside a try, inside a with or async with whose context is
+    not in _WITH_FROZEN (R6), or inside a nested def, lambda or class; for
+    such a name read otherwise than as the callee of a call (handed on by
+    name; R8); and for a decorator on a function that holds such a call."""
     bad = []
     for f in sorted(_closure(h, defs)):
         if f == g:
@@ -662,12 +673,23 @@ def _way_problems(h, g, defs):
         fn = defs[f]
         par = _memo("par", fn, _parents)
         holds = False
+        for n in ast.walk(fn):
+            if not (isinstance(n, ast.Name) and n.id in defs
+                    and (n.id == g or g in _closure(n.id, defs))):
+                continue
+            p = par.get(n)
+            if not (isinstance(p, ast.Call) and p.func is n):
+                bad.append(f"{f}: {n.id} at line {n.lineno}, which reaches {g}, is handed on "
+                           "by name, not called where it stands")
         for c in ast.walk(fn):
             if not (isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in defs
                     and (c.func.id == g or g in _closure(c.func.id, defs))):
                 continue
             holds = True
             at = f"{f}: the call of {c.func.id} at line {c.lineno}, which reaches {g},"
+            aw = par.get(c)
+            if not (isinstance(aw, ast.Await) and aw.value is c):
+                bad.append(f"{at} is not awaited where it stands")
             for hh, _where in _holders(c, fn, par):
                 if isinstance(hh, _TRYS):
                     bad.append(f"{at} stands inside a try (line {hh.lineno})")
@@ -1659,3 +1681,24 @@ def test_r7_a_with_in_the_span_is_refused():
     span, _helpers = _span_msgs(src)
     assert (f"span: a with at line {at} in the span whose context "
             "contextlib.suppress(Exception) is not in the frozen list") in span, span
+
+
+def test_r8_a_call_on_the_way_handed_to_gather_instead_of_awaited_is_refused():
+    src = _main_src()
+    at = _line_of(src, "_lease_acquire_many", _WAY_CALL)
+    lines, _fn = _fn_span(src, "_lease_acquire_many")
+    nxt = lines[at]
+    assert nxt.rstrip().endswith("_gate_held=True)"), nxt
+    planted = ("        await asyncio.gather(" + _WAY_CALL.strip()[len("await "):] + "\n"
+               + nxt + ", return_exceptions=True)")
+    src = _mutate(src, "_lease_acquire_many", _WAY_CALL + "\n" + nxt, planted)
+    _gate_says(src, f"_lease_acquire_many: the call of _lease_acquire at line {at}, which "
+                    f"reaches {_GATE_ENDER}, is not awaited where it stands")
+
+
+def test_r8b_a_function_on_the_way_handed_on_by_name_is_refused():
+    at = _line_of(_main_src(), "_lease_acquire_many", _WAY_CALL)
+    src = _mutate(_main_src(), "_lease_acquire_many", _WAY_CALL,
+                  "        _planted = _lease_acquire\n" + _WAY_CALL)
+    _gate_says(src, f"_lease_acquire_many: _lease_acquire at line {at}, which reaches "
+                    f"{_GATE_ENDER}, is handed on by name, not called where it stands")
