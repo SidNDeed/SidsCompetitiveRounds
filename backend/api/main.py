@@ -91044,8 +91044,10 @@ _BAN_SESSION_BAN_SQL = (
     "SELECT pb.id, pb.reason, pb.banned_at, " + _BAN_END_COLS_SQL.format(a="pb") + " "
     "FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND " + player_ban_active_sql("pb") + " "
     "ORDER BY pb.banned_at DESC LIMIT 1")
-# Whole seconds, rounded up, from NOW(), the reading transaction's start, to the spacing after the
-# account's last mint's issued_at (no row: no row); _ban_mint_wait answers at most the spacing, rounded up.
+# Seconds from NOW(), the reading transaction's start, to the spacing after the account's last mint's
+# issued_at, rounded up by CEIL (no row: no row). _ban_mint_wait answers a whole number: at least 1 when this is
+# positive, at most the larger of 1 and the spacing rounded up; the gap between the minting transaction's
+# issued_at and the reading transaction's start can add up to one second.
 _BAN_MINT_WAIT_SQL = (
     "SELECT CAST(CEIL(EXTRACT(EPOCH FROM (bs.issued_at + make_interval(secs => CAST(:spacing AS double precision))"
     " - NOW()))) AS BIGINT) AS wait FROM ban_sessions bs WHERE bs.steam_id = CAST(:sid AS text)")
