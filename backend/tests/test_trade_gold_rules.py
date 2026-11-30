@@ -330,7 +330,7 @@ class _ScalarDb:
         return _R()
 
 
-# The stub cannot see the statement's own windows; test_pc_trades.py's test_tg_*_two_minutes_{from,past}_its_end_* cases pin them.
+# The stub cannot see the statement's own windows; test_pc_trades.py's test_tg_*_two_minutes_from_its_end_* and test_tg_*_five_seconds_past_its_end_* cases pin them.
 @pytest.mark.parametrize("fn,args,key,unit", [
     ("_pc_trade_freeze_left", ([VA],), "reversal_window_minutes", 60),
     ("_pc_trade_decline_cooldown_left", (VA, VB), "decline_cooldown_hours", 3600),

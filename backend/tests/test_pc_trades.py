@@ -3693,47 +3693,47 @@ def test_tg_a_reversal_two_minutes_from_its_end_waits_at_most_two_minutes(env):
     scenario(env, body)
 
 
-def test_tg_a_freeze_two_minutes_past_its_end_refuses_nothing(env):
-    """Pins the freeze's cutoff from above within 120 seconds plus the seconds the case itself takes: with
-    executed_at moved back by the window plus 120 seconds, B's re-trade of
-    the print commits."""
+def test_tg_a_freeze_five_seconds_past_its_end_refuses_nothing(env):
+    """Pins the freeze's cutoff from above within 5 seconds plus the seconds
+    the case itself takes: with executed_at moved back by the window plus 5
+    seconds, B's re-trade of the print commits."""
     async def body(ctx):
         (a, b, c), s = await _world(ctx, 3)
         p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s)
         x = await _executed(ctx, a, b, [p], [q])
-        back = 60 * int(_pc.PC_TRADE["reversal_window_minutes"]) + 120
+        back = 60 * int(_pc.PC_TRADE["reversal_window_minutes"]) + 5
         await _backdate(x["trade_id"], executed_at="%d seconds" % back)
         again = await propose(ctx, "retrade", b, c, [p], [r])
         assert again[0] == 200 and again[1]["state"] == "proposed", again
     scenario(env, body)
 
 
-def test_tg_a_decline_two_minutes_past_its_end_refuses_nothing(env):
-    """Pins the decline cooldown's cutoff from above within 120 seconds plus the seconds the case itself takes:
-    with closed_at moved back by the window plus 120 seconds, A's next
-    proposal to B commits."""
+def test_tg_a_decline_five_seconds_past_its_end_refuses_nothing(env):
+    """Pins the decline cooldown's cutoff from above within 5 seconds plus
+    the seconds the case itself takes: with closed_at moved back by the
+    window plus 5 seconds, A's next proposal to B commits."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         t1 = await _trade(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         status, done = await decline(ctx, "dec", b, t1)
         assert status == 200, done
-        back = 3600 * int(_pc.PC_TRADE["decline_cooldown_hours"]) + 120
+        back = 3600 * int(_pc.PC_TRADE["decline_cooldown_hours"]) + 5
         await _backdate(t1["trade_id"], closed_at="%d seconds" % back)
         ans = await propose(ctx, "prop2", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         assert ans[0] == 200 and ans[1]["state"] == "proposed", ans
     scenario(env, body)
 
 
-def test_tg_a_reversal_two_minutes_past_its_end_refuses_nothing(env):
-    """Pins the reversal cooldown's cutoff from above within 120 seconds plus the seconds the case itself takes:
-    with reversed_at moved back by the window plus 120 seconds, A's next
-    proposal to B commits."""
+def test_tg_a_reversal_five_seconds_past_its_end_refuses_nothing(env):
+    """Pins the reversal cooldown's cutoff from above within 5 seconds plus
+    the seconds the case itself takes: with reversed_at moved back by the
+    window plus 5 seconds, A's next proposal to B commits."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         x = await _executed(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         status, rev = await reverse(ctx, "rev", x["trade_id"])
         assert status == 200, rev
-        back = 3600 * int(_pc.PC_TRADE["reversal_cooldown_hours"]) + 120
+        back = 3600 * int(_pc.PC_TRADE["reversal_cooldown_hours"]) + 5
         await _backdate(x["trade_id"], reversed_at="%d seconds" % back)
         ans = await propose(ctx, "prop", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         assert ans[0] == 200 and ans[1]["state"] == "proposed", ans
@@ -3776,13 +3776,14 @@ def test_tg_a_gold_receipt_two_minutes_from_its_window_end_waits_at_most_two_min
 
 
 @pytest.mark.parametrize("key,window", _TG_GOLD_WINDOWS)
-def test_tg_a_gold_receipt_two_minutes_past_its_window_end_counts_nothing(env, key, window):
-    """With the receipt moved back by the window plus 120 seconds, the second
+def test_tg_a_gold_receipt_five_seconds_past_its_window_end_counts_nothing(env, key, window):
+    """With the receipt moved back by the window plus 5 seconds, the second
     accept commits. For the day this pins the caller's window from above
-    within 120 seconds plus the seconds the case itself takes. For the week the receipt is also past the statement's
-    7-day cutoff, so the case turns red only when both that cutoff and the
-    caller's window reach 120 seconds past the week."""
-    answer = scenario(env, lambda ctx: _tg_gold_aged(ctx, key, window + 120))
+    within 5 seconds plus the seconds the case itself takes. For the week the
+    receipt is also past the statement's 7-day cutoff, so the case turns red
+    only when both that cutoff and the caller's window reach 5 seconds past
+    the week."""
+    answer = scenario(env, lambda ctx: _tg_gold_aged(ctx, key, window + 5))
     assert answer[0] == 200, answer
 
 
