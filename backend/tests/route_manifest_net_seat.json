@@ -3431,7 +3431,7 @@
           ],
           "main",
           "pc_trades",
-          "7019387ae0ab33f0a9f7122c8940e42086848009"
+          "82ac05e561078a51fef196a8fbcd5e3637119262"
         ],
         [
           "/api/v1/pc/trades/accept",
@@ -3440,7 +3440,7 @@
           ],
           "main",
           "pc_trade_accept",
-          "ef8879d9e828033e2afa4795e680a850623396a8"
+          "e9be886703570cbeade2a7b7d72eeec9c2d13c01"
         ],
         [
           "/api/v1/pc/trades/cancel",
@@ -3467,7 +3467,7 @@
           ],
           "main",
           "pc_trade_propose",
-          "c023e1e300ed0e2f838d9b6f4ff88aac3af93ef6"
+          "2aafda86b529b2eca24173f05bfc7742e7684cd3"
         ]
       ]
     },
