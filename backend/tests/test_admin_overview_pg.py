@@ -1168,19 +1168,19 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 # window. A refresh that falls due inside a counted call adds its statement to that call's count:
 # - the rank colours, main._rank_colors_cache (main.py:387), refreshed by main._rank_colors (main.py:407, due at
 #   :409) through main._rank_info (main.py:454), which admin_overview.player_file calls for a live account
-#   (admin_overview.py:656): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:386; a failed read is kept the same
+#   (admin_overview.py:657): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:386; a failed read is kept the same
 #   300 s, main.py:425). On the file's and the route's paths. Its read reaches Counted as one statement
 #   (_whole_colours_read); its savepoint and release go through the session's begin_nested, which Counted does
 #   not see (the engine's observer test holds them).
-# - the usual share, admin_overview._usual (admin_overview.py:582), refreshed by dc_share_usual
-#   (admin_overview.py:597, called for every answer at :662): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
+# - the usual share, admin_overview._usual (admin_overview.py:583), refreshed by dc_share_usual
+#   (admin_overview.py:598, called for every answer at :662): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
 #   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
 #   test's own reset, never by the clock.
-# - the kept overview, admin_overview._kept (admin_overview.py:509): 20 s (KEEP_S, admin_overview.py:48). Read by
-#   shared_overview alone (the overview route, main.py:92738 since _activity_online_count, 90654 at a0c73376); the
+# - the kept overview, admin_overview._kept (admin_overview.py:510): 20 s (KEEP_S, admin_overview.py:48). Read by
+#   shared_overview alone (the overview route, main.py:92742 since _activity_online_count, 90654 at a0c73376); the
 #   measure calls build directly, so no measured path reads it.
 # The log's read (main._modlog_answer, main.py:27919), the admin check (main._require_admin, main.py:52344) and
-# build (admin_overview.py:438) keep nothing by time.
+# build (admin_overview.py:439) keep nothing by time.
 # THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
 # and one whole call of the same shape, the other player's where the call names one, runs through the same path
 # on the uncounted session, so the counted call a moment later finds every time-kept state of its path fresh, a
