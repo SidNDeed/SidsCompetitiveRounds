@@ -3554,6 +3554,27 @@ def test_tg_two_concurrent_accepts_at_the_receive_cap(env):
     scenario(env, body)
 
 
+def test_tg_a_receipt_stored_after_the_readers_start_waits_at_most_the_day(env):
+    """TRADE-WAIT-BOUND-1 without a race: R's first receipt (1000 of an
+    invented 1500 a day) is moved one hour later, as fixture data, so the
+    second accept's transaction starts before the receipt's stored time. That
+    accept answers gold_receive_cap, and its wait is the day window: 86400."""
+    async def body(ctx):
+        env.monkeypatch.setitem(_pc.PC_TRADE, "gold_received_day_max", 1500)
+        (r, a, b), subject = await _gold_world(ctx, n=3)
+        c1, c2 = await _print(ctx, r, subject), await _print(ctx, r, subject)
+        _s, t1 = await propose_gold(ctx, "p1", a, r, [], [c1], give_gold="1000")
+        _s, t2 = await propose_gold(ctx, "p2", b, r, [], [c2], give_gold="1000")
+        status, done = await accept_gold(ctx, "acc1", r, t1)
+        assert status == 200, done
+        await _q("UPDATE gold_transactions SET created_at = created_at + interval '1 hour'"
+                 " WHERE player_id = $1::uuid AND reason = 'trade_gold_received'", r.pid, replica=True)
+        loser = await accept_gold(ctx, "acc2", r, t2)
+        assert _err(loser) == (409, "gold_receive_cap"), loser
+        assert loser[1]["retry_after"] == 86400, loser
+    scenario(env, body)
+
+
 @pytest.mark.parametrize("amount,want", [
     ("0", 200), ("1", 200), ("2000", 200), ("2001", (422, "gold_over_cap")),
     ("-1", (422, "bad_request")), ("ten", (422, "bad_request")),
