@@ -138,6 +138,7 @@ def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_o
     r = out["early"]
     assert r.status_code == 429 and r.json()["error"] == "rate_limited", (r.status_code, r.text)
     assert 0 < r.json()["retry_after"] <= 60 and r.headers.get("retry-after") == str(r.json()["retry_after"])
+    assert 0 < r.json()["retry_after"] <= main.BAN_MINT_SPACING_S
     assert out["rows"] == 1 and out["first"]["ban_token"] != out["second"]["ban_token"]
     assert out["hash"] == hashlib.sha256(out["second"]["ban_token"].encode()).hexdigest()
 
@@ -249,7 +250,136 @@ def test_a_mint_landing_during_the_wait_is_429_under_the_key(monkeypatch, enforc
     case(monkeypatch, body, prefix="bmail")
     status, answer, ra = out["r"]
     assert status == 429 and answer["error"] == "rate_limited" and ra == str(answer["retry_after"]), out["r"]
+    assert 0 < answer["retry_after"] <= main.BAN_MINT_SPACING_S, out["r"]
     assert out["hash"] == "0" * 64 and len(out["seen"]) == 1
+
+
+async def _mint_moved(env, enforce, name, move):
+    """One mint that answers 200, then `move(sid)` (ONE UPDATE of that row's issued_at), then a mint again.
+    Returns (the first answer, the second response)."""
+    _world(env, enforce=enforce)
+    _steam(env), _seen(env)
+    admin = await _admin(env)
+    p = await env.player(name)
+    async with _client(env) as c:
+        await _ban(c, admin, p.sid)
+        first = await _mint(c, p.sid)
+        assert first.status_code == 200, (first.status_code, first.text)
+        await move(p.sid)
+        return first.json(), await _mint(c, p.sid)
+
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_a_mint_stored_after_the_readers_start_waits_at_most_the_spacing(monkeypatch, enforce):
+    """A mint's issued_at is the NOW() of the minting transaction, so a reading transaction that began before
+    that one and reads its committed row sees an issued_at later than its own NOW(). The case stores issued_at
+    one hour after its UPDATE, later than the next request's start, and pins the bound of _ban_mint_wait to the
+    second: 429 rate_limited with retry_after equal to BAN_MINT_SPACING_S and the header Retry-After its string."""
+    out = {}
+
+    async def body(env):
+        async def move(sid):
+            await env.conn.execute(
+                "UPDATE ban_sessions SET issued_at = NOW() + interval '1 hour' WHERE steam_id = $1", sid)
+        _first, r = await _mint_moved(env, enforce, "Mint Stored Later", move)
+        out["r"] = (r.status_code, r.json(), r.headers.get("retry-after"))
+    case(monkeypatch, body, prefix="bmail")
+    status, answer, ra = out["r"]
+    assert status == 429 and answer["error"] == "rate_limited", out["r"]
+    assert answer["retry_after"] == main.BAN_MINT_SPACING_S and ra == str(answer["retry_after"]), out["r"]
+
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_a_mint_thirty_seconds_from_its_spacing_end_waits_at_most_thirty_seconds(monkeypatch, enforce):
+    """The stored issued_at moved back by the spacing less 30 seconds: 429 rate_limited with
+    16 <= retry_after <= 30 and the header Retry-After its string. Pins the spacing the statement is given from
+    above within the seconds the case itself takes (a longer one answers more than 30) and from below within 15
+    seconds (one shorter by 15 seconds or more answers 15 or less); with the right code it passes only while the
+    case takes under 15 seconds between its UPDATE and its request."""
+    out = {}
+
+    async def body(env):
+        async def move(sid):
+            await _age(env, sid, main.BAN_MINT_SPACING_S - 30)
+        _first, r = await _mint_moved(env, enforce, "Mint Thirty Left", move)
+        out["r"] = (r.status_code, r.json(), r.headers.get("retry-after"))
+    case(monkeypatch, body, prefix="bmail")
+    status, answer, ra = out["r"]
+    assert status == 429 and answer["error"] == "rate_limited", out["r"]
+    assert 16 <= answer["retry_after"] <= 30 and ra == str(answer["retry_after"]), out["r"]
+
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_a_mint_five_seconds_past_its_spacing_end_is_admitted(monkeypatch, enforce):
+    """The stored issued_at moved back by the spacing plus 5 seconds: 200 with a new token. Pins the spacing the
+    statement is given from above within 5 seconds plus the seconds the case itself takes (one longer by more
+    than that answers 429). The right code can never fail this case, so its distance is the smallest that
+    holds."""
+    out = {}
+
+    async def body(env):
+        async def move(sid):
+            await _age(env, sid, main.BAN_MINT_SPACING_S + 5)
+        first, r = await _mint_moved(env, enforce, "Mint Past Spacing", move)
+        out["r"] = (r.status_code, r.text)
+        out["tokens"] = (first["ban_token"], r.json().get("ban_token") if r.status_code == 200 else None)
+    case(monkeypatch, body, prefix="bmail")
+    assert out["r"][0] == 200, out["r"]
+    old, new = out["tokens"]
+    assert new and new != old, out["tokens"]
+
+
+class _WaitDb:
+    """A stand-in for the database session of _ban_mint_wait: it answers `stored` as the statement's scalar,
+    and refuses any statement text other than main._BAN_MINT_WAIT_SQL and any parameters other than
+    {"sid": the id it was given, "spacing": main.BAN_MINT_SPACING_S}."""
+    def __init__(self, sid, stored):
+        self.sid, self.stored, self.asked = sid, stored, 0
+
+    async def execute(self, stmt, params=None):
+        assert getattr(stmt, "text", None) == main._BAN_MINT_WAIT_SQL, ("another statement", stmt)
+        assert params == {"sid": self.sid, "spacing": main.BAN_MINT_SPACING_S}, ("other parameters", params)
+        self.asked += 1
+        stored = self.stored
+
+        class _Result:
+            def scalar(self):
+                return stored
+        return _Result()
+
+
+@pytest.mark.parametrize("spacing,stored,want", [
+    pytest.param(None, None, 0, id="shipped-None"),
+    pytest.param(None, 0, 0, id="shipped-0"),
+    pytest.param(None, -5, 0, id="shipped-minus5"),
+    pytest.param(None, 1, 1, id="shipped-1"),
+    pytest.param(None, 30, 30, id="shipped-30"),
+    pytest.param(None, 59, 59, id="shipped-59"),
+    pytest.param(None, 60, 60, id="shipped-60"),
+    pytest.param(None, 61, 60, id="shipped-61"),
+    pytest.param(None, 3660, 60, id="shipped-3660"),
+    pytest.param(None, 2 ** 62, 60, id="shipped-2pow62"),
+    pytest.param(90, 61, 61, id="s90-61"),
+    pytest.param(90, 100, 90, id="s90-100"),
+    pytest.param(1.5, 5, 2, id="s1.5-5"),
+    pytest.param(1.5, 1, 1, id="s1.5-1"),
+    pytest.param(0.5, 5, 1, id="s0.5-5"),
+    pytest.param(0, 5, 1, id="s0-5"),
+    pytest.param(0, 0, 0, id="s0-0"),
+])
+def test_the_mint_wait_answers_at_least_one_and_at_most_the_spacing_rounded_up(monkeypatch, spacing, stored, want):
+    """No database: _ban_mint_wait with a stand-in session that answers `stored` as the statement's value. Pins
+    what the function answers for each row of this table: 0 for none, zero or below, otherwise at least 1 and at
+    most the larger of 1 and the spacing rounded up to a whole second; with the spacing as shipped (shipped-*)
+    and as set here (s<spacing>-*). The stand-in refuses another statement or other parameters, so each row also
+    pins the spacing the statement is given. The row shipped-30 holds with and without the bound. Every expected
+    value is a literal of this table."""
+    import asyncio
+    if spacing is not None:
+        monkeypatch.setattr(main, "BAN_MINT_SPACING_S", spacing)
+    db = _WaitDb("the-case-account", stored)
+    got = asyncio.run(main._ban_mint_wait(db, "the-case-account"))
+    assert db.asked == 1 and type(got) is int and got == want, (spacing, stored, got, want)
 
 
 @pytest.mark.parametrize("enforce", [False, True])
