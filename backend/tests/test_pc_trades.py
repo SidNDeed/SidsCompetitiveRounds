@@ -3628,6 +3628,57 @@ def test_tg_a_reversal_stored_after_the_readers_start_waits_the_reversal_cooldow
     scenario(env, body)
 
 
+def test_tg_a_freeze_two_minutes_from_its_end_waits_at_most_two_minutes(env):
+    """Pins the freeze statement's window from above and from below: with
+    executed_at moved back by the window less 120 seconds, a larger window
+    would answer a wait far above 120 and a smaller one no refusal."""
+    async def body(ctx):
+        (a, b, c), s = await _world(ctx, 3)
+        p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s)
+        x = await _executed(ctx, a, b, [p], [q])
+        back = 60 * int(_pc.PC_TRADE["reversal_window_minutes"]) - 120
+        await _backdate(x["trade_id"], executed_at="%d seconds" % back)
+        again = await propose(ctx, "retrade", b, c, [p], [r])
+        assert _err(again) == (409, "recently_traded"), again
+        assert 1 <= again[1]["retry_after"] <= 120, again
+    scenario(env, body)
+
+
+def test_tg_a_decline_two_minutes_from_its_end_waits_at_most_two_minutes(env):
+    """Pins the decline cooldown statement's window from above and from
+    below: with closed_at moved back by the window less 120 seconds, a larger
+    window would answer a wait far above 120 and a smaller one no refusal."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        t1 = await _trade(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        status, done = await decline(ctx, "dec", b, t1)
+        assert status == 200, done
+        back = 3600 * int(_pc.PC_TRADE["decline_cooldown_hours"]) - 120
+        await _backdate(t1["trade_id"], closed_at="%d seconds" % back)
+        ans = await propose(ctx, "prop2", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        assert _err(ans) == (409, "cooldown_declined"), ans
+        assert 1 <= ans[1]["retry_after"] <= 120, ans
+    scenario(env, body)
+
+
+def test_tg_a_reversal_two_minutes_from_its_end_waits_at_most_two_minutes(env):
+    """Pins the reversal cooldown statement's window from above and from
+    below: with reversed_at moved back by the window less 120 seconds, a
+    larger window would answer a wait far above 120 and a smaller one no
+    refusal."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        x = await _executed(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        status, rev = await reverse(ctx, "rev", x["trade_id"])
+        assert status == 200, rev
+        back = 3600 * int(_pc.PC_TRADE["reversal_cooldown_hours"]) - 120
+        await _backdate(x["trade_id"], reversed_at="%d seconds" % back)
+        ans = await propose(ctx, "prop", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
+        assert _err(ans) == (409, "cooldown_reversal"), ans
+        assert 1 <= ans[1]["retry_after"] <= 120, ans
+    scenario(env, body)
+
+
 @pytest.mark.parametrize("amount,want", [
     ("0", 200), ("1", 200), ("2000", 200), ("2001", (422, "gold_over_cap")),
     ("-1", (422, "bad_request")), ("ten", (422, "bad_request")),
