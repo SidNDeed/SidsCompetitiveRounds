@@ -3638,8 +3638,9 @@ def test_tg_a_freeze_two_minutes_from_its_end_waits_at_most_two_minutes(env):
     """With executed_at moved back by the window less 120 seconds, pins the
     wait expression's window from above (a larger one answers more than 120
     once the difference passes the seconds the case itself takes) and from
-    below within 60 seconds, and the cutoff from below within 120 seconds (a
-    cutoff shorter by 120 seconds or more answers no refusal)."""
+    below within 60 seconds (one shorter by 60 seconds or more answers 60 or
+    less), and the cutoff from below within 120 seconds (a cutoff shorter by
+    120 seconds or more answers no refusal)."""
     async def body(ctx):
         (a, b, c), s = await _world(ctx, 3)
         p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s)
@@ -3648,7 +3649,7 @@ def test_tg_a_freeze_two_minutes_from_its_end_waits_at_most_two_minutes(env):
         await _backdate(x["trade_id"], executed_at="%d seconds" % back)
         again = await propose(ctx, "retrade", b, c, [p], [r])
         assert _err(again) == (409, "recently_traded"), again
-        assert 60 <= again[1]["retry_after"] <= 120, again
+        assert 61 <= again[1]["retry_after"] <= 120, again
     scenario(env, body)
 
 
@@ -3656,8 +3657,9 @@ def test_tg_a_decline_two_minutes_from_its_end_waits_at_most_two_minutes(env):
     """With closed_at moved back by the window less 120 seconds, pins the
     wait expression's window from above (a larger one answers more than 120
     once the difference passes the seconds the case itself takes) and from
-    below within 60 seconds, and the cutoff from below within 120 seconds (a
-    cutoff shorter by 120 seconds or more answers no refusal)."""
+    below within 60 seconds (one shorter by 60 seconds or more answers 60 or
+    less), and the cutoff from below within 120 seconds (a cutoff shorter by
+    120 seconds or more answers no refusal)."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         t1 = await _trade(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
@@ -3667,7 +3669,7 @@ def test_tg_a_decline_two_minutes_from_its_end_waits_at_most_two_minutes(env):
         await _backdate(t1["trade_id"], closed_at="%d seconds" % back)
         ans = await propose(ctx, "prop2", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         assert _err(ans) == (409, "cooldown_declined"), ans
-        assert 60 <= ans[1]["retry_after"] <= 120, ans
+        assert 61 <= ans[1]["retry_after"] <= 120, ans
     scenario(env, body)
 
 
@@ -3675,8 +3677,9 @@ def test_tg_a_reversal_two_minutes_from_its_end_waits_at_most_two_minutes(env):
     """With reversed_at moved back by the window less 120 seconds, pins the
     wait expression's window from above (a larger one answers more than 120
     once the difference passes the seconds the case itself takes) and from
-    below within 60 seconds, and the cutoff from below within 120 seconds (a
-    cutoff shorter by 120 seconds or more answers no refusal)."""
+    below within 60 seconds (one shorter by 60 seconds or more answers 60 or
+    less), and the cutoff from below within 120 seconds (a cutoff shorter by
+    120 seconds or more answers no refusal)."""
     async def body(ctx):
         (a, b), s = await _world(ctx)
         x = await _executed(ctx, a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
@@ -3686,12 +3689,12 @@ def test_tg_a_reversal_two_minutes_from_its_end_waits_at_most_two_minutes(env):
         await _backdate(x["trade_id"], reversed_at="%d seconds" % back)
         ans = await propose(ctx, "prop", a, b, [await _print(ctx, a, s)], [await _print(ctx, b, s)])
         assert _err(ans) == (409, "cooldown_reversal"), ans
-        assert 60 <= ans[1]["retry_after"] <= 120, ans
+        assert 61 <= ans[1]["retry_after"] <= 120, ans
     scenario(env, body)
 
 
 def test_tg_a_freeze_two_minutes_past_its_end_refuses_nothing(env):
-    """Pins the freeze's cutoff from above within 120 seconds: with
+    """Pins the freeze's cutoff from above within 120 seconds plus the seconds the case itself takes: with
     executed_at moved back by the window plus 120 seconds, B's re-trade of
     the print commits."""
     async def body(ctx):
@@ -3706,7 +3709,7 @@ def test_tg_a_freeze_two_minutes_past_its_end_refuses_nothing(env):
 
 
 def test_tg_a_decline_two_minutes_past_its_end_refuses_nothing(env):
-    """Pins the decline cooldown's cutoff from above within 120 seconds:
+    """Pins the decline cooldown's cutoff from above within 120 seconds plus the seconds the case itself takes:
     with closed_at moved back by the window plus 120 seconds, A's next
     proposal to B commits."""
     async def body(ctx):
@@ -3722,7 +3725,7 @@ def test_tg_a_decline_two_minutes_past_its_end_refuses_nothing(env):
 
 
 def test_tg_a_reversal_two_minutes_past_its_end_refuses_nothing(env):
-    """Pins the reversal cooldown's cutoff from above within 120 seconds:
+    """Pins the reversal cooldown's cutoff from above within 120 seconds plus the seconds the case itself takes:
     with reversed_at moved back by the window plus 120 seconds, A's next
     proposal to B commits."""
     async def body(ctx):
@@ -3763,19 +3766,20 @@ def test_tg_a_gold_receipt_two_minutes_from_its_window_end_waits_at_most_two_min
     """With the receipt moved back by the window less 120 seconds, pins the
     caller's window from above (a longer one answers more than 120 once the
     difference passes the seconds the case itself takes) and from below
-    within 60 seconds; for the week, also the statement's 7-day cutoff from
+    within 60 seconds (one shorter by 60 seconds or more answers 60 or less,
+    or stops counting the receipt); for the week, also the statement's 7-day cutoff from
     below within 120 seconds (a cutoff shorter by 120 seconds or more drops
     the receipt and the accept commits)."""
     answer = scenario(env, lambda ctx: _tg_gold_aged(ctx, key, window - 120))
     assert _err(answer) == (409, "gold_receive_cap"), answer
-    assert 60 <= answer[1]["retry_after"] <= 120, answer
+    assert 61 <= answer[1]["retry_after"] <= 120, answer
 
 
 @pytest.mark.parametrize("key,window", _TG_GOLD_WINDOWS)
 def test_tg_a_gold_receipt_two_minutes_past_its_window_end_counts_nothing(env, key, window):
     """With the receipt moved back by the window plus 120 seconds, the second
     accept commits. For the day this pins the caller's window from above
-    within 120 seconds. For the week the receipt is also past the statement's
+    within 120 seconds plus the seconds the case itself takes. For the week the receipt is also past the statement's
     7-day cutoff, so the case turns red only when both that cutoff and the
     caller's window reach 120 seconds past the week."""
     answer = scenario(env, lambda ctx: _tg_gold_aged(ctx, key, window + 120))
