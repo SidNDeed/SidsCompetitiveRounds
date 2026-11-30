@@ -159,6 +159,20 @@ _CAPTURE = [
     ("unbound", "_qscrub_capture_refused", "window_owned"),
 ]
 
+# The janitor's rows, each in its own transaction of the pass's own session: a busy key rolls back before the next
+# row, a judged row commits, and the per-row handler rolls back or, when its own rollback raises, the pass returns,
+# so no later row's take runs while this row's keys may be held. The walk does not end a transaction at a commit or
+# a rollback of the function's own session, so it reads the loop as one transaction; these facts are the proof.
+_QDIG_ROW_ENDS = ("try_form=True):\n                    await db.rollback()\n                    continue",
+                  "                await db.commit()\n            except Exception as ex:")
+_QDIG_HANDLER_END = ("                    await db.rollback()\n"
+                     "                except Exception as rb:\n"
+                     "                    print(f\"[QDIG] pass ended at row {c['id']}: rollback failed: "
+                     "{type(rb).__name__}: {rb}\")\n"
+                     "                    return filed\n"
+                     "        now = time.monotonic()")
+_QDIG_END = [("src", "_qdig_janitor_pass", t) for t in _QDIG_ROW_ENDS + (_QDIG_HANDLER_END,)]
+
 # Item 43's action gate (_qscrub_action_gate), the first taking call of Accept and Credit: the open ids of the
 # held row, shared, in the one identity order. The ban gate after it (submit_ffa_match's for Accept,
 # _qapply_credit's for Credit) asks shared, for the stored report's players and its reporter, read by the strict
@@ -301,6 +315,16 @@ PROOFS = {
     ("_qscrub_take_keys", "_ban_lock_and_gate", "_qscrub_take_keys"): dict(
         how="P2a-typed", base=False, entries={"main.admin_accept_quarantine", "main.admin_credit_quarantine"},
         typed=_QGATE_TYPED, facts=_QGATE + _CAPTURE),
+    # Item 43, the janitor's double take (ruled 2026-11-30): _qdig_janitor_pass takes each candidate row's keys in
+    # that row's own transaction, which ends by its commit, by a rollback, or, when the handler's own rollback
+    # raises, by the pass's return (_QDIG_END): the next row's take is the first taking call of a new transaction
+    # (P1); queue_cleanup_loop reaches the pass through _qdig_janitor_step. Accept's and Credit's second take is
+    # the capture take (_CAPTURE).
+    ("_qscrub_take_keys", "_qscrub_take_keys"): dict(
+        how="P1", base=False,
+        entries={"main._qdig_janitor_pass", "main.admin_accept_quarantine", "main.admin_credit_quarantine",
+                 "main.queue_cleanup_loop"},
+        facts=_QDIG_END + _CAPTURE),
 }
 
 
@@ -349,6 +373,20 @@ def test_v_mutant_another_key_expression_breaks_the_proof():
     assert check_fact(("arg", "submit_match", "_ban_lock_and_gate", 1, "_sids"), m2)
     # control: the unchanged tree proves both
     assert not any(check_fact(f) for f in facts)
+
+
+def test_v_mutant_the_janitor_goes_on_after_a_failed_rollback():
+    """Mutant: the handler swallows its rollback's failure and goes on to the next row (the code before the
+    ruling): the P1 row's facts fail, so test_v_every_proof_fact_holds turns red. A second mutant drops the judged
+    row's commit. Control: the unchanged tree, every fact of the row holds."""
+    row = PROOFS[("_qscrub_take_keys", "_qscrub_take_keys")]
+    m = _mutated("_qdig_janitor_pass", "                    return filed\n        now = time.monotonic()",
+                 "                    pass\n        now = time.monotonic()")
+    assert [check_fact(f, m) for f in row["facts"] if check_fact(f, m)], "the swallowed failure went unseen"
+    m2 = _mutated("_qdig_janitor_pass", "                await db.commit()\n            except Exception as ex:",
+                  "                pass\n            except Exception as ex:")
+    assert [check_fact(f, m2) for f in row["facts"] if check_fact(f, m2)], "the dropped commit went unseen"
+    assert not any(check_fact(f) for f in row["facts"])
 
 
 def test_v_mutant_a_stronger_mode_breaks_the_proof():

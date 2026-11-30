@@ -81335,7 +81335,7 @@ async def _qdig_janitor_pass() -> int:
     time-boxes the whole pass (_qdig_janitor_step). Bodies decoded per
     pass: at most QDIG_JANITOR_PAGE x QDIG_BODY_MAX_BYTES (5 MiB) in the
     filing step, plus QDIG_DECODE_BUDGET_BYTES in a census. Returns how
-    many rows it filed."""
+    many rows it filed; a row's rollback that fails ends the pass there, census and all."""
     from database import async_session
     filed = 0
     async with async_session() as db:
@@ -81375,8 +81375,9 @@ async def _qdig_janitor_pass() -> int:
                 print(f"[QDIG] row {c['id']} not judged: {type(ex).__name__}: {ex}")
                 try:
                     await db.rollback()
-                except Exception:
-                    pass
+                except Exception as rb:  # the row's keys may still be held: no later row is taken in this pass
+                    print(f"[QDIG] pass ended at row {c['id']}: rollback failed: {type(rb).__name__}: {rb}")
+                    return filed
         now = time.monotonic()
         if _qdig_state["count_at"] is None or now - _qdig_state["count_at"] >= QDIG_COUNT_EVERY_S:
             # The census is stamped as tried before it runs: a census that
