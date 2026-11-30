@@ -720,10 +720,10 @@ def test_a_banned_host_s_lobby_and_the_next_member_s_deletion_after_the_tombston
         at = _parks(env)
         spot = at(RELAY_PASS_MARK, "before")
         td = asyncio.create_task(_delete(env, p))
-        await _parked(spot, td)            # past the tombstone; P's lobby row held (main.py:49084-49087)
+        await _parked(spot, td)            # past the tombstone; P's lobby row held (main.py:49130-49133)
         tb = asyncio.create_task(env.call(_ban_route(mod, h)))
         state, w = await _settle(env, tb, by=spot.pid)
-        assert state == "waits", (state, w)   # the ban core's FOR NO KEY UPDATE on the lobby row (main.py:53251-53253)
+        assert state == "waits", (state, w)   # the ban core's FOR NO KEY UPDATE on the lobby row (main.py:53297-53299)
         await _past_deadlock_check(env)
         a, b = await _finish([td, tb], [spot])
         out = capsys.readouterr().out

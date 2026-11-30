@@ -4822,3 +4822,517 @@ def test_tg_c6_control_without_the_hold_each_accept_meets_the_refreshes_it_made_
         want["savepoints"] += 2 * len(_C6_REFRESH)
         assert parts == want, (n, distinct, gold, parts)
         assert len(statements) == total + 3 * len(_C6_REFRESH)
+
+
+# ======================================================================
+# PC-TRADE-ANSWER-1: a card trade handler whose transaction committed answers
+# from what it read and built before its commit; nothing after the commit
+# reads the database for the answer or the log line.
+#
+# T1 pauses a handler AT ITS COMMIT, whatever its statement order:
+# AsyncSession.commit is wrapped for the test, and the task the gate names
+# stops right after its first commit has returned. While it stands there a
+# data deletion of the other party runs to its end on its own connection and
+# removes the trade's row; then the handler goes on. The answer must be the 200
+# of the committed state: the probe, main's own projection of the trade read on
+# another connection at the gate, before the deletion.
+
+def _pa_commit_gate(ctx, task):
+    from sqlalchemy.ext.asyncio import AsyncSession
+    g = Gate()
+    orig = AsyncSession.commit
+
+    async def commit(self, *a, **k):
+        result = await orig(self, *a, **k)
+        me = asyncio.current_task()
+        if me is not None and me.get_name() == task and not g.reached.is_set():
+            g.reached.set()
+            await g.go.wait()
+        return result
+    ctx.env.monkeypatch.setattr(AsyncSession, "commit", commit)
+    return g
+
+
+async def _pa_probe(ctx, trade_id, viewer, request=REQ):
+    """main's projection of the trade from `viewer`'s side, on its own
+    connection (None when the row is gone)."""
+    maker = await ctx.session("probe")
+    async with maker() as db:
+        return await main._pc_trade_projection(db, request, trade_id, viewer.pid)
+
+
+async def _pa_delete_to_end(ctx, g, name, who):
+    """`who`'s data deletion, run to its end while the gate `g` holds its
+    handler; fails (releasing the gate) when the deletion waits on a lock."""
+    task = _task(delete_data(ctx, name, who), name)
+    how = await ctx.lock_or_done(name, task)
+    if how != "done":
+        g.go.set()
+        pytest.fail("the deletion waited on a lock while the handler stood at its gate")
+    return await task
+
+
+async def _pa_act(ctx, name, fn, action, actor, trade, request, nonce=None):
+    """_act with a request of the caller's choice (its X-Locale)."""
+    nonce = nonce or _nonce()
+    sig = _sign(_pc.canon_trade(actor.steam, nonce, action, trade["trade_id"], trade["digest"]))
+    return await _call(ctx, name, fn, request=request, steam_id=actor.steam, sig=sig, nonce=nonce,
+                       trade_id=trade["trade_id"], digest=trade["digest"])
+
+
+def _pa_refusal(code, permanent=True, state=None):
+    return {"error": code, "permanent": permanent, "state": state, "retry_after": None}
+
+
+_PA_TRADES_OF = "SELECT count(*) FROM pc_trades WHERE pair_lo = $1::uuid OR pair_hi = $1::uuid"
+_PA_PRINT = "SELECT count(*) FROM pc_prints WHERE id = $1::uuid"
+
+
+def test_pa_t1_a_proposal_answers_its_trade_when_a_deletion_lands_after_its_commit(env):
+    """T1, propose: x proposes q for y's p; the gate holds the proposal right
+    after its commit; y's data deletion removes the trade; the proposal still
+    answers 200 with the trade as committed (replayed false)."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        g = _pa_commit_gate(ctx, "pro")
+        pro = _task(propose(ctx, "pro", x, y, [q], [p]), "pro")
+        await ctx.reached(g, "the proposal's commit")
+        tid = await _val("SELECT CAST(id AS text) FROM pc_trades WHERE proposer = $1::uuid", x.pid)
+        want = await _pa_probe(ctx, tid, x)
+        dele = await _pa_delete_to_end(ctx, g, "del", y)
+        g.go.set()
+        return dict(tid=tid, want=want, dele=dele, ans=await pro, trades=await _val(_PA_TRADES_OF, x.pid),
+                    holds=await _val("SELECT count(*) FROM pc_trade_holds WHERE print_id = $1::uuid", q),
+                    q=await _owner(q), p=await _val(_PA_PRINT, p), x=x.pid)
+    out = scenario(env, body)
+    want = out["want"]
+    assert out["tid"] is not None and want is not None and want["state"] == "proposed", out
+    assert out["dele"][0] == 200, out
+    assert out["ans"] == (200, {**want, "replayed": False}), out["ans"]
+    assert (out["trades"], out["holds"], out["q"], out["p"]) == (0, 0, out["x"], 0), out
+
+
+def test_pa_t1_an_accept_answers_its_executed_trade_when_a_deletion_lands_after_its_commit(env):
+    """T1, accept: the gate holds y's accept right after its commit; x's data
+    deletion removes the trade and the print y gave (now x's); the accept
+    still answers 200 with the executed trade and `received`."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        t = await _trade(ctx, x, y, [q], [p])
+        g = _pa_commit_gate(ctx, "acc")
+        acc = _task(accept(ctx, "acc", y, t), "acc")
+        await ctx.reached(g, "the accept's commit")
+        at_gate = await _status(t["trade_id"])
+        want = await _pa_probe(ctx, t["trade_id"], y)
+        dele = await _pa_delete_to_end(ctx, g, "del", x)
+        g.go.set()
+        return dict(at_gate=at_gate, want=want, dele=dele, ans=await acc,
+                    trades=await _val(_PA_TRADES_OF, x.pid), p=await _val(_PA_PRINT, p),
+                    q=await _owner(q), y=y.pid, leaked=await _val(_LEAKED_SQL))
+    out = scenario(env, body)
+    want = out["want"]
+    assert out["at_gate"] == "executed" and want is not None and want["state"] == "executed", out
+    assert out["dele"][0] == 200, out
+    assert out["ans"] == (200, {**want, "replayed": False, "received": want["get"]}), out["ans"]
+    assert (out["trades"], out["p"], out["q"], out["leaked"]) == (0, 0, out["y"], 0), out
+
+
+def test_pa_t1_a_decline_answers_its_closed_trade_when_a_deletion_lands_after_its_commit(env):
+    """T1, close: the gate holds y's decline right after its commit; x's data
+    deletion removes the trade; the decline still answers 200 with the
+    declined trade (replayed false)."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        t = await _trade(ctx, x, y, [q], [p])
+        g = _pa_commit_gate(ctx, "dec")
+        dec = _task(decline(ctx, "dec", y, t), "dec")
+        await ctx.reached(g, "the decline's commit")
+        at_gate = await _status(t["trade_id"])
+        want = await _pa_probe(ctx, t["trade_id"], y)
+        dele = await _pa_delete_to_end(ctx, g, "del", x)
+        g.go.set()
+        return dict(at_gate=at_gate, want=want, dele=dele, ans=await dec,
+                    trades=await _val(_PA_TRADES_OF, x.pid), q=await _val(_PA_PRINT, q),
+                    p=await _owner(p), y=y.pid)
+    out = scenario(env, body)
+    want = out["want"]
+    assert out["at_gate"] == "declined" and want is not None and want["state"] == "declined", out
+    assert out["dele"][0] == 200, out
+    assert out["ans"] == (200, {**want, "replayed": False}), out["ans"]
+    assert (out["trades"], out["q"], out["p"]) == (0, 0, out["y"]), out
+
+
+# T3: the paths that commit nothing (a replay, an answer after a rollback)
+# and find the trade's row gone answer the route's named answer for a trade
+# that is not there, never a 500.
+
+def test_pa_t3_a_decline_replay_whose_trade_goes_after_its_read_answers_not_found(env):
+    """D2: y's decline is replayed under its nonce; the row goes between D1's
+    read and the answer's read; 404 not_found (D1's answer), nothing written."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        t = await _trade(ctx, x, y, [q], [p])
+        nonce = _nonce()
+        first = await decline(ctx, "dec", y, t, nonce=nonce)
+        g = ctx.gate("rep", "_pc_trade_projection", "pre")
+        rep = _task(decline(ctx, "rep", y, t, nonce=nonce), "rep")
+        await ctx.reached(g, "the replay before its answer's read")
+        dele = await _pa_delete_to_end(ctx, g, "del", x)
+        g.go.set()
+        return dict(first=first, dele=dele, rep=await rep, writes=_writes(ctx.statements("rep")))
+    out = scenario(env, body)
+    assert out["first"][0] == 200 and out["dele"][0] == 200, out
+    assert out["rep"] == (404, _pa_refusal("not_found")) and out["writes"] == [], out
+
+
+def test_pa_t3_a_decline_after_its_rollback_whose_trade_goes_answers_not_found(env):
+    """D3's rollback: a second decline under the same nonce waits at L2 while
+    the first commits; its claim finds no row, it rolls back, reads fresh and
+    replays; the row goes before the answer's read: 404 not_found."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        t = await _trade(ctx, x, y, [q], [p])
+        nonce = _nonce()
+        g1 = ctx.gate("d1", "_pc_trade_lock_players", "post")
+        d1 = _task(decline(ctx, "d1", y, t, nonce=nonce), "d1")
+        await ctx.reached(g1, "the first decline holding L2 and L3")
+        d2 = _task(decline(ctx, "d2", y, t, nonce=nonce), "d2")
+        how = await ctx.lock_or_done("d2", d2)
+        g2 = ctx.gate("d2", "_pc_trade_projection", "pre")
+        g1.go.set()
+        first = await d1
+        await ctx.reached(g2, "the second decline's replay after its rollback")
+        dele = await _pa_delete_to_end(ctx, g2, "del", x)
+        g2.go.set()
+        return dict(how=how, first=first, dele=dele, d2=await d2)
+    out = scenario(env, body)
+    assert out["how"] == "lock" and out["first"][0] == 200 and out["dele"][0] == 200, out
+    assert out["d2"] == (404, _pa_refusal("not_found")), out
+
+
+def test_pa_t3_an_accept_replay_whose_trade_goes_answers_executed(env):
+    """A4 (main.py's _pc_trade_closed_answer, which tests None): y accepts
+    again after the trade executed; the row goes before the answer's read;
+    409 executed with state executed, nothing written."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        t = await _trade(ctx, x, y, [q], [p])
+        first = await accept(ctx, "acc", y, t)
+        g = ctx.gate("rep", "_pc_trade_projection", "pre")
+        rep = _task(accept(ctx, "rep", y, t), "rep")
+        await ctx.reached(g, "the replayed accept before its answer's read")
+        dele = await _pa_delete_to_end(ctx, g, "del", x)
+        g.go.set()
+        return dict(first=first, dele=dele, rep=await rep, writes=_writes(ctx.statements("rep")))
+    out = scenario(env, body)
+    assert out["first"][0] == 200 and out["dele"][0] == 200, out
+    assert out["rep"] == (409, _pa_refusal("executed", state="executed")) and out["writes"] == [], out
+
+
+def _pa_accept_after_rollback(env, at):
+    """Two accepts by y: the second waits at A6 (L2) while the first, paused
+    after A8, holds the claim; the first commits; the second's claim finds no
+    row and it rolls back. `at` names where the row then goes: before the
+    fresh read ("_pc_trade_timeouts", the second call, after the rollback) or
+    before the answer's read ("_pc_trade_projection")."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        t = await _trade(ctx, x, y, [q], [p])
+        g1 = ctx.gate("a1", "_pc_trade_lock_players", "post")
+        a1 = _task(accept(ctx, "a1", y, t), "a1")
+        await ctx.reached(g1, "the first accept holding the claim")
+        a2 = _task(accept(ctx, "a2", y, t), "a2")
+        how = await ctx.lock_or_done("a2", a2)
+        g2 = ctx.gate("a2", at, "pre")
+        g1.go.set()
+        first = await a1
+        await ctx.reached(g2, "the second accept after its rollback")
+        dele = await _pa_delete_to_end(ctx, g2, "del", x)
+        g2.go.set()
+        return dict(how=how, first=first, dele=dele, a2=await a2)
+    return scenario(env, body)
+
+
+def test_pa_t3_an_accept_after_its_rollback_whose_trade_goes_before_the_fresh_read_answers_not_found(env):
+    out = _pa_accept_after_rollback(env, "_pc_trade_timeouts")
+    assert out["how"] == "lock" and out["first"][0] == 200 and out["dele"][0] == 200, out
+    assert out["a2"] == (404, _pa_refusal("not_found")), out
+
+
+def test_pa_t3_an_accept_after_its_rollback_whose_trade_goes_before_the_answer_answers_executed(env):
+    out = _pa_accept_after_rollback(env, "_pc_trade_projection")
+    assert out["how"] == "lock" and out["first"][0] == 200 and out["dele"][0] == 200, out
+    assert out["a2"] == (409, _pa_refusal("executed", state="executed")), out
+
+
+def test_pa_t3_a_proposal_replay_whose_trade_is_gone_answers_already_processed(env):
+    """P4 (_pc_trade_replay passes the row it read): x's proposal is sent
+    again under its spent nonce after y's deletion removed the trade; 409
+    already_processed, nothing written. P9 and the replay after P12's
+    rollback call the same function."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        nonce = _nonce()
+        first = await propose(ctx, "pro", x, y, [q], [p], nonce=nonce)
+        dele = await delete_data(ctx, "del", y)
+        rep = await propose(ctx, "rep", x, y, [q], [p], nonce=nonce)
+        return dict(first=first, dele=dele, rep=rep, writes=_writes(ctx.statements("rep")))
+    out = scenario(env, body)
+    assert out["first"][0] == 200 and out["dele"][0] == 200, out
+    assert out["rep"] == (409, _pa_refusal("already_processed")) and out["writes"] == [], out
+
+
+_PA_SPENT_OF = "SELECT count(*) FROM pc_trade_spent_nonces WHERE proposer = $1::uuid"
+
+
+def test_pa_p9_a_proposal_whose_nonce_another_call_spends_after_p4_and_whose_trade_goes_answers_already_processed(env):
+    """P9: x's proposal to y passes P4 with its nonce unspent and stands at
+    the gate before P8 (main._pc_trade_lock_players, pre). Meanwhile x's
+    other proposal, to z, spends the same nonce and commits, and z's data
+    deletion removes that trade (x's tombstone stays: the deletion removes
+    z's own). Released, the proposal reads the spent nonce at P9, finds its
+    trade gone and answers 409 already_processed with nothing written. The
+    handler's later claim at P12 would refuse with the same 409, so the
+    answer alone does not show P9: P9 alone gives no write and no print lock
+    (P10 never runs)."""
+    async def body(ctx):
+        (x, y, z), s = await _world(ctx, 3)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        q2, p2 = await _print(ctx, x, s), await _print(ctx, z, s)
+        nonce = _nonce()
+        g = ctx.gate("rep", "_pc_trade_lock_players", "pre")
+        rep = _task(propose(ctx, "rep", x, y, [q], [p], nonce=nonce), "rep")
+        await ctx.reached(g, "the proposal after P4, before P8")
+        spend = await propose(ctx, "spend", x, z, [q2], [p2], nonce=nonce)
+        dele = await _pa_delete_to_end(ctx, g, "del", z)
+        g.go.set()
+        ans = await rep
+        locks = _row_locks(ctx.statements("rep"))
+        return dict(spend=spend, dele=dele, ans=ans, writes=_writes(ctx.statements("rep")),
+                    print_locks=[st for st in locks if "OF pr" in st],
+                    players_locks=len([st for st in locks if "FROM players" in st]),
+                    trades=await _val(_PA_TRADES_OF, x.pid), spent=await _val(_PA_SPENT_OF, x.pid))
+    out = scenario(env, body)
+    assert out["spend"][0] == 200 and out["dele"][0] == 200, out
+    assert out["ans"] == (409, _pa_refusal("already_processed")), out["ans"]
+    assert (out["writes"], out["print_locks"]) == ([], []), out
+    assert out["players_locks"] == 2 and (out["trades"], out["spent"]) == (0, 1), out
+
+
+def test_pa_p12_a_proposal_whose_claim_finds_its_nonce_taken_and_its_trade_gone_answers_already_processed(env):
+    """P12: x's proposal to y passes P9 with its nonce unspent and stands at
+    the gate before its claim (main._pc_trade_pair_open, post: the last call
+    before P12). The plant is a committed tombstone of x's nonce naming a
+    trade that no longer exists, written by the test's own connection: under
+    L3 (x's players row, held since P8) no second proposal by x can claim
+    between P9 and P12, so a real call cannot be the plant; the tombstone's
+    insert takes only a key-share lock on x's row and does not wait. The
+    claim comes back empty, the handler rolls back, sets the two timeouts
+    again, replays, finds the trade gone and answers 409 already_processed;
+    its one write statement is the empty claim, and nothing of it stays."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        nonce, gone = _nonce(), str(uuid.uuid4())
+        g = ctx.gate("rep", "_pc_trade_pair_open", "post")
+        rep = _task(propose(ctx, "rep", x, y, [q], [p], nonce=nonce), "rep")
+        await ctx.reached(g, "the proposal after P9, before its claim")
+        try:
+            await asyncio.wait_for(_val(
+                "INSERT INTO pc_trade_spent_nonces (proposer, propose_nonce, trade_id)"
+                " VALUES ($1::uuid, $2, $3::uuid) RETURNING 1", x.pid, nonce, gone), 8.0)
+        except asyncio.TimeoutError:
+            g.go.set()
+            pytest.fail("the tombstone's insert waited while the proposal stood before its claim")
+        g.go.set()
+        ans = await rep
+        return dict(ans=ans, stmts=ctx.statements("rep"), trades=await _val(_PA_TRADES_OF, x.pid),
+                    spent=await _val(_PA_SPENT_OF, x.pid),
+                    tomb=await _val("SELECT CAST(trade_id AS text) FROM pc_trade_spent_nonces"
+                                    " WHERE proposer = $1::uuid AND propose_nonce = $2", x.pid, nonce),
+                    holds=await _val("SELECT count(*) FROM pc_trade_holds WHERE print_id = $1::uuid", q),
+                    gone=gone)
+    out = scenario(env, body)
+    assert out["ans"] == (409, _pa_refusal("already_processed")), out["ans"]
+    stmts = out["stmts"]
+    writes = _writes(stmts)
+    assert len(writes) == 1 and "pc_trade_spent_nonces" in writes[0] and "ON CONFLICT DO NOTHING" in writes[0], writes
+    i = stmts.index(writes[0])
+    after = stmts[i + 1:i + 4]
+    assert (after[0].startswith("SET LOCAL lock_timeout") and after[1].startswith("SET LOCAL statement_timeout")
+            and "FROM pc_trade_spent_nonces" in after[2]), after
+    assert (out["trades"], out["spent"], out["tomb"], out["holds"]) == (0, 1, out["gone"], 0), out
+
+
+# T4: a cosmetic read of the answer fails for real in PostgreSQL inside the
+# accept's transaction (another connection holds its table, so the read meets
+# the accept's lock_timeout of 3 s); the trade still commits and answers 200.
+# The holder is released afterwards; a handler that would wait longer (a read
+# with no timeout) is bounded by the test, which then reports it.
+
+async def _pa_hold_table(table):
+    conn = await _connect("locker")
+    tr = conn.transaction()
+    await tr.start()
+    await conn.execute("LOCK TABLE %s IN ACCESS EXCLUSIVE MODE" % table)
+    return conn, tr
+
+
+async def _pa_bounded(task, holder, bound=20.0):
+    """(finished within the bound while the table was held, the answer)."""
+    try:
+        done, _ = await asyncio.wait({task}, timeout=bound)
+    finally:
+        if holder is not None:
+            await holder[1].rollback()
+            await holder[0].close()
+    return bool(done), await task
+
+
+def test_pa_t4_a_failed_rank_colour_read_inside_the_accept_leaves_the_trade_executed(env, capsys):
+    """The rank colours (_rank_colors: its savepoint and failed_at) made due,
+    their table held: the read fails inside the accept, the savepoint takes it
+    back, the last good map (or {}) serves, and the accept answers 200 with the
+    executed trade; the answer is the projection under that same map."""
+    async def body(ctx):
+        (x, y), s = await _world(ctx)
+        q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+        t = await _trade(ctx, x, y, [q], [p])
+        ctx.env.monkeypatch.setitem(main._rank_colors_cache, "ok", False)
+        ctx.env.monkeypatch.setitem(main._rank_colors_cache, "failed_at", None)
+        holder = await _pa_hold_table("rank_role_colors")
+        in_time, ans = await _pa_bounded(_task(accept(ctx, "acc", y, t), "acc"), holder)
+        failed = main._rank_colors_cache["failed_at"] is not None
+        want = await _pa_probe(ctx, t["trade_id"], y)      # inside the suppression window: the same map, no read
+        return dict(in_time=in_time, ans=ans, failed=failed, want=want, status=await _status(t["trade_id"]),
+                    p=await _owner(p), q=await _owner(q), x=x.pid, y=y.pid)
+    out = scenario(env, body)
+    assert out["in_time"] and out["failed"], out
+    want = out["want"]
+    assert out["ans"] == (200, {**want, "replayed": False, "received": want["get"]}), out["ans"]
+    assert (out["status"], out["p"], out["q"]) == ("executed", out["x"], out["y"]), out
+    assert "[RANK] color cache refresh failed" in capsys.readouterr().out
+
+
+REQ_ES = SimpleNamespace(headers={"X-Locale": "es"}, client=SimpleNamespace(host="127.0.0.1"),
+                         query_params={}, url=SimpleNamespace(path="/"))
+_PA_ES_UNNAMED = "Jugador sin nombre"
+_PA_LABELS_SQL = r"SELECT k\.msgctxt, e\.target FROM i18n_entries e"
+
+
+def _pa_labels_case(env, block):
+    """y accepts with X-Locale es. The card's subject has no drawable name, so
+    every print carries the locale's pc.unnamed; an es entry for it is in the
+    catalogue. `block`: i18n_entries is held, so the labels read fails inside
+    the accept. Font coverage is stubbed to "every cluster drawable" (this
+    worktree has no renderer fonts, lesson 980): the test is about where the
+    labels come from, not about glyphs."""
+    assert main._pcf is not None and "pc.unnamed" in main._pcf.ENGLISH, \
+        "premise: the renderer module's built-in labels (pc_face.ENGLISH)"
+    env.monkeypatch.setattr(main._pcp, "cluster_drawable", lambda c: True)
+
+    async def body(ctx):
+        # i18n_keys holds rows at build, so the per-test reset (_reset) does
+        # not empty it: the test removes its own key (and, by its foreign
+        # key, the entry) when it ends.
+        try:
+            return await _pa_labels_body(ctx, block)
+        finally:
+            await _q("DELETE FROM i18n_keys WHERE key_id = 'pa0000000000unnm'")
+    return scenario(env, body)
+
+
+async def _pa_labels_body(ctx, block):
+    (x, y), s = await _world(ctx)
+    await _q("UPDATE players SET display_name = '' WHERE id = $1::uuid", s.pid)
+    await _q("DELETE FROM i18n_keys WHERE key_id = 'pa0000000000unnm'")     # a run cut short left it
+    await _q("INSERT INTO i18n_keys (key_id, namespace, msgctxt, source_hash, sensitive, updated_at)"
+             " VALUES ('pa0000000000unnm', 'client', $1, 'deadbeef', FALSE, now())",
+             main._pcf.ENGLISH["pc.unnamed"] + "\x04pc.unnamed")
+    await _q("INSERT INTO i18n_entries (key_id, language_code, target, state, updated_at)"
+             " VALUES ('pa0000000000unnm', 'es', $1, 'approved', now())", _PA_ES_UNNAMED)
+    q, p = await _print(ctx, x, s), await _print(ctx, y, s)
+    t = await _trade(ctx, x, y, [q], [p])
+    holder = await _pa_hold_table("i18n_entries") if block else None
+    in_time, ans = await _pa_bounded(
+        _task(_pa_act(ctx, "acc", main.pc_trade_accept, "accept", y, t, REQ_ES), "acc"), holder)
+    return dict(in_time=in_time, ans=ans, statements=ctx.statements("acc"),
+                en=await _pa_probe(ctx, t["trade_id"], y, REQ),
+                es=await _pa_probe(ctx, t["trade_id"], y, REQ_ES),
+                status=await _status(t["trade_id"]), p=await _owner(p), q=await _owner(q), x=x.pid, y=y.pid)
+
+
+def _pa_after_labels(statements):
+    """The statement right after the accept's one labels read."""
+    flat = [" ".join(s.split()) for s in statements]
+    at = [i for i, s in enumerate(flat) if re.match(_PA_LABELS_SQL, s)]
+    assert len(at) == 1, at
+    assert re.match(r"SAVEPOINT \w+$", flat[at[0] - 1]), flat[at[0] - 1]
+    return flat[at[0] + 1]
+
+
+def test_pa_t4_a_failed_labels_read_inside_the_accept_takes_the_en_labels(env, capsys):
+    """Ruling A1 (4): the labels read fails inside the accept (lock_timeout on
+    the held i18n_entries); its savepoint is rolled back, the accept takes the
+    en labels and commits: 200 with the en answer, one log line, the trade
+    executed."""
+    out = _pa_labels_case(env, block=True)
+    assert out["in_time"], out
+    en = out["en"]
+    assert out["ans"] == (200, {**en, "replayed": False, "received": en["get"]}), out["ans"]
+    assert re.match(r"ROLLBACK TO SAVEPOINT \w+$", _pa_after_labels(out["statements"]))
+    assert (out["status"], out["p"], out["q"]) == ("executed", out["x"], out["y"]), out
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[PC-TRADE] labels read failed")]
+    assert len(lines) == 1 and lines[0].startswith("[PC-TRADE] labels read failed locale=es error="), lines
+
+
+def test_pa_t4_control_the_same_accept_unblocked_answers_the_locales_labels(env, capsys):
+    """The control: the same body, the table not held: the accept answers the
+    es labels (the es entry on every print's subject name), which differ
+    from the en ones; no failure line."""
+    out = _pa_labels_case(env, block=False)
+    en, es = out["en"], out["es"]
+    assert out["in_time"], out
+    assert out["ans"] == (200, {**es, "replayed": False, "received": es["get"]}), out["ans"]
+    assert [d["subject_name"] for d in es["give"] + es["get"]] == [_PA_ES_UNNAMED] * 2, es
+    assert _PA_ES_UNNAMED not in [d["subject_name"] for d in en["give"] + en["get"]], en
+    assert re.match(r"RELEASE SAVEPOINT \w+$", _pa_after_labels(out["statements"]))
+    assert "[PC-TRADE] labels read failed" not in capsys.readouterr().out
+
+
+def test_pa_r5_a_non_en_accept_sends_the_en_statements_and_the_labels_read_in_its_savepoint(env):
+    """R5 as amended by ruling A1 (3): an accept with X-Locale es sends exactly
+    the statements of the same accept in en, in the same order, plus three in
+    one place: SAVEPOINT, the labels read, RELEASE. The time-kept states are
+    made due and refreshed by an uncounted accept first (as C6 does)."""
+    async def body(ctx):
+        traders, s = await _world(ctx, n=6)
+        trades = []
+        for a, b in zip(traders[0::2], traders[1::2]):
+            give, get = [await _print(ctx, a, s)], [await _print(ctx, b, s)]
+            trades.append((b, await _trade(ctx, a, b, give, get)))
+        _c6_stale(ctx)
+        warm = await accept(ctx, "warm", *trades[0])
+        en = await accept(ctx, "en", *trades[1])
+        es = await _pa_act(ctx, "es", main.pc_trade_accept, "accept", trades[2][0], trades[2][1], REQ_ES)
+        return warm, en, es, ctx.statements("en"), ctx.statements("es")
+    warm, en, es, en_s, es_s = scenario(env, body)
+    assert warm[0] == 200 and en[0] == 200 and es[0] == 200, (warm, en, es)
+
+    def norm(s):
+        return re.sub(r"sa_savepoint_\d+", "sa_savepoint_N", " ".join(s.split()))
+    en_n, es_n = [norm(s) for s in en_s], [norm(s) for s in es_s]
+    at = [i for i, s in enumerate(es_n) if re.match(_PA_LABELS_SQL, s)]
+    assert len(at) == 1 and not [s for s in en_n if re.match(_PA_LABELS_SQL, s)], (at, en_n)
+    i = at[0]
+    assert es_n[i - 1] == "SAVEPOINT sa_savepoint_N" and es_n[i + 1] == "RELEASE SAVEPOINT sa_savepoint_N", es_n
+    assert es_n[:i - 1] + es_n[i + 2:] == en_n
+    assert len(es_s) == len(en_s) + 3
