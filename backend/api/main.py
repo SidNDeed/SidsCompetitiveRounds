@@ -35128,7 +35128,7 @@ def _pc_trade_gold_window(receipts, window_s: float, cap: int, amount: int):
     for a, age in inside:
         left -= a
         if left + amount <= cap:
-            return total, max(int(_math.ceil(window_s - max(age, 0.0))), 1)
+            return total, max(min(int(_math.ceil(window_s - age)), int(_math.ceil(window_s))), 1)
     return total, max(int(_math.ceil(window_s)), 1)
 
 
