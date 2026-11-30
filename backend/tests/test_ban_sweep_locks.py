@@ -138,6 +138,60 @@ _MAIL = [
     ("once", "_mail_lock_identities", "ids"),
 ]
 
+# Item 43's capture take (_quarantine_report -> _qscrub_capture_refused -> _qscrub_take_keys): it runs only
+# when window_owned is False, and on that path _quarantine_report has rolled the transaction back first (the
+# rollback stands before the capture call in one block, and _window_owned is never rebound): so it is the first
+# taking call of a NEW transaction (P1), and never asks a key after the keys taken before it. When
+# window_owned is True (the window owner, whose guard holds the report's keys) it does not run.
+_CAPTURE = [
+    ("src", "_quarantine_report",
+     "if not _window_owned:\n            await db.rollback()\n"
+     "        _room = (photon_room_id or '')[:64] or None\n"
+     "        _body = payload if isinstance(payload, str) else _json.dumps(payload, default=str)\n"
+     "        if group_id is not None:\n"
+     "            await db.execute(text(\"SELECT pg_advisory_xact_lock(hashtext('mrq:' || CAST(:g AS text)))\"), "
+     "{'g': str(group_id)})\n"
+     "        _gone = await _qscrub_capture_refused(db, mode, _body, _window_owned)"),
+    ("arg", "_quarantine_report", "_qscrub_capture_refused", 3, "_window_owned"),
+    ("unbound", "_quarantine_report", "_window_owned"),
+    ("src", "_qscrub_capture_refused",
+     "if not window_owned and (not await _qscrub_take_keys(db, ids, try_form=True)):"),
+    ("unbound", "_qscrub_capture_refused", "window_owned"),
+]
+
+# Item 43's action gate (_qscrub_action_gate), the first taking call of Accept and Credit: the open ids of the
+# held row, shared, in the one identity order. The ban gate after it (submit_ffa_match's for Accept,
+# _qapply_credit's for Credit) asks shared, for the stored report's players and its reporter, read by the strict
+# model from the same body; the action gate refuses a row the scrub rewrote, so those ids are among the open
+# ids it holds (each players entry's string steam_id, the winner and the reporter). The SQL reading of the open
+# ids equals the Python one: the typed test.
+_QGATE_TYPED = (
+    "the ban gate after item 43's action gate asks only ids the action gate holds shared: the strict report's "
+    "players and reporter are among the open ids of an unrewritten held row, read by SQL as by Python",
+    "test_delete_held_reports_pg.py::test_pg_m2_the_slot_statements_agree_with_the_python_numbering")
+_QGATE = [
+    ("arg", "_qscrub_action_gate", "_qscrub_take_keys", 1, "ids"),
+    ("nokw", "_qscrub_action_gate", "_qscrub_take_keys", "try_form"),
+    ("once", "_qscrub_action_gate", "ids"),
+    ("raw", "_qscrub_take_keys", "sid", "shared"),
+    ("src", "_qscrub_action_gate", "if rec['slots'] or rec['refs'] or hits:\n"
+                                   "        raise _QapplyRefused(409, _QAPPLY_TEXTS['account'], {})"),
+    ("src", "_qapply_held", "return (row, body['report'])"),
+    ("src", "_qdig_strict_model", "return model.model_validate_json(_json.dumps(pl), strict=True)"),
+    ("arg", "admin_accept_quarantine", "submit_ffa_match", 0, "report"),
+    ("once", "admin_accept_quarantine", "report"),
+    ("arg", "submit_ffa_match", "_ban_lock_and_gate", 1, "[p.steam_id for p in report.players]"),
+    ("arg", "submit_ffa_match", "_ban_lock_and_gate", "actor", "report.reported_by_steam_id"),
+    ("nokw", "submit_ffa_match", "_ban_lock_and_gate", "exclusive"),
+    ("unbound", "submit_ffa_match", "report"),
+    ("arg", "admin_credit_quarantine", "_qapply_credit", 2, "report"),
+    ("once", "admin_credit_quarantine", "report"),
+    ("arg", "_qapply_credit", "_ban_lock_and_gate", 1, "[p.steam_id for p in report.players]"),
+    ("arg", "_qapply_credit", "_ban_lock_and_gate", "actor", "report.reported_by_steam_id"),
+    ("nokw", "_qapply_credit", "_ban_lock_and_gate", "exclusive"),
+    ("unbound", "_qapply_credit", "report"),
+]
+
 PROOFS = {
     ("pc_dance_select", "_pc_verified_actor"): dict(
         how="P2a", base=True, entries={"main.pc_dance_select"}, facts=_PC_RAW("pc_dance_select")),
@@ -226,6 +280,27 @@ PROOFS = {
         facts=[("arg", "_settle_ovt_report", "_settle_writer_ban_check", 1, "steams"),
                ("arg", "_settle_team_report", "_settle_writer_ban_check", 1, "steams"),
                ("nokw", "_settle_writer_ban_check", "_ban_lock_and_gate", "exclusive")]),
+    # Item 43 (L1 of the stack of 2026-11-29). Each later _qscrub_take_keys below is the capture take (_CAPTURE).
+    ("_ban_lock_and_gate", "_qscrub_take_keys"): dict(
+        how="P1", base=False,
+        entries={"main._ffa_readmit_janitor", "main.admin_accept_quarantine", "main.admin_credit_quarantine",
+                 "main.queue_cleanup_loop", "main.submit_ffa_match", "main.submit_team_match"},
+        facts=_CAPTURE),
+    ("_guard_identities", "_qscrub_take_keys"): dict(
+        how="P1", base=False, entries={"main.submit_team_match"}, facts=_CAPTURE),
+    ("_guard_identities", "_ban_lock_and_gate", "_qscrub_take_keys"): dict(
+        how="P2a-typed", base=False, entries={"main.submit_team_match"},
+        typed=("the report window's guard (_guard_identities, exclusive) holds every id the settle's "
+               "gate asks for: the report's players and its reporter",
+               "test_ban_sweep_window_pg.py::test_v_the_settle_gate_asks_only_keys_the_window_guard_holds"),
+        facts=[("arg", "_settle_team_report", "_settle_writer_ban_check", 1, "steams"),
+               ("nokw", "_settle_writer_ban_check", "_ban_lock_and_gate", "exclusive")] + _CAPTURE),
+    ("_qscrub_take_keys", "_ban_lock_and_gate"): dict(
+        how="P2a-typed", base=False, entries={"main.admin_accept_quarantine", "main.admin_credit_quarantine"},
+        typed=_QGATE_TYPED, facts=_QGATE),
+    ("_qscrub_take_keys", "_ban_lock_and_gate", "_qscrub_take_keys"): dict(
+        how="P2a-typed", base=False, entries={"main.admin_accept_quarantine", "main.admin_credit_quarantine"},
+        typed=_QGATE_TYPED, facts=_QGATE + _CAPTURE),
 }
 
 
