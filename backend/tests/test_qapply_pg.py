@@ -3244,9 +3244,17 @@ def test_seam_d1_credit_refuses_a_report_that_names_an_account_deleted_before_th
     changes (every row compared whole), every table both actions can write
     is unchanged and the row stays pending. The control: a report made the
     same way on a lobby of its own, every account live, is credited: 200,
-    the row credited and a players row paid."""
+    the row credited and a players row paid.
+
+    The deletion writes its ledger row under SEAM_DELETE_SECRET, and a ledger
+    row written under a secret is read under it, so the "deleted" arm's
+    Credit is made under that secret (for that arm alone: the reports carry
+    no signature, which reads as accepted only while the secret is unset).
+    Before it, the same Credit with the secret unset is refused 503 with the
+    "ledger" sentence and writes nothing: the gate cannot read the ledger.
+    The control runs first, before any ledger row exists."""
     async def body(env):
-        for arm in ("deleted", "live"):
+        for arm in ("live", "deleted"):
             lob, qid = await closed_held(env)
             await later_for(env, lob)
             rep = await env.conn.fetchval(
@@ -3260,6 +3268,15 @@ def test_seam_d1_credit_refuses_a_report_that_names_an_account_deleted_before_th
                 assert gone["steam_id"] != who and gone["deleted_at"] is not None, (
                     "D1 fixture: the deletion tombstoned the account", dict(gone))
             players, before = await seam_players(env), await tables(env)
+            if arm == "deleted":
+                monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+                ans = await credit(env, qid)
+                assert (ans.status, ans.body) == (503, T["ledger"]), (
+                    "D1 secret unset: the gate cannot read the ledger", ans)
+                assert await seam_players(env) == players, "D1 secret unset: no players row changed"
+                assert await tables(env) == before, "D1 secret unset: nothing written"
+                assert await status_of(env, qid) == "pending", "D1 secret unset: the row stays pending"
+                monkeypatch.setattr(main, "MATCH_HMAC_SECRET", SEAM_DELETE_SECRET)
             ans = await credit(env, qid)
             if arm == "deleted":
                 assert (ans.status, ans.body) == (409, T[main._QAPPLY_CHECK_TEXT["accounts"]]), (
