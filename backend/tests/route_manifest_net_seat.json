@@ -3431,7 +3431,7 @@
           ],
           "main",
           "pc_trades",
-          "82ac05e561078a51fef196a8fbcd5e3637119262"
+          "a1fb209fe8fcbcc24c1ab18cf9ef80693f0f6381"
         ],
         [
           "/api/v1/pc/trades/accept",
@@ -3440,7 +3440,7 @@
           ],
           "main",
           "pc_trade_accept",
-          "e9be886703570cbeade2a7b7d72eeec9c2d13c01"
+          "a4bfc2e5e04eb76f4838a62f626cf5f3bda6e1de"
         ],
         [
           "/api/v1/pc/trades/cancel",
