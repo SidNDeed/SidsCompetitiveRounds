@@ -55664,23 +55664,23 @@ async def team_queue_poll(steam_id: str, request: Request,
             LEASE_TTL_ASSEMBLY)) is False:
         await db.rollback()
         raise HTTPException(status_code=503, detail="admission_contended")
-    await db.commit()
-
-    # Reload our row to figure out our team.
+    # Our own queue row's team, read inside this matching's transaction, before its commit.
     me_re = await db.execute(
         text("""SELECT team_assigned, matched_at FROM team_queue WHERE player_id = :pid"""),
         {"pid": my_pid},
     )
     me_row = me_re.mappings().first()
     my_team = me_row["team_assigned"]
-
-    # Build initial matched response.
+    # The series' other three queue rows, read in the same transaction; any other count ends the request before the commit.
     peers_q = await db.execute(
         text("""SELECT player_id, steam_id, display_name, rating, region, team_assigned
                FROM team_queue WHERE series_id = :sid AND player_id != :pid"""),
         {"sid": series_id, "pid": my_pid},
     )
     peers = list(peers_q.mappings().all())
+    if len(peers) != 3:
+        raise RuntimeError(f"team_queue_poll: the matching's own read of series {series_id} found {len(peers)} peer rows, not 3")
+    await db.commit()
     teammates_pl = [
         TeamQueueMember(steam_id=p["steam_id"], display_name=p["display_name"],
                         rating=int(round(p["rating"])), region=p["region"], team_assigned=p["team_assigned"])
