@@ -91044,8 +91044,8 @@ _BAN_SESSION_BAN_SQL = (
     "SELECT pb.id, pb.reason, pb.banned_at, " + _BAN_END_COLS_SQL.format(a="pb") + " "
     "FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND " + player_ban_active_sql("pb") + " "
     "ORDER BY pb.banned_at DESC LIMIT 1")
-# Whole seconds until the account's next mint may run (60 s from the last
-# successful mint's issued_at, by the database's clock); no row: no row.
+# Whole seconds, rounded up, from NOW(), the reading transaction's start, to the spacing after the
+# account's last mint's issued_at (no row: no row); _ban_mint_wait answers at most the spacing, rounded up.
 _BAN_MINT_WAIT_SQL = (
     "SELECT CAST(CEIL(EXTRACT(EPOCH FROM (bs.issued_at + make_interval(secs => CAST(:spacing AS double precision))"
     " - NOW()))) AS BIGINT) AS wait FROM ban_sessions bs WHERE bs.steam_id = CAST(:sid AS text)")
@@ -91066,7 +91066,7 @@ def _ban_facts(ban) -> dict:
 async def _ban_mint_wait(db: AsyncSession, steam_id: str) -> int:
     wait = (await db.execute(text(_BAN_MINT_WAIT_SQL),
                              {"sid": steam_id, "spacing": BAN_MINT_SPACING_S})).scalar()
-    return int(wait) if wait is not None and wait > 0 else 0
+    return max(min(int(wait), int(_math.ceil(BAN_MINT_SPACING_S))), 1) if wait is not None and wait > 0 else 0
 
 
 def _ban_mint_spaced(wait: int):

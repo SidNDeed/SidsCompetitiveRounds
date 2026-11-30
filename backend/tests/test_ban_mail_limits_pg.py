@@ -68,7 +68,7 @@ def test_ten_minutes_then_five_a_day(monkeypatch):
     assert ra == str(det["retry_after"])
     st, det, ra = out["day"]
     # five within the day: the wait is the oldest's day end, longer than the spacing
-    assert st == 429 and det["error"] == "appeal_rate_limited" and det["retry_after"] > 600, out["day"]
+    assert st == 429 and det["error"] == "appeal_rate_limited" and 600 < det["retry_after"] <= 86400, out["day"]
     assert ra == str(det["retry_after"]) and out["n"] == 5
 
 
