@@ -458,14 +458,24 @@ def test_pg_m3_d3_a_live_account_and_an_absent_untombstoned_id_stay_byte_identic
 @pytest.mark.parametrize("banned", [False, True])
 def test_pg_m5_verdict_accept_and_credit_read_the_same_words_before_and_after_and_discard_works(banned,
                                                                                                monkeypatch):
+    # [True] pins the ORDER of the refusals: with an ACTIVE ban on the deleted
+    # participant, verdict, Accept and Credit still answer with the deleted
+    # account's word, before and after the scrub pass rewrites the row, so the
+    # account refusal stands before any ban refusal. The account deletion
+    # refuses an account under an active ban (delete_player_data's ban gate),
+    # so the ban is set AFTER the deletion: the ban route admits a ban on a
+    # deleted id. An ended ban would refuse nothing and pin no order.
     async def body(env):
         lob, qid = await held(env)
         gone = lob.sids[1]
+        await delete(env, gone)
         if banned:
             await env.conn.execute(
                 "INSERT INTO player_bans (steam_id, reason, banned_by_steam_id, expires_at)"
                 " VALUES ($1, 'fixture', $2, NOW() + INTERVAL '30 days')", gone, ADMIN)
-        await delete(env, gone)
+            assert await env.conn.fetchval(
+                "SELECT COUNT(*) FROM player_bans pb WHERE pb.steam_id = $1 AND "
+                + main.player_ban_active_sql("pb"), gone) == 1, "M5 fixture: the ban is active"
         words = []
         for _ in range(2):
             v = await verdict(env, qid)
