@@ -35,17 +35,30 @@ No statement of it is left unread:
       cannot reach the formation writes. A list goes on when anything
       await-like follows the end in it, when nothing follows it, or when it
       ends any other way. The span holds no `try`, so no raise is caught
-      inside it.
+      inside it, and no `with` or `async with` outside _WITH_FROZEN (empty:
+      the span holds none), so no context manager can stop one (R7).
   (helpers) Every function awaited by name in the span is free of commit and
       rollback over the closure of calls by name in main.py (module-level
       defs; `.commit(` / `.rollback(` on any receiver), except two lists,
       each reason checked on the code. _RAISE_ONLY: functions whose every
       transaction end stands in a statement list that ends in a raise on
-      every path, reached with no try on the way; any helper reaching only
-      these passes by that listing. _LISTED: helpers reaching another end,
-      each with its reason. A listed reason that no longer holds is refused. An
-      awaited call by attribute in the span is refused (the closure cannot
-      follow it).
+      every path; any helper reaching only these passes by that listing.
+      _LISTED: helpers reaching another end, each with its reason. A listed
+      reason that no longer holds is refused. An awaited call by attribute
+      in the span is refused (the closure cannot follow it).
+      Nothing between a listed end and the end of the request may stop the
+      exception that follows the end, or take the control back after it. At
+      each listed end (_ends_exit, through _holder_problems), refused: a try
+      that holds the end in its body, at any depth, with a handler that does
+      not leave by a raise (R1, R2); a try whose finally holds a return,
+      break or continue (R3); a with or async with whose context is not in
+      _WITH_FROZEN (R4); a nested def, lambda or class (R5); a decorator on
+      the function. What holds each listed end is a frozen table,
+      _END_HOLDERS, compared on the code. On the way, in every function of
+      the helper's closure other than the ender, and at the relock's call
+      (_way_problems), a call that reaches the ender is refused inside any
+      try, inside a with not in _WITH_FROZEN (R6), or inside a nested def,
+      lambda or class, as is a decorator on its function.
   (a) a BOUND after the lease gate (the `if (await _lease_acquire_many(...))
       is False:` that raises 503): the await-like nodes of the top-level
       statements after it are exactly three, in source order: the
@@ -97,9 +110,11 @@ Five more rules (ORDER ADD 2 and ADD 3), each with its measure frozen below:
       call added to the span, awaited or not (control c3).
 
 What a reader of syntax cannot see: the calls and the awaits of the span are
-frozen and the awaited helpers' closure is read, so what is not read is a
-transaction end reached from inside a function the span already calls, with
-no use of a session's name.
+frozen, the awaited helpers' closure is read, and every try, with, nested
+def and decorator between a listed end and the span is read, so what is not
+read is a transaction end reached from inside a function the span already
+calls with no use of a session's name, and what runs above the route
+function itself once the poll has raised.
 
 A shape the check does not read is refused, never skipped. TPA_MAIN_SRC, when
 set, names the file to read instead of backend/api/main.py: the control and
@@ -149,9 +164,10 @@ _SPAN_FROZEN = [
 ]
 
 # Functions of the helpers' closure whose every transaction end is followed,
-# await-free, by a raise that ends its statement list (_ends_exit checks it):
-# reached with no try on the way (_try_on_way checks it), the raise ends the
-# poll.
+# await-free, by a raise that ends its statement list, with nothing holding
+# the end that can stop that raise (_ends_exit checks both): reached with
+# nothing on the way that can stop it (_way_problems checks it), the raise
+# ends the poll.
 _RAISE_ONLY = {
     "_identity_lock_many": (
         "rolls back (main.py 19252) only in its `except` arm, whose statement "
@@ -174,9 +190,35 @@ _LISTED = {
         "once (57367) and whose answer it returns at once as ('relocked', resp) "
         "(57370); the poll returns that answer at once on 'relocked' "
         "(55520-55521); besides it, only _lease_admission_gate's raise-only "
-        "rollback, reached with no try on the way",
+        "rollback, reached with nothing on the way that can stop its raise",
         {"_team_relock_existing_series"}),
 }
+
+# What holds each listed end, measured at 431d2b33 by reading main.py: per
+# ender, its ends in source order as (kind, holders), holders innermost first
+# as (construct, where the end stands in it), each row with its reason;
+# _end_holder_problems compares it on the code.
+_END_HOLDERS = {
+    "_identity_lock_many": (
+        [("rollback", (("try", "handler"),))],
+        "its one rollback (main.py 19252) stands in the handler of the "
+        "top-level try at 19235: what a handler raises is not caught by its "
+        "own try's handlers, and that try has no finally"),
+    "_lease_admission_gate": (
+        [("rollback", (("try", "handler"),))],
+        "its one rollback (18748) stands in the `except DBAPIError` handler "
+        "of the top-level try at 18723, which has no finally"),
+    "_team_relock_existing_series": (
+        [("rollback", ()), ("commit", ())],
+        "its rollback (57424) stands in a top-level `if`, its commit (57467) "
+        "at the top level; its savepoint try at 57456 holds only an execute"),
+}
+
+# (function, context expression as written) of every with or async with that
+# may hold a listed end, a call on a way to one, or stand in the span, each
+# with its reason. Measured at 431d2b33: there is none, so every such with
+# is refused.
+_WITH_FROZEN = {}
 
 
 def _is_db_call(node, attr):
@@ -433,6 +475,10 @@ def span_entries(src, name=FUNCTION):
     span = body[k:]
     problems = [f"a try at line {n.lineno} in the span" for st in span for n in ast.walk(st)
                 if isinstance(n, ast.Try) or type(n).__name__ == "TryStar"]
+    problems += [f"a with at line {n.lineno} in the span whose context "
+                 f"{ast.unparse(it.context_expr)} is not in the frozen list"
+                 for st in span for n in ast.walk(st) if isinstance(n, (ast.With, ast.AsyncWith))
+                 for it in n.items if (name, ast.unparse(it.context_expr)) not in _WITH_FROZEN]
     par = _parents(fn)
     found = sorted(((ln, col, n) for st in span for ln, col, n in _await_like(st)),
                    key=lambda t: (t[0], t[1]))
@@ -513,24 +559,128 @@ def _closure(name, defs):
     return seen
 
 
-def _try_on_way(h, g, defs):
+_TRYS = tuple(t for t in (ast.Try, getattr(ast, "TryStar", None)) if t is not None)
+_NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+
+
+def _construct(h):
+    return {ast.With: "with", ast.AsyncWith: "async with", ast.FunctionDef: "def",
+            ast.AsyncFunctionDef: "def", ast.Lambda: "lambda",
+            ast.ClassDef: "class"}.get(type(h), "try")
+
+
+def _holders(node, fn, par):
+    """[(construct, where)] of every try, with, nested def, lambda or class
+    between `node` and its function `fn`, innermost first. where is body,
+    handler, else or finally for a try; items or body for a with; body for
+    the others."""
+    out, child, p = [], node, par.get(node)
+    while p is not None and p is not fn:
+        if isinstance(p, _TRYS):
+            out.append((p, "handler" if any(child is x for x in p.handlers) else
+                        "else" if any(child is x for x in p.orelse) else
+                        "finally" if any(child is x for x in p.finalbody) else "body"))
+        elif isinstance(p, (ast.With, ast.AsyncWith)):
+            out.append((p, "items" if any(child is x for x in p.items) else "body"))
+        elif isinstance(p, _NESTED):
+            out.append((p, "body"))
+        child, p = p, par.get(p)
+    return out
+
+
+def _leaves_by_raise(stmts):
+    """True when a handler's statement list ends in a raise and holds no
+    return, break or continue anywhere."""
+    return (bool(stmts) and isinstance(stmts[-1], ast.Raise)
+            and not any(isinstance(n, (ast.Return, ast.Break, ast.Continue))
+                        for s in stmts for n in ast.walk(s)))
+
+
+def _holder_problems(fn, node, what):
+    """Sentences for each construct between a listed end `node` and its
+    function `fn` that can stop the exception following the end or take the
+    control back after it: a try holding the end in its body, at any depth,
+    with a handler that does not leave by a raise (R1, R2); a try whose
+    finally holds a return, break or continue (R3); a with or async with
+    whose context is not in _WITH_FROZEN (R4); a nested def, lambda or class
+    (R5); and a decorator on `fn`."""
+    par = _memo("par", fn, _parents)
+    at = f"{fn.name}: {what} at line {node.lineno}"
+    bad = []
+    for h, where in _holders(node, fn, par):
+        if isinstance(h, _TRYS):
+            if where == "body":
+                bad.extend(f"{at} stands in the body of a try (line {h.lineno}) whose handler "
+                           f"at line {hd.lineno} does not leave by a raise"
+                           for hd in h.handlers if not _leaves_by_raise(hd.body))
+            bad.extend(f"{at} stands in a try (line {h.lineno}) whose finally holds a "
+                       f"{type(n).__name__.lower()} (line {n.lineno})"
+                       for s in h.finalbody for n in ast.walk(s)
+                       if isinstance(n, (ast.Return, ast.Break, ast.Continue)))
+        elif isinstance(h, (ast.With, ast.AsyncWith)):
+            bad.extend(f"{at} stands in a {_construct(h)} (line {h.lineno}) whose context "
+                       f"{ast.unparse(it.context_expr)} is not in the frozen list"
+                       for it in h.items
+                       if (fn.name, ast.unparse(it.context_expr)) not in _WITH_FROZEN)
+        else:
+            bad.append(f"{at} stands inside a nested {_construct(h)} (line {h.lineno})")
+    if fn.decorator_list:
+        bad.append(f"{fn.name}: it carries a decorator (line {fn.decorator_list[0].lineno}), "
+                   "which can stop what it raises")
+    return bad
+
+
+def _end_holders_found(fn):
+    """[(kind, ((construct, where), ...))] of `fn`'s ends in source order."""
+    par = _memo("par", fn, _parents)
+    ends = sorted(_direct_ends(fn), key=lambda c: (c.lineno, c.col_offset))
+    return [(c.func.attr, tuple((_construct(h), w) for h, w in _holders(c, fn, par)))
+            for c in ends]
+
+
+def _end_holder_problems(fn):
+    """The frozen table _END_HOLDERS for `fn`, compared on the code."""
+    if fn.name not in _END_HOLDERS:
+        return [f"{fn.name}: it ends the transaction and has no row in the frozen table "
+                "of what holds its ends"]
+    found, frozen = _end_holders_found(fn), _END_HOLDERS[fn.name][0]
+    if found != frozen:
+        return [f"{fn.name}: its ends and what holds them are {found}, frozen {frozen}"]
+    return []
+
+
+def _way_problems(h, g, defs):
     """Sentences for every call, in a function of h's closure other than g,
-    of a name that is g or reaches g, standing inside a try."""
+    of a name that is g or reaches g, that stands inside a try, inside a with
+    or async with whose context is not in _WITH_FROZEN (R6), or inside a
+    nested def, lambda or class; and for a decorator on a function that
+    holds such a call."""
     bad = []
     for f in sorted(_closure(h, defs)):
         if f == g:
             continue
-        par = _parents(defs[f])
-        for c in ast.walk(defs[f]):
+        fn = defs[f]
+        par = _memo("par", fn, _parents)
+        holds = False
+        for c in ast.walk(fn):
             if not (isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in defs
                     and (c.func.id == g or g in _closure(c.func.id, defs))):
                 continue
-            p = par.get(c)
-            while p is not None and not isinstance(p, ast.Try):
-                p = par.get(p)
-            if p is not None:
-                bad.append(f"{f}: the call of {c.func.id} at line {c.lineno}, which reaches "
-                           f"{g}, stands inside a try (line {p.lineno})")
+            holds = True
+            at = f"{f}: the call of {c.func.id} at line {c.lineno}, which reaches {g},"
+            for hh, _where in _holders(c, fn, par):
+                if isinstance(hh, _TRYS):
+                    bad.append(f"{at} stands inside a try (line {hh.lineno})")
+                elif isinstance(hh, (ast.With, ast.AsyncWith)):
+                    bad.extend(f"{at} stands in a {_construct(hh)} (line {hh.lineno}) whose "
+                               f"context {ast.unparse(it.context_expr)} is not in the frozen list"
+                               for it in hh.items
+                               if (f, ast.unparse(it.context_expr)) not in _WITH_FROZEN)
+                else:
+                    bad.append(f"{at} stands inside a nested {_construct(hh)} (line {hh.lineno})")
+        if holds and fn.decorator_list:
+            bad.append(f"{f}: it carries a decorator (line {fn.decorator_list[0].lineno}) and "
+                       f"holds a call that reaches {g}")
     return bad
 
 
@@ -541,10 +691,14 @@ def _enders(name, defs):
 def _ends_exit(fn, allow_return):
     """Sentences for each transaction end in `fn` that is not a statement of
     its own followed, await-free, by a raise (or a return when allowed) that
-    ends its list, or that stands inside a try."""
+    ends its list with no continue or break (nor a return, unless allowed)
+    after the end in it; for
+    each construct holding an end that _holder_problems refuses; and for a
+    difference from the frozen table _END_HOLDERS."""
     par = _parents(fn)
     bad = []
     for call in _direct_ends(fn):
+        bad.extend(_holder_problems(fn, call, "the end"))
         aw = par.get(call)
         stmt = par.get(aw)
         held = _holding_list(stmt, par) if isinstance(stmt, ast.Expr) else None
@@ -563,7 +717,7 @@ def _ends_exit(fn, allow_return):
                 or not isinstance(rest[-1], exits)):
             bad.append(f"{fn.name}: the end at line {call.lineno} is not followed, "
                        f"await-free, by its list's {'return or ' if allow_return else ''}raise")
-    return bad
+    return bad + _end_holder_problems(fn)
 
 
 def _listed_problems(name, defs, src_fn):
@@ -586,6 +740,7 @@ def _listed_problems(name, defs, src_fn):
         if _enders(relock, defs) - raise_only != {relock}:
             bad.append(f"{relock}: it reaches other ends")
         bad.extend(_ends_exit(defs[relock], allow_return=True))
+        bad.extend(_way_problems(name, relock, defs))
         par = _parents(res)
         calls = [n for n in ast.walk(res) if isinstance(n, ast.Call)
                  and isinstance(n.func, ast.Name) and n.func.id == relock]
@@ -655,7 +810,7 @@ def helper_violations(src, entries):
         for g in sorted(enders & set(_RAISE_ONLY)):
             out.extend(f"helpers: {n} (awaited at line {ln}) reaches {g}, whose listed reason "
                        f"no longer holds: " + p
-                       for p in _ends_exit(defs[g], allow_return=False) + _try_on_way(n, g, defs))
+                       for p in _ends_exit(defs[g], allow_return=False) + _way_problems(n, g, defs))
         other = enders - set(_RAISE_ONLY)
         if not other:
             continue
@@ -1396,3 +1551,111 @@ def test_m13_a_session_after_a_starred_argument_in_a_span_call_is_refused():
 
 def test_c4_today_every_session_passed_by_name_binds_to_a_session_and_all_rules_are_clean():
     _all_clean(_main_src())
+
+
+# -- ORDER ADD 4: nothing between a listed end and the request's end stops the raise --
+
+_GATE_LAST = "    return (all(str(hold_id) in allowed_holds for hold_id in holds), ctx_now)"
+_GATE_ENDER = "_lease_admission_gate"
+_WAY_CALL = "        await _lease_acquire(db, pid, mode, group_id, ttl_seconds,"
+_RELOCK_CALL = "    resp = await _team_relock_existing_series("
+
+
+def _line_of(src, name, text):
+    """The line number of the one line of def `name` that reads `text`."""
+    lines, fn = _fn_span(src, name)
+    seg = lines[fn.lineno - 1:fn.end_lineno]
+    assert sum(1 for x in seg if x == text) == 1, (name, text)
+    return fn.lineno + seg.index(text)
+
+
+def _before_gate_return(planted):
+    """main.py's text with `planted` standing just before the gate's last return."""
+    return _mutate(_main_src(), _GATE_ENDER, _GATE_LAST, planted + _GATE_LAST)
+
+
+def _gate_says(src, *parts):
+    _span, helpers = _span_msgs(src)
+    assert any(f"reaches {_GATE_ENDER}, whose listed reason no longer holds" in m
+               and all(p in m for p in parts) for m in helpers), helpers
+    return helpers
+
+
+def test_r1_the_reviewer_try_that_swallows_the_raise_after_a_commit_is_refused():
+    at = _line_of(_main_src(), _GATE_ENDER, _GATE_LAST)
+    src = _before_gate_return("    try:\n        await db.commit()\n"
+                              "        raise RuntimeError(\"planted\")\n"
+                              "    except RuntimeError:\n        pass\n")
+    _gate_says(src, f"{_GATE_ENDER}: the end at line {at + 1} stands in the body of a try "
+                    f"(line {at}) whose handler at line {at + 3} does not leave by a raise")
+
+
+def test_r2_a_try_further_up_that_swallows_the_raise_is_refused():
+    at = _line_of(_main_src(), _GATE_ENDER, _GATE_LAST)
+    src = _before_gate_return("    try:\n        try:\n            await db.commit()\n"
+                              "            raise RuntimeError(\"planted\")\n"
+                              "        except KeyError:\n            raise\n"
+                              "    except RuntimeError:\n        pass\n")
+    helpers = _gate_says(src, f"stands in the body of a try (line {at}) whose handler at line "
+                              f"{at + 6} does not leave by a raise")
+    assert not any(f"a try (line {at + 1})" in m for m in helpers), helpers
+
+
+def test_r3_a_finally_that_returns_after_the_end_is_refused():
+    at = _line_of(_main_src(), _GATE_ENDER, _GATE_LAST)
+    src = _before_gate_return("    try:\n        await db.commit()\n"
+                              "        raise RuntimeError(\"planted\")\n"
+                              "    finally:\n        return False, ctx_now\n")
+    _gate_says(src, f"stands in a try (line {at}) whose finally holds a return (line {at + 4})")
+
+
+def test_r4_a_with_that_holds_the_end_is_refused():
+    at = _line_of(_main_src(), _GATE_ENDER, _GATE_LAST)
+    src = _before_gate_return("    with contextlib.suppress(RuntimeError):\n"
+                              "        await db.commit()\n"
+                              "        raise RuntimeError(\"planted\")\n")
+    _gate_says(src, f"stands in a with (line {at}) whose context "
+                    "contextlib.suppress(RuntimeError) is not in the frozen list")
+
+
+def test_r5_the_end_in_a_nested_def_is_refused():
+    at = _line_of(_main_src(), _GATE_ENDER, _GATE_LAST)
+    src = _before_gate_return("    async def _planted():\n        await db.commit()\n"
+                              "        raise RuntimeError(\"planted\")\n")
+    _gate_says(src, f"the end at line {at + 1} stands inside a nested def (line {at})")
+
+
+def test_r5b_a_decorator_on_the_ender_is_refused():
+    src = _mutate(_main_src(), _GATE_ENDER, "async def _lease_admission_gate(",
+                  "@_planted_retry\nasync def _lease_admission_gate(")
+    _gate_says(src, f"{_GATE_ENDER}: it carries a decorator")
+
+
+def test_r6_a_with_on_the_way_to_the_ender_is_refused():
+    at = _line_of(_main_src(), "_lease_acquire_many", _WAY_CALL)
+    src = _mutate(_main_src(), "_lease_acquire_many", _WAY_CALL,
+                  "        with contextlib.suppress(HTTPException):\n    " + _WAY_CALL)
+    _gate_says(src, f"_lease_acquire_many: the call of _lease_acquire at line {at + 1}, which "
+                    f"reaches {_GATE_ENDER}, stands in a with (line {at}) whose context "
+                    "contextlib.suppress(HTTPException) is not in the frozen list")
+
+
+def test_r6b_a_with_around_the_relock_call_is_refused():
+    at = _line_of(_main_src(), "_team_resolve_live_family", _RELOCK_CALL)
+    src = _mutate(_main_src(), "_team_resolve_live_family", _RELOCK_CALL,
+                  "    with contextlib.suppress(HTTPException):\n    " + _RELOCK_CALL)
+    _span, helpers = _span_msgs(src)
+    assert any("the listed helper's reason no longer holds: _team_resolve_live_family: the "
+               f"call of _team_relock_existing_series at line {at + 1}, which reaches "
+               f"_team_relock_existing_series, stands in a with (line {at}) whose context "
+               "contextlib.suppress(HTTPException) is not in the frozen list" in m
+               for m in helpers), helpers
+
+
+def test_r7_a_with_in_the_span_is_refused():
+    at = _line_of(_main_src(), FUNCTION, _LEASE_COMMENT.rstrip("\n"))
+    src = _mutate(_main_src(), FUNCTION, _LEASE_COMMENT,
+                  "    with contextlib.suppress(Exception):\n        pass\n" + _LEASE_COMMENT)
+    span, _helpers = _span_msgs(src)
+    assert (f"span: a with at line {at} in the span whose context "
+            "contextlib.suppress(Exception) is not in the frozen list") in span, span
