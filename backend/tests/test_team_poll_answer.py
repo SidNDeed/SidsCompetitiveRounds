@@ -86,7 +86,10 @@ Five more rules (ORDER ADD 2 and ADD 3), each with its measure frozen below:
   (5 span-calls) every Call node of the span, awaited or not and on any
       receiver, is counted by the text of what it calls (ast.unparse of its
       func); the counts are a frozen table, and a new name, a gone name or a
-      changed count is refused.
+      changed count is refused. A called text holds the local names inside
+      it, unlike an entry of the frozen list: renaming a local that stands
+      in a called text is refused by this rule alone (control c2), as is any
+      call added to the span, awaited or not (control c3).
 
 What a reader of syntax cannot see: the calls and the awaits of the span are
 frozen and the awaited helpers' closure is read, so what is not read is a
@@ -1062,7 +1065,7 @@ def test_c1_a_comment_and_a_blank_line_in_the_span_stay_clean():
                        _IDS_LINE + "        # a planted comment\n\n"))
 
 
-def test_c2_a_local_name_of_the_span_renamed_stays_clean():
+def test_c2_a_local_name_in_a_called_text_renamed_is_refused_by_span_calls_alone():
     lines, fn = _fn_span(_main_src(), FUNCTION)
     seg = "\n".join(lines[fn.lineno - 1:fn.end_lineno])
     assert len(re.findall(r"\b_mine\b", seg)) >= 2, "the planted rename needs `_mine`"
@@ -1075,7 +1078,7 @@ def test_c2_a_local_name_of_the_span_renamed_stays_clean():
                    "(_mine_planted['queue_type'] or 'auto').lower (1 times)"])
 
 
-def test_c3_a_row_passed_to_a_call_that_is_not_awaited_stays_clean():
+def test_c3_a_row_passed_to_a_call_that_is_not_awaited_is_refused_by_span_calls_alone():
     _all_clean(_mutate(_main_src(), FUNCTION, _IDS_LINE,
                        _IDS_LINE + "        _planted = list(cands)\n"),
                span_calls=["span-calls: list is called 6 times in the span, frozen 5"])
