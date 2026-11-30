@@ -3764,8 +3764,8 @@ def test_tg_a_gold_receipt_two_minutes_from_its_window_end_waits_at_most_two_min
     caller's window from above (a longer one answers more than 120 once the
     difference passes the seconds the case itself takes) and from below
     within 60 seconds; for the week, also the statement's 7-day cutoff from
-    below within 120 seconds (a shorter cutoff drops the receipt and the
-    accept commits)."""
+    below within 120 seconds (a cutoff shorter by 120 seconds or more drops
+    the receipt and the accept commits)."""
     answer = scenario(env, lambda ctx: _tg_gold_aged(ctx, key, window - 120))
     assert _err(answer) == (409, "gold_receive_cap"), answer
     assert 60 <= answer[1]["retry_after"] <= 120, answer
