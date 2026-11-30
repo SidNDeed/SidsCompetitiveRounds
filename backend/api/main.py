@@ -55616,16 +55616,16 @@ async def team_queue_poll(steam_id: str, request: Request,
     )
     me_row = me_re.mappings().first()
     my_team = me_row["team_assigned"]
-
-    # The series' other three queue rows, read in the same transaction; no statement runs on db after its commit.
+    # The series' other three queue rows, read in the same transaction; any other count ends the request before the commit.
     peers_q = await db.execute(
         text("""SELECT player_id, steam_id, display_name, rating, region, team_assigned
                FROM team_queue WHERE series_id = :sid AND player_id != :pid"""),
         {"sid": series_id, "pid": my_pid},
     )
     peers = list(peers_q.mappings().all())
+    if len(peers) != 3:
+        raise RuntimeError(f"team_queue_poll: the matching's own read of series {series_id} found {len(peers)} peer rows, not 3")
     await db.commit()
-
     teammates_pl = [
         TeamQueueMember(steam_id=p["steam_id"], display_name=p["display_name"],
                         rating=int(round(p["rating"])), region=p["region"], team_assigned=p["team_assigned"])
