@@ -46,6 +46,22 @@
           "b9b1daed1afc7bba3e3577a8c270034e7422a326"
         ],
         [
+          "/api/v1/admin/admins/add",
+          [
+            "POST"
+          ],
+          "main",
+          "admin_roster_add"
+        ],
+        [
+          "/api/v1/admin/admins/remove",
+          [
+            "POST"
+          ],
+          "main",
+          "admin_roster_remove"
+        ],
+        [
           "/api/v1/admin/alerts",
           [
             "POST"

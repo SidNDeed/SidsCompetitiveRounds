@@ -69,6 +69,9 @@ ACTIONS: dict[str, str] = {
     "cosmetic-placement-approve": "Cosmetic placement approved",
     "cosmetic-placement-deny": "Cosmetic placement denied",
     "i18n_grant": "Language grant changed",
+    # The admin list (ROSTER-OWNER-1): the owner's two routes, and an account deletion's removal
+    "admin_add": "Admin added",
+    "admin_remove": "Admin removed",
     # Operations
     "alert_create": "Alert posted",
     "alert_revoke": "Alert withdrawn",
@@ -445,6 +448,11 @@ def _sentence(word: str, details, ended=None) -> str:
             d.get("scope"), d.get("scope") or "a scope")
         lang = d.get("language_code")
         return f"{verb} {scope} for {lang}." if lang else f"{verb} {scope}."
+    if word == "admin_add":
+        return "Added to the admin list."
+    if word == "admin_remove":
+        return ("Removed from the admin list. The account was deleted."
+                if d.get("cause") == "account_deleted" else "Removed from the admin list.")
     if word == "evidence_report":
         return "Read an evidence report."
     return f"{label(word)}."

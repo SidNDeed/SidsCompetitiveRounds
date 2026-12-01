@@ -303,6 +303,8 @@ _DYNAMIC_DDL = {
                             "foreign key, no trigger",
     "434_pc_trade_gold.sql": "adds five CHECKs to pc_trades and drops its CHECK pc_trades_two_sides (contype 'c'); "
                              "its three tables carry no foreign key; no trigger",
+    "436_admin_roster_ban_author_key.sql": "drops every foreign key of player_bans that references admin_users "
+                                           "(FK_DROPPED_DYNAMIC)",
 }
 
 

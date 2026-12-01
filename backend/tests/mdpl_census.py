@@ -258,6 +258,7 @@ NAME_LOOPS = True       # for a, b in T, T a module tuple of string tuples bound
 FK_DROPPED_DYNAMIC = {
     ("admin_actions", "parent", "admin_users"): "192_chat_moderation.sql",    # its EXECUTE at line 90
     ("mail_messages", "column", "in_reply_to"): "415_mail_send_receipts.sql",    # its EXECUTE at line 380
+    ("player_bans", "parent", "admin_users"): "436_admin_roster_ban_author_key.sql",    # its EXECUTE at line 60
 }
 # Triggers a migration creates or drops by dynamic SQL: none (the sweep of every
 # numbered migration's EXECUTE found no CREATE or DROP TRIGGER in one).

@@ -27580,7 +27580,7 @@ async def internal_chat_mod_actions_ack(
 
 
 @app.get("/api/v1/admin/admins", tags=["Admin"])
-async def admin_list_admins(
+async def admin_list_admins(request: Request,
     admin_steam_id: str = Query(...),
     hmac_signature: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
@@ -27605,7 +27605,7 @@ async def admin_list_admins(
         "granted_by_name": r["granted_by_name"],
         "granted_at": r["granted_at"].isoformat() if r["granted_at"] else None,
         "notes": r["notes"],
-    } for r in rows], "count": len(rows)}
+    } for r in rows], "count": len(rows), "viewer_is_owner": (await _roster_owner_refusal(request, admin_steam_id, db)) is None}  # ROSTER-OWNER-1 O8: steps 3 and 4 of the owner routes
 
 
 @app.get("/api/v1/admin/actions", tags=["Admin"])
@@ -49494,7 +49494,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # digit, so a longer digit run holding the id is left as it is (the
     # substring rewrite removed in round 4 is the case this rule excludes).
     # Same table, same lock mode, rows in id order.
-    await _modlog_scrub_records(db, [steam_id, _prior_discord_id], _tomb); await _ban_record_forget(db, steam_id)  # BAN-RECORD-1 R5
+    await _modlog_scrub_records(db, [steam_id, _prior_discord_id], _tomb); await _ban_record_forget(db, steam_id); await _admin_roster_forget(db, steam_id, _tomb)  # noqa: E702 -- BAN-RECORD-1 R5; ROSTER-OWNER-1 O6 (one line: main.py's line keys stay put)
 
     # Anonymize the player row. Keep rating_history / glicko / matches untouched
     # so Glicko recalcs and opponent histories stay consistent.
@@ -53409,10 +53409,10 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     # writer of a key's player_bans
     # rows holds that key's identity lock, which this core takes first (the
     # close and the insert here, _ban_set_length_core inside this core,
-    # admin_unban through its sorted identity locks). The ban row's foreign
-    # key reads the admin's admin_users row, which the application never
-    # writes or locks; the admin action row has no foreign key (migration 192
-    # dropped it) and no unique key but its random id. _moderation_case_act
+    # admin_unban through its sorted identity locks). The ban row has no
+    # foreign key to admin_users (migration 436 dropped it, as migration 192
+    # dropped the admin action row's), so neither insert checks a roster row;
+    # the admin action row has no unique key but its random id. _moderation_case_act
     # then writes its case row, which it locked before this core; it cannot
     # wait either (its ban is recorded by this core's own row, MODLOG-1).
     await _invite_bump(db, _ban_inv_ended)
@@ -89892,7 +89892,7 @@ async def _ban_kept_name(db: AsyncSession, steam_id: str) -> str | None:
 # the filtered set (the count reads it whole), pr the page in the list's
 # order; w the newest ban_details record that changed each page ban's details
 # (who wrote them: the order keeps no identity column for it). The players
-# joins are live rows only. (SELECT 1) LEFT JOIN pr gives one row even for an
+# joins read live rows, but the author's (ab) any row: a deleted author's reads "[Deleted User]" (ROSTER-OWNER-1). (SELECT 1) LEFT JOIN pr gives one row even for an
 # empty page, to carry the count.
 _BAN_LIST_SQL = (
     "WITH f AS ("
@@ -89915,7 +89915,7 @@ _BAN_LIST_SQL = (
     "        ab.display_name AS banned_by_name, wp.display_name AS details_by_name"
     "   FROM (SELECT 1) one"
     "   LEFT JOIN pr ON TRUE"
-    "   LEFT JOIN players ab ON ab.steam_id = pr.banned_by_steam_id AND ab.deleted_at IS NULL"
+    "   LEFT JOIN players ab ON ab.steam_id = pr.banned_by_steam_id"
     "   LEFT JOIN w ON w.ban_id = CAST(pr.id AS text)"
     "   LEFT JOIN players wp ON wp.steam_id = w.admin_steam_id AND wp.deleted_at IS NULL"
     "  ORDER BY pr.banned_at DESC, pr.id DESC")
@@ -92826,3 +92826,163 @@ async def admin_player_file(admin_steam_id: str = Query(...),
     if body is None:
         raise HTTPException(status_code=404, detail="unknown_player")
     return body
+
+
+# ── Owner-only changes to the admin list (ROSTER-OWNER-1) ─────────────────
+#
+# Defined in the appended tail, so no line above moves. The two routes below
+# are the application's only writers of the list besides an account
+# deletion (_admin_roster_forget); migration 436 dropped the key that tied a
+# ban's author to the list, so a row whose account wrote a ban can leave it.
+
+# The one account that may change the admin list: the maintainer's own
+# (Sid), the account SHOP_OWNER_STEAM_IDS holds. One string, not that set:
+# the shop set may name more accounts. Empty: no id is the owner, both
+# routes answer 403 owner_only and the roster read's flag is false.
+ADMIN_ROSTER_OWNER_STEAM_ID = "76561198040410653"
+
+
+def _is_roster_owner(steam_id) -> bool:
+    """True for the owner constant's id alone: the constant is not empty,
+    the id is of the moderation target's form (_mod_target_ok) and equal to
+    it. False for every id when the constant is empty."""
+    owner = ADMIN_ROSTER_OWNER_STEAM_ID
+    return bool(owner) and _mod_target_ok(steam_id) and steam_id == owner
+
+
+async def _roster_owner_refusal(request, steam_id: str, db: AsyncSession):
+    """Steps 3 and 4 of the owner routes, in that order, as (status, detail)
+    of the refusal, or None when both hold: the request carries a verified,
+    unexpired session of `steam_id` (_strict_steam_session_ok), else
+    (401, "session_required"); `steam_id` is the owner (_is_roster_owner),
+    else (403, "owner_only"). The roster read's viewer_is_owner is this
+    answer being None. Writes nothing."""
+    if not await _strict_steam_session_ok(request, steam_id, db):
+        return 401, "session_required"
+    if not _is_roster_owner(steam_id):
+        return 403, "owner_only"
+    return None
+
+
+async def _roster_owner_or_raise(request, steam_id: str, db: AsyncSession) -> None:
+    """_roster_owner_refusal's refusal raised as its HTTPException."""
+    refusal = await _roster_owner_refusal(request, steam_id, db)
+    if refusal is not None:
+        raise HTTPException(status_code=refusal[0], detail=refusal[1])
+
+
+def _roster_row_kept_or_409(target_steam_id) -> None:
+    """Step 5 of the remove route: the owner's own row is never removed by a
+    route (409 owner_row_kept), before any lock is taken."""
+    if _is_roster_owner(target_steam_id):
+        raise HTTPException(status_code=409, detail="owner_row_kept")
+
+
+# An account deletion's statements on the list and on the bans' two author
+# columns (O6 and the integrator's ruling (a)): the account's own admin row
+# leaves; every grant it wrote, every ban it wrote and every ban it lifted
+# names the deletion's tombstone instead of the raw id, as admin_actions does.
+_ADMIN_ROSTER_FORGET_DELETE_SQL = (
+    "DELETE FROM admin_users WHERE steam_id = CAST(:sid AS text) RETURNING steam_id")
+_ADMIN_ROSTER_FORGET_BANNED_BY_SQL = (
+    "UPDATE player_bans SET banned_by_steam_id = CAST(:tomb AS text)"
+    " WHERE banned_by_steam_id = CAST(:sid AS text)")
+_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL = (
+    "UPDATE player_bans SET unbanned_by_steam_id = CAST(:tomb AS text)"
+    " WHERE unbanned_by_steam_id = CAST(:sid AS text)")
+
+
+async def _admin_roster_forget(db: AsyncSession, steam_id: str, tomb: str) -> None:
+    """delete_player_data's step for the admin list, under its identity lock,
+    after the moderator log's scrub: the account's admin row is deleted; the
+    grants it wrote (admin_users.granted_by_steam_id) and the bans it wrote
+    or lifted (player_bans.banned_by_steam_id, unbanned_by_steam_id) take the
+    tombstone `tomb`. When a row left, one moderator log record: actor
+    "system", admin_remove, target the tombstone, cause account_deleted; the
+    log's players keep Steam ids only, so the record holds no raw id."""
+    params = {"sid": steam_id, "tomb": tomb}
+    gone = (await db.execute(text(_ADMIN_ROSTER_FORGET_DELETE_SQL), params)).scalar()
+    await db.execute(text(
+        "UPDATE admin_users SET granted_by_steam_id = CAST(:tomb AS text)"
+        " WHERE granted_by_steam_id = CAST(:sid AS text)"), params)
+    await db.execute(text(_ADMIN_ROSTER_FORGET_BANNED_BY_SQL), params)
+    await db.execute(text(_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL), params)
+    if gone is not None:
+        await _modlog_write(db, actor="system", action="admin_remove", target_steam_id=tomb,
+                            affected=[tomb], details={"cause": "account_deleted"})
+
+
+class _AdminRosterChangeReq(BaseModel):
+    admin_steam_id: str
+    target_steam_id: str
+    hmac_signature: str | None = None
+
+
+@app.post("/api/v1/admin/admins/add", tags=["Admin"])
+async def admin_roster_add(req: _AdminRosterChangeReq, request: Request, _slot=Depends(_pc_writer_slot),
+                           db: AsyncSession = Depends(get_db)):
+    """The owner adds an account to the admin list. Requires, in order: the
+    target in the moderation target's domain (422); the admin signature over
+    admin:{admin}:admin_add:{target} and the caller on the list under no
+    active ban (403 "Bad admin signature" / "Not an admin"); a verified
+    session of the caller (401 session_required); the caller the owner (403
+    owner_only); then the sorted identity locks with the grant re-proved
+    under them (403 "Not an admin"), a live caller (403 account_deleted) and
+    a live target account (404 player_not_found), not under an active ban
+    (409 target_banned). A target already on the list answers already_admin
+    and writes nothing; else the row (granted_by the caller) and one
+    moderator log record (admin_add) commit together. A refusal writes
+    nothing."""
+    _mod_target_or_422(req.target_steam_id)
+    await _require_admin(db, req.admin_steam_id, "admin_add", req.target_steam_id, req.hmac_signature)
+    await _roster_owner_or_raise(request, req.admin_steam_id, db)
+    rows = await _mail_lock_admin(db, req.admin_steam_id, req.target_steam_id,
+                                  missing={str(req.target_steam_id): (404, "player_not_found")})
+    _mail_actor_live_or_raise(rows, req.admin_steam_id)
+    if await _is_banned(db, req.target_steam_id) is not None:
+        raise HTTPException(status_code=409, detail="target_banned")
+    admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
+    target_w = _mail_identity_to_write(rows, req.target_steam_id)
+    added = (await db.execute(text(
+        "INSERT INTO admin_users (steam_id, granted_by_steam_id) VALUES (CAST(:t AS text), CAST(:a AS text))"
+        " ON CONFLICT (steam_id) DO NOTHING RETURNING steam_id"), {"t": target_w, "a": admin_w})).scalar()
+    if added is None:
+        return {"status": "already_admin", "steam_id": req.target_steam_id}
+    await _modlog_write(db, actor=admin_w, action="admin_add", target_steam_id=target_w, affected=[target_w])
+    await db.commit()
+    return {"status": "added", "steam_id": req.target_steam_id}
+
+
+@app.post("/api/v1/admin/admins/remove", tags=["Admin"])
+async def admin_roster_remove(req: _AdminRosterChangeReq, request: Request, _slot=Depends(_pc_writer_slot),
+                              db: AsyncSession = Depends(get_db)):
+    """The owner removes an account from the admin list. Requires, in order:
+    a target a text bind can carry (422, as admin_unban); the admin signature
+    over admin:{admin}:admin_remove:{target} and the caller on the list
+    under no active ban (403); a verified session of the caller (401
+    session_required); the caller the owner (403 owner_only); a target that
+    is not the owner (409 owner_row_kept); then the sorted identity locks
+    with the grant re-proved under them (403 "Not an admin") and a live
+    caller (403 account_deleted). The target needs no players row; one with
+    none that the deletion ledger knows is refused (403 account_deleted). A
+    target not on the list answers not_admin and writes nothing (a target
+    outside the domain then answers 422); else the row's removal and one
+    moderator log record (admin_remove) commit together."""
+    _mod_bindable_or_422(req.target_steam_id)
+    await _require_admin(db, req.admin_steam_id, "admin_remove", req.target_steam_id, req.hmac_signature)
+    await _roster_owner_or_raise(request, req.admin_steam_id, db)
+    _roster_row_kept_or_409(req.target_steam_id)
+    rows = await _mail_lock_admin(db, req.admin_steam_id, req.target_steam_id,
+                                  optional=(req.target_steam_id,))
+    _mail_actor_live_or_raise(rows, req.admin_steam_id)
+    admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
+    target_w = _mail_identity_to_write(rows, req.target_steam_id)
+    gone = (await db.execute(text(
+        "DELETE FROM admin_users WHERE steam_id = CAST(:t AS text) RETURNING steam_id"),
+        {"t": req.target_steam_id})).scalar()
+    _mod_release_or_422(req.target_steam_id, 0 if gone is None else 1)
+    if gone is None:
+        return {"status": "not_admin", "steam_id": req.target_steam_id}
+    await _modlog_write(db, actor=admin_w, action="admin_remove", target_steam_id=target_w, affected=[target_w])
+    await db.commit()
+    return {"status": "removed", "steam_id": req.target_steam_id}
