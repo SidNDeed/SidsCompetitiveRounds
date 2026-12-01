@@ -21,6 +21,7 @@ All ids are invented (QBASE below, and cf_asm's STEAM_BASE).
 import asyncio
 import inspect
 import os
+import re
 import sys
 import textwrap
 
@@ -645,6 +646,82 @@ def test_pg_the_2v2_and_1v2_pings_store_too(monkeypatch):
         og, ops = await ovt_group(env, age_s=600)
         await _ping(env, ops[0][1], og)
         assert await stored(env, "ovt", og) is not None
+    run(monkeypatch, body)
+
+
+# -- the 2v2 writer's DC marker term (the integrator's ask (d), 08:11:04Z) -------
+# The 2v2 writer's anchor is GREATEST(the last game, else the room, else the
+# creation; dc_fallback_at), so the first ping after a DC deferral is stored
+# at once whatever the 60 s throttle says, and the DC settle's hold, which
+# needs a stamp later than the marker, reads it. Driven through the writer
+# itself, never by setting the stamp.
+
+async def _store(env, gid, fn=None):
+    async def go():
+        async with env.sm() as db:
+            await (fn or main._qclose_store_in_match)(db, "team", gid)
+    return await env._call(go)
+
+
+async def _marker_case(env, *, with_marker, fn=None):
+    """A 2v2 series stored once through the writer; then (with_marker) a DC
+    deferral marker later than that stamp; then the writer again inside
+    60 s. Returns (first stamp, marker, second stamp, the DC settle's hold)."""
+    gid, ps = await team_group(env, age_s=1800, room_s=1700)
+    await _store(env, gid, fn)
+    first = await stored(env, "team", gid)
+    assert first is not None
+    marker = None
+    if with_marker:
+        marker = await env.conn.fetchval(
+            "UPDATE team_series SET dc_fallback_at = clock_timestamp(), dc_fallback_player_id = $2"
+            " WHERE id = $1 RETURNING dc_fallback_at", gid, ps[0][0])
+        assert marker > first
+    await _store(env, gid, fn)
+    second = await stored(env, "team", gid)
+    held = await env.conn.fetchval(
+        "SELECT " + main._QCLOSE_HELD_TEAM_DC + " FROM team_series WHERE id = $1", gid)
+    assert not any("[QCLOSE] in-match stamp failed" in ln for ln in env.lines), env.lines[-5:]
+    return first, marker, second, held
+
+
+def test_pg_the_2v2_writer_stores_at_once_after_a_dc_marker(monkeypatch):
+    async def body(env):
+        first, marker, second, held = await _marker_case(env, with_marker=True)
+        assert second > marker > first, (first, marker, second)
+        assert held is True
+    run(monkeypatch, body)
+
+
+def test_pg_the_2v2_writer_without_a_marker_keeps_the_throttle(monkeypatch):
+    """Control: no marker (NULL); the second call inside 60 s leaves the
+    stamp as it was, and nothing errors on the NULL."""
+    async def body(env):
+        first, marker, second, held = await _marker_case(env, with_marker=False)
+        assert marker is None and second == first, (first, second)
+        assert held is False                       # no marker: the DC hold reads nothing
+    run(monkeypatch, body)
+
+
+_MARKER_TERM = re.compile(r",\s*team_series\.dc_fallback_at\)")
+
+
+def test_pg_the_2v2_writer_without_the_marker_anchor_mutant_is_red(monkeypatch):
+    """Mutant: the writer's anchor without team_series.dc_fallback_at (the
+    GREATEST keeps its first argument alone). The case is red (the stamp
+    stays before the marker, the DC hold reads false); the control is green
+    on the same mutant."""
+    sql, n = _MARKER_TERM.subn(")", main._QCLOSE_STAMP_TEAM_SQL)
+    assert n == 1, n                               # the replaced fragment stood exactly once
+    assert "dc_fallback_at" not in sql
+
+    async def body(env):
+        fn = mutant(main._qclose_store_in_match, _QCLOSE_STAMP_TEAM_SQL=sql)
+        first, marker, second, held = await _marker_case(env, with_marker=True, fn=fn)
+        print("RED writer-without-marker-anchor", first, marker, second, held)
+        assert second == first and held is False, (first, marker, second, held)
+        first, marker, second, held = await _marker_case(env, with_marker=False, fn=fn)
+        assert marker is None and second == first and held is False    # control green
     run(monkeypatch, body)
 
 
