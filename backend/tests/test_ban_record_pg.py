@@ -1186,8 +1186,9 @@ def test_v5_no_answer_to_the_banned_account_holds_either_text(monkeypatch):
                 " VALUES ($1, $2, $3, $4, $5, 'canceled', NOW())", series, p.id, *[s.id for s in seats])
             ranked = uuid.uuid4()   # the ranked room exit's series: the account holds its first seat
             await env.conn.execute(
-                "INSERT INTO ranked_series (id, player1_id, player2_id, status, created_at)"
-                " VALUES ($1, $2, $3, 'abandoned', NOW())", ranked, p.id, seats[0].id)
+                "INSERT INTO ranked_series (id, player1_id, player2_id, status, live_p1_points, live_p2_points,"
+                " p1_series_wins, p2_series_wins, created_at, is_tournament, is_private)"
+                " VALUES ($1, $2, $3, 'abandoned', 0, 0, 0, 0, NOW(), FALSE, FALSE)", ranked, p.id, seats[0].id)
             ids = {"tournament": str(tid), "lease": str(uuid.uuid4()), "opponent": opponent.sid,
                    "series": str(series), "ranked": str(ranked)}
             ban_token = None
