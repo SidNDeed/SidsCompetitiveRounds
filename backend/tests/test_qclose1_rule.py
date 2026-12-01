@@ -495,6 +495,15 @@ CAPPED_READS = {
                  " it closes no series and carries no hold"),
         ("NONE", "mode 3: tournament stakes under a terminal bracket row; no hold")],
     "queue_cleanup_loop": [
+        # The three FFA closers count because each joins _FFA_CLOSE_RECORD_SET,
+        # whose first-leaver subqueries carry LIMIT 1 (CENSUS-CAPPED-READS-QCLOSE-1).
+        ("NONE", "the janitor's dead-lock cancel of one lobby by id; its LIMIT 1 is the close"
+                 " record's first-leaver subquery (_FFA_CLOSE_RECORD_SET); it caps no"
+                 " candidate set"),
+        ("NONE", "the dispersed close of one lobby by id; its LIMIT 1 is the close record's"
+                 " subquery; it caps no candidate set"),
+        ("NONE", "the quiet close of one lobby by id; its LIMIT 1 is the close record's"
+                 " subquery; it caps no candidate set"),
         ("NONE", "open FFA lobbies, ORDER BY random(): an open lobby is not in play"),
         ("NONE", "open 2v2 and 1v2 lobbies, ORDER BY random(): not in play"),
         ("NONE", "orphaned lobby wagers (lobby_bets): no group in play"),
@@ -505,10 +514,18 @@ CAPPED_READS = {
                  " series; it carries no hold (named in the hand-in)"),
         ("NONE", "1v1 settle catch-up: completed series only")],
     "_ffa_queue_poll_inner": [
+        ("NONE", "the sitting-over completion of one lobby by id; its LIMIT 1 is the close"
+                 " record's subquery; it caps no candidate set"),
+        ("NONE", "the poll's dead-lock reset of one lobby by id; its LIMIT 1 is the close"
+                 " record's subquery; it caps no candidate set"),
         ("NONE", "_FFA_CANDIDATE_SQL, discovery: searching queue rows, no group in play"),
         ("NONE", "_FFA_CANDIDATE_SQL, revalidation: the same rows"),
         ("NONE", "_FFA_CANDIDATE_SQL, revalidation after a drift: the same rows")],
-    "ffa_queue_leave": [],
+    "ffa_queue_leave": [
+        ("NONE", "the leave's assembly-timeout cancel of one lobby by id; its LIMIT 1 is the"
+                 " close record's subquery; it caps no candidate set"),
+        ("NONE", "the record of an all-but-one completion already made (status"
+                 " 'completed'); it closes nothing; its LIMIT 1 is the close record's subquery")],
     "team_queue_leave": [],
     "team_series_state": [],
     "ovt_queue_leave": [],
