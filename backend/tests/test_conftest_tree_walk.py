@@ -176,6 +176,17 @@ def test_one_pass_stays_affordable():
     main 732d96b1 (64.28 MiB across 1249 files as working files on a
     core.autocrlf=true checkout, the lane's seven files 0.50 MiB of it). Its
     merge of main 234ea0f8 keeps main's 72 MiB.
+
+    Measured at the client fold (its tip c861908f over main f6f351f1), 1 Dec
+    2026: the fold reads 73.47 MiB across 1492 files as working files on the
+    seat's checkout (72.37 MiB as committed blobs), every file tracked
+    (backend/tests 26.47 across 646, plugin 19.85 across 227, the Player Cards
+    art 8.80 across 29, unchanged, backend/api 7.11 across 51, backend/sql 5.83
+    across 446, tools 3.28 across 89); main f6f351f1 is 69.27 MiB across 1413
+    files as committed blobs. The fold adds 3.11 MiB and 79 files (tests +1.55,
+    plugin +1.40), no new binary directory; the ceiling moves from 72 to 80
+    MiB, about 6 MiB of headroom at the join, and the fold of this branch into
+    main takes the larger value.
     """
     # Ceiling from the measured budget (fix pass 4, logs d4-fix4-walk-measure.log
     # and d4-fix4-walk-commit.log): the fix-pass-4 working tree on 9b8e3cb0 reads
@@ -193,7 +204,7 @@ def test_one_pass_stays_affordable():
     # it with about 3 MiB of headroom and stands; the lane's 44 MiB is not carried.
     stamps = ct._source_stamps()
     total = sum(size for size, _digest in stamps.values())
-    assert total < 72 * 1024 * 1024, (
+    assert total < 80 * 1024 * 1024, (
         "one tree-movement pass now reads %.1f MiB across %d files, and it runs "
         "twice per session" % (total / 1048576.0, len(stamps)))
 
