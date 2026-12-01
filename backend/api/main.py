@@ -53534,11 +53534,11 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     sessions, queue rows, card withdrawal) and "already_banned" with the
     active ban's reason, nothing else written. With the field (1 minute to
     the maximum, or null for the maximum; a longer length is a 422 naming
-    the maximum in days): a target with no active ban is banned with
-    expires_at = its start plus the length; a target under an active ban has
-    that ban's end set (NOW() plus the length, or its start plus the maximum
-    for null; an end past its start plus the maximum is a 422 naming the
-    latest end it can have), its reason kept, no side effect of a new ban
+    the maximum in days): a target with no active ban is banned until its start
+    plus the length; a target under an active ban has that ban's end set to the
+    earlier of the change's own clock reading plus the length and its start
+    plus the maximum (the latter for null; a 422 naming the latter if NOW()
+    plus the length passes it), its reason kept, no side effect of a new ban
     repeated, one admin_actions "ban_length" row holding the old and the new
     end, and answers "length_changed". Every answer ends with expires_at
     (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
