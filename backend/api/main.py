@@ -66475,8 +66475,12 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
                 and not _in_room_exit
                 and not _startup_indeterminate
                 and not _group_game_positively_live(str(lobby_id))
-                # QCLOSE-1: a held lobby takes the departure path below,
-                # which frees the leaver only.
+                # QCLOSE-1: a held lobby takes the departure path below. It
+                # records the leaver's departure and frees the leaver; when
+                # that departure crosses all but one, it also releases the
+                # survivors' queue rows and leases, and the lobby row stays
+                # active (the hold is in game_live_now) until its report, or
+                # until the hold ends and a sweep closes it.
                 and not lrow["qheld"]):
             # I3 row 6: never on a started lobby, and the close carries its
             # record in the same statement; the rest runs only when it closed.
