@@ -109,6 +109,8 @@ ALREADY_REPORTED = ReportRefusal(409, "already_reported")
 REPORT_LIMIT = ReportRefusal(429, "report_limit")
 REPORT_NOT_FOUND = ReportRefusal(404, "report_not_found")
 ALREADY_CLOSED = ReportRefusal(409, "already_closed")
+# A closer whose account is deleted (JOIN-1; modcase_act's word for an actor who is gone).
+ACCOUNT_DELETED = ReportRefusal(403, "account_deleted")
 NO_LOG = ReportRefusal(404, "no_log")
 
 
@@ -407,6 +409,13 @@ def close_refusal(current_status):
     if current_status != "open":
         return ALREADY_CLOSED
     return None
+
+
+def closer_refusal(closer_live: bool):
+    """Closing needs a closer whose account is not deleted (JOIN-1, ruling C,
+    P1: modcase_act's rule for an actor who is gone). `closer_live` is the
+    route's reading under the closer's identity lock."""
+    return None if closer_live else ACCOUNT_DELETED
 
 
 def log_refusal(found: bool, log_stored: bool, created_at, closed_at, now):

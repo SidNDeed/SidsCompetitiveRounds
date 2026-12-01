@@ -618,6 +618,9 @@ def _close(src):
     for status in ("dismissed", "actioned"):
         assert R.close_refusal(status) == R.ALREADY_CLOSED, status
     assert (R.ALREADY_CLOSED.status, R.ALREADY_CLOSED.code) == (409, "already_closed")
+    # JOIN-1 (ruling C, P1): a closer whose account is deleted is refused as modcase_act refuses an actor.
+    assert R.closer_refusal(False) == R.ACCOUNT_DELETED and R.closer_refusal(True) is None
+    assert (R.ACCOUNT_DELETED.status, R.ACCOUNT_DELETED.code) == (403, "account_deleted")
 
 
 def test_closing_takes_one_of_two_verdicts_and_only_an_open_report():
@@ -655,7 +658,8 @@ ADMIN_ROUTES = (("admin_list_player_reports", "ACTION_LIST"), ("admin_player_rep
 BINDS = {"CLOSE_SQL": "adm id n v", "COUNTS_SQL": "", "DUPLICATE_SQL": "g k rd rp", "GAMES_SQL": "lim pid",
          "INSERT_LOG_SQL": "gz id n", "INSERT_SQL": "d e g id k r rd rp", "LIST_BY_STATUS_SQL": "lim off st",
          "LIST_SQL": "lim off", "LOG_GZ_SQL": "id", "LOG_META_SQL": "id", "MY_REPORTS_SQL": "rp",
-         "PLAYER_SQL": "s", "RECENT_SQL": "rp", "RETENTION_SQL": "", "STATUS_SQL": "id", "SWITCH_SQL": "k"}
+         "PLAYER_SQL": "s", "RECENT_SQL": "rp", "RETENTION_SQL": "", "STATUS_SQL": "id", "SUBJECT_SQL": "id",
+         "SWITCH_SQL": "k"}
 
 _ROUTE_MODS = {}
 
@@ -779,6 +783,48 @@ def test_the_reporter_is_the_account_the_session_names_and_nothing_else():
     _check(_reporter,
            lambda s: _replace(s, "ROUTES", line % "steam_id", line % "sub.reported_steam_id"),
            _control("ROUTES", "async def _facts("))
+
+
+CLOSE_LOCK = ("    rows = await main._mail_lock_identities(\n"
+              "        db, req.admin_steam_id, subject, missing={req.admin_steam_id: refused},\n"
+              "        optional=(req.admin_steam_id, subject), handles=None if pre is None else {subject: pre[1]})\n")
+CLOSE_ROW = '        "id": rid, "v": verdict, "adm": admin_id, "n": note})).first()\n'
+
+
+def _close_lock(src):
+    """JOIN-1 (ruling C, 3a and P1): in the close, ONE identity lock call
+    (modcase_act's lattice, main._mail_lock_identities, which takes the keys
+    in one _identity_lock_many call), naming the closer and the reported
+    player read from the report's row before it, stands before the closer's
+    live check, the statement that closes the row and the moderator-log
+    writer; the row's statement returns the player again and a row naming
+    another player is refused before the writer."""
+    code = _code(src["ROUTES"], "admin_close_player_report")
+    for call in ("_mail_lock_identities(", "_identity_lock_many(", "_mail_actor_live_or_raise(",
+                 "_mail_identity_to_write("):
+        assert code.count(call) == (0 if call == "_identity_lock_many(" else 1), (call, code.count(call))
+    _order(code, "pre = (await db.execute(_plr_sql(SUBJECT_SQL), {'id': rid})).first()",
+           "rows = await main._mail_lock_identities(db, req.admin_steam_id, subject, missing=",
+           "main._mail_actor_live_or_raise(rows, req.admin_steam_id)", "refusal = _plr.closer_refusal(closer_live)",
+           "actor = main._mail_identity_to_write(rows, req.admin_steam_id)",
+           "_plr_sql(CLOSE_SQL)", "if closed[1] != subject:",
+           "await _plr_modlog_close(db, actor, ", "await db.commit()")
+    sql = " ".join(_statements(src)["CLOSE_SQL"].split())
+    assert sql.endswith("RETURNING id, (SELECT p.steam_id FROM players p WHERE p.id = player_reports.reported_id)"
+                        " AS reported_steam_id"), sql
+
+
+def test_join1_the_close_locks_the_closer_and_the_reported_player_in_one_call_before_the_row():
+    _check(_close_lock,
+           lambda s: _replace(s, "ROUTES", CLOSE_LOCK, CLOSE_LOCK.replace("req.admin_steam_id, subject, missing=",
+                                                                          "req.admin_steam_id, missing=")),
+           _control("ROUTES", "def _report_id("))
+
+
+def test_join1_a_lock_taken_after_the_rows_statement_is_red():
+    _check(_close_lock,
+           lambda s: _replace(_replace(s, "ROUTES", CLOSE_LOCK, ""), "ROUTES", CLOSE_ROW, CLOSE_ROW + CLOSE_LOCK),
+           _control("ROUTES", "def _report_id("))
 
 
 def _c2(src):
@@ -917,7 +963,8 @@ def test_each_admin_route_checks_the_admin_and_the_signature_before_anything_els
 
 ENFORCED = {"_player_gate": ["_plr.pre_body_refusal("], "_read_body": ["_plr.size_refusal("],
             "submit_player_report": ["_plr.parse_submit(", "_plr.decide_submit(", "_plr.decide_submit("],
-            "admin_player_report_log": ["_plr.log_refusal("], "admin_close_player_report": ["_plr.parse_close("]}
+            "admin_player_report_log": ["_plr.log_refusal("],
+            "admin_close_player_report": ["_plr.parse_close(", "_plr.closer_refusal("]}
 
 
 def _enforced(src):

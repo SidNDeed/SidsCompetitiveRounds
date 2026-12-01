@@ -2843,7 +2843,7 @@ def test_every_answer_the_server_gives_a_submit_has_a_row_that_closes_something(
     _, src = _player_report_server_rules()
     viewer = src[src.index("\ndef parse_close("):]
     named = re.findall(r'^([A-Z_]+) = ReportRefusal\((\d+), "([a-z_]+)"\)$', src, re.M)
-    assert len(named) == 12, named
+    assert len(named) == 13, named      # JOIN-1: + ACCOUNT_DELETED, the close's (a viewer answer)
     answers = ["%s/%s" % (status, code) for name, status, code in named if name not in viewer]
     parser = src[src.index("\ndef parse_submit("):]
     parser = parser[:parser.index("\nclass ")]

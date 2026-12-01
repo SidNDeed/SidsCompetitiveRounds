@@ -29,6 +29,7 @@ import os
 import re
 import sys
 import time
+import types
 import uuid
 from datetime import timedelta
 
@@ -832,11 +833,12 @@ def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_wr
         assert r.status_code == 200, r.text
         done = writes(env.last)
         assert [head(s) for s in done] == ["INSERT INTO player_reports", "DELETE FROM player_report_logs"], done
-        # The close: the UPDATE, then the retention DELETE.
+        # The close: the UPDATE, its moderator-log record (JOIN-1), then the retention DELETE.
         r = await env.shut(adm, rid, "actioned", note="seen")
         assert r.status_code == 200, r.text
         done = writes(env.last)
-        assert [head(s, 2) for s in done] == ["UPDATE player_reports", "DELETE FROM"], done
+        assert [head(s, 3) for s in done] == ["UPDATE player_reports SET", "INSERT INTO admin_actions",
+                                              "DELETE FROM player_report_logs"], done
         assert done[-1] == retention and env.last.count(retention) == 1
         # Every GET, answered or refused: no statement that writes, and both tables as they were.
         before = await env.fingerprint()
@@ -1009,6 +1011,172 @@ def test_closing_takes_an_open_report_once_and_stores_the_verdict_the_closer_and
     run_env(monkeypatch, body, prefix="plrclose")
 
 
+# -- JOIN-1, ruling C: the close's moderator-log record ----------------------------------
+
+NO_ROW = "    if closed is None:\n"
+LIVE_CHECK = ("    try:\n"
+              "        main._mail_actor_live_or_raise(rows, req.admin_steam_id)\n"
+              "        closer_live = True\n"
+              "    except _PlrHttpError:\n"
+              "        closer_live = False\n")
+CLOSE_MUTANTS = {
+    # m-b: a close that changed no row writes (and keeps) a record too
+    "m-b": ((NO_ROW, NO_ROW + "        await _plr_modlog_close(db, req.admin_steam_id, rid, verdict, None, None)\n"
+                              "        await db.commit()\n"),),
+    # m-live: the closer's live check removed (every closer read as live)
+    "m-live": ((LIVE_CHECK, "    closer_live = True\n"),),
+}
+
+
+def _close_routes(mutant=None):
+    """The route module, or a copy of its source with a JOIN-1 mutant's
+    replacements (each must occur exactly once), executed under a name of its
+    own."""
+    if mutant is None:
+        return routes
+    with open(routes.__file__, encoding="utf-8") as fh:
+        text = fh.read()
+    for old, new in CLOSE_MUTANTS[mutant]:
+        assert text.count(old) == 1, (mutant, old)
+        text = text.replace(old, new)
+    name = "player_reports_join1_" + mutant.replace("-", "_")
+    mod = types.ModuleType(name)
+    sys.modules[name] = mod
+    try:
+        exec(compile(text, routes.__file__, "exec"), mod.__dict__)
+    finally:
+        sys.modules.pop(name, None)
+    return mod
+
+
+async def _close_records(env):
+    return [dict(r) for r in await env.conn.fetch(
+        "SELECT admin_steam_id, action, target_steam_id, affected_steam_ids, reason, details::text AS details"
+        " FROM admin_actions ORDER BY created_at, id")]
+
+
+async def _close_case(env, mod):
+    """One close, then a second close of the same report: the record the
+    close wrote, as the node asserts it. Returns the failures (empty = the
+    close is recorded once, with the ruling's actor, subject and reason)."""
+    _use_routes(env, mod)
+    adm = await env.admin()
+    reporter, reported, other = await env.players(3)
+    rid = await seed_report(env.conn, reporter.pid, reported.pid)
+    rid2 = await seed_report(env.conn, reporter.pid, other.pid)
+    note = "spoke to them in game"
+    bad = []
+    r = await env.shut(adm, rid, "actioned", note=note)
+    if r.status_code != 200:
+        return ["the close answered %s" % r.text]
+    first = await _close_records(env)
+    r = await env.shut(adm, rid, "dismissed", note="again")
+    if code(r) != (409, "already_closed"):
+        bad.append("the second close answered %s" % r.text)
+    r = await env.shut(adm, uuid.uuid4(), "dismissed")
+    if code(r) != (404, "report_not_found"):
+        bad.append("the close of no report answered %s" % r.text)
+    rows = await _close_records(env)
+    if len(first) != 1 or len(rows) != 1:
+        bad.append("records after the close and after the second close: %d, %d" % (len(first), len(rows)))
+    r = await env.shut(adm, rid2, "dismissed")             # no note: the fixed text
+    if r.status_code != 200:
+        bad.append("the close without a note answered %s" % r.text)
+    rows = await _close_records(env)
+    want = [(adm.steam, "player_reports_close", reported.steam, [reported.steam], note,
+             {"report_id": str(rid), "verdict": "actioned"}),
+            (adm.steam, "player_reports_close", other.steam, [other.steam], "Player report %s" % rid2,
+             {"report_id": str(rid2), "verdict": "dismissed"})]
+    got = [(x["admin_steam_id"], x["action"], x["target_steam_id"], list(x["affected_steam_ids"]), x["reason"],
+            json.loads(x["details"])) for x in rows]
+    if got != want:
+        bad.append("the records are not as ruled: %r" % (got,))
+    if any(reporter.steam in str(x) for x in rows):
+        bad.append("a record names the reporter")
+    return bad
+
+
+def test_join1_a_close_that_changes_the_report_writes_one_record_and_a_second_close_none(monkeypatch):
+    """JOIN-1, ruling C: a close writes exactly one moderator-log record in its
+    own transaction: player_reports_close by the closing admin, subject the
+    reported player, reason the closer's note when one was given and else the
+    fixed text naming the report, details the report's id and the verdict,
+    never the reporter; a refused close (already closed; no such report)
+    writes none."""
+    async def body(env):
+        bad = await _close_case(env, routes)
+        assert not bad, bad
+    run_env(monkeypatch, body, prefix="plrjoin")
+
+
+def _use_routes(env, mod):
+    if mod is not routes:
+        app = FastAPI()
+        app.include_router(mod.plr_router)
+        app.dependency_overrides[database.get_db] = env.app.dependency_overrides[database.get_db]
+        env.app = app
+
+
+async def _gone_closer_case(env, mod):
+    """JOIN-1 (ruling C, P1): three closers. The failures (empty = as ruled):
+    a closer whose players row is deleted while still on the admin list is
+    refused 403 account_deleted, the report unchanged and no record; an admin
+    with no players row whose id the deletion ledger knows is refused the
+    same; an admin with no players row the ledger does not know (by
+    admin_users alone) closes, closed_by NULL, one record whose actor is its
+    raw id."""
+    _use_routes(env, mod)
+    gone = await env.admin()
+    known = await env.admin(with_player=False)
+    bare = await env.admin(with_player=False)
+    reporter, reported = await env.players(2)
+    rid = await seed_report(env.conn, reporter.pid, reported.pid)
+    await env.conn.execute("UPDATE players SET deleted_at = now() WHERE id = $1", gone.pid)
+    await env.conn.execute("INSERT INTO deleted_steam_ids (steam_id_hash) VALUES ($1)",
+                           main._hash_steam_id(known.steam))
+    before = await env.fingerprint()
+    bad = []
+    for name, who in (("the gone closer", gone), ("the ledger-known id", known)):
+        r = await env.shut(who, rid, "actioned", note="seen")
+        if code(r) != (403, "account_deleted"):
+            bad.append("%s answered %s" % (name, r.text))
+    if await env.fingerprint() != before:
+        bad.append("a refused close changed the report")
+    if await _close_records(env):
+        bad.append("a refused close wrote a record: %r" % (await _close_records(env),))
+    r = await env.shut(bare, rid, "dismissed")
+    if r.status_code != 200:
+        bad.append("the bare admin's close answered %s" % r.text)
+    row = await env.conn.fetchrow("SELECT status, closed_by FROM player_reports WHERE id = $1", rid)
+    if tuple(row) != ("dismissed", None):
+        bad.append("the bare admin's close stored %r" % (tuple(row),))
+    rows = [(x["admin_steam_id"], x["action"], x["target_steam_id"]) for x in await _close_records(env)]
+    if rows != [(bare.steam, "player_reports_close", reported.steam)]:
+        bad.append("the records after the bare admin's close: %r" % (rows,))
+    return bad
+
+
+def test_join1_a_gone_closer_is_refused_and_an_admin_by_membership_alone_closes(monkeypatch):
+    async def body(env):
+        bad = await _gone_closer_case(env, routes)
+        assert not bad, bad
+    run_env(monkeypatch, body, prefix="plrjoing")
+
+
+@pytest.mark.parametrize("mutant,case,want", [
+    ("m-b", _close_case, "records after the close and after the second close: 1, 3"),
+    ("m-live", _gone_closer_case, "the gone closer answered")])
+def test_join1_each_close_record_mutant_turns_its_node_red(monkeypatch, mutant, case, want):
+    """JOIN-1, ruling C: m-b (the write made when the close changed no row,
+    and kept) and m-live (the closer's live check removed: the gone closer's
+    close goes through), each on a copy of the route module's source run
+    under a name of its own; the node's check returns the named failure."""
+    async def body(env):
+        bad = await case(env, _close_routes(mutant))
+        assert any(want in b for b in bad), bad
+    run_env(monkeypatch, body, prefix="plrjoinm")
+
+
 def test_the_log_route_serves_a_stored_log_as_text_through_the_scrub(monkeypatch):
     async def body(env):
         adm = await env.admin()
@@ -1136,9 +1304,11 @@ def test_m1_a_close_and_the_closers_deletion_queue_on_one_identity_lock(monkeypa
     account deletion takes, before it looks the closer up. Held here on a
     second connection, both requests queue behind it in the order this case
     starts them, and run in that order once it is released: a close that runs
-    first writes its closer and the deletion's sweep clears it; a close that
-    runs second finds no live closer and writes none. Either way no row names
-    the deleted account."""
+    first writes its closer and its moderator-log record, and the deletion's
+    sweep clears both; a close that runs second re-reads the closer as
+    deleted and is refused, 403 account_deleted, the report still open and no
+    record (JOIN-1, ruling C, P1: modcase_act's rule for an actor who is
+    gone). Either way no row names the deleted account."""
     async def body(env):
         adm = await env.admin()
         a, b = await env.players(2)
@@ -1159,11 +1329,21 @@ def test_m1_a_close_and_the_closers_deletion_queue_on_one_identity_lock(monkeypa
             await blocker.close()
         closed = await tasks["the close"]
         await tasks["the deletion"]
-        assert closed.status_code == 200 and closed.json() == {"ok": True, "status": "dismissed"}, closed.text
         row = await env.conn.fetchrow(
             "SELECT status, closed_by, closed_at IS NOT NULL AS closed FROM player_reports WHERE id = $1", rid)
-        assert tuple(row) == ("dismissed", None, True), tuple(row)
+        records = await env.conn.fetchval("SELECT count(*) FROM admin_actions WHERE action = 'player_reports_close'")
+        if first == "the close":
+            assert closed.status_code == 200 and closed.json() == {"ok": True, "status": "dismissed"}, closed.text
+            assert tuple(row) == ("dismissed", None, True), tuple(row)
+            assert records == 1, records
+        else:
+            assert code(closed) == (403, "account_deleted"), closed.text
+            assert tuple(row) == ("open", None, False), tuple(row)
+            assert records == 0, records
         assert await env.conn.fetchval("SELECT count(*) FROM player_reports WHERE closed_by = $1", adm.pid) == 0
+        assert await env.conn.fetchval(
+            "SELECT count(*) FROM admin_actions WHERE admin_steam_id = $1 OR target_steam_id = $1"
+            " OR $1 = ANY(affected_steam_ids)", adm.steam) == 0
     run_env(monkeypatch, body, prefix="plrcloser")
 
 

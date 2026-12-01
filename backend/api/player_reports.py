@@ -30,7 +30,8 @@ answer carries no id; the bot has no reader here.
 
 THE TWO GET ROUTES FOR PLAYERS AND ADMINS NEVER WRITE. The only statements that
 write are in the two POST routes: the submit (one report row, at most one log
-row, the retention DELETE) and the close (one UPDATE, the retention DELETE).
+row, the retention DELETE) and the close (one UPDATE, its one moderator-log
+record through main._modlog_write, the retention DELETE).
 Both refuse on a read replica.
 
 THE SUBMIT'S TRANSACTIONS. Rules 1 and 2 are read, then the body, then rules 5
@@ -361,9 +362,10 @@ CLOSE_SQL = """
 UPDATE player_reports
    SET status = :v, closed_by = :adm, closed_at = now(), close_note = :n
  WHERE id = :id AND status = 'open'
-RETURNING id
+RETURNING id, (SELECT p.steam_id FROM players p WHERE p.id = player_reports.reported_id) AS reported_steam_id
 """
 STATUS_SQL = "SELECT status FROM player_reports WHERE id = :id"
+SUBJECT_SQL = "SELECT p.steam_id, p.id FROM player_reports r JOIN players p ON p.id = r.reported_id WHERE r.id = :id"
 
 
 class PlayerReportCloseRequest(_PlrModel):
@@ -466,8 +468,10 @@ async def admin_close_player_report(
     db: _PlrDb = _plr_depends(_plr_get_db),
 ):
     """Admin: close an open report as dismissed or actioned, with an optional
-    note. The signature names the report and the verdict. Nothing else
-    happens: no sanction is applied and nobody is told."""
+    note. The signature names the report and the verdict. A close that
+    changed the report writes its one moderator-log record in the same
+    transaction (_plr_modlog_close); no sanction is applied and nobody is
+    told."""
     import main
     if main.IS_REPLICA:
         main._replica_skip("player_report_close")
@@ -479,19 +483,65 @@ async def admin_close_player_report(
     if refusal is not None:
         _plr_refuse(refusal)
     verdict, note = parsed
-    # The closer's identity lock before the closer is looked up: the lock
-    # account deletion takes (main._identity_lock_many, the same key), then the
-    # report's row, the order deletion takes them in. A deletion of the closer
-    # that holds it first commits, and the lookup below then finds no player,
-    # so no closer is written; one that comes second waits for this commit and
-    # its sweep then clears the closer written here (ask 14 R1 M1).
-    await main._identity_lock_many(db, [req.admin_steam_id])
-    admin_id = (await db.execute(_plr_sql(PLAYER_SQL), {"s": req.admin_steam_id})).scalar()
+    # The reported player, read from the report's row without a lock: the
+    # close's moderator-log record names that player, so its key is taken too.
+    pre = (await db.execute(_plr_sql(SUBJECT_SQL), {"id": rid})).first()
+    subject = None if pre is None else pre[0]
+    # The closer's and the reported player's identity locks, in ONE call
+    # (modcase_act's lattice, main._mail_lock_identities: the lock account
+    # deletion takes, the same key, then each player's row re-read under it),
+    # before the report's row is touched, the order deletion takes them in. A
+    # closer whose deletion committed first is refused (account_deleted), as
+    # modcase_act refuses an actor who is gone: re-read as the deleted row, or
+    # with no row and an id the deletion ledger knows. A closer with no row at
+    # all (an admin by admin_users alone) closes, as today, with no closer
+    # written on the report. A deletion that comes second waits for this
+    # commit and its sweep then clears the closer written here (ask 14 R1 M1)
+    # and the record's ids.
+    refused = (_plr.ACCOUNT_DELETED.status, {"error": _plr.ACCOUNT_DELETED.code})
+    rows = await main._mail_lock_identities(
+        db, req.admin_steam_id, subject, missing={req.admin_steam_id: refused},
+        optional=(req.admin_steam_id, subject), handles=None if pre is None else {subject: pre[1]})
+    try:
+        main._mail_actor_live_or_raise(rows, req.admin_steam_id)
+        closer_live = True
+    except _PlrHttpError:
+        closer_live = False
+    refusal = _plr.closer_refusal(closer_live)
+    if refusal is not None:
+        _plr_refuse(refusal)
+    actor = main._mail_identity_to_write(rows, req.admin_steam_id)
+    admin_id = (rows.get(req.admin_steam_id) or {}).get("id")
     closed = (await db.execute(_plr_sql(CLOSE_SQL), {
         "id": rid, "v": verdict, "adm": admin_id, "n": note})).first()
     if closed is None:
         status = (await db.execute(_plr_sql(STATUS_SQL), {"id": rid})).scalar()
         _plr_refuse(_plr.close_refusal(status) or _plr.ALREADY_CLOSED)
+    if closed[1] != subject:
+        # The row names another player than the one whose key is held: no
+        # record under a key this transaction does not hold. The refusal ends
+        # the request before its commit (get_db never commits), so the
+        # transaction, the row's change with it, is rolled back.
+        raise _PlrHttpError(status_code=409, detail={"error": "report_changed"})
+    await _plr_modlog_close(db, actor, closed[0], verdict, closed[1], note)
     await db.execute(_plr_sql(RETENTION_SQL))
     await db.commit()
     return {"ok": True, "status": verdict}
+
+
+async def _plr_modlog_close(db, actor, report_id, verdict, reported_steam_id, note):
+    """The moderator-log record of a close that changed a report, in the
+    close's own transaction (the caller commits, under the closer's and the
+    reported player's identity locks): the closer as the caller found it, the
+    word player_reports_close, the reported player as its subject (returned
+    again by the close's own statement), and as its reason the closer's note
+    when one was given, else a fixed text naming the report, as modcase_act
+    records its reason. The details are the report's id and the verdict; the
+    reporter is not in the record."""
+    from main import _modlog_write        # late import: main mounts this module
+    note_or_fixed = note or f"Player report {report_id}"
+    await _modlog_write(db, actor=actor, action="player_reports_close",
+                        target_steam_id=reported_steam_id,
+                        affected=[reported_steam_id] if reported_steam_id else [],
+                        reason=note_or_fixed,
+                        details={"report_id": str(report_id), "verdict": verdict})
