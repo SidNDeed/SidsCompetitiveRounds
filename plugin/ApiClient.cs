@@ -9068,6 +9068,12 @@ namespace CompetitiveRounds
         // "Loaded" distinguishes an empty list from one that was never fetched —
         // without it the panel shows "no admins" before the first request lands.
         public static bool AdminAdminsLoaded { get; private set; }
+        // ROSTER-OWNER-1 (O8): the roster answer's "viewer_is_owner", true only
+        // when the server proved this caller the owner (a verified session of
+        // the owner's account). It decides whether the roster picker shows the
+        // owner's add and remove controls; the server decides the changes
+        // themselves. False after a failed fetch and from a server without it.
+        public static bool AdminViewerIsOwner { get; private set; }
         public static bool AdminActionsLoaded { get; private set; }
         public static bool ChatMutesLoaded { get; private set; }
 
@@ -9082,6 +9088,7 @@ namespace CompetitiveRounds
             {
                 if (!ok)
                 {
+                    AdminViewerIsOwner = false;
                     AdminAdminsError = string.IsNullOrEmpty(body) ? "request failed" : body;
                     Plugin.Log.LogWarning($"[ADMIN] admins fetch failed: {Trunc120(body)}");
                     NativeUI.MarkDirty();
@@ -9091,6 +9098,7 @@ namespace CompetitiveRounds
                 try
                 {
                     CachedAdmins = ParseAdminUsers(body);
+                    AdminViewerIsOwner = ParseViewerIsOwner(body);
                     AdminAdminsLoaded = true;
                     AdminAdminsError = "";
                     Plugin.Log.LogInfo($"[ADMIN] admins: {CachedAdmins.Count}");
@@ -9099,6 +9107,7 @@ namespace CompetitiveRounds
                 }
                 catch (Exception ex)
                 {
+                    AdminViewerIsOwner = false;
                     AdminAdminsError = "response parse failed";
                     Plugin.Log.LogWarning($"[ADMIN] admins parse: {ex.Message}");
                     NativeUI.MarkDirty();
@@ -9383,28 +9392,30 @@ namespace CompetitiveRounds
         private static string ClampLen(string s, int max) =>
             string.IsNullOrEmpty(s) ? "" : (s.Length > max ? s.Substring(0, max) : s);
 
-        private static List<AdminUserEntry> ParseAdminUsers(string json)
+        private static bool ParseViewerIsOwner(string json) => AdminRosterRules.ParseViewerIsOwner(json);
+
+        /// <summary>Owner-only (ROSTER-OWNER-1): add an account to the admin list.
+        /// The server requires the admin signature, a verified session of the
+        /// caller (X-Session-Token, stamped on every request) and the caller the
+        /// owner; it answers added or already_admin.</summary>
+        public static void AdminRosterAdd(string adminSteamId, string targetSteamId, Action<bool, string> callback = null)
         {
-            var list = new List<AdminUserEntry>();
-            if (string.IsNullOrEmpty(json)) return list;
-            // display_name/notes are user-authored, so both the array boundary and
-            // the entry slicing are string-aware (#156).
-            if (!LocateArray(json, "admins", out int open, out int close)) return list;
-            foreach (string chunk in SliceTopLevelObjects(json.Substring(open + 1, close - open - 1)))
-            {
-                var e = new AdminUserEntry
-                {
-                    steam_id = ExtractJsonString(chunk, "steam_id"),
-                    display_name = ExtractJsonString(chunk, "display_name"),
-                    granted_by_steam_id = ExtractJsonString(chunk, "granted_by_steam_id"),
-                    granted_by_name = ExtractJsonString(chunk, "granted_by_name"),
-                    granted_at = ExtractJsonString(chunk, "granted_at"),
-                    notes = ExtractJsonString(chunk, "notes"),
-                };
-                if (!string.IsNullOrEmpty(e.steam_id)) list.Add(e);
-            }
-            return list;
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_add:{targetSteamId}");
+            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, (ok, resp) => callback?.Invoke(ok, resp)));
         }
+
+        /// <summary>Owner-only (ROSTER-OWNER-1): remove an account from the admin
+        /// list; the owner's own row is refused (409 owner_row_kept). Answers
+        /// removed or not_admin.</summary>
+        public static void AdminRosterRemove(string adminSteamId, string targetSteamId, Action<bool, string> callback = null)
+        {
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_remove:{targetSteamId}");
+            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, (ok, resp) => callback?.Invoke(ok, resp)));
+        }
+
+        private static List<AdminUserEntry> ParseAdminUsers(string json) => AdminRosterRules.ParseAdminUsers(json).ConvertAll(e => new AdminUserEntry { steam_id = e.steam_id, display_name = e.display_name, granted_by_steam_id = e.granted_by_steam_id, granted_by_name = e.granted_by_name, granted_at = e.granted_at, notes = e.notes });
 
         private static List<AdminActionEntry> ParseAdminActions(string json)
         {
@@ -11909,59 +11920,9 @@ namespace CompetitiveRounds
          * ">:[" would otherwise derail the depth counter for the whole body
          * (#156). */
 
-        private static bool LocateArray(string json, string key, out int open, out int close)
-        {
-            open = close = -1;
-            /* Aug 6 review find 6: the bracket MATCHING below is string-aware,
-             * but locating the key with a plain IndexOf was not — and every
-             * one of these boards carries `display_names` straight from
-             * players.display_name, i.e. adversarial user text (#156). A
-             * player literally named  ", "values": [  serializes that exact
-             * substring into the body, so IndexOf would find the fake key
-             * BEFORE the real one and anchor the scan inside a string
-             * literal. Best case the arrays mis-align and ArraysAligned drops
-             * the board; worst case a crafted equal-length payload renders
-             * fabricated names and values on a GLOBAL leaderboard.
-             *
-             * Fix: walk the body string-aware and only accept a key match that
-             * begins OUTSIDE a string literal — i.e. at a real key position. */
-            int k = FindKeyOutsideStrings(json, key);
-            if (k < 0) return false;
-            open = json.IndexOf('[', k);
-            if (open < 0) return false;
-            close = FindMatchingBracketStringAware(json, open);
-            return close > open;
-        }
+        private static bool LocateArray(string json, string key, out int open, out int close) => AdminRosterRules.LocateArray(json, key, out open, out close);
 
-        /// <summary>Index of `"key":` occurring as a REAL object key (not inside
-        /// a string value), or -1. Mirrors the scanning discipline of
-        /// FindMatchingBracketStringAware.</summary>
-        private static int FindKeyOutsideStrings(string json, string key)
-        {
-            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return -1;
-            string needle = "\"" + key + "\":";
-            bool inStr = false;
-            for (int i = 0; i < json.Length; i++)
-            {
-                char c = json[i];
-                if (inStr)
-                {
-                    if (c == '\\') { i++; continue; }
-                    if (c == '"') inStr = false;
-                    continue;
-                }
-                if (c == '"')
-                {
-                    // A key starts HERE, outside any string value. Test the
-                    // needle at this position before entering the literal.
-                    if (i + needle.Length <= json.Length
-                        && string.CompareOrdinal(json, i, needle, 0, needle.Length) == 0)
-                        return i;
-                    inStr = true;
-                }
-            }
-            return -1;
-        }
+        private static int FindKeyOutsideStrings(string json, string key) => AdminRosterRules.FindKeyOutsideStrings(json, key);
 
         private static List<string> JsonStringArrayByKey(string json, string key)
         {
@@ -12844,63 +12805,7 @@ namespace CompetitiveRounds
             try { callback?.Invoke(entries, true); } catch { }
         }
 
-        private static string ExtractJsonString(string json, string key)
-        {
-            try
-            {
-                // When key is empty, we're reading the value right after a split point
-                // Chunk starts with :"value",... so search for :"
-                // When key is set, search for "key":"
-                string search = string.IsNullOrEmpty(key) ? ":\"" : $"\"{key}\":\"";
-                int start = json.IndexOf(search);
-                if (start < 0) return "";
-                start += search.Length;
-                // Scan forward, skipping escaped chars. Without this, any value
-                // containing a literal " (encoded as \" in JSON) truncates the
-                // parse — bug reports with quoted log text were losing the rest
-                // of the field + bleeding into adjacent fields.
-                int i = start;
-                var sb = new System.Text.StringBuilder();
-                while (i < json.Length)
-                {
-                    char c = json[i];
-                    if (c == '\\' && i + 1 < json.Length)
-                    {
-                        char nx = json[i + 1];
-                        switch (nx)
-                        {
-                            case '"':  sb.Append('"');  i += 2; continue;
-                            case '\\': sb.Append('\\'); i += 2; continue;
-                            case '/':  sb.Append('/');  i += 2; continue;
-                            case 'n':  sb.Append('\n'); i += 2; continue;
-                            case 'r':  sb.Append('\r'); i += 2; continue;
-                            case 't':  sb.Append('\t'); i += 2; continue;
-                            case 'b':  sb.Append('\b'); i += 2; continue;
-                            case 'f':  sb.Append('\f'); i += 2; continue;
-                            case 'u':
-                                if (i + 5 < json.Length)
-                                {
-                                    string hex = json.Substring(i + 2, 4);
-                                    if (int.TryParse(hex, System.Globalization.NumberStyles.HexNumber,
-                                                     System.Globalization.CultureInfo.InvariantCulture, out int code))
-                                    {
-                                        sb.Append((char)code);
-                                        i += 6;
-                                        continue;
-                                    }
-                                }
-                                sb.Append(nx); i += 2; continue;
-                            default: sb.Append(nx); i += 2; continue;
-                        }
-                    }
-                    if (c == '"') break;
-                    sb.Append(c);
-                    i++;
-                }
-                return sb.ToString();
-            }
-            catch { return ""; }
-        }
+        private static string ExtractJsonString(string json, string key) => AdminRosterRules.ExtractJsonString(json, key);
 
         // Public alias so CompetitiveUI can reuse the helper without exposing
         // every parser internal. Same semantics as ExtractJsonInt.
@@ -14737,16 +14642,7 @@ namespace CompetitiveRounds
             }));
         }
 
-        /// <summary>Find the ']' closing the '[' at openPos, tracking JSON string
-        /// literals — brackets INSIDE values must not derail the count. The plain
-        /// FindMatchingBracket is only safe when string values can't contain
-        /// brackets; these arrays are mostly USER-CONTROLLED display names
-        /// ("[TAG] Bob", ">:[") — learning #61 family.</summary>
-        // Sept 28 (board row 30a): the implementation moved to the Unity-free
-        // SessionReportRules so tools/client-rules-harness EXECUTES it; the one
-        // behaviour change is a null string, which answers -1 instead of throwing.
-        internal static int FindMatchingBracketStringAware(string s, int openPos)
-            => SessionReportRules.MatchBracket(s, openPos);
+        internal static int FindMatchingBracketStringAware(string s, int openPos) => AdminRosterRules.FindMatchingBracketStringAware(s, openPos);
 
         // Curly twin of the above (learning #156: any slice over a region that
         // can carry user-authored strings must be string-aware).
@@ -15164,42 +15060,7 @@ namespace CompetitiveRounds
             catch (Exception ex) { Plugin.Log.LogWarning($"[HOME] release-note overlay failed: {ex.Message}"); }
         }
 
-        /// <summary>Split a top-level JSON array into its object slices. Unlike
-        /// FindMatchingBrace this is STRING-AWARE — GitHub release bodies are
-        /// markdown that can legally contain braces.</summary>
-        private static List<string> SliceTopLevelObjects(string json)
-        {
-            var outp = new List<string>();
-            if (string.IsNullOrEmpty(json)) return outp;
-            int depth = 0, objStart = -1;
-            bool inStr = false;
-            for (int i = 0; i < json.Length; i++)
-            {
-                char c = json[i];
-                if (inStr)
-                {
-                    if (c == '\\') i++;           // skip escaped char
-                    else if (c == '"') inStr = false;
-                    continue;
-                }
-                if (c == '"') { inStr = true; continue; }
-                if (c == '{')
-                {
-                    if (depth == 0) objStart = i;
-                    depth++;
-                }
-                else if (c == '}')
-                {
-                    depth--;
-                    if (depth == 0 && objStart >= 0)
-                    {
-                        outp.Add(json.Substring(objStart, i - objStart + 1));
-                        objStart = -1;
-                    }
-                }
-            }
-            return outp;
-        }
+        private static List<string> SliceTopLevelObjects(string json) => AdminRosterRules.SliceTopLevelObjects(json);
 
         /// <summary>GitHub-style string field extractor: tolerates the pretty-printed
         /// `"key": "value"` spacing (ExtractJsonString expects the API's compact

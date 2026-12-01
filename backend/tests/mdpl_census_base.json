@@ -19,6 +19,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_bets",
     "ffa_lobbies",
@@ -254,6 +255,7 @@
     "unlock_achievement"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -317,6 +319,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_queue",
     "match_seat_holds",
     "ovt_queue",
@@ -340,6 +343,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_queue",
     "match_seat_holds",
     "ovt_queue",
@@ -363,6 +367,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_queue",
     "match_seat_holds",
     "ovt_queue",
@@ -441,6 +446,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -590,6 +596,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -794,6 +801,8 @@
     "admin_mail_bulk_grant",
     "admin_mail_bulk_grant_revoke",
     "admin_moderation_case_act",
+    "admin_roster_add",
+    "admin_roster_remove",
     "admin_unban",
     "ban_appeal_send",
     "internal_moderation_case_act",
@@ -1461,6 +1470,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_bets",
     "ffa_lobbies",
@@ -1513,6 +1523,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_bets",
     "ffa_lobbies",
@@ -1662,6 +1673,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -1793,6 +1805,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -1846,6 +1859,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -2181,6 +2195,7 @@
     "admin_grant_achievement"
    ],
    "held": [
+    "admin_users",
     "players"
    ],
    "keys": [
@@ -2246,11 +2261,12 @@
    "phases": []
   },
   "admin_rebuild_team_glicko | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "admin_rebuild_team_glicko"
    ],
    "held": [
+    "admin_users",
     "players"
    ],
    "keys": [],
@@ -3353,6 +3369,7 @@
     "submit_ffa_match"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -3376,6 +3393,7 @@
     "submit_ffa_match"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -3399,6 +3417,7 @@
     "submit_ffa_match"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -3702,6 +3721,9 @@
  "step1": {
   "A": [
    "admin_actions / NO KEY UPDATE",
+   "admin_users / KEY SHARE",
+   "admin_users / NO KEY UPDATE",
+   "admin_users / UPDATE",
    "ban_sessions / UPDATE",
    "chat_messages / NO KEY UPDATE",
    "chat_mutes / NO KEY UPDATE",

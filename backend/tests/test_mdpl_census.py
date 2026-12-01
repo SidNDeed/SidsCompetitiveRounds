@@ -303,6 +303,8 @@ _DYNAMIC_DDL = {
                             "foreign key, no trigger",
     "434_pc_trade_gold.sql": "adds five CHECKs to pc_trades and drops its CHECK pc_trades_two_sides (contype 'c'); "
                              "its three tables carry no foreign key; no trigger",
+    "436_admin_roster_ban_author_key.sql": "drops every foreign key of player_bans that references admin_users "
+                                           "(FK_DROPPED_DYNAMIC)",
 }
 
 
@@ -335,9 +337,11 @@ def test_the_foreign_keys_dropped_by_dynamic_sql_are_the_listed_ones(src):
     FK_DROPPED_DYNAMIC names each drop by the selector of the migration's own
     pg_constraint lookup. Premises read here: the named migration's DO block
     holds the EXECUTE that drops a constraint of that table, over a lookup of
-    the table's foreign keys (contype 'f', the table joined on conrelid) that
-    reference the parent (joined on confrelid) or cover the column (an
-    attribute of the table in conkey); the selector removes at least one key
+    the table's foreign keys (contype 'f', the table joined on conrelid by
+    its name, or conrelid compared with '<table>'::regclass) that reference
+    the parent (joined on confrelid by its name, or confrelid compared with
+    '<parent>'::regclass) or cover the column (an attribute of the table,
+    joined by name, in conkey); the selector removes at least one key
     the reader read; every file that adds a key it removes is models.py, a
     rollback file (never applied forward: rollback_415 adds in_reply_to's key
     back) or a forward file numbered before the drop, never one after; the
@@ -354,15 +358,19 @@ def test_the_foreign_keys_dropped_by_dynamic_sql_are_the_listed_ones(src):
         assert con, name
         cn = con.group(1)
         assert re.search(r"\b%s\.contype\s*=\s*'f'" % cn, blk, re.I), name
+        # The table by its relation (436, ro-r1 B6) or joined by its name (192, 415).
+        own = re.search(r"\b%s\.conrelid\s*=\s*'%s'::regclass\b" % (cn, table), blk, re.I)
         rel = re.search(r"\bJOIN\s+pg_class\s+(\w+)\s+ON\s+(\w+)\.oid\s*=\s*%s\.conrelid\b" % cn, blk, re.I)
-        assert rel and rel.group(1) == rel.group(2), name
-        assert re.search(r"\b%s\.relname\s*=\s*'%s'" % (rel.group(1), table), blk, re.I), (name, table)
+        assert own or (rel and rel.group(1) == rel.group(2)), name
+        assert own or re.search(r"\b%s\.relname\s*=\s*'%s'" % (rel.group(1), table), blk, re.I), (name, table)
         if how == "parent":
+            pown = re.search(r"\b%s\.confrelid\s*=\s*'%s'::regclass\b" % (cn, value), blk, re.I)
             par = re.search(r"\bJOIN\s+pg_class\s+(\w+)\s+ON\s+(\w+)\.oid\s*=\s*%s\.confrelid\b" % cn, blk, re.I)
-            assert par and par.group(1) == par.group(2), name
-            assert re.search(r"\b%s\.relname\s*=\s*'%s'" % (par.group(1), value), blk, re.I), (name, value)
+            assert pown or (par and par.group(1) == par.group(2)), name
+            assert pown or re.search(r"\b%s\.relname\s*=\s*'%s'" % (par.group(1), value), blk, re.I), (name, value)
         else:
             assert how == "column", how
+            assert rel and rel.group(1) == rel.group(2), name      # the column's reading joins the table by name
             att = re.search(r"\bJOIN\s+pg_attribute\s+(\w+)\s+ON\s+(\w+)\.attrelid\s*=\s*%s\.oid\b" % rel.group(1),
                             blk, re.I)
             assert att and att.group(1) == att.group(2), name
@@ -402,12 +410,23 @@ def test_the_deletion_s_plain_inserts_cannot_wait(src):
     columns); neither models.py nor any .sql file gives the table another
     unique key, unique index or primary key. Red on a plain insert of the
     deletion into another table, on such a key, or on an insert that can
-    name the id."""
+    name the id.
+
+    ROSTER-OWNER-1: the deletion also inserts one moderator log record
+    (_admin_roster_forget's admin_remove, through _modlog_write) into
+    admin_actions, whose one unique key is its id, a UUID primary key with a
+    random default (028: DEFAULT gen_random_uuid(); models.py: default
+    uuid.uuid4). No .sql file gives the table another unique key, unique
+    index or primary key; models.py gives it none; every INSERT INTO
+    admin_actions in backend/api names its columns and either leaves the id
+    out (_modlog_write) or binds a fresh uuid.uuid4() (admin_evidence's
+    audit). Read below (_admin_actions_premise)."""
     ev = [e for e in src.events(mc.DELETION) if e[0] == "L"]
     a_at = next(i for i, e in enumerate(ev)
                 if e[4][0] == mc.DELETION and e[4][1].startswith(mc.PHASE_A_MARK))
     plain = sorted({e[1] for e in ev[a_at + 1:] if e[2] == mc.INS and e[3] == mc.HELD})
-    assert plain == ["gold_transactions"], plain
+    assert plain == ["admin_actions", "gold_transactions"], plain
+    _admin_actions_premise()
 
     with open(os.path.join(mc.API, "models.py"), encoding="utf-8") as fh:
         mtext = fh.read()
@@ -480,6 +499,65 @@ def test_the_deletion_s_plain_inserts_cannot_wait(src):
                         (getattr(node.value, "id", None) or getattr(node.value, "attr", None)) == "GoldTransaction"), \
                 (fn, node.lineno)
     assert calls >= 4, calls        # the four bet helpers' ledger rows at least: the walk read the constructors
+
+
+def _admin_actions_premise():
+    """admin_actions' one unique key is its id, which no insert can repeat
+    (test_the_deletion_s_plain_inserts_cannot_wait, ROSTER-OWNER-1)."""
+    with open(os.path.join(mc.API, "models.py"), encoding="utf-8") as fh:
+        mtext = fh.read()
+    mtree = ast.parse(mtext)
+    cls = [n for n in mtree.body if isinstance(n, ast.ClassDef) and n.name == "AdminAction"]
+    assert len(cls) == 1, len(cls)
+    pk = []
+    for node in ast.walk(cls[0]):
+        if isinstance(node, ast.Call):
+            kws = [k.arg for k in node.keywords]
+            assert "unique" not in kws and None not in kws, ast.get_source_segment(mtext, node)
+            assert _call_name(node) not in ("UniqueConstraint", "PrimaryKeyConstraint"), \
+                ast.get_source_segment(mtext, node)
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            kw = {k.arg: k.value for k in node.value.keywords}
+            if "primary_key" in kw:
+                pk.append((node.targets[0].id, ast.literal_eval(kw["primary_key"]),
+                           ast.unparse(kw["default"]) if "default" in kw else None))
+    assert pk == [("id", True, "uuid.uuid4")], pk
+
+    rx_key = re.compile(
+        r"\bUNIQUE\b[^;]*?\bON\s+(?:ONLY\s+)?(?:public\.)?admin_actions\b"
+        r"|\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?admin_actions\b[^;]*?"
+        r"\b(?:UNIQUE|PRIMARY\s+KEY)\b", re.I | re.S)
+    rx_create = re.compile(r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?admin_actions"
+                           r"\s*\((.*?)\)\s*;", re.I | re.S)
+    creates = []
+    for fn in sorted(os.listdir(mc.SQL_DIR)):
+        if not fn.endswith(".sql"):
+            continue
+        with open(os.path.join(mc.SQL_DIR, fn), encoding="utf-8") as fh:
+            body = fh.read()
+        hit = rx_key.search(body)
+        assert hit is None, (fn, hit.group(0)[:300] if hit else None)
+        creates += [(fn, m.group(1)) for m in rx_create.finditer(body)]
+    assert [fn for fn, _b in creates] == ["028_admin.sql"], [fn for fn, _b in creates]
+    cols = creates[0][1]
+    assert not re.search(r"\bUNIQUE\b", cols, re.I), cols
+    assert [ln.split()[0] for ln in cols.splitlines() if re.search(r"\bPRIMARY\s+KEY\b", ln, re.I)] == ["id"]
+    assert re.search(r"^\s*id\s+UUID\s+PRIMARY\s+KEY\s+DEFAULT\s+gen_random_uuid\(\)\s*,", cols, re.I | re.M), cols
+
+    named_id = []
+    for fn in sorted(os.listdir(mc.API)):
+        if not fn.endswith(".py"):
+            continue
+        with open(os.path.join(mc.API, fn), encoding="utf-8") as fh:
+            text = fh.read()
+        for m in re.finditer(r"\bINSERT\s+INTO\s+admin_actions\b(\s*\(([^)]*)\))?", text, re.I):
+            assert m.group(1), (fn, "an INSERT INTO admin_actions without its column list")
+            if "id" in [c.strip().strip('"').lower() for c in m.group(2).split(",")]:
+                named_id.append(fn)
+    assert named_id == ["admin_evidence.py"], named_id
+    with open(os.path.join(mc.API, "admin_evidence.py"), encoding="utf-8") as fh:
+        ev_text = fh.read()
+    assert len(re.findall(r'"id":\s*str\(uuid\.uuid4\(\)\)', ev_text)) == 1, "the audit's id is not a fresh uuid4"
 
 
 def test_every_site_that_rests_on_an_identity_key_names_whose_key_covers_whose_row(frozen):

@@ -893,7 +893,7 @@ class PlayerBan(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     steam_id = Column(String(20), nullable=False)
     reason = Column(String(256), nullable=False)
-    banned_by_steam_id = Column(String(20), ForeignKey("admin_users.steam_id"), nullable=False)
+    banned_by_steam_id = Column(String(20), nullable=False)  # deliberately NO ForeignKey to admin_users, as AdminAction.admin_steam_id: migration 436 dropped it (ROSTER-OWNER-1), since a ban's author is a record of who acted, not the CURRENT roster; with it, removing an admin who wrote a ban is blocked by their own history, and an account deletion's tombstone, written here, is no admin_users row. Do not re-add it.
     banned_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     unbanned_at = Column(DateTime(timezone=True), nullable=True)
     unbanned_by_steam_id = Column(String(20), nullable=True)

@@ -919,6 +919,8 @@
     "admin_mail_bulk_grant",
     "admin_mail_bulk_grant_revoke",
     "admin_moderation_case_act",
+    "admin_roster_add",
+    "admin_roster_remove",
     "admin_unban",
     "ban_appeal_send",
     "internal_moderation_case_act",
@@ -5210,6 +5212,8 @@
  "step1": {
   "A": [
    "admin_actions / NO KEY UPDATE",
+   "admin_users / NO KEY UPDATE",
+   "admin_users / UPDATE",
    "ban_sessions / UPDATE",
    "chat_messages / NO KEY UPDATE",
    "chat_mutes / NO KEY UPDATE",
