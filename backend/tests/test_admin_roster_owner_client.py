@@ -16,6 +16,10 @@ Required behaviour:
     in AdminRosterRules with a one-line forwarder in ApiClient.
   * T10 executes the shipped readers in tools/client-rules-harness (suite
     `adminroster`), with a mutant flag reader that must fail.
+  * ro-r1 item 4 (B9): each confirmation the owner rows open passes
+    OpenConfirm an I18n.TrF call on one plain literal, the form of the
+    file's translated confirm, so the generator makes its key. One mutant
+    per statement puts the tip's text, built in place, back into a copy.
 
 The source rows read the files and git; each comparison has a control that
 changes one byte and must be seen (#391). The T10 row needs the harness build
@@ -25,6 +29,8 @@ changes one byte and must be seen (#391). The T10 row needs the harness build
 import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from _cs_structure import mask_code
 
@@ -276,3 +282,71 @@ def test_t10_the_roster_list_and_owner_flag_on_the_shipped_readers(harness_run):
     printed = re.findall(r"^\[adminroster\] (PASS|FAIL) \| case=([^|]+?) \|", harness_run.stdout, re.M)
     assert sorted(name for _, name in printed) == sorted(ADMIN_ROSTER_CASES), printed
     assert {v for v, _ in printed} == {"PASS"}, printed
+
+
+# -- ro-r1 item 4 (B9): the owner rows' two confirmation texts ----------------
+#
+# Each confirmation the owner rows open passes OpenConfirm an I18n.TrF call
+# whose text is one plain literal, the form of the file's translated confirm
+# (the broadcast's, NativeUI.cs:23238-23239). tools/i18n_extract.py harvests
+# argument 0 of every I18n.TrF call, so the generator makes the key; no text
+# is built in place ($"..." or a + of literals).
+
+CONFIRM_METHODS = ("StartAdminRosterAddFlow", "ConfirmAdminRosterRemove")
+_TRF_ON_ONE_LITERAL = re.compile(r'I18n\.TrF\(\s*"(?:[^"\\\n]|\\.)*"\s*[,)]')
+# {method: (its text as the lane writes it, the text the tip built in place)}
+CONFIRM_TEXTS = {
+    "StartAdminRosterAddFlow": (
+        '                    I18n.TrF("Add this Steam ID to the admin list?\\n\\n{0}\\n\\n'
+        'They can use every admin control at once.",\n'
+        '                             AdminDisplay(target, 40)),\n',
+        '                    $"Add this Steam ID to the admin list?\\n\\n{AdminDisplay(target, 40)}\\n\\n"\n'
+        '                    + "They can use every admin control at once.",\n'),
+    "ConfirmAdminRosterRemove": (
+        '                I18n.TrF("Remove from the admin list?\\n\\n{0}\\n{1}\\n\\n'
+        'Their admin controls stop at once.", who, targetSteamId),\n',
+        '                $"Remove from the admin list?\\n\\n{who}\\n{targetSteamId}\\n\\n'
+        'Their admin controls stop at once.",\n'),
+}
+
+
+def _confirm_text(src, method):
+    """The text argument of the one OpenConfirm call in `method`: from just
+    after `CompetitiveUI.OpenConfirm(` up to its callback's `() =>`."""
+    head = "private static void %s(" % method
+    assert src.count(head) == 1, (method, "method start not unique", src.count(head))
+    start = src.index(head)
+    body = src[start:src.index("\n        }\n", start)]
+    assert body.count("CompetitiveUI.OpenConfirm(") == 1, (method, body.count("CompetitiveUI.OpenConfirm("))
+    return body.split("CompetitiveUI.OpenConfirm(", 1)[1].split("() =>", 1)[0].strip()
+
+
+def check_confirm_texts(src):
+    """Each owner-row confirmation's text is an I18n.TrF call on one plain
+    literal; a text built in place is named with its method."""
+    for method in CONFIRM_METHODS:
+        text = _confirm_text(src, method)
+        assert _TRF_ON_ONE_LITERAL.match(text), (method, "not an I18n.TrF call on one literal", text[:120])
+        assert '$"' not in text and '" +' not in text and '+ "' not in text, \
+            (method, "a text built in place", text[:120])
+
+
+def test_the_owner_rows_confirmation_texts_go_through_trf():
+    check_confirm_texts(_plugin("NativeUI.cs"))
+
+
+@pytest.mark.parametrize("method", CONFIRM_METHODS)
+def test_the_confirmation_check_names_a_text_built_in_place(method, capsys):
+    """One mutant per statement: the method's text as the tip built it, put
+    back into the check's own copy of NativeUI.cs (the lane's text standing
+    once), turns the check red and names that method. No file is changed."""
+    src = _plugin("NativeUI.cs")
+    check_confirm_texts(src)                                                 # control before
+    now, tip = CONFIRM_TEXTS[method]
+    assert src.count(now) == 1, (method, "the lane's text stands %d times" % src.count(now))
+    with pytest.raises(AssertionError) as e:
+        check_confirm_texts(src.replace(now, tip))
+    assert e.value.args and e.value.args[0][0] == method, e.value.args
+    with capsys.disabled():
+        print("\nRED check_confirm_texts [%s]: %s" % (method, " ".join(str(e.value).split())[:110]))
+    check_confirm_texts(src)                                                 # control after
