@@ -24113,8 +24113,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string target = (raw ?? "").Trim();
                 if (string.IsNullOrEmpty(target)) return;
                 CompetitiveUI.OpenConfirm(
-                    $"Add this Steam ID to the admin list?\n\n{AdminDisplay(target, 40)}\n\n"
-                    + "They can use every admin control at once.",
+                    I18n.TrF("Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.",
+                             AdminDisplay(target, 40)),
                     () => ApiClient.AdminRosterAdd(sid, target, (ok, resp) =>
                     {
                         Plugin.Log.LogInfo($"[ADMIN] roster add {target}: {(ok ? "OK" : "FAIL")} {resp}");
@@ -24129,7 +24129,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(targetSteamId)) return;
             string who = AdminDisplay(string.IsNullOrEmpty(displayName) ? targetSteamId : displayName, 28);
             CompetitiveUI.OpenConfirm(
-                $"Remove from the admin list?\n\n{who}\n{targetSteamId}\n\nTheir admin controls stop at once.",
+                I18n.TrF("Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.", who, targetSteamId),
                 () => ApiClient.AdminRosterRemove(sid, targetSteamId, (ok, resp) =>
                 {
                     Plugin.Log.LogInfo($"[ADMIN] roster remove {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
