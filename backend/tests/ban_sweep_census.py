@@ -221,7 +221,11 @@ SOFT_CALL = "_check_steam_session"
 BANNED_OK_KW = "banned_ok"
 
 # Every function that calls the soft check with banned_ok=True: the exits of
-# BAN-R4 / BAN-R17. Each removes only the caller's own queue or lobby state.
+# BAN-R4 / BAN-R17. Each removes only the caller's own state: its queue or
+# lobby state and, since LEAVE-FREE-1 (2026-12-01), for the room exits and the
+# 1v2 queue leave's in-room exit, its own leases of the series or room it left;
+# the 2v2 room exit and that in-room exit also write the caller's own leave
+# record and close its own open seat hold (each reason says which).
 # The census asserts the derived set of callers equals this exactly.
 BANNED_OK = {
     ("main", "queues_escape"): "the queue escape: removes the caller's own queue rows in every mode",
@@ -230,7 +234,18 @@ BANNED_OK = {
         "the 1v1 queue decline: the caller's own row and, only while it still points back at the"
         " caller, the matched partner's row back to searching"),
     ("main", "team_queue_leave"): "the team queue leave (the assembly abandon uses it too): the caller's own row",
-    ("main", "ovt_queue_leave"): "the 1v2 queue leave: the caller's own row",
+    ("main", "ovt_queue_leave"): (
+        "the 1v2 queue leave: the caller's own row; an in-room exit (in_room_exit) also writes the"
+        " caller's own leave record of its series' room, which closes its own open seat hold there, and"
+        " one that names its series also frees the caller's own 1v2 leases of that room's series"
+        " (LEAVE-FREE-1 B1 and ASK Z)"),
+    ("main", "team_queue_room_exit"): (
+        "the 2v2 room exit (LEAVE-FREE-1 B1): a member of the named series only; the caller's own team_queue"
+        " row of that series' room (with the invites of that departed seat), its own team leases for that"
+        " room's series, its leave record and its own open seat hold"),
+    ("main", "ranked_queue_room_exit"): (
+        "the ranked 1v1 room exit (LEAVE-FREE-1 B6): a seat of the named series only; the caller's own"
+        " ranked lease of that series and nothing else"),
     ("main", "ffa_queue_leave"): "the FFA queue leave: the caller's own row; a banned caller records no departure",
     ("main", "_lobby_leave_impl"): "the team and 1v2 lobby leave (both routes call it): the caller's own seat",
 }
@@ -251,6 +266,9 @@ BAN_R17_EXITS = {
     ("POST", "/api/v1/team/lobby/leave"): "the 2v2 lobby leave",
     ("POST", "/api/v1/ovt/lobby/leave"): "the 1v2 lobby leave",
     ("POST", "/api/v1/spectate/leave"): "the spectate leave",
+    # Added with LEAVE-FREE-1 (integrator's ruling of 2026-12-01): the confirmed exit from inside a room is the seat's own leave in BAN-R17's sense. The sentence quoted above predates the two routes.
+    ("POST", "/api/v1/team/queue/room-exit"): "the 2v2 room exit",
+    ("POST", "/api/v1/ranked/queue/room-exit"): "the ranked 1v1 room exit",
 }
 
 # Exits that keep the STRICT session requirement for everyone and read no ban:
@@ -1296,7 +1314,16 @@ OPEN_ROUTES = {
         " the account's queue row"),
     ("POST", "/api/v1/queues/escape"): "an exit (BAN-R4): removes the caller's own rows in every mode",
     ("POST", "/api/v1/team/queue/leave"): "an exit (BAN-R4): the caller's own 2v2 row",
-    ("POST", "/api/v1/ovt/queue/leave"): "an exit (BAN-R4): the caller's own 1v2 row",
+    ("POST", "/api/v1/ovt/queue/leave"): (
+        "an exit (BAN-R4): the caller's own 1v2 row; an in-room exit also writes the caller's own leave"
+        " record of its series' room, which closes its own open seat hold there, and one that names its"
+        " series also frees the caller's own 1v2 leases of that room's series (LEAVE-FREE-1)"),
+    ("POST", "/api/v1/team/queue/room-exit"): (
+        "an exit (BAN-R17 as extended on 2026-12-01): the 2v2 room exit; the caller's own team_queue row,"
+        " team leases, leave record and seat hold of the named series' room"),
+    ("POST", "/api/v1/ranked/queue/room-exit"): (
+        "an exit (BAN-R17 as extended on 2026-12-01): the ranked 1v1 room exit; the caller's own ranked"
+        " lease of the named series"),
     ("POST", "/api/v1/ffa/queue/leave"): (
         "an exit (BAN-R4): the caller's own FFA row; a departure is recorded only from an 'active'"
         " lobby and the ban has voided every lobby the account is in, so the exit records no count"),
@@ -1305,8 +1332,10 @@ OPEN_ROUTES = {
     ("POST", "/api/v1/tournaments/{tournament_id}/unsignup"): (
         "an exit: withdraws the caller's own signup; a banned signup is forfeited at activation"),
     ("GET", "/api/v1/presence/ping"): (
-        "WRITES: stamps last_seen and presence only under the caller's verified session, which a ban"
-        " deletes; otherwise answers the online count and writes no row"),
+        "WRITES: stamps last_seen and presence and, by LEAVE-FREE-1's ping rule (B3), counts or resets"
+        " the away pings of the caller's own team or 1v2 series lease and deletes that lease at the"
+        " fifth, only under the caller's verified session, which a ban deletes; otherwise answers the"
+        " online count and writes no row"),
     ("GET", "/api/v1/series/active"): (
         "WRITES: _prune_stale_series marks a ranked series older than 30 minutes with no reported game"
         " 'abandoned' and refunds its bets, and commits. No caller identity: the 1.41.0 client's bet UI"
