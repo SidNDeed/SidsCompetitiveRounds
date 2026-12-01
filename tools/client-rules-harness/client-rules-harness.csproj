@@ -193,6 +193,9 @@
     <Compile Include="../../plugin/ReadGateRules.cs" />
     <Compile Include="ReadGateRulesSelfTest.cs" />
     <Compile Include="FfaLeaveFigureRefusalCases.cs" />
+    <!-- ROSTER-OWNER-1 (ruling Q4): the admin roster answer's readers, moved
+         verbatim out of ApiClient. -->
+    <Compile Include="../../plugin/AdminRosterRules.cs" />
   </ItemGroup>
 
 </Project>

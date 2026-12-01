@@ -7,7 +7,8 @@ throws, never hides a title the player holds, and never shows a rung the
 server did not send.
 
 How it is proven. The shipped parser (ApiClient's title-ladder members and the
-json helpers they call) and the Titles section's text and rung members
+json helpers they call, SliceTopLevelObjects from AdminRosterRules.cs, where
+it lives since ROSTER-OWNER-1) and the Titles section's text and rung members
 (TitleLaddersUI) are copied out of the plugin sources at test time, compiled
 beside the real plugin/TitleLadderRules.cs (tools/tests/title-ladders-compat)
 and run over answer files. This file is the oracle: it reads the same answers
@@ -68,9 +69,14 @@ API_MEMBERS = [
     "internal static bool PcBool(string raw)",
     "internal static long PcLong(string raw)",
     "internal static string[] PcStrArray(string rawArray)",
-    "private static List<string> SliceTopLevelObjects(string json)",
     "internal static TitleLadderRung ParseTitleLadderRung(string obj)",
     "internal static TitleLadders ParseTitleLadders(string json)",
+]
+# ROSTER-OWNER-1 (ruling Q4): SliceTopLevelObjects moved verbatim into
+# plugin/AdminRosterRules.cs; ApiClient keeps a one-line forwarder to it, so
+# the body is copied from its new home into the same ApiClient stub.
+RULES_MEMBERS = [
+    "internal static List<string> SliceTopLevelObjects(string json)",
 ]
 UI_MEMBERS = [
     "private const int MAX_LINES",
@@ -147,6 +153,8 @@ def _extracted():
            "using System;", "using System.Collections.Generic;", "using System.Text;", "",
            "namespace CompetitiveRounds", "{", "    internal static class ApiClient", "    {"]
     out += [_public(_member(api, s, "ApiClient.cs")) for s in API_MEMBERS]
+    rules = _read("AdminRosterRules.cs")
+    out += [_public(_member(rules, s, "AdminRosterRules.cs")) for s in RULES_MEMBERS]
     out += ["    }", "    internal static class TitleLaddersUI", "    {",
             "        // A locally loaded board: none here, as on a seat with no dev board.",
             "        private static object devBoard = null;"]

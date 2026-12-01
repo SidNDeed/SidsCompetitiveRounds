@@ -1,0 +1,166 @@
+"""ROSTER-OWNER-1, the client half: the admin roster readers moved out of
+ApiClient into plugin/AdminRosterRules.cs (ruling Q4, form A).
+
+Required behaviour:
+  * Each moved member's body is byte-equal to its body in plugin/ApiClient.cs
+    at the lane's base (BASE), and to its body at the tag v1.41.0 (TAG). At
+    the base every moved body is already equal to the tag's, so no member is
+    held to the base alone.
+  * ApiClient keeps a one-line forwarder for each, under the old name,
+    signature and access, so no call site changes.
+  * AdminUserEntry is copied, not moved: callers name ApiClient.AdminUserEntry.
+    The copy's declaration equals ApiClient's (now and at BASE and TAG), and
+    ApiClient's ParseAdminUsers forwarder copies every field it declares.
+
+A source test, read from the files and from git. Each comparison has a
+control that changes one byte and must be seen (#391).
+"""
+
+import re
+import subprocess
+from pathlib import Path
+
+from _cs_structure import mask_code
+
+REPO = Path(__file__).resolve().parents[2]
+PLUGIN = REPO / "plugin"
+BASE = "ff3766cdc711c3c90cc8b333cbe502b3634f7137"
+TAG = "v1.41.0"
+RULES = "AdminRosterRules"
+
+# (name, the signature in ApiClient.cs at BASE). In AdminRosterRules.cs the
+# access word is `internal`; the rest of the signature is the same.
+MOVED = [
+    ("ParseAdminUsers", "private static List<AdminUserEntry> ParseAdminUsers(string json)"),
+    ("LocateArray", "private static bool LocateArray(string json, string key, out int open, out int close)"),
+    ("FindKeyOutsideStrings", "private static int FindKeyOutsideStrings(string json, string key)"),
+    ("ExtractJsonString", "private static string ExtractJsonString(string json, string key)"),
+    ("FindMatchingBracketStringAware", "internal static int FindMatchingBracketStringAware(string s, int openPos)"),
+    ("SliceTopLevelObjects", "private static List<string> SliceTopLevelObjects(string json)"),
+]
+ENTRY = "public class AdminUserEntry"
+
+
+def _norm(text):
+    return text.lstrip("﻿").replace("\r\n", "\n")
+
+
+def _plugin(name):
+    return _norm((PLUGIN / name).read_text(encoding="utf-8"))
+
+
+def _at(ref, rel="plugin/ApiClient.cs"):
+    proc = subprocess.run(["git", "-C", str(REPO), "show", ref + ":" + rel], capture_output=True)
+    assert proc.returncode == 0, ("git show failed; this test needs the lane's base and the tag",
+                                  ref, proc.stderr.decode("utf-8", "replace")[-400:])
+    return _norm(proc.stdout.decode("utf-8"))
+
+
+def _internal(signature):
+    return "internal " + signature.split(" ", 1)[1]
+
+
+def _member(src, signature, masked=None):
+    """(start, body_start, end) of the one member that begins with
+    `signature`: through its closing brace, or through the `;` of an
+    expression body. Read over the masked source, so a brace or `;` inside a
+    literal or a comment does not count."""
+    masked = mask_code(src) if masked is None else masked
+    assert masked.count(signature) == 1, ("member start not unique", signature, masked.count(signature))
+    start = masked.index(signature)
+    k = start + len(signature)
+    while masked[k] in " \t\n\r":
+        k += 1
+    if masked.startswith("=>", k):
+        return start, start + len(signature), masked.index(";", k) + 1
+    assert masked[k] == "{", ("no body after", signature, masked[k:k + 40])
+    depth = 0
+    for i in range(k, len(masked)):
+        if masked[i] == "{":
+            depth += 1
+        elif masked[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return start, start + len(signature), i + 1
+    raise AssertionError(("member not closed", signature))
+
+
+def _body(src, signature, masked=None):
+    _s, b, e = _member(src, signature, masked)
+    return src[b:e]
+
+
+def _differences(rules_src, ref_src):
+    """The moved members whose body in `rules_src` is not byte-equal to the
+    one in `ref_src` (an ApiClient.cs text), and the entry declaration."""
+    rm, am = mask_code(rules_src), mask_code(ref_src)
+    out = [name for name, sig in MOVED
+           if _body(rules_src, _internal(sig), rm) != _body(ref_src, sig, am)]
+    if _body(rules_src, ENTRY, rm) != _body(ref_src, ENTRY, am):
+        out.append("AdminUserEntry")
+    return out
+
+
+def test_each_moved_body_is_byte_equal_to_the_base_and_to_the_tag():
+    rules = _plugin(RULES + ".cs")
+    assert _differences(rules, _at(BASE)) == []
+    assert _differences(rules, _at(TAG)) == []
+
+
+def test_at_the_base_no_moved_body_differs_from_the_tag():
+    """So the hand-in names no member that is held to the base alone."""
+    base, tag = _at(BASE), _at(TAG)
+    bm, tm = mask_code(base), mask_code(tag)
+    differ = [name for name, sig in MOVED if _body(base, sig, bm) != _body(tag, sig, tm)]
+    assert differ == []
+
+
+def test_the_compare_sees_a_one_byte_change():
+    """The control: one byte changed in one moved body is named, and only it."""
+    rules = _plugin(RULES + ".cs")
+    needle = "                                        i += 6;\n"
+    assert rules.count(needle) == 1, "the control's needle moved"
+    mutant = rules.replace(needle, needle.replace("6", "5"))
+    assert _differences(mutant, _at(BASE)) == ["ExtractJsonString"]
+    entry_mutant = rules.replace("granted_at, notes;", "granted_at, note;", 1)
+    assert entry_mutant != rules
+    assert _differences(entry_mutant, _at(BASE)) == ["AdminUserEntry"]
+
+
+def test_the_rules_file_is_pure():
+    """No Unity type, no field: nothing but the entry's fields and the
+    static members, under `using System.Collections.Generic` alone."""
+    rules = _plugin(RULES + ".cs")
+    code = mask_code(rules)
+    usings = re.findall(r"^using ([\w.]+);", code, re.M)
+    assert usings == ["System.Collections.Generic"], usings
+    for word in ("UnityEngine", "Photon", "BepInEx", "Plugin.", "static readonly", "Coroutine"):
+        assert word not in code, word
+    decls = re.findall(r"^        (?:internal|private|public|protected|static|readonly|const)\b[^\n]*", code, re.M)
+    assert ENTRY in decls, decls
+    fields = [d for d in decls if d != ENTRY and "(" not in d]
+    assert fields == [], fields
+    assert all(" static " in " " + d for d in decls if d != ENTRY), decls
+
+
+def test_apiclient_keeps_a_one_line_forwarder_under_each_old_signature():
+    client = _plugin("ApiClient.cs")
+    cm = mask_code(client)
+    for name, sig in MOVED:
+        s, _b, e = _member(client, sig, cm)
+        line = client[s:e]
+        assert "\n" not in line, (name, line)
+        assert line.startswith(sig + " => " + RULES + "." + name + "("), (name, line)
+    # The entry stays ApiClient's own, equal to the copy.
+    assert _body(client, ENTRY, cm) == _body(_plugin(RULES + ".cs"), ENTRY)
+
+
+def test_the_parse_forwarder_copies_every_field_the_entry_declares():
+    client = _plugin("ApiClient.cs")
+    decl = _body(client, ENTRY)
+    fields = re.findall(r"\w+", decl.split("public string", 1)[1].split(";", 1)[0])
+    assert len(fields) == 6, fields
+    s, _b, e = _member(client, MOVED[0][1])
+    line = client[s:e]
+    copied = re.findall(r"(\w+) = e\.(\w+)", line)
+    assert sorted(copied) == sorted((f, f) for f in fields), copied
