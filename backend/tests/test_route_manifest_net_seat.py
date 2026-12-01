@@ -2136,7 +2136,12 @@ def test_the_helper_closure_stays_affordable():
     # folded in by name. The bound moves to 651, the measured value, for that
     # reason and no other; the other five bounds stand (93, 239, 261, 453,
     # 984), and the route counts are 448 rows and 443 static.
-    assert code_worst <= 760, f"worst code closure {code_worst} of {total}"
+    # LEAVE-FREE-1 at 6b8ca01d (2026-12-01), measured by this file's rows:
+    # the lane reads 761 of 6578 indexed bindings by row lfcw1, against the
+    # base's 760. The difference is one, the lane's build marker
+    # main._LEAVE_FREE_BUILD, which the health route reads in both arms. The
+    # bound moves to 761, the measured value, for that reason and no other.
+    assert code_worst <= 761, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2712,7 +2717,16 @@ def test_the_helper_closure_stays_affordable():
     # session_stats._pstats_hits (FIX 4), the code binding counted in the
     # code tier above; no import line is new and no binding leaves. The bound
     # moves to 931, the measured value, for that reason and no other.
-    assert all_worst <= 1068, f"worst closure {all_worst} of {total}"
+    # LEAVE-FREE-1 at 6b8ca01d (2026-12-01), measured by this file's rows:
+    # the lane reads 1069 of 6578 indexed bindings by row lfaw1, run on a
+    # scratch commit over 6b8ca01d that sets this bound to 0 and the code
+    # bound to 761, so that the node prints the lane's value (that commit
+    # reaches no branch), against the base's 1068. The difference is one,
+    # the lane's build marker main._LEAVE_FREE_BUILD, which the health route
+    # reads in both arms, the code binding counted in the code tier above.
+    # The bound moves to 1069, the measured value, for that reason and no
+    # other.
+    assert all_worst <= 1069, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
