@@ -17,6 +17,11 @@ namespace CompetitiveRounds
             // OVT-LEAVE-1: the player's own confirmed leave, marked for the
             // room it leaves; the room-exit branch reads it once.
             try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
+            // LEAVE-FREE: the same mark for a team_ room, and for a ranked_ room
+            // with the series id copied now: the room-bound id is cleared at
+            // the room exit, before the polled exit reads the mark.
+            try { RoomExitMarks.Team2v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
+            try { RoomExitMarks.Ranked1v1.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name, ApiClient.ActiveRankedSeriesId); } catch { }
             // Same transaction as the guarded MAIN MENU click: restore the
             // vanilla esc wiring, then the codebase's one honest
             // abort-to-menu lever. Each step isolated so the leave is

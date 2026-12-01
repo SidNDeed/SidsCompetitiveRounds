@@ -16409,7 +16409,12 @@ namespace CompetitiveRounds
                     else
                     {
                         Plugin.Log.LogWarning($"[TEAM-QUEUE] Join failed: {response}");
-                        CompetitiveUI.ShowNotification("Couldn't join the 2v2 queue", new Color(1f, 0.4f, 0.4f));
+                        // LEAVE-FREE: a 409 says why in its own detail text.
+                        string joinConflict = ConflictDetail(response);
+                        if (joinConflict.Length > 0)
+                            CompetitiveUI.ShowNotification(joinConflict, new Color(1f, 0.4f, 0.4f));
+                        else
+                            CompetitiveUI.ShowNotification("Couldn't join the 2v2 queue", new Color(1f, 0.4f, 0.4f));
                     }
                 }
             ));
@@ -16518,6 +16523,68 @@ namespace CompetitiveRounds
                 },
                 maxRetries: 3, retryDelay: 2f
             ));
+        }
+
+        /// <summary>LEAVE-FREE: POST /api/v1/team/queue/room-exit, the 2v2
+        /// room-exit cell (RoomExitLeaveRule.LeaveTable.Team2v2): frees this
+        /// seat of the series at once. Sent once per leave by the polled room
+        /// exit, fenced on the series id copied there; RoomExitSend bounds its
+        /// retries. The series belief clears on a 200 for that same series.</summary>
+        public static void TeamRoomExit(string steamId, string seriesId)
+        {
+            if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            RoomExitSend("2v2-EXIT",
+                $"{baseUrl}/api/v1/team/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
+                ok =>
+                {
+                    if (ok && string.Equals(ActiveTeamSeriesId, seriesId, StringComparison.Ordinal))
+                        ActiveTeamSeriesId = null;
+                    NativeUI.MarkDirty();
+                });
+        }
+
+        /// <summary>LEAVE-FREE: POST /api/v1/ranked/queue/room-exit: releases
+        /// this seat's own ranked 1v1 lease for the series. Sent once per
+        /// confirmed exit of a ranked_ room, by the leaver and by the seat that
+        /// stays, each at its own exit, with the series id copied at the leave.</summary>
+        public static void RankedRoomExit(string steamId, string seriesId)
+        {
+            if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            RoomExitSend("1v1-EXIT",
+                $"{baseUrl}/api/v1/ranked/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
+                null);
+        }
+
+        /// <summary>The one send of both room-exit calls: at most
+        /// RoomExitLeaveRule.RoomExitMaxAttempts attempts (one send and two
+        /// retries), a retry only on a network error or a 5xx, never on a 4xx
+        /// (RoomExitLeaveRule.RoomExitRetries). The last answer is logged in
+        /// one line and raises no toast; a 404 from a server without the route
+        /// is that line alone.</summary>
+        private static void RoomExitSend(string tag, string url, Action<bool> onAnswer)
+        {
+            if (Plugin.Instance == null) return;
+            Plugin.Instance.StartCoroutine(PostRequestWithRetryAnswered(
+                url, "",
+                (ok, resp, answered) =>
+                {
+                    long code = ok ? 200 : ExtractHttpStatus(resp);
+                    string line = RoomExitLeaveRule.RoomExitAnswerLine(tag, ok, code);
+                    if (ok || code == 404) Plugin.Log.LogInfo(line);
+                    else Plugin.Log.LogWarning(line);
+                    try { onAnswer?.Invoke(ok); } catch { }
+                },
+                maxRetries: RoomExitLeaveRule.RoomExitMaxAttempts, retryDelay: 2f,
+                stopOn: request => !RoomExitLeaveRule.RoomExitRetries(request.responseCode)));
+        }
+
+        /// <summary>LEAVE-FREE: the server's own detail text of a 409 answer
+        /// (FastAPI's {"detail": "..."}), or "" for any other answer or a
+        /// detail that is not a string.</summary>
+        private static string ConflictDetail(string resp)
+        {
+            if (ExtractHttpStatus(resp) != 409) return "";
+            return ExtractJsonString(resp ?? "", "detail") ?? "";
         }
 
         public static void ReadyUpTeam(string steamId)
@@ -17235,7 +17302,14 @@ namespace CompetitiveRounds
                         }
                     }
                 }
-                else Plugin.Log.LogWarning($"[2v2-CONTINUATION] request failed: {resp}");
+                else
+                {
+                    Plugin.Log.LogWarning($"[2v2-CONTINUATION] request failed: {resp}");
+                    // LEAVE-FREE: a 409 ("Continuation refused: a player left
+                    // the room") is shown in the server's own words.
+                    string refusal = ConflictDetail(resp);
+                    if (refusal.Length > 0) CompetitiveUI.ShowNotification(refusal, new Color(1f, 0.6f, 0.2f), 6f);
+                }
                 callback?.Invoke(ok);
             }));
         }
@@ -19777,7 +19851,13 @@ namespace CompetitiveRounds
                     string sidNew = ExtractJsonString(resp, "series_id");
                     if (!string.IsNullOrEmpty(sidNew)) { ActiveOvt1v2SeriesId = sidNew; Plugin.Log.LogInfo($"[1v2-CONTINUATION] active series set to {sidNew} ({ExtractJsonString(resp, "status")})"); }
                 }
-                else Plugin.Log.LogWarning($"[1v2-CONTINUATION] request failed: {resp}");
+                else
+                {
+                    Plugin.Log.LogWarning($"[1v2-CONTINUATION] request failed: {resp}");
+                    // LEAVE-FREE: the 409 in the server's own words, as in 2v2.
+                    string refusal = ConflictDetail(resp);
+                    if (refusal.Length > 0) CompetitiveUI.ShowNotification(refusal, new Color(1f, 0.6f, 0.2f), 6f);
+                }
                 callback?.Invoke(ok);
             }, maxRetries: 2, retryDelay: 2f));
         }
@@ -25139,8 +25219,14 @@ namespace CompetitiveRounds
         /// <paramref name="gameRoomId"/> (Aug 13) is the PER-GAME identity of
         /// the game being abandoned — see the parameter's own note below for
         /// why it is deliberately not the whole report id.</summary>
+        /// <param name="pts">LEAVE-FREE: the game's half points, both sides
+        /// together; with <paramref name="rounds"/> (full rounds won, both
+        /// sides) it rides as &amp;pts= and &amp;rounds= (RoomExitLeaveRule.CasualDcPlayQuery).
+        /// The caller sends the report only at or above the play bar
+        /// (RoomExitLeaveRule.MeaningfulPlay). Negative omits both.</param>
         public static void ReportCasualDc(string reporterSteamId, string leaverSteamId, string roomId,
-                                          string leaverDisplayName = null, string gameRoomId = null)
+                                          string leaverDisplayName = null, string gameRoomId = null,
+                                          int pts = -1, int rounds = -1)
         {
             // §2c identity fence: the broadcast service account never reports.
             if (BroadcastMode.FenceBlocksFighterPath("report-casual-dc")) return;
@@ -25214,12 +25300,13 @@ namespace CompetitiveRounds
             string gid = (gameRoomId ?? "").Trim();
             if (gid.Length > 96) gid = "";
             if (gid.Length > 0) gameQ = $"&game_room_id={UnityWebRequest.EscapeURL(gid)}";
+            string playQ = (pts >= 0 && rounds >= 0) ? RoomExitLeaveRule.CasualDcPlayQuery(pts, rounds) : "";
             Plugin.Instance.StartCoroutine(PostRequest(
                 /* EscapeURL, never Escape() — the latter is the JSON string
                  * escaper and does nothing useful in a query string (review
                  * find 10). Harmless for numeric steam ids, wrong by
                  * construction. */
-                $"{baseUrl}/api/v1/matches/casual-dc?reporter_steam_id={UnityWebRequest.EscapeURL(reporterSteamId)}&leaver_steam_id={UnityWebRequest.EscapeURL(leaverSteamId)}&room_id={UnityWebRequest.EscapeURL(roomId)}{nameQ}{gameQ}",
+                $"{baseUrl}/api/v1/matches/casual-dc?reporter_steam_id={UnityWebRequest.EscapeURL(reporterSteamId)}&leaver_steam_id={UnityWebRequest.EscapeURL(leaverSteamId)}&room_id={UnityWebRequest.EscapeURL(roomId)}{nameQ}{gameQ}{playQ}",
                 "",
                 (success, response) =>
                 {
