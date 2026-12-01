@@ -765,6 +765,7 @@ CLOSED = {
             ('POST', '/api/v1/pc/trades/cancel'),
             ('POST', '/api/v1/pc/trades/decline'),
             ('POST', '/api/v1/pc/trades/propose'),
+            ('POST', '/api/v1/player-reports'),
             ('POST', '/api/v1/players/block'),
             ('POST', '/api/v1/players/link-code'),
             ('POST', '/api/v1/players/link-discord'),
@@ -886,7 +887,7 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 65, 'read_upkeep': 60, 'service': 27}
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 66, 'read_upkeep': 60, 'service': 27}
 
 
 def closed_failures(census=None):

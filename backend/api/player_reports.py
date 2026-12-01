@@ -522,6 +522,12 @@ async def admin_close_player_report(
         # record under a key this transaction does not hold. The refusal ends
         # the request before its commit (get_db never commits), so the
         # transaction, the row's change with it, is rolled back.
+        # No writer reaches this today. No statement updates a report's
+        # reported_id. Account deletion (main.delete_player_data) deletes every
+        # report naming the deleted player, in its own transaction, under that
+        # player's identity lock. So a deletion that commits between the read
+        # above and the lock leaves no row, and the close ends at the refusal
+        # above. The guard stays for a true mismatch.
         raise _PlrHttpError(status_code=409, detail={"error": "report_changed"})
     await _plr_modlog_close(db, actor, closed[0], verdict, closed[1], note)
     await db.execute(_plr_sql(RETENTION_SQL))
