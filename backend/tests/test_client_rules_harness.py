@@ -2010,6 +2010,9 @@ BAN_SUITE_FLOOR = 525   # FIX 1 L3: + the note status case
     # BAN-R17's own-state calls, and two that stay refused
     "allow: /api/v1/queues/escape is sent",
     "allow: /api/v1/spectate/leave is sent",
+    # LEAVE-FREE-1: the two room exits
+    "allow: /api/v1/team/queue/room-exit is sent",
+    "allow: /api/v1/ranked/queue/room-exit is sent",
     "allow: /api/v1/queue/decline is refused",
     "allow: /api/v1/tournaments/7/matches/9/forfeit is refused",
     # the lock's fallback signs in again (B1) and shows a whole answer (B4)
@@ -2684,6 +2687,37 @@ _ROOMEXIT_CASES = _roomexit_table_names() + [
     "shape: the 1v2 table's in-room cell is TransportExit's in-room tag, inside the route's cause bound",
     "shape: a second mode's table drives the same checks, each cell by its way out and phase",
     "log: the line names the cause sent or none, the phase and why, and no id",
+    # LEAVE-FREE: the 2v2 table (RoomExitLeaveRule.LeaveTable.Team2v2), its
+    # mutant pair, the ranked 1v1 exit, the room-exit calls' answers and the
+    # casual DC report's bar.
+    "2v2 table: a confirmed exit after a battle -> the room-exit route",
+    "2v2 table: a confirmed exit with no battle -> the untagged leave",
+    "2v2 table: a transport loss after a battle sends nothing",
+    "2v2 table: a transport loss with no battle sends nothing",
+    "2v2 table: an empty fence sends nothing, in both phases",
+    "2v2 table: a team leave already in flight is not sent twice",
+    "2v2 table: a way out with no confirmed leave and no transport cause sends nothing",
+    "2v2 shape: the cells are the room-exit route, the untagged leave and nothing for transport",
+    "2v2 flow: a battle, then the player's own exit -> the room-exit route, sent once",
+    "2v2 log: the line names the room-exit route, the phase and why, and no id",
+    "2v2 M1 a confirmed exit with no battle sends the untagged leave, never the room-exit route",
+    "2v2 M1 mutation reds (the no-battle cell routed to the room-exit route)",
+    "2v2 M1 control stays green (the same cells written out by hand)",
+    "ranked: the leaver's confirmed exit sends the ranked room-exit once, with the series id taken at the leave",
+    "ranked: the stayer's own confirmed exit after the other seat left sends it too, with its series id",
+    "ranked: an exit with no confirmed leave sends nothing, a transport loss too",
+    "ranked: a confirmed leave with no live series id sends nothing",
+    "ranked shape: both confirmed cells are the room-exit route, both transport cells nothing",
+    "marks: a join clears the captured series id with the confirmed leave",
+    "marks: the 2v2 and ranked marks cover their own rooms alone",
+    "room-exit answer: an old server's 404 is logged, not sent again and shows nothing (2v2 and ranked)",
+    "room-exit retry: one send and at most two retries on a network error or a 5xx",
+    "room-exit retry: a 4xx is never sent again",
+    "room-exit retry: a 2xx ends the sends, and its line names no id",
+    "casual gate: 2 half points and no round sends, and the query carries pts and rounds",
+    "casual gate: a full round won with under 2 half points sends",
+    "casual gate: below the bar (0 or 1 half point, no round) sends nothing",
+    "casual gate: the 4-0 game sends",
 ]
 
 

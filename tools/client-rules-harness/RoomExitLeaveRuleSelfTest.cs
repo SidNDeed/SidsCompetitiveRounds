@@ -7,8 +7,10 @@ namespace CompetitiveRounds
     /// by the client harness as suite "roomexitleave". The 32 combinations of the
     /// rule's five inputs with the 1v2 table are written out below as the expected
     /// column, row by row, and not derived from the rule; then the room facts'
-    /// lifecycle (RoomExitMarks) and the flows the bar names. Every case prints what
-    /// it measured in got=.</summary>
+    /// lifecycle (RoomExitMarks) and the flows the bar names. LEAVE-FREE adds the
+    /// 2v2 table's cells with a mutant pair, the ranked 1v1 exit, the room-exit
+    /// calls' answer and attempt bound, and the casual DC report's bar. Every case
+    /// prints what it measured in got=.</summary>
     internal static class RoomExitLeaveRuleCases
     {
         internal sealed class SelfTestResult
@@ -67,6 +69,10 @@ namespace CompetitiveRounds
             FlowCases(r);
             FenceCases(r);
             ShapeCases(r);
+            TeamCases(r);
+            RankedCases(r);
+            AnswerCases(r);
+            CasualCases(r);
             return r;
         }
 
@@ -292,6 +298,238 @@ namespace CompetitiveRounds
                   && l3 == "[1v2-EXIT] leave cause=\"\" phase=no battle yet why=confirmed"
                   && l1.IndexOf(Fence, StringComparison.Ordinal) < 0,
                   l1 + " / " + l2 + " / " + l3);
+        }
+
+        // ---- LEAVE-FREE: the 2v2 table ---------------------------------------------------
+
+        private const string TeamRoom = "team_room-under-test";
+        private const string RankedRoom = "ranked_room-under-test";
+        private const string RankedFence = "ranked-series-under-test";
+        private const string StayerFence = "ranked-series-of-the-stayer";
+
+        private static RoomExitLeaveRule.Decision D(RoomExitLeaveRule.LeaveTable t, string fence, bool flight,
+                                                    bool battle, bool confirmed, bool transport)
+        {
+            return RoomExitLeaveRule.Decide(t, fence, flight, battle, confirmed, transport);
+        }
+
+        /// <summary>The claim the mutant pair is run against: a confirmed exit
+        /// with no battle sends the untagged leave and not the room-exit route.</summary>
+        private static bool NoBattleClaim(RoomExitLeaveRule.LeaveTable t, out string got)
+        {
+            var d = D(t, Fence, false, false, true, false);
+            got = Got(d);
+            return Is(d, "", "confirmed");
+        }
+
+        private static void TeamCases(SelfTestResult r)
+        {
+            var t = RoomExitLeaveRule.LeaveTable.Team2v2;
+            string route = RoomExitLeaveRule.RoomExitRoute;
+
+            var d = D(t, Fence, false, true, true, false);
+            Check(r, "2v2 table: a confirmed exit after a battle -> the room-exit route",
+                  Is(d, route, "confirmed") && d.Phase == RoomExitLeaveRule.PhaseBattle, Got(d));
+            d = D(t, Fence, false, false, true, false);
+            Check(r, "2v2 table: a confirmed exit with no battle -> the untagged leave",
+                  Is(d, "", "confirmed") && d.Phase == RoomExitLeaveRule.PhaseNoBattle, Got(d));
+            d = D(t, Fence, false, true, false, true);
+            Check(r, "2v2 table: a transport loss after a battle sends nothing", Is(d, null, "transport"), Got(d));
+            d = D(t, Fence, false, false, false, true);
+            Check(r, "2v2 table: a transport loss with no battle sends nothing", Is(d, null, "transport"), Got(d));
+            var e1 = D(t, null, false, true, true, false);
+            var e2 = D(t, "", false, false, true, false);
+            Check(r, "2v2 table: an empty fence sends nothing, in both phases",
+                  Is(e1, null, "no fence") && Is(e2, null, "no fence"), Got(e1) + " / " + Got(e2));
+            d = D(t, Fence, true, true, true, false);
+            Check(r, "2v2 table: a team leave already in flight is not sent twice", Is(d, null, "in flight"), Got(d));
+            d = D(t, Fence, false, true, false, false);
+            Check(r, "2v2 table: a way out with no confirmed leave and no transport cause sends nothing",
+                  Is(d, null, "unclassified"), Got(d));
+
+            Check(r, "2v2 shape: the cells are the room-exit route, the untagged leave and nothing for transport",
+                  t.ConfirmedBattle == route && t.ConfirmedNoBattle == ""
+                  && t.TransportBattle == null && t.TransportNoBattle == null
+                  && route.Length > 0 && route != TransportExit.InRoomExitTag,
+                  "battle=" + Shown(t.ConfirmedBattle) + " no battle=" + Shown(t.ConfirmedNoBattle)
+                  + " transport=" + Shown(t.TransportBattle) + "/" + Shown(t.TransportNoBattle));
+
+            // game 1 started, the player's own confirmed exit; the marks are read
+            // once, so a second read of the same exit sends nothing
+            var m = new RoomExitMarks("team_");
+            bool b, c;
+            m.NoteRoomJoined(TeamRoom);
+            m.NoteBattleStarted(TeamRoom);
+            m.NoteConfirmedLeave(TeamRoom);
+            m.TakeAtExit(TeamRoom, out b, out c);
+            var first = D(t, Fence, false, b, c, false);
+            m.TakeAtExit(TeamRoom, out b, out c);
+            var second = D(t, Fence, false, b, c, false);
+            Check(r, "2v2 flow: a battle, then the player's own exit -> the room-exit route, sent once",
+                  Is(first, route, "confirmed") && !second.Send, Got(first) + " then " + Got(second));
+
+            string l = RoomExitLeaveRule.LogLine("2v2-EXIT", first);
+            Check(r, "2v2 log: the line names the room-exit route, the phase and why, and no id",
+                  l == "[2v2-EXIT] leave cause=room-exit phase=battle started why=confirmed"
+                  && l.IndexOf(Fence, StringComparison.Ordinal) < 0, l);
+
+            // the mutant pair: the claim on the real table, on a mutant that routes
+            // the no-battle cell to the room-exit route (must go red), and on a
+            // control holding the same cells as the real table (must stay green)
+            string g;
+            bool real = NoBattleClaim(RoomExitLeaveRule.LeaveTable.Team2v2, out g);
+            Check(r, "2v2 M1 a confirmed exit with no battle sends the untagged leave, never the room-exit route", real, g);
+            bool mut = NoBattleClaim(new RoomExitLeaveRule.LeaveTable(route, route, null, null), out g);
+            Check(r, "2v2 M1 mutation reds (the no-battle cell routed to the room-exit route)", !mut,
+                  (mut ? "STAYED GREEN " : "red as required ") + g);
+            bool ctl = NoBattleClaim(new RoomExitLeaveRule.LeaveTable(route, "", null, null), out g);
+            Check(r, "2v2 M1 control stays green (the same cells written out by hand)", ctl, g);
+        }
+
+        // ---- LEAVE-FREE: the ranked 1v1 exit ---------------------------------------------
+
+        private static void RankedCases(SelfTestResult r)
+        {
+            var t = RoomExitLeaveRule.LeaveTable.Ranked1v1;
+            string route = RoomExitLeaveRule.RoomExitRoute;
+            bool b, c;
+            string f;
+
+            // the leaver: a battle, its own confirmed exit with the series id
+            // captured at the leave; read once
+            var m = new RoomExitMarks("ranked_");
+            m.NoteRoomJoined(RankedRoom);
+            m.NoteBattleStarted(RankedRoom);
+            m.NoteConfirmedLeave(RankedRoom, RankedFence);
+            m.TakeAtExit(RankedRoom, out b, out c, out f);
+            string firstFence = f;
+            var first = D(t, f, false, b, c, false);
+            m.TakeAtExit(RankedRoom, out b, out c, out f);
+            var second = D(t, f, false, b, c, false);
+            Check(r, "ranked: the leaver's confirmed exit sends the ranked room-exit once, with the series id taken at the leave",
+                  Is(first, route, "confirmed") && firstFence == RankedFence && !second.Send && f == null,
+                  Got(first) + " fence=" + (firstFence ?? "(none)") + " then " + Got(second));
+
+            // the stayer: the other seat left, then this seat's own confirmed exit
+            m = new RoomExitMarks("ranked_");
+            m.NoteRoomJoined(RankedRoom);
+            m.NoteConfirmedLeave(RankedRoom, StayerFence);
+            m.TakeAtExit(RankedRoom, out b, out c, out f);
+            var stayer = D(t, f, false, b, c, false);
+            Check(r, "ranked: the stayer's own confirmed exit after the other seat left sends it too, with its series id",
+                  Is(stayer, route, "confirmed") && f == StayerFence, Got(stayer) + " fence=" + (f ?? "(none)"));
+
+            m = new RoomExitMarks("ranked_");
+            m.NoteRoomJoined(RankedRoom);
+            m.NoteBattleStarted(RankedRoom);
+            m.TakeAtExit(RankedRoom, out b, out c, out f);
+            var plain = D(t, f, false, b, c, false);
+            var lost = D(t, f, false, b, c, true);
+            Check(r, "ranked: an exit with no confirmed leave sends nothing, a transport loss too",
+                  !plain.Send && !lost.Send, Got(plain) + " / " + Got(lost));
+
+            m = new RoomExitMarks("ranked_");
+            m.NoteRoomJoined(RankedRoom);
+            m.NoteConfirmedLeave(RankedRoom, null);
+            m.TakeAtExit(RankedRoom, out b, out c, out f);
+            var none = D(t, f, false, b, c, false);
+            Check(r, "ranked: a confirmed leave with no live series id sends nothing",
+                  Is(none, null, "no fence"), Got(none));
+
+            Check(r, "ranked shape: both confirmed cells are the room-exit route, both transport cells nothing",
+                  t.ConfirmedBattle == route && t.ConfirmedNoBattle == route
+                  && t.TransportBattle == null && t.TransportNoBattle == null,
+                  "battle=" + Shown(t.ConfirmedBattle) + " no battle=" + Shown(t.ConfirmedNoBattle)
+                  + " transport=" + Shown(t.TransportBattle) + "/" + Shown(t.TransportNoBattle));
+
+            m = new RoomExitMarks("ranked_");
+            m.NoteConfirmedLeave(RankedRoom, RankedFence);
+            m.NoteRoomJoined(RankedRoom);
+            m.TakeAtExit(RankedRoom, out b, out c, out f);
+            Check(r, "marks: a join clears the captured series id with the confirmed leave",
+                  !c && f == null, "confirmed=" + YN(c) + " fence=" + (f ?? "(none)"));
+
+            bool teamOwn = RoomExitMarks.Team2v2.Covers(TeamRoom), teamOther = RoomExitMarks.Team2v2.Covers(RankedRoom) || RoomExitMarks.Team2v2.Covers(Room);
+            bool rankedOwn = RoomExitMarks.Ranked1v1.Covers(RankedRoom), rankedOther = RoomExitMarks.Ranked1v1.Covers(TeamRoom) || RoomExitMarks.Ranked1v1.Covers(Room);
+            Check(r, "marks: the 2v2 and ranked marks cover their own rooms alone",
+                  teamOwn && !teamOther && rankedOwn && !rankedOther,
+                  "team own=" + YN(teamOwn) + " other=" + YN(teamOther) + " ranked own=" + YN(rankedOwn) + " other=" + YN(rankedOther));
+        }
+
+        // ---- LEAVE-FREE: the room-exit calls' answers ------------------------------------
+
+        /// <summary>The attempts the send loop makes (ApiClient's
+        /// PostRequestWithRetryAnswered with the room-exit bound and stop rule)
+        /// for the statuses the server answers in turn; 0 is no answer.</summary>
+        private static int Attempts(params long[] statuses)
+        {
+            int n = 0;
+            for (int attempt = 1; attempt <= RoomExitLeaveRule.RoomExitMaxAttempts && attempt <= statuses.Length; attempt++)
+            {
+                n++;
+                long s = statuses[attempt - 1];
+                if (s >= 200 && s < 300) break;
+                if (!RoomExitLeaveRule.RoomExitRetries(s)) break;
+            }
+            return n;
+        }
+
+        private static void AnswerCases(SelfTestResult r)
+        {
+            string team = RoomExitLeaveRule.RoomExitAnswerLine("2v2-EXIT", false, 404);
+            string ranked = RoomExitLeaveRule.RoomExitAnswerLine("1v1-EXIT", false, 404);
+            int sends = Attempts(404, 200, 200);
+            Check(r, "room-exit answer: an old server's 404 is logged, not sent again and shows nothing (2v2 and ranked)",
+                  !RoomExitLeaveRule.RoomExitRetries(404) && sends == 1
+                  && team.StartsWith("[2v2-EXIT] ", StringComparison.Ordinal) && team.Contains("404") && team.Contains("nothing shown")
+                  && ranked.StartsWith("[1v1-EXIT] ", StringComparison.Ordinal) && ranked.Contains("404") && ranked.Contains("nothing shown")
+                  && team.IndexOf("minute", StringComparison.OrdinalIgnoreCase) < 0,
+                  "sends=" + sends + " / " + team + " / " + ranked);
+
+            int net = Attempts(0, 0, 0, 0, 0), five = Attempts(503, 502, 500, 503);
+            Check(r, "room-exit retry: one send and at most two retries on a network error or a 5xx",
+                  RoomExitLeaveRule.RoomExitMaxAttempts == 3 && net == 3 && five == 3,
+                  "bound=" + RoomExitLeaveRule.RoomExitMaxAttempts + " network=" + net + " 5xx=" + five);
+
+            var four = new StringBuilder();
+            bool allOnce = true;
+            foreach (long s in new long[] { 400, 401, 403, 404, 409, 422 })
+            {
+                int n = Attempts(s, s, s);
+                if (n != 1) allOnce = false;
+                four.Append(s).Append('=').Append(n).Append(' ');
+            }
+            Check(r, "room-exit retry: a 4xx is never sent again", allOnce, four.ToString().Trim());
+
+            int late = Attempts(0, 200, 200), once = Attempts(200, 200);
+            string ok = RoomExitLeaveRule.RoomExitAnswerLine("2v2-EXIT", true, 200);
+            Check(r, "room-exit retry: a 2xx ends the sends, and its line names no id",
+                  late == 2 && once == 1 && ok.StartsWith("[2v2-EXIT] ", StringComparison.Ordinal)
+                  && ok.IndexOf(Fence, StringComparison.Ordinal) < 0,
+                  "after a network error=" + late + " first=" + once + " / " + ok);
+        }
+
+        // ---- LEAVE-FREE: the casual DC report's bar ---------------------------------------
+
+        private static void CasualCases(SelfTestResult r)
+        {
+            bool two = RoomExitLeaveRule.MeaningfulPlay(2, 0);
+            string q = RoomExitLeaveRule.CasualDcPlayQuery(2, 0);
+            Check(r, "casual gate: 2 half points and no round sends, and the query carries pts and rounds",
+                  two && q == "&pts=2&rounds=0", "sends=" + YN(two) + " query=" + q);
+
+            bool r0 = RoomExitLeaveRule.MeaningfulPlay(0, 1), r1 = RoomExitLeaveRule.MeaningfulPlay(1, 1);
+            Check(r, "casual gate: a full round won with under 2 half points sends",
+                  r0 && r1, "pts0=" + YN(r0) + " pts1=" + YN(r1));
+
+            bool b0 = RoomExitLeaveRule.MeaningfulPlay(0, 0), b1 = RoomExitLeaveRule.MeaningfulPlay(1, 0);
+            Check(r, "casual gate: below the bar (0 or 1 half point, no round) sends nothing",
+                  !b0 && !b1, "pts0=" + YN(b0) + " pts1=" + YN(b1));
+
+            bool four = RoomExitLeaveRule.MeaningfulPlay(0, 4) && RoomExitLeaveRule.MeaningfulPlay(1, 4);
+            string q4 = RoomExitLeaveRule.CasualDcPlayQuery(1, 4);
+            Check(r, "casual gate: the 4-0 game sends", four && q4 == "&pts=1&rounds=4",
+                  "sends=" + YN(four) + " query=" + q4);
         }
 
         private static void Check(SelfTestResult r, string name, bool ok, string got)
