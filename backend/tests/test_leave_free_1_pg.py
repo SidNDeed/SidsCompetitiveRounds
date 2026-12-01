@@ -163,6 +163,17 @@ async def red(scenario, *a):
     return False
 
 
+async def red_at(marker, scenario, *a):
+    """red, and red at the assertion whose message holds `marker`: a red at
+    any other assertion fails the mutant node."""
+    try:
+        await scenario(*a)
+    except AssertionError as e:
+        assert marker in str(e), ("red at another assertion", marker, str(e)[:300])
+        return True
+    return False
+
+
 class Group:
     __slots__ = ("mode", "sid", "room", "ps")
 
@@ -744,35 +755,39 @@ def test_room_exit_closes_hold(monkeypatch):
     hold_test.run_env(monkeypatch, body, prefix="lf6c")
 
 
-def test_q1_b2_outer_blanks_hold_open_left(monkeypatch):
+async def sc_q1_b2_hold(env):
     """A room stored with outer blanks: the room-exit writes the stripped key,
     and the hold-open check for that room refuses with "left"; a
     continuation naming the room with and without the blanks answers 409."""
-    async def body(env):
-        core = new_room()
-        sent = " %s " % core
-        # ASK G: the request's room keeps its outer blanks; only the seeded
-        # hold_room is stored stripped, as the real latch stores it
-        # (match_hold.py:377). photon_room_id keeps the blanks.
-        assert sent != sent.strip(), "ASK G: the sent room lost its outer blanks"
-        s = await hold_test.seed_series(env.conn, "team", room=sent)
-        await env.conn.execute(
-            "UPDATE team_series SET hold_room = $2 WHERE id = $1", s.sid, sent.strip())
-        g = (await hold_test.game_start(env, s, 0))["game_id"]
-        for i in range(len(s.seats)):
-            await hold_test.beat(env, s, i)
-        await hold_test.backdate_presence(env, s, 1, 30)
-        ans = await hcall(env, h_room_exit(s, 1))
-        assert ans.status == 200 and ans["recorded"] is True, ans
-        assert await env.conn.fetchval(
-            "SELECT room_name FROM room_exit_leaves WHERE player_id = $1", s.pid(1)) == core
-        out = (await hold_test.open_hold(env, s, 1, 0, g)).json()
-        assert (out.get("status"), out.get("reason")) == ("refused", "left"), out
-        steams = [s.steam(i) for i in range(4)]
-        for named in (" %s " % core, core):
-            ans = await hcall(env, continuation("team", steams, named, secret=hold_test.SECRET))
-            assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), (named, ans)
-    hold_test.run_env(monkeypatch, body, prefix="lfq1b2h")
+    core = new_room()
+    sent = " %s " % core
+    # ASK G: the request's room keeps its outer blanks; only the seeded
+    # hold_room is stored stripped, as the real latch stores it (match_hold's
+    # latch: `room = (room or "").strip()`). photon_room_id keeps the blanks.
+    assert sent != sent.strip(), "ASK G: the sent room lost its outer blanks"
+    s = await hold_test.seed_series(env.conn, "team", room=sent)
+    await env.conn.execute(
+        "UPDATE team_series SET hold_room = $2 WHERE id = $1", s.sid, sent.strip())
+    g = (await hold_test.game_start(env, s, 0))["game_id"]
+    for i in range(len(s.seats)):
+        await hold_test.beat(env, s, i)
+    await hold_test.backdate_presence(env, s, 1, 30)
+    ans = await hcall(env, h_room_exit(s, 1))
+    assert ans.status == 200 and ans["recorded"] is True, ans
+    assert await env.conn.fetchval(
+        "SELECT room_name FROM room_exit_leaves WHERE player_id = $1", s.pid(1)) == core, \
+        "Q1 (b2): the record's key is not the stripped room"
+    out = (await hold_test.open_hold(env, s, 1, 0, g)).json()
+    assert (out.get("status"), out.get("reason")) == ("refused", "left"), \
+        ("Q1 (b2): the hold-open did not refuse the leaver", out)
+    steams = [s.steam(i) for i in range(4)]
+    for named in (" %s " % core, core):
+        ans = await hcall(env, continuation("team", steams, named, secret=hold_test.SECRET))
+        assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), (named, ans)
+
+
+def test_q1_b2_outer_blanks_hold_open_left(monkeypatch):
+    hold_test.run_env(monkeypatch, sc_q1_b2_hold, prefix="lfq1b2h")
 
 
 # == 7. the 1v2 leave with cause in_room_exit =====================================
@@ -949,6 +964,22 @@ def test_ping_rule_wiring_static():
 
 # == 11. ranked room-exit =========================================================
 
+async def sc_ranked_other_group(env):
+    """Another group, and no lease: 200, released 0. Returns the series and
+    its first seat."""
+    a, b = await env.players(2)
+    rsid = await env.conn.fetchval(RANKED_SQL, a.id, b.id, 0, 0)
+    await lease(env, a, "ranked", uuid.uuid4())
+    kept = await lease_of(env, a)
+    ans = await env.call(ranked_exit(a, rsid))
+    assert ans.status == 200 and ans.body == {"status": "ok", "released": 0}, \
+        ("B6 fence: a ranked lease of another group was released", ans)
+    assert await lease_of(env, a) == kept
+    ans = await env.call(ranked_exit(b, rsid))
+    assert ans.status == 200 and ans.body == {"status": "ok", "released": 0}, ans
+    return rsid, a
+
+
 def test_ranked_room_exit(monkeypatch):
     async def body(env):
         async def players_text(ps):
@@ -971,16 +1002,7 @@ def test_ranked_room_exit(monkeypatch):
             assert await series_text(env, rsid, "ranked_series") == rs, "B6: the series moved"
             assert await players_text((a, b)) == pl, "B6: a players row (rating) moved"
             assert await records(env, pid=a.id) == [], "B6: a ranked exit wrote a leave record"
-        # Another group, and no lease: 200, released 0.
-        a, b = await env.players(2)
-        rsid = await env.conn.fetchval(RANKED_SQL, a.id, b.id, 0, 0)
-        await lease(env, a, "ranked", uuid.uuid4())
-        kept = await lease_of(env, a)
-        ans = await env.call(ranked_exit(a, rsid))
-        assert ans.status == 200 and ans.body == {"status": "ok", "released": 0}, ans
-        assert await lease_of(env, a) == kept
-        ans = await env.call(ranked_exit(b, rsid))
-        assert ans.status == 200 and ans.body == {"status": "ok", "released": 0}, ans
+        rsid, a = await sc_ranked_other_group(env)
         # A non-seat: 403. The session is required: 401. Nothing changes.
         stranger = await env.player()
         snap = await state(env)
@@ -1225,12 +1247,49 @@ def test_mutants_each_red_with_control_green(monkeypatch):
     lf_case(monkeypatch, body, "lfmut")
 
 
-def test_mutants_hold_open_read_red_with_control_green(monkeypatch):
-    """M6 (cell 6): _open_decide without its refusal of a recorded leaver."""
+@pytest.mark.parametrize("scenario, marker", [
+    ("cell6", "B5: held a leaver"),
+    ("q1b2", "Q1 (b2): the hold-open did not refuse the leaver"),   # ASK H
+], ids=["cell6", "q1b2"])
+def test_mutants_hold_open_read_red_with_control_green(monkeypatch, scenario, marker):
+    """M6: _open_decide without its refusal of a recorded leaver, on cell 6
+    and on the Q1 (b2) node (ASK H), each red at its hold-open assertion."""
+    sc = {"cell6": sc_hold_open_refused_left, "q1b2": sc_q1_b2_hold}[scenario]
+
     async def body(env):
         mutant = _mutant_fn(match_hold, "_open_decide", 'return "left", None, row, game', "pass")
         with pytest.MonkeyPatch.context() as m:
             m.setattr(match_hold, "_open_decide", mutant)
-            assert await red(sc_hold_open_refused_left, env), "M6 not red"
-        await sc_hold_open_refused_left(env)                            # control
-    hold_test.run_env(monkeypatch, body, prefix="lfhmut")
+            assert await red_at(marker, sc, env), "M6 not red"
+        await sc(env)                                                   # control
+    hold_test.run_env(monkeypatch, body, prefix="lfhmut" if scenario == "cell6" else "lfhmutb2")
+
+
+_RANKED_FENCE_RX = re.compile(r"\bgroup_id = CAST\((\$\d+|%s|%\(\w+\)s|:\w+) AS uuid\)")
+
+
+def test_mutant_ranked_exit_without_group_fence_red_with_control_green(monkeypatch):
+    """M11 (cell 11, ASK H): the ranked room-exit DELETE without its group
+    fence, red at the other-group assertion."""
+    src = inspect.getsource(main.ranked_queue_room_exit)
+    assert src.count('"   AND group_id = CAST(:sid AS uuid)"') == 1, "M11: the fence text"
+
+    async def body(env):
+        with env.rewriting(_RANKED_FENCE_RX, r"CAST(\1 AS uuid) IS NOT NULL",
+                           where="mode = 'ranked'") as hits:
+            assert await red_at("B6 fence", sc_ranked_other_group, env), "M11 not red"
+        assert hits, "M11 never reached the ranked DELETE"
+        await sc_ranked_other_group(env)                                # control
+    lf_case(monkeypatch, body, "lfmut11")
+
+
+def test_mutant_room_key_without_strip_red_with_control_green(monkeypatch):
+    """MQ1B (Q1 (b), ASK H): _lf_room_key without its strip, red at the
+    stored key's assertion of the Q1 (b2) hold node."""
+    async def body(env):
+        mutant = _mutant_fn(main, "_lf_room_key", ".strip(LF_ROOM_BLANKS)", "")
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_lf_room_key", mutant)
+            assert await red_at("Q1 (b2): the record's key", sc_q1_b2_hold, env), "MQ1B not red"
+        await sc_q1_b2_hold(env)                                        # control
+    hold_test.run_env(monkeypatch, body, prefix="lfq1bmut")
