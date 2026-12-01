@@ -468,7 +468,8 @@ def test_t5_a_casual_dc_naming_a_banned_leaver_is_refused_and_counts_nothing(cas
         await _expect_refused_no_row(
             sm, lambda db: _call(main.report_casual_dc, request=_req("/api/v1/casual-dc"),
                                  reporter_steam_id=rep, leaver_steam_id=lv,
-                                 room_id="bs_room_" + uuid.uuid4().hex[:8], db=db),
+                                 room_id="bs_room_" + uuid.uuid4().hex[:8],
+                                 pts="2", rounds="0", db=db),  # LEAVE-FREE-1 B7: a counted score
             (409, "Banned: participant"))
     _with_sm(case, body, "soft")
 

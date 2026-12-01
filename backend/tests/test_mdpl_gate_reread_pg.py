@@ -139,7 +139,8 @@ async def _booster(env, tmp_path):
 def _casual_call(p, lv, room):
     return lambda db: main.report_casual_dc(
         request=Req(p.sid), reporter_steam_id=p.sid, leaver_steam_id=lv.sid, room_id=room,
-        leaver_display_name=None, game_room_id=None, db=db)
+        leaver_display_name=None, game_room_id=None,
+        pts="2", rounds="0", db=db)  # LEAVE-FREE-1 B7: a counted score
 
 
 async def _casual(env, tmp_path):
