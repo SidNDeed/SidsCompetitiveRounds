@@ -1836,3 +1836,47 @@ def test_z_mutant_the_block_without_its_commit_fails_the_order_census():
     assert Z_ORDER in z_order_problems(leave, block.replace(Z_COMMIT, '"ovt", series_id)\n')), \
         "M6 not red"
     assert z_order_problems(leave, block) == []                         # CONTROL
+
+
+# ASK Z (a), the integrator's ruling of 2026-12-01: the block reads the caller's
+# id as the 2v2 room exit does, through _lf_caller_id (deleted_at IS NULL). A
+# players row can keep a purged account's own steam id with deleted_at set, and
+# the block writes nothing for it: the helper's 404 is rolled back and printed
+# as the block's one marker line.
+Z_DELETED = "A: the named exit of a caller whose account row is deleted wrote or moved"
+Z_CALLER_LINE = "        pid = await _lf_caller_id(db, steam_id)\n"
+Z_PLAIN_READ = (
+    '        pid = (await db.execute(text(\n'
+    '            "SELECT id FROM players WHERE steam_id = :sid"), {"sid": steam_id})).scalar()\n')
+
+
+async def sc_z_deleted(env):
+    """The block called for a seat of a completed series whose account row has
+    deleted_at set: no record, the lease stands, one marker line."""
+    g = await z_completed(env)
+    me = g.ps[1]
+    await env.conn.execute("UPDATE players SET deleted_at = now() WHERE id = $1", me.id)
+    lines = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(main, "print", lambda *a, **k: lines.append(" ".join(map(str, a))),
+                  raising=False)
+        async with env.sm() as db:
+            await main._lf_ovt_room_exit(db, me.sid, "in_room_exit", str(g.sid))
+    got, kept = await records(env, g.room), await z_lease(env, me.id)
+    assert got == [] and kept == g.sid, "%s: %s, lease %s" % (Z_DELETED, got, kept)
+    marks = [x for x in lines if Z_MARK in x]
+    assert len(marks) == 1, ("A: one marker line", marks)
+
+
+def test_z_cell_a_the_deleted_callers_exit_writes_nothing(monkeypatch):
+    lf_case(monkeypatch, sc_z_deleted, "lfza")
+
+
+def test_z_mutant_the_plain_read_back_writes_for_a_deleted_caller(monkeypatch):
+    async def body(env):
+        fn = _mutant_fn(main, "_lf_ovt_room_exit", Z_CALLER_LINE, Z_PLAIN_READ)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_lf_ovt_room_exit", fn)
+            assert await red_at(Z_DELETED, sc_z_deleted, env), "ASK Z (a) mutant not red"
+        await sc_z_deleted(env)                                         # CONTROL
+    lf_case(monkeypatch, body, "lfzm7")
