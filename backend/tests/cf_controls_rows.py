@@ -649,7 +649,7 @@ _INS_BLOCK = (
     '        completed_at, invalidated_at, invalidation_reason, reformed_to,\n'
     '        start_granted_at, short_started_at, asm_rule, dissolve_path, dissolve_trigger,\n'
     '        first_leaver, first_leave_label, dissolve_after_ms, present_at_dissolve,\n'
-    '        absent_at_dissolve, arrived_at_dissolve)\n'
+    '        absent_at_dissolve, arrived_at_dissolve, last_in_match_at)\n'
     '    VALUES (\n'
     '        :new, \'open\', NULL, NULL, CAST(:n AS smallint), CAST(:members AS uuid[]), NOW(),\n'
     '        :host, :old, TRUE, FALSE, FALSE,\n'
@@ -661,7 +661,7 @@ _INS_BLOCK = (
     '        NULL, NULL, NULL, NULL,\n'
     '        NULL, NULL, NULL, NULL, NULL,\n'
     '        NULL, NULL, NULL, NULL,\n'
-    '        NULL, NULL)\n')
+    '        NULL, NULL, NULL)\n')
 _INS_HEAD, _INS_SEP, _INS_VALS = _INS_BLOCK.partition("    VALUES (\n")
 _COPY = ("score_target", "card_candidates", "initial_picks", "card_cap", "same_card_rule",
          "is_ranked", "settings_known", "settings_changed_at", "password_hash",

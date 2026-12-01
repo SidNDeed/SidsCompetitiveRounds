@@ -67838,7 +67838,7 @@ _ASM_REFORM_INSERT_SQL = """
         completed_at, invalidated_at, invalidation_reason, reformed_to,
         start_granted_at, short_started_at, asm_rule, dissolve_path, dissolve_trigger,
         first_leaver, first_leave_label, dissolve_after_ms, present_at_dissolve,
-        absent_at_dissolve, arrived_at_dissolve)
+        absent_at_dissolve, arrived_at_dissolve, last_in_match_at)
     VALUES (
         :new, 'open', NULL, NULL, CAST(:n AS smallint), CAST(:members AS uuid[]), NOW(),
         :host, :old, TRUE, FALSE, FALSE,
@@ -67850,10 +67850,13 @@ _ASM_REFORM_INSERT_SQL = """
         NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL,
-        NULL, NULL)
+        NULL, NULL, NULL)
 """
 # The four classes the INSERT above writes, by name (S27 asserts them against
 # information_schema in both directions; N12's column-by-column control).
+# last_in_match_at (QCLOSE-1, migration 437) is RESET: the stored in-match
+# time belongs to the sitting whose pings wrote it, and L' is a new sitting at
+# the menu, so it starts with none and its own pings store its first.
 _ASM_REFORM_CLASSES = {
     "COPY": ("score_target", "card_candidates", "initial_picks", "card_cap",
              "same_card_rule", "settings_known", "settings_changed_at",
@@ -67865,6 +67868,7 @@ _ASM_REFORM_CLASSES = {
     "RESET": ("games_played", "departed_ids", "departure_causes", "live_total_points",
               "live_points_game", "completed_at", "invalidated_at", "invalidation_reason",
               "reformed_to", "start_granted_at", "short_started_at", "asm_rule",
+              "last_in_match_at",
               "dissolve_path", "dissolve_trigger", "first_leaver", "first_leave_label",
               "dissolve_after_ms", "present_at_dissolve", "absent_at_dissolve",
               "arrived_at_dissolve"),
