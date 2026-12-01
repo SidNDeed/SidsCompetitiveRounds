@@ -1176,7 +1176,10 @@ def test_the_migrations_closed_lists_and_caps_are_the_rules_own():
 GUARDED = re.compile(r"(CREATE TABLE IF NOT EXISTS |CREATE INDEX IF NOT EXISTS |DROP TABLE IF EXISTS "
                      r"|INSERT INTO runtime_settings .* ON CONFLICT \(key\) DO NOTHING$"
                      r"|DELETE FROM runtime_settings WHERE key = '"
-                     r"|ALTER TABLE player_report_logs ALTER COLUMN gz SET STORAGE EXTERNAL$)")
+                     r"|ALTER TABLE player_report_logs ALTER COLUMN gz SET STORAGE EXTERNAL$"
+                     # SET LOCAL <name> = <value> sets a parameter for its own transaction only, so it runs twice;
+                     # exactly that form (a quoted literal or one word), never SET in general
+                     r"|SET LOCAL [a-z_]+ = (?:'[^']*'|[a-z0-9_]+)$)")
 
 
 def _migration_form(src):
@@ -1203,4 +1206,13 @@ def _migration_form(src):
 def test_c1_the_migration_writes_the_switch_on_and_both_files_can_run_twice():
     _check(_migration_form,
            lambda s: _replace(s, "UP", "VALUES ('player_reports_accept', '1')", "VALUES ('player_reports_accept', '0')"),
+           _control_sql("UP", "BEGIN;"))
+
+
+def test_c1_a_setting_that_outlives_its_transaction_is_still_named():
+    """The run-twice rule admits SET LOCAL <name> = <value> alone: the same line without LOCAL sets the
+    parameter past the transaction and stays a statement the rule names."""
+    _check(_migration_form,
+           lambda s: _replace(s, "UP", "SET LOCAL idle_in_transaction_session_timeout = ",
+                              "SET idle_in_transaction_session_timeout = "),
            _control_sql("UP", "BEGIN;"))
