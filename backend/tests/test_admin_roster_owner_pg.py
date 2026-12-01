@@ -15,6 +15,8 @@ T8 deleting an admin who granted another and wrote a ban: the row gone, the
 T9 a census: the statements that write admin_users in main.py stand only in
    the two routes and in the deletion's helper, which only delete_player_data
    calls.                                                     mutant: a planted writer.
+   And (ruling Q3) the mappers configure with player_bans declaring no key
+   to admin_users.                                            mutant: the key declared.
 Control (green at the base too): a non-owner admin's roster read answers the
 same list as the owner's, each entry with the six keys of 1.41.0's parser.
 
@@ -582,6 +584,37 @@ def test_t9_mutant_a_planted_writer_is_red(capsys):
     with capsys.disabled():
         print("\nRED check_t9_census [a planted writer]: %s" % " ".join(str(e.value).split())[:110])
     check_t9_census(src)                                                     # control after
+
+
+def check_t9_models(table):
+    """The integrator's ruling on Q3: the model says what the database is after
+    436. The mappers configure, and `table` (player_bans) declares no foreign
+    key to admin_users, on banned_by_steam_id or any column."""
+    from sqlalchemy.orm import configure_mappers
+    configure_mappers()
+    to_admin = sorted(fk.parent.name for fk in table.foreign_keys
+                      if fk.target_fullname.split(".")[0] == "admin_users")
+    assert to_admin == [], "player_bans declares a key to admin_users on %s" % to_admin
+    assert not table.c.banned_by_steam_id.foreign_keys, "banned_by_steam_id declares a key"
+
+
+def test_t9_the_models_configure_without_the_ban_author_key():
+    import models
+    check_t9_models(models.PlayerBan.__table__)
+
+
+def test_t9_mutant_the_ban_author_key_declared_is_red(capsys):
+    import models
+    import sqlalchemy as sa
+    check_t9_models(models.PlayerBan.__table__)                              # control before
+    planted = sa.Table("player_bans", sa.MetaData(),
+                       sa.Column("id", sa.Integer, primary_key=True),
+                       sa.Column("banned_by_steam_id", sa.String(20), sa.ForeignKey("admin_users.steam_id")))
+    with pytest.raises(AssertionError) as e:
+        check_t9_models(planted)
+    with capsys.disabled():
+        print("\nRED check_t9_models [the key declared]: %s" % " ".join(str(e.value).split())[:110])
+    check_t9_models(models.PlayerBan.__table__)                              # control after
 
 
 async def _always_verified(request, steam_id, db):
