@@ -4224,3 +4224,72 @@ REPORT_OBS_COUNT = 3
 for _k, _v in REPORT_OBS_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
+
+# The four forms of the fold's not-recorded observation rule (Beta 11 fold join, fix 13d; the integrator's
+# judgement of 1 Dec 2026 on RO-CENSUS-FOUR-P4.md): one complete form of api/schemas.py and three forms of
+# tests/test_title_ladder_hooks_live.py, all from the client fold's fix 1 of 19 Nov (006100ff, 76d5b62e),
+# which the fold never froze. Each row below with its file:line at the joined tip and its reason. None opens a
+# connection other than the live test's own, names a DSN or a role of its own, or runs an identity
+# statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
+OBS_NOT_RECORDED_FROZEN = {
+    'api/schemas.py#complete': [
+        # schemas.py:2131, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        #  validated report model; the name comes from the model's own model_fields, never from the request body
+        ('dynamic', 'getattr(model, name, None)'),
+    ],
+    'tests/test_title_ladder_hooks_live.py': [
+        # test_title_ladder_hooks_live.py:2402, the sixth call of the harness's bound opener, in the 2v2/1v2
+        #  REPORT-OBS live case: the attribute load (the five other calls are frozen above)
+        ('opener', 'Load harness.connect_bound'),
+    ],
+    'tests/test_title_ladder_hooks_live.py#complete': [
+        # test_title_ladder_hooks_live.py:2402, the same call: the file's own DSN variable and the case's schema
+        ('call', 'harness.connect_bound(DSN, schema)'),
+        # test_title_ladder_hooks_live.py:2377, the new case's inner coroutine around the :2402 call, as each
+        #  of the file's 21 other cases has one
+        ('wrapper', ('async def _go():\n'
+                     '    async with _case() as (schema, sm):\n'
+                     '        ids = await _seed(sm)\n'
+                     "        if mode == '2v2':\n"
+                     "            sid = await _team_series(sm, ids, 'team_lhOBS')\n"
+                     "            body = _report_2v2(sid, 'team_lhOBS_000001_r1').model_dump(mode='json')\n"
+                     "            body['t1b_telemetry'] = {'kills': 2001, 'deaths': 3, 'fps_timeline': '60,61'}\n"
+                     "            body['t2a_telemetry'] = 'not-an-object'\n"
+                     "            body.update(point_timeline='1:0,2:0', point_times='9' * 513)\n"
+                     '            report = schemas.TeamMatchReport.model_validate(body)\n'
+                     "            fn, want = (_served('/api/v1/team/matches'), 't1b_telemetry.kills, t2a_telemetry, point_times')\n"
+                     '        else:\n'
+                     '            lid = await _ffa_lobby(sm, ids)\n'
+                     "            body = _report_ffa(lid, 'ffa_lhOBS_r1', _ffa_game(), P1).model_dump(mode='json')\n"
+                     "            body['players'][1]['telemetry'] = {'deaths': 2001, 'death_times': '12.5,40', 'ping_avg': 40}\n"
+                     "            body['players'][2]['telemetry'] = [1, 2]\n"
+                     '            report = schemas.FfaMatchReport.model_validate(body)\n'
+                     "            fn, want = (_served('/api/v1/ffa/matches'), 'players[1].telemetry.deaths, players[2].telemetry')\n"
+                     '        async with sm() as db:\n'
+                     '            answer, exc, lines = await _call(fn, report, _BodyRequest(body), db)\n'
+                     '        assert exc is None and answer is not None, (answer, exc, lines)\n'
+                     "        obs = [ln for ln in lines if ln.startswith('[REPORT-OBS]')]\n"
+                     "        assert obs == [f'[REPORT-OBS] {mode} report: taken as not recorded: {want}'], obs\n"
+                     '        assert len(hook_calls) == 1 and hook_calls[0][1] == str(answer.match_id), hook_calls\n'
+                     '        conn = await harness.connect_bound(DSN, schema)\n'
+                     '        try:\n'
+                     "            if mode == '2v2':\n"
+                     "                row = await conn.fetchrow('SELECT point_timeline, point_times FROM team_matches WHERE id = $1', answer.match_id)\n"
+                     "                assert (row['point_timeline'], row['point_times']) == ('1:0,2:0', None), row\n"
+                     "                tel = {r['steam_id']: r for r in await conn.fetch('SELECT p.steam_id, t.kills, t.deaths, t.fps_timeline   FROM team_match_telemetry t JOIN players p ON p.id = t.player_id  WHERE t.match_id = $1', answer.match_id)}\n"
+                     '                assert set(tel) == {P2}, sorted(tel)\n'
+                     "                assert (tel[P2]['kills'], tel[P2]['deaths'], tel[P2]['fps_timeline']) == (None, 3, '60,61'), dict(tel[P2])\n"
+                     '            else:\n'
+                     "                rows = {r['steam_id']: r for r in await conn.fetch('SELECT p.steam_id, f.deaths, f.death_times, f.ping_avg, f.placement   FROM ffa_match_players f JOIN players p ON p.id = f.player_id  WHERE f.match_id = $1', answer.match_id)}\n"
+                     '                assert set(rows) == {P1, P2, P3, P4}, sorted(rows)\n'
+                     "                assert (rows[P2]['deaths'], rows[P2]['death_times'], rows[P2]['ping_avg']) == (None, '12.5,40', 40), dict(rows[P2])\n"
+                     "                assert (rows[P3]['deaths'], rows[P3]['death_times'], rows[P3]['ping_avg']) == (None, None, None), dict(rows[P3])\n"
+                     "                assert rows[P1]['placement'] == 1, dict(rows[P1])\n"
+                     '        finally:\n'
+                     '            await conn.close()')),
+    ],
+}
+OBS_NOT_RECORDED_COUNT = 4
+for _k, _v in OBS_NOT_RECORDED_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + OBS_NOT_RECORDED_COUNT
