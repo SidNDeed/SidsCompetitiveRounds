@@ -593,6 +593,7 @@ c51e7cd9ae20b084	N	rule:N1	Add an admin...
 7a474745d680ea57	N	rule:N1	Add at least one recipient.
 7f73305879a039b5	N	rule:N1	Add extra character spacing.
 a989d1f178daf162	N	rule:N1	Add recipient
+bd3d159d722ca2bf	N	rev:dec74006389972e5 an admin-list confirmation: 'admin control' names an admin's powers, not an input; names no key	Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.
 05834531eb0dfaba	N	rule:N1	Added to the admin list: {0}
 6c8fc4ba295689e9	N	rule:N1	Adjust Placement...
 4e7afebcfbae000b	N	rule:N1	Admin
@@ -2516,6 +2517,7 @@ cce7155371fc2668	N	rev:2171f8408984c6f0 a live-scoreboard stat label (TabStatsOv
 71bc625305721ab9	N	rule:N1	Remote Killer
 e963907dac5cd5c0	N	rule:N1	Remove
 d9ae921ed93db3ef	N	rule:N1	Remove an admin
+1993986754b63d48	N	rev:75c73c9ad11b365c an admin-list confirmation: 'admin controls' names an admin's powers, not an input; names no key	Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.
 d21a85952028305e	N	rule:N1	Removed from 1v2 queue after 30 minutes of searching - rejoin if you're still here!
 518c2f6c92751ed8	N	rule:N1	Removed from 2v2 queue after 30 minutes of searching - rejoin if you're still here!
 6bf365c0a188bdb8	N	rule:N1	Removed from FFA queue after 30 minutes of searching - rejoin if you're still here!
