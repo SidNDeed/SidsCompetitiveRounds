@@ -542,13 +542,27 @@ class _Rows:
         return self._mapping
 
 
+# main's ban gates (8cc3c800 and be9f5759 of 18 Nov and their followers, joined at ecc5ab00) run before the stage a
+# node drives: the shared identity lock, one statement per steam id, then the ban read. The world answers them as
+# main writes them now (lock taken, no active ban) without taking a queued result, so the queued rows reach the
+# statements the stages were written for. test_the_world_answers_main_s_gate_statements_as_they_stand holds the text.
+_GATE_STATEMENTS = ("SELECT pg_advisory_xact_lock(", "SELECT pg_advisory_xact_lock_shared(",
+                    "SELECT pb.steam_id, pb.reason FROM player_bans pb ")
+_OBS_MUTANT = False     # set by test_each_join_node_reaches_its_stage_and_bites alone
+_REACHED = []           # the world's stand-ins that ran in the last _drive
+_CURRENT = [None]       # the kind test_the_world_answers_main_s_gate_statements_as_they_stand drives
+
+
 class _Db:
-    """A session stand-in: each execute answers the next queued result."""
+    """A session stand-in: each execute answers the next queued result; a ban gate's statement answers empty."""
 
     def __init__(self, *results):
-        self.results, self.info = list(results), {}
+        self.results, self.info, self.gates = list(results), {}, 0
 
-    async def execute(self, *_a, **_k):
+    async def execute(self, statement=None, *_a, **_k):
+        if str(statement).startswith(_GATE_STATEMENTS):
+            self.gates += 1
+            return _Rows()
         return self.results.pop(0) if self.results else _Rows()
 
 
@@ -594,6 +608,13 @@ def _drive(monkeypatch, kind, stage="settled", *, session_ok=True, sig_ok=True, 
     (outcome, REPORT-OBS lines)."""
     route, verify, settle = _ROUTES[kind]
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "obs-route-key")
+    _REACHED.clear()
+    ctx = {}
+
+    async def _mutant_line():
+        # the mutant of test_each_join_node_reaches_its_stage_and_bites: the stage writes the line itself
+        if _OBS_MUTANT:
+            await main._log_not_recorded(kind, ctx["report"], ctx["request"])
 
     import soft_check_standin
 
@@ -629,7 +650,13 @@ def _drive(monkeypatch, kind, stage="settled", *, session_ok=True, sig_ok=True, 
                       "t1a_id": 1, "t1b_id": 2, "t2a_id": 3, "t2b_id": 4, "solo_id": 1, "duo_a_id": 2, "duo_b_id": 3}
             db = _Db(_Rows(mapping=series))
             monkeypatch.setattr(main._match_hold, "database_deadline", _NoDeadline)
-            monkeypatch.setattr(main._match_hold, "_guard_identities", lambda *_a, **_k: answer({}))
+
+            async def guard(*_a, **_k):
+                _REACHED.append("window identities")
+                await _mutant_line()
+                return {}
+
+            monkeypatch.setattr(main._match_hold, "_guard_identities", guard)
         # refused_in_settle: the real window receive (None for a series id that does not parse)
         # and the real settle body, whose first statement refuses it with 400.
     else:
@@ -638,7 +665,14 @@ def _drive(monkeypatch, kind, stage="settled", *, session_ok=True, sig_ok=True, 
 
         async def no_subject(_db, **kw):
             if stage == "refused_403_later" and "affected_player_ids" in kw:
+                _REACHED.append("lobby subject")
+                await _mutant_line()
                 raise HTTPException(403, "service account in the lobby")
+
+        async def echo(*_a, **_k):
+            _REACHED.append("replay echo")
+            await _mutant_line()
+            return {"replay": True}
 
         monkeypatch.setattr(main, "_assert_no_service_subject", no_subject)
         if stage == "refused_404":
@@ -646,13 +680,14 @@ def _drive(monkeypatch, kind, stage="settled", *, session_ok=True, sig_ok=True, 
         elif stage in ("refused_403_later", "duplicate"):
             db = _Db(_Rows(players), _Rows(players))
             monkeypatch.setattr(main, "_ffa_lock_lobby_slot", lambda *_a, **_k: answer((lobby, 1)))
-            monkeypatch.setattr(main, "_ffa_replay_echo", lambda *_a, **_k: answer({"replay": True}))
+            monkeypatch.setattr(main, "_ffa_replay_echo", echo)
     body = _route_body(kind, stage)
     report = REPORTS[kind].model_validate(body)
+    ctx["report"], ctx["request"] = report, _Req(body)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         try:
-            got = asyncio.run(_endpoint(kind)(report=report, request=_Req(body), db=db))
+            got = asyncio.run(_endpoint(kind)(report=report, request=ctx["request"], db=db))
             outcome = ("answer", getattr(got, "status_code", got))
         except HTTPException as ex:
             outcome = ("refused", ex.status_code, ex.detail)
@@ -669,10 +704,17 @@ def _one(kind):
 @pytest.mark.parametrize("kind", sorted(_ROUTES))
 def test_a_refused_request_writes_no_line_and_keeps_its_refusal(monkeypatch, kind, refusal):
     outcome, lines = _drive(monkeypatch, kind, session_ok=refusal != "no_session", sig_ok=False)
-    want = 401 if refusal == "no_session" else 403
-    assert outcome[:2] == ("refused", want), outcome
+    want = (401, "Steam session required") if refusal == "no_session" else (403, _BAD_SIGNATURE[kind])
+    # the refusal's OWN detail, not its status alone: no node is green on another stage's refusal
+    assert outcome[:2] == ("refused", want[0]) and outcome[2] == want[1], outcome
     assert lines == [], lines
 
+
+_BAD_SIGNATURE = {"2v2": "Invalid team match signature", "1v2": "Invalid 1v2 match signature",
+                  "FFA": "Invalid FFA match signature"}
+# A stage whose refusal's detail another stage also raises (the window receive's 404 and the settle body's
+# player lookup both say "One or more players not registered") also proves the world's stand-in of that stage ran.
+_STAGE_SEEN = {"refused_in_window": "window identities", "refused_403_later": "lobby subject"}
 
 _LATER = [("2v2", "refused_in_settle", 400, "Invalid series_id format"),
           ("2v2", "refused_in_window", 404, "One or more players not registered"),
@@ -687,6 +729,7 @@ _LATER = [("2v2", "refused_in_settle", 400, "Invalid series_id format"),
 def test_a_later_refusal_writes_no_line_and_keeps_its_refusal(monkeypatch, kind, stage, status, detail):
     outcome, lines = _drive(monkeypatch, kind, stage)
     assert outcome[:2] == ("refused", status) and detail in str(outcome[2]), outcome
+    assert stage not in _STAGE_SEEN or _STAGE_SEEN[stage] in _REACHED, (stage, _REACHED)
     assert lines == [], lines
 
 
@@ -710,6 +753,7 @@ def test_a_duplicate_answer_writes_exactly_one_line(monkeypatch, kind):
     it writes the line once, like a settled one."""
     outcome, lines = _drive(monkeypatch, kind, "duplicate")
     assert outcome[0] == "answer", outcome
+    assert kind != "FFA" or (outcome[1] == {"replay": True} and "replay echo" in _REACHED), (outcome, _REACHED)
     assert lines == _one(kind), lines
 
 
@@ -734,6 +778,55 @@ def test_a_direct_call_with_no_request_writes_no_line(monkeypatch):
                                                                   _Rows([_PRow(s) for s in S[:3]]))))
     assert got == {"replay": True}
     assert "[REPORT-OBS]" not in buf.getvalue()
+
+
+def _later(kind, stage):
+    return next(c for c in _LATER if c[:2] == (kind, stage))
+
+
+# The four nodes the join turned red (main's ban gates took the world's queued rows), each with ONE mutant: the
+# stage's stand-in writes the observation line itself, which is the route writing it where the node says none is
+# written, or a second one where it says exactly one.
+_JOIN_NODES = {
+    "2v2-refused_in_window": lambda mp: test_a_later_refusal_writes_no_line_and_keeps_its_refusal(
+        mp, *_later("2v2", "refused_in_window")),
+    "FFA-refused_403_later": lambda mp: test_a_later_refusal_writes_no_line_and_keeps_its_refusal(
+        mp, *_later("FFA", "refused_403_later")),
+    "FFA-duplicate": lambda mp: test_a_duplicate_answer_writes_exactly_one_line(mp, "FFA"),
+    "FFA-direct_call": test_a_direct_call_with_no_request_writes_no_line,
+}
+
+
+@pytest.mark.parametrize("node", sorted(_JOIN_NODES))
+def test_each_join_node_reaches_its_stage_and_bites(monkeypatch, node):
+    """Control: the node as the world stands, green. Mutant: red, at the observation line."""
+    _JOIN_NODES[node](monkeypatch)
+    monkeypatch.setitem(globals(), "_OBS_MUTANT", True)
+    with pytest.raises(AssertionError) as red:
+        _JOIN_NODES[node](monkeypatch)
+    assert "[REPORT-OBS]" in str(red.value), str(red.value)[:400]
+
+
+def test_the_world_answers_main_s_gate_statements_as_they_stand():
+    """The world answers main's ban gate statements by their text (_GATE_STATEMENTS): each stands in the two gate
+    functions' source, and the world's answer reached the routes (a gate statement was answered on each kind)."""
+    src = inspect.getsource(main._ban_gate_any_or_raise) + inspect.getsource(main._ban_lock_and_gate)
+    for prefix in _GATE_STATEMENTS:
+        assert prefix in src, prefix
+    seen = {}
+    real = _Db.execute
+
+    async def counting(self, statement=None, *a, **k):
+        if str(statement).startswith(_GATE_STATEMENTS):
+            seen[_CURRENT[0]] = seen.get(_CURRENT[0], 0) + 1
+        return await real(self, statement, *a, **k)
+
+    for kind, stage in (("2v2", "refused_in_window"), ("1v2", "refused_in_window"), ("FFA", "duplicate")):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(_Db, "execute", counting)
+            _CURRENT[0] = kind
+            _drive(mp, kind, stage)
+    assert sorted(seen) == ["1v2", "2v2", "FFA"] and all(v >= 1 for v in seen.values()), seen
 
 
 @pytest.mark.parametrize("kind", sorted(_ROUTES))
