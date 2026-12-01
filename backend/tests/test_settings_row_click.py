@@ -3554,11 +3554,11 @@ G19_W_STATIC.update({
 
 G19_K_CALL = {
     'CompetitiveUI.ShowNotification': ('CompetitiveUI.cs:49', 'queues a notice of its text', ()),
-    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:4988', 'opens a confirm over its text and its callback', ()),
-    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:5156', 'opens a text input over its arguments', ()),
-    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:5194', 'opens a picker over the labels and ids it is given', ()),
-    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5425', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10871', 'a notice of its two arguments', ()),
+    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:5001', 'opens a confirm over its text and its callback', ()),
+    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:5169', 'opens a text input over its arguments', ()),
+    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:5207', 'opens a picker over the labels and ids it is given', ()),
+    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5438', 'opens a preview of the bytes it is given', ()),
+    'ShowArtistResult': ('NativeUI.cs:10904', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1087', 'writes its text to the label it is given', ()),
     'NativeUI.MarkDirty': ('NativeUI.cs:2757', 'sets the repaint flag', ()),
     'MarkDirty': ('NativeUI.cs:2757', 'sets the repaint flag', ()),
@@ -3568,7 +3568,7 @@ G19_K_CALL = {
     'RemoveId': ('MailUI.cs:1652', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:288', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:24718', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:24753', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:3047', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
@@ -3583,12 +3583,12 @@ G19_K_CALL = {
     'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8603', 'posts its arguments', ()),
     'ApiClient.AdminSetArtist': ('ApiClient.cs:8592', 'posts its arguments', ()),
     'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8568', 'posts its arguments', ()),
-    'ApiClient.AdminCreateAlert': ('ApiClient.cs:16108', 'posts its arguments', ()),
-    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:16122', 'posts its arguments', ()),
-    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20799', 'posts its arguments', ()),
-    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20828', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
-    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23455', 'posts its arguments', ()),
-    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23449', 'posts its arguments', ()),
+    'ApiClient.AdminCreateAlert': ('ApiClient.cs:16116', 'posts its arguments', ()),
+    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:16130', 'posts its arguments', ()),
+    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20807', 'posts its arguments', ()),
+    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20836', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
+    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23463', 'posts its arguments', ()),
+    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23457', 'posts its arguments', ()),
     'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8298', 'fetches the submission id it is given', ()),
     'ApiClient.FetchActiveTeamSeries': ('ApiClient.cs:3840', 'a fetch', ()),
     'ApiClient.FetchPlayerStats': ('ApiClient.cs:10784', 'a fetch of the id it is given', ('CachedPlayerStats',)),
@@ -3609,7 +3609,7 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:285: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:10507: a test of the file name it is given',
+    'IsFrameFileName': 'NativeUI.cs:10540: a test of the file name it is given',
     'DupesShardSet': 'PlayerCardsUI.cs:3619: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3514: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
@@ -3620,7 +3620,7 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1584: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1597: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1356: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18489: translates the metric key it is given',
+    'TrMetric': 'NativeUI.cs:18522: translates the metric key it is given',
     'ApiClient.PcErrorCode': 'ApiClient.cs:6880: parses the response it is given',
     'ApiClient.PcStr': 'ApiClient.cs:6235: parses the response it is given',
     'ApiClient.PcTopLevel': 'ApiClient.cs:6163: parses the response it is given',
@@ -3629,14 +3629,14 @@ G19_K_PURE.update({
 })
 G19_K_LOCAL.update({
     'LocalId': "PlayerCardsUI.cs:279: the local player's own steam id",
-    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:28003: this client's own Photon region",
+    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:28011: this client's own Photon region",
     'SettingsModel.SubTabHomes': "a static readonly table of the settings sub-tab homes (a field, SettingsModel.cs line 20)",
     'SettingsModel.ResetSet': "SettingsModel.cs:108: the keys of the settings home it is given (this client's own configuration)",
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:25865: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:4000: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'TFencedTournament': 'NativeUI.cs:25900: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:4033: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3482: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
@@ -3815,7 +3815,7 @@ G19_K_CALL = dict(G19_K_CALL, **{
     'ApiClient.FollowUp': ('ApiClient.cs:7458', "sends the request it is handed as the identity current now, under its route's flag", ()),
     # CLIENT-FOLD-6 FIX 1C C3: the Shop's buy and equip answers write the status line through SetShopStatus, which is
     # the SetTextRaw write those answers made before, with the text's tags lifted against the page.
-    'SetShopStatus': ('NativeUI.cs:12585', "writes its text, its tags lifted against the page, to the Shop's own status line", ()),
+    'SetShopStatus': ('NativeUI.cs:12618', "writes its text, its tags lifted against the page, to the Shop's own status line", ()),
     # CLIENT-FOLD-6 FIX 1 M1: an admin page's toast is ShowNotification's notice, marked so that the page's departure
     # erases it (the record-exclusion answers of BuildCompareRecordsPanel show it).
     'CompetitiveUI.ShowAdminNotification': ('CompetitiveUI.cs:78', "queues a notice of its text, marked as an admin page's toast", ()),
