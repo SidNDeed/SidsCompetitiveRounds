@@ -92835,8 +92835,8 @@ async def admin_player_file(admin_steam_id: str = Query(...),
 # deletion (_admin_roster_forget); migration 436 dropped the key that tied a
 # ban's author to the list, so a row whose account wrote a ban can leave it.
 
-# The one account that may change the admin list: the maintainer's own
-# (Sid), the account SHOP_OWNER_STEAM_IDS holds. One string, not that set:
+# The one account that may change the admin list: the maintainer's own,
+# the account SHOP_OWNER_STEAM_IDS holds. One string, not that set:
 # the shop set may name more accounts. Empty: no id is the owner, both
 # routes answer 403 owner_only and the roster read's flag is false.
 ADMIN_ROSTER_OWNER_STEAM_ID = "76561198040410653"
