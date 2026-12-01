@@ -2,7 +2,7 @@
 constant main._QCLOSE_BUILD (1), on both health_check arms, required by the
 schema. It names build identity only: 1 = this build stores a group's
 in-match time from the presence ping and the 1v1 live-points POST (migration
-437) and every closer of a group in play carries the stored hold in its own
+437) and every closer of design D1 carries the stored hold in its own
 status statement. The lane adds no route and no answer key of its own, so
 without this key the train could not tell a refreshed box from a stale one
 (learnings 780, 794, 1186). A constant equal on both roles, so the train can

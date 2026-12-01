@@ -93116,8 +93116,8 @@ async def admin_player_file(admin_steam_id: str = Query(...),
 # ── the stored in-match hold's build marker (QCLOSE-1) ──────────────────────
 # Release-train verification plumbing, not a design mechanism: 1 = in this build
 # the presence ping and the 1v1 live-points POST store a group's in-match time
-# (migration 437's columns), and every closer of a group in play carries the
-# stored hold in its own status statement. Reported on /health as
+# (migration 437's columns), and every closer of design D1 carries the stored
+# hold in its own status statement. Reported on /health as
 # `qclose_build`, on both arms. It names build identity only (learnings 780,
 # 794, 1186): the lane adds no route and no answer key of its own, so without
 # this key the train could not tell a refreshed box from a stale one. A code
