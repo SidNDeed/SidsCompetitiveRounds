@@ -9068,6 +9068,12 @@ namespace CompetitiveRounds
         // "Loaded" distinguishes an empty list from one that was never fetched —
         // without it the panel shows "no admins" before the first request lands.
         public static bool AdminAdminsLoaded { get; private set; }
+        // ROSTER-OWNER-1 (O8): the roster answer's "viewer_is_owner", true only
+        // when the server proved this caller the owner (a verified session of
+        // the owner's account). It decides whether the roster picker shows the
+        // owner's add and remove controls; the server decides the changes
+        // themselves. False after a failed fetch and from a server without it.
+        public static bool AdminViewerIsOwner { get; private set; }
         public static bool AdminActionsLoaded { get; private set; }
         public static bool ChatMutesLoaded { get; private set; }
 
@@ -9082,6 +9088,7 @@ namespace CompetitiveRounds
             {
                 if (!ok)
                 {
+                    AdminViewerIsOwner = false;
                     AdminAdminsError = string.IsNullOrEmpty(body) ? "request failed" : body;
                     Plugin.Log.LogWarning($"[ADMIN] admins fetch failed: {Trunc120(body)}");
                     NativeUI.MarkDirty();
@@ -9091,6 +9098,7 @@ namespace CompetitiveRounds
                 try
                 {
                     CachedAdmins = ParseAdminUsers(body);
+                    AdminViewerIsOwner = ParseViewerIsOwner(body);
                     AdminAdminsLoaded = true;
                     AdminAdminsError = "";
                     Plugin.Log.LogInfo($"[ADMIN] admins: {CachedAdmins.Count}");
@@ -9099,6 +9107,7 @@ namespace CompetitiveRounds
                 }
                 catch (Exception ex)
                 {
+                    AdminViewerIsOwner = false;
                     AdminAdminsError = "response parse failed";
                     Plugin.Log.LogWarning($"[ADMIN] admins parse: {ex.Message}");
                     NativeUI.MarkDirty();
@@ -9382,6 +9391,29 @@ namespace CompetitiveRounds
         // max_length and into a 422.
         private static string ClampLen(string s, int max) =>
             string.IsNullOrEmpty(s) ? "" : (s.Length > max ? s.Substring(0, max) : s);
+
+        private static bool ParseViewerIsOwner(string json) => AdminRosterRules.ParseViewerIsOwner(json);
+
+        /// <summary>Owner-only (ROSTER-OWNER-1): add an account to the admin list.
+        /// The server requires the admin signature, a verified session of the
+        /// caller (X-Session-Token, stamped on every request) and the caller the
+        /// owner; it answers added or already_admin.</summary>
+        public static void AdminRosterAdd(string adminSteamId, string targetSteamId, Action<bool, string> callback = null)
+        {
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_add:{targetSteamId}");
+            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, (ok, resp) => callback?.Invoke(ok, resp)));
+        }
+
+        /// <summary>Owner-only (ROSTER-OWNER-1): remove an account from the admin
+        /// list; the owner's own row is refused (409 owner_row_kept). Answers
+        /// removed or not_admin.</summary>
+        public static void AdminRosterRemove(string adminSteamId, string targetSteamId, Action<bool, string> callback = null)
+        {
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_remove:{targetSteamId}");
+            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, (ok, resp) => callback?.Invoke(ok, resp)));
+        }
 
         private static List<AdminUserEntry> ParseAdminUsers(string json) => AdminRosterRules.ParseAdminUsers(json).ConvertAll(e => new AdminUserEntry { steam_id = e.steam_id, display_name = e.display_name, granted_by_steam_id = e.granted_by_steam_id, granted_by_name = e.granted_by_name, granted_at = e.granted_at, notes = e.notes });
 

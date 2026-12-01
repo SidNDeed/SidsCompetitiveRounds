@@ -24052,17 +24052,34 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     () =>
                     {
                         var keys = new List<string>();
+                        // ROSTER-OWNER-1 (O8): the owner's first row opens the add
+                        // flow. Shown only when the server's roster answer said this
+                        // caller is the owner; the routes check it again.
+                        if (ApiClient.AdminViewerIsOwner) keys.Add(ADMIN_ROSTER_ADD);
                         var src = ApiClient.CachedAdmins;
                         if (src != null)
                             foreach (var a in src)
                                 if (a != null && !string.IsNullOrEmpty(a.steam_id)) keys.Add(a.steam_id);
                         return keys;
                     },
-                    AdminRosterLabel,
-                    _ => new Color(0.65f, 0.85f, 1f),
-                    _ => false,                       // read-only roster, nothing stays selected
+                    // The brackets stay outside the key: the extractor skips a
+                    // literal that opens with '[' (a log tag), so the words are Tr'd alone.
+                    key => key == ADMIN_ROSTER_ADD ? "[ " + I18n.Tr("Add an admin...") + " ]" : AdminRosterLabel(key),
+                    key => key == ADMIN_ROSTER_ADD ? new Color(0.55f, 0.95f, 0.6f) : new Color(0.65f, 0.85f, 1f),
+                    _ => false,                       // nothing stays selected
                     steamId =>
                     {
+                        if (steamId == ADMIN_ROSTER_ADD) { StartAdminRosterAddFlow(); return; }
+                        // The owner picking ANOTHER admin's row is asked whether to
+                        // remove it; the owner's own row and every other viewer keep
+                        // the read-only record below (the server keeps the owner's
+                        // row in any case: 409 owner_row_kept).
+                        if (ApiClient.AdminViewerIsOwner && steamId != sid)
+                        {
+                            var r = FindAdminUser(steamId);
+                            ConfirmAdminRosterRemove(sid, steamId, r?.display_name);
+                            return;
+                        }
                         var e = FindAdminUser(steamId);
                         if (e == null) return;
                         // The roster is informational; picking opens the full
@@ -24076,6 +24093,65 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     },
                     multiSelect: false);
             });
+        }
+
+        /* ROSTER-OWNER-1 (O8): the owner's add and remove. The add row's key
+         * starts with a control character, as the action log's paging rows do,
+         * so no Steam id can equal it. Each confirm captures the ids when it
+         * opens, so a refresh between the question and Yes cannot retarget it;
+         * only Yes sends. The result is the server's word (ShowModerationResult),
+         * and the roster is fetched again and reopened, so the list shown is
+         * the server's list after the change. */
+        private const string ADMIN_ROSTER_ADD = "\u0001add-admin";
+
+        private static void StartAdminRosterAddFlow()
+        {
+            var sid = MatchTracker.LocalSteamId;
+            if (string.IsNullOrEmpty(sid)) return;
+            CompetitiveUI.OpenArtistInput(I18n.Tr("Add an admin"), I18n.Tr("Target Steam ID"), "", raw =>
+            {
+                string target = (raw ?? "").Trim();
+                if (string.IsNullOrEmpty(target)) return;
+                CompetitiveUI.OpenConfirm(
+                    $"Add this Steam ID to the admin list?\n\n{AdminDisplay(target, 40)}\n\n"
+                    + "They can use every admin control at once.",
+                    () => ApiClient.AdminRosterAdd(sid, target, (ok, resp) =>
+                    {
+                        Plugin.Log.LogInfo($"[ADMIN] roster add {target}: {(ok ? "OK" : "FAIL")} {resp}");
+                        ShowModerationResult(ok, I18n.Tr("Add an admin"), AdminRosterOkText(resp, target), resp);
+                        if (ok) OpenAdminRosterPicker();       // a refusal keeps its popup in front
+                    }));
+            });
+        }
+
+        private static void ConfirmAdminRosterRemove(string sid, string targetSteamId, string displayName)
+        {
+            if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(targetSteamId)) return;
+            string who = AdminDisplay(string.IsNullOrEmpty(displayName) ? targetSteamId : displayName, 28);
+            CompetitiveUI.OpenConfirm(
+                $"Remove from the admin list?\n\n{who}\n{targetSteamId}\n\nTheir admin controls stop at once.",
+                () => ApiClient.AdminRosterRemove(sid, targetSteamId, (ok, resp) =>
+                {
+                    Plugin.Log.LogInfo($"[ADMIN] roster remove {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
+                    ShowModerationResult(ok, I18n.Tr("Remove an admin"), AdminRosterOkText(resp, targetSteamId), resp);
+                    if (ok) OpenAdminRosterPicker();       // a refusal keeps its popup in front
+                }));
+        }
+
+        /// <summary>The success toast from the server's status word: a press that
+        /// changed nothing (already_admin, not_admin) says so.</summary>
+        private static string AdminRosterOkText(string resp, string targetSteamId)
+        {
+            string status = ApiClient.ExtractJsonStringPublic(resp ?? "", "status");
+            string id = AdminDisplay(targetSteamId, 40);
+            switch (status)
+            {
+                case "added": return I18n.TrF("Added to the admin list: {0}", id);
+                case "already_admin": return I18n.TrF("Already on the admin list: {0}", id);
+                case "removed": return I18n.TrF("Removed from the admin list: {0}", id);
+                case "not_admin": return I18n.TrF("Not on the admin list: {0}", id);
+                default: return I18n.TrF("Admin list updated: {0}", id);
+            }
         }
 
         // -- Admin action log ----------------------------------------------

@@ -45,6 +45,20 @@ namespace CompetitiveRounds
             return list;
         }
 
+        /// <summary>The roster answer's top-level "viewer_is_owner" (ROSTER-OWNER-1):
+        /// true only for the literal true at a REAL key position
+        /// (FindKeyOutsideStrings), so a display name or a note holding the text
+        /// never reads as the key (#156). Absent or any other value: false.</summary>
+        internal static bool ParseViewerIsOwner(string json)
+        {
+            const string key = "viewer_is_owner";
+            int k = FindKeyOutsideStrings(json, key);
+            if (k < 0) return false;
+            int v = k + key.Length + 3;                  // past "viewer_is_owner":
+            while (v < json.Length && char.IsWhiteSpace(json[v])) v++;
+            return v + 4 <= json.Length && string.CompareOrdinal(json, v, "true", 0, 4) == 0;
+        }
+
         internal static bool LocateArray(string json, string key, out int open, out int close)
         {
             open = close = -1;
