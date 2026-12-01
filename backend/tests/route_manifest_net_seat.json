@@ -52,7 +52,7 @@
           ],
           "main",
           "admin_roster_add",
-          "24403c05c3eabea7d0eb61abe1f30af56149975c"
+          "d0461cdfcbe43eae4e0015c06748d302898cbaad"
         ],
         [
           "/api/v1/admin/admins/remove",
@@ -61,7 +61,7 @@
           ],
           "main",
           "admin_roster_remove",
-          "9cda1c66223013e5d467f433acf5eef4c931a88e"
+          "92d22c69ffdab57f87367d7e293a8e24d26a5d16"
         ],
         [
           "/api/v1/admin/alerts",
@@ -106,7 +106,7 @@
           ],
           "main",
           "admin_ban",
-          "2d325617b8ae41000644a7e99064aff1d69b0ced"
+          "6df8e13b3898bd6e1d193b5c76312f3f6141cd04"
         ],
         [
           "/api/v1/admin/ban/details",
@@ -277,7 +277,7 @@
           ],
           "main",
           "admin_list_quarantine",
-          "180fd536b936c6def99045ac13a3392198950c7a"
+          "57d4861dd0b23a3897a56bb44091856eb173da63"
         ],
         [
           "/api/v1/admin/quarantine/triage",
@@ -286,7 +286,7 @@
           ],
           "main",
           "admin_quarantine_triage",
-          "e07af75b641c534e602f462bf4dc0edb81153143"
+          "dc950e2ad868b68dce60e9b9c91ca12986b0dd25"
         ],
         [
           "/api/v1/admin/quarantine/triage/{mode}/{group_id}",
@@ -295,7 +295,7 @@
           ],
           "main",
           "admin_quarantine_triage_group",
-          "9e7de05644c49a9837e216f4d72e27e7807d7a60"
+          "16647ecb62bb29d9ecf1abe8a0787824018d3caa"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/accept",
@@ -628,7 +628,7 @@
           ],
           "main",
           "internal_quarantine_digest",
-          "5165e9085852e2fc1fca49501e6d5fd7b7667e46"
+          "290a25511385271f8f592a074321ef0866352f53"
         ],
         [
           "/api/v1/internal/recent-flags",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "cfd9f72ee3a6e204fb073a2e667d80c55519d4b4"
+          "804dc37ce33d38e78f05586b85a9b3d97a5d5968"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3017,7 +3017,7 @@
           ],
           "main",
           "admin_moderation_case_act",
-          "ea2a4382e0c5c0c7cbc76b4509d819ed9780b378"
+          "dd437d2250270cad29ff0cfba5ee9beb9c94a9b1"
         ],
         [
           "/api/v1/admin/moderation-cases/{case_id}/notified",
@@ -3080,7 +3080,7 @@
           ],
           "main",
           "internal_moderation_case_act",
-          "7875cb7dca956ea2ea35630e2bdf22f43403bc12"
+          "68e87cf97dda81b05b373bc669969f33311413e5"
         ],
         [
           "/api/v1/internal/moderation-cases/{case_id}/notified",
@@ -3287,7 +3287,7 @@
           ],
           "main",
           "get_set_report",
-          "08d79d1b11abff5d93194c2b0418ddc785b48ffe"
+          "4e32c689b910edf1dad5bcd265e84854ed1009b4"
         ],
         [
           "/api/v1/admin/pc/portrait/clear",
@@ -3809,7 +3809,7 @@
           ],
           "main",
           "submit_seat_evidence",
-          "1849e94ea5dca8c22a6d177d3b959c2c8861c836"
+          "7d765f645d2790e42a469f57d4e7b069224f8800"
         ]
       ]
     },
@@ -4001,7 +4001,7 @@
           ],
           "main",
           "admin_identity_clock_evidence",
-          "3f0977258daa0960bbd842e65ce1408eb3d72f35"
+          "4504c47514110834ae20dd1310d2a8058ff4501f"
         ],
         [
           "/api/v1/matches/identity-clock-evidence",
@@ -4043,7 +4043,7 @@
           ],
           "main",
           "submit_card_evidence",
-          "4dcce806c54e3611f1093e50c864f77293cbbc13"
+          "bae780dd0be5474b5a6243430cb5578b7c83d74b"
         ]
       ]
     },
@@ -4067,7 +4067,7 @@
           ],
           "main",
           "submit_combat_evidence",
-          "dd65bca4268ff53604b00a06d2869a9d3098468b"
+          "cfe420f41704d131c1cae01149af648d20b35236"
         ]
       ]
     },
@@ -4181,7 +4181,7 @@
           ],
           "main",
           "admin_overview_read",
-          "2b1ab3f4ccec767734dd28a8b5706c4fa8b4ba5c"
+          "e73ae751c8d30fe801076b5973dd6beb9f53c4c0"
         ],
         [
           "/api/v1/admin/player-file",
@@ -4244,7 +4244,7 @@
       [
         "main",
         "lifespan",
-        "f655971b5f197f4662cee269908500fc3c511c9a"
+        "9bcdaa12c66a8096714f44e2430a6d7a32333e55"
       ]
     ]
   },
