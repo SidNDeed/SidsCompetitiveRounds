@@ -610,30 +610,67 @@ def test_settle_releases_at_the_report_dc_writes(monkeypatch):
     lf_case(monkeypatch, body, "lf4")
 
 
+SWEEP_WAITED = "B2 sweep: the sweep waited on a held lease"
+SWEEP_S2_WAIT = 3.0   # S2's bound on the one sweep step, in seconds
+# The sweep release's inner read, as its compiled statement carries it: the
+# `where` of S1 and S2 (asserted to stand once in the statement).
+SWEEP_WHERE = "SELECT player_id FROM queue_leases   WHERE mode = 'team' AND group_id"
+
+
+async def sc_sweep_skips_locked(env, wait=20.0, made=None):
+    """B2 at the fallback sweep: a seat whose lease row another transaction
+    holds is skipped, the sweep waits on no lock, and no other group's lease
+    goes. `wait` bounds the one sweep step; a sweep still waiting at the bound
+    is red at SWEEP_WAITED. `made`, when given, collects the series id."""
+    bound = float(main._DC_FALLBACK_DEFER_SECONDS + 60)
+    g, out = await settle_world(env)
+    if made is not None:
+        made.append(g.sid)
+    await env.conn.execute(
+        "UPDATE team_series SET dc_fallback_at = clock_timestamp() - make_interval(secs => $2),"
+        "       dc_fallback_player_id = $3 WHERE id = $1", g.sid, bound, g.ps[0].id)
+    held = g.ps[1]
+    kept = await _kept(env, (held, g.ps[3], out))
+    side = await env.side()
+    tr = side.transaction()
+    await tr.start()
+    try:
+        assert await side.fetchval(
+            "SELECT 1 FROM queue_leases WHERE player_id = $1 FOR UPDATE", held.id) == 1
+        try:
+            n = await asyncio.wait_for(sweep(env), timeout=wait)   # waits on no lock
+        except asyncio.TimeoutError:
+            raise AssertionError("%s (bound %.1f s)" % (SWEEP_WAITED, wait)) from None
+        assert n == 1, n
+        assert await series_status(env, g.sid) == "dc_incomplete"
+        assert await _kept(env, (held, g.ps[3], out)) == kept, \
+            "B2 sweep: the locked row or another group's lease went"
+        assert await _kept(env, (g.ps[0], g.ps[2])) == [None, None], \
+            "B2 sweep: an unlocked seat kept its lease"
+    finally:
+        await tr.rollback()
+
+
+def _sweep_sql():
+    """The sweep release's statement as main.py writes it (one literal)."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(main._lf_sweep_release)))
+    found = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+             and isinstance(n.value, str) and n.value.startswith("DELETE FROM queue_leases")]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def _only_the_sweep(hits):
+    """Every statement a mutant changed is the sweep release's statement."""
+    stmt = _sweep_sql()
+    rx = inv_pg.placeholder_rx("group_id")
+    return bool(hits) and all(rx.sub("group_id = :sid", h) == stmt for h in hits)
+
+
 def test_settle_release_at_the_sweep_skips_a_locked_lease(monkeypatch):
     async def body(env):
         bound = float(main._DC_FALLBACK_DEFER_SECONDS + 60)
-        g, out = await settle_world(env)
-        await env.conn.execute(
-            "UPDATE team_series SET dc_fallback_at = clock_timestamp() - make_interval(secs => $2),"
-            "       dc_fallback_player_id = $3 WHERE id = $1", g.sid, bound, g.ps[0].id)
-        held = g.ps[1]
-        kept = await _kept(env, (held, g.ps[3], out))
-        side = await env.side()
-        tr = side.transaction()
-        await tr.start()
-        try:
-            assert await side.fetchval(
-                "SELECT 1 FROM queue_leases WHERE player_id = $1 FOR UPDATE", held.id) == 1
-            n = await asyncio.wait_for(sweep(env), timeout=20)   # waits on no lock
-            assert n == 1, n
-            assert await series_status(env, g.sid) == "dc_incomplete"
-            assert await _kept(env, (held, g.ps[3], out)) == kept, \
-                "B2 sweep: the locked row or another group's lease went"
-            assert await _kept(env, (g.ps[0], g.ps[2])) == [None, None], \
-                "B2 sweep: an unlocked seat kept its lease"
-        finally:
-            await tr.rollback()
+        await sc_sweep_skips_locked(env)
         # CONTROL: nothing held, every seat of the series is released.
         c, _ = await settle_world(env)
         await env.conn.execute(
@@ -1225,6 +1262,32 @@ def test_mutants_each_red_with_control_green(monkeypatch):
             assert await red(sc_settle_dc_incomplete, env), "M4 not red"
         assert hits, "M4 never reached the settle release"
         await sc_settle_dc_incomplete(env)                              # control
+
+        # S1 (ASK I): the sweep release without its (team, series) fence, in
+        # the inner read and in the outer DELETE.
+        stmt = _sweep_sql()
+        assert stmt.count(SWEEP_WHERE) == 1 and stmt.count("group_id = :sid") == 2, stmt
+        with env.rewriting(inv_pg.placeholder_rx("group_id"), r"CAST(\1 AS uuid) IS NOT NULL",
+                           where=SWEEP_WHERE) as hits:
+            assert await red_at("B2 sweep: the locked row or another group's lease went",
+                                sc_sweep_skips_locked, env), "S1 not red"
+        assert _only_the_sweep(hits), ("S1 reached another statement or none", hits)
+        await sc_sweep_skips_locked(env)                                # control
+
+        # S2 (ASK I): the sweep's inner read without SKIP LOCKED, red by the
+        # bounded wait of the one sweep step (SWEEP_S2_WAIT; the test's own
+        # bound stays 20 s).
+        assert stmt.count("FOR UPDATE SKIP LOCKED)") == 1, stmt
+        made = []
+        with env.rewriting("FOR UPDATE SKIP LOCKED)", "FOR UPDATE)", where=SWEEP_WHERE) as hits:
+            assert await red_at(SWEEP_WAITED, sc_sweep_skips_locked, env, SWEEP_S2_WAIT, made), \
+                "S2 not red"
+        assert _only_the_sweep(hits), ("S2 reached another statement or none", hits)
+        # The waiting sweep was ended at the bound, so its series is still
+        # due: take it out of the next pass, or the control counts it.
+        await asyncio.wait_for(env.conn.execute(
+            "UPDATE team_series SET dc_fallback_at = NULL WHERE id = ANY($1::uuid[])", made), timeout=20)
+        await sc_sweep_skips_locked(env)                                # control
 
         # M5 (cell 5): the continuation's record read finds nothing.
         with env.rewriting(" LIMIT 1", " AND false LIMIT 1", where="FROM room_exit_leaves") as hits:
