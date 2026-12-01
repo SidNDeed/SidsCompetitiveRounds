@@ -220,6 +220,31 @@ FFA_RATING = {"F1": {"A": (1500.0, 1512.0), "B": (1500.0, 1495.0), "C": (1500.0,
               "F3": {"A": (1508.0, 1519.5), "B": (1507.0, 1503.0), "D": (1491.0, 1486.0),
                      "E": (1500.0, 1492.0)}}
 
+# Ask 9 (migration 403) on the real schema. 1v2: OM1 has a telemetry row for the solo A and for duo_a B,
+# none for duo_b C; OM2 has none. Every figure differs from the match row's own damage CSVs, so a seat's
+# report tells the two sources apart. The point events of the two-sided modes, the 2v2 row's new columns
+# and the FFA rows' recorded deaths are seeded beside them.
+OVT_TELE = {
+    "A": dict(fps_timeline="57,58", ping_timeline="31,33", hit_timeline="6:3,12:7", block_timeline="2:1,5:3",
+              damage_dealt_timeline="0,170", bullets_fired=12, bullets_hit=7, blocks_activated=5,
+              blocks_successful=3, keys_pressed=66, active_seconds=201.5, damage_dealt=170, kills=2,
+              deaths=1, kill_timeline="1,2", death_times="44.5"),
+    "B": dict(fps_timeline="49,50", ping_timeline="41,44", hit_timeline="3:1,9:4", block_timeline="1:0,4:2",
+              damage_dealt_timeline="0,95", bullets_fired=9, bullets_hit=4, blocks_activated=4,
+              blocks_successful=2, keys_pressed=51, active_seconds=188.0, damage_dealt=95, kills=1,
+              deaths=2, kill_timeline="0,1", death_times="60,150.5"),
+}
+OVT_MATCH_DAMAGE = {"solo_damage_timeline": "0,200,380", "duo_a_damage_timeline": "0,120,210",
+                    "duo_b_damage_timeline": "0,60,140"}
+OVT_POINTS = {"OM1": ("0:1,1:1,2:1", "30,100,200"), "OM2": ("0:1,0:2,1:2", "40,90,180")}
+TEAM_POINTS = {"TM1": ("1:0,1:1,2:1", "40,150,260"), "TM2": ("0:1,1:1,2:1", "50,120,250")}
+TEAM_TELE_403 = dict(damage_dealt=300, kills=2, deaths=1, kill_timeline="1,2", death_times="88.5")
+
+
+def _ffa_death_times(slot, placement):
+    """A seat's recorded deaths: placement - 1 of them, at seconds no other seat of the game shares."""
+    return ",".join("%g" % (30.5 * (i + 1) + slot) for i in range(placement - 1)) or None
+
 
 # -- the schema ---------------------------------------------------------------
 
@@ -513,10 +538,12 @@ async def _seed(schema):
                        ended_at=start + timedelta(seconds=300), duration_seconds=300,
                        t1a_id=PID["A"], t1b_id=PID["C"], t2a_id=PID["B"], t2b_id=PID["D"],
                        t1_rounds_won=r1, t2_rounds_won=r2, t1_points_total=r1 * 2,
-                       t2_points_total=r2 * 2, winner_team=1)
+                       t2_points_total=r2 * 2, winner_team=1,
+                       point_timeline=TEAM_POINTS[key][0], point_times=TEAM_POINTS[key][1])
             await _ins(conn, "team_match_telemetry", match_id=ID[key], player_id=PID["A"],
                        fps_timeline="60,61", hit_timeline="5:2,10:6", damage_dealt_timeline="0,300",
-                       bullets_fired=10, bullets_hit=6, keys_pressed=80, active_seconds=200.0)
+                       bullets_fired=10, bullets_hit=6, keys_pressed=80, active_seconds=200.0,
+                       **TEAM_TELE_403)
             await _ins(conn, "gold_transactions", player_id=PID["A"], amount=1, reason="team_xp",
                        reference_id=ID[key], created_at=start)
 
@@ -533,7 +560,10 @@ async def _seed(schema):
                        solo_points_total=rs * 2, duo_points_total=rd * 2,
                        winner_side=1 if rs > rd else 2, duration_seconds=240, started_at=start,
                        ended_at=start + timedelta(seconds=240), created_at=start,
-                       solo_damage_timeline="0,200,380")
+                       point_timeline=OVT_POINTS[key][0], point_times=OVT_POINTS[key][1],
+                       **OVT_MATCH_DAMAGE)
+        for who in ("A", "B"):     # OM1's two telemetry rows; none for C, none in OM2
+            await _ins(conn, "ovt_match_telemetry", match_id=ID["OM1"], player_id=PID[who], **OVT_TELE[who])
 
         # FFA lobbies and games
         for lob, target in (("L1", 3), ("L2", 3)):
@@ -558,7 +588,8 @@ async def _seed(schema):
                            rating_change=(rb_ra[1] - rb_ra[0]) if rb_ra else None,
                            xp_gained=20 + rounds, gold_gained=3 if placement == 1 else 1,
                            absent=False, kills=rounds, damage_dealt=100 * (rounds + 1),
-                           kill_timeline="0,%d" % rounds)
+                           kill_timeline="0,%d" % rounds, deaths=placement - 1,
+                           death_times=_ffa_death_times(slot, placement))
                 await _ins(conn, "ffa_match_cards", match_id=ID[key], player_id=PID[who],
                            card_name="Card%s%d" % (who, slot), pick_order=1, round_number=1,
                            rolled=False)
@@ -656,7 +687,7 @@ def test_the_schema_replay_is_named(lab):
               "156_ffa_recent_panel.sql", "167_ffa_damage_kill_telemetry.sql",
               "176_ffa_lobby_config.sql", "216_end_stats_and_mode_podium_titles.sql",
               "298_matches_session_uuid.sql", "299_rating_history_series_id.sql",
-              "306_room_rules.sql"):
+              "306_room_rules.sql", "403_report_mode_parity.sql"):
         assert (SQL_DIR / f).exists(), "a migration the report depends on was renamed: " + f
         assert f not in _LAB["failed"], "a migration the report depends on did not apply: " + f
 
@@ -786,6 +817,95 @@ def test_each_game_and_the_set_carry_what_was_earned(lab):
                 d[k] = d.get(k, 0) + v
     assert env["set_summary"]["gold_total"] == env["set_summary"]["gold"] == tot_g
     assert env["set_summary"]["xp_total"] == tot_x
+
+
+def _ovt_telemetry_failures(env):
+    """Ask 9 (migration 403): what the 1v2 seats' telemetry rows put in the report of OS1, each figure
+    named. OM1 is 240 s: two samples stand at 120 and 240 s, three at 80, 160 and 240 s."""
+    A, B, C = STEAM["A"], STEAM["B"], STEAM["C"]
+    by = {g["match_id"]: g for g in env["games"]}
+    out = []
+
+    def want(got, exp, what):
+        if got != exp:
+            out.append("%s: %r, want %r" % (what, got, exp))
+
+    g = by[ID["OM1"]]
+    tele = {A: {"fps": [[120.0, 57], [240.0, 58]], "ping": [[120.0, 31], [240.0, 33]],
+                "shots": [[120.0, 6], [240.0, 12]], "hits": [[120.0, 3], [240.0, 7]],
+                "blocks": [[120.0, 2], [240.0, 5]], "blocks_ok": [[120.0, 1], [240.0, 3]],
+                "damage": [[120.0, 0], [240.0, 170]], "kills": [[120.0, 1], [240.0, 2]]},
+            B: {"fps": [[120.0, 49], [240.0, 50]], "ping": [[120.0, 41], [240.0, 44]],
+                "shots": [[120.0, 3], [240.0, 9]], "hits": [[120.0, 1], [240.0, 4]],
+                "blocks": [[120.0, 1], [240.0, 4]], "blocks_ok": [[120.0, 0], [240.0, 2]],
+                "damage": [[120.0, 0], [240.0, 95]], "kills": [[120.0, 0], [240.0, 1]]}}
+    for sid, streams in tele.items():
+        for name, exp in streams.items():
+            want(g["timelines"].get(sid, {}).get(name), exp, "OM1 %s timeline %s" % (sid, name))
+    want(g["totals"].get(A), {"shots": 12, "hits": 7, "blocks": 5, "blocks_ok": 3, "keys": 66,
+                              "active_s": 201.5, "damage": 170, "kills": 2, "deaths": 1}, "OM1 A totals")
+    want(g["totals"].get(B), {"shots": 9, "hits": 4, "blocks": 4, "blocks_ok": 2, "keys": 51,
+                              "active_s": 188.0, "damage": 95, "kills": 1, "deaths": 2}, "OM1 B totals")
+    want(C in g["totals"], False, "OM1 C has no telemetry row and no counters")
+    want(g["timelines"].get(C, {}).get("damage"), [[80.0, 0], [160.0, 60], [240.0, 140]],
+         "OM1 C keeps the match row's damage CSV")
+    want(sorted(g["timelines"].get(C, {})), ["damage", "score"], "OM1 C carries no telemetry stream")
+    want(g["deaths"], [{"t": 44.5, "id": A}, {"t": 60.0, "id": B}, {"t": 150.5, "id": B}], "OM1 deaths")
+    want(g["timelines"].get(A, {}).get("score"), [[30.0, 0], [100.0, 1], [200.0, 2]], "OM1 solo score")
+    for sid in (B, C):
+        want(g["timelines"].get(sid, {}).get("score"), [[30.0, 1], [100.0, 1], [200.0, 1]],
+             "OM1 duo score %s" % sid)
+    g = by[ID["OM2"]]
+    want(g["totals"], {}, "OM2 has no telemetry row")
+    for sid, exp in ((A, [[80.0, 0], [160.0, 200], [240.0, 380]]), (B, [[80.0, 0], [160.0, 120], [240.0, 210]]),
+                     (C, [[80.0, 0], [160.0, 60], [240.0, 140]])):
+        want(g["timelines"].get(sid, {}).get("damage"), exp, "OM2 %s keeps the match row's damage CSV" % sid)
+        want(sorted(g["timelines"].get(sid, {})), ["damage", "score"], "OM2 %s carries no telemetry stream" % sid)
+    want(g["deaths"], [], "OM2 deaths")
+    want(g["timelines"].get(A, {}).get("score"), [[40.0, 0], [90.0, 0], [180.0, 1]], "OM2 solo score")
+    return out
+
+
+def test_a_1v2_seat_carries_its_telemetry_row_and_a_seat_without_one_the_match_row(lab, monkeypatch):
+    """Ask 9 (migration 403): the 1v2 loader's telemetry read (main._REPORT_OVT_TELE_SQL) on PostgreSQL.
+    The mutant makes that statement return no row: the report must then fail at a telemetry-borne figure;
+    without it, every figure holds."""
+    assert _ovt_telemetry_failures(_report("A", series=ID["OS1"])) == []
+    sql = main._REPORT_OVT_TELE_SQL
+    assert sql.count("WHERE ot.match_id") == 1, sql
+    monkeypatch.setattr(main, "_REPORT_OVT_TELE_SQL", sql.replace("WHERE ot.match_id", "WHERE FALSE AND ot.match_id"))
+    failed = _ovt_telemetry_failures(_report("A", series=ID["OS1"]))
+    assert any(f.startswith("OM1 A totals") for f in failed), failed
+    assert any(f.startswith("OM1 %s timeline fps" % STEAM["B"]) for f in failed), failed
+
+
+def test_the_2v2_and_ffa_rows_carry_their_403_columns_into_the_report(lab):
+    """Migration 403's other columns the report reads, by class: team_match_telemetry's damage_dealt,
+    kills, deaths, kill_timeline and death_times; team_matches' and ovt_matches' point events (the
+    1v2 half in _ovt_telemetry_failures); ffa_match_players' deaths and death_times."""
+    A, B, C, D = (STEAM[k] for k in "ABCD")
+    env = _report("A", series=ID["TS1"])
+    g = {x["match_id"]: x for x in env["games"]}[ID["TM1"]]
+    assert g["totals"][A] == {"shots": 10, "hits": 6, "keys": 80, "active_s": 200.0,
+                              "damage": 300, "kills": 2, "deaths": 1}, g["totals"]
+    assert g["timelines"][A]["kills"] == [[150.0, 1], [300.0, 2]], g["timelines"][A]
+    assert g["deaths"] == [{"t": 88.5, "id": A}], g["deaths"]
+    for sid in (A, C):
+        assert g["timelines"][sid]["score"] == [[40.0, 1], [150.0, 1], [260.0, 2]], (sid, g["timelines"][sid])
+    for sid in (B, D):
+        assert g["timelines"][sid]["score"] == [[40.0, 0], [150.0, 1], [260.0, 1]], (sid, g["timelines"][sid])
+    env = _report("A", lobby=ID["F2"])
+    for g in env["games"]:
+        key = next(k for k in FFA_GAMES if ID[k] == g["match_id"])
+        rows = FFA_GAMES[key][3]
+        for who, slot, placement, rounds in rows:
+            assert g["totals"][STEAM[who]] == {"damage": 100 * (rounds + 1), "kills": rounds,
+                                               "deaths": placement - 1}, (key, who, g["totals"])
+        want = sorted(({"t": round(float(t), 1), "id": STEAM[who]}
+                       for who, slot, placement, _r in rows
+                       for t in (_ffa_death_times(slot, placement) or "").split(",") if t),
+                      key=lambda e: e["t"])
+        assert g["deaths"] == want, (key, g["deaths"])
 
 
 async def _game_facts(conn, game_key):
