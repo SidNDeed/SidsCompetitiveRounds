@@ -181,9 +181,15 @@ OVT_SQL = (
     "INSERT INTO ovt_series (solo_id, duo_a_id, duo_b_id, status, photon_room_id, region,"
     " completed_at) VALUES ($1, $2, $3, $4, $5, 'eu', CASE WHEN $6 THEN clock_timestamp() END)"
     " RETURNING id")
+# ASK G: every NOT NULL column of models.RankedSeries (models.py:477-503)
+# whose default is the ORM's, not the database's, is written here; the case
+# schema carries no server default for them (be363f7e's red row:
+# p1_series_wins).
 RANKED_SQL = (
     "INSERT INTO ranked_series (id, player1_id, player2_id, status, live_p1_points,"
-    " live_p2_points) VALUES (gen_random_uuid(), $1, $2, 'active', $3, $4) RETURNING id")
+    " live_p2_points, p1_series_wins, p2_series_wins, created_at, is_tournament,"
+    " is_private) VALUES (gen_random_uuid(), $1, $2, 'active', $3, $4, 0, 0,"
+    " clock_timestamp(), FALSE, FALSE) RETURNING id")
 TEAM_MATCH_SQL = (
     "INSERT INTO team_matches (series_id, t1a_id, t1b_id, t2a_id, t2b_id, t1_rounds_won,"
     " t2_rounds_won, t1_points_total, t2_points_total, winner_team, ended_at, photon_room_id)"
@@ -744,7 +750,14 @@ def test_q1_b2_outer_blanks_hold_open_left(monkeypatch):
     continuation naming the room with and without the blanks answers 409."""
     async def body(env):
         core = new_room()
-        s = await hold_test.seed_series(env.conn, "team", room=" %s " % core)
+        sent = " %s " % core
+        # ASK G: the request's room keeps its outer blanks; only the seeded
+        # hold_room is stored stripped, as the real latch stores it
+        # (match_hold.py:377). photon_room_id keeps the blanks.
+        assert sent != sent.strip(), "ASK G: the sent room lost its outer blanks"
+        s = await hold_test.seed_series(env.conn, "team", room=sent)
+        await env.conn.execute(
+            "UPDATE team_series SET hold_room = $2 WHERE id = $1", s.sid, sent.strip())
         g = (await hold_test.game_start(env, s, 0))["game_id"]
         for i in range(len(s.seats)):
             await hold_test.beat(env, s, i)
