@@ -52380,13 +52380,13 @@ async def _is_banned(db: AsyncSession, steam_id: str):
     return row[0] if row else None
 
 
-# What a ban answer says about its end: expires_at as UTC ISO 8601 with a
-# trailing Z, and seconds_left, the whole seconds until it by the database's
-# clock. Both read from one row; both are null only for a row written before
-# migration 418 gave every ban an end.
+# A ban answer's end: expires_at (UTC ISO 8601, trailing Z) and seconds_left, the whole seconds to it from ONE clock
+# reading per statement (ban_clock in its WITH: a WITH holding a volatile function is computed once), at least 1
+# for an active row. Both read from one row; null only for a row written before migration 418 gave every ban an end.
+_BAN_CLOCK_SQL = "ban_clock AS (SELECT clock_timestamp() AS t)"
 _BAN_END_COLS_SQL = (
     "{a}.expires_at, CASE WHEN {a}.expires_at IS NULL THEN NULL"
-    " ELSE CAST(GREATEST(0, CEIL(EXTRACT(EPOCH FROM ({a}.expires_at - NOW())))) AS BIGINT)"
+    " ELSE CAST(GREATEST(1, CEIL(EXTRACT(EPOCH FROM ({a}.expires_at - (SELECT t FROM ban_clock))))) AS BIGINT)"
     " END AS seconds_left")
 
 
@@ -52405,7 +52405,7 @@ async def _active_ban_details(db: AsyncSession, steam_id: str):
     if not steam_id:
         return None
     return (await db.execute(text(
-        "SELECT pb.id, pb.reason, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+        "WITH " + _BAN_CLOCK_SQL + " SELECT pb.id, pb.reason, " + _BAN_END_COLS_SQL.format(a="pb") + " "
         "FROM player_bans pb WHERE pb.steam_id = :sid AND " + player_ban_active_sql("pb") + " "
         "ORDER BY pb.banned_at DESC LIMIT 1"
     ), {"sid": steam_id})).mappings().first()
@@ -52949,7 +52949,7 @@ async def _ban_set_length_core(db: AsyncSession, *, admin_steam_id: str, target_
     else:
         _new_end = _ban_end_sql(None, "pb.banned_at")
     row = (await db.execute(text(
-        "UPDATE player_bans pb SET expires_at = " + _new_end + " "
+        "WITH " + _BAN_CLOCK_SQL + " UPDATE player_bans pb SET expires_at = " + _new_end + " "
         "WHERE pb.id = :id AND " + player_ban_active_sql("pb") + " "
         "AND " + _new_end + " <= " + ban_cap_sql("pb.banned_at") + " "
         "RETURNING " + _BAN_END_COLS_SQL.format(a="pb")
@@ -89895,7 +89895,7 @@ async def _ban_kept_name(db: AsyncSession, steam_id: str) -> str | None:
 # joins are live rows only. (SELECT 1) LEFT JOIN pr gives one row even for an
 # empty page, to carry the count.
 _BAN_LIST_SQL = (
-    "WITH f AS ("
+    "WITH " + _BAN_CLOCK_SQL + ", f AS ("
     "  SELECT pb.id, pb.steam_id, pb.reason, pb.banned_by_steam_id, pb.banned_at, pb.expires_at,"
     "         pb.display_name_at_ban, pb.details, pb.details_at,"
     "         p.id AS live_id, p.display_name AS live_name"
@@ -91039,10 +91039,10 @@ _BAN_MAIL_BUILD = 1
 BAN_SESSION_TTL_SECONDS = 86400
 BAN_MINT_SPACING_S = 60
 
-# The account's ACTIVE ban (models.player_ban_active_sql, the one definition)
-# with the facts the ban page shows; the newest when two stand.
+# The account's ACTIVE ban (player_ban_active_sql; the newest when two stand), its facts and the clock reading read_at.
 _BAN_SESSION_BAN_SQL = (
-    "SELECT pb.id, pb.reason, pb.banned_at, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+    "WITH " + _BAN_CLOCK_SQL + " SELECT pb.id, pb.reason, pb.banned_at, (SELECT t FROM ban_clock) AS read_at, "
+    + _BAN_END_COLS_SQL.format(a="pb") + " "
     "FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND " + player_ban_active_sql("pb") + " "
     "ORDER BY pb.banned_at DESC LIMIT 1")
 # Seconds from NOW(), the reading transaction's start, to the spacing after the account's last mint's
@@ -91055,8 +91055,8 @@ _BAN_MINT_WAIT_SQL = (
 
 
 async def _ban_session_ban(db: AsyncSession, steam_id: str):
-    """The account's active ban as a mapping (id, reason, banned_at,
-    expires_at, seconds_left), or None."""
+    """The account's active ban as a mapping (id, reason, banned_at, read_at
+    (the statement's clock reading), expires_at, seconds_left), or None."""
     return (await db.execute(text(_BAN_SESSION_BAN_SQL), {"sid": steam_id})).mappings().first()
 
 
@@ -91121,16 +91121,16 @@ async def _ban_mint(db: AsyncSession, req: SteamAuthRequest):
         await db.rollback()
         return _ban_mint_spaced(wait), params
     token = secrets.token_urlsafe(32)
-    await db.execute(text(
+    session_end = (await db.execute(text(
         "INSERT INTO ban_sessions (steam_id, token_hash, ban_id, issued_at, expires_at)"
         " VALUES (CAST(:sid AS text), :th, :bid, NOW(), NOW() + make_interval(secs => CAST(:ttl AS double precision)))"
         " ON CONFLICT (steam_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, ban_id = EXCLUDED.ban_id,"
-        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at"),
+        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at RETURNING expires_at"),
         {"sid": req.steam_id, "th": hashlib.sha256(token.encode()).hexdigest(), "bid": ban["id"],
-         "ttl": BAN_SESSION_TTL_SECONDS})
+         "ttl": BAN_SESSION_TTL_SECONDS})).scalar_one()
     await db.commit()
-    left = ban["seconds_left"]
-    expires_in = BAN_SESSION_TTL_SECONDS if left is None else max(1, min(BAN_SESSION_TTL_SECONDS, int(left)))
+    left, session_left = ban["seconds_left"], int(_math.ceil((session_end - ban["read_at"]).total_seconds()))
+    expires_in = max(1, session_left if left is None else min(session_left, int(left)))
     print("[BAN-SESSION] minted")
     return JSONResponse({"ban_token": token, "expires_in": expires_in, **_ban_facts(ban)},
                         headers={"Cache-Control": "no-store"}), params
