@@ -85,6 +85,24 @@ def _masked(text):
     return _memo(_MASK, mask_code, text)
 
 
+_ID_CHAR = re.compile(r"[A-Za-z0-9_]")
+
+
+def _find_word(text, needle, start=0):
+    """text.find with the needle read as whole identifiers at its two ends (the reading of the rules test's
+    table scan, by class): an end that is an identifier character does not continue into a longer identifier."""
+    i = text.find(needle, start)
+    while i != -1:
+        before = text[i - 1] if i > 0 else ""
+        j = i + len(needle)
+        after = text[j] if j < len(text) else ""
+        if not (_ID_CHAR.match(needle[0]) and before and _ID_CHAR.match(before)) \
+                and not (_ID_CHAR.match(needle[-1]) and after and _ID_CHAR.match(after)):
+            return i
+        i = text.find(needle, i + 1)
+    return -1
+
+
 def _one(text, sig, base=0, raw=False):
     """The single brace-balanced block after `sig`, over the masked text. With
     `raw` the signature is sought in the raw text (for one whose identity is a
@@ -93,7 +111,7 @@ def _one(text, sig, base=0, raw=False):
     hay = text if raw else masked
     spans, search = [], 0
     while True:
-        start = hay.find(sig, search)
+        start = _find_word(hay, sig, search)
         if start == -1:
             break
         ob = masked.find("{", start + len(sig))
@@ -202,7 +220,7 @@ def _calls(text, name):
     """Every call `name(...)` in `text` (raw), as argument lists, in source order."""
     out, search = [], 0
     while True:
-        at = text.find(name + "(", search)
+        at = _find_word(text, name + "(", search)
         if at == -1:
             return out
         out.append(_call_args(text, at + len(name)))
@@ -486,10 +504,10 @@ def _gates(body):
     value that stands when it is drawn."""
     events = [(m.start(), "", _fold(m.group(1))) for m in _ENABLED.finditer(body)]
     for name in _CONTROLS:
-        at = body.find(name + "(")
+        at = _find_word(body, name + "(")
         while at != -1:
             events.append((at, name, ""))
-            at = body.find(name + "(", at + 1)
+            at = _find_word(body, name + "(", at + 1)
     out, gate = [], "true"
     for at, name, value in sorted(events):
         if name:

@@ -126,11 +126,29 @@ def _main_fn(text, name):
     return text[m.start():m.end() + (end.start() if end else len(text))]
 
 
+_ID_CHAR = re.compile(r"[A-Za-z0-9_]")
+
+
+def _find_word(text, needle, start=0):
+    """text.find with the needle read as whole identifiers at its two ends (TABLE_WORD's reading, by class): an
+    end that is an identifier character does not continue into a longer identifier in the text."""
+    i = text.find(needle, start)
+    while i != -1:
+        before = text[i - 1] if i > 0 else ""
+        j = i + len(needle)
+        after = text[j] if j < len(text) else ""
+        if not (_ID_CHAR.match(needle[0]) and before and _ID_CHAR.match(before)) \
+                and not (_ID_CHAR.match(needle[-1]) and after and _ID_CHAR.match(after)):
+            return i
+        i = text.find(needle, i + 1)
+    return -1
+
+
 def _order(body, *needles):
     """Each needle occurs, each after the one before it."""
     pos = -1
     for n in needles:
-        i = body.find(n, pos + 1)
+        i = _find_word(body, n, pos + 1)
         assert i > pos, "%r is missing after offset %d (order: %r)" % (n, pos, needles)
         pos = i
 
@@ -723,7 +741,7 @@ def _submit_order(src):
     _order(_code(text, "_player_gate"), "_plr_session(", "SWITCH_SQL", "_plr.pre_body_refusal(",
            "_plr_refuse(refusal)", "return steam_id")
     for reader in ("request.body", "request.json", "request.form"):
-        assert reader not in text, "the body is read by %s" % reader
+        assert _find_word(text, reader) == -1, "the body is read by %s" % reader
     assert text.count("request.stream()") == 1 and "request.stream()" in _code(text, "_read_body")
 
 
@@ -939,7 +957,9 @@ def test_every_rules_answer_is_acted_on_and_a_log_leaves_only_through_the_scrub(
 DELETE_REPORTS = 'await db.execute(text("DELETE FROM player_reports WHERE reporter_id = :pid OR reported_id = :pid"), {"pid": pid})'
 CLEAR_CLOSER = 'await db.execute(text("UPDATE player_reports SET closed_by = NULL WHERE closed_by = :pid"), {"pid": pid})'
 MOUNT = ("import player_reports as _player_reports", "app.include_router(_player_reports.plr_router)")
-TABLE_WORD = re.compile(r"player_report(?:s|_logs)\b")
+# A table's name, or the route module's alias in main.py (_player_reports, the one door into the module that holds
+# the tables), read as a WHOLE identifier: a longer name that contains it (wait_player_reports) is not it.
+TABLE_WORD = re.compile(r"(?<![A-Za-z0-9_])_?player_report(?:s|_logs)(?![A-Za-z0-9_])")
 
 
 def _main_claims(src):
@@ -1006,6 +1026,26 @@ def test_only_the_route_module_and_account_deletion_name_the_tables():
            lambda s: _replace(s, "MAIN", MOUNT[1] + "\n",
                               MOUNT[1] + '\n_PLAYER_REPORT_PEEK = "SELECT COUNT(*) FROM player_reports"\n'),
            _control("MAIN", "import match_hold as _match_hold"))
+
+
+def test_a_new_line_reaching_the_module_by_its_alias_is_listed():
+    """The census's second mutant: a planted line of main.py that uses the alias outside MOUNT is listed."""
+    _check(_table_census,
+           lambda s: _replace(s, "MAIN", MOUNT[1] + "\n", MOUNT[1] + "\n_PLAYER_REPORT_DOOR = _player_reports.plr_router\n"),
+           _control("MAIN", "import match_hold as _match_hold"))
+
+
+def test_the_table_scan_reads_whole_identifiers():
+    """The control of the whole-identifier reading: main.py's own name wait_player_reports (main.py:93018 at
+    the join) holds the table's name inside a longer identifier and is not listed; each listed form is."""
+    lines = [l for l in _tree()["MAIN"].split("\n") if "wait_player_reports" in l]
+    assert lines and not any(TABLE_WORD.search(l.split("#", 1)[0]) for l in lines), lines
+    for named in ("FROM player_reports WHERE", "player_report_logs;", "(_player_reports.plr_router)",
+                  "import player_reports as"):
+        assert TABLE_WORD.search(named), named
+    for longer in ("wait_player_reports", "player_reports_accept", "my_player_report_logs", "player_reports2",
+                   "__player_reports"):
+        assert not TABLE_WORD.search(longer), longer
 
 
 # -- the statements ---------------------------------------------------------------
