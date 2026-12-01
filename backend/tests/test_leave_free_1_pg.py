@@ -1446,3 +1446,393 @@ def test_mutant_forget_step_removed_red_with_control_green(monkeypatch):
             ("MQ1E red by another row than the leaver's own record", seen, red[:400])
         await sc_q1_e_delete(env)                                       # control
     hold_test.run_env(monkeypatch, body, prefix="lfq1emut")
+
+
+# == 15. ASK Z: the 1v2 in-room exit names its series (C1 to C9) ==================
+#
+# main._lf_ovt_room_exit, called on ovt_queue_leave's lease release line, frees
+# the caller's 1v2 seat in every series of the named series' room and writes the
+# room's record, in its own committed transaction before the group lock.
+#   X2   a continuation sitting (the trio leased for the new series, no queue
+#        rows): seat 1's in-room exit naming the prior's id, and the new id,
+#        records seat 1 and frees its lease; the stayers' continuation answers
+#        409 and their hold-open of seat 1 "left".
+#   X1   another transaction holds the caller's identity key: the leave waits
+#        on it (pg_locks, bounded poll), then records.
+#   X1b  the key held past the identity bound: the leave answers as before.
+#        A: a continuation sitting: no record, the lease stands, the group lock
+#        ran. B: a first series: the flow after the group lock removes the
+#        queue row and the old site writes the one record. One marker line each.
+#   C3   a fourth account naming the trio's series, and a seat naming an id that
+#        is no ovt_series: nothing written; the trio's continuation answers
+#        created.
+#   C4   in_room_timeout naming the series: no record, the lease kept.
+#   C5   a named series of another room: the present sitting's lease, queue row
+#        and room are untouched.
+#   C6   a first series: ONE record.
+#   ORDER 1  the leave first, then the continuation: 409.
+#   MUTANTS  one per route, each red at its marker with its control green.
+
+Z_X2 = "X2: no record of the leaver in the room"
+Z_X2_LEASE = "X2: the leaver's 1v2 lease stands after its room exit"
+Z_X1 = "X1: the leave did not wait on the caller's identity key"
+Z_X1B = "X1b: the leave did not wait on the caller's identity key"
+Z_C3 = "C3: a leave naming a series the caller holds no seat in wrote"
+Z_C4 = "C4: in_room_timeout naming the series wrote or moved"
+Z_ORDER1 = "ORDER 1: the continuation after the leave was not refused"
+Z_ORDER = "the block's commit does not stand before the group lock"
+Z_MARK = "[LF-OVT-EXIT]"
+Z_POLL_S = 1.5   # the pg_locks poll's bound, under FORMATION_LOCK_TIMEOUT_MS (2.5 s)
+
+
+def ovt_exit(p, sid, cause="in_room_exit"):
+    """The 1v2 queue leave as the next client sends it from an ovt_ room exit:
+    the cause and the series it names."""
+    return lambda db: main.ovt_queue_leave(Req(p.sid), steam_id=p.sid, cause=cause,
+                                           expected_series_id=str(sid), db=db)
+
+
+async def z_lease(env, pid):
+    """The group of `pid`'s 1v2 lease, or None."""
+    return await env.conn.fetchval(
+        "SELECT group_id FROM queue_leases WHERE player_id = $1 AND mode = 'ovt'", pid)
+
+
+async def z_completed(env):
+    """A completed series with no queue rows, its seats still leased for it:
+    a 1v2 completion releases no lease."""
+    g = await ovt_series(env, status="completed", queue=False)
+    for p in g.ps:
+        await lease(env, p, "ovt", g.sid)
+    return g
+
+
+async def z_sitting(env):
+    """A continuation sitting: the completed prior, then the trio's
+    continuation, which moves the three leases to the new series."""
+    g = await z_completed(env)
+    ans = await env.call(continuation("ovt", [p.sid for p in g.ps], g.room))
+    assert ans.status == 200 and ans["status"] == "created", ("setup: the continuation", ans)
+    new = await env.conn.fetchval(
+        "SELECT id FROM ovt_series WHERE photon_room_id = $1 AND id <> $2", g.room, g.sid)
+    for p in g.ps:
+        assert await z_lease(env, p.id) == new, ("setup: the trio's lease", await lease_of(env, p))
+    return g, new
+
+
+async def z_waiter(env, holder, bound=Z_POLL_S):
+    """Bounded poll of pg_locks: the pid of a backend other than `holder` whose
+    request for the advisory key `holder` holds is not granted; None at the
+    bound."""
+    end = time.monotonic() + bound
+    while True:
+        pid = await env.conn.fetchval(
+            "SELECT w.pid FROM pg_locks h JOIN pg_locks w"
+            "    ON w.locktype = 'advisory' AND w.database IS NOT DISTINCT FROM h.database"
+            "   AND w.classid = h.classid AND w.objid = h.objid AND w.objsubid = h.objsubid"
+            " WHERE h.locktype = 'advisory' AND h.granted AND h.pid = $1"
+            "   AND NOT w.granted AND w.pid <> $1 LIMIT 1", holder)
+        if pid is not None or time.monotonic() >= end:
+            return pid
+        await asyncio.sleep(0.02)
+
+
+async def z_hold_key(env, steam, call, *, past_bound):
+    """Run `call` while another transaction holds `steam`'s identity key (the
+    key of main._IDENTITY_KEY_SQL). Without `past_bound` the key is released
+    when the poll ends; with it, the key is held until the call answers. The
+    call is always drained. Returns (waiter, answered while held, answer)."""
+    side = await env.side()
+    tr = side.transaction()
+    await tr.start()
+    task, waiter, held = None, None, None
+    try:
+        holder = await side.fetchval("SELECT pg_backend_pid()")
+        await side.execute("SELECT pg_advisory_xact_lock(hashtext(CAST($1 AS text)))", steam)
+        task = asyncio.ensure_future(env.call(call))
+        waiter = await z_waiter(env, holder)
+        if past_bound:
+            await asyncio.wait({task}, timeout=30)
+        held = task.done()
+    finally:
+        await tr.rollback()
+        ans = await asyncio.wait_for(task, timeout=60) if task is not None else None
+    return waiter, held, ans
+
+
+async def sc_z_x1(env):
+    g, new = await z_sitting(env)
+    me = g.ps[1]
+    waiter, early, ans = await z_hold_key(env, me.sid, ovt_exit(me, g.sid), past_bound=False)
+    assert waiter is not None and not early, \
+        "%s (waiter %r, answered while held %r)" % (Z_X1, waiter, early)
+    assert ans.status == 200, ("X1: the leave's answer", ans.status, ans.body)
+    assert await records(env, g.room) == [(g.room, me.id, "ovt", g.sid)], \
+        ("X1: the record after the key's release", await records(env, g.room))
+    assert await z_lease(env, me.id) is None, "X1: the leaver's lease stands"
+
+
+async def z_past_bound(env, me, sid):
+    """The leave naming `sid` while `me`'s key is held past the identity bound.
+    Returns (waiter, answered while held, answer, marker lines, group locks)."""
+    lines, locks = [], []
+    real = main._lock_queue_group_for_player
+
+    async def spy(db, table, steam_id, *a, **kw):
+        locks.append((table, steam_id))
+        return await real(db, table, steam_id, *a, **kw)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(main, "print", lambda *a, **k: lines.append(" ".join(map(str, a))),
+                  raising=False)
+        m.setattr(main, "_lock_queue_group_for_player", spy)
+        waiter, held, ans = await z_hold_key(env, me.sid, ovt_exit(me, sid), past_bound=True)
+    return waiter, held, ans, [x for x in lines if Z_MARK in x], locks
+
+
+async def sc_z_x1b(env):
+    # A: a continuation sitting; the leave names the prior's id.
+    g, new = await z_sitting(env)
+    me = g.ps[1]
+    waiter, held, ans, marks, locks = await z_past_bound(env, me, g.sid)
+    assert waiter is not None, "%s (A)" % Z_X1B
+    assert held, ("X1b (A): no answer while the key was held past the bound", ans)
+    assert (ans.status, ans.body) == (200, {"status": "ok"}), ("X1b (A)", ans.status, ans.body)
+    assert locks == [("ovt_queue", me.sid)], ("X1b (A): the group lock after the block", locks)
+    assert await records(env, g.room) == [], "X1b (A): a record was written"
+    assert await z_lease(env, me.id) == new, "X1b (A): the lease went"
+    assert len(marks) == 1, ("X1b (A): the marker line", marks)
+    # B: a first series with its queue rows; the leave names it.
+    h = await ovt_series(env)
+    you = h.ps[1]
+    await lease(env, you, "ovt", h.sid)
+    waiter, held, ans, marks, locks = await z_past_bound(env, you, h.sid)
+    assert waiter is not None, "%s (B)" % Z_X1B
+    assert held and ans.status == 200 and ans["status"] == "ok", ("X1b (B)", ans.status, ans.body)
+    assert await queue_of(env, you, "ovt_queue") is None, "X1b (B): the queue row stands"
+    assert await records(env, h.room) == [(h.room, you.id, "ovt", h.sid)], \
+        ("X1b (B): the old site's one record", await records(env, h.room))
+    assert await z_lease(env, you.id) is None, "X1b (B): the route's release did not run"
+    assert len(marks) == 1, ("X1b (B): the marker line", marks)
+
+
+async def sc_z_c3(env):
+    g = await z_completed(env)
+    stranger = (await env.players(1))[0]
+    ans = await env.call(ovt_exit(stranger, g.sid))
+    assert ans.status == 200, ("C3: the fourth account's answer", ans.status, ans.body)
+    t = await team_series(env, queue=False)              # an id that is no ovt_series
+    for named in (t.sid, uuid.uuid4()):
+        ans = await env.call(ovt_exit(g.ps[1], named))
+        assert ans.status == 200, ("C3: the answer for an id of no 1v2 series", ans.status, ans.body)
+    got = await records(env, g.room) + await records(env, t.room)
+    assert got == [], "%s: %s" % (Z_C3, got)
+    for p in g.ps:
+        assert await z_lease(env, p.id) == g.sid, ("C3: a seat's lease moved", p.id)
+    ans = await env.call(continuation("ovt", [p.sid for p in g.ps], g.room))
+    assert ans.status == 200 and ans["status"] == "created", \
+        ("C3: the trio's continuation", ans.status, ans.body)
+
+
+async def sc_z_c4(env):
+    g, new = await z_sitting(env)
+    me = g.ps[1]
+    ans = await env.call(ovt_exit(me, g.sid, "in_room_timeout"))
+    assert ans.status == 200, ("C4: the answer", ans.status, ans.body)
+    got, kept = await records(env, g.room), await z_lease(env, me.id)
+    assert got == [] and kept == new, "%s: %s, lease %s" % (Z_C4, got, kept)
+
+
+async def sc_z_c5(env):
+    h = await ovt_series(env)                                   # the present sitting
+    me = h.ps[1]
+    await lease(env, me, "ovt", h.sid)
+    o = await ovt_series(env, h.ps, status="completed", queue=False)   # another room
+    row = await queue_of(env, me, "ovt_queue")
+    ans = await env.call(ovt_exit(me, o.sid))
+    assert ans.status == 200 and ans["status"] == "ok", ("C5: the answer", ans.status, ans.body)
+    assert await z_lease(env, me.id) == h.sid, "C5: the present sitting's lease went"
+    assert await queue_of(env, me, "ovt_queue") == row, "C5: the present sitting's queue row moved"
+    assert await records(env, h.room) == [], "C5: a record in the present sitting's room"
+
+
+async def sc_z_c6(env):
+    h = await ovt_series(env)
+    me = h.ps[1]
+    await lease(env, me, "ovt", h.sid)
+    ans = await env.call(ovt_exit(me, h.sid))
+    assert ans.status == 200, ("C6: the answer", ans.status, ans.body)
+    n = await env.conn.fetchval(
+        "SELECT count(*) FROM room_exit_leaves WHERE room_name = $1 AND player_id = $2",
+        h.room, me.id)
+    assert n == 1, ("C6: a first-series leave writes ONE record", n)
+    assert await queue_of(env, me, "ovt_queue") is None, "C6: the queue row stands"
+    assert await z_lease(env, me.id) is None, "C6: the lease stands"
+
+
+async def sc_z_order1(env):
+    g = await z_completed(env)
+    me = g.ps[1]
+    ans = await env.call(ovt_exit(me, g.sid))
+    assert ans.status == 200, ("ORDER 1: the leave's answer", ans.status, ans.body)
+    count = "SELECT count(*) FROM ovt_series WHERE photon_room_id = $1"
+    n0 = await env.conn.fetchval(count, g.room)
+    ans = await env.call(continuation("ovt", [p.sid for p in g.ps], g.room))
+    assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), \
+        "%s: %r" % (Z_ORDER1, (ans.status, ans.body))
+    assert await env.conn.fetchval(count, g.room) == n0, "ORDER 1: a refused continuation minted"
+
+
+async def sc_z_x2(env, named):
+    """X2 in the hold harness: a completed prior with no queue rows, its seats
+    leased for it; the trio's continuation (the leases move to the new series);
+    a game of the new series; then seat 1's in-room exit naming `named`
+    ("prior": the id a non-reporter's client keeps; "new")."""
+    s = await hold_test.seed_series(env.conn, "ovt", status="completed", queue=False)
+    for i in range(3):
+        async with env.sm() as db:
+            assert await main._lease_acquire(db, s.pid(i), "ovt", s.sid, main.LEASE_TTL_INGAME,
+                                             _gate_held=True)
+            await db.commit()
+    steams = [s.steam(i) for i in range(3)]
+    ans = await hcall(env, continuation("ovt", steams, s.room, secret=hold_test.SECRET))
+    assert ans.status == 200 and ans["status"] == "created", \
+        ("X2 setup: the continuation", ans.status, ans.body)
+    new = await env.conn.fetchval(
+        "SELECT id FROM ovt_series WHERE photon_room_id = $1 AND id <> $2", s.room, s.sid)
+    for i in range(3):
+        assert await z_lease(env, s.pid(i)) == new, ("X2 setup: the trio's lease", i)
+    await env.conn.execute(
+        "UPDATE ovt_series SET hold_v2 = TRUE, hold_room = $2 WHERE id = $1", new, s.room)
+    n = hold_test.Series("ovt", new, s.room, s.seats)
+    g = (await hold_test.game_start(env, n, 0))["game_id"]
+    sid = s.sid if named == "prior" else new
+    leaver = s.steam(1)
+    ans = await hcall(env, lambda db: main.ovt_queue_leave(
+        hreq(leaver), steam_id=leaver, cause="in_room_exit", expected_series_id=str(sid), db=db))
+    assert ans.status == 200, ("X2: the leave's answer", named, ans.status, ans.body)
+    got = [tuple(r) for r in await env.conn.fetch(
+        "SELECT room_name, player_id, mode FROM room_exit_leaves WHERE room_name = $1", s.room)]
+    assert got == [(s.room, s.pid(1), "ovt")], "%s (%s): %s" % (Z_X2, named, got)
+    assert await z_lease(env, s.pid(1)) is None, "%s (%s)" % (Z_X2_LEASE, named)
+    for i in (0, 2):
+        assert await z_lease(env, s.pid(i)) == new, ("X2: a stayer's lease went", named, i)
+    ans = await hcall(env, continuation("ovt", steams, s.room, secret=hold_test.SECRET))
+    assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), \
+        ("X2: the stayers' continuation", named, ans.status, ans.body)
+    out = (await hold_test.open_hold(env, n, 1, 0, g)).json()
+    assert (out.get("status"), out.get("reason")) == ("refused", "left"), \
+        ("X2: the stayers' hold-open of the leaver's seat", named, out)
+
+
+def test_z_x2_the_leave_naming_either_series_of_the_room_frees_and_records(monkeypatch):
+    async def body(env):
+        for named in ("prior", "new"):
+            await sc_z_x2(env, named)
+    hold_test.run_env(monkeypatch, body, prefix="lfzx2")
+
+
+def test_z_x1_the_leave_waits_on_the_callers_identity_key(monkeypatch):
+    lf_case(monkeypatch, sc_z_x1, "lfzx1")
+
+
+def test_z_x1b_the_key_held_past_the_bound_leaves_the_route_as_before(monkeypatch):
+    lf_case(monkeypatch, sc_z_x1b, "lfzx1b")
+
+
+def test_z_cells_c3_c4_c5_c6(monkeypatch):
+    async def body(env):
+        await sc_z_c3(env)
+        await sc_z_c4(env)
+        await sc_z_c5(env)
+        await sc_z_c6(env)
+    lf_case(monkeypatch, body, "lfzc")
+
+
+def test_z_order1_the_leave_first_then_the_continuation_answers_409(monkeypatch):
+    lf_case(monkeypatch, sc_z_order1, "lfzo1")
+
+
+# The block's text each mutant replaces, as main._lf_ovt_room_exit writes it.
+Z_LOCK_LINE = "        await _identity_lock_many(db, [steam_id])\n"
+Z_SEAT_CHECK = ' or pid not in (s["solo_id"], s["duo_a_id"], s["duo_b_id"])'
+Z_CAUSE = '(cause or "").strip() != "in_room_exit"'
+Z_ROOM_LINE = '        room = _lf_room_key(s["photon_room_id"])\n'
+Z_QUEUE_GATE = (
+    '        if (await db.execute(text("SELECT 1 FROM ovt_queue WHERE player_id = :pid"),\n'
+    '                             {"pid": pid})).first() is None:\n'
+    '            await db.commit()\n'
+    '            return\n')
+Z_ROOM_IDS = "        if room:\n"
+Z_COMMIT = '"ovt", series_id)\n        await db.commit()\n'
+
+Z_MUTANTS = {   # name: (old, new, marker, scenario, case prefix)
+    "no_identity_lock": (Z_LOCK_LINE, "", Z_X1, sc_z_x1, "lfzm1"),
+    "seat_check_out": (Z_SEAT_CHECK, "", Z_C3, sc_z_c3, "lfzm4"),
+    "cause_widened": (Z_CAUSE, "not _is_in_room_exit_cause(cause)", Z_C4, sc_z_c4, "lfzm5"),
+}
+Z_X2_MUTANTS = {   # name: (old, new, marker, the id named, case prefix)
+    "queue_row_gate": (Z_ROOM_LINE, Z_QUEUE_GATE + Z_ROOM_LINE, Z_X2, "prior", "lfzm2"),
+    "named_id_alone": (Z_ROOM_IDS, "        if False:\n", Z_X2_LEASE, "prior", "lfzm3"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(Z_MUTANTS))
+def test_z_mutants_red_with_control_green(monkeypatch, name):
+    old, new, marker, scenario, prefix = Z_MUTANTS[name]
+
+    async def body(env):
+        fn = _mutant_fn(main, "_lf_ovt_room_exit", old, new)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_lf_ovt_room_exit", fn)
+            assert await red_at(marker, scenario, env), ("ASK Z mutant not red", name)
+        await scenario(env)                                             # CONTROL
+    lf_case(monkeypatch, body, prefix)
+
+
+@pytest.mark.parametrize("name", sorted(Z_X2_MUTANTS))
+def test_z_mutants_x2_red_with_control_green(monkeypatch, name):
+    old, new, marker, named, prefix = Z_X2_MUTANTS[name]
+
+    async def body(env):
+        fn = _mutant_fn(main, "_lf_ovt_room_exit", old, new)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_lf_ovt_room_exit", fn)
+            assert await red_at(marker, sc_z_x2, env, named), ("ASK Z mutant not red", name)
+        await sc_z_x2(env, named)                                       # CONTROL
+    hold_test.run_env(monkeypatch, body, prefix=prefix)
+
+
+def z_order_problems(leave_src, block_src):
+    """C1's source order: in ovt_queue_leave the block's call stands after the
+    lease release and before the group lock; in the block the commit stands
+    after the record."""
+    out = []
+    r = leave_src.find("_lease_release_by_steam(")
+    a = leave_src.find("_lf_ovt_room_exit(")
+    b = leave_src.find("_lock_queue_group_for_player(")
+    if not 0 <= r < a < b:
+        out.append("the block's call does not stand between the release and the group lock")
+    if not 0 <= block_src.find("_lf_record_leave(") < block_src.rfind("await db.commit()"):
+        out.append(Z_ORDER)
+    return out
+
+
+def _z_sources():
+    return (textwrap.dedent(inspect.getsource(main.ovt_queue_leave)),
+            textwrap.dedent(inspect.getsource(main._lf_ovt_room_exit)))
+
+
+def test_z_the_block_commits_before_the_group_lock():
+    leave, block = _z_sources()
+    assert z_order_problems(leave, block) == []
+    # C2: the block's row statements carry the identity bound as their lock bound.
+    assert "lock_timeout = '%dms'" % main.FORMATION_LOCK_TIMEOUT_MS in block, \
+        "the block's lock bound is not FORMATION_LOCK_TIMEOUT_MS"
+
+
+def test_z_mutant_the_block_without_its_commit_fails_the_order_census():
+    leave, block = _z_sources()
+    assert block.count(Z_COMMIT) == 1, Z_COMMIT
+    assert Z_ORDER in z_order_problems(leave, block.replace(Z_COMMIT, '"ovt", series_id)\n')), \
+        "M6 not red"
+    assert z_order_problems(leave, block) == []                         # CONTROL
