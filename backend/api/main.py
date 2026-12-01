@@ -92927,18 +92927,18 @@ async def admin_roster_add(req: _AdminRosterChangeReq, request: Request, _slot=D
     active ban (403 "Bad admin signature" / "Not an admin"); a verified
     session of the caller (401 session_required); the caller the owner (403
     owner_only); then the sorted identity locks with the grant re-proved
-    under them (403 "Not an admin"), a live caller (403 account_deleted) and
-    a live target account (404 player_not_found), not under an active ban
-    (409 target_banned). A target already on the list answers already_admin
-    and writes nothing; else the row (granted_by the caller) and one
-    moderator log record (admin_add) commit together. A refusal writes
-    nothing."""
+    under them (403 "Not an admin"), the caller's own players row present
+    and not deleted (403 account_required / account_deleted) and a live
+    target account (404 player_not_found), not under an active ban (409
+    target_banned). A target already on the list answers already_admin and
+    writes nothing; else the row (granted_by the caller) and one moderator
+    log record (admin_add) commit together. A refusal writes nothing."""
     _mod_target_or_422(req.target_steam_id)
     await _require_admin(db, req.admin_steam_id, "admin_add", req.target_steam_id, req.hmac_signature)
     await _roster_owner_or_raise(request, req.admin_steam_id, db)
     rows = await _mail_lock_admin(db, req.admin_steam_id, req.target_steam_id,
                                   missing={str(req.target_steam_id): (404, "player_not_found")})
-    _mail_actor_live_or_raise(rows, req.admin_steam_id)
+    _roster_caller_row_or_403(rows, req.admin_steam_id)
     if await _is_banned(db, req.target_steam_id) is not None:
         raise HTTPException(status_code=409, detail="target_banned")
     admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
@@ -92962,19 +92962,19 @@ async def admin_roster_remove(req: _AdminRosterChangeReq, request: Request, _slo
     under no active ban (403); a verified session of the caller (401
     session_required); the caller the owner (403 owner_only); a target that
     is not the owner (409 owner_row_kept); then the sorted identity locks
-    with the grant re-proved under them (403 "Not an admin") and a live
-    caller (403 account_deleted). The target needs no players row; one with
-    none that the deletion ledger knows is refused (403 account_deleted). A
-    target not on the list answers not_admin and writes nothing (a target
-    outside the domain then answers 422); else the row's removal and one
-    moderator log record (admin_remove) commit together."""
+    with the grant re-proved under them (403 "Not an admin") and the caller's
+    own players row present and not deleted (403 account_required, or
+    account_deleted). The target needs no players row; one with none that
+    the deletion ledger knows is refused (403 account_deleted). A target not
+    on the list answers not_admin and writes nothing (outside the domain,
+    422); else the removal and one log record (admin_remove) commit together."""
     _mod_bindable_or_422(req.target_steam_id)
     await _require_admin(db, req.admin_steam_id, "admin_remove", req.target_steam_id, req.hmac_signature)
     await _roster_owner_or_raise(request, req.admin_steam_id, db)
     _roster_row_kept_or_409(req.target_steam_id)
     rows = await _mail_lock_admin(db, req.admin_steam_id, req.target_steam_id,
                                   optional=(req.target_steam_id,))
-    _mail_actor_live_or_raise(rows, req.admin_steam_id)
+    _roster_caller_row_or_403(rows, req.admin_steam_id)
     admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
     target_w = _mail_identity_to_write(rows, req.target_steam_id)
     gone = (await db.execute(text(
@@ -92986,3 +92986,21 @@ async def admin_roster_remove(req: _AdminRosterChangeReq, request: Request, _slo
     await _modlog_write(db, actor=admin_w, action="admin_remove", target_steam_id=target_w, affected=[target_w])
     await db.commit()
     return {"status": "removed", "steam_id": req.target_steam_id}
+
+
+def _roster_caller_row_or_403(rows: dict, steam_id: str) -> None:
+    """The two roster routes' caller after the lattice's re-read under the
+    identity locks (ro-r1 B1): its own players row is present and not
+    deleted. A deleted row is refused 403 account_deleted, as
+    _mail_actor_live_or_raise refuses it. An absent row is refused 403
+    account_required: the lattice's answer for a missing identity that is
+    not optional is the caller's session answer (401 session_required, the
+    default of _mail_lock_identities), and both routes have proved a
+    verified session of the caller before the locks. The other admin routes
+    act on admin_users membership and keep _mail_actor_live_or_raise. Called
+    before the first write; writes nothing."""
+    row = (rows or {}).get(str(steam_id))
+    if row is None:
+        raise HTTPException(status_code=403, detail="account_required")
+    if row.get("deleted_at") is not None:
+        raise HTTPException(status_code=403, detail="account_deleted")

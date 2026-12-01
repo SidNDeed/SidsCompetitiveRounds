@@ -18,7 +18,12 @@
 -- rollback_436_admin_roster_ban_author_key.sql.
 --
 -- NAMES. The table names carry no schema: the session's search path decides
--- which tables they are, as in 435.
+-- which tables they are, as in 435. Each of the two reads of the catalog
+-- below compares the key's two relations with 'player_bans'::regclass and
+-- 'admin_users'::regclass: the relations that path resolves, the same ones
+-- the ALTER names, so a pair of tables of the same names in another schema
+-- is never read (ro-r1 B6). Each comparison is of oid with oid, which
+-- pg_catalog's own operator decides (learning #1236).
 --
 -- WHAT IT DOES ON EACH STATE, in one transaction:
 --   * The key stands (one or more such keys): each is dropped, a NOTICE
@@ -51,11 +56,9 @@ BEGIN
     FOR c IN
         SELECT con.conname
           FROM pg_constraint con
-          JOIN pg_class      rel  ON rel.oid = con.conrelid
-          JOIN pg_class      frel ON frel.oid = con.confrelid
          WHERE con.contype = 'f'
-           AND rel.relname  = 'player_bans'
-           AND frel.relname = 'admin_users'
+           AND con.conrelid  = 'player_bans'::regclass::oid
+           AND con.confrelid = 'admin_users'::regclass::oid
     LOOP
         EXECUTE format('ALTER TABLE player_bans DROP CONSTRAINT %I', c.conname);
         RAISE NOTICE '436: dropped FK player_bans.%', c.conname;
@@ -66,11 +69,9 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1
                  FROM pg_constraint con
-                 JOIN pg_class      rel  ON rel.oid = con.conrelid
-                 JOIN pg_class      frel ON frel.oid = con.confrelid
                 WHERE con.contype = 'f'
-                  AND rel.relname  = 'player_bans'
-                  AND frel.relname = 'admin_users') THEN
+                  AND con.conrelid  = 'player_bans'::regclass::oid
+                  AND con.confrelid = 'admin_users'::regclass::oid) THEN
         RAISE EXCEPTION '436: a foreign key of player_bans to admin_users still stands';
     END IF;
 END $$;

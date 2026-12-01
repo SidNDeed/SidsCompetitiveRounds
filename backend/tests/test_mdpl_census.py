@@ -337,9 +337,11 @@ def test_the_foreign_keys_dropped_by_dynamic_sql_are_the_listed_ones(src):
     FK_DROPPED_DYNAMIC names each drop by the selector of the migration's own
     pg_constraint lookup. Premises read here: the named migration's DO block
     holds the EXECUTE that drops a constraint of that table, over a lookup of
-    the table's foreign keys (contype 'f', the table joined on conrelid) that
-    reference the parent (joined on confrelid) or cover the column (an
-    attribute of the table in conkey); the selector removes at least one key
+    the table's foreign keys (contype 'f', the table joined on conrelid by
+    its name, or conrelid compared with '<table>'::regclass) that reference
+    the parent (joined on confrelid by its name, or confrelid compared with
+    '<parent>'::regclass) or cover the column (an attribute of the table,
+    joined by name, in conkey); the selector removes at least one key
     the reader read; every file that adds a key it removes is models.py, a
     rollback file (never applied forward: rollback_415 adds in_reply_to's key
     back) or a forward file numbered before the drop, never one after; the
@@ -356,15 +358,19 @@ def test_the_foreign_keys_dropped_by_dynamic_sql_are_the_listed_ones(src):
         assert con, name
         cn = con.group(1)
         assert re.search(r"\b%s\.contype\s*=\s*'f'" % cn, blk, re.I), name
+        # The table by its relation (436, ro-r1 B6) or joined by its name (192, 415).
+        own = re.search(r"\b%s\.conrelid\s*=\s*'%s'::regclass\b" % (cn, table), blk, re.I)
         rel = re.search(r"\bJOIN\s+pg_class\s+(\w+)\s+ON\s+(\w+)\.oid\s*=\s*%s\.conrelid\b" % cn, blk, re.I)
-        assert rel and rel.group(1) == rel.group(2), name
-        assert re.search(r"\b%s\.relname\s*=\s*'%s'" % (rel.group(1), table), blk, re.I), (name, table)
+        assert own or (rel and rel.group(1) == rel.group(2)), name
+        assert own or re.search(r"\b%s\.relname\s*=\s*'%s'" % (rel.group(1), table), blk, re.I), (name, table)
         if how == "parent":
+            pown = re.search(r"\b%s\.confrelid\s*=\s*'%s'::regclass\b" % (cn, value), blk, re.I)
             par = re.search(r"\bJOIN\s+pg_class\s+(\w+)\s+ON\s+(\w+)\.oid\s*=\s*%s\.confrelid\b" % cn, blk, re.I)
-            assert par and par.group(1) == par.group(2), name
-            assert re.search(r"\b%s\.relname\s*=\s*'%s'" % (par.group(1), value), blk, re.I), (name, value)
+            assert pown or (par and par.group(1) == par.group(2)), name
+            assert pown or re.search(r"\b%s\.relname\s*=\s*'%s'" % (par.group(1), value), blk, re.I), (name, value)
         else:
             assert how == "column", how
+            assert rel and rel.group(1) == rel.group(2), name      # the column's reading joins the table by name
             att = re.search(r"\bJOIN\s+pg_attribute\s+(\w+)\s+ON\s+(\w+)\.attrelid\s*=\s*%s\.oid\b" % rel.group(1),
                             blk, re.I)
             assert att and att.group(1) == att.group(2), name

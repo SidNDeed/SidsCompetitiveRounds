@@ -6,6 +6,12 @@
 -- foreign key to admin_users. Where one stands (436 never ran, or this file
 -- ran before) nothing is changed: a second run changes nothing.
 --
+-- NAMES. As in 436: the tables are the ones the session's search path
+-- resolves, and the read compares the key's two relations with
+-- 'player_bans'::regclass and 'admin_users'::regclass, the relations the
+-- ALTER names; a pair of tables of the same names in another schema is
+-- never read (ro-r1 B6). Each comparison is of oid with oid (learning #1236).
+--
 -- NOT VALID. The key checks every row written or changed from this file's
 -- commit on, as 028's did. Rows that stood before are not read: an
 -- account removed from the list by the owner's route, and a deleted
@@ -35,11 +41,9 @@ DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1
                      FROM pg_constraint con
-                     JOIN pg_class      rel  ON rel.oid = con.conrelid
-                     JOIN pg_class      frel ON frel.oid = con.confrelid
                     WHERE con.contype = 'f'
-                      AND rel.relname  = 'player_bans'
-                      AND frel.relname = 'admin_users') THEN
+                      AND con.conrelid  = 'player_bans'::regclass::oid
+                      AND con.confrelid = 'admin_users'::regclass::oid) THEN
         ALTER TABLE player_bans ADD CONSTRAINT player_bans_banned_by_steam_id_fkey
             FOREIGN KEY (banned_by_steam_id) REFERENCES admin_users(steam_id) NOT VALID;
         RAISE NOTICE 'rollback_436: player_bans_banned_by_steam_id_fkey restored NOT VALID';
