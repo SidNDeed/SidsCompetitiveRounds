@@ -59238,7 +59238,7 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
                   f"{me['series_id']} left to the match pipeline")
     # LEAVE-FREE-1 B1 (1v2): the confirmed exit from inside the room writes the
     # leave record; in_room_timeout (a transport exit) writes none.
-    if _rdm_chosen_exit((cause or "").strip()) and me["series_id"] is not None:
+    if _rdm_chosen_exit(cause) and me["series_id"] is not None:
         _lf_room = (await db.execute(text(
             "SELECT photon_room_id FROM ovt_series WHERE id = :sid"),
             {"sid": me["series_id"]})).scalar()
@@ -93151,7 +93151,7 @@ async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -
     line, and the route goes on at its group lock as before. The seat is then
     freed by the ping rule (LF_AWAY_PINGS_RELEASE) or by the lease's own
     expiry."""
-    if not _rdm_chosen_exit((cause or "").strip()) or series_id is None:
+    if not _rdm_chosen_exit(cause) or series_id is None:
         return
     try:
         await _identity_lock_many(db, [steam_id])

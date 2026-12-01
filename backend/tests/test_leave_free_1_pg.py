@@ -1983,7 +1983,7 @@ def test_z_order1_the_leave_first_then_the_continuation_answers_409(monkeypatch)
 # The block's text each mutant replaces, as main._lf_ovt_room_exit writes it.
 Z_LOCK_LINE = "        await _identity_lock_many(db, [steam_id])\n"
 Z_SEAT_CHECK = ' or pid not in (s["solo_id"], s["duo_a_id"], s["duo_b_id"])'
-Z_CAUSE = 'not _rdm_chosen_exit((cause or "").strip())'
+Z_CAUSE = 'not _rdm_chosen_exit(cause)'
 Z_ROOM_LINE = '        room = _lf_room_key(s["photon_room_id"])\n'
 Z_QUEUE_GATE = (
     '        if (await db.execute(text("SELECT 1 FROM ovt_queue WHERE player_id = :pid"),\n'
@@ -2108,3 +2108,96 @@ def test_z_mutant_the_plain_read_back_writes_for_a_deleted_caller(monkeypatch):
             assert await red_at(Z_DELETED, sc_z_deleted, env), "ASK Z (a) mutant not red"
         await sc_z_deleted(env)                                         # CONTROL
     lf_case(monkeypatch, body, "lfzm7")
+
+
+# LF-CAUSE, the integrator's ruling of 2026-12-01T22:46:15Z, point 2: both sites
+# pass the cause as it came, _rdm_chosen_exit(cause). A cause with a blank at an
+# edge is outside the vocabulary and grants nothing (lessons 283 and 276), so the
+# 1v2 leave naming its series releases no lease of the room's other series,
+# writes no record and is answered as the same leave with no cause. One mutant
+# per site puts the strip back there.
+Z_BLANK = "LF-CAUSE: a cause with a blank at an edge released a lease or wrote a record"
+Z_BLANK_CAUSES = {"leading": " in_room_exit", "trailing": "in_room_exit "}
+
+
+async def z_blank_world(env):
+    """The named series h with its three queue rows, and a completed series o
+    of h's room whose 1v2 lease seat 1 holds: the block's release of o's lease
+    would show, and the route's own release, fenced to h, takes nothing."""
+    h = await ovt_series(env)
+    o = await ovt_series(env, h.ps, room=h.room, status="completed", queue=False)
+    await lease(env, h.ps[1], "ovt", o.sid)
+    return h, o
+
+
+async def z_blank_view(env, h, o, ans):
+    """The leave's answer and the world (h, o) after it, each id named by its
+    role: both series' status and reason, each seat's queue row (status,
+    series) and 1v2 lease, and the room's records."""
+    role = {str(h.sid): "h", str(o.sid): "o"}
+    role.update((str(p.id), "seat%d" % i) for i, p in enumerate(h.ps))
+
+    def named(v):
+        return None if v is None else role.get(str(v), str(v))
+    series = [tuple(await env.conn.fetchrow(
+        "SELECT status, invalidation_reason FROM ovt_series WHERE id = $1", s))
+        for s in (h.sid, o.sid)]
+    seats = []
+    for p in h.ps:
+        q = await env.conn.fetchrow(
+            "SELECT status, series_id FROM ovt_queue WHERE player_id = $1", p.id)
+        seats.append((None if q is None else (q["status"], named(q["series_id"])),
+                      named(await z_lease(env, p.id))))
+    recs = [(named(pid), mode, named(sid))
+            for (_room, pid, mode, sid) in await records(env, h.room)]
+    return (ans.status, ans.body), series, seats, recs
+
+
+async def sc_z_blank(env, cause):
+    """Seat 1 of h leaves naming h, in a world of its own each time: first with
+    cause None (THE CONTROL), then with `cause`. Each keeps its 1v2 lease of o
+    and writes no record, and the two answers and worlds are equal."""
+    views = []
+    for c in (None, cause):
+        h, o = await z_blank_world(env)
+        me = h.ps[1]
+        ans = await env.call(ovt_exit(me, h.sid, c))
+        assert ans.status == 200, ("LF-CAUSE: the leave's answer", c, ans.status, ans.body)
+        got, kept = await records(env, h.room), await z_lease(env, me.id)
+        assert got == [] and kept == o.sid, "%s (%r): %s, lease %s" % (Z_BLANK, c, got, kept)
+        views.append(await z_blank_view(env, h, o, ans))
+    assert views[1] == views[0], \
+        ("LF-CAUSE: not answered as the same leave with no cause", cause, views)
+
+
+@pytest.mark.parametrize("edge", sorted(Z_BLANK_CAUSES))
+def test_z_cause_with_a_blank_at_an_edge_is_a_leave_without_a_cause(monkeypatch, edge):
+    async def body(env):
+        await sc_z_blank(env, Z_BLANK_CAUSES[edge])
+    lf_case(monkeypatch, body, "lfzb%s" % edge[0])
+
+
+Z_CAUSE_MUTANTS = {   # name: (rebuild, function, old, new, case prefix)
+    "strip_back_in_the_leave": (_mutant_route, "ovt_queue_leave", "_rdm_chosen_exit(cause)",
+                                '_rdm_chosen_exit((cause or "").strip())', "lfzm8"),
+    "strip_back_in_the_block": (_mutant_fn, "_lf_ovt_room_exit", "_rdm_chosen_exit(cause)",
+                                '_rdm_chosen_exit((cause or "").strip())', "lfzm9"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(Z_CAUSE_MUTANTS))
+def test_z_mutants_cause_red_with_control_green(monkeypatch, name):
+    """One mutant per site: the strip put back in ovt_queue_leave, or in
+    _lf_ovt_room_exit, is red at Z_BLANK on both edges; the control is green."""
+    rebuild, target, old, new, prefix = Z_CAUSE_MUTANTS[name]
+
+    async def body(env):
+        mutant = rebuild(main, target, old, new)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, target, mutant)
+            for edge in sorted(Z_BLANK_CAUSES):
+                assert await red_at(Z_BLANK, sc_z_blank, env, Z_BLANK_CAUSES[edge]), (
+                    "LF-CAUSE mutant not red", name, edge)
+        for edge in sorted(Z_BLANK_CAUSES):
+            await sc_z_blank(env, Z_BLANK_CAUSES[edge])                 # CONTROL
+    lf_case(monkeypatch, body, prefix)
