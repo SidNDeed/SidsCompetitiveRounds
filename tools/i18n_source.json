@@ -539,6 +539,7 @@
   "Add at least one recipient.",
   "Add extra character spacing.",
   "Add recipient",
+  "Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.",
   "Added to the admin list: {0}",
   "Adjust Placement...",
   "Admin",
@@ -2399,6 +2400,7 @@
   "Remote Killer",
   "Remove",
   "Remove an admin",
+  "Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.",
   "Removed from 1v2 queue after 30 minutes of searching - rejoin if you're still here!",
   "Removed from 2v2 queue after 30 minutes of searching - rejoin if you're still here!",
   "Removed from FFA queue after 30 minutes of searching - rejoin if you're still here!",
@@ -6529,6 +6531,11 @@
    "surface": "MailUI",
    "location": "AddRecipient",
    "kind": "Tr"
+  },
+  "Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.": {
+   "surface": "NativeUI",
+   "location": "StartAdminRosterAddFlow",
+   "kind": "TrF"
   },
   "Added to the admin list: {0}": {
    "surface": "NativeUI",
@@ -15829,6 +15836,11 @@
    "surface": "NativeUI",
    "location": "ConfirmAdminRosterRemove",
    "kind": "Tr"
+  },
+  "Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.": {
+   "surface": "NativeUI",
+   "location": "ConfirmAdminRosterRemove",
+   "kind": "TrF"
   },
   "Removed from 1v2 queue after 30 minutes of searching - rejoin if you're still here!": {
    "surface": "ApiClient",
