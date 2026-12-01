@@ -1150,7 +1150,7 @@
           ],
           "main",
           "get_active_series",
-          "991a6e51cd5dafb609d04da9decd5c87bcc092f3"
+          "92e61b62abf303f96f2fed7251c2a5eae77c650e"
         ],
         [
           "/api/v1/series/preflight",
@@ -1186,7 +1186,7 @@
           ],
           "main",
           "update_live_points",
-          "6f8d3f7ff11d2bfd98bf9139aff49cd0a3859395"
+          "20984176e1516b372190f6e6ba636eff96234513"
         ],
         [
           "/api/v1/team/all-series-paged",
@@ -1294,7 +1294,7 @@
           ],
           "main",
           "team_series_state",
-          "87f0fb398eacac9e48ae7dc9a6f2cb8fbdd37ed5"
+          "0ac40d23460cb2f628fa9d43601bad933a5d5aaf"
         ],
         [
           "/api/v1/team/series/{series_id}/status",
@@ -1885,7 +1885,7 @@
           ],
           "main",
           "ffa_queue_leave",
-          "33a00bb58c7869fe0da06019fd1e410342cbc261"
+          "fd3f9491daee66d6fcc05001210dd6b9527fd52e"
         ],
         [
           "/api/v1/ffa/queue/list",
@@ -1903,7 +1903,7 @@
           ],
           "main",
           "ffa_queue_poll",
-          "43ae32ed5360f92b5cab6be56a728ec937bc4882"
+          "0ad4bd03f01535ee927321403047110145cba5d7"
         ],
         [
           "/api/v1/ffa/queue/recent-joins",
@@ -2470,7 +2470,7 @@
           ],
           "main",
           "ovt_queue_leave",
-          "89e017f015c455af690953ec1178f49de0ee6733"
+          "5b56dac4025a8aa4b2e807f723adcc396fe44d13"
         ],
         [
           "/api/v1/ovt/queue/list",
@@ -2524,7 +2524,7 @@
           ],
           "main",
           "presence_ping",
-          "8271ecc7bd8bac75ff9c6f1e8f8d6af2f9664f95"
+          "8b4f592b34b9e373c2fae62f51ec862a013bbcb3"
         ],
         [
           "/api/v1/queue/count",
@@ -2875,7 +2875,7 @@
           ],
           "main",
           "team_queue_leave",
-          "93b530c3956d989942c1d499899268ece3087cd3"
+          "0439eb8ddb3365d91066c5fedbadb5cc04582578"
         ],
         [
           "/api/v1/team/queue/list",
@@ -4226,7 +4226,7 @@
       [
         "main",
         "lifespan",
-        "187d0838629e7f0f8415a9716e10d72f3e8f999c"
+        "3b47654d08d6721b983b976bab9f6166cf1c993a"
       ]
     ]
   },
