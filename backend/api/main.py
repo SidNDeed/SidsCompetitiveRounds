@@ -53544,7 +53544,7 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
     for a ban row written before migration 418, which gives it an end. A lone surrogate in the reason of a new ban is taken out before the writer (never refused for it): the ban row, its record and the answer carry the text so stored."""
     _mod_target_or_422(req.target_steam_id, "target_steam_id")   # before the signature, the reads, the locks and the gate (r13)
-    await _require_admin(db, req.admin_steam_id, "ban", req.target_steam_id, req.hmac_signature)
+    await _require_admin(db, req.admin_steam_id, "ban", req.target_steam_id, req.hmac_signature); _ban_owner_refused_or_409(req.target_steam_id)  # noqa: E702 -- ROSTER-OWNER-1 ro-r1 item 3: the list's owner is never a ban target (409), before every lock (one line: main.py's line keys stay put)
     # ONE lock order on every ban path (Sept 6 item b, review r2): the
     # identity lattice first — both identities this transaction writes, in
     # canonical order — THEN the per-admin ban-rate lock. The moderation-case
@@ -87637,7 +87637,7 @@ async def _moderation_case_act(db: AsyncSession, *, case_id: str, actor_steam_id
     # writes no such key and goes on.
     if action in ("mute", "ban") and not _mod_target_ok(subject_sid):
         raise HTTPException(status_code=400, detail="subject_id_not_numeric")
-    reason_txt = (reason or "").strip()[:256] or f"mail moderation case ({case['kind']})"
+    reason_txt = (reason or "").strip()[:256] or f"mail moderation case ({case['kind']})"; _ban_owner_refused_or_409(subject_sid_pre, action)  # noqa: E702 -- ROSTER-OWNER-1 ro-r1 item 3 (Q6, B): a ban of the list's owner, after the admin proof and the domain check, before the rate gate (one line: main.py's line keys stay put)
     if action == "mute":
         try:
             h = int(hours or 0)
@@ -93004,6 +93004,27 @@ def _roster_caller_row_or_403(rows: dict, steam_id: str) -> None:
         raise HTTPException(status_code=403, detail="account_required")
     if row.get("deleted_at") is not None:
         raise HTTPException(status_code=403, detail="account_deleted")
+
+
+def _ban_owner_refused_or_409(target_steam_id, action: str = "ban") -> None:
+    """ro-r1 item 3: the list's owner is never a ban target, so that the
+    owner alone can change the list whatever another admin does. Both
+    callers of the ban writer _apply_ban_core call this, each joined to one
+    of its own lines (the integrator's ruling on Q6, proposal B):
+      - admin_ban, after the target's domain check and the admin proof and
+        before its first lock; a repeat or a length change is the same
+        route, so the same refusal;
+      - _moderation_case_act, for its action "ban" alone, after the actor's
+        admin proof, the case row's lock and the domain check, and before
+        the rate gate and the writer. An answer that depends on the subject
+        comes only after the admin role is proved, and the route's rollback
+        releases the locks taken before it.
+    A target that _is_roster_owner holds is refused 409 owner_protected:
+    nothing is written and no rate record is made. With the owner constant
+    empty no id is the owner, and nothing changes. A case on the owner still
+    takes a mute or a dismissal."""
+    if action == "ban" and _is_roster_owner(target_steam_id):
+        raise HTTPException(status_code=409, detail="owner_protected")
 
 
 # ── ROSTER-OWNER-1's build marker ─────────────────────────────────────────────
