@@ -45,7 +45,11 @@ table and column are replayed with every other numbered migration).
      five pings keep the lease and its expiry.
  10  a seat released by the ping rule is not leased again by the group's next
      in_match ping: the evidence is published as today, the lease stays gone
-     (_lease_renew cannot create), the series stays active.
+     (_lease_renew cannot create), the series stays active. The next battle
+     goes on (M-b): every seat's in_match ping, the released seat's signed
+     report that ends the series, the settlement; every seat's result, counts
+     and lease row equal a control's with no release, but the released seat's
+     lease.
  11  ranked room-exit: the caller's (ranked, series) lease is released and
      nothing else; another group or no lease answers 200 released 0; a
      non-seat 403; the session is required.
@@ -60,13 +64,23 @@ table and column are replayed with every other numbered migration).
  13  STATIC: 438's table has exactly one uuid column naming a player
      (player_id), and the forget step deletes by it.
  14  STATIC: the readers census of queue_leases.
-  Q1 (the record's key, main._lf_room_key): a stored room cut at 64
-     characters is found by a request naming the full id (b1); a stored room
-     with outer blanks is written and read under the stripped key, by the
-     continuation and by the hold-open check (b2); a series with no room
-     writes no record (c).
-  MUTANTS (test_mutants_*): for cells 1, 4, 5, 6, 8 and 9 one mutant each is
-     red in a named case whose control is green.
+  Q1 (the record's key, main._lf_room_key): a stored room of 64 characters
+     is found by a continuation naming it, and one naming a longer id is
+     refused by the admission (b1); a stored room with outer blanks is written
+     and read under the stripped key, by the continuation naming the stripped
+     room and by the hold-open check, and the name with its blanks is refused
+     by the admission (b2); a series with no room writes no record (c).
+  H1 (the admission, main._lf_room_admitted): both continuations refuse a
+     room name outside normal form (over 64 characters, or changed by
+     str.strip()) with 409 LF_ROOM_FORM_DETAIL and write no row: outer U+00A0
+     and outer 0x1f (i), 65 characters and blanks alone (ii). THE CONTROL in
+     the same cell: the plain name meets the leave record's refusal, and with
+     no record it continues (iii). With LF_H1_RED_FIRST=1 the (i) nodes run
+     their cell under red_at: the red first at 3aec7d76's main.py. One mutant
+     per route (iv); a static node holds the admission's place and rule.
+  MUTANTS (the nodes named *mutant*): each mutant is red at its named assert
+     (red_at) or its named check (MQ1E; the static order census), a red at
+     any other assert fails the node, and each control is green.
 
 CF_TEST_PG_DSN names the lane database; unset and not waived, every database
 case FAILS (cf_pg.require_live_pg). The static cases run without it. Steam
@@ -108,6 +122,12 @@ SECRET = "lf1-test-secret"
 # Invented account ids no case seeds: a leaver the casual report has never seen.
 NEW_LEAVER_BASE = inv_pg.STEAM_BASE + 900000
 AUTO = object()
+# H1 (the integrator's ruling of 2026-12-01T17:05:45Z, point 2): the
+# admission's detail, main.LF_ROOM_FORM_DETAIL, pinned here so that a cell
+# also runs at a main.py that has no admission (3aec7d76's).
+FORM_DETAIL = "Continuation refused: the room name is not in normal form"
+# LF_H1_RED_FIRST=1: each (i) node runs its cell under red_at (the red first).
+H1_RED_FIRST = os.environ.get("LF_H1_RED_FIRST") == "1"
 
 
 # == the harness ===============================================================
@@ -160,12 +180,18 @@ def _mutant_fn(module, name, old, new):
     return ns[name]
 
 
-async def red(scenario, *a):
-    try:
-        await scenario(*a)
-    except AssertionError:
-        return True
-    return False
+def _mutant_route(module, name, old, new):
+    """_mutant_fn for a route: the rebuilt function drops its one decorator,
+    so the rebuild registers no second route on the app."""
+    src = textwrap.dedent(inspect.getsource(getattr(module, name)))
+    assert src.count(old) == 1, (name, old)
+    tree = ast.parse(src.replace(old, new))
+    (fn,) = tree.body
+    assert fn.name == name and len(fn.decorator_list) == 1, (name, len(fn.decorator_list))
+    fn.decorator_list = []
+    ns = {}
+    exec(compile(tree, module.__file__, "exec"), module.__dict__, ns)
+    return ns[name]
 
 
 async def red_at(marker, scenario, *a):
@@ -486,9 +512,11 @@ def test_q1_c_null_room_writes_no_record(monkeypatch):
 # == Q1 (b): the record's key =====================================================
 
 def test_q1_b1_room_over_64_characters(monkeypatch):
-    """A continuation stores req.room_id[:64] (main.py `_c_room = (req.room_id
-    or "")[:64]`); the room-exit writes the record under that key and a
-    continuation naming the full id (over 64) finds it."""
+    """A stored room of 64 characters (a continuation stores the name it
+    admits, `_c_room = (req.room_id or "")[:64]`): the room-exit writes the
+    record under that key, a continuation naming it meets the record's
+    refusal, and one naming the full id (over 64) is refused by the admission
+    (H1)."""
     async def body(env):
         long_room = "team_" + uuid.uuid4().hex * 3          # 101 characters
         assert len(long_room) > 64
@@ -499,17 +527,18 @@ def test_q1_b1_room_over_64_characters(monkeypatch):
         assert ans.status == 200 and ans.body == {"status": "left", "released": 1,
                                                   "recorded": True}, ans
         assert await records(env, pid=me.id) == [(long_room[:64], me.id, "team", g.sid)]
-        for named in (long_room, long_room[:64]):
+        for named, detail in ((long_room, FORM_DETAIL), (long_room[:64], main.LF_LEFT_ROOM_DETAIL)):
             ans = await env.call(continuation("team", [p.sid for p in g.ps], named))
-            assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), \
-                ("Q1 (b1): the continuation missed the record", len(named), ans)
+            assert (ans.status, ans.body) == (409, detail), \
+                ("Q1 (b1): the continuation's refusal", len(named), ans)
     lf_case(monkeypatch, body, "lfq1b1")
 
 
 def test_q1_b2_outer_blanks(monkeypatch):
     """A stored room with outer blanks: the room-exit releases the lease and
-    writes the stripped key; a continuation naming the room with and without
-    the blanks answers 409."""
+    writes the stripped key; a continuation naming the stripped room meets
+    the record's refusal, and one naming it with the blanks is refused by
+    the admission (H1)."""
     async def body(env):
         core = new_room()
         g = await team_series(env, room=" %s " % core)
@@ -521,10 +550,127 @@ def test_q1_b2_outer_blanks(monkeypatch):
         assert await lease_of(env, me) is None
         assert await records(env, pid=me.id) == [(core, me.id, "team", g.sid)], \
             "Q1 (b2): the record's key is not the stripped room"
-        for named in (" %s " % core, core):
+        for named, detail in ((" %s " % core, FORM_DETAIL), (core, main.LF_LEFT_ROOM_DETAIL)):
             ans = await env.call(continuation("team", [p.sid for p in g.ps], named))
-            assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), (named, ans)
+            assert (ans.status, ans.body) == (409, detail), (named, ans)
     lf_case(monkeypatch, body, "lfq1b2")
+
+
+# == H1: the continuation's room name, admitted in normal form ====================
+
+H1_REFUSED = "H1: the continuation was not refused by the admission"
+H1_ADMISSION = "if not _lf_room_admitted(req.room_id): raise HTTPException(409, LF_ROOM_FORM_DETAIL)"
+H1_ROUTES = {"team": "team_series_continuation", "ovt": "ovt_series_continuation"}
+NBSP, US, IDSP, TAB = chr(0xA0), chr(0x1F), chr(0x3000), chr(9)
+# (i): an outer blank that str.strip() removes and LF_ROOM_BLANKS does not;
+# (ii): a name of 65 characters, and a name of blanks alone.
+H1_FORMS = {
+    "u00a0": lambda r: NBSP + r + NBSP,
+    "x1f": lambda r: US + r + US,
+    "len65": lambda r: (r + "0" * 65)[:65],
+    "blanks": lambda r: " " + NBSP + TAB + IDSP + " ",
+}
+
+
+async def sc_h1_admission(env, mode, form):
+    """H1 (i) to (iii): a completed series in room R and a leave recorded
+    there for seat 1. The continuation naming R in `form` is refused by the
+    admission's own detail and writes no series, lease or record row. THE
+    CONTROL, in the same cell: the plain name R meets the record's refusal,
+    and with no record it continues as before ("created")."""
+    if mode == "team":
+        g = await team_series(env, status="completed", queue=False)
+    else:
+        g = await ovt_series(env, status="completed", queue=False)
+    await record(env, g.room, g.ps[1].id, mode, g.sid)
+    named = H1_FORMS[form](g.room)
+    assert len(named) > 64 or named.strip() != named, ("H1: the form is in normal form", form)
+    steams = [p.sid for p in g.ps]
+    before = await state(env)
+    ans = await env.call(continuation(mode, steams, named))
+    assert (ans.status, ans.body) == (409, FORM_DETAIL), (H1_REFUSED, mode, form, ans)
+    assert await state(env) == before, ("H1: a refused continuation wrote a row", mode, form)
+    ans = await env.call(continuation(mode, steams, g.room))
+    assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), (
+        "H1 CONTROL: the plain name with a record", mode, ans)
+    assert await state(env) == before, ("H1 CONTROL: the record's refusal wrote a row", mode)
+    await env.conn.execute("DELETE FROM room_exit_leaves WHERE room_name = $1", g.room)
+    ans = await env.call(continuation(mode, steams, g.room))
+    assert ans.status == 200 and ans["status"] == "created", (
+        "H1 CONTROL: the plain name with no record", mode, ans)
+
+
+H1_I = [("team", "u00a0"), ("team", "x1f"), ("ovt", "u00a0"), ("ovt", "x1f")]
+
+
+@pytest.mark.parametrize("mode, form", H1_I, ids=["%s-%s" % mf for mf in H1_I])
+def test_h1_admission_refuses_an_outer_blank(monkeypatch, mode, form):
+    """(i) and (iii). With LF_H1_RED_FIRST=1 the node runs the cell under
+    red_at and is green only when the cell is red at H1_REFUSED: the red
+    first at 3aec7d76's main.py, where the name misses the record, passes the
+    continuity check and is stored as a second name of the room."""
+    async def body(env):
+        if H1_RED_FIRST:
+            assert await red_at(H1_REFUSED, sc_h1_admission, env, mode, form), (
+                "H1 (i): not red first", mode, form)
+        else:
+            await sc_h1_admission(env, mode, form)
+    lf_case(monkeypatch, body, "lfh1%s%s" % (mode[0], form[0]))
+
+
+@pytest.mark.parametrize("mode", ["team", "ovt"])
+def test_h1_admission_refuses_a_long_or_blank_name(monkeypatch, mode):
+    """(ii) and (iii): a name of 65 characters and a name of blanks alone,
+    each refused by the admission's own detail. At 3aec7d76 the continuity
+    check refuses each, so neither is a red first."""
+    async def body(env):
+        for form in ("len65", "blanks"):
+            await sc_h1_admission(env, mode, form)
+    lf_case(monkeypatch, body, "lfh1%sb" % mode[0])
+
+
+@pytest.mark.parametrize("mode", ["team", "ovt"])
+def test_h1_mutant_admission_removed_red_with_control_green(monkeypatch, mode):
+    """(iv), one mutant per route: the route without its admission line is
+    red at H1_REFUSED on both (i) forms; the control is green."""
+    route = H1_ROUTES[mode]
+
+    async def body(env):
+        mutant = _mutant_route(main, route, H1_ADMISSION, "pass")
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, route, mutant)
+            for form in ("u00a0", "x1f"):
+                assert await red_at(H1_REFUSED, sc_h1_admission, env, mode, form), (
+                    "H1 mutant not red", mode, form)
+        for form in ("u00a0", "x1f"):
+            await sc_h1_admission(env, mode, form)                      # control
+    lf_case(monkeypatch, body, "lfh1m%s" % mode[0])
+
+
+@pytest.mark.parametrize("mode", ["team", "ovt"])
+def test_h1_admission_place_and_rule_static(mode):
+    """The admission is the statement right after the route's signature check
+    and before its first await (every lock and read), once, with the pinned
+    detail; the rule admits a name of at most 64 characters that str.strip()
+    leaves unchanged, the empty and the absent name included."""
+    admitted = getattr(main, "_lf_room_admitted", None)
+    assert admitted is not None and getattr(main, "LF_ROOM_FORM_DETAIL", None) == FORM_DETAIL, (
+        "H1: no admission in main")
+    fn = ast.parse(textwrap.dedent(inspect.getsource(getattr(main, H1_ROUTES[mode])))).body[0]
+    body = [st for st in fn.body
+            if not (isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant))]
+    texts = [ast.unparse(st) for st in body]
+    want = ast.unparse(ast.parse(H1_ADMISSION).body[0])
+    sig = [i for i, t in enumerate(texts) if t.startswith("if not _verify_action_sig(")]
+    assert len(sig) == 1 and [i for i, t in enumerate(texts) if t == want] == [sig[0] + 1], (
+        "H1: the admission's place", mode, texts[:6])
+    first_await = min(i for i, st in enumerate(body)
+                      if any(isinstance(n, ast.Await) for n in ast.walk(st)))
+    assert sig[0] + 1 < first_await, ("H1: an await before the admission", mode, first_await)
+    for name, ok in (("", True), (None, True), ("team_0123456789ab", True), ("x" * 64, True),
+                     ("x" * 65, False), (" team_a", False), ("team_a" + NBSP, False),
+                     (US + "team_a", False), (IDSP, False), (chr(0x200B) + "team_a", True)):
+        assert admitted(name) is ok, ("H1: the rule", repr(name), ok)
 
 
 # == 4. settle_releases ===========================================================
@@ -800,7 +946,8 @@ def test_room_exit_closes_hold(monkeypatch):
 async def sc_q1_b2_hold(env):
     """A room stored with outer blanks: the room-exit writes the stripped key,
     and the hold-open check for that room refuses with "left"; a
-    continuation naming the room with and without the blanks answers 409."""
+    continuation naming the stripped room meets the record's refusal, and one
+    naming it with the blanks is refused by the admission (H1)."""
     core = new_room()
     sent = " %s " % core
     # ASK G: the request's room keeps its outer blanks; only the seeded
@@ -823,9 +970,9 @@ async def sc_q1_b2_hold(env):
     assert (out.get("status"), out.get("reason")) == ("refused", "left"), \
         ("Q1 (b2): the hold-open did not refuse the leaver", out)
     steams = [s.steam(i) for i in range(4)]
-    for named in (" %s " % core, core):
+    for named, detail in ((sent, FORM_DETAIL), (core, main.LF_LEFT_ROOM_DETAIL)):
         ans = await hcall(env, continuation("team", steams, named, secret=hold_test.SECRET))
-        assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), (named, ans)
+        assert (ans.status, ans.body) == (409, detail), (named, ans)
 
 
 def test_q1_b2_outer_blanks_hold_open_left(monkeypatch):
@@ -976,24 +1123,99 @@ def test_ping_rule_failure_direction(monkeypatch):
     lf_case(monkeypatch, body, "lf9f")
 
 
+SEAT_SQL = ("SELECT total_xp, team_xp_earned, gold_earned, team_gold_earned"
+            " FROM players WHERE id = $1")
+RATING_SQL = ("SELECT rating, rating_deviation, volatility, peak_rating, completed_series"
+              " FROM glicko_ratings_2v2 WHERE player_id = $1")
+RESULT_SQL = ("SELECT status, t1_series_wins, t2_series_wins, winner_team,"
+              " t1a_rating_change, t1b_rating_change, t2a_rating_change, t2b_rating_change,"
+              " t1a_xp_earned, t1b_xp_earned, t2a_xp_earned, t2b_xp_earned,"
+              " t1a_gold_earned, t1b_gold_earned, t2a_gold_earned, t2b_gold_earned"
+              " FROM team_series WHERE id = $1")
+
+
+def next_game(g, rep, *, t1=1, t2=3, winner=2, token="123456"):
+    """The signed report of the series' next game, its seats in the stored
+    order (t1a, t1b, t2a, t2b), sent by the seat `rep`."""
+    room = "%s_%s_r4" % (g.room, token)
+    s = [p.sid for p in g.ps]
+    sig = _sig("%s:%s:%s:%s:%d:%d:true:%s:%s:%d:%s" % (
+        s[0], s[1], s[2], s[3], t1, t2, rep.sid, room, winner, g.sid))
+    seats = {slot: {"steam_id": s[i], "display_name": "seat%d" % i}
+             for i, slot in enumerate(("t1a", "t1b", "t2a", "t2b"))}
+    report = main.TeamMatchReport(
+        series_id=str(g.sid), t1_rounds_won=t1, t2_rounds_won=t2, winner_team=winner,
+        photon_room_id=room, is_ranked=True, reported_by_steam_id=rep.sid,
+        hmac_signature=sig, **seats)
+    return lambda db: main.submit_team_match(report, Req(rep.sid), db)
+
+
+async def _settled(env, g, ans):
+    """After the settlement: the series' result and games, each seat's counts,
+    2v2 rating row and team_queue row (present or not), and the answer with
+    its ids left out; then each seat's lease row as (mode, of this series,
+    away pings)."""
+    out = {"series": dict(await env.conn.fetchrow(RESULT_SQL, g.sid)),
+           "games": [tuple(r) for r in await env.conn.fetch(
+               "SELECT t1_rounds_won, t2_rounds_won, winner_team FROM team_matches"
+               " WHERE series_id = $1", g.sid)],
+           "answer": ans.body.model_dump(exclude={"match_id", "series_id"}),
+           "seats": []}
+    leases = []
+    for p in g.ps:
+        rating = await env.conn.fetchrow(RATING_SQL, p.id)
+        out["seats"].append((dict(await env.conn.fetchrow(SEAT_SQL, p.id)),
+                             None if rating is None else dict(rating),
+                             await queue_of(env, p) is not None))
+        got = await lease_of(env, p)
+        leases.append(None if got is None
+                      else (got["mode"], got["group_id"] == g.sid, got["away_pings"]))
+    return out, leases
+
+
+async def sc_next_battle(env, released):
+    """ASK 8 (M-b): a series one game from its end (team 2 holds a game)
+    whose four seats hold its lease; with `released`, the ping rule first
+    frees seat 0. Then the next battle: every seat's in_match ping (its
+    start), seat 0's signed report of team 2's win, the settlement."""
+    g = await team_series(env, t2_wins=1)
+    for p in g.ps:
+        await lease(env, p, "team", g.sid)
+    me = g.ps[0]
+    if released:
+        for _ in range(main.LF_AWAY_PINGS_RELEASE):
+            await env.ok(ping(me))
+        assert await lease_of(env, me) is None, "ASK 8: the ping rule kept the lease"
+    assert str(g.sid) not in main._in_match_seen
+    for p in g.ps:                                              # the next battle starts
+        await env.ok(ping(p, in_match=g.sid))
+    assert str(g.sid) in main._in_match_seen, "the in_match evidence was not published"
+    if released:
+        assert await lease_of(env, me) is None, "the in_match ping recreated a released lease"
+    assert await series_status(env, g.sid) == "active"
+    ans = await env.call(next_game(g, me))
+    assert ans.status == 200 and ans.body.series_status == "completed", (
+        "ASK 8: the next battle's report", released, ans)
+    return await _settled(env, g, ans)
+
+
 def test_ping_release_is_not_resurrected_by_the_next_battle(monkeypatch):
     """ASK 8's added row. The renewal that the group's in_match ping carries is
     main.py's `await _lease_renew(db, _im_pid, _im_mode, _gid, LEASE_TTL_INGAME,`
     in presence_ping (line 21638 when written); _lease_renew renews a live
-    lease and never creates one."""
+    lease and never creates one. M-b (the integrator's ruling of 17:05:45Z,
+    point 3): the next battle goes on through its start, a report and the
+    settlement, and every seat's result, counts and lease row are compared
+    with a control that had no release: all equal, but the released seat's
+    lease, which stays gone."""
     async def body(env):
-        g = await team_series(env)
-        for p in g.ps:
-            await lease(env, p, "team", g.sid)
-        me = g.ps[0]
-        for _ in range(main.LF_AWAY_PINGS_RELEASE):
-            await env.ok(ping(me))
-        assert await lease_of(env, me) is None
-        assert str(g.sid) not in main._in_match_seen
-        await env.ok(ping(me, in_match=g.sid))                  # the next battle starts
-        assert str(g.sid) in main._in_match_seen, "the in_match evidence was not published"
-        assert await lease_of(env, me) is None, "the in_match ping recreated a released lease"
-        assert await series_status(env, g.sid) == "active"
+        got, leases = await sc_next_battle(env, True)
+        want, want_leases = await sc_next_battle(env, False)            # CONTROL: no release
+        assert got == want, ("ASK 8 (M-b): a result or count moved with the release", got, want)
+        assert want_leases == [("team", True, 0)] * 4, ("ASK 8 (M-b): the control's leases",
+                                                        want_leases)
+        assert leases == [None] + want_leases[1:], (
+            "ASK 8 (M-b): a lease row other than the released seat's moved", leases)
     lf_case(monkeypatch, body, "lf10")
 
 
@@ -1310,17 +1532,19 @@ def test_queue_leases_readers_census_turns_red_static():
 
 def test_mutants_each_red_with_control_green(monkeypatch):
     async def body(env):
-        # M1 (cell 1): the room-exit DELETE without its caller fence.
+        # M1 (cell 1): the room-exit DELETE without its caller fence frees all
+        # four seats, so the answer counts 4 for 1: red at "B1 answer".
         with env.rewriting(inv_pg.placeholder_rx("player_id"), r"CAST(\1 AS uuid) IS NOT NULL",
                            where="AND group_id = ANY(") as hits:
-            assert await red(sc_room_exit_frees, env), "M1 not red"
+            assert await red_at("B1 answer", sc_room_exit_frees, env), "M1 not red"
         assert hits, "M1 never reached the room-exit DELETE"
         await sc_room_exit_frees(env)                                   # control
 
-        # M4 (cell 4): the settle release without its (team, series) fence.
+        # M4 (cell 4): the settle release without its (team, series) fence
+        # takes the other groups' leases: red at "B2 fence".
         with env.rewriting(inv_pg.placeholder_rx("group_id"), r"CAST(\1 AS uuid) IS NOT NULL",
                            where="DELETE FROM queue_leases WHERE mode = 'team' AND group_id") as hits:
-            assert await red(sc_settle_dc_incomplete, env), "M4 not red"
+            assert await red_at("B2 fence", sc_settle_dc_incomplete, env), "M4 not red"
         assert hits, "M4 never reached the settle release"
         await sc_settle_dc_incomplete(env)                              # control
 
@@ -1350,23 +1574,27 @@ def test_mutants_each_red_with_control_green(monkeypatch):
             "UPDATE team_series SET dc_fallback_at = NULL WHERE id = ANY($1::uuid[])", made), timeout=20)
         await sc_sweep_skips_locked(env)                                # control
 
-        # M5 (cell 5): the continuation's record read finds nothing.
+        # M5 (cell 5): the continuation's record read finds nothing, so the
+        # continuation is created: red at "B4: continuation after a leave".
         with env.rewriting(" LIMIT 1", " AND false LIMIT 1", where="FROM room_exit_leaves") as hits:
-            assert await red(sc_continuation, env, "team", "create", True), "M5 not red"
+            assert await red_at("B4: continuation after a leave",
+                                sc_continuation, env, "team", "create", True), "M5 not red"
         assert hits, "M5 never reached the continuation read"
         await sc_continuation(env, "team", "create", True)              # control
 
-        # M8 (cell 8): the casual bar lowered to one point.
+        # M8 (cell 8): the casual bar lowered to one point records the first
+        # report: red at "B7 below the bar".
         low = _mutant_fn(main, "_lf_casual_gate", "if p >= 2 or r >= 1:", "if p >= 1 or r >= 1:")
         with pytest.MonkeyPatch.context() as m:
             m.setattr(main, "_lf_casual_gate", low)
-            assert await red(sc_casual_below_bar, env), "M8 not red"
+            assert await red_at("B7 below the bar", sc_casual_below_bar, env), "M8 not red"
         await sc_casual_below_bar(env)                                  # control
 
-        # M9 (cell 9): the release at four pings.
+        # M9 (cell 9): the release at four pings frees the lease at the
+        # fourth: red at "B3: ping 4".
         with pytest.MonkeyPatch.context() as m:
             m.setattr(main, "LF_AWAY_PINGS_RELEASE", 4)
-            assert await red(sc_ping_rule, env), "M9 not red"
+            assert await red_at("B3: ping 4", sc_ping_rule, env), "M9 not red"
         await sc_ping_rule(env)                                         # control
     lf_case(monkeypatch, body, "lfmut")
 

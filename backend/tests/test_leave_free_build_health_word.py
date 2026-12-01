@@ -92,13 +92,45 @@ def test_both_arms_carry_the_build_marker():
     assert _marker_problems(_main_tree()) == []
 
 
-def test_the_constant_stands_in_the_tail():
-    """The constant is the module's last statement, so its lines moved no
-    line above them."""
+def _bindings(tree, const=CONST):
+    """The module-level statements that assign `const` alone."""
+    return [n for n in tree.body if isinstance(n, ast.Assign)
+            and [ast.unparse(t) for t in n.targets] == [const]]
+
+
+def _binding_problems(tree, const=CONST, value="1"):
+    """What the health word needs of its constant, as sentences: one store of
+    the name in main.py, made by one module-level statement, binding the
+    pinned value. Empty when so. The statement's place is not read."""
+    stores = [n for n in ast.walk(tree) if isinstance(n, ast.Name)
+              and n.id == const and isinstance(n.ctx, ast.Store)]
+    bindings = _bindings(tree, const)
+    if len(stores) != 1 or len(bindings) != 1:
+        return [f"{len(stores)} stores, {len(bindings)} module-level bindings"]
+    if ast.unparse(bindings[0].value) != value:
+        return [f"bound to {ast.unparse(bindings[0].value)}"]
+    return []
+
+
+def test_the_constant_is_bound_once_at_module_level_to_its_value():
+    """M-a: the constant is assigned exactly once, at module level, to the
+    pinned value 1. Its place in the module is not asserted."""
+    assert _binding_problems(_main_tree()) == []
+
+
+def test_the_binding_check_reads_no_place_and_turns_red_on_a_second_binding_or_value():
+    """On one parse, changed in place: the binding moved to the module's
+    first statement leaves the check green; a second binding of the name, or
+    another value, turns it red with its own sentence."""
     tree = _main_tree()
-    last = tree.body[-1]
-    assert isinstance(last, ast.Assign) and [ast.unparse(t) for t in last.targets] == [CONST], \
-        ast.unparse(last)[:120]
+    (binding,) = _bindings(tree)
+    tree.body.insert(0, tree.body.pop(tree.body.index(binding)))
+    assert _binding_problems(tree) == []
+    tree.body.append(copy.deepcopy(binding))
+    assert _binding_problems(tree) == ["2 stores, 2 module-level bindings"]
+    tree.body.pop()
+    binding.value = ast.Constant(2)
+    assert _binding_problems(tree) == ["bound to 2"]
 
 
 @pytest.mark.parametrize("arm", ["connected", "degraded"])
