@@ -12,8 +12,14 @@ Required behaviour:
     The copy's declaration equals ApiClient's (now and at BASE and TAG), and
     ApiClient's ParseAdminUsers forwarder copies every field it declares.
 
-A source test, read from the files and from git. Each comparison has a
-control that changes one byte and must be seen (#391).
+  * ParseViewerIsOwner is new in the lane (no body at BASE or TAG); it lives
+    in AdminRosterRules with a one-line forwarder in ApiClient.
+  * T10 executes the shipped readers in tools/client-rules-harness (suite
+    `adminroster`), with a mutant flag reader that must fail.
+
+The source rows read the files and git; each comparison has a control that
+changes one byte and must be seen (#391). The T10 row needs the harness build
+(dotnet opt-in) and skips where that is not opted into.
 """
 
 import re
@@ -164,3 +170,65 @@ def test_the_parse_forwarder_copies_every_field_the_entry_declares():
     line = client[s:e]
     copied = re.findall(r"(\w+) = e\.(\w+)", line)
     assert sorted(copied) == sorted((f, f) for f in fields), copied
+
+
+# -- ParseViewerIsOwner: new in the lane -------------------------------------
+
+VIEWER = "internal static bool ParseViewerIsOwner(string json)"
+VIEWER_FORWARDER = ("private static bool ParseViewerIsOwner(string json)"
+                    " => " + RULES + ".ParseViewerIsOwner(json);")
+
+
+def test_parse_viewer_is_owner_is_new_and_lives_in_the_rules_file():
+    """New in the lane: no member of the name at BASE or TAG, so there is no
+    body to hold it equal to. It lives in AdminRosterRules beside the readers
+    it uses; ApiClient carries the one-line forwarder its fetch calls."""
+    for ref in (BASE, TAG):
+        assert "ParseViewerIsOwner" not in _at(ref), ref
+    rules = _plugin(RULES + ".cs")
+    body = _body(rules, VIEWER)
+    assert "FindKeyOutsideStrings(json, key)" in mask_code(body), body
+    client = _plugin("ApiClient.cs")
+    s, _b, e = _member(client, "private static bool ParseViewerIsOwner(string json)")
+    assert client[s:e] == VIEWER_FORWARDER, client[s:e]
+
+
+# -- T10: the shipped readers, executed in the client rules harness ----------
+
+from test_client_rules_harness import _suites, harness_run  # noqa: E402,F401  (the module fixture)
+
+ADMIN_ROSTER_CASES = tuple("real: " + n for n in (
+    "no key: the list holds both admins, every field",
+    "no key: the flag reads false",
+    "key true: the list equals the list without the key",
+    "key true: the flag reads true",
+    "key true after a space before its colon: the list is unchanged",
+    "key false: the list is unchanged",
+    "key false: the flag reads false",
+    'key holding the string "true": the flag reads false',
+    "a name holding the key's text: the list carries the name as text",
+    "a name holding the key's text, no key: the flag reads false",
+    "a name holding the key's text, then a real false: the flag reads false",
+    "a name holding the key's text, then a real true: the flag reads true",
+    "a name holding the key's text, then a real true: the list is unchanged",
+    "a note holding the key's text: the list carries the note as text",
+    "a note holding the key's text, no key: the flag reads false",
+    "an empty body: an empty list and false",
+)) + ("mutant (a reader that takes the key's text inside a name) fails exactly its cases",)
+
+
+def test_t10_the_roster_list_and_owner_flag_on_the_shipped_readers(harness_run):
+    """The suite `adminroster` (tools/client-rules-harness/
+    AdminRosterRulesCases.cs) on AdminRosterRules as shipped: the list is
+    the same with and without viewer_is_owner, the flag reads true only at a
+    real key, and a name or a note holding the key's text reads as text. The
+    mutant flag reader, which finds the key's text anywhere, fails exactly
+    the three cases where that text sits in a name or a note with no real
+    true. Each named case printed PASS, and the suite ran exactly these."""
+    suites = _suites(harness_run)
+    assert "adminroster" in suites, harness_run.stdout[-4000:]
+    run, fail, verdict = suites["adminroster"]
+    assert (run, fail, verdict) == (len(ADMIN_ROSTER_CASES), 0, "PASS"), harness_run.stdout[-4000:]
+    printed = re.findall(r"^\[adminroster\] (PASS|FAIL) \| case=([^|]+?) \|", harness_run.stdout, re.M)
+    assert sorted(name for _, name in printed) == sorted(ADMIN_ROSTER_CASES), printed
+    assert {v for v, _ in printed} == {"PASS"}, printed
