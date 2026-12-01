@@ -100,6 +100,21 @@ def mutant(fn, old=None, new=None, **consts):
     return ns[fn.__name__]
 
 
+# Every mutant that takes a hold term away puts this boolean expression in its
+# place. The server accepts a comparison both in a filter (NOT 0 = 1 is TRUE,
+# as NOT FALSE was) and in an ORDER BY, where r1 item 1 put two hold terms. A
+# bare constant there is refused as a non-integer constant.
+_NO_HOLD = "0 = 1"
+
+
+def held_mutant(fn, const, uses):
+    """`fn` with the hold term `const` replaced by _NO_HOLD at every use. The
+    reach is asserted: the name stands exactly `uses` times in fn's source."""
+    src = inspect.getsource(fn)
+    assert len(re.findall(r"\b%s\b" % const, src)) == uses, (fn.__name__, const, uses)
+    return mutant(fn, **{const: _NO_HOLD})
+
+
 # -- fixtures ---------------------------------------------------------------
 
 _TABLES = {"ffa": "ffa_lobbies", "team": "team_series", "ovt": "ovt_series"}
@@ -281,11 +296,11 @@ def test_pg_ffa_janitor_dead_lock_dispersed_and_quiet_keep_a_held_lobby(monkeypa
 
 def test_pg_ffa_janitor_without_the_hold_mutant_is_red(monkeypatch):
     """Control: the product keeps the held lobbies (the test above). The
-    mutant, every FFA closer of the loop with its hold replaced by FALSE,
-    closes all three."""
+    mutant, every FFA closer of the loop with its hold replaced by a false
+    comparison (_NO_HOLD; the loop's three closers), closes all three."""
     async def body(env):
         held = await _three_janitor_lobbies(env, True)
-        await tick(env, mutant(main.queue_cleanup_loop, _QCLOSE_HELD_FFA="FALSE"))
+        await tick(env, held_mutant(main.queue_cleanup_loop, "_QCLOSE_HELD_FFA", 3))
         statuses = [(await env.lobby_row(lob))["status"] for lob in held]
         print("RED ffa-janitor-without-hold", statuses)
         assert statuses == ["canceled", "completed", "completed"], statuses
@@ -581,7 +596,9 @@ def test_pg_1v1_prune_holds_a_series_with_a_recent_live_points_post(monkeypatch)
 def test_pg_1v1_prune_without_the_hold_mutant_is_red(monkeypatch):
     async def body(env):
         held = await ranked_with_bet(env, age_s=40 * 60, points_s=120)
-        await _prune(env, mutant(main._prune_stale_series, _QCLOSE_HELD_RANKED_RS="FALSE"))
+        # two uses: mode 1's read orders by it (r1 item 1), its locked re-read
+        # filters by it
+        await _prune(env, held_mutant(main._prune_stale_series, "_QCLOSE_HELD_RANKED_RS", 2))
         got = await _ranked_state(env, held)
         print("RED prune-without-hold", got)
         assert got == ("abandoned", "refunded", 1), got
@@ -822,10 +839,14 @@ async def team_row(env, n, *, age_s, room_s, held_s=None, marker_s=None):
         "INSERT INTO team_series (id, t1a_id, t1b_id, t2a_id, t2b_id, status, created_at,"
         "  room_issued_at, spawn_confirmations, last_in_match_at, dc_fallback_at,"
         "  dc_fallback_player_id)"
-        " VALUES ($1, $2, $3, $4, $5, 'active', clock_timestamp() - make_interval(secs => $6),"
+        # $2 stands twice (t1a_id and the DC marker's player, both UUID
+        # columns): each position carries the cast, so the statement gives
+        # the parameter one type; $8 and $9 carry ::float8 at every position.
+        " VALUES ($1, CAST($2 AS uuid), $3, $4, $5, 'active',"
+        "         clock_timestamp() - make_interval(secs => $6),"
         "         clock_timestamp() - make_interval(secs => $7), 0, "
         + _when("$8") + ", " + _when("$9") + ","
-        "         CASE WHEN $9::float8 IS NULL THEN NULL ELSE $2 END)",
+        "         CASE WHEN $9::float8 IS NULL THEN NULL ELSE CAST($2 AS uuid) END)",
         gid, ps[0][0], ps[1][0], ps[2][0], ps[3][0], float(age_s), float(room_s),
         None if held_s is None else float(held_s),
         None if marker_s is None else float(marker_s))
