@@ -193,6 +193,50 @@ def test_h2_the_route_census_is_red_for_a_route_it_cannot_classify_and_for_a_com
                           lambda s: _replace(s, AC, anchor, "        internal static void PlantAdmin(string sid) { Plugin.Instance.StartCoroutine(GetRequest($\"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={sid}\", (ok, body) => { })); }\n\n" + anchor)), ctl)
 
 
+# The server census reads a route as admin when its handler calls an authority check or hands one to a call by
+# value. Since item 43 (main ed448017, joined at ecc5ab00) the quarantine list runs its admin check through the read
+# handle (`await h.run(_require_admin, ...)` inside _triage_read_txn's read); a census that saw calls alone read
+# that route as open, and the client's quarantine read fell out of every admin census of this file.
+_ROUTES_PLANT = (
+    '@app.get("/api/v1/plant/call")\n'
+    'async def plant_call(db=None):\n'
+    '    await _require_admin(db, 1)\n'
+    '    return 1\n'
+    '\n'
+    '@app.get("/api/v1/plant/value")\n'
+    'async def plant_value(db=None):\n'
+    '    async def read(h):\n'
+    '        await h.run(_require_admin, 1, 2)\n'
+    '    return await _plant_txn(db, read)\n'
+    '\n'
+    'def _plant_gate(h):\n'
+    '    return h.run(_verify_admin_hmac, 1)\n'
+    '\n'
+    '@app.get("/api/v1/plant/helper")\n'
+    'async def plant_helper(db=None):\n'
+    '    return await _plant_gate(db)\n'
+    '\n'
+    '@app.get("/api/v1/plant/prose")\n'
+    'async def plant_prose(db=None):\n'
+    '    """No check of its own (_require_admin)."""\n'
+    '    return 1\n'
+)
+
+
+def test_h2_a_check_handed_by_value_makes_its_route_admin(monkeypatch):
+    got = {p: a for _, p, a in ar.routes_of([("plant.py", _ROUTES_PLANT)])}
+    assert got == {"/api/v1/plant/call": True, "/api/v1/plant/value": True,
+                   "/api/v1/plant/helper": True, "/api/v1/plant/prose": False}, got
+    # the tree: the quarantine list is an admin route, and its client read is an admin request method
+    assert ar.classify("GET", "/api/v1/admin/quarantine") == "admin"
+    assert "FetchAdminQuarantine" in _admin_methods(_tree())
+    # negative control: without the by-value reading the handed-on checks read as open, the called one stays admin
+    monkeypatch.setattr(ar, "PASSED", re.compile(r"(?!x)x"))
+    blind = {p: a for _, p, a in ar.routes_of([("plant.py", _ROUTES_PLANT)])}
+    assert blind == {"/api/v1/plant/call": True, "/api/v1/plant/value": False,
+                     "/api/v1/plant/helper": False, "/api/v1/plant/prose": False}, blind
+
+
 def test_h2_a_follow_up_request_is_sent_as_the_identity_current_at_its_sending():
     ctl = _comment_in(AC, "        internal static void FollowUp(AuthorityNeed need, Action<string> send)")
     _check(_follow_census, _m("M-H2-follow the mute write's refetch sent as the captured id",

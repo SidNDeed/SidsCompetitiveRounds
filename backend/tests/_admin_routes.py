@@ -7,7 +7,10 @@ any `@<name>.<verb>(` whose first argument is a string), its router's prefix whe
 file declares one (`<name> = APIRouter(prefix="...")`), and the handler's body up to
 the next decorator or top-level definition. A route is ADMIN when that body calls one
 of the server's authority checks (AUTHORITY below): the admin signature check, the
-admin check or the chat moderator check.
+admin check or the chat moderator check. A check the body hands to a call by value
+(`await h.run(_require_admin, ...)`, the read handle's runner that the quarantine list
+and its triage reads use) counts as a call of it (PASSED below), and so does a helper
+whose body calls one or hands one on.
 
 CLIENT. Every request call (REQUEST below) inside a static method of a plugin file,
 with the route its method body names: a literal "/api/v1/..." (its interpolations
@@ -35,6 +38,14 @@ _SERVER = {}
 
 DEF = re.compile(r"^(?:async )?def (\w+)", re.M)
 CALLNAME = re.compile(r"\b(_\w+)\s*\(")
+# A name handed to a call by value with a further argument after it: `h.run(_require_admin, ...)`.
+# The comma is required, so prose in a docstring such as "(_verify_admin_hmac)." is not read as one.
+PASSED = re.compile(r"[(,]\s*(_\w+)\s*,")
+
+
+def _named(body):
+    """The underscore names a body calls or hands to a call by value."""
+    return CALLNAME.findall(body) + PASSED.findall(body)
 
 
 def _texts():
@@ -63,7 +74,7 @@ def authority_helpers(texts):
     while grew:
         grew = False
         for name, bs in bodies.items():
-            if name not in auth and any(c in auth for b in bs for c in CALLNAME.findall(b)):
+            if name not in auth and any(c in auth for b in bs for c in _named(b)):
                 auth.add(name)
                 grew = True
     return auth
@@ -73,8 +84,13 @@ def server_routes():
     """[(verb, path, admin)] of the server's route table."""
     if _SERVER:
         return _SERVER["routes"]
+    _SERVER["routes"] = routes_of(_texts())
+    return _SERVER["routes"]
+
+
+def routes_of(texts):
+    """[(verb, path, admin)] of the routes the given [(file name, text)] declare."""
     routes = []
-    texts = _texts()
     auth = authority_helpers(texts)
     for name, text in texts:
         prefixes = {}
@@ -91,8 +107,7 @@ def server_routes():
             if not d:
                 continue
             body = _until_top(text, d.end())
-            routes.append((verb.upper(), full, any(c in auth for c in CALLNAME.findall(body))))
-    _SERVER["routes"] = routes
+            routes.append((verb.upper(), full, any(c in auth for c in _named(body))))
     return routes
 
 
