@@ -440,6 +440,8 @@ A1_SHAPES = frozenset({
     'Await.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:22077
     'Await.value>Call(func=Name,args=[Name|Subscript],keywords=[keyword])',  # main.py:22338
     'Await.value>Call(func=Name,args=[],keywords=[])',  # main.py:18277
+    'BinOp.left>BinOp(left=BinOp,op=Add,right=Constant)',  # main.py:71212 QCLOSE-1 (ruling 2026-12-01T10:57:14Z)
+    'BinOp.left>BinOp(left=BinOp,op=Add,right=Name)',  # main.py:71212 QCLOSE-1 (ruling 2026-12-01T10:57:14Z)
     'BinOp.left>BinOp(left=BoolOp,op=Add,right=BoolOp)',  # main.py:57361
     'BinOp.left>BinOp(left=Constant,op=Add,right=Name)',  # main.py:70915
     'BinOp.left>BinOp(left=Name,op=BitAnd,right=Name)',  # region_pick.py:244

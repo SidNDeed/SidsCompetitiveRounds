@@ -71203,24 +71203,26 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
         # outside the hold's class (every member is at the menu), so its
         # typed bind passes it through unchanged. A held lobby is answered
         # below as any locked lobby is.
-        _qc_reset = dead or assembly_failed
-        if _qc_reset and lrow is not None and lrow["status"] == "active":
-            reason = "assembly_failed" if assembly_failed else "assembly_timeout"
-            _qc_reset = (await db.execute(text(
-                "UPDATE ffa_lobbies SET status='canceled', invalidation_reason=:rsn,"
-                "       invalidated_at=NOW()," + _FFA_CLOSE_RECORD_SET +
-                " WHERE id=:lid AND status='active'"
-                " AND (CAST(:qheal AS BOOLEAN) OR NOT " + _QCLOSE_HELD_FFA + ")"
-                " RETURNING id"
-            ), {"lid": me["series_id"], "rsn": reason,
-                "qheal": bool(assembly_failed),
-                "rec_path": "poll_assembly_failed" if assembly_failed else "poll_dead_lock",
-                "rec_trigger": "poll"})).first() is not None
-            if _qc_reset:
-                await _reconcile_ffa_lobby_bets(db, me["series_id"], "dead lock reset")
-            else:
-                print(f"[FFA-LOCK] dead lock reset returned no row (stored hold, or no "
-                      f"longer active): lobby {me['series_id']}")
+        _qc_reset = False
+        if dead or assembly_failed:
+            _qc_reset = True
+            if lrow is not None and lrow["status"] == "active":
+                reason = "assembly_failed" if assembly_failed else "assembly_timeout"
+                _qc_row = (await db.execute(text(
+                    "UPDATE ffa_lobbies SET status='canceled', invalidation_reason=:rsn,"
+                    "       invalidated_at=NOW()," + _FFA_CLOSE_RECORD_SET +
+                    " WHERE id=:lid AND status='active'"
+                    " AND (CAST(:qheal AS BOOLEAN) OR NOT " + _QCLOSE_HELD_FFA + ")"
+                    " RETURNING id"
+                ), {"lid": me["series_id"], "rsn": reason, "qheal": assembly_failed,
+                    "rec_path": "poll_assembly_failed" if assembly_failed else "poll_dead_lock",
+                    "rec_trigger": "poll"})).first()
+                if _qc_row is not None:
+                    await _reconcile_ffa_lobby_bets(db, me["series_id"], "dead lock reset")
+                if _qc_row is None:
+                    _qc_reset = False
+                    print(f"[FFA-LOCK] dead lock reset returned no row (stored hold, or no "
+                          f"longer active): lobby {me['series_id']}")
         if _qc_reset:
             await db.execute(text("""
                 UPDATE ffa_queue SET status='searching', series_id=NULL, slot=NULL,

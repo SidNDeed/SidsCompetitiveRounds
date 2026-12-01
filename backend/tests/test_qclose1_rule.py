@@ -22,6 +22,7 @@ All ids and times are invented.
 
 import ast
 import asyncio
+import copy
 import datetime as _dt
 import inspect
 import os
@@ -800,3 +801,114 @@ def test_live_points_at_is_set_inside_the_live_points_update_only():
     # UPDATE that already carries the point columns
     assert src.count("live_points_at") == 1
     assert "live_p1_points = GREATEST(" in upd
+
+
+# --- r1 item 7: the dead-lock UPDATE's two grammar shapes -------------------
+# The ruling of 2026-12-01T10:57:14Z admits two shapes into
+# grammar_shapes_a1.A1_SHAPES for the poll's dead-lock UPDATE in
+# _ffa_queue_poll_inner. The statement's text joins a literal, the close
+# record's SET fragment, a literal, the stored hold and a literal, so the
+# listed join sits one level deeper. These nodes pin each shape to occur
+# exactly once in the real a1 spans, in that statement, and its entry to name
+# that line with the ruling. The control: with either shape taken out of the
+# set, the grammar refuses the real span at that line by that shape.
+# The a1 walk's positions and orders for this span are re-measured by the
+# r1 item 5 steps; the admitted check and the control read the span after them.
+
+_A1_RULED_SHAPES = (
+    "BinOp.left>BinOp(left=BinOp,op=Add,right=Constant)",
+    "BinOp.left>BinOp(left=BinOp,op=Add,right=Name)",
+)
+_A1_RULING = "QCLOSE-1 (ruling 2026-12-01T10:57:14Z)"
+_DEAD_LOCK_TEXT = "\"UPDATE ffa_lobbies SET status='canceled', invalidation_reason=:rsn,\""
+_A1_API = os.path.normpath(os.path.join(HERE, "..", "api"))
+_A1_DEFS = {}
+
+
+def _a1_modules():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import closed_walk as cw
+    import grammar_shapes_a1 as gs
+    import shape_grammar as sg
+    return cw, gs, sg
+
+
+def _a1_def(filename, name, near):
+    """A fresh copy of the definition `name` in api/`filename`; when the name
+    is defined more than once, the one nearest the frozen def line."""
+    if filename not in _A1_DEFS:
+        with open(os.path.join(_A1_API, filename), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read(), filename=filename)
+        out = {}
+        for d in ast.walk(tree):
+            if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out.setdefault(d.name, []).append(d)
+        _A1_DEFS[filename] = out
+    hits = _A1_DEFS[filename][name]
+    return copy.deepcopy(min(hits, key=lambda d: abs(d.lineno - near)))
+
+
+def _dead_lock_line():
+    """The line of the dead-lock UPDATE's first literal in main.py (one)."""
+    with open(os.path.join(_A1_API, "main.py"), encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    at = [i + 1 for i, s in enumerate(lines) if s.strip().startswith(_DEAD_LOCK_TEXT)]
+    assert len(at) == 1, at
+    return at[0]
+
+
+def _ruled_sites():
+    """{shape: [(file, span, line)]} of every node of every real a1 span whose
+    shape is one of the two ruled shapes."""
+    _cw, gs, sg = _a1_modules()
+    out = {s: [] for s in _A1_RULED_SHAPES}
+    for filename, near, name, _nodes in gs.A1_SPANS:
+        for n, p, f in sg.visit(_a1_def(filename, name, near)):
+            got = sg.shape(n, p, f)
+            if got in out:
+                out[got].append((filename, name, sg._line(n, p)))
+    return out
+
+
+def _poll_verdict(shapes=None):
+    cw, gs, _sg = _a1_modules()
+    (near,) = [ln for f, ln, nm, _n in gs.A1_SPANS
+               if f == "main.py" and nm == "_ffa_queue_poll_inner"]
+    grammar = cw.Grammar(gs.A1_SHAPES if shapes is None else shapes, gs.A1_MEANINGFUL,
+                         gs.A1_BINDINGS, {}, gs.A1_NAMEDTUPLES)
+    try:
+        grammar.admit(_a1_def("main.py", "_ffa_queue_poll_inner", near), "main.py")
+        return "admitted"
+    except cw.Unclassified as e:
+        return e.args[0][1]
+
+
+def test_each_ruled_shape_occurs_once_in_the_real_spans_at_the_dead_lock_update():
+    line = _dead_lock_line()
+    sites = _ruled_sites()
+    for shape in _A1_RULED_SHAPES:
+        assert sites[shape] == [("main.py", "_ffa_queue_poll_inner", line)], (shape, sites[shape])
+
+
+def test_each_ruled_entry_names_its_line_and_the_ruling():
+    _cw, gs, _sg = _a1_modules()
+    line = _dead_lock_line()
+    with open(gs.__file__, encoding="utf-8") as fh:
+        text = fh.read().splitlines()
+    for shape in _A1_RULED_SHAPES:
+        assert shape in gs.A1_SHAPES, shape
+        rows = [s for s in text if s.strip().startswith(repr(shape) + ",")]
+        assert any("main.py:%d" % line in s and _A1_RULING in s for s in rows), (shape, rows)
+
+
+def test_the_poll_span_is_admitted_with_both_ruled_shapes():
+    assert _poll_verdict() == "admitted"
+
+
+@pytest.mark.parametrize("shape", _A1_RULED_SHAPES)
+def test_control_without_a_ruled_shape_the_walk_refuses_at_the_dead_lock_update(shape):
+    _cw, gs, _sg = _a1_modules()
+    line = _dead_lock_line()
+    got = _poll_verdict(shapes=gs.A1_SHAPES - {shape})
+    assert got == "a shape outside the grammar at main.py:%d: %s" % (line, shape), got
