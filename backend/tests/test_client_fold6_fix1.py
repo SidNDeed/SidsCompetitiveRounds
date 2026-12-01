@@ -826,11 +826,14 @@ TOAST_PLAIN = {
     ("NativeUI.cs", "CopyGameCode"): 1,
     ("NativeUI.cs", "ExportCardTierList"): 1,
     ("NativeUI.cs", "ExportTierListCoroutine"): 2,
-    ("NativeUI.cs", "OnLfpButton"): 4,
+    # LFP-CASUAL-1 (main, 080195ee, joined at ecc5ab00): the ranked-off notice left OnLfpButton for SubmitLfpPing
+    ("NativeUI.cs", "OnLfpButton"): 3,
     ("NativeUI.cs", "RefreshTournaments"): 1,
     ("NativeUI.cs", "StartCosmeticPlacementAdjustment"): 2,
     ("NativeUI.cs", "StartCosmeticUpload"): 1,
     ("NativeUI.cs", "SubmitCustomBet"): 7,
+    # LFP-CASUAL-1: the player's own ranked-off refusal inside the LFP prompt (a player's page, the file's reason)
+    ("NativeUI.cs", "SubmitLfpPing"): 1,
     ("NativeUI.cs", "TFencedTournament"): 1,
     ("NativeUI.cs", "TickRankedHint"): 1,
     ("NativeUI.cs", "ToggleCompareCard"): 1,
@@ -859,7 +862,7 @@ TOAST_PLAIN = {
     ("SpectatorSync.cs", "PlayPointSequence"): 1,
     ("VanillaFixes.cs", "AfterSetRoomCode"): 1,
 }
-TOAST_COUNTS = (9, 18, 157, 307)   # admin members, admin sites, plain members, plain sites
+TOAST_COUNTS = (9, 18, 158, 307)   # admin members, admin sites, plain members, plain sites
 
 
 def claim_r2(texts):
