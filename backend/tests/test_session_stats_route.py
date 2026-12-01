@@ -1096,9 +1096,9 @@ def test_the_tail_is_appended_and_the_route_changes_two_lines():
     # _REPORT_CARD_STATEMENTS binding line (a statement joined onto that line
     # with ';' was hidden from every reader that works line by line).
     assert lines[42] == "import combat_evidence as _cbev, combat_player_events as _cpe"
-    assert lines[84577] == ("_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in "
+    assert lines[84861] == ("_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in "
                             "_REPORT_CARD_TABLES.items()}")
-    assert lines[84578] == "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"
+    assert lines[84862] == "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"
 
 
 def test_the_bounded_part_controls_each_red_on_a_copy_of_main():
