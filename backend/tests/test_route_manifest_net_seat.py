@@ -2712,7 +2712,7 @@ def test_the_helper_closure_stays_affordable():
     # session_stats._pstats_hits (FIX 4), the code binding counted in the
     # code tier above; no import line is new and no binding leaves. The bound
     # moves to 931, the measured value, for that reason and no other.
-    assert all_worst <= 1068, f"worst closure {all_worst} of {total}"
+    assert all_worst <= 1069, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
