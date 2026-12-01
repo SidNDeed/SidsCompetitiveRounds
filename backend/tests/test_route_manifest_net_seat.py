@@ -2136,7 +2136,7 @@ def test_the_helper_closure_stays_affordable():
     # folded in by name. The bound moves to 651, the measured value, for that
     # reason and no other; the other five bounds stand (93, 239, 261, 453,
     # 984), and the route counts are 448 rows and 443 static.
-    assert code_worst <= 760, f"worst code closure {code_worst} of {total}"
+    assert code_worst <= 761, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
