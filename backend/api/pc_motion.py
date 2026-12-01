@@ -408,6 +408,7 @@ def servable(row, steam_id, auto_owned):
 
 
 # -- derivation: the fingerprint, the revisions and the jobs (S4.2-S4.5) -------
+import collections as _pcm_collections
 import functools as _pcm_functools
 import os as _pcm_os
 
@@ -421,7 +422,19 @@ CARD_WINDOW = (80, 150, 670, 740)
 TILE_WINDOW = (40, 75, 335, 370)
 CARD_ATLAS_MAX_BYTES = 12 << 20      # an encoded atlas above its cap is not published;
 TILE_ATLAS_MAX_BYTES = 6 << 20       # its key answers 404 motion_too_large
-GIF_COLOURS = 255                    # one fixed palette by median cut, plus one transparent index
+# COSMETIC-ANIM-1: the larger atlas sizes, derived from the stored frames by
+# the same steps as the two released ones (render_face at the row's face
+# size, its window LANCZOS-resized into one cell). Each row: (name, face size,
+# cell, columns, encoded cap); the window is its face's released one. An
+# address never stands for two atlases because of its motion_rev (this
+# module's bytes, S4.3) and, on the server, the row's digest in its cache key
+# (size_digest) -- not because of the size name's text, which a change of a
+# window would not move. The released client never asks for them.
+LARGER_ATLAS_SIZES = (
+    ("card384", "card", 384, 8, 27 << 20),
+    ("tile144", "tile", 144, 8, 27 << 19),
+)
+GIF_COLOURS = 255                   # one fixed palette by median cut, plus one transparent index
 GIF_ALPHA_THRESHOLD = 128            # a pixel under this alpha is the transparent index
 # M5: ONE 4 MiB card-GIF ceiling end to end -- the bot's face cap
 # (_PC_FACE_MAX_BYTES) and the face route's card ceiling. Above it the tile
@@ -437,9 +450,12 @@ class MotionDeadline(Exception):
 
 
 def encoder_params():
-    """Every encoder choice a derived byte depends on, as one string (S4.3):
-    the cells, windows and columns of the atlas, the resampling, the palette
-    method, dither, transparency, disposal, loop, delay and the caps."""
+    """The encoder choices of the RELEASED atlases (card, tile) and of the
+    preview GIF, as one string (S4.3): their cells, windows and columns, the
+    resampling, the palette method, dither, transparency, disposal, loop,
+    delay and their caps. It does NOT cover the larger rows (LARGER_ATLAS_SIZES):
+    each of those is covered by its own size_digest, which hashes this string
+    with the row, so a larger row's change moves that name's key alone."""
     return ";".join((
         "upscale=nearest-x2", "atlas-cols=%d" % ATLAS_COLUMNS,
         "card=%d@%s" % (CARD_CELL, ",".join(str(v) for v in CARD_WINDOW)),
@@ -514,39 +530,112 @@ def _check_deadline(deadline, clock):
         raise MotionDeadline()
 
 
-def atlas_rows(count):
-    return (count + ATLAS_COLUMNS - 1) // ATLAS_COLUMNS
+def atlas_rows(count, columns=None):
+    columns = ATLAS_COLUMNS if columns is None else columns
+    return (count + columns - 1) // columns
 
 
-def derive_atlases(spec, labels, container, *, deadline=None, clock=_time.monotonic, render=None):
-    """The print atlas job, both sizes in one job (S4.4): for every frame k,
-    R_k = render_face(spec, labels, U_k, size) at card and at tile, its
-    window LANCZOS-resized into cell k of an eight-column, row-major atlas;
-    each atlas encoded as canonical PNG. Returns (card PNG or None, tile PNG
-    or None): None where the encoded atlas is above its cap -- that key
-    answers 404 motion_too_large. The deadline is checked after every frame
-    render and every encode step (MotionDeadline)."""
+class AtlasSize(_pcm_collections.namedtuple("AtlasSize", "name face window cell columns cap group")):
+    """One row of the atlas size table (COSMETIC-ANIM-1): a size name gives
+    the face size it is cut from, that face's portrait window, its cell, its
+    columns a row, its encoded byte cap and its job group."""
+
+
+ATLAS_GROUPS = ("base", "larger")    # one derivation job per group; "base" is the released pair
+
+
+def atlas_table():
+    """The size table, built at call time from the module's values (so a test
+    that sets CARD_CELL or a cap sees the table follow): the two released
+    names first, exactly as S4.4 has them, then LARGER_ATLAS_SIZES."""
+    rows = [AtlasSize("card", "card", CARD_WINDOW, CARD_CELL, ATLAS_COLUMNS, CARD_ATLAS_MAX_BYTES, "base"),
+            AtlasSize("tile", "tile", TILE_WINDOW, TILE_CELL, ATLAS_COLUMNS, TILE_ATLAS_MAX_BYTES, "base")]
+    for name, face, cell, columns, cap in LARGER_ATLAS_SIZES:
+        rows.append(AtlasSize(name, face, CARD_WINDOW if face == "card" else TILE_WINDOW, cell, columns, cap,
+                              "larger"))
+    return _pcm_collections.OrderedDict((r.name, r) for r in rows)
+
+
+def atlas_size(name):
+    """The table's row for a size name, or None for a name it does not know."""
+    return atlas_table().get(name) if isinstance(name, str) else None
+
+
+def atlas_dims(name, frames):
+    """(width, height) of the atlas of `frames` frames at a size name: its
+    columns times its cell, by ceil(frames / columns) cells. None for a name
+    the table does not know."""
+    row = atlas_size(name)
+    if row is None:
+        return None
+    return row.columns * row.cell, atlas_rows(frames, row.columns) * row.cell
+
+
+def group_names(group):
+    """The size names one job of `group` derives, in the table's order."""
+    return tuple(r.name for r in atlas_table().values() if r.group == group)
+
+
+def atlas_group(size):
+    """The job group of a size name; "base" for a name the table does not
+    know (the route refuses such a name before it asks)."""
+    row = atlas_size(size)
+    return "base" if row is None else row.group
+
+
+def size_digest(row):
+    """The digest of one larger row: h16 over the row and encoder_params(),
+    so a change of the row's values moves that name's cache key alone."""
+    return _pcm_portrait.h16("motion_size", row.name, row.face, ",".join(str(v) for v in row.window),
+                             str(row.cell), str(row.columns), str(row.cap), encoder_params())
+
+
+def _derive(names, spec, labels, container, deadline, clock, render):
+    """The atlases of `names` from one container (S4.4): for every frame k,
+    R_k = render_face(spec, labels, U_k, face) once per face size, its window
+    LANCZOS-resized into cell k of each row's row-major atlas; each atlas
+    encoded as canonical PNG, None where it is above its row's cap. The
+    deadline is checked after every frame render and every encode step."""
     render = _face.render_face if render is None else render
+    table = atlas_table()
+    sizes = [table[n] for n in names]
     _header, frames = parse_container(container)
-    rows = atlas_rows(len(frames))
-    card = _Image.new("RGBA", (ATLAS_COLUMNS * CARD_CELL, rows * CARD_CELL), (0, 0, 0, 0))
-    tile = _Image.new("RGBA", (ATLAS_COLUMNS * TILE_CELL, rows * TILE_CELL), (0, 0, 0, 0))
+    atlases = [_Image.new("RGBA", atlas_dims(r.name, len(frames)), (0, 0, 0, 0)) for r in sizes]   # the one rule
     for k, png in enumerate(frames):
         portrait = frame_portrait(png)
         _check_deadline(deadline, clock)
-        col, row = k % ATLAS_COLUMNS, k // ATLAS_COLUMNS
-        for size, window, cell, atlas in (("card", CARD_WINDOW, CARD_CELL, card),
-                                          ("tile", TILE_WINDOW, TILE_CELL, tile)):
-            face = _motion_rgba(render(spec, labels, portrait, size))
-            _check_deadline(deadline, clock)
-            atlas.paste(face.crop(window).resize((cell, cell), _Image.Resampling.LANCZOS),
-                        (col * cell, row * cell))
-    card_png = _face._encode_rgba(card)
-    _check_deadline(deadline, clock)
-    tile_png = _face._encode_rgba(tile)
-    _check_deadline(deadline, clock)
-    return (card_png if len(card_png) <= CARD_ATLAS_MAX_BYTES else None,
-            tile_png if len(tile_png) <= TILE_ATLAS_MAX_BYTES else None)
+        faces = {}
+        for r, atlas in zip(sizes, atlases):
+            if r.face not in faces:
+                faces[r.face] = _motion_rgba(render(spec, labels, portrait, r.face))
+                _check_deadline(deadline, clock)
+            col, row = k % r.columns, k // r.columns
+            atlas.paste(faces[r.face].crop(r.window).resize((r.cell, r.cell), _Image.Resampling.LANCZOS),
+                        (col * r.cell, row * r.cell))
+    out = []
+    for r, atlas in zip(sizes, atlases):
+        data = _face._encode_rgba(atlas)
+        _check_deadline(deadline, clock)
+        out.append(data if len(data) <= r.cap else None)
+    return tuple(out)
+
+
+def derive_atlases(spec, labels, container, *, deadline=None, clock=_time.monotonic, render=None):
+    """The print atlas job of the released pair, both sizes in one job
+    (S4.4): for every frame k, R_k = render_face(spec, labels, U_k, size) at
+    card and at tile, its window LANCZOS-resized into cell k of an
+    eight-column, row-major atlas; each atlas encoded as canonical PNG.
+    Returns (card PNG or None, tile PNG or None): None where the encoded
+    atlas is above its cap -- that key answers 404 motion_too_large. The
+    deadline is checked after every frame render and every encode step
+    (MotionDeadline)."""
+    return _derive(group_names("base"), spec, labels, container, deadline, clock, render)
+
+
+def derive_larger(spec, labels, container, *, deadline=None, clock=_time.monotonic, render=None):
+    """The larger sizes' job (COSMETIC-ANIM-1), derive_atlases's steps over
+    the group "larger": (card384 PNG or None, tile144 PNG or None)."""
+    return _derive(group_names("larger"), spec, labels, container, deadline, clock, render)
 
 
 def _fast_png(image):
@@ -659,7 +748,6 @@ def derive_preview_gif(spec, labels, still, container, *, deadline=None, clock=_
 
 
 # -- the pool, admission and the cache (S4.6, S4.7; H1, L8) ---------------------
-import collections as _pcm_collections
 import multiprocessing as _pcm_mp
 from concurrent.futures.process import BrokenProcessPool as _BrokenProcessPool
 
@@ -681,8 +769,16 @@ _MOTION_POOL_LOCK = _threading.Lock()
 MOTION_IO_POOL = _futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="pc-motion-io")
 JOBS_MAX = 16                        # pending or running, every address together
 JOBS_PER_ADDRESS = 2                 # pending or running, per trusted client address (H1)
+# COSMETIC-ANIM-1: every bounded thing is counted by GROUP (job_group,
+# cache_group). The released group is card, tile and the preview GIF, with the
+# numbers above; the larger group (card384, tile144) has its own two counters
+# and its own store budget, so a larger job takes no permit, stored file or memo
+# entry of the released group.
+LARGER_JOBS_MAX = 16                 # larger jobs pending or running, every address together
+LARGER_JOBS_PER_ADDRESS = 2          # larger jobs pending or running, per trusted client address
 FAILED_HOLD_S = 600.0                # a key whose job failed answers 503 this long; memory only
-MOTION_CACHE_CAP_BYTES = 1 << 30     # the motion cache's cap per box (S4.7)
+MOTION_CACHE_CAP_BYTES = 1 << 30     # the motion cache's cap per box for the released group (S4.7)
+MOTION_LARGER_CACHE_CAP_BYTES = 1 << 30   # the larger files' own budget: the store holds 2 GiB in all
 
 
 class MotionBusy(Exception):
@@ -708,26 +804,43 @@ class MotionScheduler:
     `run` is an async callable; its return value is the future's result. An
     exception (the deadline, a render error) marks the key failed for
     FAILED_HOLD_S -- in memory only, never under an immutable URL -- and the
-    future's result is ("failed", name)."""
+    future's result is ("failed", name).
 
-    def __init__(self, jobs_max=JOBS_MAX, per_address=JOBS_PER_ADDRESS, clock=_time.monotonic):
+    COSMETIC-ANIM-1: every count above is kept per GROUP (job_group of the
+    key). The released group (the released pair's job, the preview) keeps
+    JOBS_MAX and JOBS_PER_ADDRESS; the larger group has its own two counters,
+    LARGER_JOBS_MAX and LARGER_JOBS_PER_ADDRESS, so neither takes a permit the
+    other could take. Each group has its own address queues and ring, served
+    as above; when the pump takes its next job, a waiting job of the released
+    group goes before any waiting larger job. The ONE worker stays: a released
+    job can wait for the one larger job already running, never behind a larger
+    job that only waits. That job's run has three parts (E9): its reads before
+    the derivation are not bounded by the deadline; its derivation is bounded
+    by the deadline plus the step in progress; its publication is not bounded
+    by it. With no larger job waiting or running the order of work is the one
+    above, job for job."""
+
+    def __init__(self, jobs_max=JOBS_MAX, per_address=JOBS_PER_ADDRESS, clock=_time.monotonic,
+                 larger_jobs_max=LARGER_JOBS_MAX, larger_per_address=LARGER_JOBS_PER_ADDRESS):
         self.jobs_max = int(jobs_max)
         self.per_address = int(per_address)
+        self.limits = {"base": (self.jobs_max, self.per_address),
+                       "larger": (int(larger_jobs_max), int(larger_per_address))}
         self.clock = clock
         self._inflight = {}                       # key -> future
-        self._held = {}                           # address -> permits held
-        self._queues = {}                         # address -> deque of (key, run, future)
-        self._ring = _pcm_collections.deque()     # addresses with a waiting job, in serving order
-        self._total = 0
+        self._held = {}                           # (group, address) -> permits held
+        self._queues = {}                         # (group, address) -> deque of (key, run, future)
+        self._rings = {g: _pcm_collections.deque() for g in ATLAS_GROUPS}   # a group's addresses with a waiting job
+        self._totals = {g: 0 for g in ATLAS_GROUPS}
         self._failed = {}                         # key -> clock value its 503 ends at
         self._pump = None
         self.started = []                         # (key, address) in start order, the last 64
 
-    def held(self, address):
-        return self._held.get(address, 0)
+    def held(self, address, group="base"):
+        return self._held.get((group, address), 0)
 
-    def total(self):
-        return self._total
+    def total(self, group=None):
+        return sum(self._totals.values()) if group is None else self._totals[group]
 
     def failed_for(self, key):
         """Seconds key still answers 503 after its job failed, else 0."""
@@ -744,37 +857,53 @@ class MotionScheduler:
         fut = self._inflight.get(key)
         if fut is not None:
             return fut                            # single flight: a join takes no permit
-        if self._total >= self.jobs_max or self._held.get(address, 0) >= self.per_address:
-            raise MotionBusy()
+        group = job_group(key)
+        slot = (group, address)
+        jobs_max, per_address = self.limits[group]
+        if self._totals[group] >= jobs_max or self._held.get(slot, 0) >= per_address:
+            raise MotionBusy()                    # the group's own counters (COSMETIC-ANIM-1)
         loop = _asyncio.get_running_loop()
         fut = loop.create_future()
         self._inflight[key] = fut
-        self._held[address] = self._held.get(address, 0) + 1
-        self._total += 1
-        queue = self._queues.get(address)
+        self._held[slot] = self._held.get(slot, 0) + 1
+        self._totals[group] += 1
+        queue = self._queues.get(slot)
         if queue is None:
-            queue = self._queues[address] = _pcm_collections.deque()
-            self._ring.append(address)
+            queue = self._queues[slot] = _pcm_collections.deque()
+            self._rings[group].append(address)
         queue.append((key, run, fut))
         if self._pump is None or self._pump.done():
             self._pump = loop.create_task(self._drain())
         return fut
 
+    def _next_group(self):
+        """The group the pump serves next: the released group while any of its
+        jobs waits, then the larger group; None when nothing waits."""
+        for group in ATLAS_GROUPS:
+            if self._rings[group]:
+                return group
+        return None
+
     async def _drain(self):
-        while self._ring:
-            address = self._ring.popleft()
-            queue = self._queues[address]
+        while True:
+            group = self._next_group()
+            if group is None:
+                return
+            ring = self._rings[group]
+            address = ring.popleft()
+            slot = (group, address)
+            queue = self._queues[slot]
             key, run, fut = queue.popleft()
             if queue:
-                self._ring.append(address)        # behind every address already waiting (H1)
+                ring.append(address)              # behind every address of its group already waiting (H1)
             else:
-                del self._queues[address]
+                del self._queues[slot]
             self.started.append((key, address))
             del self.started[:-64]
             try:
                 outcome = await run()
             except _asyncio.CancelledError:
-                self._finish(address, key, fut, ("failed", "cancelled"))
+                self._finish(slot, key, fut, ("failed", "cancelled"))
                 raise
             except Exception as ex:
                 now = self.clock()
@@ -782,16 +911,16 @@ class MotionScheduler:
                     self._failed = {k: t for k, t in self._failed.items() if t > now}
                 self._failed[key] = now + FAILED_HOLD_S
                 outcome = ("failed", type(ex).__name__)
-            self._finish(address, key, fut, outcome)
+            self._finish(slot, key, fut, outcome)
 
-    def _finish(self, address, key, fut, outcome):
+    def _finish(self, slot, key, fut, outcome):
         self._inflight.pop(key, None)
-        self._total -= 1
-        left = self._held.get(address, 0) - 1
+        self._totals[slot[0]] -= 1
+        left = self._held.get(slot, 0) - 1
         if left > 0:
-            self._held[address] = left
+            self._held[slot] = left
         else:
-            self._held.pop(address, None)
+            self._held.pop(slot, None)
         if not fut.done():
             fut.set_result(outcome)
 
@@ -870,19 +999,77 @@ class KeyMemo:
             return key in self._keys
 
 
-TOO_LARGE = KeyMemo()
+class GroupMemo:
+    """One KeyMemo a group (COSMETIC-ANIM-1), each with KeyMemo's capacity and
+    rule: a key is added to and looked up in its own group's memo
+    (cache_group), so a larger key added never removes a released one."""
+
+    def __init__(self, cap=4096):
+        self.memos = {g: KeyMemo(cap) for g in ATLAS_GROUPS}
+
+    def _memo(self, key):
+        return self.memos[cache_group(key)]
+
+    def add(self, key):
+        self._memo(key).add(key)
+
+    def __contains__(self, key):
+        return key in self._memo(key)
+
+
+TOO_LARGE = GroupMemo()
 
 
 # Cache keys (S4.7): the atlas route's shape, validated before any read or
 # render; any other shape is a 404 with no cache entry (S4.8 step 1).
+# A size name the table does not know is such a shape: None (COSMETIC-ANIM-1).
 def atlas_key(print_id, rev, locale, size):
-    key = _pcm_portrait.face_key(print_id, rev, locale, size)
-    return None if key is None else "atlas/" + key
+    row = atlas_size(size)
+    if row is None:
+        return None
+    key = _pcm_portrait.face_key(print_id, rev, locale, row.face)
+    if key is None:
+        return None
+    if row.group == "base":
+        return "atlas/" + key
+    return "atlas/%s/%s/%s/%s-%s.png" % (print_id, rev, locale, row.name, size_digest(row))
 
 
-def job_key(print_id, rev, locale):
-    """The single-flight key of one print atlas job: both sizes."""
-    return "atlas/%s/%s/%s" % (print_id, rev, locale)
+def job_key(print_id, rev, locale, size=None):
+    """The single-flight key of one print atlas job: the sizes of one group.
+    The released pair's key is the one S4.7 gives; a larger name's is that
+    key and its group."""
+    key = "atlas/%s/%s/%s" % (print_id, rev, locale)
+    group = atlas_group(size)
+    return key if group == "base" else key + "/" + group
+
+
+def job_args(size):
+    """The job's extra arguments for a size name: none for the released pair
+    (the job is called as before), (group,) for a larger name."""
+    group = atlas_group(size)
+    return () if group == "base" else (group,)
+
+
+def job_group(key):
+    """The group a scheduler key counts in: "larger" for the key job_key
+    builds for a larger name (its fifth part is the group), "base" for every
+    other key -- the released pair's job and the preview's."""
+    parts = key.split("/") if isinstance(key, str) else ()
+    return "larger" if len(parts) == 5 and parts[0] == "atlas" and parts[4] == "larger" else "base"
+
+
+_LARGER_FILE_RE = _pcm_re.compile(r"[a-z0-9]+-[0-9a-f]{16}\.png")
+
+
+def cache_group(key):
+    """The group a stored file or a memo key counts in: "larger" for the key
+    atlas_key builds for a larger name (`{name}-{digest}.png`, the only stored
+    name with a digest), "base" for the released pair's keys, the preview GIFs
+    and any other key. It reads the key alone, so a restart's scan of the
+    store's root finds every file's group again."""
+    parts = key.split("/") if isinstance(key, str) else ()
+    return "larger" if len(parts) == 5 and parts[0] == "atlas" and _LARGER_FILE_RE.fullmatch(parts[4]) else "base"
 
 
 def preview_key(player_ref, rev, locale):
@@ -903,13 +1090,21 @@ class MotionCache:
     `.png` AND `.gif`. Its own class and NOT the face cache's: that scan is
     `.png`-only, and pc_face.py -- whose bytes are renderer_fp -- is never
     edited (S4.1). A cached file is never the authority: every motion route
-    reads the row first (S4.8)."""
+    reads the row first (S4.8).
+
+    COSMETIC-ANIM-1: two budgets and two orders of deletion, one a group
+    (cache_group of the key). `cap` is the released group's budget (card,
+    tile, the preview GIFs), with the order above; the larger files have their
+    own budget, `caps["larger"]`. A publish deletes, oldest first, only files
+    of its own group, so a larger file never deletes a released one and the
+    reverse."""
 
     SUFFIXES = (".png", ".gif")
 
-    def __init__(self, root, cap_bytes=MOTION_CACHE_CAP_BYTES):
+    def __init__(self, root, cap_bytes=MOTION_CACHE_CAP_BYTES, larger_cap_bytes=MOTION_LARGER_CACHE_CAP_BYTES):
         self.root = root
         self.cap = int(cap_bytes)
+        self.caps = {"base": self.cap, "larger": int(larger_cap_bytes)}
         self._lock = _threading.Lock()
         self._sizes = {}          # key -> bytes
         self._clock = 0
@@ -947,10 +1142,11 @@ class MotionCache:
             self._scan()
             return set(self._sizes)
 
-    def bytes_held(self):
+    def bytes_held(self, group=None):
+        """Bytes held in all, or by one group's files."""
         with self._lock:
             self._scan()
-            return sum(self._sizes.values())
+            return sum(n for k, n in self._sizes.items() if group is None or cache_group(k) == group)
 
     def read(self, key):
         """Cached bytes or None (touches recency)."""
@@ -986,19 +1182,23 @@ class MotionCache:
                 self._atime[key] = self._clock
                 self._seen[key] = _time.time()
                 self._sizes[key] = len(data)
-                self._evict_locked()
+                self._evict_locked(cache_group(key))
         finally:
             try:
                 _pcm_os.remove(tmp)
             except OSError:
                 pass
 
-    def _evict_locked(self):
-        total = sum(self._sizes.values())
-        if total <= self.cap:
+    def _evict_locked(self, group="base"):
+        """Over its group's budget, the group's files go, least recently
+        published or read first; no file of the other group is read here."""
+        cap = self.caps[group]
+        mine = {k for k in self._sizes if cache_group(k) == group}
+        total = sum(self._sizes[k] for k in mine)
+        if total <= cap:
             return
-        for key in sorted(self._atime, key=self._atime.get):
-            if total <= self.cap:
+        for key in sorted((k for k in self._atime if k in mine), key=self._atime.get):
+            if total <= cap:
                 break
             if not self._unlink_locked(key):
                 continue

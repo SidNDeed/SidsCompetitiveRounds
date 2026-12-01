@@ -16,7 +16,7 @@ sweep of every production statement that sets a setting, and, on the
 cluster CF_TEST_PG_DSN names (never skipped), the pg_settings answer itself,
 the GREEN control (a transaction-local set_config inside an ended
 transaction leaves nothing) and its session-scope counterpart. The driver
-controls (the report's case at main.py:17847 and one control per route) are
+controls (the report's case at main.py:18737 and one control per route) are
 in test_r8_ro_covered_pg.py.
 """
 
@@ -172,9 +172,70 @@ def test_r11_res_sweep_production_settings_statements():
     # statement_timeout is a literal name with a pg_settings row. The count
     # moves from 17 to 20 for these three and no other reason; a lane that
     # lands later takes the incoming count at its merge and measures again.
+    # Judged, +3 (MODLOG-1, measured at its merge of main ac07e3e5): the
+    # moderator log's read sets one text, SET LOCAL statement_timeout = '5s',
+    # in main.admin_modlog and main.internal_modlog (each route's first
+    # statement, which begins the request's transaction) and in
+    # main._modlog_answer (inside that transaction, ahead of the statements it
+    # bounds); get_db never commits and both routes hold no commit, so the
+    # setting bounds every later statement of the read; statement_timeout is
+    # a literal name with a pg_settings row. The count moves from main's 20 to
+    # 23 for these three and no other reason.
+    # Judged, +1 (QAPPLY-1 FIX-1): the held-report actions' bounds,
+    # main._QAPPLY_SQL_BOUNDS, two set_config calls with is_local the literal
+    # true and the literal names lock_timeout and statement_timeout (values
+    # bound as text), run by _qapply_bound as the first statement of Accept's
+    # and Credit's transaction, before the admin check's read and the held
+    # row's lock; neither route commits before the statements it bounds. The
+    # count moves from 23 to 24 for this one and no other reason.
+    # From 23, +1 (claude/mdpl-1116): the account deletion's arming
+    # statement, main._DELETION_ARM_SQL, run before every statement of a
+    # deletion attempt: two set_config calls with is_local the literal true
+    # and the literal names lock_timeout and statement_timeout, both already
+    # measured.
+    # Both lanes on one tree (claude/mdpl-stack-1120): 23 + 1 + 1 = 25.
+    # Judged, +2 (MDPL-GATE-REREAD-1, round mdplg-r1 F1; renamed in round
+    # mdplg-r2): the bounded shared deletion key wait,
+    # main._player_deletion_key_shared_bounded: SET LOCAL lock_timeout
+    # to the bound in milliseconds directly before its one key statement, and
+    # SET LOCAL lock_timeout = DEFAULT directly after it, the two forms
+    # main._identity_lock_many holds for its barrier. The value is an int()
+    # of the module constant PLAYER_DELETION_KEY_TIMEOUT_MS, at least 1,
+    # interpolated, never a request input; lock_timeout is a literal name,
+    # already measured. The count moves from 25 to 27 for these two and no
+    # other reason.
+    # Judged, +1 (CHEAT-ALT-1): the alternate-account signals' time limits,
+    # main._ALT_LIMITS_SQL, two set_config calls with is_local the literal
+    # true and the literal names lock_timeout and statement_timeout (values
+    # bound as text), run by main._alt_limits as the first statement of each
+    # transaction it bounds: the recording's own transaction, which begins
+    # after the sign-in's commit, each batch of the retention pass, and the
+    # pass's count of the due rows left. No commit stands between it and the
+    # statements it bounds. The count moves from 24 to 25 for this one and no
+    # other reason.
+    # CHEAT-ALT-1 merged onto main f1460a11 (24 Nov 2026): 27 + 1 = 28. Its
+    # text binds CAST(:st AS text), so the list of the `:st,` texts below
+    # stays main._DELETION_ARM_SQL alone.
+    # Judged, +5 (ADMIN-OVERVIEW-1 part B, on its base main 68c0ef63): one
+    # text, SET LOCAL statement_timeout = '5s', five times. In
+    # main.admin_overview_read, main.admin_bans_ended and
+    # main.admin_player_file it is each route's first statement, which begins
+    # the request's transaction, ahead of the admin check and the route's
+    # reads (the online count and admin_overview.build; ended_bans;
+    # player_file); get_db never commits and none of the three routes
+    # commits. In admin_overview.take_reading and admin_overview.prune it is
+    # the first statement on a session that admin_overview.activity_loop
+    # opens for that one call, so it opens the transaction, ahead of the
+    # online count and the reading's write, and of the prune's delete; each
+    # commits after the statements it bounds. statement_timeout is a literal
+    # name with a pg_settings row, already measured. The count moves from 28
+    # to 33 for these five and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 20, got
+    assert len(got) == 33, got
+    assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
+        "SELECT set_config('lock_timeout', :lt, true), "
+        "set_config('statement_timeout', :st, true)"], got
     assert [sql for _w, sql in got if "synchronous_commit" in sql] == [
         "SELECT set_config('lock_timeout', '2s', true), "
         "set_config('statement_timeout', '10s', true), "

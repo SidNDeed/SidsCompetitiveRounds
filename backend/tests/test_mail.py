@@ -37,6 +37,7 @@ from sqlalchemy.sql.elements import TextClause
 
 import main
 import models
+import ban_gate_statements as _GATE
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.join(HERE, "..", "..", "plugin")
@@ -316,6 +317,7 @@ class FakeDb:
             for k in ("admin", "target"):
                 if a[k] == sid:
                     a[k] = tomb
+            a["affected"] = [tomb if s == sid else s for s in a.get("affected") or []]
         for c in self.cases.values():
             if c["resolved_by"] == sid:
                 c["resolved_by"] = tomb
@@ -501,6 +503,11 @@ class FakeDb:
         if sql.lstrip().startswith("SELECT id FROM players WHERE steam_id = :sid AND deleted_at IS NULL"):
             p = self.player_by_sid(params["sid"])
             return _Res([(p["id"],)] if p and p["deleted_at"] is None else [])
+        if sql.lstrip().startswith("SELECT display_name FROM players WHERE steam_id = :sid AND deleted_at IS NULL"):
+            # BAN-RECORD-1 R2: the name a new ban keeps (main._ban_kept_name), read by the ban
+            # writer after the target's identity lock: the live row's name, none without one.
+            p = self.player_by_sid(params["sid"])
+            return _Res([(p["display_name"],)] if p and p["deleted_at"] is None else [])
         if sql.lstrip().startswith("SELECT id FROM players WHERE steam_id = :sid"):
             p = self.player_by_sid(params["sid"])
             return _Res([(p["id"],)] if p else [])
@@ -836,7 +843,9 @@ class FakeDb:
                                   # Item 5: the send core binds it; the
                                   # broadcast insert does not, and takes the
                                   # column default exactly as the table does.
-                                  "via": params.get("via", "game")}
+                                  "via": params.get("via", "game"),
+                                  # migration 430: the parent's appeal mark, bound by the send core
+                                  "appeal_of": params.get("apo")}
             if self.receipt_trigger and kind in RECEIPT_TRIGGER_KINDS:
                 # migration 415's trigger, AFTER INSERT: a receipt with no
                 # request digest and the digest of the stored text. A receipt
@@ -978,7 +987,9 @@ class FakeDb:
             if self.fail_admin_actions:
                 raise RuntimeError("admin_actions insert refused (test)")
             self.admin_actions.append({"admin": params["a"], "action": params["act"],
-                                       "target": params["t"], "details": json.loads(params["d"])})
+                                       "target": params["t"], "details": json.loads(params["d"]),
+                                       "affected": list(params.get("aff") or []),
+                                       "reason": params.get("r")})
             return _Res()
         # ban core statements (no-ops here)
         if sql.lstrip().startswith("DELETE FROM steam_sessions") or "DELETE FROM i18n_portal_sessions" in sql:
@@ -986,10 +997,24 @@ class FakeDb:
         if any(f"DELETE FROM {t} WHERE player_id = :pid" in sql
                for t in ("ranked_queue", "team_queue", "ovt_queue", "ffa_queue")):
             return _Res()
-        # the ban's open-lobby seat read (migration 416's change): this fake
-        # seats nobody in a lobby, so there is no lobby row to lock
-        if any(sql.startswith(f"SELECT series_id FROM {t} WHERE player_id = :pid AND status = 'lobby'")
-               for t in ("team_queue", "ovt_queue", "ffa_queue")):
+        # the ban's open-lobby read (migration 416's change; since bans part 2a,
+        # FIX-2 class III, every open lobby the account hosts or sits in, read
+        # from the lobby table): matched by the product's own text
+        # (ban_gate_statements.BAN_LOBBY_READS). This fake seats nobody in a
+        # lobby, so there is no lobby row to lock
+        if " ".join(sql.split()) in _GATE.BAN_LOBBY_READS:
+            return _Res([])
+        # ...and the live series and started lobbies it is in (bans part 2a,
+        # S4; ban_gate_statements.BAN_VOID_READS): none here, nothing to void
+        if " ".join(sql.split()) in _GATE.BAN_VOID_READS:
+            return _Res([])
+        # ...and its purges of the account's queued post, received invites and
+        # queue leases (ban_gate_statements.BAN_CORE_PURGES): nothing held here
+        if " ".join(sql.split()) in _GATE.BAN_CORE_PURGES:
+            return _Res([])
+        # ...and the spectate leave of every live lease it holds (F2 d;
+        # ban_gate_statements.BAN_SPECTATE_LEAVE): it spectates nothing here
+        if " ".join(sql.split()) in _GATE.BAN_SPECTATE_LEAVE:
             return _Res([])
         if "SELECT COUNT(*) FROM player_bans" in sql:
             return _Res([(self.recent_bans_by_admin.get(params["adm"], 0),)])
@@ -1022,7 +1047,8 @@ class FakeDb:
             on = (("CAST(:reply_all AS boolean)" not in join or bool(params["reply_all"]))
                   and ("o.kind <> 'system_broadcast'" not in join or m["kind"] != "system_broadcast"))
             delivered_only = "e.delivery = 'delivered'" in join
-            base = {k: m[k] for k in ("id", "sender_id", "kind", "thread_id", "subject")}
+            base = dict({k: m[k] for k in ("id", "sender_id", "kind", "thread_id", "subject")},
+                        appeal_of=m.get("appeal_of"))
             envs = [(rid, e) for (mm, rid), e in self.recipients.items()
                     if on and mm == m["id"] and (not delivered_only or e["delivery"] == "delivered")]
             if not envs:
@@ -1166,7 +1192,7 @@ class FakeDb:
                 return _Res([])
             # Migration 416's change, READ OFF the SQL: an invite's sender
             # holds no handle on its mail row.
-            if "kind <> 'invite'" in sql and m["kind"] == "invite":
+            if "kind NOT IN ('invite', 'ban_appeal')" in sql and m["kind"] in ("invite", "ban_appeal"):   # and BAN-MAIL-1's
                 return _Res([])
             m["deleted_by_sender_at"] = m["deleted_by_sender_at"] or NOW
             return _Res([(1,)])
@@ -1255,6 +1281,18 @@ class FakeDb:
                     or (rearm is not None
                         and 1 <= int(rearm.group(1)) <= main.FORMATION_LOCK_TIMEOUT_MS)), sql
             return _Res([])
+        # MDPL R4: the relay-off edge takes the rows it cancels in one
+        # id-ordered pass before it writes any of them
+        # (mail_discord.RELAY_OFF_LOCK_SQL, the cancel's own predicate).
+        # Matched as the whole statement, and answered with the rows the
+        # cancel below will mark; both callers discard the answer.
+        import mail_discord as _md
+        if sql == _md.RELAY_OFF_LOCK_SQL:
+            return _Res([row for row in self.pending_dms
+                         if row.get("steam_id") == params["sid"]
+                         and row.get("relay_code") is not None
+                         and row.get("delivered_at") is None
+                         and row.get("cancelled_at") is None])
         # Deleting a mail WITHDRAWS the relay DM that has not gone out
         # yet. Undelivered only -- a DM already sent is out, and its row has
         # to survive because the thread code printed in that DM resolves
@@ -1697,12 +1735,86 @@ def test_report_snapshots_dedupes_and_posts_once():
     ch, content = db.outbox[0]
     assert ch == main.MAIL_ADMIN_CHANNEL_ID
     assert content.startswith(f"{main.MAIL_CASE_MARKER}{first['case_id']}]\n")
-    assert "<@" not in content and "@everyone" not in content and "`code`" not in content
+    # The post's typed text goes through discord_text (BOT-TEXT-ESCAPE-1):
+    # each < > @ and backtick keeps its character after a backslash, so no
+    # typed text forms a mention token. The literal lines, written out:
+    lines = content.split("\n")
+    assert r"> \<\@123\> \@everyone hi \`code\`" in lines
+    assert "Subject: Rude" in lines and lines[-1] == "Reason: harassment"
+    quoted = [ln for ln in lines if ln.startswith("> ")]
+    scanned = 0
+    for ln in quoted:
+        for i, ch in enumerate(ln):
+            if ch in "<@`":
+                scanned += 1
+                assert i > 0 and ln[i - 1] == "\\", (ln, i)        # no bare < @ or backtick
+    assert len(quoted) == 1 and scanned == 5
     again = _run(main.mail_report(res["id"], main._MailReportReq(reason="again"), _req("tokB"), db))
     assert again == first and len(db.cases) == 1 and len(db.outbox) == 1
     assert _raises(main.mail_report(res["id"], rep, _req("tokA"), db)).status_code == 404   # the sender is no recipient
     bmid = db.seed_message(ids[A_SID], [(ids[B_SID], "to", "delivered")], kind="system_broadcast")
     assert _raises(main.mail_report(str(bmid), rep, _req("tokB"), db)).detail == "cannot_report_broadcast"
+
+
+def test_channel_post_sends_allow_no_everyone_or_role_mention():
+    """The mail report post above reaches Discord only through the bot's
+    poll_channel_posts, so this test is the other half of its guarantee: the
+    escape keeps typed text from forming a mention token, and the everyone,
+    here and role mentions are held by these sends' allowed mentions, which
+    must pass AllowedMentions with everyone=False and roles=False at every
+    call that sends or edits a message, by the keyword or by a ** dict."""
+    with open(os.path.join(HERE, "..", "discord_bot.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    fns = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "poll_channel_posts"]
+    assert len(fns) == 1
+    fn = fns[0]
+
+    def held(node):
+        # discord.AllowedMentions(...) or AllowedMentions(...), everyone and
+        # roles each the literal False, no ** that could override them
+        if not isinstance(node, ast.Call):
+            return False
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+        if name != "AllowedMentions" or node.args or any(k.arg is None for k in node.keywords):
+            return False
+        kw = {k.arg: k.value for k in node.keywords}
+        return all(isinstance(kw.get(a), ast.Constant) and kw[a].value is False for a in ("everyone", "roles"))
+
+    def dict_sources(name):
+        # every value the function stores as name's allowed_mentions: a dict
+        # literal's entry, a subscript store; a dict built any other way, or
+        # with no such entry, is a None source (refused)
+        out = []
+        for n in ast.walk(fn):
+            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                for t in targets:
+                    if isinstance(t, ast.Name) and t.id == name:
+                        v = n.value
+                        if isinstance(v, ast.Dict) and not any(k is None for k in v.keys):
+                            out.extend(val for k, val in zip(v.keys, v.values)
+                                       if isinstance(k, ast.Constant) and k.value == "allowed_mentions")
+                        else:
+                            out.append(None)
+                    elif (isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) and t.value.id == name
+                          and isinstance(t.slice, ast.Constant) and t.slice.value == "allowed_mentions"):
+                        out.append(n.value)
+        return out
+
+    sends, good = 0, 0
+    for n in ast.walk(fn):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr in ("send", "edit", "reply", "send_message", "edit_message")):
+            continue
+        sends += 1
+        sources = [k.value for k in n.keywords if k.arg == "allowed_mentions"]
+        for k in n.keywords:
+            if k.arg is None:
+                sources.extend(dict_sources(k.value.id) if isinstance(k.value, ast.Name) else [None])
+        if sources and all(held(s) for s in sources):
+            good += 1
+    assert sends == 3 and good == 3, (sends, good)
 
 
 def test_spam_same_body_opens_one_case_per_day_and_bumps(monkeypatch):
@@ -1923,9 +2035,13 @@ def test_act_mute_uses_the_chat_mute_core_globally():
                          "expires_at": NOW + timedelta(hours=24), "by": ADMIN_SID, "reason": "button", "minutes": 1440}]
     case = db.cases[UUID(case_id)]
     assert case["status"] == "resolved" and case["resolved_by"] == ADMIN_SID and case["resolution"] == "mute:24h"
+    # MODLOG-1: one record per action. The mute's own record carries the
+    # case; no second modcase_act record is written for it.
     actions = [(a["action"], a["target"]) for a in db.admin_actions]
-    assert ("chat_mute", A_SID) in actions and ("modcase_act", A_SID) in actions
-    assert db.admin_actions[-1]["details"]["via"] == "discord:d-admin"
+    assert actions == [("chat_mute", A_SID)]
+    rec = db.admin_actions[-1]
+    assert rec["details"]["via"] == "discord:d-admin" and rec["details"]["case_id"] == case_id
+    assert rec["affected"] == [A_SID]
     # the muted sender can no longer mail
     assert _send_raises(db, to=[B_SID]).detail == "muted"
     # a second click is harmless
@@ -1945,8 +2061,11 @@ def test_act_ban_uses_the_ban_core_and_admin_hmac_route_agrees():
     res = _act_internal(db, case_id, "d-admin", "ban")
     assert res["status"] == "ok" and res["resolution"] == "ban"
     kinds = [type(o).__name__ for o in db.added]
-    assert kinds == ["PlayerBan", "AdminAction"]
+    assert kinds == ["PlayerBan"]
     assert db.added[0].steam_id == A_SID and db.added[0].banned_by_steam_id == ADMIN_SID
+    # MODLOG-1: the ban core's one record carries the case; no modcase_act
+    assert [(a["action"], a["target"], a["affected"]) for a in db.admin_actions] == [("ban", A_SID, [A_SID])]
+    assert db.admin_actions[-1]["details"]["case_id"] == case_id
     assert ("ban-rate", ADMIN_SID) in db.locks and ("identity", A_SID) in db.locks
     assert db.cases[UUID(case_id)]["status"] == "resolved"
     # the admin-HMAC route runs the same core; a signer/actor mismatch is refused
@@ -2202,8 +2321,13 @@ def test_turning_the_relay_off_takes_its_row_lock_before_any_write(monkeypatch):
     routes; this pins the order, the mode, and that the ON edge and a
     mail_from-only PUT take no gate.
 
+    MDPL R4: after the gate and before the withdrawal sweep, the OFF edge
+    takes the rows the sweep cancels in one id-ordered pass
+    (RELAY_OFF_LOCK_SQL), in the mode the sweep's UPDATE takes.
+
     MUTATION: move either route's gate below its UPDATE, or weaken FOR
-    UPDATE to FOR NO KEY UPDATE. Must fail."""
+    UPDATE to FOR NO KEY UPDATE, or move either route's row pass below its
+    sweep, or drop it. Must fail."""
     import mail_discord as _md
     for const in (_md.RELAY_OFF_GATE_BY_ID_SQL, _md.RELAY_OFF_GATE_BY_DISCORD_SQL):
         flat = " ".join(const.split())
@@ -2212,6 +2336,12 @@ def test_turning_the_relay_off_takes_its_row_lock_before_any_write(monkeypatch):
     # The lock the gate waits on. Weakening or dropping it undoes the gate
     # without touching it, so it is pinned from here as well.
     assert "FOR KEY SHARE OF p" in main._MAIL_FANOUT_SQL
+    # The row pass: the sweep's predicate, in id order, FOR NO KEY UPDATE.
+    flat_lock = " ".join(_md.RELAY_OFF_LOCK_SQL.split())
+    flat_cancel = " ".join(_md.RELAY_OFF_CANCEL_SQL.split())
+    assert flat_lock.endswith(" ORDER BY id FOR NO KEY UPDATE"), flat_lock
+    assert flat_lock.split(" WHERE ", 1)[1].split(" ORDER BY ")[0] == flat_cancel.split(" WHERE ", 1)[1], (
+        flat_lock, flat_cancel)
 
     def _after_gate(statements, gate):
         at = [i for i, s in enumerate(statements) if s == gate]
@@ -2221,6 +2351,9 @@ def test_turning_the_relay_off_takes_its_row_lock_before_any_write(monkeypatch):
             "a write or a row lock came before the relay-off gate", before)
         after = statements[at[0] + 1:]
         assert _md.RELAY_OFF_CANCEL_SQL in after, after
+        assert after.count(_md.RELAY_OFF_LOCK_SQL) == 1, ("the OFF edge's row pass, once", after)
+        assert after.index(_md.RELAY_OFF_LOCK_SQL) < after.index(_md.RELAY_OFF_CANCEL_SQL), (
+            "the OFF edge's row pass came after its sweep", after)
         return after
 
     # the in-game settings PUT, with a mail_from write in the same request
@@ -2281,7 +2414,7 @@ def test_delete_account_handles_every_new_table_by_name():
                     ("DELETE FROM mail_blocks WHERE blocker_id = :pid OR blocked_id = :pid", 1),
                     # moderation_cases: reporter_id and M11's resolved_by, both in the one last
                     # statement, which skips a held row (mail spam case lock lane, route B;
-                    # two deletions waiting for each other on other mail rows: item MDPL)
+                    # two deletions never wait for each other on a row: MDPL R3's key)
                     ("text(_DELETE_CASE_SCRUB_SQL)", 1),
                     ("DELETE FROM mail_bulk_grants WHERE steam_id = :sid", 1),
                     ("DELETE FROM mail_censor_hits WHERE sender_id = :pid", 1),
@@ -2458,7 +2591,8 @@ def test_a_case_mute_or_ban_whose_subject_id_is_outside_the_domain_is_refused_be
     assert ("identity", "photon_1") in db.locks and ("ban-rate", ADMIN_SID) not in db.locks
     db.players[ids[A_SID]]["steam_id"] = A_SID
     assert _act_internal(db, case_id, "d-admin", "ban")["resolution"] == "ban"
-    assert [type(o).__name__ for o in db.added[before[3]:]] == ["PlayerBan", "AdminAction"]
+    assert [type(o).__name__ for o in db.added[before[3]:]] == ["PlayerBan"]
+    assert [a["action"] for a in db.admin_actions[before[0]:]] == ["ban"]
     assert db.added[before[3]].steam_id == A_SID
     other, other_ids = _world()
     other_case = _open_case(other, other_ids)
@@ -2777,10 +2911,10 @@ def test_broadcast_obeys_the_sender_gates():
 
 
 def test_privileged_audit_rows_are_part_of_the_transaction():
-    """M10: mail's privileged actions use the STRICT audit helper — an
-    admin_actions insert that fails fails the action, nothing commits. The
-    soft helper the chat routes chose swallows the very same failure
-    (negative control), so the two are not interchangeable."""
+    """M10: mail's privileged actions use the STRICT audit writer — an
+    admin_actions insert that fails fails the action, nothing commits. Since
+    MODLOG-1 _modlog_write is the only writer and the soft helper is gone,
+    so no route can swallow the same failure."""
     db, ids = _world()
     db.add_player(ADMIN_SID, discord_id="d-admin")
     db.admins.add(ADMIN_SID)
@@ -2799,12 +2933,13 @@ def test_privileged_audit_rows_are_part_of_the_transaction():
     with pytest.raises(RuntimeError, match="admin_actions"):
         _act_internal(db, case_id, "d-admin", "dismiss")
     assert db.commits == before and not db.admin_actions
-    _run(main._log_admin_action(db, admin_steam_id=ADMIN_SID, action="x", target_steam_id=None, details={}))   # swallowed
+    # MODLOG-1: there is one writer, and it is strict everywhere (no soft
+    # twin remains to swallow the failure).
+    assert not hasattr(main, "_log_admin_action") and not hasattr(main, "_log_admin_action_strict")
     for fn in (main.admin_mail_broadcast, main.admin_mail_bulk_grant, main.admin_mail_bulk_grant_revoke,
                main._moderation_case_act):
-        src = inspect.getsource(fn)
-        assert "_log_admin_action_strict(" in src and "_log_admin_action(" not in src.replace("_log_admin_action_strict(", "")
-    assert "begin_nested" not in inspect.getsource(main._log_admin_action_strict)
+        assert "_modlog_write(" in inspect.getsource(fn)
+    assert "begin_nested" not in inspect.getsource(main._modlog_write)
 
 
 def test_case_without_its_outbox_row_does_not_commit():
@@ -2938,7 +3073,7 @@ def test_fake_db_reads_its_authorisation_off_the_production_sql():
     # the sender's branch, with its clock (migration 415's change) and its
     # invite exclusion (migration 416's change), whole
     sender_clause = re.search(r"\(m\.sender_id = :me AND m\.deleted_by_sender_at IS NULL"
-                              r" AND m\.kind <> 'invite'\s+"
+                              r" AND m\.kind NOT IN \('invite', 'ban_appeal'\)\s+"
                               + re.escape(_SENDER_CLOCK) + r"\)", detail_sql)
     assert sender_clause is not None, "the detail read's sender clause"
     for needle, sql in (("r.recipient_id IS NOT NULL", detail_sql),
@@ -3158,9 +3293,9 @@ def test_admin_without_a_players_row_acts_on_admin_users_authority():
         exc = _raises(main.admin_mail_broadcast(_bcast_req(), db))
     assert (exc.status_code, exc.detail) == (404, "admin_player_unknown")
     assert db.cases[UUID(case_id)]["resolved_by"] == ADMIN_SID and db.cases[UUID(case2)]["resolved_by"] == ADMIN_SID
-    assert [a["action"] for a in db.admin_actions] == ["mail_bulk_grant", "mail_bulk_grant_revoke", "modcase_act", "modcase_act"]
+    assert [a["action"] for a in db.admin_actions] == ["mail_bulk_grant", "mail_bulk_grant_revoke", "modcase_act", "ban"]
     assert {a["admin"] for a in db.admin_actions} == {ADMIN_SID}
-    assert [type(o).__name__ for o in db.added] == ["PlayerBan", "AdminAction"] and db.added[0].banned_by_steam_id == ADMIN_SID
+    assert [type(o).__name__ for o in db.added] == ["PlayerBan"] and db.added[0].banned_by_steam_id == ADMIN_SID
     assert ("identity", ADMIN_SID) in db.locks                        # the VALUE is still locked; there was simply no row to hold
     for fn in (main._mail_lock_admin, main._mail_lock_identities):
         assert "admin_identity_not_live" not in inspect.getsource(fn)
@@ -3315,7 +3450,7 @@ def test_every_ban_path_takes_the_identity_locks_before_the_ban_rate_lock():
     assert src.index("_mail_lock_identities(") < src.index("_mail_actor_live_or_raise(rows, req.admin_steam_id)") < src.index("_ban_rate_gate_or_raise(")
     assert "target_w=target_w" in src
     assert act.index("_mail_lock_identities(") < act.index("_mail_actor_live_or_raise(rows, actor_steam_id)") < act.index("_ban_rate_gate_or_raise(")
-    assert "_ban_rate_gate_or_raise(db, actor_steam_id, subject_sid_pre, target_w=subject_sid)" in act
+    assert "_ban_rate_gate_or_raise(db, actor_steam_id, subject_sid_pre, target_w=subject_sid," in act
     assert unban.index("_mail_lock_identities(") < unban.index("_mail_actor_live_or_raise(rows, req.admin_steam_id)") < unban.index("UPDATE player_bans")
 
 
@@ -3551,3 +3686,68 @@ def test_a_mail_send_writes_one_receipt_and_one_spam_check_and_an_invite_neither
     finish = inspect.getsource(main._mail_finish_send)
     for once in ("_mail_write_message(", "_mail_write_receipt(", "_mail_spam_check(", "_mail_rate_or_raise("):
         assert finish.count(once) == 1, once
+
+
+def _ban_gate_lines(capsys):
+    return [ln for ln in capsys.readouterr().out.splitlines() if "[BAN-GATE]" in ln]
+
+
+def test_the_lock_helper_proves_the_whole_grant_by_default_and_the_roster_alone_when_asked(capsys):
+    """_mail_lock_admin's re-proof under the lock. Its default form is the
+    whole proof (_is_admin): an actively banned roster admin is refused 403
+    "Not an admin" with one [BAN-GATE] line. roster=True (the broadcast's form)
+    proves the roster alone: the same admin gets the re-read rows back and
+    none of its statements reads player_bans. Under no ban both forms return;
+    an account not on the roster is refused by both."""
+    db, ids = _world()
+    db.add_player(ADMIN_SID)
+    db.admins.add(ADMIN_SID)
+    db.bans[ADMIN_SID] = "spam"
+    capsys.readouterr()
+    exc = _raises(main._mail_lock_admin(db, ADMIN_SID))
+    assert (exc.status_code, exc.detail) == (403, "Not an admin")
+    assert _ban_gate_lines(capsys) == ["[BAN-GATE] refused route=-"]
+    before = len(db.statements)
+    rows = _run(main._mail_lock_admin(db, ADMIN_SID, roster=True))
+    assert rows.get(ADMIN_SID) is not None
+    assert [s for s in db.statements[before:] if "player_bans" in s] == []
+    assert _ban_gate_lines(capsys) == []
+    del db.bans[ADMIN_SID]
+    assert _run(main._mail_lock_admin(db, ADMIN_SID)).get(ADMIN_SID) is not None
+    assert _run(main._mail_lock_admin(db, ADMIN_SID, roster=True)).get(ADMIN_SID) is not None
+    for kw in ({}, {"roster": True}):
+        exc = _raises(main._mail_lock_admin(db, A_SID, **kw))
+        assert (exc.status_code, exc.detail) == (403, "Not an admin"), kw
+    assert _ban_gate_lines(capsys) == []
+
+
+def test_the_bulk_grant_routes_refuse_an_admin_banned_while_waiting_for_the_lock(capsys):
+    """The bulk grant routes keep the whole proof under the lock: a roster
+    admin who passes _require_admin and is banned while the route waits for
+    the identity lock is refused 403 "Not an admin" by the lock helper's
+    re-proof, with the [BAN-GATE] line, and nothing is granted, revoked or
+    audited."""
+    db, ids = _world()
+    db.add_player(ADMIN_SID)
+    db.admins.add(ADMIN_SID)
+    db.bulk_grants[C_SID] = (40, NOW + timedelta(days=7))
+
+    def banned_under_lock(sid):
+        if sid == ADMIN_SID:
+            db.bans[ADMIN_SID] = "spam"
+    with _admin_secret():
+        for make in (lambda: main.admin_mail_bulk_grant(main._AdminMailBulkGrantReq(
+                         admin_steam_id=ADMIN_SID, hmac_signature=_sign(ADMIN_SID, "mail_bulk_grant", A_SID),
+                         steam_id=A_SID, max_recipients=40, days=7), db),
+                     lambda: main.admin_mail_bulk_grant_revoke(
+                         C_SID, ADMIN_SID, _sign(ADMIN_SID, "mail_bulk_grant_revoke", C_SID), db)):
+            db.bans.pop(ADMIN_SID, None)
+            db.on_identity_lock = banned_under_lock
+            capsys.readouterr()
+            exc = _raises(make())
+            assert (exc.status_code, exc.detail) == (403, "Not an admin")
+            assert _ban_gate_lines(capsys) == ["[BAN-GATE] refused route=-"]
+            assert ("identity", ADMIN_SID) in db.locks
+    db.on_identity_lock = None
+    assert A_SID not in db.bulk_grants and db.bulk_grants[C_SID][0] == 40
+    assert not db.admin_actions

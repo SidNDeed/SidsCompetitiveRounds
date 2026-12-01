@@ -51,6 +51,8 @@ fbcf4b3dcfbb44db	N	rule:N1	(no previous-session log yet — gets written by the 
 4199a76276474036	N	rule:N1	(placements {0})
 a7a532caa7f19800	N	rule:N1	(players unavailable)
 fd48c1054b759ba8	N	rule:N1	(self)
+939d3ca38b6f4798	N	rule:N1	({0} drawn)
+12b9e296c2fcb56a	N	rule:N1	({0} of {1} shots drawn)
 0598c8fb1fcafc54	N	rule:N1	* <color=#C8C8C8>2nd</color> - {0}g / {1} XP / Runner Up role
 d7c39a6a3788feb3	N	rule:N1	* <color=#D4894A>3rd</color> - {0}g / {1} XP / 3rd Place role (loser of LB final)
 905ab236d174b264	N	rule:N1	* <color=#FFE580>1st</color> - {0}g / {1} XP / Winner role
@@ -138,6 +140,7 @@ e9a1a8a21f79f89a	N	rule:N1	8-PLAYER DOUBLE-ELIMINATION FLOW
 92199f3eb03e1fe3	N	rule:N1	< Newer
 7c37dffe3cd849b9	N	rule:N1	< Older
 8e1cffbecc609338	N	rule:N1	< Prev
+be6679b3fda703f9	N	rule:N1	< {0} earlier, beyond the bar
 43cae6b460032efc	O	rule:O	<b>1v2 Lobby</b>
 5cbda0c7a5fabc89	O	rule:O	<b>1v2 Lobby</b>  <color=#888>(empty)</color>
 8e0c8efc54fa35ec	O	rule:O	<b>1v2 Lobby</b>  <color=#888>({0} — locks at 3)</color>
@@ -321,7 +324,8 @@ bac173ecd4e58b18	N	rule:N1	<color=#888>{0}% pen</color>
 68d71224c58674c1	N	rule:N1	<color=#888>{0}</color>  <b>{1}</b> received <color=#C8A2FF>{2}</color>  <color=#888>(gift)</color>
 8b5f2ed9c71b4f4d	N	rule:N1	<color=#8899AA>1 - 2,000 gold</color>
 9a62a06843922847	N	rule:N1	<color=#8899AA>How long are you searching? (shown to players as an expiry)</color>
-40e65024e861fed5	N	rule:N1	<color=#8899AA>Pings the Ranked Looking For Player role (max 1 per hour). Optional message:</color>
+40e65024e861fed5	O	rule:O	<color=#8899AA>Pings the Ranked Looking For Player role (max 1 per hour). Optional message:</color>
+004f87fead63083e	N	rule:N1	<color=#8899AA>Pings the role of each mode you pick, ranked or casual (max 1 per hour). Optional message:</color>
 2a30c4721b799ef8	N	rule:N1	<color=#8899AA>Search</color>
 addcf9ab68055284	N	rule:N1	<color=#8899AA>Which modes? (pick any)</color>
 11d01c5ab646d712	O	rule:O	<color=#88AAFF><b>DUO</b></color>
@@ -477,12 +481,13 @@ bb4b5f529fff1174	N	rev:77f15041270da05c rules prose: its input words are actions
 8e92ea5917efa323	N	rule:N1	<color=#FFD94D>=  TITLES  =</color>
 22e12b0d3921df43	N	rule:N1	<color=#FFD94D>APPROVED - awaiting mod update</color>
 b9513bd50f6f2b2f	N	rule:N1	<color=#FFD94D>Custom bet</color> on <color=#FFFFFF>{0}</color>
+ae605ef8a37767ca	N	rule:N1	<color=#FFD94D>Looking For Player</color> - Discord ping
 02915b624b288814	N	rule:N1	<color=#FFD94D>Map skin:</color> <color=#FFFFFF>{0}</color>
 d413a2bca5b58733	N	rev:1645df89369cccb7 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	<color=#FFD94D>Match found! Click <b>Ready Up</b>.</color>
 5201388e750ee115	N	rule:N1	<color=#FFD94D>PLACEMENT PENDING REVIEW</color> <color=#888>(last approved placement stays active)</
 2466fa8171f0d173	N	rev:4b23dd94d6bebfb6 W and L are the win and loss counts of a record, not keys	<color=#FFD94D>Ranked (series): {0}W / {1}L</color>
 f89bf703606cf6e6	N	rev:301ff591e582da90 W and L are the win and loss counts of a record, not keys	<color=#FFD94D>Ranked (series):</color> {0}W / {1}L ({2})
-0112ccb662540866	N	rule:N1	<color=#FFD94D>Ranked Looking For Player</color> - Discord ping
+0112ccb662540866	O	rule:O	<color=#FFD94D>Ranked Looking For Player</color> - Discord ping
 0278a637c0b4224f	N	rule:N1	<color=#FFD94D>Ranked Series vs You</color>
 a777582de015d6aa	N	rule:N1	<color=#FFD94D>Ranked:</color> -
 c41e0c77ac7efea0	N	rev:af4c41c22bfe60c0 W and L are the win and loss counts of a record, not keys	<color=#FFD94D>Ranked:</color> {0}W/{1}L
@@ -639,6 +644,8 @@ d565f607bd7cf6e7	O	rule:O	Admins - type to search
 efbaa99c9e12efda	N	rule:N1	After a game you played in, this sends the same logs the bug-report form sends, so a problem can be 
 d738ebfc6a7ca0bf	N	rule:N1	Aged metallic bronze with a warm gleam.
 cc6b2a579218473a	N	rule:N1	Aged wine — deep red with a brown undertone.
+e08c9e37d01c6745	N	rule:N1	Aim back on the other player
+2763ed29d47db8fd	N	rule:N1	Aim spread of the volleys
 05353af9d3b5d51e	O	rule:O	Albums have unlimited stock
 d86a6e9a016d86b1	N	rule:N1	Alert category
 49ec9e731f057222	N	rule:N1	Alert is live.
@@ -826,6 +833,8 @@ dc8238b1d7f34c18	N	rule:N1	Block debug overlay: <color=#88FF88>ON</color>
 f33f04e2451d11d0	N	rule:N1	Block debug overlay: <color=#FF9966>OFF</color>
 c7168a4f8553df38	N	rule:N1	Block rate - {0}
 ae07ebf540bffabc	N	rule:N1	Block sender
+a8bb537ea1b9dcb8	N	rule:N1	Block timing per game
+55f04ad5ab2e7904	N	rule:N1	Block timing: presses that met a shot
 574c53873b3f814c	N	rule:N1	Block {0}%
 887e9e617777d274	N	rule:N1	Block {0}? Their mail will no longer reach you. You can unblock them in Settings.
 07db9111fff3a8c5	N	rule:N1	Blocked senders ({0})
@@ -2033,6 +2042,7 @@ f30dff73c6d29fd0	N	rule:N1	Match recorded
 fe604db7833da029	N	rule:N1	Max {0} players
 9ca3a3865ed21401	N	rule:N1	Maxed
 407ca2780abce79d	N	rule:N1	Mayhem
+3a6723d56a0edd32	N	rule:N1	Measured values of how each player played. This page decides nothing.
 51281a124c61a814	N	rule:N1	Megalodon
 57f5f5efbc5990f5	N	rule:N1	Menu
 932268f69f8abd8f	N	rule:N1	Menu music: <color=#88CCFF>Default</color>
@@ -2042,8 +2052,10 @@ ea6dfcad0bbb0197	N	rule:N1	Menu update bail
 68f4145fee7dde76	N	rule:N1	Message
 b56e57d3b0ddd199	N	rule:N1	Message #{0} deleted.
 fc0146814b020018	N	rule:N1	Message (shown to every player)
+47222527c65d7310	N	rule:N1	Met an active block
 c7e4e114997188bb	N	rule:N1	Midas
 4c7bdd811c9f29e0	K	rule:K	Middle Mouse
+a63c697160dd49c3	N	rev:b1fd2636fe7666c4 the player's block presses counted in the measured play stats; names no key and no binding	Middle press
 558287ddcc3557b0	N	rule:N1	Midnight
 3b3b2afc3f0b1587	N	rule:N1	Militia Man
 aaa70f58c89e3972	N	rule:N1	Mint
@@ -2200,6 +2212,7 @@ dd08cb0724fcf19d	N	rule:N1	No data from the match server for {0}s - you may be d
 eddf8963477756fa	N	rule:N1	No leaderboard data
 478ea3e7fb37dee4	O	rule:O	No line started yet.
 7a47d99bd0426246	N	rule:N1	No log is stored for this report.
+364f64ebe7b4e5b5	N	rule:N1	No longer kept
 24649514990a1d7a	N	rule:N1	No longer possible
 d5204921aec730c6	N	rule:N1	No mail yet.
 0be6a25758e1f32b	N	rule:N1	No matches.
@@ -2235,9 +2248,14 @@ c610f55babd60201	N	rule:N1	Not enough gold for a pack
 53e9d819b2c611a2	N	rule:N1	Not granted
 b8a8dabdec32830a	N	rule:N1	Not great. Not terrible.
 bcdd436f6f0ca66e	N	rule:N1	Not in queue.
+834042f1380fc0f7	N	rule:N1	Not in this report
+6abd195283b0e8fd	N	rule:N1	Not measured in these games
 e45714907316a161	N	rule:N1	Not now
 55657e24a43eff6a	N	rule:N1	Not on sale yet
 f9f151938094b0bc	N	rule:N1	Not ready yet
+d2d620eb354fa1b5	N	rule:N1	Not recorded for these games
+cddee75548b8a9f0	N	rule:N1	Not recorded for this game
+9397a41cf66fa0e8	N	rule:N1	Not recorded in this mode
 93039e609d94a24f	O	rule:O	Not set
 db2c45d557936743	N	rule:N1	Not started
 669625e5b829ae56	N	rule:N1	Not started - buy {0} in the Shop to begin this ladder.
@@ -2448,6 +2466,7 @@ c93fa0a5953ea725	N	rule:N1	Platinum
 d4407fed7110ec61	N	rule:N1	Play Now failed
 3e9e7a22260ce183	N	rule:N1	Play Now sent - starts when your opponent presses it too
 7fe1293aa75e21cb	N	rule:N1	Play a tournament through to the end without forfeiting a single match
+8265a4c1e47468a5	N	rule:N1	Play stats are not in this report
 ddd6c173bb4cc905	N	rule:N1	Play your first ranked match here
 e53407cfe1a5156b	N	rule:N1	Player
 c4bb71c9676fdb78	N	rev:1775ad79ef9ceedc a page or section title of the info library (InfoLibrary's file scope is binding-dependent: its pages name keys through KeybindRowFace); names no key	Player Cards
@@ -2503,7 +2522,7 @@ c5b3b9f5cd30f77e	N	rule:N1	Predator
 4464d597199bdfb3	N	rule:N1	Preset {0}
 0704fc43b49bac17	O	rule:O	Preset {0} — has items an unmodded player cannot see
 97a6e94ae4eed9bb	N	rule:N1	President Meow
-f759566b7428a79b	N	rev:7580b72803876541 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Press Enable on the RANKED row first - the RLFP ping is only for ranked matches.
+f759566b7428a79b	O	rule:O	Press Enable on the RANKED row first - the RLFP ping is only for ranked matches.
 425872a6007bf097	F	rev:faf33a04a3aee3c3 fixed:Esc Escape cancels and closes; not rebindable	Press Esc to leave
 30a77f9e3bf9ae01	F	rev:e1e05ef619fea083 fixed:Esc Escape opens the game menu, where the leave is taken; Escape is reserved and not rebindable	Press Esc to leave. The match then ends as a disconnect.
 86df78d70f5dd74c	P	rule:P	Press [{0}] when ready
@@ -2625,6 +2644,7 @@ d7108e6ab5e6f45e	N	rule:N1	Ranked History
 f0ddbdf03fc9e3cf	N	rule:N1	Ranked Uniqueness %
 758692850822b276	N	rule:N1	Ranked Win Rate
 9467ad59cd362c01	N	rule:N1	Ranked build types
+53e7f4639f41c7ce	N	rev:beb865a24bee16ea a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Ranked is off - only the Casual ping can be sent. Untick the ranked modes, or press Enable on the RANKED row first.
 296fd602af2e91d6	N	rev:13b77aa7e6f922a5 rules prose: its input words are possession (both players hold the evidence; the reporter must hold the account's live Steam session), the mod's own Compare tab, being at the keyboard and a verdict that binds to its evidence; the ban paragraph (24 Nov) adds none; it names no rebindable key	Ranked only works if results can be trusted. The short version: every report is signed and identity-
 28c2d827acda4509	N	rule:N1	Ranked series
 75b494a0a2d8f1b4	N	rule:N1	Ranked turned ON so your tournament results record - and it stays ON after the match. Turn it off in
@@ -2715,6 +2735,7 @@ d3c9dbb10b2776ca	N	rule:N1	Region distribution
 a07fb548bac333c5	N	rule:N1	Rejected: {0}
 c6240d696b95c745	N	rule:N1	Rejoin
 cce7155371fc2668	N	rev:2171f8408984c6f0 a live-scoreboard stat label (TabStatsOverlay.EnsureLocaleStrings is binding-dependent: it names the scoreboard key through KeybindRowFace); names no key	Reload
+5e26878441512323	N	rule:N1	Reload time
 35360f9710e17843	N	rule:N1	Reloader
 2b8ca1c6f332d7ac	N	rule:N1	Rematch?
 71bc625305721ab9	N	rule:N1	Remote Killer
@@ -2970,6 +2991,8 @@ c57c6f7f29a8f6c4	O	rule:O	Shop listing name only - the Music tab and now-playing
 e8e881cb4aed8c97	N	rule:N1	Shortest Game
 2c73b59dd01bb6b2	N	rule:N1	Shortest game
 2179f8207fe678c2	N	rule:N1	Shots
+b865d84106ba385e	N	rule:N1	Shots per magazine
+57ff34b647673fdf	N	rule:N1	Shots that reached the player
 da679c68be32dbac	N	rule:N1	Show Discord on leaderboard: <color=#888>link Discord first</color>
 0b42ec74cc3cc659	N	rule:N1	Show Discord on leaderboard: <color=#88FF88>ON</color>
 4d9856099b56f185	N	rule:N1	Show Discord on leaderboard: <color=#FF9966>OFF</color>
@@ -3054,6 +3077,7 @@ c90b3620b9c40f5f	N	rule:N1	Solo extra pick (host): ON
 e8f8b26ed596c303	N	rule:N1	Solo none
 f427ba4627d9eebb	N	rev:8cac352a1fa9c562 the 1v2 record head (NativeUI.OvtRecordHead: the My Stats record box and the Leaderboard detail panel's record line): {0}W / {1}L are the solo win and loss counts, ({2}) their share; W and L name no key	Solo {0}W / {1}L ({2})
 ad4c0e8211de1e43	N	rev:f3dda52624189ae8 the 1v2 line of the session report (PostSessionReport.OvtLine): {0}W/{1}L are the solo win and loss counts; W and L name no key	Solo {0}W/{1}L
+4a6452e91c85ab5b	N	rule:N1	Some presses were not recorded
 22959ede33b65d25	N	rule:N1	Sorry!
 8b335a234e4193e8	N	rule:N1	Sort:
 b4e3efeba10e84f7	N	rule:N1	Sound
@@ -3413,6 +3437,7 @@ f52ef417a69ee2f6	N	rule:N1	Time left now: {0}
 0e16b12bbe3d1a81	N	rule:N1	Time left: {0}
 93174570f1653625	N	rule:N1	Time served
 f54d4c1fe052a104	N	rule:N1	Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot
+a07ebbab3cffdfd7	N	rule:N1	Time to the first volley
 698e542479926ac3	N	rule:N1	Time's up - {0} picked automatically.
 ef05d2d5e9a28b0f	N	rule:N1	Time: {0}
 018514a3d58aa083	N	rule:N1	Timeline
@@ -4319,6 +4344,7 @@ f8acd4ea8b53c8e6	N	rule:N1	Your picks
 4c19162ad3fa67a9	N	rule:N1	Your ping to the relay is high ({0} ms)
 07165fcd109bbf91	N	rule:N1	Your placements:  <color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rd
 a1a912243dc59524	N	rule:N1	Your placements: <color=#888>no completed tournaments yet</color>
+765f7428ea9cfd93	N	rule:N1	Your play
 a864cd8d188c41cc	N	rule:N1	Your proposal is to {0}: send it or cancel it first
 772d130344e5def0	N	rule:N1	Your proposal to {0} is waiting
 f1a69beeabd980c7	N	rev:56455244dc4f092a rules prose: its input words are actions (press block, hold jump), the mod's own buttons and tabs, possession (hold a rung) or articles, numerals and variables; it names no rebindable key	Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's 
@@ -4345,6 +4371,7 @@ e58cbe07556ca47d	N	rule:N1	actions, 30 UTC days
 e62854369199d65b	N	rule:N1	advanced
 082ccb0d65fc9382	N	rule:N1	advisory
 47899b0bf8c2b9dd	N	rule:N1	after a handful of series
+e6b350df97957c29	N	rule:N1	aim error, degrees
 d8010d74929ce9a0	N	rule:N1	also locks when any game is decided
 ca0de51d37da5248	N	rule:N1	always earns x1.5 pay
 9c22dec522b1a743	N	rule:N1	an empty slot - no crash, no fallback
@@ -4365,6 +4392,8 @@ b1fae58e612a8574	N	rule:N1	bad frame PNG: {0}
 e3a0236aff92bf1b	N	rule:N1	bans written, 12 months
 d4935ba458a53152	N	rev:52e2e41a64d43e09 a keyboard-guide label at a fixed physical cap, or the guide's heading and legend; the Fill producer colours each cap from the bindings, the label names the cap itself	base game
 30cb48da002c0263	N	rule:N1	before asking in Discord
+97b31769f73191bb	N	rule:N1	block active when the shot arrived
+fe580ac055adf9ea	N	rule:N1	block not active when the shot arrived
 0d3dc2fcafd63a4c	N	rule:N1	blocked senders never reach you anyway
 83e43e66b11a38d8	N	rule:N1	blocking: 0 damage + 2x return impulse
 492b8e7e76f67d82	N	rule:N1	borrows the banned account's copy of the game
@@ -4512,10 +4541,15 @@ b51992409edca91e	N	rule:N1	match data unavailable
 861be15995b350b7	N	rule:N1	match goes live
 ae3f48c37cab3c6b	N	rule:N1	matches always use your picks regardless
 d095d2d4194c396b	N	rule:N1	menu code cannot matter mid-match
+62a59e4feff30802	N	rule:N1	middle over {0} magazines
+939a6618a05152c9	N	rule:N1	middle over {0} reloads
+122a3a979b28abe1	N	rev:fbbfcdbdcd54afcc the player's block presses counted in the measured play stats; names no key and no binding	middle press {0}
+55e859eac90b9909	N	rule:N1	middle time after sight came back, {0} times
 95e6d93bf41f6cdc	N	rule:N1	missing frames: have {0} of {1}
 7dd30f0a95d522bf	N	rev:5cb2e60aa382f7fd a keyboard-guide label at a fixed physical cap, or the guide's heading and legend; the Fill producer colours each cap from the bindings, the label names the cap itself	mod
 aa50bfd83ec8c810	N	rule:N1	mod-issued
 4bf611ca20f506ef	N	rule:N1	mod-issued: queue / 2v2 / tournament / ranked FFA = ranked
+41639ece9f035450	N	rule:N1	ms against the shot reaching the player
 1d4c4223850b4c5a	O	rule:O	music album
 19a3ae6e5d002af9	N	rule:N1	must be exactly 512x512 (got {0}x{1})
 4448b532f041bf03	N	rule:N1	mutual forfeit
@@ -4539,6 +4573,7 @@ ea42e0f58f16d642	N	rule:N1	no cards recorded
 b17083d98d1b46c5	N	rule:N1	no expiry recorded
 52618cd3e57bb3e4	N	rule:N1	no moderator action is recorded
 2ecd6485173e509e	N	rule:N1	no opponent has taken 3+ series from them
+55dc59a2c5318ba8	N	rev:a8c2df4c9af585f4 the player's block presses counted in the measured play stats; names no key and no binding	no press met a shot
 2220d7c0a8777ada	N	rule:N1	no profit at these odds
 2da59d3e2b18218b	O	rule:O	no rating or gold recorded for this set
 3b51171733348d8d	N	rule:N1	no rating, gold or XP recorded for this set
@@ -4564,17 +4599,20 @@ ab72048da17149f9	N	rule:N1	not recorded (older block format)
 6d03d89dc843abae	O	rule:O	not recorded for this mode
 7f29bc27e0084c80	N	rule:N1	not recorded for this set
 61511d96f3962af4	N	rule:N1	not recorded yet
+5245d4fe67c6147b	N	rule:N1	not seen in these games
 6dd42b86329428d0	N	rule:N1	not supported for this mode
 0feca720e2c29daf	N	rule:N1	nothing
 7c6b93acbc4088c2	N	rule:N1	nothing - vanilla has no surface for them
 2d3ec7acb5b76ef1	N	rule:N1	nothing moves until you accept a proposal
 596762aa778b7090	N	rule:N1	nothing waits
 11ef3b2ae60a4251	N	rule:N1	now: <b>{0}</b>
+bebd2ee237c4f3d0	N	rule:N1	of the {0} drawn
 387705e610ae9aa6	N	rule:N1	off falls everyone back to orange/blue
 0f6398a20a4a0c7b	N	rule:N1	off is crisper and slightly faster
 6de678ac69b4a585	N	rule:N1	off is flat but faster
 d0b889affc17a0df	N	rule:N1	off keeps lighting and drops the beams
 c3f2d0282552cecc	N	rule:N1	on the boards and in chat
+d1e835ab72b50268	N	rule:N1	on the contact
 4e03cf1546b316d4	N	rule:N1	once Discord is linked, mail reaches you when the game is closed and you can reply from there
 0782adb78e6c9b99	N	rule:N1	one +24h extension
 286e61e5c91f2963	N	rule:N1	one 0.3s block window
@@ -4621,6 +4659,8 @@ a0dbb0e848a16186	N	rule:N1	png_base64 is not valid base64
 edc079e759d1a31c	N	rule:N1	point lost
 84042146ce1d2bd8	N	rule:N1	point won
 cd09e18a9bd74eda	N	rev:c7bc2c051f5fb982 a block-window diagram label: the block press is the action, whatever key it is bound to	press
+51c1c7e2ebf7ab40	N	rule:N1	pressed after
+7e155532e2c42711	N	rule:N1	pressed before the shot arrived
 e80721793c24ae14	N	rule:N1	private
 4abdfc6d463e258e	O	rule:O	pts
 dab08e27cd07eac7	N	rule:N1	race target not recorded for {0} of {1} games
@@ -4708,6 +4748,7 @@ b7cc486b61767945	N	rev:51af7edfb8348be7 names the Chat overlay mode control by i
 d1788f386fb5e576	N	rule:N1	the host
 2e0208d46435e152	N	rule:N1	the list could not be read. Refresh below tries again.
 2ae3c576b064f9ab	N	rule:N1	the menu stays audible either way
+af0beb13c27a12cf	N	rule:N1	the middle aim error, {0} volleys
 dead726bfa96a471	N	rule:N1	the mod?
 bcc4f14edd389f80	N	rule:N1	the oldest from {0}
 b9ea5e0625a2a168	N	rule:N1	the oldest from {0}; {1}
@@ -4716,6 +4757,7 @@ f81193dba23ed088	N	rule:N1	the request failed
 6c57af8a1dc405c6	N	rule:N1	the server gave no reason
 887359911078669e	N	rule:N1	the shipped default; 0 is a mode rather than a short timer, because chat then never appears in game
 8b3d14a4b909afa0	N	rule:N1	the shipped default; menus only, never match data, so switch to the order you read fastest
+af0e9745e71a76b4	N	rule:N1	the shot arrives
 77ca2284c1b7b015	N	rule:N1	the styled name - minus glow and typeface
 9962e1b7c7e5b7ce	N	rule:N1	the translators could not be read
 8ddaf6fcd4890bd9	N	rule:N1	there is no region detection to reset TO, and a deliberate regional choice should not revert to the 
@@ -4840,20 +4882,27 @@ cc3dd7d00b80a320	N	rule:N1	{0} is back
 1ab5b75b0bfcc6c6	N	rule:N1	{0} item(s), {1} cop(ies) out there.
 a2df9cb008e9644c	N	rev:24567407ced4bc49 a key-press statistic: counts presses, names no key	{0} keys/s
 b752606308eb98d0	N	rule:N1	{0} kills   {1} dmg
+aa4b21393cc904e9	N	rule:N1	{0} later, beyond the bar >
 001884b8acd83d0b	N	rule:N1	{0} left
 c10f2aad3e477322	N	rule:N1	{0} losses
 1c04abac777e7a98	N	rule:N1	{0} lost {1}
 da5d5190f132c404	N	rev:e5fcf01c380e95a3 W and L are the win and loss counts of a record, not keys	{0} matches ({1}W / {2}L)  WR: {3}%
+6adef800b7cf02ab	N	rule:N1	{0} met an active block
 b9e7312c9f0f882c	N	rule:N1	{0} min ago
 a99cdd5600a04d5e	N	rule:N1	{0} min left
 24a671e0a3c778d3	N	rule:N1	{0} minutes
 3c784acc314dd9a2	N	rule:N1	{0} months ago
 f8e76b1a3ae5fb12	N	rule:N1	{0} more than the 7-day mean of {1}
+077f526ece7d052b	N	rule:N1	{0} ms
+bdacdf996e4d7c1c	N	rule:N1	{0} ms after
+eab5eb3662909ea3	N	rule:N1	{0} ms before
 85a9a4bcdeb72a56	N	rule:N1	{0} not shown
+7388d66750e086fa	N	rule:N1	{0} of {1}
 af84949b68ff2cac	N	rule:N1	{0} of {1} - {2} to go.
 b3f19c8d689d6d64	N	rule:N1	{0} of {1} cards
 94c222fcb7e9dab6	N	rule:N1	{0} of {1} characters
 34a29e66b8dab03b	N	rule:N1	{0} of {1} entries are listed.
+f7836c4a51398ff8	N	rule:N1	{0} of {1} games drawn
 f485646d5daaedec	N	rule:N1	{0} of {1} games timed
 ce9deb48ef00eef4	N	rule:N1	{0} of {1} left
 cad30e5088e0d1f1	O	rule:O	{0} of {1} lines started.
@@ -4871,6 +4920,7 @@ d77462714935d504	N	rule:N1	{0} players could not connect. Re-forming the lobby w
 65d4768dbb287c5c	N	rule:N1	{0} players ranked
 62abf774b7f12a08	N	rule:N1	{0} ready! Joining...
 8c84550e3a48dec0	N	rule:N1	{0} reported {1}
+5cd8bcdaba74b611	N	rule:N1	{0} s
 d595ebb54c6031b1	N	rule:N1	{0} s window
 e515dbabaae121a1	N	rule:N1	{0} searching
 9feaed12a10288e4	N	rule:N1	{0} sec
@@ -4880,6 +4930,7 @@ e515dbabaae121a1	N	rule:N1	{0} searching
 273dfbbd54840a6d	O	rule:O	{0} series - {1} to go.
 fdbd930f257ec2e3	N	rule:N1	{0} series played
 6c462948b80bf66d	N	rule:N1	{0} shards
+50feafdf8fbd5506	N	rule:N1	{0} shots reached the player
 37f80fabf67d32cd	N	rule:N1	{0} submissions already awaiting review — wait for those first
 2a700ab30dddcc9d	N	rev:6f511835808ea0b0 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	{0} tiers - click to see them all
 3a0bdc132cd5be4c	N	rule:N1	{0} total
@@ -4899,6 +4950,7 @@ ede603596bcc748d	N	rule:N1	{0}'s binder - no cards yet
 4cd9d3aecdc15091	N	rule:N1	{0}'s binder - {1} cards
 bf6f301e2a351e01	N	rule:N1	{0}'s binder - {1} of {2} cards
 b4be910bc862aeca	N	rule:N1	{0}'s binder is private - they can still propose a trade to you
+ead8e02329299390	N	rule:N1	{0}+°
 8425f2fb8804ce88	N	rule:N1	{0}, also used by one other account
 a15bc40d76849c9f	N	rule:N1	{0}, also used by {1} other accounts
 619b8946bc05bc17	N	rule:N1	{0}, last on {1}
@@ -4930,6 +4982,7 @@ efa44f94c83252bf	N	rule:N1	{0}, used by no other account
 33279a7d64b9594e	N	rule:N1	{0}-card draw
 3794e1ee399ff587	N	rule:N1	{0}-player FFA
 06869a27250bbb2b	N	rule:N1	{0}-player FFA starting in 5 seconds!
+57eef5b9d4fdaa0d	N	rule:N1	{0}-{1}°
 2968d53cd798cf7f	N	rev:2a94ab6fdd365b71 'not bound' is a performance setting with no config entry, not an input binding	{0}: <color=#888>(not bound)</color>
 22d79b7411b323a4	N	rule:N1	{0}: <color=#FF9966>OFF</color>
 dda3e8d0871cf0a2	O	rule:O	{0}: rating {1}

@@ -870,6 +870,12 @@ class HealthResponse(BaseModel):
     # degraded arm reads only this process's cache (broken, the word of a
     # found schema, else unknown). Absent on a build before trading.
     pc_trading: str | None = None
+    # pc_trade_gold_build: gold in a card trade (migration 434), the marker
+    # "tg1-434" that exists only to be probed (#306). pc_trade_gold: "on" or
+    # "off" and nothing else (main._pc_trade_gold_word; the degraded arm,
+    # with no database, reads "off"). Both absent on a build before 434.
+    pc_trade_gold_build: str | None = None
+    pc_trade_gold: str | None = None
     # ffa_hold_fences: which generation of the FFA readmission-hold fences this
     # build carries (main._FFA_HOLD_FENCES; 1 = migration 325's held_until /
     # held_lobby honoured by the janitor lapse sweep, the poll's 3-hour sweep
@@ -1073,6 +1079,13 @@ class HealthResponse(BaseModel):
     # without it raises instead of silently leaving the key out. Absent on
     # any build before that batch, which is how the old build reads.
     pc_motion: int
+    # motion_size_build: release-train verification plumbing, not a design
+    # mechanism (1 = the atlas route answers the larger size names too). Build
+    # identity only: the literal 1 in each of main.health_check's two
+    # HealthResponse constructors (the answer with the database and the
+    # degraded answer), equal on both roles by construction. Probed by the
+    # release train, read by nothing else (#306). No default; absent before it.
+    motion_size_build: int
     # title_ladders: how many ladders the catalogue this build serves holds
     # (main._title_ladders_health_word -> title_ladders.LADDERS): 32 on the
     # five-tier build (board row 29). DERIVED on every request from the list
@@ -1315,6 +1328,18 @@ class HealthResponse(BaseModel):
     # (the standby, and the primary before its first census). A measured
     # value, not a marker.
     quarantine_needs_decision: int
+    # held_report_rewrite_owed / _oldest_s / _unable: the held-report walk of
+    # item 43 (main._qscrub_health). owed: how many account deletions are
+    # still owed a walk of the held reports (deleted_steam_ids rows whose
+    # held_rewritten_at is NULL) by this process's last probe; oldest_s the
+    # age in seconds of the oldest of them; both -1 before a probe, on the
+    # standby and without the signing secret, while a failed pass keeps the
+    # last probe's two values (unable then says so). unable: why the pass cannot
+    # work ("no signing secret", "standby", "pass failed", "not run"), or ""
+    # when it ran. Measured values, not markers.
+    held_report_rewrite_owed: int
+    held_report_rewrite_oldest_s: int
+    held_report_rewrite_unable: str
     # ban_cap_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_CAP_BUILD; 1 = this build writes an end on every
     # ban, at most models.BAN_MAX_HOURS after its start). It names build
@@ -1332,6 +1357,13 @@ class HealthResponse(BaseModel):
     # by construction; probed by the release train and read by nothing else
     # (#306). No default, as above. Absent on any build before it.
     aer_popgate_build: int
+    # voided_streak_build: release-train verification plumbing, not a design
+    # mechanism (main._VOIDED_STREAK_BUILD; 1 = in this build every streak
+    # walk leaves a voided series or game out). It names build identity only,
+    # equal on both roles by construction; probed by the release train and
+    # read by nothing else (#306). No default, as above. Absent on any build
+    # before it.
+    voided_streak_build: int
     # admin_evidence_population: the outcome of this process's most recent
     # build attempt of the evidence report's display population, or of a
     # start-up build that failed before it reached an attempt
@@ -1346,8 +1378,8 @@ class HealthResponse(BaseModel):
     # delete_player_data writes moderation_cases only in its last statement,
     # which skips a row another transaction holds, and the janitor finishes a
     # skipped row; a mail send keeps its order; the retention sweep waits for
-    # no row lock; the open item MDPL, two deletions against each other on
-    # mail rows that are not case rows, is not in it). It names build
+    # no row lock; MDPL, the deletion's lock order against other writers and
+    # its bounded new attempts, is not in it). It names build
     # identity only. A code
     # constant, equal on both roles by construction, so the train can read it
     # through the edge; the lane adds no route and no key to any answer, and
@@ -1355,6 +1387,110 @@ class HealthResponse(BaseModel):
     # 780, 794). Probed by the release train and read by nothing else (#306).
     # No default, as above. Absent on any build before it.
     mail_spam_case_lock_build: int
+    # modlog_build: release-train verification plumbing, not a design
+    # mechanism (main._MODLOG_BUILD; 1 = this build writes the moderator
+    # log's records with the columns of migration 420 and serves its read).
+    # It names build identity only. A code constant, equal on both roles by
+    # construction, so the train can read it through the edge; this is the
+    # key that tells a stale box from a refreshed one (learnings 780, 794,
+    # 1186). Probed by the release train and read by nothing else (#306). No
+    # default, as above. Absent on any build before it.
+    modlog_build: int
+    # admin_overview_build: release-train verification plumbing, not a design
+    # mechanism (main._ADMIN_OVERVIEW_BUILD; 1 = this build serves the admin
+    # pages' three reads and writes activity_hourly, migration 432). It names
+    # build identity only. A code constant, equal on both roles by
+    # construction. Read by the train and by the client's admin pages. No
+    # default, as above. Absent on any build before it.
+    admin_overview_build: int
+    # qapply_build: release-train verification plumbing, not a design
+    # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
+    # FFA report and its Credit route pays XP and gold without ratings). It
+    # names build identity only. A code constant, equal on both roles by
+    # construction. Probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    qapply_build: int
+    # ban_sweep_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_SWEEP_BUILD; 1 = this build refuses an actively
+    # banned account on every state-changing route and voids its open series
+    # and lobbies when the ban is written). It names build identity only. A
+    # code constant, equal on both roles by construction, so the train can
+    # read it through the edge; this is the key that tells a stale box from a
+    # refreshed one (learnings 780, 794). Probed by the release train and read
+    # by nothing else (#306). No default, as above. Absent on any build before
+    # it.
+    ban_sweep_build: int
+    # ban_answers_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_ANSWERS_BUILD; 1 = in this build GET /mod/check
+    # reads the ban of an id that has no players row too, and the account
+    # deletion refuses an account under an active ban). It names build
+    # identity only. A code constant, equal on both roles by construction, so
+    # the train can read it through the edge; this is the key that tells a
+    # stale box from a refreshed one (learnings 780, 794, 1186). Probed by the
+    # release train and read by nothing else (#306). No default, as above.
+    # Absent on any build before it.
+    ban_answers_build: int
+    # ban_record_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_RECORD_BUILD; 1 = in this build a ban keeps the
+    # account's name and the moderators' details, the admin list answers them,
+    # POST /api/v1/admin/ban/details writes them and the account deletion
+    # clears them). It names build identity only. A code constant, equal on
+    # both roles by construction, so the train can read it through the edge;
+    # this is the key that tells a stale box from a refreshed one (learnings
+    # 780, 794, 1186). Probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    ban_record_build: int
+    # bot_text_build: release-train verification plumbing, not a design
+    # mechanism (main._BOT_TEXT_BUILD; 1 = in this build typed text in the
+    # api's Discord posts and DMs and in the bot's messages passes one helper
+    # once). It names build identity only. A code constant, equal on both
+    # roles by construction, so the train can read it through the edge; this
+    # is the key that tells a stale box from a refreshed one (learnings 780,
+    # 794). Probed by the release train and read by nothing else (#306). No
+    # default, as above. Absent on any build before it.
+    bot_text_build: int
+    # account_deletion_lock_build: release-train verification plumbing, not
+    # a design mechanism (main._ACCOUNT_DELETION_LOCK_BUILD; 1 = in this
+    # build delete_player_data and the pending_dms writers take their locks
+    # in one order, and a deletion that PostgreSQL ends as a deadlock victim
+    # runs again within its deadline). It names build identity only. A code
+    # constant, equal on both roles by construction, so the train can read
+    # it through the edge; the lane adds no route and no key to any answer,
+    # and this is the key that tells a stale box from a refreshed one
+    # (learnings 780, 794). Probed by the release train and read by nothing
+    # else (#306). No default, as above. Absent on any build before it.
+    account_deletion_lock_build: int
+    # lfp_casual_build: release-train verification plumbing, not a design
+    # mechanism (main._LFP_CASUAL_BUILD; 1 = this build admits a casual-only
+    # looking-for-players request of a player with ranked off, keeps one
+    # cooldown over both kinds, and answers rows naming casual only to a poller
+    # that declares the casual kind). It names build identity only. A code
+    # constant, equal on both roles by construction, so the train can read it
+    # through the edge; this is the key that tells a stale box from a
+    # refreshed one (learnings 780, 794, 1186). Probed by the release train
+    # and read by nothing else (#306). No default, as above. Absent on any
+    # build before it.
+    lfp_casual_build: int
+    # review_calibrate_build: release-train verification plumbing, not a
+    # design mechanism (main._REVIEW_CALIBRATE_BUILD; 1 = this build carries
+    # the counting tool backend/api/review_calibrate.py, which the app does
+    # not import). It names build identity only. A code constant, equal on
+    # both roles by construction, so the train can read it through the edge;
+    # the tool has no route, so this is the key that tells a stale box from a
+    # refreshed one (learnings 780, 794, 1186). Probed by the release train
+    # and read by nothing else (#306). No default, as above. Absent on any
+    # build before it.
+    review_calibrate_build: int
+    # session_stats_build: the build marker of the session report's play figures
+    # (SESSION-STATS-1), release-train verification plumbing, not a design
+    # mechanism (main._SESSION_STATS_BUILD; 1 = this build attaches the measured
+    # play figures to a session report asked for with stats=1). It names build
+    # identity only. A code constant, equal on both roles by construction, so the
+    # train can read it through the edge; the figures show only in such a report,
+    # so this is the key that tells a stale box from a refreshed one (learnings
+    # 780, 794, 1186). Probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    session_stats_build: int
     # build_manifest: the SHA-256 of the build-manifest.json this image's build
     # wrote (build_manifest.py: the build context's digest and the identity of
     # every installed wheel and .deb), "absent" when the process was not
@@ -1381,6 +1517,37 @@ class HealthResponse(BaseModel):
     # only; never anything about the list's contents or any address. No
     # default.
     conn_ranges: str
+    # alt_signals_build: release-train verification plumbing, not a design
+    # mechanism (main._ALT_SIGNALS_BUILD; 1 = this build may record the
+    # alternate-account signals at a verified sign-in while a key is loaded,
+    # deletes them with the account, and runs their retention pass on the
+    # primary). It names build identity only. A code constant, equal on both
+    # roles by construction, so the train can read it through the edge.
+    # Probed by the release train and read by nothing else (#306). No
+    # default, as above. Absent on any build before it.
+    alt_signals_build: int
+    # alt_signals_key: the loaded signal key's id, or "absent" (none set) or
+    # "refused" (the value set failed its check): alt_signals.key_word(). The
+    # id only, never the key. In memory, so both arms answer it. No default.
+    alt_signals_key: str
+    # alt_ban_build: release-train verification plumbing, not a design
+    # mechanism (main._ALT_BAN_BUILD; 1 = this build carries ALT-BAN-1: the
+    # region reader, and the recording of a verified connection of an account
+    # under an active ban, kept while the ban stands). Build identity only. A
+    # code constant, equal on both roles by construction. Probed by the release
+    # train and read by nothing else (#306). No default. Absent before it.
+    alt_ban_build: int
+    # ban_mail_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_MAIL_BUILD; 1 = this build carries BAN-MAIL-1: the
+    # ban session's mint, its three routes and the appeal). Build identity
+    # only. A code constant, equal on both roles by construction. Probed by the
+    # release train and read by nothing else (#306). No default.
+    ban_mail_build: int
+    # ban_region_file: geo_region.file_word(): "absent" (no file staged),
+    # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
+    # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
+    # the file's records. No default.
+    ban_region_file: str
     # Which ROLE answered. Before this, /health was byte-identical on the
     # primary and on the read standby -- same status, same version, same
     # database -- so nothing on the network could tell a box that SKIPS writes

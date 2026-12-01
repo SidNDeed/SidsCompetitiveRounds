@@ -38,6 +38,11 @@ def run(coro):
 # ── the feed's rows, built by the api's own functions ──────────────────────
 
 def feed_row(r, f, gate=(40, 6)):
+    # QAPPLY-1: D1's gate is the list's verdict (_qapply_verdict's dict);
+    # the pinned texts were written for the verdict of (later games, players).
+    if isinstance(gate, tuple):
+        ok, why = main._quarantine_accept_verdict(*gate)
+        gate = {"can_accept": ok, "accept_blocked_reason": why, "can_credit": not ok}
     v = fx.judge(main, r, f)
     out = {"id": str(r["id"]), "mode": r["mode"], "group": str(r["group_id"]) if r.get("group_id") else None,
            "family": main._triage_family(r["mode"], r["reason"], v["match"] is not None),
@@ -118,8 +123,9 @@ def _namespace(clock, feed, channel, source_tree, names):
     ns = {"discord": qb.FAKE_DISCORD, "aiohttp": qb.FAKE_AIOHTTP, "bot": qb.FakeBot(channel),
           "http_session": feed, "API_SECRET_KEY": qb.KEY, "API_BASE_URL": "http://api:8000",
           "ADMIN_CHANNEL_ID": qb.ADMIN_CHANNEL, "time": types.SimpleNamespace(monotonic=lambda: clock.t),
-          "asyncio": types.SimpleNamespace(sleep=sleep), "datetime": FakeDatetime, "timezone": timezone,
-          "timedelta": timedelta, "tasks": _fake_tasks(),
+          "asyncio": types.SimpleNamespace(sleep=sleep, wait_for=asyncio.wait_for),   # wait_for: item 43's bound
+          "datetime": FakeDatetime, "timezone": timezone,
+          "timedelta": timedelta, "tasks": _fake_tasks(), "re": re,
           "print": lambda *a, **k: out.append(" ".join(str(x) for x in a))}
     body = []
     for node in source_tree.body:
@@ -139,7 +145,7 @@ def new_bot(feed, channel=None, clock=None):
     channel = channel or qb.FakeChannel(clock)
     ns = _namespace(clock, feed, channel, qb.TREE,
                     lambda n: n.startswith(("_qdigest", "_qdig", "QDIGEST_", "QDIG_"))
-                    or n == "poll_quarantine_digest")
+                    or n in ("poll_quarantine_digest", "_escape_md"))   # the digest's names pass _escape_md
     return ns, channel, clock
 
 
@@ -175,8 +181,8 @@ GOLDEN = (
     "- Cedar: 0, 2, 13\n"
     "- Fern: 0, 0, 10\n"
     "Reported by Ash. 1 report.\n"
-    "What you can do: in the Admin tab, Rejected Reports. Accept only marks the report as approved for a "
-    "later ordered replay; it records nothing now. Discard marks it as dismissed. Accept is blocked: "
+    "What you can do: in the Admin tab, Rejected Reports. Accept records the game with its ratings, wins, "
+    "XP and gold. Discard marks it as dismissed. Accept is blocked: "
     "6 players have played rated games since; adding this game now would need a full replay.\n"
     "[c2c2c2c2]\n"
     "\n"
@@ -190,8 +196,8 @@ GOLDEN = (
     "- Birch: 0, 3, 20\n"
     "- Fern: 0, 0, 3\n"
     "Reported by Ash. 1 report.\n"
-    "What you can do: in the Admin tab, Rejected Reports. Accept only marks the report as approved for a "
-    "later ordered replay; it records nothing now. Discard marks it as dismissed. Accept is blocked: "
+    "What you can do: in the Admin tab, Rejected Reports. Accept records the game with its ratings, wins, "
+    "XP and gold. Discard marks it as dismissed. Accept is blocked: "
     "6 players have played rated games since; adding this game now would need a full replay.\n"
     "[c3c3c3c3]")
 
@@ -352,7 +358,8 @@ def test_names_are_escaped_and_kept_to_one_line():
     ns, channel, _ = new_bot(feed)
     run(ns["poll_quarantine_digest"]())
     (msg,) = texts(channel)
-    assert "- \\*\\*Du\\_ne\\*\\* @everyone: 5, 11, 31 (winner)" in msg
+    # @ is escaped too: the digest's names pass _escape_md (BOT-TEXT-ESCAPE-1)
+    assert "- \\*\\*Du\\_ne\\*\\* \\@everyone: 5, 11, 31 (winner)" in msg
 
 
 # ── the two compatibility directions ───────────────────────────────────────
@@ -404,7 +411,9 @@ def test_names_inside_the_reason_reach_discord_escaped_and_inert():
     (msg,) = texts(channel)
     assert "**ALERT**" not in msg, "a name reached Discord with its markdown live"
     assert "https://" not in msg, "a name reached Discord as a live link"
-    assert "\\*\\*ALERT\\*\\* https: //evil.example" in msg
+    # the name helper's scheme break: a zero-width space after the colon; the
+    # digest's name limit applies to the escaped text (BOT-TEXT-ESCAPE-1)
+    assert "\\*\\*ALERT\\*\\* https:​//evil.e..." in msg
 
 
 # Keys of a feed row that are structure, not text a person wrote; every
@@ -583,3 +592,19 @@ def test_the_reminder_says_when_it_stopped_counting():
     (msg,) = texts(channel)
     assert msg.startswith("Held game reports: at least 2 games still need a decision (counting stopped: "
                           "1 held report was not yet described)"), msg
+
+def test_r9_the_digest_says_what_accept_does_now():
+    """STACK-SEAM-1 R9: since QAPPLY-1 Accept records the held game (its
+    ratings, wins, XP and gold); the digest says so, and no text of the bot
+    or the api says that Accept records nothing or waits for a later replay.
+    Credit is not named while no control of the bot or the client offers it."""
+    import re
+    ns, _channel, _ = new_bot(FakeFeed(live_feed()))
+    line = ns["QDIG_WHAT_YOU_CAN_DO"]
+    assert "Accept records the game with its ratings, wins, XP and gold." in line, line
+    assert "Credit" not in line, line
+    old = re.compile(r"records nothing now|later ordered replay|approved for a later", re.I)
+    for rel in ("discord_bot.py", os.path.join("api", "main.py")):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", rel), encoding="utf-8") as f:
+            hits = [n for n, s in enumerate(f, 1) if old.search(s)]
+        assert hits == [], ("R9 the old Accept wording is back", rel, hits)

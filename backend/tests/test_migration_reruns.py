@@ -305,6 +305,59 @@ def _mail_tables_prereq():
     return "\n".join(out)
 
 
+def _427_prereq():
+    """pending_channel_posts in 109's shape with 338's two revision columns,
+    holding FAQ message 1 as 338 wrote it (read from 338, never typed here)
+    and message 2, which 427 does not touch."""
+    s338 = (SQL_DIR / "338_faq_channel_post_revisions.sql").read_text(encoding="utf-8")
+    was = re.findall(r"\$faq1\$(.*?)\$faq1\$", s338, re.S)
+    channel = re.findall(r"WHERE p\.channel_id = '(\d+)'", s338)
+    assert len(was) == 1 and len(channel) == 1 and "$p427$" not in was[0]
+    return (
+        "CREATE TABLE pending_channel_posts ("
+        " id BIGSERIAL PRIMARY KEY, channel_id TEXT NOT NULL, content TEXT NOT NULL,"
+        " sort_order INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+        " posted_at TIMESTAMPTZ, revision INTEGER NOT NULL DEFAULT 1, posted_revision INTEGER);\n"
+        "INSERT INTO pending_channel_posts (channel_id, content, sort_order, revision, posted_revision)"
+        " VALUES ('%s', $p427$%s$p427$, 1, 2, 2), ('%s', 'message two', 2, 2, 2);"
+        % (channel[0], was[0], channel[0]))
+
+
+def _431_prereq():
+    """pending_channel_posts in 109's shape with 338's two revision columns,
+    holding FAQ message 1 as 427 wrote it (read from 427, never typed here)
+    and message 2, which 431 does not touch."""
+    s338 = (SQL_DIR / "338_faq_channel_post_revisions.sql").read_text(encoding="utf-8")
+    s427 = (SQL_DIR / "427_alt_signals.sql").read_text(encoding="utf-8")
+    was = re.findall(r"\$faq1\$(.*?)\$faq1\$", s427, re.S)
+    channel = re.findall(r"WHERE p\.channel_id = '(\d+)'", s338)
+    assert len(was) == 1 and len(channel) == 1 and "$p431$" not in was[0]
+    return (
+        "CREATE TABLE pending_channel_posts ("
+        " id BIGSERIAL PRIMARY KEY, channel_id TEXT NOT NULL, content TEXT NOT NULL,"
+        " sort_order INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+        " posted_at TIMESTAMPTZ, revision INTEGER NOT NULL DEFAULT 1, posted_revision INTEGER);\n"
+        "INSERT INTO pending_channel_posts (channel_id, content, sort_order, revision, posted_revision)"
+        " VALUES ('%s', $p431$%s$p431$, 1, 3, 3), ('%s', 'message two', 2, 2, 2);"
+        % (channel[0], was[0], channel[0]))
+
+
+def _435_prereq():
+    """admin_users and players as the primary carries them, with ONE players
+    row whose id is the internal id 435 names (read from 435, never typed
+    here) and an invented account, so the first run writes its roster row."""
+    s435 = (SQL_DIR / "435_admin_roster_grant.sql").read_text(encoding="utf-8")
+    ids = set(re.findall(r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'::uuid", s435))
+    assert len(ids) == 1, ids
+    return (
+        "CREATE TABLE admin_users (steam_id TEXT PRIMARY KEY, granted_by_steam_id TEXT,"
+        " granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), notes TEXT);\n"
+        "CREATE TABLE players (id UUID PRIMARY KEY, steam_id VARCHAR(20) NOT NULL UNIQUE,"
+        " display_name VARCHAR(64) NOT NULL, deleted_at TIMESTAMPTZ);\n"
+        "INSERT INTO players (id, steam_id, display_name)"
+        " VALUES ('%s', '76561199000000435', 'Seat');" % ids.pop())
+
+
 PREREQ = {
     "331": """
         CREATE TABLE players (
@@ -495,6 +548,49 @@ PREREQ = {
         INSERT INTO match_report_quarantine (mode, reason, http_status, payload, status)
              VALUES ('ffa', 'lobby_completed', 409, '{}'::jsonb, 'pending');
     """),
+    # 426 creates ffa_game_claims (one claim per game applied or credited
+    # from a held report) and seeds a claim for every credited FFA held row
+    # (F5): 169 and 419, over one credited row whose body names game 2 of a
+    # lobby, so the first run seeds one claim and the second finds it held,
+    # beside a pending row and a filed one, which it does not cover.
+    "426": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
+            + (SQL_DIR / "169_match_report_quarantine.sql").read_text(encoding="utf-8")
+            + (SQL_DIR / "419_quarantine_digest_posted.sql").read_text(encoding="utf-8") + """
+        INSERT INTO match_report_quarantine (mode, reason, http_status, group_id, payload, status)
+             VALUES ('ffa', 'lobby_completed', 409, '00000000-0000-4000-8000-000000000426',
+                     '{"photon_room_id": "ffa_0426aa_000000_r2"}'::jsonb, 'credited'),
+                    ('ffa', 'lobby_completed', 409, NULL, '{}'::jsonb, 'pending'),
+                    ('ffa', 'ffa_game_contradiction', 409, NULL, '{}'::jsonb, 'filed');
+    """),
+    # 427 creates steam_signin_facts, steam_family_shares and conn_markers
+    # and revises FAQ message 1 once (_427_prereq: the row as 338 wrote it).
+    "427": _427_prereq(),
+    # 431 creates ban_regions, ban_link_notices and ban_notice_days and revises FAQ message 1
+    # once more (_431_prereq: the row as 427 wrote it).
+    "431": _431_prereq(),
+    # 432 creates its own table (activity_hourly) and reads no other.
+    "432": "",
+    # 434 adds the gold columns, CHECKs and tables to 353's pc_trades and
+    # replaces its guard: 353 whole, over the three tables it names, with
+    # one proposed cards-only trade, so the first run adds the columns over
+    # a row and the second finds every step done.
+    "434": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
+            "CREATE TABLE pc_cards (id UUID PRIMARY KEY);\n"
+            "CREATE TABLE pc_prints (id UUID PRIMARY KEY);\n"
+            + (SQL_DIR / "353_pc_trades.sql").read_text(encoding="utf-8") + """
+        INSERT INTO players (id) VALUES ('00000000-0000-4000-8000-000000000431'),
+                                        ('00000000-0000-4000-8000-000000000432');
+        INSERT INTO pc_trades (pair_lo, pair_hi, proposer, a_prints, b_prints, digest, propose_nonce,
+                               proposer_generation, counterparty_generation, expires_at)
+             VALUES ('00000000-0000-4000-8000-000000000431', '00000000-0000-4000-8000-000000000432',
+                     '00000000-0000-4000-8000-000000000431',
+                     ARRAY['00000000-0000-4000-8000-0000000004a1']::uuid[],
+                     ARRAY['00000000-0000-4000-8000-0000000004b1']::uuid[],
+                     'd434', 'n434_rerun', 0, 0, now() + interval '1 day');
+    """),
+    # 435 enters one account on the admin roster by its players row: the two
+    # tables over that row, so the first run writes the roster row and the second finds it.
+    "435": _435_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -521,6 +617,12 @@ TABLES = {
     "416": ("lobby_invites", "invite_receipts", "mail_messages"),
     "419": ("match_report_quarantine",),
     "421": ("players", "gold_transactions", "admin_actions", "match_report_quarantine", "ffa_lobbies"),
+    "426": ("ffa_game_claims", "match_report_quarantine"),
+    "427": ("steam_signin_facts", "steam_family_shares", "conn_markers", "pending_channel_posts"),
+    "431": ("ban_regions", "ban_link_notices", "pending_channel_posts"),
+    "432": ("activity_hourly",),
+    "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
+    "435": ("admin_users", "players"),
 }
 
 MIGRATION_FILES = {
@@ -543,6 +645,12 @@ MIGRATION_FILES = {
     "416": "416_lobby_invites.sql",
     "419": "419_quarantine_digest_posted.sql",
     "421": "421_oct3b_credit_held_ffa_games.sql",
+    "426": "426_ffa_game_claims.sql",
+    "427": "427_alt_signals.sql",
+    "431": "431_ban_links.sql",
+    "432": "432_activity_hourly.sql",
+    "434": "434_pc_trade_gold.sql",
+    "435": "435_admin_roster_grant.sql",
 }
 
 
@@ -708,7 +816,8 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 # ── The bar: a second run changes nothing ───────────────────────────────────
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "415", "416", "419", "421"])
+                                    "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
+                                    "434", "435"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -721,7 +830,8 @@ def test_a_second_run_writes_no_row(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "415", "416", "419", "421"])
+                                    "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
+                                    "434", "435"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -735,7 +845,8 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "410", "415", "416", "419", "421"])
+                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
+                                    "434", "435"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -755,7 +866,8 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "410", "415", "416", "419", "421"])
+                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
+                                    "434", "435"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -794,6 +906,38 @@ _PLANTS_415 = (
      "DO $$ BEGIN IF to_regclass('planted_probe') IS NULL THEN CREATE TABLE planted_probe (x int);"
      " ELSE DROP TABLE planted_probe; END IF; END $$;"),
 )
+
+
+def test_426_seeds_the_credited_row_once_and_its_second_run_finds_it_held():
+    """426's rerun cases run on a state the seed writes to: the first run
+    seeds one claim, for the one credited FFA row, and the second run, whose
+    fingerprint the cases above compare, finds that claim held."""
+    applied = _run(_apply_twice("426"))
+    claims = applied.first["ffa_game_claims"]
+    assert len(claims) == 1 and "00000000-0000-4000-8000-000000000426,2,credit," in claims[0]["row_text"], claims
+    assert applied.second["ffa_game_claims"] == claims
+
+
+def test_432_run_again_over_held_readings_changes_no_row():
+    """432 run again over a table that HOLDS readings changes no row. Three
+    readings are written between the two runs, the shape the activity loop
+    writes, and every row's value and its xmin after the second run equal
+    those before it, row for row. The four 432 cases above run over the
+    table the first run leaves, which holds no row, so a statement of the
+    DO block that writes the table's rows is seen by this case alone."""
+    applied = _run(_apply_twice("432", between="""
+        INSERT INTO activity_hourly (hour, online, queue, updated_at) VALUES
+            ('2026-11-28 10:00:00+00', 4, 1, '2026-11-28 10:59:00+00'),
+            ('2026-11-28 11:00:00+00', 0, 0, '2026-11-28 11:01:00+00'),
+            ('2026-11-28 12:00:00+00', 17, 3, '2026-11-28 12:30:00+00');
+    """))
+    before = [(r["row_text"], r["version"]) for r in applied.first["activity_hourly"]]
+    after = [(r["row_text"], r["version"]) for r in applied.second["activity_hourly"]]
+    assert len(before) == 3 and all(version for _text, version in before), before
+    assert after == before, (
+        "migration 432 changed the held readings of activity_hourly on its "
+        "second run: %s -> %s" % (before, after))
+    assert applied.rows_changed_on_second_run == 0, applied.rows_changed_on_second_run
 
 
 def test_415s_four_rerun_cases_fail_a_planted_second_run_defect(monkeypatch):

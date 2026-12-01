@@ -212,6 +212,7 @@ namespace CompetitiveRounds
         private const float SR_FETCH_DEADLINE = 20f;
         private static SessionReportModel.Model _srModel;
         private static int _srPageCount;                 // measured by the view at draw time
+        private static int _srMinePages;                 // SESSION-STATS-1: the "Your play" set page (0 or 1)
         private static float _srFetchStartedRt;
         private static List<Page> _fallbackPages;
         /// <summary>The TestWatchedSet lever's entry (a spectate game id), the
@@ -465,7 +466,7 @@ namespace CompetitiveRounds
                             int next = SessionReportRules.BroadcastNextPage(_pageIdx, _srPageCount);
                             if (next < 0) { Consume(); return; }
                             _pageIdx = next;
-                            _pageRemaining = SessionReportRules.BroadcastPageDwell(PageSecondsConfigured());
+                            _pageRemaining = SessionReportRules.BroadcastDwellOf(_pageIdx, SessionReportModel.FIXED_PAGES, _srMinePages, PageSecondsConfigured());
                             LogReportPage();
                             return;
                         }
@@ -1181,7 +1182,7 @@ namespace CompetitiveRounds
             try { Plugin.Log?.LogInfo($"[REPORT] session report requested: {e.mode} id={e.reportId}, the sitting of the set's newest game, as roster[{Array.IndexOf(e.rosterIds, viewer)}]"); } catch { }
             try
             {
-                ApiClient.FetchSessionReport("sitting", anchor, viewer, (ok, body) => OnReportFetched(gen, ok, body));
+                ApiClient.FetchSessionReport("sitting", anchor, viewer, true, (ok, body) => OnReportFetched(gen, ok, body));
             }
             catch (Exception ex)
             {
@@ -1239,9 +1240,12 @@ namespace CompetitiveRounds
             _fallbackPages = null;
             _pages = null;
             _srModel = model;
-            _srPageCount = SessionReportModel.FIXED_PAGES + 1;   // until the first draw measures the builds pages
+            // SESSION-STATS-1 (RULING-10/11): the "Your play" set page, when the
+            // body carries the part, stands after Progress for twice the dwell.
+            _srMinePages = SessionReportRules.BroadcastMinePages(model.Env);
+            _srPageCount = SessionReportModel.FIXED_PAGES + _srMinePages + 1;   // until the first draw measures the builds pages
             _pageIdx = 0;
-            _pageRemaining = SessionReportRules.BroadcastPageDwell(PageSecondsConfigured());
+            _pageRemaining = SessionReportRules.BroadcastDwellOf(_pageIdx, SessionReportModel.FIXED_PAGES, _srMinePages, PageSecondsConfigured());
             _phase = PHASE_PLAY;
             try { Plugin.Log?.LogInfo($"[REPORT] playing the session report: {(e != null ? e.mode : "?")} id={(e != null ? e.reportId : "")} kind={model.Kind} games={model.Spans.Count}"); } catch { }
             LogReportPage();

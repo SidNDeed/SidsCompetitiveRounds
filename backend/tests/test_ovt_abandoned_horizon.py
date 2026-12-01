@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 import main
+from ban_read_tables import BAN_READ_DROP_ORDER, ban_read_ddl
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1721,11 +1722,50 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # QDIG-1 adds one decline at one site and no waiter: the held-report
     # janitor's row lock (_QDIG_SQL_JANITOR_LOCK, FOR UPDATE SKIP LOCKED, in
     # _qdig_janitor_pass). Before it: 42/31/39/28.
+    # QAPPLY-1 adds one waiter at one site and no decline: the held-report
+    # gate's lock on each participant's FFA rating row (_qapply_gate,
+    # SELECT 1 FROM glicko_ratings_ffa WHERE player_id = :pid FOR UPDATE).
+    # The walk reaches it through the report route's body, which calls the
+    # gate only under the held-report replay; no janitor sets that, so only
+    # an admin's Accept takes this lock. It waits on a settle or a rating
+    # write of the same player, never on a janitor row. Before it: 43/31/40/28.
+    # CHEAT-ALT-1 adds three declines at three sites and no waiter: the
+    # retention pass's batch of each alternate-account signal table, one
+    # DELETE whose row read is FOR UPDATE SKIP LOCKED (_alt_retention_batch).
+    # Before it: 43/32/40/29.
+    # Item 43 adds one decline at one site and no waiter: the held-report
+    # walk's batch row lock (_QSCRUB_SQL_ROWS, FOR NO KEY UPDATE SKIP LOCKED,
+    # in _quarantine_scrub_pass); its identity keys and its walk lock are
+    # advisory locks, which this census does not list (the try forms never
+    # wait). Before it: 43/32/40/29.
     assert [r["func"] for r in census["declines"]].count("_qdig_janitor_pass") == 1, census["declines"]
-    assert len(census["declines"]) == 43, census["declines"]
-    assert len(census["waits"]) == 31, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 40, census["decline_sites"]
-    assert len(census["wait_sites"]) == 28, census["wait_sites"]   # 22 before: the four queue-row lock literals
+    assert [r["func"] for r in census["declines"]].count("_quarantine_scrub_pass") == 1, census["declines"]
+    assert [r["func"] for r in census["waits"]].count("_qapply_gate") == 1, census["waits"]
+    # The account deletion lane (claude/mdpl-1116) adds two declines at two
+    # sites, both SKIP LOCKED, and no waiter: the deletion's two guards,
+    # _deletion_lock_party_row (a bet party's players row, FOR NO KEY UPDATE;
+    # reached from queue_cleanup_loop, team_queue_cleanup_loop and
+    # tournament_tick) and _deletion_lock_ffa_bet (an unsettled FFA bet row,
+    # FOR NO KEY UPDATE; reached from queue_cleanup_loop), through the bet
+    # helpers that call them. A guard issues its statements only when its
+    # caller passes no_wait=True, which the deletion alone does; the census
+    # counts what the function can reach. Before both lanes: 42/31/39/28.
+    # Both lanes on one tree (claude/mdpl-stack-1120): QAPPLY-1's one waiter
+    # and this lane's two declines, 43 + 2, 31 + 1, 40 + 2, 28 + 1.
+    # CHEAT-ALT-1 merged onto main f1460a11 (24 Nov 2026): its three declines
+    # at three sites on main's 45/32/42/29, 45 + 3, 32, 42 + 3, 29.
+    # ALT-BAN-1 (step 5): two declines at two sites more, no waiter: the
+    # retention pass's regions and notices arms (_ban_retention_batch), each a
+    # DELETE whose row read is FOR UPDATE OF x SKIP LOCKED. 48 + 2, 32, 45 + 2, 29.
+    # The stack of item 43 over main 05c4a5f1 (29 Nov 2026): item 43's one
+    # decline at one site on main's 50/32/47/29, so 50 + 1, 32, 47 + 1, 29
+    # (computed at the merge; the stack's closing commit measures it).
+    assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
+    assert [r["func"] for r in census["declines"]].count("_ban_retention_batch") == 2, census["declines"]
+    assert len(census["declines"]) == 51, census["declines"]
+    assert len(census["waits"]) == 32, census["waits"]   # 25 before the queue-row lock became visible
+    assert len(census["decline_sites"]) == 48, census["decline_sites"]
+    assert len(census["wait_sites"]) == 29, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 
 def test_a_lock_taking_path_outside_the_counted_set_reds_the_census():
@@ -1897,7 +1937,12 @@ PIN_RE = re.compile(r'PIN main\.py:(\d+) "([^"]+)"')
 # photon_room_id FROM ovt_series ... FOR SHARE). It re-reads only the row
 # the live arm has just selected, by id, and keeps it only in the live arm's
 # statuses, so it opens no path to a row the live arm would not take.
-OVT_SERIES_STATUS_STATEMENTS = 32
+# 34 with the ban sweep (bans part 2a): _ban_void_lock's read of the banned
+# account's ACTIVE 1v2 series by roster, and _ban_void_apply's UPDATE of that
+# row from 'active' to 'canceled' (member_banned). Both take only 'active'
+# rows, by the banned account's seat; a 14-day-stuck active row holding the
+# account is ended by the ban like any other active one.
+OVT_SERIES_STATUS_STATEMENTS = 34
 
 
 def test_every_bug391_source_citation_resolves_to_what_it_names():
@@ -2279,7 +2324,7 @@ def _sink_schema() -> str:
     """
     schema = SCHEMA_120.read_text(encoding="utf-8")
     stmts = [f"DROP TABLE IF EXISTS {t}" for t in (
-        "ovt_match_cards", "gold_transactions", "glicko_ratings",
+        "ovt_match_cards", "gold_transactions", "glicko_ratings", *BAN_READ_DROP_ORDER,
         "ovt_matches", "ovt_series", "players")]
     stmts.append(SINK_PLAYERS)
     for table in ("ovt_series", "ovt_matches"):
@@ -2298,6 +2343,9 @@ def _sink_schema() -> str:
     # A count of zero would build the pre-201 table and still pass (#342).
     assert added >= 7, added
     stmts.extend(SINK_EXTRAS)
+    # the 1v2 report reads every roster member's ban (bans part 2a): the ban
+    # read's tables, from the model metadata
+    stmts.extend(ban_read_ddl())
     out = [re.sub(r"--[^\n]*", "", s).strip() for s in stmts]
     assert not any(";" in s for s in out), "a statement still carries a ';'"
     return ";\n".join(out) + ";"
@@ -2374,8 +2422,8 @@ def _sink_patch(monkeypatch):
     a test key, so the REAL signature check runs on every report. Nothing
     that records, pays, compares or locks is replaced.
     """
-    async def _no_session(request, steam_id, db):
-        return None
+    from soft_check_standin import SoftCheckStandIn
+    _no_session = SoftCheckStandIn()   # admits every caller; records keywords (M3)
 
     async def _no_podium(db):
         return []
@@ -2383,6 +2431,15 @@ def _sink_patch(monkeypatch):
     monkeypatch.setattr(main, "_check_steam_session", _no_session)
     monkeypatch.setattr(main, "_ovt_podium_ids", _no_podium)
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", SINK_HMAC)
+    # The sink reads the podium through _ovt_podium_ids_for_award, which stays
+    # real: it calls the stand-in above and then answers from the cache's own
+    # `refresh_failed` and `ids`, which the stand-in never sets. So the cache
+    # is put in the state the stand-in describes -- a completed read that
+    # found nobody -- instead of whatever an earlier test in the process left
+    # there, and monkeypatch puts every key back afterwards.
+    for key, value in (("ids", []), ("ok", True), ("at", time.monotonic()),
+                       ("refresh_failed", False)):
+        monkeypatch.setitem(main._ovt_podium_cache, key, value)
 
 
 async def _submit(factory, report):

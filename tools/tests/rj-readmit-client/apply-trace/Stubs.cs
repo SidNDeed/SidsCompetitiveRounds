@@ -127,6 +127,9 @@ namespace CompetitiveRounds
     internal static class GameStateWatcher
     {
         internal static string StripRichText(string s) { return s; }
+        // Player names (88b23083) go through CleanPlayerName, with the product's signature. Like the
+        // StripRichText stand-in the old reducer calls, it returns its argument, so both reducers name a seat alike.
+        internal static string CleanPlayerName(string raw) { return raw; }
         // The cr_cards publication rides this call (the local-pick bookkeeping).
         internal static void RecordFfaLocalPick(string card, int round) { Trace.Event("cr_cards " + card + " r" + round); }
     }

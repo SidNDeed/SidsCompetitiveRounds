@@ -20,9 +20,11 @@ names. Every migration numbered below 361 is replayed into it statement by
 statement (each file's own transaction honoured; a statement that fails on
 an empty database is recorded, not fatal), the ORM creates the tables no
 migration creates, the replay runs again, the ORM's missing columns are
-added, and 361 is applied whole. The build is reused while the migrations,
-models.py and this harness are unchanged and the schema still fingerprints
-as built. Before the schema is dropped the harness refuses when an object
+added, 434 (gold in a trade, which the server's trade schema probe and so
+every discard route's gate asks for) is applied whole, and 361 is applied
+whole. 434 is part of the schema as it stands before 361. The build is
+reused while the migrations up to 361, 434's file, models.py and this
+harness are unchanged and the schema still fingerprints as built. Before the schema is dropped the harness refuses when an object
 outside pc_shard_t depends on one inside it (what DROP SCHEMA ... CASCADE
 would also remove). Every connection the harness and the routes use has
 pc_shard_t as its ONLY search path entry.
@@ -87,10 +89,17 @@ OPTOUT = os.environ.get(OPTOUT_VAR) == "1"
 
 SCHEMA = "pc_shard_t"
 HARNESS_TABLE = "pc_shard_harness"
-HARNESS_VERSION = "1"
+# "2": 434 is applied after the ORM's columns, before 361, in every build
+HARNESS_VERSION = "2"
 SQL_DIR = BACKEND / "sql"
 MIGRATION = SQL_DIR / "361_pc_shard_batches.sql"
 MIGRATION_NUMBER = 361
+# 434 (gold in a trade) alters pc_trades and replaces 353's guard body; the
+# server's trade schema probe asks for its objects, and every discard route's
+# gate reads that word, so a schema without 434 refuses them all. It belongs
+# to the schema as it stands before 361: applied whole after the ORM's
+# columns, inside fp_pre, so re-running 361 still restores fp_full.
+GOLD_MIGRATION = SQL_DIR / "434_pc_trade_gold.sql"
 
 SECRET = "pc-shard-test-mod-secret"
 INTERNAL_KEY = "pc-shard-test-internal-key"
@@ -364,6 +373,8 @@ def _harness_key():
     for p in _numbered(upto=MIGRATION_NUMBER):
         h.update(p.name.encode())
         h.update(p.read_bytes())
+    h.update(GOLD_MIGRATION.name.encode())
+    h.update(GOLD_MIGRATION.read_bytes())
     h.update((BACKEND / "api" / "models.py").read_bytes())
     h.update(HARNESS_VERSION.encode())
     h.update(split_sql.__code__.co_code)
@@ -427,6 +438,7 @@ async def _build():
         await _orm(_create_all)
         await _replay(conn, files)
         await _orm(_orm_columns)
+        await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
         fp_pre = await _fingerprint(conn)
         assert await conn.fetchval("SELECT to_regclass('pc_shard_batches') IS NULL"), (
             "pc_shard_batches exists before 361 ran: the ORM or an earlier file creates it")

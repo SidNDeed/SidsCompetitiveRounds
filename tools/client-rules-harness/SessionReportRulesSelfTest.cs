@@ -70,6 +70,7 @@ namespace CompetitiveRounds
             BroadcastCases(r);
             SidesCases(r);
             ColourCases(r);
+            PlayStatsCases(r);      // SESSION-STATS-1 (SessionReportPlayStatsSelfTest.cs)
             return r;
         }
 

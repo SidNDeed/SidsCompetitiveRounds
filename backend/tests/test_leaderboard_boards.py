@@ -360,7 +360,7 @@ class _Api:
     conveniences, and both were defects when they were conveniences:
 
     (1) api_get CANNOT PROPAGATE. It wraps the whole request in try/except,
-        prints "API GET error: ..." and returns None (discord_bot.py:292), and
+        prints "API GET error: ..." and returns None (discord_bot.py:302), and
         returns None with a printed status on any non-200. So a transport
         failure is modelled by an Exception payload that this fake CATCHES and
         reports exactly as api_get does -- never by raising into the caller.
@@ -983,7 +983,7 @@ def test_the_sql_boards_win_rate_value_is_a_fraction():
     """1v1 and 2v2 produce win_rate in SQL, so PostgreSQL evaluates the
     handler's own expression here and the test reads the number back.
 
-    The renderers on both sides multiply by 100 (NativeUI.cs:4672, NativeUI.cs:27204).
+    The renderers on both sides multiply by 100 (NativeUI.cs:4800, NativeUI.cs:28232).
     Wrapping either expression as `100 * ROUND(...)` therefore ships a rate
     100x too large, and it is that VALUE this rejects -- the substring
     assertions above stay green through exactly that edit.
@@ -1021,7 +1021,7 @@ def test_the_python_boards_win_rate_value_has_its_own_endpoints_unit():
     ovt = _py_win_rate_value("ovt_leaderboard")
     assert 0.0 < ffa <= 1.0, (
         "ffa_leaderboard returns win_rate=%r for %d wins in %d games; the FFA "
-        "table multiplies by 100 (NativeUI.cs:4672), so this is %r times too "
+        "table multiplies by 100 (NativeUI.cs:4800), so this is %r times too "
         "large" % (ffa, WR_WINS, WR_GAMES, round(ffa * 100)))
     assert ovt > 1.0, (
         "ovt_leaderboard returns win_rate=%r; the 1v2 row does NOT scale "
@@ -1110,7 +1110,7 @@ def test_a_failing_board_costs_only_itself():
     assert not any("Leaderboard publish error" in ln for ln in n3["_log"])
     # ...and so is a transport failure, which reaches the publisher as a None
     # and NOT as an exception: api_get catches everything and returns None
-    # (discord_bot.py:292), so "render failed (timeout)" is a line no network
+    # (discord_bot.py:302), so "render failed (timeout)" is a line no network
     # failure can produce. The api layer is where the timeout is reported.
     n4 = _fresh(broken={U_FFA: RuntimeError("timeout")})
     _run(n4["publish_lb_loop"]())

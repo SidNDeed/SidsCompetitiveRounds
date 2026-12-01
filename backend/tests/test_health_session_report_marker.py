@@ -80,6 +80,13 @@ def _run_statements():
 def test_the_derived_statements_are_exactly_what_the_route_runs():
     run, sites = _run_statements()
     assert sites >= 16, sites
+    # SESSION-STATS-1 (Q5): with `stats=1` the route also runs the one
+    # reader's statement, through main._pstats_reader -> the combat reader's
+    # loader (combat_player_events, imported as _cpe), never _report_rows.
+    reader = _top_level_function(_tree(), "_pstats_reader")
+    assert "_cpe.combat_records_for_matches" in ast.unparse(reader)
+    assert main._REPORT_COMBAT_RECORDS_SQL is main._cpe.COMBAT_RECORDS_FOR_MATCHES_SQL
+    run.add(main._REPORT_COMBAT_RECORDS_SQL)
     derived = main._SESSION_REPORT_STATEMENTS
     assert len(derived) == len(set(derived))
     assert set(derived) == run, (sorted(set(derived) - run)[:1], sorted(run - set(derived))[:1])

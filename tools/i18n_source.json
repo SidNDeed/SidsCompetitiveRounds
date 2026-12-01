@@ -52,6 +52,8 @@
   "(placements {0})",
   "(players unavailable)",
   "(self)",
+  "({0} drawn)",
+  "({0} of {1} shots drawn)",
   "* <color=#C8C8C8>2nd</color> - {0}g / {1} XP / Runner Up role",
   "* <color=#D4894A>3rd</color> - {0}g / {1} XP / 3rd Place role (loser of LB final)",
   "* <color=#FFE580>1st</color> - {0}g / {1} XP / Winner role",
@@ -133,6 +135,7 @@
   "< Newer",
   "< Older",
   "< Prev",
+  "< {0} earlier, beyond the bar",
   "<b>2v2 Leaderboard</b>",
   "<b>2v2 Leaderboard</b>  <color=#888>({0} ranked)</color>",
   "<b>2v2 Leaderboard</b>  <color=#888>— no completed series yet</color>",
@@ -296,7 +299,7 @@
   "<color=#888>{0}</color>  <b>{1}</b> received <color=#C8A2FF>{2}</color>  <color=#888>(gift)</color>",
   "<color=#8899AA>1 - 2,000 gold</color>",
   "<color=#8899AA>How long are you searching? (shown to players as an expiry)</color>",
-  "<color=#8899AA>Pings the Ranked Looking For Player role (max 1 per hour). Optional message:</color>",
+  "<color=#8899AA>Pings the role of each mode you pick, ranked or casual (max 1 per hour). Optional message:</color>",
   "<color=#8899AA>Search</color>",
   "<color=#8899AA>Which modes? (pick any)</color>",
   "<color=#88AAFF>Type to filter</color>",
@@ -422,12 +425,12 @@
   "<color=#FFD94D>=  TITLES  =</color>",
   "<color=#FFD94D>APPROVED - awaiting mod update</color>",
   "<color=#FFD94D>Custom bet</color> on <color=#FFFFFF>{0}</color>",
+  "<color=#FFD94D>Looking For Player</color> - Discord ping",
   "<color=#FFD94D>Map skin:</color> <color=#FFFFFF>{0}</color>",
   "<color=#FFD94D>Match found! Click <b>Ready Up</b>.</color>",
   "<color=#FFD94D>PLACEMENT PENDING REVIEW</color> <color=#888>(last approved placement stays active)</color>",
   "<color=#FFD94D>Ranked (series): {0}W / {1}L</color>",
   "<color=#FFD94D>Ranked (series):</color> {0}W / {1}L ({2})",
-  "<color=#FFD94D>Ranked Looking For Player</color> - Discord ping",
   "<color=#FFD94D>Ranked Series vs You</color>",
   "<color=#FFD94D>Ranked:</color> -",
   "<color=#FFD94D>Ranked:</color> {0}W/{1}L",
@@ -574,6 +577,8 @@
   "After a game you played in, this sends the same logs the bug-report form sends, so a problem can be looked at without you filing a report. Also sent: your Steam ID and name, your opponent's Steam ID when the game had one, the room name, the game mode, the series ID, and the mod and game version. Removed first: every path through a Users folder, however the slashes are written, and this PC's own profile folder; and this PC's Windows account name where it stands on its own in a line, when it is three characters or longer. The Steam login ticket the game writes into its log is replaced by its length and a short fingerprint. Nothing else is removed - the same name inside a path we did not recognise, or in an e-mail address, stays. At most one upload every five minutes. Nothing new is sent while this is off, and turning it off cuts off an upload already in progress - though any part of it that had already reached the server stays there.",
   "Aged metallic bronze with a warm gleam.",
   "Aged wine — deep red with a brown undertone.",
+  "Aim back on the other player",
+  "Aim spread of the volleys",
   "Alert category",
   "Alert is live.",
   "Alert revoked.",
@@ -753,6 +758,8 @@
   "Block debug overlay: <color=#FF9966>OFF</color>",
   "Block rate - {0}",
   "Block sender",
+  "Block timing per game",
+  "Block timing: presses that met a shot",
   "Block {0}%",
   "Block {0}? Their mail will no longer reach you. You can unblock them in Settings.",
   "Blocked senders ({0})",
@@ -1907,6 +1914,7 @@
   "Max {0} players",
   "Maxed",
   "Mayhem",
+  "Measured values of how each player played. This page decides nothing.",
   "Megalodon",
   "Menu",
   "Menu music: <color=#88CCFF>Default</color>",
@@ -1916,8 +1924,10 @@
   "Message",
   "Message #{0} deleted.",
   "Message (shown to every player)",
+  "Met an active block",
   "Midas",
   "Middle Mouse",
+  "Middle press",
   "Midnight",
   "Militia Man",
   "Mint",
@@ -2067,6 +2077,7 @@
   "No ladder yet - buy a title line in the Shop to start one.",
   "No leaderboard data",
   "No log is stored for this report.",
+  "No longer kept",
   "No longer possible",
   "No mail yet.",
   "No matches.",
@@ -2101,9 +2112,14 @@
   "Not granted",
   "Not great. Not terrible.",
   "Not in queue.",
+  "Not in this report",
+  "Not measured in these games",
   "Not now",
   "Not on sale yet",
   "Not ready yet",
+  "Not recorded for these games",
+  "Not recorded for this game",
+  "Not recorded in this mode",
   "Not started",
   "Not started - buy {0} in the Shop to begin this ladder.",
   "Not started.",
@@ -2305,6 +2321,7 @@
   "Play Now failed",
   "Play Now sent - starts when your opponent presses it too",
   "Play a tournament through to the end without forfeiting a single match",
+  "Play stats are not in this report",
   "Play your first ranked match here",
   "Player",
   "Player Cards",
@@ -2358,7 +2375,6 @@
   "Preset {0}",
   "President Meow",
   "Press\n[{0}]\nto join",
-  "Press Enable on the RANKED row first - the RLFP ping is only for ranked matches.",
   "Press Esc to leave",
   "Press Esc to leave. The match then ends as a disconnect.",
   "Press [{0}] when ready",
@@ -2475,6 +2491,7 @@
   "Ranked Uniqueness %",
   "Ranked Win Rate",
   "Ranked build types",
+  "Ranked is off - only the Casual ping can be sent. Untick the ranked modes, or press Enable on the RANKED row first.",
   "Ranked only works if results can be trusted. The short version: every report is signed and identity-checked, both players' clients gather evidence about each other, detectors flag for human review rather than auto-punishing (one narrow farming pattern is the only exception), and a person makes the final call.\n\n<color=#FFD94D><b>MACRO DETECTION</b></color>\n\n- Your client samples gameplay input every frame - movement, fire, block - only while you're alive in active combat, never while typing or in menus.\n- Sustained input far beyond any human's pace is recorded as suspect windows with exact per-second rates and per-match peaks.\n- BOTH players hold the evidence. Each client publishes its counters to the other during the match, so the report carries the opponent's windows too - and in 1v1 a client with serious evidence also files it directly with the server, signed, so it survives even when the reporter's copy is stale or lost.\n- Evidence merges can only strengthen: a later submission can never weaken peaks or windows already captured. If a flag has already been reviewed, new evidence opens a fresh review instead of editing the decided one.\n- Flagged macro suspects are quietly excluded from the Compare tab's similar-players pool until cleared - a macro'd input profile would poison the matches for everyone.\n\n<color=#FFD94D><b>AFK DETECTION</b></color>\n\n- A 1v1 reporter with zero shots, zero blocks and zero card picks across a match longer than two minutes gets flagged. The card check is the load-bearing one: pacifist and melee builds legitimately finish games without firing a bullet, but nobody picks zero cards while at the keyboard.\n\n<color=#FFD94D><b>IMPOSSIBLE PACING</b></color>\n\n- Speedhacks speed up the client's own clock, so the server never trusts client-reported durations. It measures the wall time between report arrivals on its own clock; a series arriving faster than games can physically be played is flagged, with the exact intervals stored for review.\n- The one automatic penalty in the whole system: a repeated pattern of implausibly short matches between the same two players is invalidated outright, earlier games in the pattern included - gold and XP reversed, series voided. Everything else on this page flags for human review.\n- Chronic low FPS and rough connections are judged against YOUR OWN recent history, so a machine that always runs that way never flags; sudden convenient dips are judged against the same match's normal.\n\n<color=#FFD94D><b>SIGNED, DEDUPED, QUARANTINED</b></color>\n\n- Every match report is signed and identity-checked: the reporter must be a participant in the match and must hold that account's live Steam session. <color=#7FE87F>Nobody can report AS you</color> - and nothing anyone else reports can put a number on the records boards under your name.\n- Each game can be recorded exactly once. Duplicates and replays are absorbed - the server hands back the already-recorded result and nothing pays twice.\n- A team or FFA report that arrives for a closed lobby is quarantined for admin review, not trusted and not silently dropped.\n\n<color=#FFD94D><b>NOBODY CAN PLANT DATA UNDER YOUR NAME</b></color>\n\n- The records boards only ever show rows from a player's OWN reports, so an opponent's client can't put a number under your name no matter what it sends.\n- Card-draw records work the same way: a report counts only for the reporter's own seat on the Luckiest board.\n- The worst a modified client can do is lie about ITSELF - and self-reported numbers are exactly what the pattern detectors watch, stay advisory until a human reviews them, and are reversible afterward.\n\n<color=#FFD94D><b>BETTING LOCKS</b></color>\n\n- Betting closes the moment real information exists. In 1v1 and 2v2 that's 2 points scored in game 1, or any game of the series decided; in FFA it's 2 points across the field in the current game (1 in a first-to-3 lobby).\n- The lock is enforced by the server when the bet is placed, not just hidden in the menu. You can't bet on your own match, and it's one bet per series (per game in FFA) per player.\n\n<color=#FFD94D><b>HUMAN REVIEW</b></color>\n\n- Every flag lands in front of an admin with its exact evidence - for a macro flag, the windows, the peaks and both sources.\n- A verdict binds to the exact evidence the admin reviewed. If stronger evidence arrives mid-review, the review is redone against it - a stale read can't decide a flag.\n- A false-positive verdict on anything auto-invalidated triggers a tracked repair of the affected gold and rating.\n- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately: a banned player sees the ban message, may write to the admins and still gets the mod's own updates, and nothing else of the mod's online features works for them. Other players' clients leave a room with a banned player, with a notice. A banned player's data can be deleted only when the ban has ended.",
   "Ranked series",
   "Ranked turned ON so your tournament results record - and it stays ON after the match. Turn it off in Settings if you don't want later games rated.",
@@ -2559,6 +2576,7 @@
   "Rejected: {0}",
   "Rejoin",
   "Reload",
+  "Reload time",
   "Reloader",
   "Rematch?",
   "Remote Killer",
@@ -2798,6 +2816,8 @@
   "Shortest Game",
   "Shortest game",
   "Shots",
+  "Shots per magazine",
+  "Shots that reached the player",
   "Show Discord on leaderboard: <color=#888>link Discord first</color>",
   "Show Discord on leaderboard: <color=#88FF88>ON</color>",
   "Show Discord on leaderboard: <color=#FF9966>OFF</color>",
@@ -2876,6 +2896,7 @@
   "Solo none",
   "Solo {0}W / {1}L ({2})",
   "Solo {0}W/{1}L",
+  "Some presses were not recorded",
   "Sorry!",
   "Sort:",
   "Sound",
@@ -3226,6 +3247,7 @@
   "Time left: {0}",
   "Time served",
   "Time to show them who is the coolest dude around! A pair of glasses that takes up the eye slot",
+  "Time to the first volley",
   "Time's up - {0} picked automatically.",
   "Time: {0}",
   "Timeline",
@@ -3638,6 +3660,7 @@
   "Your ping to the relay is high ({0} ms)",
   "Your placements:  <color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rdx{2}</color>  <color=#888>(played {3})</color>",
   "Your placements: <color=#888>no completed tournaments yet</color>",
+  "Your play",
   "Your proposal is to {0}: send it or cancel it first",
   "Your proposal to {0} is waiting",
   "Your shield absorbs for exactly 0.3 seconds per press, the absorb decision is made on the SHOOTER's machine, and a pile of cards ride the block event. This page covers all of it.\n\n<color=#FFD94D><b>WHAT PRESSING BLOCK DOES</b></color>\n\nAn off-cooldown block press does three things at once, bullet or no bullet:\n\n- Runs every card effect that rides your block. Shield Charge fires before everything else, then the main chain - Empower charges here, block-heal cards heal here, and block-spawn cards (Frost Slam, Supernova, Teleport) place their effects here.\n- Starts the cooldown.\n- Arms the absorb window: <color=#7FE87F>your shield absorbs for exactly 0.3 seconds after the press</color>.\n\nActivating and absorbing are separate events. The press always happens; absorption only happens if a bullet reaches you inside the window.\n\n<color=#FFD94D><b>WHAT AN ABSORBED BULLET DOES</b></color>\n\n- It deals no damage, no knockback, no slow, and spawns none of its on-hit effects.\n- Its velocity is reversed - it flies straight back the way it came.\n- The shooter loses their immunity to it: <color=#7FE87F>a reflected bullet can hit its own shooter</color>.\n- Your 'on successful block' card effects fire - unless the bullet you blocked was one of your own.\n- A few special bullets are destroyed on block instead of reflected.\n\nThe same window negates almost everything else that can touch you: direct damage, knockback, bullet slow, explosion slow and silence, stun, and poison or burn ticks (see <color=#7FD4FF>Poison & damage over time</color>). A crate or saw that hits your shield is bounced away harder than it would be off your body. Even the arena edge respects it: flying off-screen while blocking costs no damage and launches you back in twice as hard (see <color=#7FD4FF>Movement & shield tech</color>).\n\n<color=#FFD94D><b>COOLDOWN</b></color>\n\n- Base cooldown is 4 seconds. Cards modify it by adding to it or multiplying it.\n- The timer runs on game time, so slow-motion moments stretch it in real time.\n- The recharge is announced: a reload particle and a sound play the moment your shield is ready again.\n- <color=#FF6666>Presses during cooldown do nothing at all</color> - no window, no card effects.\n\n<color=#FFD94D><b>ECHO BLOCKS</b></color>\n\nCards that grant additional blocks turn one press into a burst: the first block schedules the extras in quick succession, and each echo re-runs the full card chain and re-arms the 0.3 second absorb window <color=#7FE87F>without restarting the cooldown</color>. One press buys a longer stretch of near-continuous cover.\n\nTwo wrinkles: card effects can ignore specific block types, and Empower is the one that matters - it charges only from a real press, never from echoes or Shield Charge dashes, and the charge is spent on your next fired shot.\n\n<color=#FFD94D><b>I BLOCKED ON TIME AND STILL GOT HIT</b></color>\n\nThe absorb decision is not made on your machine. Every bullet is simulated separately on every player's PC, and the copy that counts is the shooter's. When their copy of the bullet reaches you, their game checks their copy of YOUR shield - and that copy only turns on once your press has crossed the network, about half your ping plus half theirs after you pressed. A bullet that reached you on their screen inside that gap is ruled unblocked, the damage is sent as a final number, and nothing on your machine can refuse it. Your shield being visibly up on your screen never enters the decision.\n\nThe flip side is symmetric: your bullets are judged on YOUR screen. If your shot connected on your machine, it connects. The full mechanism and the numbers live one article over (see <color=#7FD4FF>Netcode & Photon</color>).\n\n<color=#FFD94D><b>WHAT THE MOD REPAIRS</b></color>\n\nVanilla ROUNDS has a family of bugs where block dies silently between games: the rematch teardown can destroy card objects half-way, leaving dead 'zombie' hooks attached to your block. The next game your shield animates and starts its cooldown but absorbs nothing - or basic blocking works while a card effect like Shield Charge never fires again.\n\nThe mod sweeps those dead hooks out at every game start, on every rematch, and right before every block executes, and one broken card hook no longer cancels the rest of your block. These repairs run everywhere because they only remove provably dead leftovers - restoring the block vanilla meant you to have, never inventing a new rule. <color=#7FE87F>A non-modded player always gets pure vanilla gameplay</color> (see <color=#7FD4FF>Vanilla stays vanilla</color>). The complete repair list lives in <color=#7FD4FF>Bug fixes the mod ships</color>.",
@@ -3664,6 +3687,7 @@
   "advanced",
   "advisory",
   "after a handful of series",
+  "aim error, degrees",
   "also locks when any game is decided",
   "always earns x1.5 pay",
   "an empty slot - no crash, no fallback",
@@ -3683,6 +3707,8 @@
   "bans written, 12 months",
   "base game",
   "before asking in Discord",
+  "block active when the shot arrived",
+  "block not active when the shot arrived",
   "blocked senders never reach you anyway",
   "blocking: 0 damage + 2x return impulse",
   "borrows the banned account's copy of the game",
@@ -3827,10 +3853,15 @@
   "match goes live",
   "matches always use your picks regardless",
   "menu code cannot matter mid-match",
+  "middle over {0} magazines",
+  "middle over {0} reloads",
+  "middle press {0}",
+  "middle time after sight came back, {0} times",
   "missing frames: have {0} of {1}",
   "mod",
   "mod-issued",
   "mod-issued: queue / 2v2 / tournament / ranked FFA = ranked",
+  "ms against the shot reaching the player",
   "must be exactly 512x512 (got {0}x{1})",
   "mutual forfeit",
   "name kept with the ban",
@@ -3853,6 +3884,7 @@
   "no expiry recorded",
   "no moderator action is recorded",
   "no opponent has taken 3+ series from them",
+  "no press met a shot",
   "no profit at these odds",
   "no rating, gold or XP recorded for this set",
   "no reading",
@@ -3876,17 +3908,20 @@
   "not recorded (older block format)",
   "not recorded for this set",
   "not recorded yet",
+  "not seen in these games",
   "not supported for this mode",
   "nothing",
   "nothing - vanilla has no surface for them",
   "nothing moves until you accept a proposal",
   "nothing waits",
   "now: <b>{0}</b>",
+  "of the {0} drawn",
   "off falls everyone back to orange/blue",
   "off is crisper and slightly faster",
   "off is flat but faster",
   "off keeps lighting and drops the beams",
   "on the boards and in chat",
+  "on the contact",
   "once Discord is linked, mail reaches you when the game is closed and you can reply from there",
   "one +24h extension",
   "one 0.3s block window",
@@ -3930,6 +3965,8 @@
   "point lost",
   "point won",
   "press",
+  "pressed after",
+  "pressed before the shot arrived",
   "private",
   "race target not recorded for {0} of {1} games",
   "race target not recorded: the axis ends at the top score",
@@ -4013,6 +4050,7 @@
   "the host",
   "the list could not be read. Refresh below tries again.",
   "the menu stays audible either way",
+  "the middle aim error, {0} volleys",
   "the mod?",
   "the oldest from {0}",
   "the oldest from {0}; {1}",
@@ -4021,6 +4059,7 @@
   "the server gave no reason",
   "the shipped default; 0 is a mode rather than a short timer, because chat then never appears in game",
   "the shipped default; menus only, never match data, so switch to the order you read fastest",
+  "the shot arrives",
   "the styled name - minus glow and typeface",
   "the translators could not be read",
   "there is no region detection to reset TO, and a deliberate regional choice should not revert to the shipped US default",
@@ -4141,20 +4180,27 @@
   "{0} item(s), {1} cop(ies) out there.",
   "{0} keys/s",
   "{0} kills   {1} dmg",
+  "{0} later, beyond the bar >",
   "{0} left",
   "{0} losses",
   "{0} lost {1}",
   "{0} matches ({1}W / {2}L)  WR: {3}%",
+  "{0} met an active block",
   "{0} min ago",
   "{0} min left",
   "{0} minutes",
   "{0} months ago",
   "{0} more than the 7-day mean of {1}",
+  "{0} ms",
+  "{0} ms after",
+  "{0} ms before",
   "{0} not shown",
+  "{0} of {1}",
   "{0} of {1} - {2} to go.",
   "{0} of {1} cards",
   "{0} of {1} characters",
   "{0} of {1} entries are listed.",
+  "{0} of {1} games drawn",
   "{0} of {1} games timed",
   "{0} of {1} left",
   "{0} of {1} paid packs today - {2} cards each",
@@ -4171,12 +4217,14 @@
   "{0} players ranked",
   "{0} ready! Joining...",
   "{0} reported {1}",
+  "{0} s",
   "{0} s window",
   "{0} searching",
   "{0} sec",
   "{0} series",
   "{0} series played",
   "{0} shards",
+  "{0} shots reached the player",
   "{0} submissions already awaiting review — wait for those first",
   "{0} tiers - click to see them all",
   "{0} total",
@@ -4195,6 +4243,7 @@
   "{0}'s binder - {1} cards",
   "{0}'s binder - {1} of {2} cards",
   "{0}'s binder is private - they can still propose a trade to you",
+  "{0}+°",
   "{0}, also used by one other account",
   "{0}, also used by {1} other accounts",
   "{0}, last on {1}",
@@ -4226,6 +4275,7 @@
   "{0}-card draw",
   "{0}-player FFA",
   "{0}-player FFA starting in 5 seconds!",
+  "{0}-{1}°",
   "{0}: <color=#888>(not bound)</color>",
   "{0}: <color=#FF9966>OFF</color>",
   "{0}: {1}",
@@ -4491,6 +4541,16 @@
    "surface": "InfoViz",
    "location": "MatrixRowLabel",
    "kind": "Tr"
+  },
+  "({0} drawn)": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "TrF"
+  },
+  "({0} of {1} shots drawn)": {
+   "surface": "SessionReportModel",
+   "location": "BuildLane",
+   "kind": "TrF"
   },
   "* <color=#C8C8C8>2nd</color> - {0}g / {1} XP / Runner Up role": {
    "surface": "NativeUI",
@@ -4896,6 +4956,11 @@
    "surface": "NativeUI, SessionReportView",
    "location": "BuildAchievementsTab, BuildLeaderboardTab, BuildMyStatsTab +1",
    "kind": "CreateButton, Tr"
+  },
+  "< {0} earlier, beyond the bar": {
+   "surface": "SessionReportModel",
+   "location": "Earlier",
+   "kind": "TrF"
   },
   "<b>2v2 Leaderboard</b>": {
    "surface": "NativeUI",
@@ -5712,7 +5777,7 @@
    "location": "DrawLfpPrompt",
    "kind": "Tr"
   },
-  "<color=#8899AA>Pings the Ranked Looking For Player role (max 1 per hour). Optional message:</color>": {
+  "<color=#8899AA>Pings the role of each mode you pick, ranked or casual (max 1 per hour). Optional message:</color>": {
    "surface": "CompetitiveUI",
    "location": "DrawLfpPrompt",
    "kind": "Tr"
@@ -6342,6 +6407,11 @@
    "location": "DrawCustomBetPrompt",
    "kind": "TrF"
   },
+  "<color=#FFD94D>Looking For Player</color> - Discord ping": {
+   "surface": "CompetitiveUI",
+   "location": "DrawLfpPrompt",
+   "kind": "Tr"
+  },
   "<color=#FFD94D>Map skin:</color> <color=#FFFFFF>{0}</color>": {
    "surface": "CompetitiveUI",
    "location": "DrawMapColorToast",
@@ -6366,11 +6436,6 @@
    "surface": "NativeUI",
    "location": "RefreshMyStats",
    "kind": "TrF"
-  },
-  "<color=#FFD94D>Ranked Looking For Player</color> - Discord ping": {
-   "surface": "CompetitiveUI",
-   "location": "DrawLfpPrompt",
-   "kind": "Tr"
   },
   "<color=#FFD94D>Ranked Series vs You</color>": {
    "surface": "NativeUI",
@@ -7101,6 +7166,16 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "Aim back on the other player": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "Tr"
+  },
+  "Aim spread of the volleys": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "Tr"
   },
   "Alert category": {
    "surface": "NativeUI.Admin",
@@ -7997,6 +8072,16 @@
    "location": "BuildReaderView",
    "kind": "Tr"
   },
+  "Block timing per game": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
+  "Block timing: presses that met a shot": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Block {0}%": {
    "surface": "NativeUI, PostSessionReport",
    "location": "BuildFfaRecentRowText, FillRow, SideStats +1",
@@ -8539,7 +8624,7 @@
   },
   "Casual": {
    "surface": "AdminPageRules, NativeUI, SessionReportModel",
-   "location": "BuildCardStatsTab, FillAdminFlagRow, GameWords +2",
+   "location": "BuildCardStatsTab, FillAdminFlagRow, GameWords +3",
    "kind": "SetText, Tr"
   },
   "Casual (games)": {
@@ -13767,6 +13852,11 @@
    "location": "cosmetic name/description",
    "kind": "shop"
   },
+  "Measured values of how each player played. This page decides nothing.": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Megalodon": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -13812,6 +13902,11 @@
    "location": "BuildAdminServer",
    "kind": "Tr"
   },
+  "Met an active block": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Midas": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -13820,6 +13915,11 @@
   "Middle Mouse": {
    "surface": "NativeUI.Keybinds",
    "location": "KeybindMouseName",
+   "kind": "Tr"
+  },
+  "Middle press": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
    "kind": "Tr"
   },
   "Midnight": {
@@ -14567,6 +14667,11 @@
    "location": "AdminAnswerText",
    "kind": "Tr"
   },
+  "No longer kept": {
+   "surface": "SessionReportModel",
+   "location": "AbsenceLine, SetAbsence",
+   "kind": "Tr"
+  },
   "No longer possible": {
    "surface": "PlayerCardsUI",
    "location": "FillTradeRow, RecentLine",
@@ -14737,6 +14842,16 @@
    "location": "BuildOneVTwoTab, RefreshOneVTwoTab",
    "kind": "CreateText, Tr"
   },
+  "Not in this report": {
+   "surface": "SessionReportModel",
+   "location": "AbsenceLine, SetAbsence",
+   "kind": "Tr"
+  },
+  "Not measured in these games": {
+   "surface": "SessionReportModel",
+   "location": "NotMeasured",
+   "kind": "Tr"
+  },
   "Not now": {
    "surface": "TeamHoldReturn",
    "location": "DrawOffer",
@@ -14750,6 +14865,21 @@
   "Not ready yet": {
    "surface": "ApiClient",
    "location": "SpectateReason, SpectateReasonExact",
+   "kind": "Tr"
+  },
+  "Not recorded for these games": {
+   "surface": "SessionReportModel",
+   "location": "SetAbsence",
+   "kind": "Tr"
+  },
+  "Not recorded for this game": {
+   "surface": "SessionReportModel",
+   "location": "AbsenceLine",
+   "kind": "Tr"
+  },
+  "Not recorded in this mode": {
+   "surface": "SessionReportModel",
+   "location": "AbsenceLine, SetAbsence",
    "kind": "Tr"
   },
   "Not started": {
@@ -15757,6 +15887,11 @@
    "location": "AchievementDefs",
    "kind": "table"
   },
+  "Play stats are not in this report": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Play your first ranked match here": {
    "surface": "CompetitiveUI",
    "location": "DrawRankedHintCallout",
@@ -16021,11 +16156,6 @@
    "surface": "NativeUI.Keybinds",
    "location": "KeybindJoinPrompt",
    "kind": "TrF"
-  },
-  "Press Enable on the RANKED row first - the RLFP ping is only for ranked matches.": {
-   "surface": "NativeUI",
-   "location": "OnLfpButton",
-   "kind": "ShowNotification"
   },
   "Press Esc to leave": {
    "surface": "SpectatorHud",
@@ -16607,6 +16737,11 @@
    "location": "BuildCompareGenericPie",
    "kind": "Tr"
   },
+  "Ranked is off - only the Casual ping can be sent. Untick the ranked modes, or press Enable on the RANKED row first.": {
+   "surface": "CompetitiveUI, NativeUI",
+   "location": "DrawLfpPrompt, SubmitLfpPing",
+   "kind": "ShowNotification, Tr"
+  },
   "Ranked only works if results can be trusted. The short version: every report is signed and identity-checked, both players' clients gather evidence about each other, detectors flag for human review rather than auto-punishing (one narrow farming pattern is the only exception), and a person makes the final call.\n\n<color=#FFD94D><b>MACRO DETECTION</b></color>\n\n- Your client samples gameplay input every frame - movement, fire, block - only while you're alive in active combat, never while typing or in menus.\n- Sustained input far beyond any human's pace is recorded as suspect windows with exact per-second rates and per-match peaks.\n- BOTH players hold the evidence. Each client publishes its counters to the other during the match, so the report carries the opponent's windows too - and in 1v1 a client with serious evidence also files it directly with the server, signed, so it survives even when the reporter's copy is stale or lost.\n- Evidence merges can only strengthen: a later submission can never weaken peaks or windows already captured. If a flag has already been reviewed, new evidence opens a fresh review instead of editing the decided one.\n- Flagged macro suspects are quietly excluded from the Compare tab's similar-players pool until cleared - a macro'd input profile would poison the matches for everyone.\n\n<color=#FFD94D><b>AFK DETECTION</b></color>\n\n- A 1v1 reporter with zero shots, zero blocks and zero card picks across a match longer than two minutes gets flagged. The card check is the load-bearing one: pacifist and melee builds legitimately finish games without firing a bullet, but nobody picks zero cards while at the keyboard.\n\n<color=#FFD94D><b>IMPOSSIBLE PACING</b></color>\n\n- Speedhacks speed up the client's own clock, so the server never trusts client-reported durations. It measures the wall time between report arrivals on its own clock; a series arriving faster than games can physically be played is flagged, with the exact intervals stored for review.\n- The one automatic penalty in the whole system: a repeated pattern of implausibly short matches between the same two players is invalidated outright, earlier games in the pattern included - gold and XP reversed, series voided. Everything else on this page flags for human review.\n- Chronic low FPS and rough connections are judged against YOUR OWN recent history, so a machine that always runs that way never flags; sudden convenient dips are judged against the same match's normal.\n\n<color=#FFD94D><b>SIGNED, DEDUPED, QUARANTINED</b></color>\n\n- Every match report is signed and identity-checked: the reporter must be a participant in the match and must hold that account's live Steam session. <color=#7FE87F>Nobody can report AS you</color> - and nothing anyone else reports can put a number on the records boards under your name.\n- Each game can be recorded exactly once. Duplicates and replays are absorbed - the server hands back the already-recorded result and nothing pays twice.\n- A team or FFA report that arrives for a closed lobby is quarantined for admin review, not trusted and not silently dropped.\n\n<color=#FFD94D><b>NOBODY CAN PLANT DATA UNDER YOUR NAME</b></color>\n\n- The records boards only ever show rows from a player's OWN reports, so an opponent's client can't put a number under your name no matter what it sends.\n- Card-draw records work the same way: a report counts only for the reporter's own seat on the Luckiest board.\n- The worst a modified client can do is lie about ITSELF - and self-reported numbers are exactly what the pattern detectors watch, stay advisory until a human reviews them, and are reversible afterward.\n\n<color=#FFD94D><b>BETTING LOCKS</b></color>\n\n- Betting closes the moment real information exists. In 1v1 and 2v2 that's 2 points scored in game 1, or any game of the series decided; in FFA it's 2 points across the field in the current game (1 in a first-to-3 lobby).\n- The lock is enforced by the server when the bet is placed, not just hidden in the menu. You can't bet on your own match, and it's one bet per series (per game in FFA) per player.\n\n<color=#FFD94D><b>HUMAN REVIEW</b></color>\n\n- Every flag lands in front of an admin with its exact evidence - for a macro flag, the windows, the peaks and both sources.\n- A verdict binds to the exact evidence the admin reviewed. If stronger evidence arrives mid-review, the review is redone against it - a stale read can't decide a flag.\n- A false-positive verdict on anything auto-invalidated triggers a tracked repair of the affected gold and rating.\n- A confirmed verdict doesn't fire an automatic penalty. Enforcement runs through separate, individually audited admin tools: bans and series reversal. A ban cuts live access immediately: a banned player sees the ban message, may write to the admins and still gets the mod's own updates, and nothing else of the mod's online features works for them. Other players' clients leave a room with a banned player, with a notice. A banned player's data can be deleted only when the ban has ended.": {
    "surface": "InfoLibrary",
    "location": "(file scope)",
@@ -17025,6 +17160,11 @@
   "Reload": {
    "surface": "TabStatsOverlay",
    "location": "EnsureLocaleStrings",
+   "kind": "Tr"
+  },
+  "Reload time": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
    "kind": "Tr"
   },
   "Reloader": {
@@ -18222,6 +18362,16 @@
    "location": "BuildTotalsPages",
    "kind": "Tr"
   },
+  "Shots per magazine": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "Tr"
+  },
+  "Shots that reached the player": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Show Discord on leaderboard: <color=#888>link Discord first</color>": {
    "surface": "NativeUI",
    "location": "PaintShowDiscord",
@@ -18611,6 +18761,11 @@
    "surface": "PostSessionReport",
    "location": "OvtLine",
    "kind": "TrF"
+  },
+  "Some presses were not recorded": {
+   "surface": "SessionReportModel",
+   "location": "BuildLane, BuildSide",
+   "kind": "Tr"
   },
   "Sorry!": {
    "surface": "QuickChat",
@@ -20361,6 +20516,11 @@
    "surface": "shop catalog",
    "location": "cosmetic name/description",
    "kind": "shop"
+  },
+  "Time to the first volley": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "Tr"
   },
   "Time's up - {0} picked automatically.": {
    "surface": "FfaMode",
@@ -22422,6 +22582,11 @@
    "location": "RefreshRecentTournamentPlacements",
    "kind": "Tr"
   },
+  "Your play": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "Your proposal is to {0}: send it or cancel it first": {
    "surface": "PlayerCardsUI",
    "location": "OnTradeClick",
@@ -22552,6 +22717,11 @@
    "location": "BuildGlickoRd",
    "kind": "Tr"
   },
+  "aim error, degrees": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
   "also locks when any game is decided": {
    "surface": "InfoViz",
    "location": "BuildBetWindow",
@@ -22645,6 +22815,16 @@
   "before asking in Discord": {
    "surface": "SettingsDescriptors.g",
    "location": "WhenToPressTr",
+   "kind": "Tr"
+  },
+  "block active when the shot arrived": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
+  "block not active when the shot arrived": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
    "kind": "Tr"
   },
   "blocked senders never reach you anyway": {
@@ -23367,6 +23547,26 @@
    "location": "ReasonTr",
    "kind": "Tr"
   },
+  "middle over {0} magazines": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "TrF"
+  },
+  "middle over {0} reloads": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "TrF"
+  },
+  "middle press {0}": {
+   "surface": "SessionReportModel",
+   "location": "BuildLane",
+   "kind": "TrF"
+  },
+  "middle time after sight came back, {0} times": {
+   "surface": "SessionReportModel",
+   "location": "MsTile",
+   "kind": "TrF"
+  },
   "missing frames: have {0} of {1}": {
    "surface": "ServerTextRules",
    "location": "TrRefusalDetail",
@@ -23385,6 +23585,11 @@
   "mod-issued: queue / 2v2 / tournament / ranked FFA = ranked": {
    "surface": "InfoViz",
    "location": "BuildWhenCounts",
+   "kind": "Tr"
+  },
+  "ms against the shot reaching the player": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
    "kind": "Tr"
   },
   "must be exactly 512x512 (got {0}x{1})": {
@@ -23495,6 +23700,11 @@
   "no opponent has taken 3+ series from them": {
    "surface": "NativeUI",
    "location": "BuildComparePlayerNemesisPanel",
+   "kind": "Tr"
+  },
+  "no press met a shot": {
+   "surface": "SessionReportModel",
+   "location": "PressWords",
    "kind": "Tr"
   },
   "no profit at these odds": {
@@ -23612,6 +23822,11 @@
    "location": "NotRecorded",
    "kind": "Tr"
   },
+  "not seen in these games": {
+   "surface": "SessionReportModel",
+   "location": "MsTile",
+   "kind": "Tr"
+  },
   "not supported for this mode": {
    "surface": "SessionReportModel",
    "location": "MissingText",
@@ -23642,6 +23857,11 @@
    "location": "RefreshTournaments",
    "kind": "TrF"
   },
+  "of the {0} drawn": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "TrF"
+  },
   "off falls everyone back to orange/blue": {
    "surface": "SettingsDescriptors.g",
    "location": "ReasonTr",
@@ -23665,6 +23885,11 @@
   "on the boards and in chat": {
    "surface": "InfoViz",
    "location": "BuildVisibilitySeats",
+   "kind": "Tr"
+  },
+  "on the contact": {
+   "surface": "SessionReportModel",
+   "location": "PressWords",
    "kind": "Tr"
   },
   "once Discord is linked, mail reaches you when the game is closed and you can reply from there": {
@@ -23880,6 +24105,16 @@
   "press": {
    "surface": "InfoViz",
    "location": "BuildBlockWindow",
+   "kind": "Tr"
+  },
+  "pressed after": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
+   "kind": "Tr"
+  },
+  "pressed before the shot arrived": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
    "kind": "Tr"
   },
   "private": {
@@ -24297,6 +24532,11 @@
    "location": "ReasonTr",
    "kind": "Tr"
   },
+  "the middle aim error, {0} volleys": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "TrF"
+  },
   "the mod?": {
    "surface": "InfoViz",
    "location": "BuildWhenCounts",
@@ -24335,6 +24575,11 @@
   "the shipped default; menus only, never match data, so switch to the order you read fastest": {
    "surface": "SettingsDescriptors.g",
    "location": "ReasonTr",
+   "kind": "Tr"
+  },
+  "the shot arrives": {
+   "surface": "SessionReportModel",
+   "location": "BuildMine",
    "kind": "Tr"
   },
   "the styled name - minus glow and typeface": {
@@ -24704,8 +24949,8 @@
   },
   "{0} - done": {
    "surface": "NativeUI",
-   "location": "ShowModerationLate",
-   "kind": "TrF"
+   "location": "ShowModerationOk, ShowModerationRefusal",
+   "kind": "Tr"
   },
   "{0} - move.  {1} - jump": {
    "surface": "InfoViz",
@@ -24724,8 +24969,8 @@
   },
   "{0} - refused": {
    "surface": "NativeUI",
-   "location": "ShowModerationLate, ShowModerationRefusal",
-   "kind": "TrF"
+   "location": "ShowModerationOk, ShowModerationRefusal",
+   "kind": "Tr, TrF"
   },
   "{0} - shoot.  {1} - block": {
    "surface": "InfoViz",
@@ -24937,6 +25182,11 @@
    "location": "FfaPlayerLine",
    "kind": "TrF"
   },
+  "{0} later, beyond the bar >": {
+   "surface": "SessionReportModel",
+   "location": "Later",
+   "kind": "TrF"
+  },
   "{0} left": {
    "surface": "BanListRules",
    "location": "RowTimeLeft",
@@ -24955,6 +25205,11 @@
   "{0} matches ({1}W / {2}L)  WR: {3}%": {
    "surface": "NativeUI",
    "location": "RefreshLeaderboard",
+   "kind": "TrF"
+  },
+  "{0} met an active block": {
+   "surface": "SessionReportModel",
+   "location": "BuildLane",
    "kind": "TrF"
   },
   "{0} min ago": {
@@ -24982,9 +25237,29 @@
    "location": "Against",
    "kind": "TrF"
   },
+  "{0} ms": {
+   "surface": "SessionReportModel",
+   "location": "MsTile",
+   "kind": "TrF"
+  },
+  "{0} ms after": {
+   "surface": "SessionReportModel",
+   "location": "PressWords",
+   "kind": "TrF"
+  },
+  "{0} ms before": {
+   "surface": "SessionReportModel",
+   "location": "PressWords",
+   "kind": "TrF"
+  },
   "{0} not shown": {
    "surface": "SessionReportModel",
    "location": "BuildTotalsPages",
+   "kind": "TrF"
+  },
+  "{0} of {1}": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0} of {1} - {2} to go.": {
@@ -25005,6 +25280,11 @@
   "{0} of {1} entries are listed.": {
    "surface": "BanListRules",
    "location": "LinksCountText",
+   "kind": "TrF"
+  },
+  "{0} of {1} games drawn": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0} of {1} games timed": {
@@ -25087,6 +25367,11 @@
    "location": "ReportLine",
    "kind": "TrF"
   },
+  "{0} s": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
+   "kind": "TrF"
+  },
   "{0} s window": {
    "surface": "SessionReportModel",
    "location": "Build",
@@ -25115,6 +25400,11 @@
   "{0} shards": {
    "surface": "PlayerCardsUI",
    "location": "Refresh",
+   "kind": "TrF"
+  },
+  "{0} shots reached the player": {
+   "surface": "SessionReportModel",
+   "location": "BuildLane",
    "kind": "TrF"
   },
   "{0} submissions already awaiting review — wait for those first": {
@@ -25205,6 +25495,11 @@
   "{0}'s binder is private - they can still propose a trade to you": {
    "surface": "PlayerCardsUI",
    "location": "RefreshBinder",
+   "kind": "TrF"
+  },
+  "{0}+°": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0}, also used by one other account": {
@@ -25360,6 +25655,11 @@
   "{0}-player FFA starting in 5 seconds!": {
    "surface": "ApiClient",
    "location": "ArmFfaLock",
+   "kind": "TrF"
+  },
+  "{0}-{1}°": {
+   "surface": "SessionReportModel",
+   "location": "BuildSide",
    "kind": "TrF"
   },
   "{0}: <color=#888>(not bound)</color>": {

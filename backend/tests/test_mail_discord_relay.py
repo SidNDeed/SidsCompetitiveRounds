@@ -313,8 +313,13 @@ def _mail_dm(status=200, data=None, threads=None, thread_status=200):
           "print": lambda *a, **k: None}
     _lift_bot_names(("RELAY_CODE_ALPHABET", "RELAY_CODE_LEN", "_CODE_BODY",
                      "RELAY_CODE_RE", "RELAY_CODE_ANY_RE",
-                     "_RELAY_CODE_LEAD_RE"), ns)
-    for fname in ("_escape_md", "relay_code_line", "normalize_relay_code", "_mail_sent_line",
+                     "_RELAY_CODE_LEAD_RE", "MAIL_NAME_SHOWN_MAX", "MAIL_SUBJECT_SHOWN_MAX",
+                     "_TEXT_BREAKS", "_TEXT_URL", "_TEXT_LINE_MARK", "_TEXT_ALWAYS",
+                     "API_REFUSAL_SHOWN_MAX"), ns)
+    # the mail lines' two helpers, the older api's field reader and the
+    # refusal helper a refused reply is shown through (BOT-TEXT-ESCAPE-1)
+    for fname in ("_escape_md", "_escape_text", "_mail_legacy_plain", "_api_refusal_text",
+                  "relay_code_line", "normalize_relay_code", "_mail_sent_line",
                   "_mailpick_view", "_post_mail_reply", "_ask_which_mail",
                   "_mailpick_click", "_handle_mail_dm"):
         _lift_bot(fname, ns)
@@ -697,11 +702,15 @@ def test_on_message_stops_only_for_the_two_verdicts_that_answered(verdict,
 def test_a_refusal_is_reported_and_not_passed_to_the_ticket_path():
     """A real refusal from the core -- blocked, too long, rate-limited -- is
     this path's business and is reported here. Falling through would hand the
-    player a bug-report usage message for a mail problem."""
+    player a bug-report usage message for a mail problem. The refusal's
+    text is shown through the bot's refusal helper (BOT-TEXT-ESCAPE-1): one
+    _escape_text pass, so the underscore is escaped once."""
     fn, posted, _asked, _ns = _mail_dm(status=429, data={"detail": "rate_limited"})
     msg = _Msg("yes", ref=_Ref(31, content=_dm_body(CODE_A)))
     assert _run(fn(msg)) == "HANDLED"
-    assert "rate_limited" in msg.sent[0]
+    shown = _ns["_escape_text"]("rate_limited")
+    assert shown == "rate" + chr(0x5C) + "_limited"
+    assert ": %s. The same rules" % shown in msg.sent[0], msg.sent[0]
     assert posted, "the refusal must come from the server, not from a guess here"
 
 
@@ -1005,8 +1014,12 @@ def test_a_relayed_mail_cannot_forge_the_footers_own_syntax():
         code="SCR-ABCDEFGHJKMN")
     assert "\n-# Reply to this message to answer in-game" in out, \
         "the real footer must still be there"
-    assert out.count("-# Reply to this message to answer in-game") == 1, \
+    # Only the real footer opens a line with an unescaped "-#"; the body's
+    # copy shows as text behind a backslash (BOT-TEXT-ESCAPE-1: escape_text).
+    assert _sql_re.findall(r"(?m)^-# Reply to this message to answer in-game", out) == \
+        ["-# Reply to this message to answer in-game"], \
         "the body's imitation of the footer was not escaped"
+    assert "\\-# Reply to this message to answer in-game" in out
 
 
 def test_keep_lines_bounds_blank_runs_so_the_footer_stays_visible():
@@ -1931,11 +1944,15 @@ def test_a_settlement_that_names_no_claim_is_dropped_rather_than_applied():
     # -- one definition, one call, inside a loop over the two buckets. Two
     # call sites would be two places for a looser path to the same statement
     # to appear (#432); the loop is what makes that impossible rather than
-    # merely absent today.
+    # merely absent today. The loop is a for statement or a comprehension:
+    # since MDPL R4 the pairs of both buckets are built in one comprehension
+    # first, so that every row the ack writes is locked in one id-ordered
+    # pass before the first write (_PENDING_DM_ACK_LOCK_SQL).
     assert body.count("_settle_pairs") == 2, (
         "expected one definition and one call site, found %d references"
         % body.count("_settle_pairs"))
-    loops = [ast.unparse(x) for x in ast.walk(node) if isinstance(x, ast.For)
+    loops = [ast.unparse(x) for x in ast.walk(node)
+             if isinstance(x, (ast.For, ast.ListComp, ast.GeneratorExp))
              and "_settle_pairs" in ast.unparse(x)]
     assert len(loops) == 1, loops
     assert "retry_ids" in loops[0] and "not_attempted_ids" in loops[0], loops[0]
@@ -2229,6 +2246,10 @@ def test_the_confirmation_does_not_invent_a_thread_it_could_not_read():
     the bot does not have, about a reply that did send."""
     ns = {"re": _sql_re}
     _lift_bot("_escape_md", ns)       # the name is escaped for Discord (round 4, finding 23)
+    _lift_bot("_mail_legacy_plain", ns)   # an older api's field read back (BOT-TEXT-ESCAPE-1)
+    _lift_bot("_escape_text", ns)         # ...and its subject escaped once (BOT-TEXT-ESCAPE-1)
+    _lift_bot_names(("MAIL_NAME_SHOWN_MAX", "MAIL_SUBJECT_SHOWN_MAX",
+                     "_TEXT_BREAKS", "_TEXT_URL", "_TEXT_LINE_MARK", "_TEXT_ALWAYS"), ns)
     line = _lift_bot("_mail_sent_line", ns)
     assert line({"known": False, "subject": "", "sender_name": ""}) \
         == "\u2709\ufe0f Sent your reply."
@@ -3379,7 +3400,10 @@ def test_a_reply_to_a_thread_whose_mail_is_gone_is_told_it_was_deleted(monkeypat
 #
 # main._MAIL_FANOUT_SQL runs here for real, because its FOR KEY SHARE OF p is
 # the lock the relay-off gate waits on. To plan, it needs players' mail_from
-# and deleted_at, the block table and the four "played together" sources;
+# and deleted_at, the block table and the four "played together" sources
+# (and, for the ban_page arm, mail_messages.appeal_of, migration 430's
+# mark, and a player_bans table, NULL and empty here so the arm never takes
+# a row);
 # empty stubs suffice, since every recipient here is passed forced = false
 # (migration 415's flag) and is 'delivered' through the ELSE branch. steam_sessions (and mod_seen_at) let the in-game settings
 # route resolve its caller as it does in production.
@@ -3390,6 +3414,9 @@ _RACE_SCHEMA = (
     "  ADD COLUMN IF NOT EXISTS mail_from TEXT NOT NULL DEFAULT 'everyone',"
     "  ADD COLUMN IF NOT EXISTS mod_seen_at TIMESTAMPTZ,"
     "  ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;"
+    " ALTER TABLE mail_messages ADD COLUMN IF NOT EXISTS appeal_of UUID;"
+    " CREATE TABLE IF NOT EXISTS player_bans (steam_id VARCHAR(20),"
+    "   banned_at TIMESTAMPTZ, unbanned_at TIMESTAMPTZ, expires_at TIMESTAMPTZ);"
     " DROP TABLE IF EXISTS " + ", ".join(_RACE_TABLES) + ";"
     " CREATE TABLE mail_blocks (blocker_id UUID, blocked_id UUID);"
     " CREATE TABLE matches (player1_id UUID, player2_id UUID);"

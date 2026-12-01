@@ -135,12 +135,102 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # rollback file at rollback_401's (one test_zz start, two _connect opens). So
 # _connect 1149 -> 1153, record 437 -> 438, run 388 -> 389, test_zz 28 -> 29;
 # every other count is unchanged.
+# Then 420_admin_actions_modlog.sql and its rollback file, neither with a
+# d2_seed prerequisite and neither with a resume file: the numbered file at
+# 401's cost (one run start, one record start, two _connect opens) and the
+# rollback file at rollback_401's (one test_zz start, two _connect opens). So
+# _connect 1153 -> 1157, record 438 -> 439, run 389 -> 390, test_zz 29 -> 30;
+# every other count is unchanged.
 # Then 421_oct3b_credit_held_ffa_games.sql and its rollback file, neither
 # with a d2_seed prerequisite and neither with a resume file: the numbered
 # file at 401's cost (one run start, one record start, two _connect opens)
 # and the rollback file at rollback_401's (one test_zz start, two _connect
-# opens). So _connect 1153 -> 1157, record 438 -> 439, run 389 -> 390,
-# test_zz 29 -> 30; every other count is unchanged.
+# opens). So _connect 1157 -> 1161, record 439 -> 440, run 390 -> 391,
+# test_zz 30 -> 31; every other count is unchanged.
+# Then 426_ffa_game_claims.sql and its rollback file (QAPPLY-1), neither with
+# a d2_seed prerequisite (SEEDS names no 426 file) and neither with a resume
+# file: the numbered file at 401's cost (one run start, one record start, two
+# _connect opens) and the rollback file at rollback_401's (one test_zz start,
+# two _connect opens). So _connect 1161 -> 1165, record 440 -> 441, run
+# 391 -> 392, test_zz 31 -> 32; every other count is unchanged.
+# Then 427_alt_signals.sql and its rollback file (CHEAT-ALT-1), neither with
+# a d2_seed prerequisite (the FAQ row 427 revises is the one 110 seeds and
+# 338 rewrites, both in the chain) and neither with a resume file: the
+# numbered file at 401's cost (one run start, one record start, two _connect
+# opens) and the rollback file at rollback_401's (one test_zz start, two
+# _connect opens). So _connect 1165 -> 1169, record 441 -> 442, run
+# 392 -> 393, test_zz 32 -> 33; every other count is unchanged.
+# Then 429_ban_record.sql and its rollback file (BAN-RECORD-1), neither with
+# a d2_seed prerequisite (SEEDS names no 429 file) and neither with a resume
+# file: the numbered file at 401's cost (one run start, one record start, two
+# _connect opens) and the rollback file at rollback_401's (one test_zz start,
+# two _connect opens). So _connect 1165 -> 1169, record 441 -> 442, run
+# 392 -> 393, test_zz 32 -> 33; every other count is unchanged.
+# Then 431_ban_links.sql and its rollback file (ALT-BAN-1), neither with a
+# d2_seed prerequisite (the FAQ row 431 revises is the one 427 revised, in
+# the chain) and neither with a resume file: the numbered file at 401's cost
+# and the rollback file at rollback_401's. So _connect 1169 -> 1173, record
+# 442 -> 443, run 393 -> 394, test_zz 33 -> 34; every other count is
+# unchanged.
+# On the merge of main e2b485d9 into ALT-BAN-1 (25 Nov 2026) the three pairs
+# stand in one chain, each at 401's and rollback_401's cost: _connect
+# 1165 -> 1177, record 441 -> 444, run 392 -> 395, test_zz 32 -> 35; every
+# other count is unchanged.
+# Then 430_ban_sessions.sql and its rollback file (BAN-MAIL-1), neither with a
+# d2_seed prerequisite (SEEDS names no 430 file) and neither with a resume
+# file: the numbered file at 401's cost (one run start, one record start, two
+# _connect opens) and the rollback file at rollback_401's (one test_zz start,
+# two _connect opens). So _connect 1177 -> 1181, record 444 -> 445, run
+# 395 -> 396, test_zz 35 -> 36; every other count is unchanged.
+# Then 434_pc_trade_gold.sql and its rollback file (TRADE-GOLD-1), neither
+# with a d2_seed prerequisite (SEEDS names no 434 file) and neither with a
+# resume file: the numbered file at 401's cost (one run start, one record
+# start, two _connect opens) and the rollback file at rollback_401's (one
+# test_zz start, two _connect opens). So _connect 1169 -> 1173, record
+# 442 -> 443, run 393 -> 394, test_zz 33 -> 34; every other count is
+# unchanged.
+# On the merge of main a07b60b5 into TRADE-GOLD-1 (27 Nov 2026) the four
+# pairs 427, 429, 431 and 434 stand in one chain, each at 401's and
+# rollback_401's cost: _connect 1165 -> 1181, record 441 -> 445, run
+# 392 -> 396, test_zz 32 -> 36 (main's 1177, 444, 395 and 35 plus 434's
+# pair); every other count is unchanged.
+# On the merge of main 68c0ef63 into TRADE-GOLD-1 (29 Nov 2026) the five
+# pairs 427, 429, 430, 431 and 434 stand in one chain, each at 401's and
+# rollback_401's cost: _connect 1165 -> 1185, record 441 -> 446, run
+# 392 -> 397, test_zz 32 -> 37 (main's 1181, 445, 396 and 36 plus 434's
+# pair); every other count is unchanged.
+# Then 435_admin_roster_grant.sql and its rollback file (ROSTER-GRANT-1),
+# neither with a d2_seed prerequisite (SEEDS names no 435 file) and neither
+# with a resume file: the numbered file at 401's cost (one run start, one
+# record start, two _connect opens) and the rollback file at rollback_401's
+# (one test_zz start, two _connect opens). So _connect 1185 -> 1189, record
+# 446 -> 447, run 397 -> 398, test_zz 37 -> 38; every other count is
+# unchanged.
+# Then 428_held_report_scrub_record.sql and its rollback file (item 43),
+# neither with a d2_seed prerequisite (SEEDS names no 428 file) and neither
+# with a resume file: the numbered file at 401's cost (one run start, one
+# record start, two _connect opens) and the rollback file at rollback_401's
+# (one test_zz start, two _connect opens). So _connect 1165 -> 1169, record
+# 441 -> 442, run 392 -> 393, test_zz 32 -> 33; every other count is unchanged.
+# On the stack of item 43 over main 05c4a5f1 (claude/stack-1129, 29 Nov 2026)
+# the seven pairs 427, 428, 429, 430, 431, 434 and 435 stand in one chain,
+# each at 401's and rollback_401's cost: _connect 1165 -> 1193, record
+# 441 -> 448, run 392 -> 399, test_zz 32 -> 39 (main's 1189, 447, 398 and 38
+# plus 428's pair); every other count is unchanged. Computed from the cost
+# rule at the merge, not measured on a seat.
+# Then 432_activity_hourly.sql and its rollback file (ADMIN-OVERVIEW-1, on
+# its merge of main 68c0ef63), neither with a d2_seed prerequisite (SEEDS
+# names no 432 file) and neither with a resume file: the numbered file at
+# 401's cost (one run start, one record start, two _connect opens) and the
+# rollback file at rollback_401's (one test_zz start, two _connect opens). So
+# _connect 1181 -> 1185, record 445 -> 446, run 396 -> 397, test_zz 36 -> 37;
+# every other count is unchanged.
+# On merge 3 of the stack (claude/stack-1129, 29 Nov 2026), ADMIN-OVERVIEW-1
+# joins it: the eight pairs 427, 428, 429, 430, 431, 432, 434 and 435 stand
+# in one chain, each at 401's and rollback_401's cost: _connect 1165 -> 1197,
+# record 441 -> 449, run 392 -> 400, test_zz 32 -> 40 (the stack's 1193, 448,
+# 399 and 39 plus 432's pair); every other count is unchanged. Computed from
+# the cost rule at the merge, not measured on a seat.
 # Re-frozen for ask 9 (migration 403 and its rollback file): the whole-module
 # runs on seat-4 at b96de352 (chunk 04a) and at aaac659f, on that lane's own
 # base, differed from the table before them at exactly the same four sites,
@@ -164,16 +254,25 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # onto the counts above at the client fold: _connect 1165 -> 1169, record
 # 441 -> 442, run 392 -> 393, test_zz 32 -> 33; every other count is
 # unchanged.
+# On the trial join of the client fold (claude/client-fold-1125, its tip
+# 27448294) with the stack's tip ff3766cd (claude/b11-trial-1201, 1 Dec 2026)
+# the thirteen pairs 403, 406, 407, 420, 426, 427, 428, 429, 430, 431, 432, 434
+# and 435 stand in one chain over the base 07087fe3's counts, each at 401's and
+# rollback_401's cost: _connect 1157 -> 1209, record 439 -> 452, run
+# 390 -> 403, test_zz 30 -> 43 (the stack's 1197, 449, 400 and 40 plus the
+# fold's three pairs; the fold's 1169, 442, 393 and 33 plus the stack's ten);
+# every other count is unchanged. Computed from the cost rule at the merge,
+# not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1169, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1209, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 442,
-    "_build.<locals>.run": 393, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 452,
+    "_build.<locals>.run": 403, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 33}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 43}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

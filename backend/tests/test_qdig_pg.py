@@ -515,6 +515,10 @@ def test_pg_qdig_d1_adds_keys_that_carry_names_and_no_ids(monkeypatch):
     assert [p["name"] for p in c2["players"]] == ["Ash", "Birch", "Cedar", "Dune", "Elm", "Fern"]
     assert c2["winner_name"] == "Dune" and c2["reporter_name"] == "Ash" and c2["game_number"] == 2
     assert d["rows"][2]["game_key"] == d["rows"][3]["game_key"] != d["rows"][4]["game_key"]
+    # D1's accept keys are the list's verdict (_qapply_verdict) for every row;
+    # None is the feed's word for a verdict that was never reached.
+    for r in d["rows"]:
+        assert r["can_accept"] is not None, (r["id"], r["accept_blocked_reason"])
 
 
 def test_pg_qdig_both_bots_read_the_real_answer(monkeypatch):
@@ -553,7 +557,7 @@ def test_pg_qdig_both_bots_read_the_real_answer(monkeypatch):
 # ── the Admin list ─────────────────────────────────────────────────────────
 
 ADMIN_KEYS = {"id", "mode", "reason", "score", "http_status", "created_at", "player_names", "room", "status",
-              "can_accept", "accept_blocked_reason"}
+              "can_accept", "accept_blocked_reason", "can_credit"}
 
 
 def test_pg_qdig_the_admin_lists_strings(monkeypatch):
@@ -570,20 +574,40 @@ def test_pg_qdig_the_admin_lists_strings(monkeypatch):
                              [{"m": mid, "p": pid(s)} for s in fx.GAMES["C2"]["seats"]])
             resp = await env.client.get(ADMIN_LIST, params={"admin_steam_id": tq.ADMIN,
                                                             "hmac_signature": tq.sig("list")})
-            return tq.ok(resp)
+            first = tq.ok(resp)
+            # Lobby C as the live rows left it carries no frozen roster
+            # (member_ids is the column's empty default); with its six seats
+            # as its roster, the verdict reaches the gate.
+            await env.ex("UPDATE ffa_lobbies SET member_ids = CAST(:m AS uuid[]) WHERE id = :l",
+                         {"m": [pid(s) for s in fx.GAMES["C2"]["seats"]], "l": fx.LOBBY_C})
+            resp = await env.client.get(ADMIN_LIST, params={"admin_steam_id": tq.ADMIN,
+                                                            "hmac_signature": tq.sig("list")})
+            return first, tq.ok(resp)
 
-    rep = run(body())["reports"]
+    listed, rostered = run(body())
+    rep = listed["reports"]
     assert [r["id"] for r in rep] == [C3, C2]
     for r in rep:
         assert set(r) == ADMIN_KEYS
         assert len(r["reason"]) <= 140 and len(r["score"]) <= 64
         assert r["can_accept"] is False
+    # Every row of both listings carries the verdict, never the sentence of a
+    # check that failed: a refused statement must not pass as "not accepted".
+    for r in rep + rostered["reports"]:
+        assert r["accept_blocked_reason"] != main.QDIG_ELIGIBILITY_FAILED, r["id"]
     c2 = rep[1]
     assert c2["reason"] == ("The lobby had already been closed when this report arrived, so the game was "
                             "never recorded. [lobby_completed]")
     assert c2["score"] == "Dune 5r 11p | Elm 2r 5p | Ash 0r 2p | Birch 0r 2p | +2"
-    assert c2["accept_blocked_reason"] == ("6 players have played rated games since; adding this game now "
-                                           "would need a full replay")
+    # QAPPLY-1: the verdict is _qapply_verdict's, from the verifications
+    # Accept's body and Credit make, in the body's order. With no frozen
+    # roster, the report's players are not the lobby's roster.
+    assert c2["accept_blocked_reason"] == main._QAPPLY_TEXTS["roster"]
+    # With the roster, the gate decides: the later game is game 9 of C2's own
+    # lobby, so its end is the lobby's previous game for C2, and C2 was
+    # received before it (R5).
+    c2 = {r["id"]: r for r in rostered["reports"]}[C2]
+    assert (c2["can_accept"], c2["accept_blocked_reason"]) == (False, main._QAPPLY_TEXTS["clock"])
 
 
 # ── /health ────────────────────────────────────────────────────────────────
@@ -909,7 +933,8 @@ def test_pg_qdig_a_failed_eligibility_check_answers_one_fixed_sentence(monkeypat
 
             async def fails(*a, **k):
                 raise RuntimeError("SELECT count(*) FROM ffa_match_players WHERE " + "x = 1 AND " * 40)
-            monkeypatch.setattr(main, "_quarantine_later_rated", fails)
+            # QAPPLY-1: the list's eligibility is _qapply_verdict's.
+            monkeypatch.setattr(main, "_qapply_verdict", fails)
             return tq.ok(await env.client.get(ADMIN_LIST, params={"admin_steam_id": tq.ADMIN,
                                                                  "hmac_signature": tq.sig("list")}))
 

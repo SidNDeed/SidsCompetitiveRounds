@@ -423,6 +423,7 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                       'Uses SQLAlchemy async with asyncpg for PostgreSQL.\n'),
                      ('dsntext',
                       'postgresql+asyncpg://comp_rounds:changeme@localhost:5432/competitive_rounds'),
+                     ('dsntext', 'postgresql_readonly'),
                      ('env', 'DATABASE_URL'),
                      ('import', 'from sqlalchemy import event'),
                      ('import',
@@ -430,15 +431,18 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                      ('import',
                       'from sqlalchemy.ext.asyncio import create_async_engine as '
                       '_sqlalchemy_create_async_engine'),
+                     ('import', 'from sqlalchemy.pool import NullPool'),
                      ('kwarg', 'create_async_engine connect_args=args'),
                      ('opener', 'Load _sqlalchemy_create_async_engine'),
+                     ('opener', 'Load create_async_engine'),
                      ('opener', 'Load create_async_engine'),
                      ('opener', 'Load create_async_engine'),
                      ('opener', 'Load create_async_engine'),
                      ('opener', 'Load make_asm_engine'),
                      ('opener', 'alias _sqlalchemy_create_async_engine'),
                      ('opener', 'def create_async_engine'),
-                     ('opener', 'def make_asm_engine')],
+                     ('opener', 'def make_asm_engine'),
+                     ('opener', 'def make_snapshot_reader_engine')],
  'api/flag_evidence.py': [('import', 'from sqlalchemy import text')],
  'api/glicko2.py': [('dsntext',
                      '\n'
@@ -569,10 +573,6 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                  ('dsntext', '@\\w'),
                  ('dsntext', '@everyone'),
                  ('dsntext', '@everyone'),
-                 ('dsntext', '@everyone'),
-                 ('dsntext', '@everyone'),
-                 ('dsntext', '@here'),
-                 ('dsntext', '@here'),
                  ('dsntext', '@here'),
                  ('dsntext', '@here'),
                  ('dsntext',
@@ -584,9 +584,10 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '    it -- but the mute INSERT still binds it as text, and PostgreSQL text\n'
                   '    cannot hold a NUL character. Before this guard that INSERT failed, the\n'
                   "    route answered 500 and the mute rolled back, so a moderator's action was\n"
-                  '    lost to a character they cannot type. The audit row is not what failed:\n'
-                  '    it runs under a SAVEPOINT and only logs (#235/#187), which is exactly why\n'
-                  '    the 500 came from the mute and not from the log.\n'
+                  '    lost to a character they cannot type. The audit row was not what failed:\n'
+                  '    it ran under a SAVEPOINT then and only logged (#235/#187). (Since\n'
+                  "    MODLOG-1 the record is written in the mute's own transaction by\n"
+                  '    _modlog_write, which replaces such characters before it binds.)\n'
                   '\n'
                   '    REFUSED, not stripped. Storing something other than what was sent would\n'
                   '    leave the stored reason and the audit row describing different text, and a\n'
@@ -608,27 +609,29 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '    any read, the identity locks and the ban-rate gate, for two reasons. The\n'
                   '    target is the key the ban row is written with, and no ban may carry a key\n'
                   '    outside the domain (once migration 319 is applied the table refuses one\n'
-                  "    on an active row). And the gate's refusal writes a best-effort audit row\n"
-                  '    naming this target, then counts those rows to alert once per window\n'
-                  '    (#656): the audit column is TEXT (028), so no LENGTH fails that insert,\n'
-                  '    but a string PostgreSQL text cannot hold (a NUL character, for one) would\n'
-                  '    fail it silently and every refusal would alert again -- the domain keeps\n'
-                  '    every such string away from the gate.'),
+                  "    on an active row). And the gate's refusal writes an audit row naming this\n"
+                  '    target, then counts those rows to alert once per window (#656): the\n'
+                  '    audit column is TEXT (028), so no LENGTH fails that insert. (The\n'
+                  "    moderator log's writer, MODLOG-1, replaces the characters PostgreSQL text\n"
+                  '    cannot hold before it binds; the domain still keeps every such string\n'
+                  '    away from the gate.)'),
                  ('dsntext',
                   'How many times a DC report may be re-run after PostgreSQL picks it as a\n'
                   'deadlock victim (SQLSTATE 40P01). Two, not more: a second abort means the\n'
                   'counterparty is still holding, and waiting inside the request is worse for the\n'
                   'caller than answering something its outbox will bring back.'),
                  ('dsntext',
-                  'Names go into a Discord embed body — neutralize markdown metacharacters\n'
-                  '    (embeds never ping, and the bot sends AllowedMentions.none(), so mention\n'
-                  '    tokens are cosmetic-only here). Brackets/parens/angles included (review\n'
-                  '    F10): AllowedMentions suppresses pings, NOT hyperlinks, and a name like\n'
-                  '    "[watch](https://evil)" would otherwise render a clickable link in an\n'
-                  '    official embed. Round-2 finding 5: whitespace/control chars collapse to\n'
-                  '    single spaces (a newline in a name forges whole embed LINES) and bare\n'
-                  "    URLs get a zero-width space after the scheme so Discord's auto-linker\n"
-                  '    never fires on caller-authored text.'),
+                  "A name for a stream post's embed body: discord_text.escape_name over\n"
+                  '    the name with every run of white space collapsed to one space. That\n'
+                  '    escapes the markdown marks and [ ] < > @, so a name like\n'
+                  '    "[watch](https://evil)" renders no masked link and no mention\n'
+                  '    (AllowedMentions suppresses pings, not hyperlinks; review F10); keeps the\n'
+                  '    name on one line, so it cannot forge an embed line (round-2 finding 5);\n'
+                  '    and puts a zero-width space after the colon of every scheme that is\n'
+                  "    followed by a slash, so Discord's auto-linker never fires on it. The live post\n"
+                  '    (_stream_post_content) and each stored matchup line\n'
+                  '    (_stream_matchup_line) call it once per name; the final post\n'
+                  '    (_stream_ended_content) shows the stored lines as they stand.'),
                  ('dsntext',
                   'On a read replica, refuse anything that is not a read.\n'
                   '\n'
@@ -645,28 +648,27 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '    500 surfacing from postgres several layers down, or a half-applied write.\n'
                   '\n'
                   '    Registered after every other gate but one, so it refuses before them. The\n'
-                  '    one layer outside it is `evidence_key_gate` (admin_evidence.py), '
-                  'registered\n'
+                  '    one layer outside it is `evidence_key_gate` (admin_evidence.py), registered\n'
                   '    right after this function: for the evidence report paths only it requires\n'
                   '    the internal key before anything else runs, in every server state, and\n'
                   '    passes every other path untouched. Inert on the primary: one boolean per\n'
                   '    request.\n'
                   '\n'
                   '    WHAT IT DOES NOT COVER, stated because a gate is easy to over-read:\n'
-                  "      * WRITE-ON-GET. This codebase's dominant write shape is a GET that "
-                  'writes\n'
+                  "      * WRITE-ON-GET. This codebase's dominant write shape is a GET that writes\n"
                   '        through a shared helper, and no method test can see those. They are\n'
                   '        handled individually at their choke points (grep IS_REPLICA), and the\n'
-                  "        real control for them is the edge's read allowlist, which is a regex "
-                  'of\n'
+                  "        real control for them is the edge's read allowlist, which is a regex of\n"
                   '        analytics reads and routes nothing else here.\n'
                   "      * WEBSOCKETS. Starlette's http middleware never runs for a websocket\n"
-                  '        scope, so the chat socket bypasses this entirely. It is not in the '
-                  'edge\n'
-                  '        allowlist either, so it cannot arrive here through the documented '
-                  'path.\n'
+                  '        scope, so the chat socket bypasses this entirely. It is not in the edge\n'
+                  '        allowlist either, so it cannot arrive here through the documented path.\n'
                   '    This gate is a backstop for the one case a method test CAN catch: a\n'
                   '    non-GET arriving at a read replica.\n'
+                  '\n'
+                  "    It also hands the request's scope to _ban_gate_route (bans part 2a), so a\n"
+                  '    ban refusal made by a check that is given no request still names the\n'
+                  '    route; it reads and writes nothing else.\n'
                   '    '),
                  ('dsntext',
                   'One pass of the deferred-fallback sweep. Returns the number settled.\n'
@@ -1811,6 +1813,11 @@ COMPLETE_FROZEN = {'api/admin_evidence.py#complete': [],
                                'create_async_engine(url, echo=False, pool_size=ASM_POOL_SIZE, '
                                'max_overflow=ASM_POOL_OVERFLOW, pool_timeout=ASM_POOL_TIMEOUT_S, '
                                'pool_pre_ping=True, pool_recycle=1800, connect_args=args)'),
+                              ('call',
+                               'create_async_engine(url, poolclass=NullPool, '
+                               "isolation_level='REPEATABLE READ', "
+                               "execution_options={'postgresql_readonly': True}, "
+                               'async_creator=async_creator)'),
                               ('call', 'make_asm_engine()')],
  'api/flag_evidence.py#complete': [],
  'api/glicko2.py#complete': [],
@@ -2150,8 +2157,20 @@ R11_COARSE_FROZEN = {'tests/test_match_hold_admission_gate_pg.py': [('dsntext',
                                                  '(4)).')]}
 for _k, _v in R11_COARSE_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+# 365 as derived at round 11, less the four forms BOT-TEXT-ESCAPE-1 took out of
+# the coarse list above by hand (two '@everyone' and two '@here' under
+# 'api/main.py'; see the BOT_TEXT_ESCAPE block at the end), gives 361; the
+# hand edit for the snapshot reader builder in api/database.py adds its four
+# coarse forms in the list above (the import of the pool class, a fourth Load
+# of create_async_engine, the def of make_snapshot_reader_engine and the
+# dsntext postgresql_readonly), 361 to 365, and its one complete form and its
+# one round-10 form below, which bring the total from 873 to 879 at this
+# edit. The FROZEN_COUNT figures that the later blocks' comments give (855, 856, 860,
+# 867, with the coarse 365; 865, 873, 890 and 898, with the coarse 361) are
+# the figures at those blocks' own edits. With MDPL's block at the end, the
+# total is 904.
 COARSE_COUNT = 365
-COMPLETE_COUNT = 218
+COMPLETE_COUNT = 219
 # Hand edit at the round-9 merge (W30b; the ro child's question 1; reviewed
 # in the round-9 notes): two dynamic forms the gr child's G2/G3 code adds,
 # each reading an AST node's own field named by the field the walk stands in
@@ -2208,7 +2227,24 @@ R10_FROZEN = {'api/admin_evidence.py#complete': [],
                                '    return create_async_engine(url, echo=False, '
                                'pool_size=ASM_POOL_SIZE, max_overflow=ASM_POOL_OVERFLOW, '
                                'pool_timeout=ASM_POOL_TIMEOUT_S, pool_pre_ping=True, '
-                               'pool_recycle=1800, connect_args=args)')],
+                               'pool_recycle=1800, connect_args=args)'),
+                              ('wrapper',
+                               'def make_snapshot_reader_engine(url, async_creator):\n'
+                               '    """An engine for a program that reads one snapshot: no pool '
+                               '(NullPool: a\n'
+                               '    connection is opened for a checkout and closed after it), '
+                               'transactions\n'
+                               '    REPEATABLE READ and read only, connections opened by the '
+                               "caller's\n"
+                               '    `async_creator`. Built for the review counting program\n'
+                               '    (review_calibrate.py), which runs beside the api, so that its '
+                               'engine too\n'
+                               '    comes from the create_async_engine above."""\n'
+                               '    from sqlalchemy.pool import NullPool\n'
+                               '    return create_async_engine(url, poolclass=NullPool, '
+                               "isolation_level='REPEATABLE READ', "
+                               "execution_options={'postgresql_readonly': True}, "
+                               'async_creator=async_creator)')],
  'api/flag_evidence.py#complete': [],
  'api/glicko2.py#complete': [],
  'api/identity_clock_evidence.py#complete': [],
@@ -3491,7 +3527,7 @@ R10_FROZEN = {'api/admin_evidence.py#complete': [],
                                            '    return (engine, async_sessionmaker(engine, '
                                            'expire_on_commit=False))')],
  'tests/title_ladders_lane_schema.py#complete': []}
-R10_COUNT = 114
+R10_COUNT = 115
 for _k, _v in R10_FROZEN.items():
     FROZEN[_k] = list(FROZEN[_k]) + list(_v)
 FROZEN_COUNT = COARSE_COUNT + COMPLETE_COUNT + R10_COUNT
@@ -3764,3 +3800,427 @@ for _k, _v in LOBBY_INVITES_FROZEN.items():
 FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
                 + R11_ID_COUNT + R11_OPEN_COUNT + B10_MERGE_COUNT
                 + MAIL_SEND_RECEIPTS_COUNT + LOBBY_INVITES_COUNT)
+
+
+# Hand edit for the moderator log (MODLOG-1, migration 420's code): the forms
+# its change to main.py adds to the census, and two it changes. None is an
+# import, a kwarg, an identity or an env form; none opens a connection, and
+# none is a text a DSN is built from.
+# - Five dsntext forms: _modlog_text's docstring ("The value as text
+#   PostgreSQL can store"), a text about storable text; the WHERE fragment
+#   "aa.affected_steam_ids @> ARRAY[CAST(:mp AS text)]" of _modlog_where and
+#   the account deletion's "UPDATE admin_actions SET affected_steam_ids =
+#   array_replace(...)", SQL texts that hold the array operator @> (the census
+#   reads the @); they bind a player id (and the deletion's tombstone) and
+#   run on the caller's session.
+#   The other two are the CHANGED docstrings of the moderation reason check
+#   ("A moderation route's caller-sent FREE TEXT") and of the restriction
+#   target check ("A restriction's target (review r13"): their old texts are
+#   replaced in place in the coarse list above, as the ladder test's corrected
+#   docstring was (same position, the count unchanged), so they are not in
+#   this block.
+# - Two opener forms 'Load case' under 'api/main.py' and two ref forms
+#   "case['kind']" under 'api/main.py#complete': two more reads of the local
+#   variable `case` in _moderation_case_act (the mail moderation case row the
+#   action locked), in the records the mute and the ban now write. `case` is
+#   a name of the census's opener list; this one is a row, not an opener, and
+#   reaches no DSN and no role.
+# Frozen by hand, not by a re-derivation; FROZEN_COUNT is 867.
+MODLOG_FROZEN = {'api/main.py': [
+    ('dsntext',
+     'The value as text PostgreSQL can store: NUL and lone surrogates become\n    U+FFFD.'),
+    ('dsntext',
+     'UPDATE admin_actions   SET affected_steam_ids = array_replace(affected_steam_ids, CAST(:sid '
+     'AS text),                                          CAST(:tomb AS text)) WHERE '
+     'affected_steam_ids @> ARRAY[CAST(:sid AS text)]'),
+    ('dsntext', 'aa.affected_steam_ids @> ARRAY[CAST(:mp AS text)]'),
+    ('opener', 'Load case'),
+    ('opener', 'Load case')],
+                 'api/main.py#complete': [
+    ('ref', "case['kind']"),
+    ('ref', "case['kind']")]}
+MODLOG_COUNT = 7
+for _k, _v in MODLOG_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
+                + R11_ID_COUNT + R11_OPEN_COUNT + B10_MERGE_COUNT
+                + MAIL_SEND_RECEIPTS_COUNT + LOBBY_INVITES_COUNT + MODLOG_COUNT)
+
+
+# Hand edit for the bot text escape (BOT-TEXT-ESCAPE-1): the forms its change
+# takes out of the census, changes and adds. None is an import, a kwarg, an
+# identity or an env form; none opens a connection, and none is a text a DSN
+# is built from.
+# - Taken out where they stood in the coarse list above: two '@everyone' and
+#   two '@here' dsntext forms under 'api/main.py', the patterns of the two
+#   mention-word substitutions that the compose-time paths of the admin post
+#   and the channel post no longer run (they pass the shared discord_text
+#   helpers instead). The two of each that remain are other call sites.
+#   COARSE_COUNT was 361 at this block's own edit for that reason.
+# - Replaced in place in the coarse list above (same position, the count
+#   unchanged): the docstring of _stream_md_escape, which no longer begins
+#   "Names go into a Discord embed body" and now begins "A name for a stream
+#   post's embed body", a text about how a name is escaped for an embed.
+# - Two dsntext forms added under 'api/mail_discord.py', in this block: the
+#   pattern '@(everyone|here)' of older_bot_name, a pattern for a Discord
+#   mention word (the census reads the @), and older_bot_name's docstring,
+#   which names the @everyone and @here it neutralises, a text about how a
+#   name is shown to an older bot.
+# Frozen by hand, not by a re-derivation; FROZEN_COUNT is 865.
+BOT_TEXT_ESCAPE_FROZEN = {'api/mail_discord.py': [
+    ('dsntext', '@(everyone|here)'),
+    ('dsntext',
+     "The `sender_name` field, for a bot that predates the *_raw fields\n"
+     '    (BOT-TEXT-ESCAPE-1). That bot shows this field on two paths. In its\n'
+     '    markdown slots (the sent-reply line and the which-mail question) the\n'
+     "    field passes that bot's own name escape, which backslash-escapes\n"
+     '    \\ * _ ~ | ` [ ] < > and a line-opening mark but not @: so the field\n'
+     "    carries no backslash escape (that bot's escape is the one pass). In the\n"
+     "    mail picker's Button label, a plain slot that renders no markdown, the\n"
+     '    field is shown raw, as a plain slot requires. On both paths the field\n'
+     '    keeps the neutralisation it had before -- < > as ( ), @everyone and\n'
+     '    @here without their @ -- so that bot shows no mention form. One line, at\n'
+     '    most RELAY_NAME_MAX characters. A bot that reads sender_name_raw never\n'
+     '    shows this field.')]}
+BOT_TEXT_ESCAPE_COUNT = 2
+for _k, _v in BOT_TEXT_ESCAPE_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
+                + R11_ID_COUNT + R11_OPEN_COUNT + B10_MERGE_COUNT
+                + MAIL_SEND_RECEIPTS_COUNT + LOBBY_INVITES_COUNT + MODLOG_COUNT
+                + BOT_TEXT_ESCAPE_COUNT)
+
+# The stack of QAPPLY-1, the ban sweep and the bot text lane (claude/stack-1120,
+# 20 Nov 2026). Each lane left its census forms to the stack's closing items;
+# the census at the stack's tip reads 873 forms against 865 frozen, and the
+# eight it adds are exactly the two lanes' own (each lane's tip reads the same
+# forms against main's 867, and no other difference):
+# - QAPPLY_FROZEN: two coarse import forms in api/main.py, the SQLAlchemy event
+#   hook and the Engine class that main.py imports under private names.
+# - BAN_SWEEP_FROZEN: six forms of tests/test_match_hold_pg.py, the ban read
+#   mutant check of the lane's D2 part: one coarse dsntext form (the double's
+#   URL 'http://t') and five complete forms (the exec alias, the mutant check's
+#   constructed call, and three dynamic forms: the compiled mutant source,
+#   sys.modules and vars(main)).
+# Frozen by hand, not by a re-derivation; FROZEN_COUNT was 873 at this
+# block's own edit.
+QAPPLY_FROZEN = {'api/main.py': [
+    ('import', 'from sqlalchemy import event as _sa_event'),
+    ('import', 'from sqlalchemy.engine import Engine as _SaEngine')]}
+QAPPLY_COUNT = 2
+for _k, _v in QAPPLY_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+BAN_SWEEP_FROZEN = {
+    'tests/test_match_hold_pg.py': [('dsntext', 'http://t')],
+    'tests/test_match_hold_pg.py#complete': [
+        ('alias', 'str exec'),
+        ('constructed', '_MUTANT_CHECK[0](request, steam_id, db, banned_ok=banned_ok)'),
+        ('dynamic', "exec(compile(src.replace(_BAN_READ_REFUSAL, 'raise'), '<mutant>', 'exec'), ns)"),
+        ('dynamic', 'sys.modules'),
+        ('dynamic', 'vars(main)')]}
+BAN_SWEEP_COUNT = 6
+for _k, _v in BAN_SWEEP_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
+                + R11_ID_COUNT + R11_OPEN_COUNT + B10_MERGE_COUNT
+                + MAIL_SEND_RECEIPTS_COUNT + LOBBY_INVITES_COUNT + MODLOG_COUNT
+                + BOT_TEXT_ESCAPE_COUNT + QAPPLY_COUNT + BAN_SWEEP_COUNT)
+
+
+# Hand edit for MDPL, the account deletion's bound (the integrator's rulings of 17 Nov 2026: 09:13:52Z,
+# question 3, for main.py's eight forms, and 11:01:25Z for those 22; and its ruling of 19 Nov 2026
+# 07:50:20Z for the a1 test file's three): the 25 forms the lane adds to the census files, 5 coarse and
+# 20 complete, each row below with its file:line and its reason. The 22 of main.py and closed_walk.py
+# carry their file:line at 1b1ecbe6; the a1 test file's three carry theirs as of the commit that adds
+# them (601c442a's lines, which that commit does not move). main.py's eight are the deletion bound's own
+# (three docstrings, the event listener's two imports, and the attempt's armed session methods put on
+# and taken back); closed_walk.py's fourteen are MDPL class C's signal-class route, each reading a class
+# or a module the walk already resolved and comparing it; the a1 test file's three are MDPL class C's
+# relock controls, each reading from main, by a name the test fixes, a function whose source text is
+# parsed or a class that is checked, and calling neither.
+# None reaches an opener, a DSN, a role or an identity statement. Frozen by hand, not by a
+# re-derivation; FROZEN_COUNT is 898 after the stack's block above (890 on the lane alone).
+MDPL_FROZEN = {
+    'api/main.py': [
+        # main.py:48470, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
+        #  it holds no DSN
+        ('dsntext', ('MDPL r1, the hold-time figure; r2 HIGH 1, one armed path. For the\n'
+                     "    length of one attempt, every statement the attempt's connection sends\n"
+                     "    is preceded by arming two settings, from SQLAlchemy's\n"
+                     '    before_cursor_execute on that connection: statement_timeout to the\n'
+                     '    time left, so a statement -- with every lock wait in it, however many\n'
+                     '    rows it waits for in turn (#689: lock_timeout applies to each lock\n'
+                     "    separately) -- ends by the deadline plus its own arming's round trip;\n"
+                     '    and lock_timeout to the smaller of the time left and\n'
+                     '    _DELETION_WAIT_CAP_S. The deadline is checked before the arming and\n'
+                     '    after it, and nothing is awaited between that check and the send: no\n'
+                     '    statement starts after the deadline. The event sees what a wrapper of\n'
+                     "    the session's methods cannot: each statement of a flush (an explicit\n"
+                     '    one, an autoflush, the flush a savepoint or the commit runs first)\n'
+                     '    and each batch of an insert of many rows. An executemany of n runs is\n'
+                     '    armed once for all of them with statement_timeout an n-th of the time\n'
+                     '    left, since PostgreSQL restarts the timeout for each run. SAVEPOINT,\n'
+                     '    RELEASE SAVEPOINT and ROLLBACK TO SAVEPOINT go unarmed\n'
+                     "    (_DELETION_UNARMED). The COMMIT is not a statement of the connection's\n"
+                     '    cursor: db.commit flushes first (each statement armed), then arms the\n'
+                     '    COMMIT and checks the deadline. The connection: db.execute, db.flush,\n'
+                     '    db.commit and db.begin_nested each hold it first -- a checkout waits\n'
+                     "    at most the time left (the pool's own wait is pool_timeout, 30 s) --\n"
+                     '    check the deadline after the checkout, and attach the arming to a\n'
+                     '    connection this attempt has not armed (a rollback releases the\n'
+                     '    connection; the next statement checks one out). test_mdpl_bound pins\n'
+                     "    that the deletion's reach calls no other session method that could\n"
+                     '    check one out. A lock wait that reaches the cap before the deadline is\n'
+                     '    a held row or key (_DeletionRowHeld); a statement or wait ended at the\n'
+                     '    deadline, or a checkout still waiting there, is _DeletionPastDeadline\n'
+                     '    (_deletion_signal_of). Both are raised here, from the PostgreSQL\n'
+                     '    error, so every catch in the reach sees a signal the bound acts on.\n'
+                     "    Armed once at the attempt's start, a wait could last the whole time\n"
+                     '    left at the start however late it began, and the waits after a guard\n'
+                     "    added up: an attempt could hold a party's key and row (or its own\n"
+                     '    lobby rows) long past its deadline before the pre-commit check refused\n'
+                     '    it. Armed before every statement, the attempt holds what it took at\n'
+                     '    most until its deadline (at most _DELETION_BUDGET_S after arrival)\n'
+                     "    plus one arming's round trip, then its rollback. Returns the undo,\n"
+                     '    which the bound runs when the attempt ends.')),
+        # main.py:48755, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
+        #  DSN
+        ('dsntext', ("The account deletion's bound (MDPL R6). The whole transaction runs\n"
+                     '    again from fresh reads when PostgreSQL ends it as a deadlock victim or\n'
+                     '    a serialization failure, or when it met a row it takes without a wait\n'
+                     '    held by another transaction (_DeletionRowHeld, MDPL r1 HIGH), while\n'
+                     '    the time left covers one attempt; a lock wait that reached\n'
+                     '    _DELETION_WAIT_CAP_S is such a held row. No attempt starts, no\n'
+                     '    statement of one starts, and none commits, after the deadline: every\n'
+                     "    statement the attempt's connection sends -- each statement of a flush\n"
+                     '    included -- and its COMMIT is armed first, on that connection, with\n'
+                     '    statement_timeout the time left, and the deadline is checked after the\n'
+                     '    checkout and after each arming (_deletion_arm_every_statement), so none\n'
+                     "    starts after it and none outlasts it by more than its own arming's\n"
+                     '    round trip. Used up: 503 account_cleanup_contended with nothing written;\n'
+                     '    the client\'s line reads "Deletion failed", which is true, and a second\n'
+                     "    click starts afresh. FastAPI reads the wrapped function's signature.")),
+        # main.py:48436, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
+        #  no DSN
+        ('dsntext', ("The deletion's signal for a PostgreSQL error inside an attempt, or\n"
+                     '    None when the error is not one of its two timeouts: a 57014\n'
+                     '    (statement_timeout, armed to the time left), or a 55P03 once the\n'
+                     '    deadline has passed, is _DeletionPastDeadline; a 55P03 before it is a\n'
+                     '    lock wait that reached _DELETION_WAIT_CAP_S, a held row or key\n'
+                     '    (_DeletionRowHeld).')),
+        # main.py:48460, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
+        #  listener that arms one attempt's statements on that attempt's own connection
+        ('import', 'from sqlalchemy import event'),
+        # main.py:48465, _deletion_unlisten: the same module, to remove that listener
+        ('import', 'from sqlalchemy import event'),
+    ],
+    'api/main.py#complete': [
+        # main.py:48633, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
+        #  attributes, so that only the methods the attempt set are taken back
+        ('alias', 'str __dict__'),
+        # main.py:48636, the undo removes a method the attempt set, only while the session still holds that
+        #  same function
+        ('dynamic', 'delattr(db, name)'),
+        # main.py:48630, puts the attempt's armed flush, commit and begin_nested on the session
+        ('dynamic', 'setattr(db, name, fn)'),
+    ],
+    'tests/closed_walk.py#complete': [
+        # closed_walk.py:592, `getattr(v, "__code__", None)`: each member's own definition line and file
+        ('alias', 'str __code__'),
+        # closed_walk.py:490, in _SIGNAL_SET_ASIDE, a member every class carries, skipped when the class's own
+        #  members are compared to its frozen statement
+        ('alias', 'str __dict__'),
+        # closed_walk.py:489, in _SIGNAL_SET_ASIDE, a member every class carries, skipped when the class's own
+        #  members are compared to its frozen statement
+        ('alias', 'str __doc__'),
+        # closed_walk.py:534, `getattr(home, "__file__", "?")`: the home module's file name for the frozen
+        #  rows
+        ('alias', 'str __file__'),
+        # closed_walk.py:490, in _SIGNAL_SET_ASIDE, a member every class carries, skipped when the class's own
+        #  members are compared to its frozen statement
+        ('alias', 'str __firstlineno__'),
+        # closed_walk.py:489, in _SIGNAL_SET_ASIDE, a member every class carries, skipped when the class's own
+        #  members are compared to its frozen statement
+        ('alias', 'str __module__'),
+        # closed_walk.py:547, `getattr(obj, "__mro__", None)`: the plain-Exception-subclass check
+        ('alias', 'str __mro__'),
+        # closed_walk.py:490, in _SIGNAL_SET_ASIDE, a member every class carries, skipped when the class's own
+        #  members are compared to its frozen statement
+        ('alias', 'str __qualname__'),
+        # closed_walk.py:575, `getattr(obj, "__qualname__", None)`: the class's qualified name is its plain
+        #  name
+        ('alias', 'str __qualname__'),
+        # closed_walk.py:599, `getattr(v, "__qualname__", None)`: each member's qualified name is the class's
+        #  own
+        ('alias', 'str __qualname__'),
+        # closed_walk.py:491, in _SIGNAL_SET_ASIDE, a member every class carries, skipped when the class's own
+        #  members are compared to its frozen statement
+        ('alias', 'str __static_attributes__'),
+        # closed_walk.py:489, in _SIGNAL_SET_ASIDE, a member every class carries, skipped when the class's own
+        #  members are compared to its frozen statement
+        ('alias', 'str __weakref__'),
+        # closed_walk.py:573, `getattr(home, name, None) is not obj`: the identity check, that the class is
+        #  its home module's own binding of the name
+        ('dynamic', 'getattr(home, name, None)'),
+        # closed_walk.py:552, the class's own members, compared to its frozen statement's functions
+        ('dynamic', 'vars(obj)'),
+    ],
+    'tests/test_a1_identity_formation.py#complete': [
+        # test_a1_identity_formation.py:4232, `made = getattr(main, cls)` in the test of a third class
+        #  constructed in the walked span: the class named by that test's parametrize list (_NotOwnSeat,
+        #  _DeletionRowHeld), checked to be a plain Exception subclass; it is not constructed
+        ('dynamic', 'getattr(main, cls)'),
+        # test_a1_identity_formation.py:4231, in the same test: the source text of the functions named in
+        #  the fixed tuple _RELOCK_NAMES. One of two MORE such reads, at 4231 and 4259, beside the two this
+        #  key already holds from earlier blocks (lines 4189 and 4876); not a repeat of those
+        ('dynamic', 'getattr(main, n)'),
+        # test_a1_identity_formation.py:4259, in the test that a changed signal row refuses: the source text
+        #  of the functions named in the fixed tuple _RELOCK_NAMES. The second of the two MORE such reads
+        #  (4231 and 4259), not a repeat of the two from earlier blocks (lines 4189 and 4876)
+        ('dynamic', 'getattr(main, n)'),
+    ],
+}
+MDPL_COARSE_COUNT = 5
+MDPL_COMPLETE_COUNT = 20
+MDPL_COUNT = MDPL_COARSE_COUNT + MDPL_COMPLETE_COUNT
+for _k, _v in MDPL_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
+                + R11_ID_COUNT + R11_OPEN_COUNT + B10_MERGE_COUNT
+                + MAIL_SEND_RECEIPTS_COUNT + LOBBY_INVITES_COUNT + MODLOG_COUNT
+                + BOT_TEXT_ESCAPE_COUNT + QAPPLY_COUNT + BAN_SWEEP_COUNT + MDPL_COUNT)
+
+
+# Hand edit for BAN-RECORD-1 (the integrator's paper ORDER-BAN-RECORD-FX2-ADD1, 25 Nov 2026): two
+# docstrings of api/main.py that name the database engine in prose, the dsntext forms of the lane's
+# first commit, which added both and froze neither. Neither holds an address, a user, a role or any
+# text a connection is built from. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 906 after
+# this block (904 before it).
+BAN_RECORD_FROZEN = {
+    'api/main.py': [
+        # main.py _ban_text_controls_out, its docstring: prose on what the function drops from a ban's
+        #  text, naming PostgreSQL's text type
+        ('dsntext', 's without its control characters (C0, DEL, C1) and lone surrogates (no\n    UTF-8 form, so PostgreSQL text cannot carry one); LF stays when keep_lf.'),
+        # main.py _ban_nul_and_lone_surrogates_out, its docstring: prose on what the function drops from a
+        #  ban route's text, naming PostgreSQL's text type and the database driver
+        ('dsntext', "v with every NUL and every lone surrogate taken out (a str; anything\n    else as it is). PostgreSQL's text holds no NUL, and a lone surrogate has\n    no UTF-8 form, so neither the database driver nor a 422's body can carry\n    one; the ban routes' texts and the sign-up's region drop both, never\n    refuse them (BAN-RECORD-1, RULING-BAN-RECORD-Q5 point 2, RULING-BAN-RECORD-R1\n    N3.2). A new ban's reason is stored so; the moderator log's record of a\n    repeat or a length change keeps the log's own rule (_modlog_text: each\n    such character becomes the replacement character), so the row and the\n    record differ there."),
+    ],
+}
+BAN_RECORD_COUNT = 2
+for _k, _v in BAN_RECORD_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
+                + R11_ID_COUNT + R11_OPEN_COUNT + B10_MERGE_COUNT
+                + MAIL_SEND_RECEIPTS_COUNT + LOBBY_INVITES_COUNT + MODLOG_COUNT
+                + BOT_TEXT_ESCAPE_COUNT + QAPPLY_COUNT + BAN_SWEEP_COUNT + MDPL_COUNT
+                + BAN_RECORD_COUNT)
+# On the merge of main e2b485d9 into ALT-BAN-1 (25 Nov 2026) the lane's two blocks below stand
+# after BAN_RECORD's, so that their FROZEN_COUNT assignment stays the file's last: 906 + 0 + 0 = 906.
+# CHEAT-ALT-1 (22 Nov 2026, finding R2-7): api/alt_signals.py joins
+# CENSUS_FILES (main.py imports it). Its forms, reviewed by hand: none in
+# either layer (it imports hashlib, hmac, ipaddress, re and
+# collections.namedtuple under private names, and no driver, engine,
+# session, URL or opener form). The
+# derivation: 873 + 0 + 0 = 873. Frozen by hand as two empty entries, so a
+# form that appears in it later is a '+' row of the diff.
+# On the lane's merge of main f1460a11 (24 Nov 2026) this block stands after the stack's: 904 + 0 + 0 = 904.
+ALT_SIGNALS_FROZEN = {'api/alt_signals.py': [], 'api/alt_signals.py#complete': []}
+ALT_SIGNALS_COUNT = 0
+for _k, _v in ALT_SIGNALS_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + ALT_SIGNALS_COUNT
+# The complete layer's two keyed tables cover every CENSUS_FILES entry too.
+COMPLETE_FROZEN.setdefault('api/alt_signals.py#complete', [])
+R10_FROZEN.setdefault('api/alt_signals.py#complete', [])
+# ALT-BAN-1 (24 Nov 2026): api/geo_region.py joins CENSUS_FILES (main.py
+# imports it). Its forms, reviewed by hand and measured by ro_census.file_forms:
+# none in either layer (it imports datetime, ipaddress, os and stat under
+# private names and opens one local file read-only by os.open; no driver,
+# engine, session, URL or connection opener). The derivation: 904 + 0 = 904.
+# Frozen by hand as two empty entries, so a form that appears in it later is a
+# '+' row of the diff.
+GEO_REGION_FROZEN = {'api/geo_region.py': [], 'api/geo_region.py#complete': []}
+GEO_REGION_COUNT = 0
+for _k, _v in GEO_REGION_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + GEO_REGION_COUNT
+COMPLETE_FROZEN.setdefault('api/geo_region.py#complete', [])
+R10_FROZEN.setdefault('api/geo_region.py#complete', [])
+# ALT-BAN-1 turn 2 (the integrator's ADD2 point 2(a), 26 Nov 2026): one dsntext form of api/main.py,
+# admitted by name. main.py _steam_ticket_url, the text its f-string begins with:
+# 'https://api.steampowered.com/ISteamUserAuth/AuthenticateUserTicket/v1/?key='. The judgement: the
+# https address of an outside web service, read by the sign-in's ticket check (the Steam helper of
+# ALT-BAN-1 builds the URL steam_auth builds, the same text a second time); not a database address,
+# and nothing a connection is built from. The lane's step 4 commit added it and froze none. Frozen by
+# hand, not by a re-derivation; FROZEN_COUNT is 907 after this block (906 before it).
+ALT_BAN_STEAM_FROZEN = {
+    'api/main.py': [
+        # main.py _steam_ticket_url: the ticket check's URL, as steam_auth builds it
+        ('dsntext', 'https://api.steampowered.com/ISteamUserAuth/AuthenticateUserTicket/v1/?key='),
+    ],
+}
+ALT_BAN_STEAM_COUNT = 1
+for _k, _v in ALT_BAN_STEAM_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + ALT_BAN_STEAM_COUNT
+# COSMETIC-ANIM-1 (the larger motion sizes; the integrator's ruling of Q3, 27 Nov 2026 15:28:03Z, (a)): one
+# constructed form of api/main.py's complete layer, admitted by name. main.py pc_face_motion_atlas, the atlas key's
+# call. The judgement: the callee is one of two key builders, chosen by whether the motion module loaded:
+# pc_motion.atlas_key builds the text "atlas/..." from the print id, the rev, the locale and the size row; the
+# other arm is main's own earlier call, pc_face.face_key with the same four arguments. Each gives a cache key or
+# None and reads nothing else; neither opens a connection, reads a setting that names a database, or builds a
+# connection string. The frozen form is the expression's exact text: any edit of that line opens the census again
+# and needs a new judgement. The lane's turn 1 commit a8a8ac06 added it and froze none. Frozen by hand, not by a
+# re-derivation; FROZEN_COUNT is 908 after this block (907 before it).
+MOTION_SIZE_FROZEN = {
+    'api/main.py#complete': [
+        # main.py pc_face_motion_atlas: the atlas key, from the motion module or the face module
+        ('constructed', '(_pcm.atlas_key if _pcm is not None else _pcp.face_key)(print_id, motion_rev, locale, size)'),
+    ],
+}
+MOTION_SIZE_COUNT = 1
+for _k, _v in MOTION_SIZE_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
+# The trial join of the client fold and the server stack (Beta 11, the integrator's ruling of 1 Dec 2026
+# 08:26:40Z on the question of 08:25:02Z): three forms of api/main.py, two coarse and one complete, all from the
+# fold's REPORT-OBS wrapper (1012e9ee), each row below with its file:line at the joined main.py and its reason.
+# Two are docstrings matched as text and one is the attribute name functools.wraps sets; none opens a
+# connection, names a DSN or a role, or runs an identity statement. Frozen by hand, not by a re-derivation;
+# FROZEN_COUNT is 911 after this block (908 before it).
+REPORT_OBS_FROZEN = {
+    'api/main.py': [
+        # main.py:60288, the docstring of _report_obs_after_answer (def at 60287): prose on when the REPORT-OBS
+        #  line is written; it holds no DSN
+        ('dsntext', ('The decorator each report route that takes an observation blob carries,\n'
+                     '    directly under its @app.post. The REPORT-OBS line is written after the\n'
+                     '    route function has RETURNED its answer, and only then: a request that\n'
+                     '    ends in an exception, raised by the route or by anything it calls, writes\n'
+                     '    no line, and neither does a returned answer whose status_code is 400 or\n'
+                     '    above. So the line is written for a settled answer, a duplicate answer and\n'
+                     '    an accepted-window (202) answer, at most once per call. functools.wraps\n'
+                     '    keeps the signature FastAPI reads (inspect.signature follows __wrapped__);\n'
+                     '    report and request are taken by name or by position. What FastAPI\n'
+                     '    registers is this wrapper; _keep_route_body, above @app.post, leaves the\n'
+                     '    module name bound to the route function itself. The line is written by\n'
+                     '    the total helper inside its own guard, so it never changes the answer.')),
+        # main.py:60321, the docstring of _keep_route_body (def at 60320): prose on which function the module
+        #  name stays bound to; it holds no DSN
+        ('dsntext', ('Stands ABOVE @app.post on each route that carries\n'
+                     '    _report_obs_after_answer: FastAPI has registered the wrapper, and the\n'
+                     '    module name stays bound to the route function itself (its __wrapped__).\n'
+                     "    So every reader of the route's own compiled code (the /health markers\n"
+                     '    derived from co_names and co_consts) reads the body, and a direct caller\n'
+                     '    (the FFA journal settlement, which passes no request) calls the body and\n'
+                     '    writes no REPORT-OBS line, as before the wrapper.')),
+    ],
+    'api/main.py#complete': [
+        # main.py:60328, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
+        #  functools.wraps sets on the wrapper, read to reach the route function itself
+        ('alias', 'str __wrapped__'),
+    ],
+}
+REPORT_OBS_COUNT = 3
+for _k, _v in REPORT_OBS_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT

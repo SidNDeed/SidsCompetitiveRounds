@@ -189,6 +189,8 @@
     <Compile Include="SessionReportRulesSelfTest.cs" />
     <Compile Include="../../plugin/KillCreditRules.cs" />
     <Compile Include="KillCreditRulesSelfTest.cs" />
+    <Compile Include="../../plugin/SessionReportPlayStats.cs" />
+    <Compile Include="SessionReportPlayStatsSelfTest.cs" />
     <Compile Include="../../plugin/ShowcaseRules.cs" />
     <Compile Include="../../plugin/FfaNumberingRules.cs" />
     <Compile Include="../../plugin/DamageNumberRules.cs" />

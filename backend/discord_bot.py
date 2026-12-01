@@ -170,6 +170,14 @@ GAMBLER_SIGNUP_MARKER = "scr-gambler-signup-v1"
 # ping to this role. Resolved by NAME at runtime — a missing role degrades to
 # non-pinging plain text (gambler pattern); override via env on rename.
 LFP_ROLE_NAME = os.getenv("LFP_ROLE", "Ranked Looking For Player")
+# LFP-CASUAL-1: a ping whose modes name "casual" mentions this role too,
+# resolved by name the same way. The default is the name Sid uses for the
+# guild's casual role; its exact spelling there is not verified, so the
+# startup check prints whether it resolved ([PING-CHECK] kind=casual) and a
+# wrong default is corrected through the env key, with no code change. The
+# compose file passes the key with this same default repeated: an empty
+# value would resolve no role at all.
+LFP_CASUAL_ROLE_NAME = os.getenv("LFP_CASUAL_ROLE", "LookingForPlayer")
 # Bug reports auto-post here when players file via the F5 menu. ID gets a
 # safe default so an unset env var doesn't crash the bot — 0 disables.
 BUG_REPORTS_CHANNEL_ID = int(os.getenv("BUG_REPORTS_CHANNEL", "1501643180049960970"))
@@ -431,15 +439,44 @@ def _is_registered_command(content):
         return True
 
 
+# The shown length of a mail's sender name and subject in the bot's own
+# lines, counted on the ESCAPED text (BOT-TEXT-ESCAPE-1): the pick list holds
+# five of each and must stay under Discord's 2000-character message limit.
+MAIL_NAME_SHOWN_MAX = 64
+MAIL_SUBJECT_SHOWN_MAX = 120
+
+
+def _mail_legacy_plain(value) -> str:
+    """An older api's escaped mail field (sender_name, subject) taken back
+    to the text typed. That api escapes with a backslash before each of
+    \\ * _ ~ | and a line-opening #, and never leaves a backslash on its own,
+    so undoing every backslash pair gives the typed text (with that api's
+    mention words and angle brackets already replaced). Not an escape: what
+    it returns is raw text, for a plain slot or for one pass of a helper."""
+    return re.sub(r"(?s)\\(.)", r"\1", str(value or ""))
+
+
 def _mail_sent_line(info):
     """The confirmation. `known` is false when the server could not read
     the thread back -- saying "to them - (no subject)" there states two
     facts it does not have, about a reply that did send."""
     if not (info or {}).get("known"):
         return "\u2709\ufe0f Sent your reply."
-    who = (info.get("sender_name") or "").strip() or "them"
-    subj = (info.get("subject") or "").strip() or "(no subject)"
-    return "\u2709\ufe0f Sent your reply to **%s** — *%s*" % (_escape_md(who), subj)
+    # BOT-TEXT-ESCAPE-1: an api that serves the raw values (*_raw) gets them
+    # escaped ONCE here. An older api serves only its escaped fields: each is
+    # taken back to its typed text (_mail_legacy_plain), then the name passes
+    # _escape_md once and the subject _escape_text once, so each is escaped
+    # once in every mix of api and bot.
+    if isinstance(info.get("sender_name_raw"), str):
+        who = info["sender_name_raw"].strip() or "them"
+    else:
+        who = _mail_legacy_plain(info.get("sender_name")).strip() or "them"
+    if isinstance(info.get("subject_raw"), str):
+        subj = _escape_text(info["subject_raw"].strip() or "(no subject)", MAIL_SUBJECT_SHOWN_MAX)
+    else:
+        subj = _escape_text(_mail_legacy_plain(info.get("subject")).strip() or "(no subject)",
+                            MAIL_SUBJECT_SHOWN_MAX)
+    return "\u2709\ufe0f Sent your reply to **%s** — *%s*" % (_escape_md(who, MAIL_NAME_SHOWN_MAX), subj)
 
 
 # ── Item 5: the thread marker ──────────────────────────────────────────────
@@ -546,8 +583,15 @@ def _mailpick_view(threads, disabled=False):
     buttons at :10915, so nothing here depends on a newer component API."""
     view = discord.ui.View(timeout=None)
     for t in threads[:5]:
-        label = "%s \u2014 %s" % ((t.get("sender_name") or "?").strip(),
-                                  (t.get("subject") or "(no subject)").strip())
+        # A button label renders no markdown: it gets the typed text, no
+        # backslash, cut to Discord's 80 (BOT-TEXT-ESCAPE-1) -- the raw
+        # values of an api that serves them, else an older api's escaped
+        # fields taken back to their typed text.
+        sender = (t["sender_name_raw"] if isinstance(t.get("sender_name_raw"), str)
+                  else (_mail_legacy_plain(t.get("sender_name")) or "?"))
+        subject = (t["subject_raw"] if isinstance(t.get("subject_raw"), str)
+                   else (_mail_legacy_plain(t.get("subject")) or "(no subject)"))
+        label = "%s \u2014 %s" % (sender.strip() or "?", subject.strip() or "(no subject)")
         view.add_item(discord.ui.Button(
             style=discord.ButtonStyle.secondary, label=label[:80],
             custom_id="scrmail:%s" % t.get("relay_code"), disabled=disabled))
@@ -581,10 +625,21 @@ async def _ask_which_mail(message_or_ctx, body, *, discord_id, channel,
             "\u2753 I couldn\u2019t tell which mail that answers.")
     lines = [lead, "Tap the one you meant \u2014 or use Discord\u2019s **Reply** on its DM."]
     for t in threads[:5]:
-        lines.append("**%s** \u2014 *%s* \u00b7 `%s`"
-                     % (_escape_md((t.get("sender_name") or "?").strip()),
-                        (t.get("subject") or "(no subject)").strip(),
-                        t.get("relay_code")))
+        # Raw values (an api that serves *_raw) escaped once here; an older
+        # api's name and subject taken back to their typed text and escaped
+        # once each (see _mail_sent_line). Each field
+        # is bounded on its escaped text, so five rows stay inside one
+        # message (MAIL_NAME_SHOWN_MAX, MAIL_SUBJECT_SHOWN_MAX).
+        if isinstance(t.get("sender_name_raw"), str):
+            who = _escape_md(t["sender_name_raw"].strip() or "?", MAIL_NAME_SHOWN_MAX)
+        else:
+            who = _escape_md(_mail_legacy_plain(t.get("sender_name")).strip() or "?", MAIL_NAME_SHOWN_MAX)
+        if isinstance(t.get("subject_raw"), str):
+            subj = _escape_text(t["subject_raw"].strip() or "(no subject)", MAIL_SUBJECT_SHOWN_MAX)
+        else:
+            subj = _escape_text(_mail_legacy_plain(t.get("subject")).strip() or "(no subject)",
+                                MAIL_SUBJECT_SHOWN_MAX)
+        lines.append("**%s** \u2014 *%s* \u00b7 `%s`" % (who, subj, t.get("relay_code")))
     lines.append("-# Or send `SCR-XXXXXXXXXXXX your message` at any time.")
     sent = await channel.send("\n".join(lines), view=_mailpick_view(threads))
     if sent is not None:
@@ -636,7 +691,7 @@ async def _post_mail_reply(channel, discord_id, code, body, source_message_id):
     # Everything else is a real refusal from the SAME rules the in-game reply
     # obeys (blocked, rate-limited, too long, censor). Surface the reason.
     await channel.send(
-        f"\u274c Couldn\u2019t send that reply: `{detail}`. The same rules apply as "
+        f"\u274c Couldn\u2019t send that reply: {_api_refusal_text(detail)}. The same rules apply as "
         f"in-game (blocks, length, and a short rate limit).")
     return "HANDLED"
 
@@ -854,6 +909,8 @@ async def on_ready():
     asyncio.create_task(backfill_discord_usernames())
     # One-shot mirror of the last few #scr-releases posts (v1.33 Home tab).
     asyncio.create_task(backfill_release_posts())
+    # LFP-PING-1 R5: each role ping's [PING] state line, once per process.
+    asyncio.create_task(_ping_startup_lines())
     print(f"Bot ready: {bot.user} (guilds: {len(bot.guilds)}, chat={CHAT_CHANNEL_ID}, admin={ADMIN_CHANNEL_ID})")
     # Discord card render parity: the art evidence's boot witness, before the
     # Discord fix's witness so the lines that test pins around [BOT-READY]
@@ -1132,6 +1189,9 @@ def _faq_plainify(text: str, cap: int = 420) -> str:
     # backticks, not an escaped one, then every escape.
     t = _faq_re.sub(r"(?<!\\)`", "", t)
     t = _faq_re.sub(r"\\([^0-9A-Za-z\s])", r"\1", t)
+    # The name helper's zero-width space after an address scheme keeps a
+    # name from becoming a Discord link; in-game chat drops it.
+    t = t.replace("\u200b", "")
     for bad, good in (("—", "-"), ("–", "-"), ("×", "x"), ("•", "-"),
                       ("→", "->"), ("’", "'"), ("“", '"'), ("”", '"'),
                       ("·", "-"), ("✅", ""), ("❌", "")):
@@ -2342,6 +2402,65 @@ FAQ_ENTRIES = [
                   "500 XP base a game times win/solo/handicap/tier bonuses; 40g/20g series gold "
                   "scaled by opponent tier."),
     },
+    {
+        # CHEAT-ALT-1: what the server may record at sign-in. Last in the list
+        # on purpose: the first regex hit wins, so this entry takes no message
+        # an older entry's patterns match. The answer carries the last
+        # paragraph of FAQ message 1 verbatim (alt_signals.DISCLOSURE in the
+        # api, which this process cannot import); the api's surface tests hold
+        # the copies equal and keep every older entry's examples routed where
+        # they were.
+        "key": "recorded",
+        "title": "What the server records at sign-in",
+        "patterns": [
+            # What is recorded or collected about a player.
+            r"\bprivacy\b",
+            r"\b(what|which|any)\b[^.?!]{0,20}\b(data|info|information|details)\b[^.?!]{0,30}"
+            r"\b(collect(s|ed|ing)?|stor(e|es|ed|ing)|record(s|ed|ing)?|keep(s|ing)?|kept|log(s|ged|ging)?"
+            r"|track(s|ed|ing)?|gather(s|ed|ing)?|sav(e|es|ed|ing))\b",
+            r"\bwhat\b[^.?!]{0,20}\b(do|does|is|are|will)\b[^.?!]{0,15}\b(you|mod|server|scr|bot)\b[^.?!]{0,10}"
+            r"\b(record|recorded|store|stored|collect|collected|log|logged|track|tracked|keep|save|saved)\b"
+            r"[^.?!]{0,10}\b(about (me|us|players|my account)|when (i|you) (sign|log) ?in|at (sign|log) ?in)\b",
+            r"\b(do|does|will|is|are)\b[^.?!]{0,20}\b(you|mod|server|scr|bot|it)\b[^.?!]{0,15}"
+            r"\b(collect(s|ed|ing)?|stor(e|es|ed|ing)|record(s|ed|ing)?|keep(s|ing)?|kept|log(s|ged|ging)?"
+            r"|track(s|ed|ing)?|gather(s|ed|ing)?|sav(e|es|ed|ing))\b[^.?!]{0,15}"
+            r"\b(my|our|any|personal|player) (personal )?(data|info|information|details)\b",
+            r"\b(my|our|personal|player) (data|info|information|details)\b[^.?!]{0,20}"
+            r"\b(stored|kept|recorded|logged|collected|saved|tracked)\b",
+            # Internet addresses.
+            r"\b(stor(e|es|ed|ing)|record(s|ed|ing)?|log(s|ged|ging)?|track(s|ed|ing)?|collect(s|ed|ing)?"
+            r"|sav(e|es|ed|ing)|keep(s|ing)?|kept)\b[^.?!]{0,30}\b(ip|ips|ip address(es)?|internet address(es)?)\b",
+            r"\b(ip|ips|ip address(es)?|internet address(es)?)\b[^.?!]{0,25}"
+            r"\b(stored|recorded|logged|tracked|collected|saved|kept)\b",
+            # Family sharing and VAC, asked as what the server checks or records.
+            r"\b(check(s|ed|ing)?|record(s|ed|ing)?|detect(s|ed|ing)?|track(s|ed|ing)?|log(s|ged|ging)?"
+            r"|stor(e|es|ed|ing))\b[^.?!]{0,30}\b(family ?shar(e|ed|ing)|vac( bans?| banned| status)?)\b",
+            r"\b(family ?shar(e|ed|ing)|vac( bans?| banned| status)?)\b[^.?!]{0,25}"
+            r"\b(checked|recorded|detected|tracked|logged|stored)\b",
+        ],
+        "examples": ["what data does the mod collect", "does the server store my ip address",
+                     "is my ip address logged", "what do you record when i sign in",
+                     "does the mod check family sharing", "does the mod check vac bans",
+                     "what is your privacy policy"],
+        "answer": (
+            "**What the server may record at sign-in, for fair-play review:** what Steam reports about "
+            "your account, namely whether your copy of ROUNDS is owned or borrowed through Steam Family "
+            "Sharing (for a borrowed copy, a keyed one-way code of the lending account, never its id) and "
+            "whether the account has a VAC ban or a game ban; and from your connection, keyed one-way "
+            "codes of your internet address and of its network block (never the address itself), whether "
+            "it is IPv4 or IPv6, and its connection class, such as VPN or hosting. With these go the "
+            "times each was first and last seen, and on how many days a storage limit was reached. "
+            "Each record is deleted no later than 90 days after it was last seen, and at once if you delete "
+            "your account. For a banned account the server also records the rough region of its connection "
+            "(country and state) and keeps these records until the ban has ended.\n"
+            f"The same text closes the first FAQ message in {FAQ_INFO_CHANNEL}."),
+        # KEEP UNDER ~460 CHARS: _post_ingame_chat hard-cuts at 490.
+        "short": ("At sign-in the server may record what Steam reports about your account (an owned or "
+                  "Family-Shared copy, a VAC or game ban) and keyed one-way codes of your connection's "
+                  "address and network block, never the address itself, with when each was seen. "
+                  "Each record is deleted no later than 90 days after it was last seen, and at once if "
+                  "you delete your account. Full text: the first FAQ message on the Discord server."),
+    },
 ]
 
 for _e in FAQ_ENTRIES:
@@ -2762,7 +2881,7 @@ async def _maybe_warn_invalid_room_code(message) -> None:
               else "it has only five letters")
     try:
         await message.reply(
-            f"⚠️ `{candidate}` is not a valid ROUNDS room code because {reason}. "
+            f"⚠️ **{_escape_text(candidate)}** is not a valid ROUNDS room code because {reason}. "
             "**Room codes are exactly six capital letters with no dash.** "
             "ROUNDS reports the host/player as offline for a malformed code, so ask them to resend the full code.",
             mention_author=False,
@@ -2996,7 +3115,7 @@ async def _maybe_answer_faq_ingame(data: dict) -> None:
         try:
             channel = bot.get_channel(_mirror_id) or await bot.fetch_channel(_mirror_id)
             if channel is not None:
-                asker = discord.utils.escape_markdown(data.get("display_name") or "player")
+                asker = _escape_md(data.get("display_name") or "player")
                 await channel.send(content=f"-# answering **{asker}** (in-game):",
                                    embed=_faq_embed(entry, answer),
                                    # SECOND unguarded sink on the in-game ->
@@ -3576,13 +3695,16 @@ async def _forward_ingame_to_discord(data: dict) -> str:
     src_label = "(in-game)" if src == "ingame" else "(Twitch)" if src == "twitch" else "(YouTube)"
     try:
         _sent_msg = await channel.send(
-            f"{lang_prefix}**{discord.utils.escape_markdown(name)}"
-            f"{discord.utils.escape_markdown(title_str)}"
+            f"{lang_prefix}**{_escape_md(name)}"
+            f"{_escape_md(title_str)}"
             f"{rating_str}** {src_label}: "
-            f"{discord.utils.escape_markdown(content)[:1900]}",
+            f"{_escape_text(content, 1900)}",
+            # The chat line is the player's free text: _escape_text shows it as
+            # typed (marks and mention forms escaped, lines kept) and cuts it on
+            # the escaped text (BOT-TEXT-ESCAPE-1).
             # Bug #125 adjacent (found by the independent audit of this feature).
-            # escape_markdown handles * _ ~ | ` and nothing else — it does NOT
-            # touch `<`, `@`, `#` or `&`. Nothing on the in-game path strips them
+            # The library escape this used to call handled * _ ~ | ` and nothing
+            # else — not `<`, `@`, `#` or `&`. Nothing on the in-game path strips them
             # either (the mod only JSON-escapes, the API only truncates), and the
             # Bot constructor sets no allowed_mentions default, so a player typing
             # `<@id>` / `<@&roleid>` / `@everyone` in T-chat produced a REAL ping
@@ -4680,7 +4802,9 @@ async def ctx_mute_chatter(interaction: discord.Interaction, message: discord.Me
             if resp.status == 200 and body.get("status") == "ok":
                 purged = int(body.get("purged") or 0)
                 await interaction.followup.send(
-                    f"Muted `{body.get('muted')}` everywhere and removed {purged} "
+                    # The muted identity holds a bridge author id as the
+                    # bridge sent it: one name-helper pass, no code span.
+                    f"Muted {_escape_md(body.get('muted') or '?', 80)} everywhere and removed {purged} "
                     f"recent message(s).", ephemeral=True)
             elif resp.status == 200 and body.get("status") == "unknown_message":
                 await interaction.followup.send(
@@ -4688,11 +4812,11 @@ async def ctx_mute_chatter(interaction: discord.Interaction, message: discord.Me
                     "the mirror map, or it isn't part of the cross-platform chat).",
                     ephemeral=True)
             else:
-                detail = str(body.get("detail") or "")[:180]
+                detail = _api_refusal_text(body.get("detail") or "", 180)
                 await interaction.followup.send(
                     f"Mute refused (HTTP {resp.status}). {detail}", ephemeral=True)
     except Exception as e:
-        await interaction.followup.send(f"Mute failed: {e}", ephemeral=True)
+        await interaction.followup.send(f"Mute failed: {_escape_text(str(e), 300)}", ephemeral=True)
 
 
 @bot.hybrid_command(name="chatlockdown",
@@ -4734,7 +4858,7 @@ async def cmd_chatlockdown(ctx, state: str = ""):
             else:
                 await ctx.reply(f"Lockdown toggle failed (HTTP {resp.status}).", ephemeral=True)
     except Exception as e:
-        await ctx.reply(f"Lockdown toggle failed: {e}", ephemeral=True)
+        await ctx.reply(f"Lockdown toggle failed: {_escape_text(str(e), 300)}", ephemeral=True)
 
 
 # ── Twitch outbound mirror (design S8) ───────────────────────────────────────
@@ -5195,7 +5319,8 @@ async def cmd_link(ctx, code: str = None):
     })
     if not result: await ctx.send("❌ API unreachable."); return
     if "error" in result:
-        await ctx.send("❌ Invalid or expired code." if result.get("status") == 404 else f"❌ {result['error']}"); return
+        await ctx.send("❌ Invalid or expired code." if result.get("status") == 404
+                       else f"❌ {_api_refusal_text(result['error'])}"); return
     await ctx.send(f"✅ Linked! **{_escape_md(ctx.author.display_name)}** → Steam **{_escape_md(result.get('display_name'))}** (`{result.get('steam_id')}`)")
     data = await api_get(f"/players/by-discord/{ctx.author.id}")
     if data and "rating" in data:
@@ -5358,10 +5483,10 @@ async def cmd_rank(ctx, member: discord.Member = None):
     if br > 0: series_lines += f"\nBest Streak: **{br}W** 🔥"
     embed.add_field(name="🏆  Ranked Series", value=series_lines, inline=True)
 
-    # Current ranked streak — not a server field; recompute from recent match
-    # history exactly like the client's CalcStreak (NativeUI.cs:6681):
-    # newest-first consecutive same-result among ranked entries.
-    cur = await _current_streak(steam_id, ranked=True)
+    # Current ranked streak in GAMES, signed: the server's full-history walk
+    # (current_ranked_game_streak), which leaves voided games out. The bot
+    # walks no match list of its own: that list carries voided games unmarked.
+    cur = _streak_field(s, "current_ranked_game_streak")
     embed.add_field(name="📈  Current Streak", value=(streak_str(cur) or "—"), inline=True)
 
     # Sweeps (ranked 5-0s)
@@ -5414,48 +5539,30 @@ async def _maybe_defer(ctx):
         pass  # already deferred / prefix edge — never block the command
 
 
-def _calc_streak(entries, ranked=None):
-    """Mirror the client's CalcStreak (NativeUI.cs:6681): walk a newest-first
-    match list, count consecutive same-result games. +N = win streak,
-    -N = loss streak. ranked=True filters to ranked entries, False to casual,
-    None counts all modes."""
-    if not isinstance(entries, list) or not entries:
-        return 0
-    if ranked is not None:
-        entries = [m for m in entries if isinstance(m, dict) and bool(m.get("is_ranked")) == ranked]
-    if not entries:
-        return 0
-    first = bool(entries[0].get("won"))
-    c = 0
-    for m in entries:
-        if bool(m.get("won")) == first:
-            c += 1
-        else:
-            break
-    return c if first else -c
-
-
-async def _current_streak(steam_id, ranked=None):
-    """Current win/loss streak from the 50 most recent matches (the /matches
-    endpoint returns newest-first — ORDER BY m.ended_at DESC, main.py:2652)."""
-    hist = await api_get(f"/players/{steam_id}/matches?limit=50")
-    return _calc_streak(hist, ranked)
+def _streak_field(s, key):
+    """A signed streak field of a /players/{steam} answer as an int (0 when
+    absent or not a number). Every streak the bot shows is a field the api
+    computes; a voided series or game is left out there (one definition)."""
+    v = s.get(key) if isinstance(s, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
 def _top_cards_lines(s, limit=5):
     """Top-cards lines from /players/{steam}. top_cards is a list of dicts
     ({card_name, times_picked, ...} — main.py:2086); tolerate the legacy
-    parallel-list shape too."""
+    parallel-list shape too. A card name is the name the mod reported, which
+    the api stores without checking it against a card list: it passes the
+    name helper once."""
     lines = []
     for c in (s.get("top_cards") or [])[:limit]:
         if isinstance(c, dict) and c.get("card_name"):
-            lines.append(f"**{c['card_name']}** ({c.get('times_picked', 0)}x)")
+            lines.append(f"**{_escape_md(c['card_name'], 64)}** ({c.get('times_picked', 0)}x)")
     if not lines:
         names = s.get("top_card_names") or []
         picks = s.get("top_card_picks") or []
         for i in range(min(limit, len(names))):
             p = f" ({picks[i]}x)" if i < len(picks) else ""
-            lines.append(f"**{names[i]}**{p}")
+            lines.append(f"**{_escape_md(names[i], 64)}**{p}")
     return lines
 
 
@@ -5539,23 +5646,30 @@ async def cmd_stats(ctx, member: discord.Member = None):
     embed.set_footer(text=f"Steam: {s['steam_id']}")
     await ctx.send(embed=embed)
 
-def _escape_md(text) -> str:
+def _escape_md(text, limit=None, more="...") -> str:
     """A player's name made literal in Discord Markdown. First written for
     the **bold** of every leaderboard row: _lb_line here and the mode
     boards' _lb_line_2v2, _lb_line_ffa and _lb_line_ovt (v1.41.0 beta round 3
     finding 16). Since round 4 (finding 23) the other replies, DMs, posts and
     embeds that print a player's Steam or Discord name use it as well, as
-    the census in tests/test_discord_name_markdown.py finds them; the few
-    that already used discord.utils.escape_markdown keep it.
+    the census in tests/test_discord_name_markdown.py finds them. Since
+    BOT-TEXT-ESCAPE-1 it is THE name helper: no library escape stands
+    between a typed name and a slot (tests/test_bot_text_escape.py's census).
     Backslash-escapes * _ ~ | and the backtick (bold, italics
     and underline, strikethrough, spoiler, inline code), the backslash
     itself (a trailing one would escape the row's own closing **), and
-    [ ] < > (a masked link, or a mention, emoji or timestamp tag). Discord
-    shows a backslash before any of these as the character alone.
+    [ ] < > (a masked link, or a mention, emoji or timestamp tag), and @
+    (BOT-TEXT-ESCAPE-1: @everyone and @here in a name show as text, not as a
+    mention). Discord shows a backslash before any of these as the character
+    alone. A name is never a link: every address scheme (a letter, then
+    letters, digits, + . or -, any case: http, https, ftp, steam, ...)
+    whose colon is followed by a slash gets a zero-width space after its
+    colon, before any cut.
 
-    TRUNCATE FIRST, then escape -- never the other way round. Cutting an
-    escaped name can strand a lone backslash at its end, and that escapes
-    the row's closing ** instead.
+    A cut is made on the escaped text (`limit`, below) and never ends inside
+    an escape pair. A caller that cuts the raw name first must not cut the
+    escaped one again with a plain slice: that can strand a lone backslash,
+    which escapes the row's closing ** instead.
 
     A row is one line whatever the name holds (round 4, finding 16's newline
     half): every line break becomes a single space before anything is
@@ -5565,16 +5679,125 @@ def _escape_md(text) -> str:
     "Alice\\n# 2 Fake" no longer starts a line of its own, so it can
     neither fake an extra row nor open a heading, a list or a quote."""
     one_line = re.sub(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", " ", str(text))
-    escaped = re.sub(r"([\\*_~|`\[\]<>])", r"\\\1", one_line)
+    escaped = re.sub(r"([\\*_~|`\[\]<>@])", r"\\\1", one_line)
     # A name can open a line: a reply that starts with it, an embed field's
     # name. There a leading # opens a heading, a leading - or + a list item or
     # subtext, and 1. or 1) a numbered list (round 4, finding 23). A backslash
     # keeps the marker text; Discord shows the marker alone.
     escaped = re.sub(r"^(\s*)([#+-])", r"\1\\\2", escaped)
-    return re.sub(r"^(\s*\d+)([.)])", r"\1\\\2", escaped)
+    escaped = re.sub(r"^(\s*\d+)([.)])", r"\1\\\2", escaped)
+    # A name is never a link: every scheme that is followed by a slash gets
+    # a zero-width space after its colon, so Discord's auto-linker does not
+    # fire on it (the stream lane's pattern; BOT-TEXT-ESCAPE-1 stage 3 brings
+    # it into the name helper, before the cut). Discord makes a link only of
+    # a scheme followed by ":/", so a "word:" with no slash after it
+    # (Re:Zero) is left as typed. Free text (_escape_text) keeps an address
+    # whole.
+    escaped = re.sub(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]*):(?=/)", "\\1:\u200b", escaped)
+    # With a limit: at most `limit` characters, cut on the ESCAPED text with
+    # `more` after the cut. Every backslash here opens or closes a pair, so a
+    # cut that leaves an odd run of them at its end has split a pair and drops
+    # its last one: a cut never ends inside an escape pair.
+    if limit is None or len(escaped) <= limit:
+        return escaped
+    if limit < len(more):
+        return more[:limit]
+    cut = escaped[:limit - len(more)]
+    if (len(cut) - len(cut.rstrip("\\"))) % 2:
+        cut = cut[:-1]
+    return cut + more
 
 
-_LB_NAME_BREAKS = re.compile(r"[\r\n  ]+")
+# _escape_text: the ONE helper for free text a person typed (a bug report's
+# description, a comment, a ban's reason). Its rules, each shown by
+# tests/test_bot_text_escape.py:
+#   - every line break is kept, as "\n" (CRLF, CR, VT, FF, FS, GS, RS, NEL and
+#     the Unicode line and paragraph separators each become one "\n"), so the
+#     start of every line is known;
+#   - each of \ * _ ~ | ` [ ] < > @ gets a backslash wherever it stands:
+#     emphasis, bold, underline, strike, spoiler, code span and code block,
+#     quote, masked link, and every mention form (<@id> <@!id> <@&id> <#id>
+#     </name:id> <t:...> @everyone @here) are then shown as their characters;
+#   - at the start of each line, after spaces or tabs: a # (heading), a - or
+#     + (list item, small text) gets a backslash, and so does the . or ) after
+#     a run of digits (numbered list);
+#   - a bare web address (http:// or https://, not glued to a letter, digit or
+#     _ before it) is left exactly as typed, to its last character that is not
+#     . , : ; " ' ) ] (the characters Discord leaves outside a link), so it
+#     stays one whole address; what follows it is escaped like any text;
+#   - with a limit, the result is at most `limit` characters and is cut
+#     between whole pieces (one character with its backslash, a line-opening
+#     mark, a whole address), never inside one, and `more` is appended after a
+#     cut. A cut keeps the escape of every piece it keeps.
+# Discord shows a backslash before any of these marks as the mark alone, so
+# the text reads as typed. It calls no library escape: the bot image installs
+# discord.py without a version pin, and this rule must not move with it.
+# Escape ONCE, at the line that builds the message from the raw value the api
+# served; never feed an escaped text back in.
+_TEXT_BREAKS = re.compile(r"\r\n|[\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+_TEXT_URL = re.compile(r"(?<![0-9A-Za-z_])https?://[^\s<]*[^\s<.,:;\"')\]]", re.IGNORECASE)
+_TEXT_LINE_MARK = re.compile(r"([ \t]*)([#+-]|[0-9]+[.)])")
+_TEXT_ALWAYS = frozenset("\\*_~|`[]<>@")
+
+
+def _escape_text(text, limit=None, more="...") -> str:
+    """Free text a person typed, shown in Discord as the characters typed.
+    The rules are listed above _TEXT_BREAKS. None is the empty text."""
+    s = _TEXT_BREAKS.sub("\n", "" if text is None else str(text))
+    pieces = []
+    for n, line in enumerate(s.split("\n")):
+        if n:
+            pieces.append("\n")
+        pos = 0
+        m = _TEXT_LINE_MARK.match(line)
+        if m:
+            pieces.extend(m.group(1))
+            mark = m.group(2)
+            pieces.append(mark[:-1] + "\\" + mark[-1])
+            pos = m.end()
+        while pos < len(line):
+            u = _TEXT_URL.match(line, pos)
+            if u:
+                pieces.append(u.group(0))
+                pos = u.end()
+                continue
+            ch = line[pos]
+            pieces.append("\\" + ch if ch in _TEXT_ALWAYS else ch)
+            pos += 1
+    out = "".join(pieces)
+    if limit is None or len(out) <= limit:
+        return out
+    room = max(limit - len(more), 0)
+    kept, used = [], 0
+    for p in pieces:
+        if used + len(p) > room:
+            break
+        kept.append(p)
+        used += len(p)
+    return "".join(kept) + more if limit >= len(more) else more[:limit]
+
+
+# An api refusal's text: the `detail` or `error` of an answer that is not a
+# success. The api composes its refusals plain, and one can hold a value a
+# person typed (a stored ban reason), so every such text that reaches a
+# Discord slot passes _escape_text ONCE, with a bound, here, at the line that
+# takes it from the answer. The bot's own fixed sentences ("backend
+# unreachable") do not pass it. A refusal token the bot only compares
+# ("not_linked") is read raw and never shown. The evidence report's refusal
+# words are the server's own tokens and pass _aer_refusal_word instead: it
+# shows a word only when it fully matches a closed grammar (otherwise a fixed
+# word), as the text _escape_text writes for that grammar, uncut, in the form
+# the report's privacy pass reads.
+API_REFUSAL_SHOWN_MAX = 300
+
+
+def _api_refusal_text(value, limit=API_REFUSAL_SHOWN_MAX) -> str:
+    """An api refusal's text as the bot shows it: one _escape_text pass, at
+    most `limit` characters. A dict or list detail is shown as its text."""
+    return _escape_text(value, limit)
+
+
+_LB_NAME_BREAKS = re.compile(r"[\r\n\x0b\x0c\x85\u2028\u2029]+")
 
 
 def _lb_name(raw, width=24) -> str:
@@ -5582,8 +5805,8 @@ def _lb_name(raw, width=24) -> str:
     then markdown-escaped.
 
     The name is player-authored and lands inside a bold span in an embed
-    description. `escape_markdown` neutralises the characters it covers
-    (`* _ ~ | \\` and backticks), which is what stops a name closing a bold
+    description. The name helper (_escape_md) neutralises the marks
+    (`* _ ~ | \\`, backticks and the rest), which is what stops a name closing a bold
     run early and re-formatting the rest of the row; it does NOT touch line
     breaks, and a break inside a row splits that row in two, where the second
     half can be written to read like another player's rank. Both are
@@ -5597,7 +5820,7 @@ def _lb_name(raw, width=24) -> str:
     entry, so the row's own indexed read — and the test that watches which
     fields a renderer touches — stays where it is."""
     flat = _LB_NAME_BREAKS.sub(" ", str(raw if raw is not None else "?"))
-    return discord.utils.escape_markdown(flat[:width])
+    return _escape_md(flat[:width])
 
 
 def _lb_line(e, rank=None):
@@ -6147,13 +6370,15 @@ _GraphMetric = Literal["elo", "hit-block", "cards-per-game", "fps", "peak-elo",
 def _cards_str(cards, cap=8):
     """Join a match row's cards_picked/opponent_cards_picked (list of
     {card_name, pick_order, ...} dicts) into 'Card, Card, Card +N more' in
-    pick order. '—' when the row has no card data (pre-card-tracking games)."""
+    pick order. '—' when the row has no card data (pre-card-tracking games).
+    Each card name (mod-reported, stored unchecked) passes the name helper
+    once."""
     names = []
     for c in sorted([c for c in (cards or []) if isinstance(c, dict)],
                     key=lambda c: c.get("pick_order") or 0):
         nm = c.get("card_name")
         if nm:
-            names.append(str(nm))
+            names.append(_escape_md(str(nm), 64))
     if not names:
         return "—"
     out = ", ".join(names[:cap])
@@ -6327,7 +6552,7 @@ async def cmd_compare(ctx, player1: discord.Member, player2: discord.Member):
     h2h_cards = await api_get(f"/players/{steam_a}/vs/{steam_b}/top-cards?limit=6")
     if h2h_cards and (h2h_cards.get("player_cards") or h2h_cards.get("opponent_cards")):
         def _fmt_top(cl):
-            return ", ".join(f"{c['card_name']} ×{c['picks']}" for c in (cl or [])[:6]) or "—"
+            return ", ".join(f"{_escape_md(c['card_name'], 64)} ×{c['picks']}" for c in (cl or [])[:6]) or "—"
         cards_val = (f"**{_escape_md(name_a[:14])}:** {_fmt_top(h2h_cards.get('player_cards'))}\n"
                      f"**{_escape_md(name_b[:14])}:** {_fmt_top(h2h_cards.get('opponent_cards'))}")
 
@@ -6578,7 +6803,7 @@ async def _elo_refused(ctx, unlinked, error) -> bool:
         return True
     if unlinked:
         await ctx.send("❌ Not linked yet — they need `/link` first: "
-                       + ", ".join(f"**{n}**" for n in unlinked))
+                       + ", ".join(f"**{_escape_md(n)}**" for n in unlinked))
         return True
     return False
 
@@ -7125,15 +7350,15 @@ def _render_game_detail_png_locked(game):
 
 
 def _game_embed_plain(value) -> str:
-    """Markdown-safe embed text that cannot turn <@...> into a mention."""
-    inert = str(value or "?").replace("<", "[").replace(">", "]")
-    return discord.utils.escape_markdown(inert)
+    """A player's name for the /game embed through the name helper: shown as
+    typed, and < > are escaped, so <@...> cannot become a mention."""
+    return _escape_md(str(value or "?"))
 
 
 _LFP_EMOJI_TOKEN = re.compile(r"(:[A-Za-z0-9_~]{2,32}:)")
 
 
-def _lfp_render_message(text_in: str, guild) -> str:
+def _lfp_render_message(text_in: str, guild, limit=1500) -> str:
     """Aug 7 item 11: render :emojiname: tokens in the LFP optional message as
     real server emojis.
 
@@ -7145,17 +7370,35 @@ def _lfp_render_message(text_in: str, guild) -> str:
     regex, translate matched tokens, escape ONLY the non-token segments.
 
     Emoji strings are not mentions, so the caller's AllowedMentions needs no
-    change; an unmatched token survives as escaped literal text."""
+    change; an unmatched token survives as escaped literal text.
+
+    The message is the player's free text: every non-token segment passes
+    _escape_text (BOT-TEXT-ESCAPE-1), and the whole is cut to `limit` on the
+    escaped text: a segment is cut by _escape_text itself, an emoji is kept
+    whole or not at all, and "..." follows a cut."""
     parts = _LFP_EMOJI_TOKEN.split(text_in or "")
-    out = []
+    pieces = []                            # (shown text, raw text or None for an emoji)
     for i, part in enumerate(parts):
         if i % 2 == 1 and guild is not None:  # odd indexes = token matches
             name = part.strip(":")
             emoji = next((e for e in guild.emojis if e.name.lower() == name.lower()), None)
             if emoji is not None:
-                out.append(str(emoji))  # "<:name:id>" / "<a:name:id>" — animated free
+                pieces.append((str(emoji), None))  # "<:name:id>" / "<a:name:id>" — animated free
                 continue
-        out.append(discord.utils.escape_markdown(part))
+        pieces.append((_escape_text(part), part))
+    if sum(len(p[0]) for p in pieces) <= limit:
+        return "".join(p[0] for p in pieces)
+    out, used, more = [], 0, "..."
+    for shown, raw in pieces:
+        if used + len(shown) <= limit - len(more):
+            out.append(shown)
+            used += len(shown)
+            continue
+        if raw is not None:                # the cut falls in this text: cut it on its escaped form
+            out.append(_escape_text(raw, limit - used, more))
+        else:
+            out.append(more)
+        break
     return "".join(out)
 
 
@@ -7263,7 +7506,9 @@ async def cmd_game(ctx, code: str):
     if _rules_line:
         desc += f"\n⚙ {_rules_line}"
     if game.get("invalidated"):
-        desc += f"\n⚠ invalidated: {game.get('invalidation_reason') or 'admin'}"
+        # An admin's reverse can carry the admin's own words (up to 64): free
+        # text, escaped once here (BOT-TEXT-ESCAPE-1 census).
+        desc += f"\n⚠ invalidated: {_escape_text(game.get('invalidation_reason') or 'admin', 200)}"
     embed = discord.Embed(title=f"🎮 Game {game.get('code', norm[:12].upper())}",
                           description=desc, color=0x5865F2)
 
@@ -7392,14 +7637,13 @@ async def cmd_mystats(ctx, member: discord.Member = None):
     await _maybe_defer(ctx)
     s = await api_get(f"/players/{steam_id}")
     if not s: await ctx.send("❌ Could not fetch stats."); return
-    hist = await api_get(f"/players/{steam_id}/matches?limit=50")
     rank = s.get("rank_name") or get_rank_name(s["rating"])
     embed = discord.Embed(title=f"{rank_emoji(rank)}  {_escape_md(s['display_name'])}  —  My Stats", color=0x9B59B6)
     # v1.34.1: surface the Discord @display name (opt-out honored — the API
     # nulls discord_display_name when show_discord is off). No real mention.
     _dname = s.get("discord_display_name")
     if _dname:
-        embed.description = f"Discord: **@{discord.utils.escape_markdown(str(_dname))}**"
+        embed.description = f"Discord: **{_escape_md('@' + str(_dname))}**"
     embed.set_thumbnail(url=target.display_avatar.url)
 
     # Rating box
@@ -7419,7 +7663,8 @@ async def cmd_mystats(ctx, member: discord.Member = None):
         inline=False,
     )
 
-    # Records box — total + ranked + casual, with live streaks from history.
+    # Records box — total + ranked + casual, with the server's current streaks
+    # (signed, in games: current_ranked_game_streak, current_casual_streak).
     tw, tl, tt = s.get("wins", 0), s.get("losses", 0), s.get("total_matches", 0)
     twr = f"{tw/tt*100:.1f}%" if tt > 0 else "—"
     rw, rl = s.get("ranked_series_wins", 0), s.get("ranked_series_losses", 0)
@@ -7428,8 +7673,8 @@ async def cmd_mystats(ctx, member: discord.Member = None):
     cw, cl = s.get("casual_wins", 0), s.get("casual_losses", 0)
     ct = cw + cl
     cwr = f"{cw/ct*100:.1f}%" if ct > 0 else "—"
-    r_streak = streak_str(_calc_streak(hist, ranked=True))
-    c_streak = streak_str(_calc_streak(hist, ranked=False))
+    r_streak = streak_str(_streak_field(s, "current_ranked_game_streak"))
+    c_streak = streak_str(_streak_field(s, "current_casual_streak"))
     rec_lines = [
         f"Total: **{tt}** — **{tw}**W / **{tl}**L ({twr})",
         f"Ranked series: **{rw}**W / **{rl}**L ({rwr})" + (f"  ·  {r_streak}" if r_streak else ""),
@@ -7511,7 +7756,7 @@ async def cmd_cards(ctx, member: discord.Member = None,
         if not isinstance(c, dict):
             continue
         wr = float(c.get("win_rate") or 0) * 100  # server win_rate is 0-1
-        ln = f"**{c.get('card_name', '?')}** — {c.get('times_picked', 0)} picks · {wr:.0f}% WR"
+        ln = f"**{_escape_md(c.get('card_name', '?'), 64)}** — {c.get('times_picked', 0)} picks · {wr:.0f}% WR"
         if (c.get("times_offered") or 0) > 0:
             ln += f" · {float(c.get('pass_rate') or 0) * 100:.0f}% passed"
         lines.append(ln)
@@ -7536,7 +7781,7 @@ def _beacon_discord_suffix(j):
     dname = (j or {}).get("discord_display_name")
     if not dname:
         return ""
-    return f"  ·  Discord: @{discord.utils.escape_markdown(str(dname))}"
+    return f"  ·  Discord: {_escape_md('@' + str(dname))}"
 
 
 @tasks.loop(seconds=15)
@@ -7570,7 +7815,7 @@ async def poll_queue_beacon():
                     continue
 
             await channel.send(
-                f"🔍 **{discord.utils.escape_markdown(str(name))}** ({rating}) is searching for a ranked match!"
+                f"🔍 **{_escape_md(str(name))}** ({rating}) is searching for a ranked match!"
                 + _beacon_discord_suffix(j),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
@@ -7612,7 +7857,7 @@ async def poll_team_queue_beacon():
                 except:
                     continue
             await channel.send(
-                f"🎯 **{discord.utils.escape_markdown(str(name))}** ({rating}) is searching for **2v2** — **{qsize}/4** queued!"
+                f"🎯 **{_escape_md(str(name))}** ({rating}) is searching for **2v2** — **{qsize}/4** queued!"
                 + _beacon_discord_suffix(j),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
@@ -7655,7 +7900,7 @@ async def poll_ovt_queue_beacon():
                 except:
                     continue
             await channel.send(
-                f"⚔️ **{discord.utils.escape_markdown(str(name))}** ({rating}) is searching for **1v2** — **{qsize}/3** in the lobby!"
+                f"⚔️ **{_escape_md(str(name))}** ({rating}) is searching for **1v2** — **{qsize}/3** in the lobby!"
                 + _beacon_discord_suffix(j),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
@@ -7702,10 +7947,10 @@ async def poll_ffa_queue_beacon():
             if lobby_id:
                 members = j.get("lobby_members") or 1
                 verb = "opened an **FFA lobby**" if j.get("is_host") else "joined an **FFA lobby**"
-                body = (f"🎯 **{discord.utils.escape_markdown(str(name))}** ({rating}) {verb} — "
+                body = (f"🎯 **{_escape_md(str(name))}** ({rating}) {verb} — "
                         f"**{members}**/10 in the lobby (the host can start at 3)!")
             else:
-                body = (f"🎯 **{discord.utils.escape_markdown(str(name))}** ({rating}) is searching for **FFA** — "
+                body = (f"🎯 **{_escape_md(str(name))}** ({rating}) is searching for **FFA** — "
                         f"**{qsize}** in the queue (starts at 3, up to 10)!")
             await channel.send(
                 body + _beacon_discord_suffix(j),
@@ -7842,7 +8087,7 @@ async def log_ffa_match_result(guild, m):
         left = ((" *(disconnected)*" if p.get("left_early_involuntary") else " *(left)*")
                 if p.get("left_early") else "")
         medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(p.get("placement", 0), f"#{p.get('placement', '?')}")
-        nm = discord.utils.escape_markdown(str(p.get("display_name") or p.get("steam_id")))
+        nm = _escape_md(str(p.get("display_name") or p.get("steam_id")))
         # Bug 215 (Sid): points AND unconverted half points, in the game's own
         # "N(P) N(H)" tokens, so this post and the F5 history row read
         # identically. Rendered even at 0 because the in-game (H) cell always
@@ -7860,7 +8105,7 @@ async def log_ffa_match_result(guild, m):
         color=(discord.Color.gold() if t_flag else discord.Color.purple()))
     _desc = "\n".join(lines[:12]) or "(no players?)"
     if t_flag and t_label:
-        _desc = f"🏆 **{discord.utils.escape_markdown(t_label)}**\n{_desc}"
+        _desc = f"🏆 **{_escape_md(t_label)}**\n{_desc}"
     embed.description = _desc
     # Room rules batch: the lobby settings the game was played under, from
     # the same record the F5 history shows.
@@ -7943,10 +8188,13 @@ async def poll_bug_reports():
             }.get(sev, 0xCCAA33)
             bug_num = r.get("bug_number") or 0
             who = r.get("display_name") or r.get("steam_id") or "Unknown"
-            mod = r.get("mod_version") or "?"
-            desc = (r.get("description") or "").strip()
-            if len(desc) > 1500:
-                desc = desc[:1500] + "... (truncated — full text in F5 admin viewer)"
+            # The mod version the report's sender stated, stored unchecked:
+            # one name-helper pass.
+            mod = _escape_md(r.get("mod_version") or "?", 64)
+            # The player's own text: escaped once, here, and cut on the escaped
+            # form (_escape_text), so no escape pair is split.
+            desc = _escape_text((r.get("description") or "").strip(), 1560,
+                                more="... (truncated — full text in F5 admin viewer)")
             embed = discord.Embed(
                 title=f"#{bug_num} — [{sev.upper()} / {cat.upper()}]",
                 description=desc or "(no description)",
@@ -8066,9 +8314,9 @@ async def poll_bug_report_events():
 
             bug_num = e.get("bug_number") or 0
             actor = e.get("actor_name") or "Someone"
-            snippet = (e.get("description_snippet") or "").strip()
-            if len(snippet) > 100:
-                snippet = snippet[:100] + "..."
+            # The report's opening words and every comment below are typed
+            # text: each is escaped once, where its field is built.
+            snippet = _escape_text((e.get("description_snippet") or "").strip(), 103)
             if etype == "created":
                 embed = discord.Embed(
                     title=f"✅ Bug report #{bug_num} received",
@@ -8098,7 +8346,7 @@ async def poll_bug_report_events():
                 if snippet:
                     embed.add_field(name="Your report", value=snippet, inline=False)
                 if e.get("comment"):
-                    embed.add_field(name="Note from " + _escape_md(actor), value=e["comment"][:1024], inline=False)
+                    embed.add_field(name="Note from " + _escape_md(actor), value=_escape_text(e["comment"], 1024), inline=False)
             elif etype == "comment":
                 comment_text = (e.get("comment") or "").strip()
                 if not comment_text:
@@ -8110,7 +8358,7 @@ async def poll_bug_report_events():
                 )
                 if snippet:
                     embed.add_field(name="Your report", value=snippet, inline=False)
-                embed.add_field(name=f"{_escape_md(actor)} says", value=comment_text[:1024], inline=False)
+                embed.add_field(name=f"{_escape_md(actor)} says", value=_escape_text(comment_text, 1024), inline=False)
             else:
                 # Unknown event type — nothing to send; ack so it doesn't loop.
                 seen_bug_events.add(eid)
@@ -8159,9 +8407,9 @@ async def _post_bug_event_to_thread(e):
         new_s = (e.get("new_status") or "?").upper()
         text_out = f"**{_escape_md(actor)}** → **{new_s}**"
         if e.get("comment"):
-            text_out += f"\n{e['comment'][:1500]}"
+            text_out += "\n" + _escape_text(e["comment"], 1500)
     else:
-        text_out = f"**{_escape_md(actor)}:** {(e.get('comment') or '')[:1800]}"
+        text_out = f"**{_escape_md(actor)}:** {_escape_text(e.get('comment'), 1800)}"
     try:
         if getattr(thread, "archived", False):
             await thread.edit(archived=False)
@@ -8241,7 +8489,7 @@ async def log_team_series_result(guild, s):
         f"`{score}`"
     )
     if t_flag and t_label:
-        _desc = f"🏆 **{discord.utils.escape_markdown(t_label)}**\n{_desc}"
+        _desc = f"🏆 **{_escape_md(t_label)}**\n{_desc}"
     embed.description = _desc
     embed.add_field(name="Winners",
                     value=f"{fmt_player(winners[0])}\n{fmt_player(winners[1])}",
@@ -8343,7 +8591,7 @@ async def log_series_result(guild, s):
         color=(discord.Color.gold() if t_flag else discord.Color.green()))
     _desc = f"**{_escape_md(s['winner_name'])}** wins {score}!"
     if t_flag and t_label:
-        _desc = f"🏆 **{discord.utils.escape_markdown(t_label)}**\n{_desc}"
+        _desc = f"🏆 **{_escape_md(t_label)}**\n{_desc}"
     embed.description = _desc
     # 1 decimal: Glicko changes for converged players are routinely sub-1.0, and :.0f
     # rounded a real +0.4 win to "0" — the series log read as "no rating change" for a
@@ -8507,7 +8755,7 @@ async def setup_rank_roles(ctx):
         except discord.Forbidden:
             failed.append(f"{new_name} (missing permission — is the bot's top role above the rank roles?)")
         except Exception as ex:
-            failed.append(f"{new_name} ({ex})")
+            failed.append(f"{new_name} ({_escape_text(str(ex), 200)})")
     # Push the (possibly recolored-by-rename) roles into rank_role_colors
     # right away so in-game rank titles pick up the new names without
     # waiting for the 6-hour color loop.
@@ -9696,8 +9944,8 @@ async def poll_new_bans():
             embed = discord.Embed(
                 title="🔨 Player banned (mod-wide)",
                 description=(
-                    f"**{discord.utils.escape_markdown(str(name))}** (`{b['steam_id']}`)\n"
-                    f"Reason: **{b.get('reason') or 'violation'}**\n"
+                    f"**{_escape_md(str(name))}** (`{b['steam_id']}`)\n"
+                    f"Reason: **{_escape_text(b.get('reason') or 'violation')}**\n"
                     f"By: `{b.get('banned_by_steam_id') or '—'}`"
                     + (f"\n{end_line}" if end_line else "")
                 ),
@@ -9792,10 +10040,10 @@ def _modcase_render(status, body, spec, actor_name):
     """Render the api's answer to a button click. 403 = the clicker is not
     (or no longer) authorised — the server's word, not this bot's."""
     body = body if isinstance(body, dict) else {}
-    detail = body.get("detail")
-    if isinstance(detail, dict):
-        detail = detail.get("error") or ""
-    detail = str(detail or "")[:180]
+    raw = body.get("detail")
+    if isinstance(raw, dict):
+        raw = raw.get("error") or ""
+    detail = _api_refusal_text(raw or "", 180)
     if status == 200 and body.get("status") == "ok":
         return (f"\N{WHITE HEAVY CHECK MARK} **{spec['label']}** applied by {_escape_md(actor_name)} "
                 f"to **{_escape_md(body.get('subject_name') or '?')}** (`{body.get('subject_steam_id') or '?'}`)"
@@ -9842,7 +10090,7 @@ async def _modcase_click(interaction, custom_id):
             except Exception:
                 body = {}
     except Exception as e:
-        await interaction.followup.send(f"Action failed: {e}", ephemeral=True)
+        await interaction.followup.send(f"Action failed: {_escape_text(str(e), 300)}", ephemeral=True)
         return
     rendered = _modcase_render(status, body, spec, actor_name)
     if status == 200 and isinstance(body, dict) and body.get("status") in ("ok", "already_resolved"):
@@ -9927,7 +10175,7 @@ def _pc_when(iso):
 
 
 def _pc_name(s):
-    return discord.utils.escape_markdown(str(s or "?"))
+    return _escape_md(str(s or "?"))
 
 
 def _pc_print_line(p):
@@ -9979,7 +10227,7 @@ def _pc_fit_field(lines, cap=1024):
 def _pc_not_linked(ctx, target):
     if target == ctx.author:
         return f"❌ Not linked. {_PC_LINK_HINT}"
-    return f"❌ {discord.utils.escape_markdown(target.display_name)} is not linked."
+    return f"❌ {_escape_md(target.display_name)} is not linked."
 
 
 # ── Player Cards faces on Discord (design v22 §6, r18 H1/H2) ──────────────
@@ -10932,7 +11180,7 @@ async def cmd_pc_collection(ctx, member: discord.Member = None):
         if status == 404:
             await ctx.send(_pc_not_linked(ctx, target)); return
         if status == 403 and _pc_detail(body).get("error") == "private":   # by token, not status alone (c3 G)
-            await ctx.send(f"🔒 {discord.utils.escape_markdown(target.display_name)}'s binder is private."); return
+            await ctx.send(f"🔒 {_escape_md(target.display_name)}'s binder is private."); return
         if status != 200 or not isinstance(body, dict):
             await ctx.send("❌ Couldn't fetch that binder right now."); return
         face, lease = await _pc_best_face(body, locale)
@@ -10988,7 +11236,7 @@ async def cmd_pc_card(ctx, member: discord.Member = None):
     if status == 404 and d.get("error") == "not_linked":
         await ctx.send(_pc_not_linked(ctx, target)); return
     if status == 404:
-        who = "You're" if target == ctx.author else f"{discord.utils.escape_markdown(target.display_name)} is"
+        who = "You're" if target == ctx.author else f"{_escape_md(target.display_name)} is"
         await ctx.send(f"🎴 {who} not in the current card pool (the pool is the players who have run the mod, re-taken daily; a banned player is out)."); return
     if status != 200 or not isinstance(body, dict):
         await ctx.send("❌ Couldn't fetch that card right now."); return
@@ -11505,7 +11753,7 @@ def _pc_reveal_refusal(ctx, status, body, what, target=None):
 def _pc_reveal_unposted(outcome, what, target=None):
     """The one line for a reveal whose re-read refused the post."""
     if outcome == "private" and target is not None:
-        return f"{discord.utils.escape_markdown(target.display_name)}'s binder is private."
+        return f"{_escape_md(target.display_name)}'s binder is private."
     if outcome == "unreachable":
         return "The card service did not answer - nothing was posted. Try again in a moment."
     if outcome == "pacing":
@@ -12579,8 +12827,12 @@ def _review_flag_line(details) -> str:
 
 
 def _flag_embed_text(value, limit=850):
-    rendered = discord.utils.escape_markdown(str(value or "not recorded"))
-    return rendered if len(rendered) <= limit else rendered[:limit - 3] + "..."
+    """An evidence text for a flag embed. The api's summaries hold typed
+    parts (players' names, values the mod reported), so the text passes
+    _escape_text once and is cut on the escaped text (never after an
+    escape). A name the caller shows on its own passes the name helper
+    there instead."""
+    return _escape_text(str(value or "not recorded"), limit)
 
 
 async def _ack_anticheat_flag(flag_id: str, evidence_revision: int) -> bool:
@@ -12811,13 +13063,14 @@ async def _qdigest_iteration():
     loop's own 60 s schedule is the only spacing between iterations."""
     if not http_session or not API_SECRET_KEY or not ADMIN_CHANNEL_ID:
         return
+    read_at = time.monotonic()
     rows, totals, complete = await _qdigest_pass()
     totals = totals if isinstance(totals, dict) else None
     if _qdigest.get("form") is not None and _qdigest["form"] == QDIG_FEED_FORM:
         # QDIG-1: the api describes each row; post in plain words. Without
         # the key (an api before QDIG-1, or one rolled back) the lines below
         # post today's one-line form, unchanged.
-        return await _qdig_iteration(rows, totals, complete)
+        return await _qdig_iteration(rows, totals, complete, read_at=read_at)
     st = _qdigest
     if complete:
         st["announced"] &= {r["id"] for r in rows}
@@ -12867,6 +13120,7 @@ QDIG_FEED_FORM = 1
 QDIG_POSTED_PATH = "/api/v1/internal/quarantine/digest/posted"
 QDIG_POSTED_BATCH = 200               # the route's own bound per call
 QDIG_REMINDER_HOLD_S = 86400          # a reminder whose stamp failed is not repeated by this process
+QDIG_POST_FRESH_S = 60                # item 43: the oldest feed read a post may come from
 QDIG_ENTRY_PLAYERS = 10               # the most players an entry lists
 QDIG_ENTRY_IDS = 5                    # the most row ids an entry closes with
 QDIG_ENTRY_REPORTERS = 3              # the most reporter names an entry lists
@@ -12879,27 +13133,27 @@ QDIG_DIFF_WORDS = {"winner": "winner", "roster": "number of players", "rounds_wo
                    "absent": "absent"}
 QDIG_HEADER = "Held game reports: results a player's game sent that the server did not record as sent."
 QDIG_HEADER_MORE = "Held game reports (continued):"
-QDIG_WHAT_YOU_CAN_DO = ("What you can do: in the Admin tab, Rejected Reports. Accept only marks the report "
-                        "as approved for a later ordered replay; it records nothing now. "
+QDIG_WHAT_YOU_CAN_DO = ("What you can do: in the Admin tab, Rejected Reports. Accept records the game with "
+                        "its ratings, wins, XP and gold. "
                         "Discard marks it as dismissed.")
-QDIG_MD_CHARS = "\\*_~`|>[]()#<"
-
-
 def _qdig_md(value, limit: int) -> str:
     """THE one function every string that goes to Discord from a D1 row
     passes: names, the reason sentence, the reporter, the winner, the
-    differences, the accept-blocked sentence. One line (control
-    characters, invisible format characters and line breaks become
-    spaces), cut to `limit` characters with a visible "...", URL schemes
-    made inert (": //", so nothing auto-links), and every markdown
-    character escaped. allowed_mentions stays none. The api sends these
-    strings PLAIN and the renderer calls this once per string at the slot
-    where it is formatted, so nothing is escaped twice."""
-    s = " ".join("".join(ch if ch.isprintable() else " " for ch in str(value if value is not None else "")).split())
-    if len(s) > limit:
-        s = s[:max(limit - 3, 0)].rstrip() + "..."
-    s = s.replace("://", ": //")
-    return "".join("\\" + ch if ch in QDIG_MD_CHARS else ch for ch in s)
+    differences, the accept-blocked sentence. The digest's one-line layout,
+    then ONE call of _escape_md (BOT-TEXT-ESCAPE-1: one escape
+    implementation). The layout escapes nothing: every character that is
+    not printable (control characters, line breaks, invisible format
+    characters such as a right-to-left override, and white space other than
+    the plain space) becomes a space, except the zero-width joiner, which is
+    kept so a joined emoji stays one glyph; then each run of white space is
+    one space. _escape_md then escapes the marks, breaks every address
+    scheme that is followed by a slash, and cuts to `limit` characters of
+    the ESCAPED text with a visible "...". allowed_mentions stays none. The
+    api sends these strings PLAIN and the renderer calls this once per
+    string at the slot where it is formatted, so nothing is escaped twice."""
+    s = " ".join("".join(ch if ch.isprintable() or ch == "\u200d" else " "
+                         for ch in str(value if value is not None else "")).split())
+    return _escape_md(s, limit)
 
 
 def _qdig_esc(name) -> str:
@@ -13144,12 +13398,51 @@ def _qdig_reminder_line(rows: list) -> str:
             f"a decision; the oldest was played {_qdig_when(oldest)}. See the Admin tab, Rejected Reports.")
 
 
-async def _qdig_iteration(rows: list, totals, complete: bool):
+async def _qdig_send_fresh(channel, content: str, read_at: float) -> bool:
+    """Item 43: the one send of QDIG-1 feed text (the round's messages and
+    the reminder). True only when Discord accepted the message within the
+    feed's bound. The send is awaited only for what is left of
+    QDIG_POST_FRESH_S after the feed was read (read_at, time.monotonic);
+    none starts once that is spent. A send the bound ends answers False, so
+    the caller marks nothing and the next poll reads the feed again. A send
+    that returns after the bound all the same (the clock is read after the
+    wait) is deleted at once, logged with one fixed line, and answers False."""
+    left = QDIG_POST_FRESH_S - (time.monotonic() - read_at)
+    if left <= 0:
+        return False
+    try:
+        msg = await asyncio.wait_for(channel.send(content, allowed_mentions=discord.AllowedMentions.none()), left)
+    except TimeoutError:
+        print("[QDIGEST] post not sent: the feed read passed its bound")
+        return False
+    except Exception as ex:
+        print(f"[QDIGEST] post failed: {type(ex).__name__}: {ex}")
+        return False
+    if time.monotonic() - read_at > QDIG_POST_FRESH_S:
+        try:
+            await msg.delete()
+        except Exception as ex:
+            print(f"[QDIGEST] late post not deleted: {type(ex).__name__}")
+        print("[QDIGEST] late post deleted: it returned after the feed read's bound")
+        return False
+    if not _qdigest["first_post_logged"]:
+        _qdigest["first_post_logged"] = True
+        print("[QDIGEST] first post accepted")
+    return True
+
+
+async def _qdig_iteration(rows: list, totals, complete: bool, read_at: float | None = None):
     """One QDIG-1 posting step after a pass: new games (NEEDS A DECISION, not
     yet posted) in the 600 s window, quota notices as today, and the
     reminder when D1 says it is due. Each accepted message's ids are stamped
     before the next message is sent; an id whose stamp failed is not posted
-    again by this process and its stamp is retried every iteration."""
+    again by this process and its stamp is retried every iteration.
+    Item 43: every post goes through _qdig_send_fresh with read_at (when the
+    pass began reading; None = now), so no send starts or waits later than
+    QDIG_POST_FRESH_S after that read; what is not sent waits for the next
+    pass, which reads the feed again. A post whose request was under way at
+    the bound may still appear, and may appear again in the next round."""
+    read_at = time.monotonic() if read_at is None else read_at
     st = _qdigest
     await _qdig_flush_marks()
     if complete:
@@ -13178,7 +13471,7 @@ async def _qdig_iteration(rows: list, totals, complete: bool):
     if round_due:
         started = time.monotonic()
         for n, (content, ids, qkeys) in enumerate(_qdig_messages(_qdig_games(new), quota)):
-            if not await _qdigest_send(channel, content):
+            if not await _qdig_send_fresh(channel, content, read_at):
                 break
             if n == 0:
                 st["round_at"] = started
@@ -13186,7 +13479,7 @@ async def _qdig_iteration(rows: list, totals, complete: bool):
             st["quota_named"] |= set(qkeys)
             st["unmarked"] |= set(ids)
             await _qdig_flush_marks()
-    if reminder_due and await _qdigest_send(channel, _qdig_reminder_line(rows)):
+    if reminder_due and await _qdig_send_fresh(channel, _qdig_reminder_line(rows), read_at):
         needs = [r["id"] for r in rows if r.get("class") == "needs_decision"]
         if not await _qdig_mark("reminder", needs):
             st["reminder_hold"] = time.monotonic()
@@ -13270,20 +13563,23 @@ async def poll_anticheat_flags():
             embed = discord.Embed(
                 title=f"{emoji} Match flagged: `{f['flag_reason']}`",
                 description=(
-                    f"**{discord.utils.escape_markdown(str(f['p1_name']))}** vs "
-                    f"**{discord.utils.escape_markdown(str(f['p2_name']))}** ({mode}, {dur_str})\n"
+                    f"**{_escape_md(str(f['p1_name']))}** vs "
+                    f"**{_escape_md(str(f['p2_name']))}** ({mode}, {dur_str})\n"
                     f"Status: **{verdict}**; {_flag_embed_text(match_state, 180)}\n"
                     f"Game code: `{f.get('game_code') or 'not recorded'}` | Match ID: `{f['match_id']}`"
                 ),
                 color=color,
                 timestamp=datetime.fromisoformat(f["created_at"].replace("Z", "+00:00")) if f.get("created_at") else None,
             )
+            # Each part escaped once by its own helper, each bounded on its
+            # escaped text, so the field (at most 120 + 120 + 200 characters
+            # plus the ids) needs no cut of the whole.
             ids = (
-                f"{f.get('p1_name')}: {f.get('p1_steam_id')}\n"
-                f"{f.get('p2_name')}: {f.get('p2_steam_id')}\n"
-                f"Suspect(s): {f.get('suspect_steam_text') or 'not attributable'}"
+                f"{_escape_md(f.get('p1_name'), 120)}: {_flag_embed_text(f.get('p1_steam_id'), 40)}\n"
+                f"{_escape_md(f.get('p2_name'), 120)}: {_flag_embed_text(f.get('p2_steam_id'), 40)}\n"
+                f"Suspect(s): {_flag_embed_text(f.get('suspect_steam_text') or 'not attributable', 200)}"
             )
-            embed.add_field(name="Steam IDs / suspect", value=_flag_embed_text(ids, 500), inline=False)
+            embed.add_field(name="Steam IDs / suspect", value=ids, inline=False)
             evidence = (_review_flag_line(f.get("flag_details"))
                         if f.get("flag_reason") == "review" else f.get("evidence_summary"))
             embed.add_field(name="Detector evidence", value=_flag_embed_text(evidence, 700), inline=False)
@@ -13387,7 +13683,10 @@ async def _send_release_chunks_locked(tag: str, msgs: list) -> bool:
             st[tag] = 0
             _release_state_save(st)
         for i in range(start, len(msgs)):
-            await ch.send(msgs[i][:2000])
+            # A release post notifies nobody: no user, role, @everyone or
+            # @here in the notes pings (the client default, stated here so
+            # it holds at this send whatever the default becomes).
+            await ch.send(msgs[i][:2000], allowed_mentions=discord.AllowedMentions.none())
             st = _release_state_load()
             st[tag] = i + 1
             _release_state_save(st)
@@ -13413,7 +13712,12 @@ def _format_release_message(release_json):
     skips them (only the first message becomes a Home-tab fallback row — the
     Home tab's primary source is now the API's own uncut store)."""
     tag = release_json.get("tag_name") or "v?"
-    name = release_json.get("name") or tag
+    # The title is one line with no markup: it passes the name helper once.
+    # The body is the project's release notes, written as markdown, and is
+    # shown as written (BOT-TEXT-ESCAPE-1; the census keys that exception to
+    # this slot, the body of a release read from the release source). The
+    # send notifies nobody (_send_release_chunks_locked).
+    name = _escape_md(release_json.get("name") or tag, 200)
     url = _release_url(release_json)
     body = release_json.get("body") or ""
     body = body.replace("\r\n", "\n").strip()
@@ -13706,7 +14010,7 @@ async def announce_release(ctx):
                     return
                 payload = await resp.json()
     except Exception as e:
-        await ctx.reply(f"Fetch failed: {e}", ephemeral=True)
+        await ctx.reply(f"Fetch failed: {_escape_text(str(e), 300)}", ephemeral=True)
         return
 
     tag = payload.get("tag_name") or "?"
@@ -13715,12 +14019,15 @@ async def announce_release(ctx):
     # sender — a partial send no longer advances the anchor (the poller
     # resumes the remaining chunks from the durable cursor).
     _release_poller_initialized = True
+    # The tag is a name the release's author typed: raw as the stored anchor
+    # and the sender's cursor, through the name helper where it is shown.
     if await _send_release_chunks(tag, msgs):
         _last_release_tag = tag
-        await ctx.reply(f"Posted {tag} to #releases ({len(msgs)} message(s)).", ephemeral=True)
+        await ctx.reply(f"Posted {_escape_md(tag, 100)} to #releases ({len(msgs)} message(s)).",
+                        ephemeral=True)
     else:
         await ctx.reply(
-            f"Posting {tag} stopped partway — the poller will resume the remaining "
+            f"Posting {_escape_md(tag, 100)} stopped partway — the poller will resume the remaining "
             f"chunks automatically.", ephemeral=True)
 
 
@@ -14311,7 +14618,7 @@ async def opp_online(ctx):
         label = {"online": "online", "idle": "idle", "dnd": "do not disturb"}.get(status, "offline")
         await ctx.reply(f"{icon} **{_escape_md(opp_name)}** is currently **{label}** in Discord.", ephemeral=True)
     except Exception as e:
-        await ctx.reply(f"Couldn't resolve presence: {e}", ephemeral=True)
+        await ctx.reply(f"Couldn't resolve presence: {_escape_text(str(e), 300)}", ephemeral=True)
 
 
 @bot.hybrid_command(name="dm-opponent", description="DM your current tournament opponent (8/min)")
@@ -14326,7 +14633,7 @@ async def dm_opponent(ctx, *, message: str):
         await ctx.reply(f"Rate limit: {_DM_OPPONENT_LIMIT} messages per {_DM_OPPONENT_WINDOW_SECS}s. Wait a moment.", ephemeral=True)
         return
     sender = getattr(ctx.author, "global_name", None) or ctx.author.name
-    body = f"**[Tournament Relay from {_escape_md(sender)}]** {message[:1500]}"
+    body = f"**[Tournament Relay from {_escape_md(sender)}]** {_escape_text(message, 1500)}"
     ok = await _dm_user(opp_id, body)
     if ok:
         await ctx.reply(f"Relayed to {_escape_md(opp_name)}.", ephemeral=True)
@@ -14475,7 +14782,7 @@ def _tdlc_view(match_id, steam_id):
 def _tdlc_message(opponent_name, deadline_unix, extension_available):
     """Render one deadline-day prompt. opponent_name is player-authored, so
     escape markdown here and keep AllowedMentions.none() on the send."""
-    opponent = discord.utils.escape_markdown(str(opponent_name or "opponent").strip())
+    opponent = _escape_md(str(opponent_name or "opponent").strip())
     opponent = opponent or "opponent"
     if deadline_unix:
         deadline = f"Deadline: <t:{deadline_unix}:F> (<t:{deadline_unix}:R>)."
@@ -14563,10 +14870,12 @@ _TMATCH_NOTICE_KINDS = {
 
 
 def _md_name(v, fallback="?"):
-    """Escape a server-supplied display name / matchup string for embed
-    markdown (#261's injection rule — names are player-authored)."""
+    """A server-supplied display name / matchup string for embed markdown
+    (#261's injection rule — names are player-authored): the layout strips
+    the white space at both ends, then ONE call of _escape_md; an empty
+    value shows `fallback`."""
     s = str(v).strip() if v is not None else ""
-    return discord.utils.escape_markdown(s) if s else fallback
+    return _escape_md(s) if s else fallback
 
 
 def _tmatch_next_steps(kind, deadline_unix, next_status="ready"):
@@ -15411,13 +15720,481 @@ async def _ack_lfp_pings(ping_ids, undeliverable=False):
         print(f"[LFP] ack error: {ex}")
 
 
+# ── Role pings: did they notify anyone? (LFP-PING-1) ──────────────────────────
+# The bot's two role pings, the LFP ping below and the Gambler ping
+# (poll_gambler_pings), share these helpers. Discord notifies a role's members
+# only when the role is mentionable or the bot holds the Mention Everyone
+# permission (its Allowed Mentions Object), and the message Discord returns
+# lists in mention_roles the roles it mentioned. Before this nothing read
+# either, so a ping that notified nobody looked like any other post.
+#
+# Each post prints ONE line per kind it names, in a closed grammar
+# (tests/test_lfp_ping_signal.py holds it by full match): one line for a
+# Gambler post and for an LFP row of one kind, two for an LFP row that names
+# ranked and casual. Once per process after ready the same line per kind
+# with id=startup (R5):
+#   [PING] kind=<lfp|casual|gambler> id=<startup|ID|invalid>
+#          role=<found|duplicate|normalised|absent|ambiguous> mentioned=<0-5>
+#          deliverable=<yes|no|unknown> listed=<0-5> delivered=<yes|no|unsent>
+# ID is 1 to 64 of 0-9, a-f and the dash (an lfp_pings id, a series uuid); any
+# other id prints as the word invalid. mentioned is how many roles the post
+# names for that kind: 1 for found and normalised, 2 to PING_ROLES_MAX for duplicate (several
+# roles carry the exact name), 0 for absent and ambiguous. listed is how many of
+# them the role mentions of Discord's answer hold, and delivered is yes only
+# when it holds every one. delivered=unsent, with listed=0, is the startup
+# line's alone: nothing was sent. A failure of the check itself prints a line
+# whose first word is [PING-CHECK], never a [PING] line outside the grammar.
+# The warning runs as its own task, so no admin I/O delays an ack or the next
+# post, and the first ping of each kind waits for its startup line; a post
+# that names two kinds waits once, for both, at most PING_STARTUP_WAIT_S in
+# all (the first review round, 21 Nov 2026; LFP-CASUAL-1 round 1).
+#
+# LFP-CASUAL-1: the LFP post is one message for up to two kinds. kind=lfp is
+# its ranked role (LFP_ROLE_NAME), printed when the row names a ranked mode;
+# kind=casual is the casual role (LFP_CASUAL_ROLE_NAME), printed when the row
+# names "casual". A row that names both prints both lines, each with the
+# row's id, each saying whether its own role was pinged. One message names
+# at most PING_ROLES_MAX roles PER KIND (so at most twice that for a row of
+# both kinds). At startup, after each kind's [PING] startup line, one
+# [PING-CHECK] line says in plain words what the check saw for the configured
+# role name, and names the env key that sets it.
+PING_WARN_EVERY_S = 24 * 60 * 60
+PING_ROLES_MAX = 5              # the most roles one kind of a ping mentions when several carry the exact name
+PING_STARTUP_WAIT_S = 10        # the most the first ping of a kind waits for its startup lines, once per process
+PING_STARTUP_STEP_S = 0.5       # how often that wait looks
+_PING_STARTUP = object()        # the id of the startup line, never an api value
+_PING_ID_RE = re.compile(r"[0-9a-f-]{1,64}")
+_PING_WORDS = {
+    "kind": ("lfp", "casual", "gambler"),
+    "role": ("found", "duplicate", "normalised", "absent", "ambiguous"),
+    "deliverable": ("yes", "no", "unknown"),
+    "delivered": ("yes", "no", "unsent"),
+}
+# How many roles a post names under each role word: (at least, at most).
+_PING_MENTIONS = {"found": (1, 1), "normalised": (1, 1), "duplicate": (2, PING_ROLES_MAX),
+                  "absent": (0, 0), "ambiguous": (0, 0)}
+_PING_KIND_SHOWN = {
+    "lfp": "Ranked Looking For Player ping (the in-game LFP button)",
+    "casual": "casual Looking For Player ping (the in-game LFP button, Casual picked)",
+    "gambler": "Gambler ping (a bet opened)",
+}
+# The env key that sets each kind's role name, named in its startup line.
+_PING_ROLE_ENV = {"lfp": "LFP_ROLE", "casual": "LFP_CASUAL_ROLE", "gambler": "GAMBLER_ROLE"}
+# Discord's own words for the permission (MENTION_EVERYONE in the api); a
+# zero-width space after each at sign, so the warning can never mention.
+_PING_PERMISSION = "Mention @\N{ZERO WIDTH SPACE}everyone, @\N{ZERO WIDTH SPACE}here, and All Roles"
+_ping_warned_at: dict = {}      # kind -> time.monotonic() read when Discord accepted the last warning
+_ping_warn_tasks: dict = {}     # kind -> the warning task in flight: its strong reference until it ends
+_ping_startup_done = False
+_ping_startup_settled: set = set()   # the kinds whose startup line, or its [PING-CHECK] line, has printed
+_ping_startup_waited: set = set()    # the kinds whose first ping has waited for it (once per process)
+
+
+def _ping_log(line) -> None:
+    """Prints one line of the ping check, contained: a print that fails
+    (stdout closed or full) ends here, so no logging failure reaches either
+    poller, the LFP ack or the next Gambler post."""
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass
+
+
+def _ping_role_norm(text) -> str:
+    """A role name's normalised form (R1): casefolded, then only its letters
+    (str.isalpha: the Unicode letters) and digits (str.isdigit: every Unicode
+    digit, the superscript two U+00B2 among them, so a name that ends in it
+    never reads as the name without it) kept."""
+    folded = str(text or "").casefold()
+    return "".join(ch for ch in folded if ch.isalpha() or ch.isdigit())
+
+
+def _ping_role_matches(roles, configured):
+    """(exact, loose): the roles named exactly `configured`, and the roles
+    whose normalised name equals the configured name's normalised form."""
+    named = [r for r in (roles or ()) if isinstance(getattr(r, "name", None), str)]
+    exact = [r for r in named if r.name == configured]
+    want = _ping_role_norm(configured)
+    # An empty normalised form (a name of marks alone, such as "!!!") names
+    # nothing, so it matches nothing: a match on nothing would be a guess
+    # (R1). The exact name above still finds a role so named.
+    loose = [r for r in named if want and _ping_role_norm(r.name) == want]
+    return exact, loose
+
+
+def _ping_role_resolve(roles, configured):
+    """The ONE role resolution both role pings use (R1): (the roles to
+    mention, word). The one role named exactly `configured` is "found". When
+    several roles carry exactly that name the ping mentions each of them, at
+    most PING_ROLES_MAX, the oldest (lowest id) first, and the word is
+    "duplicate": main pinged the first it found, and an empty twin of the
+    role is one of the faults this check exists to report, so the warning
+    names how many carry the name (the integrator's ruling, 21 Nov 2026).
+    With no exact name, the one role whose normalised name equals the
+    configured name's is "normalised"; two or more such roles are
+    "ambiguous" and count as not found: the bot never guesses between
+    different names. No role at all is "absent". Not found is no role."""
+    exact, loose = _ping_role_matches(roles, configured)
+    if len(exact) == 1:
+        return exact, "found"
+    if len(exact) > 1:
+        return sorted(exact, key=lambda r: r.id)[:PING_ROLES_MAX], "duplicate"
+    if len(loose) == 1:
+        return loose, "normalised"
+    if len(loose) > 1:
+        return [], "ambiguous"
+    return [], "absent"
+
+
+def _ping_deliverable(roles, channel) -> str:
+    """R2, read before the send: "yes" when every role to mention is
+    mentionable, or when the bot's own member holds Mention Everyone in
+    `channel` by channel.permissions_for (which applies the channel's
+    overwrites). A mentionable role notifies whatever the bot's member is,
+    so the first arm needs no member object and answers yes without one;
+    "unknown" (never a yes) belongs to the permission arm alone: no channel
+    or no member object to ask. Otherwise "no". With no role to mention it
+    reports the permission alone."""
+    # R2's first arm reads no member object: a mentionable role notifies
+    # whatever the bot's member is.
+    if roles and all(getattr(r, "mentionable", None) is True for r in roles):
+        return "yes"
+    guild = getattr(channel, "guild", None) if channel is not None else None
+    me = getattr(guild, "me", None) if guild is not None else None
+    if me is None:
+        return "unknown"
+    try:
+        perms = channel.permissions_for(me)
+    except Exception:
+        return "unknown"
+    return "yes" if getattr(perms, "mention_everyone", False) is True else "no"
+
+
+def _ping_delivered(roles, message):
+    """R3, read after the send: (listed, word). listed is how many of the
+    mentioned roles are among the role mentions of the message Discord
+    returned: discord.py builds Message.role_mentions from that payload's
+    mention_roles. Its raw_role_mentions is a pattern over the content the
+    bot wrote and is never read here (a list parsed from our own text proves
+    nothing). The word is "yes" only when roles were mentioned and the answer
+    lists every one of them."""
+    if not roles or message is None:
+        return 0, "no"
+    answered = {getattr(r, "id", None) for r in (getattr(message, "role_mentions", None) or ())}
+    listed = sum(1 for r in roles if r.id in answered)
+    return listed, ("yes" if listed == len(roles) else "no")
+
+
+def _ping_line(kind, ping_id, role_word, mentioned, deliverable, listed, delivered) -> str:
+    """The one [PING] line (R4, R5) in the grammar above. A word outside its
+    set, a count outside its range or fields that disagree raise, so the
+    caller logs a [PING-CHECK] failure instead of printing a line outside
+    the grammar."""
+    for field, value in (("kind", kind), ("role", role_word), ("deliverable", deliverable),
+                         ("delivered", delivered)):
+        if value not in _PING_WORDS[field]:
+            raise ValueError(field)
+    least, most = _PING_MENTIONS[role_word]
+    if type(mentioned) is not int or not least <= mentioned <= most:
+        raise ValueError("mentioned")
+    if type(listed) is not int or not 0 <= listed <= mentioned:
+        raise ValueError("listed")
+    if ping_id is _PING_STARTUP:
+        shown = "startup"
+    else:
+        shown = str(ping_id)
+        if not _PING_ID_RE.fullmatch(shown):
+            shown = "invalid"
+    if (shown == "startup") != (delivered == "unsent"):
+        raise ValueError("delivered")
+    if delivered == "unsent":
+        if listed:
+            raise ValueError("listed")
+    elif (delivered == "yes") != (mentioned > 0 and listed == mentioned):
+        raise ValueError("delivered")
+    return (f"[PING] kind={kind} id={shown} role={role_word} mentioned={mentioned} "
+            f"deliverable={deliverable} listed={listed} delivered={delivered}")
+
+
+def _ping_warning_text(kind, configured, roles, role_word, deliverable, delivered, channel, message) -> str:
+    """The admin warning (R4) in plain words: which ping (its kind and a link
+    to the post), what is wrong, and the one Discord setting that mends each
+    fault. A role not found is the whole story (nothing was mentioned);
+    otherwise several roles of the exact name is one finding, and a role the
+    bot may not mention, or else Discord's answer that does not list every
+    role, is another. Nothing a player typed is shown; each name passes the
+    name helper once."""
+    what = _PING_KIND_SHOWN[kind]
+    link = getattr(message, "jump_url", None) or "(no link)"
+    where = getattr(channel, "mention", None) or "its channel"
+    cfg = _escape_md(configured, 100)
+    exact, loose = _ping_role_matches(getattr(getattr(channel, "guild", None), "roles", None), configured)
+    lines = [f"⚠️ **A role ping needs a change in Discord's settings.** It is the {what}, "
+             f"posted at {link}."]
+    if not roles:
+        # The role was not found (absent, or ambiguous): the post named it as plain text.
+        if role_word == "ambiguous":
+            lines.append(f"**Cause: the role was not found.** {len(loose)} roles match the name **{cfg}** with "
+                         "spaces and capitals ignored and none has exactly that name, so the bot picked none and "
+                         "named the role as plain text: the ping notified nobody.")
+        else:
+            lines.append(f"**Cause: the role was not found.** No role in this server is named **{cfg}**, "
+                         "not even with spaces and capitals ignored, so the post named the role as plain text: "
+                         "the ping notified nobody.")
+        lines.append(f"**Fix:** Server Settings → Roles: give exactly one role the name **{cfg}**.")
+    else:
+        role = roles[0]
+        shown = _escape_md(role.name, 100)
+        several = len(roles) > 1
+        if role_word == "duplicate":
+            # Several roles carry exactly the configured name: the post mentioned each, at most PING_ROLES_MAX
+            # (the oldest). The count is of the roles that carry the name, never fewer than were mentioned.
+            count = max(len(exact), len(roles))
+            if count > len(roles):
+                lines.append(f"**Cause: {count} roles have the same name.** Each is named **{shown}**, and the "
+                             f"post mentioned the {len(roles)} oldest of them (one ping mentions at most "
+                             f"{PING_ROLES_MAX} per kind).")
+            else:
+                lines.append(f"**Cause: {count} roles have the same name.** Each is named **{shown}**, and the "
+                             "post mentioned every one of them.")
+            lines.append(f"**Fix:** Server Settings → Roles: rename or remove the extra roles, so that one role "
+                         f"alone is named **{shown}**.")
+        if deliverable == "no":
+            # A role is not mentionable and the bot lacks the permission there: by Discord's rule its
+            # members are not notified, whatever Discord's answer lists.
+            if several:
+                lines.append(f"**Cause: the bot may not mention every role.** Not every role named **{shown}** "
+                             f"is mentionable, and the bot lacks the permission {_PING_PERMISSION} in {where}, "
+                             "so Discord does not notify the members of those roles.")
+            else:
+                lines.append(f"**Cause: the bot may not mention the role.** The role **{shown}** is not "
+                             f"mentionable, and the bot lacks the permission {_PING_PERMISSION} in {where}, "
+                             "so Discord notifies none of its members.")
+            stays = "The roles stay" if several else "The role stays"
+            lines.append(f"**Fix:** {where} → Edit Channel → Permissions: add the bot and allow "
+                         f"{_PING_PERMISSION}. {stays} closed to members.")
+        elif delivered != "yes":
+            # The bot's check said yes (or could not tell), and Discord's answer does not list every role.
+            unsure = " (the bot could not read its own permissions there)" if deliverable == "unknown" else ""
+            if several:
+                lines.append(f"**Cause: Discord did not mention every role.** The post went out, but Discord's "
+                             f"answer does not list every role named **{shown}** among the roles it "
+                             f"mentioned{unsure}.")
+            else:
+                lines.append(f"**Cause: Discord did not mention the role.** The post went out, but Discord's "
+                             f"answer does not list **{shown}** among the roles it mentioned{unsure}.")
+            lines.append(f"**Fix:** {where} → Edit Channel → Permissions: add the bot and allow "
+                         f"{_PING_PERMISSION}.")
+    lines.append("At most one such warning per kind of ping a day; each post's state is in the bot log "
+                 "(its [PING] line).")
+    return "\n".join(lines)
+
+
+async def _ping_warn(kind, configured, roles, role_word, deliverable, delivered, channel, message) -> bool:
+    """R4: the admin warning, at most one per kind per PING_WARN_EVERY_S, in
+    the channel the bot already posts its admin alerts to (ADMIN_CHANNEL_ID,
+    #scr-admin). It runs as its own task (_ping_warn_start), never inside a
+    poller, and contains every exception it meets. The bound is set only when
+    Discord accepted the warning, to the time read after that acceptance, so
+    a failed warning is tried again at the next ping that owes one.
+    True when a warning was sent."""
+    try:
+        now = time.monotonic()
+        last = _ping_warned_at.get(kind)
+        if last is not None and now - last < PING_WARN_EVERY_S:
+            return False
+        if not ADMIN_CHANNEL_ID:
+            return False
+        admin = bot.get_channel(ADMIN_CHANNEL_ID) or await bot.fetch_channel(ADMIN_CHANNEL_ID)
+        if admin is None:
+            return False
+        text = _ping_warning_text(kind, configured, roles, role_word, deliverable, delivered, channel, message)
+        await admin.send(text, allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True)
+        # The bound's time is read here, after Discord accepted the warning.
+        _ping_warned_at[kind] = time.monotonic()
+        _ping_log(f"[PING-WARN] kind={kind} warning posted to the admin channel")
+        return True
+    except Exception as ex:
+        _ping_log(f"[PING-CHECK] kind={kind} warning failed: {type(ex).__name__}")
+        return False
+
+
+def _ping_warn_start(kind, configured, roles, role_word, deliverable, delivered, channel, message) -> bool:
+    """R4 and R6: the warning as its own task, so no admin I/O stands
+    between a post and its ack, nor before the next post at either site. At
+    most one warning per kind is in flight: one owed while another runs is
+    skipped, not queued; the running one sets the bound when Discord accepts
+    it, and a failed one leaves it unset, so the next ping that owes one
+    tries again. The task is held in _ping_warn_tasks, a strong reference,
+    until it ends. True when a task was started."""
+    running = _ping_warn_tasks.get(kind)
+    if running is not None and not running.done():
+        return False
+    task = asyncio.create_task(
+        _ping_warn(kind, configured, roles, role_word, deliverable, delivered, channel, message))
+    _ping_warn_tasks[kind] = task
+    task.add_done_callback(_ping_warn_done)
+    return True
+
+
+def _ping_warn_done(task) -> None:
+    """A warning task's end: its strong reference is let go."""
+    for kind, held in list(_ping_warn_tasks.items()):
+        if held is task:
+            del _ping_warn_tasks[kind]
+
+
+def _ping_warning_owed(role_word, deliverable, delivered) -> bool:
+    """R4, as the integrator ruled on 21 Nov 2026: a warning is owed when the
+    role was not found (absent, ambiguous), when several roles carry its exact
+    name (duplicate), when the check before the send says the ping cannot
+    notify (deliverable no: Discord's documented rule, whatever its answer
+    lists, since its documentation does not say that mention_roles leaves out
+    a role that notified nobody), or when Discord's answer does not list
+    every mentioned role (delivered not yes)."""
+    return role_word in ("absent", "ambiguous", "duplicate") or deliverable == "no" or delivered != "yes"
+
+
+async def _ping_after_send(kind, ping_id, configured, roles, role_word, deliverable, channel, message):
+    """After Discord accepted a role ping: R3's reading of its answer, the
+    post's [PING] line for this kind, and, when a warning is owed, its task started.
+    It awaits nothing, so no admin I/O stands between the post and its ack or
+    before the next post; it stays a coroutine so that both sites call it as
+    before. Never raises: the post is already counted as posted, and nothing
+    here may move its ack (R6); every line it prints is contained."""
+    try:
+        listed, delivered = _ping_delivered(roles, message)
+        _ping_log(_ping_line(kind, ping_id, role_word, len(roles), deliverable, listed, delivered))
+        if _ping_warning_owed(role_word, deliverable, delivered):
+            _ping_warn_start(kind, configured, roles, role_word, deliverable, delivered, channel, message)
+    except Exception as ex:
+        _ping_log(f"[PING-CHECK] kind={kind} check after the post failed: {type(ex).__name__}")
+
+
+_PING_HINT_WORDS = ("look", "casual", "lfp")   # what a role name the NO line lists contains, normalised
+PING_HINTS_MAX = 5                             # the most role names the NO line lists
+
+
+def _ping_shared_role_line(ranked_roles, casual_roles):
+    """LFP-CASUAL-1 (review round 2): when the ranked and the casual role
+    names resolve to the same role (configured so, or one normalised alias),
+    a casual-only ping mentions that role, as a ranked ping does. Returns the
+    one startup [PING-CHECK] line that says so, naming both env keys, or None
+    when the two kinds share no role. The ping still posts either way."""
+    ranked_ids = {getattr(r, "id", None) for r in (ranked_roles or ())} - {None}
+    shared = [r for r in (casual_roles or ()) if getattr(r, "id", None) in ranked_ids]
+    if not shared:
+        return None
+    names = ", ".join(repr(str(getattr(r, "name", "")))[:60] for r in shared[:PING_ROLES_MAX])
+    return (f"[PING-CHECK] kind=casual startup: the casual and the ranked role names resolve to the same role "
+            f"({names}): a casual-only ping mentions that role, as a ranked ping does "
+            f"(env {_PING_ROLE_ENV['casual']} and env {_PING_ROLE_ENV['lfp']})")
+
+
+def _ping_resolved_line(kind, configured, role_word, mentioned, roles=()) -> str:
+    """R5 (LFP-CASUAL-1): the startup [PING-CHECK] line of a kind, in plain
+    words: what the startup check saw for its configured role name, and the
+    env key that sets the name. When no role was found to mention, it also
+    lists up to PING_HINTS_MAX of the guild's role names whose normalised form
+    contains look, casual or lfp (each through repr, cut at 60 characters,
+    oldest role first), or says that none does: a default that does not match
+    the guild can be corrected from the log by setting that key."""
+    key = _PING_ROLE_ENV[kind]
+    name = repr(str(configured))[:120]
+    if mentioned:
+        return (f"[PING-CHECK] kind={kind} startup: role resolved: yes ({role_word}, {mentioned} role(s) for the "
+                f"name {name}; env {key})")
+    named = [r for r in (roles or ()) if isinstance(getattr(r, "name", None), str)]
+    near = [r for r in sorted(named, key=lambda r: (getattr(r, "id", 0), r.name))
+            if any(word in _ping_role_norm(r.name) for word in _PING_HINT_WORDS)][:PING_HINTS_MAX]
+    seen = ", ".join(repr(r.name)[:60] for r in near) if near else "none"
+    return (f"[PING-CHECK] kind={kind} startup: role resolved: NO ({role_word}): the startup check found no role "
+            f"to mention for the name {name} (env {key}); role names containing look, casual or lfp: {seen}")
+
+
+async def _ping_startup_lines():
+    """R5: once per process, after ready, the [PING] line of each kind with
+    id=startup: the role the next ping would name and whether Discord would
+    let it notify. Log only; no warning. A kind is settled once its line, or
+    its [PING-CHECK] line, has printed: the first ping of that kind waits for
+    that (_ping_startup_wait). on_ready runs again on a new READY (a
+    reconnect that opens a new session), not on RESUMED; the guard keeps
+    this to one run per process."""
+    global _ping_startup_done
+    if _ping_startup_done:
+        return
+    _ping_startup_done = True
+    resolved = {}
+    for kind, channel_id, configured in (("lfp", QUEUE_BEACON_CHANNEL_ID, LFP_ROLE_NAME),
+                                         ("casual", QUEUE_BEACON_CHANNEL_ID, LFP_CASUAL_ROLE_NAME),
+                                         ("gambler", LIVE_BETS_CHANNEL_ID, GAMBLER_ROLE_NAME)):
+        try:
+            channel = None
+            if not channel_id:
+                _ping_log(f"[PING-CHECK] kind={kind} startup: no channel configured")
+            else:
+                channel = bot.get_channel(channel_id)
+                if channel is None:
+                    try:
+                        channel = await bot.fetch_channel(channel_id)
+                    except Exception as ex:
+                        _ping_log(f"[PING-CHECK] kind={kind} startup: channel {channel_id} "
+                                  f"unavailable: {type(ex).__name__}")
+            guild = getattr(channel, "guild", None)
+            ping_roles, role_word = _ping_role_resolve(guild.roles if guild is not None else (), configured)
+            resolved[kind] = ping_roles
+            _ping_log(_ping_line(kind, _PING_STARTUP, role_word, len(ping_roles),
+                                 _ping_deliverable(ping_roles, channel), 0, "unsent"))
+            _ping_log(_ping_resolved_line(kind, configured, role_word, len(ping_roles),
+                                          guild.roles if guild is not None else ()))
+        except Exception as ex:
+            _ping_log(f"[PING-CHECK] kind={kind} startup check failed: {type(ex).__name__}")
+        finally:
+            _ping_startup_settled.add(kind)
+    # After both LFP kinds' checks: one line when they resolve to one role.
+    try:
+        shared_line = _ping_shared_role_line(resolved.get("lfp"), resolved.get("casual"))
+        if shared_line:
+            _ping_log(shared_line)
+    except Exception as ex:
+        _ping_log(f"[PING-CHECK] kind=casual startup shared-role check failed: {type(ex).__name__}")
+
+
+async def _ping_startup_wait(*kinds) -> None:
+    """R5: the first ping of a kind in this process posts only after that
+    kind's startup line, or its [PING-CHECK] line, has printed. A post names
+    every kind it is for, and waits ONCE for all of them: one deadline,
+    PING_STARTUP_WAIT_S by the bot's monotonic clock, for the post however
+    many kinds it names (LFP-CASUAL-1 round 1). When the bound passes first,
+    it prints "[PING-CHECK] kind=<kind> startup line not printed within 10 s:
+    the ping posts without it" for each kind still unsettled and the ping
+    posts all the same: a ping is never held longer than the bound, and never
+    dropped. Once per kind per process: no later ping of that kind waits."""
+    kinds = [kind for kind in kinds if kind not in _ping_startup_waited]
+    if not kinds:
+        return
+    _ping_startup_waited.update(kinds)
+    deadline = time.monotonic() + PING_STARTUP_WAIT_S
+    while any(kind not in _ping_startup_settled for kind in kinds):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            for kind in kinds:
+                if kind not in _ping_startup_settled:
+                    _ping_log(f"[PING-CHECK] kind={kind} startup line not printed within {PING_STARTUP_WAIT_S} s: "
+                              "the ping posts without it")
+            return
+        await asyncio.sleep(min(PING_STARTUP_STEP_S, left))
+
+
 @tasks.loop(seconds=30)
 async def poll_lfp_pings():
     """Own fully-guarded loop (learning #129)."""
     try:
         if not QUEUE_BEACON_CHANNEL_ID:
             return
-        data = await api_get("/internal/lfp-pings")
+        # LFP-CASUAL-1: this bot posts the casual kind, so it declares it; the
+        # api gives a row naming casual only to a poller that does.
+        data = await api_get("/internal/lfp-pings?kinds=casual")
         if not data or not data.get("pings"):
             return
         posted, dead = [], []
@@ -15450,37 +16227,79 @@ async def poll_lfp_pings():
                         # server's expires_at filter self-heals stale rows.
                         print(f"[LFP] channel {QUEUE_BEACON_CHANNEL_ID} unavailable: {ex}")
                         break
-            role = discord.utils.get(channel.guild.roles, name=LFP_ROLE_NAME) if channel.guild else None
-            mention = role.mention if role else f"@{LFP_ROLE_NAME}"
-            display_name = ping.get("display_name") or ping.get("steam_id") or "Player"
-            message = (ping.get("message") or "").strip()
-            expires_unix = int(ping.get("expires_unix") or 0)
             # Aug 7 item 11: mode picks + duration in the headline. Key names
             # match the server's serialization verbatim (#152).
             modes = (ping.get("modes") or "1v1").strip()
+            # LFP-CASUAL-1: "casual" names the casual role; every other mode
+            # word is a ranked mode and names the ranked role, as before. A row
+            # without "casual" takes exactly the path it took before.
+            mode_parts = [part for part in modes.split(",") if part]
+            casual = "casual" in mode_parts
+            ranked_parts = [part for part in mode_parts if part != "casual"]
+            ranked = bool(ranked_parts) or not casual
+            # LFP-PING-1 R5: the process's first ping of a kind waits for that
+            # kind's startup line; the kinds of this row are known first, so
+            # the row waits once, at most PING_STARTUP_WAIT_S in all, then posts
+            # all the same.
+            await _ping_startup_wait(*[kind for kind, wanted in (("lfp", ranked), ("casual", casual)) if wanted])
+            # LFP-PING-1: the one resolution both role pings use (R1: each role
+            # of the exact name, at most PING_ROLES_MAX), and whether Discord
+            # would let the ping notify, read before the send (R2), per kind.
+            guild_roles = channel.guild.roles if channel.guild else ()
+            kinds = []      # (kind, configured name, its roles, role word, deliverable)
+            for kind, wanted, configured in (("lfp", ranked, LFP_ROLE_NAME),
+                                             ("casual", casual, LFP_CASUAL_ROLE_NAME)):
+                if wanted:
+                    roles_k, word_k = _ping_role_resolve(guild_roles, configured)
+                    kinds.append((kind, configured, roles_k, word_k, _ping_deliverable(roles_k, channel)))
+            # ONE message for both kinds: each kind's roles, or its name as
+            # plain text when none resolved. ping_roles, every role this post
+            # mentions, is the allowed mentions' list; a role two kinds share is
+            # written and allowed once.
+            ping_roles, mention_parts = [], []
+            for _kind, configured, roles_k, _word, _dv in kinds:
+                fresh = [r for r in roles_k if all(r.id != have.id for have in ping_roles)]
+                ping_roles.extend(fresh)
+                if fresh:
+                    mention_parts.append(" ".join(r.mention for r in fresh))
+                elif not roles_k:
+                    mention_parts.append(f"@{configured}")
+            mention = " ".join(mention_parts)
+            display_name = ping.get("display_name") or ping.get("steam_id") or "Player"
+            message = (ping.get("message") or "").strip()
+            expires_unix = int(ping.get("expires_unix") or 0)
             exp_min = int(ping.get("expires_minutes") or 60)
             modes_label = "+".join(
                 part.upper() if part == "ffa" else part
-                for part in modes.split(",") if part)
+                for part in ranked_parts)
+            if ranked and casual:
+                what_label = f"ranked {modes_label} and casual"
+            elif casual:
+                what_label = "casual"
+            else:
+                what_label = f"ranked {modes_label}"
             dur_label = {15: "15min", 30: "30min", 60: "1h", 180: "3h"}.get(exp_min, f"{exp_min}min")
             content = (f"{mention} \N{LEFT-POINTING MAGNIFYING GLASS} "
-                       f"**{discord.utils.escape_markdown(str(display_name))}** "
-                       f"(<@{discord_id}>) LFP: ranked {modes_label} for {dur_label}!")
+                       f"**{_escape_md(str(display_name))}** "
+                       f"(<@{discord_id}>) LFP: {what_label} for {dur_label}!")
             if message:
                 content += f"\n> {_lfp_render_message(message, channel.guild)}"
             content += f"\nExpires <t:{expires_unix}:R>"
+            sent = None
             try:
                 # allowed_mentions is the real anti-injection gate: ONLY the
-                # LFP role pings; the requester's <@id> renders clickable
+                # roles of the kinds this row names ping (ranked, casual or
+                # both; each role of its exact name, R1); the
+                # requester's <@id> renders clickable
                 # without pinging; injected mention text in the message is
                 # inert. suppress_embeds keeps any link-shaped text that
                 # survives the server-side sanitizer from unfurling a rich
                 # embed under the trusted bot account.
-                await channel.send(
+                sent = await channel.send(
                     content[:2000],
                     suppress_embeds=True,
                     allowed_mentions=discord.AllowedMentions(
-                        everyone=False, roles=[role] if role else False, users=False),
+                        everyone=False, roles=list(ping_roles) if ping_roles else False, users=False),
                 )
                 _lfp_seen_ids.add(ping_id)
                 posted.append(ping_id)
@@ -15492,6 +16311,12 @@ async def poll_lfp_pings():
             except Exception as ex:
                 # Transient (rate limit / gateway blip) — no ack, retried.
                 print(f"[LFP] post failed for ping {ping_id}: {ex}")
+            if sent is not None:
+                # R3 and R4 (LFP-PING-1), after the post is counted as posted:
+                # what Discord's answer says, one [PING] line per kind the row
+                # names (LFP-CASUAL-1); nothing here moves the ack (R6).
+                for kind, configured, roles_k, word_k, dv_k in kinds:
+                    await _ping_after_send(kind, ping_id, configured, roles_k, word_k, dv_k, channel, sent)
             await asyncio.sleep(0.2)
         if len(_lfp_seen_ids) > 2000:
             # Overflow prune must RETAIN this tick's ids: an unconditional
@@ -15567,9 +16392,9 @@ async def _tournament_unsignup(tournament_id, steam_id, discord_id):
                 detail = json.loads(txt).get("detail") or txt
             except Exception:
                 detail = txt
-            return False, str(detail)[:300]
+            return False, _api_refusal_text(detail, 300)
     except Exception as ex:
-        return False, f"request failed: {ex}"
+        return False, f"request failed: {_escape_text(str(ex), 300)}"
 
 
 async def _tournament_checkin_response(match_id, steam_id, answer):
@@ -15595,7 +16420,9 @@ async def _tournament_checkin_response(match_id, steam_id, answer):
                 data = {}
             if resp.status != 200:
                 detail = data.get("detail") if isinstance(data, dict) else None
-                return False, None, None, str(detail or txt or f"HTTP {resp.status}")[:300]
+                if not (detail or txt):
+                    return False, None, None, f"HTTP {resp.status}"
+                return False, None, None, _api_refusal_text(detail or txt, 300)
             if not isinstance(data, dict) or data.get("ok") is not True:
                 return False, None, None, "backend returned an invalid response"
             result = str(data.get("result") or "")
@@ -15603,7 +16430,7 @@ async def _tournament_checkin_response(match_id, steam_id, answer):
                 return False, None, None, f"backend returned unknown result '{result}'"
             return True, result, _unix_ts(data.get("new_deadline_epoch")), ""
     except Exception as ex:
-        return False, None, None, f"request failed: {ex}"
+        return False, None, None, f"request failed: {_escape_text(str(ex), 300)}"
 
 
 def _discord_tail(discord_id) -> str:
@@ -15709,6 +16536,12 @@ async def on_interaction(interaction: discord.Interaction):
             # Admin evidence report page buttons (design 5.4): the request
             # rides the custom_id, the api decides with the clicker's id.
             await _aer_click(interaction, cid)
+            return
+        if cid.startswith("modlog:"):
+            # /modlog Previous and Next buttons (MODLOG-1): the bot holds the
+            # view the custom_id names, the gate is applied again, the api
+            # decides with the presser's id.
+            await _modlog_click(interaction, cid)
             return
         if cid.startswith("modcase:"):
             # Mail moderation buttons (Sept 6 item b, B-2): routed to the api
@@ -15893,11 +16726,12 @@ def _bracket_progress_lines(t, max_lines=28):
     def _board_name(raw):
         # b3 find 2: player-authored names must not smuggle newlines or
         # Markdown into the public board embed — a name like
-        # "X\n# FAKE HEADING" rendered an extra line. escape_markdown
-        # alone keeps line breaks, so collapse ALL whitespace first; this
-        # is the common boundary every board line's names pass through.
+        # "X\n# FAKE HEADING" rendered an extra line. The layout makes each
+        # run of white space one space (it escapes nothing), then ONE call
+        # of _escape_md; this is the common boundary every board line's
+        # names pass through.
         s = " ".join(str(raw or "").split())
-        return discord.utils.escape_markdown(s) if s else s
+        return _escape_md(s) if s else ""
 
     for m in sorted([m for m in matches if isinstance(m, dict)], key=keyf):
         side_raw = m.get("bracket_side")
@@ -16408,7 +17242,7 @@ async def _place_discord_bet(interaction: discord.Interaction, series_id: str,
             },
         )
     except Exception as e:
-        await _bet_reply(interaction, f"Bet failed: {e}")
+        await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
         return
     if not result:
         await _bet_reply(interaction, "Bet failed: backend unreachable.")
@@ -16431,18 +17265,21 @@ def _discord_bet_error(result) -> str | None:
     Same shape as _place_discord_bet's inline handling, factored out because
     every mode now has a Discord placement path. api_post hands back
     {"error": <raw body>, "status": N} for any non-200 and the body is
-    FastAPI's {"detail": ...} — the server's own reason is surfaced VERBATIM
-    so a rule change (window closed, odds floor, already bet, banned) never
-    needs a matching bot change to stay truthful.
+    FastAPI's {"detail": ...} — the server's own reason is shown as the api
+    wrote it, through _api_refusal_text (one _escape_text pass, bounded: a
+    ban's refusal holds the moderator's typed reason), so a rule change
+    (window closed, odds floor, already bet, banned) never needs a matching
+    bot change to stay truthful. "backend unreachable" is the bot's own
+    sentence and is shown as it stands.
     """
     if not result:
         return "Bet failed: backend unreachable."
     if isinstance(result, dict) and "error" in result:
         err = result.get("error", "")
         try:
-            return json.loads(err).get("detail") or err
+            return _api_refusal_text(json.loads(err).get("detail") or err)
         except Exception:
-            return err
+            return _api_refusal_text(err)
     return None
 
 
@@ -16687,7 +17524,7 @@ async def _place_discord_team_bet(interaction: discord.Interaction,
             },
         )
     except Exception as e:
-        await _bet_reply(interaction, f"Bet failed: {e}")
+        await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
         return
     err = _discord_bet_error(result)
     if err:
@@ -16823,7 +17660,7 @@ class FfaBetModal(discord.ui.Modal):
         try:
             result = await api_post("/discord-ffa-bets", params=params)
         except Exception as e:
-            await _bet_reply(interaction, f"Bet failed: {e}")
+            await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
             return
         perr = _discord_bet_error(result)
         if perr:
@@ -16845,10 +17682,10 @@ def _format_ffa_live_bet_embed(lobby):
     lines = []
     for p in lobby.get("players") or []:
         odds = p.get("odds_multiplier") or 0
-        # escape_markdown: a display name is user-authored, and without it a
-        # name carrying bold markers plus a newline can break out of its span
-        # and forge a convincing state line inside this embed (Codex F7).
-        nm = discord.utils.escape_markdown(str(p.get("display_name") or "?"))
+        # _escape_md, one pass: the display name a player chose is shown on one
+        # line (every line break a space) with its markdown marks escaped, so it
+        # stays inside its bold span and adds no line to this embed.
+        nm = _escape_md(str(p.get("display_name") or "?"))
         lines.append(f"**{nm}** ({p.get('rating')}) — x{odds:.2f}")
     if locked:
         state = "🔒 **Bets closed** for this game"
@@ -17339,10 +18176,10 @@ async def _fetch_bettable_lobbies():
 
 def _format_lobby_bet_embed(lob) -> discord.Embed:
     label = _LOBBY_BET_MODE_LABEL.get(lob["mode"], lob["mode"].upper())
-    host = discord.utils.escape_markdown(str(lob["host_name"]))
-    # escape_markdown on every user-authored name — an unescaped name carrying
-    # bold markers and a newline can forge a state line inside the embed.
-    roster = ", ".join(discord.utils.escape_markdown(n) for n in lob["names"]) or "-"
+    host = _escape_md(str(lob["host_name"]))
+    # _escape_md, one pass per name: each name a player chose is shown on one
+    # line with its markdown marks escaped, so the roster keeps its layout.
+    roster = ", ".join(_escape_md(n) for n in lob["names"]) or "-"
     lines = [
         f"Host: **{host}**" + ("  🔒 private" if lob["has_password"] else ""),
         f"Players ({lob['player_count']}/{lob['max_players']}): {roster}",
@@ -17432,7 +18269,7 @@ class LobbyBetModal(discord.ui.Modal):
                 },
             )
         except Exception as e:
-            await _bet_reply(interaction, f"Bet failed: {e}")
+            await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
             return
         perr = _discord_bet_error(result)
         if perr:
@@ -17618,8 +18455,14 @@ async def poll_gambler_pings():
         _gambler_pinged.add(sid)
         if channel is None:
             continue
+        # LFP-PING-1 R5: the process's first Gambler ping waits for the gambler
+        # startup line, at most PING_STARTUP_WAIT_S, then posts all the same.
+        await _ping_startup_wait("gambler")
         guild = getattr(channel, "guild", None)
-        role = discord.utils.get(guild.roles, name=GAMBLER_ROLE_NAME) if guild else None
+        # LFP-PING-1: the same resolution (R1) and before-send check (R2) as
+        # the LFP ping.
+        ping_roles, role_word = _ping_role_resolve(guild.roles if guild else (), GAMBLER_ROLE_NAME)
+        deliverable = _ping_deliverable(ping_roles, channel)
         # Escape player-authored names (#261 / Codex tournament-batch r1
         # find 6: a player literally named "<@&ROLE_ID>" in a message sent
         # with roles=True pings that arbitrary role).
@@ -17627,7 +18470,7 @@ async def poll_gambler_pings():
                       or s.get("p1_display_name"), "Player 1")
         p2 = _md_name(s.get("p2_name") or s.get("player2_name")
                       or s.get("p2_display_name"), "Player 2")
-        mention = role.mention if role else f"@{GAMBLER_ROLE_NAME}"
+        mention = " ".join(r.mention for r in ping_roles) if ping_roles else f"@{GAMBLER_ROLE_NAME}"
         # Tournament differentiation (Sid, Aug 14): the ping itself says it's
         # a bracket fixture. Contract naming first, feed's own as fallback.
         _t_flag = bool(s.get("tournament", s.get("is_tournament", False)))
@@ -17637,17 +18480,23 @@ async def poll_gambler_pings():
             body = f"{mention} 🎲 Bets are open — {_tag}: **{p1}** vs **{p2}**! Place yours below."
         else:
             body = f"{mention} 🎲 Bets are open — **{p1}** vs **{p2}**! Place yours below."
+        sent = None
         try:
-            # ONLY the resolved Gambler role may ping — never everyone/users,
-            # and never a role smuggled in via a display name (r1 find 6).
-            await channel.send(
+            # ONLY the resolved Gambler role (each role of its exact name, R1)
+            # may ping — never everyone/users, and never a role smuggled in
+            # via a display name (r1 find 6).
+            sent = await channel.send(
                 body,
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False, users=False,
-                    roles=[role] if role else False),
+                    roles=list(ping_roles) if ping_roles else False),
             )
         except Exception as e:
             print(f"[GAMBLER] ping failed for {sid}: {e}")
+        if sent is not None:
+            # R3 and R4 (LFP-PING-1): what Discord's answer says, after the send.
+            await _ping_after_send("gambler", sid, GAMBLER_ROLE_NAME, ping_roles, role_word, deliverable,
+                                   channel, sent)
     # Drop ids once the series is GONE, not merely because betting is locked.
     # Bets lock for the duration of each game and re-open between games, so
     # pruning against open_now made the bot forget a live series at every game
@@ -18223,7 +19072,8 @@ def _aer_word(status, body, headers=None):
     if status == 403:
         return AER_REFUSED
     if status == 400 and re.fullmatch(r"bad_argument( \([a-z_ ;]{1,60}\))?", detail):
-        field = _aer_enc_text(detail[len("bad_argument"):].strip()[1:-1])
+        named = detail[len("bad_argument"):].strip()[1:-1]
+        field = _aer_refusal_word(named) if named else ""
         return _aer_text("bad_argument",
                          AER_TEXTS["bad_argument"] % (" (%s)" % field if field else ""))
     if status == 404:
@@ -18250,11 +19100,13 @@ def _aer_word(status, body, headers=None):
         m = re.fullmatch(r"(?:unavailable \(([a-z_]{1,40})\)|([a-z_]{1,40}))", detail)
         if m:
             word = m.group(1) or m.group(2)
-            sentence = _AER_UNAVAILABLE
+            # A known word is shown as the bot's own word; any other is the
+            # api's text, shown through _aer_refusal_word.
+            shown, sentence = _aer_refusal_word(word), _AER_UNAVAILABLE
             for known in ("population", "deadline", "audit_unavailable"):
                 if word == known:
-                    sentence = AER_TEXTS[known]
-            return _aer_text(_aer_enc_text(word), sentence)
+                    shown, sentence = known, AER_TEXTS[known]
+            return _aer_text(shown, sentence)
     if status == 500 and detail == "too_large":
         return _aer_text("too_large", AER_TEXTS["too_large"])
     # Any other server-side answer (a 500, a proxy's 502 or 504, a 503
@@ -18350,11 +19202,16 @@ async def _aer_message(page, req):
     comes back in time, the text fallback (design 5.2, 5.3). One message per
     page either way."""
     # the caller's own argument, shown as encoded display text (design 6.4,
-    # root (e)): every escaped-set code point is written as `\u{<hex>}`
+    # root (e)): every escaped-set code point is written as `\u{<hex>}`.
+    # That encoding is layout and escapes no mark; the argument is text the
+    # admin typed, so the header's copy then passes the name helper ONCE
+    # (BOT-TEXT-ESCAPE-1). The file name below is built from the encoded
+    # text, not the escaped one.
     target = _aer_enc_text(req.get("code") or req.get("steam_id")
                            or "%s %s" % (req.get("a"), req.get("b")))
+    shown = _escape_md(target, 120)
     header = ("Evidence report: %s %s, page %d of %d"
-              % (page.shape, target, page.page, page.pages))
+              % (page.shape, shown, page.page, page.pages))
     tag = re.sub("[^0-9A-Za-z]+", "-", target).strip("-")[:40] or "report"
     plan = _aer_plan(page)
     png = await _aer_render(plan)
@@ -18489,6 +19346,21 @@ def _aer_enc_text(value):
     bs = chr(0x5C)
     return "".join(bs * 2 if ch == bs else ("%su{%x}" % (bs, ord(ch)) if ord(ch) in AER_ESC else ch)
                    for ch in str(value))
+
+
+def _aer_refusal_word(value):
+    """An evidence refusal's word as the bot shows it: the server's own token,
+    shown only when it fully matches the closed grammar [a-z_ ;]{1,60},
+    checked here; any other value is shown as the fixed word `unreadable`.
+    The one markdown mark the grammar holds is the underscore: the report's
+    display writer _aer_enc_text, then each underscore backslash-escaped.
+    For that grammar this is the text _escape_text writes, uncut (the grammar
+    bounds it), in the form the report's privacy pass reads (its display
+    writer is _aer_enc_text)."""
+    s = str(value)
+    if not re.fullmatch(r"[a-z_ ;]{1,60}", s):
+        return "unreadable"
+    return _aer_enc_text(s).replace("_", chr(0x5C) + "_")
 
 
 def _aer_txt(value, state=None):
@@ -18779,6 +19651,430 @@ async def evidence_player(interaction: discord.Interaction, steam_id: str,
 
 
 bot.tree.add_command(evidence_group)
+
+
+# ── /modlog: one player's moderator log (MODLOG-1) ──────────────────────────
+# Who may read it is the api's decision (the internal key plus the asking
+# admin's Discord id, linked to a live account on the admin roster: the rule
+# of /evidence). The bot keeps the command to the admin channel, as /evidence
+# does (_aer_local_gate), applies that gate again on every button press, and
+# answers only the admin who asked (ephemeral). Ten rows a page, newest first
+# unless asked otherwise; every message stays under 2000 characters.
+MODLOG_PATH = "/api/v1/internal/modlog"
+MODLOG_PAGE = 10
+MODLOG_CID_MAX = 100
+MODLOG_SEARCH_MAX = 64
+MODLOG_TIMEOUT_S = 20
+MODLOG_MSG_MAX = 1990
+# sort code -> (the api's sort, its dir, the words shown in the header)
+MODLOG_SORTS = {"n": ("time", "desc", "newest first"),
+                "o": ("time", "asc", "oldest first"),
+                "a": ("action", "asc", "by kind of action"),
+                "m": ("actor", "asc", "by moderator")}
+# The `action` choices: words of the api's closed list (backend/api/modlog.py
+# ACTIONS) with their labels as stored there; the bot image does not copy that
+# file, so test_modlog_bot.py asserts each pair equals the api's.
+MODLOG_BOT_ACTIONS = (
+    ("ban", "Ban"), ("ban_length", "Ban length changed"), ("ban_repeat", "Repeat ban"),
+    ("unban", "Unban"), ("chat_mute", "Chat mute"), ("chat_automute", "Automatic chat mute"),
+    ("chat_mute_msg", "Chat mute from a message"), ("chat_unmute", "Chat unmute"),
+    ("chat_delete", "Chat message deleted"), ("modcase_act", "Mail case closed"),
+    ("reverse_series", "1v1 series reversed"), ("resolve_team_series", "2v2 series resolved"),
+    ("reverse_team_series", "2v2 series reversed"), ("flag_review", "Flagged match reviewed"),
+    ("record_exclude", "Record excluded"), ("quarantine_accept", "Held report accepted"),
+    ("quarantine_discard", "Held report discarded"), ("pc_trade_reverse", "Card trade reversed"),
+    ("pc_portrait_clear", "Portrait cleared"), ("grant_achievement", "Achievement granted"),
+    ("ffa_g3_seat", "FFA seat enrolment"), ("i18n_grant", "Language grant changed"),
+    ("mail_bulk_grant", "Mail bulk-send grant"), ("cosmetic-approve", "Cosmetic approved"),
+    ("cosmetic-deny", "Cosmetic denied"),
+)
+MODLOG_GATE = "The moderator log is answered only in the admin channel."
+MODLOG_UNREACHABLE = ("The moderator log could not be reached just now. "
+                      "Trying again in a minute may help.")
+MODLOG_REFUSED = ("The moderator log is for admins whose Discord account is linked to their "
+                  "game account. Trying again will not help.")
+MODLOG_NOT_FOUND = ("No player has that name or Steam id. Check the spelling; "
+                    "trying again as it is will not help.")
+MODLOG_AMBIGUOUS = "More than one player has that name. Ask again with their Steam id."
+MODLOG_SCHEMA = ("The moderator log answered in a form this bot does not read. "
+                 "Trying again will not help; tell the maintainer.")
+MODLOG_SEARCH_LONG = ("That search is longer than %d characters. Shorten it and ask again."
+                      % MODLOG_SEARCH_MAX)
+
+
+# The read pages by key (MODLOG-1 fix A7): Next asks for the rows after the
+# last row shown. A page's key is longer than a button's custom_id holds, so
+# one /modlog answer with more than one page is one VIEW held here under a
+# random token: its request, the key each page it has shown was read after
+# ("" for the first page), the page shown now, and the key Next reads after.
+# Both buttons carry the token ("modlog:<token>:p" for Previous, ":n" for
+# Next). Previous reads the page before the one shown with the key that page
+# was read with (on the first page, the first page again); Next reads the rows
+# after the last row shown. A token the bot does not hold (the view went
+# unused for MODLOG_HOLD_S seconds, the count bound dropped it, or the bot
+# restarted) answers MODLOG_EXPIRED and shows no page. The store holds at most
+# MODLOG_HOLD_MAX views: expired views are dropped first, then the view used
+# longest ago.
+MODLOG_HOLD_S = 15 * 60
+MODLOG_HOLD_MAX = 2000
+MODLOG_EXPIRED = "This moderator log view has ended. Run /modlog again to read the log."
+_modlog_held = {}
+
+
+def _modlog_hold(base):
+    """A new view of `base` = (steam id, sort, action index or None, search)
+    at its first page; its token."""
+    now = time.monotonic()
+    for tok in [t for t, v in _modlog_held.items() if v["exp"] <= now]:
+        _modlog_held.pop(tok, None)
+    while len(_modlog_held) >= MODLOG_HOLD_MAX:
+        _modlog_held.pop(next(iter(_modlog_held)))
+    tok = secrets.token_hex(12)
+    _modlog_held[tok] = {"exp": now + MODLOG_HOLD_S, "base": tuple(base), "afters": [""],
+                         "page": 0, "next": None, "press": 0}
+    assert len("modlog:%s:p" % tok) <= MODLOG_CID_MAX
+    return tok
+
+
+def _modlog_parse_custom_id(cid):
+    """`(token, "p" or "n")` for a button of a view the bot holds, or None
+    (not a modlog id, a malformed one, or a view not held)."""
+    if not isinstance(cid, str) or not cid.startswith("modlog:"):
+        return None
+    parts = cid.split(":")
+    if len(parts) != 3 or parts[2] not in ("p", "n"):
+        return None
+    held = _modlog_held.get(parts[1])
+    if held is None or held["exp"] <= time.monotonic():
+        return None
+    return parts[1], parts[2]
+
+
+def _modlog_shown(tok, page, after, body):
+    """Record in view `tok` that `page`, read after `after`, is shown now;
+    the view counts as used now (it moves to the end of the store)."""
+    held = _modlog_held.pop(tok)
+    rows = body.get("rows") or []
+    held["afters"] = held["afters"][:page] + [after]
+    held["page"] = page
+    held["next"] = rows[-1]["key"] if body.get("next") and rows else None
+    held["exp"] = time.monotonic() + MODLOG_HOLD_S
+    _modlog_held[tok] = held
+
+
+def _modlog_params(player, sort, action_idx, after, search):
+    api_sort, api_dir, _ = MODLOG_SORTS[sort]
+    params = [("player", str(player)), ("sort", api_sort), ("dir", api_dir),
+              ("limit", str(MODLOG_PAGE))]
+    if after:
+        params.append(("after", after))
+    if action_idx is not None:
+        params.append(("action", MODLOG_BOT_ACTIONS[action_idx][0]))
+    if search:
+        params.append(("q", search))
+    return params
+
+
+async def _modlog_fetch(params, actor_id):
+    """GET the internal read with the internal key and the asking admin's
+    Discord id: `(status, parsed JSON or None)`, `(0, None)` when the api
+    cannot be reached."""
+    if http_session is None or not API_SECRET_KEY:
+        return 0, None
+    try:
+        async with http_session.get(
+                API_BASE_URL + MODLOG_PATH, params=params,
+                headers={"X-Internal-Key": API_SECRET_KEY, "X-Actor-Discord-Id": str(actor_id)},
+                timeout=aiohttp.ClientTimeout(total=MODLOG_TIMEOUT_S)) as resp:
+            raw = await resp.read()
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except Exception:
+                body = None
+            return resp.status, body
+    except Exception:
+        return 0, None
+
+
+def _modlog_error(status, body):
+    """One plain sentence for an answer that is not a page."""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if status == 0:
+        return MODLOG_UNREACHABLE
+    if status == 403:
+        return MODLOG_REFUSED
+    if status == 404:
+        return MODLOG_NOT_FOUND
+    if status == 409:
+        return MODLOG_AMBIGUOUS
+    if status in (400, 422):
+        # The sentence is one line: the layout makes each run of white space
+        # one space (it escapes nothing), then the refusal helper's one pass.
+        return ("The moderator log refused that request (%s). Trying again as it is will not help."
+                % (_api_refusal_text(" ".join(str(detail).split()), 200) if detail else "bad request"))
+    if status == 429 or status >= 500:
+        return ("The moderator log failed on the server (status %d). Trying again in a minute may help."
+                % int(status))
+    return "The moderator log answered status %d. Trying again will not help." % int(status)
+
+
+def _modlog_ts(iso):
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return "<t:%d:f>" % int(dt.timestamp())
+    except Exception:
+        return "(time unknown)"
+
+
+def _modlog_cut(text, n):
+    """`text`, raw (not yet escaped), shortened to at most `n` characters,
+    the cut marked with "…". It adds nothing else, and every caller escapes
+    its result: cut first, then escape (_escape_md's rule), so no escape pair
+    is cut in half. Text already escaped is cut by _modlog_fit instead."""
+    text = str(text or "")
+    return text if len(text) <= n else text[:max(0, n - 1)] + "…"
+
+
+MODLOG_ID_UNKNOWN = "unknown id"
+
+
+def _modlog_id(value):
+    """The player's Steam id as the header prints it inside a code span:
+    the value when it is 1 to 20 ASCII digits, MODLOG_ID_UNKNOWN otherwise.
+    A code span ends at a backtick in its text and shows a backslash as
+    typed, so no escape makes a value literal there; digits are literal
+    anywhere. The internal read answers with the 17 digits the bot asked
+    with, or, asked by a name, the players row's steam_id as it is stored."""
+    s = str(value) if value is not None else ""
+    return s if re.fullmatch(r"[0-9]{1,20}", s) else MODLOG_ID_UNKNOWN
+
+
+def _modlog_fit(text, n):
+    """`text` (already escaped) shortened to at most `n` characters, the cut
+    marked with "…". A cut never ends inside an escape pair: an odd run of
+    backslashes before the cut drops its last one."""
+    if len(text) <= n:
+        return text
+    cut = text[:max(0, n - 1)]
+    run = len(cut) - len(cut.rstrip("\\"))
+    if run % 2:
+        cut = cut[:-1]
+    return cut + "…"
+
+
+MODLOG_TOTALS_MAX = 400
+# A record carried in by a migration from another table's own data names that
+# table in its details' carried_from (the api's modlog.CARRIED_FROM). The
+# mark stands right after the kind of action, ahead of the moderator, the
+# reason and the sentence, so a row's budget shortens those first; a budget
+# smaller than the time, the kind and the mark cuts the mark as well (and
+# never inside the kind's bold pair).
+MODLOG_CARRIED = {"flagged_matches": " (carried in from the flag's review data, not written at the review)"}
+MODLOG_CARRIED_OTHER = " (carried in from stored data, not written at the time)"
+
+
+def _modlog_carried(row):
+    """The carried-in mark of a row ('' for a record written at the time)."""
+    details = row.get("details")
+    src = details.get("carried_from") if isinstance(details, dict) else None
+    if not src:
+        return ""
+    return MODLOG_CARRIED.get(str(src), MODLOG_CARRIED_OTHER)
+
+
+def _modlog_row_budget(limit, head, totals, n_rows):
+    """Each row's share of the message: what the header, the totals and the
+    line breaks leave, split evenly over the rows on the page."""
+    return max(0, (limit - len(head) - len(totals) - 1 - n_rows) // max(1, n_rows))
+
+
+def _modlog_render(body, *, page, sort, action_idx, search):
+    """The page's text: a header with the player's name and the totals by
+    action, then one line per record, every row of the page shown (each row
+    shortened to its budget, with a visible mark). Raises ValueError on a
+    body this function does not read (the caller answers MODLOG_SCHEMA)."""
+    if not isinstance(body, dict) or not isinstance(body.get("rows"), list):
+        raise ValueError("rows")
+    total = body.get("total")
+    counts = body.get("counts_by_action")
+    who = body.get("player")
+    if (not isinstance(total, int) or isinstance(total, bool) or not isinstance(counts, list)
+            or not isinstance(who, dict)):
+        raise ValueError("shape")
+    sid = _modlog_id(who.get("steam_id"))
+    name = _escape_md(_modlog_cut(who.get("name") or "unknown name", 40))
+    filt = []
+    if action_idx is not None:
+        filt.append("kind: " + MODLOG_BOT_ACTIONS[action_idx][1])
+    if search:
+        filt.append("search: " + _escape_md(_modlog_cut(search, 64)))
+    filt_txt = (" (" + "; ".join(filt) + ")") if filt else ""
+    if total == 0:
+        return "No moderator action is on record for **%s** (`%s`)%s." % (name, sid, filt_txt)
+    pages = max(1, -(-total // MODLOG_PAGE))
+    head = ("**Moderator log: %s** (`%s`)%s\n%d record%s, page %d of %d, %s."
+            % (name, sid, filt_txt, total, "" if total == 1 else "s", page + 1, pages,
+               MODLOG_SORTS[sort][2]))
+    tot = []
+    for c in counts:
+        if not isinstance(c, dict):
+            raise ValueError("count")
+        tot.append("%s %d" % (_escape_md(_modlog_cut(c.get("label"), 40)), int(c.get("count") or 0)))
+    totals = _modlog_fit("Totals: " + ", ".join(tot) + "." if tot else "", MODLOG_TOTALS_MAX)
+    rows = body["rows"]
+    if not rows:
+        return "%s\n%s\nNo records on this page." % (head, totals)
+    budget = _modlog_row_budget(MODLOG_MSG_MAX, head, totals, len(rows))
+    lines = []
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("key"), str):
+            raise ValueError("row")
+        lead = _modlog_ts(r.get("at"))
+        bold = "**%s**" % _escape_md(_modlog_cut(r.get("action_label"), 40))
+        line = "%s %s%s by %s" % (lead, bold, _modlog_carried(r),
+                                  _escape_md(_modlog_cut(r.get("actor_name") or r.get("actor"), 40)))
+        if r.get("reason"):
+            # The moderator's reason is free text: _escape_text, line breaks
+            # kept, cut on the escaped text (BOT-TEXT-ESCAPE-1 stage 2).
+            line += " — reason: " + _escape_text(r.get("reason"), 512, more="…")
+        line += " — " + _escape_md(_modlog_cut(r.get("sentence"), 600))
+        shown = _modlog_fit(line, budget)
+        kept = len(line) if shown == line else len(shown) - 1
+        if len(lead) + 1 < kept < len(lead) + 1 + len(bold):
+            # The cut fell inside the kind's own bold pair: it falls before
+            # the pair's opening mark instead, so no bold is left open. The
+            # cut kept more than the time and the space, so this is shorter.
+            shown = lead + " …"
+        lines.append(shown)
+    # The budget keeps the page inside the limit while the header stays
+    # within its own bounds (a 40-character name, a 64-character search);
+    # this cut stands so no page passes the limit even outside them. The
+    # page is escaped by now, so it is cut by _modlog_fit, which never ends
+    # inside an escape pair.
+    return _modlog_fit("\n".join([head, totals] + lines), MODLOG_MSG_MAX)
+
+
+def _modlog_view(tok):
+    """The buttons of view `tok` for the page it shows now: Previous (shown
+    disabled on the first page) and, when more rows follow, Next; None for a
+    first page that is also the last."""
+    held = _modlog_held[tok]
+    if held["page"] == 0 and not held["next"]:
+        return None
+    view = discord.ui.View(timeout=None)
+    view.add_item(discord.ui.Button(style=discord.ButtonStyle.secondary, label="Previous",
+                                    custom_id="modlog:%s:p" % tok, disabled=held["page"] == 0))
+    if held["next"]:
+        view.add_item(discord.ui.Button(style=discord.ButtonStyle.secondary, label="Next",
+                                        custom_id="modlog:%s:n" % tok))
+    return view
+
+
+async def _modlog_page(actor_id, req):
+    """`(served, text, body)` for one page of `req` (steam id or name, sort,
+    action index, page number, search, after key or ""): a rendered page and
+    the read's body, or one plain sentence (served False, body None)."""
+    player, sort, action_idx, page, search, after = req
+    status, body = await _modlog_fetch(_modlog_params(player, sort, action_idx, after, search), actor_id)
+    if status != 200:
+        return False, _modlog_error(status, body), None
+    try:
+        text_out = _modlog_render(body, page=page, sort=sort, action_idx=action_idx, search=search)
+        str(body["player"]["steam_id"])
+        return True, text_out, body
+    except Exception:
+        return False, MODLOG_SCHEMA, None
+
+
+async def _modlog_command(interaction, player, action, search, sort):
+    if not _aer_local_gate(interaction):
+        await interaction.response.send_message(MODLOG_GATE, ephemeral=True)
+        return
+    search = (search or "").strip()
+    if len(search) > MODLOG_SEARCH_MAX:
+        await interaction.response.send_message(MODLOG_SEARCH_LONG, ephemeral=True)
+        return
+    sort = sort if sort in MODLOG_SORTS else "n"
+    words = [w for w, _ in MODLOG_BOT_ACTIONS]
+    action_idx = words.index(action) if action in words else None
+    await interaction.response.defer(ephemeral=True)
+    served, text_out, body = await _modlog_page(
+        interaction.user.id, ((player or "").strip(), sort, action_idx, 0, search, ""))
+    view = None
+    if served and body.get("next") and body.get("rows"):
+        tok = _modlog_hold((str(body["player"]["steam_id"]), sort, action_idx, search))
+        _modlog_shown(tok, 0, "", body)
+        view = _modlog_view(tok)
+    if view is None:
+        await interaction.followup.send(text_out, ephemeral=True,
+                                        allowed_mentions=discord.AllowedMentions.none())
+    else:
+        await interaction.followup.send(text_out, ephemeral=True, view=view,
+                                        allowed_mentions=discord.AllowedMentions.none())
+
+
+async def _modlog_click(interaction, cid):
+    """A Previous or Next press: the command's gate again, then a fresh read
+    with the presser's id; the ephemeral page is edited in place."""
+    if not _aer_local_gate(interaction):
+        await interaction.response.send_message(MODLOG_GATE, ephemeral=True)
+        return
+    parsed = _modlog_parse_custom_id(cid)
+    if parsed is None:
+        await interaction.response.send_message(MODLOG_EXPIRED, ephemeral=True)
+        return
+    tok, way = parsed
+    held = _modlog_held[tok]
+    # The newest press of a view wins (MODLOG-1 K2): each press takes the
+    # view's next press number before its read; a read that ends after a newer
+    # press of this view began is not shown and changes nothing in the view.
+    held["press"] += 1
+    press = held["press"]
+    sid, sort, action_idx, search = held["base"]
+    if way == "n" and held["next"]:
+        page, after = held["page"] + 1, held["next"]
+    elif way == "n":
+        page = held["page"]
+        after = held["afters"][page]
+    else:
+        page = max(0, held["page"] - 1)
+        after = held["afters"][page]
+    await interaction.response.defer()
+    served, text_out, body = await _modlog_page(interaction.user.id,
+                                                (sid, sort, action_idx, page, search, after))
+    cur = _modlog_held.get(tok)
+    if cur is not None and cur["press"] != press:
+        # A newer press of this view began during this read; that press
+        # decides what the view shows. The interaction is already deferred.
+        return
+    if not served:
+        # An error sentence: the page shown stays as it was.
+        await interaction.followup.send(text_out, ephemeral=True)
+        return
+    if cur is None:
+        # The bound dropped the view during the read: the page is not shown.
+        await interaction.followup.send(MODLOG_EXPIRED, ephemeral=True)
+        return
+    _modlog_shown(tok, page, after, body)
+    await interaction.edit_original_response(content=text_out, view=_modlog_view(tok),
+                                             allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.tree.command(name="modlog", description="A player's moderator log (admin channel)")
+@app_commands.describe(player="The player's name or Steam id",
+                       action="Only this kind of action",
+                       search="Words to find in the reason, the kind of action or the details",
+                       sort="Order of the rows (newest first if not set)")
+@app_commands.choices(
+    action=[app_commands.Choice(name=label, value=word) for word, label in MODLOG_BOT_ACTIONS],
+    sort=[app_commands.Choice(name=words, value=code) for code, (_, _, words) in MODLOG_SORTS.items()])
+async def modlog_command(interaction: discord.Interaction, player: str,
+                         action: app_commands.Choice[str] = None, search: str = "",
+                         sort: app_commands.Choice[str] = None):
+    await _modlog_command(interaction, player, action.value if action else "", search or "",
+                          sort.value if sort else "n")
 
 
 if __name__ == "__main__":

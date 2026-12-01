@@ -22,7 +22,7 @@ import main
 import read_gate
 
 UNGATED = (read_gate.C_OPEN, read_gate.C_WRITE_ON_GET, read_gate.C_ADMIN_SIGNED,
-           read_gate.C_PORTAL, read_gate.C_INTERNAL)
+           read_gate.C_PORTAL, read_gate.C_INTERNAL, read_gate.C_BAN)
 
 
 def _independent():

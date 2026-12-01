@@ -134,6 +134,18 @@ services:
       # health word reads paused:env); unset or anything else runs it. Named
       # here so a value in .env reaches the process at all (#438/#443).
       PC_STEAM_SWEEP: ${PC_STEAM_SWEEP:-}
+      # SCR_ALT_SIGNAL_KEY: the key (64 hex digits) of the one-way codes the
+      # api may record at a verified sign-in (api/alt_signals.py). Unset,
+      # empty or malformed, nothing is recorded and /health's alt_signals_key
+      # says "absent" or "refused". The api alone gets it; the bot never
+      # reads it (#438/#443: nothing reaches the process unless it is named
+      # here).
+      SCR_ALT_SIGNAL_KEY: ${SCR_ALT_SIGNAL_KEY:-}
+      # SCR_BAN_NOTICE_CHANNEL: the Discord channel id the primary's notice
+      # pass posts to when an account signs in from an address a banned
+      # account used (main.ban_link_notice_pass). Unset or 0: the pairs are
+      # stored and none is posted; the pass's line says "storing".
+      SCR_BAN_NOTICE_CHANNEL: ${SCR_BAN_NOTICE_CHANNEL:-}
     volumes:
       # Bind-mount bug-report logs to the host so they survive container
       # rebuilds. Without this, every `docker compose up -d --build api`
@@ -171,10 +183,29 @@ services:
       # conn_ranges=absent and every post's class is `unknown`. The api never
       # fetches a list; staging one is an operator step.
       - ${SCR_RANGES_DIR:-/opt/competitive-rounds/private/ranges}:/app/private/ranges:ro
+      # The region file (geo_region.py, ALT-BAN-1): staged per box as
+      # /opt/competitive-rounds/private/geo/region.mmdb, a new file written
+      # beside it and RENAMED over it, the PARENT mounted READ-ONLY. With
+      # nothing staged /health reads ban_region_file=absent and no region is
+      # kept. The api never fetches the file; staging it is an operator step.
+      - ${SCR_GEO_DIR:-/opt/competitive-rounds/private/geo}:/app/private/geo:ro
     ports:
       - "${API_PORT:-8443}:8000"
     security_opt:
       - apparmor:unconfined
+    # Log size limit. The Docker daemons under this stack set no log default
+    # (read 22 Nov 2026), so without this key the container's json-file log
+    # grows without bound. json-file rotates at max-size and keeps max-file
+    # files, so this container's log holds about 5 x 50 MB. Written out per service on
+    # purpose, with no anchor and no top-level key: the db service must not
+    # read anything this block adds, or a deploy would recreate the database
+    # container. The db service gets the same options as a separate,
+    # planned change. Applied when the container is recreated.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
   # ── Discord Bot ─────────────────────────────────────────────
   bot:
@@ -208,6 +239,14 @@ services:
       LEADERBOARD_ACTIVE_DAYS: ${LEADERBOARD_ACTIVE_DAYS:-90}
       SERIES_LOG_CHANNEL: ${SERIES_LOG_CHANNEL}
       QUEUE_BEACON_CHANNEL: ${QUEUE_BEACON_CHANNEL}
+      # The casual looking-for-players role the in-game ping mentions when a
+      # player picks Casual (LFP-CASUAL-1), by its exact name in the guild.
+      # The default is REPEATED here for the reason LEADERBOARD_BOARDS gives
+      # above: an empty value is present-and-empty, and the bot would resolve
+      # no role. Keep it equal to the default in discord_bot.py; a test fails
+      # if they drift. The bot's startup line [PING-CHECK] kind=casual says
+      # whether the name resolved.
+      LFP_CASUAL_ROLE: ${LFP_CASUAL_ROLE:-LookingForPlayer}
       CHAT_CHANNEL: ${CHAT_CHANNEL:-1492022404829020230}
       RELEASES_CHANNEL: ${RELEASES_CHANNEL:-1498731888813277294}
       # Player Cards notable pulls; empty = the bot's default (gambler chat,
@@ -246,6 +285,13 @@ services:
       # in-memory ledger zeroed by a same-day `up -d --build` could
       # double-spend the day and starve the broadcast lifecycle calls.
       - ./bot-state:/opt/bot-state
+    # Log size limit: the same options as the api service's, for the same
+    # reason, written out here rather than shared (see the api's comment).
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
 volumes:
   pgdata:

@@ -85,7 +85,14 @@ case labels and three file-scope field ends, on that lane's own tree;
 1238 at the client fold 2 tip, which holds all of them: attach there
 prints unresolved=1242; 1237 with BINDER-UI-1, whose DevTrade "new" lever
 shows one's own binder and so reaches no traced member: attach prints
-unresolved=1241).
+unresolved=1241); on the stack's own tree (main's traversal, before the
+fold's F2 took it off the menu row's Start): 1152 with the session report's
+play stats, the wire parser's case labels of ParsePlayStats,
+ParseGame[pstats] and Parse[pstats_v]. At the trial join of the two
+(claude/b11-trial-1201) the fold's table of 35 stands: the stack's ten play
+stats ends are case labels of the same wire parser whose base ends the
+fold's traversal no longer reaches; the attach tool on the joined tree
+confirms the table or names the ends it must gain.
 """
 from __future__ import annotations
 
@@ -847,6 +854,8 @@ def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     # CLIENT-FOLD-4-FIX1: 35, measured by the attach tool after F2 wired the menu row's click in its making call:
     # the traversal no longer goes up through the row's Start (keyed with every other Start of Plugin.cs), so the
     # ends beyond that hop left the graph
+    # the trial join (claude/b11-trial-1201): the fold's 35 kept; the stack's 1152 counted main's traversal
+    # before F2; the attach tool on the joined tree confirms the count (see the module docstring)
     assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 35
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)

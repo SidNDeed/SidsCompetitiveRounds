@@ -35,10 +35,112 @@ pass adds eleven statements (_qdig_janitor_pass 7, _qdig_load 4), every one a
 module constant or literal, and no other function's count moves, as
 main._janitor_sql_from_sources measures this tree and the stack's.
 
+With QAPPLY-1 (the held-report Accept and Credit), the tree reads 389 and 0:
+the report route's body, which the walk reaches from queue_cleanup_loop, now
+calls the held-report gate and its record (under the held-report replay
+only, which no janitor sets), so seven statements join the inventory
+(_qapply_gate 4, _qapply_finish 1, _modlog_write 1, _modlog_steam_ids 1),
+every one a module constant or literal and none a session statement, and no
+other function's count moves, as main._janitor_sql_from_sources measures
+this tree and the base's.
+
+With the game's claim (QAPPLY-1 fix 1), the tree reads 391 and 0: the body
+reads the game's claim (_qapply_claim_of 1) and the record takes it
+(_qapply_claim 1), both module constants on the claims table, and no other
+function's count moves, as main._janitor_sql_from_sources measures this tree
+and the review's base.
+With the ban sweep (bans part 2a) the tree reads 384 and 0: the janitor
+already reaches _check_steam_session and submit_ffa_match, and each now
+calls a ban read, so _is_banned (1, through the soft check's ban read) and
+_ban_gate_any_or_raise (1, through the FFA report's gate) are counted; both
+statements resolve, and no other function's count moves, as
+main._janitor_sql_from_sources measures this tree and e3c8b2a2's.
+
+With the ban sweep's fix sitting (FIX-1) the tree reads 385 and 0: the
+report window's settle bodies now read the ban themselves under the
+identity lock (_settle_writer_ban_check -> _ban_lock_and_gate), and the one
+new statement the janitor reaches is that helper's shared identity lock
+(1); its ban reads are the gates already counted above.
+
+The fix's second part (FIX-1B) reads 386 and 0: _ban_lock_and_gate takes the
+keys its `exclusive=` names in their exclusive form, one more statement the
+janitor reaches through the same helper (1); _refund_lobby_bets' open-bet
+read gained its bettor filter, a changed statement and not a new one. FIX-2
+adds none: the window's close-as-refused statements live in
+match_report_window, which this inventory does not read.
+
+With QAPPLY-1 and the ban sweep on one branch (claude/stack-1120) the tree
+reads 395 and 0: both lanes counted from the same 382 (QDIG-1), QAPPLY-1
+adds nine (382 -> 391) and the ban sweep four (382 -> 386), and no function
+is counted by both, so 382 + 9 + 4 = 395, as main._janitor_sql_from_sources
+measures the merged tree.
+
+With the account deletion lane (claude/mdpl-1116) merged after it, the tree
+reads 387 and 0: that lane adds five janitor statements, every one a SELECT of
+the deletion's two guards, which issue their statements only when the
+caller passes no_wait=True (the deletion alone does): _deletion_lock_party_row
+3 (in the order they run: the party's players row FOR NO KEY UPDATE SKIP
+LOCKED, the plain read that tells a held row from an absent one, and the
+try of the party's identity key; reached from queue_cleanup_loop,
+team_queue_cleanup_loop and
+tournament_tick) and _deletion_lock_ffa_bet 2 (the unsettled bet row FOR NO
+KEY UPDATE SKIP LOCKED and its plain read; reached from queue_cleanup_loop),
+as main._janitor_sql_inventory() measures both trees.
+
+With the stack and the account deletion lane on one branch
+(claude/mdpl-stack-1120) the tree reads 400 and 0: both counted from the
+same 382 (QDIG-1), the stack adds thirteen (382 -> 395) and the account
+deletion lane five (382 -> 387), and no function is counted by both, so
+382 + 13 + 5 = 400, as main._janitor_sql_from_sources measures the merged
+tree.
+
+CHEAT-ALT-1 reads 400 and 0: its retention pass (main.alt_signals_retention_loop,
+a janitor root) reaches five statements, its time limits (main._alt_limits,
+the one text of main._ALT_LIMITS_SQL), one DELETE per table in
+main._alt_retention_batch and the count of the due rows left in
+main._alt_retention_left, and no function is counted twice (395 + 5 = 400).
+
+With CHEAT-ALT-1 merged onto main f1460a11 (24 Nov 2026) the tree reads 405
+and 0: both counted from the same 395, main with the account deletion lane
+five more (400) and CHEAT-ALT-1 five more (400), and no function is counted
+by both, so 395 + 5 + 5 = 405, as main._janitor_sql_inventory() measures the
+merged tree.
+
+ALT-BAN-1 (step 5) on that tree reads 408 and 0: the retention pass reaches
+three statements more, the two DELETEs of main._ban_retention_batch (regions,
+notices) and the count of main._ban_retention_left, so 405 + 3 = 408.
+
+With item 43 (the held reports of a deleted account) the tree reads 408 and
+0: thirteen new statements, every one a module constant. The walk
+(_quarantine_scrub_pass) adds six: the owed probe, the owed hashes, the
+walk's own try lock, the page of ids, the batch's row lock and the stamp;
+_qscrub_rewrite_row the rewrite (1); _qscrub_ledger_hits the ledger read
+and, without the signing secret, the ledger's any-row read (2); _qscrub_open_ids_by_sql the two slot reads (2); _qscrub_take_keys the
+identity key in its shared and its try-shared form (2). The filing step and
+the census reach them through _qscrub_read_rows and _qscrub_take_keys; the
+statements of _qdig_janitor_pass that gained scrub_record are changed
+statements, not new ones, and no other function's count moves, as
+main._janitor_sql_inventory measures this tree.
+
+On the stack of item 43 over main 05c4a5f1 (claude/stack-1129, 29 Nov 2026)
+the tree reads 421 and 0 by the sum: both counted from the same 395, main's
+side thirteen more (408) and item 43 thirteen more (408), and no function is
+counted by both, so 395 + 13 + 13 = 421. Computed at the merge; the stack's
+closing commit measures it with main._janitor_sql_inventory() on the merged
+tree.
+
 At the client fold 2 tip the tree reads 383 and 0: ask 9 (migration 403)
 adds one statement, _settle_ovt_report's INSERT INTO ovt_match_telemetry, a
 literal; every other statement of main's 382 stands, as
 main._janitor_sql_from_sources measures main 07087fe3 and the fold's tree.
+
+On the trial join of the client fold (claude/client-fold-1125, 383 and 0)
+with the stack's tip ff3766cd (421 and 0) on claude/b11-trial-1201 (1 Dec
+2026) the tree reads 422 and 0 by the sum: both counted from main 07087fe3's
+382, the fold one more (ask 9's INSERT INTO ovt_match_telemetry in
+_settle_ovt_report) and the stack thirty-nine more, so 382 + 1 + 39 = 422.
+Computed at the merge, not measured: main._janitor_sql_inventory() on the
+merged tree confirms it or names the statement counted by both.
 """
 import asyncio
 import os
@@ -54,7 +156,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
 import main  # noqa: E402
 import models  # noqa: E402
 
-STATEMENTS, DYNAMIC = 383, 0   # 382 on main, 371 before QDIG-1 (see the module docstring)
+STATEMENTS, DYNAMIC = 422, 0   # the trial join of the client fold and the stack (computed at the merge), 421 the stack of item 43 (measured in its closing commit), 383 the client fold alone, 408 item 43 alone (from 395), 405 before ALT-BAN-1's step 5, 400 the stack and the account deletion lane, 400 CHEAT-ALT-1 alone, 395 the stack alone, 387 the account deletion lane alone, 382 before both, 371 before QDIG-1 (see the module docstring)
 ROOT = (("main", "root"),)
 DEF = re.compile(r"\((\w+)\.unbanned_at IS NULL AND \(\1\.expires_at IS NULL OR \1\.expires_at > NOW\(\)\)\)")
 # the sites that were dynamic on 88a0a2bf, and the alias each one's definition call names

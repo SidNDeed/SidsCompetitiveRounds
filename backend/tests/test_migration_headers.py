@@ -34,7 +34,20 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # guard, the backfill cue's SELECT set_config() and the trigger's CREATE OR
 # REPLACE FUNCTION) likewise. 416 (lobby invites: two tables, their indexes
 # and mail_messages' kind check, every step inside a guard) likewise.
-# 421 (OCT3-B, a data migration with no code change) likewise.
+# 421 (OCT3-B, a data migration with no code change) likewise. 427 (alt
+# signals: three tables and their indexes, and FAQ message 1's revision,
+# every step inside a guard) likewise. 431 (records kept for an account
+# under an active ban: two tables and their indexes, and FAQ message 1's
+# next revision, every step inside a guard) likewise. 430 (ban sessions: a
+# table and its index, and the kind and delivery checks of mail, every step
+# inside a guard, in two transactions) likewise. 432 (activity_hourly: one
+# table made only while it is missing, its comment and its checks, in one DO
+# block) likewise: it guards no DDL on the catalog, so like 333 it is held to
+# the deploy-order line and is not a subject of the omission arm.
+# 434 (trading with gold: four columns, five CHECKs, the replaced guard and
+# three tables, every step inside a guard) likewise.
+# 435 (one row on the admin roster, a data migration with no code change)
+# likewise.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -44,7 +57,14 @@ OWNED = ("331_animal_title_ladders.sql",
          "415_mail_send_receipts.sql",
          "416_lobby_invites.sql",
          "419_quarantine_digest_posted.sql",
-         "421_oct3b_credit_held_ffa_games.sql")
+         "421_oct3b_credit_held_ffa_games.sql",
+         "426_ffa_game_claims.sql",
+         "427_alt_signals.sql",
+         "430_ban_sessions.sql",
+         "431_ban_links.sql",
+         "432_activity_hourly.sql",
+         "434_pc_trade_gold.sql",
+         "435_admin_roster_grant.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 
@@ -112,6 +132,29 @@ def test_the_deploy_order_check_fails_416_without_its_line(tmp_path, monkeypatch
     name = "416_lobby_invites.sql"
     real = (SQL_DIR / name).read_text(encoding="utf-8")
     (line,) = [m.group(0) for m in _ORDER_LINE.finditer(real)]
+    gone = real.replace(line, "--")
+    begin = gone.upper().index("BEGIN;") + len("BEGIN;")
+    mutants = (gone,
+               real.replace(line, "-- DEPLOY ORDER: see the runbook."),
+               gone[:begin] + "\n" + line + gone[begin:])
+    monkeypatch.setitem(globals(), "SQL_DIR", tmp_path)
+    for text in mutants:
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        with pytest.raises(AssertionError):
+            test_every_migration_states_its_deploy_order(name)
+    (tmp_path / name).write_text(real, encoding="utf-8")
+    test_every_migration_states_its_deploy_order(name)
+
+
+def test_the_deploy_order_check_fails_434_without_its_line(tmp_path, monkeypatch):
+    """The negative control of the check's 434 case: a copy of 434 whose line
+    is gone, names no side, or stands after its BEGIN; fails the check; the
+    same copy step with the file's own text passes it."""
+    name = "434_pc_trade_gold.sql"
+    real = (SQL_DIR / name).read_text(encoding="utf-8")
+    lines = [m.group(0) for m in _ORDER_LINE.finditer(real)]
+    assert len(lines) == 1, lines
+    line = lines[0]
     gone = real.replace(line, "--")
     begin = gone.upper().index("BEGIN;") + len("BEGIN;")
     mutants = (gone,
@@ -782,6 +825,41 @@ _EVERY_STATEMENT_GUARDED = {
         "mark, one block replacing mail_messages' kind check only while the wider "
         "check is absent, and a read-only post-check of that check, between "
         "BEGIN, SET LOCAL lock_timeout and COMMIT; a re-run issues no DDL",
+    "427_alt_signals.sql":
+        "one block that puts the session's temporary schema last in "
+        "search_path for the transaction, "
+        "one catalog-guarded block that creates steam_signin_facts, "
+        "steam_family_shares, conn_markers and their indexes and marks all "
+        "three, or else refuses unless all three carry the mark, one block "
+        "that revises FAQ message 1 only while it holds 338's text and refuses "
+        "unless exactly one such row or one already revised row stands, and a "
+        "read-only post-check of the three marks, between BEGIN, the four SET "
+        "LOCAL settings and COMMIT; a re-run issues no DDL and writes no row",
+    "430_ban_sessions.sql":
+        "two transactions. The first: one block that sets search_path for the "
+        "transaction to the current schema and the temporary schema last, one "
+        "catalog-guarded block that creates ban_sessions and its index and "
+        "marks the table while it is absent, or else refuses unless it carries "
+        "the mark, one block that replaces "
+        "mail_messages' kind check and mail_recipients' delivery check NOT "
+        "VALID only while the wider checks are absent, and one block that adds "
+        "mail_messages.appeal_of and marks it while it is absent, or else "
+        "refuses unless it carries the mark; the second: the same path block, "
+        "one block that validates each check only while it is not validated, "
+        "and a read-only post-check of the checks and the two marks; each "
+        "between BEGIN, the four SET LOCAL settings and COMMIT; a re-run "
+        "issues no DDL and writes no comment",
+    "431_ban_links.sql":
+        "one block that puts the session's temporary schema last in "
+        "search_path for the transaction, "
+        "one catalog-guarded block that creates ban_regions, ban_link_notices, "
+        "ban_notice_days and their indexes and marks all three, or else refuses "
+        "unless all three carry the mark, one block that revises FAQ message 1 "
+        "only while it holds 427's text and refuses unless exactly one such row "
+        "or one already revised row stands, and a read-only post-check of the "
+        "three marks, "
+        "between BEGIN, the four SET LOCAL settings and COMMIT; a re-run "
+        "issues no DDL and writes no row",
 }
 _EVERY_STATEMENT_GUARDED_KINDS = {"BEGIN", "COMMIT", "SET LOCAL", "DO"}
 

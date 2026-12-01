@@ -6,7 +6,11 @@ one case per hook. Then plants mutants into COPIES of the generated text (the
 tracked files are never written) and requires each mutant's target hook to
 FAIL and its control hook to PASS. Also checks that every call into
 SeatEvidence from another plugin file sits inside a try block, with a negative
-control. Exit 0 only when everything holds.
+control. Before any build, the two static checks by class (class_checks.py,
+beside this file) must hold: every mutant edit applies EXACTLY ONCE inside its
+named member, and Stubs.cs stands in every member and type the copied hook
+classes reach; each check is proved on a planted positive in the same run.
+Exit 0 only when everything holds.
 
     python tools/tests/seat-evidence-hooks/run_hooks.py
 """
@@ -17,6 +21,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import class_checks  # noqa: E402  (beside this file: the two static checks by class)
+
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 PLUGIN = os.path.join(REPO, "plugin")
 PROJ = os.path.join(HERE, "HookTests.csproj")
@@ -43,7 +50,8 @@ TRYBLOCKME = ("SeatEvidence_TryBlockMePatch\n    {\n        [HarmonyFinalizer]\n
               "        {\n            ")
 UNKEYED = "try { SeatEvidence.UnkeyedReset(__instance); } catch { }"
 
-# (name, old, new, target, control); old must occur exactly once in Hooks.g.cs
+# (name, old, new, target, control); old must occur EXACTLY ONCE inside the target hook's class in Hooks.g.cs:
+# the member of every hook mutant's edit is hook_member(target), applied by class_checks.apply_edits
 MUTANTS = [
     ("rpc_prefix_unwrapped", "try { depth = SeatEvidence.EnterRpc(__0, __1); } catch { }", "depth = SeatEvidence.EnterRpc(__0, __1);",
      "HitEvidence_ExecuteRpcPatch", "HitEvidence_DamagePatch"),
@@ -118,110 +126,123 @@ BOUND_REQUIRED = ["HitEvidence.PointEnd", "HitEvidence.GameEnd", "HitEvidence.No
                   "FfaCardSequence.DrawIndexOf", "VanillaCardSequence.SharedSlotsServed",
                   "NetworkReplicaDiagnostics.TryGetOpponentGameObs", "RoomActors.LocalIsSpectator"]
 
-# fix pass 3 (F4, transitive): (name, [(file, old, new), ...], method the check must flag)
+# fix pass 3 (F4, transitive): (name, [(file, member, old, new), ...], method the check must flag); old occurs
+# EXACTLY ONCE inside member, the declaration text of the method, field or class that holds it (class_checks)
 BOUND_MULTI = [
     # the room predicate back in the phase hook: its scan is three calls down, in another file
     ("gate_scan_in_hook", [("CardDrawEvidence.cs",
+                            "internal static void PhaseStarted(",
                             "if (!_gateOk || !string.Equals(_gateRoom, RoomName(), StringComparison.Ordinal)) { Skipped(); return; }",
                             "if (!GateRoom()) return;")], "RoomActors.ActiveFighters"),
     # the reflected build lookup back in either dispatch
-    ("card_build_lookup_at_dispatch", [("CardDrawEvidence.cs", "e.Keep = rankedNow || CardDrawEvidenceTestGate.On;",
+    ("card_build_lookup_at_dispatch", [("CardDrawEvidence.cs", "internal static void Dispatch(", "e.Keep = rankedNow || CardDrawEvidenceTestGate.On;",
                                         "e.Keep = rankedNow || CardDrawEvidenceTestGate.On; PeerBuild.BuildValue();")],
      "PeerBuild.BuildValue"),
-    ("seat_build_lookup_at_dispatch", [("SeatEvidence.cs", "_captures.Add(cap);", "PeerBuild.BuildValue(); _captures.Add(cap);")],
+    ("seat_build_lookup_at_dispatch", [("SeatEvidence.cs", "internal static void Dispatch(", "_captures.Add(cap);", "PeerBuild.BuildValue(); _captures.Add(cap);")],
      "PeerBuild.BuildValue"),
     # an uncapped loop two calls below a hook-reached method, in a file the hooks never name
-    ("uncapped_two_down", [("CardDrawEvidence.cs", "_hookPhase = false;\n            var e = Push(EV_DONE);",
+    ("uncapped_two_down", [("CardDrawEvidence.cs", "private static void C4(", "_hookPhase = false;\n            var e = Push(EV_DONE);",
                             "_hookPhase = false;\n            RoomActors.ProbeOuter();\n            var e = Push(EV_DONE);"),
-                           ("RoomActors.cs", "        internal static bool LocalIsSpectator",
+                           ("RoomActors.cs", "internal static bool LocalIsSpectator", "        internal static bool LocalIsSpectator",
                             "        internal static void ProbeOuter() { ProbeInner(); }\n"
                             "        private static void ProbeInner() { int n = 0; while (n < 3) n++; }\n"
                             "        internal static bool LocalIsSpectator")], "RoomActors.ProbeInner"),
-    # the dispatch's diagnostics read loses its cap
-    ("diag_scan_uncapped", [("NetworkReplicaDiagnostics.cs", "for (int i = 0; i < ACTOR_SCAN_CAP && en.MoveNext(); i++)",
-                             "while (en.MoveNext())")], "NetworkReplicaDiagnostics.TryGetOpponentGameObs"),
+    # the dispatch's diagnostics read loses its cap; the anchor carries the scan's own enumerator line, because the
+    # same capped loop also stands in SnapshotRemoteStreams (168c8cdc)
+    ("diag_scan_uncapped", [("NetworkReplicaDiagnostics.cs",
+                             "internal static bool TryGetOpponentGameObs(",
+                             "using (var en = Actors.Values.GetEnumerator())\n                {\n"
+                             "                    for (int i = 0; i < ACTOR_SCAN_CAP && en.MoveNext(); i++)",
+                             "using (var en = Actors.Values.GetEnumerator())\n                {\n"
+                             "                    while (en.MoveNext())")], "NetworkReplicaDiagnostics.TryGetOpponentGameObs"),
     # fix pass 4 (F4): the walk follows a receiver's property getter; an uncapped insert planted there is flagged
-    ("getter_uncapped_insert", [("SeatEvidenceCore.cs", "internal int Count { get { return _d.Count; } }",
+    ("getter_uncapped_insert", [("SeatEvidenceCore.cs", "internal int Count", "internal int Count { get { return _d.Count; } }",
                                  "internal int Count { get { return _d.Count; } }\n"
                                  "            private readonly List<int> _probe = new List<int>();\n"
                                  "            internal int Probe { get { _probe.Add(1); return 0; } }"),
-                                ("HitEvidence.cs", "if (!_point.Admit(actor)) return null;",
+                                ("HitEvidence.cs", "private static HitEvidenceCore.PointTally P(", "if (!_point.Admit(actor)) return null;",
                                  "if (!_point.Admit(actor) || _point.Probe < 0) return null;")],
      "SeatEvidenceCore.CappedMap.Probe"),
     # ... and a constructor a hook-reached "new" runs
-    ("ctor_uncapped_insert", [("SeatEvidenceCore.cs", "_d = new Dictionary<TKey, TValue>(Cap);",
+    ("ctor_uncapped_insert", [("SeatEvidenceCore.cs", "internal CappedMap(", "_d = new Dictionary<TKey, TValue>(Cap);",
                                "_d = new Dictionary<TKey, TValue>(Cap); _probe.Add(cap);"),
-                              ("SeatEvidenceCore.cs", "internal int Count { get { return _d.Count; } }",
+                              ("SeatEvidenceCore.cs", "internal int Count", "internal int Count { get { return _d.Count; } }",
                                "internal int Count { get { return _d.Count; } }\n"
                                "            private readonly List<int> _probe = new List<int>();")],
      "SeatEvidenceCore..ctor:CappedMap"),
     # a for header that names a cap while a count is the loop's actual limit
     ("for_names_cap_bounded_by_count", [("SeatEvidenceCore.cs",
+                                         "internal List<long[]> Block(",
                                          "for (int i = 0; i < PENDING_CAP; i++)\n                {\n                    if (i >= n) break;",
                                          "for (int i = 0, c = PENDING_CAP; i < Pending.Count; i++)\n                {")],
      "SeatEvidenceCore.HitWindow.Block"),
-    ("for_cap_in_a_disjunct", [("SeatEvidenceCore.cs", "for (int i = 0; i < PENDING_CAP; i++)\n                {\n                    if (i >= n) break;",
+    ("for_cap_in_a_disjunct", [("SeatEvidenceCore.cs", "internal List<long[]> Block(", "for (int i = 0; i < PENDING_CAP; i++)\n                {\n                    if (i >= n) break;",
                                 "for (int i = 0; i < Pending.Count || i < PENDING_CAP; i++)\n                {\n                    if (i >= n) break;")],
      "SeatEvidenceCore.HitWindow.Block"),
     # the capped counter stepped back inside the body
-    ("capped_loop_steps_back", [("SeatEvidenceCore.cs", "else Pending[kept++] = h;", "else { Pending[kept++] = h; i--; }")],
+    ("capped_loop_steps_back", [("SeatEvidenceCore.cs", "internal List<long[]> Block(", "else Pending[kept++] = h;", "else { Pending[kept++] = h; i--; }")],
      "SeatEvidenceCore.HitWindow.Block"),
     # the cap guards themselves
     ("capped_map_set_unguarded", [("SeatEvidenceCore.cs",
+                                   "internal bool Set(",
                                    "if (_d.Count >= Cap && !_d.ContainsKey(key)) { Refused++; return false; }\n", "")],
      "SeatEvidenceCore.CappedMap.Set"),
-    ("ordinals_insert_before_evict", [("SeatEvidenceCore.cs", "if (_seen.Count >= KEEP) _seen.Remove(_ring[_head]);\n", "")],
+    ("ordinals_insert_before_evict", [("SeatEvidenceCore.cs", "internal int Next(", "if (_seen.Count >= KEEP) _seen.Remove(_ring[_head]);\n", "")],
      "SeatEvidenceCore.Ordinals.Next"),
     # the four named carriers back on a raw Dictionary
     ("point_raw_dictionary", [("HitEvidence.cs",
+                               "private static SeatEvidenceCore.CappedMap<int, HitEvidenceCore.PointTally> _point",
                                "private static SeatEvidenceCore.CappedMap<int, HitEvidenceCore.PointTally> _point = new SeatEvidenceCore.CappedMap<int, HitEvidenceCore.PointTally>(ACTOR_KEY_CAP);",
                                "private static Dictionary<int, HitEvidenceCore.PointTally> _point = new Dictionary<int, HitEvidenceCore.PointTally>();"),
-                              ("HitEvidence.cs", "_point.Set(actor, t);", "_point[actor] = t;")], "HitEvidence.P"),
+                              ("HitEvidence.cs", "private static HitEvidenceCore.PointTally P(", "_point.Set(actor, t);", "_point[actor] = t;")], "HitEvidence.P"),
     ("game_raw_dictionary", [("HitEvidence.cs",
+                              "private static SeatEvidenceCore.CappedMap<int, HitEvidenceCore.GameTally> _game",
                               "private static SeatEvidenceCore.CappedMap<int, HitEvidenceCore.GameTally> _game = new SeatEvidenceCore.CappedMap<int, HitEvidenceCore.GameTally>(ACTOR_KEY_CAP);",
                               "private static Dictionary<int, HitEvidenceCore.GameTally> _game = new Dictionary<int, HitEvidenceCore.GameTally>();"),
-                             ("HitEvidence.cs", "_game.Set(actor, t);", "_game[actor] = t;")], "HitEvidence.G"),
+                             ("HitEvidence.cs", "private static HitEvidenceCore.GameTally G(", "_game.Set(actor, t);", "_game[actor] = t;")], "HitEvidence.G"),
     ("silence_raw_dictionary", [("PoisonSync.cs",
+                                 "private static readonly SeatEvidenceCore.CappedMap<int, SilenceRec> _silence",
                                  "private static readonly SeatEvidenceCore.CappedMap<int, SilenceRec> _silence = new SeatEvidenceCore.CappedMap<int, SilenceRec>(LATE_CAP);",
                                  "private static readonly Dictionary<int, SilenceRec> _silence = new Dictionary<int, SilenceRec>();"),
-                                ("PoisonSync.cs", "_silence.Set(actor, new SilenceRec", "_silence[actor] = (new SilenceRec")],
+                                ("PoisonSync.cs", "private static void NoteSilence(", "_silence.Set(actor, new SilenceRec", "_silence[actor] = (new SilenceRec")],
      "PoisonSync.NoteSilence"),
     ("sawlost_raw_dictionary", [("PoisonSync.cs",
+                                 "private static readonly SeatEvidenceCore.CappedMap<int, float> _sawLost",
                                  "private static readonly SeatEvidenceCore.CappedMap<int, float> _sawLost = new SeatEvidenceCore.CappedMap<int, float>(ROW_CAP);",
                                  "private static readonly Dictionary<int, float> _sawLost = new Dictionary<int, float>();"),
-                                ("PoisonSync.cs", "if (_sawLost.Set(p.PlayerID, sum + lost)) any = true;",
+                                ("PoisonSync.cs", "internal static void SawAfter(", "if (_sawLost.Set(p.PlayerID, sum + lost)) any = true;",
                                  "_sawLost[p.PlayerID] = sum + lost; any = true;")], "PointEvidence.SawAfter"),
 ]
 
-# (name, file, old, new, method the check must flag); old occurs once in the file
+# (name, file, member, old, new, method the check must flag); old occurs EXACTLY ONCE inside member
 BOUND_MUTANTS = [
-    ("pointend_logs", "HitEvidence.cs", "else { _refusedPoint += _point.TakeRefused(); _point.Clear(); }",
+    ("pointend_logs", "HitEvidence.cs", "internal static void PointEnd(", "else { _refusedPoint += _point.TakeRefused(); _point.Clear(); }",
      'else { _refusedPoint += _point.TakeRefused(); _point.Clear(); Plugin.Log.LogInfo("x"); }', "HitEvidence.PointEnd"),
-    ("pointend_drains", "HitEvidence.cs", "else { _refusedPoint += _point.TakeRefused(); _point.Clear(); }",
+    ("pointend_drains", "HitEvidence.cs", "internal static void PointEnd(", "else { _refusedPoint += _point.TakeRefused(); _point.Clear(); }",
      "else { _refusedPoint += _point.TakeRefused(); _point.Clear(); Drain(); }", "HitEvidence.Drain"),
-    ("hp_line_at_hook", "PoisonSync.cs", "_sawLost.Clear(); _sawFrames = 0;\n                HitEvidence.PointEnd(_point);",
+    ("hp_line_at_hook", "PoisonSync.cs", "internal static void PointEnd(", "_sawLost.Clear(); _sawFrames = 0;\n                HitEvidence.PointEnd(_point);",
      "_sawLost.Clear(); _sawFrames = 0;\n                Drain();\n                HitEvidence.PointEnd(_point);", "PointEvidence.DrainOwn"),
-    ("silence_logs_at_hook", "PoisonSync.cs", "_lateView[_lateCount] = kv.Value.ViewId;",
+    ("silence_logs_at_hook", "PoisonSync.cs", "internal static void ReportUnansweredSilences(", "_lateView[_lateCount] = kv.Value.ViewId;",
      'Plugin.Log.LogInfo("late"); _lateView[_lateCount] = kv.Value.ViewId;', "PoisonSync.ReportUnansweredSilences"),
-    ("dispatch_saves", "SeatEvidence.cs", "_captures.Add(cap);", "Save(_queue); _captures.Add(cap);", "SeatEvidence.Dispatch"),
-    ("dispatch_scans", "SeatEvidence.cs", "_captures.Add(cap);",
+    ("dispatch_saves", "SeatEvidence.cs", "internal static void Dispatch(", "_captures.Add(cap);", "Save(_queue); _captures.Add(cap);", "SeatEvidence.Dispatch"),
+    ("dispatch_scans", "SeatEvidence.cs", "internal static void Dispatch(", "_captures.Add(cap);",
      "long fa0, fo0; Foreign(out fa0, out fo0); _captures.Add(cap);", "SeatEvidence.Foreign"),
     # F4: the aggregation (buckets, drift, cadence, percentiles) is the tick's
-    ("dispatch_aggregates", "SeatEvidence.cs", "_captures.Add(cap);", "Aggregate(cap); _captures.Add(cap);", "SeatEvidence.Aggregate"),
+    ("dispatch_aggregates", "SeatEvidence.cs", "internal static void Dispatch(", "_captures.Add(cap);", "Aggregate(cap); _captures.Add(cap);", "SeatEvidence.Aggregate"),
     # F4: every hook-side loop is hard-capped
-    ("admit_uncapped", "SeatEvidence.cs", "i < a.Count && i < C.HitWindow.PENDING_CAP", "i < a.Count", "SeatEvidence.Admit"),
-    ("card_slots_uncapped", "CardDrawEvidence.cs", "for (int i = 0; i < n && i < K.SL_CAP; i++) e.Slots[i]",
+    ("admit_uncapped", "SeatEvidence.cs", "private static void Admit(", "i < a.Count && i < C.HitWindow.PENDING_CAP", "i < a.Count", "SeatEvidence.Admit"),
+    ("card_slots_uncapped", "CardDrawEvidence.cs", "private static void C3(", "for (int i = 0; i < n && i < K.SL_CAP; i++) e.Slots[i]",
      "for (int i = 0; i < n; i++) e.Slots[i]", "CardDrawEvidence.C3"),
-    ("card_close_at_dispatch", "CardDrawEvidence.cs", "e.Inc = _hookInc | (_hookLost > 0 ? K.INC_LOST : 0);",
+    ("card_close_at_dispatch", "CardDrawEvidence.cs", "internal static void Dispatch(", "e.Inc = _hookInc | (_hookLost > 0 ? K.INC_LOST : 0);",
      "e.Inc = _hookInc | (_hookLost > 0 ? K.INC_LOST : 0); if (_game != null) _game.Close(-1);", "CardDrawEvidenceCore.CardGame.Close"),
-    ("dispatch_builds", "SeatEvidence.cs", "_nextCaptureTryMs = 0;\n            }", "_nextCaptureTryMs = 0;\n                BuildCaptures(false);\n            }",
+    ("dispatch_builds", "SeatEvidence.cs", "internal static void Dispatch(", "_nextCaptureTryMs = 0;\n            }", "_nextCaptureTryMs = 0;\n                BuildCaptures(false);\n            }",
      "SeatEvidence.BuildCaptures"),
-    ("census_at_hook", "CardDrawEvidence.cs", "e.Pool = choice.cards;", "e.Pool = choice.cards; TakeCensus(e.Pool);",
+    ("census_at_hook", "CardDrawEvidence.cs", "private static void C1(", "e.Pool = choice.cards;", "e.Pool = choice.cards; TakeCensus(e.Pool);",
      "CardDrawEvidence.TakeCensus"),
-    ("card_fault_logs", "CardDrawEvidence.cs", "_faultNote[i] = ex != null ? ex.GetType().Name : \"?\";",
+    ("card_fault_logs", "CardDrawEvidence.cs", "private static void Fault(", "_faultNote[i] = ex != null ? ex.GetType().Name : \"?\";",
      "_faultNote[i] = ex != null ? ex.GetType().Name : \"?\"; Plugin.Log.LogWarning(\"f\");", "CardDrawEvidence.Fault"),
-    ("card_dispatch_builds", "CardDrawEvidence.cs", "_hookTaken = true;", "_hookTaken = true; BuildPending(false);", "CardDrawEvidence.BuildPending"),
-    ("card_dispatch_drains", "CardDrawEvidence.cs", "_hookTaken = true;", "_hookTaken = true; DrainEvents();", "CardDrawEvidence.DrainBegin"),
+    ("card_dispatch_builds", "CardDrawEvidence.cs", "internal static void Dispatch(", "_hookTaken = true;", "_hookTaken = true; BuildPending(false);", "CardDrawEvidence.BuildPending"),
+    ("card_dispatch_drains", "CardDrawEvidence.cs", "internal static void Dispatch(", "_hookTaken = true;", "_hookTaken = true; DrainEvents();", "CardDrawEvidence.DrainBegin"),
 ]
 
 
@@ -345,17 +366,17 @@ def bound_section():
     print("bound negative control (a token in a comment is not a finding):", "PASS" if not cf else "FAIL %s" % cf)
     ok = ok and not cf
     caught = 0
-    every = [(name, [(f, old, new)], want) for name, f, old, new, want in BOUND_MUTANTS] + BOUND_MULTI
+    every = [(name, [(f, member, old, new)], want) for name, f, member, old, new, want in BOUND_MUTANTS] + BOUND_MULTI
     for name, edits, want in every:
         mt = dict(texts)
         good = True
-        for f, old, new in edits:
-            n = mt[f].count(old)
-            if n != 1:
-                print("BAD bound mutant %s: anchor occurs %d times in %s" % (name, n, f))
+        for f, member, old, new in edits:
+            try:
+                mt[f] = class_checks.apply_edits(mt[f], [(member, old, new)])
+            except class_checks.EditError as exc:
+                print("BAD bound mutant %s (plugin/%s): %s" % (name, f, exc))
                 good = False
                 break
-            mt[f] = mt[f].replace(old, new)
         if not good:
             ok = False
             continue
@@ -398,16 +419,83 @@ def classes(text):
     return out
 
 
-def generate():
+def hook_classes():
+    """(file, class name, body) of every evidence hook class, in generation order."""
     found = []
     for f in SOURCES:
         for name, body in classes(read(os.path.join(PLUGIN, f))):
             # PoisonSync.cs also holds gameplay patches; only its evidence hooks belong here
             if f == "PoisonSync.cs" and not name.endswith("EvidencePatch"):
                 continue
-            found.append((name, body))
-    names = sorted(n for n, _ in found)
-    return names, HEADER + "\n\n".join(body for _, body in found) + "\n}\n"
+            found.append((f, name, body))
+    return found
+
+
+def generate():
+    found = hook_classes()
+    names = sorted(n for _, n, _ in found)
+    return names, HEADER + "\n\n".join(body for _, _, body in found) + "\n}\n"
+
+
+def hook_member(target):
+    """The member of a hook mutant's edit: the target hook's class in Hooks.g.cs."""
+    return "internal static class %s\n" % target
+
+
+STUBS_LABEL = "tools/tests/seat-evidence-hooks/Stubs.cs"
+# planted positives for the stand-in coverage check: one stand-in member removed, one stand-in type renamed away
+COVERAGE_CONTROLS = [
+    ("        internal static void BlockSent(PhotonView v, string m, RpcTarget t) { throw Planted.Fault(); }\n", "",
+     "stand-in SeatEvidence lacks BlockSent", "SeatEvidence.BlockSent removed from a copy of Stubs.cs"),
+    ("    internal static class PointEvidence\n", "    internal static class PointEvidenceX\n",
+     "plugin type PointEvidence", "PointEvidence renamed away in a copy of Stubs.cs"),
+]
+
+
+def class_section():
+    """The two static checks by class (class_checks.py), before any build.
+    1. Every mutant edit, hook and bound, applies EXACTLY ONCE inside its
+       named member (a miss or a double is a named BAD line).
+    2. Stand-in coverage: every member of a Stubs.cs type that the copied hook
+       classes reach as Type.Member is declared there, and every plugin type
+       they name is stood in.
+    Each check runs on a planted positive too, and must name it."""
+    names, text = generate()
+    texts = plugin_texts()
+    rows = [(name, "work/Hooks.g.cs", text, [(hook_member(target), old, new)])
+            for name, old, new, target, control in MUTANTS]
+    for name, f, member, old, new, want in BOUND_MUTANTS:
+        rows.append((name, "plugin/" + f, texts[f], [(member, old, new)]))
+    for name, edits, want in BOUND_MULTI:
+        for f in sorted(set(e[0] for e in edits), key=[e[0] for e in edits].index):
+            rows.append((name, "plugin/" + f, texts[f], [(m, o, n) for ff, m, o, n in edits if ff == f]))
+    ok, lines = class_checks.check_mutants(rows)
+    name, old, new, target, control = MUTANTS[0]
+    c1, l1 = class_checks.mutant_check_controls(name, "work/Hooks.g.cs", text, [(hook_member(target), old, new)])
+    name, f, member, old, new, want = BOUND_MUTANTS[0]
+    c2, l2 = class_checks.mutant_check_controls(name, "plugin/" + f, texts[f], [(member, old, new)])
+    for line in lines + l1 + l2:
+        print(line)
+    declared = {STUBS_LABEL: read(os.path.join(HERE, "Stubs.cs")),
+                "tools/tests/seat-evidence-hooks/Program.cs": read(os.path.join(HERE, "Program.cs")),
+                "work/Hooks.g.cs": text}
+    pieces = []
+    for f, cname, body in hook_classes():
+        start = texts[f].index(body)
+        pieces.append(dict(label="plugin/" + f, text=texts[f], start=start, end=start + len(body)))
+    plugin = dict(("plugin/" + f, t) for f, t in texts.items())
+    gaps, line = class_checks.coverage(declared, pieces, plugin)
+    for g in gaps:
+        print(g)
+    print(line)
+    controls = True
+    for old, new, expect, what in COVERAGE_CONTROLS:
+        c, cl = class_checks.coverage_control(declared, pieces, plugin, None, STUBS_LABEL, old, new, expect, what)
+        controls = controls and c
+        print(cl[0])
+    good = ok and c1 and c2 and not gaps and controls
+    print("class checks (static, before any build):", "PASS" if good else "FAIL")
+    return good
 
 
 def build(tag, text):
@@ -458,6 +546,9 @@ def main():
     head = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     print("commit", head)
     before = {f: sha(os.path.join(PLUGIN, f)) for f in sorted(set(SOURCES + BOUND_SOURCES))}
+    if not class_section():
+        print("RESULT FAIL")
+        return 1
     ok = True
 
     ok = shape_section() and ok
@@ -494,12 +585,13 @@ def main():
 
     caught = 0
     for name, old, new, target, control in MUTANTS:
-        n = text.count(old)
-        if n != 1:
-            print("BAD mutant %s: anchor occurs %d times" % (name, n))
+        try:
+            mtext = class_checks.apply_edits(text, [(hook_member(target), old, new)])
+        except class_checks.EditError as exc:
+            print("BAD mutant %s: %s" % (name, exc))
             ok = False
             continue
-        mdll = build("mut_" + name, text.replace(old, new))
+        mdll = build("mut_" + name, mtext)
         if mdll is None:
             print("BAD mutant %s: does not build" % name)
             ok = False

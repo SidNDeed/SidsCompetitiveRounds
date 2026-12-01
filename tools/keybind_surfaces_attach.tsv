@@ -299,8 +299,8 @@ hop	PostSessionReport.cs:Draw	0f90bfab41107cec	CompetitiveUI.cs:DrawUI	ref>Compe
 hop	SessionReportView.cs:Draw	997da047d14b85e7	CompetitiveUI.cs:DrawUI	ref>CompetitiveUI.cs:DrawUI
 hop	SessionReportView.cs:DrawBroadcast	6efd84eb5283ce28	PostSessionReport.cs:Draw	ref>PostSessionReport.cs:Draw
 hop	SessionReportView.cs:DrawBuilds	68969469fcae0f99	SessionReportView.cs:DrawPage	ref[case default]>SessionReportView.cs:DrawPage
-hop	SessionReportView.cs:DrawPage	4750b373b9449743	SessionReportView.cs:DrawBroadcast	ref>SessionReportView.cs:DrawBroadcast
-hop	SessionReportView.cs:DrawPage	a3a23dacad9c9a53	SessionReportView.cs:Draw	ref>SessionReportView.cs:Draw
+hop	SessionReportView.cs:DrawPage	618ae888fa9b158d	SessionReportView.cs:DrawBroadcast	ref>SessionReportView.cs:DrawBroadcast
+hop	SessionReportView.cs:DrawPage	af744dfc147b4edd	SessionReportView.cs:Draw	ref>SessionReportView.cs:Draw
 hop	SessionReportView.cs:MeasureBlock	57f8ba8e7c94233d	SessionReportView.cs:MeasureBuildPages	ref[blockLayouts.Add(#0)]>SessionReportView.cs:MeasureBuildPages
 hop	SessionReportView.cs:MeasureBuildPages	7445d00295735452	SessionReportView.cs:DrawBroadcast	ref>SessionReportView.cs:DrawBroadcast
 hop	SessionReportView.cs:MeasureBuildPages	a8606b42ae67b282	SessionReportView.cs:Draw	ref>SessionReportView.cs:Draw
@@ -532,10 +532,10 @@ member	Plugin.cs:TickTestPress	7bea8b129e3aaa77
 member	Plugin.cs:TryInject	c41a72c6ecc8f5e4
 member	Plugin.cs:Update#2	5a688e1946a69e5c
 member	PostSessionReport.cs:Draw	b6aa4ab5329665d2
-member	SessionReportView.cs:Draw	ad38d57c8b0d41dc
-member	SessionReportView.cs:DrawBroadcast	3546eb5ab705a1d9
+member	SessionReportView.cs:Draw	ab76d5c9c3510300
+member	SessionReportView.cs:DrawBroadcast	4bbf0a088c7eb036
 member	SessionReportView.cs:DrawBuilds	526c6e9484f1e9ab
-member	SessionReportView.cs:DrawPage	a9cb1d3435f7c3a7
+member	SessionReportView.cs:DrawPage	d5f872d0722a8a7d
 member	SessionReportView.cs:MeasureBlock	e686b7a72ec3c25f
 member	SessionReportView.cs:MeasureBuildPages	61e75bb6ff339b49
 member	SettingsDescriptorWriters.g.cs:InvokeReset	0fd16fe1e9bdde6c
@@ -576,7 +576,7 @@ sink	NativeUI.cs:BuildSettingsTab	2	1	7293c0ebb86bef7a	attached	NativeUI.cs:Buil
 sink	NativeUI.cs:BuildShopTab	2	1	0d63fa00dedc29b6	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	8ff9bb49ddc6facb	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	6488d9235f99a639	attached	NativeUI.cs:RefreshCurrentTab
-sink	TabStatsOverlay.cs:EnsureLocaleStrings	72	116	3658f29e2de97ead	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
+sink	TabStatsOverlay.cs:EnsureLocaleStrings	72	116	0e4a6790e8ae4a32	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l2]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l2]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l2]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l3]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l3]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l3]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l6]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l6]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l6]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
