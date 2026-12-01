@@ -929,3 +929,42 @@ def test_control_without_a_ruled_shape_the_walk_refuses_at_the_dead_lock_update(
     line = _dead_lock_line()
     got = _poll_verdict(shapes=gs.A1_SHAPES - {shape})
     assert got == "a shape outside the grammar at main.py:%d: %s" % (line, shape), got
+
+
+# --- the 1v2 poll's dead-lock cancel is outside D1 (ruling 2026-12-01T13:28:35Z)
+# ovt_queue_poll's timeout arm closes an active series only when zero_game_stale
+# holds and members_online does not. The poll touches the caller's presence at
+# its top, and its member read keeps the caller's own row, so members_online is
+# true whenever zero_game_stale is. That cancel therefore meets only a series
+# that is no longer active, and it carries no hold. The FFA poll's member read
+# excludes the caller, so its dead-lock reset can close an active lobby, and it
+# carries the hold. Located by def name and statement text, not by line.
+
+_MEMBER_READ = "mem_sids = (await db.execute(text("
+_MEMBER_READ_END = ")).scalars().all()"
+_EXCLUDES_CALLER = re.compile(r"steam_id\s*<>\s*:me\b")
+_1V2_TO_D1 = ("the day that member read excludes the caller, 59531 becomes a D1 closer and "
+              "takes the hold in the FFA poll's form (the bind for the heal, RETURNING, the "
+              "follow-up only on a returned row)")
+
+
+def _member_reads(src):
+    """Each members_online read of a poll's source: the text from its
+    assignment to the end of its execute call (comments after it excluded)."""
+    out, at = [], src.find(_MEMBER_READ)
+    while at >= 0:
+        out.append(src[at:src.index(_MEMBER_READ_END, at)])
+        at = src.find(_MEMBER_READ, at + 1)
+    return out
+
+
+def test_the_1v2_poll_member_read_keeps_the_caller():
+    src = inspect.getsource(main.ovt_queue_poll)
+    reads = _member_reads(src)
+    assert len(reads) == 1, ("ovt_queue_poll member reads", len(reads))
+    touch = src.find("_presence_touch(steam_id)")
+    assert 0 <= touch < src.index(_MEMBER_READ), _1V2_TO_D1
+    assert not _EXCLUDES_CALLER.search(reads[0]), _1V2_TO_D1
+    # control: the FFA poll's member read, found the same way, excludes the caller
+    ffa = _member_reads(inspect.getsource(main._ffa_queue_poll_inner))
+    assert len(ffa) == 1 and _EXCLUDES_CALLER.search(ffa[0]), ffa
