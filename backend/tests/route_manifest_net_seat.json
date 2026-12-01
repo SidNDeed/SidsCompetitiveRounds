@@ -682,7 +682,7 @@
           ],
           "main",
           "submit_ovt_match",
-          "8c4ec59bbbc943e984b8ff1d43e64d27fcde918b"
+          "7327b2bcf9bfb17ddd6cfa073d16bbda8e456734"
         ],
         [
           "/api/v1/ovt/series/active",
@@ -1150,7 +1150,7 @@
           ],
           "main",
           "get_active_series",
-          "92e61b62abf303f96f2fed7251c2a5eae77c650e"
+          "e79556c488dc507b98523bde578571cf44851158"
         ],
         [
           "/api/v1/series/preflight",
@@ -1213,7 +1213,7 @@
           ],
           "main",
           "submit_team_match",
-          "141bae7a379617438ab014da0edf1665c9ca7c58"
+          "364f6edd16fd61af26a7a7fdddbe7baaa2fbbcd6"
         ],
         [
           "/api/v1/team/players/{steam_id}/team-matches",
@@ -1831,7 +1831,7 @@
           ],
           "main",
           "ffa_lobby_assembly",
-          "9b16138c3beba72bbd73bbab698c51050da8af66"
+          "ed1a8cae82ddecf41eb8b8baf459153fffebc16d"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/connect",
@@ -1840,7 +1840,7 @@
           ],
           "main",
           "ffa_lobby_connect",
-          "97bd0cb3dbc9da4ecf17dbaab29b1ae6c29a6b3e"
+          "11bf1137531f6269c08bb875d932af936f8004c7"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/release",
@@ -1885,7 +1885,7 @@
           ],
           "main",
           "ffa_queue_leave",
-          "fd3f9491daee66d6fcc05001210dd6b9527fd52e"
+          "a7d578d60d078d03be5901755cc3143d5d114e7d"
         ],
         [
           "/api/v1/ffa/queue/list",
@@ -1903,7 +1903,7 @@
           ],
           "main",
           "ffa_queue_poll",
-          "0ad4bd03f01535ee927321403047110145cba5d7"
+          "b4af8bbe71f9d0e057f261686792a664c7b6278f"
         ],
         [
           "/api/v1/ffa/queue/recent-joins",
@@ -1930,7 +1930,7 @@
           ],
           "main",
           "health_check",
-          "c92c1157e519054eec05924339bba41ccdc433af"
+          "823536ef41091f19267312a48ec6a1259f751cf9"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3950,7 +3950,7 @@
           ],
           "match_hold",
           "match_hold_entered",
-          "cd813116286a96a350afa7eee1774094942d55a3"
+          "11ec2f09ffa3e4e1c61f7160eaaf37d800f170e9"
         ],
         [
           "/api/v1/match/hold/{hold_id}/state",
@@ -4226,7 +4226,7 @@
       [
         "main",
         "lifespan",
-        "3b47654d08d6721b983b976bab9f6166cf1c993a"
+        "94dfc1c61f0fd13508c07ff68acda1815c12f12a"
       ]
     ]
   },
