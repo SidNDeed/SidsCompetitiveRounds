@@ -85,7 +85,7 @@ COVERED = (
     ('gate', 'main.py', 69667, 69670, '_rdm_row'),
     ('gate', 'main.py', 69753, 69756, '_rdm_claim'),
     ('gate', 'match_hold.py', 243, 243, '_ctx_now'),
-    ('gate', 'match_hold.py', 819, 822, '_open_attempt_row'),
+    ('gate', 'match_hold.py', 826, 829, '_open_attempt_row'),
 )
 
 # The same enumeration's 'lock' positions (14): writers, never in the claim.
@@ -163,7 +163,7 @@ OUTCOME = {
     ('gate', 'main.py', 69667, 69670, '_rdm_row'): 'ok',
     ('gate', 'main.py', 69753, 69756, '_rdm_claim'): 'ok',
     ('gate', 'match_hold.py', 243, 243, '_ctx_now'): 'ok',
-    ('gate', 'match_hold.py', 819, 822, '_open_attempt_row'): 'ok',
+    ('gate', 'match_hold.py', 826, 829, '_open_attempt_row'): 'ok',
 }
 
 # Measured for the writer positions: the role's refusal (25006), a position
@@ -253,7 +253,7 @@ VISITED_WRITES = (
     # write), the conservative answer; none enters the read-only claim.
     ('gate', 'match_hold.py', 257, 258, '_guard_identities'),
     ('gate', 'match_hold.py', 261, 264, '_guard_identities'),
-    ('gate', 'match_hold.py', 768, 778, '_write_open_attempt'),
+    ('gate', 'match_hold.py', 775, 785, '_write_open_attempt'),
 )
 
 
