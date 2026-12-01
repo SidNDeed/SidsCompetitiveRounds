@@ -84,6 +84,10 @@ ALLOWED = {
            " clock read), which reads no row"),
     ("models.py", "PlayerBan"): (
         1, "__tablename__ of the model itself"),
+    ("admin_overview.py", "<module>"): (
+        2, "SQL_MONTHS counts the ban rows by the month they were written in (banned_at), whatever their state; and"
+           " SQL_FILE_PLAYER's has_ban asks whether ANY row names the id, so the player file answers for an account"
+           " that is gone"),
     # BAN-RECORD-1 (migration 429): the ban record's two writers.
     ("main.py", "admin_ban_details"): (
         2, "the details route reads ONE ban row BY ID after the definition chose it (_active_ban_details, under"

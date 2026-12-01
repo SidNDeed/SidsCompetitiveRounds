@@ -1186,7 +1186,8 @@ def test_b5_409_reader_add1_c_the_status_set_on_a_response():
 # ban_appeal_send, each two not_banned answers, neither a held seat. Gold in a
 # card trade (migration 434) adds twelve answers in eight trade functions, each a
 # trade refusal (outdated, counterparty_outdated, a gold term, transfer_conflict),
-# none a held seat.
+# none a held seat. The deleted-account gate of Accept and Credit (QSCRUB) adds
+# one answer, _qscrub_action_gate, not a held seat.
 STATUS_409 = {
     'admin_evidence.py:_aer_serve': 1,
     'auto_logs.py:run_auto_log_prune': 1,
@@ -1251,6 +1252,10 @@ STATUS_409 = {
     'main.py:_qapply_finish': 1,
     'main.py:_qapply_gate': 1,
     'main.py:_qapply_held': 3,
+    # L1's account refusal of Accept and Credit (a held report that names a
+    # deleted account): not raised because the caller's own lease or locked row
+    # holds a seat, so it is any other refusal (STATUS_409_HELP), not CENSUS.
+    'main.py:_qscrub_action_gate': 1,
     'main.py:_refuse_record_ended_by_ban': 1,
     'main.py:_rules_admit': 1,
     'main.py:_sev_refusal': 1,
@@ -1721,7 +1726,7 @@ def _moved(got, want):
                   if got.get(f, 0) != want.get(f, 0))
 
 
-TRIPWIRE_AT = '74f053f4641c3611bb6a71e528b244ea0a43e921 (backend/api tree f1f13b59072f521f3113b845140abc6be6c29d1c)'
+TRIPWIRE_AT = '2fd901ebddde3a47675b24694be92a21787c98ad (backend/api tree 30d3d9131d51849b1070589916c1763ffd7f53f8)'
 TRIPWIRE_LEASE = {
     'main.py': 84,
     'match_hold.py': 2,
@@ -1732,7 +1737,7 @@ TRIPWIRE_409 = {
     'card_evidence.py': 1,
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
-    'main.py': 263,
+    'main.py': 264,
     'seat_evidence.py': 1,
     'tournaments.py': 8,
 }

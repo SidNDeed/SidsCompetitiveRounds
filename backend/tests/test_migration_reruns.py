@@ -568,6 +568,8 @@ PREREQ = {
     # 431 creates ban_regions, ban_link_notices and ban_notice_days and revises FAQ message 1
     # once more (_431_prereq: the row as 427 wrote it).
     "431": _431_prereq(),
+    # 432 creates its own table (activity_hourly) and reads no other.
+    "432": "",
     # 434 adds the gold columns, CHECKs and tables to 353's pc_trades and
     # replaces its guard: 353 whole, over the three tables it names, with
     # one proposed cards-only trade, so the first run adds the columns over
@@ -618,6 +620,7 @@ TABLES = {
     "426": ("ffa_game_claims", "match_report_quarantine"),
     "427": ("steam_signin_facts", "steam_family_shares", "conn_markers", "pending_channel_posts"),
     "431": ("ban_regions", "ban_link_notices", "pending_channel_posts"),
+    "432": ("activity_hourly",),
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
 }
@@ -645,6 +648,7 @@ MIGRATION_FILES = {
     "426": "426_ffa_game_claims.sql",
     "427": "427_alt_signals.sql",
     "431": "431_ban_links.sql",
+    "432": "432_activity_hourly.sql",
     "434": "434_pc_trade_gold.sql",
     "435": "435_admin_roster_grant.sql",
 }
@@ -812,7 +816,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 # ── The bar: a second run changes nothing ───────────────────────────────────
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431",
+                                    "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
                                     "434", "435"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
@@ -826,7 +830,7 @@ def test_a_second_run_writes_no_row(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431",
+                                    "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
                                     "434", "435"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
@@ -841,7 +845,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431",
+                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
                                     "434", "435"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
@@ -862,7 +866,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
-                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431",
+                                    "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
                                     "434", "435"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
@@ -912,6 +916,28 @@ def test_426_seeds_the_credited_row_once_and_its_second_run_finds_it_held():
     claims = applied.first["ffa_game_claims"]
     assert len(claims) == 1 and "00000000-0000-4000-8000-000000000426,2,credit," in claims[0]["row_text"], claims
     assert applied.second["ffa_game_claims"] == claims
+
+
+def test_432_run_again_over_held_readings_changes_no_row():
+    """432 run again over a table that HOLDS readings changes no row. Three
+    readings are written between the two runs, the shape the activity loop
+    writes, and every row's value and its xmin after the second run equal
+    those before it, row for row. The four 432 cases above run over the
+    table the first run leaves, which holds no row, so a statement of the
+    DO block that writes the table's rows is seen by this case alone."""
+    applied = _run(_apply_twice("432", between="""
+        INSERT INTO activity_hourly (hour, online, queue, updated_at) VALUES
+            ('2026-11-28 10:00:00+00', 4, 1, '2026-11-28 10:59:00+00'),
+            ('2026-11-28 11:00:00+00', 0, 0, '2026-11-28 11:01:00+00'),
+            ('2026-11-28 12:00:00+00', 17, 3, '2026-11-28 12:30:00+00');
+    """))
+    before = [(r["row_text"], r["version"]) for r in applied.first["activity_hourly"]]
+    after = [(r["row_text"], r["version"]) for r in applied.second["activity_hourly"]]
+    assert len(before) == 3 and all(version for _text, version in before), before
+    assert after == before, (
+        "migration 432 changed the held readings of activity_hourly on its "
+        "second run: %s -> %s" % (before, after))
+    assert applied.rows_changed_on_second_run == 0, applied.rows_changed_on_second_run
 
 
 def test_415s_four_rerun_cases_fail_a_planted_second_run_defect(monkeypatch):

@@ -123,7 +123,8 @@ def _namespace(clock, feed, channel, source_tree, names):
     ns = {"discord": qb.FAKE_DISCORD, "aiohttp": qb.FAKE_AIOHTTP, "bot": qb.FakeBot(channel),
           "http_session": feed, "API_SECRET_KEY": qb.KEY, "API_BASE_URL": "http://api:8000",
           "ADMIN_CHANNEL_ID": qb.ADMIN_CHANNEL, "time": types.SimpleNamespace(monotonic=lambda: clock.t),
-          "asyncio": types.SimpleNamespace(sleep=sleep), "datetime": FakeDatetime, "timezone": timezone,
+          "asyncio": types.SimpleNamespace(sleep=sleep, wait_for=asyncio.wait_for),   # wait_for: item 43's bound
+          "datetime": FakeDatetime, "timezone": timezone,
           "timedelta": timedelta, "tasks": _fake_tasks(), "re": re,
           "print": lambda *a, **k: out.append(" ".join(str(x) for x in a))}
     body = []

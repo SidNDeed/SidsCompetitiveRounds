@@ -942,7 +942,11 @@ def test_v4_a_writer_against_an_unban_interleaved(monkeypatch, first):
 # that name (admin_actions.details, jsonb, which _modlog_scrub_records sets as jsonb) is another column.
 _COLUMN_TEXT = re.compile(r"display_name_at_ban|details_at|\bpb\.details\b|\bdetails\s*=\s*CAST\(:d AS (?i:text)\)")
 _READERS = {("main", "_apply_ban_core"), ("main", "_BAN_LIST_SQL"), ("main", "admin_list_bans"),
-            ("main", "admin_ban_details"), ("main", "_ban_record_forget")}
+            ("main", "admin_ban_details"), ("main", "_ban_record_forget"),
+            # ADMIN-OVERVIEW-1 part B (CONTRACT-ADMIN-1124 section 2, the integrator's ruling of
+            # 2026-11-29T02:56:36Z): GET /api/v1/admin/bans/ended (main.admin_bans_ended) answers and
+            # searches the kept name; its one statement is admin_overview.sql_ended, which names no details.
+            ("admin_overview", "sql_ended")}
 
 
 def _column_holders():
@@ -967,14 +971,35 @@ def _column_holders():
     return found
 
 
-def test_v5_the_columns_are_read_only_by_the_two_admin_routes_and_written_by_the_writers():
+def test_v5_the_columns_are_read_only_by_the_admin_routes_and_written_by_the_writers():
     """Over the source: the SQL that names the three columns stands in the
     ban writer, the list's statement and its search, the details route (its
-    row read and its write) and the deletion's helper alone; the list's
-    statement is used by the list route alone; the list and the details route
-    are admin-signed, each checking the admin signature (which refuses a
-    banned admin) before any read."""
+    row read and its write), the deletion's helper and the ended list's
+    statement (admin_overview.sql_ended, the kept name alone) alone; the
+    list's statement is used by the list route alone, and the ended list's by
+    admin_overview.ended_bans alone, which the ended list's route alone calls;
+    the three routes are admin-signed, each checking the admin signature
+    (which refuses a banned admin) before any read."""
     assert _column_holders() == _READERS, _column_holders() ^ _READERS
+    with open(os.path.join(API, "admin_overview.py"), encoding="utf-8") as fh:
+        ao_src = fh.read()
+    (ended_sql,) = [n for n in ast.parse(ao_src).body if isinstance(n, ast.FunctionDef) and n.name == "sql_ended"]
+    ended_text = " ".join(n.value for st in ended_sql.body[1:] for n in ast.walk(st)   # the docstring left out
+                          if isinstance(n, ast.Constant) and isinstance(n.value, str))
+    assert "display_name_at_ban" in ended_text and not re.search(r"\bdetails\b", ended_text), ended_text
+    calls = {}
+    for n in sorted(os.listdir(API)):
+        if n.endswith(".py"):
+            with open(os.path.join(API, n), encoding="utf-8") as fh:
+                t = ast.parse(fh.read())
+            for top in t.body:
+                for x in ast.walk(top):
+                    word = x.id if isinstance(x, ast.Name) else x.attr if isinstance(x, ast.Attribute) else None
+                    if word in ("sql_ended", "ended_bans") and not (isinstance(top, ast.FunctionDef)
+                                                                    and top.name == word):
+                        calls.setdefault(word, set()).add((n[:-3], getattr(top, "name", None)))
+    assert calls == {"sql_ended": {("admin_overview", "ended_bans")},
+                     "ended_bans": {("main", "admin_bans_ended")}}, calls
     with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     fns = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -989,6 +1014,10 @@ def test_v5_the_columns_are_read_only_by_the_two_admin_routes_and_written_by_the
                    if isinstance(st, ast.Expr) and isinstance(st.value, ast.Await)
                    and isinstance(st.value.value, ast.Call)]
         assert awaited and awaited[0] == "_require_admin", (name, awaited)
+    # the ended list: its transaction-local timeout, then the admin check, before the module's read
+    first = [ast.unparse(st.value.value) for st in fns["admin_bans_ended"].body
+             if isinstance(st, ast.Expr) and isinstance(st.value, ast.Await) and isinstance(st.value.value, ast.Call)]
+    assert len(first) == 2 and "SET LOCAL statement_timeout" in first[0] and first[1].startswith("_require_admin("), first
     # the ORM class is named by its definition and main.py's import alone: no ORM read loads the columns
     named = []
     for n in sorted(os.listdir(API)):
@@ -997,6 +1026,25 @@ def test_v5_the_columns_are_read_only_by_the_two_admin_routes_and_written_by_the
                 t = ast.parse(fh.read())
             named += [(n, x.lineno) for x in ast.walk(t) if isinstance(x, ast.Name) and x.id == "PlayerBan"]
     assert named == [], named
+
+
+def test_v5_the_ended_list_reads_only_after_the_admin_check():
+    """Over the source of main.admin_bans_ended, every await of its body in
+    the order of its text, statements of every kind (a return included): the
+    transaction-local timeout, then the admin check, then
+    admin_overview.ended_bans, the list's one read, each in a statement of
+    its own and in that order. The ended list answers admins alone, so its
+    read stands after the check: a body whose `return await` of the read
+    stood above the check would send the read's statement for a caller the
+    check refuses. Reads the source alone; no database."""
+    with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    (fn,) = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "admin_bans_ended"]
+    awaits = sorted((n.lineno, n.col_offset, i, ast.unparse(n.value.func))
+                    for i, st in enumerate(fn.body) for n in ast.walk(st)
+                    if isinstance(n, ast.Await) and isinstance(n.value, ast.Call))
+    assert [a[3] for a in awaits] == ["db.execute", "_require_admin", "_admin_overview.ended_bans"], awaits
+    assert awaits[0][2] < awaits[1][2] < awaits[2][2], awaits
 
 
 def _routes_answering_a_banned_account():
@@ -1487,7 +1535,7 @@ ban hmac_signature nonascii | 500 Internal Server Error | 403 Bad admin signatur
 ban hmac_signature long | 403 Bad admin signature | 403 Bad admin signature | the constant-time compare
 ban reason nul | 500 Internal Server Error | 200 banned | the reason helper takes NUL out
 ban reason lone | 200 banned | 200 banned | the reason helper takes it out (Q5 point 2)
-ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:53248)
+ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:53438)
 ban target_steam_id nul | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id lone | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id long | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
@@ -1576,10 +1624,10 @@ forfeit steam_id nul | 503 session_check_unavailable | 503 session_check_unavail
 forfeit steam_id lone | 503 session_check_unavailable | 503 session_check_unavailable | held (SWEEP_5XX): the session check's ban read
 forfeit steam_id long | 404 Player not found | 404 Player not found | no account has it
 checkin - valid | 200 recorded | 200 recorded |
-checkin X-Internal-Key nul | 403 forbidden | 403 forbidden | the internal paths' key compare (M:7035)
+checkin X-Internal-Key nul | 403 forbidden | 403 forbidden | the internal paths' key compare (M:7038)
 checkin X-Internal-Key lone | not carried UnicodeEncodeError | not carried UnicodeEncodeError | the client cannot encode it
-checkin X-Internal-Key lonebytes | 403 forbidden | 403 forbidden | arrives as three letters outside ASCII; the key compare (M:7035)
-checkin X-Internal-Key long | 403 forbidden | 403 forbidden | the internal paths' key compare (M:7035)
+checkin X-Internal-Key lonebytes | 403 forbidden | 403 forbidden | arrives as three letters outside ASCII; the key compare (M:7038)
+checkin X-Internal-Key long | 403 forbidden | 403 forbidden | the internal paths' key compare (M:7038)
 checkin answer nul | 400 Invalid check-in answer | 400 Invalid check-in answer | the answer map
 checkin answer lone | 400 Invalid check-in answer | 400 Invalid check-in answer | the answer map
 checkin answer long | 400 Invalid check-in answer | 400 Invalid check-in answer | the answer map
@@ -1589,10 +1637,10 @@ checkin steam_id long | 200 match_closed | 200 match_closed | no player has it (
 """
 # OTHER 5XX, held under their own heading (RULING-BAN-RECORD-R1 section 2's last point; the integrator's entry of
 # 02:14:42Z, point 2 (a)): the session check every write route calls answers 503 when its ban read of the claimed
-# id does not complete (M:18142). No statement of the route's own handler binds the id, in either mode of the
+# id does not complete (M:18151). No statement of the route's own handler binds the id, in either mode of the
 # check (test_n3_the_eight_held_rows_...). Not repaired here: they join the filed class item.
 SWEEP_HELD = ("signup", "unsignup", "force_vote", "forfeit")
-SWEEP_5XX = {(label, "steam_id", probe): "main.py:18142 session_check_unavailable"
+SWEEP_5XX = {(label, "steam_id", probe): "main.py:18151 session_check_unavailable"
              for label in SWEEP_HELD for probe in ("nul", "lone")}
 
 
@@ -1878,12 +1926,12 @@ def test_n3_the_eight_held_rows_bind_the_id_in_no_statement_of_the_route_in_eith
     of each request and whether it ran inside the session check. In either mode of the check (log-only, as the
     case runs; enforcing: STEAM_AUTH_ENFORCE on, the key set, the client's version past STEAM_AUTH_MIN_VERSION)
     no statement outside the check binds the id, so the answer is the check's own, given before the handler's
-    code: log-only, 503 from the check's ban read (M:18142); enforcing, 401 session_required (M:18127) with no
+    code: log-only, 503 from the check's ban read (M:18151); enforcing, 401 session_required (M:18136) with no
     statement that binds the id."""
     with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
         lines = fh.read().splitlines()
-    assert 'raise HTTPException(status_code=503, detail="session_check_unavailable")' in lines[18142 - 1]
-    assert 'raise HTTPException(status_code=401, detail="session_required")' in lines[18127 - 1]
+    assert 'raise HTTPException(status_code=503, detail="session_check_unavailable")' in lines[18151 - 1]
+    assert 'raise HTTPException(status_code=401, detail="session_required")' in lines[18136 - 1]
     keys = {label: key for key, label in SWEEP_TOURNAMENT.items()}
     rows = []
 
@@ -2002,7 +2050,7 @@ def test_fx1_an_id_outside_the_domain_answers_as_one_with_no_session_and_sends_n
 
 def test_fx1_unarmed_a_deleted_accounts_row_key_answers_not_found(monkeypatch):
     """FX1's declared point (the integrator's entry of 01:24:29Z, point 1): unarmed, a deleted account's row key
-    (deleted_<hex>, outside the domain) answers 200 not_found where it answered already_deleted (M:48730); armed,
+    (deleted_<hex>, outside the domain) answers 200 not_found where it answered already_deleted (M:48920); armed,
     401 session_required_update_mod, before the change and after it."""
     out = {}
 
@@ -2106,7 +2154,7 @@ def test_r2_a_search_holding_a_nul_sends_exactly_the_admin_checks_two_statements
     out = {}
     route = next(r for r in main.app.routes if getattr(r, "path", None) == "/api/v1/admin/banned-users")
     src = textwrap.dedent(inspect.getsource(main.admin_list_bans))
-    nul = [line for line in src.split("\n") if line.lstrip().startswith('if "\\x00" in search: return')]
+    nul = [line for line in src.split("\n") if line.lstrip().startswith("if _search_holds_no_text(search): return")]
     assert len(nul) == 1, nul
     lines = [line for line in src.split("\n") if not line.startswith("@app.") and line not in nul]
     space = {}

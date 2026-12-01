@@ -138,6 +138,74 @@ _MAIL = [
     ("once", "_mail_lock_identities", "ids"),
 ]
 
+# Item 43's capture take (_quarantine_report -> _qscrub_capture_refused -> _qscrub_take_keys): it runs only
+# when window_owned is False, and on that path _quarantine_report has rolled the transaction back first (the
+# rollback stands before the capture call in one block, and _window_owned is never rebound): so it is the first
+# taking call of a NEW transaction (P1), and never asks a key after the keys taken before it. When
+# window_owned is True (the window owner, whose guard holds the report's keys) it does not run.
+_CAPTURE = [
+    ("src", "_quarantine_report",
+     "if not _window_owned:\n            await db.rollback()\n"
+     "        _room = (photon_room_id or '')[:64] or None\n"
+     "        _body = payload if isinstance(payload, str) else _json.dumps(payload, default=str)\n"
+     "        if group_id is not None:\n"
+     "            await db.execute(text(\"SELECT pg_advisory_xact_lock(hashtext('mrq:' || CAST(:g AS text)))\"), "
+     "{'g': str(group_id)})\n"
+     "        _gone = await _qscrub_capture_refused(db, mode, _body, _window_owned)"),
+    ("arg", "_quarantine_report", "_qscrub_capture_refused", 3, "_window_owned"),
+    ("unbound", "_quarantine_report", "_window_owned"),
+    ("src", "_qscrub_capture_refused",
+     "if not window_owned and (not await _qscrub_take_keys(db, ids, try_form=True)):"),
+    ("unbound", "_qscrub_capture_refused", "window_owned"),
+]
+
+# The janitor's rows, each in its own transaction of the pass's own session: a busy key rolls back before the next
+# row, a judged row commits, and the per-row handler rolls back or, when its own rollback raises, the pass returns,
+# so no later row's take runs while this row's keys may be held. The walk does not end a transaction at a commit or
+# a rollback of the function's own session, so it reads the loop as one transaction; these facts are the proof.
+_QDIG_ROW_ENDS = ("try_form=True):\n                    await db.rollback()\n                    continue",
+                  "                await db.commit()\n            except Exception as ex:")
+_QDIG_HANDLER_END = ("                    await db.rollback()\n"
+                     "                except Exception as rb:\n"
+                     "                    print(f\"[QDIG] pass ended at row {c['id']}: rollback failed: "
+                     "{type(rb).__name__}: {rb}\")\n"
+                     "                    return filed\n"
+                     "        now = time.monotonic()")
+_QDIG_END = [("src", "_qdig_janitor_pass", t) for t in _QDIG_ROW_ENDS + (_QDIG_HANDLER_END,)]
+
+# Item 43's action gate (_qscrub_action_gate), the first taking call of Accept and Credit: the open ids of the
+# held row, shared, in the one identity order. The ban gate after it (submit_ffa_match's for Accept,
+# _qapply_credit's for Credit) asks shared, for the stored report's players and its reporter, read by the strict
+# model from the same body; the action gate refuses a row the scrub rewrote, so those ids are among the open
+# ids it holds (each players entry's string steam_id, the winner and the reporter). The SQL reading of the open
+# ids equals the Python one: the typed test.
+_QGATE_TYPED = (
+    "the ban gate after item 43's action gate asks only ids the action gate holds shared: the strict report's "
+    "players and reporter are among the open ids of an unrewritten held row, read by SQL as by Python",
+    "test_delete_held_reports_pg.py::test_pg_m2_the_slot_statements_agree_with_the_python_numbering")
+_QGATE = [
+    ("arg", "_qscrub_action_gate", "_qscrub_take_keys", 1, "ids"),
+    ("nokw", "_qscrub_action_gate", "_qscrub_take_keys", "try_form"),
+    ("once", "_qscrub_action_gate", "ids"),
+    ("raw", "_qscrub_take_keys", "sid", "shared"),
+    ("src", "_qscrub_action_gate", "if rec['slots'] or rec['refs'] or hits:\n"
+                                   "        raise _QapplyRefused(409, _QAPPLY_TEXTS['account'], {})"),
+    ("src", "_qapply_held", "return (row, body['report'])"),
+    ("src", "_qdig_strict_model", "return model.model_validate_json(_json.dumps(pl), strict=True)"),
+    ("arg", "admin_accept_quarantine", "submit_ffa_match", 0, "report"),
+    ("once", "admin_accept_quarantine", "report"),
+    ("arg", "submit_ffa_match", "_ban_lock_and_gate", 1, "[p.steam_id for p in report.players]"),
+    ("arg", "submit_ffa_match", "_ban_lock_and_gate", "actor", "report.reported_by_steam_id"),
+    ("nokw", "submit_ffa_match", "_ban_lock_and_gate", "exclusive"),
+    ("unbound", "submit_ffa_match", "report"),
+    ("arg", "admin_credit_quarantine", "_qapply_credit", 2, "report"),
+    ("once", "admin_credit_quarantine", "report"),
+    ("arg", "_qapply_credit", "_ban_lock_and_gate", 1, "[p.steam_id for p in report.players]"),
+    ("arg", "_qapply_credit", "_ban_lock_and_gate", "actor", "report.reported_by_steam_id"),
+    ("nokw", "_qapply_credit", "_ban_lock_and_gate", "exclusive"),
+    ("unbound", "_qapply_credit", "report"),
+]
+
 PROOFS = {
     ("pc_dance_select", "_pc_verified_actor"): dict(
         how="P2a", base=True, entries={"main.pc_dance_select"}, facts=_PC_RAW("pc_dance_select")),
@@ -226,6 +294,37 @@ PROOFS = {
         facts=[("arg", "_settle_ovt_report", "_settle_writer_ban_check", 1, "steams"),
                ("arg", "_settle_team_report", "_settle_writer_ban_check", 1, "steams"),
                ("nokw", "_settle_writer_ban_check", "_ban_lock_and_gate", "exclusive")]),
+    # Item 43 (L1 of the stack of 2026-11-29). Each later _qscrub_take_keys below is the capture take (_CAPTURE).
+    ("_ban_lock_and_gate", "_qscrub_take_keys"): dict(
+        how="P1", base=False,
+        entries={"main._ffa_readmit_janitor", "main.admin_accept_quarantine", "main.admin_credit_quarantine",
+                 "main.queue_cleanup_loop", "main.submit_ffa_match", "main.submit_team_match"},
+        facts=_CAPTURE),
+    ("_guard_identities", "_qscrub_take_keys"): dict(
+        how="P1", base=False, entries={"main.submit_team_match"}, facts=_CAPTURE),
+    ("_guard_identities", "_ban_lock_and_gate", "_qscrub_take_keys"): dict(
+        how="P2a-typed", base=False, entries={"main.submit_team_match"},
+        typed=("the report window's guard (_guard_identities, exclusive) holds every id the settle's "
+               "gate asks for: the report's players and its reporter",
+               "test_ban_sweep_window_pg.py::test_v_the_settle_gate_asks_only_keys_the_window_guard_holds"),
+        facts=[("arg", "_settle_team_report", "_settle_writer_ban_check", 1, "steams"),
+               ("nokw", "_settle_writer_ban_check", "_ban_lock_and_gate", "exclusive")] + _CAPTURE),
+    ("_qscrub_take_keys", "_ban_lock_and_gate"): dict(
+        how="P2a-typed", base=False, entries={"main.admin_accept_quarantine", "main.admin_credit_quarantine"},
+        typed=_QGATE_TYPED, facts=_QGATE),
+    ("_qscrub_take_keys", "_ban_lock_and_gate", "_qscrub_take_keys"): dict(
+        how="P2a-typed", base=False, entries={"main.admin_accept_quarantine", "main.admin_credit_quarantine"},
+        typed=_QGATE_TYPED, facts=_QGATE + _CAPTURE),
+    # Item 43, the janitor's double take (ruled 2026-11-30): _qdig_janitor_pass takes each candidate row's keys in
+    # that row's own transaction, which ends by its commit, by a rollback, or, when the handler's own rollback
+    # raises, by the pass's return (_QDIG_END): the next row's take is the first taking call of a new transaction
+    # (P1); queue_cleanup_loop reaches the pass through _qdig_janitor_step. Accept's and Credit's second take is
+    # the capture take (_CAPTURE).
+    ("_qscrub_take_keys", "_qscrub_take_keys"): dict(
+        how="P1", base=False,
+        entries={"main._qdig_janitor_pass", "main.admin_accept_quarantine", "main.admin_credit_quarantine",
+                 "main.queue_cleanup_loop"},
+        facts=_QDIG_END + _CAPTURE),
 }
 
 
@@ -276,6 +375,20 @@ def test_v_mutant_another_key_expression_breaks_the_proof():
     assert not any(check_fact(f) for f in facts)
 
 
+def test_v_mutant_the_janitor_goes_on_after_a_failed_rollback():
+    """Mutant: the handler swallows its rollback's failure and goes on to the next row (the code before the
+    ruling): the P1 row's facts fail, so test_v_every_proof_fact_holds turns red. A second mutant drops the judged
+    row's commit. Control: the unchanged tree, every fact of the row holds."""
+    row = PROOFS[("_qscrub_take_keys", "_qscrub_take_keys")]
+    m = _mutated("_qdig_janitor_pass", "                    return filed\n        now = time.monotonic()",
+                 "                    pass\n        now = time.monotonic()")
+    assert [check_fact(f, m) for f in row["facts"] if check_fact(f, m)], "the swallowed failure went unseen"
+    m2 = _mutated("_qdig_janitor_pass", "                await db.commit()\n            except Exception as ex:",
+                  "                pass\n            except Exception as ex:")
+    assert [check_fact(f, m2) for f in row["facts"] if check_fact(f, m2)], "the dropped commit went unseen"
+    assert not any(check_fact(f) for f in row["facts"])
+
+
 def test_v_mutant_a_stronger_mode_breaks_the_proof():
     m = _mutated("_pc_verified_actor", "pg_advisory_xact_lock_shared(", "pg_advisory_xact_lock(")
     assert check_fact(("raw", "_pc_verified_actor", "steam_id", "shared"), m)
@@ -319,8 +432,76 @@ def test_v_mutant_an_unbounded_new_key_turns_the_census_red():
 
 # ---------------------------------------------------------------- savepoints, sorts
 
+# The census cannot see a guard. ONE named exemption, checked on every run: _qscrub_capture_refused takes its
+# keys only under `if not window_owned and ...`, and the one savepoint that reaches it (_quarantine_report's
+# window path) calls _quarantine_report with the literal _window_owned=True, which _quarantine_report hands on,
+# never rebound, as window_owned. The exemption admits exactly the failures that vanish when that guarded take
+# is taken out, and only while every condition holds.
+SAVEPOINT_EXEMPT = dict(
+    function="_qscrub_capture_refused", taker="_qscrub_take_keys", guard="not window_owned",
+    via="_quarantine_report", param="_window_owned",
+    condition="every call of _quarantine_report inside a savepoint body passes _window_owned=True")
+
+
+def _savepoint_exemption_problems(funcs):
+    e = SAVEPOINT_EXEMPT
+    out = []
+    fn = funcs["main"][e["function"]]
+    takes = _calls(fn, e["taker"])
+    guarded = [c for n in ast.walk(fn) if isinstance(n, ast.If) and isinstance(n.test, ast.BoolOp)
+               and isinstance(n.test.op, ast.And) and ast.unparse(n.test.values[0]) == e["guard"]
+               for c in takes if any(c in list(ast.walk(v)) for v in n.test.values[1:])]
+    if not takes or len(guarded) != len(takes):
+        out.append("%s: a take of %s stands outside `if %s and ...`" % (e["function"], e["taker"], e["guard"]))
+    if _stores(fn, "window_owned"):
+        out.append("%s: window_owned is rebound" % e["function"])
+    via = funcs["main"][e["via"]]
+    if [ast.unparse(_arg(c, 3)) if _arg(c, 3) is not None else None
+            for c in _calls(via, e["function"])] != [e["param"]] or _stores(via, e["param"]):
+        out.append("%s: %s is not handed on unrebound as window_owned" % (e["via"], e["param"]))
+    for m, fs in funcs.items():
+        for name, f in fs.items():
+            for st in K._own_nodes(f):
+                if K._is_savepoint_with(st):
+                    for c in (x for s in st.body for x in ast.walk(s)):
+                        if isinstance(c, ast.Call) and K._name_of(c) == e["via"] and (
+                                _arg(c, e["param"]) is None or ast.unparse(_arg(c, e["param"])) != "True"):
+                            out.append("%s.%s:%d: %s in a savepoint body without %s=True" % (
+                                m, name, c.lineno, e["via"], e["param"]))
+    return out
+
+
+def _savepoint_failures_left(funcs):
+    """The census's failures that the exemption does not admit."""
+    got = K.savepoint_taker_failures(funcs)
+    if _savepoint_exemption_problems(funcs):
+        return got
+    src = ast.unparse(funcs["main"][SAVEPOINT_EXEMPT["function"]])
+    old = "await %s(" % SAVEPOINT_EXEMPT["taker"]
+    assert src.count(old) == 1, src
+    without = {m: dict(fs) for m, fs in funcs.items()}
+    without["main"][SAVEPOINT_EXEMPT["function"]] = ast.parse(src.replace(old, "await _savepoint_exempt_take(")).body[0]
+    still = set(K.savepoint_taker_failures(without))
+    return [f for f in got if f in still]
+
+
 def test_v_no_identity_key_is_taken_in_a_savepoint_body():
-    assert K.savepoint_taker_failures(_funcs()) == []
+    assert _savepoint_exemption_problems(_funcs()) == []
+    assert _savepoint_failures_left(_funcs()) == []
+
+
+def test_v_savepoint_exemption_mutant_and_control():
+    """Mutant: the savepoint's call passes _window_owned=False: the exemption's
+    condition fails and the census's failure stands. Control: the unchanged
+    tree, no problem and no failure left."""
+    m = _mutated("_quarantine_report", "player_ids=player_ids, _window_owned=True)",
+                 "player_ids=player_ids, _window_owned=False)")
+    assert _savepoint_exemption_problems(m), "the savepoint caller's False went unseen"
+    assert [f for f in _savepoint_failures_left(m) if "main._quarantine_report:" in f], "the failure was admitted"
+    m2 = _mutated("_qscrub_capture_refused", "if not window_owned and (not await",
+                  "if window_owned or (not await")
+    assert _savepoint_exemption_problems(m2), "an unguarded take went unseen"
+    assert _savepoint_exemption_problems(_funcs()) == [] and _savepoint_failures_left(_funcs()) == []
 
 
 def test_v_savepoint_planted_case_and_control():

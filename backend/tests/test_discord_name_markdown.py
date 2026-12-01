@@ -679,7 +679,7 @@ def test_a_name_that_opens_a_line_opens_nothing(name, shown):
 
 
 def test_the_faq_top_player_is_literal_on_discord_and_as_typed_in_game():
-    """The FAQ's top-player answer (round 3's example at discord_bot.py:1170)
+    """The FAQ's top-player answer (round 3's example at discord_bot.py:1243)
     prints three leaderboard names. On Discord each is literal; in-game chat
     gets the same answer through _faq_plainify, which drops the escapes, so
     a player there still reads the name as typed.

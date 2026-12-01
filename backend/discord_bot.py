@@ -13047,13 +13047,14 @@ async def _qdigest_iteration():
     loop's own 60 s schedule is the only spacing between iterations."""
     if not http_session or not API_SECRET_KEY or not ADMIN_CHANNEL_ID:
         return
+    read_at = time.monotonic()
     rows, totals, complete = await _qdigest_pass()
     totals = totals if isinstance(totals, dict) else None
     if _qdigest.get("form") is not None and _qdigest["form"] == QDIG_FEED_FORM:
         # QDIG-1: the api describes each row; post in plain words. Without
         # the key (an api before QDIG-1, or one rolled back) the lines below
         # post today's one-line form, unchanged.
-        return await _qdig_iteration(rows, totals, complete)
+        return await _qdig_iteration(rows, totals, complete, read_at=read_at)
     st = _qdigest
     if complete:
         st["announced"] &= {r["id"] for r in rows}
@@ -13103,6 +13104,7 @@ QDIG_FEED_FORM = 1
 QDIG_POSTED_PATH = "/api/v1/internal/quarantine/digest/posted"
 QDIG_POSTED_BATCH = 200               # the route's own bound per call
 QDIG_REMINDER_HOLD_S = 86400          # a reminder whose stamp failed is not repeated by this process
+QDIG_POST_FRESH_S = 60                # item 43: the oldest feed read a post may come from
 QDIG_ENTRY_PLAYERS = 10               # the most players an entry lists
 QDIG_ENTRY_IDS = 5                    # the most row ids an entry closes with
 QDIG_ENTRY_REPORTERS = 3              # the most reporter names an entry lists
@@ -13380,12 +13382,51 @@ def _qdig_reminder_line(rows: list) -> str:
             f"a decision; the oldest was played {_qdig_when(oldest)}. See the Admin tab, Rejected Reports.")
 
 
-async def _qdig_iteration(rows: list, totals, complete: bool):
+async def _qdig_send_fresh(channel, content: str, read_at: float) -> bool:
+    """Item 43: the one send of QDIG-1 feed text (the round's messages and
+    the reminder). True only when Discord accepted the message within the
+    feed's bound. The send is awaited only for what is left of
+    QDIG_POST_FRESH_S after the feed was read (read_at, time.monotonic);
+    none starts once that is spent. A send the bound ends answers False, so
+    the caller marks nothing and the next poll reads the feed again. A send
+    that returns after the bound all the same (the clock is read after the
+    wait) is deleted at once, logged with one fixed line, and answers False."""
+    left = QDIG_POST_FRESH_S - (time.monotonic() - read_at)
+    if left <= 0:
+        return False
+    try:
+        msg = await asyncio.wait_for(channel.send(content, allowed_mentions=discord.AllowedMentions.none()), left)
+    except TimeoutError:
+        print("[QDIGEST] post not sent: the feed read passed its bound")
+        return False
+    except Exception as ex:
+        print(f"[QDIGEST] post failed: {type(ex).__name__}: {ex}")
+        return False
+    if time.monotonic() - read_at > QDIG_POST_FRESH_S:
+        try:
+            await msg.delete()
+        except Exception as ex:
+            print(f"[QDIGEST] late post not deleted: {type(ex).__name__}")
+        print("[QDIGEST] late post deleted: it returned after the feed read's bound")
+        return False
+    if not _qdigest["first_post_logged"]:
+        _qdigest["first_post_logged"] = True
+        print("[QDIGEST] first post accepted")
+    return True
+
+
+async def _qdig_iteration(rows: list, totals, complete: bool, read_at: float | None = None):
     """One QDIG-1 posting step after a pass: new games (NEEDS A DECISION, not
     yet posted) in the 600 s window, quota notices as today, and the
     reminder when D1 says it is due. Each accepted message's ids are stamped
     before the next message is sent; an id whose stamp failed is not posted
-    again by this process and its stamp is retried every iteration."""
+    again by this process and its stamp is retried every iteration.
+    Item 43: every post goes through _qdig_send_fresh with read_at (when the
+    pass began reading; None = now), so no send starts or waits later than
+    QDIG_POST_FRESH_S after that read; what is not sent waits for the next
+    pass, which reads the feed again. A post whose request was under way at
+    the bound may still appear, and may appear again in the next round."""
+    read_at = time.monotonic() if read_at is None else read_at
     st = _qdigest
     await _qdig_flush_marks()
     if complete:
@@ -13414,7 +13455,7 @@ async def _qdig_iteration(rows: list, totals, complete: bool):
     if round_due:
         started = time.monotonic()
         for n, (content, ids, qkeys) in enumerate(_qdig_messages(_qdig_games(new), quota)):
-            if not await _qdigest_send(channel, content):
+            if not await _qdig_send_fresh(channel, content, read_at):
                 break
             if n == 0:
                 st["round_at"] = started
@@ -13422,7 +13463,7 @@ async def _qdig_iteration(rows: list, totals, complete: bool):
             st["quota_named"] |= set(qkeys)
             st["unmarked"] |= set(ids)
             await _qdig_flush_marks()
-    if reminder_due and await _qdigest_send(channel, _qdig_reminder_line(rows)):
+    if reminder_due and await _qdig_send_fresh(channel, _qdig_reminder_line(rows), read_at):
         needs = [r["id"] for r in rows if r.get("class") == "needs_decision"]
         if not await _qdig_mark("reminder", needs):
             st["reminder_hold"] = time.monotonic()

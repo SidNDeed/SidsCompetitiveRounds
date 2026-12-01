@@ -265,6 +265,18 @@ SHORT_WHOLE_LINES = frozenset({
     "payload_too_large",
     # the Recent Series FFA score cell ("#1 of 6"), the whole cell
     "#1 of {0}",
+    # SESSION-STATS-1 (RULING-5): the "Your play" page's tile values, each the
+    # whole value cell beside its own label (SessionReportModel: "Shots per
+    # magazine" 4 of 6, "Reload time" 1.60 s, the reaction tiles -90 ms), never
+    # glue. A translator must reach "of"; the unit letters are keyed as other
+    # templates of the catalogue carry them.
+    "{0} of {1}",
+    "{0} s",
+    "{0} ms",
+    # SESSION-STATS-1 (RULING-11 (ii)): the aim tile's value in degrees, the
+    # whole value cell ("0.6-1.1°", "114.6+°"); a locale may move the sign.
+    "{0}-{1}°",
+    "{0}+°",
 })
 
 

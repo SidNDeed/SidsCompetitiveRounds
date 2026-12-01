@@ -266,6 +266,7 @@ WRITE_REVIEWED: dict[str, tuple[frozenset, str]] = {
                           _R_TRADE_SQL),
     "/api/v1/admin/pc/trades": (frozenset({"_PC_TRADE_CLAIM_SQL", "_PC_TRADE_MOVE_SQL"}),
                                 _R_TRADE_SQL + "; ADMIN_SIGNED: the gate refuses nothing"),
+    "/api/v1/admin/quarantine": (frozenset({"_triage_read_txn"}), _R_TRIAGE),
     "/api/v1/admin/quarantine/triage": (frozenset({"_triage_read_txn"}), _R_TRIAGE),
     "/api/v1/admin/quarantine/triage/{mode}/{group_id}": (frozenset({"_triage_read_txn"}),
                                                           _R_TRIAGE),
@@ -353,6 +354,11 @@ ADMIN_SIGNED: frozenset = frozenset({
     "/api/v1/admin/card-evidence",
     "/api/v1/admin/combat-evidence",
     "/api/v1/admin/identity-clock-evidence",
+    # The admin pages' three reads (ADMIN-OVERVIEW-1): each handler calls
+    # _require_admin with its own action word before any read.
+    "/api/v1/admin/overview",
+    "/api/v1/admin/bans/ended",
+    "/api/v1/admin/player-file",
 })
 
 # Routes that already require the translation portal token (X-Portal-Token,

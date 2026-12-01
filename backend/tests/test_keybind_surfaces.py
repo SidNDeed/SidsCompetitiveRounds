@@ -58,7 +58,9 @@ merged round 3 tree, with the RJ Stage 2 and readmission ends; 1137 at
 the round 3 refit tree, with the autolog fold's LogBundleCore.cs field end;
 1141 at the round 3 fold tree, with the net-stall lane's three
 using-directive ends and the stall detector's stream-snapshot field;
-1142 with the late i18n lane's ServerTextRules.cs using-directive end).
+1142 with the late i18n lane's ServerTextRules.cs using-directive end;
+1152 with the session report's play stats: the wire parser's case labels
+of ParsePlayStats, ParseGame[pstats] and Parse[pstats_v]).
 """
 from __future__ import annotations
 
@@ -1291,6 +1293,14 @@ FIX5_ENDS = [
     ('dispatch-SessionReportModel.cs-KindLabel-ovt', 'dispatch:SessionReportModel.cs:KindLabel[ovt]', 'I18n.cs:Tr'),
     ('dispatch-SessionReportModel.cs-KindLabel-ranked', 'dispatch:SessionReportModel.cs:KindLabel[ranked]', 'I18n.cs:Tr'),
     ('dispatch-SessionReportModel.cs-KindLabel-team', 'dispatch:SessionReportModel.cs:KindLabel[team]', 'I18n.cs:Tr'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-aim', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[aim]', 'SessionReportRules.cs:Members#1'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-cyc', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[cyc]', 'SessionReportRules.cs:Members#1'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-drawn', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[drawn]', 'PortraitRenderDance.cs:Max'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-of', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[of]', 'SessionReportRules.cs:Str'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-on', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[on]', 'PortraitRenderDance.cs:Max'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-rl', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[rl]', 'SessionReportPlayStats.cs:IntList'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-rx', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[rx]', 'SessionReportRules.cs:Members#1'),
+    ('dispatch-SessionReportPlayStats.cs-ParsePlayStats-state', 'dispatch:SessionReportPlayStats.cs:ParsePlayStats[state]', 'SessionReportRules.cs:Str'),
     ('dispatch-SessionReportRules.cs-ParseGame-available', 'dispatch:SessionReportRules.cs:ParseGame[available]', 'CombatEvidenceCore.cs:Add#1'),
     ('dispatch-SessionReportRules.cs-ParseGame-deaths', 'dispatch:SessionReportRules.cs:ParseGame[deaths]', 'CombatEvidenceCore.cs:Add#1'),
     ('dispatch-SessionReportRules.cs-ParseGame-end_build', 'dispatch:SessionReportRules.cs:ParseGame[end_build]', 'CombatEvidenceCore.cs:Add#1'),
@@ -1299,6 +1309,7 @@ FIX5_ENDS = [
     ('dispatch-SessionReportRules.cs-ParseGame-match_id', 'dispatch:SessionReportRules.cs:ParseGame[match_id]', 'SessionReportRules.cs:Str'),
     ('dispatch-SessionReportRules.cs-ParseGame-picks', 'dispatch:SessionReportRules.cs:ParseGame[picks]', 'CombatEvidenceCore.cs:Add#1'),
     ('dispatch-SessionReportRules.cs-ParseGame-points', 'dispatch:SessionReportRules.cs:ParseGame[points]', 'SessionReportRules.cs:Members#1'),
+    ('dispatch-SessionReportRules.cs-ParseGame-pstats', 'dispatch:SessionReportRules.cs:ParseGame[pstats]', 'SessionReportPlayStats.cs:ParsePlayParts'),
     ('dispatch-SessionReportRules.cs-ParseGame-scores', 'dispatch:SessionReportRules.cs:ParseGame[scores]', 'SessionReportRules.cs:Members#1'),
     ('dispatch-SessionReportRules.cs-ParseGame-settings', 'dispatch:SessionReportRules.cs:ParseGame[settings]', 'PortraitRenderDance.cs:Max'),
     ('dispatch-SessionReportRules.cs-ParseGame-started_at', 'dispatch:SessionReportRules.cs:ParseGame[started_at]', 'SessionReportRules.cs:Str'),
@@ -1312,6 +1323,7 @@ FIX5_ENDS = [
     ('dispatch-SessionReportRules.cs-Parse-games_omitted', 'dispatch:SessionReportRules.cs:Parse[games_omitted]', 'PortraitRenderDance.cs:Max'),
     ('dispatch-SessionReportRules.cs-Parse-kind', 'dispatch:SessionReportRules.cs:Parse[kind]', 'SessionReportRules.cs:Str'),
     ('dispatch-SessionReportRules.cs-Parse-players', 'dispatch:SessionReportRules.cs:Parse[players]', 'CombatEvidenceCore.cs:Add#1'),
+    ('dispatch-SessionReportRules.cs-Parse-pstats_v', 'dispatch:SessionReportRules.cs:Parse[pstats_v]', 'PortraitRenderDance.cs:Max'),
     ('dispatch-SessionReportRules.cs-Parse-set_summary', 'dispatch:SessionReportRules.cs:Parse[set_summary]', 'SessionReportRules.cs:ParseSummary'),
     ('dispatch-SettingsDescriptorWriters.g.cs-InvokeReset-SAnimCos', 'dispatch:SettingsDescriptorWriters.g.cs:InvokeReset[SAnimCos]', 'PlayerEffectCosmetic.cs:SetAnimatedCosmetics'),
     ('dispatch-SettingsDescriptorWriters.g.cs-InvokeReset-SBloom', 'dispatch:SettingsDescriptorWriters.g.cs:InvokeReset[SBloom]', 'Plugin.cs:Set#3'),
@@ -1919,7 +1931,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1142
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1152
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

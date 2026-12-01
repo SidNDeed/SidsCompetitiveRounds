@@ -147,7 +147,7 @@ def test_the_duplicate_comment_names_what_the_server_compares():
     window = src[src.index("TERMINAL AT ATTEMPT 1, and deliberately not queued"):][:1600]
     assert "200 with an echo when it AGREES" not in window, (
         "the comment again promises agreement-aware handling")
-    # r2 LOW (ApiClient.cs:20303): the previous wording asserted score-vector
+    # r2 LOW (ApiClient.cs:24217): the previous wording asserted score-vector
     # comparison and quarantine as FACTS about the deployed backend, and
     # neither was true of the build this client shipped against. The comment
     # may state them as REQUIRED behaviour; it may not state them as observed.

@@ -1326,6 +1326,18 @@ class HealthResponse(BaseModel):
     # (the standby, and the primary before its first census). A measured
     # value, not a marker.
     quarantine_needs_decision: int
+    # held_report_rewrite_owed / _oldest_s / _unable: the held-report walk of
+    # item 43 (main._qscrub_health). owed: how many account deletions are
+    # still owed a walk of the held reports (deleted_steam_ids rows whose
+    # held_rewritten_at is NULL) by this process's last probe; oldest_s the
+    # age in seconds of the oldest of them; both -1 before a probe, on the
+    # standby and without the signing secret, while a failed pass keeps the
+    # last probe's two values (unable then says so). unable: why the pass cannot
+    # work ("no signing secret", "standby", "pass failed", "not run"), or ""
+    # when it ran. Measured values, not markers.
+    held_report_rewrite_owed: int
+    held_report_rewrite_oldest_s: int
+    held_report_rewrite_unable: str
     # ban_cap_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_CAP_BUILD; 1 = this build writes an end on every
     # ban, at most models.BAN_MAX_HOURS after its start). It names build
@@ -1382,6 +1394,13 @@ class HealthResponse(BaseModel):
     # 1186). Probed by the release train and read by nothing else (#306). No
     # default, as above. Absent on any build before it.
     modlog_build: int
+    # admin_overview_build: release-train verification plumbing, not a design
+    # mechanism (main._ADMIN_OVERVIEW_BUILD; 1 = this build serves the admin
+    # pages' three reads and writes activity_hourly, migration 432). It names
+    # build identity only. A code constant, equal on both roles by
+    # construction. Read by the train and by the client's admin pages. No
+    # default, as above. Absent on any build before it.
+    admin_overview_build: int
     # qapply_build: release-train verification plumbing, not a design
     # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
     # FFA report and its Credit route pays XP and gold without ratings). It
@@ -1460,6 +1479,16 @@ class HealthResponse(BaseModel):
     # and read by nothing else (#306). No default, as above. Absent on any
     # build before it.
     review_calibrate_build: int
+    # session_stats_build: the build marker of the session report's play figures
+    # (SESSION-STATS-1), release-train verification plumbing, not a design
+    # mechanism (main._SESSION_STATS_BUILD; 1 = this build attaches the measured
+    # play figures to a session report asked for with stats=1). It names build
+    # identity only. A code constant, equal on both roles by construction, so the
+    # train can read it through the edge; the figures show only in such a report,
+    # so this is the key that tells a stale box from a refreshed one (learnings
+    # 780, 794, 1186). Probed by the release train and read by nothing else
+    # (#306). No default, as above. Absent on any build before it.
+    session_stats_build: int
     # build_manifest: the SHA-256 of the build-manifest.json this image's build
     # wrote (build_manifest.py: the build context's digest and the identity of
     # every installed wheel and .deb), "absent" when the process was not

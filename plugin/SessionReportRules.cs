@@ -82,6 +82,11 @@ namespace CompetitiveRounds
             /// <summary>Board row 30e: the rounds this FFA game was played to
             /// (settings.score_target); 0 when the settings are not known.</summary>
             public int ScoreTarget;
+            /// <summary>SESSION-STATS-1, FORM B: the players' block timing and
+            /// play stats for this game (`pstats`, one part per participant, the
+            /// asker's own first), null when the body carries none (a client
+            /// that did not ask, or a server before the part).</summary>
+            public List<PlayStats> PStats;
         }
 
         internal sealed class RatingEntry { public float? Before, After; public float Delta; }
@@ -104,6 +109,9 @@ namespace CompetitiveRounds
             public bool HasTotals;
             public readonly Dictionary<string, int> GoldTotal = new Dictionary<string, int>();
             public readonly Dictionary<string, int> XpTotal = new Dictionary<string, int>();
+            /// <summary>SESSION-STATS-1: the part's form (`pstats_v`, 0 when the
+            /// body has no part; FORM B is 2).</summary>
+            public int PStatsV;
         }
 
         // -- parse --------------------------------------------------------------
@@ -142,6 +150,7 @@ namespace CompetitiveRounds
                         }
                         break;
                     case "set_summary": ParseSummary(kv.Value, env); break;
+                    case "pstats_v": env.PStatsV = Math.Max(0, (int)Num(kv.Value, 0f)); break;
                 }
             }
             return env;
@@ -251,6 +260,7 @@ namespace CompetitiveRounds
                             g.Totals[pl.Key] = tot;
                         }
                         break;
+                    case "pstats": g.PStats = ParsePlayParts(kv.Value); break;
                 }
             }
             return string.IsNullOrEmpty(g.MatchId) ? null : g;
@@ -1007,6 +1017,39 @@ namespace CompetitiveRounds
             if (float.IsNaN(configured) || float.IsInfinity(configured) || configured <= 0f)
                 return BROADCAST_PAGE_SECONDS;
             return Math.Min(BROADCAST_PAGE_MAX_SECONDS, Math.Max(BROADCAST_PAGE_MIN_SECONDS, configured));
+        }
+
+        /// <summary>SESSION-STATS-1, RULING-11: the "Your play" page stays on the
+        /// stream this many times the standard page dwell (the loop repeats, so
+        /// its time matters more than its place). One number changes it.</summary>
+        internal const float BROADCAST_MINE_PAGE_TIMES = 2f;
+
+        /// <summary>SESSION-STATS-1, QUESTION-8 (B) (RULING-14): the stream draws
+        /// the "Your play" set page under this scale of its own, so it reads from
+        /// a video as the taken mock-up does; F5 keeps the view's sizes. One
+        /// number changes it.</summary>
+        internal const float STREAM_MINE_SCALE = 1.6f;
+
+        /// <summary>Whether the set page, `pageH` high at scale 1 and laid across
+        /// the body's width, drawn under scale `k` stays inside the body
+        /// (bx, by, bw, bh) and inside the frame (sw x sh): nothing cut at an
+        /// edge and nothing over the footer.</summary>
+        internal static bool StreamPageFits(float bx, float by, float bw, float bh, float pageH, float k, float sw, float sh)
+            => k > 0f && bx >= 0f && by >= 0f && bx + bw <= sw && pageH * k <= bh && by + pageH * k <= sh;
+
+        /// <summary>The scale the stream draws the set page under: STREAM_MINE_SCALE
+        /// where it fits (StreamPageFits), else 1, so a smaller window never cuts it.</summary>
+        internal static float StreamPageScale(float bx, float by, float bw, float bh, float pageH, float sw, float sh)
+            => StreamPageFits(bx, by, bw, bh, pageH, STREAM_MINE_SCALE, sw, sh) ? STREAM_MINE_SCALE : 1f;
+
+        /// <summary>The dwell of page `page` of the broadcaster's walk: the
+        /// standard dwell (BroadcastPageDwell of the configured seconds), times
+        /// BROADCAST_MINE_PAGE_TIMES on the "Your play" pages, which stand from
+        /// `firstMine` for `minePages` pages (0 when the body has no part).</summary>
+        internal static float BroadcastDwellOf(int page, int firstMine, int minePages, float configured)
+        {
+            float d = BroadcastPageDwell(configured);
+            return minePages > 0 && page >= firstMine && page < firstMine + minePages ? d * BROADCAST_MINE_PAGE_TIMES : d;
         }
 
         /// <summary>The page after `page` in the broadcaster's walk, or -1 once

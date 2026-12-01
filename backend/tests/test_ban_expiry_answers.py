@@ -550,6 +550,7 @@ def test_no_reader_of_player_bans_keeps_state_between_calls():
     # ban read, the one-row check, the tournaments check, and their callers
     for must in [("main.py", "_presence_online_ids_shown"), ("main.py", "_is_banned"),
                  ("tournaments.py", "_player_id_banned"), ("main.py", "presence_ping"),
+                 ("main.py", "_activity_online_count"),
                  ("main.py", "queue_count")]:
         assert must in walk, must
     # every allowed caller state is still there (an allow-list row cannot go stale)

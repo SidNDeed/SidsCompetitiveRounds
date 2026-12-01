@@ -1667,3 +1667,79 @@ def test_the_read_gate_guarantees_each_have_a_case(harness_run, name):
     assert line.startswith("[readgate] PASS"), line
     assert " | got=" in line and not line.rstrip().endswith("| got="), (
         "the case printed no measurement: " + line)
+
+
+# -- SESSION-STATS-1: the "Your play" page's rules (SessionReportPlayStats.cs) --
+
+@pytest.mark.parametrize("name", [
+    "pstats: the part's form word and the players' lanes parse, the asker's first",
+    "pstats: a game's offsets and forms are parallel and in order",
+    "pstats: counts, aim, reaction, cycles and reloads parse",
+    "pstats: a cut game keeps its bar and says it was cut; null lists read as not measured",
+    "pstats: a past-retention game and a mode game draw no bar",
+    "bar: the set merges only the games that draw a bar",
+    "bar: a press beyond the axis is counted at its end, never a line inside it",
+    "bar: the range is fixed at -800 to +400 ms whatever the values (R22)",
+    "bar: lines sit at their ms on the -800..+400 axis and 0 is the contact",
+    "bar: the middle press is the lower middle of all offsets",
+    "bar (control): no game with a bar is no bar, never a bar of zero",
+    "bar R22 (control): the real bar holds the fixed axis and counts every press beyond it",
+    "bar R22 mutant (a): a range read from the report's data reds the fixed-axis claim",
+    "bar R22 mutant (b): a value beyond the range dropped without its count reds the count claim",
+    "middle: lower middle of an even list, an observed value",
+    "aim: the summed histogram's middle bin",
+    "bounds: offsets cap at 64 and reaction values at 48",
+    "pstats: an unknown state reads as no record",
+    "pstats: a part that did not fit reads as omit and adds nothing to the set bar (T10)",
+    "pstats (control): a body without the part has version 0 and no game part",
+    "pstats B: each lane reads only its own player's parts",
+    "pstats B: one player's missing part never blanks the other's (T5 per player)",
+    "pstats B: at most 8 parts; an unnamed or repeated part is not read",
+    "pstats B (control): a first-form body (one object per game) reads as no part",
+    "pstats B mutant: a lane read by place, not by name, reds the own-parts claim (control green)",
+    "pages: 24 game rows over the first page and two more",
+    "pages (control): a short set is one page; no room on the first moves every row on",
+    # T12 client part (RULING-10, RULING-11, RULING-12)
+    "aim (ii): the record's mrad reads as degrees with one decimal",
+    "mark (a): one shape per state, the lane's and the key's: active one full line, not active the same line broken in its middle",
+    "head (iii): a tile's head wraps by words into two rows, none wider than the tile",
+    "head (iii): a word wider than a row is split and a third row ends the second with dots, never past the edge",
+    "head (iii) (control): a short head is one row, unchanged",
+    "stream: the set page is one page when the body carries the part, none without it",
+    "stream: the set page stays twice the standard page time, every other page once",
+    # QUESTION-8 (B), RULING-14
+    "stream scale: at the broadcast's 1920x1080 the set page draws under its own scale, inside the body and the frame",
+    "stream scale mutants: a scale the body cannot hold, or the game rows drawn too, is refused; a small window draws at 1",
+    # RULING-16 F-A (one top for both aim pictures) and F-G (the shared middle vectors)
+    "aim F-A: both players' aim pictures stand on one top: the flatter side's tallest bar is lower by the ratio of the two largest shares",
+    "aim F-A mutant: each side drawn against its own top reds the one-top claim (control green)",
+    "aim F-A (control): a side with no histogram, or a total of zero, draws nothing",
+    "middle F-G: the client's middle gives each shared vector's value",
+    "middle F-G mutant: the upper middle reds the shared vectors (control green)",
+    # RULING-17 FIX 1 (the lanes come from the games' players)
+    "lanes FIX 1: a one-game set with the asker's record unread keeps two lanes; the other lane's numbers are the plain set's; the stream shows the page as F5 builds it",
+    "lanes FIX 1: a one-game set with the other player's record unread keeps two lanes; the asker's numbers are the plain set's; the stream shows the page as F5 builds it",
+    "lanes FIX 1: a one-game set with both records unread keeps two lanes, neither with a part; the stream shows the page as F5 builds it",
+    "lanes FIX 1 mutant (a): lanes from the parts that arrived red the both-unread set (control green)",
+    "lanes FIX 1 mutant (b): the stream deciding by its own condition reds the both-unread set (control green)",
+    # RULING-17 FIX 2 (a missing measurement is never a zero)
+    "cyc FIX 2: the units and magazine lists parse apart, neither cut to the other; a list left out reads as no middle, never 0",
+    "cyc FIX 2 mutant: the lists cut to a common length red the apart claim (control green)",
+    # RULING-17 FIX 5 (the page shows the sum the shares are over)
+    "aim FIX 5: the number beside the aim picture is its bin sum, the sum the shares are over, not the record's volley count",
+])
+def test_the_your_play_page_rules_each_have_a_case(harness_run, name):
+    """SESSION-STATS-1: the part's parse, the timing bar's places and counts,
+    the middles, the bounds and the page packing, executed (A3, A4, A6)."""
+    line = _named_case(harness_run, name, "sessionreport")
+    assert line.startswith("[sessionreport] PASS"), line
+
+
+def test_the_your_play_rules_compile_into_the_harness_and_ship_no_fixture():
+    csproj = HARNESS.read_text(encoding="utf-8")
+    included = re.findall(r'<Compile Include="([^"]+)"', csproj)
+    assert any(p.endswith("plugin/SessionReportPlayStats.cs") for p in included)
+    assert "SessionReportPlayStatsSelfTest.cs" in included
+    plugin_proj = (REPO / "plugin" / "CompetitiveRounds.csproj").read_text(encoding="utf-8")
+    assert "SessionReportPlayStatsSelfTest" not in plugin_proj
+    assert not (REPO / "plugin" / "SessionReportPlayStatsSelfTest.cs").exists()

@@ -93,8 +93,8 @@ class _Db:
             # the exclusion's insert returns the id of the row it stored, none when one stood (MODLOG-1 K1)
             return _Res([(EXCLUSION_ID,)] if self.rowcount else [])
         if sql.startswith("UPDATE match_report_quarantine") and "RETURNING player_ids, mode" in sql:
-            # the discard's UPDATE returns the row it changed (MODLOG-1)
-            return _Res([{"player_ids": [], "mode": "1v1"}] if self.rowcount else [])
+            # the discard's UPDATE returns the row it changed (MODLOG-1) and whether it kept the note (item 43)
+            return _Res([{"player_ids": [], "mode": "1v1", "note_gone": False}] if self.rowcount else [])
         return _Res(rowcount=self.rowcount)
 
     def begin_nested(self):

@@ -338,6 +338,7 @@ SeatEvidence.cs	SeatEvidence	ShotArrived	GetPlayerWithActorID	R	the seat evidenc
 SeatEvidence.cs	SeatEvidence	ShotArrived	Sender	R	the seat evidence record: a raw fact written into the record the server judges; it decides no count, damage, block, hit or result (a shot is noted only from the opponent's actor)	
 SessionReportModel.cs	SessionReportModel	BlockHeader	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportModel.cs	SessionReportModel	Build	RoomPlayers	N	the session report model's own player list (SessionReportModel.cs:98, 461), not the room's	
+SessionReportModel.cs	SessionReportModel	BuildSide	RoomPlayers	N	the session report model's own player list (Model.Players, filled in Build from the parsed Envelope.Players), not the room's	
 SessionReportModel.cs	SessionReportModel	BuildTotalsPages	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportModel.cs	SessionReportModel	FfaScoreLabel	RoomPlayers	N	the session report model's own player list (SessionReportModel.cs:98, 461), not the room's	
 SessionReportModel.cs	SessionReportModel	FillTable	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	

@@ -292,6 +292,20 @@ _M426_TABLE = re.search(
     open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sql", "426_ffa_game_claims.sql"),
          encoding="utf-8").read(), re.S).group(0)
 SCHEMA += ";\nDROP TABLE IF EXISTS ffa_game_claims CASCADE;\n" + _M426_TABLE[:-1]
+# The deletion ledger (018's table) and migration 428's two columns and its
+# index (item 43: the held rows' scrub record, which the triage read, the
+# digest and the Admin list select, and the ledger they read), each read
+# from its own file.
+_SQL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sql")
+_M018_TABLE = re.search(r"CREATE TABLE IF NOT EXISTS deleted_steam_ids \(.*?\n\);",
+                        open(os.path.join(_SQL_DIR, "018_deleted_steam_ids.sql"), encoding="utf-8").read(),
+                        re.S).group(0)
+_M428_DDL = re.findall(r"^(?:ALTER TABLE|CREATE INDEX) .*?;",
+                       open(os.path.join(_SQL_DIR, "428_held_report_scrub_record.sql"), encoding="utf-8").read(),
+                       re.S | re.M)
+assert len(_M428_DDL) == 3, _M428_DDL
+SCHEMA += (";\nDROP TABLE IF EXISTS deleted_steam_ids CASCADE;\n" + _M018_TABLE + "\n"
+           + "\n".join(_M428_DDL)[:-1])
 
 WATCHED = ("match_report_quarantine", "ffa_matches", "ffa_match_players", "ffa_lobbies", "team_series")
 TEN = WATCHED[:4] + ("players", "glicko_ratings_ffa", "rating_history", "gold_transactions",
@@ -2380,7 +2394,7 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
     assert [w for w in _writes_to(upd) if w is not None] == ["admin_discard_quarantine"]
     consts = _module_writer_constants(upd)
     assert sorted(consts) == ["_QAPPLY_SQL_ACCEPTED", "_QAPPLY_SQL_CREDITED", "_QDIG_SQL_JANITOR_FILE",
-                              "_QDIG_SQL_POSTED_NEW", "_QDIG_SQL_POSTED_REMINDER"]
+                              "_QDIG_SQL_POSTED_NEW", "_QDIG_SQL_POSTED_REMINDER", "_QSCRUB_SQL_WRITE"]
     assert _writes_to(upd).count(None) == len(consts)
     sets = {k: " ".join(v.split()).split(" SET ", 1)[1].rsplit(" WHERE ", 1)[0] for k, v in consts.items()}
     review = ("reviewed_at = NOW(), review_note = CAST(:note AS text), reviewed_by = (SELECT id FROM players "
@@ -2391,7 +2405,13 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
         "_QDIG_SQL_JANITOR_FILE": "status = 'filed', reviewed_at = NOW(), reviewed_by = NULL, "
                                   "review_note = CAST(:note AS text)",
         "_QDIG_SQL_POSTED_NEW": "digest_posted_at = NOW()",
-        "_QDIG_SQL_POSTED_REMINDER": "digest_reminded_at = NOW()"}
+        "_QDIG_SQL_POSTED_REMINDER": "digest_reminded_at = NOW()",
+        # Item 43: the walk's rewrite of a deleted participant's text; it writes review_note and leaves
+        # status and the review columns reviewed_at and reviewed_by.
+        "_QSCRUB_SQL_WRITE": "payload = CAST(:pl AS jsonb), review_note = CAST(:note AS text), "
+                             "scrub_record = CAST(:rec AS jsonb)"}
+    assert " ".join(consts["_QSCRUB_SQL_WRITE"].split()).rsplit(" WHERE ", 1)[1] == "id = CAST(:id AS uuid)"
+    assert _users_of("_QSCRUB_SQL_WRITE") == ["_qscrub_rewrite_row"]
     assert all("status = 'pending'" in " ".join(v.split()) for k, v in consts.items() if k.startswith("_QDIG_"))
     assert all(" ".join(v.split()).rsplit(" WHERE ", 1)[1] == "id = CAST(:qid AS uuid) RETURNING id"
                for k, v in consts.items() if k.startswith("_QAPPLY_"))

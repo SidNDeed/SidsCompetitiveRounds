@@ -284,6 +284,67 @@ def test_receive_window(receipts, amount, want):
     assert m._pc_trade_gold_window(receipts, 86400.0, 4000, amount) == want
 
 
+@pytest.mark.parametrize("window,age", [(86400.0, -0.5), (86400.0, -60.0), (604800.0, -0.5), (604800.0, -60.0)])
+def test_a_receipt_with_an_age_below_zero_waits_the_window(window, age):
+    """TRADE-WAIT-BOUND-1. An age is now(), the reading transaction's start,
+    less the receipt's stored time, the start of the accept that wrote it. A
+    reader that began before that accept and read the receipt after it
+    committed (it waited for the players' locks in between) reads an age
+    below zero. For these ages the receipt counts and the wait equals the window."""
+    assert _main()._pc_trade_gold_window([(4000, age)], window, 4000, 1) == (4000, int(window))
+
+
+@pytest.mark.parametrize("window", [86400.0, 604800.0])   # boundary cases: pass before the bound and after it
+def test_a_receipt_of_age_zero_waits_the_window(window):
+    assert _main()._pc_trade_gold_window([(4000, 0.0)], window, 4000, 1) == (4000, int(window))
+
+
+def test_control_a_receipt_ten_seconds_old_waits_the_window_less_ten():
+    """The planted control: true before the bound and after it."""
+    assert _main()._pc_trade_gold_window([(4000, 10.0)], 86400.0, 4000, 1) == (4000, 86390)
+
+
+@pytest.mark.parametrize("window,age", [
+    (9007199254740995, -1.0), (9007199254740995, -1), (9007199254740995, 0.0), (9007199254740995, 0.5),
+    (9007199254740995, 0), (9007199254740993, -1),
+])
+def test_a_whole_number_window_above_two_to_the_53_still_bounds_the_wait(window, age):
+    """The review rounds' inputs: whole-number windows that a float cannot
+    hold exactly, with float and int ages at, below and above zero; for each
+    the wait equals the window, max(ceil(window_s), 1)."""
+    assert _main()._pc_trade_gold_window([(4000, age)], window, 4000, 1) == (4000, window)
+
+
+class _ScalarDb:
+    """Answers one statement with `value` as its scalar: the wait its SQL
+    computed as the stored time plus the window less now()."""
+    def __init__(self, value):
+        self.value = value
+
+    async def execute(self, *a, **k):
+        value = self.value
+
+        class _R:
+            def scalar_one_or_none(self):
+                return value
+        return _R()
+
+
+# The stub cannot see the statement's own windows; test_pc_trades.py's test_tg_*_two_minutes_from_its_end_* and test_tg_*_five_seconds_past_its_end_* cases pin them.
+@pytest.mark.parametrize("fn,args,key,unit", [
+    ("_pc_trade_freeze_left", ([VA],), "reversal_window_minutes", 60),
+    ("_pc_trade_decline_cooldown_left", (VA, VB), "decline_cooldown_hours", 3600),
+    ("_pc_trade_reversal_cooldown_left", ([VA, VB],), "reversal_cooldown_hours", 3600),
+])
+def test_a_wait_read_from_a_stored_time_is_at_most_its_window(fn, args, key, unit):
+    """A wait that the SQL reads as one minute over its window (the stored
+    time later than the reader's now()) answers the window."""
+    import decimal
+    window = unit * int(_pc.PC_TRADE[key])
+    got = asyncio.run(getattr(_main(), fn)(_ScalarDb(decimal.Decimal(window + 60)), *args))
+    assert got == window
+
+
 # ------------------------------------------- G3a: the read's capability
 
 @pytest.mark.parametrize("caps,want", [

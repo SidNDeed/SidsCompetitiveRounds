@@ -1733,7 +1733,13 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # retention pass's batch of each alternate-account signal table, one
     # DELETE whose row read is FOR UPDATE SKIP LOCKED (_alt_retention_batch).
     # Before it: 43/32/40/29.
+    # Item 43 adds one decline at one site and no waiter: the held-report
+    # walk's batch row lock (_QSCRUB_SQL_ROWS, FOR NO KEY UPDATE SKIP LOCKED,
+    # in _quarantine_scrub_pass); its identity keys and its walk lock are
+    # advisory locks, which this census does not list (the try forms never
+    # wait). Before it: 43/32/40/29.
     assert [r["func"] for r in census["declines"]].count("_qdig_janitor_pass") == 1, census["declines"]
+    assert [r["func"] for r in census["declines"]].count("_quarantine_scrub_pass") == 1, census["declines"]
     assert [r["func"] for r in census["waits"]].count("_qapply_gate") == 1, census["waits"]
     # The account deletion lane (claude/mdpl-1116) adds two declines at two
     # sites, both SKIP LOCKED, and no waiter: the deletion's two guards,
@@ -1751,11 +1757,14 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # ALT-BAN-1 (step 5): two declines at two sites more, no waiter: the
     # retention pass's regions and notices arms (_ban_retention_batch), each a
     # DELETE whose row read is FOR UPDATE OF x SKIP LOCKED. 48 + 2, 32, 45 + 2, 29.
+    # The stack of item 43 over main 05c4a5f1 (29 Nov 2026): item 43's one
+    # decline at one site on main's 50/32/47/29, so 50 + 1, 32, 47 + 1, 29
+    # (computed at the merge; the stack's closing commit measures it).
     assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
     assert [r["func"] for r in census["declines"]].count("_ban_retention_batch") == 2, census["declines"]
-    assert len(census["declines"]) == 50, census["declines"]
+    assert len(census["declines"]) == 51, census["declines"]
     assert len(census["waits"]) == 32, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 47, census["decline_sites"]
+    assert len(census["decline_sites"]) == 48, census["decline_sites"]
     assert len(census["wait_sites"]) == 29, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 
