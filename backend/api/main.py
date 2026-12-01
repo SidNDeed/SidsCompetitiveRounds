@@ -8409,7 +8409,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -8495,7 +8495,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -93109,3 +93109,17 @@ async def admin_player_file(admin_steam_id: str = Query(...),
     if body is None:
         raise HTTPException(status_code=404, detail="unknown_player")
     return body
+
+
+# ── the stored in-match hold's build marker (QCLOSE-1) ──────────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# the presence ping and the 1v1 live-points POST store a group's in-match time
+# (migration 437's columns), and every closer of a group in play carries the
+# stored hold in its own status statement. Reported on /health as
+# `qclose_build`, on both arms. It names build identity only (learnings 780,
+# 794, 1186): the lane adds no route and no answer key of its own, so without
+# this key the train could not tell a refreshed box from a stale one. A code
+# constant, equal on both boxes by construction. Absent on any build before
+# it. Defined at the end of the module, so nothing above it in main.py moves;
+# the health route reads it at request time.
+_QCLOSE_BUILD = 1
