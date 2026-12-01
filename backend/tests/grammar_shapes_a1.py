@@ -69,7 +69,7 @@ A1_SPANS = (
     ('main.py', 63119, '_team_color_holders', 51),
     ('main.py', 63139, '_stamp_team_series_colors', 249),
     ('main.py', 68093, '_asm_sqlstate', 119),
-    ('main.py', 70819, '_ffa_queue_poll_inner', 2939),
+    ('main.py', 70819, '_ffa_queue_poll_inner', 2993),
     ('main.py', 81863, '_assert_no_service_subject', 96),
     ('main.py', 81911, '_service_player_uuids', 191),  # MDPL class C: the lane's count at 1b1ecbe6 (+8)
     ('match_hold.py', 212, 'caps_token_sql', 16),
@@ -91,7 +91,7 @@ A1_SPANS = (
 )
 
 
-A1_NODES = 20518  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check)
+A1_NODES = 20572  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner)
 
 
 A1_SHAPES = frozenset({
@@ -2574,7 +2574,6 @@ A1_POSITIONS = frozenset({
     ("') \u2014 healing'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("') \u2014 resetting own row'", 'const', 'queue_poll', ('body[24]', 'body[3]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("')'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[4]')),
-    ("')'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[4]', 'value', 'args[0]', 'values[6]')),
     ("')'", 'const', '_team_lock_family_pick', ('body[10]', 'body[4]', 'value', 'args[0]', 'values[4]')),
     ("')'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[4]')),
     ("')'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[3]', 'value', 'args[0]', 'values[8]')),
@@ -2588,7 +2587,6 @@ A1_POSITIONS = frozenset({
     ("'); rediscovering '", 'const', 'queue_poll', ('body[28]', 'body[16]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("'); rediscovering ('", 'const', 'team_queue_poll', ('body[34]', 'body[13]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("', '", 'const', '_latch_sql', ('body[0]', 'value', 'func', 'value')),
-    ("', age '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[4]', 'value', 'args[0]', 'values[2]')),
     ("', age '", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[3]', 'value', 'args[0]', 'values[4]')),
     ("', stamping vanilla: '", 'const', '_stamp_team_series_colors', ('body[2]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("','", 'const', '_group_region', ('body[5]', 'value', 'values[0]', 'func', 'value')),
@@ -2706,7 +2704,6 @@ A1_POSITIONS = frozenset({
     ("'UPDATE team_series SET relocked_at = clock_timestamp() WHERE id = :sid'", 'const', '_team_relock_existing_series', ('body[6]', 'body[0]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'Use 2v2 rating once a player has either:\\n       - enough completed series (TEAM_TRUST_2V2_RATING_AFTER), OR\\n       - converged RD (rd <= TEAM_TRUST_2V2_RD_BELOW)\\n    Otherwise fall back to their 1v1 rating. RD path catches active players\\n    whose 2v2 rating is meaningful even before they hit the series threshold.'", 'const', '_team_balance_rating', ('body[0]', 'value')),
     ("'[FFA-LOCK] '", 'const', '_ffa_queue_poll_inner', ('body[33]', 'orelse[1]', 'value', 'args[0]', 'values[0]')),
-    ("'[FFA-LOCK] dead lock reset (lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[4]', 'value', 'args[0]', 'values[0]')),
     ("'[FFA-LOCK] lobby '", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'args[0]', 'values[0]')),
     ("'[FFA-LOCK] seat '", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[0]')),
     ("'[FFA-LOCK] sitting over \u2014 lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[0]')),
@@ -2776,7 +2773,6 @@ A1_POSITIONS = frozenset({
     ("'absent'", 'const', '_pick', ('body[8]', 'body[0]', 'body[0]', 'value')),
     ("'active'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'test', 'values[1]', 'comparators[0]')),
     ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'test', 'values[2]', 'comparators[0]')),
-    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'test', 'values[1]', 'comparators[0]')),
     ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[1]', 'comparators[0]')),
     ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[6]', 'value', 'values[1]', 'comparators[0]')),
     ("'active'", 'const', '_team_series_resumable', ('body[5]', 'test', 'comparators[0]')),
@@ -2800,9 +2796,7 @@ A1_POSITIONS = frozenset({
     ("'amount'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'orelse[0]', 'value', 'slice')),
     ("'amount'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'orelse[1]', 'value', 'value', 'args[2]', 'slice')),
     ("'an FFA lobby'", 'const', '_ffa_queue_poll_inner', ('body[49]', 'value', 'value', 'args[3]')),
-    ("'assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[0]', 'value', 'body')),
     ("'assembly_failed'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[0]', 'value', 'body')),
-    ("'assembly_timeout'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[0]', 'value', 'orelse')),
     ("'assembly_timeout'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[0]', 'value', 'orelse')),
     ("'at'", 'const', '_region_volumes', ('body[3]', 'test', 'values[0]', 'slice')),
     ("'at'", 'const', '_region_volumes', ('body[3]', 'test', 'values[1]', 'left', 'right', 'slice')),
@@ -2846,7 +2840,6 @@ A1_POSITIONS = frozenset({
     ("'dc_incomplete'", 'const', '_team_series_resumable', ('body[7]', 'test', 'comparators[0]')),
     ("'dc_manual_pending'", 'const', '_team_series_resumable', ('body[7]', 'body[0]', 'value', 'values[0]', 'comparators[0]')),
     ("'dc_paused'", 'const', '_team_series_resumable', ('body[6]', 'test', 'comparators[0]')),
-    ("'dead lock reset'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[2]', 'value', 'value', 'args[2]')),
     ("'defer'", 'const', '_team_lock_family_pick', ('body[4]', 'body[1]', 'body[0]', 'value', 'elts[0]')),
     ("'defer'", 'const', '_team_resolve_live_family', ('body[7]', 'body[1]', 'value', 'elts[0]')),
     ("'defer'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'body[15]', 'test', 'comparators[0]')),
@@ -3001,9 +2994,6 @@ A1_POSITIONS = frozenset({
     ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[2]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[2]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
@@ -3339,9 +3329,6 @@ A1_POSITIONS = frozenset({
     ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'keys[2]')),
     ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[2]', 'value', 'keys[2]')),
     ("'poll'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'values[2]')),
-    ("'poll'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'values[3]')),
-    ("'poll_assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'values[2]', 'body')),
-    ("'poll_dead_lock'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'values[2]', 'orelse')),
     ("'pref'", 'const', '_rules_members', ('body[6]', 'body[0]', 'value', 'elts[0]', 'args[0]', 'slice')),
     ("'preferred_side'", 'const', 'ovt_queue_poll', ('body[23]', 'value', 'values[0]', 'args[0]', 'generators[0]', 'ifs[0]', 'left', 'slice')),
     ("'preferred_team'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[0]', 'value', 'values[0]', 'args[0]')),
@@ -3372,7 +3359,6 @@ A1_POSITIONS = frozenset({
     ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[3]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[4]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[6]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[3]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'body[1]', 'value', 'keys[1]')),
@@ -3454,9 +3440,7 @@ A1_POSITIONS = frozenset({
     ("'ready_join'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[8]', 'value', 'keywords[0]', 'value')),
     ("'ready_timeout'", 'const', 'team_queue_poll', ('body[19]', 'body[10]', 'body[1]', 'body[3]', 'value', 'value', 'args[2]')),
     ("'rec_path'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[1]')),
-    ("'rec_path'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'keys[2]')),
     ("'rec_trigger'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[2]')),
-    ("'rec_trigger'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'keys[3]')),
     ("'refunded'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'orelse[2]', 'value')),
     ("'refusing rules read for unknown table '", 'const', '_rules_members', ('body[1]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
     ("'refusing to lock unknown parent table '", 'const', '_lock_snapshot_rows', ('body[2]', 'body[0]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
@@ -3513,7 +3497,6 @@ A1_POSITIONS = frozenset({
     ("'room_region'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'orelse[1]', 'value', 'slice')),
     ("'rr'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[7]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'rr'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[9]', 'value', 'value', 'args[1]', 'keys[1]')),
-    ("'rsn'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'rsn'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'rules'", 'const', '_team_relock_existing_series', ('body[2]', 'value', 'body', 'args[0]', 'slice')),
     ("'rules'", 'const', '_team_relock_existing_series', ('body[2]', 'value', 'test', 'left', 'slice')),
@@ -3528,7 +3511,6 @@ A1_POSITIONS = frozenset({
     ("'rules'", 'const', 'team_queue_poll', ('body[52]', 'value', 'value', 'args[1]', 'keys[6]')),
     ("'rules'", 'const', 'team_queue_poll', ('body[60]', 'value', 'value', 'args[1]', 'keys[4]')),
     ("'s my_ready='", 'const', 'queue_poll', ('body[24]', 'body[8]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[6]')),
-    ("'s, assembly_failed='", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[4]', 'value', 'args[0]', 'values[4]')),
     ("'s, assembly_failed='", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[3]', 'value', 'args[0]', 'values[6]')),
     ("'s.'", 'const', '_latch_sql', ('body[0]', 'value', 'args[0]', 'elt', 'left')),
     ("'same_card_rule'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[12]')),
@@ -3540,7 +3522,6 @@ A1_POSITIONS = frozenset({
     ("'score_target'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[8]')),
     ("'score_target'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[8]', 'slice')),
     ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'test', 'values[0]', 'comparators[0]')),
-    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[6]', 'value', 'values[0]')),
     ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'values[0]')),
     ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'body[1]', 'value', 'values[0]')),
     ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'values[0]')),
@@ -3594,12 +3575,6 @@ A1_POSITIONS = frozenset({
     ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[1]', 'value', 'value', 'args[1]', 'slice')),
     ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[2]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
     ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[2]', 'value', 'value', 'args[1]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[2]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[4]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[17]', 'value', 'value', 'args[1]', 'slice')),
     ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
     ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'test', 'values[1]', 'args[0]', 'slice')),
     ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[7]', 'value', 'values[1]', 'comparators[0]', 'slice')),
@@ -3746,8 +3721,6 @@ A1_POSITIONS = frozenset({
     ("'status'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'test', 'values[0]', 'left', 'slice')),
     ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'test', 'values[2]', 'left', 'slice')),
     ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'test', 'values[1]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[6]', 'value', 'keys[0]')),
     ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[1]', 'left', 'slice')),
     ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[6]', 'value', 'values[1]', 'left', 'slice')),
     ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[3]', 'value', 'keys[0]')),
@@ -3949,7 +3922,6 @@ A1_POSITIONS = frozenset({
     ("'x-region-pings'", 'const', 'queue_poll', ('body[4]', 'value', 'args[0]', 'args[0]')),
     ("'{ff, sc} from a JSONB value / dict / JSON text / None. Missing or\\n    malformed keys fall to the defaults \u2014 the conservative direction for both\\n    (FF ON is vanilla; SC OFF is a private roll).'", 'const', '_rules_normalize', ('body[0]', 'value')),
     ('" WHERE id=:lid AND status=\'active\'"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]', 'right')),
-    ('" WHERE id=:lid AND status=\'active\'"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]', 'right')),
     ('" formation contended out; the poll\'s "', 'const', 'team_queue_poll', ('body[34]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
     ('" resume contended out; the poll\'s "', 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
     ('"(name, hex) of the player\'s equipped body colour, or (None, None).\\n    kind=\'player_color\' \u2014 NOT kind=\'color\', which is the map-colour system."', 'const', '_player_body_color', ('body[0]', 'value')),
@@ -3962,7 +3934,6 @@ A1_POSITIONS = frozenset({
     ('"Compute + persist both teams\' colour identity on a just-created\\n    team_series row. Best-effort: a cosmetic lookup failure must never take\\n    a lock/Start/continuation down with it."', 'const', '_stamp_team_series_colors', ('body[0]', 'value')),
     ('"Core of the same-four family resolution (r1 finding 5; r2 HIGH 2/3\\n    made it a SHARED primitive \u2014 the queue matcher, the hosted-lobby Start\\n    and the continuation endpoint are all same-four creation funnels and\\n    each must resolve the WHOLE family, never a newest-row probe).\\n\\n    CONTRACT: the caller already holds _team_quartet_lock for these four.\\n    Enumerates every live same-four row, locks each (SKIP LOCKED),\\n    supersedes zero-game husks (cancel + bet reconcile), and picks the\\n    authoritative resumable row per _team_series_resumable.\\n\\n    Returns (\'picked\', row) with the authoritative row LOCKED; (\'fresh\',\\n    None) when nothing is resumable and an insert may proceed; (\'defer\',\\n    None) when a family row is visible but locked elsewhere (admin resolve,\\n    DC report, janitor) \u2014 never mint a duplicate while the authoritative\\n    row is in motion.\\n\\n    Partition intent (r1 finding 11): when req_t1/req_t2 are given, a\\n    played series whose stored split differs from the REQUESTED split (side\\n    swap tolerated) is not resumable \u2014 a deliberate re-split starts a fresh\\n    series; the old row is left for the janitor/admin rather than cancelled\\n    (it has real results and bets). Zero-game husks are superseded\\n    regardless of partition."', 'const', '_team_lock_family_pick', ('body[0]', 'value')),
     ('"DELETE FROM ovt_queue WHERE player_id = :pid AND status = \'lobby\'"', 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"DELETE FROM queue_leases WHERE mode = \'ffa\' AND group_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[2]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'ffa\' AND group_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'ovt\' AND group_id = :lid"', 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'ovt\' AND group_id = :lid"', 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
@@ -3985,7 +3956,6 @@ A1_POSITIONS = frozenset({
     ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'10 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[19]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[18]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[1]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[5]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"SELECT COUNT(*) FROM ovt_queue WHERE series_id = :lid   AND status = \'lobby\' AND "', 'const', 'ovt_queue_poll', ('body[15]', 'body[5]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]', 'values[0]')),
     ('"SELECT COUNT(*) FROM ovt_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'"', 'const', 'ovt_queue_poll', ('body[22]', 'body[1]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"SELECT COUNT(*) FROM ovt_queue WHERE status = \'searching\'"', 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[5]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
@@ -4001,7 +3971,6 @@ A1_POSITIONS = frozenset({
     ('"The rule\'s LAST tie-break: matches played per region over the last 45\\n    days \u2014 tournaments._region_candidate_volumes, the count the tournament\\n    region pick already uses (c2 M2; the process\'s 7-day sighting counts\\n    stood in for it before). One query per process per\\n    REGION_VOLUMES_CACHE_S, on the caller\'s session under a savepoint;\\n    unavailable -> the last cached answer, or nothing (a tie-break only,\\n    never liveness)."', 'const', '_region_volumes', ('body[0]', 'value')),
     ('"Today\'s freshness test of `_team_series_resumable` (any of\\n    created_at, room_issued_at, last_game_at under the window) with every\\n    anchor measured by `anchor_fresh`."', 'const', 'series_fresh', ('body[0]', 'value')),
     ('"Today\'s multiplayer pick made deterministic: the most common non-empty\\n    home region among the rows, ties to the lexically first code (the old\\n    `max(set(...), key=count)` broke ties by set order, i.e. by the process\'s\\n    hash seed; 1v2\'s first-non-empty seat-order bias is retired with it \u2014\\n    recorded deviation, R1-22), `default` when nobody has one. The v4 rule\\n    recomputes its own baseline from the same homes with the R3 tie policy;\\n    this value is the fallback the rule returns on any error."', 'const', '_region_mode_of', ('body[0]', 'value')),
-    ('"UPDATE ffa_lobbies SET status=\'canceled\', invalidation_reason=:rsn,       invalidated_at=NOW(),"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left')),
     ('"UPDATE ffa_lobbies SET status=\'completed\', completed_at=NOW(),"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left')),
     ('"UPDATE ovt_series SET status=\'canceled\', invalidation_reason=:rsn,       invalidated_at=NOW() WHERE id=:sid AND status=\'active\'"', 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"UPDATE ovt_series SET status=\'canceled\', invalidation_reason=\'sitting_abandoned\',       invalidated_at=NOW() WHERE id=:sid AND status=\'active\'"', 'const', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
@@ -4013,7 +3982,6 @@ A1_POSITIONS = frozenset({
     ('"[FFA-LOBBY] INVARIANT: \'lobby\' row survived Start on active lobby "', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
     ('"\' is not terminal here"', 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[3]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ('"\\n                    UPDATE ranked_queue\\n                    SET status = \'matched\', matched_with = :opp_id,\\n                        room_name = NULL, room_region = NULL, ready = false, matched_at = :mat\\n                    WHERE player_id = :pid\\n                "', 'const', 'queue_poll', ('body[28]', 'body[18]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"\\n                UPDATE ffa_queue SET status=\'searching\', series_id=NULL, slot=NULL,\\n                       room_name=NULL, room_region=NULL, matched_at=NULL, joined_at=NOW(),\\n                       held_until=NULL, held_lobby=NULL\\n                 WHERE series_id = :lid\\n            "', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n                UPDATE team_queue\\n                   SET status = \'matched\',\\n                       series_id = :sid,\\n                       team_assigned = :t,\\n                       matched_at = NOW(),\\n                       rules = CAST(:rules AS JSONB)\\n                 WHERE player_id = :pid\\n            "', 'const', '_team_relock_existing_series', ('body[3]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            INSERT INTO team_series (id, t1a_id, t1b_id, t2a_id, t2b_id,\\n                                     status, was_auto_balanced, created_at, rules)\\n            VALUES (:sid, :t1a, :t1b, :t2a, :t2b, \'active\', :wab, NOW(),\\n                    CAST(:rules AS JSONB))\\n        "', 'const', 'team_queue_poll', ('body[52]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            SELECT id, t1a_id, t1b_id, t2a_id, t2b_id\\n              FROM team_series ts\\n             WHERE :pid IN (t1a_id, t1b_id, t2a_id, t2b_id)\\n               AND ((status = \'dc_paused\' AND dc_grace_until > NOW())\\n                 OR (status = \'dc_incomplete\'\\n                     AND invalidation_reason = \'dc_manual_pending\'\\n                     AND (created_at > NOW() - INTERVAL \'30 minutes\'\\n                          OR EXISTS (SELECT 1 FROM team_matches tm\\n                                      WHERE tm.series_id = ts.id\\n                                        AND tm.ended_at > NOW() - INTERVAL \'30 minutes\'))))\\n             ORDER BY created_at DESC\\n             LIMIT 1\\n        "', 'const', 'team_queue_poll', ('body[29]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
@@ -4068,7 +4036,6 @@ A1_POSITIONS = frozenset({
     ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'comparators[0]')),
     ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'left', 'args[0]', 'values[1]')),
     ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[5]', 'value', 'values[1]')),
     ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'orelse')),
     ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[2]', 'comparators[0]')),
     ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[2]', 'left', 'args[0]', 'values[1]')),
@@ -4407,8 +4374,6 @@ A1_POSITIONS = frozenset({
     ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[3]', 'comparators[0]')),
     ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[1]', 'comparators[0]')),
     ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'test', 'values[1]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'test', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'test', 'comparators[0]')),
     ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[1]', 'test', 'comparators[0]')),
     ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'test', 'comparators[0]')),
     ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[0]', 'comparators[0]')),
@@ -4666,8 +4631,6 @@ A1_POSITIONS = frozenset({
     ('commit', 'end', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[2]', 'value', 'value')),
     ('commit', 'end', '_ffa_queue_poll_inner', ('body[13]', 'body[8]', 'value', 'value')),
     ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[3]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[3]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[16]', 'value', 'value')),
     ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[1]', 'value', 'value')),
     ('commit', 'end', '_ffa_queue_poll_inner', ('body[15]', 'value', 'value')),
     ('commit', 'end', '_ffa_queue_poll_inner', ('body[21]', 'body[0]', 'value', 'value')),
@@ -4900,6 +4863,103 @@ A1_POSITIONS = frozenset({
     ("' peer rows, not 3'", 'const', 'team_queue_poll', ('body[67]', 'body[0]', 'exc', 'args[0]', 'values[4]')),
     ('"team_queue_poll: the matching\'s own read of series "', 'const', 'team_queue_poll', ('body[67]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
     ('3', 'const', 'team_queue_poll', ('body[67]', 'test', 'comparators[0]')),
+    # QCLOSE-1 item 7 (the integrator's ruling of 2026-12-01T16:02:18Z; the dead-lock reset as two plain ifs,
+    # 31f7fd77): the lane's own positions in _ffa_queue_poll_inner, admitted BY HAND, nothing regenerated; each
+    # copied from the sibling's output (ai-collab/qclose-1201/7c-sibling-47b4da0f.txt), its line read at
+    # 47b4da0f. The 37 positions the block's new form vacated are removed
+    # (ai-collab/qclose-1201/7c-keys-new-dead-47b4da0f.txt): 2355 - 37 + 46 = 2364.
+    # main.py:71206 _ffa_queue_poll_inner: a constant of the reset flag set false ahead of the two ifs, NEW (31f7fd77)
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'value')),
+    # main.py:71208 _ffa_queue_poll_inner: a constant of the reset flag set true in the first if, NEW (31f7fd77)
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[0]', 'value')),
+    # main.py:71209 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'test', 'values[0]', 'comparators[0]')),
+    # main.py:71209 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
+    # main.py:71209 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'test', 'values[1]', 'left', 'slice')),
+    # main.py:71210 _ffa_queue_poll_inner: a constant of the choice of the cancel reason, MOVED (31f7fd77)
+    ("'assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[0]', 'value', 'body')),
+    # main.py:71210 _ffa_queue_poll_inner: a constant of the choice of the cancel reason, MOVED (31f7fd77)
+    ("'assembly_timeout'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[0]', 'value', 'orelse')),
+    # main.py:71215 _ffa_queue_poll_inner: a constant the stored hold adds to the lobby cancel, NEW (1bfe9f67)
+    ("') RETURNING id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'right')),
+    # main.py:71214 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, its text extended by the stored hold (1bfe9f67), MOVED (31f7fd77)
+    ('" WHERE id=:lid AND status=\'active\' AND (CAST(:qheal AS BOOLEAN) OR NOT "', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left', 'right')),
+    # main.py:71212 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ('"UPDATE ffa_lobbies SET status=\'canceled\', invalidation_reason=:rsn,       invalidated_at=NOW(),"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left', 'left', 'left')),
+    # main.py:71217 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    # main.py:71217 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'rsn'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
+    # main.py:71217 _ffa_queue_poll_inner: a constant the stored hold adds to the lobby cancel, NEW (1bfe9f67)
+    ("'qheal'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[2]')),
+    # main.py:71218 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'rec_path'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[3]')),
+    # main.py:71219 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'rec_trigger'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[4]')),
+    # main.py:71219 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'poll'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[4]')),
+    # main.py:71217 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    # main.py:71218 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'poll_assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[3]', 'body')),
+    # main.py:71218 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'poll_dead_lock'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[3]', 'orelse')),
+    # main.py:71220 _ffa_queue_poll_inner: a constant of the test for a returned row ahead of the bet reconcile, NEW (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'test', 'comparators[0]')),
+    # main.py:71221 _ffa_queue_poll_inner: a constant of the bet reconcile, only after a returned row, MOVED (31f7fd77)
+    ("'dead lock reset'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'body[0]', 'value', 'value', 'args[2]')),
+    # main.py:71221 _ffa_queue_poll_inner: a constant of the bet reconcile, only after a returned row, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'body[0]', 'value', 'value', 'args[1]', 'slice')),
+    # main.py:71222 _ffa_queue_poll_inner: a constant of the test for no returned row, NEW (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'test', 'comparators[0]')),
+    # main.py:71223 _ffa_queue_poll_inner: a constant of the reset flag set false when no row returns, NEW (31f7fd77)
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[0]', 'value')),
+    # main.py:71224 _ffa_queue_poll_inner: a constant of the log line when no row returns, NEW (31f7fd77)
+    ("'[FFA-LOCK] dead lock reset returned no row (stored hold, or no longer active): lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[1]', 'value', 'args[0]', 'values[0]')),
+    # main.py:71225 _ffa_queue_poll_inner: a constant of the log line when no row returns, NEW (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[1]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
+    # main.py:71227 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
+    ('"\\n                UPDATE ffa_queue SET status=\'searching\', series_id=NULL, slot=NULL,\\n                       room_name=NULL, room_region=NULL, matched_at=NULL, joined_at=NOW(),\\n                       held_until=NULL, held_lobby=NULL\\n                 WHERE series_id = :lid\\n            "', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
+    # main.py:71232 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
+    # main.py:71232 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    # main.py:71241 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
+    ('"DELETE FROM queue_leases WHERE mode = \'ffa\' AND group_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
+    # main.py:71242 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
+    # main.py:71242 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    # main.py:71243 _ffa_queue_poll_inner: the transaction end, the commit after the members' reset, MOVED (31f7fd77)
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[2]', 'value', 'value')),
+    # main.py:71244 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("'[FFA-LOCK] dead lock reset (lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[0]')),
+    # main.py:71244 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("', age '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[2]')),
+    # main.py:71244 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("'s, assembly_failed='", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[4]')),
+    # main.py:71244 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("')'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[6]')),
+    # main.py:71244 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
+    # main.py:71248 _ffa_queue_poll_inner: a constant of the read of the searching count, MOVED (31f7fd77)
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[4]', 'value', 'values[1]')),
+    # main.py:71246 _ffa_queue_poll_inner: a constant of the read of the searching count, MOVED (31f7fd77)
+    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[4]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    # main.py:71249 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]', 'value', 'keys[0]')),
+    # main.py:71249 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]', 'value', 'keys[1]')),
+    # main.py:71249 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
+    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]', 'value', 'values[0]')),
+    # main.py:71253 _ffa_queue_poll_inner: a constant of the test of the assembly step's answer, MOVED (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[17]', 'test', 'comparators[0]')),
+    # main.py:71255 _ffa_queue_poll_inner: the transaction end, the commit ahead of the locked payload, MOVED (31f7fd77)
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[18]', 'value', 'value')),
+    # main.py:71256 _ffa_queue_poll_inner: a constant of the return of the locked payload, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[19]', 'value', 'value', 'args[1]', 'slice')),
 })
 A1_BINDINGS = A1_BINDINGS | A1_POSITIONS | frozenset({("<positions>",)})
 
@@ -4921,7 +4981,6 @@ A1_ORDERS = frozenset({
     ('005081a6fd2f842f', 'order', '_pick', ('body[8]', 'body[2]')),
     ('0066e18887b779a8', 'order', 'queue_poll', ('body[14]',)),
     ('0066e18887b779a8', 'order', 'queue_poll', ('body[16]', 'body[7]')),
-    ('0074193dd42d7b75', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]')),
     ('00f4dfea0bcf1696', 'order', '_group_region', ('body[2]', 'body[1]')),
     ('01298b9b3dc14cc3', 'order', '_ffa_queue_poll_inner', ('body[33]',)),
     ('013ffe0d6a1959a6', 'order', '_balance_teams', ('body[4]', 'body[1]')),
@@ -4931,7 +4990,6 @@ A1_ORDERS = frozenset({
     ('021a26160cb9a7e7', 'order', 'team_queue_poll', ('body[34]', 'body[1]')),
     ('02d7a747921a329a', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[11]')),
     ('02d7a747921a329a', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[2]', 'body[2]', 'body[0]')),
-    ('02e1378a2b621f2a', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[5]')),
     ('02e78a62449d41d3', 'order', '_lease_acquire_many', ('body[2]',)),
     ('0300e88d40f621b0', 'order', 'queue_poll', ('body[22]', 'body[4]')),
     ('03d23007d36dedf8', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[0]')),
@@ -4961,7 +5019,6 @@ A1_ORDERS = frozenset({
     ('0a3a861406e8db16', 'order', 'ovt_queue_poll', ('body[0]',)),
     ('0acd1d17beae68b5', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'orelse[1]')),
     ('0adbc64fad7f6f6d', 'order', 'team_queue_poll', ('body[19]', 'body[0]')),
-    ('0b871e3ca7c7dd9d', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]')),
     ('0b98a87520e3d18f', 'order', '_pick', ('body[8]', 'body[2]', 'body[0]')),
     ('0bbe7380a5437170', 'order', 'queue_poll', ('body[28]', 'body[18]', 'body[0]')),
     ('0bddff088c2ccd23', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[6]', 'body[1]')),
@@ -5010,7 +5067,6 @@ A1_ORDERS = frozenset({
     ('136703a89a5dbeed', 'order', '_ffa_queue_poll_inner', ('body[7]',)),
     ('136703a89a5dbeed', 'order', 'ovt_queue_poll', ('body[9]',)),
     ('136703a89a5dbeed', 'order', 'queue_poll', ('body[28]', 'body[1]')),
-    ('137061416a6ec21b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]')),
     ('1373814b290ac8c9', 'order', 'held_overlap', ('body[0]',)),
     ('137d12d251b19e1e', 'order', '_stamp_team_series_colors', ('body[0]',)),
     ('13be0c646d1bc12f', 'order', '_request_mod_version', ('body[1]', 'body[0]')),
@@ -5036,7 +5092,6 @@ A1_ORDERS = frozenset({
     ('167b6fb2352678e6', 'order', 'ovt_queue_poll', ('body[21]', 'body[1]')),
     ('16a040a2e71c9007', 'order', '_mode_or_400', ('body[0]',)),
     ('16a75d244fea5140', 'order', '_ffa_queue_poll_inner', ('body[11]',)),
-    ('16cdb106c7c6f6ef', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[17]')),
     ('16d1275c56d88c98', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'orelse[0]')),
     ('17cc47620b2d931e', 'order', '_group_region', ('body[2]', 'body[3]', 'body[0]')),
     ('1800e85e25aee6a7', 'order', '_team_series_resumable', ('body[6]', 'body[0]')),
@@ -5237,7 +5292,6 @@ A1_ORDERS = frozenset({
     ('38ebd1ccc958afcf', 'order', '_team_color_holders', ('body[2]', 'body[0]')),
     ('394c00cc374caed3', 'order', '_clean_map', ('body[0]',)),
     ('3983ea7a1b915899', 'order', 'team_queue_poll', ('body[53]',)),
-    ('39853a12e3eb8984', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[4]')),
     ('399ea27f0a77b839', 'order', '_team_lock_family_pick', ('body[10]', 'body[0]')),
     ('39c7c7e3bbc140f2', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[3]')),
     ('3a2a52272324145b', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[15]', 'body[1]')),
@@ -5573,7 +5627,6 @@ A1_ORDERS = frozenset({
     ('7371473bf1b554ee', 'order', '_team_resolve_live_family', ('body[5]',)),
     ('7416cdf545a336d5', 'order', 'team_queue_poll', ('body[45]',)),
     ('744a1ae56b598887', 'order', '_team_color_holders', ('body[2]', 'body[1]')),
-    ('749ad1396ae8066a', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[1]')),
     ('74a2740c76cf9145', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[4]')),
     ('74a2740c76cf9145', 'order', 'ovt_queue_poll', ('body[16]', 'body[4]')),
     ('74db11fe8d6e3a77', 'order', '_service_player_uuids', ('body[0]',)),
@@ -5646,7 +5699,6 @@ A1_ORDERS = frozenset({
     ('81ba4e6673252b86', 'order', 'queue_poll', ('body[9]',)),
     ('81d7c84256319dc0', 'order', '_bet_fighter_tax', ('body[2]',)),
     ('8201df9b6d1a0bbf', 'order', '_bet_fighter_tax', ()),
-    ('8210ab5737ba68ea', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]')),
     ('8210ab5737ba68ea', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]')),
     ('8254c1b70929699c', 'order', 'queue_poll', ('body[24]', 'body[8]', 'body[1]')),
     ('8256b8dca387f8a6', 'order', '_assert_no_service_subject', ()),
@@ -5856,7 +5908,6 @@ A1_ORDERS = frozenset({
     ('a9e0fdeedba27003', 'order', '_credit_team_bet_fighter_tax', ('body[3]',)),
     ('a9e8d5fc73cbf91c', 'order', '_pick', ('body[22]',)),
     ('a9f94e6c1a82fe92', 'order', '_rules_json', ('body[2]',)),
-    ('aa3279ea5b05c8b7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[2]')),
     ('aa35888fa5d41911', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[8]')),
     ('aa87790582aec52f', 'order', 'team_queue_poll', ('body[31]', 'body[2]')),
     ('aac5eb62b6398518', 'order', 'queue_poll', ('body[10]',)),
@@ -5886,7 +5937,6 @@ A1_ORDERS = frozenset({
     ('aff1c84e24e8f697', 'order', 'team_queue_poll', ('body[19]', 'body[11]', 'body[2]')),
     ('b00fca1a2f00c1af', 'order', '_stamp_team_series_colors', ('body[2]', 'body[2]')),
     ('b0440285a54354b2', 'order', '_bet_fighter_tax', ('body[3]',)),
-    ('b049f7e58e491fa0', 'order', '_ffa_queue_poll_inner', ('body[14]',)),
     ('b05f57b51d20c45f', 'order', '_team_quartet_lock', ('body[0]',)),
     ('b0a92292ad1029b6', 'order', 'ovt_queue_poll', ('body[15]', 'body[2]')),
     ('b0a92292ad1029b6', 'order', 'team_queue_poll', ('body[18]', 'body[3]')),
@@ -5913,7 +5963,6 @@ A1_ORDERS = frozenset({
     ('b3c96eb36bbbd5f9', 'order', '_clean_map', ('body[1]',)),
     ('b3d84832c913422d', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[12]')),
     ('b3e21b03d1d6e524', 'order', 'queue_poll', ('body[28]', 'orelse[1]')),
-    ('b3f6a21646deebf2', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[6]')),
     ('b3f6a21646deebf2', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[6]')),
     ('b3f6a21646deebf2', 'order', 'ovt_queue_poll', ('body[22]', 'body[2]')),
     ('b41b756143e0ec82', 'order', '_rules_for_members', ('body[1]',)),
@@ -5927,7 +5976,6 @@ A1_ORDERS = frozenset({
     ('b5c150b681feaac9', 'order', '_formation_lease_conflict', ('body[3]',)),
     ('b5c75a7a70b2a6ae', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'body[0]')),
     ('b5c75a7a70b2a6ae', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'orelse[0]', 'body[0]')),
-    ('b5c944e9563b3c18', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]')),
     ('b6259a7360f0390c', 'order', '_region_volumes', ('body[3]',)),
     ('b6739fb175292af8', 'order', '_rules_for_queue_match', ('body[0]',)),
     ('b68c39b95a20d7bf', 'order', 'queue_poll', ('body[28]', 'body[2]')),
@@ -6055,7 +6103,6 @@ A1_ORDERS = frozenset({
     ('cbd218790f4f78b6', 'order', '_pick', ('body[5]', 'body[4]')),
     ('cbe667876a3168f5', 'order', '_mode_or_400', ('body[1]',)),
     ('cbe85f94a97e727c', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[7]')),
-    ('cc50d0e77b787c69', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[0]')),
     ('cc50d0e77b787c69', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[0]')),
     ('cc551327b6213b53', 'order', '_stamp_team_series_colors', ('body[3]', 'handlers[0]', 'body[0]')),
     ('cc8ad5504f321ac9', 'order', 'queue_poll', ('body[1]',)),
@@ -6091,7 +6138,6 @@ A1_ORDERS = frozenset({
     ('d1be5fb6f87f317c', 'order', 'ovt_queue_poll', ('body[34]', 'body[1]')),
     ('d1dd0ff775d0122f', 'order', 'team_queue_poll', ('body[35]',)),
     ('d1eeaf48ac23cbe7', 'order', 'ovt_queue_poll', ('body[6]',)),
-    ('d27369df5507322e', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[0]', 'body[1]')),
     ('d2a079338e364f79', 'order', 'team_queue_poll', ('body[19]', 'body[5]')),
     ('d2e7ec1f27d20668', 'order', '_stamp_team_series_colors', ('body[3]', 'body[0]', 'body[0]')),
     ('d30cbfe942814a6a', 'order', 'ovt_queue_poll', ('body[15]', 'body[3]', 'handlers[0]', 'body[0]')),
@@ -6261,8 +6307,6 @@ A1_ORDERS = frozenset({
     ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[2]')),
     ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[8]')),
     ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[3]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[3]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[16]')),
     ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[1]')),
     ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[15]',)),
     ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[21]', 'body[0]')),
@@ -6347,7 +6391,6 @@ A1_ORDERS = frozenset({
     ('f45c22a4a83fa434', 'order', '_group_region', ('body[2]', 'body[3]', 'body[1]')),
     ('f45dbf31738551d5', 'order', 'queue_poll', ('body[22]', 'body[1]')),
     ('f485f6b975d7e98f', 'order', 'ovt_queue_poll', ('body[22]', 'body[1]')),
-    ('f4d45f0ca516a7f7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'body[2]')),
     ('f4dbccb0eb6ad866', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]')),
     ('f4e3be19dd808e0c', 'order', '_admission_key', ()),
     ('f50793634ad881e4', 'order', '_region_mode_of', ('body[2]',)),
@@ -6553,6 +6596,59 @@ A1_ORDERS = frozenset({
     ('2592efa53e7d5a99', 'order', 'team_queue_poll', ('body[67]', 'body[0]')),
     ('25dd88dad53ac7bf', 'order', 'team_queue_poll', ('body[67]',)),
     ('2a1f4ace68a4cfcc', 'order', 'team_queue_poll', ()),
+    # QCLOSE-1 item 7 (the integrator's ruling of 2026-12-01T16:02:18Z; the dead-lock reset as two plain ifs,
+    # 31f7fd77): the lane's own order keys in _ffa_queue_poll_inner, admitted BY HAND, nothing regenerated; each
+    # copied from the sibling's output (ai-collab/qclose-1201/7c-sibling-47b4da0f.txt), its line read at
+    # 47b4da0f. The 17 order keys the block's new form vacated are removed
+    # (ai-collab/qclose-1201/7c-keys-new-dead-47b4da0f.txt): 1569 - 17 + 24 = 1576.
+    # main.py:71011 _ffa_queue_poll_inner: the ready-join branch, whose body gained the two ifs, MOVED (31f7fd77)
+    ('c80ff04a935afafb', 'order', '_ffa_queue_poll_inner', ('body[14]',)),
+    # main.py:71206 _ffa_queue_poll_inner: the reset flag set false ahead of the two ifs, NEW (31f7fd77)
+    ('fa53b44b9986ac13', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]')),
+    # main.py:71207 _ffa_queue_poll_inner: the first if, a dead lock or an assembly failure, MOVED (31f7fd77)
+    ('0ff7281f92313510', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]')),
+    # main.py:71226 _ffa_queue_poll_inner: the second if, the members' reset while the flag is set, NEW (31f7fd77)
+    ('5e739a3d1860bf1b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]')),
+    # main.py:71252 _ffa_queue_poll_inner: the assembly step after the two ifs, MOVED (31f7fd77)
+    ('b5c944e9563b3c18', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[16]')),
+    # main.py:71253 _ffa_queue_poll_inner: the test of the assembly step's answer, MOVED (31f7fd77)
+    ('0b871e3ca7c7dd9d', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[17]')),
+    # main.py:71255 _ffa_queue_poll_inner: the commit ahead of the locked payload, MOVED (31f7fd77)
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[18]')),
+    # main.py:71256 _ffa_queue_poll_inner: the return of the locked payload, MOVED (31f7fd77)
+    ('16cdb106c7c6f6ef', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[19]')),
+    # main.py:71208 _ffa_queue_poll_inner: the reset flag set true in the first if, NEW (31f7fd77)
+    ('e0c2b55b227df5db', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[0]')),
+    # main.py:71209 _ffa_queue_poll_inner: the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ('537997a2df36b2ef', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]')),
+    # main.py:71210 _ffa_queue_poll_inner: the choice of the cancel reason, MOVED (31f7fd77)
+    ('cc50d0e77b787c69', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[0]')),
+    # main.py:71211 _ffa_queue_poll_inner: the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ('041bac02b20819f8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]')),
+    # main.py:71220 _ffa_queue_poll_inner: the test for a returned row ahead of the bet reconcile, NEW (31f7fd77)
+    ('8722f52cf374551e', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]')),
+    # main.py:71222 _ffa_queue_poll_inner: the test for no returned row, NEW (31f7fd77)
+    ('494a6d753bf450f0', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]')),
+    # main.py:71221 _ffa_queue_poll_inner: the bet reconcile, only after a returned row, MOVED (31f7fd77)
+    ('aa3279ea5b05c8b7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'body[0]')),
+    # main.py:71223 _ffa_queue_poll_inner: the reset flag set false when no row returns, NEW (31f7fd77)
+    ('fa53b44b9986ac13', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[0]')),
+    # main.py:71224 _ffa_queue_poll_inner: the log line when no row returns, NEW (31f7fd77)
+    ('8fe0157a48a0a12b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[1]')),
+    # main.py:71227 _ffa_queue_poll_inner: the members' queue reset, MOVED (31f7fd77)
+    ('749ad1396ae8066a', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]')),
+    # main.py:71240 _ffa_queue_poll_inner: the release of the lobby's leases, MOVED (31f7fd77)
+    ('f4d45f0ca516a7f7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]')),
+    # main.py:71243 _ffa_queue_poll_inner: the commit after the members' reset, MOVED (31f7fd77)
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[2]')),
+    # main.py:71244 _ffa_queue_poll_inner: the reset's log line, MOVED (31f7fd77)
+    ('39853a12e3eb8984', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]')),
+    # main.py:71245 _ffa_queue_poll_inner: the read of the searching count, MOVED (31f7fd77)
+    ('02e1378a2b621f2a', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[4]')),
+    # main.py:71249 _ffa_queue_poll_inner: the searching answer, MOVED (31f7fd77)
+    ('b3f6a21646deebf2', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]')),
+    # main.py:71254 _ffa_queue_poll_inner: the return of the assembly step's answer, MOVED (31f7fd77)
+    ('137061416a6ec21b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[17]', 'body[0]')),
 })
 A1_BINDINGS = A1_BINDINGS | A1_ORDERS | frozenset({("<orders>",)})
 
