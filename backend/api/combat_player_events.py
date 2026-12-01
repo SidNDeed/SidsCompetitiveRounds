@@ -75,7 +75,7 @@ async def combat_records_for_matches(db, match_ids) -> dict:
 
 def _row(rec, key, e):
     ix = cm.IX[key]
-    return {f: e[i] for f, i in ix.items()}
+    return {f: e[ix[f]] for f in ix}
 
 
 def match_presses(presses, contacts):
@@ -163,7 +163,7 @@ def _aim(rec, own):
     s = sets.get(key)
     volley = None
     if s is not None:
-        named = {f: s[i] for f, i in cm.IX["a1sum"].items()}
+        named = {f: s[cm.IX["a1sum"][f]] for f in cm.IX["a1sum"]}
         volley = {"n": named["n"], "mean": named["mean"], "sd": named["sd"],
                   "no_sight": named["no_sight"], "hist": list(rec[key])[:HIST_BINS]}
     lst = "rx_s" if own else "rx_o"
@@ -205,7 +205,7 @@ def _one(records, subject, only_met, own):
                 "cycles": []}
     rec = r["rec"]
     lane = _lane(rec, own, only_met)
-    tot = {f: rec["b5_tot"][i] for f, i in cm.IX["b5_tot"].items()}
+    tot = {f: rec["b5_tot"][cm.IX["b5_tot"][f]] for f in cm.IX["b5_tot"]}
     out = {"record": "present", "cut": lane["cut"],
            "contacts": dict(lane["contacts"], total=tot["contacts"] if own else None),
            "presses": lane["presses"], "aim": _aim(rec, own),

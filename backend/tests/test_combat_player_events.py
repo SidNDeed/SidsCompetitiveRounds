@@ -148,6 +148,14 @@ def test_the_volley_histogram_has_sixteen_bins():
     assert set(got) == {"n", "mean", "sd", "no_sight", "hist"}
 
 
+def test_the_volley_numbers_are_read_from_their_own_columns():
+    r = rec_with()
+    r["a1sum"][list(cm.A1_SETS).index(cpe.OWN_VOLLEY_SET)] = \
+        cfx.named_row("a1sum", n=7, mean=-12, sd=33, no_sight=2)
+    got = cpe.player_block_aim(records(r), P)["aim"]["volley"]
+    assert (got["n"], got["mean"], got["sd"], got["no_sight"]) == (7, -12, 33, 2)
+
+
 def test_the_bounds():
     assert (cpe.PRESSES_MAX, cpe.REACTION_MAX, cpe.CYCLES_MAX, cpe.LOADER_MATCHES_MAX) == \
         (64, 48, 160, 24)
