@@ -54569,11 +54569,11 @@ LF_ROOM_BLANKS = " \t\n\r\x0b\x0c"   # the blanks _lf_room_key and the room-exit
 
 
 def _lf_room_key(value) -> str:
-    """ONE form of the room name for the writer and every reader (Q1 (b)): a
-    continued series stores req.room_id cut to 64 characters and not stripped
-    (team_series_continuation, ovt_series_continuation: `(req.room_id or "")[:64]`),
-    so the key is the first 64 characters, outer blanks removed. The series'
-    stored value and a later request naming the same room give one key."""
+    """ONE form of the room name for the writer and every reader (Q1 (b)). A
+    series room the api stores is the server's own name or one a continuation
+    admitted (_lf_room_admitted, H1: at most 64 characters, unchanged by
+    str.strip()), so the cut and the strip below change neither: the series'
+    stored value and a later admitted request naming the same room give one key."""
     return (value or "")[:64].strip(LF_ROOM_BLANKS)
 
 
@@ -58410,6 +58410,7 @@ async def team_series_continuation(req: _TeamContinuationReq, db: AsyncSession =
     )
     if not _verify_action_sig(canonical, req.hmac_signature):
         raise HTTPException(403, "Bad continuation signature")
+    if not _lf_room_admitted(req.room_id): raise HTTPException(409, LF_ROOM_FORM_DETAIL)  # noqa: E701 LEAVE-FREE-1 H1
 
     steams = [req.t1a_steam, req.t1b_steam, req.t2a_steam, req.t2b_steam]
     if len(set(steams)) != 4:
@@ -59801,6 +59802,7 @@ async def ovt_series_continuation(req: _TeamContinuationReq, db: AsyncSession = 
     )
     if not _verify_action_sig(canonical, req.hmac_signature):
         raise HTTPException(403, "Bad continuation signature")
+    if not _lf_room_admitted(req.room_id): raise HTTPException(409, LF_ROOM_FORM_DETAIL)  # noqa: E701 LEAVE-FREE-1 H1
     steams = [req.t1a_steam, req.t1b_steam, req.t2a_steam]
     if len(set(steams)) != 3:
         raise HTTPException(400, "Need three distinct players")
@@ -93115,8 +93117,8 @@ async def admin_player_file(admin_steam_id: str = Query(...),
 # refuses a continuation or hold for a seat that left the room. Reported on
 # /health as `leave_free_build`, on both arms. It names build identity only
 # (learnings 780, 794, 1186): a code constant, equal on both boxes by
-# construction. It stands at the end of the module, so nothing above it
-# moves. Absent on any build before it.
+# construction. Its test reads its one module-level binding, not its
+# place. Absent on any build before it.
 _LEAVE_FREE_BUILD = 1
 
 
@@ -93180,3 +93182,21 @@ async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -
             pass
         print(f"[LF-OVT-EXIT] room exit block failed for {steam_id}; the leave goes on at "
               f"its group lock, and the ping rule or the lease's expiry frees the seat: {ex!r}")
+
+
+# LEAVE-FREE-1, H1 (the integrator's ruling of 2026-12-01T17:05:45Z, point 2):
+# the room name a continuation may name. Both continuations refuse a name
+# outside NORMAL FORM right after their signature check, before their first
+# lock or read, and write nothing. A cut to 64 characters and a strip of
+# either blank set change no admitted name, so the continuity checks,
+# _lf_room_key, the room-exit's btrim and the stored value read one string.
+LF_ROOM_FORM_DETAIL = "Continuation refused: the room name is not in normal form"
+
+
+def _lf_room_admitted(room) -> bool:
+    """True when a continuation's room name is in NORMAL FORM: at most 64
+    characters, and str.strip() with no argument leaves it unchanged (its
+    blank set holds LF_ROOM_BLANKS). The empty name is in normal form, so it
+    goes on as today."""
+    room = room or ""
+    return len(room) <= 64 and room.strip() == room
