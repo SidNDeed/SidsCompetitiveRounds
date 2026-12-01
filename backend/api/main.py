@@ -8213,7 +8213,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
                               casual_streak_build=_CASUAL_STREAK_BUILD,
-                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
                               held_report_rewrite_owed=_qscrub_health()[0],
@@ -8299,7 +8299,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
                               casual_streak_build=_CASUAL_STREAK_BUILD,
-                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
                               held_report_rewrite_owed=_qscrub_health()[0],
@@ -52380,13 +52380,13 @@ async def _is_banned(db: AsyncSession, steam_id: str):
     return row[0] if row else None
 
 
-# What a ban answer says about its end: expires_at as UTC ISO 8601 with a
-# trailing Z, and seconds_left, the whole seconds until it by the database's
-# clock. Both read from one row; both are null only for a row written before
-# migration 418 gave every ban an end.
+# A ban answer's end: expires_at (UTC ISO 8601, trailing Z) and seconds_left, the whole seconds to it from ONE clock
+# reading per statement (ban_clock in its WITH: a WITH holding a volatile function is computed once), at least 1
+# for an active row. Both read from one row; null only for a row written before migration 418 gave every ban an end.
+_BAN_CLOCK_SQL = "ban_clock AS (SELECT clock_timestamp() AS t)"
 _BAN_END_COLS_SQL = (
     "{a}.expires_at, CASE WHEN {a}.expires_at IS NULL THEN NULL"
-    " ELSE CAST(GREATEST(0, CEIL(EXTRACT(EPOCH FROM ({a}.expires_at - NOW())))) AS BIGINT)"
+    " ELSE CAST(GREATEST(1, CEIL(EXTRACT(EPOCH FROM ({a}.expires_at - (SELECT t FROM ban_clock))))) AS BIGINT)"
     " END AS seconds_left")
 
 
@@ -52405,7 +52405,7 @@ async def _active_ban_details(db: AsyncSession, steam_id: str):
     if not steam_id:
         return None
     return (await db.execute(text(
-        "SELECT pb.id, pb.reason, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+        "WITH " + _BAN_CLOCK_SQL + " SELECT pb.id, pb.reason, " + _BAN_END_COLS_SQL.format(a="pb") + " "
         "FROM player_bans pb WHERE pb.steam_id = :sid AND " + player_ban_active_sql("pb") + " "
         "ORDER BY pb.banned_at DESC LIMIT 1"
     ), {"sid": steam_id})).mappings().first()
@@ -52930,26 +52930,26 @@ def _ban_past_maximum_detail(latest_end) -> str:
 async def _ban_set_length_core(db: AsyncSession, *, admin_steam_id: str, target_steam_id: str,
                                active, duration_minutes, record_reason: str | None = None,
                                record_details: dict | None = None) -> dict:
-    """A length change on an ACTIVE ban (B4): the active row's end becomes
-    NOW() plus the length, or, with no length (null), the ban's start plus
-    the maximum (the latest end it can have). An end later than the ban's
-    start plus the maximum is refused (422, naming that latest end) and
-    nothing is written: the UPDATE's own predicate holds the bound, so the
-    row is never offered a value migration 418's CHECK would refuse. Called
-    by _apply_ban_core under the target's identity lock, before any of a new
-    ban's side effects (no session, portal, queue or card write: the ban
-    they belong to is already in force), so it writes exactly this UPDATE
-    and one admin_actions row holding the old and the new end, and the
-    reason given for the change when one was sent (`record_reason`). The
-    ban's own reason and the row count do not change. Does NOT commit."""
+    """A length change on an ACTIVE ban (B4). With a length, the decision reads NOW(): an end of
+    NOW() plus the length later than the ban's start plus the maximum (the latest end it can have)
+    is refused (422, naming that latest end) and nothing is written, the UPDATE's own predicate
+    holding the bound. The row is written LEAST(the statement's one clock reading, ban_clock, plus
+    the length, that latest end): a wait on the identity lock does not shorten the length, and the
+    row is never offered a value migration 418's CHECK would refuse. With no length (null) the end
+    becomes that latest end. Called by _apply_ban_core under the target's identity lock, before any
+    of a new ban's side effects (no session, portal, queue or card write: the ban they belong to is
+    already in force); writes exactly this UPDATE and one admin_actions row holding the old and the
+    new end, and the reason given for the change when one was sent (`record_reason`). The ban's own
+    reason and the row count do not change. Does NOT commit."""
     params = {"id": active["id"]}
     if duration_minutes is not None:
         params["ban_minutes"] = int(duration_minutes)
         _new_end = _ban_end_sql(duration_minutes, "NOW()")
+        _set_end = "LEAST(" + _ban_end_sql(duration_minutes, "(SELECT t FROM ban_clock)") + ", " + ban_cap_sql("pb.banned_at") + ")"
     else:
         _new_end = _ban_end_sql(None, "pb.banned_at")
     row = (await db.execute(text(
-        "UPDATE player_bans pb SET expires_at = " + _new_end + " "
+        "WITH " + _BAN_CLOCK_SQL + " UPDATE player_bans pb SET expires_at = " + (_new_end if duration_minutes is None else _set_end) + " "
         "WHERE pb.id = :id AND " + player_ban_active_sql("pb") + " "
         "AND " + _new_end + " <= " + ban_cap_sql("pb.banned_at") + " "
         "RETURNING " + _BAN_END_COLS_SQL.format(a="pb")
@@ -53534,11 +53534,11 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     sessions, queue rows, card withdrawal) and "already_banned" with the
     active ban's reason, nothing else written. With the field (1 minute to
     the maximum, or null for the maximum; a longer length is a 422 naming
-    the maximum in days): a target with no active ban is banned with
-    expires_at = its start plus the length; a target under an active ban has
-    that ban's end set (NOW() plus the length, or its start plus the maximum
-    for null; an end past its start plus the maximum is a 422 naming the
-    latest end it can have), its reason kept, no side effect of a new ban
+    the maximum in days): a target with no active ban is banned until its start
+    plus the length; a target under an active ban has that ban's end set to the
+    earlier of the change's own clock reading plus the length and its start
+    plus the maximum (the latter for null; a 422 naming the latter if NOW()
+    plus the length passes it), its reason kept, no side effect of a new ban
     repeated, one admin_actions "ban_length" row holding the old and the new
     end, and answers "length_changed". Every answer ends with expires_at
     (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
@@ -89895,7 +89895,7 @@ async def _ban_kept_name(db: AsyncSession, steam_id: str) -> str | None:
 # joins are live rows only. (SELECT 1) LEFT JOIN pr gives one row even for an
 # empty page, to carry the count.
 _BAN_LIST_SQL = (
-    "WITH f AS ("
+    "WITH " + _BAN_CLOCK_SQL + ", f AS ("
     "  SELECT pb.id, pb.steam_id, pb.reason, pb.banned_by_steam_id, pb.banned_at, pb.expires_at,"
     "         pb.display_name_at_ban, pb.details, pb.details_at,"
     "         p.id AS live_id, p.display_name AS live_name"
@@ -91039,10 +91039,10 @@ _BAN_MAIL_BUILD = 1
 BAN_SESSION_TTL_SECONDS = 86400
 BAN_MINT_SPACING_S = 60
 
-# The account's ACTIVE ban (models.player_ban_active_sql, the one definition)
-# with the facts the ban page shows; the newest when two stand.
+# The account's ACTIVE ban (player_ban_active_sql; the newest when two stand), its facts and the clock reading read_at.
 _BAN_SESSION_BAN_SQL = (
-    "SELECT pb.id, pb.reason, pb.banned_at, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+    "WITH " + _BAN_CLOCK_SQL + " SELECT pb.id, pb.reason, pb.banned_at, (SELECT t FROM ban_clock) AS read_at, "
+    + _BAN_END_COLS_SQL.format(a="pb") + " "
     "FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND " + player_ban_active_sql("pb") + " "
     "ORDER BY pb.banned_at DESC LIMIT 1")
 # Seconds from NOW(), the reading transaction's start, to the spacing after the account's last mint's
@@ -91055,8 +91055,8 @@ _BAN_MINT_WAIT_SQL = (
 
 
 async def _ban_session_ban(db: AsyncSession, steam_id: str):
-    """The account's active ban as a mapping (id, reason, banned_at,
-    expires_at, seconds_left), or None."""
+    """The account's active ban as a mapping (id, reason, banned_at, read_at
+    (the statement's clock reading), expires_at, seconds_left), or None."""
     return (await db.execute(text(_BAN_SESSION_BAN_SQL), {"sid": steam_id})).mappings().first()
 
 
@@ -91121,16 +91121,16 @@ async def _ban_mint(db: AsyncSession, req: SteamAuthRequest):
         await db.rollback()
         return _ban_mint_spaced(wait), params
     token = secrets.token_urlsafe(32)
-    await db.execute(text(
+    session_end = (await db.execute(text(
         "INSERT INTO ban_sessions (steam_id, token_hash, ban_id, issued_at, expires_at)"
         " VALUES (CAST(:sid AS text), :th, :bid, NOW(), NOW() + make_interval(secs => CAST(:ttl AS double precision)))"
         " ON CONFLICT (steam_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, ban_id = EXCLUDED.ban_id,"
-        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at"),
+        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at RETURNING expires_at"),
         {"sid": req.steam_id, "th": hashlib.sha256(token.encode()).hexdigest(), "bid": ban["id"],
-         "ttl": BAN_SESSION_TTL_SECONDS})
+         "ttl": BAN_SESSION_TTL_SECONDS})).scalar_one()
     await db.commit()
-    left = ban["seconds_left"]
-    expires_in = BAN_SESSION_TTL_SECONDS if left is None else max(1, min(BAN_SESSION_TTL_SECONDS, int(left)))
+    left, session_left = ban["seconds_left"], int(_math.ceil((session_end - ban["read_at"]).total_seconds()))
+    expires_in = max(1, session_left if left is None else min(session_left, int(left)))
     print("[BAN-SESSION] minted")
     return JSONResponse({"ban_token": token, "expires_in": expires_in, **_ban_facts(ban)},
                         headers={"Cache-Control": "no-store"}), params
@@ -92826,3 +92826,19 @@ async def admin_player_file(admin_steam_id: str = Query(...),
     if body is None:
         raise HTTPException(status_code=404, detail="unknown_player")
     return body
+
+
+# ── the ban answers' clock build marker (BAN-LEFT-CLOCK-1) ──────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# a ban's seconds_left is counted from one clock_timestamp() reading per
+# statement (_BAN_CLOCK_SQL), at least 1 while the ban is active; a length
+# change writes the lesser of that reading plus the new length and the ban's
+# cap (ban_cap_sql); and the session mint's expires_in counts from the same
+# reading as its ban's seconds_left. Reported on /health as
+# `ban_left_clock_build`, on both arms. It names build identity only (learnings
+# 780, 794, 1186): the lane adds no route and no answer key of its own, so
+# without this key the train could not tell a refreshed box from a stale one.
+# A code constant, equal on both boxes by construction. Absent on any build
+# before it. Defined at the end of the module, so nothing above it in main.py
+# moves; the health route reads it at request time.
+_BAN_LEFT_CLOCK_BUILD = 1
