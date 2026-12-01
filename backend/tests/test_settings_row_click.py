@@ -4027,7 +4027,7 @@ G19_NOTICE_ONLY = {
     "ShowArtistResult": (r"ShowArtistResult", True, "NativeUI.cs: a notice of its two arguments"),
     "SetComposeStatus": (r"SetComposeStatus", True, "MailUI.cs: writes the composer's status line"),
     "CompetitiveUI.ShowNotification*": (r"CompetitiveUI\s*\.\s*ShowNotification\w*", True,
-                                        "CompetitiveUI.cs:43: queues a notice of its text"),
+                                        "CompetitiveUI.cs:49: queues a notice of its text"),
     # CLIENT-FOLD-6 FIX 1G: FIX 1 M1's admin toast, which shows as ShowNotification
     # does; FIX 1B moved the admin pages' results onto it, so without this row
     # K6 no longer saw those notices' arguments (the record removal's Trunc).
@@ -4038,7 +4038,7 @@ G19_NOTICE_ONLY = {
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
     "DrvOk": (r"DrvOk", True, "the settings drive's log line (the test seam)"),
     "DrvBad": (r"DrvBad", True, "the settings drive's log line (the test seam)"),
-    "FrozenInput": (r"FrozenInput", False, "PlayerCardsUI.cs:4631: one log line naming the refused input"),
+    "FrozenInput": (r"FrozenInput", False, "PlayerCardsUI.cs:5652: one log line naming the refused input"),
     "MarkDirty / NativeUI.MarkDirty": (r"(?:NativeUI\s*\.\s*)?MarkDirty", False, "the repaint flag"),
 }
 _G19_NOTICE = re.compile(r"(?<![\w.])(?:%s)\s*\(" % "|".join(v[0] for v in G19_NOTICE_ONLY.values() if v[1]))
@@ -4058,10 +4058,10 @@ G19_NOTICE_PURE = {
     "TradedNote": "PlayerCardsUI.cs: words the traded-copies note",
     "string.Join": "joins text",
     "San": "MailUI.cs:1574: escapes tags in text",
-    "Trunc": "MailUI.cs:1578: truncates text",
+    "Trunc": "MailUI.cs:1580: truncates text",
     "MailClient.ErrorDetail": "MailClient.cs:424: the localised wording of a response's error code",
     "MailClient.RateLimitText": "MailClient.cs:411: the localised wording of a wait in seconds",
-    "TradeState": "PlayerCardsUI.cs:3952: the localised wording of the trading state",
+    "TradeState": "PlayerCardsUI.cs:4742: the localised wording of the trading state",
     "Math.Ceiling": "arithmetic",
     ".ToArray": "copies a collection for string.Join",
     ".ToUpperInvariant": "upper-cases text",
