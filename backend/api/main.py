@@ -52930,26 +52930,26 @@ def _ban_past_maximum_detail(latest_end) -> str:
 async def _ban_set_length_core(db: AsyncSession, *, admin_steam_id: str, target_steam_id: str,
                                active, duration_minutes, record_reason: str | None = None,
                                record_details: dict | None = None) -> dict:
-    """A length change on an ACTIVE ban (B4): the active row's end becomes
-    NOW() plus the length, or, with no length (null), the ban's start plus
-    the maximum (the latest end it can have). An end later than the ban's
-    start plus the maximum is refused (422, naming that latest end) and
-    nothing is written: the UPDATE's own predicate holds the bound, so the
-    row is never offered a value migration 418's CHECK would refuse. Called
-    by _apply_ban_core under the target's identity lock, before any of a new
-    ban's side effects (no session, portal, queue or card write: the ban
-    they belong to is already in force), so it writes exactly this UPDATE
-    and one admin_actions row holding the old and the new end, and the
-    reason given for the change when one was sent (`record_reason`). The
-    ban's own reason and the row count do not change. Does NOT commit."""
+    """A length change on an ACTIVE ban (B4). With a length, the decision reads NOW(): an end of
+    NOW() plus the length later than the ban's start plus the maximum (the latest end it can have)
+    is refused (422, naming that latest end) and nothing is written, the UPDATE's own predicate
+    holding the bound. The row is written LEAST(the statement's one clock reading, ban_clock, plus
+    the length, that latest end): a wait on the identity lock does not shorten the length, and the
+    row is never offered a value migration 418's CHECK would refuse. With no length (null) the end
+    becomes that latest end. Called by _apply_ban_core under the target's identity lock, before any
+    of a new ban's side effects (no session, portal, queue or card write: the ban they belong to is
+    already in force); writes exactly this UPDATE and one admin_actions row holding the old and the
+    new end, and the reason given for the change when one was sent (`record_reason`). The ban's own
+    reason and the row count do not change. Does NOT commit."""
     params = {"id": active["id"]}
     if duration_minutes is not None:
         params["ban_minutes"] = int(duration_minutes)
         _new_end = _ban_end_sql(duration_minutes, "NOW()")
+        _set_end = "LEAST(" + _ban_end_sql(duration_minutes, "(SELECT t FROM ban_clock)") + ", " + ban_cap_sql("pb.banned_at") + ")"
     else:
         _new_end = _ban_end_sql(None, "pb.banned_at")
     row = (await db.execute(text(
-        "WITH " + _BAN_CLOCK_SQL + " UPDATE player_bans pb SET expires_at = " + _new_end + " "
+        "WITH " + _BAN_CLOCK_SQL + " UPDATE player_bans pb SET expires_at = " + (_new_end if duration_minutes is None else _set_end) + " "
         "WHERE pb.id = :id AND " + player_ban_active_sql("pb") + " "
         "AND " + _new_end + " <= " + ban_cap_sql("pb.banned_at") + " "
         "RETURNING " + _BAN_END_COLS_SQL.format(a="pb")
