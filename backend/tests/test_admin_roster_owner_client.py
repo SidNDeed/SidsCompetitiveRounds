@@ -323,12 +323,15 @@ def _confirm_text(src, method):
 
 def check_confirm_texts(src):
     """Each owner-row confirmation's text is an I18n.TrF call on one plain
-    literal; a text built in place is named with its method."""
+    literal; a text built in place is named with its method. Both checks
+    raise their tuple (method, why, text) explicitly: pytest rewrites a bare
+    assert in a test module, and args[0] would reach the caller as one string."""
     for method in CONFIRM_METHODS:
         text = _confirm_text(src, method)
-        assert _TRF_ON_ONE_LITERAL.match(text), (method, "not an I18n.TrF call on one literal", text[:120])
-        assert '$"' not in text and '" +' not in text and '+ "' not in text, \
-            (method, "a text built in place", text[:120])
+        if not _TRF_ON_ONE_LITERAL.match(text):
+            raise AssertionError((method, "not an I18n.TrF call on one literal", text[:120]))
+        if '$"' in text or '" +' in text or '+ "' in text:
+            raise AssertionError((method, "a text built in place", text[:120]))
 
 
 def test_the_owner_rows_confirmation_texts_go_through_trf():
