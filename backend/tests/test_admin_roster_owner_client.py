@@ -133,20 +133,56 @@ def test_the_compare_sees_a_one_byte_change():
     assert _differences(entry_mutant, _at(BASE)) == ["AdminUserEntry"]
 
 
+def _purity_problems(rules):
+    """(where, what) for each way the rules file's text is not pure: its
+    usings, a Unity/Photon/BepInEx/state word, the entry declaration, a
+    member-level field, a member that is not static. Empty when pure."""
+    code = mask_code(rules)
+    out = []
+    usings = re.findall(r"^using ([\w.]+);", code, re.M)
+    if usings != ["System.Collections.Generic"]:
+        out.append(("usings", usings))
+    words = [w for w in ("UnityEngine", "Photon", "BepInEx", "Plugin.", "static readonly", "Coroutine")
+             if w in code]
+    if words:
+        out.append(("words", words))
+    decls = [d.strip() for d in re.findall(
+        r"^        (?:internal|private|public|protected|static|readonly|const)\b[^\n]*", code, re.M)]
+    if ENTRY not in decls:
+        out.append(("entry", decls))
+    fields = [d for d in decls if d != ENTRY and "(" not in d]
+    if fields:
+        out.append(("fields", fields))
+    unstatic = [d for d in decls if d != ENTRY and " static " not in " " + d]
+    if unstatic:
+        out.append(("static", unstatic))
+    return out
+
+
+def _inserted(text, anchor, insert):
+    """`text` with `insert` put just before `anchor`, which stands exactly once."""
+    assert text.count(anchor) == 1, ("insertion point not unique", anchor, text.count(anchor))
+    return text.replace(anchor, insert + anchor)
+
+
 def test_the_rules_file_is_pure():
     """No Unity type, no field: nothing but the entry's fields and the
     static members, under `using System.Collections.Generic` alone."""
+    assert _purity_problems(_plugin(RULES + ".cs")) == []
+
+
+def test_the_purity_check_goes_red_on_a_using_and_on_a_field():
+    """The control: the same check on the real file (no problem), on a copy
+    with `using UnityEngine;` added (red at the usings) and on a copy with
+    one member-level field added (red at the fields, and only there)."""
     rules = _plugin(RULES + ".cs")
-    code = mask_code(rules)
-    usings = re.findall(r"^using ([\w.]+);", code, re.M)
-    assert usings == ["System.Collections.Generic"], usings
-    for word in ("UnityEngine", "Photon", "BepInEx", "Plugin.", "static readonly", "Coroutine"):
-        assert word not in code, word
-    decls = re.findall(r"^        (?:internal|private|public|protected|static|readonly|const)\b[^\n]*", code, re.M)
-    assert ENTRY in decls, decls
-    fields = [d for d in decls if d != ENTRY and "(" not in d]
-    assert fields == [], fields
-    assert all(" static " in " " + d for d in decls if d != ENTRY), decls
+    assert _purity_problems(rules) == []
+    with_using = _inserted(rules, "namespace CompetitiveRounds\n", "using UnityEngine;\n\n")
+    assert [w for w, _ in _purity_problems(with_using)] == ["usings", "words"], _purity_problems(with_using)
+    with_field = _inserted(rules, "        internal static List<AdminUserEntry> ParseAdminUsers(string json)\n",
+                           "        private static int probeCount;\n\n")
+    assert _purity_problems(with_field) == [("fields", ["private static int probeCount;"])], \
+        _purity_problems(with_field)
 
 
 def test_apiclient_keeps_a_one_line_forwarder_under_each_old_signature():
