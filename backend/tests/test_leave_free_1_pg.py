@@ -49,9 +49,14 @@ table and column are replayed with every other numbered migration).
  11  ranked room-exit: the caller's (ranked, series) lease is released and
      nothing else; another group or no lease answers 200 released 0; a
      non-seat 403; the session is required.
- 12  (q1 e) account deletion: no room_exit_leaves row names the deleted id;
-     the stayers' continuation is refused before (409, the record) and after
-     the deletion (404, the leaver's steam_id no longer resolves).
+ 12  (q1 e) account deletion: the deletion answers anonymized and commits the
+     leaver's rewritten steam_id (the seats carry numeric invented ids: an id
+     outside main._mod_target_ok is answered not_found with no statement);
+     then no room_exit_leaves row names the deleted id, another seat's record
+     is kept, and the stayers' continuation is refused before (409, the
+     record) and after the deletion (404, the leaver's steam_id no longer
+     resolves). MQ1E: without its forget step the deletion is red there by
+     the leaver's own record.
  13  STATIC: 438's table has exactly one uuid column naming a player
      (player_id), and the forget step deletes by it.
  14  STATIC: the readers census of queue_leases.
@@ -1055,41 +1060,97 @@ def test_ranked_room_exit(monkeypatch):
 
 # == 12 (Q1 e). account deletion ==================================================
 
+# The marker of the count's assertion (MQ1E reads it).
+Q1E_NAMED = "ASK 9: a leave record names the deleted id"
+UUID_TEXT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+async def q1e_seed_players(conn, n):
+    """hold_test.seed_players with ids in the account deletion's domain
+    (main._mod_target_ok: digits only). The shared seeder's ids ("s2" and
+    hex) are outside it, and the deletion answers such an id not_found with
+    no statement (test_match_hold_deletion_pg's _seed_players_in_id_domain
+    seeds "22" and twelve digits for the same reason). Ascending by seat, so
+    seat 0 is the lowest: the continuation's reporter rule."""
+    assert n < 10, n
+    head = "22" + "%011d" % (uuid.uuid4().int % 10 ** 11)
+    out = []
+    for i in range(n):
+        steam = "%s%d" % (head, i)
+        assert main._mod_target_ok(steam), steam
+        pid = await conn.fetchval(
+            "INSERT INTO players (steam_id, display_name) VALUES ($1, $2) RETURNING id",
+            steam, "rjs2 " + steam[-4:])
+        out.append((pid, steam))
+    return out
+
+
+async def sc_q1_e_delete(env, seen=None):
+    """Cell 12 on the hold harness (the node below says what it proves); the
+    caller mounts the routes (test_match_hold_reports_pg._mount). `seen` gets
+    the leaver's room and id and the other seat's room before the count."""
+    import cf_asm
+    import test_match_hold_reports_pg as reports_test
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(hold_test, "seed_players", q1e_seed_players)
+        s = await hold_test.seed_series(env.conn, "team")
+    pid = str(s.pid(1))
+    # The count's text clause stays: room_exit_leaves.player_id is UUID NOT
+    # NULL (438_room_exit_leaves.sql), so the deleted id's text is a uuid's 36
+    # characters, which no other row here holds (rooms are a tag and hex
+    # characters, the series id is another uuid). This guard holds that form.
+    assert UUID_TEXT.fullmatch(pid), ("Q1 (e): the text clause needs a uuid id", pid)
+    await env.conn.execute(RECORD_SQL, s.room, s.pid(1), "team", s.sid)
+    other_room = new_room()
+    await env.conn.execute(RECORD_SQL, other_room, s.pid(2), "team", s.sid)
+    if seen is not None:
+        seen.update(room=s.room, pid=pid, other_room=other_room)
+    steams = [s.steam(i) for i in range(4)]
+    cont = continuation("team", steams, s.room, reporter=steams[0], secret=hold_test.SECRET)
+    ans = await hcall(env, cont)
+    assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), (ans.status, ans.body)
+    leaver = s.steam(1)
+    # FIRST the deletion's answer and the committed players row: a refused or
+    # uncommitted deletion makes the count below say nothing about ASK 9.
+    done = await hcall(env, lambda db: main.delete_player_data(
+        leaver, cf_asm.FakeRequest(), sig=reports_test._sig("delete:%s" % leaver),
+        _slot=None, db=db))
+    answer = done.body if isinstance(done.body, dict) else {}
+    assert (done.status, answer.get("status"), answer.get("steam_id")) == \
+        (200, "anonymized", leaver), ("ASK 9: the deletion's answer", done.status, done.body)
+    row = await env.conn.fetchrow(
+        "SELECT steam_id, deleted_at IS NOT NULL AS gone FROM players WHERE id = $1", s.pid(1))
+    assert row is not None and row["gone"] and row["steam_id"] == answer.get("placeholder") \
+        and row["steam_id"].startswith("deleted_"), \
+        ("ASK 9: the leaver's players row after the deletion", row and dict(row), done.body)
+    named = await env.conn.fetch(
+        "SELECT room_name, player_id, mode FROM room_exit_leaves x WHERE x.player_id = $1"
+        "    OR strpos(CAST(x AS text), $2) > 0 ORDER BY room_name", s.pid(1), pid)
+    assert not named, "%s: %s" % (Q1E_NAMED, [(r["room_name"], str(r["player_id"]), r["mode"])
+                                              for r in named])
+    assert await env.conn.fetchval(
+        "SELECT count(*) FROM room_exit_leaves WHERE room_name = $1 AND player_id = $2",
+        other_room, s.pid(2)) == 1, "ASK 9: another seat's record went"
+    ans = await hcall(env, cont)
+    assert (ans.status, ans.body) == (404, "One or more players not registered"), \
+        (ans.status, ans.body)
+
+
 def test_q1_e_delete_then_continuation_answers_404(monkeypatch):
     """With the record present the stayers' continuation answers 409
-    LF_LEFT_ROOM_DETAIL; after delete_player_data of the leaver it answers
-    404 "One or more players not registered" (main.py's 404 in
-    team_series_continuation: `if len(id_by_steam) != 4`), because the
-    deletion rewrites the leaver's steam_id; no room_exit_leaves row names
-    the deleted id, and another seat's record is kept."""
-    import cf_asm
+    LF_LEFT_ROOM_DETAIL. delete_player_data of the leaver answers anonymized
+    and its rewrite of the leaver's steam_id is committed (asserted first: a
+    refused deletion makes the rest say nothing); then no room_exit_leaves
+    row names the deleted id (a red lists the rows it counted: room, player,
+    mode), another seat's record is kept, and the continuation answers 404
+    "One or more players not registered" (main.py's 404 in
+    team_series_continuation: `if len(id_by_steam) != 4`)."""
     import test_match_hold_reports_pg as reports_test
 
     async def body(env):
         reports_test._mount(env, monkeypatch)
         monkeypatch.delenv("STEAM_WEB_API_KEY", raising=False)
-        s = await hold_test.seed_series(env.conn, "team")
-        await env.conn.execute(RECORD_SQL, s.room, s.pid(1), "team", s.sid)
-        other_room = new_room()
-        await env.conn.execute(RECORD_SQL, other_room, s.pid(2), "team", s.sid)
-        steams = [s.steam(i) for i in range(4)]
-        cont = continuation("team", steams, s.room, reporter=steams[0], secret=hold_test.SECRET)
-        ans = await hcall(env, cont)
-        assert (ans.status, ans.body) == (409, main.LF_LEFT_ROOM_DETAIL), ans
-        steam = s.steam(1)
-        async with env.sm() as db:
-            await main.delete_player_data(steam, cf_asm.FakeRequest(),
-                                          sig=reports_test._sig("delete:%s" % steam),
-                                          _slot=None, db=db)
-        assert await env.conn.fetchval(
-            "SELECT count(*) FROM room_exit_leaves x WHERE x.player_id = $1"
-            "    OR strpos(CAST(x AS text), $2) > 0", s.pid(1), str(s.pid(1))) == 0, \
-            "ASK 9: a leave record names the deleted id"
-        assert await env.conn.fetchval(
-            "SELECT count(*) FROM room_exit_leaves WHERE room_name = $1 AND player_id = $2",
-            other_room, s.pid(2)) == 1, "ASK 9: another seat's record went"
-        ans = await hcall(env, cont)
-        assert (ans.status, ans.body) == (404, "One or more players not registered"), ans
+        await sc_q1_e_delete(env)
     hold_test.run_env(monkeypatch, body, prefix="lfq1e")
 
 
@@ -1356,3 +1417,32 @@ def test_mutant_room_key_without_strip_red_with_control_green(monkeypatch):
             assert await red_at("Q1 (b2): the record's key", sc_q1_b2_hold, env), "MQ1B not red"
         await sc_q1_b2_hold(env)                                        # control
     hold_test.run_env(monkeypatch, body, prefix="lfq1bmut")
+
+
+async def _no_forget(db, player_id):
+    """MQ1E: main._lf_forget with its statement removed."""
+    return None
+
+
+def test_mutant_forget_step_removed_red_with_control_green(monkeypatch):
+    """MQ1E (cell 12, ASK 9): delete_player_data without its forget step is
+    red at the count's assertion by the leaver's own record (its room and id
+    named in the red), not by the other seat's; the control is green."""
+    import test_match_hold_reports_pg as reports_test
+
+    async def body(env):
+        reports_test._mount(env, monkeypatch)
+        monkeypatch.delenv("STEAM_WEB_API_KEY", raising=False)
+        seen, red = {}, None
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_lf_forget", _no_forget)
+            try:
+                await sc_q1_e_delete(env, seen)
+            except AssertionError as e:
+                red = str(e)
+        assert red is not None, "MQ1E not red"
+        assert Q1E_NAMED in red, ("MQ1E red at another assertion", red[:400])
+        assert seen["room"] in red and seen["pid"] in red and seen["other_room"] not in red, \
+            ("MQ1E red by another row than the leaver's own record", seen, red[:400])
+        await sc_q1_e_delete(env)                                       # control
+    hold_test.run_env(monkeypatch, body, prefix="lfq1emut")
