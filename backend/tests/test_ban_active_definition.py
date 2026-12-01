@@ -46,6 +46,12 @@ wherever they appear; none exists.
 The negative controls plant uncovered readers (one per shape the walk must
 see) and require the walk to report each; the positive control plants a
 covered one and requires silence.
+
+The account deletion's two module-level statements on the bans' author
+columns (ROSTER-OWNER-1) are the uncovered readers ALLOWED counts at
+main.py's <module>; check_module_readers names them and requires each to be
+loaded by _admin_roster_forget alone, and three mutants (DEFINITION_MUTANTS)
+must read red.
 """
 import ast
 import os
@@ -98,6 +104,12 @@ ALLOWED = {
     ("main.py", "_ban_record_forget"): (
         1, "the account deletion clears the kept name and the details of EVERY ban row of the account,"
            " whatever each ban's state"),
+    # ROSTER-OWNER-1 (the definition census ruling of 2026-12-01T21:02:15Z, point 4): the account
+    # deletion's two statements on the bans' author columns are module-level constants, so the walk
+    # keys them where they are written; check_module_readers names them (FORGET_STATEMENTS).
+    ("main.py", "<module>"): (
+        2, "the account deletion sets an author column to the deletion's tombstone on every ban row that"
+           " names the deleted account as its author, whatever each ban's state"),
 }
 # ORM uses of the PlayerBan model: (module, qualname) -> (uses, reason). None
 # since the cap ruling: the writer inserts by SQL (main._apply_ban_core).
@@ -396,6 +408,52 @@ def judge(readers, orm, whole_tree=True):
     return problems, counts
 
 
+# The account deletion's two statements on the bans' author columns (ROSTER-OWNER-1, RD04): the only
+# uncovered readers at main.py's <module>, each loaded by _admin_roster_forget alone.
+FORGET_STATEMENTS = ("_ADMIN_ROSTER_FORGET_BANNED_BY_SQL", "_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL")
+
+
+def _main_source():
+    with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _statement_name(tree, lineno):
+    """The one plain name the top-level statement holding the line binds,
+    else the text of the statements holding it."""
+    held = [s for s in tree.body if s.lineno <= lineno <= s.end_lineno]
+    if len(held) == 1:
+        stmt = held[0]
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            return stmt.targets[0].id
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+            return stmt.target.id
+    return "; ".join(ast.unparse(s) for s in held)
+
+
+def _loaders(tree, name):
+    """Each top-level definition that loads `name` (a def's or a class's
+    name, <module> for any other statement): an ast walk of the module, as
+    T9 does (test_admin_roster_owner_pg.py :1007)."""
+    return sorted({top.name if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                   else "<module>" for top in tree.body for n in ast.walk(top)
+                   if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)})
+
+
+def check_module_readers(readers, tree):
+    """R2 and R3 of the ruling, over the readers scan_source derived from
+    main.py's text and that text's tree: the uncovered readers at <module>
+    are exactly FORGET_STATEMENTS, each named by the constant it is assigned
+    to, else by its statement's text (a count alone would let one statement
+    stand in for another), and each of the two is loaded by
+    _admin_roster_forget alone."""
+    names = sorted(_statement_name(tree, r[0]) for r in readers.get(("main.py", "<module>"), []) if r[1])
+    assert names == sorted(FORGET_STATEMENTS), "uncovered readers at main.py's <module>: %r" % (names,)
+    for name in FORGET_STATEMENTS:
+        loaders = _loaders(tree, name)
+        assert loaders == ["_admin_roster_forget"], "%s is loaded by %r" % (name, loaders)
+
+
 def test_every_reader_of_player_bans_uses_the_one_definition(capsys):
     readers, orm = scan_tree()
     problems, counts = judge(readers, orm)
@@ -414,7 +472,9 @@ def test_every_reader_of_player_bans_uses_the_one_definition(capsys):
     assert len(readers[("main.py", "admin_ban_links")]) == 1
     assert len(readers[("main.py", "_ban_notice_pair_tx")]) == 1
     assert len(readers[("main.py", "ban_link_notice_pass")]) == 2
-    assert not [r for r in readers.get(("main.py", "<module>"), []) if r[1]]
+    # R2, R3 (ROSTER-OWNER-1): the only uncovered readers at main.py's <module> are the account
+    # deletion's two statements, named one by one, and each is loaded by _admin_roster_forget alone
+    check_module_readers(readers, ast.parse(_main_source()))
 
 
 def test_the_definition_compares_the_end_on_the_database_clock():
@@ -657,6 +717,79 @@ async def _ban_rate_gate_or_raise(db):
     readers, orm = scan_source("main.py", src)
     problems, _ = judge(readers, orm, whole_tree=False)
     assert ("allowed count moved", ("main.py", "_ban_rate_gate_or_raise"), 1) == problems[0][:3], problems
+
+
+# R4 (ROSTER-OWNER-1): three mutants. Each edits the account deletion's block of main.py's text (its
+# statements on the admin list and _admin_roster_forget, every line at its number in main.py) or
+# ALLOWED, never a file, and must read red with the named text, which belongs to the first assertion
+# that fires; the unmutated block must be green first. The control is the row of 7c26dfed, before the
+# ALLOWED row: red at the problem list, naming the two statements at 92888 and 92891; the third
+# mutant reads that same red. The first mutant is red at the count first, so R2 alone must name it too.
+_PLANTED_READER = '_ROSTER_PLANTED_SQL = "SELECT 1 FROM player_bans WHERE steam_id = :s AND unbanned_at IS NULL"'
+
+
+def _forget_block(src):
+    """main.py's text from _ADMIN_ROSTER_FORGET_DELETE_SQL to the end of
+    _admin_roster_forget, after blank lines that keep each line's number."""
+    start = src.index("\n_ADMIN_ROSTER_FORGET_DELETE_SQL = ") + 1
+    end = src.index("\n\n\n", src.index("\nasync def _admin_roster_forget(", start))
+    return "\n" * src.count("\n", 0, start) + src[start:end] + "\n"
+
+
+def _text_line(text, needle):
+    return text.count("\n", 0, text.index(needle)) + 1
+
+
+def _forget_lines(text):
+    return [_text_line(text, '"UPDATE player_bans SET %s_steam_id' % c) for c in ("banned_by", "unbanned_by")]
+
+
+# (what, the edit of the block, whether ALLOWED keeps its <module> row, the texts the first red must
+# hold, the text R2 alone must read red with or None)
+DEFINITION_MUTANTS = [
+    ("a third uncovered module-level statement that names player_bans",
+     lambda block: block + "\n" + _PLANTED_READER + "\n", True,
+     lambda text: ["problems %r" % ([("allowed count moved", ("main.py", "<module>"), 2,
+                                      [(ln, ["player_bans"]) for ln in _forget_lines(text)
+                                       + [_text_line(text, _PLANTED_READER)]])],)],
+     "uncovered readers at main.py's <module>: %r" % (sorted(FORGET_STATEMENTS + ("_ROSTER_PLANTED_SQL",)),)),
+    ("one of the two names loaded by a second function",
+     lambda block: block + ("\n\nasync def _roster_planted(db):\n"
+                            "    await db.execute(text(_ADMIN_ROSTER_FORGET_BANNED_BY_SQL))\n"), True,
+     lambda text: ["_ADMIN_ROSTER_FORGET_BANNED_BY_SQL is loaded by %r"
+                   % (["_admin_roster_forget", "_roster_planted"],)],
+     None),
+    ("the ALLOWED row removed",
+     lambda block: block, False,
+     lambda text: ["problems %r" % ([("reader without the definition", ("main.py", "<module>"), ln, ["player_bans"])
+                                     for ln in _forget_lines(text)],)],
+     None),
+]
+
+
+@pytest.mark.parametrize("what,edit,keep_row,red,alone", DEFINITION_MUTANTS,
+                         ids=["third-statement", "second-loader", "row-removed"])
+def test_a_definition_census_mutant_is_red(what, edit, keep_row, red, alone, monkeypatch, capsys):
+    block = _forget_block(_main_source())
+    readers, orm = scan_source("main.py", block)
+    assert judge(readers, orm, whole_tree=False)[0] == [], "the unmutated block must be green"
+    check_module_readers(readers, ast.parse(block))
+    mutated = edit(block)
+    if not keep_row:
+        monkeypatch.delitem(ALLOWED, ("main.py", "<module>"))
+    readers, orm = scan_source("main.py", mutated)
+    with pytest.raises(AssertionError) as e:
+        problems, _counts = judge(readers, orm, whole_tree=False)
+        assert not problems, "problems %r" % (problems,)    # the problem list, as the test above holds it
+        check_module_readers(readers, ast.parse(mutated))  # then R2 and R3
+    with capsys.disabled():
+        print("\nRED definition census [%s]: %s" % (what, " ".join(str(e.value).split())[:110]))
+    for text in red(mutated):
+        assert text in str(e.value), (text, str(e.value)[:600])
+    if alone is not None:   # the count fired first; R2 by itself must name the third statement too
+        with pytest.raises(AssertionError) as e:
+            check_module_readers(readers, ast.parse(mutated))
+        assert alone in str(e.value), (alone, str(e.value)[:600])
 
 
 # -- F3 R-e: every reader of pc_pool_members applies the definition ---------
