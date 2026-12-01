@@ -4903,7 +4903,9 @@ CREATE TABLE ranked_series (
     p2_series_wins SMALLINT NOT NULL DEFAULT 0,
     invalidated_at TIMESTAMPTZ,
     invalidation_reason VARCHAR(64),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- migration 437: prune mode 1's locked re-read names the 1v1 hold's stamp
+    live_points_at TIMESTAMPTZ
 );
 CREATE TABLE matches (
     id UUID PRIMARY KEY,

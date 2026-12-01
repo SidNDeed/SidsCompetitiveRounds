@@ -170,7 +170,10 @@ CREATE TABLE team_series (
     -- Migration 383's Stage 2 flag: the DC report reads it in its series
     -- SELECT and touches no hold table for an unflagged series.
     hold_v2 BOOLEAN NOT NULL DEFAULT FALSE,
-    hold_room TEXT
+    hold_room TEXT,
+    -- Migration 437's stored in-match time (QCLOSE-1): the settlement's own
+    -- WHERE reads it, and presence_ping writes it after its publication.
+    last_in_match_at TIMESTAMPTZ
 );
 
 CREATE TABLE team_matches (
