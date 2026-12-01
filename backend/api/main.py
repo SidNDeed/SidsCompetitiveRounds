@@ -59167,7 +59167,7 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
             _exp_sid = str(uuid.UUID(str(expected_series_id)))
         except (ValueError, AttributeError, TypeError):
             raise HTTPException(422, "expected_series_id is not a valid id")
-    await _lease_release_by_steam(db, steam_id, _exp_sid)
+    await _lease_release_by_steam(db, steam_id, _exp_sid); await _lf_ovt_room_exit(db, steam_id, cause, _exp_sid)
     me = await _lock_queue_group_for_player(db, "ovt_queue", steam_id)
     if me is None:
         await db.commit()
@@ -59237,7 +59237,7 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
                   f"{me['series_id']} left to the match pipeline")
     # LEAVE-FREE-1 B1 (1v2): the confirmed exit from inside the room writes the
     # leave record; in_room_timeout (a transport exit) writes none.
-    if (cause or "").strip() == "in_room_exit" and me["series_id"] is not None:
+    if _rdm_chosen_exit((cause or "").strip()) and me["series_id"] is not None:
         _lf_room = (await db.execute(text(
             "SELECT photon_room_id FROM ovt_series WHERE id = :sid"),
             {"sid": me["series_id"]})).scalar()
@@ -93118,3 +93118,66 @@ async def admin_player_file(admin_steam_id: str = Query(...),
 # construction. It stands at the end of the module, so nothing above it
 # moves. Absent on any build before it.
 _LEAVE_FREE_BUILD = 1
+
+
+# LEAVE-FREE-1, ASK Z (C1 to C6): the 1v2 in-room exit that names its series.
+# ovt_queue_leave calls it on the line of its lease release, so no line above
+# this block moves.
+async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -> None:
+    """A 1v2 in-room exit that names its series frees the caller's 1v2 seat in
+    every series of that series' room and writes the room's leave record, in
+    ITS OWN committed transaction, after the route's lease release and before
+    its group lock (C1). Its sequence: the caller's identity key (one), the
+    caller's id, the named ovt_series row (its three seats, its room), the
+    room's 1v2 series ids (a NULL or blank room: the named series), the DELETE
+    of the caller's 'ovt' leases for those ids, the record, the commit. The
+    global order is identity, series, queue, lease: the key is the block's
+    first lock, so the block holds no lease or hold row while it waits for it.
+    It does not run on into the group lock: what follows there (the
+    dissolution, the invites) does not decide a seat's freedom.
+
+    It runs for the cause exactly in_room_exit with a named series (C4). It
+    writes only when the named id is an ovt_series row and the caller holds
+    one of its three seats (C3); anything else writes nothing, and the route
+    answers as before. It moves only the named series' room (C5): a lease of a
+    series in another room is kept, and no record is written there.
+
+    THE FAILURE DIRECTION (C2): the key waits at most FORMATION_LOCK_TIMEOUT_MS,
+    and the statements after it carry the same value as their lock_timeout (a
+    literal; a test pins it to the constant). Any failure inside, the
+    identity bound's 503 included, is rolled back and logged with one marker
+    line, and the route goes on at its group lock as before. The seat is then
+    freed by the ping rule (LF_AWAY_PINGS_RELEASE) or by the lease's own
+    expiry."""
+    if not _rdm_chosen_exit((cause or "").strip()) or series_id is None:
+        return
+    try:
+        await _identity_lock_many(db, [steam_id])
+        await db.execute(text("SET LOCAL lock_timeout = '2500ms'"))
+        pid = (await db.execute(text(
+            "SELECT id FROM players WHERE steam_id = :sid"), {"sid": steam_id})).scalar()
+        s = (await db.execute(text(
+            "SELECT solo_id, duo_a_id, duo_b_id, photon_room_id FROM ovt_series"
+            " WHERE id = CAST(:gid AS uuid)"), {"gid": series_id})).mappings().first()
+        if s is None or pid is None or pid not in (s["solo_id"], s["duo_a_id"], s["duo_b_id"]):
+            await db.commit()
+            return
+        room = _lf_room_key(s["photon_room_id"])
+        gids = [uuid.UUID(series_id)]
+        if room:
+            gids = [g for (g,) in (await db.execute(text(
+                "SELECT id FROM ovt_series"
+                " WHERE btrim(LEFT(photon_room_id, 64), E' \\t\\n\\r\\x0b\\x0c') = :room"),
+                {"room": room})).all()]
+        await db.execute(text(
+            "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ovt'"
+            "   AND group_id = ANY(:gids)"), {"pid": pid, "gids": gids})
+        await _lf_record_leave(db, room, pid, "ovt", series_id)
+        await db.commit()
+    except Exception as ex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        print(f"[LF-OVT-EXIT] room exit block failed for {steam_id}; the leave goes on at "
+              f"its group lock, and the ping rule or the lease's expiry frees the seat: {ex!r}")

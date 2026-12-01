@@ -1755,7 +1755,7 @@ def test_z_order1_the_leave_first_then_the_continuation_answers_409(monkeypatch)
 # The block's text each mutant replaces, as main._lf_ovt_room_exit writes it.
 Z_LOCK_LINE = "        await _identity_lock_many(db, [steam_id])\n"
 Z_SEAT_CHECK = ' or pid not in (s["solo_id"], s["duo_a_id"], s["duo_b_id"])'
-Z_CAUSE = '(cause or "").strip() != "in_room_exit"'
+Z_CAUSE = 'not _rdm_chosen_exit((cause or "").strip())'
 Z_ROOM_LINE = '        room = _lf_room_key(s["photon_room_id"])\n'
 Z_QUEUE_GATE = (
     '        if (await db.execute(text("SELECT 1 FROM ovt_queue WHERE player_id = :pid"),\n'
