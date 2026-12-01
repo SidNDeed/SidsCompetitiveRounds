@@ -150,7 +150,9 @@ def _purity_problems(rules):
         r"^        (?:internal|private|public|protected|static|readonly|const)\b[^\n]*", code, re.M)]
     if ENTRY not in decls:
         out.append(("entry", decls))
-    fields = [d for d in decls if d != ENTRY and "(" not in d]
+    # A field unless a parenthesis stands before its first `=`: an
+    # initializer's call (`= new List<string>()`) does not make a method.
+    fields = [d for d in decls if d != ENTRY and "(" not in d.split("=", 1)[0]]
     if fields:
         out.append(("fields", fields))
     unstatic = [d for d in decls if d != ENTRY and " static " not in " " + d]
@@ -173,8 +175,10 @@ def test_the_rules_file_is_pure():
 
 def test_the_purity_check_goes_red_on_a_using_and_on_a_field():
     """The control: the same check on the real file (no problem), on a copy
-    with `using UnityEngine;` added (red at the usings) and on a copy with
-    one member-level field added (red at the fields, and only there)."""
+    with `using UnityEngine;` added (red at the usings), on a copy with one
+    member-level field added and on a copy with one member-level field with
+    a constructor initializer added (each red at the fields, and only
+    there)."""
     rules = _plugin(RULES + ".cs")
     assert _purity_problems(rules) == []
     with_using = _inserted(rules, "namespace CompetitiveRounds\n", "using UnityEngine;\n\n")
@@ -183,6 +187,10 @@ def test_the_purity_check_goes_red_on_a_using_and_on_a_field():
                            "        private static int probeCount;\n\n")
     assert _purity_problems(with_field) == [("fields", ["private static int probeCount;"])], \
         _purity_problems(with_field)
+    with_init = _inserted(rules, "        internal static List<AdminUserEntry> ParseAdminUsers(string json)\n",
+                          "        private static List<string> probeList = new List<string>();\n\n")
+    assert _purity_problems(with_init) == [
+        ("fields", ["private static List<string> probeList = new List<string>();"])], _purity_problems(with_init)
 
 
 def test_apiclient_keeps_a_one_line_forwarder_under_each_old_signature():
