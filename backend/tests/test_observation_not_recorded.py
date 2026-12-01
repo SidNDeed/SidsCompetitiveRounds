@@ -595,9 +595,14 @@ def _drive(monkeypatch, kind, stage="settled", *, session_ok=True, sig_ok=True, 
     route, verify, settle = _ROUTES[kind]
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "obs-route-key")
 
-    async def session(*_a, **_k):
+    import soft_check_standin
+
+    def _session_judge(*_a, **_k):
         if not session_ok:
             raise HTTPException(401, "Steam session required")
+
+    # the shared stand-in records every keyword the route passes (the ban census's form)
+    session = soft_check_standin.SoftCheckStandIn(behave=_session_judge)
 
     async def nothing(*_a, **_k):
         return None
@@ -651,6 +656,8 @@ def _drive(monkeypatch, kind, stage="settled", *, session_ok=True, sig_ok=True, 
             outcome = ("answer", getattr(got, "status_code", got))
         except HTTPException as ex:
             outcome = ("refused", ex.status_code, ex.detail)
+    # the three report routes are no exits: no session check of theirs lets a banned account through
+    assert not any(kw.get("banned_ok") is True for kw in session.keywords()), session.keywords()
     return outcome, [ln for ln in buf.getvalue().splitlines() if ln.startswith("[REPORT-OBS]")]
 
 
