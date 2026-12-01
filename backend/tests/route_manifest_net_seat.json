@@ -655,7 +655,7 @@
           ],
           "main",
           "report_casual_dc",
-          "868ba02ddc9e88205335eb603158496c4309c5f0"
+          "55feb0d5785f68989bcc0efa0c6da8bac228c9ce"
         ],
         [
           "/api/v1/matches/macro-evidence",
@@ -700,7 +700,7 @@
           ],
           "main",
           "ovt_series_continuation",
-          "7073f8e281e2643d81d44564db40bb04d44d8fc7"
+          "8da7d267df5fc82840dd4b682e05fcf226c0c0a5"
         ],
         [
           "/api/v1/pc/card",
@@ -979,7 +979,7 @@
           ],
           "main",
           "delete_player_data",
-          "f0ab4bfc660dec83524bf4e232f232c9c2d07d08"
+          "5cbc6d68abfc6f55186f3b2df406f51dfc7a24ac"
         ],
         [
           "/api/v1/players/{steam_id}/ffa-history",
@@ -1249,7 +1249,7 @@
           ],
           "main",
           "team_series_continuation",
-          "3949500cc097db442143a4c5dfa38c2d61a9dfc5"
+          "d341e83731725dd649ebb61135fea3a492477bfa"
         ],
         [
           "/api/v1/team/series/recent",
@@ -1276,7 +1276,7 @@
           ],
           "main",
           "team_series_report_dc",
-          "4bc068938e79cc27ff74657a6ce2e8564d271159"
+          "402090a74aaa55b60a477aef0763f2d9a1a1957a"
         ],
         [
           "/api/v1/team/series/{series_id}/spawn-confirm",
@@ -1786,7 +1786,7 @@
           ],
           "main",
           "ffa_lobby_create",
-          "81d62a9ea0ce84a20956830d15645783c75696a7"
+          "5876e585996cb5d029d88661d69df914022a9cf8"
         ],
         [
           "/api/v1/ffa/lobby/join",
@@ -1795,7 +1795,7 @@
           ],
           "main",
           "ffa_lobby_join",
-          "46eaa2707d47dfad2e5cc519c39712d7ca9645d3"
+          "20bc2d08f6fad763718a6fcb723dca269f6cf34d"
         ],
         [
           "/api/v1/ffa/lobby/kick",
@@ -1822,7 +1822,7 @@
           ],
           "main",
           "ffa_lobby_start",
-          "589828591d7c7ee6745eeadbbde8a59907ac89cc"
+          "62c0a2e7085d47b14bcc2bd8caf21f156ecc672b"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/assembly",
@@ -1831,7 +1831,7 @@
           ],
           "main",
           "ffa_lobby_assembly",
-          "9b16138c3beba72bbd73bbab698c51050da8af66"
+          "57e2f46781032887bfe2c43c5b80cea891cc9d7a"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/connect",
@@ -1840,7 +1840,7 @@
           ],
           "main",
           "ffa_lobby_connect",
-          "97bd0cb3dbc9da4ecf17dbaab29b1ae6c29a6b3e"
+          "f69addaca75c2542dd674a4c03623cd478060109"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/release",
@@ -1858,7 +1858,7 @@
           ],
           "main",
           "ffa_lobby_readmit",
-          "39d9e033d6429df1c71331059abd8cbd41cd63e5"
+          "a995548341f983a65607b3af1c9e2294f7f371b3"
         ],
         [
           "/api/v1/ffa/readmit/offer",
@@ -1885,7 +1885,7 @@
           ],
           "main",
           "ffa_queue_leave",
-          "33a00bb58c7869fe0da06019fd1e410342cbc261"
+          "a13e294bbe6c6c8cd0bc74671623b98c0b6cbe77"
         ],
         [
           "/api/v1/ffa/queue/list",
@@ -1903,7 +1903,7 @@
           ],
           "main",
           "ffa_queue_poll",
-          "43ae32ed5360f92b5cab6be56a728ec937bc4882"
+          "e6d112c3c877d827d60a12ee9edc829210fbd096"
         ],
         [
           "/api/v1/ffa/queue/recent-joins",
@@ -2380,7 +2380,7 @@
           ],
           "main",
           "ovt_lobby_create",
-          "3e4cbe2836b8bf04c911e4f232cbb45d53012fd8"
+          "c466380472b5bad21b74df039dc4557868abb991"
         ],
         [
           "/api/v1/ovt/lobby/join",
@@ -2389,7 +2389,7 @@
           ],
           "main",
           "ovt_lobby_join",
-          "6e7b03c7fa8c7b463b5a289edd6c7241186eaea3"
+          "b9987ffe2c4ade53af2867ded40509e9f5ad1e70"
         ],
         [
           "/api/v1/ovt/lobby/kick",
@@ -2443,7 +2443,7 @@
           ],
           "main",
           "ovt_lobby_start",
-          "cec811d4ea43193ebf9c2bf3a08791d86be186f5"
+          "c74da0d56bd02a8e80d023e3f3ff458787aadbe9"
         ],
         [
           "/api/v1/ovt/lobby/state",
@@ -2470,7 +2470,7 @@
           ],
           "main",
           "ovt_queue_leave",
-          "89e017f015c455af690953ec1178f49de0ee6733"
+          "f0a534c554aa4ca9785b5eeaa7844817088507c4"
         ],
         [
           "/api/v1/ovt/queue/list",
@@ -2488,7 +2488,7 @@
           ],
           "main",
           "ovt_queue_poll",
-          "51629194b4a2d63a3c53245a76954110c6c71128"
+          "8fec95a0781a0f37c4472d13b86dc454313d12ee"
         ],
         [
           "/api/v1/ovt/queue/recent-joins",
@@ -2524,7 +2524,7 @@
           ],
           "main",
           "presence_ping",
-          "8271ecc7bd8bac75ff9c6f1e8f8d6af2f9664f95"
+          "4156adc5192238084aef5d175454f9b6f07a3f0b"
         ],
         [
           "/api/v1/queue/count",
@@ -2569,7 +2569,7 @@
           ],
           "main",
           "queue_poll",
-          "0d19f1746b001499b04ba02d3d2b28a4e1babc6d"
+          "81de97683c0f25ad1ac992e96e7c730a22ecee40"
         ],
         [
           "/api/v1/queue/ready",
@@ -2578,7 +2578,7 @@
           ],
           "main",
           "queue_ready",
-          "fc129cc32766c727ecf90fc9479bd03712f9eba1"
+          "51800d96d75fc4d02e3f033e41c8c1ed3c66c9af"
         ],
         [
           "/api/v1/queue/recent-joins",
@@ -2776,7 +2776,7 @@
           ],
           "main",
           "team_lobby_create",
-          "e511bcbd0d9348a0c7fe5e072765008336238a75"
+          "46a4d90454a411c5e4ca61c5f1818607feab3069"
         ],
         [
           "/api/v1/team/lobby/join",
@@ -2785,7 +2785,7 @@
           ],
           "main",
           "team_lobby_join",
-          "b50275fe5dc7caa1b4220e4c07c3a57d5ba72957"
+          "337231e36062eab3c4ebdf98c607f9b72a99c534"
         ],
         [
           "/api/v1/team/lobby/kick",
@@ -2839,7 +2839,7 @@
           ],
           "main",
           "team_lobby_start",
-          "097468dca60da18cb8c4b03e95da7d411d561635"
+          "0f2f8470434a147f8450a2aee20de18b1a04afa4"
         ],
         [
           "/api/v1/team/lobby/state",
@@ -2902,7 +2902,7 @@
           ],
           "main",
           "team_queue_poll",
-          "174b8c25557429857a33f9ed7691f63714c12769"
+          "335de65572f387b62039dfdb11bf7a599c16c469"
         ],
         [
           "/api/v1/team/queue/preferred-team",
@@ -3914,7 +3914,7 @@
           ],
           "match_hold",
           "match_hold_open",
-          "f7fc0ca4299d1e1936fce2d5995deac35773ec49"
+          "872627bfb84e4911a1136e2c50ede9f24d70ac1c"
         ],
         [
           "/api/v1/match/hold/{hold_id}/bind",
@@ -3932,7 +3932,7 @@
           ],
           "match_hold",
           "match_hold_claim",
-          "c491e45800f36ee3fb0ec47ca69961fed6aca60d"
+          "061d998edbb2cfbec5103b16dcdb241b357a068b"
         ],
         [
           "/api/v1/match/hold/{hold_id}/end",
@@ -4064,7 +4064,7 @@
           ],
           "main",
           "invite_send",
-          "e4335c806c8f04b9d624f1b289ea6f68410b6bcb"
+          "e9630a233853268284dd5b8de418a852b6e36a26"
         ],
         [
           "/api/v1/invites/{invite_id}/accept",
@@ -4073,7 +4073,7 @@
           ],
           "main",
           "invite_accept",
-          "96afc0343ef383466f9992c045c1e350ce9664ad"
+          "37fa5fb9e55fa5841540deae88fdc94711b3bf9d"
         ],
         [
           "/api/v1/invites/{invite_id}/decline",
@@ -4175,6 +4175,30 @@
           "31f7293687981a1c47ae66526e408f2fbe540dd7"
         ]
       ]
+    },
+    {
+      "classification": "statically-nonconsumer",
+      "reason": "Static source review (LEAVE-FREE-1, migration 438: the two room-exit routes in main.py): over each route's whole reached surface, walked by this gate's own closure, no W1 private Match column is named and no SQL reads the matches table (measured at the lane's tip eea440d3: 213 and 179 reached bindings for the 2v2 and the ranked exit, none naming a W1 storage field, a matches statement or a Match select; the same scan finds the 50 W1 storage fields and 10 matches statements in POST /api/v1/matches, and 14 matches statements in the evidence report's game route). Each requires the caller's own Steam session (a ban session is accepted) and a seat in the named series, and answers fixed keys: POST /api/v1/team/queue/room-exit answers status, released and recorded; POST /api/v1/ranked/queue/room-exit answers status and released.",
+      "routes": [
+        [
+          "/api/v1/ranked/queue/room-exit",
+          [
+            "POST"
+          ],
+          "main",
+          "ranked_queue_room_exit",
+          "35d69fbf9700eefa822706ec13735296118dce3d"
+        ],
+        [
+          "/api/v1/team/queue/room-exit",
+          [
+            "POST"
+          ],
+          "main",
+          "team_queue_room_exit",
+          "45a18b4178809b676fa76355f5456675f1da7e48"
+        ]
+      ]
     }
   ],
   "entry_points": {
@@ -4226,7 +4250,7 @@
       [
         "main",
         "lifespan",
-        "187d0838629e7f0f8415a9716e10d72f3e8f999c"
+        "ab38982b6d6bbc5949bd2a6fbb5dd3c18e4ab226"
       ]
     ]
   },
@@ -4538,6 +4562,8 @@
     "GET /api/v1/admin/alerts/list -> main.admin_alerts_list",
     "POST /api/v1/team/queue/join -> main.team_queue_join",
     "POST /api/v1/team/queue/leave -> main.team_queue_leave",
+    "POST /api/v1/team/queue/room-exit -> main.team_queue_room_exit",
+    "POST /api/v1/ranked/queue/room-exit -> main.ranked_queue_room_exit",
     "GET /api/v1/team/queue/count -> main.team_queue_count",
     "GET /api/v1/team/queue/list -> main.team_queue_list",
     "GET /api/v1/team/queue/recent-joins -> main.team_queue_recent_joins",
