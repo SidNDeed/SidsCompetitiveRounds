@@ -383,13 +383,13 @@ CLOSERS = (
     ("_ffa_queue_poll_inner", "_QCLOSE_HELD_FFA", 1),       # poll dead lock
     ("ffa_queue_leave", "_QCLOSE_HELD_FFA_L", 1),           # leave: read under the lock
     ("ffa_queue_leave", "_QCLOSE_HELD_FFA", 1),             # leave dissolve
-    ("team_queue_cleanup_loop", "_QCLOSE_HELD_TEAM_TS", 1),  # stale queue rows
+    ("team_queue_cleanup_loop", "_QCLOSE_HELD_TEAM_TS", 2),  # stale queue rows; the husk read's order (r1)
     ("team_queue_cleanup_loop", "_QCLOSE_HELD_TEAM", 1),    # rowless husk
     ("team_series_state", "_QCLOSE_HELD_TEAM", 1),          # assembly timeout
     ("team_queue_leave", "_QCLOSE_HELD_TEAM", 1),           # 2v2 leave dissolve
     ("ovt_queue_leave", "_QCLOSE_HELD_OVT_S", 1),           # 1v2 leave: read under the lock
     ("ovt_queue_leave", "_QCLOSE_HELD_OVT", 1),             # 1v2 leave dissolve
-    ("_prune_stale_series", "_QCLOSE_HELD_RANKED_RS", 1),   # 1v1 prune mode 1
+    ("_prune_stale_series", "_QCLOSE_HELD_RANKED_RS", 2),   # 1v1 prune mode 1: its read's order (r1), its locked re-read
 )
 
 
@@ -454,14 +454,174 @@ def test_the_husk_veto_gains_c():
 
 def test_the_janitor_inventory_resolves_the_held_statements():
     """The boot self-test EXPLAINs these statements: none of them may fall to
-    `dynamic`, and the seven janitor closers carry the hold."""
+    `dynamic`, and the seven janitor closers carry the hold. Since r1 the 2v2
+    husk read and the DC due read carry it too, in their ORDER BY."""
     inv = main._janitor_sql_inventory()
     assert inv["dynamic"] == [], inv["dynamic"][:3]
     with_hold = [s for s in inv["statements"] if "last_in_match_at >" in s["sql"]]
     funcs = sorted(s["func"] for s in with_hold)
     assert funcs.count("queue_cleanup_loop") == 4, funcs
-    assert funcs.count("team_queue_cleanup_loop") == 2, funcs
-    assert funcs.count("_team_dc_fallback_sweep_once") == 1, funcs
+    assert funcs.count("team_queue_cleanup_loop") == 3, funcs
+    assert funcs.count("_team_dc_fallback_sweep_once") == 2, funcs
+
+
+# -- r1: a held group takes no place ahead of an unheld one in a capped read --
+#
+# A held row stays in a closer's candidate set until its hold ends, so a
+# capped read (a statement with a LIMIT) that feeds a held closer orders the
+# unheld rows first: ORDER BY the hold term for the read's own qualifier
+# (FALSE before TRUE), then the id, then the LIMIT. The census reads every
+# function that names a hold fragment (or the DC term's text), every text()
+# statement in it with a LIMIT, in source order, and holds each to its row
+# below: HELD with its term and alias, or a reason it reaches no hold.
+
+def _dc_term_for(alias):
+    return " ".join(main._QCLOSE_HELD_TEAM_DC.split()).replace("team_series.", alias + ".")
+
+
+def _held_term(name):
+    return " ".join(getattr(main, name).split())
+
+
+CAPPED_READS = {
+    "team_queue_cleanup_loop": [
+        ("HELD", "_QCLOSE_HELD_TEAM_TS", "ts", "the rowless husk, LIMIT 10")],
+    "_team_dc_fallback_sweep_once": [
+        ("HELD", "<dc>", "ts", "the DC due read, LIMIT 20")],
+    "_prune_stale_series": [
+        ("HELD", "_QCLOSE_HELD_RANKED_RS", "rs", "mode 1, LIMIT 50"),
+        ("NONE", "mode 2: refunds a stalled mid-BO3 series' stakes and keeps it active;"
+                 " it closes no series and carries no hold"),
+        ("NONE", "mode 3: tournament stakes under a terminal bracket row; no hold")],
+    "queue_cleanup_loop": [
+        ("NONE", "open FFA lobbies, ORDER BY random(): an open lobby is not in play"),
+        ("NONE", "open 2v2 and 1v2 lobbies, ORDER BY random(): not in play"),
+        ("NONE", "orphaned lobby wagers (lobby_bets): no group in play"),
+        ("NONE", "lobby wager TTL (lobby_bets): lobbies that never started"),
+        ("NONE", "stranded FFA bets: the lobby is already closed"),
+        ("NONE", "stranded 2v2 bets: the series is already terminal"),
+        ("NONE", "stalled 2v2 stakes: refunds an active series' stakes and closes no"
+                 " series; it carries no hold (named in the hand-in)"),
+        ("NONE", "1v1 settle catch-up: completed series only")],
+    "_ffa_queue_poll_inner": [
+        ("NONE", "_FFA_CANDIDATE_SQL, discovery: searching queue rows, no group in play"),
+        ("NONE", "_FFA_CANDIDATE_SQL, revalidation: the same rows"),
+        ("NONE", "_FFA_CANDIDATE_SQL, revalidation after a drift: the same rows")],
+    "ffa_queue_leave": [],
+    "team_queue_leave": [],
+    "team_series_state": [],
+    "ovt_queue_leave": [],
+}
+
+_LIMIT = re.compile(r"\bLIMIT\s+(\d+|:\w+|CAST\()")
+_HOLDS = re.compile(r"\b_QCLOSE_HELD_\w+\b|last_in_match_at > (team_series|ts)\.dc_fallback_at")
+
+
+def _resolve(node):
+    """A text() argument as SQL: string constants joined, a module string
+    constant by its value, any other part as {}."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _resolve(node.left) + _resolve(node.right)
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_resolve(v) if isinstance(v, ast.Constant) else "{}" for v in node.values)
+    if isinstance(node, ast.Name) and isinstance(getattr(main, node.id, None), str):
+        return getattr(main, node.id)
+    return "{}"
+
+
+def _capped_statements(src):
+    tree = ast.parse(textwrap.dedent(src))
+    calls = sorted((c for c in ast.walk(tree) if isinstance(c, ast.Call)
+                    and isinstance(c.func, ast.Name) and c.func.id == "text" and c.args),
+                   key=lambda c: (c.lineno, c.col_offset))
+    out = []
+    for c in calls:
+        sql = " ".join(_resolve(c.args[0]).split())
+        if _LIMIT.search(sql):
+            out.append(sql)
+    return out
+
+
+def _holders():
+    out = {}
+    for name, fn in inspect.getmembers(main, inspect.isfunction):
+        if getattr(fn, "__module__", None) != main.__name__:
+            continue
+        try:
+            src = inspect.getsource(fn)
+        except (OSError, TypeError):
+            continue
+        if _HOLDS.search(src):
+            out[name] = src
+    return out
+
+
+def capped_read_findings(sources):
+    out = []
+    if set(sources) != set(CAPPED_READS):
+        out.append("functions holding a hold: %s" % sorted(set(sources) ^ set(CAPPED_READS)))
+    for fn in sorted(set(sources) & set(CAPPED_READS)):
+        stmts, rows = _capped_statements(sources[fn]), CAPPED_READS[fn]
+        if len(stmts) != len(rows):
+            out.append("%s has %d capped reads, its rows %d" % (fn, len(stmts), len(rows)))
+            continue
+        for sql, r in zip(stmts, rows):
+            if r[0] != "HELD":
+                continue
+            term = _dc_term_for(r[2]) if r[1] == "<dc>" else _held_term(r[1])
+            m = _LIMIT.search(sql)
+            want = "ORDER BY %s, %s.id %s" % (term, r[2], m.group(0))
+            if sql.count(want) != 1:
+                out.append("%s: %s does not order by its hold term before its LIMIT"
+                           % (fn, r[3]))
+    return out
+
+
+def test_every_capped_read_that_feeds_a_held_closer_orders_the_unheld_rows_first():
+    assert capped_read_findings(_holders()) == []
+    held = [(fn, r[3]) for fn, rows in CAPPED_READS.items() for r in rows if r[0] == "HELD"]
+    assert len(held) == 3, held
+
+
+_CAP_MUTANTS = {
+    "team_queue_cleanup_loop": ('ORDER BY """ + _QCLOSE_HELD_TEAM_TS + """, ts.id', "ORDER BY ts.id"),
+    "_team_dc_fallback_sweep_once": ("make_interval(mins => 90) AND ts.created_at",
+                                     "make_interval(mins => 91) AND ts.created_at"),
+    "_prune_stale_series": ('"ORDER BY " + _QCLOSE_HELD_RANKED_RS + ", rs.id "',
+                            '"ORDER BY rs.id "'),
+}
+
+
+@pytest.mark.parametrize("fn", sorted(_CAP_MUTANTS))
+def test_a_capped_read_without_its_order_term_mutant_is_red(fn):
+    old, new = _CAP_MUTANTS[fn]
+    src = _holders()
+    assert capped_read_findings(src) == []              # control: the tip
+    assert src[fn].count(old) == 1, (fn, old)           # the replaced text stands once
+    src[fn] = src[fn].replace(old, new)
+    found = capped_read_findings(src)
+    print("RED capped-read", fn, found)
+    assert found and all(fn in f for f in found), found
+
+
+def test_a_new_capped_read_in_a_holder_is_seen():
+    src = _holders()
+    src["team_queue_leave"] += '\n    text("SELECT 1 FROM team_series LIMIT 5")\n'
+    found = capped_read_findings(src)
+    assert found == ["team_queue_leave has 1 capped reads, its rows 0"], found
+
+
+def test_the_dc_due_read_orders_by_the_dc_term_written_for_its_alias():
+    """The due read writes the DC settle's term out for the alias ts (one
+    literal, as the settle is); held equal to _QCLOSE_HELD_TEAM_DC up to the
+    qualifier."""
+    dc = " ".join(inspect.getsource(main._team_dc_fallback_sweep_once).split())
+    term = _dc_term_for("ts")
+    assert term != " ".join(main._QCLOSE_HELD_TEAM_DC.split())
+    assert "team_series." not in term
+    assert dc.count("ORDER BY " + term + ", ts.id LIMIT 20") == 1
 
 
 # -- B4: the writer ----------------------------------------------------------

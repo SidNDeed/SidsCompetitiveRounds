@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import textwrap
+import uuid
 
 import pytest
 
@@ -526,9 +527,9 @@ def test_pg_2v2_leave_does_not_dissolve_a_held_series(monkeypatch):
 
 # -- 1v1 ------------------------------------------------------------------------
 
-async def ranked_with_bet(env, *, age_s, points_s=None):
+async def ranked_with_bet(env, *, age_s, points_s=None, gid=None):
     (p1, _), (p2, _), (bettor, _) = await people(env, 3, "ranked")
-    gid = cf_asm.fixture_uuid("qc1-ranked", env.serial)
+    gid = gid or cf_asm.fixture_uuid("qc1-ranked", env.serial)
     await env.conn.execute(
         "INSERT INTO ranked_series (id, player1_id, player2_id, p1_series_wins, p2_series_wins,"
         "  status, created_at, live_p1_points, live_p2_points, is_tournament, is_private,"
@@ -785,4 +786,169 @@ def test_pg_a_close_waiting_on_a_stamp_sees_it(monkeypatch):
             r = await env.lobby_row(lob)
             want = ("active", None) if with_stamp else ("canceled", "janitor_dead_lock")
             assert (r["status"], r["dissolve_path"]) == want, (with_stamp, r["status"])
+    run(monkeypatch, body)
+
+
+# -- r1: a held group takes no place ahead of an unheld one in a capped read --
+#
+# Each of the three capped reads that feed a held closer (the 2v2 rowless
+# husk, LIMIT 10; the 2v2 DC due read, LIMIT 20; the 1v1 prune's mode 1,
+# LIMIT 50) gets a full LIMIT of HELD rows and ONE unheld row. The unheld row
+# is inserted LAST, with the largest id and the newest created_at that still
+# qualifies, and every held row carries its stored time from its own INSERT
+# (a later UPDATE would move it in the heap). So without the ORDER BY term a
+# natural scan, and an order by id alone, both return the held rows and leave
+# the unheld one out: the mutant's red does not depend on the plan. Each
+# mutant runs three times (its `attempt` parameter).
+
+def _ordered_id(n):
+    """Invented ids that sort in insertion order."""
+    return uuid.UUID("00000000-0000-4000-8000-%012x" % (0x437000 + n))
+
+
+def _when(bind):
+    """SQL for the time `bind` seconds before now; NULL when the bind is."""
+    return ("CASE WHEN %s::float8 IS NULL THEN NULL"
+            " ELSE clock_timestamp() - make_interval(secs => %s::float8) END" % (bind, bind))
+
+
+async def team_row(env, n, *, age_s, room_s, held_s=None, marker_s=None):
+    """One active 2v2 series with id _ordered_id(n). Its stored time
+    (`held_s` ago) and its DC marker (`marker_s` ago, filed for its first
+    player) are written by its INSERT."""
+    ps = await people(env, 4, "cap")
+    gid = _ordered_id(n)
+    await env.conn.execute(
+        "INSERT INTO team_series (id, t1a_id, t1b_id, t2a_id, t2b_id, status, created_at,"
+        "  room_issued_at, spawn_confirmations, last_in_match_at, dc_fallback_at,"
+        "  dc_fallback_player_id)"
+        " VALUES ($1, $2, $3, $4, $5, 'active', clock_timestamp() - make_interval(secs => $6),"
+        "         clock_timestamp() - make_interval(secs => $7), 0, "
+        + _when("$8") + ", " + _when("$9") + ","
+        "         CASE WHEN $9::float8 IS NULL THEN NULL ELSE $2 END)",
+        gid, ps[0][0], ps[1][0], ps[2][0], ps[3][0], float(age_s), float(room_s),
+        None if held_s is None else float(held_s),
+        None if marker_s is None else float(marker_s))
+    return gid
+
+
+async def _team_bet(env, gid):
+    """One unsettled 100-gold stake on team 1 of series `gid`."""
+    ((bettor, _),) = await people(env, 1, "cap bettor")
+    await env.conn.execute("UPDATE players SET gold_earned = 1000, gold_spent = 100 WHERE id = $1",
+                           bettor)
+    await env.conn.execute(
+        "INSERT INTO team_bets (player_id, team_series_id, bet_on_team, amount, odds_multiplier)"
+        " VALUES ($1, $2, 1, 100, 2.0)", bettor, gid)
+
+
+async def _team_bet_settled(env, gid):
+    return await env.conn.fetchval(
+        "SELECT bool_and(settled_at IS NOT NULL) FROM team_bets WHERE team_series_id = $1", gid)
+
+
+async def _husk_set(env):
+    held = [await team_row(env, i, age_s=7200, room_s=7200, held_s=300) for i in range(10)]
+    free = await team_row(env, 99, age_s=3700, room_s=3700)
+    await _team_bet(env, free)
+    return held, free
+
+
+def test_pg_the_husk_read_takes_an_unheld_husk_past_a_full_limit_of_held_ones(monkeypatch):
+    async def body(env):
+        held, free = await _husk_set(env)
+        await tick(env, main.team_queue_cleanup_loop)
+        assert await row(env, "team", free) == ("cancelled", "rowless_husk")
+        assert await _team_bet_settled(env, free) is True
+        for gid in held:
+            assert await row(env, "team", gid) == ("active", None), gid
+    run(monkeypatch, body)
+
+
+_HUSK_ORDER = 'ORDER BY """ + _QCLOSE_HELD_TEAM_TS + """, ts.id'
+
+
+@pytest.mark.parametrize("attempt", [1, 2, 3])
+def test_pg_the_husk_read_without_its_order_term_mutant_is_red(monkeypatch, attempt):
+    async def body(env):
+        held, free = await _husk_set(env)
+        await tick(env, mutant(main.team_queue_cleanup_loop, _HUSK_ORDER, "ORDER BY ts.id"))
+        got = await row(env, "team", free)
+        print("RED husk-order", attempt, got)
+        assert got == ("active", None), got
+        assert await _team_bet_settled(env, free) is False
+    run(monkeypatch, body)
+
+
+async def _dc_set(env):
+    held = [await team_row(env, i, age_s=1800, room_s=1700, held_s=60, marker_s=600)
+            for i in range(20)]
+    free = await team_row(env, 99, age_s=1700, room_s=1600, marker_s=600)
+    return held, free
+
+
+async def _dc_sweep_with(env, fn):
+    async def go():
+        async with env.sm() as db:
+            return await fn(db)
+    return await env._call(go)
+
+
+def test_pg_the_dc_due_read_takes_an_unheld_series_past_a_full_limit_of_held_ones(monkeypatch):
+    async def body(env):
+        held, free = await _dc_set(env)
+        a = await _dc_sweep_with(env, main._team_dc_fallback_sweep_once)
+        assert a.status == 200 and a.body == 1, a
+        assert (await row(env, "team", free))[0] == "dc_incomplete"
+        for gid in held:
+            assert (await row(env, "team", gid))[0] == "active", gid
+    run(monkeypatch, body)
+
+
+_DC_ORDER = ("ORDER BY COALESCE(ts.last_in_match_at > ts.dc_fallback_at AND ts.last_in_match_at"
+             " > clock_timestamp() - make_interval(mins => 90) AND ts.created_at"
+             " > clock_timestamp() - make_interval(mins => 180), FALSE), ts.id")
+
+
+@pytest.mark.parametrize("attempt", [1, 2, 3])
+def test_pg_the_dc_due_read_without_its_order_term_mutant_is_red(monkeypatch, attempt):
+    async def body(env):
+        held, free = await _dc_set(env)
+        fn = mutant(main._team_dc_fallback_sweep_once, _DC_ORDER, "ORDER BY ts.id")
+        a = await _dc_sweep_with(env, fn)
+        got = (await row(env, "team", free))[0]
+        print("RED dc-order", attempt, a.body, got)
+        assert a.status == 200 and a.body == 0, a
+        assert got == "active", got
+    run(monkeypatch, body)
+
+
+async def _prune_set(env):
+    held = [await ranked_with_bet(env, age_s=40 * 60, points_s=120, gid=_ordered_id(i))
+            for i in range(50)]
+    free = await ranked_with_bet(env, age_s=31 * 60, gid=_ordered_id(99))
+    return held, free
+
+
+def test_pg_the_prune_read_takes_an_unheld_series_past_a_full_limit_of_held_ones(monkeypatch):
+    async def body(env):
+        held, free = await _prune_set(env)
+        await _prune(env)
+        assert await _ranked_state(env, free) == ("abandoned", "refunded", 1)
+        for gid in held:
+            assert await _ranked_state(env, gid) == ("active", None, 0), gid
+    run(monkeypatch, body)
+
+
+_PRUNE_ORDER = '"ORDER BY " + _QCLOSE_HELD_RANKED_RS + ", rs.id "'
+
+
+@pytest.mark.parametrize("attempt", [1, 2, 3])
+def test_pg_the_prune_read_without_its_order_term_mutant_is_red(monkeypatch, attempt):
+    async def body(env):
+        held, free = await _prune_set(env)
+        await _prune(env, mutant(main._prune_stale_series, _PRUNE_ORDER, '"ORDER BY rs.id "'))
+        got = await _ranked_state(env, free)
+        print("RED prune-order", attempt, got)
+        assert got == ("active", None, 0), got
     run(monkeypatch, body)

@@ -4457,8 +4457,14 @@ async def team_queue_cleanup_loop():
                                               AND tm.created_at > NOW() - INTERVAL '60 minutes')
                            AND NOT EXISTS (SELECT 1 FROM team_queue tq
                                             WHERE tq.series_id = ts.id)
+                         ORDER BY """ + _QCLOSE_HELD_TEAM_TS + """, ts.id
                          LIMIT 10
                     """))).all()
+                    # QCLOSE-1 (r1): a held husk stays in this set until its
+                    # hold ends, so the read orders the unheld rows first
+                    # (FALSE before TRUE) and a full LIMIT of held rows keeps
+                    # no unheld husk out of the pass. A held row is still
+                    # returned when places are left; the UPDATE below decides.
                     for hrow in husks:
                         hsid = hrow[0]
                         # QCLOSE-1 (design D3): the positive veto yields at
@@ -4714,6 +4720,12 @@ async def _team_dc_fallback_sweep_once(db) -> int:
                AND ts.dc_fallback_at IS NOT NULL
                AND ts.dc_fallback_at
                    < clock_timestamp() - make_interval(secs => :bound)
+             -- QCLOSE-1 (r1): the unheld rows first (FALSE before TRUE), so a
+             -- full LIMIT of held series keeps no unheld one out of the pass.
+             -- The term is main._QCLOSE_HELD_TEAM_DC for the alias ts, written
+             -- out to keep this read ONE literal (test_qclose1_rule holds the
+             -- two equal up to the qualifier). The settle below decides.
+             ORDER BY COALESCE(ts.last_in_match_at > ts.dc_fallback_at AND ts.last_in_match_at > clock_timestamp() - make_interval(mins => 90) AND ts.created_at > clock_timestamp() - make_interval(mins => 180), FALSE), ts.id
              LIMIT 20
         """),
         {"bound": float(_DC_FALLBACK_DEFER_SECONDS)},
@@ -42011,10 +42023,16 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
         "WHERE rs.status = 'active' "
         "  AND rs.is_tournament = FALSE "
-        "  AND rs.created_at < NOW() - (:cutoff_min || ' minutes')::interval "
+        "  AND rs.created_at < NOW() - make_interval(mins => CAST(:cutoff AS integer)) "
         "  AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id) "
+        # QCLOSE-1 (r1): a held series stays in this set until its hold
+        # ends, so the unheld rows come first (FALSE before TRUE) and a full
+        # LIMIT of held series keeps no unheld one out of the pass. A held
+        # row is still returned when places are left; the locked re-read
+        # below decides. The bind is the re-read's typed form.
+        "ORDER BY " + _QCLOSE_HELD_RANKED_RS + ", rs.id "
         "LIMIT 50"
-    ), {"cutoff_min": str(cutoff_min)})).all()
+    ), {"cutoff": int(cutoff_min)})).all()
     # Mode 2: stalled mid-BO3 with unsettled bets → refund bets, KEEP active.
     stale_rows_b = (await db.execute(text(
         "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
