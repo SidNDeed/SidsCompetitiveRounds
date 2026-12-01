@@ -674,10 +674,26 @@ def test_negative_control_a_reader_in_a_second_statement_is_reported():
     assert counts["roots"] == 2 and counts["covered"] == 1, counts
 
 
-def test_negative_control_the_reviewers_trade_mutant_is_reported():
+def test_negative_control_the_reviewers_trade_mutant_is_reported(monkeypatch):
     """The first definition call of main._PC_TRADE_DEAD_SQL replaced by
     `b.unbanned_at IS NULL`: two other subqueries keep alias b covered, and
-    the census must still name the one it no longer covers."""
+    the census must still name the one it no longer covers.
+
+    The constant is module-level, so its reader is keyed ("main.py",
+    "<module>"), the key of ALLOWED's row for the account deletion's two
+    statements (FORGET_STATEMENTS). The node judges the constant in each
+    state of ALLOWED (the ruling of 2026-12-01T23:07:12Z, point 1):
+      - the row in place, the branch the file takes for this key: the
+        constant after the account deletion's block (_forget_block, every
+        line at its main.py number). Unmutated, the key holds the two
+        statements uncovered and the constant covered, so the count is 2 and
+        judge is silent; mutated, it holds three uncovered readers where the
+        row allows two, reported as the allowed count that moved, with each
+        reader's line and aliases.
+      - the row removed (monkeypatch, as the row-removed mutant does): the
+        constant alone, judged per root as at 7c26dfed. Unmutated it is
+        covered; mutated it is reported as a reader without the definition
+        at its line, alias b, with three occurrences."""
     path = os.path.join(API, "main.py")
     with open(path, encoding="utf-8") as fh:
         src = fh.read()
@@ -687,6 +703,19 @@ def test_negative_control_the_reviewers_trade_mutant_is_reported():
     call = "{player_ban_active_sql('b')}"
     assert block.count(call) == 3, block.count(call)
     mutated = block.replace(call, "b.unbanned_at IS NULL", 1)
+    # the row in place: the constant beside the account deletion's two statements
+    text = _forget_block(src) + "\n\n" + block + "\n"
+    readers, orm = scan_source("main.py", text)
+    problems, counts = judge(readers, orm, whole_tree=False)
+    assert problems == [] and (counts["allowed"], counts["covered"]) == (2, 1), (problems, counts)
+    mtext = _forget_block(src) + "\n\n" + mutated + "\n"
+    trade_ln = _text_line(mtext, "_PC_TRADE_DEAD_SQL = ")
+    readers, orm = scan_source("main.py", mtext)
+    problems, _counts = judge(readers, orm, whole_tree=False)
+    assert problems == [("allowed count moved", ("main.py", "<module>"), 2,
+                         [(ln, ["player_bans"]) for ln in _forget_lines(mtext)] + [(trade_ln, ["b"])])], problems
+    # the row removed: the constant alone, judged per root as at 7c26dfed
+    monkeypatch.delitem(ALLOWED, ("main.py", "<module>"))
     readers, orm = scan_source("main.py", block)
     assert judge(readers, orm, whole_tree=False)[0] == [], "the unmutated constant must be covered"
     readers, orm = scan_source("main.py", mutated)
