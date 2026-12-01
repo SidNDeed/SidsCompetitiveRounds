@@ -91907,9 +91907,9 @@ _QSCRUB_TEAM_SEATS = ("t1a", "t1b", "t2a", "t2b")
 _QSCRUB_REF_FIELDS = {"ffa": ("winner_steam_id", "reported_by_steam_id"), "team": ("reported_by_steam_id",)}
 _QSCRUB_SEAT = frozenset(_QSCRUB_TEAM_SEATS)
 _QSCRUB_TELEMETRY_TEXT = frozenset({"fps_timeline", "ping_timeline", "hit_timeline", "block_timeline",
-                                    "damage_dealt_timeline"})
+                                    "damage_dealt_timeline", "kill_timeline", "death_times"})
 _QSCRUB_TELEMETRY_NUM = frozenset({"ping_avg", "bullets_fired", "bullets_hit", "blocks_activated",
-                                   "blocks_successful", "keys_pressed", "active_seconds"})
+                                   "blocks_successful", "keys_pressed", "active_seconds", "damage_dealt", "kills", "deaths"})
 _QSCRUB_TEAM_FPS = frozenset({"t1a_fps", "t1b_fps", "t2a_fps", "t2b_fps"})
 _QSCRUB_TEAM_TELEMETRY = frozenset({"t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry"})
 
@@ -91945,7 +91945,7 @@ _QSCRUB_LEAF_CLASS = {
         ((_QSCRUB_SEAT, "display_name"), "b"),
         ((_QSCRUB_TEAM_TELEMETRY, _QSCRUB_TELEMETRY_TEXT), "c"),
         ((_QSCRUB_TEAM_TELEMETRY, _QSCRUB_TELEMETRY_NUM), "d"),
-        (("game_version",), "c"), (("game_id",), "c"),
+        (("game_version",), "c"), (("game_id",), "c"), ((frozenset({"point_timeline", "point_times"}),), "c"),
         (("photon_room_id",), "room"),
         ((_QSCRUB_SEAT, "end_stats"), "end_stats"),
         (("series_id",), "uuid"), (("region",), "region"), (("match_duration",), "d"), (("started_at",), "d"),
