@@ -17,6 +17,16 @@ T9 a census: the statements that write admin_users in main.py stand only in
    calls.                                                     mutant: a planted writer.
    And (ruling Q3) the mappers configure with player_bans declaring no key
    to admin_users.                                            mutant: the key declared.
+T11 add as the owner on the list with a verified session and no players row:
+    403 account_required, nothing written (ro-r1 B1).         mutant: the row check out of the add route.
+T12 remove as that owner: the same.                           mutant: the row check out of the remove route.
+T13 436 with the test schema first in the search path and a second schema
+    holding the same two tables and their key: the test schema's key is
+    dropped, the other's stands, the check block passes; a second run
+    changes nothing (ro-r1 B6).                               mutants: each of its two reads by name.
+T14 the rollback, the test schema's key gone and the other's standing: the
+    key is restored NOT VALID in the test schema, the other's is as it was;
+    a second run changes nothing.                             mutant: its read by name.
 Control (green at the base too): a non-owner admin's roster read answers the
 same list as the owner's, each entry with the six keys of 1.41.0's parser.
 
@@ -34,10 +44,14 @@ invented.
 A mutant replaces one module attribute of main (a helper or a statement's
 text, never a file): its check must fail by an assertion, which prints its
 red line, with the unchanged check green before and after it (MUTANTS).
+T11 and T12's compile the route again from its own source with the one call
+taken out; T13 and T14's put the tip's read by name back into the file's
+text (SQL_MUTANTS). Each replaced text stands once, and no file is changed.
 """
 import ast
 import asyncio
 import collections
+import contextlib
 import hashlib
 import hmac
 import inspect
@@ -55,6 +69,7 @@ for _p in (API, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import asyncpg  # noqa: E402
 import pytest  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import text  # noqa: E402
@@ -155,12 +170,14 @@ def _sig(who, word, target=""):
 Acct = collections.namedtuple("Acct", "pid sid token")
 
 
-async def _account(sm, *, admin=False, granted_by=None, session=True, verified=True):
-    """A live players row; with admin, its admin_users row; with session, a
-    session row of its own (verified or not) whose token the account sends."""
+async def _account(sm, *, admin=False, granted_by=None, session=True, verified=True, player=True):
+    """A live players row (none with player=False); with admin, its
+    admin_users row; with session, a session row of its own (verified or
+    not) whose token the account sends."""
     pid, sid, token = uuid.uuid4(), _sid(), "roster-token-" + uuid.uuid4().hex
     async with sm() as db:
-        await lh._insert(db, "players", {"id": pid, "steam_id": sid, "display_name": "Roster " + sid[-4:]})
+        if player:
+            await lh._insert(db, "players", {"id": pid, "steam_id": sid, "display_name": "Roster " + sid[-4:]})
         if admin:
             await db.execute(text("INSERT INTO admin_users (steam_id, granted_by_steam_id) VALUES (:s, :g)"),
                              {"s": sid, "g": granted_by})
@@ -473,6 +490,129 @@ async def check_control_a_non_owner_reads_the_same_list(sm, mp):
     assert list(by_m1)[:2] == ["admins", "count"], list(by_m1)
 
 
+# -- T11, T12: the caller's own players row on the two routes ----------------------
+
+async def _players_rows(sm, sid):
+    async with sm() as db:
+        n = (await db.execute(text("SELECT count(*) FROM players WHERE steam_id = :s"), {"s": sid})).scalar()
+        await db.rollback()
+    return n
+
+
+async def check_t11_add_needs_the_callers_players_row(sm, mp):
+    """The owner on the list, with a verified session of its own and no
+    players row, adding a live account: 403 account_required, the list and
+    the moderator log unchanged."""
+    owner = await _owner(sm, mp, player=False)
+    t = await _account(sm)
+    assert await _players_rows(sm, owner.sid) == 0
+    before = await _snapshot(sm)
+    got = await _change(sm, "admin_add", owner.sid, t.sid, owner.token)
+    assert got == (403, "account_required"), got
+    assert await _snapshot(sm) == before
+    assert t.sid not in before[0]
+
+
+async def check_t12_remove_needs_the_callers_players_row(sm, mp):
+    """The same caller removing another admin: 403 account_required, the
+    list and the moderator log unchanged."""
+    owner = await _owner(sm, mp, player=False)
+    other = await _account(sm, admin=True)
+    assert await _players_rows(sm, owner.sid) == 0
+    before = await _snapshot(sm)
+    got = await _change(sm, "admin_remove", owner.sid, other.sid, owner.token)
+    assert got == (403, "account_required"), got
+    assert await _snapshot(sm) == before
+    assert other.sid in before[0]
+
+
+# -- T13, T14: migration 436 and its rollback beside another schema's pair ---------
+
+SQL_DIR = os.path.normpath(os.path.join(HERE, "..", "sql"))
+MIG_436 = "436_admin_roster_ban_author_key.sql"
+ROLLBACK_436 = "rollback_436_admin_roster_ban_author_key.sql"
+KEY_028 = "player_bans_banned_by_steam_id_fkey"        # 028's key, under its default name
+# The two tables the files read, made in each case schema; %s is the key's clause or nothing.
+PAIR_DDL = ("CREATE TABLE admin_users (steam_id text PRIMARY KEY);"
+            " CREATE TABLE player_bans (id integer PRIMARY KEY, banned_by_steam_id text NOT NULL%s)")
+KEYED = " REFERENCES admin_users (steam_id)"
+# One schema's keys of player_bans to its own admin_users, (name, validated):
+# the schema is named in the read, so no search path decides it.
+_KEYS_SQL = (
+    "SELECT con.conname::text, con.convalidated FROM pg_catalog.pg_constraint con"
+    "  JOIN pg_catalog.pg_class r ON r.oid = con.conrelid"
+    "  JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace"
+    "  JOIN pg_catalog.pg_class f ON f.oid = con.confrelid"
+    "  JOIN pg_catalog.pg_namespace fn ON fn.oid = f.relnamespace"
+    " WHERE con.contype = 'f' AND rn.nspname = $1 AND r.relname = 'player_bans'"
+    "   AND fn.nspname = $1 AND f.relname = 'admin_users' ORDER BY 1")
+
+
+def _sql_text(name):
+    with open(os.path.join(SQL_DIR, name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+async def _keys(conn, schema):
+    return [(r[0], r[1]) for r in await conn.fetch(_KEYS_SQL, schema)]
+
+
+@contextlib.asynccontextmanager
+async def _two_schemas(mine_keyed=True):
+    """Two fresh case schemas, each holding admin_users and player_bans: the
+    test schema (with the key, or without it) and another with the key. Each
+    is sealed before the next is made, and both are dropped at the end under
+    the harness's census. Yields (the test schema, the other schema)."""
+    async with harness.CaseSchema(lh.DSN, "roster_mig") as mine:
+        await mine.conn.execute(PAIR_DDL % (KEYED if mine_keyed else ""))
+        await mine.seal()
+        async with harness.CaseSchema(lh.DSN, "roster_mig_other") as other:
+            await other.conn.execute(PAIR_DDL % KEYED)
+            await other.seal()
+            yield mine.schema, other.schema
+
+
+async def _apply(conn, sql):
+    """A file's whole text in one call; its refusal is an assertion naming
+    it, after the open transaction is rolled back."""
+    try:
+        await conn.execute(sql)
+    except Exception as err:  # noqa: BLE001 -- the file's refusal is this check's red line
+        if conn.is_in_transaction():
+            await conn.execute("ROLLBACK")
+        raise AssertionError("the file was refused: %s %s" % (type(err).__name__, err)) from None
+
+
+async def _run_twice(mine, other, sql, before, after):
+    """`sql` run twice on one connection whose search_path is the test schema,
+    then the other schema: the two schemas' keys are `before` first and
+    `after` after each run."""
+    conn = await asyncpg.connect(
+        lh.DSN.replace("postgresql+asyncpg://", "postgresql://"),
+        server_settings={"search_path": "%s, %s" % (harness.quoted(mine), harness.quoted(other))})
+    try:
+        got = (await _keys(conn, mine), await _keys(conn, other))
+        assert got == before, ("before", got)
+        for run in (1, 2):
+            await _apply(conn, sql)
+            got = (await _keys(conn, mine), await _keys(conn, other))
+            assert got == after, (run, got)
+    finally:
+        await conn.close()
+
+
+async def check_t13_436_drops_the_test_schemas_key_alone(sql):
+    async with _two_schemas() as (mine, other):
+        await _run_twice(mine, other, sql, before=([(KEY_028, True)], [(KEY_028, True)]),
+                         after=([], [(KEY_028, True)]))
+
+
+async def check_t14_the_rollback_restores_the_test_schemas_key(sql):
+    async with _two_schemas(mine_keyed=False) as (mine, other):
+        await _run_twice(mine, other, sql, before=([], [(KEY_028, True)]),
+                         after=([(KEY_028, False)], [(KEY_028, True)]))
+
+
 # -- T9: the census of admin_users writers in main.py -------------------------------
 
 _WRITE_RX = re.compile(r"\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+admin_users\b", re.I)
@@ -570,6 +710,27 @@ def test_control_a_non_owner_reads_the_same_list(case, secrets):
     _go(case, check_control_a_non_owner_reads_the_same_list, secrets)
 
 
+def test_t11_add_needs_the_callers_players_row(case, secrets):
+    _go(case, check_t11_add_needs_the_callers_players_row, secrets)
+
+
+def test_t12_remove_needs_the_callers_players_row(case, secrets):
+    _go(case, check_t12_remove_needs_the_callers_players_row, secrets)
+
+
+@pytest.fixture
+def pg():
+    lh._require_live_pg()
+
+
+def test_t13_436_drops_the_test_schemas_key_alone(pg):
+    _run(check_t13_436_drops_the_test_schemas_key_alone(_sql_text(MIG_436)))
+
+
+def test_t14_the_rollback_restores_the_test_schemas_key(pg):
+    _run(check_t14_the_rollback_restores_the_test_schemas_key(_sql_text(ROLLBACK_436)))
+
+
 def test_t9_the_admin_users_writers_are_the_listed_ones():
     check_t9_census(_main_source())
 
@@ -632,6 +793,24 @@ def _author_join_live_only(old):
     return old.replace(was, was + " AND ab.deleted_at IS NULL")
 
 
+# T11 and T12's one call: the routes' check of the caller's own players row.
+ROW_CHECK = "_roster_caller_row_or_403(rows, req.admin_steam_id)"
+
+
+def _route_without(call):
+    """The replacement of a route: the route compiled again from its own
+    source, in main's namespace, with the one statement `call` made `pass`.
+    The text must stand once in the route; main.py is not changed."""
+    def make(old):
+        src = inspect.getsource(old)
+        assert src.count(call) == 1, "%s holds %r %d times" % (old.__name__, call, src.count(call))
+        src = src[src.index("async def "):].replace(call, "pass")   # the route's decorator is left out
+        ns = {}
+        exec(compile(src, MAIN_PY, "exec"), vars(main), ns)  # noqa: S102 -- the route's own text, one call out
+        return ns[old.__name__]
+    return make
+
+
 # (check, main's attribute, the replacement made from its value, what the replacement drops)
 MUTANTS = [
     (check_t2_a_non_owner_admin_is_refused, "_is_roster_owner", _const(lambda steam_id: True), "step 4 (add)"),
@@ -646,10 +825,15 @@ MUTANTS = [
      _const("SELECT 1 WHERE FALSE"), "the deletion's ban lifter statement"),
     (check_t8_a_deleted_admin_leaves_the_list, "_BAN_LIST_SQL", _author_join_live_only,
      "the bans list's deleted-user name"),
+    (check_t11_add_needs_the_callers_players_row, "admin_roster_add", _route_without(ROW_CHECK),
+     "the caller's row check (add)"),
+    (check_t12_remove_needs_the_callers_players_row, "admin_roster_remove", _route_without(ROW_CHECK),
+     "the caller's row check (remove)"),
 ]
 
 
-@pytest.mark.parametrize("check,attr,make,what", MUTANTS, ids=["%s-%s" % (m[0].__name__[6:8], m[1]) for m in MUTANTS])
+@pytest.mark.parametrize("check,attr,make,what", MUTANTS,
+                         ids=["%s-%s" % (m[0].__name__.split("_")[1], m[1]) for m in MUTANTS])
 def test_mutant(case, secrets, check, attr, make, what, capsys):
     _go(case, check, secrets)                                               # control before
     assert hasattr(main, attr), "main has no %s to replace" % attr
@@ -661,3 +845,73 @@ def test_mutant(case, secrets, check, attr, make, what, capsys):
     with capsys.disabled():
         print("\nRED %s %s [%s]: %s" % (check.__name__, attr, what, " ".join(str(e.value).split())[:110]))
     _go(case, check, secrets)                                               # control after
+
+
+# Item 2's three reads of the catalog, each as the fix writes it (the relations
+# themselves) and as the tip wrote it (by name alone). A mutant puts the tip's
+# text back into that one read of the file's text, which holds the fix's once.
+DROP_LOOP_NOW = (
+    "        SELECT con.conname\n"
+    "          FROM pg_constraint con\n"
+    "         WHERE con.contype = 'f'\n"
+    "           AND con.conrelid  = 'player_bans'::regclass::oid\n"
+    "           AND con.confrelid = 'admin_users'::regclass::oid\n")
+DROP_LOOP_TIP = (
+    "        SELECT con.conname\n"
+    "          FROM pg_constraint con\n"
+    "          JOIN pg_class      rel  ON rel.oid = con.conrelid\n"
+    "          JOIN pg_class      frel ON frel.oid = con.confrelid\n"
+    "         WHERE con.contype = 'f'\n"
+    "           AND rel.relname  = 'player_bans'\n"
+    "           AND frel.relname = 'admin_users'\n")
+CHECK_BLOCK_NOW = (
+    "    IF EXISTS (SELECT 1\n"
+    "                 FROM pg_constraint con\n"
+    "                WHERE con.contype = 'f'\n"
+    "                  AND con.conrelid  = 'player_bans'::regclass::oid\n"
+    "                  AND con.confrelid = 'admin_users'::regclass::oid) THEN\n")
+CHECK_BLOCK_TIP = (
+    "    IF EXISTS (SELECT 1\n"
+    "                 FROM pg_constraint con\n"
+    "                 JOIN pg_class      rel  ON rel.oid = con.conrelid\n"
+    "                 JOIN pg_class      frel ON frel.oid = con.confrelid\n"
+    "                WHERE con.contype = 'f'\n"
+    "                  AND rel.relname  = 'player_bans'\n"
+    "                  AND frel.relname = 'admin_users') THEN\n")
+ROLLBACK_READ_NOW = (
+    "    IF NOT EXISTS (SELECT 1\n"
+    "                     FROM pg_constraint con\n"
+    "                    WHERE con.contype = 'f'\n"
+    "                      AND con.conrelid  = 'player_bans'::regclass::oid\n"
+    "                      AND con.confrelid = 'admin_users'::regclass::oid) THEN\n")
+ROLLBACK_READ_TIP = (
+    "    IF NOT EXISTS (SELECT 1\n"
+    "                     FROM pg_constraint con\n"
+    "                     JOIN pg_class      rel  ON rel.oid = con.conrelid\n"
+    "                     JOIN pg_class      frel ON frel.oid = con.confrelid\n"
+    "                    WHERE con.contype = 'f'\n"
+    "                      AND rel.relname  = 'player_bans'\n"
+    "                      AND frel.relname = 'admin_users') THEN\n")
+
+# (check, file, the read now, the tip's read, what the replacement drops)
+SQL_MUTANTS = [
+    (check_t13_436_drops_the_test_schemas_key_alone, MIG_436, DROP_LOOP_NOW, DROP_LOOP_TIP,
+     "the drop loop's read by the relations"),
+    (check_t13_436_drops_the_test_schemas_key_alone, MIG_436, CHECK_BLOCK_NOW, CHECK_BLOCK_TIP,
+     "the check block's read by the relations"),
+    (check_t14_the_rollback_restores_the_test_schemas_key, ROLLBACK_436, ROLLBACK_READ_NOW, ROLLBACK_READ_TIP,
+     "the rollback's read by the relations"),
+]
+
+
+@pytest.mark.parametrize("check,name,now,tip,what", SQL_MUTANTS,
+                         ids=["t13-drop_loop", "t13-check_block", "t14-rollback"])
+def test_sql_mutant(pg, check, name, now, tip, what, capsys):
+    sql = _sql_text(name)
+    _run(check(sql))                                                         # control before
+    assert sql.count(now) == 1, "%s holds the read %d times" % (name, sql.count(now))
+    with pytest.raises(AssertionError) as e:
+        _run(check(sql.replace(now, tip)))
+    with capsys.disabled():
+        print("\nRED %s %s [%s]: %s" % (check.__name__, name, what, " ".join(str(e.value).split())[:110]))
+    _run(check(sql))                                                         # control after
