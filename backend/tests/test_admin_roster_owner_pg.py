@@ -27,6 +27,23 @@ T13 436 with the test schema first in the search path and a second schema
 T14 the rollback, the test schema's key gone and the other's standing: the
     key is restored NOT VALID in the test schema, the other's is as it was;
     a second run changes nothing.                             mutant: its read by name.
+T15 (a) an open case on the owner, action ban, pressed by an admin through
+    the admin HMAC route: 409 owner_protected; no ban row, no rate record,
+    no moderator log row, no session of the owner removed, the case still
+    open; a case on another account is banned as before (ro-r1 item 3,
+    ruling Q6 B).                                             mutant: the case act's refusal out.
+T16 (a) the same through the Discord route.                   mutant: the case act's refusal out.
+T17 (b) the Discord route, an actor with the moderator role and not the
+    admin role: 403 admin_required for a case on the owner, as for a case
+    on any other account; nothing written.                    mutant: the refusal above the admin proof.
+T18 (c) a closed case on the owner: the answer a closed case on any other
+    account gives (already_resolved); nothing written.        mutant: the refusal above the admin proof.
+T19 (d) admin_ban on the owner: 409 owner_protected, nothing written;
+    another target is banned as before.                       mutant: admin_ban's refusal out.
+T20 a census: _apply_ban_core is named in admin_ban and _moderation_case_act
+    alone, once each, and in each the refusal of the owner stands in the
+    ruled order, by line; one statement inserts a ban row, in _apply_ban_core.
+    mutants: a planted call site; admin_ban's refusal after its rate gate.
 Control (green at the base too): a non-owner admin's roster read answers the
 same list as the owner's, each entry with the six keys of 1.41.0's parser.
 
@@ -46,12 +63,16 @@ text, never a file): its check must fail by an assertion, which prints its
 red line, with the unchanged check green before and after it (MUTANTS).
 T11 and T12's compile the route again from its own source with the one call
 taken out; T13 and T14's put the tip's read by name back into the file's
-text (SQL_MUTANTS). Each replaced text stands once, and no file is changed.
+text (SQL_MUTANTS). T15, T16 and T19's compile the function again with the
+refusal of the owner taken out, T17 and T18's with it moved above the admin
+proof; T20's edit the census's own copy of main.py's text (CENSUS_MUTANTS).
+Each replaced text stands once, and no file is changed.
 """
 import ast
 import asyncio
 import collections
 import contextlib
+import functools
 import hashlib
 import hmac
 import inspect
@@ -613,6 +634,325 @@ async def check_t14_the_rollback_restores_the_test_schemas_key(sql):
                          after=([(KEY_028, False)], [(KEY_028, True)]))
 
 
+# -- T15 to T20: the list's owner is never a ban target (ro-r1 item 3) -------------
+#
+# The integrator's ruling on Q6 (proposal B): admin_ban refuses the owner as
+# its target after the target's domain check and the admin proof, before its
+# first lock; _moderation_case_act refuses a ban of a case on the owner after
+# the actor's admin proof, the case row's lock and the domain check, before
+# the rate gate and the writer. An answer that depends on the subject comes
+# only after the admin role is proved (T17, T18).
+
+INTERNAL_KEY = "roster-owner-internal-key"
+_DISCORD_IDS = itertools.count(1)
+# The refusal of the owner as a ban's subject, as each of the two functions
+# that reach the ban writer calls it, and the texts its mutants move it past.
+OWNER_REFUSAL = "_ban_owner_refused_or_409"
+ADMIN_BAN_REFUSAL = "_ban_owner_refused_or_409(req.target_steam_id)"
+CASE_REFUSAL = "_ban_owner_refused_or_409(subject_sid_pre, action)"
+CASE_PROOF = "    role, _langs = await _chat_moderator_scope(db, actor_steam_id)\n"
+ADMIN_BAN_WRITER = "    result = await _apply_ban_core(db, admin_steam_id=req.admin_steam_id,"
+
+
+async def _linked(sm, acct):
+    """Link `acct`'s players row to a fresh synthetic Discord id; returns it."""
+    did = "4360%012d" % next(_DISCORD_IDS)
+    async with sm() as db:
+        await db.execute(text("UPDATE players SET discord_id = :d WHERE id = :p"), {"d": did, "p": acct.pid})
+        await db.commit()
+    return did
+
+
+async def _moderator(sm, granted_by):
+    """A live account with a live chat_moderate grant and no admin row: the
+    moderator role and not the admin role (_chat_moderator_scope)."""
+    acct = await _account(sm)
+    async with sm() as db:
+        await db.execute(text(
+            "INSERT INTO language_grants (steam_id, language_code, scope, granted_by_steam_id)"
+            " VALUES (:s, :l, 'chat_moderate', :g)"),
+            {"s": acct.sid, "l": main._CHAT_MODERATE_LANGS[0], "g": granted_by})
+        await db.commit()
+    return acct
+
+
+async def _case(sm, subject, *, closed=False):
+    """A mail moderation case on `subject`: open, or closed as a dismissal."""
+    async with sm() as db:
+        cid = (await db.execute(text(
+            "INSERT INTO moderation_cases (kind, subject_player_id, evidence, bucket_key, status,"
+            "                              resolved_at, resolved_by, resolution)"
+            " VALUES ('mail_spam', :p, CAST('{}' AS jsonb), :b, :st, :at, :by, :res) RETURNING id"),
+            {"p": subject.pid, "b": "roster-" + uuid.uuid4().hex, "st": "dismissed" if closed else "open",
+             "at": datetime.now(timezone.utc) if closed else None, "by": "roster-test" if closed else None,
+             "res": "dismissed" if closed else None})).scalar()
+        await db.commit()
+    return str(cid)
+
+
+async def _case_row(sm, cid):
+    """The case's (status, resolution, resolved_by)."""
+    async with sm() as db:
+        r = (await db.execute(text("SELECT status, resolution, resolved_by FROM moderation_cases"
+                                   " WHERE id = CAST(:i AS uuid)"), {"i": cid})).one()
+        await db.rollback()
+    return tuple(r)
+
+
+async def _case_act(sm, cid, actor, *, via, discord_id=None, action="ban"):
+    """One press of a case's action through one of the two routes into
+    _moderation_case_act: "hmac" (the admin tooling, signed by `actor`) or
+    "discord" (the bot's internal key, `discord_id` linked to `actor`).
+    (200, answer), (status, detail) of a refusal, or ("raised", type name)."""
+    async with sm() as db:
+        try:
+            if via == "hmac":
+                body = types.SimpleNamespace(admin_steam_id=actor.sid, actor_steam_id=None, action=action,
+                                             hours=None, reason="roster test",
+                                             hmac_signature=_sig(actor.sid, "modcase_act", cid))
+                return 200, await main.admin_moderation_case_act(cid, body, _slot=None, db=db)
+            payload = {"actor_discord_id": discord_id, "action": action, "reason": "roster test",
+                       "actor_name": "Roster"}
+            return 200, await main.internal_moderation_case_act(cid, payload, x_internal_key=INTERNAL_KEY,
+                                                                 _slot=None, db=db)
+        except HTTPException as e:
+            return e.status_code, e.detail
+        except Exception as e:  # noqa: BLE001 -- the answer the app turns into 500
+            return "raised", type(e).__name__
+        finally:
+            await db.rollback()
+
+
+async def _admin_ban_call(sm, actor, target):
+    """One call of admin_ban by `actor` on `target`: (200, answer), (status,
+    detail) of a refusal, or ("raised", type name)."""
+    body = main._AdminBanReq(admin_steam_id=actor.sid, target_steam_id=target, reason="roster test",
+                             hmac_signature=_sig(actor.sid, "ban", target))
+    async with sm() as db:
+        try:
+            return 200, await main.admin_ban(body, _slot=None, db=db)
+        except HTTPException as e:
+            return e.status_code, e.detail
+        except Exception as e:  # noqa: BLE001 -- the answer the app turns into 500
+            return "raised", type(e).__name__
+        finally:
+            await db.rollback()
+
+
+async def _ban_marks(sm, sids, actor_sid):
+    """What a ban writes, read for `sids` and the acting account: each id's
+    player_bans rows and session rows, the moderator log's row count, its
+    rate records (ban_rate_blocked) and the actor's own rate count."""
+    async with sm() as db:
+        per = []
+        for s in sids:
+            bans = (await db.execute(text("SELECT count(*) FROM player_bans WHERE steam_id = :s"),
+                                     {"s": s})).scalar()
+            sessions = (await db.execute(text("SELECT count(*) FROM steam_sessions WHERE steam_id = :s"),
+                                         {"s": s})).scalar()
+            per.append((s, bans, sessions))
+        rate_rows = (await db.execute(text(
+            "SELECT count(*) FROM admin_actions WHERE action = 'ban_rate_blocked'"))).scalar()
+        await db.rollback()
+    return per, await _log_count(sm), rate_rows, await _rate_count(sm, actor_sid)
+
+
+async def _owners_case_ban_is_refused(sm, mp, via):
+    """(a), through `via`: an open case on the owner, action ban, pressed by
+    an admin: 409 owner_protected and nothing written (no player_bans row,
+    no rate record, no moderator log row, no session of the owner removed),
+    the case still open. The control: a case on another account, through
+    the same route and by the same admin, is banned as before."""
+    mp.setenv("API_SECRET_KEY", INTERNAL_KEY)
+    owner = await _owner(sm, mp)
+    admin = await _account(sm, admin=True, granted_by=owner.sid)
+    did = await _linked(sm, admin)
+    other = await _account(sm)
+    on_owner, on_other = await _case(sm, owner), await _case(sm, other)
+    before = await _ban_marks(sm, [owner.sid, other.sid], admin.sid)
+    got = await _case_act(sm, on_owner, admin, via=via, discord_id=did)
+    assert got == (409, "owner_protected"), got
+    assert await _ban_marks(sm, [owner.sid, other.sid], admin.sid) == before
+    assert await _case_row(sm, on_owner) == ("open", None, None)
+    status, answer = await _case_act(sm, on_other, admin, via=via, discord_id=did)
+    assert status == 200 and answer["status"] == "ok" and answer["resolution"] == "ban", (status, answer)
+    assert (await _case_row(sm, on_other))[:2] == ("resolved", "ban")
+    assert (await _ban_marks(sm, [other.sid], admin.sid))[0][0][1] == 1
+
+
+async def check_t15_the_owners_case_ban_is_refused_hmac(sm, mp):
+    await _owners_case_ban_is_refused(sm, mp, "hmac")
+
+
+async def check_t16_the_owners_case_ban_is_refused_discord(sm, mp):
+    await _owners_case_ban_is_refused(sm, mp, "discord")
+
+
+async def check_t17_a_moderator_without_the_admin_role_reads_admin_required(sm, mp):
+    """(b): the Discord route, an actor with the moderator role and not the
+    admin role, action ban: a case on the owner answers 403 admin_required,
+    the answer a case on any other account gives; nothing is written and
+    both cases stay open."""
+    mp.setenv("API_SECRET_KEY", INTERNAL_KEY)
+    owner = await _owner(sm, mp)
+    mod = await _moderator(sm, owner.sid)
+    did = await _linked(sm, mod)
+    other = await _account(sm)
+    on_owner, on_other = await _case(sm, owner), await _case(sm, other)
+    before = await _ban_marks(sm, [owner.sid, other.sid], mod.sid)
+    got_owner = await _case_act(sm, on_owner, mod, via="discord", discord_id=did)
+    got_other = await _case_act(sm, on_other, mod, via="discord", discord_id=did)
+    assert got_owner == got_other == (403, "admin_required"), (got_owner, got_other)
+    assert await _ban_marks(sm, [owner.sid, other.sid], mod.sid) == before
+    assert await _case_row(sm, on_owner) == await _case_row(sm, on_other) == ("open", None, None)
+
+
+async def check_t18_a_closed_case_on_the_owner_answers_as_any_closed_case(sm, mp):
+    """(c): a closed case on the owner, action ban, pressed by an admin: the
+    answer a closed case on any other account gives (already_resolved, with
+    the case's own status and resolution); nothing is written."""
+    owner = await _owner(sm, mp)
+    admin = await _account(sm, admin=True, granted_by=owner.sid)
+    other = await _account(sm)
+    on_owner, on_other = await _case(sm, owner, closed=True), await _case(sm, other, closed=True)
+    before = await _ban_marks(sm, [owner.sid, other.sid], admin.sid)
+    got_owner = await _case_act(sm, on_owner, admin, via="hmac")
+    got_other = await _case_act(sm, on_other, admin, via="hmac")
+    assert got_owner[0] == got_other[0] == 200, (got_owner, got_other)
+    a, b = got_owner[1], got_other[1]
+    assert sorted(a) == sorted(b), (a, b)
+    assert (a["status"], a["case_status"], a["resolution"]) == (b["status"], b["case_status"], b["resolution"]) \
+        == ("already_resolved", "dismissed", "dismissed"), (a, b)
+    assert await _ban_marks(sm, [owner.sid, other.sid], admin.sid) == before
+    assert await _case_row(sm, on_owner) == await _case_row(sm, on_other) == ("dismissed", "dismissed", "roster-test")
+
+
+async def check_t19_admin_ban_of_the_owner_is_refused(sm, mp):
+    """(d): admin_ban on the owner by another admin: 409 owner_protected and
+    nothing written (no ban row, no rate record, no moderator log row, no
+    session of the owner removed). The control: another target is banned
+    as before."""
+    owner = await _owner(sm, mp)
+    admin = await _account(sm, admin=True, granted_by=owner.sid)
+    other = await _account(sm)
+    before = await _ban_marks(sm, [owner.sid, other.sid], admin.sid)
+    got = await _admin_ban_call(sm, admin, owner.sid)
+    assert got == (409, "owner_protected"), got
+    assert await _ban_marks(sm, [owner.sid, other.sid], admin.sid) == before
+    status, answer = await _admin_ban_call(sm, admin, other.sid)
+    assert status == 200 and answer.get("status") == "banned", (status, answer)
+    assert (await _ban_marks(sm, [other.sid], admin.sid))[0][0][1] == 1
+
+
+# T20: the census of the ban writer's callers. The module-level definitions
+# that name _apply_ban_core, each with the marks its refusal of the owner
+# stands between, in source order: a call of that name ("call"), or a string
+# of the function, its docstring left out, holding that text ("text"). The
+# integrator's ruling on Q6.
+BAN_WRITER_CALLERS = {
+    "admin_ban": (("call", "_mod_target_or_422"), ("call", "_require_admin"), ("call", OWNER_REFUSAL),
+                  ("call", "_mail_lock_identities"), ("call", "_ban_rate_gate_or_raise"),
+                  ("call", "_apply_ban_core")),
+    "_moderation_case_act": (("call", "_mail_lock_identities"), ("text", "admin_required"),
+                             ("text", "FOR NO KEY UPDATE OF c"), ("text", "subject_id_not_numeric"),
+                             ("call", OWNER_REFUSAL), ("call", "_ban_rate_gate_or_raise"),
+                             ("call", "_apply_ban_core")),
+}
+# The statements that insert a ban row (main.py:53463), by the module-level
+# definition whose strings hold them.
+BAN_ROW_WRITERS = {"_apply_ban_core": 1}
+_BAN_ROW_RX = re.compile(r"\bINSERT\s+INTO\s+player_bans\b", re.I)
+
+
+@functools.lru_cache(maxsize=2)
+def _parsed(source):
+    return ast.parse(source)
+
+
+def _top_owner(top):
+    if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return top.name
+    if isinstance(top, (ast.Assign, ast.AnnAssign)):
+        targets = top.targets if isinstance(top, ast.Assign) else [top.target]
+        return ",".join(t.id for t in targets if isinstance(t, ast.Name)) or "<module>"
+    return "<module>"
+
+
+def _call_name(node):
+    f = node.func
+    return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _marks(fn, wanted):
+    """{mark: the sorted (line, column) of each of its stands in `fn`}, the
+    function's docstring left out."""
+    body = fn.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+            and isinstance(body[0].value.value, str):
+        body = body[1:]
+    found = collections.defaultdict(list)
+    for stmt in body:
+        for n in ast.walk(stmt):
+            for kind, mark in wanted:
+                if kind == "call" and isinstance(n, ast.Call) and _call_name(n) == mark:
+                    found[(kind, mark)].append((n.lineno, n.col_offset))
+                elif kind == "text" and isinstance(n, ast.Constant) and isinstance(n.value, str) \
+                        and mark in n.value:
+                    found[(kind, mark)].append((n.lineno, n.col_offset))
+    return {k: sorted(v) for k, v in found.items()}
+
+
+def ban_writer_census(source):
+    """Over main.py's text: ({definition: its names of _apply_ban_core},
+    {definition: its node}, {definition: the ban row inserts in its strings})."""
+    names, nodes, rows = collections.Counter(), {}, collections.Counter()
+    for top in _parsed(source).body:
+        owner = _top_owner(top)
+        for n in ast.walk(top):
+            if isinstance(n, ast.Name) and n.id == "_apply_ban_core" and isinstance(n.ctx, ast.Load):
+                names[owner] += 1
+                nodes[owner] = top
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+                rows[owner] += len(_BAN_ROW_RX.findall(n.value))
+    return dict(names), nodes, {k: v for k, v in rows.items() if v}
+
+
+def check_t20_ban_writer_census(source):
+    names, nodes, rows = ban_writer_census(source)
+    assert names == {name: 1 for name in BAN_WRITER_CALLERS}, {"names of _apply_ban_core": names}
+    assert sum(names.values()) == 2, names
+    assert rows == BAN_ROW_WRITERS, {"ban row inserts": rows}
+    for name, wanted in BAN_WRITER_CALLERS.items():
+        found = _marks(nodes[name], wanted)
+        missing = [m[1] for m in wanted if m not in found]
+        assert not missing, (name, "missing", missing)
+        assert len(found[("call", OWNER_REFUSAL)]) == 1, (name, found[("call", OWNER_REFUSAL)])
+        firsts = [found[m][0] for m in wanted]
+        assert all(x < y for x, y in zip(firsts, firsts[1:])), (name, list(zip([m[1] for m in wanted], firsts)))
+
+
+def _text_edited(*edits):
+    """main.py's text with each (text, new text) made in order, each text
+    standing once when its turn comes. The file is not changed."""
+    def edit(src):
+        for was, now in edits:
+            assert src.count(was) == 1, "main.py holds %r %d times" % (was, src.count(was))
+            src = src.replace(was, now)
+        return src
+    return edit
+
+
+# (what the edit does, the edit of main.py's text)
+CENSUS_MUTANTS = [
+    ("a planted call site",
+     lambda src: src + ('\n\nasync def _ban_planted(db):\n'
+                        '    return await _apply_ban_core(db, admin_steam_id="0", target_steam_id="0", reason="r")\n')),
+    ("admin_ban's refusal after its rate gate",
+     _text_edited(("; " + ADMIN_BAN_REFUSAL, ""),
+                  (ADMIN_BAN_WRITER, "    " + ADMIN_BAN_REFUSAL + "\n" + ADMIN_BAN_WRITER))),
+]
+
+
 # -- T9: the census of admin_users writers in main.py -------------------------------
 
 _WRITE_RX = re.compile(r"\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+admin_users\b", re.I)
@@ -731,6 +1071,42 @@ def test_t14_the_rollback_restores_the_test_schemas_key(pg):
     _run(check_t14_the_rollback_restores_the_test_schemas_key(_sql_text(ROLLBACK_436)))
 
 
+def test_t15_the_owners_case_ban_is_refused_hmac(case, secrets):
+    _go(case, check_t15_the_owners_case_ban_is_refused_hmac, secrets)
+
+
+def test_t16_the_owners_case_ban_is_refused_discord(case, secrets):
+    _go(case, check_t16_the_owners_case_ban_is_refused_discord, secrets)
+
+
+def test_t17_a_moderator_without_the_admin_role_reads_admin_required(case, secrets):
+    _go(case, check_t17_a_moderator_without_the_admin_role_reads_admin_required, secrets)
+
+
+def test_t18_a_closed_case_on_the_owner_answers_as_any_closed_case(case, secrets):
+    _go(case, check_t18_a_closed_case_on_the_owner_answers_as_any_closed_case, secrets)
+
+
+def test_t19_admin_ban_of_the_owner_is_refused(case, secrets):
+    _go(case, check_t19_admin_ban_of_the_owner_is_refused, secrets)
+
+
+def test_t20_the_ban_writers_callers_hold_the_refusal_in_order():
+    check_t20_ban_writer_census(_main_source())
+
+
+@pytest.mark.parametrize("what,plant", CENSUS_MUTANTS, ids=["planted-call-site", "admin_ban-refusal-after-rate-gate"])
+def test_t20_mutant(what, plant, capsys):
+    src = _main_source()
+    check_t20_ban_writer_census(src)                                         # control before
+    planted = plant(src)
+    with pytest.raises(AssertionError) as e:
+        check_t20_ban_writer_census(planted)
+    with capsys.disabled():
+        print("\nRED check_t20_ban_writer_census [%s]: %s" % (what, " ".join(str(e.value).split())[:110]))
+    check_t20_ban_writer_census(src)                                         # control after
+
+
 def test_t9_the_admin_users_writers_are_the_listed_ones():
     check_t9_census(_main_source())
 
@@ -811,6 +1187,26 @@ def _route_without(call):
     return make
 
 
+def _function_edited(*edits):
+    """The replacement of a function: compiled again from its own source, in
+    main's namespace, with each (text, new text) made in order, each text
+    standing once in the function when its turn comes. main.py is not changed."""
+    def make(old):
+        src = inspect.getsource(old)
+        src = src[src.index("async def "):]
+        for was, now in edits:
+            assert src.count(was) == 1, "%s holds %r %d times" % (old.__name__, was, src.count(was))
+            src = src.replace(was, now)
+        ns = {}
+        exec(compile(src, MAIN_PY, "exec"), vars(main), ns)  # noqa: S102 -- the function's own text, edited
+        return ns[old.__name__]
+    return make
+
+
+# T17 and T18's edit: the case act's refusal of the owner moved above the actor's admin proof.
+MOVED_ABOVE_THE_PROOF = _function_edited((CASE_REFUSAL, "pass"), (CASE_PROOF, "    " + CASE_REFUSAL + "\n" + CASE_PROOF))
+
+
 # (check, main's attribute, the replacement made from its value, what the replacement drops)
 MUTANTS = [
     (check_t2_a_non_owner_admin_is_refused, "_is_roster_owner", _const(lambda steam_id: True), "step 4 (add)"),
@@ -829,6 +1225,16 @@ MUTANTS = [
      "the caller's row check (add)"),
     (check_t12_remove_needs_the_callers_players_row, "admin_roster_remove", _route_without(ROW_CHECK),
      "the caller's row check (remove)"),
+    (check_t15_the_owners_case_ban_is_refused_hmac, "_moderation_case_act", _route_without(CASE_REFUSAL),
+     "the case act's refusal of the owner (admin HMAC route)"),
+    (check_t16_the_owners_case_ban_is_refused_discord, "_moderation_case_act", _route_without(CASE_REFUSAL),
+     "the case act's refusal of the owner (Discord route)"),
+    (check_t17_a_moderator_without_the_admin_role_reads_admin_required, "_moderation_case_act",
+     MOVED_ABOVE_THE_PROOF, "the refusal's place after the admin proof"),
+    (check_t18_a_closed_case_on_the_owner_answers_as_any_closed_case, "_moderation_case_act",
+     MOVED_ABOVE_THE_PROOF, "the refusal's place after the case row's read"),
+    (check_t19_admin_ban_of_the_owner_is_refused, "admin_ban", _route_without(ADMIN_BAN_REFUSAL),
+     "admin_ban's refusal of the owner"),
 ]
 
 
