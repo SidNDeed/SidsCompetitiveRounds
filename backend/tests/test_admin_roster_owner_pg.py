@@ -72,7 +72,6 @@ import ast
 import asyncio
 import collections
 import contextlib
-import functools
 import hashlib
 import hmac
 import inspect
@@ -864,8 +863,9 @@ BAN_ROW_WRITERS = {"_apply_ban_core": 1}
 _BAN_ROW_RX = re.compile(r"\bINSERT\s+INTO\s+player_bans\b", re.I)
 
 
-@functools.lru_cache(maxsize=2)
 def _parsed(source):
+    """The text's tree, parsed again for each check as T9's census does, so
+    that no tree of main.py is held between checks."""
     return ast.parse(source)
 
 
