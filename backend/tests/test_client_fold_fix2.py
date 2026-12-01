@@ -237,6 +237,47 @@ def test_h2_a_check_handed_by_value_makes_its_route_admin(monkeypatch):
                      "/api/v1/plant/helper": False, "/api/v1/plant/prose": False}, blind
 
 
+# The by-value reading's reach on the api tree, named before it was measured on a seat (a text pass over
+# backend/api/*.py on 1 Dec 2026: the three handlers that run `h.run(_require_admin, ...)`, nothing else). A route
+# or a helper that the reading moves beyond these is red here by name: a docstring or a tuple that names a check
+# with a comma after it, or a new handler that hands a check on (then name it here, with its reason).
+REACH_ROUTES = {
+    ("GET", "/api/v1/admin/quarantine"),
+    ("GET", "/api/v1/admin/quarantine/triage"),
+    ("GET", "/api/v1/admin/quarantine/triage/{mode}/{group_id}"),
+}
+REACH_HELPERS = {"admin_list_quarantine", "admin_quarantine_triage", "admin_quarantine_triage_group"}
+_REACH_PROSE = (
+    '@app.get("/api/v1/plant/prose_tuple")\n'
+    'async def plant_prose_tuple(db=None):\n'
+    '    """Checked by the caller (_require_admin, as the list says)."""\n'
+    '    return 1\n'
+)
+
+
+def _reach(texts, monkeypatch):
+    on_routes, on_helpers = ar.routes_of(texts), ar.authority_helpers(texts)
+    with monkeypatch.context() as mp:
+        mp.setattr(ar, "PASSED", re.compile(r"(?!x)x"))
+        off_routes, off_helpers = ar.routes_of(texts), ar.authority_helpers(texts)
+    assert [(v, p) for v, p, _ in on_routes] == [(v, p) for v, p, _ in off_routes]
+    assert off_helpers <= on_helpers, sorted(off_helpers - on_helpers)
+    moved = {(v, p) for (v, p, a), (_, _, b) in zip(on_routes, off_routes) if a != b}
+    assert all(a for v, p, a in on_routes if (v, p) in moved), "the reading made a route open"
+    return moved, on_helpers - off_helpers
+
+
+def test_h2_the_by_value_reading_moves_exactly_the_named_routes_and_helpers(monkeypatch):
+    texts = ar._texts()
+    moved, helpers = _reach(texts, monkeypatch)
+    assert moved == REACH_ROUTES, ("routes", sorted(moved ^ REACH_ROUTES))
+    assert helpers == REACH_HELPERS, ("helpers", sorted(helpers ^ REACH_HELPERS))
+    # negative control: prose naming a check with a comma after it moves one more route and one more helper, by name
+    moved2, helpers2 = _reach(texts + [("plant.py", _REACH_PROSE)], monkeypatch)
+    assert moved2 - REACH_ROUTES == {("GET", "/api/v1/plant/prose_tuple")}, sorted(moved2 ^ REACH_ROUTES)
+    assert helpers2 - REACH_HELPERS == {"plant_prose_tuple"}, sorted(helpers2 ^ REACH_HELPERS)
+
+
 def test_h2_a_follow_up_request_is_sent_as_the_identity_current_at_its_sending():
     ctl = _comment_in(AC, "        internal static void FollowUp(AuthorityNeed need, Action<string> send)")
     _check(_follow_census, _m("M-H2-follow the mute write's refetch sent as the captured id",
