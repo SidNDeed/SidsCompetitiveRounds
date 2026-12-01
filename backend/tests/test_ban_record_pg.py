@@ -1640,7 +1640,7 @@ checkin steam_id long | 200 match_closed | 200 match_closed | no player has it (
 # id does not complete (M:18151). No statement of the route's own handler binds the id, in either mode of the
 # check (test_n3_the_eight_held_rows_...). Not repaired here: they join the filed class item.
 SWEEP_HELD = ("signup", "unsignup", "force_vote", "forfeit")
-SWEEP_5XX = {(label, "steam_id", probe): "main.py:18151 session_check_unavailable"
+SWEEP_5XX = {(label, "steam_id", probe): "main.py:18348 session_check_unavailable"
              for label in SWEEP_HELD for probe in ("nul", "lone")}
 
 

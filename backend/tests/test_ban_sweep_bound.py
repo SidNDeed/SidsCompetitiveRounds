@@ -1087,9 +1087,9 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
 
 
 # The places whose every verdict holds no table, by name, each a true answer by the code. "read": the text is
-# exact and names no table (main:1384 and main:23721, advisory key statements over _DC_PAIR_LOCK_KEY_SQL).
-# "bounded": every text the statement can send is known and none names a table (main:19242, main:19250 and
-# main:89776, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
+# exact and names no table (main:1542 and main:23927, advisory key statements over _DC_PAIR_LOCK_KEY_SQL).
+# "bounded": every text the statement can send is known and none names a table (main:19439, main:19447 and
+# main:90061, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
 # the text, not a wait.
 NO_TABLE_PLACES = {"main._identity_lock_many:19242": "bounded", "main._identity_lock_many:19250": "bounded",
                    "main._publish_pair_sitting:1384": "read", "main._report_disconnect_once:23721": "read",
