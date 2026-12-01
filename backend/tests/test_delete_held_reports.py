@@ -1454,7 +1454,7 @@ def _n6b_case(mode, label):
 @pytest.mark.parametrize("mode,order,label", N6B_ROWS, ids=["%s-%s-%s" % r for r in N6B_ROWS])
 def test_a_staying_participants_name_holding_a_deleted_id_is_left_nowhere_but_the_room_after_both_walks(mode, order, label):
     """B's name holds A's id. B's whole name is planted in turn in the note, each (c) leaf, each kind leaf, a third participant's name leaf and the room's leaf; A and B are deleted in either order. After both walks no stored leaf and no note holds B's name, except the room's stored leaf in the room rows."""
-    assert len(N6B_ROWS) == 194 and sum(r[0] == "ffa" for r in N6B_ROWS) == 104, len(N6B_ROWS)
+    assert len(N6B_ROWS) == 230 and sum(r[0] == "ffa" for r in N6B_ROWS) == 120, len(N6B_ROWS)  # JOIN-1 class 1: 194 + 2 orders x 18 (c) leaves = 230; ffa 104 + 2 x 8 = 120
     src, note, bname = _n6b_case(mode, label)
     out_body, out_note, _rec = _walk_steps(mode, src, note, ORDERS[order](IDS[0], IDS[1]))
     kept = [p for p, v in leaf_items(json.loads(out_body)) if type(v) is str and bname.casefold() in v.casefold()]
