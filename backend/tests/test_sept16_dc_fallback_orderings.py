@@ -170,7 +170,10 @@ CREATE TABLE team_series (
     -- Migration 383's Stage 2 flag: the DC report reads it in its series
     -- SELECT and touches no hold table for an unflagged series.
     hold_v2 BOOLEAN NOT NULL DEFAULT FALSE,
-    hold_room TEXT
+    hold_room TEXT,
+    -- Migration 437's stored in-match time (QCLOSE-1): the settlement's own
+    -- WHERE reads it, and presence_ping writes it after its publication.
+    last_in_match_at TIMESTAMPTZ
 );
 
 CREATE TABLE team_matches (
@@ -1709,8 +1712,24 @@ def test_a_pings_evidence_is_in_the_map_before_its_series_lock_is_released():
                 assert renewals == [(str(ids["t1b"]), "team", key)], renewals
 
                 # NEGATIVE CONTROL: the same row, the evidence aged out.
+                # QCLOSE-1: the ping also stored its time in the row
+                # (last_in_match_at, later than the marker) and the settle's
+                # own statement holds the row on it, so the map entry alone
+                # is not all of the evidence: with only the map aged the row
+                # stays (the stored hold alone), and it settles once the
+                # stored time is aged past the 90-minute window as well.
                 main._in_match_seen[key] = (
                     time.monotonic() - (main.IN_MATCH_TTL_SEC * 2))
+                assert await _sweep(Session) == 0
+                assert (await _row(Session, sid))["status"] == "active"
+                async with Session() as s:
+                    await s.execute(
+                        text("""UPDATE team_series
+                                   SET last_in_match_at =
+                                           clock_timestamp() - make_interval(mins => 91)
+                                 WHERE id = :sid"""),
+                        {"sid": sid})
+                    await s.commit()
                 assert await _sweep(Session) == 1
                 assert (await _row(Session, sid))["status"] == "dc_incomplete"
         finally:

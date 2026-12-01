@@ -1120,6 +1120,164 @@ def _group_game_positively_live(group_id) -> bool:
     return at is not None and (time.monotonic() - at) <= IN_MATCH_TTL_SEC
 
 
+# ── QCLOSE-1: the stored in-match hold (migration 437) ──────────────────
+# The in-memory evidence above is lost at every restart and read by only some
+# closers. The hold below is the same evidence STORED: presence_ping writes
+# the server's clock into the group's own row (last_in_match_at; for 1v1 the
+# live-points POST writes ranked_series.live_points_at), and every closer of
+# design D1 carries the hold as one conjunct in its own status statement:
+#
+#   held  <=>  stamp > anchor  AND  stamp > now - W  AND  created_at > now - C
+#
+# anchor: the server's stamp of the group's last recorded game, else its
+# creation (2v2: its room issue, then its creation; the 2v2 DC settle: its
+# deferral marker). W: FFA GREATEST(90, 15*players) * GREATEST(1, target/5)
+# minutes, at most 300; every other kind 90. C, as the ceilings today: FFA
+# 3 h * GREATEST(1, target/5) after creation, at most 6 h (the dispersed
+# close's past_ceiling); every other kind 3 h (the 2v2 stale-row cancel's
+# past_ceiling). target/5 is the real ratio, as the FFA ceiling reads
+# it; in integer minutes it is exact: W = GREATEST(90, 15*p) * GREATEST(5, t)
+# / 5 and C = 36 * GREATEST(5, t). Both are built with make_interval from
+# integers, never from text.
+#
+# A stamp equal to the anchor does not hold (the ping preceded the last
+# recorded end); a NULL stamp holds nothing (COALESCE(..., FALSE)), so a group
+# no ping reached closes exactly as before. A closer that cannot evaluate the
+# hold raises, and its statement closes nothing.
+#
+# Each fragment is a module constant written out for one qualifier, not built
+# by a call: the janitor's startup inventory (_janitor_sql_from_sources)
+# resolves module constants into the statements it EXPLAINs and refuses a call
+# into `dynamic`, so a call here would take every janitor closer out of the
+# boot self-test.
+_QCLOSE_HELD_FFA = (
+    "COALESCE(ffa_lobbies.last_in_match_at > COALESCE((SELECT MAX(qcm.ended_at)"
+    " FROM ffa_matches qcm WHERE qcm.lobby_id = ffa_lobbies.id), ffa_lobbies.created_at)"
+    " AND ffa_lobbies.last_in_match_at > clock_timestamp() - make_interval(mins => LEAST(300,"
+    " GREATEST(90, 15 * COALESCE(ffa_lobbies.player_count, 5))"
+    " * GREATEST(5, COALESCE(ffa_lobbies.score_target, 5)) / 5))"
+    " AND ffa_lobbies.created_at > clock_timestamp() - make_interval(mins => LEAST(360,"
+    " 36 * GREATEST(5, COALESCE(ffa_lobbies.score_target, 5)))), FALSE)")
+
+_QCLOSE_HELD_FFA_L = (
+    "COALESCE(l.last_in_match_at > COALESCE((SELECT MAX(qcm.ended_at)"
+    " FROM ffa_matches qcm WHERE qcm.lobby_id = l.id), l.created_at)"
+    " AND l.last_in_match_at > clock_timestamp() - make_interval(mins => LEAST(300,"
+    " GREATEST(90, 15 * COALESCE(l.player_count, 5))"
+    " * GREATEST(5, COALESCE(l.score_target, 5)) / 5))"
+    " AND l.created_at > clock_timestamp() - make_interval(mins => LEAST(360,"
+    " 36 * GREATEST(5, COALESCE(l.score_target, 5)))), FALSE)")
+
+_QCLOSE_HELD_TEAM = (
+    "COALESCE(team_series.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM team_matches qcm WHERE qcm.series_id = team_series.id),"
+    " team_series.room_issued_at, team_series.created_at)"
+    " AND team_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND team_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+_QCLOSE_HELD_TEAM_TS = (
+    "COALESCE(ts.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM team_matches qcm WHERE qcm.series_id = ts.id),"
+    " ts.room_issued_at, ts.created_at)"
+    " AND ts.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND ts.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+# The 2v2 DC settle's anchor is its deferral marker: a ping after the marker
+# is play the settlement has not seen.
+_QCLOSE_HELD_TEAM_DC = (
+    "COALESCE(team_series.last_in_match_at > team_series.dc_fallback_at"
+    " AND team_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND team_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+_QCLOSE_HELD_OVT = (
+    "COALESCE(ovt_series.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM ovt_matches qcm WHERE qcm.series_id = ovt_series.id), ovt_series.created_at)"
+    " AND ovt_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND ovt_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+_QCLOSE_HELD_OVT_S = (
+    "COALESCE(s.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM ovt_matches qcm WHERE qcm.series_id = s.id), s.created_at)"
+    " AND s.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND s.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+# 1v1: the stamp is the live-points POST's (no presence ping names a ranked
+# series); the anchor is the last recorded match, else the series' creation.
+_QCLOSE_HELD_RANKED_RS = (
+    "COALESCE(rs.live_points_at > COALESCE((SELECT MAX(qcm.ended_at)"
+    " FROM matches qcm WHERE qcm.series_id = rs.id), rs.created_at)"
+    " AND rs.live_points_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND rs.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+# The writer (design D8). At most one write per group per 60 s, plus one per
+# new anchor: a stamp at or before the anchor is replaced at once, so the
+# first ping after a recorded end holds the group whatever the throttle says.
+# Statuses are the ones presence_ping publishes for: FFA and 1v2 'active';
+# 2v2 'active' and 'dc_paused'. The 2v2 anchor here also takes the DC marker,
+# so the first ping after a deferral is stored at once too.
+_QCLOSE_STAMP_FFA_SQL = (
+    "UPDATE ffa_lobbies SET last_in_match_at = clock_timestamp()"
+    " WHERE id = CAST(:gid AS uuid) AND status = 'active'"
+    "   AND (last_in_match_at IS NULL"
+    "        OR last_in_match_at < clock_timestamp() - make_interval(secs => 60)"
+    "        OR last_in_match_at <= COALESCE((SELECT MAX(qcm.ended_at) FROM ffa_matches qcm"
+    "                                         WHERE qcm.lobby_id = ffa_lobbies.id),"
+    "                                        ffa_lobbies.created_at))")
+
+_QCLOSE_STAMP_TEAM_SQL = (
+    "UPDATE team_series SET last_in_match_at = clock_timestamp()"
+    " WHERE id = CAST(:gid AS uuid) AND status IN ('active', 'dc_paused')"
+    "   AND (last_in_match_at IS NULL"
+    "        OR last_in_match_at < clock_timestamp() - make_interval(secs => 60)"
+    "        OR last_in_match_at <= GREATEST(COALESCE((SELECT MAX(qcm.created_at) FROM team_matches qcm"
+    "                                                  WHERE qcm.series_id = team_series.id),"
+    "                                                 team_series.room_issued_at,"
+    "                                                 team_series.created_at),"
+    "                                        team_series.dc_fallback_at))")
+
+_QCLOSE_STAMP_OVT_SQL = (
+    "UPDATE ovt_series SET last_in_match_at = clock_timestamp()"
+    " WHERE id = CAST(:gid AS uuid) AND status = 'active'"
+    "   AND (last_in_match_at IS NULL"
+    "        OR last_in_match_at < clock_timestamp() - make_interval(secs => 60)"
+    "        OR last_in_match_at <= COALESCE((SELECT MAX(qcm.created_at) FROM ovt_matches qcm"
+    "                                         WHERE qcm.series_id = ovt_series.id),"
+    "                                        ovt_series.created_at))")
+
+
+async def _qclose_store_in_match(db, mode, gid) -> None:
+    """Store a published in-match ping in its group's row (design D8).
+
+    Called by presence_ping only, AFTER the publication's commit, so it runs
+    in a transaction of its own and outside the FOR SHARE read; the statement
+    takes the row's FOR NO KEY UPDATE lock itself, the lock every closer's
+    status statement takes, so a stamp and a close serialize. A throttled
+    no-op matches no row and locks nothing.
+
+    Returns at once on the standby (IS_REPLICA): nothing there writes. A
+    failure is logged and swallowed, like the lease renewal's: the ping is
+    answered whatever this write does, and its own transaction is rolled back
+    so the presence stamps after it start clean."""
+    if IS_REPLICA:
+        return
+    try:
+        if mode == "ffa":
+            await db.execute(text(_QCLOSE_STAMP_FFA_SQL), {"gid": str(gid)})
+        elif mode == "team":
+            await db.execute(text(_QCLOSE_STAMP_TEAM_SQL), {"gid": str(gid)})
+        elif mode == "ovt":
+            await db.execute(text(_QCLOSE_STAMP_OVT_SQL), {"gid": str(gid)})
+        else:
+            return
+        await db.commit()
+    except Exception as _qex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        print(f"[QCLOSE] in-match stamp failed for {mode} {gid}: {_qex}")
+
+
 # ── Queue-leave cause vocabulary (bug #392) ──────────────────────────────
 #
 # Every queue-leave route takes `cause` from the client. TWO different
@@ -4250,6 +4408,8 @@ async def team_queue_cleanup_loop():
                                      SELECT 1 FROM team_queue tq2
                                       WHERE tq2.series_id = ts.id
                                         AND tq2.last_polled >= NOW() - INTERVAL '60 seconds')
+                                 -- QCLOSE-1: the stored in-match hold.
+                                 AND NOT """ + _QCLOSE_HELD_TEAM_TS + """
                                RETURNING ts.id"""),
                         {"sid": sid},
                     )
@@ -4286,7 +4446,8 @@ async def team_queue_cleanup_loop():
                 # and it must never fire on restart-blinded evidence.
                 if _in_match_evidence_trustworthy():
                     husks = (await db.execute(text("""
-                        SELECT ts.id, ts.t1a_id, ts.t1b_id, ts.t2a_id, ts.t2b_id
+                        SELECT ts.id, ts.t1a_id, ts.t1b_id, ts.t2a_id, ts.t2b_id,
+                               (ts.created_at < NOW() - INTERVAL '3 hours') AS past_ceiling
                           FROM team_series ts
                          WHERE ts.status = 'active'
                            AND COALESCE(ts.room_issued_at, ts.created_at)
@@ -4296,11 +4457,21 @@ async def team_queue_cleanup_loop():
                                               AND tm.created_at > NOW() - INTERVAL '60 minutes')
                            AND NOT EXISTS (SELECT 1 FROM team_queue tq
                                             WHERE tq.series_id = ts.id)
+                         ORDER BY """ + _QCLOSE_HELD_TEAM_TS + """, ts.id
                          LIMIT 10
                     """))).all()
+                    # QCLOSE-1 (r1): a held husk stays in this set until its
+                    # hold ends, so the read orders the unheld rows first
+                    # (FALSE before TRUE) and a full LIMIT of held rows keeps
+                    # no unheld husk out of the pass. A held row is still
+                    # returned when places are left; the UPDATE below decides.
                     for hrow in husks:
                         hsid = hrow[0]
-                        if _group_game_positively_live(str(hsid)):
+                        # QCLOSE-1 (design D3): the positive veto yields at
+                        # the 3 h ceiling C, like the stale-row cancel's
+                        # above; below C the stored hold in the UPDATE also
+                        # keeps a series whose pings still land.
+                        if _group_game_positively_live(str(hsid)) and not hrow[5]:
                             continue
                         await _assert_no_service_subject(
                             db, affected_player_ids=list(hrow[1:5]))
@@ -4313,6 +4484,7 @@ async def team_queue_cleanup_loop():
                                SET status='cancelled', invalidated_at=NOW(),
                                    invalidation_reason='rowless_husk'
                              WHERE id=:sid AND status='active'
+                               AND NOT """ + _QCLOSE_HELD_TEAM + """
                              RETURNING id
                         """), {"sid": hsid})).scalar()
                         if done:
@@ -4548,6 +4720,12 @@ async def _team_dc_fallback_sweep_once(db) -> int:
                AND ts.dc_fallback_at IS NOT NULL
                AND ts.dc_fallback_at
                    < clock_timestamp() - make_interval(secs => :bound)
+             -- QCLOSE-1 (r1): the unheld rows first (FALSE before TRUE), so a
+             -- full LIMIT of held series keeps no unheld one out of the pass.
+             -- The term is main._QCLOSE_HELD_TEAM_DC for the alias ts, written
+             -- out to keep this read ONE literal (test_qclose1_rule holds the
+             -- two equal up to the qualifier). The settle below decides.
+             ORDER BY COALESCE(ts.last_in_match_at > ts.dc_fallback_at AND ts.last_in_match_at > clock_timestamp() - make_interval(mins => 90) AND ts.created_at > clock_timestamp() - make_interval(mins => 180), FALSE), ts.id
              LIMIT 20
         """),
         {"bound": float(_DC_FALLBACK_DEFER_SECONDS)},
@@ -4715,6 +4893,11 @@ async def _team_dc_fallback_sweep_once(db) -> int:
                    AND dc_fallback_at
                        < clock_timestamp() - make_interval(secs => :bound)
                    AND NOT CAST(:live AS BOOLEAN)
+                   -- QCLOSE-1: the stored in-match hold, written out here
+                   -- (main._QCLOSE_HELD_TEAM_DC, test_qclose1_rule holds the
+                   -- two equal) so the settlement stays ONE literal for the
+                   -- structural suite's reading of it.
+                   AND NOT COALESCE(team_series.last_in_match_at > team_series.dc_fallback_at AND team_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90) AND team_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)
                  RETURNING id
             """),
             _settle,
@@ -4931,7 +5114,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:60497 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:60746 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -4997,7 +5180,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:60296 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:60545 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5067,7 +5250,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:59594 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:59843 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -5463,6 +5646,7 @@ async def queue_cleanup_loop():
                                    SET status = 'canceled', invalidated_at = NOW(),
                                        invalidation_reason = 'janitor_dead_lock'
                                  WHERE id = :sid AND status = 'active'
+                                   AND NOT """ + _QCLOSE_HELD_OVT + """
                                 RETURNING id"""), {"sid": c["id"]})
                     if upd.fetchall():
                         dead_series_ids.append(c["id"])
@@ -5622,6 +5806,7 @@ async def queue_cleanup_loop():
                              + _FFA_CLOSE_RECORD_SET + """
                                  WHERE id = :lid AND status = 'active'
                                    AND start_granted_at IS NULL
+                                   AND NOT """ + _QCLOSE_HELD_FFA + """
                                 RETURNING id"""),
                         {"lid": c["id"], "rec_path": "janitor_dead_lock",
                          "rec_trigger": "janitor"})
@@ -5718,11 +5903,18 @@ async def queue_cleanup_loop():
                         continue
                     await _assert_no_service_subject(
                         db, affected_player_ids=list(r[1] or []))
-                    await db.execute(text(
+                    # QCLOSE-1: the stored hold rides this statement, and the
+                    # reconcile follows only a row it returned.
+                    _qc_disp = (await db.execute(text(
                         "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
                         + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id = :lid AND status = 'active'"),
-                        {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})
+                        " WHERE id = :lid AND status = 'active'"
+                        " AND NOT " + _QCLOSE_HELD_FFA +
+                        " RETURNING id"),
+                        {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})).first()
+                    if _qc_disp is None:
+                        print(f"[FFA-CLEANUP] dispersed close returned no row (stored hold, or no longer active): {r[0]}")
+                        continue
                     await _reconcile_ffa_lobby_bets(db, r[0], "dispersed close")
                     print(f"[FFA-CLEANUP] Dispersed lobby closed (no game in window): {r[0]}")
 
@@ -5752,11 +5944,16 @@ async def queue_cleanup_loop():
                         continue
                     await _assert_no_service_subject(
                         db, affected_player_ids=list(qrow["member_ids"] or []))
-                    await db.execute(text(
+                    _qc_quiet = (await db.execute(text(
                         "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
                         + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id=:lid AND status='active'"),
-                        {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})
+                        " WHERE id=:lid AND status='active'"
+                        " AND NOT " + _QCLOSE_HELD_FFA +
+                        " RETURNING id"),
+                        {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})).first()
+                    if _qc_quiet is None:
+                        print(f"[FFA-CLEANUP] quiet close returned no row (stored hold, or no longer active): {qrow['id']}")
+                        continue
                     await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")
                     print(f"[FFA-CLEANUP] Abandoned lobby closed (nobody online): {qrow['id']}")
 
@@ -8212,7 +8409,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -8298,7 +8495,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -21610,6 +21807,15 @@ async def presence_ping(request: Request,
             # AFTER the publication, so the evidence is in the map before a
             # sweep waiting on this row can take it.
             await db.commit()
+            # QCLOSE-1 (design D8): the same claim, stored in the group's row
+            # so every closer reads it, across restarts and on a promoted
+            # standby. After the publication's commit, in a transaction of
+            # its own and outside the FOR SHARE read above; only a claim
+            # that passed every check above and was published reaches it.
+            # It returns at once on the standby and swallows its own failure,
+            # so it can neither fail this ping nor drop the lease renewal.
+            if _im_publish:
+                await _qclose_store_in_match(db, _im_mode, _gid)
         except Exception:
             _im_ok = False
             try:
@@ -41817,10 +42023,16 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
         "WHERE rs.status = 'active' "
         "  AND rs.is_tournament = FALSE "
-        "  AND rs.created_at < NOW() - (:cutoff_min || ' minutes')::interval "
+        "  AND rs.created_at < NOW() - make_interval(mins => CAST(:cutoff AS integer)) "
         "  AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id) "
+        # QCLOSE-1 (r1): a held series stays in this set until its hold
+        # ends, so the unheld rows come first (FALSE before TRUE) and a full
+        # LIMIT of held series keeps no unheld one out of the pass. A held
+        # row is still returned when places are left; the locked re-read
+        # below decides. The bind is the re-read's typed form.
+        "ORDER BY " + _QCLOSE_HELD_RANKED_RS + ", rs.id "
         "LIMIT 50"
-    ), {"cutoff_min": str(cutoff_min)})).all()
+    ), {"cutoff": int(cutoff_min)})).all()
     # Mode 2: stalled mid-BO3 with unsettled bets → refund bets, KEEP active.
     stale_rows_b = (await db.execute(text(
         "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
@@ -42003,6 +42215,10 @@ async def _prune_stale_series(db: AsyncSession) -> int:
             "   AND rs.is_tournament = FALSE "
             "   AND rs.created_at < NOW() - make_interval(mins => CAST(:cutoff AS integer)) "
             "   AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id) "
+            # QCLOSE-1 (design D8): the stored hold rides the locked re-read
+            # the abandon and its refund both rest on. A held series is
+            # neither abandoned nor refunded this pass.
+            "   AND NOT " + _QCLOSE_HELD_RANKED_RS + " "
             "FOR NO KEY UPDATE"
         ), {"sid": str(sid),
             "cutoff": int(cutoff_min)})).first()
@@ -42884,7 +43100,11 @@ async def update_live_points(
                -- the point columns above: this is wall-clock "something
                -- happened just now", so a plain NOW() is correct and a late
                -- duplicate report re-stamping it is harmless.
-               last_activity_at = NOW()
+               last_activity_at = NOW(),
+               -- QCLOSE-1 (design D8): the 1v1 in-match stamp, written by
+               -- this statement and no other, behind the HMAC, participant and
+               -- status checks above; prune mode 1 reads it as its hold.
+               live_points_at = clock_timestamp()
          WHERE id = :sid AND status = 'active' AND invalidated_at IS NULL
         RETURNING live_p1_points, live_p2_points
     """), {"p1": new_p1, "p2": new_p2, "sid": sid})).first()
@@ -54506,23 +54726,34 @@ async def team_queue_leave(request: Request, steam_id: str = Query(...),
                 {"sid": r["series_id"]},
             )).scalar() or 0
             if games == 0 and not _group_game_positively_live(str(r["series_id"])):
-                # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
-                # public survivors reset — one authority (_dissolve_group_rows)
-                # decides, shared with every other pregame dissolution site.
-                await _dissolve_group_rows(db, "team", r["series_id"],
-                                           exclude_pid=player.id)
                 # Mark the series invalidated so the post-lock /matches submit can't
-                # accidentally write to it after a no-show.
-                await db.execute(
+                # accidentally write to it after a no-show. QCLOSE-1: the
+                # stored in-match hold rides this statement, and the
+                # survivors' disposition and the reconcile follow only a
+                # returned row (the series row is already locked by
+                # _lock_queue_group_for_player, so this order takes no new
+                # lock before the series); a held series frees the leaver only.
+                _qc_left = (await db.execute(
                     text("""
                         UPDATE team_series
                         SET status='cancelled', invalidated_at=NOW(),
                             invalidation_reason='pre_match_leaver'
                         WHERE id = :sid AND status='active'
+                          AND NOT """ + _QCLOSE_HELD_TEAM + """
+                        RETURNING id
                     """),
                     {"sid": r["series_id"]},
-                )
-                await _reconcile_team_series_bets(db, r["series_id"], "pre_match_leaver")
+                )).first()
+                if _qc_left is not None:
+                    # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
+                    # public survivors reset — one authority (_dissolve_group_rows)
+                    # decides, shared with every other pregame dissolution site.
+                    await _dissolve_group_rows(db, "team", r["series_id"],
+                                               exclude_pid=player.id)
+                    await _reconcile_team_series_bets(db, r["series_id"], "pre_match_leaver")
+                else:
+                    print(f"[TEAM-QUEUE] leave by {steam_id} kept series "
+                          f"{r['series_id']} (stored hold, or no longer active)")
             else:
                 print(f"[TEAM-QUEUE] mid-game leave by {steam_id} — series "
                       f"{r['series_id']} left to the match pipeline "
@@ -56177,16 +56408,24 @@ async def team_series_state(series_id: str, db: AsyncSession = Depends(get_db)):
         and age_seconds > _ASSEMBLY_DEADLINE_SECONDS
         and not _group_game_positively_live(str(sid_uuid))
     ):
-        await db.execute(
+        # QCLOSE-1: the stored in-match hold rides this statement; the
+        # reconcile and the canceled answer follow only a returned row. A
+        # held series is answered below as any active series is.
+        _qc_asm = (await db.execute(
             text("""
                 UPDATE team_series
                    SET status = 'canceled',
                        invalidated_at = NOW(),
                        invalidation_reason = 'assembly_timeout'
                  WHERE id = :sid AND status = 'active'
+                   AND NOT """ + _QCLOSE_HELD_TEAM + """
+                RETURNING id
             """),
             {"sid": sid_uuid},
-        )
+        )).first()
+    else:
+        _qc_asm = None
+    if _qc_asm is not None:
         await _reconcile_team_series_bets(db, sid_uuid, "assembly_timeout")
         await db.commit()
         return {
@@ -58905,9 +59144,11 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
         return {"status": "ok", "stale": True}
     dissolved = False
     if me["status"] in ("ready_join", "matched") and me["series_id"] is not None:
+        # QCLOSE-1: the stored in-match hold, read under this row lock.
         srow = (await db.execute(text(
             "SELECT s.status,"
-            "       (SELECT COUNT(*) FROM ovt_matches m WHERE m.series_id = s.id) AS games"
+            "       (SELECT COUNT(*) FROM ovt_matches m WHERE m.series_id = s.id) AS games,"
+            "       " + _QCLOSE_HELD_OVT_S + " AS qheld"
             "  FROM ovt_series s WHERE s.id = :sid FOR UPDATE"
         ), {"sid": me["series_id"]})).mappings().first()
         # July 30 lifecycle audit item 2: "zero recorded games" is true for the
@@ -58946,21 +59187,29 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
                 and int(srow["games"] or 0) == 0
                 and not _ovt_in_room_exit
                 and not _ovt_startup_indeterminate
-                and not _group_game_positively_live(str(me["series_id"]))):
-            await db.execute(text(
+                and not _group_game_positively_live(str(me["series_id"]))
+                # QCLOSE-1: a held series frees the leaver only.
+                and not srow["qheld"]):
+            # QCLOSE-1: the hold rides the cancel too, with RETURNING; the
+            # survivors' disposition follows only a returned row.
+            _qc_ovt = (await db.execute(text(
                 "UPDATE ovt_series SET status='canceled', invalidation_reason='assembly_timeout',"
                 "       invalidated_at=NOW() WHERE id=:sid AND status='active'"
-            ), {"sid": me["series_id"]})
-            # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
-            # public survivors reset — _dissolve_group_rows is the one
-            # disposition authority, shared with every dissolution site.
-            await _dissolve_group_rows(db, "ovt", me["series_id"],
-                                       exclude_pid=me["player_id"])
-            dissolved = True
-            print(f"[OVT-LOCK] lock dissolved by leave (series {me['series_id']}, leaver {steam_id})")
+                "   AND NOT " + _QCLOSE_HELD_OVT +
+                " RETURNING id"
+            ), {"sid": me["series_id"]})).first()
+            if _qc_ovt is not None:
+                # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
+                # public survivors reset — _dissolve_group_rows is the one
+                # disposition authority, shared with every dissolution site.
+                await _dissolve_group_rows(db, "ovt", me["series_id"],
+                                           exclude_pid=me["player_id"])
+                dissolved = True
+                print(f"[OVT-LOCK] lock dissolved by leave (series {me['series_id']}, leaver {steam_id})")
         elif srow is not None and srow["status"] == "active" and int(srow["games"] or 0) == 0:
             print(f"[OVT-LOCK] mid-game-1 leave by {steam_id} — series "
-                  f"{me['series_id']} left to the match pipeline")
+                  f"{me['series_id']} left to the match pipeline"
+                  + (" (stored hold)" if srow["qheld"] else ""))
     await db.execute(text(
         "DELETE FROM ovt_queue WHERE player_id = :pid"
     ), {"pid": me["player_id"]})
@@ -60611,7 +60860,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # above is `FOR NO KEY UPDATE` with NO `SKIP LOCKED`: it WAITS. The 1v2
     # horizon janitor takes the same mode on the same row WITH `SKIP LOCKED`
     # — its locking read is
-    # PIN main.py:5036 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
+    # PIN main.py:5219 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
     # and the clause is the line under it. So the two can
     # never both decide this row: either the janitor meets this report's lock
     # and DECLINES the row for that tick, or it commits its void first and
@@ -66151,8 +66400,12 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
         await db.commit()
         return {"status": "ok"}
     if me["status"] == "ready_join" and lobby_id is not None:
+        # QCLOSE-1: the stored in-match hold is read under this row lock, so
+        # neither a ping's stamp (it waits for the lock) nor anything else can
+        # move it before this transaction's own statements below.
         lrow = (await db.execute(text(
-            "SELECT l.status, l.games_played FROM ffa_lobbies l WHERE l.id = :lid FOR UPDATE"
+            "SELECT l.status, l.games_played, " + _QCLOSE_HELD_FFA_L + " AS qheld"
+            "  FROM ffa_lobbies l WHERE l.id = :lid FOR UPDATE"
         ), {"lid": lobby_id})).mappings().first()
         # Writer 5 and the gated leave (the connect-failure design, sec3.2;
         # N8, N12): None without a seat row, which keeps today's branches.
@@ -66221,13 +66474,21 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
                 and (_asm_plan is None or _asm_plan.may_dissolve)
                 and not _in_room_exit
                 and not _startup_indeterminate
-                and not _group_game_positively_live(str(lobby_id))):
+                and not _group_game_positively_live(str(lobby_id))
+                # QCLOSE-1: a held lobby takes the departure path below. It
+                # records the leaver's departure and frees the leaver; when
+                # that departure crosses all but one, it also releases the
+                # survivors' queue rows and leases, and the lobby row stays
+                # active (the hold is in game_live_now) until its report, or
+                # until the hold ends and a sweep closes it.
+                and not lrow["qheld"]):
             # I3 row 6: never on a started lobby, and the close carries its
             # record in the same statement; the rest runs only when it closed.
             _closed_now = (await db.execute(text(
                 "UPDATE ffa_lobbies SET status='canceled', invalidation_reason='assembly_timeout',"
                 "       invalidated_at=NOW()," + _FFA_CLOSE_RECORD_SET +
                 " WHERE id=:lid AND status='active' AND start_granted_at IS NULL"
+                " AND NOT " + _QCLOSE_HELD_FFA +
                 " RETURNING id"
             ), {"lid": lobby_id, "rec_path": "leave_dissolve",
                 "rec_trigger": "leave"})).scalar()
@@ -66284,6 +66545,9 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
             game_live_now = (_group_game_positively_live(str(lobby_id))
                              or _in_room_exit
                              or not _in_match_evidence_trustworthy()
+                             # QCLOSE-1 (design D3): the stored in-match
+                             # hold, read under the lobby lock above.
+                             or bool(lrow["qheld"])
                              # A started gated lobby's game is live (the
                              # connect-failure design, I2 writer 5; N8).
                              or (_asm_plan is not None and _asm_plan.started))
@@ -67574,7 +67838,7 @@ _ASM_REFORM_INSERT_SQL = """
         completed_at, invalidated_at, invalidation_reason, reformed_to,
         start_granted_at, short_started_at, asm_rule, dissolve_path, dissolve_trigger,
         first_leaver, first_leave_label, dissolve_after_ms, present_at_dissolve,
-        absent_at_dissolve, arrived_at_dissolve)
+        absent_at_dissolve, arrived_at_dissolve, last_in_match_at)
     VALUES (
         :new, 'open', NULL, NULL, CAST(:n AS smallint), CAST(:members AS uuid[]), NOW(),
         :host, :old, TRUE, FALSE, FALSE,
@@ -67586,10 +67850,13 @@ _ASM_REFORM_INSERT_SQL = """
         NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL,
-        NULL, NULL)
+        NULL, NULL, NULL)
 """
 # The four classes the INSERT above writes, by name (S27 asserts them against
 # information_schema in both directions; N12's column-by-column control).
+# last_in_match_at (QCLOSE-1, migration 437) is RESET: the stored in-match
+# time belongs to the sitting whose pings wrote it, and L' is a new sitting at
+# the menu, so it starts with none and its own pings store its first.
 _ASM_REFORM_CLASSES = {
     "COPY": ("score_target", "card_candidates", "initial_picks", "card_cap",
              "same_card_rule", "settings_known", "settings_changed_at",
@@ -67601,6 +67868,7 @@ _ASM_REFORM_CLASSES = {
     "RESET": ("games_played", "departed_ids", "departure_causes", "live_total_points",
               "live_points_game", "completed_at", "invalidated_at", "invalidation_reason",
               "reformed_to", "start_granted_at", "short_started_at", "asm_rule",
+              "last_in_match_at",
               "dissolve_path", "dissolve_trigger", "first_leaver", "first_leave_label",
               "dissolve_after_ms", "present_at_dissolve", "absent_at_dissolve",
               "arrived_at_dissolve"),
@@ -70928,17 +71196,34 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
             await db.commit()
             print(f"[FFA-LOCK] sitting over — lobby {me['series_id']} closed, members freed")
             return {"status": "not_in_queue", "queue_count": 0}
+        # QCLOSE-1: the dead-lock cancel carries the stored in-match hold in
+        # its own statement, with RETURNING; the reconcile, the members' reset
+        # and the lease release follow only a returned row (or a lobby that
+        # was no longer active). The all-polling assembly-failure heal is
+        # outside the hold's class (every member is at the menu), so its
+        # typed bind passes it through unchanged. A held lobby is answered
+        # below as any locked lobby is.
+        _qc_reset = False
         if dead or assembly_failed:
+            _qc_reset = True
             if lrow is not None and lrow["status"] == "active":
                 reason = "assembly_failed" if assembly_failed else "assembly_timeout"
-                await db.execute(text(
+                _qc_row = (await db.execute(text(
                     "UPDATE ffa_lobbies SET status='canceled', invalidation_reason=:rsn,"
                     "       invalidated_at=NOW()," + _FFA_CLOSE_RECORD_SET +
                     " WHERE id=:lid AND status='active'"
-                ), {"lid": me["series_id"], "rsn": reason,
+                    " AND (CAST(:qheal AS BOOLEAN) OR NOT " + _QCLOSE_HELD_FFA + ")"
+                    " RETURNING id"
+                ), {"lid": me["series_id"], "rsn": reason, "qheal": assembly_failed,
                     "rec_path": "poll_assembly_failed" if assembly_failed else "poll_dead_lock",
-                    "rec_trigger": "poll"})
-                await _reconcile_ffa_lobby_bets(db, me["series_id"], "dead lock reset")
+                    "rec_trigger": "poll"})).first()
+                if _qc_row is not None:
+                    await _reconcile_ffa_lobby_bets(db, me["series_id"], "dead lock reset")
+                if _qc_row is None:
+                    _qc_reset = False
+                    print(f"[FFA-LOCK] dead lock reset returned no row (stored hold, or no "
+                          f"longer active): lobby {me['series_id']}")
+        if _qc_reset:
             await db.execute(text("""
                 UPDATE ffa_queue SET status='searching', series_id=NULL, slot=NULL,
                        room_name=NULL, room_region=NULL, matched_at=NULL, joined_at=NOW(),
@@ -93056,3 +93341,17 @@ def _ban_owner_refused_or_409(target_steam_id, action: str = "ban") -> None:
 # Absent on any build before it. Defined at the end of the module, so nothing
 # above it in main.py moves; the health route reads it at request time.
 _ROSTER_OWNER_BUILD = 1
+
+
+# ── the stored in-match hold's build marker (QCLOSE-1) ──────────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# the presence ping and the 1v1 live-points POST store a group's in-match time
+# (migration 437's columns), and every closer of design D1 carries the stored
+# hold in its own status statement. Reported on /health as
+# `qclose_build`, on both arms. It names build identity only (learnings 780,
+# 794, 1186): the lane adds no route and no answer key of its own, so without
+# this key the train could not tell a refreshed box from a stale one. A code
+# constant, equal on both boxes by construction. Absent on any build before
+# it. Defined at the end of the module, so nothing above it in main.py moves;
+# the health route reads it at request time.
+_QCLOSE_BUILD = 1

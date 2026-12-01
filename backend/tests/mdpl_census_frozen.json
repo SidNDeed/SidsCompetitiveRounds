@@ -3822,6 +3822,8 @@
    ],
    "fallback": "READ",
    "held": [
+    "ffa_lobbies",
+    "ovt_series",
     "queue_leases",
     "team_series"
    ],

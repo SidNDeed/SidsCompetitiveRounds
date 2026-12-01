@@ -2145,6 +2145,16 @@ def test_the_helper_closure_stays_affordable():
     # is one, the lane's build marker main._BAN_LEFT_CLOCK_BUILD, which the
     # health route reads in both arms. The bound moves to 761, the measured
     # value, for that reason and no other.
+    # QCLOSE-1 at e7e940c6 (2026-12-01), measured by this file's rows: main
+    # f6f351f1 reads 760 of 6559 indexed bindings by row mctl1, run on a
+    # scratch commit over main that sets only this bound to 0, so that the
+    # node prints main's value (that commit reaches no branch); main's 760
+    # is the stack claude/stack-1129's, in its paragraph above. The lane
+    # reads 761 of 6572 at e7e940c6 by row qcd1. The difference is one, the
+    # lane's build marker main._QCLOSE_BUILD, which the health route reads
+    # in both arms; health_check's only change against main is that keyword
+    # in its two HealthResponse calls. The bound moves to 761, the measured
+    # value, for that reason and no other.
     assert code_worst <= 761, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
@@ -2730,6 +2740,17 @@ def test_the_helper_closure_stays_affordable():
     # is one, the lane's build marker main._BAN_LEFT_CLOCK_BUILD, which the
     # health route reads in both arms. The bound moves to 1069, the measured
     # value, for that reason and no other.
+    # QCLOSE-1 at 491cf634 (2026-12-01), measured by this file's rows: main
+    # f6f351f1 reads 1068 of 6559 indexed bindings by row mctl2, run on a
+    # scratch commit over main that sets only this bound to 0, so that the
+    # node prints main's value (that commit reaches no branch); main's 1068
+    # is the stack claude/stack-1129's, in its paragraph above. The lane
+    # reads 1069 of 6572 at 491cf634 by row qcd2. The difference is one, the
+    # lane's build marker main._QCLOSE_BUILD, which the health route reads
+    # in both arms, the code binding counted in the code tier above. The
+    # marker is a literal and reaches no import; no import line is new and
+    # no binding leaves. The bound moves to 1069, the measured value, for
+    # that reason and no other.
     assert all_worst <= 1069, f"worst closure {all_worst} of {total}"
 
 
