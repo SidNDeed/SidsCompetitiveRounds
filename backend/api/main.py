@@ -8224,7 +8224,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
-                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
+                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
@@ -8310,7 +8310,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
-                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
+                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD,
@@ -93004,3 +93004,18 @@ def _roster_caller_row_or_403(rows: dict, steam_id: str) -> None:
         raise HTTPException(status_code=403, detail="account_required")
     if row.get("deleted_at") is not None:
         raise HTTPException(status_code=403, detail="account_deleted")
+
+
+# ── ROSTER-OWNER-1's build marker ─────────────────────────────────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this
+# build the owner alone changes the admin list (POST /api/v1/admin/admins/add
+# and /remove), the roster read answers viewer_is_owner, and an account
+# deletion takes the account off the list; reported on /health as
+# `roster_owner_build`, on both arms. It names build identity only: the two
+# routes ask for the admin signature and the owner's verified session, so
+# without this key the train could not tell a refreshed box from a stale one
+# (learnings 780, 794, 1186). A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Absent on any build before it. Defined at the end of the module, so nothing
+# above it in main.py moves; the health route reads it at request time.
+_ROSTER_OWNER_BUILD = 1

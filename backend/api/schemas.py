@@ -1401,6 +1401,16 @@ class HealthResponse(BaseModel):
     # construction. Read by the train and by the client's admin pages. No
     # default, as above. Absent on any build before it.
     admin_overview_build: int
+    # roster_owner_build: release-train verification plumbing, not a design
+    # mechanism (main._ROSTER_OWNER_BUILD; 1 = in this build the owner alone
+    # changes the admin list through POST /api/v1/admin/admins/add and
+    # /remove, and the roster read answers viewer_is_owner). It names build
+    # identity only. A code constant, equal on both roles by construction, so
+    # the train can read it through the edge; this is the key that tells a
+    # stale box from a refreshed one (learnings 780, 794, 1186). Probed by the
+    # release train and read by nothing else (#306). No default, as above.
+    # Absent on any build before it.
+    roster_owner_build: int
     # qapply_build: release-train verification plumbing, not a design
     # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
     # FFA report and its Credit route pays XP and gold without ratings). It
