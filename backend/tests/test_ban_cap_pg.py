@@ -191,7 +191,9 @@ INSERT_RX = re.compile(r"\bINSERT\s+INTO\s+player_bans\b", re.I)
 UPDATE_RX = re.compile(r"\bUPDATE\s+player_bans\b", re.I)
 SET_RX = re.compile(r"\bSET\b(.*?)(?:\bWHERE\b|\bRETURNING\b|\bFROM\b|$)", re.I | re.S)
 SETS_END_RX = re.compile(r"(?<![\w.])expires_at\s*=(?!=)", re.I)
-# (module, function) -> the writes it holds
+# (module, function) -> the writes it holds. BAN-LEFT-CLOCK-1 (2026-12-01): _ban_set_length_core stays 1. Its
+# SET writes LEAST(the helper at the statement's clock, ban_cap_sql(...)) beside _new_end, the helper at NOW() that
+# the bound keeps, both inside ONE UPDATE, and this census counts write statements (one root each), not helper calls.
 WRITERS = {("main.py", "_apply_ban_core"): 1, ("main.py", "_ban_set_length_core"): 1}
 
 
