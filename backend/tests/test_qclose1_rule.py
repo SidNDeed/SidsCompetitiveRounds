@@ -29,6 +29,7 @@ import re
 import sys
 import textwrap
 import types
+from fractions import Fraction
 
 import pytest
 
@@ -211,16 +212,51 @@ def _interval_minutes(sql, qual, which, players, target):
     return _ev(calls[which].args[0], {"COL_player_count": players, "COL_score_target": target})
 
 
-@pytest.mark.parametrize("qual_sql", [(main._QCLOSE_HELD_FFA, "ffa_lobbies"),
-                                      (main._QCLOSE_HELD_FFA_L, "l")])
-def test_w_and_c_for_ffa_are_d2s_numbers(qual_sql):
-    sql, qual = qual_sql
+def _d2_w_c(p, t):
+    """D2's W and C in minutes, exactly (the real ratio target/5 as a
+    Fraction, never a float: 90 * 1.4 is 125.99999999999999 in floats)."""
+    r = max(Fraction(1), Fraction(t, 5))
+    return min(Fraction(300), max(90, 15 * p) * r), min(Fraction(360), 180 * r)
+
+
+def _w_c_misses(sql, qual):
+    """Every (players, target) of 2-10 x 3-10 where the fragment's W or C,
+    evaluated as PostgreSQL divides integers (_ev truncates), is not D2's
+    exact value."""
+    out = []
     for p in range(2, 11):
         for t in range(3, 11):
-            w = min(300.0, max(90, 15 * p) * max(1.0, t / 5.0))
-            c = min(360.0, 180 * max(1.0, t / 5.0))
-            assert _interval_minutes(sql, qual, 0, p, t) == w, (p, t)
-            assert _interval_minutes(sql, qual, 1, p, t) == c, (p, t)
+            got = (_interval_minutes(sql, qual, 0, p, t), _interval_minutes(sql, qual, 1, p, t))
+            if got != _d2_w_c(p, t):
+                out.append((p, t, got, _d2_w_c(p, t)))
+    return out
+
+
+FFA_QUALS = [(main._QCLOSE_HELD_FFA, "ffa_lobbies"), (main._QCLOSE_HELD_FFA_L, "l")]
+
+
+@pytest.mark.parametrize("qual_sql", FFA_QUALS)
+def test_w_and_c_for_ffa_are_d2s_numbers(qual_sql):
+    sql, qual = qual_sql
+    assert _w_c_misses(sql, qual) == []
+
+
+# The mutant: the target's GREATEST divided by 5 BEFORE the multiplication.
+# Integer division then truncates (7 / 5 is 1), so W at players 2, target 7
+# reads 90 instead of D2's 126.
+_DIV_FIRST = (" * GREATEST(5, COALESCE({q}.score_target, 5)) / 5))",
+              " * (GREATEST(5, COALESCE({q}.score_target, 5)) / 5)))")
+
+
+@pytest.mark.parametrize("qual_sql", FFA_QUALS)
+def test_w_with_the_division_first_mutant_is_red(qual_sql):
+    sql, qual = qual_sql
+    old, new = (s.format(q=qual) for s in _DIV_FIRST)
+    assert sql.count(old) == 1, old                # the replaced text stands once
+    assert _w_c_misses(sql, qual) == []            # control: the tip's statement
+    misses = _w_c_misses(sql.replace(old, new), qual)
+    print("RED division-first", qual, misses[:3])
+    assert any(m[:2] == (2, 7) for m in misses), misses[:5]
 
 
 def test_w_scales_with_players_and_target():

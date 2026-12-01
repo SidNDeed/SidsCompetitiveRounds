@@ -227,7 +227,7 @@ def test_pg_the_ffa_rule_at_its_edges(monkeypatch):
                                lob.lid, x)
         assert await _held_now(env, lob) is False                     # equal to the anchor
         await env.conn.execute(
-            "UPDATE ffa_lobbies SET last_in_match_at = $2 + make_interval(secs => 1)"
+            "UPDATE ffa_lobbies SET last_in_match_at = CAST($2 AS timestamptz) + make_interval(secs => 1)"
             " WHERE id = $1", lob.lid, x)
         assert await _held_now(env, lob) is True
         # C = 3 h
