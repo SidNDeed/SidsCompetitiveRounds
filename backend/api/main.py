@@ -93154,8 +93154,7 @@ async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -
     try:
         await _identity_lock_many(db, [steam_id])
         await db.execute(text("SET LOCAL lock_timeout = '2500ms'"))
-        pid = (await db.execute(text(
-            "SELECT id FROM players WHERE steam_id = :sid"), {"sid": steam_id})).scalar()
+        pid = await _lf_caller_id(db, steam_id)
         s = (await db.execute(text(
             "SELECT solo_id, duo_a_id, duo_b_id, photon_room_id FROM ovt_series"
             " WHERE id = CAST(:gid AS uuid)"), {"gid": series_id})).mappings().first()
