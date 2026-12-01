@@ -749,6 +749,13 @@ async def _open_decide(db, req, mode, room, opener, held):
             or member_seats.get(held) != (req.slot, req.team)
             or not _slot_ok(mode, req.slot, req.team)):
         return "not_member", None, row, game
+    # LEAVE-FREE-1 B5: a hold is for a drop. A seat whose confirmed exit from
+    # this room is recorded (room_exit_leaves, migration 438) is not held.
+    if (await db.execute(text(
+            "SELECT 1 FROM room_exit_leaves"
+            " WHERE room_name = CAST(:room AS varchar) AND player_id = :held"),
+            {"room": (room or "")[:64].strip(" \t\n\r\x0b\x0c"), "held": held})).first() is not None:
+        return "left", None, row, game
     open_room = (await db.execute(text(
         "SELECT id, game_id, player_id FROM match_seat_holds"
         " WHERE room_name = CAST(:room AS varchar) AND closed_at IS NULL"
