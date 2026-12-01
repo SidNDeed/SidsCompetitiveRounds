@@ -54642,9 +54642,9 @@ async def _lf_away_ping(request, db: AsyncSession, steam_id: str,
     At LF_AWAY_PINGS_RELEASE the caller's own lease for that group is deleted,
     and nothing else. Written in the ping's own transaction.
 
-    THE FAILURE DIRECTION: a failed read or write is rolled back to its
-    savepoint and logged; the lease then keeps its own expiry (today's wait).
-    Nothing releases a lease without its five pings."""
+    THE FAILURE DIRECTION: a failure is logged and rolls back the session's whole
+    transaction: presence_ping, its one caller, holds no open write at the call.
+    The lease keeps its own expiry; nothing releases it without its five pings."""
     try:
         if await _session_seat(request, db) != steam_id:
             return
