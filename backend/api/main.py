@@ -8213,7 +8213,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
                               casual_streak_build=_CASUAL_STREAK_BUILD,
-                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
                               held_report_rewrite_owed=_qscrub_health()[0],
@@ -8299,7 +8299,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
                               casual_streak_build=_CASUAL_STREAK_BUILD,
-                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
                               held_report_rewrite_owed=_qscrub_health()[0],
@@ -92826,3 +92826,19 @@ async def admin_player_file(admin_steam_id: str = Query(...),
     if body is None:
         raise HTTPException(status_code=404, detail="unknown_player")
     return body
+
+
+# ── the ban answers' clock build marker (BAN-LEFT-CLOCK-1) ──────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# a ban's seconds_left is counted from one clock_timestamp() reading per
+# statement (_BAN_CLOCK_SQL), at least 1 while the ban is active; a length
+# change writes the lesser of that reading plus the new length and the ban's
+# cap (ban_cap_sql); and the session mint's expires_in counts from the same
+# reading as its ban's seconds_left. Reported on /health as
+# `ban_left_clock_build`, on both arms. It names build identity only (learnings
+# 780, 794, 1186): the lane adds no route and no answer key of its own, so
+# without this key the train could not tell a refreshed box from a stale one.
+# A code constant, equal on both boxes by construction. Absent on any build
+# before it. Defined at the end of the module, so nothing above it in main.py
+# moves; the health route reads it at request time.
+_BAN_LEFT_CLOCK_BUILD = 1
