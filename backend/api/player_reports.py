@@ -289,7 +289,7 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     # comes second waits and then deletes the row written here.
     await main._identity_lock_many(db, [steam_id, sub.reported_steam_id])
     if not await main._strict_steam_session_ok(request, steam_id, db):
-        _plr_refuse(_plr.SESSION_REQUIRED)
+        raise _PlrHttpError(status_code=_plr.SESSION_REQUIRED.status, detail={"error": _plr.SESSION_REQUIRED.code})
     reporter_id, game, reported, duplicate, recent = await _facts(db, steam_id, sub)
     refusal = _plr.decide_submit(reporter_id, game, reported, duplicate, recent)
     if refusal is not None:
