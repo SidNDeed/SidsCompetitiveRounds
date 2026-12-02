@@ -664,9 +664,8 @@ _INS_BLOCK = (
     '        NULL, NULL, NULL)\n')
 _INS_HEAD, _INS_SEP, _INS_VALS = _INS_BLOCK.partition("    VALUES (\n")
 _COPY = ("score_target", "card_candidates", "initial_picks", "card_cap", "same_card_rule",
-         "is_ranked", "settings_known", "settings_changed_at", "password_hash",
-         "kicked_steam_ids")
-_COPY_AND = ("kills_tiebreak", "sudden_death")
+         "settings_known", "settings_changed_at", "password_hash", "kicked_steam_ids")
+_COPY_AND = ("is_ranked", "kills_tiebreak", "sudden_death")
 
 
 def _omit(f):
@@ -685,7 +684,8 @@ _SD_GATE = ('    if not _sd_capable:\n'
 row("S26", "test_s26_the_reform_copies_every_field",
     [M("omit_" + f, "S26 COPY-AND" if f in _COPY_AND else "S26 COPY",
        E(MAIN, _INS_BLOCK, _omit(f)), note="the INSERT omits %s" % f)
-     for f in _COPY + _COPY_AND] + [
+     # No omit_is_ranked: N12b's mutant is_ranked_left_to_the_default covers is_ranked.
+     for f in _COPY + _COPY_AND if f != "is_ranked"] + [
     M("collapse_on_reform", "S26 COPY",
       E(MAIN, _COLLAPSE, _COLLAPSE.replace("if reform_of is None:", "if True:"))),
     M("drop_the_and_kills_tiebreak", "S26 COPY-AND",
@@ -3052,7 +3052,7 @@ row("N12a", "test_n12_the_46_column_partition", [
 _INS_RANKED = '        is_ranked, settings_known, settings_changed_at, password_hash, kicked_steam_ids,\n'
 _VAL_RANKED = '        :is_ranked, :settings_known, :settings_changed_at, :password_hash, :kicked_steam_ids,\n'
 _MAP_RANKED = '        "same_card_rule": lob["same_card_rule"], "is_ranked": lob["is_ranked"],\n'
-row("N12b", "test_n12_reform_keeps_the_ranked_flag", [
+row("N12b", "test_n12_reform_copy_ands_the_ranked_flag", [
     M("is_ranked_left_to_the_default", "N12 is_ranked",
       E(MAIN, _INS_RANKED, _INS_RANKED.replace("is_ranked, ", "")),
       E(MAIN, _VAL_RANKED, _VAL_RANKED.replace(":is_ranked, ", "")),
