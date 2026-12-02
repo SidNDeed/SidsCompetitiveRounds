@@ -2613,6 +2613,21 @@ namespace CompetitiveRounds
         /// rows, the 2v2 series headers and the FFA recent rows.</summary>
         internal static void OpenSessionReport(string sel,string key){if(string.IsNullOrEmpty(sel)||string.IsNullOrEmpty(key))return;try{SessionReportView.Open(sel,key);}catch(Exception ex){Plugin.Log.LogWarning($"[SESSION-REPORT] open: {ex.Message}");}}
 
+        /// <summary>SESSION-BTN-1 (bug report 471): is `steamId` the signed-in
+        /// player? GET /api/v1/report is participant-only per game: a caller who
+        /// did not play the set receives the same 404 not_found as a set that does
+        /// not exist, so a Session button on a row of another player's game can
+        /// never open. False while the local id is not known (empty, or the
+        /// "unknown" placeholder): the button is then hidden.</summary>
+        private static bool IsOwnSessionPlayer(string steamId){string me=MatchTracker.LocalSteamId;return !string.IsNullOrEmpty(me)&&me!="unknown"&&!string.IsNullOrEmpty(steamId)&&steamId==me;}
+
+        /// <summary>SESSION-BTN-1: did the signed-in player play this FFA game?
+        /// The FFA recent lists (GET /api/v1/ffa/recent, no participant filter)
+        /// hold everyone's games. The report's FFA rule counts a seat only when
+        /// its ffa_match_players row is NOT absent (#227), so an absent roster
+        /// row does not count here either.</summary>
+        private static bool FfaSessionOwn(ApiClient.FfaRecentMatch match){if(match==null||string.IsNullOrEmpty(match.match_id)||match.players==null)return false;foreach(var p in match.players){if(p!=null&&!p.absent&&IsOwnSessionPlayer(p.steam_id))return true;}return false;}
+
         /// <summary>Sept 6 item c: is the pointer over this ACTIVE control? Same
         /// world-corner -> screen test as ClickHandler.ContainsScreenPoint (ROUNDS'
         /// ScreenSpaceCamera canvas needs WorldToScreenPoint). Used by a row-level
@@ -5178,7 +5193,10 @@ namespace CompetitiveRounds
             if(match==null||row==null)return;
             row.currentMatchId=match.match_id; PoolBinding.Bind(row.root,match.match_id);
             if(row.btnId!=null)row.btnId.SetActive(!string.IsNullOrEmpty(match.match_id));
-            if(row.btnSession!=null)row.btnSession.SetActive(!string.IsNullOrEmpty(match.match_id));   // Sept 6 item c
+            // Sept 6 item c. SESSION-BTN-1 (bug report 471): only on a game the
+            // signed-in player played; set at every bind, both ways, so a
+            // recycled row never keeps the previous game's state.
+            if(row.btnSession!=null)row.btnSession.SetActive(FfaSessionOwn(match));
             string date="";
             if(!string.IsNullOrEmpty(match.ended_at)&&DateTime.TryParse(match.ended_at,
                 System.Globalization.CultureInfo.InvariantCulture,
@@ -29474,7 +29492,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 hdr.matchKey = null;
                 if (hdr.btnId != null) hdr.btnId.SetActive(false);
                 // Sept 6 item c: one "Session" per 2v2 series, on its header -> ?series=.
-                if (hdr.btnSession != null) hdr.btnSession.SetActive(!string.IsNullOrEmpty(s.series_id));
+                // SESSION-BTN-1 (bug report 471): this feed (/team/all-series-paged,
+                // no participant filter) holds every series, and the report answers
+                // only a player of the set - so the button shows only where the
+                // signed-in player holds a seat; set at every bind, both ways.
+                bool sessionOwn = !string.IsNullOrEmpty(s.series_id) && mySlot != null && IsOwnSessionPlayer(mySlot.steam_id);
+                if (hdr.btnSession != null) hdr.btnSession.SetActive(sessionOwn);
                 // Honest height: pad 8 + l1 26 + spacing 2 + l2 24 = 60.
                 SetTeamHistRowPrefH(hdr, 60, 0);
                 hdr.root.SetActive(true);
