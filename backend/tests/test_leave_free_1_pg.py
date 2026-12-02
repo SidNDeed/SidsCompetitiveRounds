@@ -7,8 +7,9 @@ table and column are replayed with every other numbered migration).
   1  room_exit_frees_at_once. POST /api/v1/team/queue/room-exit, with 0 games
      and live in-match evidence, and with one team_matches row: the caller's
      team lease and team_queue row are gone, the other three seats' leases
-     and rows are kept, the series row is byte-for-byte unchanged, and one
-     room_exit_leaves row (room, caller, 'team', series) is written.
+     and rows are kept, the series row is unchanged outside the columns of
+     IN_MATCH_HOLD_COLUMNS, and one room_exit_leaves row (room, caller,
+     'team', series) is written.
   2  room_exit_never_dissolves. 0 games, no evidence: the series stays
      'active' and the other three rows are unchanged. CONTROL: the queue
      leave on the same state cancels the series (today's behaviour).
@@ -287,8 +288,37 @@ async def queue_of(env, p, table="team_queue"):
         "SELECT CAST(q AS text) FROM %s q WHERE player_id = $1" % table, p.id)
 
 
+# The in-match hold's columns: QCLOSE-1's design D8 and migration 437 (the
+# integrator's ruling of 2026-12-02T03:09:36Z, point 4). D8 stores a published
+# in-match claim in the group's own row, in the columns that migration 437
+# adds; each entry is one such column with the tables 437 adds it to. The hold
+# writes them by design (the presence ping, for a published in-match claim; the
+# 1v1 live-points post, inside its own UPDATE), and no rule of this lane writes
+# them. Every whole-row compare in this file of a row of those tables (through
+# series_text and state) reads it by row_text, which leaves out exactly that
+# table's columns named here and nothing else. row_text reads the row as
+# to_jsonb minus those keys: at a tip without migration 437 a key is absent and
+# removes nothing, so each compare holds at both tips.
+IN_MATCH_HOLD_COLUMNS = (
+    ("last_in_match_at", ("ffa_lobbies", "team_series", "ovt_series")),
+    ("live_points_at", ("ranked_series",)),
+)
+
+
+def row_text(table, alias):
+    """The SQL of one whole row of `table`, named `alias` in its FROM, as a
+    compare reads it: the row cast to text, or, for a table named in
+    IN_MATCH_HOLD_COLUMNS, the row's jsonb text without that table's columns."""
+    keys = [col for col, tables in IN_MATCH_HOLD_COLUMNS if table in tables]
+    if not keys:
+        return "CAST(%s AS text)" % alias
+    return "CAST(to_jsonb(%s) - CAST(ARRAY[%s] AS text[]) AS text)" % (
+        alias, ", ".join("'%s'" % key for key in keys))
+
+
 async def series_text(env, sid, table="team_series"):
-    return await env.conn.fetchval("SELECT CAST(s AS text) FROM %s s WHERE id = $1" % table, sid)
+    return await env.conn.fetchval(
+        "SELECT %s FROM %s s WHERE id = $1" % (row_text(table, "s"), table), sid)
 
 
 async def series_status(env, sid, table="team_series"):
@@ -315,7 +345,7 @@ async def state(env):
     out = {}
     for t in STATE_TABLES:
         if await env.conn.fetchval("SELECT to_regclass($1) IS NOT NULL", t):
-            rows = await env.conn.fetch("SELECT CAST(x AS text) AS r FROM %s x" % t)
+            rows = await env.conn.fetch("SELECT %s AS r FROM %s x" % (row_text(t, "x"), t))
             out[t] = sorted(r["r"] for r in rows)
     return out
 
