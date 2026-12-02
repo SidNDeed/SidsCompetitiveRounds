@@ -143,7 +143,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
 import main  # noqa: E402
 import models  # noqa: E402
 
-STATEMENTS, DYNAMIC = 421, 0   # the stack of item 43 (computed at the merge, measured in its closing commit), 408 item 43 alone (from 395), 405 before ALT-BAN-1's step 5, 400 the stack and the account deletion lane, 400 CHEAT-ALT-1 alone, 395 the stack alone, 387 the account deletion lane alone, 382 before both, 371 before QDIG-1 (see the module docstring)
+STATEMENTS, DYNAMIC = 422, 0   # LEAVE-FREE-1: 421 + 1, _lf_sweep_release (the sweep's release of a settled series' team leases, FOR UPDATE SKIP LOCKED), measured at cbcd574c against main ff3766cd's 421 / 0; the stack of item 43 (computed at the merge, measured in its closing commit), 408 item 43 alone (from 395), 405 before ALT-BAN-1's step 5, 400 the stack and the account deletion lane, 400 CHEAT-ALT-1 alone, 395 the stack alone, 387 the account deletion lane alone, 382 before both, 371 before QDIG-1 (see the module docstring)
 ROOT = (("main", "root"),)
 DEF = re.compile(r"\((\w+)\.unbanned_at IS NULL AND \(\1\.expires_at IS NULL OR \1\.expires_at > NOW\(\)\)\)")
 # the sites that were dynamic on 88a0a2bf, and the alias each one's definition call names

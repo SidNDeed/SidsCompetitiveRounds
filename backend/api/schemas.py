@@ -1434,6 +1434,12 @@ class HealthResponse(BaseModel):
     # release train and read by nothing else (#306). No default, as above.
     # Absent on any build before it.
     roster_owner_build: int
+    # leave_free_build: release-train verification plumbing, not a design
+    # mechanism (main._LEAVE_FREE_BUILD; 1 = this build serves the two
+    # room-exit routes and the leave record, migration 438). It names build
+    # identity only. A code constant, equal on both roles by construction.
+    # Read by the train. No default, as above. Absent on any build before it.
+    leave_free_build: int
     # qapply_build: release-train verification plumbing, not a design
     # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
     # FFA report and its Credit route pays XP and gold without ratings). It

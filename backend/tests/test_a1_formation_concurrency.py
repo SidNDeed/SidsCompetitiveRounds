@@ -85,7 +85,8 @@ CREATE TABLE queue_leases (
     generation UUID NOT NULL,
     acquired_at TIMESTAMPTZ NOT NULL,
     renewed_at TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL
+    expires_at TIMESTAMPTZ NOT NULL,
+    away_pings INTEGER NOT NULL DEFAULT 0
 );
 """
 

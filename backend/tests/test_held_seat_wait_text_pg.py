@@ -1286,7 +1286,7 @@ STATUS_409 = {
     'main.py:music_rate': 4,
     'main.py:ovt_lobby_start': 2,
     'main.py:ovt_queue_join': 2,
-    'main.py:ovt_series_continuation': 6,
+    'main.py:ovt_series_continuation': 8,
     'main.py:pc_discard_batch': 2,
     'main.py:pc_motion_upload': 3,
     'main.py:pc_portrait_upload': 2,
@@ -1311,7 +1311,7 @@ STATUS_409 = {
     'main.py:submit_seat_evidence': 1,
     'main.py:team_lobby_start': 2,
     'main.py:team_queue_join': 3,
-    'main.py:team_series_continuation': 7,
+    'main.py:team_series_continuation': 9,
     'main.py:update_ffa_live_points': 2,
     'main.py:update_live_points': 2,
     'main.py:update_team_live_points': 1,
@@ -1366,7 +1366,8 @@ WORDS_409 = {
 #
 # THE READER: every statement of backend/api that writes queue_leases (the
 # two that set expires_at: _lease_acquire's upsert and _lease_renew's update;
-# the table's name with or without a schema before it, quoted or not), every
+# and _lf_away_ping's two updates, which set away_pings and no window; the
+# table's name with or without a schema before it, quoted or not), every
 # reference that ApiTree resolves to one of the lease functions (under any
 # name it is imported by), and every function, as (module file, qualified
 # name), that reaches a writer through any chain of references (LEASE_REACH;
@@ -1396,6 +1397,12 @@ LEASE_WRITERS = {
     ("main.py", "_lease_renew", WRITES): (
         1, "every caller of _lease_renew below", "its caller", "its caller's", "its caller's ttl",
         C_WRITER),
+    ("main.py", "_lf_away_ping", WRITES): (
+        2, "GET /api/v1/presence/ping, every ping, through _lf_away_ping",
+        "the holder's own request, for the seat its signed session names",
+        "wherever a ping names no group, or another group than the lease's (adds one); "
+        "inside the lease's own room during a battle, by its in_match ping (back to 0)",
+        "none: it sets away_pings, never expires_at", C_WRITER),
     ("main.py", "_lease_acquire_many", "_lease_acquire"): (
         1, "its callers below", "its caller", "its caller's", "its caller's ttl", C_WRITER),
     ("main.py", "_ranked_ingame_lease_renew", "_lease_renew"): (
@@ -1485,6 +1492,7 @@ LEASE_REACH = frozenset({
     'main.py:_ffa_lobby_enroll_caller', 'main.py:_ffa_lobby_join_core', 'main.py:_ffa_lock_roster',
     'main.py:_ffa_queue_poll_inner', 'main.py:_invite_challenge_core', 'main.py:_invite_join_core',
     'main.py:_lease_acquire', 'main.py:_lease_acquire_many', 'main.py:_lease_renew',
+    'main.py:_lf_away_ping',
     'main.py:_lobby_create_core', 'main.py:_lobby_create_impl', 'main.py:_lobby_enroll_caller',
     'main.py:_lobby_join_core', 'main.py:_lobby_join_impl', 'main.py:_lobby_state_impl',
     'main.py:_ranked_ingame_lease_renew', 'main.py:_rdm_claim',
@@ -1726,9 +1734,9 @@ def _moved(got, want):
                   if got.get(f, 0) != want.get(f, 0))
 
 
-TRIPWIRE_AT = '2fd901ebddde3a47675b24694be92a21787c98ad (backend/api tree 30d3d9131d51849b1070589916c1763ffd7f53f8)'
+TRIPWIRE_AT = 'f0d8bd230f15c3e09f63f5e69201500f03664106 (backend/api tree fba604e97b4d96eb9b3a11bf200db3dfd5f2f7c8)'
 TRIPWIRE_LEASE = {
-    'main.py': 84,
+    'main.py': 94,
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
@@ -1737,7 +1745,7 @@ TRIPWIRE_409 = {
     'card_evidence.py': 1,
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
-    'main.py': 264,
+    'main.py': 268,
     'seat_evidence.py': 1,
     'tournaments.py': 8,
 }
