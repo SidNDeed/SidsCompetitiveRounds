@@ -1317,6 +1317,27 @@ def test_the_helper_closure_stays_affordable():
     # that reason and no other; both medians stay under theirs, and the route
     # counts are 450 rows and 445 static (B's 447 and 442 plus
     # ADMIN-OVERVIEW-1's three admin read routes).
+    # The stack claude/stack-1201 (2026-12-02), BAN-LEFT-CLOCK-1, QCLOSE-1,
+    # ROSTER-OWNER-1 and LEAVE-FREE-1 over main f6f351f1, closing commit: the
+    # six tiers measured by this file's own walk at main and at the merged
+    # tree 883ce567 (routes; code median/p90/worst; all median/p90/worst):
+    #   main f6f351f1                 449  89 / 243 / 760        256 / 465 / 1068
+    #   merged 883ce567               453  89 / 239 / 764        256 / 457 / 1072
+    #
+    # The worst route is GET /api/v1/health on both trees. Its code closure on
+    # the merged tree holds main's 760 bindings and four more, the four lanes'
+    # build markers (_BAN_LEFT_CLOCK_BUILD, _QCLOSE_BUILD, _ROSTER_OWNER_BUILD,
+    # _LEAVE_FREE_BUILD), each read by the health route in both arms; no
+    # binding leaves it and none joins it that no single lane's walk reaches
+    # (the merged dump minus main's is those four names, main's minus the
+    # merged is empty). Each lane alone measured 761 and 1069. The two worst
+    # bounds move to the measured values, 764 and 1072, for that reason and no
+    # other. The four new routes (ROSTER-OWNER-1's two admin roster writes,
+    # LEAVE-FREE-1's two room exits) enter below the p90 rank, so both p90
+    # tiers measure lower than main's (239 and 457) and stay under their
+    # bounds, as both medians do; no count is added up from the lanes'
+    # numbers. The route counts are 454 rows and 449 static (main's 450 and
+    # 445 plus the four routes, all statically-nonconsumer).
     assert code_median <= 93, f"median code closure {code_median} of {total}"
     # Discord collection landing (2026-09-26): the p90 moved for measured
     # growth. The same walk with the same route seeds over each tree:
@@ -2160,7 +2181,7 @@ def test_the_helper_closure_stays_affordable():
     # base's 760. The difference is one, the lane's build marker
     # main._LEAVE_FREE_BUILD, which the health route reads in both arms. The
     # bound moves to 761, the measured value, for that reason and no other.
-    assert code_worst <= 761, f"worst code closure {code_worst} of {total}"
+    assert code_worst <= 764, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2765,7 +2786,7 @@ def test_the_helper_closure_stays_affordable():
     # reads in both arms, the code binding counted in the code tier above.
     # The bound moves to 1069, the measured value, for that reason and no
     # other.
-    assert all_worst <= 1069, f"worst closure {all_worst} of {total}"
+    assert all_worst <= 1072, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

@@ -231,16 +231,26 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # record 441 -> 449, run 392 -> 400, test_zz 32 -> 40 (the stack's 1193, 448,
 # 399 and 39 plus 432's pair); every other count is unchanged. Computed from
 # the cost rule at the merge, not measured on a seat.
+# On the closing commit of the stack claude/stack-1201 (2 Dec 2026), three
+# pairs join it: 436_admin_roster_ban_author_key.sql (ROSTER-OWNER-1),
+# 437_qclose_in_match_hold.sql (QCLOSE-1) and 438_room_exit_leaves.sql
+# (LEAVE-FREE-1), each with its rollback file, none with a d2_seed
+# prerequisite (SEEDS names no 436, 437 or 438 file) and none with a resume
+# file: each numbered file at 401's cost (one run start, one record start,
+# two _connect opens) and each rollback file at rollback_401's (one test_zz
+# start, two _connect opens). So _connect 1197 -> 1209, record 449 -> 452,
+# run 400 -> 403, test_zz 40 -> 43; every other count is unchanged. Computed
+# from the cost rule at the closing, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1197, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1209, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 449,
-    "_build.<locals>.run": 400, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 452,
+    "_build.<locals>.run": 403, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 40}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 43}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

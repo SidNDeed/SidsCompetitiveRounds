@@ -1205,6 +1205,7 @@ STATUS_409 = {
     'main.py:_ban_gate_any_or_raise': 2,
     'main.py:_ban_gate_or_raise': 1,
     'main.py:_ban_mint': 2,
+    'main.py:_ban_owner_refused_or_409': 1,
     'main.py:_ban_set_length_core': 1,
     'main.py:_check_ban_or_raise': 1,
     'main.py:_check_steam_session': 1,
@@ -1257,6 +1258,7 @@ STATUS_409 = {
     # holds a seat, so it is any other refusal (STATUS_409_HELP), not CENSUS.
     'main.py:_qscrub_action_gate': 1,
     'main.py:_refuse_record_ended_by_ban': 1,
+    'main.py:_roster_row_kept_or_409': 1,
     'main.py:_rules_admit': 1,
     'main.py:_sev_refusal': 1,
     'main.py:acknowledge_recent_flag': 1,
@@ -1268,6 +1270,7 @@ STATUS_409 = {
     'main.py:admin_read_gate_mode': 1,
     'main.py:admin_resolve_flag_restoration': 1,
     'main.py:admin_review_flag': 2,
+    'main.py:admin_roster_add': 1,
     'main.py:admin_set_item_artist': 1,
     'main.py:artist_catalog_cosmetic_placement': 1,
     'main.py:artist_cosmetic_placement': 2,
@@ -1734,7 +1737,7 @@ def _moved(got, want):
                   if got.get(f, 0) != want.get(f, 0))
 
 
-TRIPWIRE_AT = 'f0d8bd230f15c3e09f63f5e69201500f03664106 (backend/api tree fba604e97b4d96eb9b3a11bf200db3dfd5f2f7c8)'
+TRIPWIRE_AT = '883ce567aa336f83441e2c90ceb2e808f3fa9e34 (backend/api tree 104540a1f5eab81107d38bb1fd81992d6e93d300)'
 TRIPWIRE_LEASE = {
     'main.py': 94,
     'match_hold.py': 2,
@@ -1745,7 +1748,7 @@ TRIPWIRE_409 = {
     'card_evidence.py': 1,
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
-    'main.py': 268,
+    'main.py': 276,
     'seat_evidence.py': 1,
     'tournaments.py': 8,
 }

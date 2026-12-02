@@ -857,7 +857,7 @@ BAN_WRITER_CALLERS = {
                              ("call", OWNER_REFUSAL), ("call", "_ban_rate_gate_or_raise"),
                              ("call", "_apply_ban_core")),
 }
-# The statements that insert a ban row (main.py:53463), by the module-level
+# The statements that insert a ban row (main.py:53699), by the module-level
 # definition whose strings hold them.
 BAN_ROW_WRITERS = {"_apply_ban_core": 1}
 _BAN_ROW_RX = re.compile(r"\bINSERT\s+INTO\s+player_bans\b", re.I)
