@@ -230,9 +230,25 @@ def test_r11_res_sweep_production_settings_statements():
     # commits after the statements it bounds. statement_timeout is a literal
     # name with a pg_settings row, already measured. The count moves from 28
     # to 33 for these five and no other reason.
+    # Judged, +1 (LEAVE-FREE-1 ASK Z, 3d9af973): the 1v2 in-room exit's
+    # bound, SET LOCAL lock_timeout = '2500ms' in main._lf_ovt_room_exit,
+    # directly after the block's identity key (its _identity_lock_many call)
+    # and ahead of the statements it bounds: the caller's id read from
+    # players (_lf_caller_id), the named ovt_series row, the room's series
+    # ids, the DELETE of the caller's 'ovt' leases and the leave record by
+    # _lf_record_leave. From main.py at 7da3c626: when the block succeeds,
+    # its transaction ends at the commit after the leave record (:93177),
+    # or, when :93163 finds no named ovt_series row, no caller id or the
+    # caller in none of its three seats, at the commit before the early
+    # return (:93164); when the block fails, the except branch rolls back
+    # (:93180), and a SET LOCAL setting lasts only until its transaction ends,
+    # so the setting ends with that rollback. lock_timeout is a literal name
+    # with a pg_settings row, already measured, so the existing pg_settings
+    # reading measures it. The count moves from 33 to 34 for this one and no
+    # other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 33, got
+    assert len(got) == 34, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got

@@ -745,6 +745,20 @@ GATE_ORDERS = frozenset({
     ('b3bc4788edb22c98', 'order', '_guard_identities', ('body[4]', 'body[0]')),
     ('b8b7efa7c5151ee3', 'order', '_guard_identities', ('body[6]',)),
     ('e43093924623c2fb', 'order', '_guard_identities', ('body[3]',)),
+    # LEAVE-FREE-1 (the integrator's ruling of 2026-12-02T01:54:15Z): the
+    # six keys of the lease sites of main.team_series_continuation and
+    # main.ovt_series_continuation, re-taken at 9105e72d with their digests
+    # unchanged, replacing the same six at the paths frozen before
+    # (team body[37], ovt body[31]). Two statements now stand ahead of each
+    # site: the H1 room-name check (26fe47d9; team body[2], ovt body[3]) and
+    # the B4 left-room check (3c237219; body[15] in both). The code these
+    # keys admit PRECEDES this edit, a recorded deviation from frozen-first.
+    ('32f0209e5a272d36', 'order', 'ovt_series_continuation', ('body[33]', 'body[0]')),
+    ('32f0209e5a272d36', 'order', 'team_series_continuation', ('body[39]', 'body[0]')),
+    ('38bdc57d3c7f2b95', 'order', 'ovt_series_continuation', ('body[33]', 'body[1]')),
+    ('38bdc57d3c7f2b95', 'order', 'team_series_continuation', ('body[39]', 'body[1]')),
+    ('5f166bb4e1e20daa', 'order', 'ovt_series_continuation', ('body[33]',)),
+    ('c5bd5106707fc145', 'order', 'team_series_continuation', ('body[39]',)),
     ('01602505519dd810', 'order', 'match_hold_open', ('body[12]', 'body[1]', 'body[3]')),
     ('01b611593461db74', 'order', '_rdm_live_or_lapse', ('body[3]', 'body[0]')),
     ('01efad3d5d1a4363', 'order', '_asm_readmit_work', ('body[2]', 'body[0]')),
@@ -797,7 +811,6 @@ GATE_ORDERS = frozenset({
     ('32f0209e5a272d36', 'order', 'match_hold_open', ('body[12]', 'body[1]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'ovt_lobby_start', ('body[19]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'ovt_queue_poll', ('body[35]', 'body[0]')),
-    ('32f0209e5a272d36', 'order', 'ovt_series_continuation', ('body[31]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[9]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'queue_poll', ('body[28]', 'body[19]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'queue_ready', ('body[21]', 'body[12]', 'body[0]')),
@@ -805,7 +818,6 @@ GATE_ORDERS = frozenset({
     ('32f0209e5a272d36', 'order', 'team_lobby_start', ('body[22]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[12]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'team_queue_poll', ('body[61]', 'body[0]')),
-    ('32f0209e5a272d36', 'order', 'team_series_continuation', ('body[37]', 'body[0]')),
     ('33e560871ba313cf', 'order', '_hold_row', ('body[2]',)),
     ('343fe0abaea0220d', 'order', '_effective_closure', ('body[3]', 'body[1]', 'body[0]')),
     ('353bf5581ceb3bb4', 'order', 'match_hold_claim', ('body[9]', 'body[2]')),
@@ -815,14 +827,12 @@ GATE_ORDERS = frozenset({
     ('38bdc57d3c7f2b95', 'order', '_ffa_queue_poll_inner', ('body[45]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', '_team_relock_existing_series', ('body[4]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'ovt_queue_poll', ('body[35]', 'body[1]')),
-    ('38bdc57d3c7f2b95', 'order', 'ovt_series_continuation', ('body[31]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[9]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'queue_poll', ('body[28]', 'body[19]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'queue_ready', ('body[21]', 'body[12]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'queue_ready', ('body[21]', 'body[7]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[12]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'team_queue_poll', ('body[61]', 'body[1]')),
-    ('38bdc57d3c7f2b95', 'order', 'team_series_continuation', ('body[37]', 'body[1]')),
     ('38fd3b1df621f55b', 'order', '_rdm_claim', ('body[12]', 'body[0]')),
     ('38fd3b1df621f55b', 'order', '_rdm_claim', ('body[7]', 'body[0]')),
     ('39448462a084066c', 'order', '_rdm_refuse', ('body[3]',)),
@@ -859,7 +869,6 @@ GATE_ORDERS = frozenset({
     ('5d694f85194f4e57', 'order', '_rdm_end_hold', ()),
     ('5dffcf1359ee79e2', 'order', '_rdm_row', ('body[0]',)),
     ('5f0eaeb5ce5e59ef', 'order', '_asm_readmit_on', ('body[0]',)),
-    ('5f166bb4e1e20daa', 'order', 'ovt_series_continuation', ('body[31]',)),
     ('5f170cb691897e0d', 'order', '_deadline_s', ()),
     ('5f1c994a1d822836', 'order', '_guard_open_identities', ()),
     ('5f205137b6829b82', 'order', '_rdm_attempt', ('body[1]',)),
@@ -950,7 +959,6 @@ GATE_ORDERS = frozenset({
     ('bfe17bbbb0eed018', 'order', '_effective_closure', ('body[0]',)),
     ('bfe50eec50917ac0', 'order', '_rdm_live_or_lapse', ('body[4]',)),
     ('c06fea40be3595ac', 'order', 'match_hold_claim', ('body[9]', 'body[6]')),
-    ('c5bd5106707fc145', 'order', 'team_series_continuation', ('body[37]',)),
     ('c912c1b060aebf03', 'order', '_rdm_refuse', ()),
     ('c9c00c438708e045', 'order', '_asm_deferred_departure', ('body[4]', 'body[1]')),
     ('cc30324b02bc9e57', 'order', '_open_replay', ('body[10]',)),
