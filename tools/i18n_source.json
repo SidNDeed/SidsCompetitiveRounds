@@ -6998,7 +6998,7 @@
   "About": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "About this library": {
    "surface": "InfoLibrary",
@@ -7152,8 +7152,8 @@
   },
   "Adjust Placement...": {
    "surface": "NativeUI",
-   "location": "BuildArtistTab",
-   "kind": "CreateButton"
+   "location": "BuildArtistTab, StartCosmeticPlacementAdjustment",
+   "kind": "CreateButton, Tr"
   },
   "Admin": {
    "surface": "BanRules, NativeUI, NativeUI.Admin",
@@ -8088,7 +8088,7 @@
   "Block a Player...": {
    "surface": "NativeUI",
    "location": "BuildArtistTab",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Block debug overlay (corner): blocks you started vs blocks that actually absorbed a hit, plus why each one missed (too early / too slow / unblockable).": {
    "surface": "NativeUI",
@@ -10852,7 +10852,7 @@
   },
   "End alert": {
    "surface": "AdminMenuRules, NativeUI.Admin",
-   "location": "AdminMenuRules.Verdicts, NewAdminAlertRow",
+   "location": "AdminMenuRules.Verdicts, ConfirmAdminAlertEnd, NewAdminAlertRow",
    "kind": "CreateButton, Tr, table"
   },
   "End this alert for every player?\n\n\"{0}\"": {
@@ -11838,7 +11838,7 @@
   "Gift": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Gifted": {
    "surface": "NativeUI",
@@ -12021,14 +12021,14 @@
    "kind": "table"
   },
   "Grant Artist...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminServer",
+   "kind": "Tr, table"
   },
   "Grant Translator...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminTranslators",
+   "kind": "Tr, table"
   },
   "Grant a translation role - find the player": {
    "surface": "NativeUI.Admin",
@@ -16278,7 +16278,7 @@
   "Price": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Prices changed - refreshing them first": {
    "surface": "PlayerCardsUI",
@@ -17117,7 +17117,7 @@
   },
   "Records": {
    "surface": "NativeUI",
-   "location": "TrMetric",
+   "location": "BuildCompareRecordsPanel, TrMetric",
    "kind": "Tr"
   },
   "Red Cursor": {
@@ -17516,14 +17516,14 @@
    "kind": "Tr"
   },
   "Revoke Artist...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminServer",
+   "kind": "Tr, table"
   },
   "Revoke Translator...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminTranslators",
+   "kind": "Tr, table"
   },
   "Revoke which artist?": {
    "surface": "NativeUI.Admin",
@@ -18186,9 +18186,9 @@
    "kind": "table"
   },
   "Server Alert...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminServer",
+   "kind": "Tr, table"
   },
   "Server alert": {
    "surface": "NativeUI.Admin",
@@ -19153,7 +19153,7 @@
   "Stock": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Stop": {
    "surface": "NativeUI",
@@ -21138,7 +21138,7 @@
   "Unblock": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistBlockRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Unblocked {0}.": {
    "surface": "MailUI",
@@ -21412,8 +21412,8 @@
   },
   "Upload a Cosmetic...": {
    "surface": "NativeUI",
-   "location": "BuildArtistTab",
-   "kind": "CreateButton"
+   "location": "BuildArtistTab, PickSlotAndSubmitAnimatedCosmetic, PickSlotAndSubmitCosmetic +1",
+   "kind": "CreateButton, Tr"
   },
   "Ursa Major": {
    "surface": "shop catalog",
@@ -25027,7 +25027,7 @@
   },
   "{0} - done": {
    "surface": "NativeUI",
-   "location": "ShowModerationOk, ShowModerationRefusal",
+   "location": "BuildCompareRecordsPanel, ShowArtistResultAt, ShowModerationOk +1",
    "kind": "Tr"
   },
   "{0} - move.  {1} - jump": {
@@ -25047,7 +25047,7 @@
   },
   "{0} - refused": {
    "surface": "NativeUI",
-   "location": "ShowModerationOk, ShowModerationRefusal",
+   "location": "BuildCompareRecordsPanel, ShowArtistResultAt, ShowModerationOk +1",
    "kind": "Tr, TrF"
   },
   "{0} - shoot.  {1} - block": {
