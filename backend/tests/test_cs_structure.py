@@ -132,13 +132,13 @@ def test_braces_inside_a_string_are_not_structure():
 
 
 def test_a_verbatim_string_opening_with_an_escaped_quote_parses():
-    """`plugin/ApiClient.cs:1733` has this shape and it is not a raw string."""
+    """`plugin/ApiClient.cs:2791` has this shape and it is not a raw string."""
     src = 'void M()\n{\n    var r = @"""url""\\s*:\\s*""([^""]+)""";\n    Body();\n}\n'
     assert "Body();" in cs_block(src, "void M()")
 
 
 def test_a_string_nested_in_an_interpolation_hole_parses():
-    """`plugin/ApiClient.cs:5608`: a scanner that stops at the first quote ends
+    """`plugin/ApiClient.cs:9742`: a scanner that stops at the first quote ends
     the outer string inside the expression and desynchronises the whole file."""
     src = 'void M()\n{\n    var s = $"a{(c == null ? "null" : $"\\"{E(c)}\\"")},";\n    Body();\n}\n'
     assert "Body();" in cs_block(src, "void M()")

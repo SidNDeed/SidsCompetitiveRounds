@@ -288,7 +288,7 @@ def test_t10_the_roster_list_and_owner_flag_on_the_shipped_readers(harness_run):
 #
 # Each confirmation the owner rows open passes OpenConfirm an I18n.TrF call
 # whose text is one plain literal, the form of the file's translated confirm
-# (the broadcast's, NativeUI.cs:23238-23239). tools/i18n_extract.py harvests
+# (the broadcast's, NativeUI.Admin.cs:1740-1741). tools/i18n_extract.py harvests
 # argument 0 of every I18n.TrF call, so the generator makes the key; no text
 # is built in place ($"..." or a + of literals).
 
