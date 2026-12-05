@@ -196,6 +196,9 @@ namespace CompetitiveRounds
                 Base + "/api/v1/auth/steam", Base + "/api/v1/queues/escape", Base + "/api/v1/queue/leave",
                 Base + "/api/v1/team/queue/leave", Base + "/api/v1/ovt/queue/leave", Base + "/api/v1/ffa/queue/leave?steam_id=" + OwnId,
                 Base + "/api/v1/team/lobby/leave", Base + "/api/v1/ovt/lobby/leave", Base + "/api/v1/spectate/leave",
+                // LEAVE-FREE-1: the two exits from inside a room, each the
+                // caller's own lease (and, for 2v2, its own row and record).
+                Base + "/api/v1/team/queue/room-exit", Base + "/api/v1/ranked/queue/room-exit",
             };
             foreach (string u in allowed)
                 Eq(r, "allow: " + u.Replace(Base, "").Replace(OwnId, "{own}") + " is sent", (AllowReason(u, OwnId) != null).ToString(), "True");

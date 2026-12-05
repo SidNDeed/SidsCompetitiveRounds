@@ -303,6 +303,8 @@ namespace CompetitiveRounds
             new[] { "/api/v1/queue/leave", "the 1v1 queue leave: the caller's own lease and queue row" },
             new[] { "/api/v1/team/queue/leave", "the team queue leave, the assembly abandon and the team direct queue leave: the caller's own lease and row" },
             new[] { "/api/v1/ovt/queue/leave", "the 1v2 queue leave and the 1v2 direct queue leave: the caller's own lease and row" },
+            new[] { "/api/v1/team/queue/room-exit", "the 2v2 exit from inside the room (LEAVE-FREE-1): the caller's own lease and row in that room, and its own leave record" },
+            new[] { "/api/v1/ranked/queue/room-exit", "the 1v1 ranked exit (LEAVE-FREE-1): the caller's own ranked lease for that series" },
             new[] { "/api/v1/ffa/queue/leave", "the FFA queue leave: the caller's own row, and the caller's own departure when a game is live" },
             new[] { "/api/v1/team/lobby/leave", "the team lobby leave: the caller's own seat and lease; an empty lobby closes" },
             new[] { "/api/v1/ovt/lobby/leave", "the 1v2 lobby leave: the caller's own seat and lease; an empty lobby closes" },

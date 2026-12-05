@@ -3555,6 +3555,10 @@ namespace CompetitiveRounds
                 // that record. A spectator's landing holds no seat and changes
                 // nothing there.
                 try { RoomExitMarks.EveryRoomJoined(photonRoomId, RoomActors.LocalIsSpectator); } catch { }
+                // LEAVE-FREE: the ranked 1v1 rooms' marks, fed here on their own:
+                // they stand outside the Every list (no poll assembles a ranked
+                // room, and the ranked table sends the same in both phases).
+                try { RoomExitMarks.Ranked1v1.NoteRoomJoined(photonRoomId); } catch { }
                 photonRegion = PhotonNetwork.CloudRegion ?? "";
                 roomJoinTime = DateTime.UtcNow;
                 MintSessionUuid();   // Sept 6 item c: one opaque id per room occupancy
@@ -4065,24 +4069,25 @@ namespace CompetitiveRounds
                 }
                 if ((photonRoomId ?? "").StartsWith("team_"))
                 {
-                    // OVT-LEAVE-1 turn 2: the 2v2 seat's own leave, decided
-                    // from copies taken first: the series id is the leave's
-                    // fence (TeamRoomExitLeave copies it again at its entry
-                    // and clears it in its response), a team leave already in
-                    // flight (the menu's, the stall watchdog's or this one's),
-                    // the two room facts read here (the confirmed leave
-                    // consumed, the battle fact kept), and the transport cause. LeaveTable.Team2v2 sends only the
-                    // untagged leave for a confirmed leave before any battle.
-                    // In BOTH confirmed cells (before a battle and after one)
+                    // OVT-LEAVE-1 turn 2 and LEAVE-FREE-1: the 2v2 seat's own
+                    // leave, decided from copies taken first: the series id is
+                    // the leave's fence (each sender takes it again or is given
+                    // it), a team leave already in flight (the menu's, the stall
+                    // watchdog's or this one's), the two room facts read here
+                    // (the confirmed leave consumed, the battle fact kept: turn
+                    // 2's marks decide WHEN a room counts as after a battle),
+                    // and the transport cause. LeaveTable.Team2v2 (LEAVE-FREE-1)
+                    // says what each cell sends: a confirmed leave after a
+                    // battle sends POST /api/v1/team/queue/room-exit
+                    // (TeamRoomExit), which frees this seat at once and moves no
+                    // series; a confirmed leave before any battle sends the
+                    // untagged fenced queue leave (TeamRoomExitLeave, which
+                    // clears the id in its response). In BOTH confirmed cells
                     // the series belief is then cleared, as the 1v2 branch
-                    // clears its own: the send holds its own copy of the
-                    // fence, and a belief left set would refuse the menu's
-                    // lobby actions locally with no end. The transport and
-                    // unclassified cells clear nothing, as before. After a
-                    // battle nothing is sent and the server still holds the
-                    // seat on its in-game lease (15 minutes from this seat's
-                    // last in-match ping, main.py 18647, 21603-21619), so the
-                    // player is told what holds and for how long.
+                    // clears its own: the send holds its own copy of the fence,
+                    // and a belief left set would refuse the menu's lobby
+                    // actions locally with no end. The transport and
+                    // unclassified cells send and clear nothing, as before.
                     string teamFence = ApiClient.ActiveTeamSeriesId;
                     bool teamInFlight = ApiClient.TeamLeaveInFlight;
                     bool teamBattle = false, teamConfirmed = false, teamTransport = false;
@@ -4093,12 +4098,24 @@ namespace CompetitiveRounds
                     Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("2v2-EXIT", teamLeave));
                     if (teamLeave.Send)
                     {
-                        try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }
+                        if (teamLeave.Cause == RoomExitLeaveRule.RoomExitRoute)
+                        {
+                            try { ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, teamFence); } catch { }
+                        }
+                        else
+                        {
+                            try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }
+                        }
                     }
                     if (RoomExitLeaveRule.ClearsBelief(teamLeave))
                         ApiClient.ActiveTeamSeriesId = null;
                     if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))
                     {
+                        // Turn 2's notice for a confirmed leave that sends
+                        // nothing. With LEAVE-FREE-1's table every confirmed
+                        // 2v2 cell sends (the room-exit route after a battle),
+                        // so no cell of LeaveTable.Team2v2 reaches it today; it
+                        // stands for a table that sends nothing after a battle.
                         // Fix 2, G2: the usual case is the in-game lease's 15
                         // minutes from the last ping; a request for the next
                         // series sent while this seat was still here keeps its
@@ -4108,6 +4125,25 @@ namespace CompetitiveRounds
                         // 57493 at a07b60b5), with no latest moment in the
                         // code, so that case is named without a number.
                         try { CompetitiveUI.ShowNotification("You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you.", new Color(1f, 0.6f, 0.2f), 8f); } catch { }
+                    }
+                }
+                if ((photonRoomId ?? "").StartsWith("ranked_"))
+                {
+                    // LEAVE-FREE: a confirmed exit of a ranked 1v1 room
+                    // releases this seat's own lease, on the leaver's client
+                    // and on the stayer's at its own confirmed exit. The series
+                    // id is the one copied at the leave (CompetitiveExit
+                    // .Request): the room-bound id is cleared by now.
+                    bool rankedBattle = false, rankedConfirmed = false, rankedTransport = false;
+                    string rankedFence = null;
+                    try { RoomExitMarks.Ranked1v1.TakeAtExit(photonRoomId, out rankedBattle, out rankedConfirmed, out rankedFence); } catch { }
+                    try { string tc; rankedTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
+                    var rankedLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Ranked1v1,
+                        rankedFence, false, rankedBattle, rankedConfirmed, rankedTransport);
+                    Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("1v1-EXIT", rankedLeave));
+                    if (rankedLeave.Send)
+                    {
+                        try { ApiClient.RankedRoomExit(MatchTracker.LocalSteamId, rankedFence); } catch { }
                     }
                 }
                 if ((photonRoomId ?? "").StartsWith("ffa_"))
@@ -4557,7 +4593,7 @@ namespace CompetitiveRounds
                         //  - neither player at match point in current game (>=4 firefights);
                         //    DC'er already in a losing position when they leave at 4-X
                         //    is recorded as a regular DC win, not a leave-% incident.
-                        bool meaningfulPlay = totalPts >= 2 || seriesGames >= 1;
+                        bool meaningfulPlay = RoomExitLeaveRule.MeaningfulPlay(totalPts, seriesGames);
                         if (matchIsRanked && meaningfulPlay && localR < 4 && oppR < 4
                             && opponentSteamIdResolved && !opponentSteamId.StartsWith("photon_"))
                         {
@@ -4574,13 +4610,15 @@ namespace CompetitiveRounds
                             Plugin.Log.LogInfo($"[DC] Opponent {opponentDisplayName} disconnected at game-rounds={localR}-{oppR}, pts={totalPts}, series-games={seriesGames}, series={dcSeriesLabel} — reporting leave");
                             ApiClient.ReportDisconnect(localSteamId, opponentSteamId, dcSeriesId);
                         }
-                        else if (!matchIsRanked && opponentSteamIdResolved
+                        else if (!matchIsRanked && meaningfulPlay && opponentSteamIdResolved
                                  && !opponentSteamId.StartsWith("photon_"))
                         {
-                            // Aug 6 item 1: casual rage-quit tracking. ANY
-                            // midgame leave counts, including at 4-0 (Sid's
-                            // explicit rule) — no meaningful-play or
-                            // match-point gate like the ranked branch.
+                            // Aug 6 item 1: casual rage-quit tracking. A
+                            // midgame leave counts at any score, 4-0 included
+                            // (no match-point gate like the ranked branch).
+                            // LEAVE-FREE: the ranked branch's play bar applies
+                            // (RoomExitLeaveRule.MeaningfulPlay), and the report
+                            // carries the play figures it was judged on.
                             string _dcRoom = PhotonNetwork.CurrentRoom?.Name ?? "";
                             // Item 12: name the leaver. A vanilla quickplay
                             // opponent whose FIRST contact with any mod user is
@@ -4627,7 +4665,7 @@ namespace CompetitiveRounds
                             Plugin.Log.LogInfo($"[DC] Casual midgame leave by {opponentDisplayName} at {localR}-{oppR} — reporting rage-quit (game={_dcGameId ?? "unknown"})");
                             ApiClient.ReportCasualDc(localSteamId, opponentSteamId, _dcRoom,
                                                      string.IsNullOrEmpty(_dcLeaverName) ? null : _dcLeaverName,
-                                                     _dcGameId);
+                                                     _dcGameId, totalPts, seriesGames);
                         }
                         else
                         {
@@ -5859,6 +5897,9 @@ namespace CompetitiveRounds
             // ovt_ and team_ room exits read, in every mode's marks; no
             // game-over path clears it.
             try { RoomExitMarks.EveryBattleStarted(photonRoomId); } catch { }
+            // LEAVE-FREE: the same fact for the ranked_ room exit, whose marks
+            // stand outside the Every list.
+            try { RoomExitMarks.Ranked1v1.NoteBattleStarted(photonRoomId); } catch { }
             gameOverReported = false;
             macroEvidenceDispatched = false;
             // Bug 324: per-GAME cumulative live-point counters (rematches fire
