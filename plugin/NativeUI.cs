@@ -10467,8 +10467,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         {
                             if (string.IsNullOrEmpty(sid)) return;
                             var me = MatchTracker.LocalSteamId;
-                            ApiClient.ArtistBlock(me, sid, true, (ok, resp) =>
-                                ShowArtistResult(ok, ok ? $"Blocked {pname}." : resp));
+                            ApiClient.ArtistBlock(me, sid, true, TicketedArtist(I18n.Tr("Block a Player..."), (ok, resp) =>
+                                ok ? $"Blocked {pname}." : resp));
                         });
                 }, sizeDelta: new Vector2(190, 28));
             // Round 3 item 2: artists submit their own cosmetics for review.
@@ -10695,11 +10695,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     () =>
                                 {
                                     string sid = MatchTracker.LocalSteamId;
+                                    int gifTicket = SurfaceTicket();   // P2-F1: the upload's answer shows on the page it was sent from
                                     ApiClient.ArtistSubmitCosmeticGif(sid, name, slot,
                                         Convert.ToBase64String(bytes), 1.30f, 0f, 0f,
                                         (ok, subId, resp) =>
                                     {
-                                        if (!ok || subId <= 0) { ShowArtistResult(false, resp); return; }
+                                        if (!ok || subId <= 0) { ShowArtistResultAt(gifTicket, I18n.Tr("Upload a Cosmetic..."), false, () => resp); return; }
                                         int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                                         ApiClient.FetchCosmeticSubmissionPreview(sid, subId, (pOk, sub, _) =>
                                         {
@@ -10723,8 +10724,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                             CompetitiveUI.OpenCosmeticTestPreview(f1, name, slot,
                                                 (sc, ox, oy) => ApiClient.ArtistUpdateCosmeticPlacement(
                                                     sid, subId, 1, sc, ox, oy,
-                                                    (uOk, uResp) => ShowArtistResult(uOk,
-                                                        uOk ? $"'{name}' submitted for review (animated - speed comes from the GIF)."
+                                                    TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (uOk, uResp) => uOk ? $"'{name}' submitted for review (animated - speed comes from the GIF)."
                                                             : uResp)),
                                                 1.30f, 0f, 0f, "Set size");
                                         });
@@ -10752,8 +10752,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.ArtistSubmitCosmeticAnimated(
                             MatchTracker.LocalSteamId, name, slot, b64s, fps,
                             renderScale, renderOffsetX, renderOffsetY,
-                            (ok, resp) => ShowArtistResult(ok,
-                                ok ? $"'{name}' submitted ({frames.Count} frames @ {fps:0.0}fps) for review."
+                            TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (ok, resp) => ok ? $"'{name}' submitted ({frames.Count} frames @ {fps:0.0}fps) for review."
                                    : resp));
                     });
                 }, actionLabel: "Preview", showClear: false);
@@ -10774,8 +10773,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.ArtistSubmitCosmetic(
                             MatchTracker.LocalSteamId, name, slot, b64,
                             renderScale, renderOffsetX, renderOffsetY,
-                            (ok, resp) => ShowArtistResult(ok,
-                                ok ? $"'{name}' submitted for scale/placement review. You'll see the status on this tab."
+                            TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (ok, resp) => ok ? $"'{name}' submitted for scale/placement review. You'll see the status on this tab."
                                    : resp));
                     });
                 }, actionLabel: "Preview", showClear: false);
@@ -10862,9 +10860,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     Convert.ToBase64String(bytes),
                                     publishedScale, publishedOffset.x, publishedOffset.y,
                                     scale, offsetX, offsetY,
-                                    (saved, saveResp) => ShowArtistResult(
-                                        saved,
-                                        saved
+                                    TicketedArtist(I18n.Tr("Adjust Placement..."), (saved, saveResp) => saved
                                             ? $"'{item.name}' placement revision sent for admin review. Its current published placement stays active until the approved revision ships."
                                             : saveResp)),
                             publishedScale, publishedOffset.x, publishedOffset.y,
@@ -10908,9 +10904,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     ApiClient.ArtistUpdateCosmeticPlacement(
                                         MatchTracker.LocalSteamId, sub.id, sub.placement_revision,
                                         scale, offsetX, offsetY,
-                                        (saved, saveResp) => ShowArtistResult(
-                                            saved,
-                                            saved
+                                        TicketedArtist(I18n.Tr("Adjust Placement..."), (saved, saveResp) => saved
                                                 ? $"'{sub.name}' placement revision sent for admin review. The last approved placement stays active until this one is approved and shipped."
                                                 : saveResp)),
                                 sub.render_scale, sub.render_offset_x, sub.render_offset_y,
@@ -10927,6 +10921,27 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                               : I18n.TrF("Failed: {0}", ExtractServerDetail(msg)),
                 ok ? new Color(0.4f, 0.9f, 0.5f) : new Color(1f, 0.45f, 0.4f));
             if (ok) AdminServerChanged();   // an alert or a role changed: the open Server page asks its lists again
+            dirty = true;
+        }
+
+        /// <summary>P2-F1 (CLIENT-FOLD-7 FIX 1): binds the page ticket to an artist or admin
+        /// answer that ShowArtistResult shows. Written as the send's callback argument, so the
+        /// ticket is taken when the request is sent (Ticketed); the words are made only when
+        /// the answer may show them.</summary>
+        private static Action<bool, string> TicketedArtist(string surface, Func<bool, string, string> words)
+        {
+            return Ticketed((ticket, ok, resp) => ShowArtistResultAt(ticket, surface, ok, () => words(ok, resp)));
+        }
+
+        /// <summary>P2-F1: an artist or admin answer is named in full (ShowArtistResult) only
+        /// while its ticket is due: the page it was sent from is still open and no newer
+        /// request was sent. Otherwise it shows the action's title and outcome alone
+        /// (ShowModerationLate), as every moderation answer does.</summary>
+        private static void ShowArtistResultAt(int ticket, string surface, bool ok, Func<string> words)
+        {
+            if (SurfaceDue(ticket)) { ShowArtistResult(ok, words()); return; }
+            ShowModerationLate(OverlayRules.ModerationShown(false, ok, surface, null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused")), ok);
+            if (ok) AdminServerChanged();
             dirty = true;
         }
 
@@ -11207,7 +11222,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         {
                             if (string.IsNullOrEmpty(v)) { ShowArtistResult(false, "{\"detail\":\"name can't be empty\"}"); return; }
                             ApiClient.ArtistSetName(MatchTracker.LocalSteamId, rSku, v,
-                                (ok, resp) => ShowArtistResult(ok, ok ? "Renamed." : resp));
+                                TicketedArtist(I18n.Tr("Name"), (ok, resp) => ok ? "Renamed." : resp));
                         });
                 }, sizeDelta: new Vector2(56, 24));
                 UIFactory.CreateButton("ds", row.root.transform, "About", 13f, C_WHITE, C_BTN, () =>
@@ -11215,7 +11230,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     string rSku = r.sku, rName = r.name;   // SETTINGS-R6 G19 F1
                     CompetitiveUI.OpenArtistInput($"Description - {rName}", "Shop description (max 200 chars)",
                         "", v => ApiClient.ArtistSetDesc(MatchTracker.LocalSteamId, rSku, v,
-                            (ok, resp) => ShowArtistResult(ok, ok ? "Description updated." : resp)));
+                            TicketedArtist(I18n.Tr("About"), (ok, resp) => ok ? "Description updated." : resp)));
                 }, sizeDelta: new Vector2(52, 24));
                 row.priceBtn = UIFactory.CreateButton("p", row.root.transform, "Price", 13f, C_WHITE, C_BTN, () =>
                 {
@@ -11227,7 +11242,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             if (!int.TryParse(v, out nv) || nv < 0 || nv > 100000)
                             { ShowArtistResult(false, "{\"detail\":\"price must be 0-100000\"}"); return; }
                             ApiClient.ArtistSetPrice(MatchTracker.LocalSteamId, rSku, nv,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"{rName} is now {nv}g." : resp));
+                                TicketedArtist(I18n.Tr("Price"), (ok, resp) => ok ? $"{rName} is now {nv}g." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 row.stockBtn = UIFactory.CreateButton("s", row.root.transform, "Stock", 13f, C_WHITE, C_BTN, () =>
@@ -11242,7 +11257,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             if (!int.TryParse(v, out nv) || nv < 0 || nv > 100000)
                             { ShowArtistResult(false, "{\"detail\":\"stock must be 0-100000\"}"); return; }
                             ApiClient.ArtistSetStock(MatchTracker.LocalSteamId, rSku, nv,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"{rName} stock set." : resp));
+                                TicketedArtist(I18n.Tr("Stock"), (ok, resp) => ok ? $"{rName} stock set." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 row.giftBtn = UIFactory.CreateButton("g", row.root.transform, "Gift", 13f, C_WHITE,
@@ -11258,7 +11273,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         {
                             if (string.IsNullOrEmpty(sid)) return;
                             ApiClient.ArtistGift(MatchTracker.LocalSteamId, rSku, sid,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"Gifted {rName} to {pname}." : resp));
+                                TicketedArtist(I18n.Tr("Gift"), (ok, resp) => ok ? $"Gifted {rName} to {pname}." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 artistRows.Add(row);
@@ -11284,7 +11299,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     string rSid = r.steamId, rName = r.name;   // SETTINGS-R6 G19 F1
                     CompetitiveUI.OpenConfirm($"Unblock {rName} from buying your items?", () =>
                         ApiClient.ArtistBlock(MatchTracker.LocalSteamId, rSid, false,
-                            (ok, resp) => ShowArtistResult(ok, ok ? $"{rName} unblocked." : resp)));
+                            TicketedArtist(I18n.Tr("Unblock"), (ok, resp) => ok ? $"{rName} unblocked." : resp)));
                 }, sizeDelta: new Vector2(70, 22));
                 artistBlockRows.Add(row);
             }
@@ -12980,7 +12995,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             { names[ai] = roster[ai].display_name; ids[ai] = roster[ai].steam_id; }
                             CompetitiveUI.OpenArtistPicker($"Assign artist - {skuForPick}", names, ids,
                                 picked => ApiClient.AdminSetItemArtist(MatchTracker.LocalSteamId, skuForPick, picked,
-                                    (ok2, resp) => ShowArtistResult(ok2, ok2 ? $"{skuForPick} assigned." : resp)));
+                                    TicketedArtist(I18n.Tr("Artist"), (ok2, resp) => ok2 ? $"{skuForPick} assigned." : resp)));
                         });
                     }
                     catch (Exception ex) { Plugin.Log.LogWarning($"[SHOP-ARTIST] {ex.Message}"); }
@@ -21513,7 +21528,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                                     if (armAge < 0.12f) return;
                                     recExclArmKey = null;
                                     ApiClient.AdminExcludeRecord(MatchTracker.LocalSteamId, board,
-                                        mid, exclSid, "admin removal via Records UI", (ok, resp) =>
+                                        mid, exclSid, "admin removal via Records UI", Ticketed((mtk, ok, resp) =>
                                         {
                                             if (ok)
                                             {
@@ -21525,14 +21540,19 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                                                 // the render path actually refetches (F5).
                                                 ApiClient.RecordsBoards.Remove(board);
                                                 ApiClient.FetchRecordsBoard(board);
-                                                CompetitiveUI.ShowAdminNotification(I18n.Tr("Record removed."), Color.green, 4f);   // FIX 1B R2: an admin action's answer
                                             }
+                                            // P2-F1: the outcome is named on the page it was sent from, while it is the
+                                            // newest request; otherwise the action's title and outcome alone
+                                            if (!SurfaceDue(mtk))
+                                                ShowModerationLate(OverlayRules.ModerationShown(false, ok, I18n.Tr("Records"), null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused")), ok);
+                                            else if (ok)
+                                                CompetitiveUI.ShowAdminNotification(I18n.Tr("Record removed."), Color.green, 4f);   // FIX 1B R2: an admin action's answer
                                             else
                                                 CompetitiveUI.ShowAdminNotification(
                                                     I18n.TrF("Record removal failed: {0}", Trunc(resp ?? "", 60)),
                                                     Color.red, 6f);
                                             MarkDirty();
-                                        });
+                                        }));
                                 }, sizeDelta: new Vector2(18, 18));
                             var xRt = xBtn.GetComponent<RectTransform>();
                             xRt.anchorMin = xRt.anchorMax = xRt.pivot = new Vector2(0, 1);
