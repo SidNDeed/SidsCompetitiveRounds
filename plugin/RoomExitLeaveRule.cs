@@ -566,7 +566,7 @@ namespace CompetitiveRounds
             Load();
             DateTime now = _clock();
             _rooms[room] = now;
-            Prune(_rooms, now);
+            Prune(_rooms, now, room);   // P2-N2: the room just noted is never the one pruned
             try { _write(Format(_rooms)); }
             catch (Exception ex)
             {
@@ -583,8 +583,10 @@ namespace CompetitiveRounds
             try { _log(line); } catch { }
         }
 
-        /// <summary>Drop rooms older than MaxAge, then the oldest beyond MaxRooms.</summary>
-        internal static void Prune(Dictionary<string, DateTime> rooms, DateTime now)
+        /// <summary>Drop rooms older than MaxAge, then the oldest beyond MaxRooms. `keep` (the
+        /// room a landing just noted) is never dropped: with rooms stamped ahead of the
+        /// clock (a clock set back) it would otherwise be the oldest (P2-N2).</summary>
+        internal static void Prune(Dictionary<string, DateTime> rooms, DateTime now, string keep = null)
         {
             var old = new List<string>();
             foreach (var kv in rooms) if (now - kv.Value > MaxAge) old.Add(kv.Key);
@@ -594,7 +596,8 @@ namespace CompetitiveRounds
                 string oldest = null;
                 DateTime at = DateTime.MaxValue;
                 foreach (var kv in rooms)
-                    if (kv.Value < at || (kv.Value == at && string.CompareOrdinal(kv.Key, oldest) < 0)) { oldest = kv.Key; at = kv.Value; }
+                    if (!string.Equals(kv.Key, keep, StringComparison.Ordinal)
+                        && (kv.Value < at || (kv.Value == at && string.CompareOrdinal(kv.Key, oldest) < 0))) { oldest = kv.Key; at = kv.Value; }
                 rooms.Remove(oldest);
             }
         }
