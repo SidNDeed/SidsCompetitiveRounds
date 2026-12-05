@@ -1,0 +1,350 @@
+"""CLIENT-FOLD-7 FIX 1, Part 2: what the client's sources must say for the review's
+findings, each claim run three ways by _source_claims.py's machinery: on the tree
+(green), on an in-memory mutation (red) and on an in-memory control edit (green).
+Every mutation carries its name (M-P2-<finding>-<k>).
+
+The class claims read the census forms of test_client_fold_fix1.py (the request
+methods of ApiClient: a static method whose body names an admin, moderator or
+bug-report route and starts a request) so the two files read one class.
+"""
+import re
+
+from _cs_structure import mask_code
+from _source_claims import _body, _check, _code, _replace, _replace_within, _tree  # noqa: F401  (_tree: the mutant runner)
+from test_client_fold_fix1 import (AC, FLAGS, SEND, _assigned, _drop_body, _in, _m, _masked_of, _methods, _once,
+                                   _order, _requests, _statics)
+
+NU, NA = "NativeUI.cs", "NativeUI.Admin.cs"
+COMMENT = "            /* control edit */\n"
+DROP = "internal static void DropAuthorityData()"
+
+
+def _comment_in(fname, anchor):
+    return lambda src: _replace(src, fname, anchor, COMMENT + anchor)
+
+
+def _close(m, i, o="(", c=")"):
+    d = 0
+    for j in range(i, len(m)):
+        if m[j] == o:
+            d += 1
+        elif m[j] == c:
+            d -= 1
+            if d == 0:
+                return j + 1
+    raise AssertionError("unbalanced at %d" % i)
+
+
+def _args(masked, open_at):
+    """The top-level arguments of the call whose '(' stands at open_at, on the masked text."""
+    end = _close(masked, open_at)
+    out, d, start = [], 0, open_at + 1
+    for j in range(open_at + 1, end - 1):
+        ch = masked[j]
+        d += 1 if ch in "([{" else -1 if ch in ")]}" else 0
+        if ch == "," and d == 0:
+            out.append(masked[start:j])
+            start = j + 1
+    out.append(masked[start:end - 1])
+    return out
+
+
+# == P2-F2: every static an admin answer writes is dropped by the one drop ==============
+#
+# The census of test_client_fold_fix1.py (F1) reads each request method's own body.
+# This claim reads the same class TRANSITIVELY: from each request method, every
+# ApiClient static method it names, to a fixed point, and every static those bodies
+# assign. Each one is dropped by DropAuthorityData, or stands below with its reason.
+NOT_ADMIN_DATA = {
+    # the shared request path, written for every request of every route; no answer's data
+    "_answerStatus": "the request path's last status code",
+    "_apiAttemptSerial": "the request path's attempt counter",
+    "LastApiAttemptAt": "the request path's clock",
+    "LastApiSuccessAt": "the request path's clock",
+    "LastResponseWasMaintenance": "the request path's maintenance mark",
+    "ForceUpdateRequired": "the version gate of every answer",
+    "_loggedSensitiveBlocked": "a log-once mark of the transport check",
+    "_loggedTokenWithheld": "a log-once mark of the session header",
+    "_adminSecretWarned": "a log-once mark of the signature helper",
+    "_nextRequestCarriesAdminCredential": "the signature helper's mark for the next send",
+    # public reads asked again after an admin write: the same answer for every identity
+    "CachedAlerts": "the public alert list every player reads",
+    "LastAlertsRev": "the public alert list's revision",
+    "alertsFetchInFlight": "the public alert list's flight mark",
+    "CachedShopItems": "the public shop every player reads",
+    "_shopItemsCommittedGen": "the public shop's generation",
+    "_shopSnapshotGen": "the public shop's generation",
+    # the artist route's answer for the identity asked (the identity hook asks the status again)
+    "IsArtist": "the artist status of the identity asked, read by the artist route",
+}
+_CALL = re.compile(r"(?<![\w.])(\w+)\s*\(")
+
+
+def _admin_writes(src):
+    meths = _methods(src[AC])
+    reqs, _ = _requests(src)
+    pool = _statics(src[AC])
+    writes = {}
+    for r in sorted(reqs):
+        seen, todo = set(), [r]
+        while todo:
+            m = todo.pop()
+            if m in seen or m not in meths:
+                continue
+            seen.add(m)
+            for _, masked in meths[m]:
+                for n in _assigned(masked, pool):
+                    writes.setdefault(n, set()).add(m)
+                todo.extend(c.group(1) for c in _CALL.finditer(masked) if c.group(1) in meths)
+    return writes
+
+
+def _owner_dropped(src):
+    writes = _admin_writes(src)
+    assert "AdminViewerIsOwner" in writes and "CachedAdmins" in writes and len(writes) >= 40, sorted(writes)
+    pool = _statics(src[AC])
+    dropped = _assigned(_drop_body(src, AC), pool)
+    missing = sorted(n for n in writes if n not in dropped and n not in FLAGS and n not in NOT_ADMIN_DATA)
+    assert not missing, "statics an admin answer writes that DropAuthorityData does not drop: " + ", ".join(missing)
+    stale = sorted(n for n in NOT_ADMIN_DATA if n not in writes)
+    assert not stale, "reasons for statics no admin answer writes any more: " + ", ".join(stale)
+    _once(_body(src[AC], DROP), "AdminViewerIsOwner = false;")
+
+
+def test_p2f2_the_authority_drop_clears_every_static_an_admin_answer_writes_the_roster_owner_flag_included():
+    ctl = _comment_in(AC, "        " + DROP + "\n")
+    _check(_owner_dropped, _m("M-P2-F2-1 the owner flag no longer dropped", lambda s: _replace_within(
+        s, AC, DROP, "            AdminViewerIsOwner = false;\n", "")), ctl)
+    # a static written by a helper the answer calls, never in the request's own body: the transitive read finds it
+    _check(_owner_dropped, _m("M-P2-F2-2 a helper of an admin answer writes a static the drop misses", lambda s: _replace(
+        s, AC, "        " + DROP + "\n",
+        "        public static bool PlantedOwnerMark { get; private set; }\n"
+        "        private static void PlantedOwnerHelper(string b) { PlantedOwnerMark = b.Length > 0; }\n"
+        "        public static void PlantedAdminRead(string sid)\n        {\n"
+        "            Plugin.Instance.StartCoroutine(GetRequest($\"{baseUrl}/api/v1/admin/planted\", UnderSameAuthority((ok, body) => PlantedOwnerHelper(body))));\n"
+        "        }\n        " + DROP + "\n")), ctl)
+
+
+def _owner_read_under_authority(src):
+    body = _body(src[AC], "public static void FetchAdminAdmins(string adminSteamId, Action<bool> callback = null)")
+    m = mask_code(body)
+    i = m.index("GetRequest(")
+    args = _args(m, i + len("GetRequest"))
+    assert args[1].lstrip().startswith("UnderSameAuthority("), "the roster read's answer is taken under any epoch"
+    wrap_at = i + len("GetRequest(") + len(args[0]) + 1 + (len(args[1]) - len(args[1].lstrip()))
+    a, b = wrap_at, _close(m, wrap_at + len("UnderSameAuthority"))
+    writes = [mo.start() for mo in re.finditer(r"AdminViewerIsOwner\s*=(?!=)", m)]
+    assert len(writes) == 3 and all(a < w < b for w in writes), "an owner flag write outside the authority's answer"
+
+
+def test_p2f2_the_owner_flag_is_written_only_inside_the_roster_answer_taken_under_its_authority():
+    sig = "public static void FetchAdminAdmins(string adminSteamId, Action<bool> callback = null)"
+    _check(_owner_read_under_authority, _m("M-P2-F2-3 the roster read's epoch compare removed", lambda s: _replace_within(
+        s, AC, sig, "GetRequest(url, UnderSameAuthority((ok, body) =>", "GetRequest(url, ((ok, body) =>")),
+        _comment_in(AC, "        " + sig + "\n"))
+
+
+# == P2-F5: every admin request's answer runs under the authority it was sent under ======
+
+DELEGATE = "FetchAdminRead("   # FetchAdminOverview and FetchModlog hand their answer to it; its own send wraps
+
+
+def _every_answer_wrapped(src):
+    reqs, reads = _requests(src)
+    assert len(reqs) >= 50 and {"AdminRosterAdd", "AdminRosterRemove", "FetchAdminRead"} <= reqs, sorted(reqs)
+    unwrapped = []
+    for name in sorted(reqs):
+        for _, masked in _methods(src[AC])[name]:
+            sends = 0
+            for mo in SEND.finditer(masked):
+                if mo.group(0) == DELEGATE:
+                    continue
+                sends += 1
+                if not any(a.lstrip().startswith("UnderSameAuthority(") for a in _args(masked, mo.end() - 1)[1:]):
+                    unwrapped.append("%s (%s)" % (name, mo.group(0)))
+            if not sends:
+                assert DELEGATE in masked, "%s starts no request of its own and hands to no wrapped read" % name
+    assert not unwrapped, "admin answers taken under any epoch: " + ", ".join(unwrapped)
+
+
+def test_p2f5_every_admin_request_takes_its_answer_under_the_authority_it_was_sent_under():
+    ctl = _comment_in(AC, "        private static Action<bool, string> UnderSameAuthority(Action<bool, string> answer)\n")
+    for verb, path in (("Add", "add"), ("Remove", "remove")):
+        _check(_every_answer_wrapped, _m("M-P2-F5-%s the roster %s answer under any epoch" % (verb, path), lambda s, p=path: _replace(
+            s, AC, '/api/v1/admin/admins/%s", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));' % p,
+            '/api/v1/admin/admins/%s", body, (ok, resp) => callback?.Invoke(ok, resp)));' % p)), ctl)
+    # the class: every other wrapped request, one mutant each (its first wrap taken out)
+    src = _tree()
+    reqs, _ = _requests(src)
+    n = 0
+    for name in sorted(reqs - {"AdminRosterAdd", "AdminRosterRemove"}):
+        sig = [ln.strip() for ln in src[AC].splitlines()
+               if re.match(r"\s+(?:public|internal|private) static [^=;]*\b" + name + r"\s*\(", ln)]
+        assert len(sig) == 1, (name, sig)
+        if "UnderSameAuthority(" not in _body(src[AC], sig[0]):
+            continue
+        n += 1
+        _check(_every_answer_wrapped, _m("M-P2-F5-c %s's answer under any epoch" % name, lambda s, sg=sig[0]: _replace_within(
+            s, AC, sg, "UnderSameAuthority(", "(")), ctl)
+    assert n >= 45, n
+
+
+# == P2-F1: an artist or admin answer names its result only on the page that sent it =====
+#
+# The class: every call of an ApiClient request method (an admin, moderator, bug-report
+# or artist route, and every ApiClient method that calls one) from another plugin file,
+# and every notice inside that call's arguments. The notice stands after the page ticket
+# in that span (Ticketed / TicketedArtist / SurfaceDue, or ShowArtistResultAt, which reads
+# the ticket itself), or after a window's open guard, or it is one of the written rows.
+ROUTE_ALL = re.compile(r"/api/v1/admin/|/api/v1/chat/moderate/|/api/v1/bug-reports[?/]|AdminModel\.\w+Path"
+                       r"|BanRules\.Path\w+|\{baseUrl\}\{path\}|/api/v1/artist/")
+HEAD = re.compile(r"^[ \t]+(?:(?:public|internal|private|protected)\s+)?static\s+(?!class\b)[\w.<>\[\], ]+?\s(\w+)\s*\([^;{]*\)\s*\{", re.M)
+SHOW = re.compile(r"\b(ShowArtistResult(?:At)?|ShowAdminNotification|ShowNotification|ShowInfoPopupRaw|ShowInfoPopup"
+                  r"|ShowModerationResult|ShowModerationOk|ShowModerationRefusal|ShowModerationLate)\(")
+OPEN_GUARD = re.compile(r"if \(!\w*Open\b[^)]*\)\s*return;|if \(!\w*Open\s*\|\|[^;]*\)\s*return;")
+BOUNDS = ("Ticketed(", "TicketedArtist(", "SurfaceDue(")
+# CompetitiveUI's review windows: the notice stands after the window's own open guard, and
+# DropAdminData closes those windows (test_client_fold_fix1.py's census holds the drop)
+WINDOW_FILES = {"CompetitiveUI.cs"}
+
+
+def _request_methods(src):
+    ac = src[AC]
+    m = _masked_of(ac)
+    bodies, out = {}, set()
+    for mo in HEAD.finditer(m):
+        ob = mo.end() - 1
+        e = _close(m, ob, "{", "}")
+        bodies.setdefault(mo.group(1), []).append(m[ob:e])
+        if ROUTE_ALL.search(ac[ob:e]) and SEND.search(m[ob:e]):
+            out.add(mo.group(1))
+    grew = True
+    while grew:
+        grew = False
+        call = re.compile(r"\b(?:" + "|".join(sorted(out)) + r")\(")
+        for name, bs in bodies.items():
+            if name not in out and any(call.search(b) for b in bs):
+                out.add(name)
+                grew = True
+    return out
+
+
+def _notice_rows(src):
+    names = _request_methods(src)
+    pat = re.compile(r"ApiClient\.(" + "|".join(sorted(names)) + r")\(")
+    rows = []
+    for f, text in sorted(src.items()):
+        if not f.endswith(".cs") or "/" in f or f == AC:
+            continue
+        m = _masked_of(text)
+        if "ApiClient." not in m:
+            continue
+        spans = [(mo.start(), _close(m, mo.end() - 1), mo.group(1)) for mo in pat.finditer(m)]
+        if not spans:
+            continue
+        for so in SHOW.finditer(m):
+            inside = [s for s in spans if s[0] < so.start() < s[1]]
+            if not inside:
+                continue
+            s0, _, name = max(inside, key=lambda s: s[0])
+            before = m[s0:so.start()]
+            if so.group(1) == "ShowArtistResultAt" or any(b in before for b in BOUNDS):
+                bound = "TICKET"
+            elif f in WINDOW_FILES and OPEN_GUARD.search(before):
+                bound = "WINDOW"
+            else:
+                bound = "NONE"
+            rows.append((f, text.count("\n", 0, so.start()) + 1, name, so.group(1), bound))
+    return names, rows
+
+
+def _answers_ticketed(src):
+    names, rows = _notice_rows(src)
+    assert len(names) >= 60 and "AdminSetArtist" in names and "ArtistGift" in names, len(names)
+    assert sum(r[4] == "TICKET" for r in rows) >= 20 and sum(r[4] == "WINDOW" for r in rows) == 8, len(rows)
+    none = ["%s:%d %s -> %s" % r[:4] for r in rows if r[4] == "NONE"]
+    assert not none, "notices of an admin or artist answer bound to no page ticket: " + "; ".join(none)
+    # the helpers: the ticket is taken at the send; the full words only while it is due
+    _in(_body(src[NU], "private static Action<bool, string> TicketedArtist(string surface, Func<bool, string, string> words)"),
+        "return Ticketed((ticket, ok, resp) => ShowArtistResultAt(ticket, surface, ok, () => words(ok, resp)));")
+    _order(_body(src[NU], "private static void ShowArtistResultAt(int ticket, string surface, bool ok, Func<string> words)"),
+           "if (SurfaceDue(ticket)) { ShowArtistResult(ok, words()); return; }",
+           "ShowModerationLate(OverlayRules.ModerationShown(false, ok, surface, null,")
+    # by operation: the 19 answer lambdas and the GIF upload's refusal
+    assert sum(_code(src[f]).count("TicketedArtist(I18n.Tr(") for f in (NU, NA)) == 19
+    _once(_code(src[NU]), "int gifTicket = SurfaceTicket();", "ShowArtistResultAt(gifTicket, ")
+    # the record removal shows its notices itself: its own due check stands before both
+    c = _code(src[NU])
+    i = c.index('"admin removal via Records UI", Ticketed((mtk, ok, resp) =>')
+    _order(c[i:i + 3000], "Ticketed((mtk, ok, resp) =>", "if (!SurfaceDue(mtk))", "ShowModerationLate(", "else if (ok)",
+           'I18n.Tr("Record removed.")', 'I18n.TrF("Record removal failed: {0}"')
+
+
+def test_p2f1_every_artist_or_admin_answer_names_its_result_only_while_its_page_ticket_is_due():
+    ctl = _comment_in(NU, "        private static void ShowArtistResultAt(int ticket, string surface, bool ok, Func<string> words)\n")
+    _check(_answers_ticketed, _m("M-P2-F1-1 the artist grant's answer unbound", lambda s: _replace(
+        s, NA, 'TicketedArtist(I18n.Tr("Grant Artist..."), (ok, resp) => ok ? I18n.TrF("Artist role granted to {0}.", pname) : resp)',
+        '(ok, resp) => ShowArtistResult(ok, ok ? I18n.TrF("Artist role granted to {0}.", pname) : resp)')), ctl)
+    _check(_answers_ticketed, _m("M-P2-F1-2 the gift's answer unbound", lambda s: _replace(
+        s, NU, 'TicketedArtist(I18n.Tr("Gift"), (ok, resp) => ok ? $"Gifted {rName} to {pname}." : resp)',
+        '(ok, resp) => ShowArtistResult(ok, ok ? $"Gifted {rName} to {pname}." : resp)')), ctl)
+    _check(_answers_ticketed, _m("M-P2-F1-3 the due check removed (every answer named on any page)", lambda s: _replace(
+        s, NU, "if (SurfaceDue(ticket)) { ShowArtistResult(ok, words()); return; }", "{ ShowArtistResult(ok, words()); return; }")), ctl)
+    _check(_answers_ticketed, _m("M-P2-F1-4 the record removal's due check removed", lambda s: _replace(
+        s, NU, "if (!SurfaceDue(mtk))\n", "if (false)\n")), ctl)
+    _check(_answers_ticketed, _m("M-P2-F1-5 the GIF upload's refusal unbound", lambda s: _replace(
+        s, NU, 'ShowArtistResultAt(gifTicket, I18n.Tr("Upload a Cosmetic..."), false, () => resp)', "ShowArtistResult(false, resp)")), ctl)
+
+
+# == P2-F4: the Session button only where the row's own data proves a game the report loads ==
+
+def _sq(text):
+    return re.sub(r"\s+", "", text)
+
+
+def _session_gates(src):
+    c = _sq(_code(src[NU]))
+    _in(_sq(_body(src[NU], "private static bool SittingSessionShown(ApiClient.MatchHistoryEntry e)")),
+        "returne!=null&&e.sitting_head&&!string.IsNullOrEmpty(e.match_id)&&!string.IsNullOrEmpty(e.ended_at);")
+    for row, entry in (("rankedRows[ri]", "m"), ("rankedRows[ri]", "first"), ("casualRows[ri]", "casual[i]")):
+        assert c.count('if(SittingSessionShown(%s))SetSessionButton(%s,"sitting",%s.match_id);' % (entry, row, entry)) == 1, entry
+    assert c.count('"sitting",') == 3, "a sitting Session button outside the three gated rows"
+    assert c.count("boolsessionOwn=!string.IsNullOrEmpty(s.series_id)&&s.matches!=null&&s.matches.Count>0&&mySlot!=null") == 1
+    assert c.count("&&!string.IsNullOrEmpty(s.series_id)&&s.matches!=null&&s.matches.Count>0"
+                   "&&(meSteam==s.solo_steam||meSteam==s.duo_a_steam||meSteam==s.duo_b_steam);") == 1
+
+
+def test_p2f4_the_session_button_needs_the_rows_own_proof_of_a_game_the_report_loads():
+    ctl = _comment_in(NU, "        private static bool IsOwnSessionPlayer(string steamId){")
+    _check(_session_gates, _m("M-P2-F4-1 the 1v1 gate drops the head's end time", lambda s: _replace(
+        s, NU, "&&!string.IsNullOrEmpty(e.ended_at);}", ";}")), ctl)
+    _check(_session_gates, _m("M-P2-F4-2 one 1v1 row back on the head flag alone", lambda s: _replace(
+        s, NU, 'if(SittingSessionShown(first))SetSessionButton(', 'if(first.sitting_head)SetSessionButton(')), ctl)
+    _check(_session_gates, _m("M-P2-F4-3 the 2v2 header without a recorded game", lambda s: _replace(
+        s, NU, "!string.IsNullOrEmpty(s.series_id) && s.matches != null && s.matches.Count > 0\n", "!string.IsNullOrEmpty(s.series_id)\n")), ctl)
+    _check(_session_gates, _m("M-P2-F4-4 the 1v2 row without a recorded game", lambda s: _replace(
+        s, NU, "                          &&s.matches!=null&&s.matches.Count>0\n", "")), ctl)
+
+
+# == P2-F4, the integrator's answer to Q-P2F4: an invalidated series keeps the button; its press
+# gets the report's 404, and the view shows the report's own translated not-found line ==========
+SRV = "SessionReportView.cs"
+
+
+def _not_found_view(src):
+    fetched = _body(src[SRV], "private static void OnFetched(int g, bool ok, string body)")
+    _order(fetched, "if (!ok)", "errorText = body ?? \"\";", "return;")
+    _once(_code(src[SRV]), "else if (model == null) GUI.Label(body, ErrorMessage(errorText), stCenter);")
+    msg = _body(src[SRV], "private static string ErrorMessage(string raw)")
+    _order(msg, 'if (e.Contains("404") || e.Contains("not_found"))', 'return I18n.Tr("This report is not available");')
+    returns = re.findall(r"return\s+([^;]+);", msg)
+    assert all(r.startswith(("I18n.Tr(", "status.Length > 0")) for r in returns), returns
+    assert src["I18nCatalogues.cs"].count('["This report is not available"]') >= 2, "the not-found line has no translation"
+
+
+def test_p2f4_a_press_on_a_series_the_report_refuses_shows_the_reports_translated_not_found_line():
+    ctl = _comment_in(SRV, "        private static string ErrorMessage(string raw)\n")
+    _check(_not_found_view, _m("M-P2-F4-5 the 404 shows the server's text", lambda s: _replace(
+        s, SRV, 'return I18n.Tr("This report is not available");', "return e;")), ctl)
+    _check(_not_found_view, _m("M-P2-F4-6 the view shows the raw failure text", lambda s: _replace(
+        s, SRV, "GUI.Label(body, ErrorMessage(errorText), stCenter);", "GUI.Label(body, errorText, stCenter);")), ctl)
