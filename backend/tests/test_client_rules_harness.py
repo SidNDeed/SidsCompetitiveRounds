@@ -2741,6 +2741,7 @@ _ROOMEXIT_CASES = _roomexit_table_names() + [
     "room-exit retry: one send and at most two retries on a network error or a 5xx",
     "room-exit retry: a 4xx is never sent again",
     "room-exit retry: a 2xx ends the sends, and its line names no id",
+    "room-exit send: an attempt refused in this process ends the send, with no notice",
     "casual gate: 2 half points and no round sends, and the query carries pts and rounds",
     "casual gate: a full round won with under 2 half points sends",
     "casual gate: below the bar (0 or 1 half point, no round) sends nothing",

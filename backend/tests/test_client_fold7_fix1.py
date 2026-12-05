@@ -462,3 +462,39 @@ def test_p3r1_every_leave_notes_itself_on_the_rooms_naming_its_series_until_its_
         s, AC, "&& (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;", ") return;")), ctl)
     _check(_every_leave_marks_its_rooms, _m("M-R1-F3 the ranked room-exit's answer ends nothing", lambda s: _replace(
         s, AC, "ok => { try { RoomExitMarks.Ranked1v1.NoteLeaveEnded(seriesId); } catch { } });", "null);")), ctl)
+
+
+# == Part 3, ROUND-T2 R2: both room-exit senders decide every answer by RoomExitAttempts ==============
+RUN = "private static IEnumerator RoomExitSendRun(string tag, string url, Action<bool> onAnswer)"
+
+
+def _senders_use_the_stepper(src):
+    run = _body(src[AC], RUN)
+    for op in ("new RoomExitLeaveRule.RoomExitAttempts(tag)", "run.Answered(ok, code, !ok && answered && code <= 0)",
+               "maxRetries: 1", "if (run.Warn) Plugin.Log.LogWarning(run.Line);", "if (run.Notice != null)",
+               "CompetitiveUI.ShowNotification(run.Notice,", "onAnswer?.Invoke(run.Ok)"):
+        assert run.count(op) == 1, op
+    _order(run, "while (more)", "run.Answered(", "if (run.Warn)", "if (run.Notice != null)", "onAnswer?.Invoke(run.Ok)")
+    assert run.count("ShowNotification(") == 1 and "RoomExitRetries" not in run and "stopOn" not in run
+    send = _body(src[AC], "private static void RoomExitSend(string tag, string url, Action<bool> onAnswer)")
+    assert send.count("Plugin.Instance.StartCoroutine(RoomExitSendRun(tag, url, onAnswer));") == 1
+    assert "PostRequestWithRetry" not in send and "ShowNotification" not in send
+    for sig in ("public static void TeamRoomExit(string steamId, string seriesId)", "public static void RankedRoomExit(string steamId, string seriesId)"):
+        b = _body(src[AC], sig)
+        assert b.count("RoomExitSend(") == 1 and "PostRequest" not in b and "ShowNotification" not in b, sig
+    rule = _code(src["RoomExitLeaveRule.cs"])
+    _in(rule, "if (ok || refusedHere || !RoomExitRetries(Status) || Sent >= RoomExitMaxAttempts)",
+        "internal string Notice { get { return null; } }")
+
+
+def test_p3r2_both_room_exit_senders_decide_every_answer_by_the_one_stepper():
+    ctl = _comment_in(AC, "        private static IEnumerator RoomExitSendRun(string tag, string url, Action<bool> onAnswer)\n")
+    for name, f, old, new in (
+            ("M-R2-1 the stop rule's 4xx clause removed", "RoomExitLeaveRule.cs", "!RoomExitRetries(Status) || ", ""),
+            ("M-R2-2 a notice on a 404", "RoomExitLeaveRule.cs", "internal string Notice { get { return null; } }",
+             'internal string Notice { get { return Status == 404 ? "404" : null; } }'),
+            ("M-R2-3 the sender retries by its own loop again", AC, "maxRetries: 1, retryDelay: 0f", "maxRetries: 3, retryDelay: 2f"),
+            ("M-R2-4 the sender shows a notice of its own", AC, "            if (run.Warn) Plugin.Log.LogWarning(run.Line);\n",
+             "            if (run.Warn) Plugin.Log.LogWarning(run.Line);\n            if (!run.Ok) CompetitiveUI.ShowNotification(run.Line, Color.red, 3f);\n"),
+            ("M-R2-5 the ranked sender bypasses RoomExitSend", AC, "            RoomExitSend(\"1v1-EXIT\",", "            RoomExitSendRaw(\"1v1-EXIT\",")):
+        _check(_senders_use_the_stepper, _m(name, lambda s, f=f, o=old, n=new: _replace(s, f, o, n)), ctl)

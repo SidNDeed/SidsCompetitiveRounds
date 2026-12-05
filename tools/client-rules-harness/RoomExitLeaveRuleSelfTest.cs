@@ -779,57 +779,62 @@ namespace CompetitiveRounds
                   "A=" + (m.SeriesOf(TeamA) ?? "(none)") + " other mode=" + (m.SeriesOf(Room) ?? "(none)"));
         }
 
-        // ---- LEAVE-FREE: the room-exit calls' answers ------------------------------------
+        // ---- LEAVE-FREE, ROUND-T2 R2: the room-exit calls' answers, through the
+        // production stepper (RoomExitLeaveRule.RoomExitAttempts) with a stub
+        // transport: each entry is one attempt's answer (200 a 2xx, 0 no answer,
+        // -1 an attempt refused in this process); the stub has no more answers
+        // than it is given.
 
-        /// <summary>The attempts the send loop makes (ApiClient's
-        /// PostRequestWithRetryAnswered with the room-exit bound and stop rule)
-        /// for the statuses the server answers in turn; 0 is no answer.</summary>
-        private static int Attempts(params long[] statuses)
+        private static RoomExitLeaveRule.RoomExitAttempts Send(string tag, params long[] answers)
         {
-            int n = 0;
-            for (int attempt = 1; attempt <= RoomExitLeaveRule.RoomExitMaxAttempts && attempt <= statuses.Length; attempt++)
+            var run = new RoomExitLeaveRule.RoomExitAttempts(tag);
+            for (int i = 0; i < answers.Length; i++)
             {
-                n++;
-                long s = statuses[attempt - 1];
-                if (s >= 200 && s < 300) break;
-                if (!RoomExitLeaveRule.RoomExitRetries(s)) break;
+                long s = answers[i];
+                if (!run.Answered(s >= 200 && s < 300, s < 0 ? 0 : s, s < 0)) break;
             }
-            return n;
+            return run;
         }
 
         private static void AnswerCases(SelfTestResult r)
         {
-            string team = RoomExitLeaveRule.RoomExitAnswerLine("2v2-EXIT", false, 404);
-            string ranked = RoomExitLeaveRule.RoomExitAnswerLine("1v1-EXIT", false, 404);
-            int sends = Attempts(404, 200, 200);
+            var team = Send("2v2-EXIT", 404, 200, 200);
+            var ranked = Send("1v1-EXIT", 404, 200, 200);
             Check(r, "room-exit answer: an old server's 404 is logged, not sent again and shows nothing (2v2 and ranked)",
-                  !RoomExitLeaveRule.RoomExitRetries(404) && sends == 1
-                  && team.StartsWith("[2v2-EXIT] ", StringComparison.Ordinal) && team.Contains("404") && team.Contains("nothing shown")
-                  && ranked.StartsWith("[1v1-EXIT] ", StringComparison.Ordinal) && ranked.Contains("404") && ranked.Contains("nothing shown")
-                  && team.IndexOf("minute", StringComparison.OrdinalIgnoreCase) < 0,
-                  "sends=" + sends + " / " + team + " / " + ranked);
+                  team.Sent == 1 && ranked.Sent == 1 && !team.Ok && !team.Warn && !ranked.Warn
+                  && team.Notice == null && ranked.Notice == null
+                  && team.Line.StartsWith("[2v2-EXIT] ", StringComparison.Ordinal) && team.Line.Contains("404") && team.Line.Contains("nothing shown")
+                  && ranked.Line.StartsWith("[1v1-EXIT] ", StringComparison.Ordinal) && ranked.Line.Contains("404") && ranked.Line.Contains("nothing shown")
+                  && team.Line.IndexOf("minute", StringComparison.OrdinalIgnoreCase) < 0,
+                  "sends=" + team.Sent + "/" + ranked.Sent + " notice=" + (team.Notice ?? "none") + " / " + team.Line + " / " + ranked.Line);
 
-            int net = Attempts(0, 0, 0, 0, 0), five = Attempts(503, 502, 500, 503);
+            var net = Send("2v2-EXIT", 0, 0, 0, 0, 0);
+            var five = Send("1v1-EXIT", 503, 502, 500, 503);
             Check(r, "room-exit retry: one send and at most two retries on a network error or a 5xx",
-                  RoomExitLeaveRule.RoomExitMaxAttempts == 3 && net == 3 && five == 3,
-                  "bound=" + RoomExitLeaveRule.RoomExitMaxAttempts + " network=" + net + " 5xx=" + five);
+                  RoomExitLeaveRule.RoomExitMaxAttempts == 3 && net.Sent == 3 && five.Sent == 3 && net.Warn && five.Warn
+                  && net.Notice == null && five.Notice == null,
+                  "bound=" + RoomExitLeaveRule.RoomExitMaxAttempts + " network=" + net.Sent + " 5xx=" + five.Sent);
 
             var four = new StringBuilder();
             bool allOnce = true;
             foreach (long s in new long[] { 400, 401, 403, 404, 409, 422 })
             {
-                int n = Attempts(s, s, s);
-                if (n != 1) allOnce = false;
-                four.Append(s).Append('=').Append(n).Append(' ');
+                var run = Send("2v2-EXIT", s, s, s);
+                if (run.Sent != 1 || run.Notice != null) allOnce = false;
+                four.Append(s).Append('=').Append(run.Sent).Append(' ');
             }
             Check(r, "room-exit retry: a 4xx is never sent again", allOnce, four.ToString().Trim());
 
-            int late = Attempts(0, 200, 200), once = Attempts(200, 200);
-            string ok = RoomExitLeaveRule.RoomExitAnswerLine("2v2-EXIT", true, 200);
+            var late = Send("2v2-EXIT", 0, 200, 200);
+            var once = Send("2v2-EXIT", 200, 200);
             Check(r, "room-exit retry: a 2xx ends the sends, and its line names no id",
-                  late == 2 && once == 1 && ok.StartsWith("[2v2-EXIT] ", StringComparison.Ordinal)
-                  && ok.IndexOf(Fence, StringComparison.Ordinal) < 0,
-                  "after a network error=" + late + " first=" + once + " / " + ok);
+                  late.Sent == 2 && late.Ok && once.Sent == 1 && once.Ok && !once.Warn && once.Notice == null
+                  && once.Line.StartsWith("[2v2-EXIT] ", StringComparison.Ordinal) && once.Line.IndexOf(Fence, StringComparison.Ordinal) < 0,
+                  "after a network error=" + late.Sent + " first=" + once.Sent + " / " + once.Line);
+
+            var here = Send("2v2-EXIT", -1, 200);
+            Check(r, "room-exit send: an attempt refused in this process ends the send, with no notice",
+                  here.Sent == 1 && !here.Ok && here.Done && here.Notice == null, "sends=" + here.Sent + " / " + here.Line);
         }
 
         // ---- LEAVE-FREE: the casual DC report's bar ---------------------------------------

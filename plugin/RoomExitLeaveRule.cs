@@ -259,6 +259,59 @@ namespace CompetitiveRounds
             return head + "not confirmed (status " + status + ")";
         }
 
+        /// <summary>ROUND-T2 R2: the one send of both room-exit calls, one
+        /// attempt at a time. ApiClient.RoomExitSend sends an attempt, gives
+        /// its answer to Answered, and sends again only while Answered says
+        /// so; then it logs Line (a warning when Warn), shows Notice when it
+        /// is not null, and calls its answer with Ok. The harness gives it
+        /// answers from a stub transport. At most RoomExitMaxAttempts
+        /// attempts; another only after no HTTP status or a 5xx
+        /// (RoomExitRetries), never after a 4xx; an attempt refused before it
+        /// left this process (a local refusal, a version gate) ends the send.</summary>
+        internal sealed class RoomExitAttempts
+        {
+            private readonly string _tag;
+
+            internal RoomExitAttempts(string tag)
+            {
+                _tag = tag;
+            }
+
+            internal int Sent { get; private set; }
+            internal bool Done { get; private set; }
+            internal bool Ok { get; private set; }
+            internal long Status { get; private set; }
+
+            /// <summary>The answer of the attempt just sent: `status` is the
+            /// HTTP status (0: none came); `refusedHere` is an attempt this
+            /// process refused before sending. True when another attempt
+            /// follows.</summary>
+            internal bool Answered(bool ok, long status, bool refusedHere)
+            {
+                if (Done) return false;
+                Sent++;
+                Ok = ok;
+                Status = ok ? 200 : status;
+                if (ok || refusedHere || !RoomExitRetries(Status) || Sent >= RoomExitMaxAttempts)
+                {
+                    Done = true;
+                    return false;
+                }
+                return true;
+            }
+
+            /// <summary>The one line logged for the last answer.</summary>
+            internal string Line { get { return RoomExitAnswerLine(_tag, Ok, Status); } }
+
+            /// <summary>The line is a warning unless the call was answered 2xx
+            /// or 404 (a server without the route).</summary>
+            internal bool Warn { get { return !Ok && Status != 404; } }
+
+            /// <summary>The notice shown for the answer: none, for every
+            /// answer (the line is the whole report).</summary>
+            internal string Notice { get { return null; } }
+        }
+
         /// <summary>LEAVE-FREE: the play bar of a DC report, the ranked
         /// report's own (GameStateWatcher meaningfulPlay) and now the casual
         /// one's: at least 2 half points in the game, or at least one full

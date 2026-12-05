@@ -16511,27 +16511,40 @@ namespace CompetitiveRounds
                 ok => { try { RoomExitMarks.Ranked1v1.NoteLeaveEnded(seriesId); } catch { } });
         }
 
-        /// <summary>The one send of both room-exit calls: at most
-        /// RoomExitLeaveRule.RoomExitMaxAttempts attempts (one send and two
-        /// retries), a retry only on a network error or a 5xx, never on a 4xx
-        /// (RoomExitLeaveRule.RoomExitRetries). The last answer is logged in
-        /// one line and raises no toast; a 404 from a server without the route
-        /// is that line alone.</summary>
+        /// <summary>The one send of both room-exit calls. Its attempts, its
+        /// stop rule, its line and its notice are RoomExitLeaveRule
+        /// .RoomExitAttempts' (ROUND-T2 R2): at most RoomExitMaxAttempts
+        /// attempts (one send and two retries), another only after a network
+        /// error or a 5xx, never after a 4xx; the last answer is logged in one
+        /// line and raises no toast, a 404 from a server without the route
+        /// included. Each attempt here is one request; the stepper decides.</summary>
         private static void RoomExitSend(string tag, string url, Action<bool> onAnswer)
         {
             if (Plugin.Instance == null) return;
-            Plugin.Instance.StartCoroutine(PostRequestWithRetryAnswered(
-                url, "",
-                (ok, resp, answered) =>
-                {
-                    long code = ok ? 200 : ExtractHttpStatus(resp);
-                    string line = RoomExitLeaveRule.RoomExitAnswerLine(tag, ok, code);
-                    if (ok || code == 404) Plugin.Log.LogInfo(line);
-                    else Plugin.Log.LogWarning(line);
-                    try { onAnswer?.Invoke(ok); } catch { }
-                },
-                maxRetries: RoomExitLeaveRule.RoomExitMaxAttempts, retryDelay: 2f,
-                stopOn: request => !RoomExitLeaveRule.RoomExitRetries(request.responseCode)));
+            Plugin.Instance.StartCoroutine(RoomExitSendRun(tag, url, onAnswer));
+        }
+
+        private static IEnumerator RoomExitSendRun(string tag, string url, Action<bool> onAnswer)
+        {
+            var run = new RoomExitLeaveRule.RoomExitAttempts(tag);
+            bool more = true;
+            while (more)
+            {
+                bool ok = false, answered = true;
+                string resp = null;
+                yield return Plugin.Instance.StartCoroutine(PostRequestWithRetryAnswered(
+                    url, "", (o, r, a) => { ok = o; resp = r; answered = a; }, maxRetries: 1, retryDelay: 0f));
+                long code = ok ? 200 : ExtractHttpStatus(resp);
+                more = run.Answered(ok, code, !ok && answered && code <= 0);
+                if (more) yield return new WaitForSecondsRealtime(2f);
+            }
+            if (run.Warn) Plugin.Log.LogWarning(run.Line);
+            else Plugin.Log.LogInfo(run.Line);
+            if (run.Notice != null)
+            {
+                try { CompetitiveUI.ShowNotification(run.Notice, new Color(1f, 0.6f, 0.2f), 5f); } catch { }
+            }
+            try { onAnswer?.Invoke(run.Ok); } catch { }
         }
 
         /// <summary>LEAVE-FREE: the server's own detail text of a 409 answer
