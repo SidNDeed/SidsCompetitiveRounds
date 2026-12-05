@@ -889,7 +889,7 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 66, 'read_upkeep': 60, 'service': 27}
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 60, 'service': 27}   # the client fold 7 backend pins (5 Dec 2026): measured by closed_failures on the merged tree b804456f, gameplay 93 (main's 91 + LEAVE-FREE-1's two room exits) and own 66 (the client fold's player report submit)
 
 
 def closed_failures(census=None):

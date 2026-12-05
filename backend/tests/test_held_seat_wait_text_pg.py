@@ -1318,6 +1318,13 @@ STATUS_409 = {
     'main.py:update_ffa_live_points': 2,
     'main.py:update_live_points': 2,
     'main.py:update_team_live_points': 1,
+    # The client fold's player reports (ask 14; judged at the client fold 7
+    # backend pins, measured on b804456f): already_reported and already_closed
+    # (player_report_rules.py) and report_changed (player_reports.py's
+    # admin_close_player_report) refuse a report or its close. None is a lease
+    # refusal and none owes the wait text (STATUS_409_HELP).
+    'player_report_rules.py:<module>': 2,
+    'player_reports.py:admin_close_player_report': 1,
     'seat_evidence.py:store_record': 1,
     'tournaments.py:force_vote': 1,
     'tournaments.py:forfeit_match': 4,
@@ -1737,7 +1744,7 @@ def _moved(got, want):
                   if got.get(f, 0) != want.get(f, 0))
 
 
-TRIPWIRE_AT = '883ce567aa336f83441e2c90ceb2e808f3fa9e34 (backend/api tree 104540a1f5eab81107d38bb1fd81992d6e93d300)'
+TRIPWIRE_AT = 'b804456f4576c0eef660238e4aae88c55a4e5351 with its backend pins commit (backend/api tree 3c84fce35a68587275830c82a78c4d726a39983d)'
 TRIPWIRE_LEASE = {
     'main.py': 94,
     'match_hold.py': 2,
@@ -1749,6 +1756,8 @@ TRIPWIRE_409 = {
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
     'main.py': 276,
+    'player_report_rules.py': 2,
+    'player_reports.py': 1,
     'seat_evidence.py': 1,
     'tournaments.py': 8,
 }
