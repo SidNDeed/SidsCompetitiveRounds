@@ -1078,6 +1078,9 @@ N8_ANSWERS = {
     ("POST", "/api/v1/ffa/queue/leave"): (200, "ok"),
     ("POST", "/api/v1/team/lobby/leave"): (200, "ok"),
     ("POST", "/api/v1/ovt/lobby/leave"): (200, "ok"),
+    # LEAVE-FREE-1's two room exits, each sent for a seat the account holds in the series it names
+    ("POST", "/api/v1/team/queue/room-exit"): (200, "left"),
+    ("POST", "/api/v1/ranked/queue/room-exit"): (200, "ok"),
     ("GET", "/api/v1/presence/ping"): (200, "keys:"),
     ("GET", "/api/v1/series/active"): (200, "keys:series"),
     ("GET", "/api/v1/team/series/{series_id}/state"): (200, "canceled"),
@@ -1128,6 +1131,10 @@ def _n8_requests(p, ids):
         ("POST", "/api/v1/ffa/queue/leave"): ("/api/v1/ffa/queue/leave", {"params": q, "headers": held}),
         ("POST", "/api/v1/team/lobby/leave"): ("/api/v1/team/lobby/leave", {"params": q, "headers": held}),
         ("POST", "/api/v1/ovt/lobby/leave"): ("/api/v1/ovt/lobby/leave", {"params": q, "headers": held}),
+        ("POST", "/api/v1/team/queue/room-exit"): ("/api/v1/team/queue/room-exit", {
+            "params": dict(q, expected_series_id=ids["series"]), "headers": held}),
+        ("POST", "/api/v1/ranked/queue/room-exit"): ("/api/v1/ranked/queue/room-exit", {
+            "params": dict(q, expected_series_id=ids["ranked"]), "headers": held}),
         ("GET", "/api/v1/presence/ping"): ("/api/v1/presence/ping", {"params": q, "headers": held}),
         ("GET", "/api/v1/series/active"): ("/api/v1/series/active", {}),
         ("GET", "/api/v1/team/series/{series_id}/state"): ("/api/v1/team/series/%s/state" % ids["series"], {}),
@@ -1177,8 +1184,13 @@ def test_v5_no_answer_to_the_banned_account_holds_either_text(monkeypatch):
             await env.conn.execute(
                 "INSERT INTO team_series (id, t1a_id, t1b_id, t2a_id, t2b_id, status, created_at)"
                 " VALUES ($1, $2, $3, $4, $5, 'canceled', NOW())", series, p.id, *[s.id for s in seats])
+            ranked = uuid.uuid4()   # the ranked room exit's series: the account holds its first seat
+            await env.conn.execute(
+                "INSERT INTO ranked_series (id, player1_id, player2_id, status, live_p1_points, live_p2_points,"
+                " p1_series_wins, p2_series_wins, created_at, is_tournament, is_private)"
+                " VALUES ($1, $2, $3, 'abandoned', 0, 0, 0, 0, NOW(), FALSE, FALSE)", ranked, p.id, seats[0].id)
             ids = {"tournament": str(tid), "lease": str(uuid.uuid4()), "opponent": opponent.sid,
-                   "series": str(series)}
+                   "series": str(series), "ranked": str(ranked)}
             ban_token = None
             for (method, path), req in sorted(_n8_requests(p, ids).items()):
                 assert (method, path) in known, (method, path)

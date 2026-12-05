@@ -191,7 +191,9 @@ INSERT_RX = re.compile(r"\bINSERT\s+INTO\s+player_bans\b", re.I)
 UPDATE_RX = re.compile(r"\bUPDATE\s+player_bans\b", re.I)
 SET_RX = re.compile(r"\bSET\b(.*?)(?:\bWHERE\b|\bRETURNING\b|\bFROM\b|$)", re.I | re.S)
 SETS_END_RX = re.compile(r"(?<![\w.])expires_at\s*=(?!=)", re.I)
-# (module, function) -> the writes it holds
+# (module, function) -> the writes it holds. BAN-LEFT-CLOCK-1 (2026-12-01): _ban_set_length_core stays 1. Its
+# SET writes LEAST(the helper at the statement's clock, ban_cap_sql(...)) beside _new_end, the helper at NOW() that
+# the bound keeps, both inside ONE UPDATE, and this census counts write statements (one root each), not helper calls.
 WRITERS = {("main.py", "_apply_ban_core"): 1, ("main.py", "_ban_set_length_core"): 1}
 
 
@@ -686,10 +688,18 @@ def test_a_length_change_inside_the_bound_is_stored_and_past_it_is_refused(case,
 
 
 def test_mutant_the_length_change_without_its_bound_is_refused_by_the_table(case, admin_open, monkeypatch):
-    """Mutant: _ban_set_length_core without the bound in its UPDATE. The
-    route no longer answers its own 422; the case's CHECK refuses the row."""
+    """Mutant: _ban_set_length_core without the bound in its UPDATE and
+    without the LEAST in its SET. The route no longer answers its own 422;
+    the case's CHECK refuses the row. Both go because either one alone keeps
+    a full year inside the cap: the bound refuses it with the 422 before the
+    write, and the LEAST writes the ban's start plus the maximum.
+    _replace_source asserts that each fragment stood exactly once in the
+    function's source before it was replaced."""
     mutant = _replace_source(main._ban_set_length_core,
-                             [('"AND " + _new_end + " <= " + ban_cap_sql("pb.banned_at") + " "', '""')])
+                             [('"AND " + _new_end + " <= " + ban_cap_sql("pb.banned_at") + " "', '""'),
+                              ('"LEAST(" + _ban_end_sql(duration_minutes, "(SELECT t FROM ban_clock)") + ", "'
+                               ' + ban_cap_sql("pb.banned_at") + ")"',
+                               '_ban_end_sql(duration_minutes, "(SELECT t FROM ban_clock)")')])
     monkeypatch.setattr(main, "_ban_set_length_core", mutant)
 
     async def body(sm):

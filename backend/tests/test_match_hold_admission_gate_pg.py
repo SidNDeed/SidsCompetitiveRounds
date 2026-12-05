@@ -2923,7 +2923,9 @@ def test_r9_gate_statement_order_is_bound():
     digest = hashlib.sha256(repr(orders).encode("utf-8")).hexdigest()[:16]
     # FIX-3C (ruling RULING-H8-GATE-GRAMMAR (a)): 259 keys, d11b1fefc69ad25c, until
     # _guard_identities' nine keys at 71e83a2e replaced its eight
-    assert (len(orders), digest) == (260, "7a1349a027260198"), (len(orders), digest)
+    # LEAVE-FREE-1 (ruling of 2026-12-02T01:54:15Z): 260 keys, 7a1349a027260198, until
+    # the six lease-site keys of the two continuations moved two statements down
+    assert (len(orders), digest) == (260, "bdf2ac57c9a33447"), (len(orders), digest)
     assert _gg.ORDERED in _gg.ORDER_BINDINGS
     assert _gg.GATE_ORDERS <= _gg.ORDER_BINDINGS
     on = _gg.ORDER_BINDINGS

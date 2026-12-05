@@ -4151,6 +4151,8 @@ def test_every_route_that_can_wait_for_the_lines_in_flight_declares_the_gate():
             gated[fn.__name__] = inspect.signature(fn).parameters.get("_slot")
     assert set(gated) == {"delete_player_data", "admin_ban", "admin_moderation_case_act", "internal_moderation_case_act"}, sorted(gated)
     gated["admin_unban"] = inspect.signature(main.admin_unban).parameters.get("_slot")   # the listed exception (r10 M3)
+    for _roster_route in ("admin_roster_add", "admin_roster_remove"):   # ROSTER-OWNER-1: the caller's identity lock, as the unban's
+        gated[_roster_route] = inspect.signature(getattr(main, _roster_route)).parameters.get("_slot")
     for name, param in gated.items():
         assert param is not None and param.default.dependency is main._pc_writer_slot, name
         sig = inspect.signature(getattr(main, name))

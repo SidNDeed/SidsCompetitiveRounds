@@ -183,7 +183,8 @@ def _casual_route(rep, lv):
     async def route(db):
         return await L._call(main.report_casual_dc, request=L._req("/api/v1/casual-dc"),
                              reporter_steam_id=rep, leaver_steam_id=lv,
-                             room_id="bs_room_" + uuid.uuid4().hex[:8], db=db)
+                             room_id="bs_room_" + uuid.uuid4().hex[:8],
+                             pts="2", rounds="0", db=db)  # LEAVE-FREE-1 B7: a counted score
     return route
 
 

@@ -37,13 +37,17 @@ B. DELETE /api/v1/players/{id}/data refuses an account under an active ban
 
    Why the second read is the guarantee, over the source text (no database):
    every statement of backend/api that writes player_bans stands in one of
-   five functions of main.py (_apply_ban_core, _ban_set_length_core,
-   admin_unban, admin_ban_details and _ban_record_forget); each write stands
-   after the target's identity lock, taken in the same transaction by its
-   own function or by its one caller (_apply_ban_core for
-   _ban_set_length_core, delete_player_data for _ban_record_forget); and
-   the table's class (models.PlayerBan) is named by main.py's import alone,
-   so nothing writes the table through it. A lock counts only when it is
+   six functions of main.py. Five (_apply_ban_core, _ban_set_length_core,
+   admin_unban, admin_ban_details and _ban_record_forget) write only after
+   the target's identity lock, which each takes in the same transaction
+   itself or through its one caller (_apply_ban_core for
+   _ban_set_length_core, delete_player_data for _ban_record_forget). The
+   sixth, _admin_roster_forget, writes only the two author columns of other
+   accounts' rows, by two module-level statements, under the deleted
+   account's key; no read of those columns decides whether an account is
+   banned (the census's docstring says why). The table's class
+   (models.PlayerBan) is named by main.py's import alone, so nothing writes
+   the table through it. A lock counts only when it is
    awaited as one of its function's own top-level statements;
    test_ban_await_net.py holds the await for every lock, gate and ban read
    the census counts by its call.
@@ -603,17 +607,46 @@ def test_a_ban_read_that_waits_hands_the_bound_its_signal(monkeypatch, nth):
 # -- why the second read is the guarantee (no database) ----------------------------------------------
 
 WRITE = re.compile(r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+player_bans\b", re.I)
+# The deletion's two statements on the bans' author columns (ROSTER-OWNER-1, RD04): each
+# module-level constant and the one column its SET and its WHERE name.
+FORGET_COLUMNS = {"_ADMIN_ROSTER_FORGET_BANNED_BY_SQL": "banned_by_steam_id",
+                  "_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL": "unbanned_by_steam_id"}
 
 
-def _api_functions():
-    """(module, name, node) of every top-level function of backend/api/*.py."""
+def _top_name(node):
+    """The name the census keys a top-level statement by: a def's or a
+    class's name, or the one plain name an assignment binds, annotated or
+    not. None for any other statement: an expression statement, a tuple,
+    attribute or subscript target, several targets, a block."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return node.name
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        return node.targets[0].id
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return node.target.id
+    return None
+
+
+def _api_texts():
+    """{module: text} of every backend/api/*.py file."""
     api = os.path.join(HERE, "..", "api")
+    out = {}
     for name in sorted(os.listdir(api)):
         if name.endswith(".py"):
             with open(os.path.join(api, name), encoding="utf-8") as fh:
-                tree = ast.parse(fh.read())
-            for node in tree.body:
-                yield name[:-3], getattr(node, "name", None), node
+                out[name[:-3]] = fh.read()
+    return out
+
+
+def _api_functions(edited=None):
+    """(module, name, node) of every top-level statement of backend/api/*.py,
+    named by _top_name. `edited` maps a module to the text read in place of
+    its file (a mutant's copy of main.py's text; no file is changed)."""
+    texts = _api_texts()
+    texts.update(edited or {})
+    for mod in sorted(texts):
+        for node in ast.parse(texts[mod]).body:
+            yield mod, _top_name(node), node
 
 
 def _write_lines(node):
@@ -700,18 +733,72 @@ def test_every_writer_of_player_bans_takes_the_targets_identity_lock_before_it_w
     one write, and commits once, after it; a call that changes nothing rolls
     back, after the lock, and writes nothing. The deletion's helper
     (_ban_record_forget) is called by delete_player_data alone, after the
-    deletion's own identity lock, and neither commits nor rolls back."""
-    fns, writers, length_callers = {}, {}, []
-    for mod, name, node in _api_functions():
+    deletion's own identity lock, and neither commits nor rolls back.
+
+    ROSTER-OWNER-1 adds the sixth (RD04). The deletion's step for the admin
+    list (_admin_roster_forget) writes the two author columns of OTHER
+    accounts' ban rows, each by one module-level statement (FORGET_COLUMNS)
+    that sets its column to the deletion's tombstone where the column holds
+    the deleted account's id. It holds the deleted account's key, not the
+    targets'. What holds: the writers' rule (the TARGET's identity key
+    before the write) guards the columns that say whether an account is
+    banned, and no read of the two author columns decides that (the lane's
+    RD04-READING.md, rows i1 to i7). The rate gate (_ban_rate_gate_or_raise,
+    i2) counts the acting admin's own bans under the ACTING admin's key, the
+    key the deletion of that account holds, so the two never interleave.
+    The ended-bans word (i4) compares the lifter's column with the system
+    closer's word, from which a raw id and the tombstone both differ, so
+    its answer is the same before and after the forget. The ban list, the
+    ended bans and the player file (i1, i5, i6) show a name, the bot's feed
+    (i3) shows the id, and i7 is the forget's own WHERE. A writer of the
+    author columns alone is therefore held to the AUTHOR's key: every
+    writer of an admin's id holds it, the forget holds it as the deletion's
+    key, and no transaction holds a ban row's lock while it waits for an
+    identity key. Each statement is loaded by _admin_roster_forget alone;
+    its SET holds its one column and its WHERE names the same column;
+    _admin_roster_forget neither commits nor rolls back, and
+    delete_player_data alone calls it, after the deletion's own identity
+    lock.
+
+    The census keys a module-level statement by the name it binds. A write
+    of player_bans in a top-level statement it cannot name apart (an
+    expression statement; a tuple, attribute or subscript target; several
+    targets; a block; a second statement on a name an earlier one holds)
+    fails it by its line, so two statements never share a key. Before RD04
+    every module-level statement fell on one key, and the second of the two
+    constants overwrote the first. The pattern is old: main.py holds 38
+    module-level names bound to a string that holds a write statement at
+    ff3766cd and 41 at 43216593 (this lane's three); the census missed it
+    only because none of the 38 writes player_bans. WRITER_MUTANTS edit a
+    copy of main.py's text, one per route, and each must read red."""
+    check_ban_writer_census()
+
+
+def check_ban_writer_census(edited=None):
+    """The census of the test above, over backend/api/*.py, or with `edited`
+    in place of a module's file (WRITER_MUTANTS). A red is an assertion."""
+    fns, writers, length_callers, unnamed, tops = {}, {}, [], [], []
+    loaders = {const: [] for const in FORGET_COLUMNS}
+    for mod, name, node in _api_functions(edited):
+        if mod == "main":
+            tops.append((name, node))
+        for const in sorted({n.id for n in ast.walk(node) if isinstance(n, ast.Name)
+                             and isinstance(n.ctx, ast.Load) and n.id in loaders}):
+            loaders[const].append((mod, name))
         lines = _write_lines(node)
-        if lines:
+        if lines and (name is None or (mod, name) in writers):
+            unnamed.append(("%s.py" % mod, name, lines))   # no name, or a name an earlier statement holds
+        elif lines:
             writers[(mod, name)] = len(lines)
             fns[name] = (node, lines)
         if name != "_ban_set_length_core":
             length_callers += [name] * len(_call_lines(node, "_ban_set_length_core"))
+    assert not unnamed, ("a write of player_bans in a top-level statement the census cannot name apart: %r"
+                         % (unnamed,))
     assert writers == {("main", "_ban_set_length_core"): 1, ("main", "_apply_ban_core"): 2,
                        ("main", "admin_unban"): 1, ("main", "admin_ban_details"): 1,
-                       ("main", "_ban_record_forget"): 1}, writers
+                       ("main", "_ban_record_forget"): 1, ("main", "_ADMIN_ROSTER_FORGET_BANNED_BY_SQL"): 1,
+                       ("main", "_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL"): 1}, "writers %r" % (writers,)
     assert length_callers == ["_apply_ban_core"], length_callers
     core, core_writes = fns["_apply_ban_core"]
     def core_lock(c):
@@ -734,7 +821,7 @@ def test_every_writer_of_player_bans_takes_the_targets_identity_lock_before_it_w
     assert "req.target_steam_id" in [ast.unparse(a) for a in lock.args], ast.unparse(lock)
     (commit,) = _call_lines(unban, "commit")
     assert lock.lineno < write < commit and not _call_lines(unban, "rollback"), (lock.lineno, write, commit)
-    every = {name: node for mod, name, node in _api_functions() if mod == "main"}
+    every = dict(tops)
     details, (dwrite,) = fns["admin_ban_details"]
 
     def details_lock(c):
@@ -751,7 +838,7 @@ def test_every_writer_of_player_bans_takes_the_targets_identity_lock_before_it_w
     assert [ast.unparse(a) for a in first.args] == ["db", "admin_steam_id", "target_steam_id"], ast.unparse(first)
     forget, _ = fns["_ban_record_forget"]
     assert not _call_lines(forget, "commit") + _call_lines(forget, "rollback")
-    callers = [name for name, node in every.items() if _call_lines(node, "_ban_record_forget")
+    callers = [name for name, node in tops if _call_lines(node, "_ban_record_forget")
                and name != "_ban_record_forget"]
     assert callers == ["delete_player_data"], callers
     deletion = every["delete_player_data"]
@@ -761,3 +848,104 @@ def test_every_writer_of_player_bans_takes_the_targets_identity_lock_before_it_w
                                   " {'sid': steam_id})")
     dlocks = [c.lineno for c in _top_level_awaited(deletion, deletion_lock)]
     assert dlocks and dlocks[0] < min(_call_lines(deletion, "_ban_record_forget")), dlocks
+    # the sixth writer (ROSTER-OWNER-1, RD04): the two author columns, under the deleted account's key
+    assert loaders == {const: [("main", "_admin_roster_forget")] for const in FORGET_COLUMNS}, (
+        "loaded by %r" % (loaders,))
+    for const, column in FORGET_COLUMNS.items():
+        sql = " ".join(" ".join(n.value for n in ast.walk(fns[const][0])
+                                if isinstance(n, ast.Constant) and isinstance(n.value, str)).split())
+        m = re.fullmatch(r"UPDATE player_bans SET (.+) WHERE (.+)", sql)
+        assert m and [s.split("=")[0].strip() for s in m.group(1).split(",")] == [column], (
+            "SET of %s: %r" % (const, sql))
+        assert m.group(2) == "%s = CAST(:sid AS text)" % column, "WHERE of %s: %r" % (const, sql)
+    roster = every["_admin_roster_forget"]
+    assert not _call_lines(roster, "commit") + _call_lines(roster, "rollback"), (
+        "_admin_roster_forget commits or rolls back")
+    rcallers = [name for name, node in tops if _call_lines(node, "_admin_roster_forget")
+                and name != "_admin_roster_forget"]
+    assert rcallers == ["delete_player_data"], "callers of _admin_roster_forget %r" % (rcallers,)
+    rcalls = _call_lines(deletion, "_admin_roster_forget")
+    assert dlocks and dlocks[0] < min(rcalls), (
+        "_admin_roster_forget before the deletion's identity lock: lock %r, calls %r" % (dlocks, rcalls))
+
+
+# -- the census's mutants (RD04) ---------------------------------------------------------------------
+#
+# Each edits a copy of main.py's text, never the file, and the census must read red with the named
+# text, which belongs to the assertion that fires first. The test above runs the same census on the
+# unedited files. One mutant per route of the ruling, and a sixth for writes in top-level statements
+# the census cannot name apart.
+
+_PLANTED_WRITE = "UPDATE player_bans SET reason = '' WHERE steam_id = CAST(:sid AS text)"
+_FORGET_CALL = "await _admin_roster_forget(db, steam_id, _tomb)"
+_DELETION_LOCK = ('    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"), {"sid": steam_id})\n'
+                  '    await db.execute(text("SELECT pg_advisory_xact_lock(" + _PLAYER_DELETION_KEY_ARGS')
+_BANNED_BY_SET = '"UPDATE player_bans SET banned_by_steam_id = CAST(:tomb AS text)"'
+_UNNAMED = ['text("%s")' % _PLANTED_WRITE,                                      # an expression statement
+            '_roster_planted_a, _roster_planted_b = "%s", ""' % _PLANTED_WRITE,  # a tuple target
+            '_roster_planted.sql: str = "%s"' % _PLANTED_WRITE,                  # an annotated attribute
+            '_ADMIN_ROSTER_FORGET_BANNED_BY_SQL = "%s"' % _PLANTED_WRITE]        # a name an earlier one holds
+
+
+def _main_text():
+    with open(os.path.join(HERE, "..", "api", "main.py"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _edited(src, *edits):
+    """main.py's text with each (was, now) made; each `was` stands once."""
+    for was, now in edits:
+        assert src.count(was) == 1, "main.py holds %r %d times" % (was, src.count(was))
+        src = src.replace(was, now)
+    return src
+
+
+def _line(text, needle, start=0):
+    return text.count("\n", 0, text.index(needle, start)) + 1
+
+
+# (what the edit does, the edit of main.py's text, the texts its red must hold: a function of the
+# edited copy and of the length of the unedited text)
+WRITER_MUTANTS = [
+    ("a third module-level constant that writes player_bans",
+     lambda src: src + '\n_ROSTER_PLANTED_SQL = "%s"\n' % _PLANTED_WRITE,
+     lambda mutated, end: ["%r: 1" % (("main", "_ROSTER_PLANTED_SQL"),)]),
+    ("one of the two constants loaded by a second function",
+     lambda src: src + ("\n\nasync def _roster_planted(db):\n"
+                        "    await db.execute(text(_ADMIN_ROSTER_FORGET_BANNED_BY_SQL))\n"),
+     lambda mutated, end: ["loaded by %r" % ({
+         "_ADMIN_ROSTER_FORGET_BANNED_BY_SQL": [("main", "_admin_roster_forget"), ("main", "_roster_planted")],
+         "_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL": [("main", "_admin_roster_forget")]},)]),
+    ("a second caller of _admin_roster_forget",
+     lambda src: src + '\n\nasync def _roster_planted(db):\n    await _admin_roster_forget(db, "0", "0")\n',
+     lambda mutated, end: ["callers of _admin_roster_forget %r" % (["delete_player_data", "_roster_planted"],)]),
+    ("its call placed before the deletion's lock",
+     lambda src: _edited(src, ("; " + _FORGET_CALL, ""),
+                         (_DELETION_LOCK, "    " + _FORGET_CALL + "\n" + _DELETION_LOCK)),
+     lambda mutated, end: ["_admin_roster_forget before the deletion's identity lock: lock [%d"
+                           % (_line(mutated, _FORGET_CALL) + 1), "calls [%d]" % _line(mutated, _FORGET_CALL)]),
+    ("a second column in one SET",
+     lambda src: _edited(src, (_BANNED_BY_SET,
+                               _BANNED_BY_SET[:-1] + ', unbanned_by_steam_id = CAST(:tomb AS text)"')),
+     lambda mutated, end: ["SET of _ADMIN_ROSTER_FORGET_BANNED_BY_SQL: %r" % (
+         "UPDATE player_bans SET banned_by_steam_id = CAST(:tomb AS text), unbanned_by_steam_id ="
+         " CAST(:tomb AS text) WHERE banned_by_steam_id = CAST(:sid AS text)",)]),
+    ("writes in top-level statements the census cannot name apart",
+     lambda src: src + "\n" + "\n".join(_UNNAMED) + "\n",
+     lambda mutated, end: ["cannot name apart: %r" % (
+         [("main.py", None, [_line(mutated, s, end)]) for s in _UNNAMED[:3]]
+         + [("main.py", "_ADMIN_ROSTER_FORGET_BANNED_BY_SQL", [_line(mutated, _UNNAMED[3], end)])],)]),
+]
+
+
+@pytest.mark.parametrize("what,edit,red", WRITER_MUTANTS, ids=[
+    "third-constant", "second-loader", "second-caller", "call-before-lock", "second-set-column", "unnamed"])
+def test_a_writer_census_mutant_is_red(what, edit, red, capsys):
+    src = _main_text()
+    mutated = edit(src)
+    with pytest.raises(AssertionError) as e:
+        check_ban_writer_census({"main": mutated})
+    with capsys.disabled():
+        print("\nRED check_ban_writer_census [%s]: %s" % (what, " ".join(str(e.value).split())[:110]))
+    for text in red(mutated, len(src)):
+        assert text in str(e.value), (text, str(e.value)[:600])

@@ -30,6 +30,7 @@ from soft_check_standin import SoftCheckStandIn  # noqa: E402
 
 SID = "76561190000000042"
 OTHER = "76561190000000043"
+SERIES = "00000000-0000-4000-8000-000000000042"   # the room exits read it as a series id before the session
 
 
 class _Stop(Exception):
@@ -67,6 +68,10 @@ def _calls(ns):
             r, steam_id=SID, expected_lobby_id=None, db=db),
         ("POST", "/api/v1/ovt/lobby/leave"): lambda r, db: ns["ovt_lobby_leave"](
             r, steam_id=SID, expected_lobby_id=None, db=db),
+        ("POST", "/api/v1/team/queue/room-exit"): lambda r, db: ns["team_queue_room_exit"](
+            r, steam_id=SID, expected_series_id=SERIES, db=db),
+        ("POST", "/api/v1/ranked/queue/room-exit"): lambda r, db: ns["ranked_queue_room_exit"](
+            r, steam_id=SID, expected_series_id=SERIES, db=db),
         ("POST", "/api/v1/spectate/leave"): lambda r, db: ns["spectate_leave"](
             SpectateLeaseBody(steam_id=SID, lease_id="lease-1"), r, db=db),
     }

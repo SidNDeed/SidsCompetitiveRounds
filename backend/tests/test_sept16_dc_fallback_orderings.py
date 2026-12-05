@@ -70,6 +70,7 @@ import contextlib
 import hashlib
 import os
 import pathlib
+import re
 import time
 import types
 import uuid
@@ -99,6 +100,25 @@ PERGAME_MIGRATIONS = (SQL_DIR / "348_team_series_games.sql",
                       SQL_DIR / "352_team_series_games_attested_seats.sql",
                       SQL_DIR / "354_team_series_games_game_token.sql",
                       SQL_DIR / "359_team_series_first_game_nonce.sql")
+# LEAVE-FREE-1 (B2, B3): the report and the sweep delete the series' team
+# leases (main._lf_settle_release, main._lf_sweep_release), and presence_ping
+# counts a seat's away pings on its lease (main._lf_away_ping), so the lab
+# holds queue_leases as production holds it: migration 174's CREATE TABLE,
+# then migration 438 whole (it adds away_pings to that table and creates
+# room_exit_leaves). Only 174's CREATE TABLE runs: the rest of 174 backfills
+# from the four queue tables, which this lab does not hold.
+MIGRATION_174 = SQL_DIR / "174_queue_leases.sql"
+MIGRATION_438 = SQL_DIR / "438_room_exit_leaves.sql"
+
+
+def _queue_leases_table():
+    """Migration 174's CREATE TABLE of queue_leases, read from disk."""
+    found = re.findall(r"CREATE TABLE IF NOT EXISTS queue_leases \(.*?\n\);",
+                       MIGRATION_174.read_text(encoding="utf-8"), re.S)
+    assert len(found) == 1, len(found)
+    return found[0]
+
+
 # The physical game 1 this fixture writes on every series (the beta's lab
 # origin, test_team_series_report_dc.LAB_FIRST), and the wire token of each
 # series' game in progress, which both reports name.
@@ -127,6 +147,11 @@ SID_T2A = "90000000000000023"          # the reporter (non-DC team)
 SID_T2B = "90000000000000024"
 
 PRE_356_SCHEMA = """
+-- queue_leases references players, and room_exit_leaves is rebuilt with it
+-- (migrations 174 and 438, executed after the per-game record), so they go
+-- first.
+DROP TABLE IF EXISTS queue_leases;
+DROP TABLE IF EXISTS room_exit_leaves;
 -- The per-game record (migrations 348, 351, 352, executed after this
 -- script) references team_series, so it goes first.
 DROP TABLE IF EXISTS team_series_games;
@@ -170,7 +195,10 @@ CREATE TABLE team_series (
     -- Migration 383's Stage 2 flag: the DC report reads it in its series
     -- SELECT and touches no hold table for an unflagged series.
     hold_v2 BOOLEAN NOT NULL DEFAULT FALSE,
-    hold_room TEXT
+    hold_room TEXT,
+    -- Migration 437's stored in-match time (QCLOSE-1): the settlement's own
+    -- WHERE reads it, and presence_ping writes it after its publication.
+    last_in_match_at TIMESTAMPTZ
 );
 
 CREATE TABLE team_matches (
@@ -356,6 +384,8 @@ async def _fresh_series(t2_wins: int = 1, played=(0, 2)):
     await _take_clean_slate()
     for migration in PERGAME_MIGRATIONS + (MIGRATION,):
         await _run_script(migration.read_text(encoding="utf-8"))
+    await _run_script(_queue_leases_table())
+    await _run_script(MIGRATION_438.read_text(encoding="utf-8"))
     engine = create_async_engine(DSN, future=True)
     Session = async_sessionmaker(engine, expire_on_commit=False)
     ids = {"sid": uuid.uuid4()}
@@ -1709,8 +1739,24 @@ def test_a_pings_evidence_is_in_the_map_before_its_series_lock_is_released():
                 assert renewals == [(str(ids["t1b"]), "team", key)], renewals
 
                 # NEGATIVE CONTROL: the same row, the evidence aged out.
+                # QCLOSE-1: the ping also stored its time in the row
+                # (last_in_match_at, later than the marker) and the settle's
+                # own statement holds the row on it, so the map entry alone
+                # is not all of the evidence: with only the map aged the row
+                # stays (the stored hold alone), and it settles once the
+                # stored time is aged past the 90-minute window as well.
                 main._in_match_seen[key] = (
                     time.monotonic() - (main.IN_MATCH_TTL_SEC * 2))
+                assert await _sweep(Session) == 0
+                assert (await _row(Session, sid))["status"] == "active"
+                async with Session() as s:
+                    await s.execute(
+                        text("""UPDATE team_series
+                                   SET last_in_match_at =
+                                           clock_timestamp() - make_interval(mins => 91)
+                                 WHERE id = :sid"""),
+                        {"sid": sid})
+                    await s.commit()
                 assert await _sweep(Session) == 1
                 assert (await _row(Session, sid))["status"] == "dc_incomplete"
         finally:

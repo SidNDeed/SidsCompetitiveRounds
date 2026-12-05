@@ -1760,11 +1760,17 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # The stack of item 43 over main 05c4a5f1 (29 Nov 2026): item 43's one
     # decline at one site on main's 50/32/47/29, so 50 + 1, 32, 47 + 1, 29
     # (computed at the merge; the stack's closing commit measures it).
+    # LEAVE-FREE-1 (measured at cbcd574c against main ff3766cd's 51/32/48/29):
+    # one decline at one site, _lf_sweep_release (reached from the
+    # team_dc_fallback_sweep_loop root), a DELETE whose row read is FOR UPDATE
+    # SKIP LOCKED; no waiter. 51 + 1, 32, 48 + 1, 29.
+    assert [r["func"] for r in census["declines"]].count("_lf_sweep_release") == 1, census["declines"]
+    assert not any(r["func"] == "_lf_sweep_release" for r in census["waits"]), census["waits"]
     assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
     assert [r["func"] for r in census["declines"]].count("_ban_retention_batch") == 2, census["declines"]
-    assert len(census["declines"]) == 51, census["declines"]
+    assert len(census["declines"]) == 52, census["declines"]
     assert len(census["waits"]) == 32, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 48, census["decline_sites"]
+    assert len(census["decline_sites"]) == 49, census["decline_sites"]
     assert len(census["wait_sites"]) == 29, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 

@@ -263,6 +263,16 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # fold's three pairs; the fold's 1169, 442, 393 and 33 plus the stack's ten);
 # every other count is unchanged. Computed from the cost rule at the merge,
 # not measured on a seat.
+# On the closing commit of the stack claude/stack-1201 (2 Dec 2026), three
+# pairs join it: 436_admin_roster_ban_author_key.sql (ROSTER-OWNER-1),
+# 437_qclose_in_match_hold.sql (QCLOSE-1) and 438_room_exit_leaves.sql
+# (LEAVE-FREE-1), each with its rollback file, none with a d2_seed
+# prerequisite (SEEDS names no 436, 437 or 438 file) and none with a resume
+# file: each numbered file at 401's cost (one run start, one record start,
+# two _connect opens) and each rollback file at rollback_401's (one test_zz
+# start, two _connect opens). So _connect 1197 -> 1209, record 449 -> 452,
+# run 400 -> 403, test_zz 40 -> 43; every other count is unchanged. Computed
+# from the cost rule at the closing, not measured on a seat.
 OPEN_COUNTS = {
     "_admin": 315, "_clone_with_oid": 2, "_connect": 1209, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
