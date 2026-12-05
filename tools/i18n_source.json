@@ -563,13 +563,18 @@
   "Active bans",
   "Actually Good",
   "Add a subject.",
+  "Add an admin",
+  "Add an admin...",
   "Add an underline to your name. Stackable with other name styles.",
   "Add at least one recipient.",
   "Add extra character spacing.",
   "Add recipient",
+  "Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.",
+  "Added to the admin list: {0}",
   "Adjust Placement...",
   "Admin",
   "Admin Roster...",
+  "Admin list updated: {0}",
   "Admins",
   "Admins can't be kicked.",
   "Advanced",
@@ -602,6 +607,7 @@
   "Alpha",
   "Alpha Cat",
   "Already a recipient.",
+  "Already on the admin list: {0}",
   "Also DM new mail to your linked Discord. You can reply from there.",
   "Also removes your Player Cards: your binder is emptied, and every card of you is removed from every other player's binder.",
   "Alt",
@@ -2116,6 +2122,7 @@
   "Not measured in these games",
   "Not now",
   "Not on sale yet",
+  "Not on the admin list: {0}",
   "Not ready yet",
   "Not recorded for these games",
   "Not recorded for this game",
@@ -2581,10 +2588,13 @@
   "Rematch?",
   "Remote Killer",
   "Remove",
+  "Remove an admin",
+  "Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.",
   "Removed from 1v2 queue after 30 minutes of searching - rejoin if you're still here!",
   "Removed from 2v2 queue after 30 minutes of searching - rejoin if you're still here!",
   "Removed from FFA queue after 30 minutes of searching - rejoin if you're still here!",
   "Removed from queue after 30 minutes of searching - rejoin if you're still here!",
+  "Removed from the admin list: {0}",
   "Removes you from every queue and lobby in every mode — 1v1, 2v2, 1v2 and FFA.\nUse this if the game thinks you're still in a match you've already left, or if joining a queue keeps telling you you're busy. It won't affect a game you're actually playing, and it never touches your stats, gold or rating.",
   "Render your name at 130% size.",
   "Render your name at 160% size.",
@@ -7097,6 +7107,16 @@
    "location": "ErrorDetail, SendCurrent",
    "kind": "Tr"
   },
+  "Add an admin": {
+   "surface": "NativeUI.Admin",
+   "location": "StartAdminRosterAddFlow",
+   "kind": "Tr"
+  },
+  "Add an admin...": {
+   "surface": "NativeUI.Admin",
+   "location": "BuildAdminServer",
+   "kind": "CreateButton"
+  },
   "Add an underline to your name. Stackable with other name styles.": {
    "surface": "shop catalog",
    "location": "cosmetic name/description",
@@ -7117,6 +7137,16 @@
    "location": "AddRecipient",
    "kind": "Tr"
   },
+  "Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.": {
+   "surface": "NativeUI.Admin",
+   "location": "StartAdminRosterAddFlow",
+   "kind": "TrF"
+  },
+  "Added to the admin list: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "AdminRosterOkText",
+   "kind": "TrF"
+  },
   "Adjust Placement...": {
    "surface": "NativeUI",
    "location": "BuildArtistTab",
@@ -7131,6 +7161,11 @@
    "surface": "AdminMenuRules",
    "location": "AdminMenuRules.Launchers",
    "kind": "table"
+  },
+  "Admin list updated: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "AdminRosterOkText",
+   "kind": "TrF"
   },
   "Admins": {
    "surface": "NativeUI.Admin",
@@ -7291,6 +7326,11 @@
    "surface": "MailUI",
    "location": "AddRecipient",
    "kind": "Tr"
+  },
+  "Already on the admin list: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "AdminRosterOkText",
+   "kind": "TrF"
   },
   "Also DM new mail to your linked Discord. You can reply from there.": {
    "surface": "MailUI",
@@ -14862,6 +14902,11 @@
    "location": "ReasonText",
    "kind": "Tr"
   },
+  "Not on the admin list: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "AdminRosterOkText",
+   "kind": "TrF"
+  },
   "Not ready yet": {
    "surface": "ApiClient",
    "location": "SpectateReason, SpectateReasonExact",
@@ -17183,9 +17228,19 @@
    "kind": "shop"
   },
   "Remove": {
-   "surface": "NativeUI",
-   "location": "ApplyShopRow",
-   "kind": "SetText"
+   "surface": "NativeUI, NativeUI.Admin",
+   "location": "ApplyShopRow, FillAdminServer, NewAdminRosterRemove",
+   "kind": "CreateButton, SetText, Tr"
+  },
+  "Remove an admin": {
+   "surface": "NativeUI.Admin",
+   "location": "ConfirmAdminRosterRemove",
+   "kind": "Tr"
+  },
+  "Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.": {
+   "surface": "NativeUI.Admin",
+   "location": "ConfirmAdminRosterRemove",
+   "kind": "TrF"
   },
   "Removed from 1v2 queue after 30 minutes of searching - rejoin if you're still here!": {
    "surface": "ApiClient",
@@ -17206,6 +17261,11 @@
    "surface": "ApiClient",
    "location": "UpdateQueuePoll",
    "kind": "ShowNotification"
+  },
+  "Removed from the admin list: {0}": {
+   "surface": "NativeUI.Admin",
+   "location": "AdminRosterOkText",
+   "kind": "TrF"
   },
   "Removes you from every queue and lobby in every mode — 1v1, 2v2, 1v2 and FFA.\nUse this if the game thinks you're still in a match you've already left, or if joining a queue keeps telling you you're busy. It won't affect a game you're actually playing, and it never touches your stats, gold or rating.": {
    "surface": "NativeUI",
@@ -19433,8 +19493,8 @@
    "kind": "shop"
   },
   "Target Steam ID": {
-   "surface": "NativeUI",
-   "location": "StartAdminBanFlow",
+   "surface": "NativeUI, NativeUI.Admin",
+   "location": "StartAdminBanFlow, StartAdminRosterAddFlow",
    "kind": "Tr"
   },
   "Tattered Cape": {

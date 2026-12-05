@@ -481,7 +481,7 @@ member	NativeUI.SettingsDrive.cs:SettingsDriveStart	ed83480159d5af73
 member	NativeUI.cs:ApplyInfoNavFilter	1e44e18a1a9e37ca
 member	NativeUI.cs:ApplyShopRow	8f3e4763a54d8823
 member	NativeUI.cs:BuildFfaCardsText	4c010cac64be768a
-member	NativeUI.cs:BuildFfaRecentRowText	d53c9f6465f7bee3
+member	NativeUI.cs:BuildFfaRecentRowText	8268732b2476aacc
 member	NativeUI.cs:BuildHomeTab	44159d333ec2d456
 member	NativeUI.cs:BuildInfoTab	100fa99952aed276
 member	NativeUI.cs:BuildOvtRecentRowText	1b88ea570c91f080
@@ -510,7 +510,7 @@ member	NativeUI.cs:RefreshMyStats	7afea422ad17eaae
 member	NativeUI.cs:RefreshOneVTwoTab	2ee01a5fd712de50
 member	NativeUI.cs:RefreshOvtRecent	60d44b7544c7ae75
 member	NativeUI.cs:RefreshShop	355fd6aa758192e1
-member	NativeUI.cs:RefreshTeamTab	060b1731e895e7b3
+member	NativeUI.cs:RefreshTeamTab	2111b1c247e736ad
 member	NativeUI.cs:RenderInfoBody	4e7c3f1941a49671
 member	NativeUI.cs:SelectInfoArticle	ad95092c638e9f74
 member	NativeUI.cs:SetModLanguage	e40ad72a055926dc
@@ -576,7 +576,7 @@ sink	NativeUI.cs:BuildSettingsTab	2	1	7293c0ebb86bef7a	attached	NativeUI.cs:Buil
 sink	NativeUI.cs:BuildShopTab	2	1	0d63fa00dedc29b6	attached	NativeUI.cs:BuildPage
 sink	NativeUI.cs:RefreshChatLog	3	2	8ff9bb49ddc6facb	attached	NativeUI.cs:RefreshCurrentTab
 sink	NativeUI.cs:RefreshShop	2	1	6488d9235f99a639	attached	NativeUI.cs:RefreshCurrentTab
-sink	TabStatsOverlay.cs:EnsureLocaleStrings	72	116	0e4a6790e8ae4a32	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
+sink	TabStatsOverlay.cs:EnsureLocaleStrings	72	116	a193a1f9ff6ba333	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,NativeUI.cs:RefreshCurrentTab
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l2]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l2]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l2]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l3]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l3]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l3]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
 unresolved	dispatch:NativeUI.SettingsDrive.cs:DriveScenario[l6]	backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[dispatch-NativeUI.SettingsDrive.cs-DriveScenario-l6]	a string-keyed dispatch at a switch that is not a declared dispatcher (NativeUI.SettingsDrive.cs:DriveScenario[l6]): the traversal continues up through the switch's member, but the key is not paired with a registration. The control pins the case label in source
