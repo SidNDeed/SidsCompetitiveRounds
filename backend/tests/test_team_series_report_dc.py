@@ -128,6 +128,14 @@ MIGRATION_354 = os.path.join(SQL_DIR, "354_team_series_games_game_token.sql")
 # Applied after 354 when present: the series' physical game 1 (beta round 8,
 # F31; written by no statement of the API since round 11).
 MIGRATION_359 = os.path.join(SQL_DIR, "359_team_series_first_game_nonce.sql")
+# LEAVE-FREE-1 (B2): each settling write of the DC report also deletes the
+# series' team leases (main._lf_settle_release), so the lab holds queue_leases
+# as production holds it: migration 174's CREATE TABLE, then migration 438
+# whole (it adds away_pings to that table and creates room_exit_leaves). Only
+# 174's CREATE TABLE runs: the rest of 174 backfills from the four queue
+# tables, which this lab does not hold.
+MIGRATION_174 = os.path.join(SQL_DIR, "174_queue_leases.sql")
+MIGRATION_438 = os.path.join(SQL_DIR, "438_room_exit_leaves.sql")
 
 SECRET = "teamdc-test-secret"
 ROOM = "teamdc_room"
@@ -248,6 +256,14 @@ def _run(coro):
 def _read(path):
     with open(path, encoding="utf-8") as fh:
         return fh.read()
+
+
+def _queue_leases_table():
+    """Migration 174's CREATE TABLE of queue_leases, read from disk."""
+    found = re.findall(r"CREATE TABLE IF NOT EXISTS queue_leases \(.*?\n\);",
+                       _read(MIGRATION_174), re.S)
+    assert len(found) == 1, len(found)
+    return found[0]
 
 
 def _live_sig(series_id, reporter, t1, t2, game=None, room=None):
@@ -398,6 +414,8 @@ class _Lab:
             await conn.execute('SET search_path TO "%s"' % self.schema)
             await conn.execute(_PREREQ)
             await conn.execute(_FILL_DEFAULTS)
+            await conn.execute(_queue_leases_table())
+            await conn.execute(_read(MIGRATION_438))
             if self.with_games_table:
                 await conn.execute(_read(MIGRATION_348))
                 if self.with_identity and os.path.exists(MIGRATION_351):
