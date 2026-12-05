@@ -401,6 +401,7 @@ CENSUS = {
     ('GET', '/api/v1/queue/recent-joins'): (NOT, 'read', ()),  # main.queue_recent_joins
     ('POST', '/api/v1/queues/escape'): (NOT, 'gameplay', ()),  # main.queues_escape
     ('GET', '/api/v1/rank-tiers'): (NOT, 'read', ()),  # main.get_rank_tiers
+    ('POST', '/api/v1/ranked/queue/room-exit'): (NOT, 'gameplay', ()),  # main.ranked_queue_room_exit (LEAVE-FREE-1: the caller's own session and seat; deletes the caller's own ranked lease; no log row)
     ('GET', '/api/v1/rating-preview/2v2'): (NOT, 'read', ()),  # main.get_rating_preview_2v2
     ('GET', '/api/v1/rating-preview/ffa'): (NOT, 'read', ()),  # main.get_rating_preview_ffa
     ('GET', '/api/v1/read-gate/probe'): (NOT, 'read', ()),  # main.read_gate_probe
@@ -452,6 +453,7 @@ CENSUS = {
     ('POST', '/api/v1/team/queue/preferred-team'): (NOT, 'gameplay', ()),  # main.team_queue_preferred_team
     ('POST', '/api/v1/team/queue/ready'): (NOT, 'gameplay', ()),  # main.team_queue_ready
     ('GET', '/api/v1/team/queue/recent-joins'): (NOT, 'read', ()),  # main.team_queue_recent_joins
+    ('POST', '/api/v1/team/queue/room-exit'): (NOT, 'gameplay', ()),  # main.team_queue_room_exit (LEAVE-FREE-1: the caller's own session and seat; deletes the caller's own queue row and leases, writes the leave record; no log row)
     ('GET', '/api/v1/team/series/active'): (NOT, 'read', ()),  # main.get_active_team_series
     ('POST', '/api/v1/team/series/continuation'): (NOT, 'gameplay', ()),  # main.team_series_continuation
     ('GET', '/api/v1/team/series/recent'): (NOT, 'read', ()),  # main.team_series_recent
