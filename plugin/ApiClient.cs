@@ -7507,6 +7507,7 @@ namespace CompetitiveRounds
             CachedAdmins = new List<AdminUserEntry>();
             AdminAdminsLoaded = false;
             AdminAdminsError = "";
+            AdminViewerIsOwner = false;
             CachedChatMutes = new List<ChatMuteEntry>();
             CachedBridgeMutes = new List<BridgeMuteEntry>();
             ChatMutesLoaded = false;
@@ -9574,7 +9575,9 @@ namespace CompetitiveRounds
         // when the server proved this caller the owner (a verified session of
         // the owner's account). It decides whether the roster picker shows the
         // owner's add and remove controls; the server decides the changes
-        // themselves. False after a failed fetch and from a server without it.
+        // themselves. False after a failed fetch, from a server without it and
+        // at every drop of the admin data (DropAuthorityData): an identity
+        // change or a lost flag never keeps an earlier answer's owner controls.
         public static bool AdminViewerIsOwner { get; private set; }
         public static bool ChatMutesLoaded { get; private set; }
 
