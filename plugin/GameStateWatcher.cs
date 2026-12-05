@@ -3547,9 +3547,14 @@ namespace CompetitiveRounds
             if (inRoom && !wasInRoom)
             {
                 photonRoomId = PhotonNetwork.CurrentRoom?.Name ?? "";
-                // OVT-LEAVE-1: a join clears the confirmed-leave mark, and the
-                // battle fact of any other room.
-                try { RoomExitMarks.Ovt1v2.NoteRoomJoined(photonRoomId); } catch { }
+                // OVT-LEAVE-1: a seat's landing clears the confirmed-leave mark,
+                // and the battle fact of any other room, in every mode's marks;
+                // it counts as after a battle unless the mode assembled the room
+                // last and neither this process nor the installation's record of
+                // landings has been there (RoomExitMarks), and it is written to
+                // that record. A spectator's landing holds no seat and changes
+                // nothing there.
+                try { RoomExitMarks.EveryRoomJoined(photonRoomId, RoomActors.LocalIsSpectator); } catch { }
                 photonRegion = PhotonNetwork.CloudRegion ?? "";
                 roomJoinTime = DateTime.UtcNow;
                 MintSessionUuid();   // Sept 6 item c: one opaque id per room occupancy
@@ -4039,8 +4044,10 @@ namespace CompetitiveRounds
                     // OVT-LEAVE-1: the seat's own leave, decided BEFORE the
                     // clear below, from copies taken first: the series id is
                     // the leave's fence (OvtLeaveQueue copies it again at its
-                    // entry), and the two room facts are read once and cleared
-                    // here. RoomExitLeaveRule holds the table and its reasons.
+                    // entry), and the two room facts are read here (the
+                    // confirmed leave is consumed, the battle fact stands until
+                    // another room is joined). RoomExitLeaveRule holds the
+                    // table and its reasons.
                     string ovtFence = ApiClient.ActiveOvt1v2SeriesId;
                     bool ovtInFlight = ApiClient.OvtQueueStatus == "leaving";
                     bool ovtBattle = false, ovtConfirmed = false, ovtTransport = false;
@@ -4055,6 +4062,53 @@ namespace CompetitiveRounds
                     }
                     ApiClient.ActiveOvt1v2SeriesId = null;
                     try { Plugin.ClearPendingOvtSlot(); } catch { }
+                }
+                if ((photonRoomId ?? "").StartsWith("team_"))
+                {
+                    // OVT-LEAVE-1 turn 2: the 2v2 seat's own leave, decided
+                    // from copies taken first: the series id is the leave's
+                    // fence (TeamRoomExitLeave copies it again at its entry
+                    // and clears it in its response), a team leave already in
+                    // flight (the menu's, the stall watchdog's or this one's),
+                    // the two room facts read here (the confirmed leave
+                    // consumed, the battle fact kept), and the transport cause. LeaveTable.Team2v2 sends only the
+                    // untagged leave for a confirmed leave before any battle.
+                    // In BOTH confirmed cells (before a battle and after one)
+                    // the series belief is then cleared, as the 1v2 branch
+                    // clears its own: the send holds its own copy of the
+                    // fence, and a belief left set would refuse the menu's
+                    // lobby actions locally with no end. The transport and
+                    // unclassified cells clear nothing, as before. After a
+                    // battle nothing is sent and the server still holds the
+                    // seat on its in-game lease (15 minutes from this seat's
+                    // last in-match ping, main.py 18647, 21603-21619), so the
+                    // player is told what holds and for how long.
+                    string teamFence = ApiClient.ActiveTeamSeriesId;
+                    bool teamInFlight = ApiClient.TeamLeaveInFlight;
+                    bool teamBattle = false, teamConfirmed = false, teamTransport = false;
+                    try { RoomExitMarks.Team2v2.TakeAtExit(photonRoomId, out teamBattle, out teamConfirmed); } catch { }
+                    try { string tc; teamTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
+                    var teamLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Team2v2,
+                        teamFence, teamInFlight, teamBattle, teamConfirmed, teamTransport);
+                    Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("2v2-EXIT", teamLeave));
+                    if (teamLeave.Send)
+                    {
+                        try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }
+                    }
+                    if (RoomExitLeaveRule.ClearsBelief(teamLeave))
+                        ApiClient.ActiveTeamSeriesId = null;
+                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))
+                    {
+                        // Fix 2, G2: the usual case is the in-game lease's 15
+                        // minutes from the last ping; a request for the next
+                        // series sent while this seat was still here keeps its
+                        // roster of four through its retries (TryRequestContinuationSeries,
+                        // ApiClient PostRequestWithRetry) and its success takes
+                        // a new 900-second lease from that moment (main.py
+                        // 57493 at a07b60b5), with no latest moment in the
+                        // code, so that case is named without a number.
+                        try { CompetitiveUI.ShowNotification("You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you.", new Color(1f, 0.6f, 0.2f), 8f); } catch { }
+                    }
                 }
                 if ((photonRoomId ?? "").StartsWith("ffa_"))
                 {
@@ -4084,7 +4138,16 @@ namespace CompetitiveRounds
                     try { asmReleased = FfaAssembly.ConsumeRelease(photonRoomId); } catch { }
                     if (!asmHandoff && !asmReleased)
                     {
-                        try { ApiClient.FfaLeaveQueue(FfaMode.GameStartedInRoom ? ApiClient.FfaInRoomExitCause() : "", label: "room_exit"); } catch { }
+                        // OVT-LEAVE-1 turn 2 fix 1: three reads. GameStartedInRoom
+                        // proves a game started here on this seat (or the late
+                        // entry seeded one); ClaimedRoomIs proves the seat came
+                        // back by a readmission claim, which the server issues
+                        // only into a lobby in play, so a return that exits
+                        // before the late entry seeds the game is still in-room;
+                        // FfaInRoomExitCause picks which in-room tag.
+                        bool rdmRoom = false;
+                        try { rdmRoom = FfaReadmit.ClaimedRoomIs(photonRoomId); } catch { }
+                        try { ApiClient.FfaLeaveQueue(RoomExitLeaveRule.FfaExitCause(FfaMode.GameStartedInRoom, rdmRoom, ApiClient.FfaInRoomExitCause), label: "room_exit"); } catch { }
                     }
                     if (!asmHandoff)
                     {
@@ -5793,8 +5856,9 @@ namespace CompetitiveRounds
             catch { }
             isTracking = true;
             // OVT-LEAVE-1: the sticky "a battle started in this room" fact the
-            // ovt_ room exit reads; no game-over path clears it.
-            try { RoomExitMarks.Ovt1v2.NoteBattleStarted(photonRoomId); } catch { }
+            // ovt_ and team_ room exits read, in every mode's marks; no
+            // game-over path clears it.
+            try { RoomExitMarks.EveryBattleStarted(photonRoomId); } catch { }
             gameOverReported = false;
             macroEvidenceDispatched = false;
             // Bug 324: per-GAME cumulative live-point counters (rematches fire

@@ -374,6 +374,16 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // OVT-LEAVE-1 turn 2: the same rule with the 2v2 table, the team
+            // room's marks and the helpers that feed every mode's marks.
+            if (!RunSuite("roomexitleave2v2", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = RoomExitLeaveTeamCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // The built mod DLL's bytes: the standalone variant marker in UTF-16LE,
             // no other variant's marker and no path text; the scanner is proven on
             // planted bytes first, and the case prints the hash of the file it read.

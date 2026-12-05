@@ -140,17 +140,19 @@ namespace CompetitiveRounds
                   !afterOther && !c, "other room=" + YN(afterOther) + " same room=" + YN(c));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             m.TakeAtExit(Room, out b, out c);
             bool battleFirst = b;
             m.TakeAtExit(Room, out b, out c);
-            Check(r, "marks: the battle fact is read at the exit and cleared there",
-                  battleFirst && !b, "first=" + YN(battleFirst) + " second=" + YN(b));
+            Check(r, "marks: the battle fact is read at the exit and kept there, for a return into the same room",
+                  battleFirst && b, "first=" + YN(battleFirst) + " second=" + YN(b));
 
             m = new RoomExitMarks("ovt_");
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
+            m.NoteRoomAssembled(OtherRoom);
             m.NoteRoomJoined(OtherRoom);
             m.TakeAtExit(OtherRoom, out b, out c);
             Check(r, "marks: a join of another room clears the battle fact of the first",
@@ -192,6 +194,7 @@ namespace CompetitiveRounds
             // game 1 started, game 1 over (isTracking is reset by OnGameOver, which never
             // touches the marks), the picks of game 2, then the player's own exit
             var m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             m.NoteConfirmedLeave(Room);
@@ -200,6 +203,7 @@ namespace CompetitiveRounds
                   Is(d, "in_room_exit", "confirmed"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteConfirmedLeave(Room);
             d = Exit(m, Fence, false);
@@ -207,6 +211,7 @@ namespace CompetitiveRounds
                   Is(d, "", "confirmed"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             d = Exit(m, Fence, false);
@@ -214,12 +219,14 @@ namespace CompetitiveRounds
                   Is(d, null, "unclassified"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             d = Exit(m, Fence, false);
             Check(r, "1v2 flow: the first picks, a way out with no confirmed leave sends nothing",
                   Is(d, null, "unclassified"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteBattleStarted(Room);
             d = Exit(m, Fence, true);
@@ -227,12 +234,14 @@ namespace CompetitiveRounds
                   Is(d, null, "transport"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             d = Exit(m, Fence, true);
             Check(r, "1v2 flow: a transport loss in the first picks sends nothing",
                   Is(d, null, "transport"), Got(d));
 
             m = new RoomExitMarks("ovt_");
+            m.NoteRoomAssembled(Room);
             m.NoteRoomJoined(Room);
             m.NoteConfirmedLeave(Room);
             d = Exit(m, Fence, true);
