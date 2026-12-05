@@ -524,7 +524,10 @@ def _h3(src):
     for i, (fname, sig, code) in STANDS_IN.items():
         assert code in _body(src[fname], sig), (i, code)
     end = _body(src[ADM], ALERT_END)
-    assert "CompetitiveUI.OpenConfirm(" in end and "() => ApiClient.AdminRevokeAlert(id, (ok, resp) =>" in end
+    # CLIENT-FOLD-7-FIX1 (P2-F1): the end's answer goes through TicketedArtist, which names the result only
+    # while the page ticket taken at the send is due; the confirm and the request are as before
+    assert "CompetitiveUI.OpenConfirm(" in end and \
+        '() => ApiClient.AdminRevokeAlert(id, TicketedArtist(I18n.Tr("End alert"), (ok, resp) =>' in end
 
 
 def test_h3_every_table_launcher_has_one_site_and_no_hand_placed_twin():
