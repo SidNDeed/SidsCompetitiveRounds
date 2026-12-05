@@ -1661,6 +1661,12 @@ namespace CompetitiveRounds
         private static AdminBars adminServerVersions;
         private static readonly List<AdminAlertRow> adminAlertRows = new List<AdminAlertRow>();
         private static readonly List<GameObject> adminRosterRows = new List<GameObject>();
+        // ROSTER-OWNER-1's owner controls on this page (CLIENT-FOLD-7, the integrator's ruling Q1):
+        // the add button in the roster's head row and one Remove on each roster row (a child of
+        // the row's button, pooled with it). Both are shown only to the owner; the server checks
+        // the owner again on each route (403 owner_only).
+        private static GameObject adminRosterAdd;
+        private static readonly List<GameObject> adminRosterRemove = new List<GameObject>();
 
         private sealed class AdminAlertRow { internal GameObject Row, End; internal object Words; }
 
@@ -1669,6 +1675,7 @@ namespace CompetitiveRounds
             txtAdminState = txtAdminLockState = txtAdminOvTime = txtAdminAlerts = txtAdminRoster = txtAdminArtists = txtAdminTranslators = null;
             adminAlertsBox = adminRosterBox = null; adminAlertsScroll = null; adminServerVersions = null;
             adminAlertRows.Clear(); adminRosterRows.Clear();
+            adminRosterRemove.Clear(); adminRosterAdd = null;
         }
 
         private static void BuildAdminServer(Transform body)
@@ -1700,7 +1707,14 @@ namespace CompetitiveRounds
             txtAdminLockState = AdminWrapped("ASrvL", stateCol.transform, 14f);
             txtAdminOvTime = AdminWrapped("ASrvT", stateCol.transform, 12f);
 
-            txtAdminRoster = AdminCaption("AAdminsT", NewAdminRow("AAdminsHead", rosterCol.transform, 28f).transform, 16f);
+            var rosterHead = NewAdminRow("AAdminsHead", rosterCol.transform, 28f);
+            txtAdminRoster = AdminCaption("AAdminsT", rosterHead.transform, 16f);
+            // The owner's add stands in the roster's head row, as the alerts' compose button
+            // stands in theirs; FillAdminServer shows it only while the roster answer said
+            // this caller is the owner.
+            adminRosterAdd = UIFactory.CreateButton("AAdminAdd", rosterHead.transform, "Add an admin...", 13f, C_WHITE,
+                AdminVerdictColour("Add an admin...", true), StartAdminRosterAddFlow, sizeDelta: AdminLauncherSize("Add an admin..."));
+            adminRosterAdd.SetActive(false);
             var rosterSV = UIFactory.CreateScrollView("AAdminsSV", rosterCol.transform, spacing: 2);
             UIFactory.AddLE(rosterSV.scrollGO, minH: 100, flexH: 1);
             adminRosterBox = rosterSV.content.transform;
@@ -1888,13 +1902,21 @@ namespace CompetitiveRounds
                     UIFactory.SetAlign(t, UIFactory.AlignMidLeft); UIFactory.FitOneLine(t);
                     AdminCharts.Fill(AdminCharts.Go(t), 8f, 0f, 8f, 0f);
                     adminRosterRows.Add(row);
+                    adminRosterRemove.Add(NewAdminRosterRemove(i, row));
                 }
                 string steamId = admins[i].steam_id ?? "";
+                string rowName = admins[i].display_name;
                 var txt = UIFactory.GetButtonText(adminRosterRows[i]);
                 adminRosterRows[i].SetActive(true);
-                UIFactory.SetTextRaw(txt, UIFactory.FitToWidth(txt, AdminRosterLabel(steamId), AdminPageRules.ThirdWidth - 24));
+                // Set at every fill, both ways: a pooled row never keeps another admin's Remove.
+                bool removable = AdminRosterRemovable(steamId);
+                adminRosterRemove[i].SetActive(removable);
+                float removeW = removable ? AdminMenuRules.VerdictWidth(I18n.Tr("Remove")) + 4f : 0f;
+                UIFactory.SetTextRaw(txt, UIFactory.FitToWidth(txt, AdminRosterLabel(steamId), AdminPageRules.ThirdWidth - 24 - removeW));
                 WireButton(adminRosterRows[i], steamId, () => ShowAdminRosterEntry(steamId));
+                WireButton(adminRosterRemove[i], steamId, () => ConfirmAdminRosterRemove(MatchTracker.LocalSteamId, steamId, rowName));
             }
+            if (adminRosterAdd != null) adminRosterAdd.SetActive(ApiClient.AdminViewerIsOwner);
             int artists = ApiClient.CachedAllArtists != null ? ApiClient.CachedAllArtists.Count : 0, translators = ApiClient.CachedI18nGrants != null ? ApiClient.CachedI18nGrants.Count : 0;
             // F7: the roles show the number of holders beside their four buttons (ORDER A1); the
             // holders themselves are the Revoke pickers' lists (RULING-ADMIN-UI-Q1 point 2).
@@ -1959,6 +1981,97 @@ namespace CompetitiveRounds
               + I18n.TrF("Granted: {0}", AdminDisplay(e.granted_at, 40)) + "\n"
               + I18n.TrF("Granted by: {0}", AdminDisplay(string.IsNullOrEmpty(e.granted_by_name) ? e.granted_by_steam_id : e.granted_by_name, 60)) + "\n\n"
               + I18n.TrF("Notes: {0}", string.IsNullOrEmpty(e.notes) ? I18n.Tr("none") : AdminDisplay(e.notes, 600)));
+        }
+
+        /* ROSTER-OWNER-1 (O8), the owner's add and remove, ported from the roster
+         * picker onto this page (CLIENT-FOLD-7, the integrator's ruling Q1). The
+         * gates read ApiClient.AdminViewerIsOwner, which AdminRosterRules'
+         * ParseViewerIsOwner reads from the roster answer: true only when the
+         * server proved this caller the owner. The server checks the owner again
+         * on each route (403 owner_only) and keeps the owner's own row (409
+         * owner_row_kept). Each confirm captures the ids when it opens, so a
+         * refresh between the question and Yes cannot retarget it; only Yes
+         * sends. Each answer goes through the ticket helpers (ShowModerationResult:
+         * a refusal shows the server's words, a late answer only its outcome),
+         * and after a success the page reads its lists again. */
+
+        /// <summary>A roster row offers Remove only to the owner, and never on the
+        /// owner's own row (nor while the local id is unknown).</summary>
+        private static bool AdminRosterRemovable(string steamId)
+        {
+            string me = MatchTracker.LocalSteamId;
+            return ApiClient.AdminViewerIsOwner && !string.IsNullOrEmpty(me) && !string.IsNullOrEmpty(steamId) && steamId != me;
+        }
+
+        /// <summary>A roster row's Remove: a verdict button inside the row's button,
+        /// at its right edge, out of the row's layout; hidden until a fill shows it.</summary>
+        private static GameObject NewAdminRosterRemove(int i, GameObject row)
+        {
+            float w = AdminMenuRules.VerdictWidth(I18n.Tr("Remove"));
+            var b = UIFactory.CreateButton("AARX" + i, row.transform, "Remove", 11f, C_WHITE, AdminVerdictColour("Remove", true), null, sizeDelta: new Vector2(w, 20));
+            try
+            {
+                var bf = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+                if (UIFactory.tLE != null)
+                {
+                    var le = b.GetComponent(UIFactory.tLE) ?? b.AddComponent(UIFactory.tLE);
+                    UIFactory.tLE.GetProperty("ignoreLayout", bf)?.SetValue(le, true);
+                }
+            }
+            catch { }
+            var rt = b.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 0.5f); rt.anchorMax = new Vector2(1f, 0.5f); rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-2f, 0f); rt.sizeDelta = new Vector2(w, 20f);
+            b.SetActive(false);
+            return b;
+        }
+
+        private static void StartAdminRosterAddFlow()
+        {
+            var sid = MatchTracker.LocalSteamId;
+            if (string.IsNullOrEmpty(sid) || !ApiClient.AdminViewerIsOwner) return;
+            CompetitiveUI.OpenArtistInput(I18n.Tr("Add an admin"), I18n.Tr("Target Steam ID"), "", raw =>
+            {
+                string target = (raw ?? "").Trim();
+                if (string.IsNullOrEmpty(target)) return;
+                CompetitiveUI.OpenConfirm(
+                    I18n.TrF("Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.",
+                             AdminDisplay(target, 40)),
+                    () => ApiClient.AdminRosterAdd(sid, target, Ticketed((mtk, ok, resp) =>
+                    {
+                        ShowModerationResult(mtk, ok, I18n.Tr("Add an admin"), AdminRosterOkText(resp, target), resp);
+                        if (ok) AdminServerChanged();
+                    })));
+            });
+        }
+
+        private static void ConfirmAdminRosterRemove(string sid, string targetSteamId, string displayName)
+        {
+            if (string.IsNullOrEmpty(sid) || !AdminRosterRemovable(targetSteamId)) return;
+            string who = AdminDisplay(string.IsNullOrEmpty(displayName) ? targetSteamId : displayName, 28);
+            CompetitiveUI.OpenConfirm(
+                I18n.TrF("Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.", who, targetSteamId),
+                () => ApiClient.AdminRosterRemove(sid, targetSteamId, Ticketed((mtk, ok, resp) =>
+                {
+                    ShowModerationResult(mtk, ok, I18n.Tr("Remove an admin"), AdminRosterOkText(resp, targetSteamId), resp);
+                    if (ok) AdminServerChanged();
+                })));
+        }
+
+        /// <summary>The success toast from the server's status word: a press that
+        /// changed nothing (already_admin, not_admin) says so.</summary>
+        private static string AdminRosterOkText(string resp, string targetSteamId)
+        {
+            string status = ApiClient.ExtractJsonStringPublic(resp ?? "", "status");
+            string id = AdminDisplay(targetSteamId, 40);
+            switch (status)
+            {
+                case "added": return I18n.TrF("Added to the admin list: {0}", id);
+                case "already_admin": return I18n.TrF("Already on the admin list: {0}", id);
+                case "removed": return I18n.TrF("Removed from the admin list: {0}", id);
+                case "not_admin": return I18n.TrF("Not on the admin list: {0}", id);
+                default: return I18n.TrF("Admin list updated: {0}", id);
+            }
         }
     }
 }
