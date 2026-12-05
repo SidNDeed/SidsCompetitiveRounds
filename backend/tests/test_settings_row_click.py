@@ -3626,6 +3626,12 @@ G19_K_PURE.update({
     'ApiClient.PcTopLevel': 'ApiClient.cs:6172: parses the response it is given',
     'MailClient.RetryAfterSeconds': 'MailClient.cs:396: parses the response it is given',
     'MailClient.ErrorDetail': 'MailClient.cs:424: parses the response it is given',
+    # client fold 7 fix 1, P-G19: the admin roster flows (ROSTER-OWNER-1's port, 6958fdf2) word their confirm
+    # and result text by these two; each body reads only its arguments: AdminDisplay a StringBuilder over its
+    # value, then Trunc; AdminRosterOkText the answer's status word (ExtractJsonStringPublic of the answer it
+    # is given), AdminDisplay of the id it is given and I18n.TrF. The E2 lint reads both bodies.
+    'AdminDisplay': 'NativeUI.cs:24511: flattens and truncates the value it is given',
+    'AdminRosterOkText': "NativeUI.Admin.cs:2063: the result text of the answer and the id it is given",
 })
 G19_K_LOCAL.update({
     'LocalId': "PlayerCardsUI.cs:279: the local player's own steam id",
@@ -3829,6 +3835,28 @@ G19_SITE_ACCEPT.update({
     # CLIENT-FOLD-6 FIX 1C C8: the cosmetic load keeps its own ticket in a static as well as in the completion's local,
     # so the local is no longer one the guard alone reads and the ticket's call is judged here like CreateShopRow's.
     ('NativeUI.cs', 'StartCosmeticPlacementAdjustment', 'SurfaceTicket'): _G19_TICKET,
+})
+# client fold 7 fix 1, P-G19: the page-ticket wrappers P2-F1 (07d001c5) put on the artist and admin
+# answers and the Records UI's removal, and the admin roster's add flow (ROSTER-OWNER-1's port,
+# 6958fdf2), each judged at its definition (cited, so the E2 lint reads its body). Ticketed and
+# TicketedArtist take the surface ticket at the send (the count M4's rows accept per site) and return
+# the answer's completion; SurfaceDue compares a ticket with this client's own count and page;
+# ModerationShown is a function of its arguments. The statement calls show the answer's result, queue
+# an admin toast, ask the Server page's read again on that page, or post their arguments.
+G19_K_LOCAL.update({
+    'Ticketed': "NativeUI.cs:25187: takes this client's surface ticket at the send and returns the answer's completion",
+    'TicketedArtist': "NativeUI.cs:10937: Ticketed over the artist result notice of the words it is given",
+    'SurfaceDue': "NativeUI.cs:2870: compares the ticket it is given with this client's own request count and page",
+})
+G19_K_PURE.update({
+    'OverlayRules.ModerationShown': "OverlayRules.cs:186: the text its arguments choose",
+})
+G19_K_CALL = dict(G19_K_CALL, **{
+    'ShowModerationResult': ('NativeUI.cs:25168', "shows the answer's result under the page ticket it is given", ()),
+    'ShowModerationLate': ('NativeUI.cs:25179', "queues an admin toast of its text", ()),
+    'AdminServerChanged': ('NativeUI.Admin.cs:1865', "asks the Server page's read again while that page is shown", ()),
+    'ApiClient.AdminRosterAdd': ('ApiClient.cs:9887', 'posts its arguments', ()),
+    'ApiClient.AdminRosterRemove': ('ApiClient.cs:9897', 'posts its arguments', ()),
 })
 _G19_LAM =re.compile(r"(\(\s*[^()]*\)|\b\w+)\s*=>|\bdelegate\s*(\([^()]*\))?\s*(?=\{)")
 _G19_DECL = re.compile(r"(?:\b(var|[A-Za-z_][\w.]*(?:<[^<>;=()]*(?:<[^<>;=()]*>)?[^<>;=()]*>)?(?:\[\])?\??)\s+(\w+)\s*(?==|;|\bin\b|\)|,))"
@@ -4743,6 +4771,13 @@ G19_REACH_REVIEWED = {
     ("ApiClient.FfaJoinLobby", "ApiClient.ffaGen"): "the lobby generation (as FfaCreateLobby)",
     ("CompetitiveUI.OpenCosmeticTestPreview", "CompetitiveUI.cosTestInitialOffset"):
         "the preview's own offset, read on the line after the call assigns it from its argument",
+    # client fold 7 fix 1, P-G19: the page ticket's own state (M4) decides only whether an answer may open
+    # its popup on the page that sent it, and the shown tab only whether the Server page is read again
+    ("SurfaceDue", "NativeUI.surfaceAsked"): "this client's own count of surface requests: it can only hold back a popup",
+    ("SurfaceDue", "NativeUI.surfacePageAt"): "the page the last surface request was sent from (as above)",
+    ("SurfaceDue", "NativeUI.PageEpoch"): "this client's own page count (as above)",
+    ("SurfaceDue", "NativeUI.isOpen"): "whether this client's menu is open (as above)",
+    ("AdminServerChanged", "NativeUI.currentTab"): "the shown tab: it decides only whether the Server page's read is asked again",
 }
 _G19_REQ_CALL = re.compile(r"(?<![\w.])(?:GetRequest|PostRequest\w*|SendRequest)\s*\(")
 _G19_RESPF = {}

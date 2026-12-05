@@ -2028,7 +2028,7 @@ namespace CompetitiveRounds
 
         private static void StartAdminRosterAddFlow()
         {
-            var sid = MatchTracker.LocalSteamId;
+            string sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || !ApiClient.AdminViewerIsOwner) return;
             CompetitiveUI.OpenArtistInput(I18n.Tr("Add an admin"), I18n.Tr("Target Steam ID"), "", raw =>
             {
