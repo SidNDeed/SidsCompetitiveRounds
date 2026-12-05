@@ -50,7 +50,7 @@ OLD = ["Couldn't confirm queue leave — the server will clear you shortly.",
 CAT_SIGS = tuple("private static readonly Dictionary<string, string> %s = " % c for c in ("ES", "RU", "UK", "SV"))
 TEAMPOLL = "private static void ParseTeamQueuePoll("
 OVTPOLL = "public static void UpdateOvtQueuePoll(bool force)"
-TAKE = "internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave)"
+TAKE = "internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave, out string confirmedFence)"
 JOINED = "internal void NoteRoomJoined(string room)"
 HELD = "internal static bool TellsSeatHeld(Decision d)"
 FFACAUSE = "internal static string FfaExitCause(bool gameStartedInRoom, bool readmittedIntoRoom, Func<string> inRoomCause)"
@@ -119,7 +119,7 @@ def _ctl_in_send(src):
 def test_u2_the_team_leave_is_decided_and_sent_inside_the_team_exit_branch_before_any_clear():
     def claim(src):
         br = _team_branch(src)
-        for op in ("ApiClient.TeamRoomExitLeave(", "RoomExitLeaveRule.Decide(", "RoomExitMarks.Team2v2.TakeAtExit(",
+        for op in ("ApiClient.TeamRoomExitLeave(", "ApiClient.TeamRoomExit(", "RoomExitLeaveRule.Decide(", "RoomExitMarks.Team2v2.TakeAtExit(",
                    "ApiClient.ActiveTeamSeriesId = null;", "RoomExitLeaveRule.LogLine(\"2v2-EXIT\", teamLeave)",
                    "RoomExitLeaveRule.ClearsBelief(teamLeave)"):
             assert br.count(op) == 1, (op, br.count(op))
@@ -131,6 +131,9 @@ def test_u2_the_team_leave_is_decided_and_sent_inside_the_team_exit_branch_befor
                "teamFence, teamInFlight, teamBattle, teamConfirmed, teamTransport)",
                "Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine(\"2v2-EXIT\", teamLeave))",
                "if (teamLeave.Send)",
+               "if (teamLeave.Cause == RoomExitLeaveRule.RoomExitRoute)",
+               "ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, teamFence)",
+               "else",
                "ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId)",
                "if (RoomExitLeaveRule.ClearsBelief(teamLeave))",
                "ApiClient.ActiveTeamSeriesId = null;")
@@ -138,12 +141,13 @@ def test_u2_the_team_leave_is_decided_and_sent_inside_the_team_exit_branch_befor
         # team belief, both in this branch, and never the gated menu leave
         block = _code(_exit_block(src))
         assert block.count("TeamRoomExitLeave(") == 1
+        assert block.count("TeamRoomExit(") == 1, "one room-exit call in the exit block (LEAVE-FREE-1's 2v2 cell)"
         assert block.count("ActiveTeamSeriesId = null") == 1
         assert "LeaveTeamQueue(" not in block and "AbandonTeamAssembly(" not in block
         assert "isTracking" not in br
 
     def call_after_clear(src):
-        s = _replace(src, GSW, "                        try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }\n", "")
+        s = _replace(src, GSW, "                            try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }\n", "")
         return _replace(s, GSW, "                        ApiClient.ActiveTeamSeriesId = null;\n                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))\n",
                         "                        ApiClient.ActiveTeamSeriesId = null;\n"
                         "                    if (teamLeave.Send) { try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { } }\n"
@@ -153,7 +157,13 @@ def test_u2_the_team_leave_is_decided_and_sent_inside_the_team_exit_branch_befor
         return _replace(src, GSW, "                    string teamFence = ApiClient.ActiveTeamSeriesId;\n",
                         "                    string teamFence = ApiClient.ActiveTeamSeriesId;\n"
                         "                    ApiClient.ActiveTeamSeriesId = null;\n")
-    for mutation in (call_after_clear, eager_clear):
+    def room_exit_after_clear(src):
+        s = _replace(src, GSW, "                            try { ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, teamFence); } catch { }\n", "")
+        return _replace(s, GSW, "                        ApiClient.ActiveTeamSeriesId = null;\n                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))\n",
+                        "                        ApiClient.ActiveTeamSeriesId = null;\n"
+                        "                    if (teamLeave.Send) { try { ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, ApiClient.ActiveTeamSeriesId); } catch { } }\n"
+                        "                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))\n")
+    for mutation in (call_after_clear, eager_clear, room_exit_after_clear):
         _check(claim, mutation, _ctl_in_team)
 
 
@@ -327,10 +337,12 @@ def test_g1_the_record_is_read_once_when_attached_and_written_at_the_landing_bef
         return _replace(src, RR, "            _joined.Add(room);\n            Record.Note(room);\n", "            _joined.Add(room);\n")
 
     def written_at_the_exit(src):
+        # the exit's working body after LEAVE-FREE-1's merge hands back the
+        # confirmed fence between the read and the consume (client fold 7 fix 1)
         s = not_written(src)
-        return _replace(s, RR, "            confirmedLeave = _confirmedRoom != null && string.Equals(_confirmedRoom, room, StringComparison.Ordinal);\n"
+        return _replace(s, RR, "            confirmedFence = confirmedLeave ? _confirmedFence : null;\n"
                                "            _confirmedRoom = null;\n",
-                        "            confirmedLeave = _confirmedRoom != null && string.Equals(_confirmedRoom, room, StringComparison.Ordinal);\n"
+                        "            confirmedFence = confirmedLeave ? _confirmedFence : null;\n"
                         "            _confirmedRoom = null;\n            Record.Note(room);\n")
 
     def never_attached(src):

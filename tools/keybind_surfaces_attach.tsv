@@ -393,11 +393,11 @@ member	GameStateWatcher.cs:IdentifyLocalPlayer	68e7fee413b92356
 member	GameStateWatcher.cs:Initialize	2d1a6f6174d0678e
 member	GameStateWatcher.cs:NoteIdentityTransition	bae0ed9379cf5b3f
 member	GameStateWatcher.cs:OnFfaMatchStarted	ec1dbc31bfeddaa9
-member	GameStateWatcher.cs:OnMatchStarted	d5409a63750b2155
+member	GameStateWatcher.cs:OnMatchStarted	e4e30cc18939a527
 member	GameStateWatcher.cs:OnUnityLog	b2961d854dc1f323
 member	GameStateWatcher.cs:Poll	490062338180f342
 member	GameStateWatcher.cs:PollMatchState	3464b4be1afc5846
-member	GameStateWatcher.cs:PollRoomState	d6cdfd3816014214
+member	GameStateWatcher.cs:PollRoomState	2fb1a2d8cd93a7af
 member	GameStateWatcher.cs:RegisterLogListener	301ade8829df5907
 member	GameStateWatcher.cs:UnregisterLogListener	b27b02516b8cbd6f
 member	IdleShowcase.cs:Advance	cfc5e0529ce0a8b9
@@ -555,15 +555,15 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	3c47242c2b42593e	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	a9e982f0aab1aaf6	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	7868a9490d81eaf2	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	9ccadd39b56f5008	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	119	211	8fd9c280f5bd220a	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	119	211	f445aed6e5edcaf6	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	119	210	0bb77006fc61fcc2	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	119	210	938f2cc7d1b62c5e	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	119	210	c2c46d6d445812af	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	122	213	e761ad4515e2afff	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	119	211	4f2afff5a06e2d8a	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	119	211	6b5bd32d024da637	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	119	210	9989167ea9cdf08d	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	119	210	03a0db3e33278d7f	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	119	210	2516186e5d941ecc	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	122	213	4f8e248cce4965ca	attached	CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.cs:BuildPage,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
-sink	Keybinds.cs:OnRoundStart	9	9	0a1d2ad1d7206144	attached	GameStateWatcher.cs:PollMatchState
+sink	Keybinds.cs:OnRoundStart	9	9	ff01e0519a086c02	attached	GameStateWatcher.cs:PollMatchState
 sink	Keybinds.cs:RefreshAll	2	1	fb6a0440324c0395	attached	Keybinds.cs:CommitRows
 sink	NativeUI.Keybinds.cs:KbRefreshNamedDescs	2	1	302cbc5aa531339f	attached	NativeUI.Keybinds.cs:KeybindPaintAll
 sink	NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue	2	1	9d99563b94be4109	attached	NativeUI.Settings.cs:SettingsShowExtras
