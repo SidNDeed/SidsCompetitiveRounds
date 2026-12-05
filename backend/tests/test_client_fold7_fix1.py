@@ -348,3 +348,117 @@ def test_p2f4_a_press_on_a_series_the_report_refuses_shows_the_reports_translate
         s, SRV, 'return I18n.Tr("This report is not available");', "return e;")), ctl)
     _check(_not_found_view, _m("M-P2-F4-6 the view shows the raw failure text", lambda s: _replace(
         s, SRV, "GUI.Label(body, ErrorMessage(errorText), stCenter);", "GUI.Label(body, errorText, stCenter);")), ctl)
+
+
+# == Part 3, ROUND-T2 R1: the exits read the departing room's own record ============================
+# The harness cannot compile GameStateWatcher, ApiClient, EscLeaveRow or TeamHoldReturn; their wiring is pinned
+# here by operation, each claim with mutants that put a process-wide read or write back.
+GSW, EXIT_OPEN, EXIT_FFA = "GameStateWatcher.cs", 'if ((photonRoomId ?? "").StartsWith("ovt_"))', 'if ((photonRoomId ?? "").StartsWith("ffa_"))'
+HOLD = "TeamHoldReturn.cs"
+
+
+def _exit_span(src):
+    c = _code(src[GSW])
+    a = c.index(EXIT_OPEN)
+    return c[a:c.index(EXIT_FFA, a)]
+
+
+def _exits_read_the_record(src):
+    x = _exit_span(src)
+    for table in ("Ovt1v2", "Team2v2", "Ranked1v1"):
+        assert x.count("RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.%s, RoomExitMarks.%s," % (table, table)) == 1, table
+    for decl in ("string ovtFence = ovtPlan.Fence;", "string teamFence = teamPlan.Fence;", "string rankedFence = rankedPlan.Fence;"):
+        assert x.count(decl) == 1, decl
+    for send in ("ApiClient.OvtLeaveQueue(ovtLeave.Cause, ovtFence)", "ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, teamFence)",
+                 "ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, teamFence)",
+                 "ApiClient.RankedRoomExit(MatchTracker.LocalSteamId, rankedFence)"):
+        assert x.count(send) == 1, send
+    # the process-wide state: read only inside the guarded clears, written only by them
+    assert x.count("ApiClient.ActiveTeamSeriesId") == 2 and x.count("RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence)") == 1
+    assert x.count("ApiClient.ActiveOvt1v2SeriesId") == 2 and x.count("RoomExitLeaveRule.ClearsOvtBelief(ApiClient.ActiveOvt1v2SeriesId, ovtFence)") == 1
+    for gone in ("ApiClient.ActiveRankedSeriesId", "TeamLeaveInFlight", "OvtQueueStatus", "RoomExitLeaveRule.Decide(", ".TakeAtExit("):
+        assert gone not in x, gone
+    assert "TeamLeaveInFlight" not in _code(src[AC]), "the process-wide team in-flight read is back"
+
+
+def test_p3r1_every_exit_branch_plans_from_the_departing_rooms_record_and_clears_only_its_own_belief():
+    ctl = _comment_in(GSW, "                    var teamLeave = teamPlan.Leave;\n")
+    for name, old, new in (
+            ("M-R1-W1 the 2v2 fence read process-wide again", "string teamFence = teamPlan.Fence;", "string teamFence = ApiClient.ActiveTeamSeriesId;"),
+            ("M-R1-W2 the 1v2 fence read process-wide again", "string ovtFence = ovtPlan.Fence;", "string ovtFence = ApiClient.ActiveOvt1v2SeriesId;"),
+            ("M-R1-W3 the ranked fence read from the binding again", "string rankedFence = rankedPlan.Fence;", "string rankedFence = ApiClient.ActiveRankedSeriesId;"),
+            ("M-R1-W4 the 1v2 leave held by the process-wide in-flight state", "var ovtLeave = ovtPlan.Leave;",
+             'var ovtLeave = ApiClient.OvtQueueStatus == "leaving" ? default(RoomExitLeaveRule.Decision) : ovtPlan.Leave;'),
+            ("M-R1-W5 the 2v2 belief cleared unguarded", "RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence)",
+             "RoomExitLeaveRule.ClearsBelief(teamLeave)"),
+            ("M-R1-W6 the 1v2 belief cleared unguarded", "if (RoomExitLeaveRule.ClearsOvtBelief(ApiClient.ActiveOvt1v2SeriesId, ovtFence))", "if (true)"),
+            ("M-R1-W7 the 2v2 untagged leave reads the fence itself again", "ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, teamFence)",
+             "ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, ApiClient.ActiveTeamSeriesId)")):
+        _check(_exits_read_the_record, _m(name, lambda s, o=old, n=new: _replace(s, GSW, o, n)), ctl)
+
+
+WRITES = (
+    (AC, "private static void ParseTeamQueuePoll(", "RoomExitMarks.BindEverySeries(data.room_name, data.series_id);"),
+    (AC, "public static void RequestContinuationSeries(", "RoomExitMarks.BindEverySeries(roomId, sid);"),
+    (AC, "public static void RequestOvtContinuationSeries(", "RoomExitMarks.BindEverySeries(roomId, sidNew);"),
+    (AC, "public static void PublishActiveSeries(string seriesId, string room)", "RoomExitMarks.BindEverySeries(room, seriesId);"),
+    (HOLD, "private static void Stage(TeamHoldNet.MineAnswer offer, TeamHoldNet.ClaimAnswer a)", "RoomExitMarks.BindEverySeries(a.Room, a.SeriesId);"),
+)
+
+
+def _every_path_in_writes_the_record(src):
+    for f, sig, op in WRITES:
+        assert _body(src[f], sig).count(op) == 1, (sig, op)
+    ovt = _code(src[AC])
+    assert ovt.count('RoomExitMarks.BindEverySeries(room, ExtractJsonString(resp, "series_id"));') == 1
+    _order(ovt, 'RoomExitMarks.BindEverySeries(room, ExtractJsonString(resp, "series_id"));',
+           'Plugin.SetPendingRoom(room, region, ExtractJsonString(resp, "rules_prop"), ExtractRulesSrc(resp));\n                        Plugin.Log.LogInfo($"[1v2] All ready!')
+    assert _code(src[AC]).count("RoomExitMarks.BindEverySeries(") + _code(src[HOLD]).count("RoomExitMarks.BindEverySeries(") == 6
+    # the report's end of the binding and the 2v2 completion touch no record
+    assert "RoomExitMarks" not in _body(src[AC], "public static void ClearActiveSeries()")
+
+
+def test_p3r1_every_path_into_a_room_writes_its_series_and_the_report_writes_none():
+    ctl = _comment_in(HOLD, "            if (offer.Mode == TeamHoldRules.MODE_TEAM) Plugin.SetPending2v2Slot(a.Slot);\n")
+    _check(_every_path_in_writes_the_record, _m("M-R1-P1 the readmission writes no record", lambda s: _replace(
+        s, HOLD, "            try { RoomExitMarks.BindEverySeries(a.Room, a.SeriesId); } catch { }\n", "")), ctl)
+    _check(_every_path_in_writes_the_record, _m("M-R1-P2 the ranked binding writes no record", lambda s: _replace(
+        s, AC, "            try { RoomExitMarks.BindEverySeries(room, seriesId); } catch { }\n", "")), ctl)
+    _check(_every_path_in_writes_the_record, _m("M-R1-P3 the report ends the room's record", lambda s: _replace_within(
+        s, AC, "public static void ClearActiveSeries()", "H2HRules.RoomSession.OnSeriesEnded(ref roomSession);",
+        "H2HRules.RoomSession.OnSeriesEnded(ref roomSession); RoomExitMarks.Ranked1v1.NoteLeaveEnded(ActiveRankedSeriesId);")), ctl)
+
+
+MARKS = (
+    ("public static void TeamRoomExitLeave(string steamId, string fenceSeriesId)", "Team2v2", "fenceSeriesId"),
+    ("public static void AbandonTeamAssembly(string steamId)", "Team2v2", "fenceSeriesId"),
+    ("public static void LeaveTeamQueue(", "Team2v2", "fenceSeriesId"),
+    ("public static void TeamRoomExit(string steamId, string seriesId)", "Team2v2", "seriesId"),
+    ("public static void RankedRoomExit(string steamId, string seriesId)", "Ranked1v1", "seriesId"),
+    ("public static void OvtLeaveQueue(string cause =", "Ovt1v2", "fenceSeriesId"),   # a literal in a signature is masked
+)
+
+
+def _every_leave_marks_its_rooms(src):
+    for sig, mode, fence in MARKS:
+        b = _body(src[AC], sig)
+        sent = "RoomExitMarks.%s.NoteLeaveSent(%s, Time.realtimeSinceStartup);" % (mode, fence)
+        ended = "RoomExitMarks.%s.NoteLeaveEnded(%s);" % (mode, fence)
+        assert b.count(sent) == 1 and b.count(ended) == 1, sig
+        _order(b, sent, ended)
+    ovt = _body(src[AC], MARKS[-1][0])
+    _in(ovt, 'if (OvtQueueStatus == "leaving"\n                && (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;',
+        "string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;", "_ovtLeavingFence = fenceSeriesId;")
+    team = _body(src[AC], MARKS[0][0])
+    assert "ActiveTeamSeriesId;" not in team.split("PostRequestWithRetry(")[0], "the untagged leave reads its fence itself again"
+
+
+def test_p3r1_every_leave_notes_itself_on_the_rooms_naming_its_series_until_its_answer():
+    ctl = _comment_in(AC, "        public static void TeamRoomExitLeave(string steamId, string fenceSeriesId)\n")
+    _check(_every_leave_marks_its_rooms, _m("M-R1-F1 the untagged leave marks nothing", lambda s: _replace(
+        s, AC, "            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }\n            string leaveUrl = $\"{baseUrl}/api/v1/team/queue/leave?steam_id={Escape(steamId)}\"\n                              + $\"&expected_series_id",
+        "            string leaveUrl = $\"{baseUrl}/api/v1/team/queue/leave?steam_id={Escape(steamId)}\"\n                              + $\"&expected_series_id")), ctl)
+    _check(_every_leave_marks_its_rooms, _m("M-R1-F2 the 1v2 exit's leave held by any leave in flight", lambda s: _replace(
+        s, AC, "&& (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;", ") return;")), ctl)
+    _check(_every_leave_marks_its_rooms, _m("M-R1-F3 the ranked room-exit's answer ends nothing", lambda s: _replace(
+        s, AC, "ok => { try { RoomExitMarks.Ranked1v1.NoteLeaveEnded(seriesId); } catch { } });", "null);")), ctl)

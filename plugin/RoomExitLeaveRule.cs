@@ -151,12 +151,65 @@ namespace CompetitiveRounds
             return string.Equals(d.Why, WhyConfirmed, StringComparison.Ordinal);
         }
 
+        /// <summary>ROUND-T2 R1: the 2v2 exit's clear of the process-wide
+        /// belief `belief`: in a confirmed cell, and only while the belief
+        /// names the departing room's own series `fence`. A match for the
+        /// next series staged from inside the room keeps its belief.</summary>
+        internal static bool ClearsBelief(Decision d, string belief, string fence)
+        {
+            return ClearsBelief(d) && !string.IsNullOrEmpty(fence)
+                   && string.Equals(belief, fence, StringComparison.Ordinal);
+        }
+
+        /// <summary>ROUND-T2 R1: the 1v2 exit clears its belief at every way
+        /// out, as before, but only while it names the departing room's own
+        /// series, or when the room has no record (no room-bound series to
+        /// tell the belief apart from).</summary>
+        internal static bool ClearsOvtBelief(string belief, string fence)
+        {
+            return string.IsNullOrEmpty(fence) || string.Equals(belief, fence, StringComparison.Ordinal);
+        }
+
         /// <summary>Whether the exit clears the belief while sending nothing,
         /// so the server still holds the seat and the player is told so (the
         /// 2v2 confirmed leave after a battle).</summary>
         internal static bool TellsSeatHeld(Decision d)
         {
             return ClearsBelief(d) && !d.Send;
+        }
+
+        /// <summary>ROUND-T2 R1: what one exit decides, and the series id its
+        /// call names.</summary>
+        internal readonly struct ExitPlan
+        {
+            internal ExitPlan(Decision leave, string fence)
+            {
+                Leave = leave; Fence = fence;
+            }
+
+            internal Decision Leave { get; }
+
+            /// <summary>The series id the departing room's record names (null
+            /// with no record): the fence of the call the plan sends.</summary>
+            internal string Fence { get; }
+        }
+
+        /// <summary>ROUND-T2 R1: the exit's one read. The fence, the in-flight
+        /// marker, the battle fact and the confirmed leave all come from the
+        /// departing room's own record in `marks` (RoomExitMarks), never from
+        /// a process-wide series id or in-flight flag: a match for the next
+        /// series staged from inside this room, a report that ends a binding,
+        /// or another room's leave still in flight changes no other room's
+        /// record. The transport cause is the exit's own way out. A record that
+        /// cannot be read plans as no fence: nothing is sent.</summary>
+        internal static ExitPlan PlanExit(LeaveTable table, RoomExitMarks marks, string room, float now,
+                                          bool transportCause)
+        {
+            bool battleStarted = false, confirmedLeave = false, inFlight = false;
+            string fence = null;
+            try { marks.TakeAtExit(room, now, out battleStarted, out confirmedLeave, out fence, out inFlight); }
+            catch { fence = null; }
+            return new ExitPlan(Decide(table, fence, inFlight, battleStarted, confirmedLeave, transportCause), fence);
         }
 
         /// <summary>The FFA room exit's cause. An in-room cause when a game
@@ -319,22 +372,45 @@ namespace CompetitiveRounds
             foreach (var m in Every) m.NoteRoomAssembled(room);
         }
 
-        /// <summary>LEAVE-FREE: the ranked 1v1 rooms' marks. Their confirmed
-        /// leave carries the series id taken at the leave: the room-bound id
-        /// is gone by the time the polled exit reads the marks. They stand
+        /// <summary>LEAVE-FREE: the ranked 1v1 rooms' marks. They stand
         /// OUTSIDE the Every list, over a record of their own in memory: no
         /// poll assembles a ranked room, the ranked table sends the same in
         /// both phases, and the installation's record of landings stays the
-        /// 2v2 and 1v2 rooms' alone. Their three feeds (the confirmed leave
-        /// with its series id, the landing, the battle start) call them by
-        /// name beside the Every* helpers.</summary>
+        /// 2v2 and 1v2 rooms' alone. Their three feeds (the confirmed leave,
+        /// the landing, the battle start) call them by name beside the Every*
+        /// helpers. Their series comes from the binding's one writer
+        /// (ApiClient.PublishActiveSeries), through BindEverySeries, and stays
+        /// when a game's report ends the binding (ROUND-T2 R1, M2).</summary>
         internal static readonly RoomExitMarks Ranked1v1 = new RoomExitMarks("ranked_");
+
+        /// <summary>ROUND-T2 R1: a path into a room names the series that
+        /// room's exit call names: the 2v2 and 1v2 ready_join answers, their
+        /// continuation answers (the same room, a new series), a readmission
+        /// or a return after a relaunch (TeamHoldReturn.Stage), and the ranked
+        /// binding (ApiClient.PublishActiveSeries). Only the mode covering the
+        /// room keeps it; every other room's record is untouched.</summary>
+        internal static void BindEverySeries(string room, string series)
+        {
+            foreach (var m in Every) m.BindSeries(room, series);
+            Ranked1v1.BindSeries(room, series);
+        }
+
+        /// <summary>The longest a leave reads in flight without its answer:
+        /// ApiClient's LEAVE_STUCK_TIMEOUT, so an answer that never comes (its
+        /// coroutine host gone) holds no exit for longer.</summary>
+        internal const float LeaveInFlightBound = 45f;
 
         private readonly string _prefix;
         private readonly RoomLandingRecord _record;
         private string _confirmedRoom;
-        private string _confirmedFence;
         private string _battleRoom;
+        // ROUND-T2 R1: the battle fact of a confirmed departure not yet planned,
+        // carried through another room's landing to that room's own exit.
+        private string _pendingBattleRoom;
+        // ROUND-T2 R1: each room's own series and in-flight marker, by the
+        // room's name. A landing in another room ends both (NoteRoomJoined).
+        private readonly Dictionary<string, string> _series = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _leaveAt = new Dictionary<string, float>(StringComparer.Ordinal);
         private string _assembledRoom;
         private readonly HashSet<string> _joined = new HashSet<string>(StringComparer.Ordinal);
 
@@ -360,16 +436,61 @@ namespace CompetitiveRounds
 
         internal void NoteConfirmedLeave(string room)
         {
-            NoteConfirmedLeave(room, null);
-        }
-
-        /// <summary>The confirmed leave with the series id it is fenced on,
-        /// copied at the leave.</summary>
-        internal void NoteConfirmedLeave(string room, string fence)
-        {
             if (!Covers(room)) return;
             _confirmedRoom = room;
-            _confirmedFence = fence;
+        }
+
+        /// <summary>ROUND-T2 R1: the series this room's exit call names. A
+        /// different series for the same room (a continuation) replaces it and
+        /// drops the room's in-flight marker, which was the old series'.</summary>
+        internal void BindSeries(string room, string series)
+        {
+            if (!Covers(room) || string.IsNullOrEmpty(series)) return;
+            string had;
+            if (_series.TryGetValue(room, out had) && !string.Equals(had, series, StringComparison.Ordinal))
+                _leaveAt.Remove(room);
+            _series[room] = series;
+        }
+
+        /// <summary>The series this room's record names, or null.</summary>
+        internal string SeriesOf(string room)
+        {
+            string s;
+            return room != null && _series.TryGetValue(room, out s) ? s : null;
+        }
+
+        /// <summary>A leave fenced on `series` was sent: the room whose record
+        /// names that series reads it in flight. A series no record names
+        /// marks nothing.</summary>
+        internal void NoteLeaveSent(string series, float now)
+        {
+            if (string.IsNullOrEmpty(series)) return;
+            foreach (var room in RoomsNaming(series)) _leaveAt[room] = now;
+        }
+
+        /// <summary>The leave fenced on `series` was answered, or given up
+        /// after its bounded retries: the exit of the room naming it is done,
+        /// and that room's record ends (its series and its marker).</summary>
+        internal void NoteLeaveEnded(string series)
+        {
+            if (string.IsNullOrEmpty(series)) return;
+            foreach (var room in RoomsNaming(series)) { _series.Remove(room); _leaveAt.Remove(room); }
+        }
+
+        /// <summary>This room's own leave reads in flight: sent less than
+        /// LeaveInFlightBound seconds ago and not yet answered.</summary>
+        internal bool LeaveInFlight(string room, float now)
+        {
+            float at;
+            return room != null && _leaveAt.TryGetValue(room, out at) && now - at < LeaveInFlightBound;
+        }
+
+        private List<string> RoomsNaming(string series)
+        {
+            var rooms = new List<string>();
+            foreach (var kv in _series)
+                if (string.Equals(kv.Value, series, StringComparison.Ordinal)) rooms.Add(kv.Key);
+            return rooms;
         }
 
         internal void NoteBattleStarted(string room)
@@ -418,8 +539,18 @@ namespace CompetitiveRounds
         /// mode ends it without a landing.</summary>
         internal void NoteRoomJoined(string room)
         {
-            _confirmedRoom = null;
-            _confirmedFence = null;
+            // ROUND-T2 R1: a departure confirmed in ANOTHER room whose exit is
+            // not yet planned keeps its confirmed mark, its battle fact, its
+            // series and its marker through this landing, until its own
+            // PlanExit; a landing in the confirmed room itself is a new
+            // occupancy and clears the mark. At most one such room is kept.
+            string pending = _confirmedRoom != null && !string.Equals(_confirmedRoom, room, StringComparison.Ordinal)
+                ? _confirmedRoom : null;
+            _pendingBattleRoom = pending != null
+                && (BattleStartedIn(pending) || string.Equals(_pendingBattleRoom, pending, StringComparison.Ordinal))
+                ? pending : null;
+            _confirmedRoom = pending;
+            EndOtherRooms(room, pending);
             bool fresh = IsFirstAssembledLanding(room);
             _assembledRoom = null;
             if (!string.Equals(_battleRoom, room, StringComparison.Ordinal)) _battleRoom = null;
@@ -435,19 +566,37 @@ namespace CompetitiveRounds
         /// included; the battle mark goes only with a landing in another room.</summary>
         internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave)
         {
-            string unused;
-            TakeAtExit(room, out battleStarted, out confirmedLeave, out unused);
+            string unusedSeries;
+            bool unusedInFlight;
+            TakeAtExit(room, 0f, out battleStarted, out confirmedLeave, out unusedSeries, out unusedInFlight);
         }
 
-        /// <summary>As above, with the series id the confirmed leave carried
-        /// (null without a confirmed leave of this room).</summary>
-        internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave, out string confirmedFence)
+        /// <summary>ROUND-T2 R1: the exit's whole read of this room's record:
+        /// the two facts as above, the series the room's record names (null
+        /// with none), and whether this room's own leave reads in flight. The
+        /// series stays: the record ends when the leave sent for it is answered
+        /// or given up (NoteLeaveEnded), or at a landing in another room; a
+        /// transport or unclassified exit keeps it for the return.</summary>
+        internal void TakeAtExit(string room, float now, out bool battleStarted, out bool confirmedLeave,
+                                 out string series, out bool leaveInFlight)
         {
-            battleStarted = _battleRoom != null && string.Equals(_battleRoom, room, StringComparison.Ordinal);
+            battleStarted = (_battleRoom != null && string.Equals(_battleRoom, room, StringComparison.Ordinal))
+                            || (_pendingBattleRoom != null && string.Equals(_pendingBattleRoom, room, StringComparison.Ordinal));
             confirmedLeave = _confirmedRoom != null && string.Equals(_confirmedRoom, room, StringComparison.Ordinal);
-            confirmedFence = confirmedLeave ? _confirmedFence : null;
-            _confirmedRoom = null;
-            _confirmedFence = null;
+            series = SeriesOf(room);
+            leaveInFlight = LeaveInFlight(room, now);
+            if (confirmedLeave) _confirmedRoom = null;
+            if (string.Equals(_pendingBattleRoom, room, StringComparison.Ordinal)) _pendingBattleRoom = null;
+        }
+
+        private void EndOtherRooms(string room, string keep)
+        {
+            var gone = new List<string>();
+            foreach (var k in _series.Keys)
+                if (!string.Equals(k, room, StringComparison.Ordinal) && !string.Equals(k, keep, StringComparison.Ordinal)) gone.Add(k);
+            foreach (var k in _leaveAt.Keys)
+                if (!string.Equals(k, room, StringComparison.Ordinal) && !string.Equals(k, keep, StringComparison.Ordinal)) gone.Add(k);
+            foreach (var k in gone) { _series.Remove(k); _leaveAt.Remove(k); }
         }
     }
 

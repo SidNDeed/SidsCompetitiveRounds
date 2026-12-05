@@ -19,10 +19,10 @@ namespace CompetitiveRounds
             // branch reads it once.
             try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
             // LEAVE-FREE: the same mark for a ranked_ room (its marks stand
-            // outside the Every list), with the series id copied now: the
-            // room-bound id is cleared at the room exit, before the polled
-            // exit reads the mark.
-            try { RoomExitMarks.Ranked1v1.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name, ApiClient.ActiveRankedSeriesId); } catch { }
+            // outside the Every list). The series the exit names is the
+            // room's own record's (ROUND-T2 R1), not the binding read here:
+            // a game's report ends the binding until the next preflight.
+            try { RoomExitMarks.Ranked1v1.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
             // Same transaction as the guarded MAIN MENU click: restore the
             // vanilla esc wiring, then the codebase's one honest
             // abort-to-menu lever. Each step isolated so the leave is

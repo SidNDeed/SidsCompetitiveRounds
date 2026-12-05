@@ -20,9 +20,8 @@ JOIN = "if (inRoom && !wasInRoom)"
 TEAM = 'if ((photonRoomId ?? "").StartsWith("team_"))'
 REQUEST = "internal static void Request(string context)"
 STARTED = "private static void OnMatchStarted()"
-SEND = "public static void TeamRoomExitLeave(string steamId)"
+SEND = "public static void TeamRoomExitLeave(string steamId, string fenceSeriesId)"
 ABANDON = "public static void AbandonTeamAssembly(string steamId)"
-INFLIGHT = "internal static bool TeamLeaveInFlight"
 CLEARS = "internal static bool ClearsBelief(Decision d)"
 RANKED = "public static void LeaveQueue(string steamId, bool showFailureNotice = true)"
 TEAMLEAVE = "public static void LeaveTeamQueue(string steamId)"
@@ -50,7 +49,7 @@ OLD = ["Couldn't confirm queue leave — the server will clear you shortly.",
 CAT_SIGS = tuple("private static readonly Dictionary<string, string> %s = " % c for c in ("ES", "RU", "UK", "SV"))
 TEAMPOLL = "private static void ParseTeamQueuePoll("
 OVTPOLL = "public static void UpdateOvtQueuePoll(bool force)"
-TAKE = "internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave, out string confirmedFence)"
+TAKE = "internal void TakeAtExit(string room, float now, out bool battleStarted, out bool confirmedLeave,"
 JOINED = "internal void NoteRoomJoined(string room)"
 HELD = "internal static bool TellsSeatHeld(Decision d)"
 FFACAUSE = "internal static string FfaExitCause(bool gameStartedInRoom, bool readmittedIntoRoom, Func<string> inRoomCause)"
@@ -103,15 +102,15 @@ def _plugin_count(src, needle, skip=()):
 def _ctl_in_team(src):
     s = dict(src)
     t = s[GSW]
-    anchor = "                    string teamFence = ApiClient.ActiveTeamSeriesId;\n"
+    anchor = "                    string teamFence = teamPlan.Fence;\n"
     assert t.count(anchor) == 1
     s[GSW] = t.replace(anchor, COMMENT + anchor, 1)
     return s
 
 
 def _ctl_in_send(src):
-    return _replace_within(src, AC, SEND, "            teamRoomExitLeaveAt = Time.realtimeSinceStartup;\n",
-                           "            // control edit\n            teamRoomExitLeaveAt = Time.realtimeSinceStartup;\n")
+    return _replace_within(src, AC, SEND, "            if (string.IsNullOrEmpty(steamId) || steamId == \"unknown\") return;\n",
+                           "            // control edit\n            if (string.IsNullOrEmpty(steamId) || steamId == \"unknown\") return;\n")
 
 
 # -- U2: the call stands inside the team exit branch, before any clear ---------
@@ -119,23 +118,24 @@ def _ctl_in_send(src):
 def test_u2_the_team_leave_is_decided_and_sent_inside_the_team_exit_branch_before_any_clear():
     def claim(src):
         br = _team_branch(src)
-        for op in ("ApiClient.TeamRoomExitLeave(", "ApiClient.TeamRoomExit(", "RoomExitLeaveRule.Decide(", "RoomExitMarks.Team2v2.TakeAtExit(",
+        for op in ("ApiClient.TeamRoomExitLeave(", "ApiClient.TeamRoomExit(", "RoomExitLeaveRule.PlanExit(",
                    "ApiClient.ActiveTeamSeriesId = null;", "RoomExitLeaveRule.LogLine(\"2v2-EXIT\", teamLeave)",
-                   "RoomExitLeaveRule.ClearsBelief(teamLeave)"):
+                   "RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence)"):
             assert br.count(op) == 1, (op, br.count(op))
-        _order(br, "string teamFence = ApiClient.ActiveTeamSeriesId;",
-               "bool teamInFlight = ApiClient.TeamLeaveInFlight;",
-               "RoomExitMarks.Team2v2.TakeAtExit(photonRoomId, out teamBattle, out teamConfirmed)",
-               "TransportExit.TryGetFreshInvoluntary(",
-               "RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Team2v2,",
-               "teamFence, teamInFlight, teamBattle, teamConfirmed, teamTransport)",
+        # ROUND-T2 R1: the fence and the in-flight marker are the departing
+        # room's record's (PlanExit), never the process-wide id or flag
+        _order(br, "TransportExit.TryGetFreshInvoluntary(",
+               "RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Team2v2, RoomExitMarks.Team2v2,",
+               "photonRoomId, Time.realtimeSinceStartup, teamTransport)",
+               "string teamFence = teamPlan.Fence;",
+               "var teamLeave = teamPlan.Leave;",
                "Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine(\"2v2-EXIT\", teamLeave))",
                "if (teamLeave.Send)",
                "if (teamLeave.Cause == RoomExitLeaveRule.RoomExitRoute)",
                "ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, teamFence)",
                "else",
-               "ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId)",
-               "if (RoomExitLeaveRule.ClearsBelief(teamLeave))",
+               "ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, teamFence)",
+               "if (RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence))",
                "ApiClient.ActiveTeamSeriesId = null;")
         # the whole exit block holds one team leave call and one clear of the
         # team belief, both in this branch, and never the gated menu leave
@@ -147,15 +147,15 @@ def test_u2_the_team_leave_is_decided_and_sent_inside_the_team_exit_branch_befor
         assert "isTracking" not in br
 
     def call_after_clear(src):
-        s = _replace(src, GSW, "                            try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }\n", "")
+        s = _replace(src, GSW, "                            try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, teamFence); } catch { }\n", "")
         return _replace(s, GSW, "                        ApiClient.ActiveTeamSeriesId = null;\n                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))\n",
                         "                        ApiClient.ActiveTeamSeriesId = null;\n"
-                        "                    if (teamLeave.Send) { try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { } }\n"
+                        "                    if (teamLeave.Send) { try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, teamFence); } catch { } }\n"
                         "                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))\n")
 
     def eager_clear(src):
-        return _replace(src, GSW, "                    string teamFence = ApiClient.ActiveTeamSeriesId;\n",
-                        "                    string teamFence = ApiClient.ActiveTeamSeriesId;\n"
+        return _replace(src, GSW, "                    string teamFence = teamPlan.Fence;\n",
+                        "                    string teamFence = teamPlan.Fence;\n"
                         "                    ApiClient.ActiveTeamSeriesId = null;\n")
     def room_exit_after_clear(src):
         s = _replace(src, GSW, "                            try { ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, teamFence); } catch { }\n", "")
@@ -175,59 +175,62 @@ def test_q1_the_team_belief_clears_after_the_copies_in_the_confirmed_cells_only(
         assert body.count("return string.Equals(d.Why, WhyConfirmed, StringComparison.Ordinal);") == 1
         assert "WhyTransport" not in body and "WhyUnclassified" not in body
         br = _team_branch(src)
-        assert br.count("if (RoomExitLeaveRule.ClearsBelief(teamLeave))\n                        ApiClient.ActiveTeamSeriesId = null;") == 1
+        assert br.count("if (RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence))\n                        ApiClient.ActiveTeamSeriesId = null;") == 1
 
     def clears_in_a_transport_cell(src):
         return _replace_within(src, RR, CLEARS, "return string.Equals(d.Why, WhyConfirmed, StringComparison.Ordinal);",
                                "return string.Equals(d.Why, WhyConfirmed, StringComparison.Ordinal) || string.Equals(d.Why, WhyTransport, StringComparison.Ordinal);")
 
     def clears_on_the_transport_cause(src):
-        return _replace(src, GSW, "if (RoomExitLeaveRule.ClearsBelief(teamLeave))\n",
-                        "if (RoomExitLeaveRule.ClearsBelief(teamLeave) || teamTransport)\n")
+        return _replace(src, GSW, "if (RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence))\n",
+                        "if (RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence) || teamTransport)\n")
     for mutation in (clears_in_a_transport_cell, clears_on_the_transport_cause):
         _check(claim, mutation, _ctl_in_team)
 
 
 # -- U2: the send copies its fence at entry and clears in its response ----------
 
-def test_u2_the_team_send_copies_its_fence_at_entry_refuses_an_empty_fence_and_a_leave_in_flight():
+def test_u2_the_team_send_takes_the_rooms_fence_refuses_an_empty_one_and_marks_its_rooms_in_flight():
+    """ROUND-T2 R1: the untagged 2v2 leave takes its fence from the exit (the
+    departing room's record), refuses an empty one, and notes the leave in
+    flight on the rooms naming that series until its answer; the exit's own
+    PlanExit reads that marker (no process-wide in-flight flag remains)."""
     def claim(src):
         body = _body(src[AC], SEND)
-        _order(body, "string fenceSeriesId = ActiveTeamSeriesId;",
-               "if (string.IsNullOrEmpty(fenceSeriesId)) return;",
-               "if (TeamLeaveInFlight) return;",
-               "teamRoomExitLeaveAt = Time.realtimeSinceStartup;",
+        _order(body, "if (string.IsNullOrEmpty(fenceSeriesId)) return;",
+               "RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup);",
                "&expected_series_id={UnityWebRequest.EscapeURL(fenceSeriesId)}",
                "PostRequestWithRetry(",
-               "teamRoomExitLeaveAt = -999f;",
+               "RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId);",
                "if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))",
                "ActiveTeamSeriesId = null;")
-        assert body.index("string fenceSeriesId = ActiveTeamSeriesId;") < body.index("if (")
         head = body[:body.index("PostRequestWithRetry(")]
-        assert "ActiveTeamSeriesId =" not in head, "nothing clears the belief before the request"
+        assert "ActiveTeamSeriesId" not in head, "the send neither reads nor clears the belief before the request"
         assert "cause=" not in body, "the team route takes no cause"
-        # the in-flight belief covers the menu's leave, the watchdog's and this one's
-        ib = _body(src[AC], INFLIGHT)
-        for term in ("CurrentTeamQueueState == TeamQueueState.Leaving",
-                     "now - teamAbandonAt < LEAVE_STUCK_TIMEOUT", "now - teamRoomExitLeaveAt < LEAVE_STUCK_TIMEOUT"):
-            assert ib.count(term) == 1, term
+        assert "TeamLeaveInFlight" not in _code(src[AC]), "no process-wide in-flight flag"
         ab = _body(src[AC], ABANDON)
-        _order(ab, "string fenceSeriesId = ActiveTeamSeriesId;", "teamAbandonAt = Time.realtimeSinceStartup;",
-               "PostRequestWithRetry(", "teamAbandonAt = -999f;")
+        _order(ab, "string fenceSeriesId = ActiveTeamSeriesId;",
+               "RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup);",
+               "PostRequestWithRetry(", "RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId);")
 
     def empty_fence_sent(src):
         return _replace_within(src, AC, SEND, "            if (string.IsNullOrEmpty(fenceSeriesId)) return;\n", "")
 
-    def in_flight_sent(src):
-        return _replace_within(src, AC, SEND, "            if (TeamLeaveInFlight) return;\n", "")
+    def own_fence_read(src):
+        return _replace_within(src, AC, SEND, "            if (string.IsNullOrEmpty(fenceSeriesId)) return;\n",
+                               "            fenceSeriesId = ActiveTeamSeriesId;\n            if (string.IsNullOrEmpty(fenceSeriesId)) return;\n")
+
+    def not_marked(src):
+        return _replace_within(src, AC, SEND, "            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }\n", "")
 
     def eager_clear(src):
-        return _replace_within(src, AC, SEND, "            teamRoomExitLeaveAt = Time.realtimeSinceStartup;\n",
-                               "            teamRoomExitLeaveAt = Time.realtimeSinceStartup;\n            ActiveTeamSeriesId = null;\n")
+        return _replace_within(src, AC, SEND, "            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }\n",
+                               "            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }\n"
+                               "            ActiveTeamSeriesId = null;\n")
 
     def abandon_not_noted(src):
-        return _replace_within(src, AC, ABANDON, "            teamAbandonAt = Time.realtimeSinceStartup;\n", "")
-    for mutation in (empty_fence_sent, in_flight_sent, eager_clear, abandon_not_noted):
+        return _replace_within(src, AC, ABANDON, "            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }\n", "")
+    for mutation in (empty_fence_sent, own_fence_read, not_marked, eager_clear, abandon_not_noted):
         _check(claim, mutation, _ctl_in_send)
 
 
@@ -337,13 +340,11 @@ def test_g1_the_record_is_read_once_when_attached_and_written_at_the_landing_bef
         return _replace(src, RR, "            _joined.Add(room);\n            Record.Note(room);\n", "            _joined.Add(room);\n")
 
     def written_at_the_exit(src):
-        # the exit's working body after LEAVE-FREE-1's merge hands back the
-        # confirmed fence between the read and the consume (client fold 7 fix 1)
+        # the exit's working body (ROUND-T2 R1: the room's record, its own
+        # confirmed mark consumed in one line)
         s = not_written(src)
-        return _replace(s, RR, "            confirmedFence = confirmedLeave ? _confirmedFence : null;\n"
-                               "            _confirmedRoom = null;\n",
-                        "            confirmedFence = confirmedLeave ? _confirmedFence : null;\n"
-                        "            _confirmedRoom = null;\n            Record.Note(room);\n")
+        return _replace(s, RR, "            if (confirmedLeave) _confirmedRoom = null;\n",
+                        "            if (confirmedLeave) _confirmedRoom = null;\n            Record.Note(room);\n")
 
     def never_attached(src):
         return _replace(src, AC, "                RoomExitMarks.AttachRecord(RoomLandingRecord.OnDisk(\n",
@@ -561,7 +562,11 @@ def test_f1_the_two_polls_feed_the_assembly_and_no_way_back_does():
         _order(op, "RoomExitMarks.EveryRoomAssembled(room);", "Plugin.SetPendingRoom(room, region,")
         assert _plugin_count(src, "RoomExitMarks.EveryRoomAssembled(") == 2
         assert _plugin_count(src, "NoteRoomAssembled(", skip=(RR,)) == 0
-        assert "RoomExitMarks" not in _code(src[THR]), "the hold return feeds nothing: its landing reads a battle"
+        thr = _code(src[THR])
+        assert "EveryRoomAssembled" not in thr and "NoteRoomAssembled" not in thr, \
+            "the hold return feeds nothing: its landing reads a battle"
+        # ROUND-T2 R1: its one use of the marks writes the admitted room's series, no assembly fact
+        assert thr.count("RoomExitMarks.") == 1 and thr.count("RoomExitMarks.BindEverySeries(a.Room, a.SeriesId);") == 1
 
     def team_feed_removed(src):
         return _replace(src, AC, "                    try { RoomExitMarks.EveryRoomAssembled(data.room_name); } catch { }\n", "")
@@ -589,8 +594,8 @@ def test_f1_the_exit_consumes_the_confirmed_leave_and_keeps_the_battle_fact():
         assert jb.count("_battleRoom = null;") == 1 and jb.count("_battleRoom = room;") == 1
 
     def erase_back(src):
-        return _replace_within(src, RR, TAKE, "            _confirmedRoom = null;\n",
-                               "            _battleRoom = null;\n            _confirmedRoom = null;\n")
+        return _replace_within(src, RR, TAKE, "            if (confirmedLeave) _confirmedRoom = null;\n",
+                               "            _battleRoom = null;\n            if (confirmedLeave) _confirmedRoom = null;\n")
 
     def default_fresh(src):
         return _replace_within(src, RR, JOINED, "            if (!fresh) _battleRoom = room;\n", "")
@@ -609,7 +614,7 @@ def test_f3_the_confirmed_team_exit_that_sends_nothing_tells_the_player_the_seat
     def claim(src):
         assert _body(src[RR], HELD).count("return ClearsBelief(d) && !d.Send;") == 1
         br = _team_branch(src)
-        _order(br, "if (RoomExitLeaveRule.ClearsBelief(teamLeave))\n                        ApiClient.ActiveTeamSeriesId = null;",
+        _order(br, "if (RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence))\n                        ApiClient.ActiveTeamSeriesId = null;",
                "if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))", 'CompetitiveUI.ShowNotification("' + S4 + '"')
         assert br.count('"' + S4 + '"') == 1
         assert _plugin_count(src, '"' + S4 + '"', skip=(CAT, KEYS)) == 1

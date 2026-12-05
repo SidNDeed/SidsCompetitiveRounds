@@ -654,18 +654,34 @@ namespace CompetitiveRounds
             Check(r, "every mode: the battle-start helper reaches the team marks and the 1v2 marks",
                   !tb0 && tb && !ob0 && ob, "team before=" + YN(tb0) + " after=" + YN(tb) + " 1v2 before=" + YN(ob0) + " after=" + YN(ob));
 
+            // ROUND-T2 R1: a landing elsewhere clears a room's battle mark only when no
+            // departure from that room is confirmed; a confirmed departure not yet
+            // planned keeps both marks to its own exit. Both halves, in both modes.
+            RoomExitMarks.EveryRoomJoined("team_room-every-clear", false);
+            RoomExitMarks.EveryBattleStarted("team_room-every-clear");
+            RoomExitMarks.EveryRoomJoined(OtherRoom, false);
+            RoomExitMarks.Team2v2.TakeAtExit("team_room-every-clear", out tb, out tc);
+            RoomExitMarks.EveryRoomJoined("ovt_room-every-clear", false);
+            RoomExitMarks.EveryBattleStarted("ovt_room-every-clear");
+            RoomExitMarks.EveryRoomJoined("ovt_another-room", false);
+            RoomExitMarks.Ovt1v2.TakeAtExit("ovt_room-every-clear", out ob, out oc);
+            Check(r, "every mode: the room-join helper clears the team marks and the 1v2 marks of a room with no confirmed departure",
+                  !tb && !tc && !ob && !oc, "team battle=" + YN(tb) + " confirmed=" + YN(tc) + " 1v2 battle=" + YN(ob) + " confirmed=" + YN(oc));
+
+            bool tbKept, tcKept, obKept, ocKept;
             RoomExitMarks.EveryRoomJoined(Room, false);
             RoomExitMarks.EveryConfirmedLeave(Room);
             RoomExitMarks.EveryBattleStarted(Room);
             RoomExitMarks.EveryRoomJoined(OtherRoom, false);
-            RoomExitMarks.Team2v2.TakeAtExit(Room, out tb, out tc);
+            RoomExitMarks.Team2v2.TakeAtExit(Room, out tbKept, out tcKept);
             RoomExitMarks.EveryRoomJoined(OvtRoom, false);
             RoomExitMarks.EveryConfirmedLeave(OvtRoom);
             RoomExitMarks.EveryBattleStarted(OvtRoom);
             RoomExitMarks.EveryRoomJoined("ovt_another-room", false);
-            RoomExitMarks.Ovt1v2.TakeAtExit(OvtRoom, out ob, out oc);
-            Check(r, "every mode: the room-join helper clears the team marks and the 1v2 marks",
-                  !tb && !tc && !ob && !oc, "team battle=" + YN(tb) + " confirmed=" + YN(tc) + " 1v2 battle=" + YN(ob) + " confirmed=" + YN(oc));
+            RoomExitMarks.Ovt1v2.TakeAtExit(OvtRoom, out obKept, out ocKept);
+            Check(r, "every mode: a confirmed departure not yet planned keeps its team marks and its 1v2 marks through a landing elsewhere, to its own exit",
+                  tbKept && tcKept && obKept && ocKept,
+                  "team battle=" + YN(tbKept) + " confirmed=" + YN(tcKept) + " 1v2 battle=" + YN(obKept) + " confirmed=" + YN(ocKept));
 
             // a team room's facts never reach the 1v2 marks, and the other way round
             RoomExitMarks.EveryRoomJoined(Room, false);

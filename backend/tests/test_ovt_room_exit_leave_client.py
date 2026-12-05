@@ -74,7 +74,7 @@ def _plugin_count(src, needle):
 def _ctl_in_ovt(src):
     s = dict(src)
     t = s[GSW]
-    anchor = "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n"
+    anchor = "                    string ovtFence = ovtPlan.Fence;\n"
     assert t.count(anchor) == 1
     s[GSW] = t.replace(anchor, COMMENT + anchor, 1)
     return s
@@ -85,18 +85,21 @@ def _ctl_in_ovt(src):
 def test_t2_the_leave_is_decided_and_sent_inside_the_ovt_exit_branch_before_the_series_id_is_cleared():
     def claim(src):
         br = _ovt_branch(src)
-        for op in ("ApiClient.OvtLeaveQueue(", "RoomExitLeaveRule.Decide(", "RoomExitMarks.Ovt1v2.TakeAtExit(",
+        for op in ("ApiClient.OvtLeaveQueue(", "RoomExitLeaveRule.PlanExit(",
+                   "RoomExitLeaveRule.ClearsOvtBelief(ApiClient.ActiveOvt1v2SeriesId, ovtFence)",
                    "ApiClient.ActiveOvt1v2SeriesId = null;", "RoomExitLeaveRule.LogLine(\"1v2-EXIT\", ovtLeave)"):
             assert br.count(op) == 1, (op, br.count(op))
-        _order(br, "string ovtFence = ApiClient.ActiveOvt1v2SeriesId;",
-               "bool ovtInFlight = ApiClient.OvtQueueStatus == \"leaving\";",
-               "RoomExitMarks.Ovt1v2.TakeAtExit(photonRoomId, out ovtBattle, out ovtConfirmed)",
-               "TransportExit.TryGetFreshInvoluntary(",
-               "RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Ovt1v2,",
-               "ovtFence, ovtInFlight, ovtBattle, ovtConfirmed, ovtTransport)",
+        # ROUND-T2 R1: the fence and the in-flight marker are the departing
+        # room's record's (PlanExit), never the process-wide id or status
+        _order(br, "TransportExit.TryGetFreshInvoluntary(",
+               "RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Ovt1v2, RoomExitMarks.Ovt1v2,",
+               "photonRoomId, Time.realtimeSinceStartup, ovtTransport)",
+               "string ovtFence = ovtPlan.Fence;",
+               "var ovtLeave = ovtPlan.Leave;",
                "Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine(\"1v2-EXIT\", ovtLeave))",
                "if (ovtLeave.Send)",
-               "ApiClient.OvtLeaveQueue(ovtLeave.Cause)",
+               "ApiClient.OvtLeaveQueue(ovtLeave.Cause, ovtFence)",
+               "if (RoomExitLeaveRule.ClearsOvtBelief(ApiClient.ActiveOvt1v2SeriesId, ovtFence))",
                "ApiClient.ActiveOvt1v2SeriesId = null;",
                "Plugin.ClearPendingOvtSlot()")
         # the one leave call of the whole exit block is this one
@@ -105,18 +108,22 @@ def test_t2_the_leave_is_decided_and_sent_inside_the_ovt_exit_branch_before_the_
         assert _body(t[pa:pb], EXIT).count("OvtLeaveQueue(") == 1
 
     def call_after_clear(src):
-        s = _replace(src, GSW, "                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { }\n", "")
+        s = _replace(src, GSW, "                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause, ovtFence); } catch { }\n", "")
         return _replace(s, GSW, "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"team_\"))",
-                        "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                    if (ovtLeave.Send) { try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { } }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"team_\"))")
+                        "                    try { Plugin.ClearPendingOvtSlot(); } catch { }\n                    if (ovtLeave.Send) { try { ApiClient.OvtLeaveQueue(ovtLeave.Cause, ovtFence); } catch { } }\n                }\n                if ((photonRoomId ?? \"\").StartsWith(\"team_\"))")
     _check(claim, call_after_clear, _ctl_in_ovt)
 
 
 def test_t2_the_leave_copies_its_fence_at_entry_and_clears_the_id_in_its_response():
     def claim(src):
         body = _body(src[AC], LEAVE)
-        _order(body, "if (OvtQueueStatus == \"leaving\") return;",
-               "string fenceSeriesId = ActiveOvt1v2SeriesId;",
+        # ROUND-T2 R1: a room exit's leave is held only by a leave of its own
+        # room's series in flight; the menu's (no room fence) by any
+        _order(body, "if (OvtQueueStatus == \"leaving\"\n                && (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;",
+               "string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;",
                "OvtQueueStatus = \"leaving\";",
+               "_ovtLeavingFence = fenceSeriesId;",
+               "RoomExitMarks.Ovt1v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup);",
                "&expected_series_id=",
                "PostRequestWithRetry(")
         head = body[:body.index("PostRequestWithRetry(")]
@@ -128,14 +135,14 @@ def test_t2_the_leave_copies_its_fence_at_entry_and_clears_the_id_in_its_respons
         cb = cb[cb.index("(ok, resp) =>"):cb.index("maxRetries:")]
         assert cb.count("ActiveOvt1v2SeriesId = null;") == 1, "the callback clears the id exactly once"
         assert cb.count(GUARDED_CLEAR) == 1, "the callback's clear is the guarded one"
-        _order(cb, "if (gen != ovtGen) return;", "if (ok)", "else",
+        _order(cb, "RoomExitMarks.Ovt1v2.NoteLeaveEnded(fenceSeriesId);", "if (gen != ovtGen) return;", "if (ok)", "else",
                "CompetitiveUI.ShowNotification(", GUARDED_CLEAR, "if (OvtQueueStatus == \"leaving\") OvtQueueStatus = \"\";")
         tail = cb[cb.index("CompetitiveUI.ShowNotification("):cb.index(GUARDED_CLEAR)]
         assert tail.count("}") == 1 and tail.count("{") == 0, "the clear stands after the else branch closes, outside both outcomes"
 
     def eager_clear(src):
-        return _replace_within(src, AC, LEAVE, "            string fenceSeriesId = ActiveOvt1v2SeriesId;\n",
-                               "            ActiveOvt1v2SeriesId = null;\n            string fenceSeriesId = ActiveOvt1v2SeriesId;\n")
+        return _replace_within(src, AC, LEAVE, "            string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;\n",
+                               "            ActiveOvt1v2SeriesId = null;\n            string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;\n")
 
     def callback_clear_removed(src):
         return _replace_within(src, AC, LEAVE, "                    " + GUARDED_CLEAR + "\n", "")
@@ -151,7 +158,19 @@ def test_t2_the_leave_copies_its_fence_at_entry_and_clears_the_id_in_its_respons
 
     control = lambda s: _replace_within(s, AC, LEAVE, "            IsOvtQueuePolling = false; OvtQueueCount = 0;\n",
                                         "            // control edit\n            IsOvtQueuePolling = false; OvtQueueCount = 0;\n")
-    for mutant in (eager_clear, callback_clear_removed, callback_clear_unguarded, callback_clear_in_the_failure_branch_only):
+    def room_fence_ignored(src):
+        return _replace_within(src, AC, LEAVE, "            string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;\n",
+                               "            string fenceSeriesId = ActiveOvt1v2SeriesId;\n")
+
+    def held_by_any_leave(src):
+        return _replace_within(src, AC, LEAVE, "\n                && (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;",
+                               ") return;")
+
+    def answer_ends_nothing(src):
+        return _replace_within(src, AC, LEAVE, "                    try { RoomExitMarks.Ovt1v2.NoteLeaveEnded(fenceSeriesId); } catch { }\n", "")
+
+    for mutant in (eager_clear, callback_clear_removed, callback_clear_unguarded, callback_clear_in_the_failure_branch_only,
+                   room_fence_ignored, held_by_any_leave, answer_ends_nothing):
         _check(claim, mutant, control)
 
 
@@ -165,9 +184,13 @@ def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_a_join_of_anot
                "RoomExitMarks.EveryBattleStarted(photonRoomId)")
         # the exit reads it (it consumes only the confirmed leave, fix 1) and the
         # join is the one operation that can drop it: each once, where the rule says
-        assert _plugin_count(src, "RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
+        exit_read = "RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Ovt1v2, RoomExitMarks.Ovt1v2,"
+        assert _plugin_count(src, exit_read) == 1
+        plan = _body(src["RoomExitLeaveRule.cs"], "internal static ExitPlan PlanExit(")
+        _order(plan, "marks.TakeAtExit(room, now, out battleStarted, out confirmedLeave, out fence, out inFlight)",
+               "Decide(table, fence, inFlight, battleStarted, confirmedLeave, transportCause)")
         assert _plugin_count(src, "RoomExitMarks.EveryRoomJoined(") == 1
-        assert _ovt_branch(src).count("RoomExitMarks.Ovt1v2.TakeAtExit(") == 1
+        assert _ovt_branch(src).count(exit_read) == 1
         t = src[GSW]
         pa, pb = _span(t, POLL)
         assert _body(t[pa:pb], JOIN).count("RoomExitMarks.EveryRoomJoined(photonRoomId, RoomActors.LocalIsSpectator)") == 1
@@ -177,8 +200,12 @@ def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_a_join_of_anot
         assert "isTracking" not in _ovt_branch(src)
 
     def is_tracking_for_the_flag(src):
-        return _replace(src, GSW, "ovtFence, ovtInFlight, ovtBattle, ovtConfirmed, ovtTransport",
-                        "ovtFence, ovtInFlight, isTracking, ovtConfirmed, ovtTransport")
+        return _replace(src, GSW, "var ovtLeave = ovtPlan.Leave;",
+                        "var ovtLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Ovt1v2, ovtFence, false, isTracking, false, ovtTransport);")
+
+    def plan_drops_the_battle_fact(src):
+        return _replace(src, "RoomExitLeaveRule.cs", "Decide(table, fence, inFlight, battleStarted, confirmedLeave, transportCause)",
+                        "Decide(table, fence, inFlight, false, confirmedLeave, transportCause)")
 
     def cleared_at_game_over(src):
         return _replace_within(src, GSW, GAMEOVER, "\n            isTracking = false;\n",
@@ -186,7 +213,7 @@ def test_t3_the_battle_fact_is_set_where_a_battle_starts_and_only_a_join_of_anot
 
     def set_nowhere(src):
         return _replace(src, GSW, "            try { RoomExitMarks.EveryBattleStarted(photonRoomId); } catch { }\n", "")
-    for mutation in (is_tracking_for_the_flag, cleared_at_game_over, set_nowhere):
+    for mutation in (is_tracking_for_the_flag, plan_drops_the_battle_fact, cleared_at_game_over, set_nowhere):
         _check(claim, mutation, _ctl_in_ovt)
 
 
@@ -201,9 +228,9 @@ def test_t4_the_confirmed_leave_mark_is_set_by_competitive_exit_request_alone():
         _order(body, "RoomExitMarks.EveryConfirmedLeave(", "NetworkRestart()")
 
     def set_at_every_exit(src):
-        return _replace(src, GSW, "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n",
+        return _replace(src, GSW, "                    string ovtFence = ovtPlan.Fence;\n",
                         "                    RoomExitMarks.EveryConfirmedLeave(photonRoomId);\n"
-                        "                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;\n")
+                        "                    string ovtFence = ovtPlan.Fence;\n")
 
     def set_after_restart(src):
         s = _replace(src, ESC, "            try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }\n", "")

@@ -174,6 +174,9 @@ namespace CompetitiveRounds
             // KX9: the claim answer's roster (NX1) pins the series roster,
             // as the join answer does for a player who never left.
             TeamHoldRules.PinRoom(a.Room, a.Hold, offer.Mode, a.SeriesId, a.Roster);
+            // ROUND-T2 R1: the admitted room's exit names the admitted series
+            // (a readmission, a return after a relaunch, a 1v2 transport return).
+            try { RoomExitMarks.BindEverySeries(a.Room, a.SeriesId); } catch { }
             if (offer.Mode == TeamHoldRules.MODE_TEAM) Plugin.SetPending2v2Slot(a.Slot);
             else Plugin.SetPendingOvtSlot(a.Slot);
             Plugin.SetPendingRoom(a.Room, a.Region);

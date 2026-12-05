@@ -16330,6 +16330,7 @@ namespace CompetitiveRounds
             int gen = ++teamGen;
             CurrentTeamQueueState = TeamQueueState.Leaving;
             teamLeavingSince = Time.realtimeSinceStartup;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             // Eager poll disarm stays: it is what prevents a fresh poll from
             // re-adopting the match while the leave is in flight.
             IsTeamQueuePolling = false;
@@ -16343,6 +16344,7 @@ namespace CompetitiveRounds
                 leaveUrl, "",
                 (success, response) =>
                 {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (gen != teamGen) return;  // watchdog recovered / new lifecycle
                     if (success)
                     {
@@ -16391,9 +16393,10 @@ namespace CompetitiveRounds
         public static void AbandonTeamAssembly(string steamId)
         {
             string fenceSeriesId = ActiveTeamSeriesId;
-            // OVT-LEAVE-1 turn 2: noted in flight for the room exit that
-            // follows this call's restart, so that exit sends no second leave.
-            teamAbandonAt = Time.realtimeSinceStartup;
+            // OVT-LEAVE-1 turn 2, ROUND-T2 R1: noted in flight on the record of
+            // the room naming this series, so the exit that follows this
+            // call's restart sends no second leave.
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             IsTeamQueuePolling = false;
             LastTeamPollData = null;
             Plugin.ClearPending2v2Slot();
@@ -16416,7 +16419,7 @@ namespace CompetitiveRounds
                     {
                         Plugin.Log.LogWarning($"[QUEUE-STALL] 2v2 assembly leave failed after retries: {response} — the server prunes the stale row");
                     }
-                    teamAbandonAt = -999f;
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
                         ActiveTeamSeriesId = null;
                     NativeUI.MarkDirty();
@@ -16425,50 +16428,30 @@ namespace CompetitiveRounds
             ));
         }
 
-        // OVT-LEAVE-1 turn 2: the start times of the two team leaves that run
-        // outside the queue state machine (-999 = none). Each reads in flight
-        // for at most LEAVE_STUCK_TIMEOUT, so a response that never comes
-        // (its coroutine host gone) cannot hold the next exit's leave forever.
-        private static float teamAbandonAt = -999f;
-        private static float teamRoomExitLeaveAt = -999f;
-
-        /// <summary>A team leave reads in flight: the menu's (state Leaving),
-        /// the stall watchdog's abandon call, or the room exit's own.</summary>
-        internal static bool TeamLeaveInFlight
-        {
-            get
-            {
-                float now = Time.realtimeSinceStartup;
-                return CurrentTeamQueueState == TeamQueueState.Leaving
-                    || now - teamAbandonAt < LEAVE_STUCK_TIMEOUT
-                    || now - teamRoomExitLeaveAt < LEAVE_STUCK_TIMEOUT;
-            }
-        }
-
         /// <summary>OVT-LEAVE-1 turn 2: the 2v2 room exit's own leave, sent by
         /// GameStateWatcher's team_ branch only when RoomExitLeaveRule's 2v2
         /// table says so (the player's confirmed leave before any battle). Not
         /// the gated LeaveTeamQueue: the queue state machine reads Idle once a
-        /// room is assigned, and that call returns at Idle. It copies its fence
-        /// at entry and refuses an empty one (an unfenced leave would release
-        /// every lease the player holds) and a team leave already in flight; it
-        /// sends no cause parameter (the route takes none); the series belief
+        /// room is assigned, and that call returns at Idle. It is given its
+        /// fence, the departing room's own series (RoomExitLeaveRule.PlanExit,
+        /// ROUND-T2 R1, which also read the room's in-flight marker), and
+        /// refuses an empty one (an unfenced leave would release every lease
+        /// the player holds); it notes itself in flight on that room's record
+        /// until its answer; it sends no cause parameter (the route takes none); the series belief
         /// clears in the RESPONSE, both outcomes, only while it still equals
         /// the fence (#249).</summary>
-        public static void TeamRoomExitLeave(string steamId)
+        public static void TeamRoomExitLeave(string steamId, string fenceSeriesId)
         {
-            string fenceSeriesId = ActiveTeamSeriesId;
             if (string.IsNullOrEmpty(fenceSeriesId)) return;
-            if (TeamLeaveInFlight) return;
             if (string.IsNullOrEmpty(steamId) || steamId == "unknown") return;
-            teamRoomExitLeaveAt = Time.realtimeSinceStartup;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             string leaveUrl = $"{baseUrl}/api/v1/team/queue/leave?steam_id={Escape(steamId)}"
                               + $"&expected_series_id={UnityWebRequest.EscapeURL(fenceSeriesId)}";
             Plugin.Instance.StartCoroutine(PostRequestWithRetry(
                 leaveUrl, "",
                 (success, response) =>
                 {
-                    teamRoomExitLeaveAt = -999f;
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (success)
                     {
                         if (ExtractJsonBool(response ?? "", "stale"))
@@ -16503,10 +16486,12 @@ namespace CompetitiveRounds
         public static void TeamRoomExit(string steamId, string seriesId)
         {
             if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(seriesId, Time.realtimeSinceStartup); } catch { }
             RoomExitSend("2v2-EXIT",
                 $"{baseUrl}/api/v1/team/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
                 ok =>
                 {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(seriesId); } catch { }
                     if (ok && string.Equals(ActiveTeamSeriesId, seriesId, StringComparison.Ordinal))
                         ActiveTeamSeriesId = null;
                     NativeUI.MarkDirty();
@@ -16520,9 +16505,10 @@ namespace CompetitiveRounds
         public static void RankedRoomExit(string steamId, string seriesId)
         {
             if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            try { RoomExitMarks.Ranked1v1.NoteLeaveSent(seriesId, Time.realtimeSinceStartup); } catch { }
             RoomExitSend("1v1-EXIT",
                 $"{baseUrl}/api/v1/ranked/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
-                null);
+                ok => { try { RoomExitMarks.Ranked1v1.NoteLeaveEnded(seriesId); } catch { } });
         }
 
         /// <summary>The one send of both room-exit calls: at most
@@ -16742,6 +16728,8 @@ namespace CompetitiveRounds
                     IsTeamQueuePolling = false;
                     CurrentTeamQueueState = TeamQueueState.Idle;
                     ActiveTeamSeriesId = data.series_id;
+                    // ROUND-T2 R1: this room's exit names this series.
+                    try { RoomExitMarks.BindEverySeries(data.room_name, data.series_id); } catch { }
                     // Compute MY slot in the 4-player lineup: team_assigned (1 or 2)
                     // determines team-half, and steam-id sort within team determines
                     // which of the 2 within-team slots is mine. Server's lock-time
@@ -17253,6 +17241,8 @@ namespace CompetitiveRounds
                     if (!string.IsNullOrEmpty(sid))
                     {
                         ActiveTeamSeriesId = sid;
+                        // ROUND-T2 R1: the same room, a new series for its exit.
+                        try { RoomExitMarks.BindEverySeries(roomId, sid); } catch { }
                         Plugin.Log.LogInfo($"[2v2-CONTINUATION] active series set to {sid} ({ExtractJsonString(resp, "status")})");
                         // Codex r2 f6: BOTH continuation branches ("created" and
                         // the idempotent "existing") now carry the frozen colour
@@ -19387,6 +19377,9 @@ namespace CompetitiveRounds
         private static bool _ovtConsentQueueJoined = false;
         private static float _ovtLastAutoRejoinAt = -999f;
         private static float _ovtLeavingSince = -999f;
+        // ROUND-T2 R1: the series the 1v2 leave in flight is fenced on; a room
+        // exit's leave of another series is not held by it.
+        private static string _ovtLeavingFence = null;
         private static int ovtGen = 0;  // lifecycle generation — see queueGen
 
         public static void OvtJoinQueue(int preferredSide, bool soloExtraPick)
@@ -19468,10 +19461,14 @@ namespace CompetitiveRounds
             }));
         }
 
-        public static void OvtLeaveQueue(string cause = "")
+        public static void OvtLeaveQueue(string cause = "", string roomFence = null)
         {
             string sid = MatchTracker.LocalSteamId;
-            if (OvtQueueStatus == "leaving") return; // leave already in flight
+            // ROUND-T2 R1: the room exit passes its room's own series
+            // (roomFence), and only a leave of that same series in flight holds
+            // it; the menu passes none, and any leave in flight holds it.
+            if (OvtQueueStatus == "leaving"
+                && (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;
             // F3 (Codex r3): capture the series incarnation BEFORE any local
             // clear — this legacy public path used to null ActiveOvt1v2SeriesId
             // first and then build an UNFENCED leave URL, so a delayed retry
@@ -19479,7 +19476,7 @@ namespace CompetitiveRounds
             // DirectQueueLeave already fences). The id clears in the RESPONSE
             // handler (#249); the stuck-Leaving watchdog in TickLeaveRecovery
             // clears it if the callback dies with its coroutine host.
-            string fenceSeriesId = ActiveOvt1v2SeriesId;
+            string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;
             // Eager disarm stays: polling/lineup/pending-slot are the "stop
             // acting on it" half and must not survive into the leave window
             // (a lingering pending slot would still auto-join the ovt room).
@@ -19488,8 +19485,10 @@ namespace CompetitiveRounds
             Plugin.ClearPendingOvtSlot();
             if (string.IsNullOrEmpty(sid) || sid == "unknown")
             {
-                // No request can be sent — nothing to fence; local-only reset.
-                ActiveOvt1v2SeriesId = null;
+                // No request can be sent — nothing to fence; local-only reset
+                // (of this room's series only, when a room exit sent it).
+                if (roomFence == null || string.Equals(ActiveOvt1v2SeriesId, roomFence, StringComparison.Ordinal))
+                    ActiveOvt1v2SeriesId = null;
                 OvtQueueStatus = "";
                 return;
             }
@@ -19501,6 +19500,8 @@ namespace CompetitiveRounds
             int gen = ++ovtGen;
             OvtQueueStatus = "leaving";
             _ovtLeavingSince = Time.realtimeSinceStartup;
+            _ovtLeavingFence = fenceSeriesId;
+            try { RoomExitMarks.Ovt1v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             NativeUI.MarkDirty();
             string leaveUrl = $"{baseUrl}/api/v1/ovt/queue/leave?steam_id={UnityWebRequest.EscapeURL(sid)}"
                 + (string.IsNullOrEmpty(cause) ? "" : $"&cause={UnityWebRequest.EscapeURL(cause)}");
@@ -19510,6 +19511,7 @@ namespace CompetitiveRounds
                 leaveUrl, "",
                 (ok, resp) =>
                 {
+                    try { RoomExitMarks.Ovt1v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (gen != ovtGen) return;  // watchdog recovered / new lifecycle
                     if (ok)
                     {
@@ -19701,6 +19703,8 @@ namespace CompetitiveRounds
                         // this process; its first landing alone reads "before
                         // any battle".
                         try { RoomExitMarks.EveryRoomAssembled(room); } catch { }
+                        // ROUND-T2 R1: this room's exit names this answer's series.
+                        try { RoomExitMarks.BindEverySeries(room, ExtractJsonString(resp, "series_id")); } catch { }
                         Plugin.SetPendingRoom(room, region, ExtractJsonString(resp, "rules_prop"), ExtractRulesSrc(resp));
                         Plugin.Log.LogInfo($"[1v2] All ready! Room: {room} (region: {region ?? "auto"}) series={ActiveOvt1v2SeriesId} side={OvtMySide} slot={slot}");
                         CompetitiveUI.ShowNotification(OvtMySide == 1
@@ -19834,7 +19838,7 @@ namespace CompetitiveRounds
                 if (ok && !string.IsNullOrEmpty(resp))
                 {
                     string sidNew = ExtractJsonString(resp, "series_id");
-                    if (!string.IsNullOrEmpty(sidNew)) { ActiveOvt1v2SeriesId = sidNew; Plugin.Log.LogInfo($"[1v2-CONTINUATION] active series set to {sidNew} ({ExtractJsonString(resp, "status")})"); }
+                    if (!string.IsNullOrEmpty(sidNew)) { ActiveOvt1v2SeriesId = sidNew; try { RoomExitMarks.BindEverySeries(roomId, sidNew); } catch { } Plugin.Log.LogInfo($"[1v2-CONTINUATION] active series set to {sidNew} ({ExtractJsonString(resp, "status")})"); }
                 }
                 else
                 {
@@ -25057,6 +25061,9 @@ namespace CompetitiveRounds
             // further join is coming to stamp that one.
             H2HRules.RoomSession.OnSeriesPublished(ref roomSession, seriesId, room,
                                                    inRoomHere, roomHere);
+            // ROUND-T2 R1: the ranked room's exit names this series, and keeps
+            // it when a game's report ends the binding (ClearActiveSeries).
+            try { RoomExitMarks.BindEverySeries(room, seriesId); } catch { }
         }
 
         /// <summary>THE join. One call, before anything in Plugin.OnJoinedRoom

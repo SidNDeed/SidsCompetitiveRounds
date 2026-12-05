@@ -4046,34 +4046,38 @@ namespace CompetitiveRounds
                 if ((photonRoomId ?? "").StartsWith("ovt_"))
                 {
                     // OVT-LEAVE-1: the seat's own leave, decided BEFORE the
-                    // clear below, from copies taken first: the series id is
-                    // the leave's fence (OvtLeaveQueue copies it again at its
-                    // entry), and the two room facts are read here (the
-                    // confirmed leave is consumed, the battle fact stands until
-                    // another room is joined). RoomExitLeaveRule holds the
-                    // table and its reasons.
-                    string ovtFence = ApiClient.ActiveOvt1v2SeriesId;
-                    bool ovtInFlight = ApiClient.OvtQueueStatus == "leaving";
-                    bool ovtBattle = false, ovtConfirmed = false, ovtTransport = false;
-                    try { RoomExitMarks.Ovt1v2.TakeAtExit(photonRoomId, out ovtBattle, out ovtConfirmed); } catch { }
+                    // clear below, from the departing room's own record
+                    // (RoomExitLeaveRule.PlanExit, ROUND-T2 R1): its series is
+                    // the leave's fence, given to OvtLeaveQueue; its own
+                    // in-flight marker; and the two room facts (the confirmed
+                    // leave is consumed, the battle fact stands until another
+                    // room is joined). RoomExitLeaveRule holds the table and
+                    // its reasons. The belief clears only while it names this
+                    // room's series, or when the room has no record (as
+                    // before): a series staged from inside this room keeps it.
+                    bool ovtTransport = false;
                     try { string tc; ovtTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
-                    var ovtLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Ovt1v2,
-                        ovtFence, ovtInFlight, ovtBattle, ovtConfirmed, ovtTransport);
+                    var ovtPlan = RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Ovt1v2, RoomExitMarks.Ovt1v2,
+                        photonRoomId, Time.realtimeSinceStartup, ovtTransport);
+                    string ovtFence = ovtPlan.Fence;
+                    var ovtLeave = ovtPlan.Leave;
                     Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("1v2-EXIT", ovtLeave));
                     if (ovtLeave.Send)
                     {
-                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause); } catch { }
+                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause, ovtFence); } catch { }
                     }
-                    ApiClient.ActiveOvt1v2SeriesId = null;
+                    if (RoomExitLeaveRule.ClearsOvtBelief(ApiClient.ActiveOvt1v2SeriesId, ovtFence))
+                        ApiClient.ActiveOvt1v2SeriesId = null;
                     try { Plugin.ClearPendingOvtSlot(); } catch { }
                 }
                 if ((photonRoomId ?? "").StartsWith("team_"))
                 {
                     // OVT-LEAVE-1 turn 2 and LEAVE-FREE-1: the 2v2 seat's own
-                    // leave, decided from copies taken first: the series id is
-                    // the leave's fence (each sender takes it again or is given
-                    // it), a team leave already in flight (the menu's, the stall
-                    // watchdog's or this one's), the two room facts read here
+                    // leave, decided from the departing room's own record
+                    // (RoomExitLeaveRule.PlanExit, ROUND-T2 R1): its series is
+                    // the leave's fence, given to each sender; its in-flight
+                    // marker (a leave fenced on this room's series: the menu's,
+                    // the stall watchdog's or this one's); the two room facts
                     // (the confirmed leave consumed, the battle fact kept: turn
                     // 2's marks decide WHEN a room counts as after a battle),
                     // and the transport cause. LeaveTable.Team2v2 (LEAVE-FREE-1)
@@ -4083,18 +4087,18 @@ namespace CompetitiveRounds
                     // series; a confirmed leave before any battle sends the
                     // untagged fenced queue leave (TeamRoomExitLeave, which
                     // clears the id in its response). In BOTH confirmed cells
-                    // the series belief is then cleared, as the 1v2 branch
+                    // the series belief is then cleared while it still names
+                    // this room's series, as the 1v2 branch
                     // clears its own: the send holds its own copy of the fence,
                     // and a belief left set would refuse the menu's lobby
                     // actions locally with no end. The transport and
                     // unclassified cells send and clear nothing, as before.
-                    string teamFence = ApiClient.ActiveTeamSeriesId;
-                    bool teamInFlight = ApiClient.TeamLeaveInFlight;
-                    bool teamBattle = false, teamConfirmed = false, teamTransport = false;
-                    try { RoomExitMarks.Team2v2.TakeAtExit(photonRoomId, out teamBattle, out teamConfirmed); } catch { }
+                    bool teamTransport = false;
                     try { string tc; teamTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
-                    var teamLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Team2v2,
-                        teamFence, teamInFlight, teamBattle, teamConfirmed, teamTransport);
+                    var teamPlan = RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Team2v2, RoomExitMarks.Team2v2,
+                        photonRoomId, Time.realtimeSinceStartup, teamTransport);
+                    string teamFence = teamPlan.Fence;
+                    var teamLeave = teamPlan.Leave;
                     Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("2v2-EXIT", teamLeave));
                     if (teamLeave.Send)
                     {
@@ -4104,10 +4108,10 @@ namespace CompetitiveRounds
                         }
                         else
                         {
-                            try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId); } catch { }
+                            try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, teamFence); } catch { }
                         }
                     }
-                    if (RoomExitLeaveRule.ClearsBelief(teamLeave))
+                    if (RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence))
                         ApiClient.ActiveTeamSeriesId = null;
                     if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))
                     {
@@ -4132,14 +4136,16 @@ namespace CompetitiveRounds
                     // LEAVE-FREE: a confirmed exit of a ranked 1v1 room
                     // releases this seat's own lease, on the leaver's client
                     // and on the stayer's at its own confirmed exit. The series
-                    // id is the one copied at the leave (CompetitiveExit
-                    // .Request): the room-bound id is cleared by now.
-                    bool rankedBattle = false, rankedConfirmed = false, rankedTransport = false;
-                    string rankedFence = null;
-                    try { RoomExitMarks.Ranked1v1.TakeAtExit(photonRoomId, out rankedBattle, out rankedConfirmed, out rankedFence); } catch { }
+                    // id is the room's own record's (ROUND-T2 R1): written by
+                    // the binding's one writer (ApiClient.PublishActiveSeries)
+                    // and kept when a game's report ends the binding, so a
+                    // confirmed exit before the next preflight still names it.
+                    bool rankedTransport = false;
                     try { string tc; rankedTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
-                    var rankedLeave = RoomExitLeaveRule.Decide(RoomExitLeaveRule.LeaveTable.Ranked1v1,
-                        rankedFence, false, rankedBattle, rankedConfirmed, rankedTransport);
+                    var rankedPlan = RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Ranked1v1, RoomExitMarks.Ranked1v1,
+                        photonRoomId, Time.realtimeSinceStartup, rankedTransport);
+                    string rankedFence = rankedPlan.Fence;
+                    var rankedLeave = rankedPlan.Leave;
                     Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("1v1-EXIT", rankedLeave));
                     if (rankedLeave.Send)
                     {
