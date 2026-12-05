@@ -1484,7 +1484,17 @@ def test_census_complete_layer_frozen_whole():
         # REPORT_OBS_FROZEN (the trial join of the client fold, ruled 1 Dec 2026 08:26:40Z): main.py's two
         # coarse dsntext docstrings of the fold's REPORT-OBS wrapper and the one complete alias 'str __wrapped__'.
         (fz.REPORT_OBS_FROZEN, fz.REPORT_OBS_COUNT, 2, 1),
+        # OBS_NOT_RECORDED_FROZEN (fold join fix 13d, 6fb92fc0): four hand-frozen forms, the one coarse
+        # opener of tests/test_title_ladder_hooks_live.py, and three complete: the dynamic name read of
+        # api/schemas.py's not-recorded walk and the call and wrapper of tests/test_title_ladder_hooks_live.py.
+        (fz.OBS_NOT_RECORDED_FROZEN, fz.OBS_NOT_RECORDED_COUNT, 1, 3),
     ]
+    assert {f[0] for k, v in fz.OBS_NOT_RECORDED_FROZEN.items()
+            if not k.endswith(ro_census.COMPLETE) for f in v} == {"opener"}
+    assert {f[0] for k, v in fz.OBS_NOT_RECORDED_FROZEN.items()
+            if k.endswith(ro_census.COMPLETE) for f in v} == {"dynamic", "call", "wrapper"}
+    assert set(fz.OBS_NOT_RECORDED_FROZEN) == {"api/schemas.py#complete", "tests/test_title_ladder_hooks_live.py",
+                                               "tests/test_title_ladder_hooks_live.py#complete"}
     assert {f[0] for v in fz.ALT_BAN_STEAM_FROZEN.values() for f in v} == {"dsntext"}
     assert set(fz.ALT_BAN_STEAM_FROZEN) == {"api/main.py"}
     assert {f[0] for v in fz.MOTION_SIZE_FROZEN.values() for f in v} == {"constructed"}
