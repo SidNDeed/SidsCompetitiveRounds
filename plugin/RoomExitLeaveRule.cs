@@ -15,7 +15,7 @@ namespace CompetitiveRounds
     ///
     /// The order of the checks, for every table:
     ///   fence empty                          -> nothing ("no fence")
-    ///   that mode's leave already in flight  -> nothing ("in flight")
+    ///   this room's leave already in flight -> nothing ("in flight")
     ///   confirmed leave                      -> the table's confirmed cell for the phase ("confirmed")
     ///   a recorded transport cause           -> the table's transport cell for the phase ("transport")
     ///   anything else                        -> nothing ("unclassified")
@@ -123,8 +123,8 @@ namespace CompetitiveRounds
         }
 
         /// <param name="table">The mode's causes.</param>
-        /// <param name="fence">The group id this seat holds, copied before any clear.</param>
-        /// <param name="leaveInFlight">That mode's leave reads in flight.</param>
+        /// <param name="fence">The series the departing room's record names (PlanExit), null with none.</param>
+        /// <param name="leaveInFlight">A leave fenced on this room's series reads in flight (its record's marker).</param>
         /// <param name="battleStarted">A battle started in this room (RoomExitMarks).</param>
         /// <param name="confirmedLeave">CompetitiveExit.Request ran for this room (RoomExitMarks).</param>
         /// <param name="transportCause">A fresh involuntary transport cause is recorded.</param>
@@ -614,9 +614,11 @@ namespace CompetitiveRounds
             Record.Note(room);
         }
 
-        /// <summary>The exit reads both facts. It consumes the confirmed-leave
-        /// mark and never the battle mark, in every cell, the confirmed leave's
-        /// included; the battle mark goes only with a landing in another room.</summary>
+        /// <summary>The exit reads both facts. It consumes its own room's
+        /// confirmed-leave mark and never the battle mark, in every cell, the
+        /// confirmed leave's included; the battle mark goes only with a landing
+        /// in another room, except that a confirmed departure not yet planned
+        /// keeps its battle fact to its own exit (ROUND-T2 R1).</summary>
         internal void TakeAtExit(string room, out bool battleStarted, out bool confirmedLeave)
         {
             string unusedSeries;

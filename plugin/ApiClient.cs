@@ -16468,8 +16468,9 @@ namespace CompetitiveRounds
                         Plugin.Log.LogWarning($"[2v2-EXIT] leave failed after retries: {response} — the seat frees itself when its lease lapses, within 15 minutes");
                         CompetitiveUI.ShowNotification("Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
                     }
-                    // The exit branch already cleared the belief after its
-                    // copies; this guarded clear covers a caller that did not.
+                    // The exit branch cleared the belief only if it named this
+                    // room's series (ClearsBelief); this guarded clear is the
+                    // same rule for a caller that did not clear it.
                     if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
                         ActiveTeamSeriesId = null;
                     NativeUI.MarkDirty();
@@ -16480,9 +16481,12 @@ namespace CompetitiveRounds
 
         /// <summary>LEAVE-FREE: POST /api/v1/team/queue/room-exit, the 2v2
         /// room-exit cell (RoomExitLeaveRule.LeaveTable.Team2v2): frees this
-        /// seat of the series at once. Sent once per leave by the polled room
-        /// exit, fenced on the series id copied there; RoomExitSend bounds its
-        /// retries. The series belief clears on a 200 for that same series.</summary>
+        /// seat of the series at once. Sent once per confirmed exit by the
+        /// polled room exit (PlanExit reads the confirmed mark once), fenced on
+        /// the series the departing room's record names, and noted in flight
+        /// on the rooms naming that series until its answer; RoomExitSend
+        /// bounds its attempts (RoomExitAttempts). The series belief clears on
+        /// a 200 only while it still names that series.</summary>
         public static void TeamRoomExit(string steamId, string seriesId)
         {
             if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
@@ -16501,7 +16505,9 @@ namespace CompetitiveRounds
         /// <summary>LEAVE-FREE: POST /api/v1/ranked/queue/room-exit: releases
         /// this seat's own ranked 1v1 lease for the series. Sent once per
         /// confirmed exit of a ranked_ room, by the leaver and by the seat that
-        /// stays, each at its own exit, with the series id copied at the leave.</summary>
+        /// stays, each at its own exit, with the series the departing room's
+        /// record names (written by PublishActiveSeries, kept through a game's
+        /// report); noted in flight on that room until its answer.</summary>
         public static void RankedRoomExit(string steamId, string seriesId)
         {
             if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
