@@ -301,10 +301,10 @@ namespace CompetitiveRounds
             // back), then a landing: the room just noted is kept, the oldest of the others goes
             s = new Store();
             var ahead = Over(s);
-            DateTime back = s.Now;
-            s.Now = back.AddHours(1);
+            DateTime clockNow = s.Now;
+            s.Now = clockNow.AddHours(1);
             for (int i = 0; i < 64; i++) { ahead.Note("team_ahead-" + i); s.Now = s.Now.AddSeconds(1); }
-            s.Now = back;
+            s.Now = clockNow;
             ahead.Note("team_ahead-new");
             var aheadRead = Over(s);
             Check(r, "record: with 64 rooms stamped ahead of the clock, the room a landing notes is kept and the oldest other goes",
