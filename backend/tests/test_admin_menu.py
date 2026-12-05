@@ -357,19 +357,22 @@ _VERDICT = re.compile(r'new Verdict\(\s*"([^"]+)",\s*Kind\.(\w+)\s*\)')
 # (I18n.Tr and I18n.TrF); what each click does is unchanged. CLIENT-FOLD-4-FIX2 re-pinned three
 # after reading the change: AArtR and ATrR take M4's surface ticket before their read and
 # their answer opens its picker only while it is due; ATrG's grant refetch is H2's follow-up
-# (ApiClient.FollowUp). What each click asks and opens is unchanged.
+# (ApiClient.FollowUp). What each click asks and opens is unchanged. CLIENT-FOLD-7-FIX1 (P2-F1)
+# re-pinned five after reading the change: AArtG, AArtR, ATrG, ATrR and AAlertNew hand their answer
+# to TicketedArtist(title, words), which names the result only while the page ticket taken at the
+# send is due. What each click asks and opens is unchanged.
 BASE_HANDLERS = {
     "ABan": (25, "62dc01d8587143cb"),
     "AGrant": (44, "8cbd42c130000f13"),
     "ARev": (29, "b18258cce4b7bef6"),
     "ABugRpt": (46, "07ea5ed76e56e34a"),
-    "AArtG": (301, "259fed7a167ea2ae"),
-    "AArtR": (789, "936ce1c5b87e953b"),
+    "AArtG": (323, "4b81a0801e430dbf"),
+    "AArtR": (811, "ce958ce5efe787f7"),
     "ACosR": (40, "d9bfa1181201f900"),
-    "ATrG": (613, "19daad6134df0bf2"),
-    "ATrR": (1276, "dad832e18eb0cfff"),
+    "ATrG": (639, "32ef9075865ed8c2"),
+    "ATrR": (1302, "b02cea95e6b48a54"),
     "ACosQ": (46, "e7139e9cf2e1f734"),
-    "AAlertNew": (719, "8f84c2a12b590201"),
+    "AAlertNew": (741, "fad9a2f51fbe4ccc"),
     "AMutes": (26, "916bfabbecf60a54"),
     "AMuteNew": (25, "1fd44952888f0741"),
     "AChatDel": (28, "2327a0e1bada0a6c"),
