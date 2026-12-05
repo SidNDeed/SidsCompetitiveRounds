@@ -288,13 +288,14 @@ namespace CompetitiveRounds
             Check(r, "record: the landing is on the store when the landing's rule returns",
                   written, "writes=" + s.Writes);
 
-            // the cap: 65 rooms landed, the oldest goes
+            // the cap: 65 rooms landed, the oldest goes; both counts are written out,
+            // independent of MaxRooms, so a changed cap reds the case (ROUND-T2 R3)
             s = new Store();
             var cap = Over(s);
-            for (int i = 0; i < RoomLandingRecord.MaxRooms + 1; i++) { cap.Note("team_cap-" + i); s.Now = s.Now.AddSeconds(1); }
+            for (int i = 0; i < 65; i++) { cap.Note("team_cap-" + i); s.Now = s.Now.AddSeconds(1); }
             var capRead = Over(s);
             Check(r, "record: at most 64 rooms, the oldest pruned at the write",
-                  capRead.Count == RoomLandingRecord.MaxRooms && !capRead.Holds("team_cap-0") && capRead.Holds("team_cap-64"),
+                  capRead.Count == 64 && !capRead.Holds("team_cap-0") && capRead.Holds("team_cap-64"),
                   "count=" + capRead.Count + " oldest=" + YN(capRead.Holds("team_cap-0")));
 
             // P2-N2 (client fold 7 fix 1): 64 rooms stamped an hour ahead of the clock (a clock set
