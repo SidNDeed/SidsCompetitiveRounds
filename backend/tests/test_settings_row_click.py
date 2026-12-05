@@ -4778,6 +4778,12 @@ G19_REACH_REVIEWED = {
     ("SurfaceDue", "NativeUI.PageEpoch"): "this client's own page count (as above)",
     ("SurfaceDue", "NativeUI.isOpen"): "whether this client's menu is open (as above)",
     ("AdminServerChanged", "NativeUI.currentTab"): "the shown tab: it decides only whether the Server page's read is asked again",
+    # client fold 7 fix 1, P-G19: reached once the response-writer census reads the answers wrapped in
+    # UnderSameAuthority (below); each flag decides only whether a request is sent, never its target or arguments
+    ("AdminServerChanged", "ApiClient.IsAdmin"): "the admin flag: it decides only whether the Server page's read is asked again",
+    ("ApiClient.FollowUp", "ApiClient.IsAdmin"):
+        "the route's flag at the sending (H2, CLIENT-FOLD-4-FIX2): without it the follow-up is not sent; never its target",
+    ("ApiClient.FollowUp", "ApiClient.IsChatModerator"): "the route's flag at the sending (as above)",
 }
 _G19_REQ_CALL = re.compile(r"(?<![\w.])(?:GetRequest|PostRequest\w*|SendRequest)\s*\(")
 _G19_RESPF = {}
@@ -4840,6 +4846,11 @@ def g19_response_fields(tree):
                     elif re.match(r"^\w+$", arg) and arg in tree.by_name:
                         for t in tree.by_name[arg]:
                             spans.append((t[0], t[4], t[5]))
+                    else:
+                        # client fold 7 fix 1, P-G19: an answer wrapped in a call argument
+                        # (UnderSameAuthority((ok, body) => ...)) is a writer too
+                        for (_p, la, lb, _s) in _g19_lambdas(code, sa, sb):
+                            spans.append((n, la, lb))
         for t in tree.ranges.get(n, ()):
             if re.search(r"\bIEnumerator\b", t[2] or ""):
                 y = re.search(r"\byield\b", code[t[4]:t[5]])
