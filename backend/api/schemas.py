@@ -1303,6 +1303,17 @@ class HealthResponse(BaseModel):
     # by the release train and read by nothing else (#306). No default, as
     # above. Absent on any build before it.
     casual_streak_build: int
+    # qclose_build: release-train verification plumbing, not a design
+    # mechanism (main._QCLOSE_BUILD; 1 = this build stores a group's in-match
+    # time from the presence ping and the 1v1 live-points POST, migration 437,
+    # and every closer of design D1 carries the stored hold in its own
+    # status statement). It names build identity only. A code constant, equal
+    # on both roles by construction, so the train can read it through the
+    # edge; the lane adds no route and no answer key of its own, and this is
+    # the key that tells a stale box from a refreshed one (learnings 780, 794,
+    # 1186). Probed by the release train and read by nothing else (#306). No
+    # default, as above. Absent on any build before it.
+    qclose_build: int
     # ban_expiry_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_EXPIRY_BUILD; 1 = this build reads a ban's end
     # time, player_bans.expires_at of migration 417). It names build identity
@@ -1313,6 +1324,18 @@ class HealthResponse(BaseModel):
     # read by nothing else (#306). No default, as above. Absent on any build
     # before it.
     ban_expiry_build: int
+    # ban_left_clock_build: release-train verification plumbing, not a design
+    # mechanism (main._BAN_LEFT_CLOCK_BUILD; 1 = this build counts a ban's
+    # seconds_left from one clock reading per statement, writes a length
+    # change's end as the lesser of that reading plus the length and the ban's
+    # cap, and counts the session mint's expires_in from the same reading). It
+    # names build identity only. A code constant, equal on both roles by
+    # construction, so the train can read it through the edge; the lane adds no
+    # route and no answer key of its own, and this is the key that tells a
+    # stale box from a refreshed one (learnings 780, 794, 1186). Probed by the
+    # release train and read by nothing else (#306). No default, as above.
+    # Absent on any build before it.
+    ban_left_clock_build: int
     # qdig_build: release-train verification plumbing, not a design mechanism
     # (main._QDIG_BUILD; 1 = this build classifies held game reports, files
     # the ones with the recorded game's result and gives the digest feed its
@@ -1401,6 +1424,22 @@ class HealthResponse(BaseModel):
     # construction. Read by the train and by the client's admin pages. No
     # default, as above. Absent on any build before it.
     admin_overview_build: int
+    # roster_owner_build: release-train verification plumbing, not a design
+    # mechanism (main._ROSTER_OWNER_BUILD; 1 = in this build the owner alone
+    # changes the admin list through POST /api/v1/admin/admins/add and
+    # /remove, and the roster read answers viewer_is_owner). It names build
+    # identity only. A code constant, equal on both roles by construction, so
+    # the train can read it through the edge; this is the key that tells a
+    # stale box from a refreshed one (learnings 780, 794, 1186). Probed by the
+    # release train and read by nothing else (#306). No default, as above.
+    # Absent on any build before it.
+    roster_owner_build: int
+    # leave_free_build: release-train verification plumbing, not a design
+    # mechanism (main._LEAVE_FREE_BUILD; 1 = this build serves the two
+    # room-exit routes and the leave record, migration 438). It names build
+    # identity only. A code constant, equal on both roles by construction.
+    # Read by the train. No default, as above. Absent on any build before it.
+    leave_free_build: int
     # qapply_build: release-train verification plumbing, not a design
     # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
     # FFA report and its Credit route pays XP and gold without ratings). It

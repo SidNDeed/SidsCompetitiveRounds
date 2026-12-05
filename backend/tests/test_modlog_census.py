@@ -668,6 +668,7 @@ CLOSED = {
             ('POST', '/api/v1/queue/leave'),
             ('POST', '/api/v1/queue/ready'),
             ('POST', '/api/v1/queues/escape'),
+            ('POST', '/api/v1/ranked/queue/room-exit'),
             ('POST', '/api/v1/report-disconnect'),
             ('POST', '/api/v1/series/preflight'),
             ('POST', '/api/v1/series/{series_id}/live-points'),
@@ -691,6 +692,7 @@ CLOSED = {
             ('POST', '/api/v1/team/queue/manual-pick-toggle'),
             ('POST', '/api/v1/team/queue/preferred-team'),
             ('POST', '/api/v1/team/queue/ready'),
+            ('POST', '/api/v1/team/queue/room-exit'),
             ('POST', '/api/v1/team/series/continuation'),
             ('POST', '/api/v1/team/series/{series_id}/live-points'),
             ('POST', '/api/v1/team/series/{series_id}/report-dc'),
@@ -872,7 +874,7 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 91, 'own': 65, 'read_upkeep': 60, 'service': 27}
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 60, 'service': 27}
 
 
 def closed_failures(census=None):

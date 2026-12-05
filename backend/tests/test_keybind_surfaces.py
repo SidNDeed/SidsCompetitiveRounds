@@ -60,7 +60,8 @@ the round 3 refit tree, with the autolog fold's LogBundleCore.cs field end;
 using-directive ends and the stall detector's stream-snapshot field;
 1142 with the late i18n lane's ServerTextRules.cs using-directive end;
 1152 with the session report's play stats: the wire parser's case labels
-of ParsePlayStats, ParseGame[pstats] and Parse[pstats_v]).
+of ParsePlayStats, ParseGame[pstats] and Parse[pstats_v]; 1156 with
+ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText).
 """
 from __future__ import annotations
 
@@ -1032,6 +1033,10 @@ FIX5_ENDS = [
     ('dispatch-NativeUI.SettingsDrive.cs-DriveT5g-perf', 'dispatch:NativeUI.SettingsDrive.cs:DriveT5g[perf]', 'NativeUI.SettingsDrive.cs:DrvList'),
     ('dispatch-NativeUI.SettingsDrive.cs-DriveT5g-visuals', 'dispatch:NativeUI.SettingsDrive.cs:DriveT5g[visuals]', 'NativeUI.SettingsDrive.cs:DrvBloomState'),
     ('dispatch-NativeUI.SettingsDrive.cs-DrvCfgEntry-SDmgNum', 'dispatch:NativeUI.SettingsDrive.cs:DrvCfgEntry[SDmgNum]', 'IdentityClockCore.cs:Entry#1'),
+    ('dispatch-NativeUI.cs-AdminRosterOkText-added', 'dispatch:NativeUI.cs:AdminRosterOkText[added]', 'I18n.cs:TrF'),
+    ('dispatch-NativeUI.cs-AdminRosterOkText-already_admin', 'dispatch:NativeUI.cs:AdminRosterOkText[already_admin]', 'I18n.cs:TrF'),
+    ('dispatch-NativeUI.cs-AdminRosterOkText-not_admin', 'dispatch:NativeUI.cs:AdminRosterOkText[not_admin]', 'I18n.cs:TrF'),
+    ('dispatch-NativeUI.cs-AdminRosterOkText-removed', 'dispatch:NativeUI.cs:AdminRosterOkText[removed]', 'I18n.cs:TrF'),
     ('dispatch-NativeUI.cs-BuildCompareBarChart-2v2-Rating', 'dispatch:NativeUI.cs:BuildCompareBarChart[2v2 Rating]', 'I18n.cs:Tr'),
     ('dispatch-NativeUI.cs-BuildCompareBarChart-5-0s-Given-Taken', 'dispatch:NativeUI.cs:BuildCompareBarChart[5-0s Given / Taken]', 'I18n.cs:Tr'),
     ('dispatch-NativeUI.cs-BuildCompareBarChart-Achievements', 'dispatch:NativeUI.cs:BuildCompareBarChart[Achievements]', 'I18n.cs:Tr'),
@@ -1931,7 +1936,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1152
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1156
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

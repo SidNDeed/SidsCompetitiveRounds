@@ -1120,6 +1120,164 @@ def _group_game_positively_live(group_id) -> bool:
     return at is not None and (time.monotonic() - at) <= IN_MATCH_TTL_SEC
 
 
+# ── QCLOSE-1: the stored in-match hold (migration 437) ──────────────────
+# The in-memory evidence above is lost at every restart and read by only some
+# closers. The hold below is the same evidence STORED: presence_ping writes
+# the server's clock into the group's own row (last_in_match_at; for 1v1 the
+# live-points POST writes ranked_series.live_points_at), and every closer of
+# design D1 carries the hold as one conjunct in its own status statement:
+#
+#   held  <=>  stamp > anchor  AND  stamp > now - W  AND  created_at > now - C
+#
+# anchor: the server's stamp of the group's last recorded game, else its
+# creation (2v2: its room issue, then its creation; the 2v2 DC settle: its
+# deferral marker). W: FFA GREATEST(90, 15*players) * GREATEST(1, target/5)
+# minutes, at most 300; every other kind 90. C, as the ceilings today: FFA
+# 3 h * GREATEST(1, target/5) after creation, at most 6 h (the dispersed
+# close's past_ceiling); every other kind 3 h (the 2v2 stale-row cancel's
+# past_ceiling). target/5 is the real ratio, as the FFA ceiling reads
+# it; in integer minutes it is exact: W = GREATEST(90, 15*p) * GREATEST(5, t)
+# / 5 and C = 36 * GREATEST(5, t). Both are built with make_interval from
+# integers, never from text.
+#
+# A stamp equal to the anchor does not hold (the ping preceded the last
+# recorded end); a NULL stamp holds nothing (COALESCE(..., FALSE)), so a group
+# no ping reached closes exactly as before. A closer that cannot evaluate the
+# hold raises, and its statement closes nothing.
+#
+# Each fragment is a module constant written out for one qualifier, not built
+# by a call: the janitor's startup inventory (_janitor_sql_from_sources)
+# resolves module constants into the statements it EXPLAINs and refuses a call
+# into `dynamic`, so a call here would take every janitor closer out of the
+# boot self-test.
+_QCLOSE_HELD_FFA = (
+    "COALESCE(ffa_lobbies.last_in_match_at > COALESCE((SELECT MAX(qcm.ended_at)"
+    " FROM ffa_matches qcm WHERE qcm.lobby_id = ffa_lobbies.id), ffa_lobbies.created_at)"
+    " AND ffa_lobbies.last_in_match_at > clock_timestamp() - make_interval(mins => LEAST(300,"
+    " GREATEST(90, 15 * COALESCE(ffa_lobbies.player_count, 5))"
+    " * GREATEST(5, COALESCE(ffa_lobbies.score_target, 5)) / 5))"
+    " AND ffa_lobbies.created_at > clock_timestamp() - make_interval(mins => LEAST(360,"
+    " 36 * GREATEST(5, COALESCE(ffa_lobbies.score_target, 5)))), FALSE)")
+
+_QCLOSE_HELD_FFA_L = (
+    "COALESCE(l.last_in_match_at > COALESCE((SELECT MAX(qcm.ended_at)"
+    " FROM ffa_matches qcm WHERE qcm.lobby_id = l.id), l.created_at)"
+    " AND l.last_in_match_at > clock_timestamp() - make_interval(mins => LEAST(300,"
+    " GREATEST(90, 15 * COALESCE(l.player_count, 5))"
+    " * GREATEST(5, COALESCE(l.score_target, 5)) / 5))"
+    " AND l.created_at > clock_timestamp() - make_interval(mins => LEAST(360,"
+    " 36 * GREATEST(5, COALESCE(l.score_target, 5)))), FALSE)")
+
+_QCLOSE_HELD_TEAM = (
+    "COALESCE(team_series.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM team_matches qcm WHERE qcm.series_id = team_series.id),"
+    " team_series.room_issued_at, team_series.created_at)"
+    " AND team_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND team_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+_QCLOSE_HELD_TEAM_TS = (
+    "COALESCE(ts.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM team_matches qcm WHERE qcm.series_id = ts.id),"
+    " ts.room_issued_at, ts.created_at)"
+    " AND ts.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND ts.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+# The 2v2 DC settle's anchor is its deferral marker: a ping after the marker
+# is play the settlement has not seen.
+_QCLOSE_HELD_TEAM_DC = (
+    "COALESCE(team_series.last_in_match_at > team_series.dc_fallback_at"
+    " AND team_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND team_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+_QCLOSE_HELD_OVT = (
+    "COALESCE(ovt_series.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM ovt_matches qcm WHERE qcm.series_id = ovt_series.id), ovt_series.created_at)"
+    " AND ovt_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND ovt_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+_QCLOSE_HELD_OVT_S = (
+    "COALESCE(s.last_in_match_at > COALESCE((SELECT MAX(qcm.created_at)"
+    " FROM ovt_matches qcm WHERE qcm.series_id = s.id), s.created_at)"
+    " AND s.last_in_match_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND s.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+# 1v1: the stamp is the live-points POST's (no presence ping names a ranked
+# series); the anchor is the last recorded match, else the series' creation.
+_QCLOSE_HELD_RANKED_RS = (
+    "COALESCE(rs.live_points_at > COALESCE((SELECT MAX(qcm.ended_at)"
+    " FROM matches qcm WHERE qcm.series_id = rs.id), rs.created_at)"
+    " AND rs.live_points_at > clock_timestamp() - make_interval(mins => 90)"
+    " AND rs.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)")
+
+# The writer (design D8). At most one write per group per 60 s, plus one per
+# new anchor: a stamp at or before the anchor is replaced at once, so the
+# first ping after a recorded end holds the group whatever the throttle says.
+# Statuses are the ones presence_ping publishes for: FFA and 1v2 'active';
+# 2v2 'active' and 'dc_paused'. The 2v2 anchor here also takes the DC marker,
+# so the first ping after a deferral is stored at once too.
+_QCLOSE_STAMP_FFA_SQL = (
+    "UPDATE ffa_lobbies SET last_in_match_at = clock_timestamp()"
+    " WHERE id = CAST(:gid AS uuid) AND status = 'active'"
+    "   AND (last_in_match_at IS NULL"
+    "        OR last_in_match_at < clock_timestamp() - make_interval(secs => 60)"
+    "        OR last_in_match_at <= COALESCE((SELECT MAX(qcm.ended_at) FROM ffa_matches qcm"
+    "                                         WHERE qcm.lobby_id = ffa_lobbies.id),"
+    "                                        ffa_lobbies.created_at))")
+
+_QCLOSE_STAMP_TEAM_SQL = (
+    "UPDATE team_series SET last_in_match_at = clock_timestamp()"
+    " WHERE id = CAST(:gid AS uuid) AND status IN ('active', 'dc_paused')"
+    "   AND (last_in_match_at IS NULL"
+    "        OR last_in_match_at < clock_timestamp() - make_interval(secs => 60)"
+    "        OR last_in_match_at <= GREATEST(COALESCE((SELECT MAX(qcm.created_at) FROM team_matches qcm"
+    "                                                  WHERE qcm.series_id = team_series.id),"
+    "                                                 team_series.room_issued_at,"
+    "                                                 team_series.created_at),"
+    "                                        team_series.dc_fallback_at))")
+
+_QCLOSE_STAMP_OVT_SQL = (
+    "UPDATE ovt_series SET last_in_match_at = clock_timestamp()"
+    " WHERE id = CAST(:gid AS uuid) AND status = 'active'"
+    "   AND (last_in_match_at IS NULL"
+    "        OR last_in_match_at < clock_timestamp() - make_interval(secs => 60)"
+    "        OR last_in_match_at <= COALESCE((SELECT MAX(qcm.created_at) FROM ovt_matches qcm"
+    "                                         WHERE qcm.series_id = ovt_series.id),"
+    "                                        ovt_series.created_at))")
+
+
+async def _qclose_store_in_match(db, mode, gid) -> None:
+    """Store a published in-match ping in its group's row (design D8).
+
+    Called by presence_ping only, AFTER the publication's commit, so it runs
+    in a transaction of its own and outside the FOR SHARE read; the statement
+    takes the row's FOR NO KEY UPDATE lock itself, the lock every closer's
+    status statement takes, so a stamp and a close serialize. A throttled
+    no-op matches no row and locks nothing.
+
+    Returns at once on the standby (IS_REPLICA): nothing there writes. A
+    failure is logged and swallowed, like the lease renewal's: the ping is
+    answered whatever this write does, and its own transaction is rolled back
+    so the presence stamps after it start clean."""
+    if IS_REPLICA:
+        return
+    try:
+        if mode == "ffa":
+            await db.execute(text(_QCLOSE_STAMP_FFA_SQL), {"gid": str(gid)})
+        elif mode == "team":
+            await db.execute(text(_QCLOSE_STAMP_TEAM_SQL), {"gid": str(gid)})
+        elif mode == "ovt":
+            await db.execute(text(_QCLOSE_STAMP_OVT_SQL), {"gid": str(gid)})
+        else:
+            return
+        await db.commit()
+    except Exception as _qex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        print(f"[QCLOSE] in-match stamp failed for {mode} {gid}: {_qex}")
+
+
 # ── Queue-leave cause vocabulary (bug #392) ──────────────────────────────
 #
 # Every queue-leave route takes `cause` from the client. TWO different
@@ -4250,6 +4408,8 @@ async def team_queue_cleanup_loop():
                                      SELECT 1 FROM team_queue tq2
                                       WHERE tq2.series_id = ts.id
                                         AND tq2.last_polled >= NOW() - INTERVAL '60 seconds')
+                                 -- QCLOSE-1: the stored in-match hold.
+                                 AND NOT """ + _QCLOSE_HELD_TEAM_TS + """
                                RETURNING ts.id"""),
                         {"sid": sid},
                     )
@@ -4286,7 +4446,8 @@ async def team_queue_cleanup_loop():
                 # and it must never fire on restart-blinded evidence.
                 if _in_match_evidence_trustworthy():
                     husks = (await db.execute(text("""
-                        SELECT ts.id, ts.t1a_id, ts.t1b_id, ts.t2a_id, ts.t2b_id
+                        SELECT ts.id, ts.t1a_id, ts.t1b_id, ts.t2a_id, ts.t2b_id,
+                               (ts.created_at < NOW() - INTERVAL '3 hours') AS past_ceiling
                           FROM team_series ts
                          WHERE ts.status = 'active'
                            AND COALESCE(ts.room_issued_at, ts.created_at)
@@ -4296,11 +4457,21 @@ async def team_queue_cleanup_loop():
                                               AND tm.created_at > NOW() - INTERVAL '60 minutes')
                            AND NOT EXISTS (SELECT 1 FROM team_queue tq
                                             WHERE tq.series_id = ts.id)
+                         ORDER BY """ + _QCLOSE_HELD_TEAM_TS + """, ts.id
                          LIMIT 10
                     """))).all()
+                    # QCLOSE-1 (r1): a held husk stays in this set until its
+                    # hold ends, so the read orders the unheld rows first
+                    # (FALSE before TRUE) and a full LIMIT of held rows keeps
+                    # no unheld husk out of the pass. A held row is still
+                    # returned when places are left; the UPDATE below decides.
                     for hrow in husks:
                         hsid = hrow[0]
-                        if _group_game_positively_live(str(hsid)):
+                        # QCLOSE-1 (design D3): the positive veto yields at
+                        # the 3 h ceiling C, like the stale-row cancel's
+                        # above; below C the stored hold in the UPDATE also
+                        # keeps a series whose pings still land.
+                        if _group_game_positively_live(str(hsid)) and not hrow[5]:
                             continue
                         await _assert_no_service_subject(
                             db, affected_player_ids=list(hrow[1:5]))
@@ -4313,6 +4484,7 @@ async def team_queue_cleanup_loop():
                                SET status='cancelled', invalidated_at=NOW(),
                                    invalidation_reason='rowless_husk'
                              WHERE id=:sid AND status='active'
+                               AND NOT """ + _QCLOSE_HELD_TEAM + """
                              RETURNING id
                         """), {"sid": hsid})).scalar()
                         if done:
@@ -4548,6 +4720,12 @@ async def _team_dc_fallback_sweep_once(db) -> int:
                AND ts.dc_fallback_at IS NOT NULL
                AND ts.dc_fallback_at
                    < clock_timestamp() - make_interval(secs => :bound)
+             -- QCLOSE-1 (r1): the unheld rows first (FALSE before TRUE), so a
+             -- full LIMIT of held series keeps no unheld one out of the pass.
+             -- The term is main._QCLOSE_HELD_TEAM_DC for the alias ts, written
+             -- out to keep this read ONE literal (test_qclose1_rule holds the
+             -- two equal up to the qualifier). The settle below decides.
+             ORDER BY COALESCE(ts.last_in_match_at > ts.dc_fallback_at AND ts.last_in_match_at > clock_timestamp() - make_interval(mins => 90) AND ts.created_at > clock_timestamp() - make_interval(mins => 180), FALSE), ts.id
              LIMIT 20
         """),
         {"bound": float(_DC_FALLBACK_DEFER_SECONDS)},
@@ -4715,10 +4893,16 @@ async def _team_dc_fallback_sweep_once(db) -> int:
                    AND dc_fallback_at
                        < clock_timestamp() - make_interval(secs => :bound)
                    AND NOT CAST(:live AS BOOLEAN)
+                   -- QCLOSE-1: the stored in-match hold, written out here
+                   -- (main._QCLOSE_HELD_TEAM_DC, test_qclose1_rule holds the
+                   -- two equal) so the settlement stays ONE literal for the
+                   -- structural suite's reading of it.
+                   AND NOT COALESCE(team_series.last_in_match_at > team_series.dc_fallback_at AND team_series.last_in_match_at > clock_timestamp() - make_interval(mins => 90) AND team_series.created_at > clock_timestamp() - make_interval(mins => 180), FALSE)
                  RETURNING id
             """),
             _settle,
         )).scalar()
+        if done is not None: await _lf_sweep_release(db, sid)  # noqa: E701 LEAVE-FREE-1 B2
         await db.commit()
         if _settle["live"]:
             print("[TEAM-DC-SWEEP] deferred settle VETOED after the lock, "
@@ -4931,7 +5115,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:60497 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:61030 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -4997,7 +5181,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:60296 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:60829 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5067,7 +5251,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:59594 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:60127 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -5463,6 +5647,7 @@ async def queue_cleanup_loop():
                                    SET status = 'canceled', invalidated_at = NOW(),
                                        invalidation_reason = 'janitor_dead_lock'
                                  WHERE id = :sid AND status = 'active'
+                                   AND NOT """ + _QCLOSE_HELD_OVT + """
                                 RETURNING id"""), {"sid": c["id"]})
                     if upd.fetchall():
                         dead_series_ids.append(c["id"])
@@ -5622,6 +5807,7 @@ async def queue_cleanup_loop():
                              + _FFA_CLOSE_RECORD_SET + """
                                  WHERE id = :lid AND status = 'active'
                                    AND start_granted_at IS NULL
+                                   AND NOT """ + _QCLOSE_HELD_FFA + """
                                 RETURNING id"""),
                         {"lid": c["id"], "rec_path": "janitor_dead_lock",
                          "rec_trigger": "janitor"})
@@ -5718,11 +5904,18 @@ async def queue_cleanup_loop():
                         continue
                     await _assert_no_service_subject(
                         db, affected_player_ids=list(r[1] or []))
-                    await db.execute(text(
+                    # QCLOSE-1: the stored hold rides this statement, and the
+                    # reconcile follows only a row it returned.
+                    _qc_disp = (await db.execute(text(
                         "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
                         + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id = :lid AND status = 'active'"),
-                        {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})
+                        " WHERE id = :lid AND status = 'active'"
+                        " AND NOT " + _QCLOSE_HELD_FFA +
+                        " RETURNING id"),
+                        {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})).first()
+                    if _qc_disp is None:
+                        print(f"[FFA-CLEANUP] dispersed close returned no row (stored hold, or no longer active): {r[0]}")
+                        continue
                     await _reconcile_ffa_lobby_bets(db, r[0], "dispersed close")
                     print(f"[FFA-CLEANUP] Dispersed lobby closed (no game in window): {r[0]}")
 
@@ -5752,11 +5945,16 @@ async def queue_cleanup_loop():
                         continue
                     await _assert_no_service_subject(
                         db, affected_player_ids=list(qrow["member_ids"] or []))
-                    await db.execute(text(
+                    _qc_quiet = (await db.execute(text(
                         "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
                         + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id=:lid AND status='active'"),
-                        {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})
+                        " WHERE id=:lid AND status='active'"
+                        " AND NOT " + _QCLOSE_HELD_FFA +
+                        " RETURNING id"),
+                        {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})).first()
+                    if _qc_quiet is None:
+                        print(f"[FFA-CLEANUP] quiet close returned no row (stored hold, or no longer active): {qrow['id']}")
+                        continue
                     await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")
                     print(f"[FFA-CLEANUP] Abandoned lobby closed (nobody online): {qrow['id']}")
 
@@ -8212,8 +8410,8 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD,
-                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
                               held_report_rewrite_owed=_qscrub_health()[0],
@@ -8224,10 +8422,10 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
-                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
+                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8298,8 +8496,8 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD,
-                              ban_expiry_build=_BAN_EXPIRY_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD,
+                              ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
                               held_report_rewrite_owed=_qscrub_health()[0],
@@ -8310,10 +8508,10 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
                               mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
-                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD,
+                              modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -18857,6 +19055,7 @@ async def _lease_acquire(db: AsyncSession, player_id, mode: str,
         ON CONFLICT (player_id) DO UPDATE
            SET mode = EXCLUDED.mode, group_id = EXCLUDED.group_id,
                generation = EXCLUDED.generation,
+               away_pings = 0,  -- LEAVE-FREE-1 B3: a fresh commitment's count starts at 0
                acquired_at = clock_timestamp(),
                renewed_at = clock_timestamp(),
                -- Recomputed from the CURRENT clock, NOT EXCLUDED.expires_at.
@@ -21610,6 +21809,15 @@ async def presence_ping(request: Request,
             # AFTER the publication, so the evidence is in the map before a
             # sweep waiting on this row can take it.
             await db.commit()
+            # QCLOSE-1 (design D8): the same claim, stored in the group's row
+            # so every closer reads it, across restarts and on a promoted
+            # standby. After the publication's commit, in a transaction of
+            # its own and outside the FOR SHARE read above; only a claim
+            # that passed every check above and was published reaches it.
+            # It returns at once on the standby and swallows its own failure,
+            # so it can neither fail this ping nor drop the lease renewal.
+            if _im_publish:
+                await _qclose_store_in_match(db, _im_mode, _gid)
         except Exception:
             _im_ok = False
             try:
@@ -21647,6 +21855,7 @@ async def presence_ping(request: Request,
                 print(f"[LEASE] in_match renew failed for {steam_id}: {_lex}")
         else:
             print(f"[PRESENCE] in_match claim rejected (unverified): {steam_id} -> {in_match}")
+    await _lf_away_ping(request, db, steam_id, in_match)  # LEAVE-FREE-1 B3, the ping rule
     observed_version = _player_mod_version_stamp_value(
         getattr(request.state, "mod_version", None))
     session_token = request.headers.get("X-Session-Token")
@@ -23822,6 +24031,12 @@ async def report_casual_dc(
     # would need a 58+ character room name — but "not reachable today" is not
     # a reason to leave a request-killing constraint on an optional field.)
     game_room_id: str | None = Query(None),
+    # LEAVE-FREE-1 B7: the stayer's own count of the game at the leave, its
+    # half points (both sides) and its full rounds won (both sides). No
+    # constraint here, for the reason game_room_id gives: a bad value is read
+    # as no score, never a 422.
+    pts: str | None = Query(None),
+    rounds: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Aug 6 item 1 — casual rage-quit tracking. The surviving client reports
@@ -23904,6 +24119,13 @@ async def report_casual_dc(
     if reporter.steam_id == leaver_steam_id:
         raise HTTPException(status_code=400, detail="Cannot report yourself")
     await _check_steam_session(request, reporter_steam_id, db)
+    # LEAVE-FREE-1 B7 (FLAG 3, the careful arm): a leave counts when the game
+    # reached two points (pts >= 2 or rounds >= 1), then at any score. A
+    # report with no score, or below the bar, answers 200 and writes nothing:
+    # neither number moves, no players row is created. Before every write.
+    _lf_gate = _lf_casual_gate(pts, rounds)
+    if _lf_gate is not None:
+        return {"status": _lf_gate}
     # Bans part 2a (S4, BAN-R5): before the leaver's row can be created or a
     # casual disconnect recorded. The leaver's id as it is stored (stripped)
     # is the key: its exclusive key below serializes the row's creator, and it
@@ -27580,7 +27802,7 @@ async def internal_chat_mod_actions_ack(
 
 
 @app.get("/api/v1/admin/admins", tags=["Admin"])
-async def admin_list_admins(
+async def admin_list_admins(request: Request,
     admin_steam_id: str = Query(...),
     hmac_signature: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
@@ -27605,7 +27827,7 @@ async def admin_list_admins(
         "granted_by_name": r["granted_by_name"],
         "granted_at": r["granted_at"].isoformat() if r["granted_at"] else None,
         "notes": r["notes"],
-    } for r in rows], "count": len(rows)}
+    } for r in rows], "count": len(rows), "viewer_is_owner": (await _roster_owner_refusal(request, admin_steam_id, db)) is None}  # ROSTER-OWNER-1 O8: steps 3 and 4 of the owner routes
 
 
 @app.get("/api/v1/admin/actions", tags=["Admin"])
@@ -41817,10 +42039,16 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
         "WHERE rs.status = 'active' "
         "  AND rs.is_tournament = FALSE "
-        "  AND rs.created_at < NOW() - (:cutoff_min || ' minutes')::interval "
+        "  AND rs.created_at < NOW() - make_interval(mins => CAST(:cutoff AS integer)) "
         "  AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id) "
+        # QCLOSE-1 (r1): a held series stays in this set until its hold
+        # ends, so the unheld rows come first (FALSE before TRUE) and a full
+        # LIMIT of held series keeps no unheld one out of the pass. A held
+        # row is still returned when places are left; the locked re-read
+        # below decides. The bind is the re-read's typed form.
+        "ORDER BY " + _QCLOSE_HELD_RANKED_RS + ", rs.id "
         "LIMIT 50"
-    ), {"cutoff_min": str(cutoff_min)})).all()
+    ), {"cutoff": int(cutoff_min)})).all()
     # Mode 2: stalled mid-BO3 with unsettled bets → refund bets, KEEP active.
     stale_rows_b = (await db.execute(text(
         "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
@@ -42003,6 +42231,10 @@ async def _prune_stale_series(db: AsyncSession) -> int:
             "   AND rs.is_tournament = FALSE "
             "   AND rs.created_at < NOW() - make_interval(mins => CAST(:cutoff AS integer)) "
             "   AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id) "
+            # QCLOSE-1 (design D8): the stored hold rides the locked re-read
+            # the abandon and its refund both rest on. A held series is
+            # neither abandoned nor refunded this pass.
+            "   AND NOT " + _QCLOSE_HELD_RANKED_RS + " "
             "FOR NO KEY UPDATE"
         ), {"sid": str(sid),
             "cutoff": int(cutoff_min)})).first()
@@ -42884,7 +43116,11 @@ async def update_live_points(
                -- the point columns above: this is wall-clock "something
                -- happened just now", so a plain NOW() is correct and a late
                -- duplicate report re-stamping it is harmless.
-               last_activity_at = NOW()
+               last_activity_at = NOW(),
+               -- QCLOSE-1 (design D8): the 1v1 in-match stamp, written by
+               -- this statement and no other, behind the HMAC, participant and
+               -- status checks above; prune mode 1 reads it as its hold.
+               live_points_at = clock_timestamp()
          WHERE id = :sid AND status = 'active' AND invalidated_at IS NULL
         RETURNING live_p1_points, live_p2_points
     """), {"p1": new_p1, "p2": new_p2, "sid": sid})).first()
@@ -49494,7 +49730,7 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # digit, so a longer digit run holding the id is left as it is (the
     # substring rewrite removed in round 4 is the case this rule excludes).
     # Same table, same lock mode, rows in id order.
-    await _modlog_scrub_records(db, [steam_id, _prior_discord_id], _tomb); await _ban_record_forget(db, steam_id)  # BAN-RECORD-1 R5
+    await _modlog_scrub_records(db, [steam_id, _prior_discord_id], _tomb); await _ban_record_forget(db, steam_id); await _admin_roster_forget(db, steam_id, _tomb); await _lf_forget(db, pid)  # noqa: E702 -- BAN-RECORD-1 R5; ROSTER-OWNER-1 O6 (one line: main.py's line keys stay put); LEAVE-FREE-1 ASK 9
 
     # Anonymize the player row. Keep rating_history / glicko / matches untouched
     # so Glicko recalcs and opponent histories stay consistent.
@@ -52380,13 +52616,13 @@ async def _is_banned(db: AsyncSession, steam_id: str):
     return row[0] if row else None
 
 
-# What a ban answer says about its end: expires_at as UTC ISO 8601 with a
-# trailing Z, and seconds_left, the whole seconds until it by the database's
-# clock. Both read from one row; both are null only for a row written before
-# migration 418 gave every ban an end.
+# A ban answer's end: expires_at (UTC ISO 8601, trailing Z) and seconds_left, the whole seconds to it from ONE clock
+# reading per statement (ban_clock in its WITH: a WITH holding a volatile function is computed once), at least 1
+# for an active row. Both read from one row; null only for a row written before migration 418 gave every ban an end.
+_BAN_CLOCK_SQL = "ban_clock AS (SELECT clock_timestamp() AS t)"
 _BAN_END_COLS_SQL = (
     "{a}.expires_at, CASE WHEN {a}.expires_at IS NULL THEN NULL"
-    " ELSE CAST(GREATEST(0, CEIL(EXTRACT(EPOCH FROM ({a}.expires_at - NOW())))) AS BIGINT)"
+    " ELSE CAST(GREATEST(1, CEIL(EXTRACT(EPOCH FROM ({a}.expires_at - (SELECT t FROM ban_clock))))) AS BIGINT)"
     " END AS seconds_left")
 
 
@@ -52405,7 +52641,7 @@ async def _active_ban_details(db: AsyncSession, steam_id: str):
     if not steam_id:
         return None
     return (await db.execute(text(
-        "SELECT pb.id, pb.reason, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+        "WITH " + _BAN_CLOCK_SQL + " SELECT pb.id, pb.reason, " + _BAN_END_COLS_SQL.format(a="pb") + " "
         "FROM player_bans pb WHERE pb.steam_id = :sid AND " + player_ban_active_sql("pb") + " "
         "ORDER BY pb.banned_at DESC LIMIT 1"
     ), {"sid": steam_id})).mappings().first()
@@ -52930,26 +53166,26 @@ def _ban_past_maximum_detail(latest_end) -> str:
 async def _ban_set_length_core(db: AsyncSession, *, admin_steam_id: str, target_steam_id: str,
                                active, duration_minutes, record_reason: str | None = None,
                                record_details: dict | None = None) -> dict:
-    """A length change on an ACTIVE ban (B4): the active row's end becomes
-    NOW() plus the length, or, with no length (null), the ban's start plus
-    the maximum (the latest end it can have). An end later than the ban's
-    start plus the maximum is refused (422, naming that latest end) and
-    nothing is written: the UPDATE's own predicate holds the bound, so the
-    row is never offered a value migration 418's CHECK would refuse. Called
-    by _apply_ban_core under the target's identity lock, before any of a new
-    ban's side effects (no session, portal, queue or card write: the ban
-    they belong to is already in force), so it writes exactly this UPDATE
-    and one admin_actions row holding the old and the new end, and the
-    reason given for the change when one was sent (`record_reason`). The
-    ban's own reason and the row count do not change. Does NOT commit."""
+    """A length change on an ACTIVE ban (B4). With a length, the decision reads NOW(): an end of
+    NOW() plus the length later than the ban's start plus the maximum (the latest end it can have)
+    is refused (422, naming that latest end) and nothing is written, the UPDATE's own predicate
+    holding the bound. The row is written LEAST(the statement's one clock reading, ban_clock, plus
+    the length, that latest end): a wait on the identity lock does not shorten the length, and the
+    row is never offered a value migration 418's CHECK would refuse. With no length (null) the end
+    becomes that latest end. Called by _apply_ban_core under the target's identity lock, before any
+    of a new ban's side effects (no session, portal, queue or card write: the ban they belong to is
+    already in force); writes exactly this UPDATE and one admin_actions row holding the old and the
+    new end, and the reason given for the change when one was sent (`record_reason`). The ban's own
+    reason and the row count do not change. Does NOT commit."""
     params = {"id": active["id"]}
     if duration_minutes is not None:
         params["ban_minutes"] = int(duration_minutes)
         _new_end = _ban_end_sql(duration_minutes, "NOW()")
+        _set_end = "LEAST(" + _ban_end_sql(duration_minutes, "(SELECT t FROM ban_clock)") + ", " + ban_cap_sql("pb.banned_at") + ")"
     else:
         _new_end = _ban_end_sql(None, "pb.banned_at")
     row = (await db.execute(text(
-        "UPDATE player_bans pb SET expires_at = " + _new_end + " "
+        "WITH " + _BAN_CLOCK_SQL + " UPDATE player_bans pb SET expires_at = " + (_new_end if duration_minutes is None else _set_end) + " "
         "WHERE pb.id = :id AND " + player_ban_active_sql("pb") + " "
         "AND " + _new_end + " <= " + ban_cap_sql("pb.banned_at") + " "
         "RETURNING " + _BAN_END_COLS_SQL.format(a="pb")
@@ -53409,10 +53645,10 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     # writer of a key's player_bans
     # rows holds that key's identity lock, which this core takes first (the
     # close and the insert here, _ban_set_length_core inside this core,
-    # admin_unban through its sorted identity locks). The ban row's foreign
-    # key reads the admin's admin_users row, which the application never
-    # writes or locks; the admin action row has no foreign key (migration 192
-    # dropped it) and no unique key but its random id. _moderation_case_act
+    # admin_unban through its sorted identity locks). The ban row has no
+    # foreign key to admin_users (migration 436 dropped it, as migration 192
+    # dropped the admin action row's), so neither insert checks a roster row;
+    # the admin action row has no unique key but its random id. _moderation_case_act
     # then writes its case row, which it locked before this core; it cannot
     # wait either (its ban is recorded by this core's own row, MODLOG-1).
     await _invite_bump(db, _ban_inv_ended)
@@ -53534,17 +53770,17 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     sessions, queue rows, card withdrawal) and "already_banned" with the
     active ban's reason, nothing else written. With the field (1 minute to
     the maximum, or null for the maximum; a longer length is a 422 naming
-    the maximum in days): a target with no active ban is banned with
-    expires_at = its start plus the length; a target under an active ban has
-    that ban's end set (NOW() plus the length, or its start plus the maximum
-    for null; an end past its start plus the maximum is a 422 naming the
-    latest end it can have), its reason kept, no side effect of a new ban
+    the maximum in days): a target with no active ban is banned until its start
+    plus the length; a target under an active ban has that ban's end set to the
+    earlier of the change's own clock reading plus the length and its start
+    plus the maximum (the latter for null; a 422 naming the latter if NOW()
+    plus the length passes it), its reason kept, no side effect of a new ban
     repeated, one admin_actions "ban_length" row holding the old and the new
     end, and answers "length_changed". Every answer ends with expires_at
     (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
     for a ban row written before migration 418, which gives it an end. A lone surrogate in the reason of a new ban is taken out before the writer (never refused for it): the ban row, its record and the answer carry the text so stored."""
     _mod_target_or_422(req.target_steam_id, "target_steam_id")   # before the signature, the reads, the locks and the gate (r13)
-    await _require_admin(db, req.admin_steam_id, "ban", req.target_steam_id, req.hmac_signature)
+    await _require_admin(db, req.admin_steam_id, "ban", req.target_steam_id, req.hmac_signature); _ban_owner_refused_or_409(req.target_steam_id)  # noqa: E702 -- ROSTER-OWNER-1 ro-r1 item 3: the list's owner is never a ban target (409), before every lock (one line: main.py's line keys stay put)
     # ONE lock order on every ban path (Sept 6 item b, review r2): the
     # identity lattice first — both identities this transaction writes, in
     # canonical order — THEN the per-admin ban-rate lock. The moderation-case
@@ -54506,23 +54742,34 @@ async def team_queue_leave(request: Request, steam_id: str = Query(...),
                 {"sid": r["series_id"]},
             )).scalar() or 0
             if games == 0 and not _group_game_positively_live(str(r["series_id"])):
-                # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
-                # public survivors reset — one authority (_dissolve_group_rows)
-                # decides, shared with every other pregame dissolution site.
-                await _dissolve_group_rows(db, "team", r["series_id"],
-                                           exclude_pid=player.id)
                 # Mark the series invalidated so the post-lock /matches submit can't
-                # accidentally write to it after a no-show.
-                await db.execute(
+                # accidentally write to it after a no-show. QCLOSE-1: the
+                # stored in-match hold rides this statement, and the
+                # survivors' disposition and the reconcile follow only a
+                # returned row (the series row is already locked by
+                # _lock_queue_group_for_player, so this order takes no new
+                # lock before the series); a held series frees the leaver only.
+                _qc_left = (await db.execute(
                     text("""
                         UPDATE team_series
                         SET status='cancelled', invalidated_at=NOW(),
                             invalidation_reason='pre_match_leaver'
                         WHERE id = :sid AND status='active'
+                          AND NOT """ + _QCLOSE_HELD_TEAM + """
+                        RETURNING id
                     """),
                     {"sid": r["series_id"]},
-                )
-                await _reconcile_team_series_bets(db, r["series_id"], "pre_match_leaver")
+                )).first()
+                if _qc_left is not None:
+                    # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
+                    # public survivors reset — one authority (_dissolve_group_rows)
+                    # decides, shared with every other pregame dissolution site.
+                    await _dissolve_group_rows(db, "team", r["series_id"],
+                                               exclude_pid=player.id)
+                    await _reconcile_team_series_bets(db, r["series_id"], "pre_match_leaver")
+                else:
+                    print(f"[TEAM-QUEUE] leave by {steam_id} kept series "
+                          f"{r['series_id']} (stored hold, or no longer active)")
             else:
                 print(f"[TEAM-QUEUE] mid-game leave by {steam_id} — series "
                       f"{r['series_id']} left to the match pipeline "
@@ -54539,6 +54786,261 @@ async def team_queue_leave(request: Request, steam_id: str = Query(...),
                 db, "team", r["series_id"], [player.id]))
         await db.commit()
     return {"status": "left"}
+
+
+# ── LEAVE-FREE-1: a leave before two points costs nothing ──────────────────
+# The leave record (migration 438, room_exit_leaves) is written by a confirmed
+# exit from inside a room: the 2v2 room-exit below, and the 1v2 leave whose
+# cause is exactly in_room_exit (ovt_queue_leave). Three readers: the two
+# continuations (_lf_left_in_room) and the hold-open (match_hold._open_decide).
+# Account deletion's forget step (_lf_forget) deletes the account's rows.
+LF_AWAY_PINGS_RELEASE = 5   # ASK 8 (a): four pings fit the 210-s bridge, five do not
+LF_LEFT_ROOM_DETAIL = "Continuation refused: a player left the room"
+LF_ROOM_BLANKS = " \t\n\r\x0b\x0c"   # the blanks _lf_room_key and the room-exit's btrim remove
+
+
+def _lf_room_key(value) -> str:
+    """ONE form of the room name for the writer and every reader (Q1 (b)). A
+    series room the api stores is the server's own name or one a continuation
+    admitted (_lf_room_admitted, H1: at most 64 characters, unchanged by
+    str.strip()), so the cut and the strip below change neither: the series'
+    stored value and a later admitted request naming the same room give one key."""
+    return (value or "")[:64].strip(LF_ROOM_BLANKS)
+
+
+async def _lf_record_leave(db: AsyncSession, room: str, player_id, mode: str,
+                           series_id) -> bool:
+    """Write one leave record for (room, player) and close that seat's open
+    hold in the room (closed_reason 'left'), in the caller's transaction.
+    A second leave of the same seat from the same room writes nothing. A
+    series with no room (NULL or blank) writes no record (Q1 (c)): no reader
+    can ask for a NULL room."""
+    room = _lf_room_key(room)
+    if not room:
+        return False
+    got = (await db.execute(text(
+        "INSERT INTO room_exit_leaves (room_name, player_id, mode, series_id)"
+        " VALUES (:room, :pid, :mode, CAST(:sid AS uuid))"
+        " ON CONFLICT (room_name, player_id) DO NOTHING RETURNING player_id"),
+        {"room": room, "pid": player_id, "mode": mode,
+         "sid": str(series_id)})).first()
+    if await _s2_tables_present(db):
+        await db.execute(text(
+            "UPDATE match_seat_holds SET closed_at = clock_timestamp(),"
+            "       closed_reason = 'left'"
+            " WHERE closed_at IS NULL AND room_name = :room AND player_id = :pid"),
+            {"room": room, "pid": player_id})
+    return got is not None
+
+
+async def _lf_left_in_room(db: AsyncSession, room, player_ids) -> bool:
+    """True when the room holds a leave record of any of these seats."""
+    room = _lf_room_key(room)
+    if not room or not player_ids:
+        return False
+    return (await db.execute(text(
+        "SELECT 1 FROM room_exit_leaves"
+        " WHERE room_name = :room AND player_id = ANY(:ids) LIMIT 1"),
+        {"room": room, "ids": list(player_ids)})).first() is not None
+
+
+async def _lf_settle_release(db: AsyncSession, series_id) -> None:
+    """B2: a report's settling write frees the series' four seats in its own
+    transaction, fenced to (team, that series) as _ranked_ingame_lease_release
+    is fenced: a lease a seat has since taken elsewhere is kept."""
+    await db.execute(text(
+        "DELETE FROM queue_leases WHERE mode = 'team' AND group_id = :sid"),
+        {"sid": series_id})
+
+
+async def _lf_sweep_release(db: AsyncSession, series_id) -> None:
+    """B2 for the fallback sweep: as _lf_settle_release, but a lease row
+    another transaction holds is skipped (SKIP LOCKED), so the sweep waits on
+    no lock; the janitor's 60-s pass frees a skipped seat."""
+    await db.execute(text(
+        "DELETE FROM queue_leases WHERE player_id IN ("
+        "  SELECT player_id FROM queue_leases"
+        "   WHERE mode = 'team' AND group_id = :sid FOR UPDATE SKIP LOCKED)"
+        "   AND mode = 'team' AND group_id = :sid"),
+        {"sid": series_id})
+
+
+async def _lf_away_ping(request, db: AsyncSession, steam_id: str,
+                        in_match) -> None:
+    """B3, the ping rule. A ping under the seat's own session that names no
+    group, or another group, than the seat's team or ovt series lease adds one
+    to that lease's away_pings; that group's in_match ping sets it back to 0.
+    At LF_AWAY_PINGS_RELEASE the caller's own lease for that group is deleted,
+    and nothing else. Written in the ping's own transaction.
+
+    THE FAILURE DIRECTION: a failure is logged and rolls back the session's whole
+    transaction: presence_ping, its one caller, holds no open write at the call.
+    The lease keeps its own expiry; nothing releases it without its five pings."""
+    try:
+        if await _session_seat(request, db) != steam_id:
+            return
+        gid = None
+        if in_match:
+            try:
+                gid = UUID(str(in_match))
+            except (ValueError, AttributeError, TypeError):
+                gid = None
+        async with db.begin_nested():
+            row = (await db.execute(text(
+                "SELECT l.player_id, l.mode, l.group_id, l.away_pings"
+                "  FROM queue_leases l JOIN players p ON p.id = l.player_id"
+                " WHERE p.steam_id = :sid AND p.deleted_at IS NULL"
+                "   AND l.mode IN ('team', 'ovt') AND l.group_id IS NOT NULL"
+                "   AND l.expires_at > clock_timestamp()"
+                "   AND ((l.mode = 'team' AND EXISTS (SELECT 1 FROM team_series ts"
+                "                                      WHERE ts.id = l.group_id))"
+                "        OR (l.mode = 'ovt' AND EXISTS (SELECT 1 FROM ovt_series os"
+                "                                       WHERE os.id = l.group_id)))"
+                "   FOR UPDATE OF l"), {"sid": steam_id})).mappings().first()
+            if row is None:
+                return
+            keys = {"pid": row["player_id"], "mode": row["mode"],
+                    "gid": row["group_id"]}
+            if gid is not None and gid == row["group_id"]:
+                if row["away_pings"]:
+                    await db.execute(text(
+                        "UPDATE queue_leases SET away_pings = 0"
+                        " WHERE player_id = :pid AND mode = :mode AND group_id = :gid"),
+                        keys)
+            else:
+                n = (await db.execute(text(
+                    "UPDATE queue_leases SET away_pings = away_pings + 1"
+                    " WHERE player_id = :pid AND mode = :mode AND group_id = :gid"
+                    " RETURNING away_pings"), keys)).scalar() or 0
+                if n >= LF_AWAY_PINGS_RELEASE:
+                    await db.execute(text(
+                        "DELETE FROM queue_leases"
+                        " WHERE player_id = :pid AND mode = :mode AND group_id = :gid"
+                        "   AND away_pings >= :n"), dict(keys, n=LF_AWAY_PINGS_RELEASE))
+                    print(f"[LEASE] released after {n} pings away from the group: "
+                          f"{steam_id} ({row['mode']} {row['group_id']})")
+        await db.commit()
+    except Exception as ex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        print(f"[LEASE] away-ping count failed for {steam_id}: {type(ex).__name__}")
+
+
+async def _lf_forget(db: AsyncSession, player_id) -> None:
+    """ASK 9: account deletion's forget step. The account's leave records are
+    deleted in the deletion's transaction; a failure fails the deletion."""
+    await db.execute(text("DELETE FROM room_exit_leaves WHERE player_id = :pid"),
+                     {"pid": player_id})
+
+
+async def _lf_caller_id(db: AsyncSession, steam_id: str):
+    row = (await db.execute(text(
+        "SELECT id FROM players WHERE steam_id = :sid AND deleted_at IS NULL"),
+        {"sid": steam_id})).first()
+    if row is None:
+        raise HTTPException(404, "Player not found")
+    return row[0]
+
+
+def _lf_casual_gate(pts, rounds) -> str | None:
+    """B7: None when a casual leave counts (pts >= 2 or rounds >= 1);
+    'unscored' when either number is absent or not a whole number >= 0;
+    'below_two_points' otherwise."""
+    try:
+        p = int(str(pts).strip())
+        r = int(str(rounds).strip())
+    except (ValueError, TypeError):
+        return "unscored"
+    if pts is None or rounds is None or p < 0 or r < 0:
+        return "unscored"
+    if p >= 2 or r >= 1:
+        return None
+    return "below_two_points"
+
+
+def _lf_series_id(expected_series_id) -> str:
+    try:
+        return str(uuid.UUID(str(expected_series_id)))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(422, "expected_series_id is not a valid id")
+
+
+@app.post("/api/v1/team/queue/room-exit", tags=["Team Queue"])
+async def team_queue_room_exit(request: Request,
+                               steam_id: str = Query(..., max_length=20),
+                               expected_series_id: str = Query(...),
+                               db: AsyncSession = Depends(get_db)):
+    """B1, form B: a confirmed exit from inside a 2v2 room frees the caller at
+    once. Requires the caller's own session (an exit: a banned account is
+    allowed) and a seat of the named series, under the caller's identity
+    lock. Deletes the caller's team lease for every series of that series'
+    room (a NULL room: the exact series) and its team_queue row there, writes
+    the leave record, and moves no series, bet or other seat."""
+    await _check_steam_session(request, steam_id, db, banned_ok=True)
+    sid = _lf_series_id(expected_series_id)
+    await _identity_lock_many(db, [steam_id])
+    pid = await _lf_caller_id(db, steam_id)
+    s = (await db.execute(text(
+        "SELECT photon_room_id, t1a_id, t1b_id, t2a_id, t2b_id FROM team_series"
+        " WHERE id = CAST(:sid AS uuid)"), {"sid": sid})).mappings().first()
+    if s is None or pid not in (s["t1a_id"], s["t1b_id"], s["t2a_id"], s["t2b_id"]):
+        raise HTTPException(403, "Not a member of that series")
+    room = _lf_room_key(s["photon_room_id"])
+    # The room's series (a continuation keeps the room); a NULL room: the
+    # exact series only.
+    if room:
+        group_ids = [g for (g,) in (await db.execute(text(
+            "SELECT id FROM team_series"
+            " WHERE btrim(LEFT(photon_room_id, 64), E' \\t\\n\\r\\x0b\\x0c') = :room"),
+            {"room": room})).all()]
+    else:
+        group_ids = [uuid.UUID(sid)]
+    r = await _lock_queue_group_for_player(db, "team_queue", steam_id)
+    row_gone = False
+    if r is not None and r["series_id"] is not None:
+        if uuid.UUID(str(r["series_id"])) in group_ids:
+            await db.execute(text("DELETE FROM team_queue WHERE player_id = :pid"),
+                             {"pid": pid})
+            row_gone = True
+            if r["status"] == "lobby":
+                await _invite_bump(db, await _invite_end_departed(
+                    db, "team", r["series_id"], [pid]))
+    released = (await db.execute(text(
+        "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'team'"
+        "   AND group_id = ANY(:gids)"),
+        {"pid": pid, "gids": group_ids})).rowcount or 0
+    recorded = await _lf_record_leave(db, room, pid, "team", sid)
+    await db.commit()
+    print(f"[TEAM-QUEUE] room-exit by {steam_id} from series {sid}: "
+          f"lease={released} row={row_gone} recorded={recorded}")
+    return {"status": "left", "released": released, "recorded": recorded}
+
+
+@app.post("/api/v1/ranked/queue/room-exit", tags=["Queue"])
+async def ranked_queue_room_exit(request: Request,
+                                 steam_id: str = Query(..., max_length=20),
+                                 expected_series_id: str = Query(...),
+                                 db: AsyncSession = Depends(get_db)):
+    """B6, FLAG 2's form: a confirmed exit from a ranked 1v1 room releases the
+    caller's own ranked lease whose group is that series, in its own
+    transaction, and nothing else: no series row, rating, count, bet or leave
+    record. Requires the caller's own session (banned allowed) and a seat of
+    that ranked series. Another group, or no lease: 200, nothing deleted."""
+    await _check_steam_session(request, steam_id, db, banned_ok=True)
+    sid = _lf_series_id(expected_series_id)
+    pid = await _lf_caller_id(db, steam_id)
+    s = (await db.execute(text(
+        "SELECT player1_id, player2_id FROM ranked_series WHERE id = CAST(:sid AS uuid)"),
+        {"sid": sid})).mappings().first()
+    if s is None or pid not in (s["player1_id"], s["player2_id"]):
+        raise HTTPException(403, "Not a seat of that series")
+    released = (await db.execute(text(
+        "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ranked'"
+        "   AND group_id = CAST(:sid AS uuid)"), {"pid": pid, "sid": sid})).rowcount or 0
+    await db.commit()
+    return {"status": "ok", "released": released}
 
 
 @app.get("/api/v1/team/queue/count", tags=["Team Queue"])
@@ -56177,16 +56679,24 @@ async def team_series_state(series_id: str, db: AsyncSession = Depends(get_db)):
         and age_seconds > _ASSEMBLY_DEADLINE_SECONDS
         and not _group_game_positively_live(str(sid_uuid))
     ):
-        await db.execute(
+        # QCLOSE-1: the stored in-match hold rides this statement; the
+        # reconcile and the canceled answer follow only a returned row. A
+        # held series is answered below as any active series is.
+        _qc_asm = (await db.execute(
             text("""
                 UPDATE team_series
                    SET status = 'canceled',
                        invalidated_at = NOW(),
                        invalidation_reason = 'assembly_timeout'
                  WHERE id = :sid AND status = 'active'
+                   AND NOT """ + _QCLOSE_HELD_TEAM + """
+                RETURNING id
             """),
             {"sid": sid_uuid},
-        )
+        )).first()
+    else:
+        _qc_asm = None
+    if _qc_asm is not None:
         await _reconcile_team_series_bets(db, sid_uuid, "assembly_timeout")
         await db.commit()
         return {
@@ -57922,6 +58432,7 @@ async def team_series_report_dc(
         new_ratings = await _complete_team_series_with_ratings(
             db, sid_uuid, other_team, "dc_leadforfeit", dc_pid=dc_pid,
         )
+        await _lf_settle_release(db, sid_uuid)  # LEAVE-FREE-1 B2
         await db.commit()
         return {"status": "completed", "winner_team": other_team,
                 "reason": "dc_leadforfeit", "new_ratings": new_ratings,
@@ -57944,6 +58455,7 @@ async def team_series_report_dc(
         """),
         {"sid": sid_uuid, "dpid": dc_pid, "ot": other_team},
     )
+    await _lf_settle_release(db, sid_uuid)  # LEAVE-FREE-1 B2
     await db.commit()
     return {
         "status": "dc_incomplete",
@@ -58137,6 +58649,7 @@ async def team_series_continuation(req: _TeamContinuationReq, db: AsyncSession =
     )
     if not _verify_action_sig(canonical, req.hmac_signature):
         raise HTTPException(403, "Bad continuation signature")
+    if not _lf_room_admitted(req.room_id): raise HTTPException(409, LF_ROOM_FORM_DETAIL)  # noqa: E701 LEAVE-FREE-1 H1
 
     steams = [req.t1a_steam, req.t1b_steam, req.t2a_steam, req.t2b_steam]
     if len(set(steams)) != 4:
@@ -58173,6 +58686,7 @@ async def team_series_continuation(req: _TeamContinuationReq, db: AsyncSession =
     # the per-steam advisory locks above; the queue poll never takes those,
     # so no cross-funnel cycle exists.
     await _team_quartet_lock(db, ids)
+    if await _lf_left_in_room(db, req.room_id, ids): raise HTTPException(409, LF_LEFT_ROOM_DETAIL)  # noqa: E701 LEAVE-FREE-1 B4
 
     # A live series for this exact four already exists → return it (idempotent: covers
     # series 1 still in progress, and a double-fire from client retries).
@@ -58893,7 +59407,7 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
             _exp_sid = str(uuid.UUID(str(expected_series_id)))
         except (ValueError, AttributeError, TypeError):
             raise HTTPException(422, "expected_series_id is not a valid id")
-    await _lease_release_by_steam(db, steam_id, _exp_sid)
+    await _lease_release_by_steam(db, steam_id, _exp_sid); await _lf_ovt_room_exit(db, steam_id, cause, _exp_sid)
     me = await _lock_queue_group_for_player(db, "ovt_queue", steam_id)
     if me is None:
         await db.commit()
@@ -58905,9 +59419,11 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
         return {"status": "ok", "stale": True}
     dissolved = False
     if me["status"] in ("ready_join", "matched") and me["series_id"] is not None:
+        # QCLOSE-1: the stored in-match hold, read under this row lock.
         srow = (await db.execute(text(
             "SELECT s.status,"
-            "       (SELECT COUNT(*) FROM ovt_matches m WHERE m.series_id = s.id) AS games"
+            "       (SELECT COUNT(*) FROM ovt_matches m WHERE m.series_id = s.id) AS games,"
+            "       " + _QCLOSE_HELD_OVT_S + " AS qheld"
             "  FROM ovt_series s WHERE s.id = :sid FOR UPDATE"
         ), {"sid": me["series_id"]})).mappings().first()
         # July 30 lifecycle audit item 2: "zero recorded games" is true for the
@@ -58946,21 +59462,36 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
                 and int(srow["games"] or 0) == 0
                 and not _ovt_in_room_exit
                 and not _ovt_startup_indeterminate
-                and not _group_game_positively_live(str(me["series_id"]))):
-            await db.execute(text(
+                and not _group_game_positively_live(str(me["series_id"]))
+                # QCLOSE-1: a held series frees the leaver only.
+                and not srow["qheld"]):
+            # QCLOSE-1: the hold rides the cancel too, with RETURNING; the
+            # survivors' disposition follows only a returned row.
+            _qc_ovt = (await db.execute(text(
                 "UPDATE ovt_series SET status='canceled', invalidation_reason='assembly_timeout',"
                 "       invalidated_at=NOW() WHERE id=:sid AND status='active'"
-            ), {"sid": me["series_id"]})
-            # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
-            # public survivors reset — _dissolve_group_rows is the one
-            # disposition authority, shared with every dissolution site.
-            await _dissolve_group_rows(db, "ovt", me["series_id"],
-                                       exclude_pid=me["player_id"])
-            dissolved = True
-            print(f"[OVT-LOCK] lock dissolved by leave (series {me['series_id']}, leaver {steam_id})")
+                "   AND NOT " + _QCLOSE_HELD_OVT +
+                " RETURNING id"
+            ), {"sid": me["series_id"]})).first()
+            if _qc_ovt is not None:
+                # Codex r1 f1 (HIGH) / r2 f2: hosted survivors are RELEASED,
+                # public survivors reset — _dissolve_group_rows is the one
+                # disposition authority, shared with every dissolution site.
+                await _dissolve_group_rows(db, "ovt", me["series_id"],
+                                           exclude_pid=me["player_id"])
+                dissolved = True
+                print(f"[OVT-LOCK] lock dissolved by leave (series {me['series_id']}, leaver {steam_id})")
         elif srow is not None and srow["status"] == "active" and int(srow["games"] or 0) == 0:
             print(f"[OVT-LOCK] mid-game-1 leave by {steam_id} — series "
-                  f"{me['series_id']} left to the match pipeline")
+                  f"{me['series_id']} left to the match pipeline"
+                  + (" (stored hold)" if srow["qheld"] else ""))
+    # LEAVE-FREE-1 B1 (1v2): the confirmed exit from inside the room writes the
+    # leave record; in_room_timeout (a transport exit) writes none.
+    if _rdm_chosen_exit(cause) and me["series_id"] is not None:
+        _lf_room = (await db.execute(text(
+            "SELECT photon_room_id FROM ovt_series WHERE id = :sid"),
+            {"sid": me["series_id"]})).scalar()
+        await _lf_record_leave(db, _lf_room, me["player_id"], "ovt", me["series_id"])
     await db.execute(text(
         "DELETE FROM ovt_queue WHERE player_id = :pid"
     ), {"pid": me["player_id"]})
@@ -59520,6 +60051,7 @@ async def ovt_series_continuation(req: _TeamContinuationReq, db: AsyncSession = 
     )
     if not _verify_action_sig(canonical, req.hmac_signature):
         raise HTTPException(403, "Bad continuation signature")
+    if not _lf_room_admitted(req.room_id): raise HTTPException(409, LF_ROOM_FORM_DETAIL)  # noqa: E701 LEAVE-FREE-1 H1
     steams = [req.t1a_steam, req.t1b_steam, req.t2a_steam]
     if len(set(steams)) != 3:
         raise HTTPException(400, "Need three distinct players")
@@ -59544,6 +60076,7 @@ async def ovt_series_continuation(req: _TeamContinuationReq, db: AsyncSession = 
     if len(id_by_steam) != 3:
         raise HTTPException(404, "One or more players not registered")
     ids = list(id_by_steam.values())
+    if await _lf_left_in_room(db, req.room_id, ids): raise HTTPException(409, LF_LEFT_ROOM_DETAIL)  # noqa: E701 LEAVE-FREE-1 B4
     # Activity window (July 22 forensics): without it, a days-old abandoned
     # 'active' husk (e.g. a 0-1 series the trio walked away from) would be
     # returned as "existing" and the next sitting's games would complete an
@@ -60611,7 +61144,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # above is `FOR NO KEY UPDATE` with NO `SKIP LOCKED`: it WAITS. The 1v2
     # horizon janitor takes the same mode on the same row WITH `SKIP LOCKED`
     # — its locking read is
-    # PIN main.py:5036 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
+    # PIN main.py:5220 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
     # and the clause is the line under it. So the two can
     # never both decide this row: either the janitor meets this report's lock
     # and DECLINES the row for that tick, or it commits its void first and
@@ -66151,8 +66684,12 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
         await db.commit()
         return {"status": "ok"}
     if me["status"] == "ready_join" and lobby_id is not None:
+        # QCLOSE-1: the stored in-match hold is read under this row lock, so
+        # neither a ping's stamp (it waits for the lock) nor anything else can
+        # move it before this transaction's own statements below.
         lrow = (await db.execute(text(
-            "SELECT l.status, l.games_played FROM ffa_lobbies l WHERE l.id = :lid FOR UPDATE"
+            "SELECT l.status, l.games_played, " + _QCLOSE_HELD_FFA_L + " AS qheld"
+            "  FROM ffa_lobbies l WHERE l.id = :lid FOR UPDATE"
         ), {"lid": lobby_id})).mappings().first()
         # Writer 5 and the gated leave (the connect-failure design, sec3.2;
         # N8, N12): None without a seat row, which keeps today's branches.
@@ -66221,13 +66758,21 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
                 and (_asm_plan is None or _asm_plan.may_dissolve)
                 and not _in_room_exit
                 and not _startup_indeterminate
-                and not _group_game_positively_live(str(lobby_id))):
+                and not _group_game_positively_live(str(lobby_id))
+                # QCLOSE-1: a held lobby takes the departure path below. It
+                # records the leaver's departure and frees the leaver; when
+                # that departure crosses all but one, it also releases the
+                # survivors' queue rows and leases, and the lobby row stays
+                # active (the hold is in game_live_now) until its report, or
+                # until the hold ends and a sweep closes it.
+                and not lrow["qheld"]):
             # I3 row 6: never on a started lobby, and the close carries its
             # record in the same statement; the rest runs only when it closed.
             _closed_now = (await db.execute(text(
                 "UPDATE ffa_lobbies SET status='canceled', invalidation_reason='assembly_timeout',"
                 "       invalidated_at=NOW()," + _FFA_CLOSE_RECORD_SET +
                 " WHERE id=:lid AND status='active' AND start_granted_at IS NULL"
+                " AND NOT " + _QCLOSE_HELD_FFA +
                 " RETURNING id"
             ), {"lid": lobby_id, "rec_path": "leave_dissolve",
                 "rec_trigger": "leave"})).scalar()
@@ -66284,6 +66829,9 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
             game_live_now = (_group_game_positively_live(str(lobby_id))
                              or _in_room_exit
                              or not _in_match_evidence_trustworthy()
+                             # QCLOSE-1 (design D3): the stored in-match
+                             # hold, read under the lobby lock above.
+                             or bool(lrow["qheld"])
                              # A started gated lobby's game is live (the
                              # connect-failure design, I2 writer 5; N8).
                              or (_asm_plan is not None and _asm_plan.started))
@@ -67574,7 +68122,7 @@ _ASM_REFORM_INSERT_SQL = """
         completed_at, invalidated_at, invalidation_reason, reformed_to,
         start_granted_at, short_started_at, asm_rule, dissolve_path, dissolve_trigger,
         first_leaver, first_leave_label, dissolve_after_ms, present_at_dissolve,
-        absent_at_dissolve, arrived_at_dissolve)
+        absent_at_dissolve, arrived_at_dissolve, last_in_match_at)
     VALUES (
         :new, 'open', NULL, NULL, CAST(:n AS smallint), CAST(:members AS uuid[]), NOW(),
         :host, :old, TRUE, FALSE, FALSE,
@@ -67586,10 +68134,13 @@ _ASM_REFORM_INSERT_SQL = """
         NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL, NULL,
         NULL, NULL, NULL, NULL,
-        NULL, NULL)
+        NULL, NULL, NULL)
 """
 # The four classes the INSERT above writes, by name (S27 asserts them against
 # information_schema in both directions; N12's column-by-column control).
+# last_in_match_at (QCLOSE-1, migration 437) is RESET: the stored in-match
+# time belongs to the sitting whose pings wrote it, and L' is a new sitting at
+# the menu, so it starts with none and its own pings store its first.
 _ASM_REFORM_CLASSES = {
     "COPY": ("score_target", "card_candidates", "initial_picks", "card_cap",
              "same_card_rule", "settings_known", "settings_changed_at",
@@ -67601,6 +68152,7 @@ _ASM_REFORM_CLASSES = {
     "RESET": ("games_played", "departed_ids", "departure_causes", "live_total_points",
               "live_points_game", "completed_at", "invalidated_at", "invalidation_reason",
               "reformed_to", "start_granted_at", "short_started_at", "asm_rule",
+              "last_in_match_at",
               "dissolve_path", "dissolve_trigger", "first_leaver", "first_leave_label",
               "dissolve_after_ms", "present_at_dissolve", "absent_at_dissolve",
               "arrived_at_dissolve"),
@@ -70928,17 +71480,34 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
             await db.commit()
             print(f"[FFA-LOCK] sitting over — lobby {me['series_id']} closed, members freed")
             return {"status": "not_in_queue", "queue_count": 0}
+        # QCLOSE-1: the dead-lock cancel carries the stored in-match hold in
+        # its own statement, with RETURNING; the reconcile, the members' reset
+        # and the lease release follow only a returned row (or a lobby that
+        # was no longer active). The all-polling assembly-failure heal is
+        # outside the hold's class (every member is at the menu), so its
+        # typed bind passes it through unchanged. A held lobby is answered
+        # below as any locked lobby is.
+        _qc_reset = False
         if dead or assembly_failed:
+            _qc_reset = True
             if lrow is not None and lrow["status"] == "active":
                 reason = "assembly_failed" if assembly_failed else "assembly_timeout"
-                await db.execute(text(
+                _qc_row = (await db.execute(text(
                     "UPDATE ffa_lobbies SET status='canceled', invalidation_reason=:rsn,"
                     "       invalidated_at=NOW()," + _FFA_CLOSE_RECORD_SET +
                     " WHERE id=:lid AND status='active'"
-                ), {"lid": me["series_id"], "rsn": reason,
+                    " AND (CAST(:qheal AS BOOLEAN) OR NOT " + _QCLOSE_HELD_FFA + ")"
+                    " RETURNING id"
+                ), {"lid": me["series_id"], "rsn": reason, "qheal": assembly_failed,
                     "rec_path": "poll_assembly_failed" if assembly_failed else "poll_dead_lock",
-                    "rec_trigger": "poll"})
-                await _reconcile_ffa_lobby_bets(db, me["series_id"], "dead lock reset")
+                    "rec_trigger": "poll"})).first()
+                if _qc_row is not None:
+                    await _reconcile_ffa_lobby_bets(db, me["series_id"], "dead lock reset")
+                if _qc_row is None:
+                    _qc_reset = False
+                    print(f"[FFA-LOCK] dead lock reset returned no row (stored hold, or no "
+                          f"longer active): lobby {me['series_id']}")
+        if _qc_reset:
             await db.execute(text("""
                 UPDATE ffa_queue SET status='searching', series_id=NULL, slot=NULL,
                        room_name=NULL, room_region=NULL, matched_at=NULL, joined_at=NOW(),
@@ -87637,7 +88206,7 @@ async def _moderation_case_act(db: AsyncSession, *, case_id: str, actor_steam_id
     # writes no such key and goes on.
     if action in ("mute", "ban") and not _mod_target_ok(subject_sid):
         raise HTTPException(status_code=400, detail="subject_id_not_numeric")
-    reason_txt = (reason or "").strip()[:256] or f"mail moderation case ({case['kind']})"
+    reason_txt = (reason or "").strip()[:256] or f"mail moderation case ({case['kind']})"; _ban_owner_refused_or_409(subject_sid_pre, action)  # noqa: E702 -- ROSTER-OWNER-1 ro-r1 item 3 (Q6, B): a ban of the list's owner, after the admin proof and the domain check, before the rate gate (one line: main.py's line keys stay put)
     if action == "mute":
         try:
             h = int(hours or 0)
@@ -89892,10 +90461,10 @@ async def _ban_kept_name(db: AsyncSession, steam_id: str) -> str | None:
 # the filtered set (the count reads it whole), pr the page in the list's
 # order; w the newest ban_details record that changed each page ban's details
 # (who wrote them: the order keeps no identity column for it). The players
-# joins are live rows only. (SELECT 1) LEFT JOIN pr gives one row even for an
+# joins read live rows, but the author's (ab) any row: a deleted author's reads "[Deleted User]" (ROSTER-OWNER-1). (SELECT 1) LEFT JOIN pr gives one row even for an
 # empty page, to carry the count.
 _BAN_LIST_SQL = (
-    "WITH f AS ("
+    "WITH " + _BAN_CLOCK_SQL + ", f AS ("
     "  SELECT pb.id, pb.steam_id, pb.reason, pb.banned_by_steam_id, pb.banned_at, pb.expires_at,"
     "         pb.display_name_at_ban, pb.details, pb.details_at,"
     "         p.id AS live_id, p.display_name AS live_name"
@@ -89915,7 +90484,7 @@ _BAN_LIST_SQL = (
     "        ab.display_name AS banned_by_name, wp.display_name AS details_by_name"
     "   FROM (SELECT 1) one"
     "   LEFT JOIN pr ON TRUE"
-    "   LEFT JOIN players ab ON ab.steam_id = pr.banned_by_steam_id AND ab.deleted_at IS NULL"
+    "   LEFT JOIN players ab ON ab.steam_id = pr.banned_by_steam_id"
     "   LEFT JOIN w ON w.ban_id = CAST(pr.id AS text)"
     "   LEFT JOIN players wp ON wp.steam_id = w.admin_steam_id AND wp.deleted_at IS NULL"
     "  ORDER BY pr.banned_at DESC, pr.id DESC")
@@ -91039,10 +91608,10 @@ _BAN_MAIL_BUILD = 1
 BAN_SESSION_TTL_SECONDS = 86400
 BAN_MINT_SPACING_S = 60
 
-# The account's ACTIVE ban (models.player_ban_active_sql, the one definition)
-# with the facts the ban page shows; the newest when two stand.
+# The account's ACTIVE ban (player_ban_active_sql; the newest when two stand), its facts and the clock reading read_at.
 _BAN_SESSION_BAN_SQL = (
-    "SELECT pb.id, pb.reason, pb.banned_at, " + _BAN_END_COLS_SQL.format(a="pb") + " "
+    "WITH " + _BAN_CLOCK_SQL + " SELECT pb.id, pb.reason, pb.banned_at, (SELECT t FROM ban_clock) AS read_at, "
+    + _BAN_END_COLS_SQL.format(a="pb") + " "
     "FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text) AND " + player_ban_active_sql("pb") + " "
     "ORDER BY pb.banned_at DESC LIMIT 1")
 # Seconds from NOW(), the reading transaction's start, to the spacing after the account's last mint's
@@ -91055,8 +91624,8 @@ _BAN_MINT_WAIT_SQL = (
 
 
 async def _ban_session_ban(db: AsyncSession, steam_id: str):
-    """The account's active ban as a mapping (id, reason, banned_at,
-    expires_at, seconds_left), or None."""
+    """The account's active ban as a mapping (id, reason, banned_at, read_at
+    (the statement's clock reading), expires_at, seconds_left), or None."""
     return (await db.execute(text(_BAN_SESSION_BAN_SQL), {"sid": steam_id})).mappings().first()
 
 
@@ -91121,16 +91690,16 @@ async def _ban_mint(db: AsyncSession, req: SteamAuthRequest):
         await db.rollback()
         return _ban_mint_spaced(wait), params
     token = secrets.token_urlsafe(32)
-    await db.execute(text(
+    session_end = (await db.execute(text(
         "INSERT INTO ban_sessions (steam_id, token_hash, ban_id, issued_at, expires_at)"
         " VALUES (CAST(:sid AS text), :th, :bid, NOW(), NOW() + make_interval(secs => CAST(:ttl AS double precision)))"
         " ON CONFLICT (steam_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, ban_id = EXCLUDED.ban_id,"
-        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at"),
+        " issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at RETURNING expires_at"),
         {"sid": req.steam_id, "th": hashlib.sha256(token.encode()).hexdigest(), "bid": ban["id"],
-         "ttl": BAN_SESSION_TTL_SECONDS})
+         "ttl": BAN_SESSION_TTL_SECONDS})).scalar_one()
     await db.commit()
-    left = ban["seconds_left"]
-    expires_in = BAN_SESSION_TTL_SECONDS if left is None else max(1, min(BAN_SESSION_TTL_SECONDS, int(left)))
+    left, session_left = ban["seconds_left"], int(_math.ceil((session_end - ban["read_at"]).total_seconds()))
+    expires_in = max(1, session_left if left is None else min(session_left, int(left)))
     print("[BAN-SESSION] minted")
     return JSONResponse({"ban_token": token, "expires_in": expires_in, **_ban_facts(ban)},
                         headers={"Cache-Control": "no-store"}), params
@@ -92826,3 +93395,337 @@ async def admin_player_file(admin_steam_id: str = Query(...),
     if body is None:
         raise HTTPException(status_code=404, detail="unknown_player")
     return body
+
+
+# ── the ban answers' clock build marker (BAN-LEFT-CLOCK-1) ──────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# a ban's seconds_left is counted from one clock_timestamp() reading per
+# statement (_BAN_CLOCK_SQL), at least 1 while the ban is active; a length
+# change writes the lesser of that reading plus the new length and the ban's
+# cap (ban_cap_sql); and the session mint's expires_in counts from the same
+# reading as its ban's seconds_left. Reported on /health as
+# `ban_left_clock_build`, on both arms. It names build identity only (learnings
+# 780, 794, 1186): the lane adds no route and no answer key of its own, so
+# without this key the train could not tell a refreshed box from a stale one.
+# A code constant, equal on both boxes by construction. Absent on any build
+# before it. Defined at the end of the module, so nothing above it in main.py
+# moves; the health route reads it at request time.
+_BAN_LEFT_CLOCK_BUILD = 1
+
+
+# ── Owner-only changes to the admin list (ROSTER-OWNER-1) ─────────────────
+#
+# Defined in the appended tail, so no line above moves. The two routes below
+# are the application's only writers of the list besides an account
+# deletion (_admin_roster_forget); migration 436 dropped the key that tied a
+# ban's author to the list, so a row whose account wrote a ban can leave it.
+
+# The one account that may change the admin list: the maintainer's own,
+# the account SHOP_OWNER_STEAM_IDS holds. One string, not that set:
+# the shop set may name more accounts. Empty: no id is the owner, both
+# routes answer 403 owner_only and the roster read's flag is false.
+ADMIN_ROSTER_OWNER_STEAM_ID = "76561198040410653"
+
+
+def _is_roster_owner(steam_id) -> bool:
+    """True for the owner constant's id alone: the constant is not empty,
+    the id is of the moderation target's form (_mod_target_ok) and equal to
+    it. False for every id when the constant is empty."""
+    owner = ADMIN_ROSTER_OWNER_STEAM_ID
+    return bool(owner) and _mod_target_ok(steam_id) and steam_id == owner
+
+
+async def _roster_owner_refusal(request, steam_id: str, db: AsyncSession):
+    """Steps 3 and 4 of the owner routes, in that order, as (status, detail)
+    of the refusal, or None when both hold: the request carries a verified,
+    unexpired session of `steam_id` (_strict_steam_session_ok), else
+    (401, "session_required"); `steam_id` is the owner (_is_roster_owner),
+    else (403, "owner_only"). The roster read's viewer_is_owner is this
+    answer being None. Writes nothing."""
+    if not await _strict_steam_session_ok(request, steam_id, db):
+        return 401, "session_required"
+    if not _is_roster_owner(steam_id):
+        return 403, "owner_only"
+    return None
+
+
+async def _roster_owner_or_raise(request, steam_id: str, db: AsyncSession) -> None:
+    """_roster_owner_refusal's refusal raised as its HTTPException."""
+    refusal = await _roster_owner_refusal(request, steam_id, db)
+    if refusal is not None:
+        raise HTTPException(status_code=refusal[0], detail=refusal[1])
+
+
+def _roster_row_kept_or_409(target_steam_id) -> None:
+    """Step 5 of the remove route: the owner's own row is never removed by a
+    route (409 owner_row_kept), before any lock is taken."""
+    if _is_roster_owner(target_steam_id):
+        raise HTTPException(status_code=409, detail="owner_row_kept")
+
+
+# An account deletion's statements on the list and on the bans' two author
+# columns (O6 and the integrator's ruling (a)): the account's own admin row
+# leaves; every grant it wrote, every ban it wrote and every ban it lifted
+# names the deletion's tombstone instead of the raw id, as admin_actions does.
+_ADMIN_ROSTER_FORGET_DELETE_SQL = (
+    "DELETE FROM admin_users WHERE steam_id = CAST(:sid AS text) RETURNING steam_id")
+_ADMIN_ROSTER_FORGET_BANNED_BY_SQL = (
+    "UPDATE player_bans SET banned_by_steam_id = CAST(:tomb AS text)"
+    " WHERE banned_by_steam_id = CAST(:sid AS text)")
+_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL = (
+    "UPDATE player_bans SET unbanned_by_steam_id = CAST(:tomb AS text)"
+    " WHERE unbanned_by_steam_id = CAST(:sid AS text)")
+
+
+async def _admin_roster_forget(db: AsyncSession, steam_id: str, tomb: str) -> None:
+    """delete_player_data's step for the admin list, under its identity lock,
+    after the moderator log's scrub: the account's admin row is deleted; the
+    grants it wrote (admin_users.granted_by_steam_id) and the bans it wrote
+    or lifted (player_bans.banned_by_steam_id, unbanned_by_steam_id) take the
+    tombstone `tomb`. When a row left, one moderator log record: actor
+    "system", admin_remove, target the tombstone, cause account_deleted; the
+    log's players keep Steam ids only, so the record holds no raw id."""
+    params = {"sid": steam_id, "tomb": tomb}
+    gone = (await db.execute(text(_ADMIN_ROSTER_FORGET_DELETE_SQL), params)).scalar()
+    await db.execute(text(
+        "UPDATE admin_users SET granted_by_steam_id = CAST(:tomb AS text)"
+        " WHERE granted_by_steam_id = CAST(:sid AS text)"), params)
+    await db.execute(text(_ADMIN_ROSTER_FORGET_BANNED_BY_SQL), params)
+    await db.execute(text(_ADMIN_ROSTER_FORGET_UNBANNED_BY_SQL), params)
+    if gone is not None:
+        await _modlog_write(db, actor="system", action="admin_remove", target_steam_id=tomb,
+                            affected=[tomb], details={"cause": "account_deleted"})
+
+
+class _AdminRosterChangeReq(BaseModel):
+    admin_steam_id: str
+    target_steam_id: str
+    hmac_signature: str | None = None
+
+
+@app.post("/api/v1/admin/admins/add", tags=["Admin"])
+async def admin_roster_add(req: _AdminRosterChangeReq, request: Request, _slot=Depends(_pc_writer_slot),
+                           db: AsyncSession = Depends(get_db)):
+    """The owner adds an account to the admin list. Requires, in order: the
+    target in the moderation target's domain (422); the admin signature over
+    admin:{admin}:admin_add:{target} and the caller on the list under no
+    active ban (403 "Bad admin signature" / "Not an admin"); a verified
+    session of the caller (401 session_required); the caller the owner (403
+    owner_only); then the sorted identity locks with the grant re-proved
+    under them (403 "Not an admin"), the caller's own players row present
+    and not deleted (403 account_required / account_deleted) and a live
+    target account (404 player_not_found), not under an active ban (409
+    target_banned). A target already on the list answers already_admin and
+    writes nothing; else the row (granted_by the caller) and one moderator
+    log record (admin_add) commit together. A refusal writes nothing."""
+    _mod_target_or_422(req.target_steam_id)
+    await _require_admin(db, req.admin_steam_id, "admin_add", req.target_steam_id, req.hmac_signature)
+    await _roster_owner_or_raise(request, req.admin_steam_id, db)
+    rows = await _mail_lock_admin(db, req.admin_steam_id, req.target_steam_id,
+                                  missing={str(req.target_steam_id): (404, "player_not_found")})
+    _roster_caller_row_or_403(rows, req.admin_steam_id)
+    if await _is_banned(db, req.target_steam_id) is not None:
+        raise HTTPException(status_code=409, detail="target_banned")
+    admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
+    target_w = _mail_identity_to_write(rows, req.target_steam_id)
+    added = (await db.execute(text(
+        "INSERT INTO admin_users (steam_id, granted_by_steam_id) VALUES (CAST(:t AS text), CAST(:a AS text))"
+        " ON CONFLICT (steam_id) DO NOTHING RETURNING steam_id"), {"t": target_w, "a": admin_w})).scalar()
+    if added is None:
+        return {"status": "already_admin", "steam_id": req.target_steam_id}
+    await _modlog_write(db, actor=admin_w, action="admin_add", target_steam_id=target_w, affected=[target_w])
+    await db.commit()
+    return {"status": "added", "steam_id": req.target_steam_id}
+
+
+@app.post("/api/v1/admin/admins/remove", tags=["Admin"])
+async def admin_roster_remove(req: _AdminRosterChangeReq, request: Request, _slot=Depends(_pc_writer_slot),
+                              db: AsyncSession = Depends(get_db)):
+    """The owner removes an account from the admin list. Requires, in order:
+    a target a text bind can carry (422, as admin_unban); the admin signature
+    over admin:{admin}:admin_remove:{target} and the caller on the list
+    under no active ban (403); a verified session of the caller (401
+    session_required); the caller the owner (403 owner_only); a target that
+    is not the owner (409 owner_row_kept); then the sorted identity locks
+    with the grant re-proved under them (403 "Not an admin") and the caller's
+    own players row present and not deleted (403 account_required, or
+    account_deleted). The target needs no players row; one with none that
+    the deletion ledger knows is refused (403 account_deleted). A target not
+    on the list answers not_admin and writes nothing (outside the domain,
+    422); else the removal and one log record (admin_remove) commit together."""
+    _mod_bindable_or_422(req.target_steam_id)
+    await _require_admin(db, req.admin_steam_id, "admin_remove", req.target_steam_id, req.hmac_signature)
+    await _roster_owner_or_raise(request, req.admin_steam_id, db)
+    _roster_row_kept_or_409(req.target_steam_id)
+    rows = await _mail_lock_admin(db, req.admin_steam_id, req.target_steam_id,
+                                  optional=(req.target_steam_id,))
+    _roster_caller_row_or_403(rows, req.admin_steam_id)
+    admin_w = _mail_identity_to_write(rows, req.admin_steam_id)
+    target_w = _mail_identity_to_write(rows, req.target_steam_id)
+    gone = (await db.execute(text(
+        "DELETE FROM admin_users WHERE steam_id = CAST(:t AS text) RETURNING steam_id"),
+        {"t": req.target_steam_id})).scalar()
+    _mod_release_or_422(req.target_steam_id, 0 if gone is None else 1)
+    if gone is None:
+        return {"status": "not_admin", "steam_id": req.target_steam_id}
+    await _modlog_write(db, actor=admin_w, action="admin_remove", target_steam_id=target_w, affected=[target_w])
+    await db.commit()
+    return {"status": "removed", "steam_id": req.target_steam_id}
+
+
+def _roster_caller_row_or_403(rows: dict, steam_id: str) -> None:
+    """The two roster routes' caller after the lattice's re-read under the
+    identity locks (ro-r1 B1): its own players row is present and not
+    deleted. A deleted row is refused 403 account_deleted, as
+    _mail_actor_live_or_raise refuses it. An absent row is refused 403
+    account_required: the lattice's answer for a missing identity that is
+    not optional is the caller's session answer (401 session_required, the
+    default of _mail_lock_identities), and both routes have proved a
+    verified session of the caller before the locks. The other admin routes
+    act on admin_users membership and keep _mail_actor_live_or_raise. Called
+    before the first write; writes nothing."""
+    row = (rows or {}).get(str(steam_id))
+    if row is None:
+        raise HTTPException(status_code=403, detail="account_required")
+    if row.get("deleted_at") is not None:
+        raise HTTPException(status_code=403, detail="account_deleted")
+
+
+def _ban_owner_refused_or_409(target_steam_id, action: str = "ban") -> None:
+    """ro-r1 item 3: the list's owner is never a ban target, so that the
+    owner alone can change the list whatever another admin does. Both
+    callers of the ban writer _apply_ban_core call this, each joined to one
+    of its own lines (the integrator's ruling on Q6, proposal B):
+      - admin_ban, after the target's domain check and the admin proof and
+        before its first lock; a repeat or a length change is the same
+        route, so the same refusal;
+      - _moderation_case_act, for its action "ban" alone, after the actor's
+        admin proof, the case row's lock and the domain check, and before
+        the rate gate and the writer. An answer that depends on the subject
+        comes only after the admin role is proved, and the route's rollback
+        releases the locks taken before it.
+    A target that _is_roster_owner holds is refused 409 owner_protected:
+    nothing is written and no rate record is made. With the owner constant
+    empty no id is the owner, and nothing changes. A case on the owner still
+    takes a mute or a dismissal."""
+    if action == "ban" and _is_roster_owner(target_steam_id):
+        raise HTTPException(status_code=409, detail="owner_protected")
+
+
+# ── ROSTER-OWNER-1's build marker ─────────────────────────────────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this
+# build the owner alone changes the admin list (POST /api/v1/admin/admins/add
+# and /remove), the roster read answers viewer_is_owner, and an account
+# deletion takes the account off the list; reported on /health as
+# `roster_owner_build`, on both arms. It names build identity only: the two
+# routes ask for the admin signature and the owner's verified session, so
+# without this key the train could not tell a refreshed box from a stale one
+# (learnings 780, 794, 1186). A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Absent on any build before it. Defined at the end of the module, so nothing
+# above it in main.py moves; the health route reads it at request time.
+_ROSTER_OWNER_BUILD = 1
+
+
+# ── the stored in-match hold's build marker (QCLOSE-1) ──────────────────────
+# Release-train verification plumbing, not a design mechanism: 1 = in this build
+# the presence ping and the 1v1 live-points POST store a group's in-match time
+# (migration 437's columns), and every closer of design D1 carries the stored
+# hold in its own status statement. Reported on /health as
+# `qclose_build`, on both arms. It names build identity only (learnings 780,
+# 794, 1186): the lane adds no route and no answer key of its own, so without
+# this key the train could not tell a refreshed box from a stale one. A code
+# constant, equal on both boxes by construction. Absent on any build before
+# it. Defined at the end of the module, so nothing above it in main.py moves;
+# the health route reads it at request time.
+_QCLOSE_BUILD = 1
+
+
+# LEAVE-FREE-1 (migration 438): 1 = this build serves the two room-exit
+# routes, releases a settled series' team leases, counts away pings and
+# refuses a continuation or hold for a seat that left the room. Reported on
+# /health as `leave_free_build`, on both arms. It names build identity only
+# (learnings 780, 794, 1186): a code constant, equal on both boxes by
+# construction. Its test reads its one module-level binding, not its
+# place. Absent on any build before it.
+_LEAVE_FREE_BUILD = 1
+
+
+# LEAVE-FREE-1, ASK Z (C1 to C6): the 1v2 in-room exit that names its series.
+# ovt_queue_leave calls it on the line of its lease release, so no line above
+# this block moves.
+async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -> None:
+    """A 1v2 in-room exit that names its series frees the caller's 1v2 seat in
+    every series of that series' room and writes the room's leave record, in
+    ITS OWN committed transaction, after the route's lease release and before
+    its group lock (C1). Its sequence: the caller's identity key (one), the
+    caller's id, the named ovt_series row (its three seats, its room), the
+    room's 1v2 series ids (a NULL or blank room: the named series), the DELETE
+    of the caller's 'ovt' leases for those ids, the record, the commit. The
+    global order is identity, series, queue, lease: the key is the block's
+    first lock, so the block holds no lease or hold row while it waits for it.
+    It does not run on into the group lock: what follows there (the
+    dissolution, the invites) does not decide a seat's freedom.
+
+    It runs for the cause exactly in_room_exit with a named series (C4). It
+    writes only when the named id is an ovt_series row and the caller holds
+    one of its three seats (C3); anything else writes nothing, and the route
+    answers as before. It moves only the named series' room (C5): a lease of a
+    series in another room is kept, and no record is written there.
+
+    THE FAILURE DIRECTION (C2): the key waits at most FORMATION_LOCK_TIMEOUT_MS,
+    and the statements after it carry the same value as their lock_timeout (a
+    literal; a test pins it to the constant). Any failure inside, the
+    identity bound's 503 included, is rolled back and logged with one marker
+    line, and the route goes on at its group lock as before. The seat is then
+    freed by the ping rule (LF_AWAY_PINGS_RELEASE) or by the lease's own
+    expiry."""
+    if not _rdm_chosen_exit(cause) or series_id is None:
+        return
+    try:
+        await _identity_lock_many(db, [steam_id])
+        await db.execute(text("SET LOCAL lock_timeout = '2500ms'"))
+        pid = await _lf_caller_id(db, steam_id)
+        s = (await db.execute(text(
+            "SELECT solo_id, duo_a_id, duo_b_id, photon_room_id FROM ovt_series"
+            " WHERE id = CAST(:gid AS uuid)"), {"gid": series_id})).mappings().first()
+        if s is None or pid is None or pid not in (s["solo_id"], s["duo_a_id"], s["duo_b_id"]):
+            await db.commit()
+            return
+        room = _lf_room_key(s["photon_room_id"])
+        gids = [uuid.UUID(series_id)]
+        if room:
+            gids = [g for (g,) in (await db.execute(text(
+                "SELECT id FROM ovt_series"
+                " WHERE btrim(LEFT(photon_room_id, 64), E' \\t\\n\\r\\x0b\\x0c') = :room"),
+                {"room": room})).all()]
+        await db.execute(text(
+            "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ovt'"
+            "   AND group_id = ANY(:gids)"), {"pid": pid, "gids": gids})
+        await _lf_record_leave(db, room, pid, "ovt", series_id)
+        await db.commit()
+    except Exception as ex:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        print(f"[LF-OVT-EXIT] room exit block failed for {steam_id}; the leave goes on at "
+              f"its group lock, and the ping rule or the lease's expiry frees the seat: {ex!r}")
+
+
+# LEAVE-FREE-1, H1 (the integrator's ruling of 2026-12-01T17:05:45Z, point 2):
+# the room name a continuation may name. Both continuations refuse a name
+# outside NORMAL FORM right after their signature check, before their first
+# lock or read, and write nothing. A cut to 64 characters and a strip of
+# either blank set change no admitted name, so the continuity checks,
+# _lf_room_key, the room-exit's btrim and the stored value read one string.
+LF_ROOM_FORM_DETAIL = "Continuation refused: the room name is not in normal form"
+
+
+def _lf_room_admitted(room) -> bool:
+    """True when a continuation's room name is in NORMAL FORM: at most 64
+    characters, and str.strip() with no argument leaves it unchanged (its
+    blank set holds LF_ROOM_BLANKS). The empty name is in normal form, so it
+    goes on as today."""
+    room = room or ""
+    return len(room) <= 64 and room.strip() == room

@@ -1205,6 +1205,7 @@ STATUS_409 = {
     'main.py:_ban_gate_any_or_raise': 2,
     'main.py:_ban_gate_or_raise': 1,
     'main.py:_ban_mint': 2,
+    'main.py:_ban_owner_refused_or_409': 1,
     'main.py:_ban_set_length_core': 1,
     'main.py:_check_ban_or_raise': 1,
     'main.py:_check_steam_session': 1,
@@ -1257,6 +1258,7 @@ STATUS_409 = {
     # holds a seat, so it is any other refusal (STATUS_409_HELP), not CENSUS.
     'main.py:_qscrub_action_gate': 1,
     'main.py:_refuse_record_ended_by_ban': 1,
+    'main.py:_roster_row_kept_or_409': 1,
     'main.py:_rules_admit': 1,
     'main.py:_sev_refusal': 1,
     'main.py:acknowledge_recent_flag': 1,
@@ -1268,6 +1270,7 @@ STATUS_409 = {
     'main.py:admin_read_gate_mode': 1,
     'main.py:admin_resolve_flag_restoration': 1,
     'main.py:admin_review_flag': 2,
+    'main.py:admin_roster_add': 1,
     'main.py:admin_set_item_artist': 1,
     'main.py:artist_catalog_cosmetic_placement': 1,
     'main.py:artist_cosmetic_placement': 2,
@@ -1286,7 +1289,7 @@ STATUS_409 = {
     'main.py:music_rate': 4,
     'main.py:ovt_lobby_start': 2,
     'main.py:ovt_queue_join': 2,
-    'main.py:ovt_series_continuation': 6,
+    'main.py:ovt_series_continuation': 8,
     'main.py:pc_discard_batch': 2,
     'main.py:pc_motion_upload': 3,
     'main.py:pc_portrait_upload': 2,
@@ -1311,7 +1314,7 @@ STATUS_409 = {
     'main.py:submit_seat_evidence': 1,
     'main.py:team_lobby_start': 2,
     'main.py:team_queue_join': 3,
-    'main.py:team_series_continuation': 7,
+    'main.py:team_series_continuation': 9,
     'main.py:update_ffa_live_points': 2,
     'main.py:update_live_points': 2,
     'main.py:update_team_live_points': 1,
@@ -1366,7 +1369,8 @@ WORDS_409 = {
 #
 # THE READER: every statement of backend/api that writes queue_leases (the
 # two that set expires_at: _lease_acquire's upsert and _lease_renew's update;
-# the table's name with or without a schema before it, quoted or not), every
+# and _lf_away_ping's two updates, which set away_pings and no window; the
+# table's name with or without a schema before it, quoted or not), every
 # reference that ApiTree resolves to one of the lease functions (under any
 # name it is imported by), and every function, as (module file, qualified
 # name), that reaches a writer through any chain of references (LEASE_REACH;
@@ -1396,6 +1400,12 @@ LEASE_WRITERS = {
     ("main.py", "_lease_renew", WRITES): (
         1, "every caller of _lease_renew below", "its caller", "its caller's", "its caller's ttl",
         C_WRITER),
+    ("main.py", "_lf_away_ping", WRITES): (
+        2, "GET /api/v1/presence/ping, every ping, through _lf_away_ping",
+        "the holder's own request, for the seat its signed session names",
+        "wherever a ping names no group, or another group than the lease's (adds one); "
+        "inside the lease's own room during a battle, by its in_match ping (back to 0)",
+        "none: it sets away_pings, never expires_at", C_WRITER),
     ("main.py", "_lease_acquire_many", "_lease_acquire"): (
         1, "its callers below", "its caller", "its caller's", "its caller's ttl", C_WRITER),
     ("main.py", "_ranked_ingame_lease_renew", "_lease_renew"): (
@@ -1485,6 +1495,7 @@ LEASE_REACH = frozenset({
     'main.py:_ffa_lobby_enroll_caller', 'main.py:_ffa_lobby_join_core', 'main.py:_ffa_lock_roster',
     'main.py:_ffa_queue_poll_inner', 'main.py:_invite_challenge_core', 'main.py:_invite_join_core',
     'main.py:_lease_acquire', 'main.py:_lease_acquire_many', 'main.py:_lease_renew',
+    'main.py:_lf_away_ping',
     'main.py:_lobby_create_core', 'main.py:_lobby_create_impl', 'main.py:_lobby_enroll_caller',
     'main.py:_lobby_join_core', 'main.py:_lobby_join_impl', 'main.py:_lobby_state_impl',
     'main.py:_ranked_ingame_lease_renew', 'main.py:_rdm_claim',
@@ -1726,9 +1737,9 @@ def _moved(got, want):
                   if got.get(f, 0) != want.get(f, 0))
 
 
-TRIPWIRE_AT = '2fd901ebddde3a47675b24694be92a21787c98ad (backend/api tree 30d3d9131d51849b1070589916c1763ffd7f53f8)'
+TRIPWIRE_AT = '883ce567aa336f83441e2c90ceb2e808f3fa9e34 (backend/api tree 104540a1f5eab81107d38bb1fd81992d6e93d300)'
 TRIPWIRE_LEASE = {
-    'main.py': 84,
+    'main.py': 94,
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
@@ -1737,7 +1748,7 @@ TRIPWIRE_409 = {
     'card_evidence.py': 1,
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
-    'main.py': 264,
+    'main.py': 276,
     'seat_evidence.py': 1,
     'tournaments.py': 8,
 }

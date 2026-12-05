@@ -64,6 +64,8 @@ CENSUS = {
     ('GET', '/api/v1/achievements/{steam_id}'): (NOT, 'read', ()),  # main.get_player_achievements
     ('GET', '/api/v1/admin/actions'): (NOT, 'read', ()),  # main.admin_list_actions
     ('GET', '/api/v1/admin/admins'): (NOT, 'read', ()),  # main.admin_list_admins
+    ('POST', '/api/v1/admin/admins/add'): (MOD, 'grants', (('main', 'admin_roster_add'), )),  # main.admin_roster_add (ROSTER-OWNER-1)
+    ('POST', '/api/v1/admin/admins/remove'): (MOD, 'grants', (('main', 'admin_roster_remove'), )),  # main.admin_roster_remove (ROSTER-OWNER-1)
     ('POST', '/api/v1/admin/alerts'): (NOT, 'config', (('main', 'admin_alert_create'), )),  # main.admin_alert_create
     ('GET', '/api/v1/admin/alerts/list'): (NOT, 'read', ()),  # main.admin_alerts_list
     ('POST', '/api/v1/admin/alerts/revoke'): (NOT, 'config', (('main', 'admin_alert_revoke'), )),  # main.admin_alert_revoke
@@ -369,7 +371,7 @@ CENSUS = {
     ('GET', '/api/v1/players/{steam_id}/card-tiers'): (NOT, 'read', ()),  # main.get_player_card_tiers
     ('POST', '/api/v1/players/{steam_id}/card-tiers'): (NOT, 'own', ()),  # main.set_player_card_tier
     ('POST', '/api/v1/players/{steam_id}/color-toggle'): (NOT, 'own', ()),  # main.toggle_color
-    ('DELETE', '/api/v1/players/{steam_id}/data'): (NOT, 'own', ()),  # main.delete_player_data
+    ('DELETE', '/api/v1/players/{steam_id}/data'): (NOT, 'own', (('main', '_admin_roster_forget'), )),  # main.delete_player_data (records an admin row's removal, ROSTER-OWNER-1 O6)
     ('GET', '/api/v1/players/{steam_id}/ffa-history'): (NOT, 'read', ()),  # main.player_ffa_history
     ('GET', '/api/v1/players/{steam_id}/gold-sources'): (NOT, 'read', ()),  # main.get_gold_sources
     ('POST', '/api/v1/players/{steam_id}/hide-gold'): (NOT, 'own', ()),  # main.set_hide_gold
@@ -399,6 +401,7 @@ CENSUS = {
     ('GET', '/api/v1/queue/recent-joins'): (NOT, 'read', ()),  # main.queue_recent_joins
     ('POST', '/api/v1/queues/escape'): (NOT, 'gameplay', ()),  # main.queues_escape
     ('GET', '/api/v1/rank-tiers'): (NOT, 'read', ()),  # main.get_rank_tiers
+    ('POST', '/api/v1/ranked/queue/room-exit'): (NOT, 'gameplay', ()),  # main.ranked_queue_room_exit (LEAVE-FREE-1: the caller's own session and seat; deletes the caller's own ranked lease; no log row)
     ('GET', '/api/v1/rating-preview/2v2'): (NOT, 'read', ()),  # main.get_rating_preview_2v2
     ('GET', '/api/v1/rating-preview/ffa'): (NOT, 'read', ()),  # main.get_rating_preview_ffa
     ('GET', '/api/v1/read-gate/probe'): (NOT, 'read', ()),  # main.read_gate_probe
@@ -450,6 +453,7 @@ CENSUS = {
     ('POST', '/api/v1/team/queue/preferred-team'): (NOT, 'gameplay', ()),  # main.team_queue_preferred_team
     ('POST', '/api/v1/team/queue/ready'): (NOT, 'gameplay', ()),  # main.team_queue_ready
     ('GET', '/api/v1/team/queue/recent-joins'): (NOT, 'read', ()),  # main.team_queue_recent_joins
+    ('POST', '/api/v1/team/queue/room-exit'): (NOT, 'gameplay', ()),  # main.team_queue_room_exit (LEAVE-FREE-1: the caller's own session and seat; deletes the caller's own queue row and leases, writes the leave record; no log row)
     ('GET', '/api/v1/team/series/active'): (NOT, 'read', ()),  # main.get_active_team_series
     ('POST', '/api/v1/team/series/continuation'): (NOT, 'gameplay', ()),  # main.team_series_continuation
     ('GET', '/api/v1/team/series/recent'): (NOT, 'read', ()),  # main.team_series_recent

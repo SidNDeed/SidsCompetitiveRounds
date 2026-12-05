@@ -19,6 +19,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_bets",
     "ffa_lobbies",
@@ -215,6 +216,7 @@
     "queue_join",
     "queue_leave",
     "queues_escape",
+    "ranked_queue_room_exit",
     "report_casual_dc",
     "report_disconnect",
     "set_active_color",
@@ -247,6 +249,7 @@
     "team_queue_poll",
     "team_queue_preferred_team",
     "team_queue_ready",
+    "team_queue_room_exit",
     "toggle_color",
     "toggle_nametag_style",
     "toggle_ranked",
@@ -254,6 +257,7 @@
     "unlock_achievement"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -317,6 +321,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_queue",
     "match_seat_holds",
     "ovt_queue",
@@ -340,6 +345,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_queue",
     "match_seat_holds",
     "ovt_queue",
@@ -363,6 +369,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_queue",
     "match_seat_holds",
     "ovt_queue",
@@ -441,6 +448,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -590,6 +598,7 @@
     "team_series_report_dc"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -794,6 +803,8 @@
     "admin_mail_bulk_grant",
     "admin_mail_bulk_grant_revoke",
     "admin_moderation_case_act",
+    "admin_roster_add",
+    "admin_roster_remove",
     "admin_unban",
     "ban_appeal_send",
     "internal_moderation_case_act",
@@ -1461,6 +1472,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_bets",
     "ffa_lobbies",
@@ -1513,6 +1525,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_bets",
     "ffa_lobbies",
@@ -1662,6 +1675,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -1793,6 +1807,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -1846,6 +1861,7 @@
    ],
    "held": [
     "?",
+    "admin_users",
     "chat_mutes",
     "ffa_assembly_seats",
     "ffa_bets",
@@ -2181,6 +2197,7 @@
     "admin_grant_achievement"
    ],
    "held": [
+    "admin_users",
     "players"
    ],
    "keys": [
@@ -2246,11 +2263,12 @@
    "phases": []
   },
   "admin_rebuild_team_glicko | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "admin_rebuild_team_glicko"
    ],
    "held": [
+    "admin_users",
     "players"
    ],
    "keys": [],
@@ -2962,6 +2980,8 @@
     "presence_ping"
    ],
    "held": [
+    "ffa_lobbies",
+    "ovt_series",
     "queue_leases",
     "team_series"
    ],
@@ -3353,6 +3373,7 @@
     "submit_ffa_match"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -3376,6 +3397,7 @@
     "submit_ffa_match"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -3399,6 +3421,7 @@
     "submit_ffa_match"
    ],
    "held": [
+    "admin_users",
     "ffa_assembly_seats",
     "ffa_bets",
     "ffa_lobbies",
@@ -3702,6 +3725,9 @@
  "step1": {
   "A": [
    "admin_actions / NO KEY UPDATE",
+   "admin_users / KEY SHARE",
+   "admin_users / NO KEY UPDATE",
+   "admin_users / UPDATE",
    "ban_sessions / UPDATE",
    "chat_messages / NO KEY UPDATE",
    "chat_mutes / NO KEY UPDATE",
@@ -3759,6 +3785,7 @@
    "queue_blocks / UPDATE",
    "queue_leases / UPDATE",
    "ranked_queue / UPDATE",
+   "room_exit_leaves / UPDATE",
    "steam_sessions / UPDATE",
    "team_bets / NO KEY UPDATE",
    "team_lobbies / NO KEY UPDATE",

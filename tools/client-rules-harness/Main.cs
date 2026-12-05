@@ -229,6 +229,16 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // ROSTER-OWNER-1 T10: the roster answer's list and its
+            // viewer_is_owner flag on the shipped readers, with a mutant.
+            if (!RunSuite("adminroster", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AdminRosterRulesCases.Run();
+                              return new Suite(r.Run, r.Fail, r.Report.ToString());
+                          }))
+                return 2;
+
             string verdict = suites > 0 && totalRun > 0 && totalFail == 0 ? "PASS" : "FAIL";
             Console.WriteLine("client-rules-harness suites=" + suites
                               + " run=" + totalRun + " fail=" + totalFail

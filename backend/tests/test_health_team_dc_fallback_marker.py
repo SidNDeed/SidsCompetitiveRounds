@@ -15,8 +15,11 @@ proven here is different in kind:
 
   * the probe's columns are DERIVED from the four functions' compiled SQL,
     and they are exactly the columns the migration adds; an AST census over
-    the whole of main.py holds the four to being every function whose SQL
-    names such a column;
+    the whole of main.py holds every function whose SQL names such a column
+    to being one of the four or an owner named below with its reason, and
+    every column any of them names to being one the probe asks for; a
+    statement written as a module constant belongs to the function that
+    reads it;
   * the classification is narrow: an undefined column or table reads 0, and
     anything else -- a connection lost mid-probe above all -- is left to
     health_check's own catch, which reports the box degraded as before;
@@ -72,6 +75,21 @@ needs_pg = pytest.mark.skipif(
 DERIVING = ("_team_clear_dc_fallback_marker", "_team_dc_fallback_sweep_once",
             "team_series_status_readonly", "team_series_report_dc")
 PROBE = "SELECT dc_fallback_at, dc_fallback_player_id FROM team_series LIMIT 0"
+
+# Owners whose SQL names a dc_fallback_* column beyond the four the derivation
+# reads, each with its reason. A named owner adds no column: the census's
+# second assertion holds the columns of EVERY owner to the derived ones, so
+# the probe still asks for each column any statement names, and a named owner
+# that stops naming one, or a sixth owner, reddens the census.
+NAMED_OWNERS = {
+    # QCLOSE-1 (migration 437): presence_ping stores a published in-match
+    # ping in its group's row. The 2v2 statement, main._QCLOSE_STAMP_TEAM_SQL,
+    # also takes team_series.dc_fallback_at as an anchor, so the first ping
+    # after a deferral is stored at once (design D8). The statement is a
+    # module constant that test_qclose1_rule reads by name; this function is
+    # the one that runs it.
+    "_qclose_store_in_match": "QCLOSE-1 D8: the 2v2 stamp's anchor takes the deferral marker",
+}
 
 # This file's OWN reading of "a statement" and "a column name", deliberately
 # not main's objects: a control that edits main's patterns must not be able to
@@ -205,17 +223,30 @@ def test_the_probe_is_derived_from_the_four_functions_and_names_the_migrations_c
     assert main._TEAM_DC_FALLBACK_PROBE == PROBE, main._TEAM_DC_FALLBACK_PROBE
 
 
-def test_every_statement_naming_a_dc_fallback_column_belongs_to_the_four_functions():
-    """The census the derivation's completeness rests on, read from the AST
-    of the WHOLE file with this file's own patterns: every string literal
-    that opens with an upper-case SQL verb and names a dc_fallback_* column,
-    docstrings excluded, grouped by the top-level def (or class, or the
-    module) that holds it. The owners must be exactly the four, and the names
-    exactly the derived columns -- a fifth function whose SQL named a column,
-    or a column the probe did not ask for, reddens this."""
-    tree = _tree()
-    owners = {}
+def _census(tree):
+    """{owner: the dc_fallback_* names its statements use}, read from the
+    AST of a WHOLE module with this file's own patterns. A statement is a
+    string constant that opens with an upper-case SQL verb; each def's and
+    class's own docstring is skipped. A statement inside a top-level def or
+    class belongs to it. A module-level `NAME = "<statement>"` belongs to
+    every top-level def or class that reads NAME: read at module level it
+    belongs to '<module>', and read nowhere to '<unread>:NAME'. Any other
+    statement at module level belongs to '<module>'. Neither '<module>' nor
+    an '<unread>:' key is ever an owner, so each reddens the census by name."""
+    bound = {}
     for top in tree.body:
+        if (isinstance(top, ast.Assign) and len(top.targets) == 1
+                and isinstance(top.targets[0], ast.Name)
+                and isinstance(top.value, ast.Constant)
+                and isinstance(top.value.value, str)
+                and _STATEMENT.match(top.value.value)):
+            names = set(_NAME.findall(top.value.value))
+            if names:
+                bound[top.targets[0].id] = (id(top.value), names)
+    resolved = {node for node, _ in bound.values()}
+    owners, read = {}, set()
+    for top in tree.body:
+        owner = getattr(top, "name", "<module>")
         docs = {id(n.body[0].value) for n in ast.walk(top)
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
                 and n.body and isinstance(n.body[0], ast.Expr)
@@ -223,12 +254,66 @@ def test_every_statement_naming_a_dc_fallback_column_belongs_to_the_four_functio
                 and isinstance(n.body[0].value.value, str)}
         for n in ast.walk(top):
             if (isinstance(n, ast.Constant) and isinstance(n.value, str)
-                    and id(n) not in docs and _STATEMENT.match(n.value)):
+                    and id(n) not in docs and id(n) not in resolved
+                    and _STATEMENT.match(n.value)):
                 names = set(_NAME.findall(n.value))
                 if names:
-                    owners.setdefault(getattr(top, "name", "<module>"), set()).update(names)
-    assert set(owners) == set(DERIVING), sorted(owners)
+                    owners.setdefault(owner, set()).update(names)
+            elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in bound:
+                owners.setdefault(owner, set()).update(bound[n.id][1])
+                read.add(n.id)
+    for name in sorted(set(bound) - read):
+        owners.setdefault("<unread>:" + name, set()).update(bound[name][1])
+    return owners
+
+
+def test_every_statement_naming_a_dc_fallback_column_belongs_to_the_four_functions_or_a_named_owner():
+    """The census the derivation's completeness rests on, read from the AST
+    of the WHOLE file (_census): every statement that names a dc_fallback_*
+    column, grouped by the top-level def (or class) that holds it or, for a
+    module constant, that reads it. The owners must be exactly the four plus
+    NAMED_OWNERS, and the names of all of them exactly the derived columns --
+    a sixth function whose SQL named a column, a named owner whose SQL stopped
+    naming one, a statement read at module level or by no function, or a
+    column the probe did not ask for, reddens this."""
+    owners = _census(_tree())
+    assert set(owners) == set(DERIVING) | set(NAMED_OWNERS), sorted(owners)
     assert set().union(*owners.values()) == set(main._TEAM_DC_FALLBACK_COLUMNS), owners
+
+
+_CENSUS_DECOY = '''
+_READ_BY_TWO = "UPDATE team_series SET dc_fallback_two = NULL"
+_READ_AT_MODULE = "SELECT dc_fallback_module FROM team_series"
+_ALIAS = _READ_AT_MODULE
+_READ_BY_NONE = "  DELETE FROM team_series WHERE dc_fallback_none IS NULL"
+_NAMES_NONE = "UPDATE team_series SET status = status"
+_FRAGMENT = "COALESCE(team_series.dc_fallback_fragment, now())"
+_LOWER = "update team_series set dc_fallback_lower = null"
+
+def reader(db):
+    return db.execute(_READ_BY_TWO), _NAMES_NONE, _FRAGMENT, _LOWER
+
+class Holder:
+    def run(self, db):
+        return db.execute(_READ_BY_TWO)
+
+def inline(db):
+    """UPDATE team_series SET dc_fallback_docstring = NULL"""
+    return db.execute("WITH x AS (SELECT dc_fallback_inline FROM team_series) SELECT 1")
+'''
+
+
+def test_the_census_resolves_a_module_statement_to_the_functions_that_read_it():
+    """The census over a module whose answer is known: a module statement
+    belongs to each def and class that reads it, to '<module>' when module
+    code reads it, and to '<unread>:NAME' when nothing does; a statement
+    naming no column, a fragment that opens with no verb, a lower-case string
+    and a docstring add nothing; a statement inside a def stays its own."""
+    got = _census(ast.parse(_CENSUS_DECOY))
+    assert got == {"reader": {"dc_fallback_two"}, "Holder": {"dc_fallback_two"},
+                   "<module>": {"dc_fallback_module"},
+                   "<unread>:_READ_BY_NONE": {"dc_fallback_none"},
+                   "inline": {"dc_fallback_inline"}}, got
 
 
 _DECOY = '''
@@ -616,6 +701,11 @@ _OUTCOME = re.compile(
 _ZERO_CASES = ["test_pg_the_probe_reads_the_schema_the_code_needs[%s]" % c
                for c in ("at-absent", "player-id-absent", "both-absent", "no-table")]
 _OTHER_IDS = ["test_any_other_probe_error_is_left_to_the_outer_catch[%s]" % k for k in _OTHER]
+_CENSUS_ID = ("test_every_statement_naming_a_dc_fallback_column_belongs_to_the_four_functions"
+              "_or_a_named_owner")
+# main.py holds this line once, at module level after the marker's constants;
+# the census controls add their module code right after it.
+_CENSUS_ANCHOR = "\n_TEAM_DC_FALLBACK_LAST = 0\n"
 
 
 def _sha256(data: bytes) -> str:
@@ -654,7 +744,7 @@ def _controls():
            '_TEAM_DC_FALLBACK_NAME = _re.compile(r"\\bdc_fallback_at\\b")\n')],
          "dc_fallback_at",
          ["test_the_probe_is_derived_from_the_four_functions_and_names_the_migrations_columns",
-          "test_every_statement_naming_a_dc_fallback_column_belongs_to_the_four_functions",
+          _CENSUS_ID,
           "test_the_derivation_reads_statements_and_nothing_else",
           "test_the_connected_arm_probes_after_select_1_and_answers_1",
           "test_a_missing_column_or_table_reads_0_and_the_box_stays_ok[column]",
@@ -710,6 +800,39 @@ def _controls():
           ("        await db.execute(text(_TEAM_DC_FALLBACK_PROBE))\n",
            "        # a comment inside the probe: it changes nothing the probe asks\n"
            "        await db.execute(text(_TEAM_DC_FALLBACK_PROBE))\n")],
+         "dc_fallback_at,dc_fallback_player_id",
+         []),
+        # The census's routes for a statement written as a module constant,
+        # one mutant each, and their twin. Each mutant is wrong in ONE way.
+        # A sixth function reads the 2v2 stamp statement: a new owner.
+        ("module-statement-read-by-a-sixth-function",
+         [(_CENSUS_ANCHOR, _CENSUS_ANCHOR
+           + "\n\ndef _census_control_reader():\n    return _QCLOSE_STAMP_TEAM_SQL\n")],
+         "dc_fallback_at,dc_fallback_player_id",
+         [_CENSUS_ID]),
+        # Module code reads it: '<module>', never an owner.
+        ("module-statement-read-at-module-level",
+         [(_CENSUS_ANCHOR, _CENSUS_ANCHOR + "_CENSUS_CONTROL_ALIAS = _QCLOSE_STAMP_TEAM_SQL\n")],
+         "dc_fallback_at,dc_fallback_player_id",
+         [_CENSUS_ID]),
+        # Nothing reads a module statement that names a column: '<unread>:'.
+        ("module-statement-read-by-no-function",
+         [(_CENSUS_ANCHOR, _CENSUS_ANCHOR
+           + "_CENSUS_CONTROL_UNREAD = \"UPDATE team_series SET dc_fallback_at = NULL WHERE FALSE\"\n")],
+         "dc_fallback_at,dc_fallback_player_id",
+         [_CENSUS_ID]),
+        # The named owner's statement stops naming the marker: a stale name.
+        ("named-owner-stops-naming-the-column",
+         [("team_series.dc_fallback_at))\")", "team_series.created_at))\")")],
+         "dc_fallback_at,dc_fallback_player_id",
+         [_CENSUS_ID]),
+        # The twin of the four: the same three shapes over statements that
+        # name no dc_fallback_* column redden nothing.
+        ("module-statements-naming-no-column-twin",
+         [(_CENSUS_ANCHOR, _CENSUS_ANCHOR
+           + "_CENSUS_CONTROL_ALIAS = _QCLOSE_STAMP_OVT_SQL\n"
+           + "_CENSUS_CONTROL_UNREAD = \"UPDATE team_series SET status = status WHERE FALSE\"\n"
+           + "\n\ndef _census_control_reader():\n    return _QCLOSE_STAMP_FFA_SQL\n")],
          "dc_fallback_at,dc_fallback_player_id",
          []),
     ]

@@ -587,14 +587,19 @@ be93470195f3332d	N	rule:N1	Action Log
 a733b809d2f12334	N	rule:N1	Active
 74872dbbc2af46be	N	rule:N1	Actually Good
 16ecfef56ef460e9	N	rule:N1	Add a subject.
+18a7d7025f09d8fd	N	rule:N1	Add an admin
+c51e7cd9ae20b084	N	rule:N1	Add an admin...
 5bcd1bc127edaf47	N	rule:N1	Add an underline to your name. Stackable with other name styles.
 7a474745d680ea57	N	rule:N1	Add at least one recipient.
 7f73305879a039b5	N	rule:N1	Add extra character spacing.
 a989d1f178daf162	N	rule:N1	Add recipient
+bd3d159d722ca2bf	N	rev:dec74006389972e5 an admin-list confirmation: 'admin control' names an admin's powers, not an input; names no key	Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.
+05834531eb0dfaba	N	rule:N1	Added to the admin list: {0}
 6c8fc4ba295689e9	N	rule:N1	Adjust Placement...
 4e7afebcfbae000b	N	rule:N1	Admin
 53acd6e7e3c30fdf	N	rule:N1	Admin action
 3db1798f11598eed	N	rule:N1	Admin action log ({0}-{1} of {2})
+7b00be2267250176	N	rule:N1	Admin list updated: {0}
 d565f607bd7cf6e7	N	rule:N1	Admins - type to search
 978584de4b6f7d4f	N	rule:N1	Admins can't be kicked.
 993ae96a5bc8a29e	N	rule:N1	Admins...
@@ -627,6 +632,7 @@ ae54dd55b18547fd	N	rule:N1	Allow spectators: <color=#888>...</color>
 58061aa544398a79	N	rule:N1	Alpha
 8d1bb8cde37137bf	N	rule:N1	Alpha Cat
 20f5ec2c72cb0880	N	rule:N1	Already a recipient.
+f7b2fd0b09d80698	N	rule:N1	Already on the admin list: {0}
 2332e2b13de543db	N	rule:N1	Also DM new mail to your linked Discord. You can reply from there.
 2a36232b8881d09b	N	rule:N1	Also removes your Player Cards: your binder is emptied, and every card of you is removed from every 
 e30eff925100b7c3	K	rule:K	Alt
@@ -2063,6 +2069,7 @@ bcdd436f6f0ca66e	N	rule:N1	Not in queue.
 6abd195283b0e8fd	N	rule:N1	Not measured in these games
 e45714907316a161	N	rule:N1	Not now
 55657e24a43eff6a	N	rule:N1	Not on sale yet
+97de85f3c6f22ae2	N	rule:N1	Not on the admin list: {0}
 f9f151938094b0bc	N	rule:N1	Not ready yet
 d2d620eb354fa1b5	N	rule:N1	Not recorded for these games
 cddee75548b8a9f0	N	rule:N1	Not recorded for this game
@@ -2509,10 +2516,13 @@ cce7155371fc2668	N	rev:2171f8408984c6f0 a live-scoreboard stat label (TabStatsOv
 2b8ca1c6f332d7ac	N	rule:N1	Rematch?
 71bc625305721ab9	N	rule:N1	Remote Killer
 e963907dac5cd5c0	N	rule:N1	Remove
+d9ae921ed93db3ef	N	rule:N1	Remove an admin
+1993986754b63d48	N	rev:75c73c9ad11b365c an admin-list confirmation: 'admin controls' names an admin's powers, not an input; names no key	Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.
 d21a85952028305e	N	rule:N1	Removed from 1v2 queue after 30 minutes of searching - rejoin if you're still here!
 518c2f6c92751ed8	N	rule:N1	Removed from 2v2 queue after 30 minutes of searching - rejoin if you're still here!
 6bf365c0a188bdb8	N	rule:N1	Removed from FFA queue after 30 minutes of searching - rejoin if you're still here!
 77e4aa898269d071	N	rule:N1	Removed from queue after 30 minutes of searching - rejoin if you're still here!
+8f40510ee1ad3164	N	rule:N1	Removed from the admin list: {0}
 2a1b006c4b79cdc5	N	rule:N1	Removes you from every queue and lobby in every mode — 1v1, 2v2, 1v2 and FFA.\nUse this if the game 
 f8f842c1e0272e41	N	rule:N1	Render your name at 130% size.
 452eca3c01172368	N	rule:N1	Render your name at 160% size.

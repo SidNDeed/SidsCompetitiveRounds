@@ -32,6 +32,7 @@ import os
 import re
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -112,10 +113,14 @@ def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_o
         p = await env.player("Mint Twice")
         async with _client(env) as c:
             await _ban(c, admin, p.sid)
+            t = time.monotonic()
             first = (await _mint(c, p.sid)).json()
+            out["took"] = [time.monotonic() - t]
             out["early"] = await _mint(c, p.sid)
             await _age(env, p.sid)
+            t = time.monotonic()
             second = (await _mint(c, p.sid)).json()
+            out["took"].append(time.monotonic() - t)
             out["rows"] = await env.conn.fetchval("SELECT count(*) FROM ban_sessions WHERE steam_id = $1", p.sid)
             out["hash"] = (await _row(env, p.sid))["token_hash"]
             out["first"], out["second"] = first, second
@@ -134,7 +139,9 @@ def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_o
         assert out["hits"] >= 1 and out["old"][0] == 200, out    # the mutant reached the statement: red
         return
     assert out["old"] == (401, "ban_session_required"), out["old"]
-    assert out["first"]["expires_in"] == 86400 and out["second"]["expires_in"] == 86400
+    # B4 (BAN-LEFT-CLOCK-1): expires_in counts from the ban read's clock, so it may lose the seconds the call took.
+    for ans, took in zip((out["first"], out["second"]), out["took"]):
+        assert 86400 - int(took) - 1 <= ans["expires_in"] <= 86400, (ans["expires_in"], took)
     r = out["early"]
     assert r.status_code == 429 and r.json()["error"] == "rate_limited", (r.status_code, r.text)
     assert 0 < r.json()["retry_after"] <= 60 and r.headers.get("retry-after") == str(r.json()["retry_after"])

@@ -2923,7 +2923,9 @@ def test_r9_gate_statement_order_is_bound():
     digest = hashlib.sha256(repr(orders).encode("utf-8")).hexdigest()[:16]
     # FIX-3C (ruling RULING-H8-GATE-GRAMMAR (a)): 259 keys, d11b1fefc69ad25c, until
     # _guard_identities' nine keys at 71e83a2e replaced its eight
-    assert (len(orders), digest) == (260, "7a1349a027260198"), (len(orders), digest)
+    # LEAVE-FREE-1 (ruling of 2026-12-02T01:54:15Z): 260 keys, 7a1349a027260198, until
+    # the six lease-site keys of the two continuations moved two statements down
+    assert (len(orders), digest) == (260, "bdf2ac57c9a33447"), (len(orders), digest)
     assert _gg.ORDERED in _gg.ORDER_BINDINGS
     assert _gg.GATE_ORDERS <= _gg.ORDER_BINDINGS
     on = _gg.ORDER_BINDINGS
@@ -3552,7 +3554,7 @@ def test_r11_rules_bound_sites_are_observed(monkeypatch):
     import test_ffa_readmit_pg as R
 
     def row_refused(mp):
-        # S-prefix site main:69468: a live hold whose readmission row is
+        # S-prefix site main:70020: a live hold whose readmission row is
         # already refused (its row through PostgreSQL, the claim through
         # the route)
         async def body(env):
@@ -3566,7 +3568,7 @@ def test_r11_rules_bound_sites_are_observed(monkeypatch):
         R.run_env(mp, body)
 
     def queue_elsewhere(mp):
-        # main:69484: the caller's own queue row ready to join another
+        # main:70036: the caller's own queue row ready to join another
         # lobby, its lease this lobby's
         async def body(env):
             lob = await R._held(env)

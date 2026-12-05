@@ -2561,7 +2561,7 @@ def _insert_columns():
 def test_s27_the_schema_census_both_directions(monkeypatch):
     """S27: information_schema.columns of ffa_lobbies equals the union of the
     four classes, the classes are disjoint, and REFORM's INSERT names exactly
-    that union (47 columns, N12)."""
+    that union (48 columns, N12; QCLOSE-1's last_in_match_at is RESET)."""
     async def body(env):
         cols = {r[0] for r in await env.conn.fetch(
             "SELECT column_name FROM information_schema.columns"
@@ -2572,7 +2572,7 @@ def test_s27_the_schema_census_both_directions(monkeypatch):
         assert set(names) - cols == set(), ("S27 class not live", sorted(set(names) - cols))
         assert cols - set(names) == set(), ("S27 live not classed", sorted(cols - set(names)))
         ins = _insert_columns()
-        assert len(ins) == len(set(ins)) == 47 and set(ins) == set(names), \
+        assert len(ins) == len(set(ins)) == 48 and set(ins) == set(names), \
             ("S27 insert", len(ins), sorted(set(ins) ^ set(names)))
     run_env(monkeypatch, body, fresh=True)
 
@@ -7517,6 +7517,10 @@ _N12_CLASSES = {
     "RESET": ("games_played", "departed_ids", "departure_causes", "live_total_points",
               "live_points_game", "completed_at", "invalidated_at", "invalidation_reason",
               "reformed_to", "start_granted_at", "short_started_at", "asm_rule",
+              # QCLOSE-1 (migration 437): the stored in-match time belongs to
+              # the sitting that wrote it; L' is a new sitting and starts with
+              # none.
+              "last_in_match_at",
               "dissolve_path", "dissolve_trigger", "first_leaver", "first_leave_label",
               "dissolve_after_ms", "present_at_dissolve", "absent_at_dissolve",
               "arrived_at_dissolve"),
@@ -7525,19 +7529,20 @@ _N12_CLASSES = {
 
 def test_n12_the_46_column_partition(monkeypatch):
     """Section 12, N12: the L' partition, class by class and column by column,
-    is V11's table (COPY 9, COPY-AND 3, FRESH 15, RESET 20), disjoint, and
-    its union is information_schema's ffa_lobbies."""
+    is V11's table (COPY 9, COPY-AND 3, FRESH 15, RESET 21 since QCLOSE-1's
+    last_in_match_at), disjoint, and its union is information_schema's
+    ffa_lobbies."""
     async def body(env):
         classes = main._ASM_REFORM_CLASSES
         assert {k: set(v) for k, v in classes.items()} == \
             {k: set(v) for k, v in _N12_CLASSES.items()}, ("N12 classes", classes)
         assert {k: len(v) for k, v in classes.items()} == \
-            {"COPY": 9, "COPY_AND": 3, "FRESH": 15, "RESET": 20}, "N12 counts"
+            {"COPY": 9, "COPY_AND": 3, "FRESH": 15, "RESET": 21}, "N12 counts"
         names = [c for v in classes.values() for c in v]
         cols = {r[0] for r in await env.conn.fetch(
             "SELECT column_name FROM information_schema.columns"
             " WHERE table_schema = current_schema() AND table_name = 'ffa_lobbies'")}
-        assert len(names) == len(set(names)) == 47 and set(names) == cols, \
+        assert len(names) == len(set(names)) == 48 and set(names) == cols, \
             ("N12 union", sorted(set(names) ^ cols))
     run_env(monkeypatch, body, fresh=True)
 
