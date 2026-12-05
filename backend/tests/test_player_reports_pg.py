@@ -833,12 +833,21 @@ def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_wr
         assert r.status_code == 200, r.text
         done = writes(env.last)
         assert [head(s) for s in done] == ["INSERT INTO player_reports", "DELETE FROM player_report_logs"], done
-        # The close: the UPDATE, its moderator-log record (JOIN-1), then the retention DELETE.
+        # The close: the closer's and the reported player's identity locks (JOIN-1:
+        # main._mail_lock_identities re-reads each player's row FOR NO KEY UPDATE, the
+        # two in sorted Steam id order; the statement is the same for both), then the
+        # UPDATE, its moderator-log record (JOIN-1), then the retention DELETE. A row
+        # lock reads as a write here, as writes() keeps it, so a GET that took one
+        # would read red below.
+        lock = fold(main._MAIL_IDENTITY_REREAD_SQL)
+        assert lock.count(":pid") == 1 and " FOR NO KEY UPDATE" in lock, lock
+        lock = lock.replace(":pid", "$1")                    # the driver's own placeholder
         r = await env.shut(adm, rid, "actioned", note="seen")
         assert r.status_code == 200, r.text
         done = writes(env.last)
-        assert [head(s, 3) for s in done] == ["UPDATE player_reports SET", "INSERT INTO admin_actions",
-                                              "DELETE FROM player_report_logs"], done
+        assert done[:2] == [lock, lock], done
+        assert [head(s, 3) for s in done[2:]] == ["UPDATE player_reports SET", "INSERT INTO admin_actions",
+                                                  "DELETE FROM player_report_logs"], done
         assert done[-1] == retention and env.last.count(retention) == 1
         # Every GET, answered or refused: no statement that writes, and both tables as they were.
         before = await env.fingerprint()
@@ -859,17 +868,19 @@ def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_wr
             assert writes(env.last) == [], (name, writes(env.last))
         assert await env.fingerprint() == before
         # A refused POST changes nothing and never reaches the retention DELETE.
-        # A close of a closed report sends its UPDATE, which finds no open row.
+        # A close of a closed report takes both identity locks and sends its UPDATE,
+        # which finds no open row; a player's close is refused before any lock.
         posts = [
             ("a submit again", lambda: env.submit(token, "1v2", g, ann.steam), 409, []),
             ("a submit without a session", lambda: env.submit(None, "1v2", g, ann.steam), 401, []),
-            ("a close again", lambda: env.shut(adm, rid, "dismissed"), 409, ["UPDATE player_reports"]),
+            ("a close again", lambda: env.shut(adm, rid, "dismissed"), 409, [lock, lock, "UPDATE player_reports"]),
             ("a close by a player", lambda: env.shut(me, rid, "dismissed"), 403, []),
         ]
         for name, post, want, sent in posts:
             r = await post()
             assert r.status_code == want, (name, r.text)
-            assert [head(x, 2) for x in writes(env.last)] == sent, (name, writes(env.last))
+            done = writes(env.last)
+            assert [x if x == lock else head(x, 2) for x in done] == sent, (name, done)
             assert retention not in env.last, name
         assert await env.fingerprint() == before
     run_env(monkeypatch, body, prefix="plrcensus")
