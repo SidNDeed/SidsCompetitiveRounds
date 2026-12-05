@@ -279,7 +279,8 @@ def claim_m3(src):
     lam = tkc[ret:]
     assert "SurfaceTicket" not in lam, "the answer takes its own ticket"
     code = _mask(nu)
-    assert code.count("Ticketed((mtk, ok, resp) =>") == 9, code.count("Ticketed((mtk, ok, resp) =>")
+    # 10 since client fold 7 fix 1 P2-F1: the Records UI's admin removal answers under its page ticket too
+    assert code.count("Ticketed((mtk, ok, resp) =>") == 10, code.count("Ticketed((mtk, ok, resp) =>")
     args = re.findall(r"(?<![\w])ShowModeration(?:Result|Refusal|Ok)\((?!int )(\w+)", code)
     assert args and set(args) <= {"mtk", "surfaceAt", "ticket"}, sorted(set(args))
     assert "Ticketed(" not in _body(nu, "private static void ShowModerationLate(string late, bool ok)")
