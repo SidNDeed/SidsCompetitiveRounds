@@ -316,7 +316,7 @@ def test_g1_the_record_is_read_once_when_attached_and_written_at_the_landing_bef
         # ADD 1, A2: the writer writes only what the parser reads back
         _order(note, "if (room.IndexOfAny(Unwritable) >= 0)", "Load();", "_rooms[room] = now;")
         assert _code(rr).count("private static readonly char[] Unwritable = { '\\t', '\\r', '\\n' };") == 1
-        _order(note, "_rooms[room] = now;", "Prune(_rooms, now);", "_write(Format(_rooms))")
+        _order(note, "_rooms[room] = now;", "Prune(_rooms, now, room);", "_write(Format(_rooms))")
         disk = _body(rr, ONDISK)
         assert disk.count("File.ReadAllText(path)") == 1 and disk.count("File.WriteAllText(tmp, text)") == 1
         ej = _body(rr, EVERYJOIN)

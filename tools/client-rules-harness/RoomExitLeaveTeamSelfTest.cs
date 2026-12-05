@@ -297,6 +297,20 @@ namespace CompetitiveRounds
                   capRead.Count == RoomLandingRecord.MaxRooms && !capRead.Holds("team_cap-0") && capRead.Holds("team_cap-64"),
                   "count=" + capRead.Count + " oldest=" + YN(capRead.Holds("team_cap-0")));
 
+            // P2-N2 (client fold 7 fix 1): 64 rooms stamped an hour ahead of the clock (a clock set
+            // back), then a landing: the room just noted is kept, the oldest of the others goes
+            s = new Store();
+            var ahead = Over(s);
+            DateTime back = s.Now;
+            s.Now = back.AddHours(1);
+            for (int i = 0; i < 64; i++) { ahead.Note("team_ahead-" + i); s.Now = s.Now.AddSeconds(1); }
+            s.Now = back;
+            ahead.Note("team_ahead-new");
+            var aheadRead = Over(s);
+            Check(r, "record: with 64 rooms stamped ahead of the clock, the room a landing notes is kept and the oldest other goes",
+                  aheadRead.Count == 64 && aheadRead.Holds("team_ahead-new") && !aheadRead.Holds("team_ahead-0") && aheadRead.Holds("team_ahead-63"),
+                  "count=" + aheadRead.Count + " new=" + YN(aheadRead.Holds("team_ahead-new")) + " oldest=" + YN(aheadRead.Holds("team_ahead-0")));
+
             // the age: 23 hours old still holds, 25 hours old neither holds nor survives a write
             s = new Store();
             var age = Over(s);

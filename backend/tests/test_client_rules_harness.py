@@ -2823,6 +2823,7 @@ _ROOMEXIT_TEAM_CASES = _roomexit_team_table_names() + [
     "record: control, a room not on the record, assembled and landed in, a confirmed leave before any battle -> the untagged leave in both modes",
     "record: the landing is on the store when the landing's rule returns",
     "record: at most 64 rooms, the oldest pruned at the write",
+    "record: with 64 rooms stamped ahead of the clock, the room a landing notes is kept and the oldest other goes",
     "record: nothing older than 24 hours, pruned at each write",
     "record: a file that cannot be parsed counts as empty, is logged once, and the next write is a whole record",
     "record: a line that is not a name, a TAB and whole seconds makes the file unparseable",
