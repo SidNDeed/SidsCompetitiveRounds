@@ -4061,6 +4061,15 @@ G19_NOTICE_ONLY = {
     # K6 no longer saw those notices' arguments (the record removal's Trunc).
     "CompetitiveUI.ShowAdminNotification": (r"CompetitiveUI\s*\.\s*ShowAdminNotification", True,
                                             "CompetitiveUI.cs:78: the admin pages' notice of its text"),
+    # CLIENT-FOLD-7 FIX 1, NOTE G4-K6: P2-F1 moved the artist and admin answers' words into
+    # TicketedArtist, and the Records removal and the roster add show theirs through
+    # ShowModerationLate and ShowModerationResult; each only shows its words, so without
+    # these rows K6 no longer saw those notices' arguments (the translator grant's
+    # ToUpperInvariant went unused).
+    "TicketedArtist": (r"TicketedArtist", True, "NativeUI.cs:10937: its words become the artist result notice (P2-F1)"),
+    "ShowModerationLate": (r"ShowModerationLate", True, "NativeUI.cs:25179: queues an admin toast of its text"),
+    "ShowModerationResult": (r"ShowModerationResult", True,
+                             "NativeUI.cs:25168: the admin answer's toast or refusal popup of its words"),
     "Plugin.Log.Log*": (r"Plugin\s*\.\s*Log\s*\.\s*Log\w+", True, "the plugin logger"),
     "Debug.Log*": (r"Debug\s*\.\s*Log\w*", True, "the engine logger"),
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
@@ -4094,6 +4103,8 @@ G19_NOTICE_PURE = {
     ".ToArray": "copies a collection for string.Join",
     ".ToUpperInvariant": "upper-cases text",
     ".GetType": "an exception's type, whose name alone the line writes (M1, FIX2)",
+    "OverlayRules.ModerationShown": "OverlayRules.cs:186: the text its arguments choose",
+    "AdminRosterOkText": "NativeUI.Admin.cs:2063: the result text of the answer and the id it is given",
 }
 _G19_CALLEE = re.compile(r"(\bnew\s+)?(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
 _G19_CALL_KEYWORDS = {"if", "for", "foreach", "while", "switch", "return", "catch", "using", "lock"}
