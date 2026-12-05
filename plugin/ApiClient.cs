@@ -9888,7 +9888,7 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_add:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         /// <summary>Owner-only (ROSTER-OWNER-1): remove an account from the admin
@@ -9898,7 +9898,7 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_remove:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         private static List<AdminUserEntry> ParseAdminUsers(string json) => AdminRosterRules.ParseAdminUsers(json).ConvertAll(e => new AdminUserEntry { steam_id = e.steam_id, display_name = e.display_name, granted_by_steam_id = e.granted_by_steam_id, granted_by_name = e.granted_by_name, granted_at = e.granted_at, notes = e.notes });
