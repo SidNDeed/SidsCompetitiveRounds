@@ -557,6 +557,8 @@ namespace CompetitiveRounds
             int untagged = 0, routeSent = 0;
             for (int i = 0; i < 32; i++)
             {
+                // the battle bit (4) is held true below: each of the 16 combinations is read once
+                if ((i & 4) != 0) continue;
                 bool fence = (i & 16) != 0, flight = (i & 8) != 0, confirmed = (i & 2) != 0, transport = (i & 1) != 0;
                 var d = Decide(fence, flight, true, confirmed, transport);
                 if (!d.Send) continue;
