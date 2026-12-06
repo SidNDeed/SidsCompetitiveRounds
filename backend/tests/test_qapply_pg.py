@@ -2965,6 +2965,10 @@ _F6_NOT_REACHED = {
     "_janitor_print": "prints one line; its try body issues no statement",
     "_qscrub_load": "reads a held body's JSON text; its try body issues no statement",
     "_qscrub_record": "reads a row's scrub record from JSON text; its try body issues no statement",
+    "_log_not_recorded": ("called only from _report_obs_after_answer's wrapper; its try body reads the parsed"
+                          " request body and prints, and issues no statement"),
+    "_report_obs_after_answer": ("its wrapper runs only when FastAPI serves a report route; the replay calls the"
+                                 " route body by name, and its try body issues no statement"),
 }
 
 
